@@ -50,7 +50,7 @@ Adding it to a site that is already live? Follow the step-by-step [pilot guide](
 <script src="https://assistant.example.com/widget/loader.js" data-widget-id="wgt_…" async></script>
 ```
 
-Add your site's origin (for example `https://www.example.com`) to the widget's *allowed websites* in the console. The loader is about 5 KB gzipped; the chat UI (about 27 KB gzipped) loads on first use.
+Add your site's origin (for example `https://www.example.com`) to the widget's *allowed websites* in the console. The widget's settings in the console also hold the start screen: an optional notice at the top (an outage, holiday opening hours) and up to six links (help center, status page, contact form) under the suggested questions. The loader is about 5 KB gzipped; the chat UI (about 27 KB gzipped) loads on first use.
 
 | Attribute | Meaning |
 |---|---|

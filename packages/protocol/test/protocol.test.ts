@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AssistantInput, AssistantPatch, CreateRunRequest, CreateSessionRequest, RunEvent, WidgetPatch, isTerminalEvent } from "../src/index.js";
+import { AssistantInput, AssistantPatch, CreateRunRequest, CreateSessionRequest, RunEvent, WidgetInput, WidgetPatch, isTerminalEvent } from "../src/index.js";
 
 describe("protocol", () => {
   it("validates run requests", () => {
@@ -18,6 +18,16 @@ describe("protocol", () => {
     expect(AssistantInput.parse({ name: "A" })).toMatchObject({ modelAlias: "standard", groundedOnly: true, sourceIds: [] });
     expect(AssistantPatch.parse({ name: "B" })).toEqual({ name: "B" });
     expect(WidgetPatch.parse({ name: "W" })).toEqual({ name: "W" });
+  });
+
+  it("accepts start-screen links and a notice, only with web addresses", () => {
+    const theme = (extra: object) => WidgetInput.safeParse({ assistantId: "ast_1", name: "W", theme: extra });
+    const ok = theme({ notice: "Offices closed on 8 December", noticeUrl: "https://example.com/news", links: [{ label: "Help center", url: "https://help.example.com" }] });
+    expect(ok.success && ok.data.theme.links).toEqual([{ label: "Help center", url: "https://help.example.com", description: null }]);
+    expect(WidgetInput.parse({ assistantId: "ast_1", name: "W" }).theme).toMatchObject({ notice: null, noticeUrl: null, links: [] });
+    expect(theme({ links: [{ label: "x", url: "javascript:alert(1)" }] }).success).toBe(false);
+    expect(theme({ noticeUrl: "data:text/html,hi" }).success).toBe(false);
+    expect(theme({ links: Array.from({ length: 7 }, (_, i) => ({ label: `L${i}`, url: "https://x.example" })) }).success).toBe(false);
   });
 
   it("parses events and knows terminal types", () => {

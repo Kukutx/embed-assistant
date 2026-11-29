@@ -593,5 +593,11 @@
 "none": "无",
 "Hint message": "提示语",
 "Show hint after (seconds)": "几秒后显示提示语",
-"Appears next to the button once per visit, e.g. \"Questions about your bill? Ask me.\" Closing it or opening the chat hides it.": "每次访问在按钮旁显示一次，例如“账单有疑问？问我吧。”关闭它或打开对话后就不再显示。"
+"Appears next to the button once per visit, e.g. \"Questions about your bill? Ask me.\" Closing it or opening the chat hides it.": "每次访问在按钮旁显示一次，例如“账单有疑问？问我吧。”关闭它或打开对话后就不再显示。",
+"Help center | https://help.example.com | Guides and answers": "帮助中心 | https://help.example.com | 指南和常见问题",
+"Notice": "公告",
+"Notice link (optional)": "公告链接（可选）",
+"Shown at the top of the start screen, e.g. a service outage or holiday opening hours.": "显示在开始界面顶部，比如服务故障或节假日营业时间。",
+"Links on the start screen": "开始界面上的链接",
+"One per line: label | address | short description (optional). Up to 6, e.g. your help center, status page or contact form.": "每行一个：标题 | 地址 | 简短说明（可选）。最多 6 个，比如帮助中心、服务状态页或联系表单。"
 }
