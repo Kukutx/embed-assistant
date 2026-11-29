@@ -112,25 +112,25 @@ export async function retrieve(
   if (reranker && ranked.length > 1) ranked = await rerankCandidates(reranker, log, p.query, ranked);
   const perDoc = new Map<string, number>();
   const picked: { c: Candidate; tokens: Set<string> }[] = [];
+  const count = (doc: string, delta: number) => perDoc.set(doc, (perDoc.get(doc) ?? 0) + delta);
+  // Candidates past the limit are still read: a fuller copy of a picked passage can replace it.
   for (const c of ranked) {
-    const n = perDoc.get(c.document_id) ?? 0;
-    if (n >= 2) continue;
+    if ((perDoc.get(c.document_id) ?? 0) >= 2) continue;
     const tokens = new Set(searchTokens(c.content));
     // The same text often appears on several pages (a listing or home page repeats an article's
-    // summary). Keep one copy: the fuller passage, in the better-ranked slot.
-    const dup = picked.findIndex((p) => p.c.document_id !== c.document_id && nearDuplicate(p.tokens, tokens));
-    if (dup >= 0) {
-      const prev = picked[dup]!;
-      if (tokens.size > prev.tokens.size) {
-        perDoc.set(prev.c.document_id, (perDoc.get(prev.c.document_id) ?? 1) - 1);
-        perDoc.set(c.document_id, n + 1);
-        picked[dup] = { c, tokens };
-      }
+    // summary). Keep one copy: the fuller passage, in the best-ranked slot of the copies.
+    const dups = picked.flatMap((p, i) => (p.c.document_id !== c.document_id && nearDuplicate(p.tokens, tokens) ? [i] : []));
+    if (dups.length) {
+      if (dups.some((i) => picked[i]!.tokens.size >= tokens.size)) continue;
+      for (const i of dups) count(picked[i]!.c.document_id, -1);
+      for (const i of dups.slice(1).reverse()) picked.splice(i, 1);
+      picked[dups[0]!] = { c, tokens };
+      count(c.document_id, 1);
       continue;
     }
-    perDoc.set(c.document_id, n + 1);
+    if (picked.length >= limit) continue;
+    count(c.document_id, 1);
     picked.push({ c, tokens });
-    if (picked.length >= limit) break;
   }
   return picked.map(({ c }, i) => ({
     index: i + 1,

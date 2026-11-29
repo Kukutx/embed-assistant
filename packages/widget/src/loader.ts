@@ -251,17 +251,18 @@ import {
       return false;
     }
   };
+  const rememberTeaser = () => {
+    try {
+      sessionStorage.setItem(teaserKey, "1");
+    } catch {
+      /* storage blocked: it may show again on the next page */
+    }
+  };
   function hideTeaser(remember: boolean) {
     clearTimeout(teaserTimer);
     teaser?.remove();
     teaser = null;
-    if (remember) {
-      try {
-        sessionStorage.setItem(teaserKey, "1");
-      } catch {
-        /* storage blocked: it may show again on the next page */
-      }
-    }
+    if (remember) rememberTeaser();
   }
   const DISMISS: Record<string, string> = { en: "Dismiss", it: "Chiudi", zh: "关闭", es: "Cerrar", fr: "Fermer", de: "Schließen", ja: "閉じる", pt: "Fechar" };
   function scheduleTeaser(text: string, delaySeconds: number, dark: boolean, lang: string) {
@@ -284,6 +285,8 @@ import {
       close.addEventListener("click", () => hideTeaser(true));
       teaser.append(body, close);
       root.appendChild(teaser);
+      // Shown once per session: it must not come back on every page the visitor opens.
+      rememberTeaser();
     }, Math.max(0, Math.min(120, delaySeconds)) * 1000);
   }
 
