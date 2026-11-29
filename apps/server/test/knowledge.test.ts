@@ -311,6 +311,22 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
     // Two syncs of one source at once: the second leaves it to the first.
     await Promise.all([ingestSource(s.ingest, tenantId, src.id), ingestSource(s.ingest, tenantId, src.id)]);
     expect([fullDeep, notModified]).toEqual([3, 2]);
+    // A live lease held by another worker blocks a sync; a lapsed one (a crashed worker) does not.
+    await sql`INSERT INTO source_sync_leases (source_id, holder, expires_at) VALUES (${src.id}, 'other', now() + interval '1 minute')`;
+    await ingestSource(s.ingest, tenantId, src.id);
+    expect([fullDeep, notModified]).toEqual([3, 2]);
+    await sql`UPDATE source_sync_leases SET expires_at = now() - interval '1 second' WHERE source_id = ${src.id}`;
+    await ingestSource(s.ingest, tenantId, src.id);
+    expect([fullDeep, notModified]).toEqual([3, 3]);
+    expect(await sql`SELECT 1 FROM source_sync_leases WHERE source_id = ${src.id}`).toHaveLength(0);
+    // The guard holds no connection during the run, so a pool of one connection still syncs.
+    const single = createSql(DB!, 1);
+    try {
+      await ingestSource({ ...s.ingest, sql: single }, tenantId, src.id);
+    } finally {
+      await single.end();
+    }
+    expect([fullDeep, notModified]).toEqual([3, 4]);
   });
 
   it("embeds unchanged documents again when an embedding model is added or changed", async () => {

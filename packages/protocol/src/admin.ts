@@ -254,7 +254,24 @@ export const Widget = z.object({
 export type Widget = z.infer<typeof Widget>;
 
 /** An http(s) link a visitor can open. */
-const WebUrl = z.string().trim().max(2048).regex(/^https?:\/\/\S+$/, "an http:// or https:// URL");
+const WebUrl = z
+  .string()
+  .trim()
+  .max(2048)
+  .regex(/^https?:\/\/\S+$/, "an http:// or https:// URL")
+  .refine(isWebUrl, "an http:// or https:// URL with a host name");
+
+/** The WHATWG URL parser, global in every runtime this package targets (browsers, Node); typed here since the package uses neither lib. */
+const WhatwgUrl = (globalThis as unknown as { URL: new (input: string) => { protocol: string; hostname: string } }).URL;
+
+function isWebUrl(value: string): boolean {
+  try {
+    const url = new WhatwgUrl(value);
+    return (url.protocol === "http:" || url.protocol === "https:") && url.hostname !== "";
+  } catch {
+    return false;
+  }
+}
 export const QuickLink = z.object({
   label: z.string().trim().min(1).max(60),
   url: WebUrl,

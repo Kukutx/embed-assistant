@@ -548,11 +548,12 @@ class App {
       const url = webUrl(theme.noticeUrl);
       const body = h("span", { class: "ea-notice-text", text: theme.notice });
       const notice = url
-        ? h("a", { class: "ea-notice", href: url, target: "_blank", rel: "noopener noreferrer", role: "note" }, body)
+        ? h("a", { class: "ea-notice", href: url, target: "_blank", rel: "noopener noreferrer" }, body)
         : h("div", { class: "ea-notice", role: "note" }, body);
       notice.insertAdjacentHTML("afterbegin", I.info);
       if (url) notice.insertAdjacentHTML("beforeend", I.external);
-      box.appendChild(notice);
+      // A link keeps its link role (screen readers list it with the other links); the note role goes on a wrapper.
+      box.appendChild(url ? h("div", { role: "note" }, notice) : notice);
     }
     box.appendChild(h("h2", { text: cfg?.assistant.greeting ?? "" }));
     const sugg = cfg?.assistant.suggestions ?? [];

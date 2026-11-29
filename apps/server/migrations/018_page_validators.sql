@@ -15,3 +15,11 @@ CREATE TABLE IF NOT EXISTS page_validators (
   updated_at    timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (source_id, url)
 );
+
+-- One sync per source at a time, across workers and processes: a sync claims its source with a
+-- lease it renews while it runs. A crashed worker's lease lapses, so the next sync can start.
+CREATE TABLE IF NOT EXISTS source_sync_leases (
+  source_id  text PRIMARY KEY REFERENCES knowledge_sources(id) ON DELETE CASCADE,
+  holder     text NOT NULL,
+  expires_at timestamptz NOT NULL
+);

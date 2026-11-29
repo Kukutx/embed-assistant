@@ -27,6 +27,9 @@ describe("protocol", () => {
     expect(WidgetInput.parse({ assistantId: "ast_1", name: "W" }).theme).toMatchObject({ notice: null, noticeUrl: null, links: [] });
     expect(theme({ links: [{ label: "x", url: "javascript:alert(1)" }] }).success).toBe(false);
     expect(theme({ noticeUrl: "data:text/html,hi" }).success).toBe(false);
+    expect(theme({ links: [{ label: "x", url: "https://#status" }] }).success).toBe(false);
+    expect(theme({ noticeUrl: "http://exa mple.com" }).success).toBe(false);
+    expect(theme({ noticeUrl: "https://status.example.com/incident?id=1#now" }).success).toBe(true);
     expect(theme({ links: Array.from({ length: 7 }, (_, i) => ({ label: `L${i}`, url: "https://x.example" })) }).success).toBe(false);
   });
 

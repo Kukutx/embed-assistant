@@ -594,10 +594,13 @@
 "Hint message": "Messaggio di invito",
 "Show hint after (seconds)": "Mostra l'invito dopo (secondi)",
 "Appears next to the button once per visit, e.g. \"Questions about your bill? Ask me.\" Closing it or opening the chat hides it.": "Compare accanto al pulsante una volta per visita, ad esempio \"Domande sulla bolletta? Chiedi a me.\" Sparisce quando viene chiuso o si apre la chat.",
-"Help center | https://help.example.com | Guides and answers": "Centro assistenza | https://assistenza.example.it | Guide e risposte",
 "Notice": "Avviso",
 "Notice link (optional)": "Link dell'avviso (facoltativo)",
 "Shown at the top of the start screen, e.g. a service outage or holiday opening hours.": "Compare in cima alla schermata iniziale, per esempio un disservizio o gli orari festivi.",
 "Links on the start screen": "Link nella schermata iniziale",
-"One per line: label | address | short description (optional). Up to 6, e.g. your help center, status page or contact form.": "Uno per riga: titolo | indirizzo | breve descrizione (facoltativa). Fino a 6, per esempio il centro assistenza, la pagina di stato o il modulo di contatto."
+"Add link": "Aggiungi link",
+"Address": "Indirizzo",
+"Short description (optional)": "Breve descrizione (facoltativa)",
+"Remove link": "Rimuovi link",
+"Up to 6, e.g. your help center, status page or contact form. Empty rows are ignored.": "Fino a 6, per esempio il centro assistenza, la pagina di stato o il modulo di contatto. Le righe vuote vengono ignorate."
 }

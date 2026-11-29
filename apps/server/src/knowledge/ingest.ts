@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { emitWebhook } from "../webhooks/webhooks.js";
 import type { Logger } from "pino";
 import type { Sql } from "../db/pool.js";
@@ -159,29 +160,53 @@ export async function embedStaleChunks(deps: Pick<IngestDeps, "sql" | "log" | "e
 /** A linked page that is gone (404, 410) or private (401, 403) is not part of the public site. */
 const SKIPPABLE_STATUS = new Set([401, 403, 404, 410]);
 
+/** How long a sync's claim on its source lasts unless renewed; a crashed worker's claim lapses after it. */
+const SYNC_LEASE_SECONDS = 300;
+const SYNC_LEASE_RENEW_MS = 60_000;
+
+/** Thrown when a sync could not renew its lease and another one may have taken the source over. */
+class SyncLeaseLost extends Error {}
+
 /**
- * One sync per source at a time, across workers and processes: a session-level advisory lock on a
- * reserved connection, held for the whole run. A sync that finds one running leaves it to finish.
+ * One sync per source at a time, across workers and processes. A sync claims its source with a lease
+ * row and renews it while it runs, so no database connection is held for the whole run (a pool of one
+ * connection keeps working). A sync that finds a live lease leaves the running one to finish.
  */
 export async function ingestSource(deps: IngestDeps, tenantId: string, sourceId: string): Promise<void> {
-  const conn = await deps.sql.reserve();
+  const holder = randomUUID();
+  const [claim] = await deps.sql<{ holder: string }[]>`
+    INSERT INTO source_sync_leases (source_id, holder, expires_at)
+    SELECT id, ${holder}, now() + ${SYNC_LEASE_SECONDS} * interval '1 second' FROM knowledge_sources WHERE id = ${sourceId}
+    ON CONFLICT (source_id) DO UPDATE SET holder = EXCLUDED.holder, expires_at = EXCLUDED.expires_at
+      WHERE source_sync_leases.expires_at < now()
+    RETURNING holder`;
+  if (!claim) {
+    deps.log.info({ sourceId }, "ingest: a sync of this source is already running (or the source is gone)");
+    return;
+  }
+  const lease = { lost: false };
+  const renew = setInterval(() => {
+    deps.sql`
+      UPDATE source_sync_leases SET expires_at = now() + ${SYNC_LEASE_SECONDS} * interval '1 second'
+      WHERE source_id = ${sourceId} AND holder = ${holder}`.then(
+      (r) => {
+        if (r.count === 0) lease.lost = true;
+      },
+      (err: unknown) => deps.log.warn({ sourceId, err: (err as Error).message }, "ingest: could not renew the sync lease"),
+    );
+  }, SYNC_LEASE_RENEW_MS);
+  renew.unref?.();
   try {
-    const [lock] = await conn<{ locked: boolean }[]>`SELECT pg_try_advisory_lock(hashtextextended(${`ingest:${sourceId}`}, 0)) AS locked`;
-    if (!lock?.locked) {
-      deps.log.info({ sourceId }, "ingest: a sync of this source is already running");
-      return;
-    }
-    try {
-      await ingestSourceLocked(deps, tenantId, sourceId);
-    } finally {
-      await conn`SELECT pg_advisory_unlock(hashtextextended(${`ingest:${sourceId}`}, 0))`;
-    }
+    await ingestSourceLocked(deps, tenantId, sourceId, () => {
+      if (lease.lost) throw new SyncLeaseLost("the sync lease lapsed; another sync may own this source now");
+    });
   } finally {
-    conn.release();
+    clearInterval(renew);
+    await deps.sql`DELETE FROM source_sync_leases WHERE source_id = ${sourceId} AND holder = ${holder}`.catch(() => {});
   }
 }
 
-async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: string): Promise<void> {
+async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: string, checkLease: () => void): Promise<void> {
   const source = await getSource(deps.sql, tenantId, sourceId);
   if (!source) return;
   if (source.type === "manual") {
@@ -199,6 +224,7 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
     const startUrl = source.type === "website" ? normalizeUrl(source.url!) : null;
     /** Fetch, extract and store one page; returns its links (for website crawls). */
     const visit = async (url: string): Promise<string[]> => {
+      checkLease(); // outside the per-page catch: a lost lease ends the run, it is not a page failure
       attempted++;
       try {
         const known = await knownPage(deps.sql, sourceId, url);
@@ -282,6 +308,11 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
     await setSourceStatus(deps.sql, tenantId, sourceId, "succeeded", failures ? `${failures} page(s) failed` : null);
     await emitWebhook(deps.sql, tenantId, "source.synced", { sourceId, status: "succeeded", pages: seen.size, failures, skipped }).catch(() => {});
   } catch (err) {
+    // The sync that took over reports the source's status; this one only stops.
+    if (err instanceof SyncLeaseLost) {
+      deps.log.warn({ sourceId }, `ingest: ${err.message}`);
+      return;
+    }
     await setSourceStatus(deps.sql, tenantId, sourceId, "failed", (err as Error).message.slice(0, 500));
     await emitWebhook(deps.sql, tenantId, "source.synced", { sourceId, status: "failed", error: (err as Error).message.slice(0, 500) }).catch(() => {});
     throw err;
