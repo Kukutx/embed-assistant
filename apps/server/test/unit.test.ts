@@ -9,6 +9,7 @@ import { queryTokens, searchTokens, stem, termMatches, toTsQuery } from "../src/
 import { decrypt, deriveKey, encrypt } from "../src/lib/crypto.js";
 import { ModelRegistry } from "../src/models/registry.js";
 import { ModelError, type ChatChunk, type ChatModel, type ChatRequest } from "../src/models/types.js";
+import { coversPassage } from "../src/knowledge/retrieve.js";
 import { knowledgeSearch } from "../src/runs/answer.js";
 import { buildSystemPrompt, buildUserTurn, extractCitations, trimHistory } from "../src/runs/prompt.js";
 
@@ -286,5 +287,20 @@ describe("follow-up knowledge searches", () => {
     const { fresh } = await search("is Via Roma still closed");
     expect(fresh.map((x) => x.documentId)).toEqual(["doc_fair"]);
     expect(sources.map((x) => x.documentId)).toEqual(["doc_article", "doc_fair"]);
+  });
+
+  it("still adds a fuller passage when only a shorter copy was provided", async () => {
+    const sources = [{ ...card, index: 1 }];
+    const fuller = { ...article, content: `${article.content} Residents can enter with a permit from the town hall, and deliveries are allowed before 8.` };
+    const { fresh } = await knowledgeSearch(sources, async () => [fuller])("Via Roma");
+    expect(fresh.map((x) => x.documentId)).toEqual(["doc_article"]);
+  });
+
+  it("uses the lower bar only for a card naming the other page", () => {
+    // Ten words each, six shared: 0.6 meets the card bar but not the ordinary one.
+    const page = { title: "Pool hours", heading: null, content: "alpha bravo charlie delta echo foxtrot golf hotel india juliet" };
+    const text = "alpha bravo charlie delta echo foxtrot kilo lima mike november";
+    expect(coversPassage(page, { title: "Home", heading: "News › Pool hours", content: text })).toBe(true);
+    expect(coversPassage(page, { title: "Home", heading: "News › Gym hours", content: text })).toBe(false);
   });
 });

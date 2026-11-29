@@ -213,13 +213,18 @@ function preferred(next: Copy, kept: Copy[]): boolean {
 }
 
 /**
- * Two passages from different documents carry the same text (see `nearDuplicate`), with the lower
- * bar when one is a card for the other's page. Used to keep follow-up searches from adding a copy
- * of a passage the model already has.
+ * `have` already carries the text of `next` (a passage from another document): nearly all of
+ * `next`'s words are in it, with the lower bar when `next` is a card for `have`'s page. Directional,
+ * so a fuller passage is not dropped because a shorter copy came first. Used to keep follow-up
+ * searches from adding a copy of a passage the model already has.
  */
-export function samePassage(a: Pick<Candidate, "title" | "heading" | "content">, b: Pick<Candidate, "title" | "heading" | "content">): boolean {
-  const card = isCardFor(a, b) || isCardFor(b, a);
-  return nearDuplicate(new Set(searchTokens(a.content)), new Set(searchTokens(b.content)), card ? CARD_CONTAINMENT : DUPLICATE_CONTAINMENT);
+export function coversPassage(have: Pick<Candidate, "title" | "heading" | "content">, next: Pick<Candidate, "title" | "heading" | "content">): boolean {
+  const n = new Set(searchTokens(next.content));
+  if (n.size < DUPLICATE_MIN_TOKENS) return false;
+  const h = new Set(searchTokens(have.content));
+  let shared = 0;
+  for (const t of n) if (h.has(t)) shared++;
+  return shared / n.size >= (isCardFor(next, have) ? CARD_CONTAINMENT : DUPLICATE_CONTAINMENT);
 }
 
 /** Reorder the best fused candidates with the reranker; on any failure keep the fused order. */
