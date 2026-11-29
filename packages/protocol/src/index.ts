@@ -99,6 +99,10 @@ export const PublicWidgetConfig = z.object({
     voice: z.boolean().optional(),
     /** Visitors can attach images (enabled on the widget and the assistant's model can see images). Absent before 1.0.12. */
     attachments: z.boolean().optional(),
+    /** Visitors can attach files (PDF, Word, text), read as text by the model. Absent before 1.0.29. */
+    files: z.boolean().optional(),
+    /** Home, Messages and Help tabs; the Help tab browses the knowledge as articles. Absent before 1.0.29. */
+    helpCenter: z.boolean().optional(),
   }),
   /** The assistant remembers signed-in users across conversations (they can review and erase it). */
   memory: z.boolean().optional(),
@@ -175,19 +179,32 @@ export const MessageRole = z.enum(["user", "assistant"]);
 export const MessageStatus = z.enum(["streaming", "complete", "failed", "cancelled"]);
 export const Feedback = z.enum(["up", "down"]);
 
-/** An image attached to a question (a screenshot, a photo of an error...). */
+/** Accepted image types (Claude, OpenAI and most vision models accept these). */
+export const ATTACHMENT_IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"] as const;
+/** Accepted file types: read as text on upload, so any language model can use them. */
+export const ATTACHMENT_FILE_TYPES = [
+  "application/pdf",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "text/plain",
+  "text/markdown",
+  "text/csv",
+] as const;
+
+/** An image (a screenshot, a photo of an error...) or a file (PDF, Word, text) attached to a question. */
 export const Attachment = z.object({
   id: Id,
-  mediaType: z.enum(["image/png", "image/jpeg", "image/gif", "image/webp"]),
+  mediaType: z.enum([...ATTACHMENT_IMAGE_TYPES, ...ATTACHMENT_FILE_TYPES]),
   name: z.string().nullable(),
   /** Bytes. */
   size: z.number().int().nonnegative(),
 });
 export type Attachment = z.infer<typeof Attachment>;
-/** Accepted image types (Claude, OpenAI and most vision models accept these). */
-export const ATTACHMENT_MEDIA_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"] as const;
-/** 3.75 MiB raw = 5 MiB base64, the strictest common provider limit (e.g. Claude on Bedrock). */
+/** Every accepted attachment type. */
+export const ATTACHMENT_MEDIA_TYPES = [...ATTACHMENT_IMAGE_TYPES, ...ATTACHMENT_FILE_TYPES] as const;
+/** Images: 3.75 MiB raw = 5 MiB base64, the strictest common provider limit (e.g. Claude on Bedrock). */
 export const ATTACHMENT_MAX_BYTES = 3 * 1024 * 1024 + 768 * 1024;
+/** Files (only their text reaches the model). */
+export const ATTACHMENT_FILE_MAX_BYTES = 10 * 1024 * 1024;
 export const ATTACHMENTS_PER_MESSAGE = 4;
 
 export const Message = z.object({
@@ -203,7 +220,7 @@ export const Message = z.object({
   suggestions: z.array(z.string()).optional(),
   /** Set when a person on the team wrote this assistant-side message (absent or null = the AI assistant). */
   author: z.object({ type: z.literal("human"), name: z.string() }).nullable().optional(),
-  /** Images the visitor attached to this question (user messages only). */
+  /** Images and files the visitor attached to this question (user messages only). */
   attachments: z.array(Attachment).optional(),
   createdAt: Timestamp,
 });
@@ -275,7 +292,7 @@ export const CreateRunRequest = z.object({
   context: PageContext.optional(),
   /** Tools the host page offers for this question (ignored unless the assistant allows page tools). */
   clientTools: z.array(ClientToolDef).max(20).optional(),
-  /** Images uploaded with POST /v1/conversations/{id}/attachments, sent with this question. */
+  /** Images and files uploaded with POST /v1/conversations/{id}/attachments, sent with this question. */
   attachmentIds: z.array(Id).max(ATTACHMENTS_PER_MESSAGE).optional(),
   /** Client-generated key; resubmitting the same key returns the same run. */
   idempotencyKey: z
@@ -297,6 +314,47 @@ export const SearchResponse = z.object({
   results: z.array(Citation),
 });
 export type SearchResponse = z.infer<typeof SearchResponse>;
+
+// ---------------------------------------------------------------------------
+// Help center (the knowledge as articles a visitor can browse)
+// ---------------------------------------------------------------------------
+
+/** One knowledge source the visitor may read, shown as a group of articles. */
+export const HelpCollection = z.object({
+  id: Id,
+  name: z.string(),
+  articleCount: z.number().int().nonnegative(),
+});
+export type HelpCollection = z.infer<typeof HelpCollection>;
+
+export const HelpCollectionList = z.object({ items: z.array(HelpCollection) });
+export type HelpCollectionList = z.infer<typeof HelpCollectionList>;
+
+export const HelpArticleSummary = z.object({
+  id: Id,
+  collectionId: Id,
+  title: z.string(),
+  /** The original page, when the article came from a website. */
+  url: z.string().nullable(),
+  /** When the article was last updated (or published), ISO 8601, if it says. */
+  date: z.string().nullable(),
+  /** The start of the article, or the passage that matched a search. */
+  snippet: z.string(),
+});
+export type HelpArticleSummary = z.infer<typeof HelpArticleSummary>;
+
+export const HelpArticleList = z.object({
+  items: z.array(HelpArticleSummary),
+  /** Pass as `cursor` for the next page (browsing only; a search returns the best matches at once). */
+  nextCursor: z.string().nullable(),
+});
+export type HelpArticleList = z.infer<typeof HelpArticleList>;
+
+export const HelpArticle = HelpArticleSummary.extend({
+  /** The article as markdown (headings, paragraphs, lists). */
+  content: z.string(),
+});
+export type HelpArticle = z.infer<typeof HelpArticle>;
 
 export const RunStatus = z.enum(["queued", "running", "completed", "failed", "cancelled"]);
 export type RunStatus = z.infer<typeof RunStatus>;

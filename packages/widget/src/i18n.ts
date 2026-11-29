@@ -63,6 +63,27 @@ export interface Strings {
   imageQuestion: string;
   imageUnsupported: string;
   tooManyImages: string;
+  /** "+" button when files can be attached too. */
+  attachFile: string;
+  removeFile: string;
+  fileQuestion: string;
+  fileUnsupported: string;
+  fileTooLarge: string;
+  tooManyFiles: string;
+  /** Bottom tabs (help center layout). */
+  tabHome: string;
+  tabMessages: string;
+  tabHelp: string;
+  searchHelp: string;
+  askQuestion: string;
+  continueChat: string;
+  /** `{n}` is replaced with the number of articles. */
+  articleCount: string;
+  oneArticle: string;
+  noArticles: string;
+  showMore: string;
+  openOriginal: string;
+  stillNeedHelp: string;
 }
 
 const en: Strings = {
@@ -126,6 +147,24 @@ const en: Strings = {
   imageQuestion: "Can you help me with this image?",
   imageUnsupported: "This file cannot be attached. Use a PNG, JPEG, GIF or WebP image.",
   tooManyImages: "You can attach up to {n} images per question.",
+  attachFile: "Add photos and files",
+  removeFile: "Remove file",
+  fileQuestion: "Can you help me with this file?",
+  fileUnsupported: "This type of file cannot be attached here.",
+  fileTooLarge: "This file is larger than 10 MB.",
+  tooManyFiles: "You can attach up to {n} files per question.",
+  tabHome: "Home",
+  tabMessages: "Messages",
+  tabHelp: "Help",
+  searchHelp: "Search for help",
+  askQuestion: "Ask a question",
+  continueChat: "Continue the conversation",
+  articleCount: "{n} articles",
+  oneArticle: "1 article",
+  noArticles: "No articles found.",
+  showMore: "Show more",
+  openOriginal: "Open the original page",
+  stillNeedHelp: "Still need help?",
 };
 
 const zh: Strings = {
@@ -189,6 +228,24 @@ const zh: Strings = {
   imageQuestion: "可以帮我看看这张图片吗？",
   imageUnsupported: "无法添加此文件，请使用 PNG、JPEG、GIF 或 WebP 图片。",
   tooManyImages: "每个问题最多可添加 {n} 张图片。",
+  attachFile: "添加图片和文件",
+  removeFile: "移除文件",
+  fileQuestion: "可以帮我看看这个文件吗？",
+  fileUnsupported: "这里不能添加这种类型的文件。",
+  fileTooLarge: "文件超过 10 MB。",
+  tooManyFiles: "每个问题最多可添加 {n} 个文件。",
+  tabHome: "首页",
+  tabMessages: "消息",
+  tabHelp: "帮助",
+  searchHelp: "搜索帮助内容",
+  askQuestion: "提个问题",
+  continueChat: "继续对话",
+  articleCount: "{n} 篇文章",
+  oneArticle: "1 篇文章",
+  noArticles: "没有找到文章。",
+  showMore: "显示更多",
+  openOriginal: "打开原网页",
+  stillNeedHelp: "还需要帮助？",
 };
 
 const it: Strings = {
@@ -252,6 +309,24 @@ const it: Strings = {
   imageQuestion: "Puoi aiutarmi con questa immagine?",
   imageUnsupported: "Questo file non può essere allegato. Usa un'immagine PNG, JPEG, GIF o WebP.",
   tooManyImages: "Puoi allegare fino a {n} immagini per domanda.",
+  attachFile: "Aggiungi foto e file",
+  removeFile: "Rimuovi file",
+  fileQuestion: "Puoi aiutarmi con questo file?",
+  fileUnsupported: "Questo tipo di file non si può allegare qui.",
+  fileTooLarge: "Il file supera i 10 MB.",
+  tooManyFiles: "Puoi allegare fino a {n} file per domanda.",
+  tabHome: "Home",
+  tabMessages: "Messaggi",
+  tabHelp: "Aiuto",
+  searchHelp: "Cerca nella guida",
+  askQuestion: "Fai una domanda",
+  continueChat: "Continua la conversazione",
+  articleCount: "{n} articoli",
+  oneArticle: "1 articolo",
+  noArticles: "Nessun articolo trovato.",
+  showMore: "Mostra altri",
+  openOriginal: "Apri la pagina originale",
+  stillNeedHelp: "Serve ancora aiuto?",
 };
 
 const es: Strings = {
@@ -315,6 +390,24 @@ const es: Strings = {
   imageQuestion: "¿Puedes ayudarme con esta imagen?",
   imageUnsupported: "No se puede adjuntar este archivo. Usa una imagen PNG, JPEG, GIF o WebP.",
   tooManyImages: "Puedes adjuntar hasta {n} imágenes por pregunta.",
+  attachFile: "Añadir fotos y archivos",
+  removeFile: "Quitar archivo",
+  fileQuestion: "¿Puedes ayudarme con este archivo?",
+  fileUnsupported: "Este tipo de archivo no se puede adjuntar aquí.",
+  fileTooLarge: "El archivo supera los 10 MB.",
+  tooManyFiles: "Puedes adjuntar hasta {n} archivos por pregunta.",
+  tabHome: "Inicio",
+  tabMessages: "Mensajes",
+  tabHelp: "Ayuda",
+  searchHelp: "Buscar en la ayuda",
+  askQuestion: "Hacer una pregunta",
+  continueChat: "Continuar la conversación",
+  articleCount: "{n} artículos",
+  oneArticle: "1 artículo",
+  noArticles: "No se encontraron artículos.",
+  showMore: "Mostrar más",
+  openOriginal: "Abrir la página original",
+  stillNeedHelp: "¿Sigues necesitando ayuda?",
 };
 
 const fr: Strings = {
@@ -378,6 +471,24 @@ const fr: Strings = {
   imageQuestion: "Peux-tu m’aider avec cette image ?",
   imageUnsupported: "Ce fichier ne peut pas être joint. Utilisez une image PNG, JPEG, GIF ou WebP.",
   tooManyImages: "Vous pouvez joindre jusqu’à {n} images par question.",
+  attachFile: "Ajouter des photos et des fichiers",
+  removeFile: "Retirer le fichier",
+  fileQuestion: "Peux-tu m’aider avec ce fichier ?",
+  fileUnsupported: "Ce type de fichier ne peut pas être joint ici.",
+  fileTooLarge: "Ce fichier dépasse 10 Mo.",
+  tooManyFiles: "Vous pouvez joindre jusqu’à {n} fichiers par question.",
+  tabHome: "Accueil",
+  tabMessages: "Messages",
+  tabHelp: "Aide",
+  searchHelp: "Rechercher dans l’aide",
+  askQuestion: "Poser une question",
+  continueChat: "Reprendre la conversation",
+  articleCount: "{n} articles",
+  oneArticle: "1 article",
+  noArticles: "Aucun article trouvé.",
+  showMore: "Afficher plus",
+  openOriginal: "Ouvrir la page d’origine",
+  stillNeedHelp: "Besoin d’aide supplémentaire ?",
 };
 
 const de: Strings = {
@@ -441,6 +552,24 @@ const de: Strings = {
   imageQuestion: "Kannst du mir mit diesem Bild helfen?",
   imageUnsupported: "Diese Datei kann nicht angehängt werden. Verwende ein PNG-, JPEG-, GIF- oder WebP-Bild.",
   tooManyImages: "Du kannst bis zu {n} Bilder pro Frage anhängen.",
+  attachFile: "Fotos und Dateien hinzufügen",
+  removeFile: "Datei entfernen",
+  fileQuestion: "Kannst du mir mit dieser Datei helfen?",
+  fileUnsupported: "Dieser Dateityp kann hier nicht angehängt werden.",
+  fileTooLarge: "Die Datei ist größer als 10 MB.",
+  tooManyFiles: "Du kannst bis zu {n} Dateien pro Frage anhängen.",
+  tabHome: "Start",
+  tabMessages: "Nachrichten",
+  tabHelp: "Hilfe",
+  searchHelp: "Hilfe durchsuchen",
+  askQuestion: "Frage stellen",
+  continueChat: "Unterhaltung fortsetzen",
+  articleCount: "{n} Artikel",
+  oneArticle: "1 Artikel",
+  noArticles: "Keine Artikel gefunden.",
+  showMore: "Mehr anzeigen",
+  openOriginal: "Originalseite öffnen",
+  stillNeedHelp: "Brauchst du noch Hilfe?",
 };
 
 const ja: Strings = {
@@ -504,6 +633,24 @@ const ja: Strings = {
   imageQuestion: "この画像について教えてもらえますか？",
   imageUnsupported: "このファイルは添付できません。PNG、JPEG、GIF、WebP の画像を使ってください。",
   tooManyImages: "1 つの質問に添付できる画像は {n} 枚までです。",
+  attachFile: "写真とファイルを追加",
+  removeFile: "ファイルを削除",
+  fileQuestion: "このファイルについて教えてもらえますか？",
+  fileUnsupported: "この種類のファイルはここでは添付できません。",
+  fileTooLarge: "ファイルが 10 MB を超えています。",
+  tooManyFiles: "1 つの質問に添付できるファイルは {n} 個までです。",
+  tabHome: "ホーム",
+  tabMessages: "メッセージ",
+  tabHelp: "ヘルプ",
+  searchHelp: "ヘルプを検索",
+  askQuestion: "質問する",
+  continueChat: "会話を続ける",
+  articleCount: "{n} 件の記事",
+  oneArticle: "1 件の記事",
+  noArticles: "記事が見つかりません。",
+  showMore: "さらに表示",
+  openOriginal: "元のページを開く",
+  stillNeedHelp: "まだお困りですか？",
 };
 
 const pt: Strings = {
@@ -567,6 +714,24 @@ const pt: Strings = {
   imageQuestion: "Pode me ajudar com esta imagem?",
   imageUnsupported: "Não é possível anexar este arquivo. Use uma imagem PNG, JPEG, GIF ou WebP.",
   tooManyImages: "Você pode anexar até {n} imagens por pergunta.",
+  attachFile: "Adicionar fotos e arquivos",
+  removeFile: "Remover arquivo",
+  fileQuestion: "Pode me ajudar com este arquivo?",
+  fileUnsupported: "Este tipo de arquivo não pode ser anexado aqui.",
+  fileTooLarge: "O arquivo tem mais de 10 MB.",
+  tooManyFiles: "Você pode anexar até {n} arquivos por pergunta.",
+  tabHome: "Início",
+  tabMessages: "Mensagens",
+  tabHelp: "Ajuda",
+  searchHelp: "Pesquisar na ajuda",
+  askQuestion: "Fazer uma pergunta",
+  continueChat: "Continuar a conversa",
+  articleCount: "{n} artigos",
+  oneArticle: "1 artigo",
+  noArticles: "Nenhum artigo encontrado.",
+  showMore: "Mostrar mais",
+  openOriginal: "Abrir a página original",
+  stillNeedHelp: "Ainda precisa de ajuda?",
 };
 
 const TABLE: Record<string, Strings> = { en, zh, it, es, fr, de, ja, pt };

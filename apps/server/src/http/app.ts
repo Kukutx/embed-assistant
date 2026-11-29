@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { ATTACHMENT_MAX_BYTES, ErrorCode, type ErrorBody } from "@embed-assistant/protocol";
+import { ATTACHMENT_FILE_MAX_BYTES, ATTACHMENT_MAX_BYTES, ErrorCode, type ErrorBody } from "@embed-assistant/protocol";
 import { auditTrail } from "../lib/audit.js";
 import { ApiError } from "../lib/errors.js";
 import type { AppEnv, Services } from "./env.js";
@@ -18,6 +18,7 @@ import { mcpRoutes } from "../mcp/server.js";
 import { adminMcpRoutes } from "./routes/adminMcp.js";
 import { chatRoutes } from "./routes/chat.js";
 import { memoryRoutes } from "./routes/memory.js";
+import { helpRoutes } from "./routes/help.js";
 import { searchRoutes } from "./routes/search.js";
 import { playbookRoutes } from "./routes/playbooks.js";
 import { opsRoutes } from "./routes/ops.js";
@@ -79,15 +80,15 @@ export function createApp(s: Services): Hono<AppEnv> {
   app.use("/v1/admin/*", (c, next) => (/^\/v1\/admin\/sources\/[^/]+\/files$/.test(c.req.path) ? uploadLimit(c, next) : adminLimit(c, next)));
   app.use("/mcp", bodyLimit({ maxSize: 256 * 1024, onError: tooLarge }));
   app.use("/auth/*", bodyLimit({ maxSize: 16 * 1024, onError: tooLarge }));
-  // Visitor image uploads are the only large public bodies.
-  const attachmentLimit = bodyLimit({ maxSize: ATTACHMENT_MAX_BYTES + 1024, onError: tooLarge });
+  // Visitor uploads (images and files) are the only large public bodies.
+  const attachmentLimit = bodyLimit({ maxSize: Math.max(ATTACHMENT_MAX_BYTES, ATTACHMENT_FILE_MAX_BYTES) + 1024, onError: tooLarge });
   app.use("/v1/*", async (c, next) => {
     if (c.req.path.startsWith("/v1/admin/") || c.req.path.startsWith("/v1/platform/")) return next();
     if (c.req.method === "POST" && /^\/v1\/conversations\/[^/]+\/attachments$/.test(c.req.path)) return attachmentLimit(c, next);
     return publicBodyLimit(c, next);
   });
   const chatAuth = sessionAuth(s, widgets);
-  for (const p of ["/v1/conversations/*", "/v1/runs/*", "/v1/messages/*", "/v1/memories/*", "/v1/search"]) {
+  for (const p of ["/v1/conversations/*", "/v1/runs/*", "/v1/messages/*", "/v1/memories/*", "/v1/search", "/v1/help/*"]) {
     app.use(p, async (c, next) => (c.req.method === "OPTIONS" ? next() : chatAuth(c, next)));
   }
   app.use("/v1/platform/*", bodyLimit({ maxSize: 64 * 1024, onError: tooLarge }));
@@ -100,6 +101,7 @@ export function createApp(s: Services): Hono<AppEnv> {
   chatRoutes(app, s);
   memoryRoutes(app, s);
   searchRoutes(app, s);
+  helpRoutes(app, s);
   adminRoutes(app, s, widgets);
   adminAgentRoutes(app, s);
   adminMcpRoutes(app, s);

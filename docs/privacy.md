@@ -15,9 +15,9 @@ written to local disk besides logs and backups.
 | Data | Contents | Personal data |
 | --- | --- | --- |
 | Conversations and messages | Questions, answers, citations, tool calls, feedback and comments, handoff reason and summary, page context (URL, title, locale, the browser time zone, attributes the site passes) | Whatever visitors type; the subject id (`anon:<random>` or `user:<your id>`) |
-| Images | Images visitors attach (when a widget allows it) | Whatever the image shows |
+| Attachments | Images and files (PDF, Word, text) visitors attach when a widget allows it, and the text read from the files | Whatever the image or file contains |
 | Long-term memory | Short facts about signed-in users (off by default) | Yes, by design; visible to and erasable by the user |
-| Searches | Text of `POST /v1/search` queries and result counts, for Insights | Query text only; no subject id |
+| Searches | Text of `POST /v1/search` and help center search queries and result counts, for Insights | Query text only; no subject id |
 | Topic reports | Groups of similar questions with a few example questions | Example question text |
 | Knowledge | Documents, passages and their vectors | Only what your sources contain |
 | Console users and audit log | Name, e-mail, role, sign-ins; admin changes with IP, user agent and a redacted request body | Staff data |
@@ -26,7 +26,7 @@ written to local disk besides logs and backups.
 **Masking.** With *Redact personal data* on (per assistant), e-mail addresses,
 phone numbers, card numbers (Luhn-checked) and IBANs (mod-97) are replaced
 before a question, feedback comment, search or memory is stored. It is pattern
-based: a safety net, not a guarantee. Images are not masked.
+based: a safety net, not a guarantee. Images and attached files are not masked.
 
 **Encryption.** Secrets (provider keys, tool and webhook secrets) are encrypted
 with AES-256-GCM; admin keys are stored as hashes. Conversation text is not
@@ -48,7 +48,7 @@ Data leaves the server only to the services you configure.
 
 | Recipient | What it receives | When |
 | --- | --- | --- |
-| Model providers (Anthropic, or any OpenAI-compatible API: OpenAI, Azure OpenAI, OpenRouter, a local model) | Assistant instructions, the conversation, retrieved passages, page context, the current date and time, attached images, tool results, memory facts | Every answer; questions to the fast model for guardrails and query rewriting when those are on; questions to group them into topics when Insights topics run |
+| Model providers (Anthropic, or any OpenAI-compatible API: OpenAI, Azure OpenAI, OpenRouter, a local model) | Assistant instructions, the conversation, retrieved passages, page context, the current date and time, attached images and the text of attached files, tool results, memory facts | Every answer; questions to the fast model for guardrails and query rewriting when those are on; questions to group them into topics when Insights topics run |
 | Embeddings provider (`EMBEDDINGS_*`) | Knowledge passages; visitor questions and searches | Indexing and each search. With `LOCAL_EMBEDDINGS=1` the model runs on the same server and nothing leaves it |
 | Reranker (`RERANK_*`) | The question and candidate passages | Each search, when configured |
 | Your HTTP actions and MCP servers | The arguments the model fills in for a tool call | When the assistant calls that tool |
@@ -71,10 +71,10 @@ they are separate, and the backup storage.
 
 | Data | Kept |
 | --- | --- |
-| Conversations, messages, images, live events | The tenant's *retention days* (`PATCH /v1/admin/settings` `retentionDays`, or *Settings* in the console), else `DEFAULT_RETENTION_DAYS`; `0` keeps them. Counted from the last message |
+| Conversations, messages, attachments, live events | The tenant's *retention days* (`PATCH /v1/admin/settings` `retentionDays`, or *Settings* in the console), else `DEFAULT_RETENTION_DAYS`; `0` keeps them. Counted from the last message |
 | Long-term memory | The same period, counted from the fact's last use |
 | Searches and topic reports | The same period |
-| Images uploaded but never sent | 24 hours |
+| Attachments uploaded but never sent | 24 hours |
 | Audit log | `AUDIT_RETENTION_DAYS` (default 400) |
 | Rate-limit counters | 2 days |
 | Finished background jobs | 30 days |
@@ -88,7 +88,7 @@ from the database stays in backups until those expire.
 | Request | How |
 | --- | --- |
 | Access or portability (Art. 15, 20) | `GET /v1/admin/conversations/export?subjectId=user:123` returns every conversation of that subject as NDJSON; `GET /v1/admin/subjects/{subjectId}/memories` returns what assistants remember. Signed-in users can see their memory in the widget |
-| Erasure (Art. 17) | `DELETE /v1/admin/subjects/{subjectId}` deletes all their conversations (with messages, images and events) and memories. Visitors can delete a conversation themselves in the widget, and users can erase their memory |
+| Erasure (Art. 17) | `DELETE /v1/admin/subjects/{subjectId}` deletes all their conversations (with messages, attachments and events) and memories. Visitors can delete a conversation themselves in the widget, and users can erase their memory |
 | Rectification (Art. 16) | Users correct a remembered fact by telling the assistant, or delete it; conversation history is a record and is not edited |
 | Objection or restriction | Delete the subject's data, or stop sending their identity token so they chat anonymously |
 

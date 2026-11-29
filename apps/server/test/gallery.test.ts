@@ -109,10 +109,14 @@ describe.skipIf(!DB)("demo gallery", () => {
     const cases = DEMO_SITES.reduce((n, x) => n + x.evals.length, 0);
     expect(counts).toEqual({ a: String(DEMO_SITES.length), w: String(DEMO_SITES.length), e: String(DEMO_SITES.length), c: String(cases) });
 
-    const [widget] = await sql<{ theme: { accentColor: string; teaser: string }; daily_token_budget: number }[]>`SELECT theme, daily_token_budget FROM widgets WHERE id = ${first[1]!.widgetId}`;
+    const [widget] = await sql<{ theme: { accentColor: string; teaser: string }; features: { helpCenter: boolean; attachments: boolean }; daily_token_budget: number }[]>`SELECT theme, features, daily_token_budget FROM widgets WHERE id = ${first[1]!.widgetId}`;
     expect(widget!.theme.accentColor).toBe(DEMO_SITES[1]!.accent);
     expect(widget!.theme.teaser).toBe(TEMPLATES.find((t) => t.id === DEMO_SITES[1]!.template)!.text.en.teaser);
     expect(widget!.daily_token_budget).toBe(1000);
+    // Each widget takes the layout its template suggests (help center tabs, attachments).
+    const def = TEMPLATES.find((t) => t.id === DEMO_SITES[1]!.template)!;
+    expect(widget!.features).toMatchObject(def.widget);
+    expect(new Set(TEMPLATES.map((t) => t.widget.helpCenter))).toEqual(new Set([true, false]));
 
     // An operator's assistant with the same name and source is never taken over.
     await sql`UPDATE assistant_versions SET created_by = 'someone' WHERE assistant_id = ${first[2]!.assistantId}`;

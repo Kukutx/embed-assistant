@@ -34,6 +34,7 @@ export const STYLES = /* css */ `
 .ea-panel.ea-inline,.ea-panel.ea-inline.ea-open{position:relative;inset:auto;width:100%;height:100%;min-height:360px;
   border-radius:var(--ea-radius);border:1px solid var(--ea-border);box-shadow:none;transform:none;transition:none}
 @media (prefers-reduced-motion:reduce){.ea-panel{transition:none}}
+.ea-panel [hidden]{display:none!important}
 .ea-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 
 /* header */
@@ -193,6 +194,56 @@ a.ea-source:hover{background:var(--ea-surface-2)}
 .ea-followup{align-self:flex-start;max-width:100%;text-align:left;font:inherit;font-size:13.5px;color:var(--ea-fg);background:var(--ea-bg);border:1px solid var(--ea-border);border-radius:10px;padding:6px 12px;cursor:pointer}
 .ea-followup:hover{background:var(--ea-surface-2);border-color:var(--ea-faint)}
 .ea-banner{margin:8px 16px 0;padding:8px 12px;border-radius:10px;background:var(--ea-surface);color:var(--ea-muted);font-size:13px}
+/* help center tabs (Home, Messages, Help) */
+.ea-tabs{display:flex;flex:none;border-top:1px solid var(--ea-border);padding:4px 8px calc(4px + env(safe-area-inset-bottom,0px));background:var(--ea-bg)}
+.ea-tab{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;padding:7px 4px 5px;border:0;background:none;border-radius:10px;cursor:pointer;
+  color:var(--ea-muted);font:inherit;font-size:12px;font-weight:500;line-height:1.2}
+@media (hover:hover){.ea-tab:hover{background:var(--ea-surface-2);color:var(--ea-fg)}}
+.ea-tab[aria-current=page]{color:var(--ea-accent-link);font-weight:650}
+.ea-ask{display:flex;align-items:center;gap:12px;width:100%;text-align:left;font:inherit;color:var(--ea-fg);background:var(--ea-bg);
+  border:1px solid var(--ea-border);border-radius:14px;padding:12px 12px 12px 16px;cursor:pointer;box-shadow:0 1px 2px rgba(16,24,40,.05)}
+.ea-ask:hover{border-color:var(--ea-faint);background:var(--ea-surface-2)}
+.ea-ask-text{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.ea-ask-text b{font-weight:600}
+.ea-ask-text span{color:var(--ea-muted);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ea-ask-go{flex:none;width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:var(--ea-accent);color:var(--ea-accent-text)}
+.ea-search{display:flex;align-items:center;gap:8px;height:42px;padding:0 12px;border:1px solid var(--ea-border);border-radius:12px;background:var(--ea-surface-2);color:var(--ea-faint)}
+.ea-search:focus-within{border-color:var(--ea-faint);background:var(--ea-bg)}
+.ea-search svg{flex:none}
+.ea-search-input{flex:1;min-width:0;border:0;outline:0;background:transparent;color:var(--ea-fg);font:inherit;padding:0;margin:0;height:100%}
+.ea-search-input::placeholder{color:var(--ea-faint)}
+.ea-search-input:focus-visible{outline:none}
+.ea-help{display:flex;flex-direction:column;gap:10px}
+.ea-help-list{display:flex;flex-direction:column}
+.ea-help-row{display:flex;align-items:center;gap:10px;width:100%;text-align:left;font:inherit;color:var(--ea-fg);background:none;border:0;
+  border-bottom:1px solid var(--ea-border);padding:12px 6px;cursor:pointer}
+.ea-help-row:last-child{border-bottom:0}
+.ea-help-row:hover{background:var(--ea-surface-2)}
+.ea-help-row svg{flex:none;color:var(--ea-faint)}
+.ea-help-row-text{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.ea-help-row-text b{font-weight:600}
+.ea-help-row-text span{color:var(--ea-muted);font-size:13px;line-height:1.4}
+.ea-help-snippet{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.ea-more{align-self:center;margin-top:10px}
+.ea-loading{justify-content:center;padding:28px 0}
+.ea-article{padding:4px 4px 12px}
+.ea-article h2{margin:0 0 4px;font-size:20px;line-height:1.3;font-weight:650;letter-spacing:-.01em}
+.ea-article h2:focus{outline:none}
+.ea-article-date{color:var(--ea-faint);font-size:12.5px;margin-bottom:12px}
+.ea-article .ea-content{margin-top:10px}
+.ea-article .ea-link-card{margin-top:16px}
+.ea-article-ask{margin-top:20px;padding-top:16px;border-top:1px solid var(--ea-border);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;color:var(--ea-muted)}
+.ea-history-new{width:100%;margin-bottom:10px;padding:9px 14px}
+/* files in the tray and on messages */
+.ea-tray-item.ea-tray-file{width:auto;max-width:240px;display:flex;align-items:center;padding:0 32px 0 8px;background:var(--ea-bg)}
+.ea-file{display:flex;max-width:260px;text-align:left;font:inherit;color:var(--ea-fg);background:var(--ea-bg);border:1px solid var(--ea-border);border-radius:12px;padding:8px 12px 8px 8px;cursor:pointer}
+.ea-file:hover{background:var(--ea-surface-2)}
+.ea-file-label{display:flex;align-items:center;gap:10px;min-width:0}
+.ea-file-icon{flex:none;width:34px;height:34px;border-radius:9px;display:grid;place-items:center;background:var(--ea-accent);color:var(--ea-accent-text)}
+.ea-file-icon svg{width:18px;height:18px}
+.ea-file-text{min-width:0;display:flex;flex-direction:column;line-height:1.3}
+.ea-file-text b{font-size:13.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ea-file-text small{font-size:12px;color:var(--ea-faint)}
 /* Windows high-contrast and other forced-colour modes: keep shapes and focus visible. */
-@media (forced-colors: active){.ea-panel,.ea-composer,.ea-suggestion,.ea-followup,.ea-notice,.ea-link-card,.ea-msg-user .ea-bubble{border:1px solid CanvasText}.ea-send{border:1px solid ButtonText;forced-color-adjust:none;background:ButtonText;color:ButtonFace}.ea-composer:focus-within{outline:2px solid Highlight}}
+@media (forced-colors: active){.ea-panel,.ea-composer,.ea-suggestion,.ea-followup,.ea-notice,.ea-link-card,.ea-ask,.ea-search,.ea-file,.ea-msg-user .ea-bubble{border:1px solid CanvasText}.ea-tab[aria-current=page]{outline:2px solid Highlight}.ea-send{border:1px solid ButtonText;forced-color-adjust:none;background:ButtonText;color:ButtonFace}.ea-composer:focus-within{outline:2px solid Highlight}}
 `;

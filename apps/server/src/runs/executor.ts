@@ -16,7 +16,7 @@ import { auxAlias, contextualQuery, suggestFollowUps } from "./assist.js";
 import { knowledgeSearch } from "./answer.js";
 import { AnswerWatch, checkQuestion, TermMatcher, type GuardrailVerdict } from "./guardrails.js";
 import { listMemories, memorySession, touchMemories } from "../memory/memories.js";
-import { loadImages } from "../attachments/attachments.js";
+import { isImage, loadFileTexts, loadImages } from "../attachments/attachments.js";
 import { listPlaybooks, openPlaybook, PLAYBOOK_TOOL, playbookToolDef } from "../playbooks/playbooks.js";
 import { requestHandoff } from "./handoff.js";
 import { answerTimeZone, buildSystemPrompt, buildUserTurn, extractCitations, toCitation, trimHistory } from "./prompt.js";
@@ -74,6 +74,16 @@ const REFUSAL_TEXT = "Sorry, I can't help with that request.";
  * Executes runs in-process. Each run has exactly one writer (this executor),
  * so event sequence numbers are assigned locally without contention.
  */
+/** What a past question carried, for the history: images are not sent again; files are in <user_files>. */
+function attachedNote(atts: { mediaType: string; name: string | null }[]): string {
+  const images = atts.filter((a) => isImage(a.mediaType)).length;
+  const files = atts.filter((a) => !isImage(a.mediaType)).map((a) => `"${(a.name ?? "file").replace(/"/g, "'")}"`);
+  return (
+    (images ? `\n\n[The user attached ${images} image(s) to this message; they are no longer visible.]` : "") +
+    (files.length ? `\n\n[The user attached ${files.join(", ")} to this message; the text is in <user_files> while it fits.]` : "")
+  );
+}
+
 export class RunExecutor {
   private readonly active = new Map<string, AbortController>();
 
@@ -238,13 +248,13 @@ export class RunExecutor {
       await sql`UPDATE runs SET status = 'running', started_at = now(), heartbeat_at = now() WHERE id = ${job.runId}`;
       await emit(job.runId, ++seq, "run.started", { modelAlias: a.model_alias });
 
-      const historyRows = await sql<{ role: "user" | "assistant"; content: string }[]>`
-        SELECT role, CASE WHEN author_name IS NOT NULL THEN '[' || author_name || ', a person on the support team, wrote:] ' || content ELSE content END
-          || CASE WHEN jsonb_array_length(attachments) > 0 THEN E'\n\n[The user attached ' || jsonb_array_length(attachments) || ' image(s) to this message; they are no longer visible.]' ELSE '' END AS content
+      const historyRows = await sql<{ role: "user" | "assistant"; content: string; attachments: { mediaType: string; name: string | null }[] }[]>`
+        SELECT role, CASE WHEN author_name IS NOT NULL THEN '[' || author_name || ', a person on the support team, wrote:] ' || content ELSE content END AS content,
+          attachments
         FROM messages
         WHERE conversation_id = ${job.conversationId} AND id <> ${job.userMessage.id} AND status = 'complete'
         ORDER BY created_at DESC, id DESC LIMIT 40`;
-      const history = trimHistory(historyRows.reverse());
+      const history = trimHistory(historyRows.reverse().map((r) => ({ role: r.role, content: r.content + attachedNote(r.attachments ?? []) })));
       const aux = auxAlias(this.models, a.model_alias);
 
       // Guardrails: the term list is checked locally; the classifier runs in parallel with retrieval.
@@ -267,9 +277,14 @@ export class RunExecutor {
               })
           : null;
       // Images attached to this question, loaded while retrieval runs.
-      const attached = job.userMessage.attachments ?? [];
+      const attached = (job.userMessage.attachments ?? []).filter((x) => isImage(x.mediaType));
       const imagesLoad = attached.length ? loadImages(sql, job.tenantId, job.userMessage.id, attached.map((x) => x.id)) : null;
       imagesLoad?.catch(() => {}); // awaited below; this only avoids an unhandled rejection if the question is refused first
+      // Text of the files shared in this conversation, so later questions can still refer to them.
+      const filesLoad = loadFileTexts(sql, job.tenantId, job.conversationId, job.userMessage.id).catch((err: unknown) => {
+        this.log.warn({ err, runId: job.runId }, "could not load attached files");
+        return [];
+      });
       // Long-term memory (signed-in users only), loaded while retrieval runs.
       const memoryRows =
         a.memory && job.subject.kind === "user" && this.models.hasLanguageModel(a.model_alias)
@@ -368,6 +383,7 @@ export class RunExecutor {
             context: job.context,
             memory,
             images: attached.length,
+            files: blocked ? undefined : await filesLoad,
             now: { date: new Date(), timeZone: answerTimeZone(styleOf(a).timeZone, job.context?.timeZone) },
           }),
           ...(imagesLoad && !blocked ? { images: await imagesLoad } : {}),

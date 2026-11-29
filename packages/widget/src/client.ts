@@ -1,4 +1,7 @@
 import type {
+  HelpArticle,
+  HelpArticleList,
+  HelpCollectionList,
   Attachment,
   ClientToolDef,
   Conversation,
@@ -220,6 +223,20 @@ export class Client {
   search(query: string, limit = 5): Promise<SearchResponse> {
     return this.request("POST", "/v1/search", { query: query.slice(0, 500), limit: Math.min(10, Math.max(1, Math.round(limit))) });
   }
+  helpCollections(): Promise<HelpCollectionList> {
+    return this.request("GET", "/v1/help/collections");
+  }
+  helpArticles(p: { collection?: string | undefined; q?: string | undefined; cursor?: string | null | undefined }): Promise<HelpArticleList> {
+    const q = new URLSearchParams();
+    if (p.collection) q.set("collection", p.collection);
+    if (p.q) q.set("q", p.q.slice(0, 500));
+    if (p.cursor) q.set("cursor", p.cursor);
+    const qs = q.toString();
+    return this.request("GET", `/v1/help/articles${qs ? `?${qs}` : ""}`);
+  }
+  helpArticle(id: string): Promise<HelpArticle> {
+    return this.request("GET", `/v1/help/articles/${encodeURIComponent(id)}`);
+  }
   uploadAttachment(conversationId: string, file: Blob, name?: string): Promise<Attachment> {
     const q = name ? `?name=${encodeURIComponent(name.slice(0, 200))}` : "";
     return this.request("POST", `/v1/conversations/${encodeURIComponent(conversationId)}/attachments${q}`, file);
@@ -227,7 +244,7 @@ export class Client {
   deleteAttachment(conversationId: string, id: string): Promise<void> {
     return this.request("DELETE", `/v1/conversations/${encodeURIComponent(conversationId)}/attachments/${encodeURIComponent(id)}`);
   }
-  /** The image bytes (sent with the session token, so they cannot be loaded with a plain <img src>). */
+  /** The image or file bytes (sent with the session token, so they cannot be loaded with a plain <img src> or link). */
   attachmentBlob(conversationId: string, id: string): Promise<Blob> {
     return this.request("GET", `/v1/conversations/${encodeURIComponent(conversationId)}/attachments/${encodeURIComponent(id)}`, undefined, true, false, "blob");
   }
