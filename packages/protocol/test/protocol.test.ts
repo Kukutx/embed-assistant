@@ -30,6 +30,9 @@ describe("protocol", () => {
     expect(theme({ links: [{ label: "x", url: "https://#status" }] }).success).toBe(false);
     expect(theme({ noticeUrl: "http://exa mple.com" }).success).toBe(false);
     expect(theme({ noticeUrl: "https://status.example.com/incident?id=1#now" }).success).toBe(true);
+    // One-line texts keep no line breaks, so what the console shows in a single-line field is what is stored.
+    const multi = theme({ notice: "Closed\non Monday", teaser: " Ask\r\n me ", links: [{ label: "Help\nSupport", url: "https://h.example", description: "A\n\nB" }] });
+    expect(multi.success && multi.data.theme).toMatchObject({ notice: "Closed on Monday", teaser: "Ask me", links: [{ label: "Help Support", description: "A B" }] });
     expect(theme({ links: Array.from({ length: 7 }, (_, i) => ({ label: `L${i}`, url: "https://x.example" })) }).success).toBe(false);
   });
 

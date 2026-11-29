@@ -272,10 +272,16 @@ function isWebUrl(value: string): boolean {
     return false;
   }
 }
+/** Text shown on one line (labels, hints, notices): runs of spaces and line breaks become one space. */
+const OneLine = () =>
+  z
+    .string()
+    .overwrite((v) => v.replace(/\s+/g, " "))
+    .trim();
 export const QuickLink = z.object({
-  label: z.string().trim().min(1).max(60),
+  label: OneLine().min(1).max(60),
   url: WebUrl,
-  description: z.string().trim().max(140).nullable().default(null),
+  description: OneLine().max(140).nullable().default(null),
 });
 export type QuickLink = z.infer<typeof QuickLink>;
 
@@ -297,13 +303,13 @@ const ThemeInput = z.object({
     .nullable()
     .default(null),
   /** Short text next to the icon on the floating button (e.g. "Ask us"); null = icon only. */
-  launcherLabel: z.string().trim().max(40).nullable().default(null),
+  launcherLabel: OneLine().max(40).nullable().default(null),
   /** A short message next to the button after a few seconds (e.g. "Questions about TARI? Ask me."), once per visit; null = none. */
-  teaser: z.string().trim().max(140).nullable().default(null),
+  teaser: OneLine().max(140).nullable().default(null),
   /** Seconds before the teaser appears. */
   teaserDelay: z.number().int().min(0).max(120).default(8),
   /** An announcement at the top of the start screen (service status, holiday hours…); null = none. */
-  notice: z.string().trim().max(200).nullable().default(null),
+  notice: OneLine().max(200).nullable().default(null),
   /** Where the notice leads, if it has a page of its own. */
   noticeUrl: WebUrl.nullable().default(null),
   /** Links on the start screen (help center, status page, contact form…), up to 6. */
