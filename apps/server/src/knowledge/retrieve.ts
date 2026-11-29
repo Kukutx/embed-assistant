@@ -249,8 +249,9 @@ const CARD_EXTRA_RUN = 4;
 
 /**
  * The words of `next` outside every word run it shares with `have` (title, heading and number words
- * aside) sit only before or after the shared text, in runs of at most CARD_EXTRA_RUN words, and none
- * of them repeats one of the page's words just before or after that text: a word there that the page
+ * aside) sit only before or after the shared text, in runs of at most CARD_EXTRA_RUN words that each
+ * lead into the page's title or a number, the way link text and listing labels do, and none of them
+ * repeats one of the page's words just before or after that text: a word there that the page
  * also has means the card edited the page's sentence ("Residents may not park" for "Residents may
  * park") rather than adding a link or a label.
  */
@@ -273,10 +274,14 @@ function onlyLabelsAdded(have: Pick<Candidate, "title" | "content">, next: Pick<
   const before = new Set(p.slice(Math.max(0, start - CARD_EXTRA_RUN - 1), Math.max(0, start)));
   const after = new Set(end >= 2 ? p.slice(end + 1, end + 2 + CARD_EXTRA_RUN) : []);
   const labels = new Set(searchTokens(`${have.title} ${next.title} ${next.heading ?? ""}`));
+  const marker = (w: string) => labels.has(w) || /^\p{N}+$/u.test(w);
   let run = 0;
   for (let i = 0; i < t.length; i++) {
     const w = t[i]!;
-    if (covered[i] || labels.has(w) || /^\p{N}+$/u.test(w)) {
+    if (covered[i] || marker(w)) {
+      // A run of extra words must lead into the page's title or a number: "Read more about <title>",
+      // "Services 18/11/2026". One that runs into the shared text or ends the passage is a sentence.
+      if (run && !marker(w)) return false;
       run = 0;
       continue;
     }
@@ -284,7 +289,7 @@ function onlyLabelsAdded(have: Pick<Candidate, "title" | "content">, next: Pick<
     if ((i < first ? before : after).has(w)) return false;
     if (++run > CARD_EXTRA_RUN) return false;
   }
-  return true;
+  return run === 0;
 }
 
 /** Reorder the best fused candidates with the reranker; on any failure keep the fused order. */

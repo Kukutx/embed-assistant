@@ -299,7 +299,7 @@ describe("follow-up knowledge searches", () => {
   it("uses the lower bar only for a card naming the other page", () => {
     // Ten three-word runs each, six shared: 0.6 meets the card bar; anything else needs all of them.
     const page = { title: "Pool hours", heading: null, content: "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima" };
-    const text = "alpha bravo charlie delta echo foxtrot golf hotel mike november oscar papa";
+    const text = "alpha bravo charlie delta echo foxtrot golf hotel more about pool hours";
     expect(coversPassage(page, { title: "Home", heading: "News › Pool hours", content: text })).toBe(true);
     expect(coversPassage(page, { title: "Home", heading: "News › Gym hours", content: text })).toBe(false);
   });
@@ -311,13 +311,14 @@ describe("follow-up knowledge searches", () => {
     const extra = { title: "Home", heading, content: `${page.content} Loans are extended by one week.` };
     expect(coversPassage(page, link)).toBe(true);
     expect(coversPassage(page, extra)).toBe(false);
+    expect(coversPassage(page, { ...extra, content: `${page.content} Fees have doubled.` })).toBe(false);
   });
 
   it("keeps a card for the page that changes a rule inside the shared text", () => {
     const page = { title: "Parking", heading: null, content: "Residents may park on Via Roma on weekdays from eight in the morning until six in the evening." };
     const changed = { title: "Home", heading: "News › Parking", content: "Residents may not park on Via Roma on weekdays from eight in the morning until six in the evening." };
     expect(coversPassage(page, changed)).toBe(false);
-    expect(coversPassage(page, { ...changed, content: `${page.content} Read more` })).toBe(true);
+    expect(coversPassage(page, { ...changed, content: `${page.content} Read more about Parking` })).toBe(true);
   });
 
   it("keeps a passage with the same words in a different order", () => {
