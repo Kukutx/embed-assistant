@@ -111,7 +111,7 @@ export async function retrieve(
   let ranked = [...scores.values()].sort((a, b) => b.score - a.score).map((x) => x.c);
   if (reranker && ranked.length > 1) ranked = await rerankCandidates(reranker, log, p.query, ranked);
   const perDoc = new Map<string, number>();
-  const picked: { c: Candidate; tokens: Set<string> }[] = [];
+  const picked: { c: Candidate; tokens: Set<string>; named?: boolean }[] = [];
   const count = (doc: string, delta: number) => perDoc.set(doc, (perDoc.get(doc) ?? 0) + delta);
   // Candidates past the limit are still read: a fuller copy of a picked passage can replace it.
   for (const c of ranked) {
@@ -122,10 +122,13 @@ export async function retrieve(
     // in the best-ranked slot of the copies.
     const dups = picked.flatMap((p, i) => (p.c.document_id !== c.document_id && sameText(p, { c, tokens }) ? [i] : []));
     if (dups.length) {
-      if (!preferred({ c, tokens }, dups.map((i) => picked[i]!))) continue;
+      const group = dups.map((i) => picked[i]!);
+      if (!preferred({ c, tokens }, group)) continue;
+      // The page a card named stays the copy of this text: a later, fuller mirror does not displace it.
+      const named = group.some((k) => isCardFor(k.c, c));
       for (const i of dups) count(picked[i]!.c.document_id, -1);
       for (const i of dups.slice(1).reverse()) picked.splice(i, 1);
-      picked[dups[0]!] = { c, tokens };
+      picked[dups[0]!] = { c, tokens, named };
       count(c.document_id, 1);
       continue;
     }
@@ -160,7 +163,7 @@ export function nearDuplicate(a: Set<string>, b: Set<string>, threshold = DUPLIC
   return shared / small.size >= threshold;
 }
 
-type Copy = { c: Pick<Candidate, "title" | "heading">; tokens: Set<string> };
+type Copy = { c: Pick<Candidate, "title" | "heading">; tokens: Set<string>; named?: boolean };
 const norm = (text: string) => searchTokens(text).join(" ");
 
 /**
@@ -179,12 +182,12 @@ function sameText(a: Copy, b: Copy): boolean {
 
 /**
  * Whether `next` replaces the picked copies of its text: it does when one of them is a card linking
- * to its page; it does not when it is a card for one of their pages; otherwise only when it is fuller
- * than all of them.
+ * to its page; it does not when it is a card for one of their pages or one of them is a page a card
+ * named; otherwise only when it is fuller than all of them.
  */
 function preferred(next: Copy, kept: Copy[]): boolean {
   if (kept.some((k) => isCardFor(k.c, next.c))) return true;
-  if (kept.some((k) => isCardFor(next.c, k.c))) return false;
+  if (kept.some((k) => k.named || isCardFor(next.c, k.c))) return false;
   return kept.every((k) => next.tokens.size > k.tokens.size);
 }
 
