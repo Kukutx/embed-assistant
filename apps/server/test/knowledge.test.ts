@@ -142,12 +142,12 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
         send("text/html", `<!doctype html><html><head><title>${title} | Example Help</title>${head}</head><body><nav><a href="/help/">Help</a> <a href="/blog/">Blog</a></nav><main><h1>${title}</h1>${body}</main></body></html>`);
       if (rq.url === "/robots.txt") return send("text/plain", "User-agent: *\nDisallow: /help/private\n");
       if (rq.url === "/help/") return page("Help center", `<p>Start here for questions about orders.</p><a href="faq?utm_source=nav">FAQ</a> <a href="/help/hidden">Hidden</a> <a href="/help/private">Private</a> <a href="/help/nofollow-target" rel="nofollow">x</a> <a href="/help/logo.png">logo</a>`);
-      if (rq.url === "/help/faq" && beforeFaq) {
+      if (rq.url === "/help/faq") {
+        const respond = () => page("FAQ", `<p>Orders ship within two working days from our warehouse.</p><a href="/help/deep#a">Deep</a> <a href="/help/gone">Gone</a> <a href="/help/members">Members</a>`);
         const hook = beforeFaq;
         beforeFaq = null;
-        return void hook().then(() => rs.writeHead(200, { "content-type": "text/html" }).end(`<!doctype html><html><head><title>FAQ | Example Help</title></head><body><main><h1>FAQ</h1><p>Orders ship within two working days from our warehouse.</p></main></body></html>`));
+        return void (hook ? hook().then(respond) : respond());
       }
-      if (rq.url === "/help/faq") return page("FAQ", `<p>Orders ship within two working days from our warehouse.</p><a href="/help/deep#a">Deep</a> <a href="/help/gone">Gone</a> <a href="/help/members">Members</a>`);
       if (rq.url === "/help/gone") return void rs.writeHead(404).end("not found");
       if (rq.url === "/help/members") return void rs.writeHead(403).end("sign in");
       if (rq.url === "/help/deep") {
@@ -343,6 +343,16 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
     expect(faq?.content_hash).toBe("stale");
     expect((await admin("GET", `/sources/${src.id}`)).status).toBe("running");
     expect(await sql`SELECT holder FROM source_sync_leases WHERE source_id = ${src.id}`).toEqual([{ holder: "other" }]);
+    await sql`DELETE FROM source_sync_leases WHERE source_id = ${src.id}`;
+    await ingestSource(s.ingest, tenantId, src.id);
+    expect((await admin("GET", `/sources/${src.id}`)).status).toBe("succeeded");
+    // The same holds for an unchanged page, which only refreshes its dates.
+    await sql`UPDATE documents SET updated_at = '2000-01-01T00:00:00Z' WHERE source_id = ${src.id} AND title = 'FAQ'`;
+    beforeFaq = () => sql`UPDATE source_sync_leases SET holder = 'other' WHERE source_id = ${src.id}`;
+    await ingestSource(s.ingest, tenantId, src.id);
+    const [untouched] = await sql<{ updated_at: Date }[]>`SELECT updated_at FROM documents WHERE source_id = ${src.id} AND title = 'FAQ'`;
+    expect(untouched?.updated_at.getUTCFullYear()).toBe(2000);
+    expect((await admin("GET", `/sources/${src.id}`)).status).toBe("running");
     await sql`DELETE FROM source_sync_leases WHERE source_id = ${src.id}`;
     await ingestSource(s.ingest, tenantId, src.id);
     expect((await admin("GET", `/sources/${src.id}`)).status).toBe("succeeded");
