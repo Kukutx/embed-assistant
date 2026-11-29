@@ -25,6 +25,9 @@ export interface DocumentPayload {
   title: string;
   url: string | null;
   content: string;
+  /** Dates the document declares (ISO 8601 date or date-time), shown to the model with its passages. */
+  published?: string | null | undefined;
+  modified?: string | null | undefined;
 }
 
 const MAX_HNSW_DIM = 2000;
@@ -41,6 +44,9 @@ export async function upsertDocument(
   doc: DocumentPayload,
 ): Promise<{ id: string; changed: boolean }> {
   const { sql } = deps;
+  const published = doc.published ?? null;
+  const modified = doc.modified ?? null;
+  // Dates are not part of the hash: a date-only change updates the row without re-chunking or re-embedding.
   const hash = sha256Hex(`${doc.title}\n${doc.url ?? ""}\n${doc.content}`);
   const model = deps.embeddings?.model ?? null;
   const existing = await sql<{ id: string; content_hash: string; stale: boolean }[]>`
@@ -50,7 +56,7 @@ export async function upsertDocument(
         SELECT 1 FROM chunks c WHERE c.document_id = documents.id AND c.embedding_model IS DISTINCT FROM ${model}::text)) AS stale
     FROM documents WHERE source_id = ${source.id} AND external_id = ${doc.externalId}`;
   if (existing[0]?.content_hash === hash && !existing[0].stale) {
-    await sql`UPDATE documents SET updated_at = now() WHERE id = ${existing[0].id}`;
+    await sql`UPDATE documents SET published_at = ${published}, modified_at = ${modified}, updated_at = now() WHERE id = ${existing[0].id}`;
     return { id: existing[0].id, changed: false };
   }
 
@@ -69,14 +75,16 @@ export async function upsertDocument(
   return sql.begin(async (tx) => {
     let id = existing[0]?.id;
     if (id) {
-      await tx`UPDATE documents SET title = ${doc.title}, url = ${doc.url}, content_hash = ${hash}, updated_at = now() WHERE id = ${id}`;
+      await tx`UPDATE documents SET title = ${doc.title}, url = ${doc.url}, published_at = ${published}, modified_at = ${modified},
+        content_hash = ${hash}, updated_at = now() WHERE id = ${id}`;
       await tx`DELETE FROM chunks WHERE document_id = ${id}`;
     } else {
       id = newId("doc");
       await tx`
-        INSERT INTO documents (id, tenant_id, source_id, external_id, title, url, content_hash)
-        VALUES (${id}, ${source.tenant_id}, ${source.id}, ${doc.externalId}, ${doc.title}, ${doc.url}, ${hash})
+        INSERT INTO documents (id, tenant_id, source_id, external_id, title, url, published_at, modified_at, content_hash)
+        VALUES (${id}, ${source.tenant_id}, ${source.id}, ${doc.externalId}, ${doc.title}, ${doc.url}, ${published}, ${modified}, ${hash})
         ON CONFLICT (source_id, external_id) DO UPDATE SET title = EXCLUDED.title, url = EXCLUDED.url,
+          published_at = EXCLUDED.published_at, modified_at = EXCLUDED.modified_at,
           content_hash = EXCLUDED.content_hash, updated_at = now()`;
     }
     const docId = id;
@@ -183,7 +191,7 @@ export async function ingestSource(deps: IngestDeps, tenantId: string, sourceId:
         if (!page) return [];
         const externalId = page.canonical ?? res.url;
         if (!page.noindex && page.text.trim().length >= 20 && !seen.has(externalId)) {
-          await upsertDocument(deps, source, { externalId, title: page.title, url: externalId, content: page.text });
+          await upsertDocument(deps, source, { externalId, title: page.title, url: externalId, content: page.text, published: page.published, modified: page.modified });
           seen.add(externalId);
         }
         return page.links ?? [];

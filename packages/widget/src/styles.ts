@@ -32,7 +32,10 @@ export const STYLES = /* css */ `
 .ea-header{display:flex;align-items:center;gap:6px;padding:10px 10px 10px 16px;border-bottom:1px solid var(--ea-border);min-height:54px;flex:none}
 .ea-title{flex:1;min-width:0;display:flex;align-items:center;gap:10px;font-weight:600;font-size:15px}
 .ea-title span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ea-avatar{width:26px;height:26px;border-radius:50%;background:var(--ea-accent);color:var(--ea-accent-text);display:grid;place-items:center;flex:none}
+.ea-avatar{width:30px;height:30px;border-radius:9px;background:var(--ea-accent);color:var(--ea-accent-text);display:grid;place-items:center;flex:none;overflow:hidden}
+.ea-avatar.ea-avatar-img{background:transparent;border-radius:8px}
+.ea-look-icon{display:grid;place-items:center}
+.ea-look-img{display:block;object-fit:contain}
 .ea-icon-btn{width:34px;height:34px;border:0;background:transparent;color:var(--ea-muted);border-radius:8px;display:grid;place-items:center;cursor:pointer;padding:0;flex:none}
 .ea-icon-btn:hover{background:var(--ea-surface);color:var(--ea-fg)}
 .ea-icon-btn[hidden]{display:none}

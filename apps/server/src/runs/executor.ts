@@ -19,7 +19,7 @@ import { listMemories, memorySession, touchMemories } from "../memory/memories.j
 import { loadImages } from "../attachments/attachments.js";
 import { listPlaybooks, openPlaybook, PLAYBOOK_TOOL, playbookToolDef } from "../playbooks/playbooks.js";
 import { requestHandoff } from "./handoff.js";
-import { buildSystemPrompt, buildUserTurn, extractCitations, toCitation, trimHistory } from "./prompt.js";
+import { answerTimeZone, buildSystemPrompt, buildUserTurn, extractCitations, toCitation, trimHistory } from "./prompt.js";
 import {
   actionTool,
   clientTool,
@@ -362,7 +362,14 @@ export class RunExecutor {
         ...history,
         {
           role: "user",
-          content: buildUserTurn({ question: job.userMessage.content, sources, context: job.context, memory, images: attached.length }),
+          content: buildUserTurn({
+            question: job.userMessage.content,
+            sources,
+            context: job.context,
+            memory,
+            images: attached.length,
+            now: { date: new Date(), timeZone: answerTimeZone(styleOf(a).timeZone, job.context?.timeZone) },
+          }),
           ...(imagesLoad && !blocked ? { images: await imagesLoad } : {}),
         },
       ];

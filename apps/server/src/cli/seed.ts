@@ -66,7 +66,7 @@ try {
         assistantId: assistant.id,
         name: "Demo widget",
         allowedOrigins: [...new Set([origin, "http://localhost:3000", "http://localhost:5173", "http://localhost:8080"])],
-        theme: { accentColor: "#2563eb", mode: "auto", position: "bottom-right", radius: 16 },
+        theme: { accentColor: "#2563eb", mode: "auto", position: "bottom-right", radius: 16, icon: "chat", iconUrl: null, launcherLabel: null },
         defaultLocale: null,
         features: { feedback: true, sources: true, history: true, voice: false, attachments: false },
         dailyTokenBudget: null,

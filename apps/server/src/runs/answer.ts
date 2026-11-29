@@ -14,7 +14,7 @@ import type { ModelRegistry } from "../models/registry.js";
 import type { ChatTurn, SourcePassage, TextTurn, ToolCall, ToolResult } from "../models/types.js";
 import { auxAlias, contextualQuery } from "./assist.js";
 import { AnswerWatch, checkQuestion, TermMatcher } from "./guardrails.js";
-import { buildSystemPrompt, buildUserTurn, extractCitations } from "./prompt.js";
+import { answerTimeZone, buildSystemPrompt, buildUserTurn, extractCitations } from "./prompt.js";
 import { HANDOFF_TOOL, handoffToolDef, SEARCH_TOOL, searchToolDef } from "./tools.js";
 import { listPlaybooks, openPlaybook, PLAYBOOK_TOOL, playbookToolDef } from "../playbooks/playbooks.js";
 
@@ -124,7 +124,7 @@ export async function answerOnce(deps: AnswerDeps, p: AnswerInput): Promise<Answ
     style: styleOf(a),
     playbooks,
   });
-  const transcript: ChatTurn[] = [...history, { role: "user", content: buildUserTurn({ question: p.question, sources, context: undefined }) }];
+  const transcript: ChatTurn[] = [...history, { role: "user", content: buildUserTurn({ question: p.question, sources, context: undefined, now: { date: new Date(), timeZone: answerTimeZone(styleOf(a).timeZone, null) } }) }];
 
   const watch = new AnswerWatch(terms);
   let text = "";

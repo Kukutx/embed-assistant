@@ -6,7 +6,9 @@
  * It renders the launcher immediately and downloads the chat UI only on first use.
  */
 import {
-  CHAT_ICON,
+  renderLauncher,
+  resolveLook,
+  type Look,
   DEFAULT_ACCENT,
   contrastText,
   type AppHandle,
@@ -54,6 +56,9 @@ import {
     position: position === "bottom-left" || position === "bottom-right" ? position : undefined,
     accentColor: /^#[0-9a-f]{6}$/i.test(pick("accentColor", "accentColor") ?? "") ? pick("accentColor", "accentColor") : undefined,
     mode: mode === "light" || mode === "dark" || mode === "auto" ? mode : undefined,
+    icon: pick("icon", "icon"),
+    iconUrl: pick("iconUrl", "iconUrl"),
+    launcherLabel: pick("launcherLabel", "launcherLabel"),
     launcher: flag("launcher", "launcher", true),
     open: flag("open", "open", false),
     pageContext: flag("pageContext", "pageContext", true),
@@ -76,7 +81,13 @@ import {
         border:0;cursor:pointer;background:${accent};color:${contrastText(accent)};display:grid;place-items:center;
         box-shadow:0 6px 24px rgba(0,0,0,.18),0 2px 6px rgba(0,0,0,.12);transition:transform .15s ease,box-shadow .15s ease;
         -webkit-tap-highlight-color:transparent;padding:0}
+      .ea-launcher.ea-pill{width:auto;height:52px;border-radius:26px;padding:0 20px 0 16px;display:flex;align-items:center;gap:8px;
+        font:600 15px/1 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;letter-spacing:.01em;white-space:nowrap;max-width:calc(100vw - 40px)}
+      .ea-launcher-label{overflow:hidden;text-overflow:ellipsis}
+      .ea-look-icon{display:grid;place-items:center}
+      .ea-look-img{display:block;object-fit:contain;border-radius:6px}
       .ea-launcher:hover{transform:scale(1.05)}
+      .ea-launcher.ea-pill:hover{transform:translateY(-1px)}
       .ea-launcher:focus-visible{outline:3px solid ${accent};outline-offset:3px}
       @media (forced-colors: active){.ea-launcher{border:2px solid ButtonText}}
       .ea-launcher[hidden]{display:none}
@@ -106,7 +117,7 @@ import {
     launcher.className = "ea-launcher";
     launcher.setAttribute("aria-label", "Open chat");
     launcher.setAttribute("aria-expanded", "false");
-    launcher.innerHTML = CHAT_ICON;
+    renderLauncher(launcher, resolveLook(options, undefined), false);
     launcher.hidden = true; // shown once the widget config confirms this site is allowed
     launcher.addEventListener("click", () => api.toggle());
     launcher.addEventListener("pointerenter", () => void loadApp(), { once: true });
@@ -218,8 +229,9 @@ import {
     fetch(`${options.apiBase}/v1/widgets/${encodeURIComponent(options.widgetId)}/config`, { credentials: "omit" })
       .then(async (res) => {
         if (!res.ok) throw new Error(`config ${res.status}`);
-        const cfg = (await res.json()) as { theme: { accentColor: string; position: string } };
+        const cfg = (await res.json()) as { theme: { accentColor: string; position: string } & Look };
         setLauncherStyle(options.accentColor ?? cfg.theme.accentColor, options.position ?? cfg.theme.position);
+        if (launcher && !app?.isOpen()) renderLauncher(launcher, resolveLook(options, cfg.theme), false);
         if (launcher) launcher.hidden = false;
         emit("ready");
         if (options.open || options.inline) api.open();

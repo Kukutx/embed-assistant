@@ -58,6 +58,7 @@ import {
 import { enqueueJob } from "../../knowledge/jobs.js";
 import { upsertDocument } from "../../knowledge/ingest.js";
 import { extractDocument, UnsupportedDocumentError } from "../../knowledge/extract.js";
+import { normalizeDate } from "../../knowledge/html.js";
 import { encrypt } from "../../lib/crypto.js";
 import { badRequest, notFound } from "../../lib/errors.js";
 import { randomToken } from "../../lib/ids.js";
@@ -333,7 +334,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
           if (f.size > 20 * 1024 * 1024) throw new UnsupportedDocumentError("file larger than 20 MB");
           const doc = await extractDocument(Buffer.from(await f.arrayBuffer()), { contentType: f.type, name });
           if (!doc.text.trim()) throw new UnsupportedDocumentError("no text found");
-          const r = await upsertDocument(s.ingest, src, { externalId: `file:${name}`, title: doc.title, url: null, content: doc.text });
+          const r = await upsertDocument(s.ingest, src, { externalId: `file:${name}`, title: doc.title, url: null, content: doc.text, published: doc.published, modified: doc.modified });
           results.push({ name, documentId: r.id, title: doc.title, changed: r.changed, error: null });
         } catch (err) {
           if (!(err instanceof UnsupportedDocumentError)) s.log.warn({ err, file: name }, "file ingest failed");
@@ -370,6 +371,8 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
         title: body.title,
         url: body.url,
         content: body.content,
+        published: body.publishedAt ? normalizeDate(body.publishedAt) : null,
+        modified: body.modifiedAt ? normalizeDate(body.modifiedAt) : null,
       });
       if (src.type === "manual") await setSourceStatus(sql, tid(c), src.id, "succeeded");
       return c.json(result);
