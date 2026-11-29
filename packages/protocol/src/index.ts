@@ -71,6 +71,11 @@ export const WidgetTheme = z.object({
   /** Short message shown next to the button after `teaserDelay` seconds. Absent before 1.0.24. */
   teaser: z.string().nullable().optional(),
   teaserDelay: z.number().int().optional(),
+  /** Announcement at the top of the start screen. Absent before 1.0.27. */
+  notice: z.string().nullable().optional(),
+  noticeUrl: z.string().nullable().optional(),
+  /** Links on the start screen. Absent before 1.0.27. */
+  links: z.array(z.object({ label: z.string(), url: z.string(), description: z.string().nullable() })).optional(),
 });
 export type WidgetTheme = z.infer<typeof WidgetTheme>;
 

@@ -203,33 +203,56 @@ export function pageTitle(title: string, h1: string, siteName: string): string {
   return title;
 }
 
-function walk(node: Node, out: string[]): void {
+/** Appends the node's text to `out`; returns how many headings it holds. */
+function walk(node: Node, out: string[]): number {
   if (node.nodeType === NodeType.TEXT_NODE) {
     out.push(decode(node.rawText).replace(/\s+/g, " "));
-    return;
+    return 0;
   }
-  if (node.nodeType !== NodeType.ELEMENT_NODE) return;
+  if (node.nodeType !== NodeType.ELEMENT_NODE) return 0;
   const el = node as HTMLElement;
   const tag = el.tagName?.toLowerCase() ?? "";
   const h = /^h([1-6])$/.exec(tag);
   if (h) {
     out.push(`\n\n${"#".repeat(Number(h[1]))} ${decode(el.text).replace(/\s+/g, " ").trim()}\n\n`);
-    return;
+    return 1;
   }
   if (tag === "pre") {
     out.push(`\n\n${decode(el.text)}\n\n`);
-    return;
+    return 0;
   }
   if (tag === "br") {
     out.push("\n");
-    return;
+    return 0;
   }
   if (tag === "li") out.push("\n- ");
   const block = /^(p|div|section|article|ul|ol|table|tr|blockquote|dl|dt|dd|figure|main)$/.test(tag);
   if (block) out.push("\n\n");
   if (tag === "td" || tag === "th") out.push(" | ");
-  for (const child of el.childNodes) walk(child, out);
+  const inner: string[] = [];
+  let headings = 0;
+  for (const child of el.childNodes) headings += walk(child, inner);
+  out.push(headings === 1 ? kickerAfterHeading(inner.join("")) : inner.join(""));
   if (block) out.push("\n\n");
+  return headings;
+}
+
+/** A label above a card's heading ("Roadworks 20/11/2026") is a few words, not a sentence. */
+const KICKER_MAX = 80;
+
+/**
+ * Cards on listing pages often put a category or date above their heading. Left in place, that
+ * label ends the previous card's section and the card loses it, so the chunker gives one card's
+ * date to its neighbour. For an element with a single heading, a short label before the heading
+ * moves to just after it.
+ */
+export function kickerAfterHeading(text: string): string {
+  const m = /\n#{1,6} [^\n]*\n/.exec(text);
+  if (!m || m.index === 0) return text;
+  const before = text.slice(0, m.index);
+  const label = before.trim();
+  if (!label || label.length > KICKER_MAX || /[.!?。！？]\s/.test(`${label} `) || label.includes("\n#")) return text;
+  return `${m[0]}\n${label}\n\n${text.slice(m.index + m[0].length)}`;
 }
 
 function resolve(href: string, base: string): string | null {

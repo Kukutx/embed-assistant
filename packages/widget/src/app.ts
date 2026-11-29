@@ -73,6 +73,17 @@ interface PendingImage {
   url: string;
 }
 
+/** An http(s) URL safe to put in a link, or null (blocks javascript: and other schemes). */
+function webUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const u = new URL(raw);
+    return u.protocol === "https:" || u.protocol === "http:" ? u.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
 // ------------------------------------------------------------------ icons
 const svg = (body: string, size = 18) =>
   `<svg viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
@@ -91,6 +102,8 @@ const I = {
   down: svg('<path d="M17 14V2M9 18.1 10 14H4.2a2 2 0 0 1-2-2.3l1.4-8A2 2 0 0 1 5.6 2H17v12l-4 8a3 3 0 0 1-4-3.9z"/>', 16),
   trash: svg('<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>', 16),
   arrow: svg('<path d="M5 12h14M13 6l6 6-6 6"/>', 16),
+  external: svg('<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>', 16),
+  info: svg('<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>', 18),
   person: svg('<path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1v-6h3zM3 19a2 2 0 0 0 2 2h1v-6H3z"/>'),
   tool: svg('<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/>', 13),
   ok: svg('<path d="M20 6L9 17l-5-5"/>', 13),
@@ -482,8 +495,8 @@ class App {
     const bg = dark ? "#17181b" : "#ffffff";
     this.panel.style.setProperty("--ea-accent", accent);
     this.panel.style.setProperty("--ea-accent-text", contrastText(accent));
-    // Links use the accent only when it stays readable on the background.
-    this.panel.style.setProperty("--ea-accent-link", contrast(accent, bg) >= 3 ? accent : dark ? "#9ec5ff" : "#1d4ed8");
+    // Links use the accent only when it stays readable as text on the background (WCAG AA, 4.5:1).
+    this.panel.style.setProperty("--ea-accent-link", contrast(accent, bg) >= 4.5 ? accent : dark ? "#9ec5ff" : "#1d4ed8");
   }
 
   private applyLabels() {
@@ -516,14 +529,33 @@ class App {
     this.footer.hidden = false;
     this.body.replaceChildren();
     this.msgEls.clear();
-    if (this.messages.length === 0) this.body.appendChild(this.welcome());
-    else for (const vm of this.messages) this.body.appendChild(this.messageEl(vm));
-    this.scrollToEnd(true);
+    if (this.messages.length === 0) {
+      // The start screen reads from the top (notice, greeting, links), not from the end like a conversation.
+      this.body.appendChild(this.welcome());
+      this.body.scrollTop = 0;
+    } else {
+      for (const vm of this.messages) this.body.appendChild(this.messageEl(vm));
+      this.scrollToEnd(true);
+    }
   }
 
   private welcome(): HTMLElement {
     const cfg = this.cfg;
-    const box = h("div", { class: "ea-welcome" }, h("h2", { text: cfg?.assistant.greeting ?? "" }));
+    const theme = cfg?.theme;
+    const box = h("div", { class: "ea-welcome" });
+    // An announcement (service status, holiday hours…) comes first, so nobody asks about it in vain.
+    if (theme?.notice) {
+      const url = webUrl(theme.noticeUrl);
+      const body = h("span", { class: "ea-notice-text", text: theme.notice });
+      const notice = url
+        ? h("a", { class: "ea-notice", href: url, target: "_blank", rel: "noopener noreferrer" }, body)
+        : h("div", { class: "ea-notice", role: "note" }, body);
+      notice.insertAdjacentHTML("afterbegin", I.info);
+      if (url) notice.insertAdjacentHTML("beforeend", I.external);
+      // A link keeps its link role (screen readers list it with the other links); the note role goes on a wrapper.
+      box.appendChild(url ? h("div", { role: "note" }, notice) : notice);
+    }
+    box.appendChild(h("h2", { text: cfg?.assistant.greeting ?? "" }));
     const sugg = cfg?.assistant.suggestions ?? [];
     if (sugg.length) {
       const list = h("div", { class: "ea-suggestions" });
@@ -532,6 +564,20 @@ class App {
         b.insertAdjacentHTML("beforeend", I.arrow);
         b.addEventListener("click", () => this.send(s));
         list.appendChild(b);
+      }
+      box.appendChild(list);
+    }
+    const links = (theme?.links ?? []).filter((l) => webUrl(l.url));
+    if (links.length) {
+      const list = h("div", { class: "ea-links" });
+      for (const l of links) {
+        const a = h(
+          "a",
+          { class: "ea-link-card", href: webUrl(l.url)!, target: "_blank", rel: "noopener noreferrer" },
+          h("span", { class: "ea-link-text" }, h("b", { text: l.label }), l.description ? h("span", { text: l.description }) : null),
+        );
+        a.insertAdjacentHTML("beforeend", I.external);
+        list.appendChild(a);
       }
       box.appendChild(list);
     }
@@ -1201,6 +1247,13 @@ class App {
     }
   }
 
+  /** Built-in steps in the widget's language; the server's titles are in English. */
+  private stepTitle(name: string, title: string): string {
+    const t = this.t;
+    const builtin: Record<string, string> = { search_knowledge: t.stepSearch, handoff_to_human: t.stepHandoff, open_playbook: t.stepPlaybook, remember: t.memoryUpdated, forget: t.memoryUpdated };
+    return builtin[name] ?? title;
+  }
+
   private pageContext(): PageContext | undefined {
     const auto: PageContextInput = this.ctx.options.pageContext ? { url: location.href.split("#")[0], title: document.title } : {};
     const merged: PageContextInput = { ...auto, ...this.context, locale: this.context.locale ?? navigator.language };
@@ -1351,7 +1404,7 @@ class App {
         vm.confirm = null;
         break;
       case "tool.started":
-        vm.tools.push({ callId: e.data.callId, title: e.data.name === "remember" || e.data.name === "forget" ? this.t.memoryUpdated : e.data.title, state: "running" });
+        vm.tools.push({ callId: e.data.callId, title: this.stepTitle(e.data.name, e.data.title), state: "running" });
         this.ctx.emit("tool", { name: e.data.name, title: e.data.title, state: "started" });
         break;
       case "tool.completed": {

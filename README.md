@@ -50,7 +50,7 @@ Adding it to a site that is already live? Follow the step-by-step [pilot guide](
 <script src="https://assistant.example.com/widget/loader.js" data-widget-id="wgt_…" async></script>
 ```
 
-Add your site's origin (for example `https://www.example.com`) to the widget's *allowed websites* in the console. The loader is about 5 KB gzipped; the chat UI (about 27 KB gzipped) loads on first use.
+Add your site's origin (for example `https://www.example.com`) to the widget's *allowed websites* in the console. The widget's settings in the console also hold the start screen: an optional notice at the top (an outage, holiday opening hours) and up to six links (help center, status page, contact form) under the suggested questions. The loader is about 5 KB gzipped; the chat UI (about 27 KB gzipped) loads on first use.
 
 | Attribute | Meaning |
 |---|---|
@@ -104,7 +104,7 @@ Anonymous visitors only see knowledge tagged `public`. To recognise a user, your
 
 ## Knowledge
 
-- **Website, sitemap or [llms.txt](https://llmstxt.org)**: crawled in the background with an SSRF-safe fetcher (private networks are blocked), on demand or on a schedule (every 6 hours, daily, weekly…). A website source follows links from a start page on the same site and under its folder, and respects `robots.txt` and `noindex`/`nofollow`. HTML, Markdown, text, PDF and Word pages are read; pages that disappear are removed.
+- **Website, sitemap or [llms.txt](https://llmstxt.org)**: crawled in the background with an SSRF-safe fetcher (private networks are blocked), on demand or on a schedule (every 6 hours, daily, weekly…). A website source follows links from a start page on the same site and under its folder, and respects `robots.txt` and `noindex`/`nofollow`. HTML, Markdown, text, PDF and Word pages are read; pages that disappear are removed. Re-syncs send the page's `ETag`/`Last-Modified` back, so pages the site reports as unchanged (304) are not downloaded or read again.
 - **Files**: upload PDF, Word (.docx), Markdown, HTML or text files in the console or with `POST /v1/admin/sources/{id}/files` (multipart). Uploading the same file name again replaces it.
 - **Push**: `PUT /v1/admin/sources/{id}/documents` with `{ title, content, url?, externalId? }` from a CMS, ticketing system, docs build or script. Unchanged content is a no-op.
 - **Access tags** on each source decide who can get answers from it. Changing them re-tags everything already stored.

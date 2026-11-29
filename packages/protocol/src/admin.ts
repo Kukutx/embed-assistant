@@ -232,6 +232,9 @@ export const Widget = z.object({
     launcherLabel: z.string().nullable().optional(),
     teaser: z.string().nullable().optional(),
     teaserDelay: z.number().int().optional(),
+    notice: z.string().nullable().optional(),
+    noticeUrl: z.string().nullable().optional(),
+    links: z.array(z.object({ label: z.string(), url: z.string(), description: z.string().nullable() })).optional(),
   }),
   defaultLocale: z.string().nullable(),
   features: z.object({
@@ -249,6 +252,38 @@ export const Widget = z.object({
   updatedAt: Timestamp,
 });
 export type Widget = z.infer<typeof Widget>;
+
+/** An http(s) link a visitor can open. */
+const WebUrl = z
+  .string()
+  .trim()
+  .max(2048)
+  .regex(/^https?:\/\/\S+$/, "an http:// or https:// URL")
+  .refine(isWebUrl, "an http:// or https:// URL with a host name");
+
+/** The WHATWG URL parser, global in every runtime this package targets (browsers, Node); typed here since the package uses neither lib. */
+const WhatwgUrl = (globalThis as unknown as { URL: new (input: string) => { protocol: string; hostname: string } }).URL;
+
+function isWebUrl(value: string): boolean {
+  try {
+    const url = new WhatwgUrl(value);
+    return (url.protocol === "http:" || url.protocol === "https:") && url.hostname !== "";
+  } catch {
+    return false;
+  }
+}
+/** Text shown on one line (labels, hints, notices): runs of spaces and line breaks become one space. */
+const OneLine = () =>
+  z
+    .string()
+    .overwrite((v) => v.replace(/\s+/g, " "))
+    .trim();
+export const QuickLink = z.object({
+  label: OneLine().min(1).max(60),
+  url: WebUrl,
+  description: OneLine().max(140).nullable().default(null),
+});
+export type QuickLink = z.infer<typeof QuickLink>;
 
 const ThemeInput = z.object({
   accentColor: z
@@ -268,11 +303,17 @@ const ThemeInput = z.object({
     .nullable()
     .default(null),
   /** Short text next to the icon on the floating button (e.g. "Ask us"); null = icon only. */
-  launcherLabel: z.string().trim().max(40).nullable().default(null),
+  launcherLabel: OneLine().max(40).nullable().default(null),
   /** A short message next to the button after a few seconds (e.g. "Questions about TARI? Ask me."), once per visit; null = none. */
-  teaser: z.string().trim().max(140).nullable().default(null),
+  teaser: OneLine().max(140).nullable().default(null),
   /** Seconds before the teaser appears. */
   teaserDelay: z.number().int().min(0).max(120).default(8),
+  /** An announcement at the top of the start screen (service status, holiday hours…); null = none. */
+  notice: OneLine().max(200).nullable().default(null),
+  /** Where the notice leads, if it has a page of its own. */
+  noticeUrl: WebUrl.nullable().default(null),
+  /** Links on the start screen (help center, status page, contact form…), up to 6. */
+  links: z.array(QuickLink).max(6).default([]),
 });
 const FeaturesInput = z.object({
   feedback: z.boolean().default(true),
@@ -296,7 +337,7 @@ export const WidgetInput = z.object({
   assistantId: WidgetFields.assistantId,
   name: WidgetFields.name,
   allowedOrigins: WidgetFields.allowedOrigins.default([]),
-  theme: ThemeInput.default({ accentColor: "#2563eb", mode: "auto", position: "bottom-right", radius: 16, icon: "chat", iconUrl: null, launcherLabel: null, teaser: null, teaserDelay: 8 }),
+  theme: ThemeInput.default({ accentColor: "#2563eb", mode: "auto", position: "bottom-right", radius: 16, icon: "chat", iconUrl: null, launcherLabel: null, teaser: null, teaserDelay: 8, notice: null, noticeUrl: null, links: [] }),
   defaultLocale: WidgetFields.defaultLocale.default(null),
   features: FeaturesInput.default({ feedback: true, sources: true, history: true, voice: false, attachments: false }),
   dailyTokenBudget: WidgetFields.dailyTokenBudget.default(null),

@@ -2,6 +2,15 @@
 
 All notable changes are documented here. The project follows [Semantic Versioning](https://semver.org/); the `/v1` HTTP protocol is backward compatible across 1.x.
 
+## 1.0.27
+
+- **Listing cards keep their own label**: on listing and home pages, a category or date shown above a card's heading ("Roadworks 20/11/2026") now stays with that card. Before, it ended the previous card's text, so one notice could be shown with its neighbour's date.
+- **Cleaner chat panel**: scrollbars are thin, follow the light or dark theme and have no arrow buttons (Windows showed a light grey bar with arrows, also in dark mode). Citation numbers and the idle send button keep readable contrast in dark mode, and links fall back to a readable colour when the accent is below WCAG AA contrast (4.5:1) on the panel background.
+- **Start screen with a notice and links**: each widget can show a notice at the top of the start screen (a service outage, holiday opening hours), with an optional link, and up to six link cards with a short description (help center, status page, contact form). Set them in the console under the widget (one row per link), or as `theme.notice`, `theme.noticeUrl` and `theme.links` in the API. Only complete http(s) addresses are accepted; the notice, labels, descriptions, hint and button text are kept on one line, and long text wraps inside its card. The start screen now opens at the top, and the composer is rounder.
+- **Steps in the visitor's language**: built-in steps such as "Searching the knowledge base" are shown in the widget's language (8 languages) instead of always in English.
+- **Lighter re-syncs**: website, sitemap and llms.txt re-syncs send each page's `ETag` and `Last-Modified` back to the site. Pages the site reports as unchanged (304 Not Modified) are kept as they are, without downloading or reading them again, which saves bandwidth and load on large sites. Pages are read in full again whenever the page reader changes.
+- **One sync per source**: a sync claims its source with a short lease it renews while it runs, so two workers never sync the same source at once and a crashed worker does not block the next sync. Each write checks the lease in its own transaction, so a sync that lost its lease stops instead of overwriting the new one. No database connection is held for the run.
+
 ## 1.0.26
 
 - **No repeated sources from follow-up searches**: when the assistant searches again during an answer, passages that only repeat text it already has from another page (a home or listing page summarising an article) are left out, so the answer does not cite the same notice twice or weigh a listing's date against the article's. A summary that adds a sentence of its own, beyond a "Read more" link or a listing label, is still kept.

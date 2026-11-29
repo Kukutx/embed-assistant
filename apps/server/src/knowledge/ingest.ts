@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { emitWebhook } from "../webhooks/webhooks.js";
 import type { Logger } from "pino";
 import type { Sql } from "../db/pool.js";
@@ -38,11 +39,19 @@ const indexedDims = new Set<number>();
  * Insert or replace one document and its chunks. Unchanged content (same hash)
  * is a no-op, so re-crawls are cheap. Returns the document id.
  */
+/**
+ * Runs first inside a write transaction. A sync passes one that fails unless it still holds its
+ * source's lease, and that holds the lease row until commit, so no other sync takes over mid-write.
+ */
+export type WriteFence = (tx: import("postgres").TransactionSql<{}>) => Promise<void>;
+type Tx = Sql | import("postgres").TransactionSql<{}>;
+
 export async function upsertDocument(
   deps: IngestDeps,
   source: Pick<SourceRow, "id" | "tenant_id" | "access">,
   doc: DocumentPayload,
-): Promise<{ id: string; changed: boolean }> {
+  fence?: WriteFence,
+): Promise<{ id: string; changed: boolean; hash: string }> {
   const { sql } = deps;
   const published = doc.published ?? null;
   const modified = doc.modified ?? null;
@@ -56,10 +65,21 @@ export async function upsertDocument(
         SELECT 1 FROM chunks c WHERE c.document_id = documents.id AND c.embedding_model IS DISTINCT FROM ${model}::text)) AS stale
     FROM documents WHERE source_id = ${source.id} AND external_id = ${doc.externalId}`;
   if (existing[0]?.content_hash === hash && !existing[0].stale) {
+    const id = existing[0].id;
     // Guarded by the hash read above: if another upsert stored new content meanwhile, its dates stay.
-    await sql`UPDATE documents SET published_at = ${published}, modified_at = ${modified}, updated_at = now()
-      WHERE id = ${existing[0].id} AND content_hash = ${hash}`;
-    return { id: existing[0].id, changed: false };
+    const touch = async (q: Tx) => {
+      await q`UPDATE documents SET published_at = ${published}, modified_at = ${modified}, updated_at = now()
+        WHERE id = ${id} AND content_hash = ${hash}`;
+    };
+    if (fence) {
+      await sql.begin(async (tx) => {
+        await fence(tx);
+        await touch(tx);
+      });
+    } else {
+      await touch(sql);
+    }
+    return { id, changed: false, hash };
   }
 
   const chunks = chunkText(doc.content, doc.title);
@@ -75,6 +95,7 @@ export async function upsertDocument(
   await ensureVectorIndex(sql, vectors?.[0]?.length ?? null);
 
   return sql.begin(async (tx) => {
+    await fence?.(tx);
     let id = existing[0]?.id;
     if (id) {
       await tx`UPDATE documents SET title = ${doc.title}, url = ${doc.url}, published_at = ${published}, modified_at = ${modified},
@@ -100,7 +121,7 @@ export async function upsertDocument(
                 ${toSearchText(`${doc.title} ${c.heading ?? ""} ${c.content}`)}, ${source.access},
                 ${vec ? `[${vec.join(",")}]` : null}::vector, ${vec ? deps.embeddings!.model : null}, ${vec ? vec.length : null})`;
     }
-    return { id: docId, changed: true };
+    return { id: docId, changed: true, hash };
   });
 }
 
@@ -155,18 +176,96 @@ export async function embedStaleChunks(deps: Pick<IngestDeps, "sql" | "log" | "e
   return done;
 }
 
-/** Crawl a url, sitemap (or llms.txt) or website source. Documents not seen in a successful crawl are removed. */
 /** A linked page that is gone (404, 410) or private (401, 403) is not part of the public site. */
 const SKIPPABLE_STATUS = new Set([401, 403, 404, 410]);
 
+/** How long a sync's claim on its source lasts unless renewed; a crashed worker's claim lapses after it. */
+const SYNC_LEASE_SECONDS = 300;
+const SYNC_LEASE_RENEW_MS = 60_000;
+
+/** Thrown when a sync could not renew its lease and another one may have taken the source over. */
+class SyncLeaseLost extends Error {}
+
+interface LeaseGuard {
+  /** Throws once the lease is known to be lost (cheap, no query). */
+  check: () => void;
+  /** Write fence: the lease is checked and held inside the transaction that writes. */
+  fence: WriteFence;
+  /** Runs `fn` in a transaction behind the fence: every write of a sync goes through here or `fence`. */
+  write: (fn: (tx: import("postgres").TransactionSql<{}>) => Promise<void>) => Promise<void>;
+}
+
+/**
+ * Crawl a url, sitemap (or llms.txt) or website source. Documents not seen in a successful crawl are removed.
+ *
+ * One sync per source at a time, across workers and processes. A sync claims its source with a lease
+ * row and renews it while it runs, so no database connection is held for the whole run (a pool of one
+ * connection keeps working). A sync that finds a live lease leaves the running one to finish.
+ */
 export async function ingestSource(deps: IngestDeps, tenantId: string, sourceId: string): Promise<void> {
+  const holder = randomUUID();
+  const [claim] = await deps.sql<{ holder: string }[]>`
+    INSERT INTO source_sync_leases (source_id, holder, expires_at)
+    SELECT id, ${holder}, now() + ${SYNC_LEASE_SECONDS} * interval '1 second' FROM knowledge_sources WHERE id = ${sourceId}
+    ON CONFLICT (source_id) DO UPDATE SET holder = EXCLUDED.holder, expires_at = EXCLUDED.expires_at
+      WHERE source_sync_leases.expires_at < now()
+    RETURNING holder`;
+  if (!claim) {
+    deps.log.info({ sourceId }, "ingest: a sync of this source is already running (or the source is gone)");
+    return;
+  }
+  const lease = { lost: false };
+  const renew = setInterval(() => {
+    deps.sql`
+      UPDATE source_sync_leases SET expires_at = now() + ${SYNC_LEASE_SECONDS} * interval '1 second'
+      WHERE source_id = ${sourceId} AND holder = ${holder}`.then(
+      (r) => {
+        if (r.count === 0) lease.lost = true;
+      },
+      (err: unknown) => deps.log.warn({ sourceId, err: (err as Error).message }, "ingest: could not renew the sync lease"),
+    );
+  }, SYNC_LEASE_RENEW_MS);
+  renew.unref?.();
+  const lostError = () => new SyncLeaseLost("the sync lease lapsed; another sync may own this source now");
+  const fence: WriteFence = async (tx) => {
+    const [row] = await tx`SELECT 1 AS held FROM source_sync_leases WHERE source_id = ${sourceId} AND holder = ${holder} FOR SHARE`;
+    if (!row) {
+      lease.lost = true;
+      throw lostError();
+    }
+  };
+  const guard: LeaseGuard = {
+    check: () => {
+      if (lease.lost) throw lostError();
+    },
+    fence,
+    write: async (fn) => {
+      await deps.sql.begin(async (tx) => {
+        await fence(tx);
+        await fn(tx);
+      });
+    },
+  };
+  try {
+    await ingestSourceLocked(deps, tenantId, sourceId, guard);
+  } catch (err) {
+    // Lost before the run's own error handling (e.g. on the first status write): stop quietly too.
+    if (!(err instanceof SyncLeaseLost)) throw err;
+    deps.log.warn({ sourceId }, `ingest: ${err.message}`);
+  } finally {
+    clearInterval(renew);
+    await deps.sql`DELETE FROM source_sync_leases WHERE source_id = ${sourceId} AND holder = ${holder}`.catch(() => {});
+  }
+}
+
+async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: string, lease: LeaseGuard): Promise<void> {
   const source = await getSource(deps.sql, tenantId, sourceId);
   if (!source) return;
   if (source.type === "manual") {
-    await setSourceStatus(deps.sql, tenantId, sourceId, "succeeded");
+    await lease.write((tx) => setSourceStatus(tx, tenantId, sourceId, "succeeded"));
     return;
   }
-  await setSourceStatus(deps.sql, tenantId, sourceId, "running");
+  await lease.write((tx) => setSourceStatus(tx, tenantId, sourceId, "running"));
   const fetchOpts = { allowPrivate: deps.allowPrivate };
   try {
     const seen = new Set<string>();
@@ -177,9 +276,20 @@ export async function ingestSource(deps: IngestDeps, tenantId: string, sourceId:
     const startUrl = source.type === "website" ? normalizeUrl(source.url!) : null;
     /** Fetch, extract and store one page; returns its links (for website crawls). */
     const visit = async (url: string): Promise<string[]> => {
+      lease.check(); // outside the per-page catch: a lost lease ends the run, it is not a page failure
       attempted++;
       try {
-        const res = await safeFetch(url, { ...fetchOpts, maxBytes: 20 * 1024 * 1024, accept: CRAWL_ACCEPT });
+        const known = await knownPage(deps.sql, sourceId, url);
+        const fetchPage = (headers: Record<string, string>) => safeFetch(url, { ...fetchOpts, maxBytes: 20 * 1024 * 1024, accept: CRAWL_ACCEPT, headers });
+        let res = await fetchPage(conditionalHeaders(known));
+        if (res.status === 304) {
+          // Validators only vouch for the page they came from: a 304 after a redirect elsewhere proves nothing.
+          if (known && res.url === url) {
+            seen.add(known.external_id);
+            return known.links;
+          }
+          res = await fetchPage({});
+        }
         if (startUrl && url !== startUrl && SKIPPABLE_STATUS.has(res.status)) {
           skipped++;
           deps.log.info({ url, status: res.status }, "ingest: linked page skipped");
@@ -192,12 +302,18 @@ export async function ingestSource(deps: IngestDeps, tenantId: string, sourceId:
         });
         if (!page) return [];
         const externalId = page.canonical ?? res.url;
+        let storedHash: string | null = null;
         if (!page.noindex && page.text.trim().length >= 20 && !seen.has(externalId)) {
-          await upsertDocument(deps, source, { externalId, title: page.title, url: externalId, content: page.text, published: page.published, modified: page.modified });
+          storedHash = (await upsertDocument(deps, source, { externalId, title: page.title, url: externalId, content: page.text, published: page.published, modified: page.modified }, lease.fence)).hash;
           seen.add(externalId);
         }
-        return page.links ?? [];
+        // Validators are kept only for a page that stored its own document, without a redirect, with all its links.
+        const links = page.links ?? [];
+        const reusable = storedHash && res.url === url && links.length <= MAX_REPLAY_LINKS ? { externalId, hash: storedHash } : null;
+        await lease.write((tx) => rememberPage(tx, sourceId, url, reusable, links, res.headers));
+        return links;
       } catch (err) {
+        if (err instanceof SyncLeaseLost) throw err;
         failures++;
         deps.log.warn({ url, err: (err as Error).message }, "ingest: page failed");
         return [];
@@ -235,19 +351,92 @@ export async function ingestSource(deps: IngestDeps, tenantId: string, sourceId:
       await Promise.all(Array.from({ length: 4 }, worker));
     }
 
+    lease.check(); // a lapsed lease ends the run before pruning or reporting
     if (seen.size === 0) throw new Error(`no pages could be ingested (${failures} failed)`);
     // Only prune when most pages succeeded, so a flaky crawl doesn't wipe the index.
     // Many sign-in walls at once look like a blocked crawler rather than private pages: keep the index then.
-    if (failures <= attempted * 0.2 && skipped <= attempted * 0.5) {
-      await deps.sql`DELETE FROM documents WHERE source_id = ${sourceId} AND NOT (external_id = ANY(${[...seen]}))`;
-    }
-    await setSourceStatus(deps.sql, tenantId, sourceId, "succeeded", failures ? `${failures} page(s) failed` : null);
+    const prune = failures <= attempted * 0.2 && skipped <= attempted * 0.5;
+    // Pruning and the final status are written under the lease, in one transaction.
+    await lease.write(async (tx) => {
+      if (prune) {
+        await tx`DELETE FROM documents WHERE source_id = ${sourceId} AND NOT (external_id = ANY(${[...seen]}))`;
+        await tx`DELETE FROM page_validators WHERE source_id = ${sourceId} AND NOT (external_id = ANY(${[...seen]}))`;
+      }
+      await setSourceStatus(tx, tenantId, sourceId, "succeeded", failures ? `${failures} page(s) failed` : null);
+    });
     await emitWebhook(deps.sql, tenantId, "source.synced", { sourceId, status: "succeeded", pages: seen.size, failures, skipped }).catch(() => {});
   } catch (err) {
-    await setSourceStatus(deps.sql, tenantId, sourceId, "failed", (err as Error).message.slice(0, 500));
-    await emitWebhook(deps.sql, tenantId, "source.synced", { sourceId, status: "failed", error: (err as Error).message.slice(0, 500) }).catch(() => {});
+    // The sync that took over reports the source's status; this one only stops.
+    const stop = (e: SyncLeaseLost) => deps.log.warn({ sourceId }, `ingest: ${e.message}`);
+    if (err instanceof SyncLeaseLost) return stop(err);
+    const message = (err as Error).message.slice(0, 500);
+    try {
+      await lease.write((tx) => setSourceStatus(tx, tenantId, sourceId, "failed", message));
+    } catch (fenceErr) {
+      if (fenceErr instanceof SyncLeaseLost) return stop(fenceErr);
+      throw fenceErr;
+    }
+    await emitWebhook(deps.sql, tenantId, "source.synced", { sourceId, status: "failed", error: message }).catch(() => {});
     throw err;
   }
+}
+
+/**
+ * Version of the page reader (HTML to text, chunking). Bump it when a change alters what a page
+ * yields, so re-syncs read every page again instead of trusting 304 Not Modified.
+ */
+export const PAGE_READER_VERSION = 2;
+/** Pages with more links than this are always fetched in full, so a 304 never replays a cut list. */
+const MAX_REPLAY_LINKS = 2000;
+
+interface KnownPage {
+  etag: string | null;
+  last_modified: string | null;
+  external_id: string;
+  links: string[];
+}
+
+/**
+ * The validators of a page stored by the current reader, while its document still holds the content
+ * this page stored (another page or a push may have replaced it since).
+ */
+async function knownPage(sql: Sql, sourceId: string, url: string): Promise<KnownPage | null> {
+  const [row] = await sql<KnownPage[]>`
+    SELECT v.etag, v.last_modified, v.external_id, v.links FROM page_validators v
+    WHERE v.source_id = ${sourceId} AND v.url = ${url} AND v.reader = ${PAGE_READER_VERSION}
+      AND EXISTS (SELECT 1 FROM documents d WHERE d.source_id = v.source_id AND d.external_id = v.external_id
+                    AND d.content_hash = v.content_hash)`;
+  return row ?? null;
+}
+
+export function conditionalHeaders(known: Pick<KnownPage, "etag" | "last_modified"> | null): Record<string, string> {
+  const h: Record<string, string> = {};
+  if (known?.etag) h["if-none-match"] = known.etag;
+  if (known?.last_modified) h["if-modified-since"] = known.last_modified;
+  return h;
+}
+
+/** Keep a page's validators for the next sync, bound to the document content it stored; otherwise forget them. */
+async function rememberPage(
+  sql: Tx,
+  sourceId: string,
+  url: string,
+  stored: { externalId: string; hash: string } | null,
+  links: string[],
+  headers: Record<string, string>,
+): Promise<void> {
+  const etag = headers["etag"] ?? null;
+  const lastModified = headers["last-modified"] ?? null;
+  if (!stored || (!etag && !lastModified)) {
+    await sql`DELETE FROM page_validators WHERE source_id = ${sourceId} AND url = ${url}`;
+    return;
+  }
+  await sql`
+    INSERT INTO page_validators (source_id, url, etag, last_modified, external_id, content_hash, links, reader)
+    VALUES (${sourceId}, ${url}, ${etag}, ${lastModified}, ${stored.externalId}, ${stored.hash}, ${sql.json(links)}, ${PAGE_READER_VERSION})
+    ON CONFLICT (source_id, url) DO UPDATE SET etag = EXCLUDED.etag, last_modified = EXCLUDED.last_modified,
+      external_id = EXCLUDED.external_id, content_hash = EXCLUDED.content_hash, links = EXCLUDED.links,
+      reader = EXCLUDED.reader, updated_at = now()`;
 }
 
 async function collectSitemapUrls(

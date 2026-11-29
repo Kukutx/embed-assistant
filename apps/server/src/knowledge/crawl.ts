@@ -101,8 +101,8 @@ export async function fetchRobots(origin: string, opts: { allowPrivate: boolean 
 
 /**
  * Visit pages breadth-first from `seeds` with `concurrency` requests at a time,
- * up to `maxPages`. `visit` fetches and stores one page and returns its links.
- * Returns how many pages were visited.
+ * up to `maxPages`. `visit` fetches and stores one page and returns its links; it handles
+ * its own page errors, so an error it throws ends the crawl. Returns how many pages were visited.
  */
 export async function crawl(
   seeds: string[],
@@ -120,21 +120,28 @@ export async function crawl(
   seeds.forEach((s) => add(normalizeUrl(s)));
   let visited = 0;
   let inFlight = 0;
-  await new Promise<void>((resolve) => {
+  /** The first error a visit threw: no new visits start, and the crawl rejects with it once in-flight ones settle. */
+  let failure: { error: unknown } | null = null;
+  await new Promise<void>((resolve, reject) => {
     const pump = () => {
-      while (inFlight < concurrency && queue.length && visited < o.maxPages) {
+      while (!failure && inFlight < concurrency && queue.length && visited < o.maxPages) {
         const url = queue.shift()!;
         visited++;
         inFlight++;
         visit(url)
           .then((links) => links.forEach((l) => add(normalizeUrl(l, url))))
-          .catch(() => {})
+          .catch((error: unknown) => {
+            failure ??= { error };
+          })
           .finally(() => {
             inFlight--;
             pump();
           });
       }
-      if (inFlight === 0) resolve();
+      if (inFlight === 0) {
+        if (failure) reject(failure.error);
+        else resolve();
+      }
     };
     pump();
   });

@@ -45,6 +45,10 @@ export interface Strings {
   messagePerson: string;
   /** Tool chip when the assistant saves or deletes a memory. */
   memoryUpdated: string;
+  /** Built-in steps shown while an answer is prepared. */
+  stepSearch: string;
+  stepHandoff: string;
+  stepPlaybook: string;
   memoryTitle: string;
   memoryHint: string;
   memoryEmpty: string;
@@ -105,6 +109,9 @@ const en: Strings = {
   backToAssistant: "You are chatting with the assistant again",
   messagePerson: "Message {name}…",
   memoryUpdated: "Memory updated",
+  stepSearch: "Searching the knowledge base",
+  stepHandoff: "Contacting the team",
+  stepPlaybook: "Reading the guide",
   memoryTitle: "What I remember",
   memoryHint: "Things you told me that I keep across conversations. Delete anything you don't want me to remember.",
   memoryEmpty: "Nothing remembered yet.",
@@ -165,6 +172,9 @@ const zh: Strings = {
   backToAssistant: "已切换回 AI 助手",
   messagePerson: "给 {name} 发消息…",
   memoryUpdated: "已更新记忆",
+  stepSearch: "正在查找资料库",
+  stepHandoff: "正在联系工作人员",
+  stepPlaybook: "正在查看操作指南",
   memoryTitle: "我记住的内容",
   memoryHint: "你告诉过我、我会在之后的对话中记住的信息。不想让我记住的可以随时删除。",
   memoryEmpty: "还没有记住任何内容。",
@@ -225,6 +235,9 @@ const it: Strings = {
   backToAssistant: "Stai di nuovo parlando con l'assistente",
   messagePerson: "Scrivi a {name}…",
   memoryUpdated: "Memoria aggiornata",
+  stepSearch: "Ricerca nella base di conoscenza",
+  stepHandoff: "Contatto con l'assistenza",
+  stepPlaybook: "Consultazione della procedura",
   memoryTitle: "Cosa ricordo",
   memoryHint: "Cose che mi hai detto e che ricordo tra una conversazione e l'altra. Elimina ciò che non vuoi che ricordi.",
   memoryEmpty: "Non ricordo ancora nulla.",
@@ -285,6 +298,9 @@ const es: Strings = {
   backToAssistant: "Vuelves a hablar con el asistente",
   messagePerson: "Escribe a {name}…",
   memoryUpdated: "Memoria actualizada",
+  stepSearch: "Buscando en la base de conocimiento",
+  stepHandoff: "Contactando con el equipo",
+  stepPlaybook: "Consultando la guía",
   memoryTitle: "Lo que recuerdo",
   memoryHint: "Cosas que me contaste y que recuerdo entre conversaciones. Borra lo que no quieras que recuerde.",
   memoryEmpty: "Todavía no recuerdo nada.",
@@ -345,6 +361,9 @@ const fr: Strings = {
   backToAssistant: "Vous discutez de nouveau avec l'assistant",
   messagePerson: "Écrire à {name}…",
   memoryUpdated: "Mémoire mise à jour",
+  stepSearch: "Recherche dans la base de connaissances",
+  stepHandoff: "Contact avec l'équipe",
+  stepPlaybook: "Lecture du guide",
   memoryTitle: "Ce dont je me souviens",
   memoryHint: "Ce que vous m'avez dit et que je garde d'une conversation à l'autre. Supprimez ce que vous ne voulez pas que je retienne.",
   memoryEmpty: "Rien en mémoire pour l'instant.",
@@ -405,6 +424,9 @@ const de: Strings = {
   backToAssistant: "Sie chatten wieder mit dem Assistenten",
   messagePerson: "Nachricht an {name}…",
   memoryUpdated: "Erinnerung aktualisiert",
+  stepSearch: "Suche in der Wissensdatenbank",
+  stepHandoff: "Team wird kontaktiert",
+  stepPlaybook: "Anleitung wird gelesen",
   memoryTitle: "Was ich mir merke",
   memoryHint: "Was du mir erzählt hast und ich mir über Unterhaltungen hinweg merke. Lösche, was ich nicht wissen soll.",
   memoryEmpty: "Noch nichts gemerkt.",
@@ -465,6 +487,9 @@ const ja: Strings = {
   backToAssistant: "アシスタントとの会話に戻りました",
   messagePerson: "{name} にメッセージ…",
   memoryUpdated: "記憶を更新しました",
+  stepSearch: "ナレッジベースを検索中",
+  stepHandoff: "担当者に連絡中",
+  stepPlaybook: "手順を確認中",
   memoryTitle: "覚えていること",
   memoryHint: "会話をまたいで覚えている、あなたから聞いた情報です。覚えてほしくないものは削除できます。",
   memoryEmpty: "まだ何も覚えていません。",
@@ -525,6 +550,9 @@ const pt: Strings = {
   backToAssistant: "Você está conversando com o assistente novamente",
   messagePerson: "Mensagem para {name}…",
   memoryUpdated: "Memória atualizada",
+  stepSearch: "Pesquisando na base de conhecimento",
+  stepHandoff: "Contatando a equipe",
+  stepPlaybook: "Consultando o guia",
   memoryTitle: "O que eu lembro",
   memoryHint: "Coisas que você me contou e que lembro entre conversas. Exclua o que não quiser que eu lembre.",
   memoryEmpty: "Ainda não lembro de nada.",

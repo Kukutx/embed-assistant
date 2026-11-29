@@ -17,6 +17,8 @@ import { crawlScope, inScope, normalizeUrl, parseRobots, robotsAllows } from "..
 import { detectKind, extractDocument, parseLlmsTxt } from "../src/knowledge/extract.js";
 import { embedStaleChunks, ingestSource, scheduleDueSyncs, upsertDocument } from "../src/knowledge/ingest.js";
 import { retrieve } from "../src/knowledge/retrieve.js";
+import { extractPage, kickerAfterHeading } from "../src/knowledge/html.js";
+import { chunkText } from "../src/knowledge/chunk.js";
 import { parseRerank } from "../src/models/rerank.js";
 import { createLogger } from "../src/lib/log.js";
 import { ModelRegistry } from "../src/models/registry.js";
@@ -76,6 +78,20 @@ describe("document extraction", () => {
     expect(inScope("https://x.example/help/logo.png", scope)).toBe(false);
   });
 
+  it("keeps a listing card's label with the card, not the card before it", () => {
+    const card = (label: string, title: string, body: string) =>
+      `<div class="card"><div><span>${label}</span> <span>20/11/2026</span></div><h3><a href="/x">${title}</a></h3><p>${body}</p><a href="/x">Read more</a></div>`;
+    const html = `<html><body><main><h1>Notices</h1>${card("Roadworks", "Main street closed", "Closed to traffic until Friday.")}${card("Services", "New office hours", "The office opens at nine.")}</main></body></html>`;
+    const chunks = chunkText(extractPage(html, "https://x.example/").text, "Notices");
+    expect(chunks.map((c) => [c.heading, c.content.split("\n")[0]])).toEqual([
+      ["Notices › Main street closed", "Roadworks 20/11/2026"],
+      ["Notices › New office hours", "Services 20/11/2026"],
+    ]);
+    expect(chunks[0]!.content).not.toContain("Services");
+    // A sentence before a heading is text of its own and stays where it is.
+    expect(kickerAfterHeading("Read this first. It matters.\n## Title\nBody")).toBe("Read this first. It matters.\n## Title\nBody");
+  });
+
   it("parses llms.txt links", () => {
     const md = "# Docs\n\n> Summary\n\n## Guides\n\n- [Install](/docs/install.md): how to\n- [API](https://x.example/api.md \"API\")\n- [Mail](mailto:a@b.c)\n- [Install again](/docs/install.md#top)\n";
     expect(parseLlmsTxt(md, "https://x.example/llms.txt")).toEqual(["https://x.example/docs/install.md", "https://x.example/api.md"]);
@@ -92,6 +108,10 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
   let tenantId: string;
   const reranked: { model: string; query: string; documents: string[]; top_n: number }[] = [];
 
+  let fullDeep = 0;
+  let notModified = 0;
+  /** Runs before /help/faq answers (to act while a sync is under way). */
+  let beforeFaq: (() => Promise<unknown>) | null = null;
   const admin = async (method: string, path: string, body?: unknown, status?: number) => {
     const r = await app.request(`/v1/admin${path}`, {
       method,
@@ -122,10 +142,21 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
         send("text/html", `<!doctype html><html><head><title>${title} | Example Help</title>${head}</head><body><nav><a href="/help/">Help</a> <a href="/blog/">Blog</a></nav><main><h1>${title}</h1>${body}</main></body></html>`);
       if (rq.url === "/robots.txt") return send("text/plain", "User-agent: *\nDisallow: /help/private\n");
       if (rq.url === "/help/") return page("Help center", `<p>Start here for questions about orders.</p><a href="faq?utm_source=nav">FAQ</a> <a href="/help/hidden">Hidden</a> <a href="/help/private">Private</a> <a href="/help/nofollow-target" rel="nofollow">x</a> <a href="/help/logo.png">logo</a>`);
-      if (rq.url === "/help/faq") return page("FAQ", `<p>Orders ship within two working days from our warehouse.</p><a href="/help/deep#a">Deep</a> <a href="/help/gone">Gone</a> <a href="/help/members">Members</a>`);
+      if (rq.url === "/help/faq") {
+        const respond = () => page("FAQ", `<p>Orders ship within two working days from our warehouse.</p><a href="/help/deep#a">Deep</a> <a href="/help/gone">Gone</a> <a href="/help/members">Members</a>`);
+        const hook = beforeFaq;
+        beforeFaq = null;
+        return void (hook ? hook().then(respond) : respond());
+      }
       if (rq.url === "/help/gone") return void rs.writeHead(404).end("not found");
       if (rq.url === "/help/members") return void rs.writeHead(403).end("sign in");
-      if (rq.url === "/help/deep") return page("Deep page", "<p>Tracking numbers arrive by email once the parcel leaves.</p>");
+      if (rq.url === "/help/deep") {
+        // Answers conditional requests, like most web servers and CDNs.
+        if (rq.headers["if-none-match"] === '"deep-v1"') return void (notModified++, rs.writeHead(304).end());
+        fullDeep++;
+        rs.setHeader("etag", '"deep-v1"');
+        return page("Deep page", "<p>Tracking numbers arrive by email once the parcel leaves.</p>");
+      }
       if (rq.url === "/help/hidden") return page("Hidden", "<p>This page asks search engines not to index it at all.</p><a href=\"/help/after-hidden\">next</a>", '<meta name="robots" content="noindex">');
       if (rq.url === "/help/after-hidden") return page("After hidden", "<p>Reached through a noindex page, which still passes on its links.</p>");
       if (rq.url?.startsWith("/help/") || rq.url?.startsWith("/blog/")) return page("Should not be crawled", "<p>This page is out of scope or disallowed for crawlers.</p>");
@@ -269,6 +300,80 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
     // Not: /blog (out of scope), /help/private (robots.txt), the nofollow link, the image, the noindex page itself.
     expect(titles).toEqual(["After hidden", "Deep page", "FAQ", "Help center"]);
     await admin("POST", "/sources", { name: "No url", type: "website" }, 400);
+
+    // A re-sync asks whether the page changed: 304 keeps the stored document without reading it again.
+    expect([fullDeep, notModified]).toEqual([1, 0]);
+    await ingestSource(s.ingest, tenantId, src.id);
+    expect([fullDeep, notModified]).toEqual([1, 1]);
+    const again = (await admin("GET", `/sources/${src.id}/documents`)).map((d: { title: string }) => d.title).sort();
+    expect(again).toEqual(titles);
+    // Pages read by an older reader version are read in full again.
+    await sql`UPDATE page_validators SET reader = reader - 1 WHERE source_id = ${src.id}`;
+    await ingestSource(s.ingest, tenantId, src.id);
+    expect([fullDeep, notModified]).toEqual([2, 1]);
+    // ...and so is a page whose document no longer holds what that page stored.
+    await sql`UPDATE documents SET content_hash = 'replaced' WHERE source_id = ${src.id} AND title = 'Deep page'`;
+    await ingestSource(s.ingest, tenantId, src.id);
+    expect([fullDeep, notModified]).toEqual([3, 1]);
+    // Two syncs of one source at once: the second leaves it to the first.
+    await Promise.all([ingestSource(s.ingest, tenantId, src.id), ingestSource(s.ingest, tenantId, src.id)]);
+    expect([fullDeep, notModified]).toEqual([3, 2]);
+    // A live lease held by another worker blocks a sync; a lapsed one (a crashed worker) does not.
+    await sql`INSERT INTO source_sync_leases (source_id, holder, expires_at) VALUES (${src.id}, 'other', now() + interval '1 minute')`;
+    await ingestSource(s.ingest, tenantId, src.id);
+    expect([fullDeep, notModified]).toEqual([3, 2]);
+    await sql`UPDATE source_sync_leases SET expires_at = now() - interval '1 second' WHERE source_id = ${src.id}`;
+    await ingestSource(s.ingest, tenantId, src.id);
+    expect([fullDeep, notModified]).toEqual([3, 3]);
+    expect(await sql`SELECT 1 FROM source_sync_leases WHERE source_id = ${src.id}`).toHaveLength(0);
+    // The guard holds no connection during the run, so a pool of one connection still syncs.
+    const single = createSql(DB!, 1);
+    try {
+      await ingestSource({ ...s.ingest, sql: single }, tenantId, src.id);
+    } finally {
+      await single.end();
+    }
+    expect([fullDeep, notModified]).toEqual([3, 4]);
+    // Another worker takes the source over mid-run: this sync's next write is refused, it stops,
+    // and it leaves the source status to the new owner.
+    await sql`UPDATE documents SET content_hash = 'stale' WHERE source_id = ${src.id} AND title = 'FAQ'`;
+    beforeFaq = () => sql`UPDATE source_sync_leases SET holder = 'other' WHERE source_id = ${src.id}`;
+    await ingestSource(s.ingest, tenantId, src.id);
+    const [faq] = await sql<{ content_hash: string }[]>`SELECT content_hash FROM documents WHERE source_id = ${src.id} AND title = 'FAQ'`;
+    expect(faq?.content_hash).toBe("stale");
+    expect((await admin("GET", `/sources/${src.id}`)).status).toBe("running");
+    expect(await sql`SELECT holder FROM source_sync_leases WHERE source_id = ${src.id}`).toEqual([{ holder: "other" }]);
+    await sql`DELETE FROM source_sync_leases WHERE source_id = ${src.id}`;
+    await ingestSource(s.ingest, tenantId, src.id);
+    expect((await admin("GET", `/sources/${src.id}`)).status).toBe("succeeded");
+    // A takeover right after the claim: even the first status write is refused, and no page is fetched.
+    const counts = [fullDeep, notModified];
+    await sql`UPDATE knowledge_sources SET status = 'queued' WHERE id = ${src.id}`;
+    let first = true;
+    const racing = new Proxy(sql, {
+      get(target, prop, receiver) {
+        if (prop !== "begin" || !first) return Reflect.get(target, prop, receiver);
+        first = false;
+        return async (...args: unknown[]) => {
+          await sql`UPDATE source_sync_leases SET holder = 'other' WHERE source_id = ${src.id}`;
+          return (target.begin as (...a: unknown[]) => unknown)(...args);
+        };
+      },
+    });
+    await ingestSource({ ...s.ingest, sql: racing }, tenantId, src.id);
+    expect((await admin("GET", `/sources/${src.id}`)).status).toBe("queued");
+    expect([fullDeep, notModified]).toEqual(counts);
+    await sql`DELETE FROM source_sync_leases WHERE source_id = ${src.id}`;
+    // The same holds for an unchanged page, which only refreshes its dates.
+    await sql`UPDATE documents SET updated_at = '2000-01-01T00:00:00Z' WHERE source_id = ${src.id} AND title = 'FAQ'`;
+    beforeFaq = () => sql`UPDATE source_sync_leases SET holder = 'other' WHERE source_id = ${src.id}`;
+    await ingestSource(s.ingest, tenantId, src.id);
+    const [untouched] = await sql<{ updated_at: Date }[]>`SELECT updated_at FROM documents WHERE source_id = ${src.id} AND title = 'FAQ'`;
+    expect(untouched?.updated_at.getUTCFullYear()).toBe(2000);
+    expect((await admin("GET", `/sources/${src.id}`)).status).toBe("running");
+    await sql`DELETE FROM source_sync_leases WHERE source_id = ${src.id}`;
+    await ingestSource(s.ingest, tenantId, src.id);
+    expect((await admin("GET", `/sources/${src.id}`)).status).toBe("succeeded");
   });
 
   it("embeds unchanged documents again when an embedding model is added or changed", async () => {

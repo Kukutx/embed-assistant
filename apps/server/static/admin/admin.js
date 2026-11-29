@@ -661,6 +661,61 @@ async function showSnippet(w) {
   );
 }
 
+const MAX_START_LINKS = 6;
+
+/** One row per start-screen link (label, address, optional description), so any text round-trips. */
+function linksEditor(initial) {
+  const rows = h("div", { class: "link-rows" });
+  const add = h("button", { type: "button", class: "btn", text: tx("Add link") });
+  const sync = () => {
+    add.disabled = rows.children.length >= MAX_START_LINKS;
+  };
+  const row = (l = {}) => {
+    const label = h("input", { value: l.label ?? "", maxlength: 60, placeholder: tx("Label"), "aria-label": tx("Label") });
+    const url = h("input", { type: "url", value: l.url ?? "", placeholder: "https://…", "aria-label": tx("Address") });
+    const description = h("input", { value: l.description ?? "", maxlength: 140, placeholder: tx("Short description (optional)"), "aria-label": tx("Short description (optional)") });
+    const el = h(
+      "div",
+      { class: "link-row" },
+      label,
+      url,
+      description,
+      h("button", {
+        type: "button",
+        class: "btn",
+        text: "×",
+        title: tx("Remove link"),
+        "aria-label": tx("Remove link"),
+        onclick: () => {
+          el.remove();
+          sync();
+        },
+      }),
+    );
+    el.linkValue = () => ({ label: label.value.trim(), url: url.value.trim(), description: description.value.trim() || null });
+    return el;
+  };
+  for (const l of initial.slice(0, MAX_START_LINKS)) rows.append(row(l));
+  add.addEventListener("click", () => {
+    if (rows.children.length < MAX_START_LINKS) rows.append(row());
+    sync();
+    rows.lastElementChild?.querySelector("input")?.focus();
+  });
+  sync();
+  return {
+    el: h(
+      "fieldset",
+      { class: "box" },
+      h("legend", { text: tx("Links on the start screen") }),
+      rows,
+      h("div", { class: "row" }, add),
+      h("span", { class: "hint", text: tx("Up to 6, e.g. your help center, status page or contact form. Empty rows are ignored.") }),
+    ),
+    /** Rows with neither a label nor an address are dropped; half-filled rows reach the API and fail validation there. */
+    value: () => [...rows.children].map((r) => r.linkValue()).filter((l) => l.label || l.url),
+  };
+}
+
 function widgetForm(w, assistantsList, done) {
   const f = {
     name: h("input", { value: w?.name ?? "", required: true }),
@@ -675,6 +730,9 @@ function widgetForm(w, assistantsList, done) {
     launcherLabel: h("input", { value: w?.theme.launcherLabel ?? "", maxlength: 40, placeholder: tx("none (icon only)") }),
     teaser: h("input", { value: w?.theme.teaser ?? "", maxlength: 140, placeholder: tx("none") }),
     teaserDelay: h("input", { type: "number", min: 0, max: 120, value: String(w?.theme.teaserDelay ?? 8) }),
+    notice: h("input", { value: w?.theme.notice ?? "", maxlength: 200, placeholder: tx("none") }),
+    noticeUrl: h("input", { type: "url", value: w?.theme.noticeUrl ?? "", placeholder: "https://…" }),
+    links: linksEditor(w?.theme.links ?? []),
     locale: h("input", { value: w?.defaultLocale ?? "", placeholder: tx("auto (visitor's browser)") }),
     budget: h("input", { type: "number", min: 1, value: w?.dailyTokenBudget ?? "", placeholder: tx("server default") }),
     feedback: h("input", { type: "checkbox", checked: w ? w.features.feedback : true }),
@@ -707,6 +765,9 @@ function widgetForm(w, assistantsList, done) {
             launcherLabel: f.launcherLabel.value.trim() || null,
             teaser: f.teaser.value.trim() || null,
             teaserDelay: Number(f.teaserDelay.value) || 0,
+            notice: f.notice.value.trim() || null,
+            noticeUrl: f.noticeUrl.value.trim() || null,
+            links: f.links.value(),
           },
           defaultLocale: f.locale.value.trim() || null,
           dailyTokenBudget: f.budget.value ? Number(f.budget.value) : null,
@@ -728,6 +789,8 @@ function widgetForm(w, assistantsList, done) {
     h("div", { class: "two" }, field(tx("Position"), f.position), field(tx("Corner radius"), f.radius)),
     h("div", { class: "two" }, field(tx("Icon"), f.icon), field(tx("Button text"), f.launcherLabel, tx("Shown next to the icon, e.g. \"Ask us\". Makes the button easier to notice."))),
     h("div", { class: "two" }, field(tx("Hint message"), f.teaser, tx("Appears next to the button once per visit, e.g. \"Questions about your bill? Ask me.\" Closing it or opening the chat hides it.")), field(tx("Show hint after (seconds)"), f.teaserDelay)),
+    h("div", { class: "two" }, field(tx("Notice"), f.notice, tx("Shown at the top of the start screen, e.g. a service outage or holiday opening hours.")), field(tx("Notice link (optional)"), f.noticeUrl)),
+    f.links.el,
     field(tx("Your own icon (optional)"), f.iconUrl, tx("A square image at an https:// address, such as your logo. Replaces the built-in icon.")),
     h("div", { class: "two" }, field(tx("Default UI language"), f.locale), field(tx("Daily token budget"), f.budget)),
     h("div", { class: "row" }, h("label", { class: "check" }, f.feedback, tx("Feedback buttons")), h("label", { class: "check" }, f.sources, tx("Show sources")), h("label", { class: "check" }, f.history, tx("Conversation history")), h("label", { class: "check" }, f.voice, tx("Voice input")), h("label", { class: "check", title: tx("Visitors can attach screenshots. Needs a model that can see images (see Models).") }, f.attachments, tx("Image attachments"))),
