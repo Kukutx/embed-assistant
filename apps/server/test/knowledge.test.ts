@@ -223,6 +223,22 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
     await admin("DELETE", `/sources/${src.id}`, undefined, 204);
   });
 
+  it("prefers the article over a listing card that repeats it, even when the card is longer", async () => {
+    const src = await admin("POST", "/sources", { name: "News", type: "manual" }, 201);
+    const body = "From 1 December the registry office is open Monday to Friday from 8:30 to 12:30 and on Tuesday and Thursday afternoons.";
+    const card = `${body} Read more about New registry office hours. Services 16/11/2026 Emergencies section updated weekly.`;
+    await admin("PUT", `/sources/${src.id}/documents`, { title: "News", content: `# News\n\n## New registry office hours\n\n${card}` }, 200);
+    await admin("PUT", `/sources/${src.id}/documents`, { title: "New registry office hours", content: `# New registry office hours\n\nPublished on 18/11/2026. ${body} Online booking advised.` }, 200);
+    const out = await retrieve(sql, { embeddings: null }, s.log, { tenantId, sourceIds: [src.id], access: ["public"], query: "registry office hours" });
+    const copies = out.filter((x) => x.content.includes("Thursday afternoons"));
+    expect(copies.map((x) => x.title)).toEqual(["New registry office hours"]);
+    // A fuller mirror that no card names does not displace the named article, whatever the order.
+    await admin("PUT", `/sources/${src.id}/documents`, { title: "Town digest", content: `# Town digest\n\nPublished on 18/11/2026. ${body} Online booking advised. Bring an ID document and the booking code to every appointment.` }, 200);
+    const again = await retrieve(sql, { embeddings: null }, s.log, { tenantId, sourceIds: [src.id], access: ["public"], query: "registry office hours" });
+    expect(again.filter((x) => x.content.includes("Thursday afternoons")).map((x) => x.title)).toEqual(["New registry office hours"]);
+    await admin("DELETE", `/sources/${src.id}`, undefined, 204);
+  });
+
   it("re-tags passages when access changes", async () => {
     const [src] = (await admin("GET", "/sources")).filter((x: { name: string }) => x.name === "Policies");
     await admin("PATCH", `/sources/${src.id}`, { access: ["staff"], name: "Policies (internal)" }, 200);

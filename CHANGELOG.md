@@ -2,6 +2,10 @@
 
 All notable changes are documented here. The project follows [Semantic Versioning](https://semver.org/); the `/v1` HTTP protocol is backward compatible across 1.x.
 
+## 1.0.25
+
+- **The article wins over its summary card**: when a home or listing page repeats an article under a heading with the article's title, answers now cite the article itself, even when the card is longer because of "Read more" links or the next card's date. Visitors land on the real page, and dates come from the article rather than from the listing around it.
+
 ## 1.0.24
 
 - **Hint message next to the button**: a widget can show a short message beside the launcher after a few seconds ("Questions about your bill? Ask me."), once per browser session. Clicking it opens the chat; closing it or opening the chat hides it for the rest of the visit. Set it in the console (*Hint message*, *Show hint after*) or with `data-teaser` / `data-teaser-delay`. It follows the widget's light/dark mode and position, and respects reduced motion.

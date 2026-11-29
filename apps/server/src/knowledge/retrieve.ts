@@ -111,26 +111,29 @@ export async function retrieve(
   let ranked = [...scores.values()].sort((a, b) => b.score - a.score).map((x) => x.c);
   if (reranker && ranked.length > 1) ranked = await rerankCandidates(reranker, log, p.query, ranked);
   const perDoc = new Map<string, number>();
-  const picked: { c: Candidate; tokens: Set<string> }[] = [];
+  const picked: Copy[] = [];
+  const named = namedDocuments(ranked);
   const count = (doc: string, delta: number) => perDoc.set(doc, (perDoc.get(doc) ?? 0) + delta);
   // Candidates past the limit are still read: a fuller copy of a picked passage can replace it.
   for (const c of ranked) {
     if ((perDoc.get(c.document_id) ?? 0) >= 2) continue;
     const tokens = new Set(searchTokens(c.content));
     // The same text often appears on several pages (a listing or home page repeats an article's
-    // summary). Keep one copy: the fuller passage, in the best-ranked slot of the copies.
-    const dups = picked.flatMap((p, i) => (p.c.document_id !== c.document_id && nearDuplicate(p.tokens, tokens) ? [i] : []));
+    // summary). Keep one copy: the page the copy links to if there is one, else the fuller passage,
+    // in the best-ranked slot of the copies.
+    const dups = picked.flatMap((p, i) => (p.c.document_id !== c.document_id && sameText(p, { c, tokens }) ? [i] : []));
     if (dups.length) {
-      if (dups.some((i) => picked[i]!.tokens.size >= tokens.size)) continue;
+      const next = { c, tokens, named: named.has(c.document_id) };
+      if (!preferred(next, dups.map((i) => picked[i]!))) continue;
       for (const i of dups) count(picked[i]!.c.document_id, -1);
       for (const i of dups.slice(1).reverse()) picked.splice(i, 1);
-      picked[dups[0]!] = { c, tokens };
+      picked[dups[0]!] = next;
       count(c.document_id, 1);
       continue;
     }
     if (picked.length >= limit) continue;
     count(c.document_id, 1);
-    picked.push({ c, tokens });
+    picked.push({ c, tokens, named: named.has(c.document_id) });
   }
   return picked.map(({ c }, i) => ({
     index: i + 1,
@@ -146,15 +149,67 @@ export async function retrieve(
 
 /** Share of the smaller passage's words found in the other one above which two passages count as the same text. */
 const DUPLICATE_CONTAINMENT = 0.8;
+/** Lower bar when one passage sits under a heading naming the other's page: a card linking to its article. */
+const CARD_CONTAINMENT = 0.6;
 const DUPLICATE_MIN_TOKENS = 8;
 
 /** One passage is (almost) contained in the other, e.g. an article's summary repeated on a listing page. */
-export function nearDuplicate(a: Set<string>, b: Set<string>): boolean {
+export function nearDuplicate(a: Set<string>, b: Set<string>, threshold = DUPLICATE_CONTAINMENT): boolean {
   const [small, large] = a.size <= b.size ? [a, b] : [b, a];
   if (small.size < DUPLICATE_MIN_TOKENS) return false;
   let shared = 0;
   for (const t of small) if (large.has(t)) shared++;
-  return shared / small.size >= DUPLICATE_CONTAINMENT;
+  return shared / small.size >= threshold;
+}
+
+/** A picked passage; `named` when some candidate is a card for its page. */
+type Copy = { c: Candidate; tokens: Set<string>; named?: boolean };
+const norm = (text: string) => searchTokens(text).join(" ");
+
+/**
+ * The passage is a card for the other passage's page: the last part of its heading is that page's
+ * title ("News › Road closed" on a listing, next to the page "Road closed").
+ */
+export function isCardFor(card: Pick<Candidate, "title" | "heading">, page: Pick<Candidate, "title" | "heading">): boolean {
+  const last = card.heading?.split(" › ").pop();
+  return !!last && norm(last) !== "" && norm(last) === norm(page.title) && norm(card.title) !== norm(page.title);
+}
+
+/**
+ * Documents some candidate is a card for, decided before picking so the order in which a card, its
+ * page and other copies arrive does not matter.
+ */
+function namedDocuments(ranked: Candidate[]): Set<string> {
+  const byTitle = new Map<string, Candidate[]>();
+  for (const c of ranked) {
+    const key = norm(c.title);
+    if (key) byTitle.set(key, [...(byTitle.get(key) ?? []), c]);
+  }
+  const named = new Set<string>();
+  for (const card of ranked) {
+    const last = card.heading?.split(" › ").pop();
+    if (!last) continue;
+    for (const page of byTitle.get(norm(last)) ?? []) if (page.document_id !== card.document_id && isCardFor(card, page)) named.add(page.document_id);
+  }
+  return named;
+}
+
+function sameText(a: Copy, b: Copy): boolean {
+  const card = isCardFor(a.c, b.c) || isCardFor(b.c, a.c);
+  return nearDuplicate(a.tokens, b.tokens, card ? CARD_CONTAINMENT : DUPLICATE_CONTAINMENT);
+}
+
+/**
+ * Whether `next` replaces the picked copies of its text. A card never replaces the page it names and
+ * always gives way to it; a page some card names beats copies no card names; otherwise the fuller
+ * copy wins.
+ */
+function preferred(next: Copy, kept: Copy[]): boolean {
+  if (kept.some((k) => isCardFor(next.c, k.c))) return false;
+  if (kept.some((k) => isCardFor(k.c, next.c))) return true;
+  if (kept.some((k) => k.named && !next.named)) return false;
+  if (next.named && kept.every((k) => !k.named)) return true;
+  return kept.every((k) => next.tokens.size > k.tokens.size);
 }
 
 /** Reorder the best fused candidates with the reranker; on any failure keep the fused order. */
