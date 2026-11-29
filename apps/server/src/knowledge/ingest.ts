@@ -330,23 +330,32 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
     if (seen.size === 0) throw new Error(`no pages could be ingested (${failures} failed)`);
     // Only prune when most pages succeeded, so a flaky crawl doesn't wipe the index.
     // Many sign-in walls at once look like a blocked crawler rather than private pages: keep the index then.
-    if (failures <= attempted * 0.2 && skipped <= attempted * 0.5) {
-      await deps.sql.begin(async (tx) => {
-        await lease.fence(tx);
+    const prune = failures <= attempted * 0.2 && skipped <= attempted * 0.5;
+    // Pruning and the final status are written under the lease, in one transaction.
+    await deps.sql.begin(async (tx) => {
+      await lease.fence(tx);
+      if (prune) {
         await tx`DELETE FROM documents WHERE source_id = ${sourceId} AND NOT (external_id = ANY(${[...seen]}))`;
         await tx`DELETE FROM page_validators WHERE source_id = ${sourceId} AND NOT (external_id = ANY(${[...seen]}))`;
-      });
-    }
-    await setSourceStatus(deps.sql, tenantId, sourceId, "succeeded", failures ? `${failures} page(s) failed` : null);
+      }
+      await setSourceStatus(tx, tenantId, sourceId, "succeeded", failures ? `${failures} page(s) failed` : null);
+    });
     await emitWebhook(deps.sql, tenantId, "source.synced", { sourceId, status: "succeeded", pages: seen.size, failures, skipped }).catch(() => {});
   } catch (err) {
     // The sync that took over reports the source's status; this one only stops.
-    if (err instanceof SyncLeaseLost) {
-      deps.log.warn({ sourceId }, `ingest: ${err.message}`);
-      return;
+    const stop = (e: SyncLeaseLost) => deps.log.warn({ sourceId }, `ingest: ${e.message}`);
+    if (err instanceof SyncLeaseLost) return stop(err);
+    const message = (err as Error).message.slice(0, 500);
+    try {
+      await deps.sql.begin(async (tx) => {
+        await lease.fence(tx);
+        await setSourceStatus(tx, tenantId, sourceId, "failed", message);
+      });
+    } catch (fenceErr) {
+      if (fenceErr instanceof SyncLeaseLost) return stop(fenceErr);
+      throw fenceErr;
     }
-    await setSourceStatus(deps.sql, tenantId, sourceId, "failed", (err as Error).message.slice(0, 500));
-    await emitWebhook(deps.sql, tenantId, "source.synced", { sourceId, status: "failed", error: (err as Error).message.slice(0, 500) }).catch(() => {});
+    await emitWebhook(deps.sql, tenantId, "source.synced", { sourceId, status: "failed", error: message }).catch(() => {});
     throw err;
   }
 }
