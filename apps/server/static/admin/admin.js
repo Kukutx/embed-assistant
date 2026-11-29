@@ -368,6 +368,46 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
   };
   f.tone.value = a?.style?.tone ?? "neutral";
   f.length.value = a?.style?.length ?? "medium";
+  // New assistants can start from a template for a common use; it only fills the fields below.
+  const templatePick = a ? null : h("select", {}, h("option", { value: "", text: tx("Blank assistant") }));
+  const templateHint = h("span", { class: "hint", text: tx("Fills instructions, texts and settings for a common use. You can change everything afterwards.") });
+  if (templatePick) {
+    // "Blank assistant" puts back what the form started with.
+    const blank = {
+      name: f.name.value, instructions: f.instructions.value, greeting: f.greeting.value, suggestions: f.suggestions.value,
+      placeholder: f.placeholder.value, disclaimer: f.disclaimer.value, handoffEnabled: f.handoffEnabled.checked,
+      handoffMessage: f.handoffMessage.value, tone: f.tone.value, length: f.length.value, blockedTopics: f.blockedTopics.value,
+      hint: templateHint.textContent,
+    };
+    api("GET", `/assistant-templates?locale=${LANG}`)
+      .then((list) => {
+        for (const t of list) templatePick.append(h("option", { value: t.id, text: t.name }));
+        templatePick.onchange = () => {
+          const t = list.find((x) => x.id === templatePick.value);
+          if (!t) {
+            for (const k of ["instructions", "greeting", "suggestions", "placeholder", "disclaimer", "handoffMessage", "tone", "length", "blockedTopics"]) f[k].value = blank[k];
+            f.handoffEnabled.checked = blank.handoffEnabled;
+            if (list.some((o) => o.name === f.name.value)) f.name.value = blank.name;
+            templateHint.textContent = blank.hint;
+            return;
+          }
+          const x = t.assistant;
+          if (!f.name.value.trim() || list.some((o) => o.name === f.name.value)) f.name.value = t.name;
+          f.instructions.value = x.instructions;
+          f.greeting.value = x.greeting;
+          f.suggestions.value = x.suggestions.join("\n");
+          f.placeholder.value = x.placeholder ?? "";
+          f.disclaimer.value = x.disclaimer ?? "";
+          f.handoffEnabled.checked = x.handoff.enabled;
+          f.handoffMessage.value = x.handoff.message;
+          f.tone.value = x.style.tone;
+          f.length.value = x.style.length;
+          f.blockedTopics.value = x.blockedTopics.join("\n");
+          templateHint.textContent = `${t.description} ${tx("Fits: {0}.", t.fitsFor)}`;
+        };
+      })
+      .catch(() => templatePick.closest("label")?.remove());
+  }
   const playbookChecks = playbookList.map((x) => {
     const c = h("input", { type: "checkbox", value: x.id, checked: a?.playbookIds?.includes(x.id) });
     return h("label", { class: "check" }, c, `${x.title} `, h("code", { text: x.name }), x.enabled ? null : h("span", { class: "badge", text: tx("disabled") }));
@@ -437,6 +477,7 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
         }
       },
     },
+    templatePick ? h("label", {}, tx("Start from"), templatePick, templateHint) : null,
     field(tx("Name"), f.name),
     field(tx("Instructions"), f.instructions, tx("Added to the system prompt. Safety and citation rules are always applied.")),
     h("div", { class: "two" }, field(tx("Model alias"), f.modelAlias), field(tx("Greeting"), f.greeting)),

@@ -60,13 +60,13 @@ describe("dates the model can reason with", () => {
     expect(answerTimeZone(null, "bogus")).toBe("UTC");
 
     const turn = buildUserTurn({
-      question: "Is Via Roma still closed?",
-      sources: [{ index: 1, documentId: "d", title: "Via Roma closed", url: null, heading: null, content: "Works until 21 November.", published: "2026-11-20", modified: null }],
+      question: "Are payments still delayed?",
+      sources: [{ index: 1, documentId: "d", title: "Payments delayed", url: null, heading: null, content: "Delays until 21 November.", published: "2026-11-20", modified: null }],
       context: undefined,
       now: { date: now, timeZone: "Europe/Rome" },
     });
     expect(turn.startsWith("Current date: Monday, 30 November 2026")).toBe(true);
-    expect(turn).toContain('<source index="1" title="Via Roma closed" published="2026-11-20">');
+    expect(turn).toContain('<source index="1" title="Payments delayed" published="2026-11-20">');
     const base = { index: 1, documentId: "d", title: "T", url: null, heading: null, content: "x" };
     expect(toCitation({ ...base, published: "2026-11-20", modified: "2026-11-22" }).date).toBe("2026-11-22");
     expect(toCitation(base)).not.toHaveProperty("date");

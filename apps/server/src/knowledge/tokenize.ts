@@ -14,7 +14,7 @@ const STOP = new Set(
     "no not of on or our please should so that the their them then there these they this to us was we were what " +
     "when where which who why will with would you your " +
     // Question words, modal verbs and articles: they carry no topic, and as query terms they make a
-    // focused question ("Come posso pagare la TARI?") look like a weak match.
+    // focused question ("Come posso cambiare la password?") look like a weak match.
     "il lo la le gli i un una uno di da del della dei delle e è che per con su come cosa sono non " +
     "al allo alla ai agli alle dal dalla dai nel nella nei nelle sul sulla ci mi ti si vi ne ho hai ha " +
     "posso puoi può possiamo potete possono devo devi deve dobbiamo vorrei voglio quale quali quando dove chi " +

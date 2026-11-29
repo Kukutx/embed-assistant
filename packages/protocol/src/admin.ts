@@ -304,7 +304,7 @@ const ThemeInput = z.object({
     .default(null),
   /** Short text next to the icon on the floating button (e.g. "Ask us"); null = icon only. */
   launcherLabel: OneLine().max(40).nullable().default(null),
-  /** A short message next to the button after a few seconds (e.g. "Questions about TARI? Ask me."), once per visit; null = none. */
+  /** A short message next to the button after a few seconds (e.g. "Questions about your order? Ask me."), once per visit; null = none. */
   teaser: OneLine().max(140).nullable().default(null),
   /** Seconds before the teaser appears. */
   teaserDelay: z.number().int().min(0).max(120).default(8),
@@ -1217,3 +1217,35 @@ const PlaybookFields = {
 export const PlaybookInput = z.object({ ...PlaybookFields, enabled: PlaybookFields.enabled.default(true) });
 export type PlaybookInput = z.infer<typeof PlaybookInput>;
 export const PlaybookPatch = z.object(PlaybookFields).partial();
+
+// ---------------------------------------------------------------------------
+// Assistant templates: starting points for common uses (customer support, an
+// online store, developer docs, an internal helpdesk…). Every field can be
+// changed after creating the assistant.
+
+export const TemplateLocale = z.enum(["en", "it", "zh"]);
+export const TemplateQuery = z.object({
+  /** Language of the visitor-facing texts (greeting, suggestions, hint); English when absent. */
+  locale: TemplateLocale.optional(),
+});
+export const AssistantTemplate = z.object({
+  id: z.string(),
+  name: z.string(),
+  description: z.string(),
+  /** Who typically uses it, e.g. "SaaS products, apps, subscription services". */
+  fitsFor: z.string(),
+  /** Fields for POST /v1/admin/assistants (add name, sourceIds and the rest). */
+  assistant: z.object({
+    instructions: z.string(),
+    greeting: z.string(),
+    suggestions: z.array(z.string()),
+    placeholder: z.string().nullable(),
+    disclaimer: z.string().nullable(),
+    handoff: HandoffConfig,
+    style: AnswerStyle,
+    blockedTopics: z.array(z.string()),
+  }),
+  /** Suggested widget texts. */
+  widget: z.object({ teaser: z.string().nullable() }),
+});
+export type AssistantTemplate = z.infer<typeof AssistantTemplate>;

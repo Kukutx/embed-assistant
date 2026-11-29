@@ -23,6 +23,7 @@ import { playbookRoutes } from "./routes/playbooks.js";
 import { opsRoutes } from "./routes/ops.js";
 import { publicRoutes } from "./routes/public.js";
 import { serveDir } from "./static.js";
+import { demoSitesPayload } from "../templates/gallery.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 /** apps/server/{src,dist}/http -> repository root */
@@ -136,6 +137,11 @@ export function createApp(s: Services): Hono<AppEnv> {
     app.get("/admin/*", async (c) => (await serveConsole(c, `admin/${c.req.path.slice("/admin/".length) || "index.html"}`)) ?? c.notFound());
     // The demo page embeds the widget like a third-party site would, so it gets no restrictive CSP.
     app.get("/demo", async (c) => (await demoHeaders(c, "demo.html")) ?? c.notFound());
+    const sites = demoSitesPayload();
+    app.get("/demo/sites.json", (c) => {
+      c.header("cache-control", "no-cache");
+      return c.json(sites);
+    });
   }
 
   return app;

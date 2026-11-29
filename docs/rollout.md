@@ -1,4 +1,4 @@
-# Pilot on an existing website
+# Rolling out on an existing website
 
 This guide adds the assistant to a site that is already live and checks that it helps before you show it to everyone. It takes about an hour, plus 2 to 4 weeks of running.
 
@@ -39,7 +39,7 @@ In the console (`/admin`):
 
 ## 4. Configure the assistant and the widget
 
-1. **Assistants → New assistant**: attach the source, keep answering only from sources on (`groundedOnly`, the default), write a greeting and up to three suggested questions, set tone and length, and set the handoff target from step 1.
+1. **Assistants → New assistant**: under **Start from**, pick the template closest to the job (customer support, online store, developer docs, IT helpdesk, HR, public services, education) or start blank; attach the source, keep answering only from sources on (`groundedOnly`, the default), write a greeting and up to three suggested questions, set tone and length, and set the handoff target from step 1.
 2. **Widgets → New widget**: add the site's exact origin (for example `https://www.example.com`) to the allowed origins and keep a daily token budget so a spike cannot run up the bill.
 3. **Evaluations**: add the questions from step 1 and run them. Aim for the expected page cited in at least 80% of cases; read every failure and fix the source or the instructions, then run again.
 

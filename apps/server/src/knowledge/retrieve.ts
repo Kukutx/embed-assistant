@@ -149,7 +149,7 @@ export async function retrieve(
 
 /**
  * Runs of three consecutive words. Comparing runs rather than single words keeps word order, so two
- * passages with the same words in a different arrangement ("residents may park, visitors may not"
+ * passages with the same words in a different arrangement ("members may export, guests may not"
  * and the reverse) do not count as the same text, while verbatim copies still match.
  */
 export function shingles(text: string): Set<string> {
@@ -252,8 +252,8 @@ const CARD_EXTRA_RUN = 4;
  * aside) sit only before or after the shared text, in runs of at most CARD_EXTRA_RUN words that each
  * lead into the page's title or a date, the way link text and listing labels do, and none of them
  * repeats one of the page's words just before or after that text: a word there that the page
- * also has means the card edited the page's sentence ("Residents may not park" for "Residents may
- * park") rather than adding a link or a label.
+ * also has means the card edited the page's sentence ("Guests may not export" for "Guests may
+ * export") rather than adding a link or a label.
  */
 function onlyLabelsAdded(have: Pick<Candidate, "title" | "content">, next: Pick<Candidate, "title" | "heading" | "content">, h: Set<string>): boolean {
   const t = searchTokens(next.content);
