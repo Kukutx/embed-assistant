@@ -304,6 +304,15 @@ describe("follow-up knowledge searches", () => {
     expect(coversPassage(page, { title: "Home", heading: "News › Gym hours", content: text })).toBe(false);
   });
 
+  it("keeps a card for the page that adds a sentence of its own", () => {
+    const page = { title: "Library closure", heading: null, content: "The library is closed on Monday for maintenance of the heating system in the reading room." };
+    const heading = "News › Library closure";
+    const link = { title: "Home", heading, content: `${page.content} Read more about Library closure. Services 18/11/2026` };
+    const extra = { title: "Home", heading, content: `${page.content} Loans are extended by one week.` };
+    expect(coversPassage(page, link)).toBe(true);
+    expect(coversPassage(page, extra)).toBe(false);
+  });
+
   it("keeps a passage with the same words in a different order", () => {
     const rules = { title: "Parking", heading: null, content: "Residents may park on Via Roma. Visitors may not park on Via Roma." };
     const reversed = { title: "Parking rules", heading: null, content: "Visitors may park on Via Roma. Residents may not park on Via Roma." };

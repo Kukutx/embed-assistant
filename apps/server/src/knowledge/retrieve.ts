@@ -225,11 +225,15 @@ function preferred(next: Copy, kept: Copy[]): boolean {
   return kept.every((k) => next.tokens.size > k.tokens.size);
 }
 
+/** Longest run of words a card may add to its page's text: a "read more" link or a listing label, not a sentence. */
+const CARD_EXTRA_RUN = 4;
+
 /**
  * `have` already carries the text of `next` (a passage from another document): every run of words
- * in `next` is in it, or, when `next` is a card for `have`'s page, most of them (a card adds only
- * "read more" links and listing labels). Directional and strict, so a passage that adds anything
- * is kept. Used to keep follow-up searches from adding a copy of a passage the model already has.
+ * in `next` is in it, or, when `next` is a card for `have`'s page, most of them and the rest only
+ * link text and listing labels (no more than a few words in a row beyond the page's title, the
+ * card's heading and numbers such as dates). Directional and strict, so a passage that adds a
+ * sentence is kept. Used to keep follow-up searches from adding a copy of a passage the model already has.
  */
 export function coversPassage(have: Pick<Candidate, "title" | "heading" | "content">, next: Pick<Candidate, "title" | "heading" | "content">): boolean {
   const n = shingles(next.content);
@@ -237,7 +241,25 @@ export function coversPassage(have: Pick<Candidate, "title" | "heading" | "conte
   const h = shingles(have.content);
   let shared = 0;
   for (const t of n) if (h.has(t)) shared++;
-  return isCardFor(next, have) ? shared / n.size >= CARD_CONTAINMENT : shared === n.size;
+  if (!isCardFor(next, have)) return shared === n.size;
+  return shared / n.size >= CARD_CONTAINMENT && longestAddedRun(have, next, h) <= CARD_EXTRA_RUN;
+}
+
+/** Longest run of words in `next` outside every word run it shares with `have`, not counting title, heading and number words. */
+function longestAddedRun(have: Pick<Candidate, "title">, next: Pick<Candidate, "title" | "heading" | "content">, h: Set<string>): number {
+  const t = searchTokens(next.content);
+  const covered = new Array<boolean>(t.length).fill(false);
+  for (let i = 0; i + 2 < t.length; i++) {
+    if (h.has(`${t[i]} ${t[i + 1]} ${t[i + 2]}`)) covered[i] = covered[i + 1] = covered[i + 2] = true;
+  }
+  const labels = new Set(searchTokens(`${have.title} ${next.title} ${next.heading ?? ""}`));
+  let run = 0;
+  let longest = 0;
+  for (let i = 0; i < t.length; i++) {
+    if (covered[i] || labels.has(t[i]!) || /^\p{N}+$/u.test(t[i]!)) run = 0;
+    else longest = Math.max(longest, ++run);
+  }
+  return longest;
 }
 
 /** Reorder the best fused candidates with the reranker; on any failure keep the fused order. */
