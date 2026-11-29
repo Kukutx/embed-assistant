@@ -54,7 +54,7 @@ async function installSite(sql: Sql, deps: IngestDeps, tenantId: string, site: D
   await setSourceStatus(sql, tenantId, source.id, "succeeded");
 
   const [hasAssistant] = await sql<{ id: string }[]>`
-    SELECT id FROM assistants WHERE tenant_id = ${tenantId} AND name = ${site.brand} AND ${source.id} = ANY(source_ids) LIMIT 1`;
+    SELECT id FROM assistants WHERE tenant_id = ${tenantId} AND name = ${site.brand} AND source_ids = ARRAY[${source.id}]::text[] LIMIT 1`;
   const assistantId =
     hasAssistant?.id ??
     (

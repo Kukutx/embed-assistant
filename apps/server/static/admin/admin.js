@@ -372,16 +372,16 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
   const templatePick = a ? null : h("select", {}, h("option", { value: "", text: tx("Blank assistant") }));
   const templateHint = h("span", { class: "hint", text: tx("Fills instructions, texts and settings for a common use. You can change everything afterwards.") });
   if (templatePick) {
+    // "Blank assistant" puts back what the form started with.
+    const blank = {
+      name: f.name.value, instructions: f.instructions.value, greeting: f.greeting.value, suggestions: f.suggestions.value,
+      placeholder: f.placeholder.value, disclaimer: f.disclaimer.value, handoffEnabled: f.handoffEnabled.checked,
+      handoffMessage: f.handoffMessage.value, tone: f.tone.value, length: f.length.value, blockedTopics: f.blockedTopics.value,
+      hint: templateHint.textContent,
+    };
     api("GET", `/assistant-templates?locale=${LANG}`)
       .then((list) => {
         for (const t of list) templatePick.append(h("option", { value: t.id, text: t.name }));
-        // "Blank assistant" puts back what the form started with.
-        const blank = {
-          name: f.name.value, instructions: f.instructions.value, greeting: f.greeting.value, suggestions: f.suggestions.value,
-          placeholder: f.placeholder.value, disclaimer: f.disclaimer.value, handoffEnabled: f.handoffEnabled.checked,
-          handoffMessage: f.handoffMessage.value, tone: f.tone.value, length: f.length.value, blockedTopics: f.blockedTopics.value,
-          hint: templateHint.textContent,
-        };
         templatePick.onchange = () => {
           const t = list.find((x) => x.id === templatePick.value);
           if (!t) {
