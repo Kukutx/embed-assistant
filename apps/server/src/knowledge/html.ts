@@ -91,32 +91,63 @@ function pageDates(html: string, meta: (sel: string) => string): { published: st
     // Script bodies are not kept by the parser, so JSON-LD is read from the raw HTML.
     for (const m of html.matchAll(/<script\b[^>]*type\s*=\s*["']?application\/ld\+json["']?[^>]*>([\s\S]*?)<\/script>/gi)) {
       const found = jsonLdDates(m[1]!);
+      if (!found.published && !found.modified) continue;
+      // The first block that describes the page wins; later blocks are other entities.
       published ??= found.published;
       modified ??= found.modified;
-      if (published && modified) break;
+      break;
     }
   }
   return { published, modified: modified && modified !== published ? modified : null };
 }
 
+/** schema.org types that describe a page's own content (not the site, publisher or author). */
+const PAGE_TYPES = /^(Article|NewsArticle|BlogPosting|Report|ScholarlyArticle|TechArticle|LiveBlogPosting|SocialMediaPosting|WebPage|AboutPage|FAQPage|QAPage|ItemPage|CollectionPage|ContactPage|Event|Product|Recipe|HowTo|Course|JobPosting|Dataset|CreativeWork|Question)$/;
+
+/**
+ * Dates of the entity that describes the page itself. Both dates come from that one
+ * entity, so a site-wide WebSite or Organization date never lends freshness to an old article.
+ */
 function jsonLdDates(json: string): { published: string | null; modified: string | null } {
+  const none = { published: null, modified: null };
   let data: unknown;
   try {
     data = JSON.parse(json);
   } catch {
-    return { published: null, modified: null };
+    return none;
   }
-  const out = { published: null as string | null, modified: null as string | null };
-  const visit = (v: unknown, depth: number) => {
+  const entities: Record<string, unknown>[] = [];
+  const collect = (v: unknown, depth: number) => {
     if (depth > 4 || !v || typeof v !== "object") return;
-    if (Array.isArray(v)) return v.forEach((x) => visit(x, depth + 1));
+    if (Array.isArray(v)) return v.forEach((x) => collect(x, depth + 1));
     const o = v as Record<string, unknown>;
-    if (typeof o.datePublished === "string") out.published ??= normalizeDate(o.datePublished);
-    if (typeof o.dateModified === "string") out.modified ??= normalizeDate(o.dateModified);
-    if (o["@graph"]) visit(o["@graph"], depth + 1);
+    entities.push(o);
+    if (o["@graph"]) collect(o["@graph"], depth + 1);
   };
-  visit(data, 0);
-  return out;
+  collect(data, 0);
+  // "Article", "schema:Article" and "https://schema.org/Article" are the same type.
+  const types = (o: Record<string, unknown>) =>
+    [o["@type"]]
+      .flat()
+      .filter((t): t is string => typeof t === "string")
+      .map((t) => t.replace(/^(?:https?:\/\/schema\.org\/|schema:)/i, ""));
+  // Prefer a content type (an Article over its WebPage, both over untyped objects); typed others
+  // such as WebSite or Organization never describe the page.
+  const rank = (o: Record<string, unknown>) => {
+    const t = types(o);
+    if (t.some((x) => PAGE_TYPES.test(x) && !/Page$/.test(x))) return 0;
+    if (t.some((x) => PAGE_TYPES.test(x))) return 1;
+    return t.length === 0 ? 2 : 3;
+  };
+  const dates = (o: Record<string, unknown>) => ({
+    published: typeof o.datePublished === "string" ? normalizeDate(o.datePublished) : null,
+    modified: typeof o.dateModified === "string" ? normalizeDate(o.dateModified) : null,
+  });
+  const page = entities
+    .map((o) => ({ rank: rank(o), ...dates(o) }))
+    .filter((c) => c.rank < 3 && (c.published || c.modified))
+    .sort((a, b) => a.rank - b.rank)[0];
+  return page ? { published: page.published, modified: page.modified } : none;
 }
 
 const firstDate = (values: string[]): string | null => {
@@ -136,6 +167,11 @@ export function normalizeDate(raw: string): string | null {
   const date = new Date(Date.UTC(Number(y), Number(mo) - 1, Number(d)));
   if (date.getUTCMonth() !== Number(mo) - 1 || Number(y) < 1990 || Number(y) > 2200) return null;
   if (!hh) return `${y}-${mo}-${d}`;
+  if (Number(hh) > 23 || Number(mm) > 59 || Number(ss ?? 0) > 59) return null;
+  if (tz && tz !== "Z") {
+    const o = /^[+-](\d{2}):?(\d{2})$/.exec(tz)!;
+    if (Number(o[1]) > 14 || Number(o[2]) > 59) return null;
+  }
   const offset = tz ? (tz === "Z" ? "Z" : tz.replace(/^([+-]\d{2})(\d{2})$/, "$1:$2")) : "";
   return `${y}-${mo}-${d}T${hh}:${mm}:${ss ?? "00"}${offset}`;
 }

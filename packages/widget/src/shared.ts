@@ -225,6 +225,8 @@ export function renderLauncher(el: HTMLButtonElement, look: Look, opened: boolea
   }
   el.replaceChildren(lookIcon(look, label ? 22 : 30));
   if (label) {
+    // The visible text must be the button's accessible name (WCAG "label in name"), so it replaces the generic one.
+    el.setAttribute("aria-label", label);
     const text = document.createElement("span");
     text.className = "ea-launcher-label";
     text.textContent = label;

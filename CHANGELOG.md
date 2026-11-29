@@ -2,6 +2,16 @@
 
 All notable changes are documented here. The project follows [Semantic Versioning](https://semver.org/); the `/v1` HTTP protocol is backward compatible across 1.x.
 
+## 1.0.23
+
+Review fixes for 1.0.22.
+
+- **JSON-LD dates come from the page's own entity** (an Article, a WebPage…, also written as `https://schema.org/Article`), never from the WebSite or Organization in the same graph, so a site-wide update no longer makes an old article look fresh. An entity whose dates do not parse is skipped.
+- Declared dates with impossible times or offsets (`T99:75`, `+25:00`) are ignored.
+- A date-only update can no longer overwrite the dates of newer content stored by a concurrent sync.
+- A launcher with a text label uses that text as its accessible name, so voice-control users can say what they see.
+- An `iconUrl` the widget refuses (not https) falls back to the built-in icon with its normal colors instead of a white icon on white.
+
 ## 1.0.22
 
 Answers that know what day it is, and a launcher that fits any site.
