@@ -7,7 +7,7 @@
 import { AssistantInput, EvalCaseInput, WidgetInput } from "@embed-assistant/protocol";
 import type { Sql } from "../db/pool.js";
 import { createAssistant, createSource, createWidget, setSourceStatus } from "../db/store.js";
-import { addCases, createSuite } from "../evals/evals.js";
+import { addCases, createSuite, getSuite } from "../evals/evals.js";
 import { type IngestDeps, upsertDocument } from "../knowledge/ingest.js";
 import { deriveKey, encrypt } from "../lib/crypto.js";
 import { randomToken } from "../lib/ids.js";
@@ -48,7 +48,7 @@ async function installSite(sql: Sql, deps: IngestDeps, tenantId: string, site: D
   const tpl = templateFor(def, "en");
 
   const [found] = await sql<{ id: string; tenant_id: string; access: string[] }[]>`
-    SELECT id, tenant_id, access FROM knowledge_sources WHERE tenant_id = ${tenantId} AND name = ${sourceName(site)} LIMIT 1`;
+    SELECT id, tenant_id, access FROM knowledge_sources WHERE tenant_id = ${tenantId} AND name = ${sourceName(site)} AND type = 'manual' LIMIT 1`;
   const source = found ?? (await createSource(sql, tenantId, { name: sourceName(site), type: "manual", url: null, access: ["public"], maxPages: 1 }));
   for (const d of site.docs) await upsertDocument(deps, source, { externalId: d.slug, title: d.title, url: null, content: d.content });
   await setSourceStatus(sql, tenantId, source.id, "succeeded");
@@ -112,12 +112,11 @@ async function installSite(sql: Sql, deps: IngestDeps, tenantId: string, site: D
 
   const [hasSuite] = await sql<{ id: string }[]>`
     SELECT id FROM eval_suites WHERE tenant_id = ${tenantId} AND assistant_id = ${assistantId} AND name = ${suiteName(site)} LIMIT 1`;
-  let suiteId = hasSuite?.id;
-  if (!suiteId) {
-    const suite = await createSuite(sql, tenantId, { name: suiteName(site), description: `Questions a visitor of ${site.brand} (${site.kind}) asks.`, assistantId });
-    await addCases(sql, suite, site.evals.map((e) => EvalCaseInput.parse({ question: e.question, mustInclude: e.mustInclude, tags: ["demo", def.id] })));
-    suiteId = suite.id;
-  }
+  const suite = hasSuite ? await getSuite(sql, tenantId, hasSuite.id) : await createSuite(sql, tenantId, { name: suiteName(site), description: `Questions a visitor of ${site.brand} (${site.kind}) asks.`, assistantId });
+  // A suite left empty by an interrupted install gets its cases now; one with cases is the operator's to change.
+  const [{ n } = { n: "0" }] = await sql<{ n: string }[]>`SELECT count(*) AS n FROM eval_cases WHERE suite_id = ${suite!.id}`;
+  if (Number(n) === 0) await addCases(sql, suite!, site.evals.map((e) => EvalCaseInput.parse({ question: e.question, mustInclude: e.mustInclude, tags: ["demo", def.id] })));
+  const suiteId = suite!.id;
 
   return { template: site.template, brand: site.brand, sourceId: source.id, assistantId, widgetId, suiteId };
 }

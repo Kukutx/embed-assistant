@@ -375,9 +375,22 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
     api("GET", `/assistant-templates?locale=${LANG}`)
       .then((list) => {
         for (const t of list) templatePick.append(h("option", { value: t.id, text: t.name }));
+        // "Blank assistant" puts back what the form started with.
+        const blank = {
+          name: f.name.value, instructions: f.instructions.value, greeting: f.greeting.value, suggestions: f.suggestions.value,
+          placeholder: f.placeholder.value, disclaimer: f.disclaimer.value, handoffEnabled: f.handoffEnabled.checked,
+          handoffMessage: f.handoffMessage.value, tone: f.tone.value, length: f.length.value, blockedTopics: f.blockedTopics.value,
+          hint: templateHint.textContent,
+        };
         templatePick.onchange = () => {
           const t = list.find((x) => x.id === templatePick.value);
-          if (!t) return;
+          if (!t) {
+            for (const k of ["instructions", "greeting", "suggestions", "placeholder", "disclaimer", "handoffMessage", "tone", "length", "blockedTopics"]) f[k].value = blank[k];
+            f.handoffEnabled.checked = blank.handoffEnabled;
+            if (list.some((o) => o.name === f.name.value)) f.name.value = blank.name;
+            templateHint.textContent = blank.hint;
+            return;
+          }
           const x = t.assistant;
           if (!f.name.value.trim() || list.some((o) => o.name === f.name.value)) f.name.value = t.name;
           f.instructions.value = x.instructions;

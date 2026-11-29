@@ -78,7 +78,7 @@ Pausing and resuming sync from the app menu solves most temporary problems.`,
     ],
     evals: [
       { question: "How much does the Team plan cost?", mustInclude: ["9"] },
-      { question: "Can I get a refund on a monthly plan?", mustInclude: ["14"] },
+      { question: "How many days do I have to ask for a refund on an annual plan?", mustInclude: ["14"] },
       { question: "Which plan includes single sign-on?", mustInclude: ["Business"] },
     ],
   },

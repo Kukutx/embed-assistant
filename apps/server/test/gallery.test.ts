@@ -114,6 +114,12 @@ describe.skipIf(!DB)("demo gallery", () => {
     expect(widget!.theme.teaser).toBe(TEMPLATES.find((t) => t.id === DEMO_SITES[1]!.template)!.text.en.teaser);
     expect(widget!.daily_token_budget).toBe(1000);
 
+    // A suite left empty by an interrupted install gets its cases back on the next run.
+    await sql`DELETE FROM eval_cases WHERE suite_id = ${first[0]!.suiteId}`;
+    expect(await installDemoGallery({ sql, log: s.log, embeddings: null, allowPrivate: false }, tenantId, opts)).toEqual(first);
+    const [{ n }] = await sql<{ n: string }[]>`SELECT count(*) AS n FROM eval_cases WHERE suite_id = ${first[0]!.suiteId}`;
+    expect(Number(n)).toBe(DEMO_SITES[0]!.evals.length);
+
     // Keyword search alone (no embeddings) puts every required fact in the top passages.
     for (const [i, site] of DEMO_SITES.entries()) {
       for (const e of site.evals) {
