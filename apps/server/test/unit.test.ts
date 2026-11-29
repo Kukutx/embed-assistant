@@ -312,6 +312,7 @@ describe("follow-up knowledge searches", () => {
     expect(coversPassage(page, link)).toBe(true);
     expect(coversPassage(page, extra)).toBe(false);
     expect(coversPassage(page, { ...extra, content: `${page.content} Fees have doubled.` })).toBe(false);
+    expect(coversPassage(page, { ...extra, content: `${page.content} Fees are now 50.` })).toBe(false);
   });
 
   it("keeps a card for the page that changes a rule inside the shared text", () => {

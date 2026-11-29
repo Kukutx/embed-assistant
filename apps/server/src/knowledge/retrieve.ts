@@ -229,7 +229,7 @@ function preferred(next: Copy, kept: Copy[]): boolean {
  * `have` already carries the text of `next` (a passage from another document): every run of words
  * in `next` is in it, or, when `next` is a card for `have`'s page, most of them and the rest only
  * link text and listing labels around the shared text: a few words in a row before or after it,
- * not counting the page's title, the card's heading and numbers such as dates. A word changed or
+ * not counting the page's title, the card's heading and dates. A word changed or
  * added inside the shared text ("may not park" for "may park") keeps the passage. Directional and
  * strict, so a passage that adds or changes anything substantive is kept. Used to keep follow-up
  * searches from adding a copy of a passage the model already has.
@@ -248,9 +248,9 @@ export function coversPassage(have: Pick<Candidate, "title" | "heading" | "conte
 const CARD_EXTRA_RUN = 4;
 
 /**
- * The words of `next` outside every word run it shares with `have` (title, heading and number words
+ * The words of `next` outside every word run it shares with `have` (title, heading and date words
  * aside) sit only before or after the shared text, in runs of at most CARD_EXTRA_RUN words that each
- * lead into the page's title or a number, the way link text and listing labels do, and none of them
+ * lead into the page's title or a date, the way link text and listing labels do, and none of them
  * repeats one of the page's words just before or after that text: a word there that the page
  * also has means the card edited the page's sentence ("Residents may not park" for "Residents may
  * park") rather than adding a link or a label.
@@ -274,14 +274,17 @@ function onlyLabelsAdded(have: Pick<Candidate, "title" | "content">, next: Pick<
   const before = new Set(p.slice(Math.max(0, start - CARD_EXTRA_RUN - 1), Math.max(0, start)));
   const after = new Set(end >= 2 ? p.slice(end + 1, end + 2 + CARD_EXTRA_RUN) : []);
   const labels = new Set(searchTokens(`${have.title} ${next.title} ${next.heading ?? ""}`));
-  const marker = (w: string) => labels.has(w) || /^\p{N}+$/u.test(w);
+  // A date ("18/11/2026") is two or more numbers in a row; a lone number ("now 50") is content.
+  const num = (i: number) => i >= 0 && i < t.length && /^\p{N}+$/u.test(t[i]!);
+  const date = (i: number) => num(i) && (num(i - 1) || num(i + 1));
+  const marker = (i: number) => labels.has(t[i]!) || date(i);
   let run = 0;
   for (let i = 0; i < t.length; i++) {
     const w = t[i]!;
-    if (covered[i] || marker(w)) {
-      // A run of extra words must lead into the page's title or a number: "Read more about <title>",
+    if (covered[i] || marker(i)) {
+      // A run of extra words must lead into the page's title or a date: "Read more about <title>",
       // "Services 18/11/2026". One that runs into the shared text or ends the passage is a sentence.
-      if (run && !marker(w)) return false;
+      if (run && !marker(i)) return false;
       run = 0;
       continue;
     }
