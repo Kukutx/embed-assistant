@@ -230,6 +230,8 @@ export const Widget = z.object({
     icon: WidgetIcon.optional(),
     iconUrl: z.string().nullable().optional(),
     launcherLabel: z.string().nullable().optional(),
+    teaser: z.string().nullable().optional(),
+    teaserDelay: z.number().int().optional(),
   }),
   defaultLocale: z.string().nullable(),
   features: z.object({
@@ -267,6 +269,10 @@ const ThemeInput = z.object({
     .default(null),
   /** Short text next to the icon on the floating button (e.g. "Ask us"); null = icon only. */
   launcherLabel: z.string().trim().max(40).nullable().default(null),
+  /** A short message next to the button after a few seconds (e.g. "Questions about TARI? Ask me."), once per visit; null = none. */
+  teaser: z.string().trim().max(140).nullable().default(null),
+  /** Seconds before the teaser appears. */
+  teaserDelay: z.number().int().min(0).max(120).default(8),
 });
 const FeaturesInput = z.object({
   feedback: z.boolean().default(true),
@@ -290,7 +296,7 @@ export const WidgetInput = z.object({
   assistantId: WidgetFields.assistantId,
   name: WidgetFields.name,
   allowedOrigins: WidgetFields.allowedOrigins.default([]),
-  theme: ThemeInput.default({ accentColor: "#2563eb", mode: "auto", position: "bottom-right", radius: 16, icon: "chat", iconUrl: null, launcherLabel: null }),
+  theme: ThemeInput.default({ accentColor: "#2563eb", mode: "auto", position: "bottom-right", radius: 16, icon: "chat", iconUrl: null, launcherLabel: null, teaser: null, teaserDelay: 8 }),
   defaultLocale: WidgetFields.defaultLocale.default(null),
   features: FeaturesInput.default({ feedback: true, sources: true, history: true, voice: false, attachments: false }),
   dailyTokenBudget: WidgetFields.dailyTokenBudget.default(null),

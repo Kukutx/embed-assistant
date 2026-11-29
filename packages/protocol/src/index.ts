@@ -68,6 +68,9 @@ export const WidgetTheme = z.object({
   iconUrl: z.string().nullable().optional(),
   /** Text shown next to the icon on the floating button. */
   launcherLabel: z.string().nullable().optional(),
+  /** Short message shown next to the button after `teaserDelay` seconds. Absent before 1.0.24. */
+  teaser: z.string().nullable().optional(),
+  teaserDelay: z.number().int().optional(),
 });
 export type WidgetTheme = z.infer<typeof WidgetTheme>;
 

@@ -111,15 +111,28 @@ export async function retrieve(
   let ranked = [...scores.values()].sort((a, b) => b.score - a.score).map((x) => x.c);
   if (reranker && ranked.length > 1) ranked = await rerankCandidates(reranker, log, p.query, ranked);
   const perDoc = new Map<string, number>();
-  const picked: Candidate[] = [];
+  const picked: { c: Candidate; tokens: Set<string> }[] = [];
   for (const c of ranked) {
     const n = perDoc.get(c.document_id) ?? 0;
     if (n >= 2) continue;
+    const tokens = new Set(searchTokens(c.content));
+    // The same text often appears on several pages (a listing or home page repeats an article's
+    // summary). Keep one copy: the fuller passage, in the better-ranked slot.
+    const dup = picked.findIndex((p) => p.c.document_id !== c.document_id && nearDuplicate(p.tokens, tokens));
+    if (dup >= 0) {
+      const prev = picked[dup]!;
+      if (tokens.size > prev.tokens.size) {
+        perDoc.set(prev.c.document_id, (perDoc.get(prev.c.document_id) ?? 1) - 1);
+        perDoc.set(c.document_id, n + 1);
+        picked[dup] = { c, tokens };
+      }
+      continue;
+    }
     perDoc.set(c.document_id, n + 1);
-    picked.push(c);
+    picked.push({ c, tokens });
     if (picked.length >= limit) break;
   }
-  return picked.map((c, i) => ({
+  return picked.map(({ c }, i) => ({
     index: i + 1,
     documentId: c.document_id,
     title: c.title,
@@ -129,6 +142,19 @@ export async function retrieve(
     published: c.published_at,
     modified: c.modified_at,
   }));
+}
+
+/** Share of the smaller passage's words found in the other one above which two passages count as the same text. */
+const DUPLICATE_CONTAINMENT = 0.8;
+const DUPLICATE_MIN_TOKENS = 8;
+
+/** One passage is (almost) contained in the other, e.g. an article's summary repeated on a listing page. */
+export function nearDuplicate(a: Set<string>, b: Set<string>): boolean {
+  const [small, large] = a.size <= b.size ? [a, b] : [b, a];
+  if (small.size < DUPLICATE_MIN_TOKENS) return false;
+  let shared = 0;
+  for (const t of small) if (large.has(t)) shared++;
+  return shared / small.size >= DUPLICATE_CONTAINMENT;
 }
 
 /** Reorder the best fused candidates with the reranker; on any failure keep the fused order. */

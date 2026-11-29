@@ -50,6 +50,9 @@ export interface WidgetOptions {
   iconUrl?: string | undefined;
   /** Text next to the icon on the floating button, e.g. "Ask us". */
   launcherLabel?: string | undefined;
+  /** A short message shown next to the button after `teaserDelay` seconds, once per session. */
+  teaser?: string | undefined;
+  teaserDelay?: number | undefined;
   mode?: "light" | "dark" | "auto" | undefined;
   /** false hides the floating button; open the chat from your own UI. */
   launcher: boolean;

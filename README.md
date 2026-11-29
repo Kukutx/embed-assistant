@@ -50,7 +50,7 @@ Adding it to a site that is already live? Follow the step-by-step [pilot guide](
 <script src="https://assistant.example.com/widget/loader.js" data-widget-id="wgt_…" async></script>
 ```
 
-Add your site's origin (for example `https://www.example.com`) to the widget's *allowed websites* in the console. The loader is about 5 KB; the chat UI (about 20 KB gzipped) loads on first use.
+Add your site's origin (for example `https://www.example.com`) to the widget's *allowed websites* in the console. The loader is about 5 KB gzipped; the chat UI (about 27 KB gzipped) loads on first use.
 
 | Attribute | Meaning |
 |---|---|
@@ -62,6 +62,8 @@ Add your site's origin (for example `https://www.example.com`) to the widget's *
 | `data-icon` | Icon of the button and the chat header: `chat` (default), `help`, `support` or `sparkle`. |
 | `data-icon-url` | Your own square icon or logo (https URL) instead of a built-in icon. |
 | `data-launcher-label` | Text next to the icon on the button, e.g. `Ask us`, so visitors notice it. |
+| `data-teaser` | A short message shown next to the button after a few seconds, once per visit, e.g. `Questions about your order? Ask me.` |
+| `data-teaser-delay` | Seconds before the teaser appears (default 8). |
 | `data-launcher="false"` | Hide the floating button and open the chat from your own UI. |
 | `data-open` | Open on page load. |
 | `data-page-context="false"` | Don't send the page URL and title with questions. |
@@ -132,7 +134,7 @@ With environment variables only, aliases are built for you (`standard`, `fast`, 
 ## Architecture
 
 ```
-host page ── loader.js (5 KB) ──lazy──> chat UI (Shadow DOM)
+host page ── loader.js (5 KB gzipped) ──lazy──> chat UI (Shadow DOM)
                 │ HTTPS + SSE (/v1, versioned)
                 ▼
           Node.js server (Hono)
