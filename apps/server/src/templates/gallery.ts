@@ -31,6 +31,8 @@ export interface GalleryEntry {
   suiteId: string;
 }
 
+/** Recorded as the author of the first version of every assistant the gallery creates; only those are reused. */
+const GALLERY_ACTOR = "demo-gallery";
 const sourceName = (s: DemoSite) => `${s.brand} (demo)`;
 const widgetName = (s: DemoSite) => `${s.brand} demo widget`;
 const suiteName = (s: DemoSite) => `${s.brand} demo questions`;
@@ -54,7 +56,10 @@ async function installSite(sql: Sql, deps: IngestDeps, tenantId: string, site: D
   await setSourceStatus(sql, tenantId, source.id, "succeeded");
 
   const [hasAssistant] = await sql<{ id: string }[]>`
-    SELECT id FROM assistants WHERE tenant_id = ${tenantId} AND name = ${site.brand} AND source_ids = ARRAY[${source.id}]::text[] LIMIT 1`;
+    SELECT a.id FROM assistants a
+    WHERE a.tenant_id = ${tenantId} AND a.name = ${site.brand} AND a.source_ids = ARRAY[${source.id}]::text[]
+      AND EXISTS (SELECT 1 FROM assistant_versions v WHERE v.assistant_id = a.id AND v.version = 1 AND v.created_by = ${GALLERY_ACTOR})
+    LIMIT 1`;
   const assistantId =
     hasAssistant?.id ??
     (
@@ -74,7 +79,7 @@ async function installSite(sql: Sql, deps: IngestDeps, tenantId: string, site: D
           guardrails: { blockedTopics: tpl.assistant.blockedTopics },
           changeNote: `Demo gallery, template ${def.id}`,
         }),
-        { by: "demo-gallery" },
+        { by: GALLERY_ACTOR },
       )
     ).id;
 

@@ -114,6 +114,15 @@ describe.skipIf(!DB)("demo gallery", () => {
     expect(widget!.theme.teaser).toBe(TEMPLATES.find((t) => t.id === DEMO_SITES[1]!.template)!.text.en.teaser);
     expect(widget!.daily_token_budget).toBe(1000);
 
+    // An operator's assistant with the same name and source is never taken over.
+    await sql`UPDATE assistant_versions SET created_by = 'someone' WHERE assistant_id = ${first[2]!.assistantId}`;
+    const third = await installDemoGallery({ sql, log: s.log, embeddings: null, allowPrivate: false }, tenantId, opts);
+    expect(third[2]!.assistantId).not.toBe(first[2]!.assistantId);
+    await sql`DELETE FROM widgets WHERE assistant_id = ${third[2]!.assistantId}`;
+    await sql`DELETE FROM eval_suites WHERE assistant_id = ${third[2]!.assistantId}`;
+    await sql`DELETE FROM assistants WHERE id = ${third[2]!.assistantId}`;
+    await sql`UPDATE assistant_versions SET created_by = 'demo-gallery' WHERE assistant_id = ${first[2]!.assistantId}`;
+
     // A suite left empty by an interrupted install gets its cases back on the next run.
     await sql`DELETE FROM eval_cases WHERE suite_id = ${first[0]!.suiteId}`;
     expect(await installDemoGallery({ sql, log: s.log, embeddings: null, allowPrivate: false }, tenantId, opts)).toEqual(first);
