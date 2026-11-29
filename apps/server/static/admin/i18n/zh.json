@@ -203,7 +203,7 @@
 "I've passed this conversation to our team. Someone will get back to you as soon as possible.": "我已经把这段对话转给我们的团队，会尽快有人回复你。",
 "IP": "IP",
 "Identity secret (shown once)": "身份密钥（只显示一次）",
-"Image attachments": "图片附件",
+"Attachments": "附件",
 "Import": "导入",
 "Import cases": "导入用例",
 "Inbox": "收件箱",
@@ -494,7 +494,7 @@
 "Visitor": "访客",
 "Visitor access groups": "访客访问组",
 "Visitor questions grouped by what people need, with how each group went. Groups that go badly come first, with the article to write or fix.": "按访客需求归类的问题，以及每组的处理情况。效果最差的排在最前，并给出要新写或修改的文章。",
-"Visitors can attach screenshots. Needs a model that can see images (see Models).": "访客可以附上截图。需要能识图的模型（见“模型”）。",
+"Visitors can attach files (PDF, Word, text) and screenshots. Files work with any language model; images need a model that can see them (see Models).": "访客可以附上文件（PDF、Word、文本）和截图。文件适用于任何语言模型；图片需要能识图的模型（见“模型”）。",
 "Voice input": "语音输入",
 "Voice input uses the browser's speech recognition; Chrome and Edge send the audio to their vendor's speech service, Safari may process it on the device.": "语音输入使用浏览器的语音识别；Chrome 和 Edge 会把音频发送到其厂商的语音服务，Safari 可能在设备上处理。",
 "Waiting": "等待中",
@@ -606,5 +606,10 @@
 "Blank assistant": "空白助手",
 "Fills instructions, texts and settings for a common use. You can change everything afterwards.": "按常见用途填好指令、文案和设置，之后都可以修改。",
 "Fits: {0}.": "适用于：{0}。",
-"Start from": "起点模板"
+"Start from": "起点模板",
+"Help center tabs": "帮助中心标签页",
+"Home, Messages and Help tabs at the bottom of the panel. Help lists the knowledge as articles visitors can browse, search and read.": "面板底部显示“首页”“消息”“帮助”三个标签。“帮助”把知识库列成文章，访客可以浏览、搜索和阅读。",
+"Download {0}": "下载 {0}",
+"File": "文件",
+"file unavailable": "文件不可用"
 }

@@ -2,6 +2,7 @@ import type { Context, Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import {
+  ATTACHMENT_FILE_MAX_BYTES,
   ATTACHMENT_MAX_BYTES,
   ATTACHMENT_MEDIA_TYPES,
   Attachment,
@@ -46,10 +47,11 @@ import { requestHandoff } from "../../runs/handoff.js";
 import {
   claimAttachments,
   cleanName,
+  readFileText,
   createAttachment,
   deleteUnsentAttachment,
   getAttachmentData,
-  imageResponse,
+  attachmentResponse,
   sniffImage,
 } from "../../attachments/attachments.js";
 import { emitWebhook } from "../../webhooks/webhooks.js";
@@ -207,9 +209,12 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services): void {
     },
   );
 
-  /** Images are accepted when the widget allows them and the assistant's model can see them. */
-  const attachmentsOn = (widget: { features: { attachments?: boolean } }, modelAlias: string) =>
+  /** Images are accepted when the widget allows attachments and the assistant's model can see them. */
+  const imagesOn = (widget: { features: { attachments?: boolean } }, modelAlias: string) =>
     widget.features.attachments === true && s.models.supportsVision(modelAlias);
+  /** Files are read as text, so any language model can use them (not the built-in extractive mode). */
+  const filesOn = (widget: { features: { attachments?: boolean } }, modelAlias: string) =>
+    widget.features.attachments === true && s.models.hasLanguageModel(modelAlias);
 
   route(
     app,
@@ -217,11 +222,14 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services): void {
       method: "post",
       path: "/v1/conversations/{id}/attachments",
       tag: "Chat",
-      summary: "Upload an image to send with the next question",
+      summary: "Upload an image or a file to send with the next question",
       description:
-        "The request body is the image itself (PNG, JPEG, GIF or WebP, at most 3.75 MiB; the type is detected from the bytes), " +
-        "with an optional `?name=` for display. Send the returned id in `attachmentIds` of POST /runs. " +
-        "Uploads not sent within 24 hours are deleted. Only when the widget enables attachments and the model can see images.",
+        "The request body is the file itself, with an optional `?name=` (the file name, also used to tell text formats apart). " +
+        "Images: PNG, JPEG, GIF or WebP, at most 3.75 MiB, when the assistant's model can see images. " +
+        "Files: PDF, Word (.docx), plain text, Markdown or CSV, at most 10 MiB; their text is read once on upload and " +
+        "the model reads that text (also in later questions of the conversation). Types are detected from the bytes. " +
+        "Send the returned id in `attachmentIds` of POST /runs. Uploads not sent within 24 hours are deleted. " +
+        "Only when the widget enables attachments.",
       auth: "session",
       query: UploadQuery,
       rawBody: [...ATTACHMENT_MEDIA_TYPES],
@@ -232,14 +240,22 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services): void {
       const widget = c.get("widget");
       const conv = await ownedConversationOr404(c, param(c, "id"));
       const assistant = await getAssistant(sql, conv.tenant_id, conv.assistant_id);
-      if (!assistant || !attachmentsOn(widget, assistant.model_alias)) throw badRequest("image attachments are not enabled for this assistant");
+      if (!assistant || widget.features.attachments !== true) throw badRequest("attachments are not enabled for this assistant");
       await s.limiter.hit(`att:sub:${sess.widgetId}:${sess.subjectId}`, 30, 3600);
       const data = new Uint8Array(await c.req.arrayBuffer());
-      if (!data.byteLength) throw badRequest("empty body: send the image bytes as the request body");
-      if (data.byteLength > ATTACHMENT_MAX_BYTES) throw badRequest("image larger than 3.75 MiB");
-      const mediaType = sniffImage(data);
-      if (!mediaType) throw badRequest("unsupported image: use PNG, JPEG, GIF or WebP");
-      const att = await createAttachment(sql, { tenantId: conv.tenant_id, conversationId: conv.id, mediaType, name: cleanName(query.name), data });
+      if (!data.byteLength) throw badRequest("empty body: send the file bytes as the request body");
+      const name = cleanName(query.name);
+      const image = sniffImage(data);
+      if (image) {
+        if (!imagesOn(widget, assistant.model_alias)) throw badRequest("this assistant cannot read images");
+        if (data.byteLength > ATTACHMENT_MAX_BYTES) throw badRequest("image larger than 3.75 MiB");
+        const att = await createAttachment(sql, { tenantId: conv.tenant_id, conversationId: conv.id, mediaType: image, name, data });
+        return c.json(att, 201);
+      }
+      if (!filesOn(widget, assistant.model_alias)) throw badRequest("unsupported image: use PNG, JPEG, GIF or WebP");
+      if (data.byteLength > ATTACHMENT_FILE_MAX_BYTES) throw badRequest("file larger than 10 MiB");
+      const file = await readFileText(data, { name, contentType: c.req.header("content-type") ?? "" });
+      const att = await createAttachment(sql, { tenantId: conv.tenant_id, conversationId: conv.id, mediaType: file.mediaType, name: name ?? "file", data, text: file.text, truncated: file.truncated });
       return c.json(att, 201);
     },
   );
@@ -250,15 +266,15 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services): void {
       method: "get",
       path: "/v1/conversations/{id}/attachments/{attachmentId}",
       tag: "Chat",
-      summary: "Download an attached image",
+      summary: "Download an attached image or file",
       auth: "session",
-      response: { status: 200, description: "The image", contentType: "image/*" },
+      response: { status: 200, description: "The image (shown inline) or file (downloaded)", contentType: "*/*" },
     },
     async (c) => {
       const conv = await ownedConversationOr404(c, param(c, "id"));
       const a = await getAttachmentData(sql, conv.tenant_id, conv.id, param(c, "attachmentId"));
       if (!a) throw notFound("attachment");
-      return imageResponse(a, "private, max-age=3600");
+      return attachmentResponse(a, "private, max-age=3600");
     },
   );
 
@@ -268,7 +284,7 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services): void {
       method: "delete",
       path: "/v1/conversations/{id}/attachments/{attachmentId}",
       tag: "Chat",
-      summary: "Remove an image that was not sent yet",
+      summary: "Remove an attachment that was not sent yet",
       auth: "session",
       response: { status: 204, description: "Deleted" },
     },
@@ -312,8 +328,8 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services): void {
 
       const assistant = await getAssistant(sql, widget.tenant_id, widget.assistant_id);
       if (!assistant) throw notFound("assistant");
-      if (body.attachmentIds?.length && !attachmentsOn(widget, assistant.model_alias)) {
-        throw badRequest("image attachments are not enabled for this assistant");
+      if (body.attachmentIds?.length && widget.features.attachments !== true) {
+        throw badRequest("attachments are not enabled for this assistant");
       }
 
       const created = await sql.begin(async (tx) => {

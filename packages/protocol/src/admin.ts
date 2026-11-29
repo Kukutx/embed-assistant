@@ -243,8 +243,13 @@ export const Widget = z.object({
     history: z.boolean(),
     /** Microphone button (the browser's speech recognition; some browsers send audio to their vendor's service). */
     voice: z.boolean(),
-    /** Visitors can attach images (screenshots). Needs a model that can see images. */
+    /**
+     * Visitors can attach images (screenshots; needs a model that can see images) and files
+     * (PDF, Word, text; read as text, so any language model works).
+     */
     attachments: z.boolean(),
+    /** Home, Messages and Help tabs at the bottom of the panel, with the knowledge browsable as articles. */
+    helpCenter: z.boolean(),
   }),
   /** Daily cap of model tokens for this widget; null = tenant default. */
   dailyTokenBudget: z.number().int().positive().nullable(),
@@ -321,6 +326,7 @@ const FeaturesInput = z.object({
   history: z.boolean().default(true),
   voice: z.boolean().default(false),
   attachments: z.boolean().default(false),
+  helpCenter: z.boolean().default(false),
 });
 
 const WidgetFields = {
@@ -339,7 +345,7 @@ export const WidgetInput = z.object({
   allowedOrigins: WidgetFields.allowedOrigins.default([]),
   theme: ThemeInput.default({ accentColor: "#2563eb", mode: "auto", position: "bottom-right", radius: 16, icon: "chat", iconUrl: null, launcherLabel: null, teaser: null, teaserDelay: 8, notice: null, noticeUrl: null, links: [] }),
   defaultLocale: WidgetFields.defaultLocale.default(null),
-  features: FeaturesInput.default({ feedback: true, sources: true, history: true, voice: false, attachments: false }),
+  features: FeaturesInput.default({ feedback: true, sources: true, history: true, voice: false, attachments: false, helpCenter: false }),
   dailyTokenBudget: WidgetFields.dailyTokenBudget.default(null),
 });
 export type WidgetInput = z.infer<typeof WidgetInput>;
@@ -1246,6 +1252,7 @@ export const AssistantTemplate = z.object({
     blockedTopics: z.array(z.string()),
   }),
   /** Suggested widget texts. */
-  widget: z.object({ teaser: z.string().nullable() }),
+  /** Suggested widget settings: the hint message, the help center tabs, attachments (images and files). */
+  widget: z.object({ teaser: z.string().nullable(), helpCenter: z.boolean(), attachments: z.boolean() }),
 });
 export type AssistantTemplate = z.infer<typeof AssistantTemplate>;

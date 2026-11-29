@@ -238,6 +238,16 @@ export function renderLauncher(el: HTMLButtonElement, look: Look, opened: boolea
 }
 
 // Same limits as the server (protocol package), copied so the bundle does not pull in zod; a test keeps them equal.
-export const ATTACHMENT_MEDIA_TYPES: string[] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+export const ATTACHMENT_IMAGE_TYPES: string[] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+export const ATTACHMENT_FILE_TYPES: string[] = [
+  "application/pdf",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "text/plain",
+  "text/markdown",
+  "text/csv",
+];
+/** File extensions for the file picker (browsers often report no type for .md or .csv). */
+export const ATTACHMENT_FILE_EXTENSIONS = [".pdf", ".docx", ".txt", ".md", ".markdown", ".csv"];
 export const ATTACHMENT_MAX_BYTES = 3 * 1024 * 1024 + 768 * 1024;
+export const ATTACHMENT_FILE_MAX_BYTES = 10 * 1024 * 1024;
 export const ATTACHMENTS_PER_MESSAGE = 4;

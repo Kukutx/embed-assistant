@@ -38,16 +38,29 @@ When a person on the team takes over (see [tools.md](tools.md#live-takeover-from
 
 Other endpoints: `GET /v1/conversations`, `GET/DELETE /v1/conversations/{id}`, `GET /v1/conversations/{id}/messages`, `GET /v1/runs/{id}`, `POST /v1/runs/{id}/cancel`, `POST /v1/messages/{id}/feedback`, `POST /v1/runs/{id}/tool-results`, `POST /v1/conversations/{id}/handoff`, and for signed-in users `GET /v1/memories`, `DELETE /v1/memories/{id}` and `DELETE /v1/memories` (what the assistant remembers, see [identity.md](identity.md#long-term-memory)). `DELETE /v1/conversations/{id}` deletes permanently. Tools and handoff are described in [tools.md](tools.md).
 
-### Images (screenshots)
+### Images and files
 
-When the widget enables `features.attachments` and the assistant's model can see images (the public config then reports `features.attachments: true`), a question can carry up to 4 images:
+When the widget enables `features.attachments`, a question can carry up to 4 attachments. The public config says what this widget accepts:
 
-1. `POST /v1/conversations/{id}/attachments?name=shot.png` with the image bytes as the body (PNG, JPEG, GIF or WebP, at most 3.75 MiB; the type is detected from the bytes, SVG is refused) returns `201 { id, mediaType, name, size }`.
+- `features.attachments: true`: images (PNG, JPEG, GIF or WebP, at most 3.75 MiB), when the assistant's model can see images.
+- `features.files: true`: files (PDF, Word `.docx`, plain text, Markdown or CSV, at most 10 MiB), with any language model. The server reads a file's text once, on upload, and the model gets that text (up to about 60,000 characters per file), never the file itself. Scanned PDFs without a text layer are refused.
+
+1. `POST /v1/conversations/{id}/attachments?name=shot.png` with the bytes as the body returns `201 { id, mediaType, name, size }`. Types are detected from the bytes and the file name, never from the declared type alone; SVG, HTML and anything else are refused.
 2. Send the ids with the question: `POST /v1/conversations/{id}/runs` with `{ "content": "Why does this fail?", "attachmentIds": ["att_…"] }`.
 
-The user message then lists `attachments`. `GET /v1/conversations/{id}/attachments/{attachmentId}` downloads one (owner only; admins use `/v1/admin/conversations/{id}/attachments/{attachmentId}`), `DELETE` removes one that was not sent. Unsent uploads are deleted after 24 hours; sent ones live as long as their conversation. Only the question they were sent with includes the images; later turns only mention them. Personal-data masking does not apply to images.
+The user message then lists `attachments`. `GET /v1/conversations/{id}/attachments/{attachmentId}` downloads one (owner only; admins use `/v1/admin/conversations/{id}/attachments/{attachmentId}`): images are served inline, files as downloads. `DELETE` removes one that was not sent. Unsent uploads are deleted after 24 hours; sent ones live as long as their conversation. Images reach the model only with the question they were sent with; later turns only mention them. The text of files stays available to later questions in the same conversation (about 80,000 characters in all, newest first), so visitors can keep asking about a document. Personal-data masking does not apply to attachments.
 
-The widget downscales large images to 2048 px before uploading (fewer tokens, same legibility), and accepts the paperclip button, paste and drag and drop.
+The widget's "+" button opens the file picker; paste and drag and drop work too. Large images are downscaled to 2048 px before uploading (fewer tokens, same legibility).
+
+### Help center
+
+With `features.helpCenter` on, the widget shows Home, Messages and Help tabs at the bottom, and the Help tab lets visitors browse, search and read the assistant's knowledge as articles. The same endpoints serve your own help pages (session token, as for chat):
+
+- `GET /v1/help/collections`: the assistant's knowledge sources that hold articles this visitor may read, with `articleCount`.
+- `GET /v1/help/articles?collection=&cursor=&limit=`: articles by title, in pages (`nextCursor`). With `q=`, the best matches first, each with the passage that matched; searches count in Insights.
+- `GET /v1/help/articles/{id}`: one article as markdown (`content`), with its `url` when it came from a website.
+
+Visitors only see documents they could also get as sources in an answer, so signed-in users with more access groups see more articles.
 
 ### Search without an answer
 

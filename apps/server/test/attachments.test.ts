@@ -1,4 +1,5 @@
-/** Images visitors attach to a question (screenshots) for vision models. */
+/** Images (for vision models) and files (read as text, any language model) that visitors attach to a question. */
+import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { generateAdminKey } from "../src/auth/adminKey.js";
 import { cleanName, sniffImage } from "../src/attachments/attachments.js";
@@ -20,6 +21,7 @@ const PNG = Uint8Array.from(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAA
 const JPEG = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46, 0x49, 0x46]);
 const WEBP = Uint8Array.from([...Buffer.from("RIFF"), 0, 0, 0, 0, ...Buffer.from("WEBPVP8 ")]);
 const SVG = Uint8Array.from(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'));
+const fixture = (name: string) => Uint8Array.from(readFileSync(new URL(`./fixtures/${name}`, import.meta.url)));
 
 describe("attachments (unit)", () => {
   it("detects the type from the bytes, never from the name", () => {
@@ -244,6 +246,58 @@ describe.skipIf(!DB)("attachments (postgres)", () => {
     const token = await session("att-visitor-eeeeeeeeeeeeeeee");
     const conv = await conversation(token);
     await json(upload(token, conv, PNG), 400);
+    await admin("PATCH", `/assistants/${assistantId}`, { modelAlias: "standard" }, 200);
+  });
+
+  it("reads files as text, for any language model, in this question and later ones", async () => {
+    await admin("PATCH", `/assistants/${assistantId}`, { modelAlias: "text-only" }, 200);
+    let cfg = await json(req("GET", `/v1/widgets/${widgetId}/config`));
+    for (let i = 0; i < 40 && cfg.features.attachments; i++) {
+      await new Promise((ok) => setTimeout(ok, 100));
+      cfg = await json(req("GET", `/v1/widgets/${widgetId}/config`));
+    }
+    expect(cfg.features).toMatchObject({ attachments: false, files: true });
+    const token = await session("att-visitor-ffffffffffffffff");
+    const conv = await conversation(token);
+    const file = (data: Uint8Array, name: string, type = "application/octet-stream") =>
+      req("POST", `/v1/conversations/${conv}/attachments?name=${encodeURIComponent(name)}`, { token, raw: data, type });
+
+    const pdf = await json(file(fixture("returns.pdf"), "returns.pdf", "application/pdf"), 201);
+    expect(pdf).toMatchObject({ mediaType: "application/pdf", name: "returns.pdf" });
+    const docx = await json(file(fixture("shipping.docx"), "shipping.docx"), 201);
+    expect(docx.mediaType).toBe("application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+    const csv = await json(file(Uint8Array.from(Buffer.from("order,total\nA-17,42.00\n")), "orders.csv", "text/csv"), 201);
+    expect(csv.mediaType).toBe("text/csv");
+    // Not readable as text, a web page, a fake document, or an image this model cannot see.
+    await json(file(Uint8Array.from([0, 1, 2, 3, 255, 254, 0, 9]), "tool.exe"), 400);
+    await json(file(Uint8Array.from(Buffer.from("<!doctype html><p>hi")), "page.html", "text/html"), 400);
+    await json(file(Uint8Array.from(Buffer.from("not a zip")), "fake.docx"), 400);
+    await json(file(PNG, "shot.png", "image/png"), 400);
+
+    const first = await ask(token, conv, { content: "Summarize my files", attachmentIds: [pdf.id, docx.id, csv.id] });
+    expect(first.messages[0].attachments.map((x: { name: string }) => x.name)).toEqual(["returns.pdf", "shipping.docx", "orders.csv"]);
+    let turn = blind.requests.at(-1)!.messages.at(-1)!;
+    const text = turn.role === "user" ? turn.content : "";
+    expect(text).toContain("<user_files>");
+    expect(text).toContain('<file name="returns.pdf" sent="with this question">');
+    expect(text).toContain("Returns are accepted within 45 days");
+    expect(text).toContain("## Express");
+    expect(text).toContain("A-17,42.00");
+    expect(turn.role === "user" && turn.images).toBeFalsy();
+
+    // A later question still has the files, marked as sent earlier, and the history names them.
+    await ask(token, conv, { content: "And the refund time?" });
+    turn = blind.requests.at(-1)!.messages.at(-1)!;
+    expect(turn.role === "user" && turn.content).toContain('<file name="returns.pdf" sent="earlier in this conversation">');
+    const past = blind.requests.at(-1)!.messages.find((m) => m.role === "user");
+    expect(past?.role === "user" && past.content).toContain('attached "returns.pdf", "shipping.docx", "orders.csv"');
+
+    // Files download as files, never shown inline.
+    const dl = await req("GET", `/v1/conversations/${conv}/attachments/${pdf.id}`, { token });
+    expect(dl.status).toBe(200);
+    expect(dl.headers.get("content-type")).toBe("application/pdf");
+    expect(dl.headers.get("content-disposition")).toMatch(/^attachment; filename="returns.pdf"/);
+    expect(dl.headers.get("content-security-policy")).toContain("sandbox");
     await admin("PATCH", `/assistants/${assistantId}`, { modelAlias: "standard" }, 200);
   });
 });

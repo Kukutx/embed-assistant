@@ -781,6 +781,7 @@ function widgetForm(w, assistantsList, done) {
     history: h("input", { type: "checkbox", checked: w ? w.features.history : true }),
     voice: h("input", { type: "checkbox", checked: w ? w.features.voice : false }),
     attachments: h("input", { type: "checkbox", checked: w ? w.features.attachments : false }),
+    helpCenter: h("input", { type: "checkbox", checked: w ? w.features.helpCenter : false }),
   };
   f.assistantId.value = w?.assistantId ?? assistantsList[0]?.id;
   f.mode.value = w?.theme.mode ?? "auto";
@@ -812,7 +813,7 @@ function widgetForm(w, assistantsList, done) {
           },
           defaultLocale: f.locale.value.trim() || null,
           dailyTokenBudget: f.budget.value ? Number(f.budget.value) : null,
-          features: { feedback: f.feedback.checked, sources: f.sources.checked, history: f.history.checked, voice: f.voice.checked, attachments: f.attachments.checked },
+          features: { feedback: f.feedback.checked, sources: f.sources.checked, history: f.history.checked, voice: f.voice.checked, attachments: f.attachments.checked, helpCenter: f.helpCenter.checked },
         };
         try {
           const r = await api(w ? "PATCH" : "POST", w ? `/widgets/${w.id}` : "/widgets", body);
@@ -834,7 +835,7 @@ function widgetForm(w, assistantsList, done) {
     f.links.el,
     field(tx("Your own icon (optional)"), f.iconUrl, tx("A square image at an https:// address, such as your logo. Replaces the built-in icon.")),
     h("div", { class: "two" }, field(tx("Default UI language"), f.locale), field(tx("Daily token budget"), f.budget)),
-    h("div", { class: "row" }, h("label", { class: "check" }, f.feedback, tx("Feedback buttons")), h("label", { class: "check" }, f.sources, tx("Show sources")), h("label", { class: "check" }, f.history, tx("Conversation history")), h("label", { class: "check" }, f.voice, tx("Voice input")), h("label", { class: "check", title: tx("Visitors can attach screenshots. Needs a model that can see images (see Models).") }, f.attachments, tx("Image attachments"))),
+    h("div", { class: "row" }, h("label", { class: "check" }, f.feedback, tx("Feedback buttons")), h("label", { class: "check" }, f.sources, tx("Show sources")), h("label", { class: "check" }, f.history, tx("Conversation history")), h("label", { class: "check" }, f.voice, tx("Voice input")), h("label", { class: "check", title: tx("Visitors can attach files (PDF, Word, text) and screenshots. Files work with any language model; images need a model that can see them (see Models).") }, f.attachments, tx("Attachments")), h("label", { class: "check", title: tx("Home, Messages and Help tabs at the bottom of the panel. Help lists the knowledge as articles visitors can browse, search and read.") }, f.helpCenter, tx("Help center tabs"))),
     h("p", { class: "muted small", style: "margin-top:4px", text: tx("Voice input uses the browser's speech recognition; Chrome and Edge send the audio to their vendor's speech service, Safari may process it on the device.") }),
     msg,
     h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit", text: w ? tx("Save") : tx("Create") })),
@@ -1299,16 +1300,33 @@ async function transcript(c) {
   );
 }
 
-/** Images a visitor attached, fetched with the admin key (an <img src> cannot send it). */
+/** Images and files a visitor attached, fetched with the admin key (an <img src> or a plain link cannot send it). */
 function attachmentThumbs(conversationId, m) {
   if (!m.attachments?.length) return null;
   const row = h("div", { class: "thumbs" });
+  const fetchBlob = (a) =>
+    fetch(`/v1/admin/conversations/${encodeURIComponent(conversationId)}/attachments/${encodeURIComponent(a.id)}`, { headers: { authorization: `Bearer ${getKey()}` } })
+      .then((r) => (r.ok ? r.blob() : Promise.reject(new Error(`HTTP ${r.status}`))));
   for (const a of m.attachments) {
+    if (!a.mediaType.startsWith("image/")) {
+      // A file: its name and size; clicking downloads it.
+      const btn = h("button", { class: "thumb-file", type: "button", title: tx("Download {0}", a.name || "file") }, h("b", { text: a.name || tx("File") }), h("span", { class: "small muted", text: ` ${Math.max(1, Math.round(a.size / 1024))} KB` }));
+      btn.onclick = () =>
+        fetchBlob(a)
+          .then((b) => {
+            const url = URL.createObjectURL(b);
+            const link = h("a", { href: url, download: a.name || "file" });
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(url), 10_000);
+          })
+          .catch(() => btn.replaceChildren(h("span", { class: "small muted", text: tx("file unavailable") })));
+      row.append(btn);
+      continue;
+    }
     const img = h("img", { alt: a.name || tx("Attached image"), title: a.name || "" });
     const btn = h("button", { class: "thumb", type: "button", "aria-label": tx("Open {0}", a.name || "image") }, img);
     row.append(btn);
-    fetch(`/v1/admin/conversations/${encodeURIComponent(conversationId)}/attachments/${encodeURIComponent(a.id)}`, { headers: { authorization: `Bearer ${getKey()}` } })
-      .then((r) => (r.ok ? r.blob() : Promise.reject(new Error(`HTTP ${r.status}`))))
+    fetchBlob(a)
       .then((b) => {
         const url = URL.createObjectURL(b);
         img.src = url;

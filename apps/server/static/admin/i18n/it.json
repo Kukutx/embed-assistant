@@ -203,7 +203,7 @@
 "I've passed this conversation to our team. Someone will get back to you as soon as possible.": "Ho passato questa conversazione al nostro team. Qualcuno ti risponderà il prima possibile.",
 "IP": "IP",
 "Identity secret (shown once)": "Segreto di identità (mostrato una sola volta)",
-"Image attachments": "Allegati immagine",
+"Attachments": "Allegati",
 "Import": "Importa",
 "Import cases": "Importa casi",
 "Inbox": "In arrivo",
@@ -494,7 +494,7 @@
 "Visitor": "Visitatore",
 "Visitor access groups": "Gruppi di accesso del visitatore",
 "Visitor questions grouped by what people need, with how each group went. Groups that go badly come first, with the article to write or fix.": "Le domande dei visitatori raggruppate per esigenza, con l'esito di ogni gruppo. I gruppi che vanno peggio sono in cima, con l'articolo da scrivere o correggere.",
-"Visitors can attach screenshots. Needs a model that can see images (see Models).": "I visitatori possono allegare screenshot. Serve un modello che veda le immagini (vedi Modelli).",
+"Visitors can attach files (PDF, Word, text) and screenshots. Files work with any language model; images need a model that can see them (see Models).": "I visitatori possono allegare file (PDF, Word, testo) e screenshot. I file funzionano con qualsiasi modello linguistico; per le immagini serve un modello che le veda (vedi Modelli).",
 "Voice input": "Input vocale",
 "Voice input uses the browser's speech recognition; Chrome and Edge send the audio to their vendor's speech service, Safari may process it on the device.": "L'input vocale usa il riconoscimento vocale del browser; Chrome ed Edge inviano l'audio al servizio vocale del loro produttore, Safari può elaborarlo sul dispositivo.",
 "Waiting": "In attesa",
@@ -606,5 +606,10 @@
 "Blank assistant": "Assistente vuoto",
 "Fills instructions, texts and settings for a common use. You can change everything afterwards.": "Compila istruzioni, testi e impostazioni per un uso comune. Puoi cambiare tutto in seguito.",
 "Fits: {0}.": "Adatto a: {0}.",
-"Start from": "Parti da"
+"Start from": "Parti da",
+"Help center tabs": "Schede del centro assistenza",
+"Home, Messages and Help tabs at the bottom of the panel. Help lists the knowledge as articles visitors can browse, search and read.": "Schede Home, Messaggi e Aiuto in fondo al pannello. Aiuto mostra le conoscenze come articoli che i visitatori possono sfogliare, cercare e leggere.",
+"Download {0}": "Scarica {0}",
+"File": "File",
+"file unavailable": "file non disponibile"
 }

@@ -78,7 +78,7 @@ export interface WidgetRow {
   allowed_origins: string[];
   theme: Widget["theme"];
   default_locale: string | null;
-  features: Omit<Widget["features"], "voice" | "attachments"> & { voice?: boolean; attachments?: boolean };
+  features: Omit<Widget["features"], "voice" | "attachments" | "helpCenter"> & { voice?: boolean; attachments?: boolean; helpCenter?: boolean };
   daily_token_budget: number | null;
   identity_secret: string;
   created_at: Date;
@@ -187,7 +187,7 @@ export const toWidget = (r: WidgetRow): Widget => ({
   allowedOrigins: r.allowed_origins,
   theme: r.theme,
   defaultLocale: r.default_locale,
-  features: { ...r.features, voice: r.features.voice ?? false, attachments: r.features.attachments ?? false },
+  features: { ...r.features, voice: r.features.voice ?? false, attachments: r.features.attachments ?? false, helpCenter: r.features.helpCenter ?? false },
   dailyTokenBudget: r.daily_token_budget,
   createdAt: iso(r.created_at),
   updatedAt: iso(r.updated_at),
