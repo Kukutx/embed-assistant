@@ -346,6 +346,24 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
     await sql`DELETE FROM source_sync_leases WHERE source_id = ${src.id}`;
     await ingestSource(s.ingest, tenantId, src.id);
     expect((await admin("GET", `/sources/${src.id}`)).status).toBe("succeeded");
+    // A takeover right after the claim: even the first status write is refused, and no page is fetched.
+    const counts = [fullDeep, notModified];
+    await sql`UPDATE knowledge_sources SET status = 'queued' WHERE id = ${src.id}`;
+    let first = true;
+    const racing = new Proxy(sql, {
+      get(target, prop, receiver) {
+        if (prop !== "begin" || !first) return Reflect.get(target, prop, receiver);
+        first = false;
+        return async (...args: unknown[]) => {
+          await sql`UPDATE source_sync_leases SET holder = 'other' WHERE source_id = ${src.id}`;
+          return (target.begin as (...a: unknown[]) => unknown)(...args);
+        };
+      },
+    });
+    await ingestSource({ ...s.ingest, sql: racing }, tenantId, src.id);
+    expect((await admin("GET", `/sources/${src.id}`)).status).toBe("queued");
+    expect([fullDeep, notModified]).toEqual(counts);
+    await sql`DELETE FROM source_sync_leases WHERE source_id = ${src.id}`;
     // The same holds for an unchanged page, which only refreshes its dates.
     await sql`UPDATE documents SET updated_at = '2000-01-01T00:00:00Z' WHERE source_id = ${src.id} AND title = 'FAQ'`;
     beforeFaq = () => sql`UPDATE source_sync_leases SET holder = 'other' WHERE source_id = ${src.id}`;
