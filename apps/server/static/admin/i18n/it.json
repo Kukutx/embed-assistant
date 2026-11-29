@@ -575,7 +575,6 @@
 "{0} – {1} · {2} distinct questions · grouped {3}{4}": "{0} – {1} · {2} domande distinte · raggruppate {3}{4}",
 "{0}/{1} passed": "{0}/{1} superati",
 "{0}{1} pts": "{0}{1} punti",
-"Optional attributes: data-locale, data-position, data-accent-color, data-mode, data-icon, data-icon-url, data-launcher-label, data-open, data-launcher=\"false\". JavaScript API: window.EmbedAssistant (open, close, toggle, ask, setContext, identify, on).": "Attributi facoltativi: data-locale, data-position, data-accent-color, data-mode, data-icon, data-icon-url, data-launcher-label, data-open, data-launcher=\"false\". API JavaScript: window.EmbedAssistant (open, close, toggle, ask, setContext, identify, on).",
 "Chat bubble": "Fumetto",
 "Question mark": "Punto interrogativo",
 "Headset": "Cuffie con microfono",
@@ -589,5 +588,10 @@
 "visitor's time zone": "fuso orario del visitatore",
 "Time zone": "Fuso orario",
 "Where \"today\" is for the assistant, e.g. Europe/Rome. Empty: the visitor's own time zone.": "Il fuso orario in cui l'assistente calcola \"oggi\", ad esempio Europe/Rome. Se vuoto, usa quello del visitatore.",
-"Tone, length and time zone": "Tono, lunghezza e fuso orario"
+"Tone, length and time zone": "Tono, lunghezza e fuso orario",
+"Optional attributes: data-locale, data-position, data-accent-color, data-mode, data-icon, data-icon-url, data-launcher-label, data-teaser, data-teaser-delay, data-open, data-launcher=\"false\". JavaScript API: window.EmbedAssistant (open, close, toggle, ask, setContext, identify, on).": "Attributi facoltativi: data-locale, data-position, data-accent-color, data-mode, data-icon, data-icon-url, data-launcher-label, data-teaser, data-teaser-delay, data-open, data-launcher=\"false\". API JavaScript: window.EmbedAssistant (open, close, toggle, ask, setContext, identify, on).",
+"none": "nessuno",
+"Hint message": "Messaggio di invito",
+"Show hint after (seconds)": "Mostra l'invito dopo (secondi)",
+"Appears next to the button once per visit, e.g. \"Questions about your bill? Ask me.\" Closing it or opening the chat hides it.": "Compare accanto al pulsante una volta per visita, ad esempio \"Domande sulla bolletta? Chiedi a me.\" Sparisce quando viene chiuso o si apre la chat."
 }

@@ -575,7 +575,6 @@
 "{0} – {1} · {2} distinct questions · grouped {3}{4}": "{0} – {1} · {2} 个不同问题 · 归类方式：{3}{4}",
 "{0}/{1} passed": "通过 {0}/{1}",
 "{0}{1} pts": "{0}{1} 分",
-"Optional attributes: data-locale, data-position, data-accent-color, data-mode, data-icon, data-icon-url, data-launcher-label, data-open, data-launcher=\"false\". JavaScript API: window.EmbedAssistant (open, close, toggle, ask, setContext, identify, on).": "可选属性：data-locale、data-position、data-accent-color、data-mode、data-icon、data-icon-url、data-launcher-label、data-open、data-launcher=\"false\"。JavaScript API：window.EmbedAssistant（open、close、toggle、ask、setContext、identify、on）。",
 "Chat bubble": "对话气泡",
 "Question mark": "问号",
 "Headset": "耳麦",
@@ -589,5 +588,10 @@
 "visitor's time zone": "访客所在时区",
 "Time zone": "时区",
 "Where \"today\" is for the assistant, e.g. Europe/Rome. Empty: the visitor's own time zone.": "助手按哪个时区判断“今天”，例如 Europe/Rome。留空则使用访客自己的时区。",
-"Tone, length and time zone": "语气、篇幅和时区"
+"Tone, length and time zone": "语气、篇幅和时区",
+"Optional attributes: data-locale, data-position, data-accent-color, data-mode, data-icon, data-icon-url, data-launcher-label, data-teaser, data-teaser-delay, data-open, data-launcher=\"false\". JavaScript API: window.EmbedAssistant (open, close, toggle, ask, setContext, identify, on).": "可选属性：data-locale、data-position、data-accent-color、data-mode、data-icon、data-icon-url、data-launcher-label、data-teaser、data-teaser-delay、data-open、data-launcher=\"false\"。JavaScript API：window.EmbedAssistant（open、close、toggle、ask、setContext、identify、on）。",
+"none": "无",
+"Hint message": "提示语",
+"Show hint after (seconds)": "几秒后显示提示语",
+"Appears next to the button once per visit, e.g. \"Questions about your bill? Ask me.\" Closing it or opening the chat hides it.": "每次访问在按钮旁显示一次，例如“账单有疑问？问我吧。”关闭它或打开对话后就不再显示。"
 }

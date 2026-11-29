@@ -210,6 +210,19 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
     expect((await retrieve(sql, broken, s.log, p)).map((x) => x.title)).toEqual(fused.map((x) => x.title));
   });
 
+  it("keeps one copy of text repeated on a listing page, preferring the fuller passage", async () => {
+    const src = await admin("POST", "/sources", { name: "Notices", type: "manual" }, 201);
+    const summary = "Via Roma is closed to traffic between numbers 10 and 40 from 10 to 21 November for water main works.";
+    await admin("PUT", `/sources/${src.id}/documents`, { title: "Notices", content: `# Notices\n\n## Via Roma closed\n\n${summary}\n\n## Autumn fair\n\nStalls and music in the main square on Saturday.` }, 200);
+    await admin("PUT", `/sources/${src.id}/documents`, { title: "Via Roma closed", content: `# Via Roma closed\n\n${summary} Buses 3 and 7 are diverted to Corso Italia. Residents can enter with a permit.` }, 200);
+    const out = await retrieve(sql, { embeddings: null }, s.log, { tenantId, sourceIds: [src.id], access: ["public"], query: "Via Roma closed traffic" });
+    const withSummary = out.filter((x) => x.content.includes("water main works"));
+    expect(withSummary).toHaveLength(1);
+    expect(withSummary[0]!.title).toBe("Via Roma closed");
+    expect(withSummary[0]!.index).toBe(1);
+    await admin("DELETE", `/sources/${src.id}`, undefined, 204);
+  });
+
   it("re-tags passages when access changes", async () => {
     const [src] = (await admin("GET", "/sources")).filter((x: { name: string }) => x.name === "Policies");
     await admin("PATCH", `/sources/${src.id}`, { access: ["staff"], name: "Policies (internal)" }, 200);

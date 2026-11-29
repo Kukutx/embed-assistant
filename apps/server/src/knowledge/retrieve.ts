@@ -111,15 +111,28 @@ export async function retrieve(
   let ranked = [...scores.values()].sort((a, b) => b.score - a.score).map((x) => x.c);
   if (reranker && ranked.length > 1) ranked = await rerankCandidates(reranker, log, p.query, ranked);
   const perDoc = new Map<string, number>();
-  const picked: Candidate[] = [];
+  const picked: { c: Candidate; tokens: Set<string> }[] = [];
+  const count = (doc: string, delta: number) => perDoc.set(doc, (perDoc.get(doc) ?? 0) + delta);
+  // Candidates past the limit are still read: a fuller copy of a picked passage can replace it.
   for (const c of ranked) {
-    const n = perDoc.get(c.document_id) ?? 0;
-    if (n >= 2) continue;
-    perDoc.set(c.document_id, n + 1);
-    picked.push(c);
-    if (picked.length >= limit) break;
+    if ((perDoc.get(c.document_id) ?? 0) >= 2) continue;
+    const tokens = new Set(searchTokens(c.content));
+    // The same text often appears on several pages (a listing or home page repeats an article's
+    // summary). Keep one copy: the fuller passage, in the best-ranked slot of the copies.
+    const dups = picked.flatMap((p, i) => (p.c.document_id !== c.document_id && nearDuplicate(p.tokens, tokens) ? [i] : []));
+    if (dups.length) {
+      if (dups.some((i) => picked[i]!.tokens.size >= tokens.size)) continue;
+      for (const i of dups) count(picked[i]!.c.document_id, -1);
+      for (const i of dups.slice(1).reverse()) picked.splice(i, 1);
+      picked[dups[0]!] = { c, tokens };
+      count(c.document_id, 1);
+      continue;
+    }
+    if (picked.length >= limit) continue;
+    count(c.document_id, 1);
+    picked.push({ c, tokens });
   }
-  return picked.map((c, i) => ({
+  return picked.map(({ c }, i) => ({
     index: i + 1,
     documentId: c.document_id,
     title: c.title,
@@ -129,6 +142,19 @@ export async function retrieve(
     published: c.published_at,
     modified: c.modified_at,
   }));
+}
+
+/** Share of the smaller passage's words found in the other one above which two passages count as the same text. */
+const DUPLICATE_CONTAINMENT = 0.8;
+const DUPLICATE_MIN_TOKENS = 8;
+
+/** One passage is (almost) contained in the other, e.g. an article's summary repeated on a listing page. */
+export function nearDuplicate(a: Set<string>, b: Set<string>): boolean {
+  const [small, large] = a.size <= b.size ? [a, b] : [b, a];
+  if (small.size < DUPLICATE_MIN_TOKENS) return false;
+  let shared = 0;
+  for (const t of small) if (large.has(t)) shared++;
+  return shared / small.size >= DUPLICATE_CONTAINMENT;
 }
 
 /** Reorder the best fused candidates with the reranker; on any failure keep the fused order. */

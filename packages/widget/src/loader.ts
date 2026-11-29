@@ -59,6 +59,8 @@ import {
     icon: pick("icon", "icon"),
     iconUrl: pick("iconUrl", "iconUrl"),
     launcherLabel: pick("launcherLabel", "launcherLabel"),
+    teaser: pick("teaser", "teaser"),
+    teaserDelay: Number.isFinite(Number(pick("teaserDelay", "teaserDelay"))) && pick("teaserDelay", "teaserDelay") !== undefined ? Number(pick("teaserDelay", "teaserDelay")) : undefined,
     launcher: flag("launcher", "launcher", true),
     open: flag("open", "open", false),
     pageContext: flag("pageContext", "pageContext", true),
@@ -86,6 +88,18 @@ import {
       .ea-launcher-label{overflow:hidden;text-overflow:ellipsis}
       .ea-look-icon{display:grid;place-items:center}
       .ea-look-img{display:block;object-fit:contain;border-radius:6px}
+      .ea-teaser{position:fixed;${side}:20px;bottom:88px;z-index:${options.zIndex};max-width:min(300px,calc(100vw - 40px));
+        display:flex;align-items:flex-start;gap:4px;padding:10px 6px 10px 14px;border-radius:14px;background:#fff;color:#16181d;
+        box-shadow:0 8px 28px rgba(16,24,40,.18),0 1px 4px rgba(16,24,40,.1);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+        animation:ea-teaser-in .2s ease-out}
+      .ea-teaser.ea-dark{background:#25272c;color:#ececee}
+      .ea-teaser-text{all:unset;cursor:pointer;flex:1;overflow-wrap:anywhere}
+      .ea-teaser-close{all:unset;cursor:pointer;width:24px;height:24px;display:grid;place-items:center;border-radius:6px;opacity:.6;flex:none;font-size:18px;line-height:1}
+      .ea-teaser-close:hover{opacity:1}
+      .ea-teaser-text:focus-visible,.ea-teaser-close:focus-visible{outline:2px solid ${accent};outline-offset:2px}
+      @keyframes ea-teaser-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+      @media (prefers-reduced-motion:reduce){.ea-teaser{animation:none}}
+      @media print{.ea-teaser{display:none}}
       .ea-launcher:hover{transform:scale(1.05)}
       .ea-launcher.ea-pill:hover{transform:translateY(-1px)}
       .ea-launcher:focus-visible{outline:3px solid ${accent};outline-offset:3px}
@@ -127,6 +141,7 @@ import {
   // ---------------------------------------------------------------- events + queue
   const listeners = new Map<EventName, Set<Listener>>();
   const emit = (event: EventName, detail?: unknown) => {
+    if (event === "open") hideTeaser(true);
     listeners.get(event)?.forEach((fn) => {
       try {
         fn(detail);
@@ -215,12 +230,65 @@ import {
     },
     unregisterTool: (name) => void tools.delete(name),
     destroy: () => {
+      hideTeaser(false);
       app?.destroy();
       host.remove();
       delete window.EmbedAssistant;
     },
   };
   window.EmbedAssistant = api;
+
+  // ---------------------------------------------------------------- teaser
+  // A short message next to the button after a few seconds ("Questions about your order?"),
+  // shown once per browser session and never again after it is dismissed or the chat is opened.
+  let teaser: HTMLDivElement | null = null;
+  let teaserTimer: ReturnType<typeof setTimeout> | undefined;
+  const teaserKey = `embed-assistant:teaser:${options.widgetId}`;
+  const teaserSeen = () => {
+    try {
+      return sessionStorage.getItem(teaserKey) === "1";
+    } catch {
+      return false;
+    }
+  };
+  const rememberTeaser = () => {
+    try {
+      sessionStorage.setItem(teaserKey, "1");
+    } catch {
+      /* storage blocked: it may show again on the next page */
+    }
+  };
+  function hideTeaser(remember: boolean) {
+    clearTimeout(teaserTimer);
+    teaser?.remove();
+    teaser = null;
+    if (remember) rememberTeaser();
+  }
+  const DISMISS: Record<string, string> = { en: "Dismiss", it: "Chiudi", zh: "关闭", es: "Cerrar", fr: "Fermer", de: "Schließen", ja: "閉じる", pt: "Fechar" };
+  function scheduleTeaser(text: string, delaySeconds: number, dark: boolean, lang: string) {
+    if (!launcher || !text.trim() || teaserSeen()) return;
+    teaserTimer = setTimeout(() => {
+      if (!launcher || launcher.hidden || app?.isOpen()) return;
+      teaser = document.createElement("div");
+      teaser.className = `ea-teaser${dark ? " ea-dark" : ""}`;
+      teaser.setAttribute("role", "status");
+      const body = document.createElement("button");
+      body.type = "button";
+      body.className = "ea-teaser-text";
+      body.textContent = text.trim().slice(0, 140);
+      body.addEventListener("click", () => api.open());
+      const close = document.createElement("button");
+      close.type = "button";
+      close.className = "ea-teaser-close";
+      close.textContent = "×";
+      close.setAttribute("aria-label", DISMISS[lang.slice(0, 2).toLowerCase()] ?? DISMISS.en!);
+      close.addEventListener("click", () => hideTeaser(true));
+      teaser.append(body, close);
+      root.appendChild(teaser);
+      // Shown once per session: it must not come back on every page the visitor opens.
+      rememberTeaser();
+    }, Math.max(0, Math.min(120, delaySeconds)) * 1000);
+  }
 
   // ---------------------------------------------------------------- boot
   const boot = () => {
@@ -229,12 +297,25 @@ import {
     fetch(`${options.apiBase}/v1/widgets/${encodeURIComponent(options.widgetId)}/config`, { credentials: "omit" })
       .then(async (res) => {
         if (!res.ok) throw new Error(`config ${res.status}`);
-        const cfg = (await res.json()) as { theme: { accentColor: string; position: string } & Look };
+        const cfg = (await res.json()) as {
+          theme: { accentColor: string; position: string; mode?: string; teaser?: string | null; teaserDelay?: number } & Look;
+          defaultLocale?: string | null;
+        };
         setLauncherStyle(options.accentColor ?? cfg.theme.accentColor, options.position ?? cfg.theme.position);
         if (launcher && !app?.isOpen()) renderLauncher(launcher, resolveLook(options, cfg.theme), false);
         if (launcher) launcher.hidden = false;
         emit("ready");
         if (options.open || options.inline) api.open();
+        else {
+          const mode = options.mode ?? cfg.theme.mode ?? "auto";
+          const dark = mode === "dark" || (mode === "auto" && matchMedia?.("(prefers-color-scheme: dark)").matches);
+          scheduleTeaser(
+            options.teaser ?? cfg.theme.teaser ?? "",
+            options.teaserDelay ?? cfg.theme.teaserDelay ?? 8,
+            Boolean(dark),
+            options.locale ?? cfg.defaultLocale ?? navigator.language ?? "en",
+          );
+        }
       })
       .catch((err: Error) => {
         console.warn("[embed-assistant] widget unavailable on this site:", err.message);

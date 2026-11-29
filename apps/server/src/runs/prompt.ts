@@ -199,6 +199,7 @@ export function toCitation(s: SourcePassage): Citation {
     title: citationTitle(s),
     url: s.url,
     snippet: snippet.length > 240 ? `${snippet.slice(0, 240)}…` : snippet,
+    ...(s.modified || s.published ? { date: s.modified ?? s.published ?? null } : {}),
   };
 }
 

@@ -87,7 +87,8 @@ a.ea-cite:hover,button.ea-cite:hover{background:var(--ea-accent);color:var(--ea-
 .ea-source{display:flex;gap:8px;align-items:flex-start;padding:7px 10px;border:1px solid var(--ea-border);border-radius:10px;color:inherit;text-decoration:none;font-size:13px;background:var(--ea-bg)}
 a.ea-source:hover{background:var(--ea-surface-2)}
 .ea-source b{flex:none;min-width:18px;height:18px;display:grid;place-items:center;border-radius:9px;background:var(--ea-surface);font-size:11px;color:var(--ea-muted)}
-.ea-source span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.ea-source span{flex:1;min-width:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.ea-source-date{flex:none;margin-left:auto;padding-left:6px;font-size:12px;color:var(--ea-faint);white-space:nowrap}
 .ea-source.ea-flash{border-color:var(--ea-accent)}
 
 .ea-actions{display:flex;gap:2px;margin-top:6px;margin-left:-6px;color:var(--ea-faint)}
