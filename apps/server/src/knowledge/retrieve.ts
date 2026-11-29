@@ -212,6 +212,16 @@ function preferred(next: Copy, kept: Copy[]): boolean {
   return kept.every((k) => next.tokens.size > k.tokens.size);
 }
 
+/**
+ * Two passages from different documents carry the same text (see `nearDuplicate`), with the lower
+ * bar when one is a card for the other's page. Used to keep follow-up searches from adding a copy
+ * of a passage the model already has.
+ */
+export function samePassage(a: Pick<Candidate, "title" | "heading" | "content">, b: Pick<Candidate, "title" | "heading" | "content">): boolean {
+  const card = isCardFor(a, b) || isCardFor(b, a);
+  return nearDuplicate(new Set(searchTokens(a.content)), new Set(searchTokens(b.content)), card ? CARD_CONTAINMENT : DUPLICATE_CONTAINMENT);
+}
+
 /** Reorder the best fused candidates with the reranker; on any failure keep the fused order. */
 async function rerankCandidates(reranker: Reranker, log: Logger, query: string, ranked: Candidate[]): Promise<Candidate[]> {
   const head = ranked.slice(0, RERANK_CANDIDATES);

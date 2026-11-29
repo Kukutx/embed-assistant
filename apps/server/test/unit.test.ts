@@ -9,6 +9,7 @@ import { queryTokens, searchTokens, stem, termMatches, toTsQuery } from "../src/
 import { decrypt, deriveKey, encrypt } from "../src/lib/crypto.js";
 import { ModelRegistry } from "../src/models/registry.js";
 import { ModelError, type ChatChunk, type ChatModel, type ChatRequest } from "../src/models/types.js";
+import { knowledgeSearch } from "../src/runs/answer.js";
 import { buildSystemPrompt, buildUserTurn, extractCitations, trimHistory } from "../src/runs/prompt.js";
 
 describe("tokenize", () => {
@@ -271,4 +272,19 @@ describe("page titles and query words", () => {
     expect(queryTokens("¿Dónde puedo pagar la factura?")).toEqual(["pagar", "factura"]);
   });
 
+});
+
+describe("follow-up knowledge searches", () => {
+  const body = "From 10 to 21 November Via Roma is closed to traffic between numbers 10 and 40, from 8 to 18. Bus lines 3 and 7 are diverted.";
+  const article = { index: 1, documentId: "doc_article", title: "Via Roma closed", url: null, heading: "Via Roma closed", content: `Published 20/11/2026. ${body}` };
+  const card = { index: 1, documentId: "doc_home", title: "Home", url: null, heading: "Latest notices › Via Roma closed", content: `${body} Read more about Via Roma closed. Services 18/11/2026` };
+  const other = { index: 2, documentId: "doc_fair", title: "Autumn fair", url: null, heading: null, content: "Stalls, music and food in the main square on Saturday and Sunday from 10 to 20." };
+
+  it("does not add another page's copy of a passage the model already has", async () => {
+    const sources = [article];
+    const search = knowledgeSearch(sources, async () => [card, other]);
+    const { fresh } = await search("is Via Roma still closed");
+    expect(fresh.map((x) => x.documentId)).toEqual(["doc_fair"]);
+    expect(sources.map((x) => x.documentId)).toEqual(["doc_article", "doc_fair"]);
+  });
 });
