@@ -118,10 +118,11 @@ export async function retrieve(
     if ((perDoc.get(c.document_id) ?? 0) >= 2) continue;
     const tokens = new Set(searchTokens(c.content));
     // The same text often appears on several pages (a listing or home page repeats an article's
-    // summary). Keep one copy: the fuller passage, in the best-ranked slot of the copies.
-    const dups = picked.flatMap((p, i) => (p.c.document_id !== c.document_id && nearDuplicate(p.tokens, tokens) ? [i] : []));
+    // summary). Keep one copy: the page the copy links to if there is one, else the fuller passage,
+    // in the best-ranked slot of the copies.
+    const dups = picked.flatMap((p, i) => (p.c.document_id !== c.document_id && sameText(p, { c, tokens }) ? [i] : []));
     if (dups.length) {
-      if (dups.some((i) => picked[i]!.tokens.size >= tokens.size)) continue;
+      if (dups.some((i) => !preferred({ c, tokens }, picked[i]!))) continue;
       for (const i of dups) count(picked[i]!.c.document_id, -1);
       for (const i of dups.slice(1).reverse()) picked.splice(i, 1);
       picked[dups[0]!] = { c, tokens };
@@ -146,15 +147,41 @@ export async function retrieve(
 
 /** Share of the smaller passage's words found in the other one above which two passages count as the same text. */
 const DUPLICATE_CONTAINMENT = 0.8;
+/** Lower bar when one passage sits under a heading naming the other's page: a card linking to its article. */
+const CARD_CONTAINMENT = 0.6;
 const DUPLICATE_MIN_TOKENS = 8;
 
 /** One passage is (almost) contained in the other, e.g. an article's summary repeated on a listing page. */
-export function nearDuplicate(a: Set<string>, b: Set<string>): boolean {
+export function nearDuplicate(a: Set<string>, b: Set<string>, threshold = DUPLICATE_CONTAINMENT): boolean {
   const [small, large] = a.size <= b.size ? [a, b] : [b, a];
   if (small.size < DUPLICATE_MIN_TOKENS) return false;
   let shared = 0;
   for (const t of small) if (large.has(t)) shared++;
-  return shared / small.size >= DUPLICATE_CONTAINMENT;
+  return shared / small.size >= threshold;
+}
+
+type Copy = { c: Pick<Candidate, "title" | "heading">; tokens: Set<string> };
+const norm = (text: string) => searchTokens(text).join(" ");
+
+/**
+ * The passage is a card for the other passage's page: the last part of its heading is that page's
+ * title ("News › Road closed" on a listing, next to the page "Road closed").
+ */
+export function isCardFor(card: Copy["c"], page: Copy["c"]): boolean {
+  const last = card.heading?.split(" › ").pop();
+  return !!last && norm(last) !== "" && norm(last) === norm(page.title) && norm(card.title) !== norm(page.title);
+}
+
+function sameText(a: Copy, b: Copy): boolean {
+  const card = isCardFor(a.c, b.c) || isCardFor(b.c, a.c);
+  return nearDuplicate(a.tokens, b.tokens, card ? CARD_CONTAINMENT : DUPLICATE_CONTAINMENT);
+}
+
+/** Of two copies of the same text, `next` replaces `kept` when it is the page the other links to, or fuller. */
+function preferred(next: Copy, kept: Copy): boolean {
+  if (isCardFor(kept.c, next.c)) return true;
+  if (isCardFor(next.c, kept.c)) return false;
+  return next.tokens.size > kept.tokens.size;
 }
 
 /** Reorder the best fused candidates with the reranker; on any failure keep the fused order. */
