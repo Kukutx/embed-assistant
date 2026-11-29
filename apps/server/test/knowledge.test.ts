@@ -17,6 +17,8 @@ import { crawlScope, inScope, normalizeUrl, parseRobots, robotsAllows } from "..
 import { detectKind, extractDocument, parseLlmsTxt } from "../src/knowledge/extract.js";
 import { embedStaleChunks, ingestSource, scheduleDueSyncs, upsertDocument } from "../src/knowledge/ingest.js";
 import { retrieve } from "../src/knowledge/retrieve.js";
+import { extractPage, kickerAfterHeading } from "../src/knowledge/html.js";
+import { chunkText } from "../src/knowledge/chunk.js";
 import { parseRerank } from "../src/models/rerank.js";
 import { createLogger } from "../src/lib/log.js";
 import { ModelRegistry } from "../src/models/registry.js";
@@ -76,6 +78,20 @@ describe("document extraction", () => {
     expect(inScope("https://x.example/help/logo.png", scope)).toBe(false);
   });
 
+  it("keeps a listing card's label with the card, not the card before it", () => {
+    const card = (label: string, title: string, body: string) =>
+      `<div class="card"><div><span>${label}</span> <span>20/11/2026</span></div><h3><a href="/x">${title}</a></h3><p>${body}</p><a href="/x">Read more</a></div>`;
+    const html = `<html><body><main><h1>Notices</h1>${card("Roadworks", "Main street closed", "Closed to traffic until Friday.")}${card("Services", "New office hours", "The office opens at nine.")}</main></body></html>`;
+    const chunks = chunkText(extractPage(html, "https://x.example/").text, "Notices");
+    expect(chunks.map((c) => [c.heading, c.content.split("\n")[0]])).toEqual([
+      ["Notices › Main street closed", "Roadworks 20/11/2026"],
+      ["Notices › New office hours", "Services 20/11/2026"],
+    ]);
+    expect(chunks[0]!.content).not.toContain("Services");
+    // A sentence before a heading is text of its own and stays where it is.
+    expect(kickerAfterHeading("Read this first. It matters.\n## Title\nBody")).toBe("Read this first. It matters.\n## Title\nBody");
+  });
+
   it("parses llms.txt links", () => {
     const md = "# Docs\n\n> Summary\n\n## Guides\n\n- [Install](/docs/install.md): how to\n- [API](https://x.example/api.md \"API\")\n- [Mail](mailto:a@b.c)\n- [Install again](/docs/install.md#top)\n";
     expect(parseLlmsTxt(md, "https://x.example/llms.txt")).toEqual(["https://x.example/docs/install.md", "https://x.example/api.md"]);
@@ -92,6 +108,8 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
   let tenantId: string;
   const reranked: { model: string; query: string; documents: string[]; top_n: number }[] = [];
 
+  let fullDeep = 0;
+  let notModified = 0;
   const admin = async (method: string, path: string, body?: unknown, status?: number) => {
     const r = await app.request(`/v1/admin${path}`, {
       method,
@@ -125,7 +143,13 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
       if (rq.url === "/help/faq") return page("FAQ", `<p>Orders ship within two working days from our warehouse.</p><a href="/help/deep#a">Deep</a> <a href="/help/gone">Gone</a> <a href="/help/members">Members</a>`);
       if (rq.url === "/help/gone") return void rs.writeHead(404).end("not found");
       if (rq.url === "/help/members") return void rs.writeHead(403).end("sign in");
-      if (rq.url === "/help/deep") return page("Deep page", "<p>Tracking numbers arrive by email once the parcel leaves.</p>");
+      if (rq.url === "/help/deep") {
+        // Answers conditional requests, like most web servers and CDNs.
+        if (rq.headers["if-none-match"] === '"deep-v1"') return void (notModified++, rs.writeHead(304).end());
+        fullDeep++;
+        rs.setHeader("etag", '"deep-v1"');
+        return page("Deep page", "<p>Tracking numbers arrive by email once the parcel leaves.</p>");
+      }
       if (rq.url === "/help/hidden") return page("Hidden", "<p>This page asks search engines not to index it at all.</p><a href=\"/help/after-hidden\">next</a>", '<meta name="robots" content="noindex">');
       if (rq.url === "/help/after-hidden") return page("After hidden", "<p>Reached through a noindex page, which still passes on its links.</p>");
       if (rq.url?.startsWith("/help/") || rq.url?.startsWith("/blog/")) return page("Should not be crawled", "<p>This page is out of scope or disallowed for crawlers.</p>");
@@ -269,6 +293,17 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
     // Not: /blog (out of scope), /help/private (robots.txt), the nofollow link, the image, the noindex page itself.
     expect(titles).toEqual(["After hidden", "Deep page", "FAQ", "Help center"]);
     await admin("POST", "/sources", { name: "No url", type: "website" }, 400);
+
+    // A re-sync asks whether the page changed: 304 keeps the stored document without reading it again.
+    expect([fullDeep, notModified]).toEqual([1, 0]);
+    await ingestSource(s.ingest, tenantId, src.id);
+    expect([fullDeep, notModified]).toEqual([1, 1]);
+    const again = (await admin("GET", `/sources/${src.id}/documents`)).map((d: { title: string }) => d.title).sort();
+    expect(again).toEqual(titles);
+    // Pages read by an older reader version are read in full again.
+    await sql`UPDATE page_validators SET reader = reader - 1 WHERE source_id = ${src.id}`;
+    await ingestSource(s.ingest, tenantId, src.id);
+    expect([fullDeep, notModified]).toEqual([2, 1]);
   });
 
   it("embeds unchanged documents again when an embedding model is added or changed", async () => {

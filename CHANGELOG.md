@@ -2,6 +2,11 @@
 
 All notable changes are documented here. The project follows [Semantic Versioning](https://semver.org/); the `/v1` HTTP protocol is backward compatible across 1.x.
 
+## 1.0.27
+
+- **Listing cards keep their own label**: on listing and home pages, a category or date shown above a card's heading ("Roadworks 20/11/2026") now stays with that card. Before, it ended the previous card's text, so one notice could be shown with its neighbour's date.
+- **Lighter re-syncs**: website, sitemap and llms.txt re-syncs send each page's `ETag` and `Last-Modified` back to the site. Pages the site reports as unchanged (304 Not Modified) are kept as they are, without downloading or reading them again, which saves bandwidth and load on large sites. Pages are read in full again whenever the page reader changes.
+
 ## 1.0.26
 
 - **No repeated sources from follow-up searches**: when the assistant searches again during an answer, passages that only repeat text it already has from another page (a home or listing page summarising an article) are left out, so the answer does not cite the same notice twice or weigh a listing's date against the article's. A summary that adds a sentence of its own, beyond a "Read more" link or a listing label, is still kept.

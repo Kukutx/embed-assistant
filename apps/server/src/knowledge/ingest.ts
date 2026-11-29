@@ -179,7 +179,12 @@ export async function ingestSource(deps: IngestDeps, tenantId: string, sourceId:
     const visit = async (url: string): Promise<string[]> => {
       attempted++;
       try {
-        const res = await safeFetch(url, { ...fetchOpts, maxBytes: 20 * 1024 * 1024, accept: CRAWL_ACCEPT });
+        const known = await knownPage(deps.sql, sourceId, url);
+        const res = await safeFetch(url, { ...fetchOpts, maxBytes: 20 * 1024 * 1024, accept: CRAWL_ACCEPT, headers: conditionalHeaders(known) });
+        if (res.status === 304 && known) {
+          seen.add(known.external_id);
+          return known.links;
+        }
         if (startUrl && url !== startUrl && SKIPPABLE_STATUS.has(res.status)) {
           skipped++;
           deps.log.info({ url, status: res.status }, "ingest: linked page skipped");
@@ -192,10 +197,12 @@ export async function ingestSource(deps: IngestDeps, tenantId: string, sourceId:
         });
         if (!page) return [];
         const externalId = page.canonical ?? res.url;
-        if (!page.noindex && page.text.trim().length >= 20 && !seen.has(externalId)) {
+        const stored = !page.noindex && page.text.trim().length >= 20;
+        if (stored && !seen.has(externalId)) {
           await upsertDocument(deps, source, { externalId, title: page.title, url: externalId, content: page.text, published: page.published, modified: page.modified });
           seen.add(externalId);
         }
+        await rememberPage(deps.sql, sourceId, url, stored ? externalId : null, page.links ?? [], res.headers);
         return page.links ?? [];
       } catch (err) {
         failures++;
@@ -240,6 +247,7 @@ export async function ingestSource(deps: IngestDeps, tenantId: string, sourceId:
     // Many sign-in walls at once look like a blocked crawler rather than private pages: keep the index then.
     if (failures <= attempted * 0.2 && skipped <= attempted * 0.5) {
       await deps.sql`DELETE FROM documents WHERE source_id = ${sourceId} AND NOT (external_id = ANY(${[...seen]}))`;
+      await deps.sql`DELETE FROM page_validators WHERE source_id = ${sourceId} AND NOT (external_id = ANY(${[...seen]}))`;
     }
     await setSourceStatus(deps.sql, tenantId, sourceId, "succeeded", failures ? `${failures} page(s) failed` : null);
     await emitWebhook(deps.sql, tenantId, "source.synced", { sourceId, status: "succeeded", pages: seen.size, failures, skipped }).catch(() => {});
@@ -248,6 +256,50 @@ export async function ingestSource(deps: IngestDeps, tenantId: string, sourceId:
     await emitWebhook(deps.sql, tenantId, "source.synced", { sourceId, status: "failed", error: (err as Error).message.slice(0, 500) }).catch(() => {});
     throw err;
   }
+}
+
+/**
+ * Version of the page reader (HTML to text, chunking). Bump it when a change alters what a page
+ * yields, so re-syncs read every page again instead of trusting 304 Not Modified.
+ */
+export const PAGE_READER_VERSION = 2;
+
+interface KnownPage {
+  etag: string | null;
+  last_modified: string | null;
+  external_id: string;
+  links: string[];
+}
+
+/** The validators of a page stored by the current reader, if its document still exists. */
+async function knownPage(sql: Sql, sourceId: string, url: string): Promise<KnownPage | null> {
+  const [row] = await sql<KnownPage[]>`
+    SELECT v.etag, v.last_modified, v.external_id, v.links FROM page_validators v
+    WHERE v.source_id = ${sourceId} AND v.url = ${url} AND v.reader = ${PAGE_READER_VERSION}
+      AND EXISTS (SELECT 1 FROM documents d WHERE d.source_id = v.source_id AND d.external_id = v.external_id)`;
+  return row ?? null;
+}
+
+export function conditionalHeaders(known: Pick<KnownPage, "etag" | "last_modified"> | null): Record<string, string> {
+  const h: Record<string, string> = {};
+  if (known?.etag) h["if-none-match"] = known.etag;
+  if (known?.last_modified) h["if-modified-since"] = known.last_modified;
+  return h;
+}
+
+/** Keep a stored page's validators for the next sync; forget pages without them or not stored. */
+async function rememberPage(sql: Sql, sourceId: string, url: string, externalId: string | null, links: string[], headers: Record<string, string>): Promise<void> {
+  const etag = headers["etag"] ?? null;
+  const lastModified = headers["last-modified"] ?? null;
+  if (!externalId || (!etag && !lastModified)) {
+    await sql`DELETE FROM page_validators WHERE source_id = ${sourceId} AND url = ${url}`;
+    return;
+  }
+  await sql`
+    INSERT INTO page_validators (source_id, url, etag, last_modified, external_id, links, reader)
+    VALUES (${sourceId}, ${url}, ${etag}, ${lastModified}, ${externalId}, ${sql.json(links.slice(0, 2000))}, ${PAGE_READER_VERSION})
+    ON CONFLICT (source_id, url) DO UPDATE SET etag = EXCLUDED.etag, last_modified = EXCLUDED.last_modified,
+      external_id = EXCLUDED.external_id, links = EXCLUDED.links, reader = EXCLUDED.reader, updated_at = now()`;
 }
 
 async function collectSitemapUrls(
