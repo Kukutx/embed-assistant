@@ -313,6 +313,13 @@ describe("follow-up knowledge searches", () => {
     expect(coversPassage(page, extra)).toBe(false);
   });
 
+  it("keeps a card for the page that changes a rule inside the shared text", () => {
+    const page = { title: "Parking", heading: null, content: "Residents may park on Via Roma on weekdays from eight in the morning until six in the evening." };
+    const changed = { title: "Home", heading: "News › Parking", content: "Residents may not park on Via Roma on weekdays from eight in the morning until six in the evening." };
+    expect(coversPassage(page, changed)).toBe(false);
+    expect(coversPassage(page, { ...changed, content: `${page.content} Read more` })).toBe(true);
+  });
+
   it("keeps a passage with the same words in a different order", () => {
     const rules = { title: "Parking", heading: null, content: "Residents may park on Via Roma. Visitors may not park on Via Roma." };
     const reversed = { title: "Parking rules", heading: null, content: "Visitors may park on Via Roma. Residents may not park on Via Roma." };

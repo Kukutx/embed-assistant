@@ -225,15 +225,14 @@ function preferred(next: Copy, kept: Copy[]): boolean {
   return kept.every((k) => next.tokens.size > k.tokens.size);
 }
 
-/** Longest run of words a card may add to its page's text: a "read more" link or a listing label, not a sentence. */
-const CARD_EXTRA_RUN = 4;
-
 /**
  * `have` already carries the text of `next` (a passage from another document): every run of words
  * in `next` is in it, or, when `next` is a card for `have`'s page, most of them and the rest only
- * link text and listing labels (no more than a few words in a row beyond the page's title, the
- * card's heading and numbers such as dates). Directional and strict, so a passage that adds a
- * sentence is kept. Used to keep follow-up searches from adding a copy of a passage the model already has.
+ * link text and listing labels around the shared text: a few words in a row before or after it,
+ * not counting the page's title, the card's heading and numbers such as dates. A word changed or
+ * added inside the shared text ("may not park" for "may park") keeps the passage. Directional and
+ * strict, so a passage that adds or changes anything substantive is kept. Used to keep follow-up
+ * searches from adding a copy of a passage the model already has.
  */
 export function coversPassage(have: Pick<Candidate, "title" | "heading" | "content">, next: Pick<Candidate, "title" | "heading" | "content">): boolean {
   const n = shingles(next.content);
@@ -242,24 +241,50 @@ export function coversPassage(have: Pick<Candidate, "title" | "heading" | "conte
   let shared = 0;
   for (const t of n) if (h.has(t)) shared++;
   if (!isCardFor(next, have)) return shared === n.size;
-  return shared / n.size >= CARD_CONTAINMENT && longestAddedRun(have, next, h) <= CARD_EXTRA_RUN;
+  return shared / n.size >= CARD_CONTAINMENT && onlyLabelsAdded(have, next, h);
 }
 
-/** Longest run of words in `next` outside every word run it shares with `have`, not counting title, heading and number words. */
-function longestAddedRun(have: Pick<Candidate, "title">, next: Pick<Candidate, "title" | "heading" | "content">, h: Set<string>): number {
+/** Longest run of words a card may add around its page's text: a "read more" link or a listing label, not a sentence. */
+const CARD_EXTRA_RUN = 4;
+
+/**
+ * The words of `next` outside every word run it shares with `have` (title, heading and number words
+ * aside) sit only before or after the shared text, in runs of at most CARD_EXTRA_RUN words, and none
+ * of them repeats one of the page's words just before or after that text: a word there that the page
+ * also has means the card edited the page's sentence ("Residents may not park" for "Residents may
+ * park") rather than adding a link or a label.
+ */
+function onlyLabelsAdded(have: Pick<Candidate, "title" | "content">, next: Pick<Candidate, "title" | "heading" | "content">, h: Set<string>): boolean {
   const t = searchTokens(next.content);
   const covered = new Array<boolean>(t.length).fill(false);
   for (let i = 0; i + 2 < t.length; i++) {
     if (h.has(`${t[i]} ${t[i + 1]} ${t[i + 2]}`)) covered[i] = covered[i + 1] = covered[i + 2] = true;
   }
+  const first = covered.indexOf(true);
+  const last = covered.lastIndexOf(true);
+  const p = searchTokens(have.content);
+  const at = (a: string, b: string, c: string) => {
+    for (let i = 0; i + 2 < p.length; i++) if (p[i] === a && p[i + 1] === b && p[i + 2] === c) return i;
+    return -1;
+  };
+  // The page's words just around the shared text: where a card's extra words would be an edit of it.
+  const start = at(t[first]!, t[first + 1]!, t[first + 2]!);
+  const end = at(t[last - 2]!, t[last - 1]!, t[last]!) + 2;
+  const before = new Set(p.slice(Math.max(0, start - CARD_EXTRA_RUN - 1), Math.max(0, start)));
+  const after = new Set(end >= 2 ? p.slice(end + 1, end + 2 + CARD_EXTRA_RUN) : []);
   const labels = new Set(searchTokens(`${have.title} ${next.title} ${next.heading ?? ""}`));
   let run = 0;
-  let longest = 0;
   for (let i = 0; i < t.length; i++) {
-    if (covered[i] || labels.has(t[i]!) || /^\p{N}+$/u.test(t[i]!)) run = 0;
-    else longest = Math.max(longest, ++run);
+    const w = t[i]!;
+    if (covered[i] || labels.has(w) || /^\p{N}+$/u.test(w)) {
+      run = 0;
+      continue;
+    }
+    if (i > first && i < last) return false;
+    if ((i < first ? before : after).has(w)) return false;
+    if (++run > CARD_EXTRA_RUN) return false;
   }
-  return longest;
+  return true;
 }
 
 /** Reorder the best fused candidates with the reranker; on any failure keep the fused order. */
