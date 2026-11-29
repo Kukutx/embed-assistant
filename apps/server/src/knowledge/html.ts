@@ -180,7 +180,7 @@ const TITLE_SEPARATOR = /\s+[|\u2013\u2014\u00b7:•»-]{1,2}\s+/g;
 
 /**
  * The page's own name from its `<title>`, without the site name that most sites add
- * ("Opening hours | Example City" becomes "Opening hours"): the part that matches the
+ * ("Shipping times | Example Store" becomes "Shipping times"): the part that matches the
  * page's h1, else the title without a leading or trailing site name.
  */
 export function pageTitle(title: string, h1: string, siteName: string): string {
@@ -237,7 +237,7 @@ function walk(node: Node, out: string[]): number {
   return headings;
 }
 
-/** A label above a card's heading ("Roadworks 20/11/2026") is a few words, not a sentence. */
+/** A label above a card's heading ("Release notes 20/11/2026") is a few words, not a sentence. */
 const KICKER_MAX = 80;
 
 /**

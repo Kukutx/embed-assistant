@@ -24,6 +24,24 @@ It is built to be generic and boring to operate:
 - **Privacy built in.** Optional masking of e-mails, phone, card and IBAN numbers before storage, retention policies, and per-visitor erasure.
 - **Open protocol.** Versioned HTTP + Server-Sent Events API with an OpenAPI document. Build your own UI, bot or integration in any language.
 
+## Use cases
+
+The same server, widget and API serve very different sites; what changes is the knowledge, the assistant's settings and the widget's look. **Assistants → New assistant → Start from** offers a tested template for each common use (in English, Italian and Chinese), and `GET /v1/admin/assistant-templates` returns them for your own tooling:
+
+| Template | For | Typical questions |
+|---|---|---|
+| Customer support | SaaS products, apps, subscriptions | plans and billing, sign-in, fixing a problem |
+| Online store | shops and marketplaces | shipping, returns, sizes, order status |
+| Developer docs | APIs, SDKs, open-source projects | authentication, limits, code examples |
+| IT helpdesk | internal IT, employee self-service | VPN, devices, passwords, software requests |
+| HR and policies | people teams, employee handbooks | leave, expenses, benefits, onboarding |
+| Public services | public bodies, utilities, transport, nonprofits | opening hours, how to apply, fees, deadlines |
+| Education | universities, schools, online courses | enrolment, exams, deadlines, campus services |
+
+Templates only fill in instructions, texts, answer style, handoff and blocked topics; you can change everything afterwards, or start blank for any other use.
+
+**Try them all:** `pnpm seed --demo-gallery` (the quick start runs it for you) adds seven fictional sites, one per template, each with its own knowledge, assistant, widget theme and evaluation questions, and prints one link to `/demo` where you switch between them. Run their evaluation suites in the console to see how each use case scores with your model.
+
 > Status: 1.0. The `/v1` API only ever adds fields. See [CHANGELOG](CHANGELOG.md).
 
 ## Quick start (Docker, about 2 minutes)
@@ -37,12 +55,12 @@ cd embed-assistant
 The script creates `.env` with a random `SECRET_KEY`, starts Postgres and the server, and prints:
 
 - an **admin key** for the console at `http://localhost:8787/admin/`
-- a **demo page** at `http://localhost:8787/demo?widget=wgt_…`
+- a **demo page** at `http://localhost:8787/demo?widget=wgt_…`, and a **demo gallery** link that switches between seven example sites (SaaS support, online store, developer docs, IT helpdesk, HR, public services, education)
 - the **embed snippet** for your site
 
 It works without any API key (offline quoting mode). Add `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` (or `OLLAMA_BASE_URL`) to `.env` and run `docker compose up -d` to get full AI answers.
 
-Adding it to a site that is already live? Follow the step-by-step [pilot guide](docs/pilot.md): knowledge, evaluation, the script tag, and what to watch each week.
+Adding it to a site that is already live? Follow the step-by-step [rollout guide](docs/rollout.md): knowledge, evaluation, the script tag, and what to watch each week.
 
 ## Embed it
 

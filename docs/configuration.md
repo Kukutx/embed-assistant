@@ -117,6 +117,7 @@ Message contents, prompts and tool arguments are never recorded in spans.
 node dist/cli/migrate.js            # apply migrations (the server also does this on start)
 node dist/cli/seed.js               # first-run setup with demo data
 node dist/cli/seed.js --new-admin-key
+node dist/cli/seed.js --demo-gallery   # add (or refresh) one example site per assistant template; safe to repeat
 node dist/cli/openapi.js > openapi.json
 node dist/cli/rotateSecrets.js [--dry-run]   # re-encrypt stored secrets with SECRET_KEY
 ```

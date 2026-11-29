@@ -5,6 +5,7 @@ import {
   Assistant,
   AssistantInput,
   AssistantPatch,
+  AssistantTemplate,
   AssistantVersionDetail,
   AssistantVersionList,
   DocumentInput,
@@ -18,6 +19,7 @@ import {
   ModelAliasInfo,
   RestoreVersionInput,
   RunTraceList,
+  TemplateQuery,
   UsageSummary,
   Widget,
   WidgetInput,
@@ -25,6 +27,7 @@ import {
   WidgetSecret,
 } from "@embed-assistant/protocol";
 import { getVersion, listVersions } from "../../assistants/versions.js";
+import { listTemplates } from "../../templates/assistants.js";
 import { getAttachmentData, imageResponse } from "../../attachments/attachments.js";
 import { conversationTraces } from "../../runs/trace.js";
 import {
@@ -123,6 +126,12 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
     `<script src="${s.cfg.PUBLIC_BASE_URL}/widget/loader.js" data-widget-id="${widgetId}" async></script>`;
 
   // ---------------------------------------------------------------- assistants
+  route(app, {
+    method: "get", path: "/v1/admin/assistant-templates", tag: A, auth: "admin",
+    summary: "List assistant templates (customer support, online store, developer docs, IT helpdesk, HR, public services, education)",
+    query: TemplateQuery, response: { status: 200, schema: z.array(AssistantTemplate) },
+  }, async (c, { query }) => c.json(listTemplates(query.locale)));
+
   route(app, { method: "get", path: "/v1/admin/assistants", tag: A, summary: "List assistants", auth: "admin", response: { status: 200, schema: z.array(Assistant) } },
     async (c) => c.json((await listAssistants(sql, tid(c))).map(toAssistant)));
 

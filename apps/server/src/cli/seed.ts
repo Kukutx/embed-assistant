@@ -4,6 +4,7 @@
  *
  *   pnpm seed                 # only when the database has no tenant yet
  *   pnpm seed --new-admin-key # issue another admin key for the first tenant
+ *   pnpm seed --demo-gallery  # also add the multi-industry demo sites (safe to repeat)
  */
 import { AssistantInput, DEFAULT_HANDOFF_MESSAGE } from "@embed-assistant/protocol";
 import { generateAdminKey } from "../auth/adminKey.js";
@@ -16,11 +17,14 @@ import { deriveKey, encrypt } from "../lib/crypto.js";
 import { createLogger } from "../lib/log.js";
 import { randomToken } from "../lib/ids.js";
 import { loadModelsFile, ModelRegistry } from "../models/registry.js";
+import { installDemoGallery } from "../templates/gallery.js";
 import { DEMO_DOCS } from "./demoDocs.js";
 
 const cfg = loadConfig();
 const sql = createSql(cfg.DATABASE_URL, 2);
 const log = createLogger("warn");
+const gallery = process.argv.includes("--demo-gallery");
+const devOrigins = ["http://localhost:3000", "http://localhost:5173", "http://localhost:8080"];
 
 try {
   await migrate(sql);
@@ -33,7 +37,7 @@ try {
     await insertAdminKey(sql, tenant.id, "cli", k.hash, k.prefix);
     console.log(`New admin key for tenant ${tenant.name} (${tenant.id}):\n\n  ${k.key}\n`);
   } else if (existing[0]) {
-    console.log("Already seeded. Use `pnpm seed --new-admin-key` to issue another admin key.");
+    if (!gallery) console.log("Already seeded. Use `pnpm seed --new-admin-key` to issue another admin key, or `pnpm seed --demo-gallery` to add the demo sites.");
   } else {
     const tenantId = await createTenant(sql, "Default");
     const k = generateAdminKey();
@@ -65,7 +69,7 @@ try {
       {
         assistantId: assistant.id,
         name: "Demo widget",
-        allowedOrigins: [...new Set([origin, "http://localhost:3000", "http://localhost:5173", "http://localhost:8080"])],
+        allowedOrigins: [...new Set([origin, ...devOrigins])],
         theme: { accentColor: "#2563eb", mode: "auto", position: "bottom-right", radius: 16, icon: "chat", iconUrl: null, launcherLabel: null, teaser: null, teaserDelay: 8, notice: null, noticeUrl: null, links: [] },
         defaultLocale: null,
         features: { feedback: true, sources: true, history: true, voice: false, attachments: false },
@@ -89,6 +93,24 @@ embed-assistant is ready.
 
   Embed on any page:
     <script src="${cfg.PUBLIC_BASE_URL}/widget/loader.js" data-widget-id="${widget.id}" async></script>
+`);
+  }
+
+  if (gallery && !process.argv.includes("--new-admin-key")) {
+    const [tenant] = await sql<{ id: string }[]>`SELECT id FROM tenants ORDER BY created_at LIMIT 1`;
+    const models = new ModelRegistry(loadModelsFile(cfg));
+    const deps = { sql, log, embeddings: models.embeddings, allowPrivate: cfg.INGEST_ALLOW_PRIVATE_NETWORKS };
+    const origin = new URL(cfg.PUBLIC_BASE_URL).origin;
+    const sites = await installDemoGallery(deps, tenant!.id, {
+      allowedOrigins: [...new Set([origin, ...devOrigins])],
+      secretKey: cfg.SECRET_KEY,
+      dailyTokenBudget: 300_000,
+    });
+    console.log(`
+Demo gallery (${sites.length} example sites, one per assistant template):
+
+  ${cfg.PUBLIC_BASE_URL}/demo?gallery=${sites.map((s) => `${s.template}:${s.widgetId}`).join(",")}
+${sites.map((s) => `\n  ${s.brand.padEnd(22)} ${s.template.padEnd(17)} widget ${s.widgetId}  eval suite ${s.suiteId}`).join("")}
 `);
   }
 } finally {

@@ -602,5 +602,9 @@
 "Address": "Indirizzo",
 "Short description (optional)": "Breve descrizione (facoltativa)",
 "Remove link": "Rimuovi link",
-"Up to 6, e.g. your help center, status page or contact form. Empty rows are ignored.": "Fino a 6, per esempio il centro assistenza, la pagina di stato o il modulo di contatto. Le righe vuote vengono ignorate."
+"Up to 6, e.g. your help center, status page or contact form. Empty rows are ignored.": "Fino a 6, per esempio il centro assistenza, la pagina di stato o il modulo di contatto. Le righe vuote vengono ignorate.",
+"Blank assistant": "Assistente vuoto",
+"Fills instructions, texts and settings for a common use. You can change everything afterwards.": "Compila istruzioni, testi e impostazioni per un uso comune. Puoi cambiare tutto in seguito.",
+"Fits: {0}.": "Adatto a: {0}.",
+"Start from": "Parti da"
 }

@@ -602,5 +602,9 @@
 "Address": "地址",
 "Short description (optional)": "简短说明（可选）",
 "Remove link": "删除链接",
-"Up to 6, e.g. your help center, status page or contact form. Empty rows are ignored.": "最多 6 个，比如帮助中心、服务状态页或联系表单。空行会被忽略。"
+"Up to 6, e.g. your help center, status page or contact form. Empty rows are ignored.": "最多 6 个，比如帮助中心、服务状态页或联系表单。空行会被忽略。",
+"Blank assistant": "空白助手",
+"Fills instructions, texts and settings for a common use. You can change everything afterwards.": "按常见用途填好指令、文案和设置，之后都可以修改。",
+"Fits: {0}.": "适用于：{0}。",
+"Start from": "起点模板"
 }

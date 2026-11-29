@@ -81,13 +81,13 @@ describe("document extraction", () => {
   it("keeps a listing card's label with the card, not the card before it", () => {
     const card = (label: string, title: string, body: string) =>
       `<div class="card"><div><span>${label}</span> <span>20/11/2026</span></div><h3><a href="/x">${title}</a></h3><p>${body}</p><a href="/x">Read more</a></div>`;
-    const html = `<html><body><main><h1>Notices</h1>${card("Roadworks", "Main street closed", "Closed to traffic until Friday.")}${card("Services", "New office hours", "The office opens at nine.")}</main></body></html>`;
-    const chunks = chunkText(extractPage(html, "https://x.example/").text, "Notices");
+    const html = `<html><body><main><h1>Updates</h1>${card("Release notes", "Dark mode is here", "Turn it on in your profile settings.")}${card("Support", "New support hours", "Live chat opens at nine.")}</main></body></html>`;
+    const chunks = chunkText(extractPage(html, "https://x.example/").text, "Updates");
     expect(chunks.map((c) => [c.heading, c.content.split("\n")[0]])).toEqual([
-      ["Notices › Main street closed", "Roadworks 20/11/2026"],
-      ["Notices › New office hours", "Services 20/11/2026"],
+      ["Updates › Dark mode is here", "Release notes 20/11/2026"],
+      ["Updates › New support hours", "Support 20/11/2026"],
     ]);
-    expect(chunks[0]!.content).not.toContain("Services");
+    expect(chunks[0]!.content).not.toContain("Support");
     // A sentence before a heading is text of its own and stays where it is.
     expect(kickerAfterHeading("Read this first. It matters.\n## Title\nBody")).toBe("Read this first. It matters.\n## Title\nBody");
   });
@@ -242,31 +242,31 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
   });
 
   it("keeps one copy of text repeated on a listing page, preferring the fuller passage", async () => {
-    const src = await admin("POST", "/sources", { name: "Notices", type: "manual" }, 201);
-    const summary = "Via Roma is closed to traffic between numbers 10 and 40 from 10 to 21 November for water main works.";
-    await admin("PUT", `/sources/${src.id}/documents`, { title: "Notices", content: `# Notices\n\n## Via Roma closed\n\n${summary}\n\n## Autumn fair\n\nStalls and music in the main square on Saturday.` }, 200);
-    await admin("PUT", `/sources/${src.id}/documents`, { title: "Via Roma closed", content: `# Via Roma closed\n\n${summary} Buses 3 and 7 are diverted to Corso Italia. Residents can enter with a permit.` }, 200);
-    const out = await retrieve(sql, { embeddings: null }, s.log, { tenantId, sourceIds: [src.id], access: ["public"], query: "Via Roma closed traffic" });
-    const withSummary = out.filter((x) => x.content.includes("water main works"));
+    const src = await admin("POST", "/sources", { name: "Status updates", type: "manual" }, 201);
+    const summary = "Card payments in the EU region are delayed by up to two hours from 10 to 21 November during bank maintenance.";
+    await admin("PUT", `/sources/${src.id}/documents`, { title: "Status updates", content: `# Status updates\n\n## Payments delayed\n\n${summary}\n\n## Autumn sale\n\nDiscounts of up to 30% on yearly plans until Sunday.` }, 200);
+    await admin("PUT", `/sources/${src.id}/documents`, { title: "Payments delayed", content: `# Payments delayed\n\n${summary} Failed payments are retried automatically. Invoices are not affected.` }, 200);
+    const out = await retrieve(sql, { embeddings: null }, s.log, { tenantId, sourceIds: [src.id], access: ["public"], query: "payments delayed EU region" });
+    const withSummary = out.filter((x) => x.content.includes("bank maintenance"));
     expect(withSummary).toHaveLength(1);
-    expect(withSummary[0]!.title).toBe("Via Roma closed");
+    expect(withSummary[0]!.title).toBe("Payments delayed");
     expect(withSummary[0]!.index).toBe(1);
     await admin("DELETE", `/sources/${src.id}`, undefined, 204);
   });
 
   it("prefers the article over a listing card that repeats it, even when the card is longer", async () => {
     const src = await admin("POST", "/sources", { name: "News", type: "manual" }, 201);
-    const body = "From 1 December the registry office is open Monday to Friday from 8:30 to 12:30 and on Tuesday and Thursday afternoons.";
-    const card = `${body} Read more about New registry office hours. Services 16/11/2026 Emergencies section updated weekly.`;
-    await admin("PUT", `/sources/${src.id}/documents`, { title: "News", content: `# News\n\n## New registry office hours\n\n${card}` }, 200);
-    await admin("PUT", `/sources/${src.id}/documents`, { title: "New registry office hours", content: `# New registry office hours\n\nPublished on 18/11/2026. ${body} Online booking advised.` }, 200);
-    const out = await retrieve(sql, { embeddings: null }, s.log, { tenantId, sourceIds: [src.id], access: ["public"], query: "registry office hours" });
-    const copies = out.filter((x) => x.content.includes("Thursday afternoons"));
-    expect(copies.map((x) => x.title)).toEqual(["New registry office hours"]);
+    const body = "From 1 December live chat support is open Monday to Friday from 8:30 to 18:30 and on Saturday and Sunday mornings.";
+    const card = `${body} Read more about New support hours. Status 16/11/2026 Incident history updated weekly.`;
+    await admin("PUT", `/sources/${src.id}/documents`, { title: "News", content: `# News\n\n## New support hours\n\n${card}` }, 200);
+    await admin("PUT", `/sources/${src.id}/documents`, { title: "New support hours", content: `# New support hours\n\nPublished on 18/11/2026. ${body} Email support is unchanged.` }, 200);
+    const out = await retrieve(sql, { embeddings: null }, s.log, { tenantId, sourceIds: [src.id], access: ["public"], query: "support hours" });
+    const copies = out.filter((x) => x.content.includes("Sunday mornings"));
+    expect(copies.map((x) => x.title)).toEqual(["New support hours"]);
     // A fuller mirror that no card names does not displace the named article, whatever the order.
-    await admin("PUT", `/sources/${src.id}/documents`, { title: "Town digest", content: `# Town digest\n\nPublished on 18/11/2026. ${body} Online booking advised. Bring an ID document and the booking code to every appointment.` }, 200);
-    const again = await retrieve(sql, { embeddings: null }, s.log, { tenantId, sourceIds: [src.id], access: ["public"], query: "registry office hours" });
-    expect(again.filter((x) => x.content.includes("Thursday afternoons")).map((x) => x.title)).toEqual(["New registry office hours"]);
+    await admin("PUT", `/sources/${src.id}/documents`, { title: "Weekly digest", content: `# Weekly digest\n\nPublished on 18/11/2026. ${body} Email support is unchanged. Have your account ID and the error message ready when you contact us.` }, 200);
+    const again = await retrieve(sql, { embeddings: null }, s.log, { tenantId, sourceIds: [src.id], access: ["public"], query: "support hours" });
+    expect(again.filter((x) => x.content.includes("Sunday mornings")).map((x) => x.title)).toEqual(["New support hours"]);
     await admin("DELETE", `/sources/${src.id}`, undefined, 204);
   });
 
