@@ -5,6 +5,7 @@ All notable changes are documented here. The project follows [Semantic Versionin
 ## 1.0.24
 
 - **Hint message next to the button**: a widget can show a short message beside the launcher after a few seconds ("Questions about your bill? Ask me."), once per browser session. Clicking it opens the chat; closing it or opening the chat hides it for the rest of the visit. Set it in the console (*Hint message*, *Show hint after*) or with `data-teaser` / `data-teaser-delay`. It follows the widget's light/dark mode and position, and respects reduced motion.
+- **Sources show their date**: the widget's source list shows when each page was last updated (or published), in the visitor's language, when the page declares it. Citations carry it as `date`.
 - **No duplicate sources**: when the same text appears on several pages (a home or listing page repeating an article's summary), the answer now gets one copy, the fuller passage, instead of citing the article and its summary as separate sources.
 
 ## 1.0.23

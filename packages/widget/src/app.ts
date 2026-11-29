@@ -853,7 +853,8 @@ class App {
       const ordered = [...vm.citations].sort((a, b) => (shown.get(a.index) ?? 99 + a.index) - (shown.get(b.index) ?? 99 + b.index));
       for (const c of ordered) {
         const num = shown.get(c.index) ?? c.index;
-        const inner = [h("b", { text: String(num) }), h("span", { text: c.title })];
+        const when = c.date ? this.formatDate(c.date) : null;
+        const inner = [h("b", { text: String(num) }), h("span", { text: c.title }), ...(when ? [h("time", { class: "ea-source-date", datetime: c.date!, text: when })] : [])];
         const href = c.url ? safeUrl(c.url) : null;
         const item = href
           ? h("a", { class: "ea-source", href, target: "_blank", rel: "noopener noreferrer", title: c.snippet }, ...inner)
@@ -1185,6 +1186,19 @@ class App {
       row.appendChild(link);
     }
     return row;
+  }
+
+  /** A source's date in the visitor's language ("20 nov 2026"); date-only values stay on their calendar day. */
+  private formatDate(iso: string): string | null {
+    const m = /^(\d{4})-(\d{2})-(\d{2})(T.*)?$/.exec(iso);
+    if (!m) return null;
+    const d = m[4] ? new Date(iso) : new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    if (Number.isNaN(d.getTime())) return null;
+    try {
+      return new Intl.DateTimeFormat(this.lang, { day: "numeric", month: "short", year: "numeric" }).format(d);
+    } catch {
+      return iso.slice(0, 10);
+    }
   }
 
   private pageContext(): PageContext | undefined {

@@ -161,6 +161,8 @@ export const Citation = z.object({
   title: z.string(),
   url: z.string().nullable(),
   snippet: z.string(),
+  /** When the source was last updated (or published), ISO 8601, if the page says. Absent before 1.0.24. */
+  date: z.string().nullable().optional(),
 });
 export type Citation = z.infer<typeof Citation>;
 
