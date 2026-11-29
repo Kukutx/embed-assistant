@@ -2,6 +2,11 @@
 
 All notable changes are documented here. The project follows [Semantic Versioning](https://semver.org/); the `/v1` HTTP protocol is backward compatible across 1.x.
 
+## 1.0.26
+
+- **No repeated sources from follow-up searches**: when the assistant searches again during an answer, passages that only repeat text it already has from another page (a home or listing page summarising an article) are left out, so the answer does not cite the same notice twice or weigh a listing's date against the article's. A summary that adds a sentence of its own, beyond a "Read more" link or a listing label, is still kept.
+- **Copies are matched with word order**: duplicate detection compares runs of consecutive words instead of single words, so two passages that use the same words with a different meaning ("residents may park, visitors may not" and the reverse) are both kept.
+
 ## 1.0.25
 
 - **The article wins over its summary card**: when a home or listing page repeats an article under a heading with the article's title, answers now cite the article itself, even when the card is longer because of "Read more" links or the next card's date. Visitors land on the real page, and dates come from the article rather than from the listing around it.

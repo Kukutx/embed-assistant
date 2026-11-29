@@ -8,7 +8,7 @@ import type { Citation, GuardrailKind } from "@embed-assistant/protocol";
 import type { Logger } from "pino";
 import { guardrailsOf, styleOf, type AssistantRow } from "../db/store.js";
 import type { Sql } from "../db/pool.js";
-import { retrieve } from "../knowledge/retrieve.js";
+import { coversPassage, retrieve } from "../knowledge/retrieve.js";
 import { metrics } from "../lib/metrics.js";
 import type { ModelRegistry } from "../models/registry.js";
 import type { ChatTurn, SourcePassage, TextTurn, ToolCall, ToolResult } from "../models/types.js";
@@ -63,6 +63,8 @@ export function knowledgeSearch(sources: SourcePassage[], find: (q: string) => P
     for (const f of found) {
       const k = `${f.documentId}:${f.content.slice(0, 200)}`;
       if (seen.has(k) || sources.length + fresh.length >= max) continue;
+      // Another page's copy of text the model already has (a listing repeating an article) adds nothing.
+      if ([...sources, ...fresh].some((x) => x.documentId !== f.documentId && coversPassage(x, f))) continue;
       seen.add(k);
       fresh.push({ ...f, index: sources.length + fresh.length + 1 });
     }

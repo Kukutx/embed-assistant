@@ -117,7 +117,7 @@ export async function retrieve(
   // Candidates past the limit are still read: a fuller copy of a picked passage can replace it.
   for (const c of ranked) {
     if ((perDoc.get(c.document_id) ?? 0) >= 2) continue;
-    const tokens = new Set(searchTokens(c.content));
+    const tokens = shingles(c.content);
     // The same text often appears on several pages (a listing or home page repeats an article's
     // summary). Keep one copy: the page the copy links to if there is one, else the fuller passage,
     // in the best-ranked slot of the copies.
@@ -147,16 +147,29 @@ export async function retrieve(
   }));
 }
 
-/** Share of the smaller passage's words found in the other one above which two passages count as the same text. */
+/**
+ * Runs of three consecutive words. Comparing runs rather than single words keeps word order, so two
+ * passages with the same words in a different arrangement ("residents may park, visitors may not"
+ * and the reverse) do not count as the same text, while verbatim copies still match.
+ */
+export function shingles(text: string): Set<string> {
+  const t = searchTokens(text);
+  const out = new Set<string>();
+  for (let i = 0; i + 2 < t.length; i++) out.add(`${t[i]} ${t[i + 1]} ${t[i + 2]}`);
+  return out;
+}
+
+/** Share of the smaller passage's word runs found in the other one above which two passages count as the same text. */
 const DUPLICATE_CONTAINMENT = 0.8;
 /** Lower bar when one passage sits under a heading naming the other's page: a card linking to its article. */
 const CARD_CONTAINMENT = 0.6;
-const DUPLICATE_MIN_TOKENS = 8;
+/** Passages shorter than about eight words (six three-word runs) are too short to call copies. */
+const DUPLICATE_MIN_RUNS = 6;
 
 /** One passage is (almost) contained in the other, e.g. an article's summary repeated on a listing page. */
 export function nearDuplicate(a: Set<string>, b: Set<string>, threshold = DUPLICATE_CONTAINMENT): boolean {
   const [small, large] = a.size <= b.size ? [a, b] : [b, a];
-  if (small.size < DUPLICATE_MIN_TOKENS) return false;
+  if (small.size < DUPLICATE_MIN_RUNS) return false;
   let shared = 0;
   for (const t of small) if (large.has(t)) shared++;
   return shared / small.size >= threshold;
@@ -210,6 +223,76 @@ function preferred(next: Copy, kept: Copy[]): boolean {
   if (kept.some((k) => k.named && !next.named)) return false;
   if (next.named && kept.every((k) => !k.named)) return true;
   return kept.every((k) => next.tokens.size > k.tokens.size);
+}
+
+/**
+ * `have` already carries the text of `next` (a passage from another document): every run of words
+ * in `next` is in it, or, when `next` is a card for `have`'s page, most of them and the rest only
+ * link text and listing labels around the shared text: a few words in a row before or after it,
+ * not counting the page's title, the card's heading and dates. A word changed or
+ * added inside the shared text ("may not park" for "may park") keeps the passage. Directional and
+ * strict, so a passage that adds or changes anything substantive is kept. Used to keep follow-up
+ * searches from adding a copy of a passage the model already has.
+ */
+export function coversPassage(have: Pick<Candidate, "title" | "heading" | "content">, next: Pick<Candidate, "title" | "heading" | "content">): boolean {
+  const n = shingles(next.content);
+  if (n.size < DUPLICATE_MIN_RUNS) return false;
+  const h = shingles(have.content);
+  let shared = 0;
+  for (const t of n) if (h.has(t)) shared++;
+  if (!isCardFor(next, have)) return shared === n.size;
+  return shared / n.size >= CARD_CONTAINMENT && onlyLabelsAdded(have, next, h);
+}
+
+/** Longest run of words a card may add around its page's text: a "read more" link or a listing label, not a sentence. */
+const CARD_EXTRA_RUN = 4;
+
+/**
+ * The words of `next` outside every word run it shares with `have` (title, heading and date words
+ * aside) sit only before or after the shared text, in runs of at most CARD_EXTRA_RUN words that each
+ * lead into the page's title or a date, the way link text and listing labels do, and none of them
+ * repeats one of the page's words just before or after that text: a word there that the page
+ * also has means the card edited the page's sentence ("Residents may not park" for "Residents may
+ * park") rather than adding a link or a label.
+ */
+function onlyLabelsAdded(have: Pick<Candidate, "title" | "content">, next: Pick<Candidate, "title" | "heading" | "content">, h: Set<string>): boolean {
+  const t = searchTokens(next.content);
+  const covered = new Array<boolean>(t.length).fill(false);
+  for (let i = 0; i + 2 < t.length; i++) {
+    if (h.has(`${t[i]} ${t[i + 1]} ${t[i + 2]}`)) covered[i] = covered[i + 1] = covered[i + 2] = true;
+  }
+  const first = covered.indexOf(true);
+  const last = covered.lastIndexOf(true);
+  const p = searchTokens(have.content);
+  const at = (a: string, b: string, c: string) => {
+    for (let i = 0; i + 2 < p.length; i++) if (p[i] === a && p[i + 1] === b && p[i + 2] === c) return i;
+    return -1;
+  };
+  // The page's words just around the shared text: where a card's extra words would be an edit of it.
+  const start = at(t[first]!, t[first + 1]!, t[first + 2]!);
+  const end = at(t[last - 2]!, t[last - 1]!, t[last]!) + 2;
+  const before = new Set(p.slice(Math.max(0, start - CARD_EXTRA_RUN - 1), Math.max(0, start)));
+  const after = new Set(end >= 2 ? p.slice(end + 1, end + 2 + CARD_EXTRA_RUN) : []);
+  const labels = new Set(searchTokens(`${have.title} ${next.title} ${next.heading ?? ""}`));
+  // A date ("18/11/2026") is two or more numbers in a row; a lone number ("now 50") is content.
+  const num = (i: number) => i >= 0 && i < t.length && /^\p{N}+$/u.test(t[i]!);
+  const date = (i: number) => num(i) && (num(i - 1) || num(i + 1));
+  const marker = (i: number) => labels.has(t[i]!) || date(i);
+  let run = 0;
+  for (let i = 0; i < t.length; i++) {
+    const w = t[i]!;
+    if (covered[i] || marker(i)) {
+      // A run of extra words must lead into the page's title or a date: "Read more about <title>",
+      // "Services 18/11/2026". One that runs into the shared text or ends the passage is a sentence.
+      if (run && !marker(i)) return false;
+      run = 0;
+      continue;
+    }
+    if (i > first && i < last) return false;
+    if ((i < first ? before : after).has(w)) return false;
+    if (++run > CARD_EXTRA_RUN) return false;
+  }
+  return run === 0;
 }
 
 /** Reorder the best fused candidates with the reranker; on any failure keep the fused order. */

@@ -9,6 +9,8 @@ import { queryTokens, searchTokens, stem, termMatches, toTsQuery } from "../src/
 import { decrypt, deriveKey, encrypt } from "../src/lib/crypto.js";
 import { ModelRegistry } from "../src/models/registry.js";
 import { ModelError, type ChatChunk, type ChatModel, type ChatRequest } from "../src/models/types.js";
+import { coversPassage } from "../src/knowledge/retrieve.js";
+import { knowledgeSearch } from "../src/runs/answer.js";
 import { buildSystemPrompt, buildUserTurn, extractCitations, trimHistory } from "../src/runs/prompt.js";
 
 describe("tokenize", () => {
@@ -271,4 +273,71 @@ describe("page titles and query words", () => {
     expect(queryTokens("¿Dónde puedo pagar la factura?")).toEqual(["pagar", "factura"]);
   });
 
+});
+
+describe("follow-up knowledge searches", () => {
+  const body = "From 10 to 21 November Via Roma is closed to traffic between numbers 10 and 40, from 8 to 18. Bus lines 3 and 7 are diverted.";
+  const article = { index: 1, documentId: "doc_article", title: "Via Roma closed", url: null, heading: "Via Roma closed", content: `Published 20/11/2026. ${body}` };
+  const card = { index: 1, documentId: "doc_home", title: "Home", url: null, heading: "Latest notices › Via Roma closed", content: `${body} Read more about Via Roma closed. Services 18/11/2026` };
+  const other = { index: 2, documentId: "doc_fair", title: "Autumn fair", url: null, heading: null, content: "Stalls, music and food in the main square on Saturday and Sunday from 10 to 20." };
+
+  it("does not add another page's copy of a passage the model already has", async () => {
+    const sources = [article];
+    const search = knowledgeSearch(sources, async () => [card, other]);
+    const { fresh } = await search("is Via Roma still closed");
+    expect(fresh.map((x) => x.documentId)).toEqual(["doc_fair"]);
+    expect(sources.map((x) => x.documentId)).toEqual(["doc_article", "doc_fair"]);
+  });
+
+  it("still adds a fuller passage when only a shorter copy was provided", async () => {
+    const sources = [{ ...card, index: 1 }];
+    const fuller = { ...article, content: `${article.content} Residents can enter with a permit from the town hall, and deliveries are allowed before 8.` };
+    const { fresh } = await knowledgeSearch(sources, async () => [fuller])("Via Roma");
+    expect(fresh.map((x) => x.documentId)).toEqual(["doc_article"]);
+  });
+
+  it("uses the lower bar only for a card naming the other page", () => {
+    // Ten three-word runs each, six shared: 0.6 meets the card bar; anything else needs all of them.
+    const page = { title: "Pool hours", heading: null, content: "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima" };
+    const text = "alpha bravo charlie delta echo foxtrot golf hotel more about pool hours";
+    expect(coversPassage(page, { title: "Home", heading: "News › Pool hours", content: text })).toBe(true);
+    expect(coversPassage(page, { title: "Home", heading: "News › Gym hours", content: text })).toBe(false);
+  });
+
+  it("keeps a card for the page that adds a sentence of its own", () => {
+    const page = { title: "Library closure", heading: null, content: "The library is closed on Monday for maintenance of the heating system in the reading room." };
+    const heading = "News › Library closure";
+    const link = { title: "Home", heading, content: `${page.content} Read more about Library closure. Services 18/11/2026` };
+    const extra = { title: "Home", heading, content: `${page.content} Loans are extended by one week.` };
+    expect(coversPassage(page, link)).toBe(true);
+    expect(coversPassage(page, extra)).toBe(false);
+    expect(coversPassage(page, { ...extra, content: `${page.content} Fees have doubled.` })).toBe(false);
+    expect(coversPassage(page, { ...extra, content: `${page.content} Fees are now 50.` })).toBe(false);
+  });
+
+  it("keeps a card for the page that changes a rule inside the shared text", () => {
+    const page = { title: "Parking", heading: null, content: "Residents may park on Via Roma on weekdays from eight in the morning until six in the evening." };
+    const changed = { title: "Home", heading: "News › Parking", content: "Residents may not park on Via Roma on weekdays from eight in the morning until six in the evening." };
+    expect(coversPassage(page, changed)).toBe(false);
+    expect(coversPassage(page, { ...changed, content: `${page.content} Read more about Parking` })).toBe(true);
+  });
+
+  it("keeps a passage with the same words in a different order", () => {
+    const rules = { title: "Parking", heading: null, content: "Residents may park on Via Roma. Visitors may not park on Via Roma." };
+    const reversed = { title: "Parking rules", heading: null, content: "Visitors may park on Via Roma. Residents may not park on Via Roma." };
+    expect(coversPassage(rules, reversed)).toBe(false);
+    expect(coversPassage(rules, { ...rules, title: "Copy" })).toBe(true);
+  });
+
+  it("still treats a short notice copied verbatim as a copy", () => {
+    const notice = { title: "Pool", heading: null, content: "The swimming pool will remain closed until next Monday." };
+    expect(coversPassage(notice, { ...notice, title: "Home" })).toBe(true);
+  });
+
+  it("keeps a passage from another page that adds even a few words", () => {
+    const notice = { title: "Notice", heading: null, content: "The library is closed on Monday for maintenance of the heating system in the reading room." };
+    const longer = { title: "Library news", heading: null, content: `${notice.content} Loans are extended by one week.` };
+    expect(coversPassage(notice, longer)).toBe(false);
+    expect(coversPassage(longer, notice)).toBe(true);
+  });
 });
