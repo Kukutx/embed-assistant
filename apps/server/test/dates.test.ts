@@ -25,6 +25,18 @@ describe("dates the model can reason with", () => {
     );
     expect(graph).toMatchObject({ published: "2020-03-01", modified: null });
 
+    // Qualified type names count; an entity whose dates do not parse is skipped.
+    const iri = extractPage(
+      `<html><head><script type="application/ld+json">{"@graph":[{"@type":"https://schema.org/Article","datePublished":"invalid"},{"@type":"schema:WebPage","datePublished":"2020-03-01"}]}</script></head><body><p>x</p></body></html>`,
+      "https://example.com/news/4",
+    );
+    expect(iri).toMatchObject({ published: "2020-03-01", modified: null });
+    const qualified = extractPage(
+      `<html><head><script type="application/ld+json">{"@type":"https://schema.org/Article","datePublished":"2021-05-02"}</script></head><body><p>x</p></body></html>`,
+      "https://example.com/news/5",
+    );
+    expect(qualified).toMatchObject({ published: "2021-05-02" });
+
     const none = extractPage(`<html><head><meta name="date" content="yesterday"></head><body><p>Hello</p></body></html>`, "https://example.com/");
     expect(none).toMatchObject({ published: null, modified: null });
   });

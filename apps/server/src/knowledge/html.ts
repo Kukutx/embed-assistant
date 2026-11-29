@@ -125,21 +125,29 @@ function jsonLdDates(json: string): { published: string | null; modified: string
     if (o["@graph"]) collect(o["@graph"], depth + 1);
   };
   collect(data, 0);
-  const types = (o: Record<string, unknown>) => [o["@type"]].flat().filter((t): t is string => typeof t === "string");
-  const dated = (o: Record<string, unknown>) => typeof o.datePublished === "string" || typeof o.dateModified === "string";
-  // Prefer a content type with dates (an Article over its WebPage, both over anything else).
+  // "Article", "schema:Article" and "https://schema.org/Article" are the same type.
+  const types = (o: Record<string, unknown>) =>
+    [o["@type"]]
+      .flat()
+      .filter((t): t is string => typeof t === "string")
+      .map((t) => t.replace(/^(?:https?:\/\/schema\.org\/|schema:)/i, ""));
+  // Prefer a content type (an Article over its WebPage, both over untyped objects); typed others
+  // such as WebSite or Organization never describe the page.
   const rank = (o: Record<string, unknown>) => {
     const t = types(o);
     if (t.some((x) => PAGE_TYPES.test(x) && !/Page$/.test(x))) return 0;
     if (t.some((x) => PAGE_TYPES.test(x))) return 1;
-    return t.length === 0 ? 2 : 3; // untyped objects may still be the page; typed others (WebSite, Organization) are not
+    return t.length === 0 ? 2 : 3;
   };
-  const page = entities.filter(dated).filter((o) => rank(o) < 3).sort((a, b) => rank(a) - rank(b))[0];
-  if (!page) return none;
-  return {
-    published: typeof page.datePublished === "string" ? normalizeDate(page.datePublished) : null,
-    modified: typeof page.dateModified === "string" ? normalizeDate(page.dateModified) : null,
-  };
+  const dates = (o: Record<string, unknown>) => ({
+    published: typeof o.datePublished === "string" ? normalizeDate(o.datePublished) : null,
+    modified: typeof o.dateModified === "string" ? normalizeDate(o.dateModified) : null,
+  });
+  const page = entities
+    .map((o) => ({ rank: rank(o), ...dates(o) }))
+    .filter((c) => c.rank < 3 && (c.published || c.modified))
+    .sort((a, b) => a.rank - b.rank)[0];
+  return page ? { published: page.published, modified: page.modified } : none;
 }
 
 const firstDate = (values: string[]): string | null => {
