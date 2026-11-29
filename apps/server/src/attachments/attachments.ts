@@ -16,7 +16,34 @@ export const MAX_PENDING_PER_CONVERSATION = 12;
 /** Text kept from one file (about 15k tokens); the rest is cut, and the model is told so. */
 export const FILE_TEXT_MAX_CHARS = 60_000;
 
+/** A Word file's content once unpacked; beyond this it is refused before it is opened (zip bombs). */
+export const DOCX_MAX_UNPACKED_BYTES = 64 * 1024 * 1024;
+
 export const isImage = (mediaType: string) => mediaType.startsWith("image/");
+
+/**
+ * Total unpacked size a ZIP file declares in its central directory, or null when the
+ * directory cannot be read (or uses ZIP64, which no normal Word file needs).
+ */
+export function zipUnpackedSize(b: Buffer): number | null {
+  // The end-of-central-directory record sits in the last 22 bytes plus an optional comment of up to 64 KiB.
+  for (let i = b.length - 22; i >= Math.max(0, b.length - 22 - 0xffff); i--) {
+    if (b.readUInt32LE(i) !== 0x06054b50) continue;
+    const count = b.readUInt16LE(i + 10);
+    let at = b.readUInt32LE(i + 16);
+    if (count === 0xffff || at === 0xffffffff) return null;
+    let total = 0;
+    for (let n = 0; n < count; n++) {
+      if (at + 46 > b.length || b.readUInt32LE(at) !== 0x02014b50) return null;
+      const size = b.readUInt32LE(at + 24);
+      if (size === 0xffffffff) return null;
+      total += size;
+      at += 46 + b.readUInt16LE(at + 28) + b.readUInt16LE(at + 30) + b.readUInt16LE(at + 32);
+    }
+    return total;
+  }
+  return null;
+}
 
 /**
  * The image type from the file's first bytes. The declared Content-Type is
@@ -58,6 +85,10 @@ export async function readFileText(
               : "text/plain"
             : null;
   if (!mediaType) throw badRequest("unsupported file: use PDF, Word (.docx), text, Markdown or CSV, or an image");
+  if (kind === "docx") {
+    const unpacked = zipUnpackedSize(bytes);
+    if (unpacked === null || unpacked > DOCX_MAX_UNPACKED_BYTES) throw badRequest("the Word file could not be read (it is damaged or too large once unpacked)");
+  }
   let text: string;
   try {
     text = (await extractDocument(bytes, { contentType: mediaType, name: name || "file" })).text.trim();

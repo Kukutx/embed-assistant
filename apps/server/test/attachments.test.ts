@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { generateAdminKey } from "../src/auth/adminKey.js";
-import { cleanName, sniffImage } from "../src/attachments/attachments.js";
+import { cleanName, sniffImage, zipUnpackedSize } from "../src/attachments/attachments.js";
 import { loadConfig } from "../src/config.js";
 import { createSql, type Sql } from "../src/db/pool.js";
 import { migrate } from "../src/db/migrate.js";
@@ -31,6 +31,19 @@ describe("attachments (unit)", () => {
     expect(sniffImage(Uint8Array.from(Buffer.from("GIF89a....")))).toBe("image/gif");
     expect(sniffImage(SVG)).toBeNull();
     expect(sniffImage(new Uint8Array())).toBeNull();
+  });
+
+  it("reads the unpacked size a Word file declares, to refuse zip bombs before opening them", () => {
+    const docx = Buffer.from(readFileSync(new URL("./fixtures/shipping.docx", import.meta.url)));
+    const size = zipUnpackedSize(docx);
+    expect(size).toBeGreaterThan(docx.length);
+    expect(size).toBeLessThan(1024 * 1024);
+    // A directory entry that claims 4 GiB unpacked.
+    const bomb = Buffer.from(docx);
+    const end = bomb.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+    bomb.writeUInt32LE(0xfffffff0, bomb.readUInt32LE(end + 16) + 24);
+    expect(zipUnpackedSize(bomb)).toBeGreaterThan(4e9);
+    expect(zipUnpackedSize(Buffer.from("not a zip at all, just text padding......"))).toBeNull();
   });
 
   it("cleans display names", () => {
