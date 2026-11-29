@@ -364,6 +364,7 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
     changeNote: h("input", { maxlength: 500, placeholder: tx("What changed and why (optional)") }),
     tone: h("select", {}, [["neutral", tx("Neutral")], ["friendly", tx("Friendly")], ["formal", tx("Formal")]].map(([v, t]) => h("option", { value: v, text: t }))),
     length: h("select", {}, [["short", tx("Short")], ["medium", tx("Medium")], ["detailed", tx("Detailed")]].map(([v, t]) => h("option", { value: v, text: t }))),
+    timeZone: h("input", { value: a?.style?.timeZone ?? "", maxlength: 64, placeholder: tx("visitor's time zone"), list: "ea-timezones" }),
   };
   f.tone.value = a?.style?.tone ?? "neutral";
   f.length.value = a?.style?.length ?? "medium";
@@ -409,7 +410,7 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
           redactPii: f.redactPii.checked,
           memory: f.memory.checked,
           playbookIds: playbookChecks.map((l) => l.querySelector("input")).filter((c) => c.checked).map((c) => c.value),
-          style: { tone: f.tone.value, length: f.length.value },
+          style: { tone: f.tone.value, length: f.length.value, timeZone: f.timeZone.value.trim() || null },
           handoff: {
             enabled: f.handoffEnabled.checked,
             message: f.handoffMessage.value.trim() || tx("I've passed this conversation to our team."),
@@ -447,6 +448,8 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
     h("fieldset", { class: "box" }, h("legend", { text: tx("MCP servers") }), mcpChecks.length ? mcpChecks : h("span", { class: "muted", text: tx("None connected. Add them under MCP servers.") })),
     h("fieldset", { class: "box" }, h("legend", { text: tx("Playbooks") }), playbookChecks.length ? playbookChecks : h("span", { class: "muted", text: tx("No playbooks yet. Write them under Playbooks.") })),
     h("div", { class: "two" }, field(tx("Tone"), f.tone), field(tx("Answer length"), f.length)),
+    field(tx("Time zone"), f.timeZone, tx("Where \"today\" is for the assistant, e.g. Europe/Rome. Empty: the visitor's own time zone.")),
+    h("datalist", { id: "ea-timezones" }, (Intl.supportedValuesOf?.("timeZone") ?? []).map((z) => h("option", { value: z }))),
     h(
       "fieldset",
       { class: "box" },
@@ -484,11 +487,11 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
 }
 
 const CONFIG_LABELS = {
-  name: "Name", instructions: tx("Instructions"), modelAlias: tx("Model alias"), greeting: tx("Greeting"), suggestions: tx("Suggested questions"),
+  name: tx("Name"), instructions: tx("Instructions"), modelAlias: tx("Model alias"), greeting: tx("Greeting"), suggestions: tx("Suggested questions"),
   placeholder: tx("Input placeholder"), disclaimer: tx("Disclaimer"), sourceIds: tx("Knowledge sources"), groundedOnly: tx("Sources only"),
   actionIds: tx("Actions"), mcpServerIds: tx("MCP servers"), handoff: tx("Human handoff"), followUps: tx("Follow-up suggestions"),
   queryRewrite: tx("Query rewriting"), agenticSearch: tx("Extra searches"), clientTools: tx("Page tools"), redactPii: tx("Mask personal data"), guardrails: tx("Guardrails"),
-  memory: tx("Memory"), playbookIds: tx("Playbooks"), style: "Tone and length",
+  memory: tx("Memory"), playbookIds: tx("Playbooks"), style: tx("Tone, length and time zone"),
 };
 
 /** A config value as readable text: ids become names, objects become indented JSON. */
@@ -653,7 +656,7 @@ async function showSnippet(w) {
       h("p", { text: "Paste before </body> on any page of an allowed website:" }),
       h("pre", { text: html }),
       copyButton(html),
-      h("p", { class: "small muted", text: tx("Optional attributes: data-locale, data-position, data-accent-color, data-mode, data-open, data-launcher=\"false\". JavaScript API: window.EmbedAssistant (open, close, toggle, ask, setContext, identify, on).") }),
+      h("p", { class: "small muted", text: tx("Optional attributes: data-locale, data-position, data-accent-color, data-mode, data-icon, data-icon-url, data-launcher-label, data-open, data-launcher=\"false\". JavaScript API: window.EmbedAssistant (open, close, toggle, ask, setContext, identify, on).") }),
     ),
   );
 }
@@ -667,6 +670,9 @@ function widgetForm(w, assistantsList, done) {
     mode: h("select", {}, ["auto", "light", "dark"].map((m) => h("option", { value: m, text: m }))),
     position: h("select", {}, ["bottom-right", "bottom-left"].map((m) => h("option", { value: m, text: m }))),
     radius: h("input", { type: "number", min: 0, max: 24, value: String(w?.theme.radius ?? 16) }),
+    icon: h("select", {}, [["chat", tx("Chat bubble")], ["help", tx("Question mark")], ["support", tx("Headset")], ["sparkle", tx("Sparkle")]].map(([v, t]) => h("option", { value: v, text: t }))),
+    iconUrl: h("input", { type: "url", value: w?.theme.iconUrl ?? "", placeholder: "https://…/logo.svg" }),
+    launcherLabel: h("input", { value: w?.theme.launcherLabel ?? "", maxlength: 40, placeholder: tx("none (icon only)") }),
     locale: h("input", { value: w?.defaultLocale ?? "", placeholder: tx("auto (visitor's browser)") }),
     budget: h("input", { type: "number", min: 1, value: w?.dailyTokenBudget ?? "", placeholder: tx("server default") }),
     feedback: h("input", { type: "checkbox", checked: w ? w.features.feedback : true }),
@@ -678,6 +684,7 @@ function widgetForm(w, assistantsList, done) {
   f.assistantId.value = w?.assistantId ?? assistantsList[0]?.id;
   f.mode.value = w?.theme.mode ?? "auto";
   f.position.value = w?.theme.position ?? "bottom-right";
+  f.icon.value = w?.theme.icon ?? "chat";
   const msg = h("div");
   const form = h(
     "form",
@@ -688,7 +695,15 @@ function widgetForm(w, assistantsList, done) {
           name: f.name.value.trim(),
           assistantId: f.assistantId.value,
           allowedOrigins: lines(f.origins.value).map((o) => (o === "*" ? o : o.replace(/\/+$/, ""))),
-          theme: { accentColor: f.accent.value, mode: f.mode.value, position: f.position.value, radius: Number(f.radius.value) },
+          theme: {
+            accentColor: f.accent.value,
+            mode: f.mode.value,
+            position: f.position.value,
+            radius: Number(f.radius.value),
+            icon: f.icon.value,
+            iconUrl: f.iconUrl.value.trim() || null,
+            launcherLabel: f.launcherLabel.value.trim() || null,
+          },
           defaultLocale: f.locale.value.trim() || null,
           dailyTokenBudget: f.budget.value ? Number(f.budget.value) : null,
           features: { feedback: f.feedback.checked, sources: f.sources.checked, history: f.history.checked, voice: f.voice.checked, attachments: f.attachments.checked },
@@ -707,6 +722,8 @@ function widgetForm(w, assistantsList, done) {
     field(tx("Allowed websites"), f.origins, tx("One origin per line, e.g. https://www.example.com. Use * only for testing.")),
     h("div", { class: "two" }, field(tx("Accent color"), f.accent), field(tx("Theme"), f.mode)),
     h("div", { class: "two" }, field(tx("Position"), f.position), field(tx("Corner radius"), f.radius)),
+    h("div", { class: "two" }, field(tx("Icon"), f.icon), field(tx("Button text"), f.launcherLabel, tx("Shown next to the icon, e.g. \"Ask us\". Makes the button easier to notice."))),
+    field(tx("Your own icon (optional)"), f.iconUrl, tx("A square image at an https:// address, such as your logo. Replaces the built-in icon.")),
     h("div", { class: "two" }, field(tx("Default UI language"), f.locale), field(tx("Daily token budget"), f.budget)),
     h("div", { class: "row" }, h("label", { class: "check" }, f.feedback, tx("Feedback buttons")), h("label", { class: "check" }, f.sources, tx("Show sources")), h("label", { class: "check" }, f.history, tx("Conversation history")), h("label", { class: "check" }, f.voice, tx("Voice input")), h("label", { class: "check", title: tx("Visitors can attach screenshots. Needs a model that can see images (see Models).") }, f.attachments, tx("Image attachments"))),
     h("p", { class: "muted small", style: "margin-top:4px", text: tx("Voice input uses the browser's speech recognition; Chrome and Edge send the audio to their vendor's speech service, Safari may process it on the device.") }),

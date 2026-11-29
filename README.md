@@ -59,6 +59,9 @@ Add your site's origin (for example `https://www.example.com`) to the widget's *
 | `data-position` | `bottom-right` or `bottom-left`. |
 | `data-accent-color` | Hex color, e.g. `#0f766e`. |
 | `data-mode` | `light`, `dark` or `auto`. |
+| `data-icon` | Icon of the button and the chat header: `chat` (default), `help`, `support` or `sparkle`. |
+| `data-icon-url` | Your own square icon or logo (https URL) instead of a built-in icon. |
+| `data-launcher-label` | Text next to the icon on the button, e.g. `Ask us`, so visitors notice it. |
 | `data-launcher="false"` | Hide the floating button and open the chat from your own UI. |
 | `data-open` | Open on page load. |
 | `data-page-context="false"` | Don't send the page URL and title with questions. |

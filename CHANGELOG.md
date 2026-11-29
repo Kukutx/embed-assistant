@@ -2,6 +2,15 @@
 
 All notable changes are documented here. The project follows [Semantic Versioning](https://semver.org/); the `/v1` HTTP protocol is backward compatible across 1.x.
 
+## 1.0.22
+
+Answers that know what day it is, and a launcher that fits any site.
+
+- **The assistant knows today's date**: each question carries the current date and time in the assistant's time zone (new *Time zone* setting, e.g. `Europe/Rome`) or, when unset, the visitor's own (the widget now sends it). The model is told to say whether dates in the sources are past, current or upcoming ("the closure ended on 21 November") and to explain what each date on a page refers to instead of calling them contradictory. Before, the model had no idea of the date and could not tell an expired notice from a current one.
+- **Sources carry their dates**: pages declare when they were published and updated (Open Graph `article:*_time`, schema.org JSON-LD `datePublished`/`dateModified`, Dublin Core, `<meta name="date">`); Markdown front matter `date`/`updated`/`lastmod` too. The dates are stored with the document and shown to the model with each passage, so it can prefer the newest source when two disagree. The document API takes `publishedAt` and `modifiedAt`. Existing pages get their dates on the next sync.
+- **New launcher and header icon**: a speech bubble replaces the sparkle by default. Each widget can pick a built-in icon (`chat`, `help`, `support`, `sparkle`), use its own logo (`iconUrl`, https only) and show a text label next to the icon (`launcherLabel`, e.g. "Ask us") so the button is easier to notice. All three are in the console and as script attributes (`data-icon`, `data-icon-url`, `data-launcher-label`).
+- The console's version history now translates the *Name* and *Tone, length and time zone* field labels.
+
 ## 1.0.21
 
 - **Answers no longer start with "Let me look that up"**: text the model writes before calling a tool (a search, an action) is not kept in the saved answer when an answer follows the call; the widget replaces it when the answer completes. If nothing follows (for example a handoff after the answer), it is kept. The search instruction also tells the model not to announce searches.

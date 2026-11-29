@@ -6,7 +6,7 @@ import type { Citation, ClientToolDef, ConversationEvent, Message, PageContext, 
 import { ApiError, Client } from "./client.js";
 import { stringsFor, type Strings } from "./i18n.js";
 import { citationNumbers, plainText, renderMarkdown, safeUrl } from "./markdown.js";
-import { ATTACHMENT_MAX_BYTES, ATTACHMENT_MEDIA_TYPES, ATTACHMENTS_PER_MESSAGE, CHAT_ICON, CLOSE_ICON, contrastText, DEFAULT_ACCENT, type AppHandle, type MountContext, type PageContextInput, type UserTokenProvider } from "./shared.js";
+import { ATTACHMENT_MAX_BYTES, ATTACHMENT_MEDIA_TYPES, ATTACHMENTS_PER_MESSAGE, contrastText, DEFAULT_ACCENT, lookIcon, renderLauncher, resolveLook, type AppHandle, type MountContext, type PageContextInput, type UserTokenProvider } from "./shared.js";
 import { STYLES } from "./styles.js";
 
 // ------------------------------------------------------------------ speech
@@ -97,7 +97,6 @@ const I = {
   x: svg('<path d="M18 6L6 18M6 6l12 12"/>', 13),
   mic: svg('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>'),
   clip: svg('<path d="M21.4 11.1l-8.5 8.5a5.5 5.5 0 0 1-7.8-7.8l8.5-8.5a3.7 3.7 0 0 1 5.2 5.2l-8.5 8.5a1.8 1.8 0 0 1-2.6-2.6l7.8-7.8"/>'),
-  spark: svg('<path d="M12 3l1.9 5.6L19.5 10l-5.6 1.9L12 17.5l-1.9-5.6L4.5 10l5.6-1.4z"/>', 15),
 };
 
 function h<K extends keyof HTMLElementTagNameMap>(
@@ -167,6 +166,7 @@ const contrast = (a: string, b: string) => {
 class App {
   private readonly client: Client;
   private cfg: PublicWidgetConfig | null = null;
+  private avatar!: HTMLDivElement;
   private t: Strings;
   private lang: string;
   private context: PageContextInput;
@@ -306,7 +306,7 @@ class App {
     if (!l) return;
     l.setAttribute("aria-expanded", String(this.opened));
     l.setAttribute("aria-label", this.opened ? this.t.closeChat : this.t.openChat);
-    l.innerHTML = this.opened ? CLOSE_ICON : CHAT_ICON;
+    renderLauncher(l, resolveLook(this.ctx.options, this.cfg?.theme), this.opened);
     // On phones the panel is full-screen with its own close button.
     l.style.display = this.opened && this.mediaMobile?.matches ? "none" : "";
   }
@@ -319,6 +319,7 @@ class App {
     this.ctx.root.appendChild(style);
 
     this.titleText = h("span", { text: "" });
+    this.avatar = h("div", { class: "ea-avatar" });
     this.backBtn = h("button", { class: "ea-icon-btn", type: "button", html: I.back, hidden: true });
     this.historyBtn = h("button", { class: "ea-icon-btn", type: "button", html: I.history });
     this.handoffBtn = h("button", { class: "ea-icon-btn", type: "button", html: I.person, hidden: true });
@@ -351,7 +352,7 @@ class App {
         "div",
         { class: "ea-header" },
         this.backBtn,
-        h("div", { class: "ea-title" }, h("div", { class: "ea-avatar", html: I.spark }), this.titleText),
+        h("div", { class: "ea-title" }, this.avatar, this.titleText),
         this.handoffBtn,
         this.historyBtn,
         this.newBtn,
@@ -456,6 +457,10 @@ class App {
     this.panel.style.zIndex = String(o.zIndex);
     this.panel.style.setProperty("--ea-radius", `${cfg?.theme.radius ?? 16}px`);
     this.titleText.textContent = cfg?.assistant.name ?? "";
+    const look = resolveLook(o, cfg?.theme);
+    this.avatar.classList.toggle("ea-avatar-img", Boolean(look.iconUrl));
+    this.avatar.replaceChildren(lookIcon(look, look.iconUrl ? 28 : 18));
+    this.syncLauncher();
     this.disclaimer.textContent = cfg?.assistant.disclaimer ?? "";
     this.disclaimer.hidden = !cfg?.assistant.disclaimer;
     this.historyBtn.hidden = cfg ? !cfg.features.history : true;
@@ -1189,6 +1194,13 @@ class App {
     if (merged.url) ctx.url = clip(merged.url, 2048);
     if (merged.title) ctx.title = clip(merged.title, 300);
     if (merged.locale) ctx.locale = clip(merged.locale, 35);
+    // Always sent (not page data): lets the assistant say what "today" is for this visitor.
+    try {
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      if (tz) ctx.timeZone = tz.slice(0, 64);
+    } catch {
+      /* very old browser: the server falls back to UTC */
+    }
     if (merged.attributes) {
       ctx.attributes = Object.fromEntries(
         Object.entries(merged.attributes)

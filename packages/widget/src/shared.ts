@@ -44,6 +44,12 @@ export interface WidgetOptions {
   locale?: string | undefined;
   position?: "bottom-right" | "bottom-left" | undefined;
   accentColor?: string | undefined;
+  /** Built-in icon for the button and header: chat, help, support or sparkle. */
+  icon?: string | undefined;
+  /** Your own icon or logo (https URL, square), instead of a built-in icon. */
+  iconUrl?: string | undefined;
+  /** Text next to the icon on the floating button, e.g. "Ask us". */
+  launcherLabel?: string | undefined;
   mode?: "light" | "dark" | "auto" | undefined;
   /** false hides the floating button; open the chat from your own UI. */
   launcher: boolean;
@@ -136,10 +142,95 @@ export function contrastText(hex: string): string {
   return L > 0.4 ? "#111111" : "#ffffff";
 }
 
-export const CHAT_ICON =
-  '<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg>';
+/** Built-in icons for the launcher and the chat header. */
+export type IconName = "chat" | "help" | "support" | "sparkle";
+export const ICON_NAMES: IconName[] = ["chat", "help", "support", "sparkle"];
+
+const solid = (d: string, size: number) =>
+  `<svg viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true" fill="currentColor" fill-rule="evenodd"><path d="${d}"/></svg>`;
+const dots = "M6.75 11a1.25 1.25 0 1 0 2.5 0a1.25 1.25 0 1 0-2.5 0zM10.75 11a1.25 1.25 0 1 0 2.5 0a1.25 1.25 0 1 0-2.5 0zM14.75 11a1.25 1.25 0 1 0 2.5 0a1.25 1.25 0 1 0-2.5 0z";
+const ICON_PATHS: Record<IconName, string> = {
+  // A speech bubble with three dots: "write to us", understood everywhere.
+  chat: `M12 3.5c-4.97 0-9 3.36-9 7.5 0 2.13 1.07 4.05 2.78 5.42-.2 1.4-.85 2.72-1.88 3.68 1.98.07 3.83-.6 5.2-1.73.94.24 1.91.38 2.9.38 4.97 0 9-3.36 9-7.5S16.97 3.5 12 3.5z${dots}`,
+  // A question mark in a circle: help centers and FAQs.
+  help: "M12 2.5a9.5 9.5 0 1 0 0 19 9.5 9.5 0 0 0 0-19zM12 6.6c-1.9 0-3.4 1.3-3.5 3.1h2c.1-.8.7-1.3 1.5-1.3.9 0 1.5.6 1.5 1.3 0 .6-.3.9-1.1 1.4-1 .6-1.5 1.3-1.4 2.6v.4h1.9v-.3c0-.8.3-1.1 1.2-1.6.9-.6 1.5-1.4 1.5-2.6 0-1.8-1.5-3-3.6-3zM12 15.4a1.25 1.25 0 1 0 0 2.5 1.25 1.25 0 0 0 0-2.5z",
+  // A headset: customer support.
+  support: "M12 3a8 8 0 0 0-8 8v5.5A2.5 2.5 0 0 0 6.5 19H8v-6.5H6V11a6 6 0 0 1 12 0v1.5h-2V19h1.8a2.2 2.2 0 0 1-2.1 1.5H13a1 1 0 1 0 0 2h2.7a4.2 4.2 0 0 0 4.2-3.9A2.5 2.5 0 0 0 20 16.5V11a8 8 0 0 0-8-8z",
+  // A four-point star, the usual "AI" mark.
+  sparkle: "M12 2.5c.5 4.6 2.9 7 7.5 7.5v.1c-4.6.5-7 2.9-7.5 7.5h-.1c-.5-4.6-2.9-7-7.5-7.5V10c4.6-.5 7-2.9 7.5-7.5zM18.5 15c.3 1.8 1 2.6 2.8 2.9v.1c-1.8.3-2.5 1.1-2.8 2.9h-.1c-.3-1.8-1-2.6-2.8-2.9v-.1c1.8-.3 2.5-1.1 2.8-2.9z",
+};
+
+/** SVG markup of a built-in icon (static strings only, safe for innerHTML). */
+export function iconSvg(name: string | null | undefined, size = 26): string {
+  return solid(ICON_PATHS[(ICON_NAMES as string[]).includes(name ?? "") ? (name as IconName) : "chat"], size);
+}
+
 export const CLOSE_ICON =
   '<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+
+/** How the launcher and the header avatar look: a built-in icon or the site's own image, and an optional text label. */
+export interface Look {
+  icon?: string | null | undefined;
+  iconUrl?: string | null | undefined;
+  launcherLabel?: string | null | undefined;
+}
+
+/** Only https: (or same-origin relative) images; anything else falls back to the built-in icon. */
+export function safeImageUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  try {
+    const u = new URL(url, location.href);
+    return u.protocol === "https:" || (u.protocol === "http:" && u.hostname === "localhost") ? u.href : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The icon element for a look: the site's image when set, else a built-in icon. */
+export function lookIcon(look: Look, size: number): HTMLElement {
+  const url = safeImageUrl(look.iconUrl);
+  if (url) {
+    const img = document.createElement("img");
+    img.src = url;
+    img.alt = "";
+    img.width = size;
+    img.height = size;
+    img.decoding = "async";
+    img.referrerPolicy = "no-referrer";
+    img.className = "ea-look-img";
+    return img;
+  }
+  const span = document.createElement("span");
+  span.className = "ea-look-icon";
+  span.innerHTML = iconSvg(look.icon, size);
+  return span;
+}
+
+/** The look from the script tag (wins) and the widget's saved theme. */
+export function resolveLook(o: Pick<WidgetOptions, "icon" | "iconUrl" | "launcherLabel">, theme: Look | undefined): Look {
+  return {
+    icon: o.icon ?? theme?.icon ?? null,
+    iconUrl: o.iconUrl ?? theme?.iconUrl ?? null,
+    launcherLabel: o.launcherLabel ?? theme?.launcherLabel ?? null,
+  };
+}
+
+/** Fill the floating button: icon (+ label when set) while closed, a close cross while open. */
+export function renderLauncher(el: HTMLButtonElement, look: Look, opened: boolean): void {
+  const label = opened ? "" : (look.launcherLabel ?? "").trim().slice(0, 40);
+  el.classList.toggle("ea-pill", Boolean(label));
+  if (opened) {
+    el.innerHTML = CLOSE_ICON;
+    return;
+  }
+  el.replaceChildren(lookIcon(look, label ? 22 : 30));
+  if (label) {
+    const text = document.createElement("span");
+    text.className = "ea-launcher-label";
+    text.textContent = label;
+    el.appendChild(text);
+  }
+}
 
 // Same limits as the server (protocol package), copied so the bundle does not pull in zod; a test keeps them equal.
 export const ATTACHMENT_MEDIA_TYPES: string[] = ["image/png", "image/jpeg", "image/gif", "image/webp"];

@@ -49,6 +49,9 @@ export interface SourcePassage {
   url: string | null;
   heading: string | null;
   content: string;
+  /** Dates the document declares about itself (ISO 8601), when known. */
+  published?: string | null | undefined;
+  modified?: string | null | undefined;
 }
 
 export interface ChatRequest {

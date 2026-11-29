@@ -8,6 +8,9 @@ export interface ExtractedPage {
   /** `<meta name="robots">` asks crawlers not to index the page / not to follow its links. */
   noindex: boolean;
   nofollow: boolean;
+  /** Publication / last-update dates the page declares in its metadata (ISO 8601), if any. */
+  published: string | null;
+  modified: string | null;
 }
 
 const DROP = "script,style,noscript,svg,canvas,iframe,form,nav,footer,header,aside,template,[aria-hidden=true],[hidden]";
@@ -34,6 +37,7 @@ export function extractPage(html: string, baseUrl: string): ExtractedPage {
     .map((a) => resolve(a.getAttribute("href")!, baseUrl))
     .filter((u): u is string => u !== null);
 
+  const dates = pageDates(html, meta);
   const main = root.querySelector("main") ?? root.querySelector("article") ?? root.querySelector("[role=main]") ?? root.querySelector("body") ?? root;
   for (const el of main.querySelectorAll(DROP)) el.remove();
   const out: string[] = [];
@@ -51,7 +55,89 @@ export function extractPage(html: string, baseUrl: string): ExtractedPage {
     links,
     noindex: /\b(noindex|none)\b/.test(robots),
     nofollow: /\b(nofollow|none)\b/.test(robots),
+    ...dates,
   };
+}
+
+const PUBLISHED_META = [
+  "meta[property='article:published_time']",
+  "meta[name='article:published_time']",
+  "meta[itemprop='datePublished']",
+  "meta[name='dcterms.date']",
+  "meta[name='dcterms.created']",
+  "meta[name='DC.date']",
+  "meta[name='dc.date']",
+  "meta[name='date']",
+  "meta[name='publish_date']",
+];
+const MODIFIED_META = [
+  "meta[property='article:modified_time']",
+  "meta[name='article:modified_time']",
+  "meta[property='og:updated_time']",
+  "meta[itemprop='dateModified']",
+  "meta[name='dcterms.modified']",
+  "meta[name='last-modified']",
+];
+
+/**
+ * Dates the page declares about itself: Open Graph / Dublin Core / schema.org
+ * meta tags and JSON-LD. Dates in the body text stay in the text; these tell
+ * the model when the page was written, so it can judge whether it is current.
+ */
+function pageDates(html: string, meta: (sel: string) => string): { published: string | null; modified: string | null } {
+  let published = firstDate(PUBLISHED_META.map(meta));
+  let modified = firstDate(MODIFIED_META.map(meta));
+  if (!published || !modified) {
+    // Script bodies are not kept by the parser, so JSON-LD is read from the raw HTML.
+    for (const m of html.matchAll(/<script\b[^>]*type\s*=\s*["']?application\/ld\+json["']?[^>]*>([\s\S]*?)<\/script>/gi)) {
+      const found = jsonLdDates(m[1]!);
+      published ??= found.published;
+      modified ??= found.modified;
+      if (published && modified) break;
+    }
+  }
+  return { published, modified: modified && modified !== published ? modified : null };
+}
+
+function jsonLdDates(json: string): { published: string | null; modified: string | null } {
+  let data: unknown;
+  try {
+    data = JSON.parse(json);
+  } catch {
+    return { published: null, modified: null };
+  }
+  const out = { published: null as string | null, modified: null as string | null };
+  const visit = (v: unknown, depth: number) => {
+    if (depth > 4 || !v || typeof v !== "object") return;
+    if (Array.isArray(v)) return v.forEach((x) => visit(x, depth + 1));
+    const o = v as Record<string, unknown>;
+    if (typeof o.datePublished === "string") out.published ??= normalizeDate(o.datePublished);
+    if (typeof o.dateModified === "string") out.modified ??= normalizeDate(o.dateModified);
+    if (o["@graph"]) visit(o["@graph"], depth + 1);
+  };
+  visit(data, 0);
+  return out;
+}
+
+const firstDate = (values: string[]): string | null => {
+  for (const v of values) {
+    const d = normalizeDate(v);
+    if (d) return d;
+  }
+  return null;
+};
+
+/** An ISO 8601 date or date-time (as declared, keeping its offset), or null if it does not parse. */
+export function normalizeDate(raw: string): string | null {
+  const v = raw.trim();
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?\s*(Z|[+-]\d{2}:?\d{2})?)?$/.exec(v);
+  if (!m) return null;
+  const [, y, mo, d, hh, mm, ss, tz] = m;
+  const date = new Date(Date.UTC(Number(y), Number(mo) - 1, Number(d)));
+  if (date.getUTCMonth() !== Number(mo) - 1 || Number(y) < 1990 || Number(y) > 2200) return null;
+  if (!hh) return `${y}-${mo}-${d}`;
+  const offset = tz ? (tz === "Z" ? "Z" : tz.replace(/^([+-]\d{2})(\d{2})$/, "$1:$2")) : "";
+  return `${y}-${mo}-${d}T${hh}:${mm}:${ss ?? "00"}${offset}`;
 }
 
 const TITLE_SEPARATOR = /\s+[|\u2013\u2014\u00b7:•»-]{1,2}\s+/g;

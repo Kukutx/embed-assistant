@@ -14,7 +14,7 @@ written to local disk besides logs and backups.
 
 | Data | Contents | Personal data |
 | --- | --- | --- |
-| Conversations and messages | Questions, answers, citations, tool calls, feedback and comments, handoff reason and summary, page context (URL, title, locale, attributes the site passes) | Whatever visitors type; the subject id (`anon:<random>` or `user:<your id>`) |
+| Conversations and messages | Questions, answers, citations, tool calls, feedback and comments, handoff reason and summary, page context (URL, title, locale, the browser time zone, attributes the site passes) | Whatever visitors type; the subject id (`anon:<random>` or `user:<your id>`) |
 | Images | Images visitors attach (when a widget allows it) | Whatever the image shows |
 | Long-term memory | Short facts about signed-in users (off by default) | Yes, by design; visible to and erasable by the user |
 | Searches | Text of `POST /v1/search` queries and result counts, for Insights | Query text only; no subject id |
@@ -48,7 +48,7 @@ Data leaves the server only to the services you configure.
 
 | Recipient | What it receives | When |
 | --- | --- | --- |
-| Model providers (Anthropic, or any OpenAI-compatible API: OpenAI, Azure OpenAI, OpenRouter, a local model) | Assistant instructions, the conversation, retrieved passages, page context, attached images, tool results, memory facts | Every answer; questions to the fast model for guardrails and query rewriting when those are on; questions to group them into topics when Insights topics run |
+| Model providers (Anthropic, or any OpenAI-compatible API: OpenAI, Azure OpenAI, OpenRouter, a local model) | Assistant instructions, the conversation, retrieved passages, page context, the current date and time, attached images, tool results, memory facts | Every answer; questions to the fast model for guardrails and query rewriting when those are on; questions to group them into topics when Insights topics run |
 | Embeddings provider (`EMBEDDINGS_*`) | Knowledge passages; visitor questions and searches | Indexing and each search. With `LOCAL_EMBEDDINGS=1` the model runs on the same server and nothing leaves it |
 | Reranker (`RERANK_*`) | The question and candidate passages | Each search, when configured |
 | Your HTTP actions and MCP servers | The arguments the model fills in for a tool call | When the assistant calls that tool |

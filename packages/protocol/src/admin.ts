@@ -25,9 +25,29 @@ export const AnswerStyle = z.object({
   tone: z.enum(["neutral", "friendly", "formal"]).default("neutral"),
   /** short: a few sentences; medium: complete but compact; detailed: thorough, with steps and examples. */
   length: z.enum(["short", "medium", "detailed"]).default("medium"),
+  /**
+   * IANA time zone the assistant uses for "today" and "now" (e.g. Europe/Rome).
+   * null = the visitor's own time zone (UTC when unknown).
+   */
+  timeZone: z
+    .string()
+    .max(64)
+    .refine((tz) => isTimeZone(tz), "an IANA time zone such as Europe/Rome")
+    .nullable()
+    .default(null),
 });
 export type AnswerStyle = z.infer<typeof AnswerStyle>;
-export const DEFAULT_STYLE: AnswerStyle = { tone: "neutral", length: "medium" };
+export const DEFAULT_STYLE: AnswerStyle = { tone: "neutral", length: "medium", timeZone: null };
+
+/** True for a time zone name the runtime knows (IANA, e.g. Europe/Rome, or UTC). */
+export function isTimeZone(tz: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export const HandoffConfig = z.object({
   enabled: z.boolean(),
@@ -195,6 +215,8 @@ export const Origin = z
   .string()
   .regex(/^(https?:\/\/[^/\s]+|\*)$/, "an origin like https://example.com, or *");
 
+export const WidgetIcon = z.enum(["chat", "help", "support", "sparkle"]);
+
 export const Widget = z.object({
   id: Id,
   assistantId: Id,
@@ -205,6 +227,9 @@ export const Widget = z.object({
     mode: z.enum(["light", "dark", "auto"]),
     position: z.enum(["bottom-right", "bottom-left"]),
     radius: z.number().int(),
+    icon: WidgetIcon.optional(),
+    iconUrl: z.string().nullable().optional(),
+    launcherLabel: z.string().nullable().optional(),
   }),
   defaultLocale: z.string().nullable(),
   features: z.object({
@@ -231,6 +256,17 @@ const ThemeInput = z.object({
   mode: z.enum(["light", "dark", "auto"]).default("auto"),
   position: z.enum(["bottom-right", "bottom-left"]).default("bottom-right"),
   radius: z.number().int().min(0).max(24).default(16),
+  /** Built-in icon of the floating button and the chat header. */
+  icon: WidgetIcon.default("chat"),
+  /** Your own square icon or logo (https URL) instead of the built-in icon. */
+  iconUrl: z
+    .string()
+    .max(2048)
+    .regex(/^https:\/\/\S+$/, "an https:// image URL")
+    .nullable()
+    .default(null),
+  /** Short text next to the icon on the floating button (e.g. "Ask us"); null = icon only. */
+  launcherLabel: z.string().trim().max(40).nullable().default(null),
 });
 const FeaturesInput = z.object({
   feedback: z.boolean().default(true),
@@ -254,7 +290,7 @@ export const WidgetInput = z.object({
   assistantId: WidgetFields.assistantId,
   name: WidgetFields.name,
   allowedOrigins: WidgetFields.allowedOrigins.default([]),
-  theme: ThemeInput.default({ accentColor: "#2563eb", mode: "auto", position: "bottom-right", radius: 16 }),
+  theme: ThemeInput.default({ accentColor: "#2563eb", mode: "auto", position: "bottom-right", radius: 16, icon: "chat", iconUrl: null, launcherLabel: null }),
   defaultLocale: WidgetFields.defaultLocale.default(null),
   features: FeaturesInput.default({ feedback: true, sources: true, history: true, voice: false, attachments: false }),
   dailyTokenBudget: WidgetFields.dailyTokenBudget.default(null),
@@ -335,12 +371,20 @@ export const FileUploadResult = z.object({
   ),
 });
 
+const IsoDate = z
+  .string()
+  .max(40)
+  .regex(/^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?\s*(Z|[+-]\d{2}:?\d{2})?)?$/, "an ISO 8601 date, e.g. 2026-11-20 or 2026-11-20T09:30:00+01:00");
+
 export const DocumentInput = z.object({
   title: z.string().min(1).max(500),
   content: z.string().min(1).max(2_000_000),
   url: HttpUrl.nullable().default(null),
   /** Stable key for upserts (defaults to url, then title). */
   externalId: z.string().max(512).optional(),
+  /** When the content was published / last changed (ISO 8601 date or date-time). The assistant uses them to tell current information from old. */
+  publishedAt: IsoDate.nullable().optional(),
+  modifiedAt: IsoDate.nullable().optional(),
 });
 export type DocumentInput = z.infer<typeof DocumentInput>;
 

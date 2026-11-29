@@ -20,6 +20,8 @@ interface Candidate {
   url: string | null;
   heading: string | null;
   content: string;
+  published_at: string | null;
+  modified_at: string | null;
 }
 
 const RRF_K = 60;
@@ -56,7 +58,7 @@ export async function retrieve(
 
   const keywordP: Promise<Candidate[]> = tsq
     ? sql<Candidate[]>`
-        SELECT c.id, c.document_id, d.title, d.url, c.heading, c.content
+        SELECT c.id, c.document_id, d.title, d.url, c.heading, c.content, d.published_at, d.modified_at
         FROM chunks c JOIN documents d ON d.id = c.document_id, to_tsquery('simple', ${tsq}) q
         WHERE c.tenant_id = ${p.tenantId} AND c.source_id = ANY(${p.sourceIds})
           AND c.access && ${p.access} AND c.tsv @@ q
@@ -72,7 +74,7 @@ export async function retrieve(
       const dim = vec.length;
       const literal = `[${vec.join(",")}]`;
       return await sql<Candidate[]>`
-        SELECT c.id, c.document_id, d.title, d.url, c.heading, c.content
+        SELECT c.id, c.document_id, d.title, d.url, c.heading, c.content, d.published_at, d.modified_at
         FROM chunks c JOIN documents d ON d.id = c.document_id
         WHERE c.tenant_id = ${p.tenantId} AND c.source_id = ANY(${p.sourceIds})
           AND c.access && ${p.access}
@@ -124,6 +126,8 @@ export async function retrieve(
     url: c.url,
     heading: c.heading,
     content: c.content,
+    published: c.published_at,
+    modified: c.modified_at,
   }));
 }
 

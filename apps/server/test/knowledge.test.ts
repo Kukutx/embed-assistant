@@ -43,7 +43,9 @@ describe("document extraction", () => {
     expect(docx).toMatchObject({ title: "Shipping policy" });
     expect(docx.text).toContain("## Express");
     const md = await extractDocument(Buffer.from("---\ntitle: \"FAQ page\"\n---\n# Ignored heading\nBody"), { contentType: "text/markdown", name: "faq.md" });
-    expect(md).toEqual({ title: "FAQ page", text: "# Ignored heading\nBody" });
+    expect(md).toEqual({ title: "FAQ page", text: "# Ignored heading\nBody", published: null, modified: null });
+    const dated = await extractDocument(Buffer.from("---\ntitle: News\ndate: 2026-11-20\nlastmod: 2026-11-25T08:00:00Z\n---\nBody"), { contentType: "text/markdown", name: "n.md" });
+    expect(dated).toMatchObject({ published: "2026-11-20", modified: "2026-11-25T08:00:00Z" });
     await expect(extractDocument(Buffer.from([0, 1, 2, 255]), { contentType: "image/png", name: "a.png" })).rejects.toThrow(/unsupported/);
   });
 

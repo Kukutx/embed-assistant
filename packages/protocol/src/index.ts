@@ -62,6 +62,12 @@ export const WidgetTheme = z.object({
   mode: ThemeMode.default("auto"),
   position: Position.default("bottom-right"),
   radius: z.number().int().min(0).max(24).default(16),
+  /** Built-in icon of the button and header. Absent before 1.0.22 (= chat). */
+  icon: z.enum(["chat", "help", "support", "sparkle"]).optional(),
+  /** The site's own icon or logo (https), used instead of the built-in icon. */
+  iconUrl: z.string().nullable().optional(),
+  /** Text shown next to the icon on the floating button. */
+  launcherLabel: z.string().nullable().optional(),
 });
 export type WidgetTheme = z.infer<typeof WidgetTheme>;
 
@@ -232,6 +238,8 @@ export const PageContext = z
     url: z.string().max(2048).optional(),
     title: z.string().max(300).optional(),
     locale: z.string().max(35).optional(),
+    /** The visitor's IANA time zone (from the browser), so "today" means the visitor's today. */
+    timeZone: z.string().max(64).optional(),
     /** Free-form string key/values. Never trusted for authorization. */
     attributes: z.record(z.string().max(64), z.string().max(500)).optional(),
   })

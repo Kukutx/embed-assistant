@@ -3,7 +3,7 @@
  * Supported: HTML, Markdown, plain text (and CSV/JSON as text), PDF, DOCX.
  * Parsers load lazily so the server starts fast and only pays for what it uses.
  */
-import { extractPage } from "./html.js";
+import { extractPage, normalizeDate } from "./html.js";
 
 export interface ExtractedDocument {
   title: string;
@@ -14,6 +14,9 @@ export interface ExtractedDocument {
   links?: string[];
   /** HTML only: the page asks not to be indexed. */
   noindex?: boolean;
+  /** Dates the document declares (HTML metadata, Markdown front matter), ISO 8601. */
+  published?: string | null;
+  modified?: string | null;
 }
 
 export type DocumentKind = "html" | "markdown" | "text" | "pdf" | "docx";
@@ -47,12 +50,19 @@ function titleOf(text: string, name: string): string {
   return base.replace(/\.[a-z0-9]+$/i, "").replace(/[-_]+/g, " ").trim().slice(0, 500) || "Untitled";
 }
 
-/** Strip YAML front matter, keeping its title if any. */
-function frontMatter(md: string): { title: string | null; body: string } {
+/** Strip YAML front matter, keeping its title and dates if any. */
+function frontMatter(md: string): { title: string | null; body: string; published: string | null; modified: string | null } {
   const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(md);
-  if (!m) return { title: null, body: md };
-  const t = /^title:\s*["']?(.+?)["']?\s*$/m.exec(m[1]!);
-  return { title: t ? t[1]!.trim() : null, body: md.slice(m[0].length) };
+  if (!m) return { title: null, body: md, published: null, modified: null };
+  const field = (names: string) => {
+    const f = new RegExp(`^(?:${names}):\\s*["']?(.+?)["']?\\s*$`, "m").exec(m[1]!);
+    return f ? f[1]!.trim() : null;
+  };
+  const date = (names: string) => {
+    const v = field(names);
+    return v ? normalizeDate(v) : null;
+  };
+  return { title: field("title"), body: md.slice(m[0].length), published: date("date|published|pubDate"), modified: date("updated|lastmod|modified|last_modified") };
 }
 
 export async function extractDocument(bytes: Buffer, o: { contentType: string; name: string; baseUrl?: string }): Promise<ExtractedDocument> {
@@ -61,11 +71,11 @@ export async function extractDocument(bytes: Buffer, o: { contentType: string; n
   switch (kind) {
     case "html": {
       const page = extractPage(bytes.toString("utf8"), o.baseUrl ?? "https://invalid.local/");
-      return { title: page.title === (o.baseUrl ?? "https://invalid.local/") ? titleOf(page.text, o.name) : page.title, text: page.text, canonical: o.baseUrl ? page.canonical : null, links: page.nofollow ? [] : page.links, noindex: page.noindex };
+      return { title: page.title === (o.baseUrl ?? "https://invalid.local/") ? titleOf(page.text, o.name) : page.title, text: page.text, canonical: o.baseUrl ? page.canonical : null, links: page.nofollow ? [] : page.links, noindex: page.noindex, published: page.published, modified: page.modified };
     }
     case "markdown": {
-      const { title, body } = frontMatter(bytes.toString("utf8").replace(/^﻿/, ""));
-      return { title: title ?? titleOf(body, o.name), text: body.trim() };
+      const { title, body, published, modified } = frontMatter(bytes.toString("utf8").replace(/^﻿/, ""));
+      return { title: title ?? titleOf(body, o.name), text: body.trim(), published, modified };
     }
     case "text": {
       const text = bytes.toString("utf8").replace(/^﻿/, "").trim();
