@@ -311,6 +311,11 @@ describe("follow-up knowledge searches", () => {
     expect(coversPassage(rules, { ...rules, title: "Copy" })).toBe(true);
   });
 
+  it("still treats a short notice copied verbatim as a copy", () => {
+    const notice = { title: "Pool", heading: null, content: "The swimming pool will remain closed until next Monday." };
+    expect(coversPassage(notice, { ...notice, title: "Home" })).toBe(true);
+  });
+
   it("keeps a passage from another page that adds even a few words", () => {
     const notice = { title: "Notice", heading: null, content: "The library is closed on Monday for maintenance of the heating system in the reading room." };
     const longer = { title: "Library news", heading: null, content: `${notice.content} Loans are extended by one week.` };

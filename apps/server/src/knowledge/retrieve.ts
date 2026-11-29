@@ -163,12 +163,13 @@ export function shingles(text: string): Set<string> {
 const DUPLICATE_CONTAINMENT = 0.8;
 /** Lower bar when one passage sits under a heading naming the other's page: a card linking to its article. */
 const CARD_CONTAINMENT = 0.6;
-const DUPLICATE_MIN_TOKENS = 8;
+/** Passages shorter than about eight words (six three-word runs) are too short to call copies. */
+const DUPLICATE_MIN_RUNS = 6;
 
 /** One passage is (almost) contained in the other, e.g. an article's summary repeated on a listing page. */
 export function nearDuplicate(a: Set<string>, b: Set<string>, threshold = DUPLICATE_CONTAINMENT): boolean {
   const [small, large] = a.size <= b.size ? [a, b] : [b, a];
-  if (small.size < DUPLICATE_MIN_TOKENS) return false;
+  if (small.size < DUPLICATE_MIN_RUNS) return false;
   let shared = 0;
   for (const t of small) if (large.has(t)) shared++;
   return shared / small.size >= threshold;
@@ -232,7 +233,7 @@ function preferred(next: Copy, kept: Copy[]): boolean {
  */
 export function coversPassage(have: Pick<Candidate, "title" | "heading" | "content">, next: Pick<Candidate, "title" | "heading" | "content">): boolean {
   const n = shingles(next.content);
-  if (n.size < DUPLICATE_MIN_TOKENS) return false;
+  if (n.size < DUPLICATE_MIN_RUNS) return false;
   const h = shingles(have.content);
   let shared = 0;
   for (const t of n) if (h.has(t)) shared++;
