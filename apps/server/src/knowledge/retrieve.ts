@@ -225,10 +225,10 @@ function preferred(next: Copy, kept: Copy[]): boolean {
 }
 
 /**
- * `have` already carries the text of `next` (a passage from another document): nearly all of
- * `next`'s word runs are in it, with the lower bar when `next` is a card for `have`'s page. Directional,
- * so a fuller passage is not dropped because a shorter copy came first. Used to keep follow-up
- * searches from adding a copy of a passage the model already has.
+ * `have` already carries the text of `next` (a passage from another document): every run of words
+ * in `next` is in it, or, when `next` is a card for `have`'s page, most of them (a card adds only
+ * "read more" links and listing labels). Directional and strict, so a passage that adds anything
+ * is kept. Used to keep follow-up searches from adding a copy of a passage the model already has.
  */
 export function coversPassage(have: Pick<Candidate, "title" | "heading" | "content">, next: Pick<Candidate, "title" | "heading" | "content">): boolean {
   const n = shingles(next.content);
@@ -236,7 +236,7 @@ export function coversPassage(have: Pick<Candidate, "title" | "heading" | "conte
   const h = shingles(have.content);
   let shared = 0;
   for (const t of n) if (h.has(t)) shared++;
-  return shared / n.size >= (isCardFor(next, have) ? CARD_CONTAINMENT : DUPLICATE_CONTAINMENT);
+  return isCardFor(next, have) ? shared / n.size >= CARD_CONTAINMENT : shared === n.size;
 }
 
 /** Reorder the best fused candidates with the reranker; on any failure keep the fused order. */

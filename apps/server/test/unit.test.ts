@@ -297,7 +297,7 @@ describe("follow-up knowledge searches", () => {
   });
 
   it("uses the lower bar only for a card naming the other page", () => {
-    // Ten three-word runs each, six shared: 0.6 meets the card bar but not the ordinary one.
+    // Ten three-word runs each, six shared: 0.6 meets the card bar; anything else needs all of them.
     const page = { title: "Pool hours", heading: null, content: "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima" };
     const text = "alpha bravo charlie delta echo foxtrot golf hotel mike november oscar papa";
     expect(coversPassage(page, { title: "Home", heading: "News › Pool hours", content: text })).toBe(true);
@@ -309,5 +309,12 @@ describe("follow-up knowledge searches", () => {
     const reversed = { title: "Parking rules", heading: null, content: "Visitors may park on Via Roma. Residents may not park on Via Roma." };
     expect(coversPassage(rules, reversed)).toBe(false);
     expect(coversPassage(rules, { ...rules, title: "Copy" })).toBe(true);
+  });
+
+  it("keeps a passage from another page that adds even a few words", () => {
+    const notice = { title: "Notice", heading: null, content: "The library is closed on Monday for maintenance of the heating system in the reading room." };
+    const longer = { title: "Library news", heading: null, content: `${notice.content} Loans are extended by one week.` };
+    expect(coversPassage(notice, longer)).toBe(false);
+    expect(coversPassage(longer, notice)).toBe(true);
   });
 });
