@@ -232,6 +232,10 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
     const out = await retrieve(sql, { embeddings: null }, s.log, { tenantId, sourceIds: [src.id], access: ["public"], query: "registry office hours" });
     const copies = out.filter((x) => x.content.includes("Thursday afternoons"));
     expect(copies.map((x) => x.title)).toEqual(["New registry office hours"]);
+    // A fuller mirror that no card names does not displace the named article, whatever the order.
+    await admin("PUT", `/sources/${src.id}/documents`, { title: "Town digest", content: `# Town digest\n\nPublished on 18/11/2026. ${body} Online booking advised. Bring an ID document and the booking code to every appointment.` }, 200);
+    const again = await retrieve(sql, { embeddings: null }, s.log, { tenantId, sourceIds: [src.id], access: ["public"], query: "registry office hours" });
+    expect(again.filter((x) => x.content.includes("Thursday afternoons")).map((x) => x.title)).toEqual(["New registry office hours"]);
     await admin("DELETE", `/sources/${src.id}`, undefined, 204);
   });
 
