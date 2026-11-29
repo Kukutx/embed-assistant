@@ -122,7 +122,7 @@ export async function retrieve(
     // in the best-ranked slot of the copies.
     const dups = picked.flatMap((p, i) => (p.c.document_id !== c.document_id && sameText(p, { c, tokens }) ? [i] : []));
     if (dups.length) {
-      if (dups.some((i) => !preferred({ c, tokens }, picked[i]!))) continue;
+      if (!preferred({ c, tokens }, dups.map((i) => picked[i]!))) continue;
       for (const i of dups) count(picked[i]!.c.document_id, -1);
       for (const i of dups.slice(1).reverse()) picked.splice(i, 1);
       picked[dups[0]!] = { c, tokens };
@@ -177,11 +177,15 @@ function sameText(a: Copy, b: Copy): boolean {
   return nearDuplicate(a.tokens, b.tokens, card ? CARD_CONTAINMENT : DUPLICATE_CONTAINMENT);
 }
 
-/** Of two copies of the same text, `next` replaces `kept` when it is the page the other links to, or fuller. */
-function preferred(next: Copy, kept: Copy): boolean {
-  if (isCardFor(kept.c, next.c)) return true;
-  if (isCardFor(next.c, kept.c)) return false;
-  return next.tokens.size > kept.tokens.size;
+/**
+ * Whether `next` replaces the picked copies of its text: it does when one of them is a card linking
+ * to its page; it does not when it is a card for one of their pages; otherwise only when it is fuller
+ * than all of them.
+ */
+function preferred(next: Copy, kept: Copy[]): boolean {
+  if (kept.some((k) => isCardFor(k.c, next.c))) return true;
+  if (kept.some((k) => isCardFor(next.c, k.c))) return false;
+  return kept.every((k) => next.tokens.size > k.tokens.size);
 }
 
 /** Reorder the best fused candidates with the reranker; on any failure keep the fused order. */
