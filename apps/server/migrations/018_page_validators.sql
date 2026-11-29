@@ -5,8 +5,10 @@ CREATE TABLE IF NOT EXISTS page_validators (
   url           text NOT NULL,
   etag          text,
   last_modified text,
-  -- The document the page was stored as, and the links it held, replayed on 304 Not Modified.
+  -- The document the page was stored as (and the content it stored there), and the links it held,
+  -- replayed on 304 Not Modified while that document still holds that content.
   external_id   text NOT NULL,
+  content_hash  text NOT NULL,
   links         jsonb NOT NULL DEFAULT '[]',
   -- Version of the page reader that produced the document; an older one reads the page again.
   reader        integer NOT NULL,

@@ -42,7 +42,7 @@ export async function upsertDocument(
   deps: IngestDeps,
   source: Pick<SourceRow, "id" | "tenant_id" | "access">,
   doc: DocumentPayload,
-): Promise<{ id: string; changed: boolean }> {
+): Promise<{ id: string; changed: boolean; hash: string }> {
   const { sql } = deps;
   const published = doc.published ?? null;
   const modified = doc.modified ?? null;
@@ -59,7 +59,7 @@ export async function upsertDocument(
     // Guarded by the hash read above: if another upsert stored new content meanwhile, its dates stay.
     await sql`UPDATE documents SET published_at = ${published}, modified_at = ${modified}, updated_at = now()
       WHERE id = ${existing[0].id} AND content_hash = ${hash}`;
-    return { id: existing[0].id, changed: false };
+    return { id: existing[0].id, changed: false, hash };
   }
 
   const chunks = chunkText(doc.content, doc.title);
@@ -100,7 +100,7 @@ export async function upsertDocument(
                 ${toSearchText(`${doc.title} ${c.heading ?? ""} ${c.content}`)}, ${source.access},
                 ${vec ? `[${vec.join(",")}]` : null}::vector, ${vec ? deps.embeddings!.model : null}, ${vec ? vec.length : null})`;
     }
-    return { id: docId, changed: true };
+    return { id: docId, changed: true, hash };
   });
 }
 
@@ -159,7 +159,29 @@ export async function embedStaleChunks(deps: Pick<IngestDeps, "sql" | "log" | "e
 /** A linked page that is gone (404, 410) or private (401, 403) is not part of the public site. */
 const SKIPPABLE_STATUS = new Set([401, 403, 404, 410]);
 
+/**
+ * One sync per source at a time, across workers and processes: a session-level advisory lock on a
+ * reserved connection, held for the whole run. A sync that finds one running leaves it to finish.
+ */
 export async function ingestSource(deps: IngestDeps, tenantId: string, sourceId: string): Promise<void> {
+  const conn = await deps.sql.reserve();
+  try {
+    const [lock] = await conn<{ locked: boolean }[]>`SELECT pg_try_advisory_lock(hashtextextended(${`ingest:${sourceId}`}, 0)) AS locked`;
+    if (!lock?.locked) {
+      deps.log.info({ sourceId }, "ingest: a sync of this source is already running");
+      return;
+    }
+    try {
+      await ingestSourceLocked(deps, tenantId, sourceId);
+    } finally {
+      await conn`SELECT pg_advisory_unlock(hashtextextended(${`ingest:${sourceId}`}, 0))`;
+    }
+  } finally {
+    conn.release();
+  }
+}
+
+async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: string): Promise<void> {
   const source = await getSource(deps.sql, tenantId, sourceId);
   if (!source) return;
   if (source.type === "manual") {
@@ -180,10 +202,15 @@ export async function ingestSource(deps: IngestDeps, tenantId: string, sourceId:
       attempted++;
       try {
         const known = await knownPage(deps.sql, sourceId, url);
-        const res = await safeFetch(url, { ...fetchOpts, maxBytes: 20 * 1024 * 1024, accept: CRAWL_ACCEPT, headers: conditionalHeaders(known) });
-        if (res.status === 304 && known) {
-          seen.add(known.external_id);
-          return known.links;
+        const fetchPage = (headers: Record<string, string>) => safeFetch(url, { ...fetchOpts, maxBytes: 20 * 1024 * 1024, accept: CRAWL_ACCEPT, headers });
+        let res = await fetchPage(conditionalHeaders(known));
+        if (res.status === 304) {
+          // Validators only vouch for the page they came from: a 304 after a redirect elsewhere proves nothing.
+          if (known && res.url === url) {
+            seen.add(known.external_id);
+            return known.links;
+          }
+          res = await fetchPage({});
         }
         if (startUrl && url !== startUrl && SKIPPABLE_STATUS.has(res.status)) {
           skipped++;
@@ -197,13 +224,16 @@ export async function ingestSource(deps: IngestDeps, tenantId: string, sourceId:
         });
         if (!page) return [];
         const externalId = page.canonical ?? res.url;
-        const stored = !page.noindex && page.text.trim().length >= 20;
-        if (stored && !seen.has(externalId)) {
-          await upsertDocument(deps, source, { externalId, title: page.title, url: externalId, content: page.text, published: page.published, modified: page.modified });
+        let storedHash: string | null = null;
+        if (!page.noindex && page.text.trim().length >= 20 && !seen.has(externalId)) {
+          storedHash = (await upsertDocument(deps, source, { externalId, title: page.title, url: externalId, content: page.text, published: page.published, modified: page.modified })).hash;
           seen.add(externalId);
         }
-        await rememberPage(deps.sql, sourceId, url, stored ? externalId : null, page.links ?? [], res.headers);
-        return page.links ?? [];
+        // Validators are kept only for a page that stored its own document, without a redirect, with all its links.
+        const links = page.links ?? [];
+        const reusable = storedHash && res.url === url && links.length <= MAX_REPLAY_LINKS ? { externalId, hash: storedHash } : null;
+        await rememberPage(deps.sql, sourceId, url, reusable, links, res.headers);
+        return links;
       } catch (err) {
         failures++;
         deps.log.warn({ url, err: (err as Error).message }, "ingest: page failed");
@@ -263,6 +293,8 @@ export async function ingestSource(deps: IngestDeps, tenantId: string, sourceId:
  * yields, so re-syncs read every page again instead of trusting 304 Not Modified.
  */
 export const PAGE_READER_VERSION = 2;
+/** Pages with more links than this are always fetched in full, so a 304 never replays a cut list. */
+const MAX_REPLAY_LINKS = 2000;
 
 interface KnownPage {
   etag: string | null;
@@ -271,12 +303,16 @@ interface KnownPage {
   links: string[];
 }
 
-/** The validators of a page stored by the current reader, if its document still exists. */
+/**
+ * The validators of a page stored by the current reader, while its document still holds the content
+ * this page stored (another page or a push may have replaced it since).
+ */
 async function knownPage(sql: Sql, sourceId: string, url: string): Promise<KnownPage | null> {
   const [row] = await sql<KnownPage[]>`
     SELECT v.etag, v.last_modified, v.external_id, v.links FROM page_validators v
     WHERE v.source_id = ${sourceId} AND v.url = ${url} AND v.reader = ${PAGE_READER_VERSION}
-      AND EXISTS (SELECT 1 FROM documents d WHERE d.source_id = v.source_id AND d.external_id = v.external_id)`;
+      AND EXISTS (SELECT 1 FROM documents d WHERE d.source_id = v.source_id AND d.external_id = v.external_id
+                    AND d.content_hash = v.content_hash)`;
   return row ?? null;
 }
 
@@ -287,19 +323,27 @@ export function conditionalHeaders(known: Pick<KnownPage, "etag" | "last_modifie
   return h;
 }
 
-/** Keep a stored page's validators for the next sync; forget pages without them or not stored. */
-async function rememberPage(sql: Sql, sourceId: string, url: string, externalId: string | null, links: string[], headers: Record<string, string>): Promise<void> {
+/** Keep a page's validators for the next sync, bound to the document content it stored; otherwise forget them. */
+async function rememberPage(
+  sql: Sql,
+  sourceId: string,
+  url: string,
+  stored: { externalId: string; hash: string } | null,
+  links: string[],
+  headers: Record<string, string>,
+): Promise<void> {
   const etag = headers["etag"] ?? null;
   const lastModified = headers["last-modified"] ?? null;
-  if (!externalId || (!etag && !lastModified)) {
+  if (!stored || (!etag && !lastModified)) {
     await sql`DELETE FROM page_validators WHERE source_id = ${sourceId} AND url = ${url}`;
     return;
   }
   await sql`
-    INSERT INTO page_validators (source_id, url, etag, last_modified, external_id, links, reader)
-    VALUES (${sourceId}, ${url}, ${etag}, ${lastModified}, ${externalId}, ${sql.json(links.slice(0, 2000))}, ${PAGE_READER_VERSION})
+    INSERT INTO page_validators (source_id, url, etag, last_modified, external_id, content_hash, links, reader)
+    VALUES (${sourceId}, ${url}, ${etag}, ${lastModified}, ${stored.externalId}, ${stored.hash}, ${sql.json(links)}, ${PAGE_READER_VERSION})
     ON CONFLICT (source_id, url) DO UPDATE SET etag = EXCLUDED.etag, last_modified = EXCLUDED.last_modified,
-      external_id = EXCLUDED.external_id, links = EXCLUDED.links, reader = EXCLUDED.reader, updated_at = now()`;
+      external_id = EXCLUDED.external_id, content_hash = EXCLUDED.content_hash, links = EXCLUDED.links,
+      reader = EXCLUDED.reader, updated_at = now()`;
 }
 
 async function collectSitemapUrls(

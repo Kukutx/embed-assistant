@@ -304,6 +304,13 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
     await sql`UPDATE page_validators SET reader = reader - 1 WHERE source_id = ${src.id}`;
     await ingestSource(s.ingest, tenantId, src.id);
     expect([fullDeep, notModified]).toEqual([2, 1]);
+    // ...and so is a page whose document no longer holds what that page stored.
+    await sql`UPDATE documents SET content_hash = 'replaced' WHERE source_id = ${src.id} AND title = 'Deep page'`;
+    await ingestSource(s.ingest, tenantId, src.id);
+    expect([fullDeep, notModified]).toEqual([3, 1]);
+    // Two syncs of one source at once: the second leaves it to the first.
+    await Promise.all([ingestSource(s.ingest, tenantId, src.id), ingestSource(s.ingest, tenantId, src.id)]);
+    expect([fullDeep, notModified]).toEqual([3, 2]);
   });
 
   it("embeds unchanged documents again when an embedding model is added or changed", async () => {
