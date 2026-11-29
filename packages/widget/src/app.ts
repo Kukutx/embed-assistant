@@ -6,7 +6,7 @@ import type { Citation, ClientToolDef, ConversationEvent, Message, PageContext, 
 import { ApiError, Client } from "./client.js";
 import { stringsFor, type Strings } from "./i18n.js";
 import { citationNumbers, plainText, renderMarkdown, safeUrl } from "./markdown.js";
-import { ATTACHMENT_MAX_BYTES, ATTACHMENT_MEDIA_TYPES, ATTACHMENTS_PER_MESSAGE, contrastText, DEFAULT_ACCENT, lookIcon, renderLauncher, resolveLook, type AppHandle, type MountContext, type PageContextInput, type UserTokenProvider } from "./shared.js";
+import { ATTACHMENT_MAX_BYTES, ATTACHMENT_MEDIA_TYPES, ATTACHMENTS_PER_MESSAGE, contrastText, DEFAULT_ACCENT, lookIcon, renderLauncher, resolveLook, safeImageUrl, type AppHandle, type MountContext, type PageContextInput, type UserTokenProvider } from "./shared.js";
 import { STYLES } from "./styles.js";
 
 // ------------------------------------------------------------------ speech
@@ -458,8 +458,9 @@ class App {
     this.panel.style.setProperty("--ea-radius", `${cfg?.theme.radius ?? 16}px`);
     this.titleText.textContent = cfg?.assistant.name ?? "";
     const look = resolveLook(o, cfg?.theme);
-    this.avatar.classList.toggle("ea-avatar-img", Boolean(look.iconUrl));
-    this.avatar.replaceChildren(lookIcon(look, look.iconUrl ? 28 : 18));
+    const ownImage = safeImageUrl(look.iconUrl) !== null;
+    this.avatar.classList.toggle("ea-avatar-img", ownImage);
+    this.avatar.replaceChildren(lookIcon(look, ownImage ? 28 : 18));
     this.syncLauncher();
     this.disclaimer.textContent = cfg?.assistant.disclaimer ?? "";
     this.disclaimer.hidden = !cfg?.assistant.disclaimer;

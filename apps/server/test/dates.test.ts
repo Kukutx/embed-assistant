@@ -18,6 +18,13 @@ describe("dates the model can reason with", () => {
     // A modified date equal to the published one adds nothing.
     expect(ld).toMatchObject({ published: "2026-11-18", modified: null });
 
+    // A site-wide WebSite date must not make an old article look fresh.
+    const graph = extractPage(
+      `<html><head><script type="application/ld+json">{"@graph":[{"@type":"WebSite","dateModified":"2026-11-28"},{"@type":["NewsArticle"],"datePublished":"2020-03-01"}]}</script></head><body><p>Old news</p></body></html>`,
+      "https://example.com/news/3",
+    );
+    expect(graph).toMatchObject({ published: "2020-03-01", modified: null });
+
     const none = extractPage(`<html><head><meta name="date" content="yesterday"></head><body><p>Hello</p></body></html>`, "https://example.com/");
     expect(none).toMatchObject({ published: null, modified: null });
   });
@@ -25,6 +32,9 @@ describe("dates the model can reason with", () => {
   it("accepts only real ISO dates", () => {
     expect(normalizeDate("2026-02-30")).toBeNull();
     expect(normalizeDate("20/11/2026")).toBeNull();
+    expect(normalizeDate("2026-11-20T99:75:00+25:99")).toBeNull();
+    expect(normalizeDate("2026-11-20T09:30:00+15:00")).toBeNull();
+    expect(normalizeDate("2026-11-20T09:30:00-0530")).toBe("2026-11-20T09:30:00-05:30");
     expect(normalizeDate("2026-11-20 09:30")).toBe("2026-11-20T09:30:00");
     expect(normalizeDate(" 2026-11-20T09:30:15.123Z ")).toBe("2026-11-20T09:30:15Z");
   });

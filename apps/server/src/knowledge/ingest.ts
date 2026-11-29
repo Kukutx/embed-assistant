@@ -56,7 +56,9 @@ export async function upsertDocument(
         SELECT 1 FROM chunks c WHERE c.document_id = documents.id AND c.embedding_model IS DISTINCT FROM ${model}::text)) AS stale
     FROM documents WHERE source_id = ${source.id} AND external_id = ${doc.externalId}`;
   if (existing[0]?.content_hash === hash && !existing[0].stale) {
-    await sql`UPDATE documents SET published_at = ${published}, modified_at = ${modified}, updated_at = now() WHERE id = ${existing[0].id}`;
+    // Guarded by the hash read above: if another upsert stored new content meanwhile, its dates stay.
+    await sql`UPDATE documents SET published_at = ${published}, modified_at = ${modified}, updated_at = now()
+      WHERE id = ${existing[0].id} AND content_hash = ${hash}`;
     return { id: existing[0].id, changed: false };
   }
 
