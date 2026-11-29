@@ -297,10 +297,17 @@ describe("follow-up knowledge searches", () => {
   });
 
   it("uses the lower bar only for a card naming the other page", () => {
-    // Ten words each, six shared: 0.6 meets the card bar but not the ordinary one.
-    const page = { title: "Pool hours", heading: null, content: "alpha bravo charlie delta echo foxtrot golf hotel india juliet" };
-    const text = "alpha bravo charlie delta echo foxtrot kilo lima mike november";
+    // Ten three-word runs each, six shared: 0.6 meets the card bar but not the ordinary one.
+    const page = { title: "Pool hours", heading: null, content: "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima" };
+    const text = "alpha bravo charlie delta echo foxtrot golf hotel mike november oscar papa";
     expect(coversPassage(page, { title: "Home", heading: "News › Pool hours", content: text })).toBe(true);
     expect(coversPassage(page, { title: "Home", heading: "News › Gym hours", content: text })).toBe(false);
+  });
+
+  it("keeps a passage with the same words in a different order", () => {
+    const rules = { title: "Parking", heading: null, content: "Residents may park on Via Roma. Visitors may not park on Via Roma." };
+    const reversed = { title: "Parking rules", heading: null, content: "Visitors may park on Via Roma. Residents may not park on Via Roma." };
+    expect(coversPassage(rules, reversed)).toBe(false);
+    expect(coversPassage(rules, { ...rules, title: "Copy" })).toBe(true);
   });
 });

@@ -117,7 +117,7 @@ export async function retrieve(
   // Candidates past the limit are still read: a fuller copy of a picked passage can replace it.
   for (const c of ranked) {
     if ((perDoc.get(c.document_id) ?? 0) >= 2) continue;
-    const tokens = new Set(searchTokens(c.content));
+    const tokens = shingles(c.content);
     // The same text often appears on several pages (a listing or home page repeats an article's
     // summary). Keep one copy: the page the copy links to if there is one, else the fuller passage,
     // in the best-ranked slot of the copies.
@@ -147,7 +147,19 @@ export async function retrieve(
   }));
 }
 
-/** Share of the smaller passage's words found in the other one above which two passages count as the same text. */
+/**
+ * Runs of three consecutive words. Comparing runs rather than single words keeps word order, so two
+ * passages with the same words in a different arrangement ("residents may park, visitors may not"
+ * and the reverse) do not count as the same text, while verbatim copies still match.
+ */
+export function shingles(text: string): Set<string> {
+  const t = searchTokens(text);
+  const out = new Set<string>();
+  for (let i = 0; i + 2 < t.length; i++) out.add(`${t[i]} ${t[i + 1]} ${t[i + 2]}`);
+  return out;
+}
+
+/** Share of the smaller passage's word runs found in the other one above which two passages count as the same text. */
 const DUPLICATE_CONTAINMENT = 0.8;
 /** Lower bar when one passage sits under a heading naming the other's page: a card linking to its article. */
 const CARD_CONTAINMENT = 0.6;
@@ -214,14 +226,14 @@ function preferred(next: Copy, kept: Copy[]): boolean {
 
 /**
  * `have` already carries the text of `next` (a passage from another document): nearly all of
- * `next`'s words are in it, with the lower bar when `next` is a card for `have`'s page. Directional,
+ * `next`'s word runs are in it, with the lower bar when `next` is a card for `have`'s page. Directional,
  * so a fuller passage is not dropped because a shorter copy came first. Used to keep follow-up
  * searches from adding a copy of a passage the model already has.
  */
 export function coversPassage(have: Pick<Candidate, "title" | "heading" | "content">, next: Pick<Candidate, "title" | "heading" | "content">): boolean {
-  const n = new Set(searchTokens(next.content));
+  const n = shingles(next.content);
   if (n.size < DUPLICATE_MIN_TOKENS) return false;
-  const h = new Set(searchTokens(have.content));
+  const h = shingles(have.content);
   let shared = 0;
   for (const t of n) if (h.has(t)) shared++;
   return shared / n.size >= (isCardFor(next, have) ? CARD_CONTAINMENT : DUPLICATE_CONTAINMENT);
