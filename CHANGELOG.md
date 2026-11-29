@@ -9,7 +9,7 @@ All notable changes are documented here. The project follows [Semantic Versionin
 - **Start screen with a notice and links**: each widget can show a notice at the top of the start screen (a service outage, holiday opening hours), with an optional link, and up to six link cards with a short description (help center, status page, contact form). Set them in the console under the widget (one row per link), or as `theme.notice`, `theme.noticeUrl` and `theme.links` in the API. Only complete http(s) addresses are accepted, and long text wraps inside its card. The start screen now opens at the top, and the composer is rounder.
 - **Steps in the visitor's language**: built-in steps such as "Searching the knowledge base" are shown in the widget's language (8 languages) instead of always in English.
 - **Lighter re-syncs**: website, sitemap and llms.txt re-syncs send each page's `ETag` and `Last-Modified` back to the site. Pages the site reports as unchanged (304 Not Modified) are kept as they are, without downloading or reading them again, which saves bandwidth and load on large sites. Pages are read in full again whenever the page reader changes.
-- **One sync per source**: a sync claims its source with a short lease it renews while it runs, so two workers never sync the same source at once and a crashed worker does not block the next sync. No database connection is held for the run.
+- **One sync per source**: a sync claims its source with a short lease it renews while it runs, so two workers never sync the same source at once and a crashed worker does not block the next sync. Each write checks the lease in its own transaction, so a sync that lost its lease stops instead of overwriting the new one. No database connection is held for the run.
 
 ## 1.0.26
 

@@ -110,6 +110,8 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
 
   let fullDeep = 0;
   let notModified = 0;
+  /** Runs before /help/faq answers (to act while a sync is under way). */
+  let beforeFaq: (() => Promise<unknown>) | null = null;
   const admin = async (method: string, path: string, body?: unknown, status?: number) => {
     const r = await app.request(`/v1/admin${path}`, {
       method,
@@ -140,6 +142,11 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
         send("text/html", `<!doctype html><html><head><title>${title} | Example Help</title>${head}</head><body><nav><a href="/help/">Help</a> <a href="/blog/">Blog</a></nav><main><h1>${title}</h1>${body}</main></body></html>`);
       if (rq.url === "/robots.txt") return send("text/plain", "User-agent: *\nDisallow: /help/private\n");
       if (rq.url === "/help/") return page("Help center", `<p>Start here for questions about orders.</p><a href="faq?utm_source=nav">FAQ</a> <a href="/help/hidden">Hidden</a> <a href="/help/private">Private</a> <a href="/help/nofollow-target" rel="nofollow">x</a> <a href="/help/logo.png">logo</a>`);
+      if (rq.url === "/help/faq" && beforeFaq) {
+        const hook = beforeFaq;
+        beforeFaq = null;
+        return void hook().then(() => rs.writeHead(200, { "content-type": "text/html" }).end(`<!doctype html><html><head><title>FAQ | Example Help</title></head><body><main><h1>FAQ</h1><p>Orders ship within two working days from our warehouse.</p></main></body></html>`));
+      }
       if (rq.url === "/help/faq") return page("FAQ", `<p>Orders ship within two working days from our warehouse.</p><a href="/help/deep#a">Deep</a> <a href="/help/gone">Gone</a> <a href="/help/members">Members</a>`);
       if (rq.url === "/help/gone") return void rs.writeHead(404).end("not found");
       if (rq.url === "/help/members") return void rs.writeHead(403).end("sign in");
@@ -327,6 +334,18 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
       await single.end();
     }
     expect([fullDeep, notModified]).toEqual([3, 4]);
+    // Another worker takes the source over mid-run: this sync's next write is refused, it stops,
+    // and it leaves the source status to the new owner.
+    await sql`UPDATE documents SET content_hash = 'stale' WHERE source_id = ${src.id} AND title = 'FAQ'`;
+    beforeFaq = () => sql`UPDATE source_sync_leases SET holder = 'other' WHERE source_id = ${src.id}`;
+    await ingestSource(s.ingest, tenantId, src.id);
+    const [faq] = await sql<{ content_hash: string }[]>`SELECT content_hash FROM documents WHERE source_id = ${src.id} AND title = 'FAQ'`;
+    expect(faq?.content_hash).toBe("stale");
+    expect((await admin("GET", `/sources/${src.id}`)).status).toBe("running");
+    expect(await sql`SELECT holder FROM source_sync_leases WHERE source_id = ${src.id}`).toEqual([{ holder: "other" }]);
+    await sql`DELETE FROM source_sync_leases WHERE source_id = ${src.id}`;
+    await ingestSource(s.ingest, tenantId, src.id);
+    expect((await admin("GET", `/sources/${src.id}`)).status).toBe("succeeded");
   });
 
   it("embeds unchanged documents again when an embedding model is added or changed", async () => {

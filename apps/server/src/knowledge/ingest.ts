@@ -39,10 +39,17 @@ const indexedDims = new Set<number>();
  * Insert or replace one document and its chunks. Unchanged content (same hash)
  * is a no-op, so re-crawls are cheap. Returns the document id.
  */
+/**
+ * Runs first inside a write transaction. A sync passes one that fails unless it still holds its
+ * source's lease, and that holds the lease row until commit, so no other sync takes over mid-write.
+ */
+export type WriteFence = (tx: import("postgres").TransactionSql<{}>) => Promise<void>;
+
 export async function upsertDocument(
   deps: IngestDeps,
   source: Pick<SourceRow, "id" | "tenant_id" | "access">,
   doc: DocumentPayload,
+  fence?: WriteFence,
 ): Promise<{ id: string; changed: boolean; hash: string }> {
   const { sql } = deps;
   const published = doc.published ?? null;
@@ -76,6 +83,7 @@ export async function upsertDocument(
   await ensureVectorIndex(sql, vectors?.[0]?.length ?? null);
 
   return sql.begin(async (tx) => {
+    await fence?.(tx);
     let id = existing[0]?.id;
     if (id) {
       await tx`UPDATE documents SET title = ${doc.title}, url = ${doc.url}, published_at = ${published}, modified_at = ${modified},
@@ -156,7 +164,6 @@ export async function embedStaleChunks(deps: Pick<IngestDeps, "sql" | "log" | "e
   return done;
 }
 
-/** Crawl a url, sitemap (or llms.txt) or website source. Documents not seen in a successful crawl are removed. */
 /** A linked page that is gone (404, 410) or private (401, 403) is not part of the public site. */
 const SKIPPABLE_STATUS = new Set([401, 403, 404, 410]);
 
@@ -167,7 +174,16 @@ const SYNC_LEASE_RENEW_MS = 60_000;
 /** Thrown when a sync could not renew its lease and another one may have taken the source over. */
 class SyncLeaseLost extends Error {}
 
+interface LeaseGuard {
+  /** Throws once the lease is known to be lost (cheap, no query). */
+  check: () => void;
+  /** Write fence: the lease is checked and held inside the transaction that writes. */
+  fence: WriteFence;
+}
+
 /**
+ * Crawl a url, sitemap (or llms.txt) or website source. Documents not seen in a successful crawl are removed.
+ *
  * One sync per source at a time, across workers and processes. A sync claims its source with a lease
  * row and renews it while it runs, so no database connection is held for the whole run (a pool of one
  * connection keeps working). A sync that finds a live lease leaves the running one to finish.
@@ -196,17 +212,28 @@ export async function ingestSource(deps: IngestDeps, tenantId: string, sourceId:
     );
   }, SYNC_LEASE_RENEW_MS);
   renew.unref?.();
+  const lostError = () => new SyncLeaseLost("the sync lease lapsed; another sync may own this source now");
+  const guard: LeaseGuard = {
+    check: () => {
+      if (lease.lost) throw lostError();
+    },
+    fence: async (tx) => {
+      const [row] = await tx`SELECT 1 AS held FROM source_sync_leases WHERE source_id = ${sourceId} AND holder = ${holder} FOR SHARE`;
+      if (!row) {
+        lease.lost = true;
+        throw lostError();
+      }
+    },
+  };
   try {
-    await ingestSourceLocked(deps, tenantId, sourceId, () => {
-      if (lease.lost) throw new SyncLeaseLost("the sync lease lapsed; another sync may own this source now");
-    });
+    await ingestSourceLocked(deps, tenantId, sourceId, guard);
   } finally {
     clearInterval(renew);
     await deps.sql`DELETE FROM source_sync_leases WHERE source_id = ${sourceId} AND holder = ${holder}`.catch(() => {});
   }
 }
 
-async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: string, checkLease: () => void): Promise<void> {
+async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: string, lease: LeaseGuard): Promise<void> {
   const source = await getSource(deps.sql, tenantId, sourceId);
   if (!source) return;
   if (source.type === "manual") {
@@ -224,7 +251,7 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
     const startUrl = source.type === "website" ? normalizeUrl(source.url!) : null;
     /** Fetch, extract and store one page; returns its links (for website crawls). */
     const visit = async (url: string): Promise<string[]> => {
-      checkLease(); // outside the per-page catch: a lost lease ends the run, it is not a page failure
+      lease.check(); // outside the per-page catch: a lost lease ends the run, it is not a page failure
       attempted++;
       try {
         const known = await knownPage(deps.sql, sourceId, url);
@@ -252,7 +279,7 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
         const externalId = page.canonical ?? res.url;
         let storedHash: string | null = null;
         if (!page.noindex && page.text.trim().length >= 20 && !seen.has(externalId)) {
-          storedHash = (await upsertDocument(deps, source, { externalId, title: page.title, url: externalId, content: page.text, published: page.published, modified: page.modified })).hash;
+          storedHash = (await upsertDocument(deps, source, { externalId, title: page.title, url: externalId, content: page.text, published: page.published, modified: page.modified }, lease.fence)).hash;
           seen.add(externalId);
         }
         // Validators are kept only for a page that stored its own document, without a redirect, with all its links.
@@ -261,6 +288,7 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
         await rememberPage(deps.sql, sourceId, url, reusable, links, res.headers);
         return links;
       } catch (err) {
+        if (err instanceof SyncLeaseLost) throw err;
         failures++;
         deps.log.warn({ url, err: (err as Error).message }, "ingest: page failed");
         return [];
@@ -298,12 +326,16 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
       await Promise.all(Array.from({ length: 4 }, worker));
     }
 
+    lease.check(); // a lapsed lease ends the run before pruning or reporting
     if (seen.size === 0) throw new Error(`no pages could be ingested (${failures} failed)`);
     // Only prune when most pages succeeded, so a flaky crawl doesn't wipe the index.
     // Many sign-in walls at once look like a blocked crawler rather than private pages: keep the index then.
     if (failures <= attempted * 0.2 && skipped <= attempted * 0.5) {
-      await deps.sql`DELETE FROM documents WHERE source_id = ${sourceId} AND NOT (external_id = ANY(${[...seen]}))`;
-      await deps.sql`DELETE FROM page_validators WHERE source_id = ${sourceId} AND NOT (external_id = ANY(${[...seen]}))`;
+      await deps.sql.begin(async (tx) => {
+        await lease.fence(tx);
+        await tx`DELETE FROM documents WHERE source_id = ${sourceId} AND NOT (external_id = ANY(${[...seen]}))`;
+        await tx`DELETE FROM page_validators WHERE source_id = ${sourceId} AND NOT (external_id = ANY(${[...seen]}))`;
+      });
     }
     await setSourceStatus(deps.sql, tenantId, sourceId, "succeeded", failures ? `${failures} page(s) failed` : null);
     await emitWebhook(deps.sql, tenantId, "source.synced", { sourceId, status: "succeeded", pages: seen.size, failures, skipped }).catch(() => {});
