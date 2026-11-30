@@ -1337,6 +1337,9 @@ async function documentsDialog(s) {
 
 // ------------------------------------------------------------------ verified answers
 const firstLine = (text) => text.split("\n")[0].trim();
+/** One question line as the server stores it (a leading "#" would make it a heading), and the key two wordings match on. */
+const questionText = (line) => line.trim().replace(/^#+\s*/, "");
+const questionKey = (line) => questionText(line).toLowerCase().replace(/\s+/g, " ");
 /** An assistant reply as a starting point for a verified answer: without its [n] citation marks. */
 const withoutCitations = (text) => text.replace(/ ?\[\d{1,2}\]/g, "").trim();
 
@@ -1420,6 +1423,7 @@ async function answersDialog(s) {
     const file = fileInput.files[0];
     fileInput.value = "";
     if (!file) return;
+    let saved = 0;
     try {
       const pairs = answerRows(parseDelimited(await file.text()));
       if (!pairs.length) throw new Error(tx("No rows with a question and an answer were found."));
@@ -1428,12 +1432,13 @@ async function answersDialog(s) {
       for (let i = 0; i < pairs.length; i += 1000) {
         const r = await api("POST", `/sources/${s.id}/answers/import`, { items: pairs.slice(i, i + 1000) });
         for (const k of Object.keys(total)) total[k] += r[k];
+        saved = i + 1000;
       }
       importOut.replaceChildren(notice(tx("Imported: {0} new, {1} updated, {2} unchanged.", total.created, total.updated, total.unchanged)));
       await load();
     } catch (err) {
-      // Batches before the failed one are saved: show them.
-      importOut.replaceChildren(notice(errorText(err), true));
+      // Batches before the failed one are saved: say so, and show them.
+      importOut.replaceChildren(notice(saved ? `${errorText(err)} ${tx("The first {0} rows were saved before the error.", saved)}` : errorText(err), true));
       await load().catch(() => {});
     }
   });
@@ -1513,6 +1518,8 @@ async function verifyAnswerDialog({ question, answer = "", assistantId = null })
   // Assistants that should use the answer: the ones already reading the source, plus this
   // conversation's assistant (or every assistant, for a new source with no conversation behind it).
   const useIn = assistantsList.map((a) => ({ a, box: h("input", { type: "checkbox", value: a.id }) }));
+  /** The answer saved by an earlier try of this dialog, so trying again after a later step failed updates it. */
+  let savedAnswer = null;
   const syncUse = () => {
     for (const { a, box } of useIn) {
       const reads = pick.value && a.sourceIds.includes(pick.value);
@@ -1544,11 +1551,17 @@ async function verifyAnswerDialog({ question, answer = "", assistantId = null })
               pick.value = created.id;
             }
             const sourceId = pick.value;
-            // A question the source already answers (in any of its wordings) gets its answer replaced, not a second one.
-            const norm = (q) => q.trim().toLowerCase().replace(/\s+/g, " ");
-            const asked = norm(firstLine(question));
-            const existing = (await api("GET", `/sources/${sourceId}/answers`)).find((x) => x.question.split("\n").some((l) => norm(l) === asked));
-            const saved = await api("PUT", `/sources/${sourceId}/answers`, { ...(existing ? { id: existing.id, question: mergeLines(existing.question, question) } : { question }), answer });
+            // A question the source already answers (in any of its wordings) gets its answer replaced, not a second one;
+            // after a failed later step, trying again updates the answer saved the first time.
+            const asked = questionKey(firstLine(question));
+            const existing =
+              savedAnswer?.sourceId === sourceId
+                ? savedAnswer
+                : (await api("GET", `/sources/${sourceId}/answers`)).find((x) => x.question.split("\n").some((l) => questionKey(l) === asked));
+            const merged = existing ? mergeLines(existing.question, question) : question;
+            if (merged.length > 2000) throw new Error(tx("The question lines are too long together ({0} of 2000 characters): remove some.", merged.length));
+            const saved = await api("PUT", `/sources/${sourceId}/answers`, { ...(existing ? { id: existing.id } : {}), question: merged, answer });
+            savedAnswer = saved;
             for (const { a, box } of useIn) {
               if (box.checked && !a.sourceIds.includes(sourceId)) {
                 // Added on the server, so changes others made to the assistant meanwhile stay.
@@ -1584,8 +1597,8 @@ function mergeLines(a, b) {
   const seen = new Set();
   return `${a}\n${b}`
     .split("\n")
-    .map((l) => l.trim())
-    .filter((l) => l && !seen.has(l.toLowerCase()) && seen.add(l.toLowerCase()))
+    .map(questionText)
+    .filter((l) => l && !seen.has(questionKey(l)) && seen.add(questionKey(l)))
     .join("\n");
 }
 

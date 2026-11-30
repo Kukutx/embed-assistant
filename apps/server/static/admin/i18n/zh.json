@@ -655,5 +655,7 @@
 "Correct this answer": "改正这个回答",
 "Save the right answer as a verified answer: assistants will follow it next time.": "把正确答案存为核定答案，助手下次会照此回答。",
 "Write the answer": "补写答案",
-"Questions with the answer your team checked. When a visitor's question matches one of them, assistants that read this source answer from it and follow it over other sources. Add other ways people ask as extra lines of the question; with an embedding model, differently worded questions match too.": "由团队核对过答案的问题。访客的问题与其中一个匹配时，使用这个来源的助手会按这里的答案回答，并优先于其他来源。把其他问法写成问题的额外行；配置了向量模型时，措辞不同的问题也能匹配。"
+"Questions with the answer your team checked. When a visitor's question matches one of them, assistants that read this source answer from it and follow it over other sources. Add other ways people ask as extra lines of the question; with an embedding model, differently worded questions match too.": "由团队核对过答案的问题。访客的问题与其中一个匹配时，使用这个来源的助手会按这里的答案回答，并优先于其他来源。把其他问法写成问题的额外行；配置了向量模型时，措辞不同的问题也能匹配。",
+"The first {0} rows were saved before the error.": "出错前已保存前 {0} 行。",
+"The question lines are too long together ({0} of 2000 characters): remove some.": "问题各行加起来太长（{0}/2000 个字符），请删掉一些。"
 }
