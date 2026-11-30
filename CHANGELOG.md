@@ -2,6 +2,14 @@
 
 All notable changes are documented here. The project follows [Semantic Versioning](https://semver.org/); the `/v1` HTTP protocol is backward compatible across 1.x.
 
+## 1.0.36
+
+- **Admin console code split into modules**: the console is still plain JavaScript with no build step, but instead of one 3,800-line file it is now a small shell and router (`admin.js`), shared code in `lib/` (language, DOM and API helpers, sign-in, navigation, the list of pages) and one file per page in `views/`. A new page is a file in `views/` plus one line in `lib/pages.js`.
+- **Browser tests**: `pnpm e2e` starts a fresh server and database (first-run seed, no model provider) and drives the console in Chromium with Playwright: signing in and a refused key, every page in the menu, the *Try it* preview, adding knowledge, switching language, signing out, and the menu drawer on a phone. Any script error in the browser fails the test. CI runs them on every pull request.
+- **Lint**: `pnpm lint` checks the console, scripts and tests with ESLint; CI runs it. TypeScript stays checked by `tsc` in strict mode.
+- Fix: signing in with a wrong admin key now says so; before, the error went to a form that had already been replaced and the page showed nothing.
+- The console has a favicon.
+
 ## 1.0.35
 
 - **Overview with outcomes**: the console opens on the results of the last 7, 30 or 90 days next to the period before: conversations, the share resolved by the assistant, conversations handed to a person, questions without an answer and helpful ratings, each with its change (green or red by whether the change is good, not by direction). A daily chart shows conversations with resolved and handed-off counts on hover, and *Needs attention* lists visitors waiting for a person, knowledge gaps, unhelpful and failed answers, sources whose last sync failed and unreachable MCP servers, each linking to where it is fixed. Token use, response times and model aliases are folded under *Usage and performance*.

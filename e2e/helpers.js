@@ -1,0 +1,42 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { expect, test as base } from "@playwright/test";
+
+const adminKey = () => readFileSync(join(import.meta.dirname, ".admin-key"), "utf8").trim();
+
+/**
+ * A page that fails the test on any uncaught script error or console error, so a broken module
+ * import or a runtime error in a page shows up even when the page still looks fine.
+ */
+export const test = base.extend({
+  page: async ({ page }, use) => {
+    const errors = [];
+    page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
+    page.on("console", (msg) => msg.type() === "error" && errors.push(`console: ${msg.text()} ${msg.location().url}`));
+    await use(page);
+    expect(errors, "script errors in the console").toEqual([]);
+  },
+});
+export { expect };
+
+/** Opens the console in English and signs in with the admin key the seed printed. */
+export async function signIn(page, { lang = "en" } = {}) {
+  await page.addInitScript((l) => {
+    if (!localStorage.getItem("embed-assistant-admin-lang")) localStorage.setItem("embed-assistant-admin-lang", l);
+  }, lang);
+  await page.goto("/admin/");
+  await page.locator('input[type="password"]').fill(adminKey());
+  await page.locator('form button[type="submit"]').last().click();
+  await expect(title(page)).toBeVisible();
+}
+
+/** The heading of the page on screen (the next page is built off screen while it loads). */
+export const title = (page) => page.locator("section.page:not(.pending) #page-title");
+
+/** Opens a page from the menu and waits until its content has loaded. */
+export async function openPage(page, view) {
+  await page.locator(`.nav [data-view="${view}"]`).click();
+  await expect(page).toHaveURL(new RegExp(`#/${view}`));
+  await expect(page.locator("section.page:not(.pending) .loading")).toHaveCount(0);
+  await expect(page.locator("section.page[aria-busy]")).toHaveCount(0);
+}

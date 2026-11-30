@@ -8,4 +8,5 @@ coverage/
 .DS_Store
 playwright-report/
 test-results/
+e2e/.admin-key
 .pgdata/
