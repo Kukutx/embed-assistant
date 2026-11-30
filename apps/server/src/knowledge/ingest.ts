@@ -297,7 +297,7 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
           deps.log.info({ url, status: res.status }, "ingest: linked page skipped");
           return [];
         }
-        if (res.status >= 400) throw new PageFailure(`HTTP ${res.status}`, res.status === 404 || res.status === 410);
+        if (res.status >= 400) throw new PageFailure(`HTTP ${res.status}`, SKIPPABLE_STATUS.has(res.status));
         const page = await extractDocument(res.bytes, { contentType: res.contentType, name: res.url, baseUrl: res.url }).catch((err) => {
           if (err instanceof UnsupportedDocumentError) return null;
           throw err;
@@ -319,7 +319,7 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
         failures++;
         deps.log.warn({ url, err: (err as Error).message }, "ingest: page failed");
         // A page that could not be read this time (a timeout, a busy reader, a server error) keeps
-        // what it had: only a page that is gone loses its document.
+        // what it had: only a page that is gone, or now asks for a sign-in, loses its document.
         if (!(err instanceof PageFailure && err.gone)) {
           kept.add(url);
           for (const id of await storedIds(deps.sql, sourceId, url).catch(() => [])) kept.add(id);
@@ -409,7 +409,7 @@ interface KnownPage {
  * The validators of a page stored by the current reader, while its document still holds the content
  * this page stored (another page or a push may have replaced it since).
  */
-/** A page fetch that failed; `gone` (404, 410) means the page no longer exists. */
+/** A page fetch that failed; `gone` (404, 410, or now behind a sign-in: 401, 403) means its old copy must go. */
 class PageFailure extends Error {
   constructor(
     message: string,
@@ -419,9 +419,14 @@ class PageFailure extends Error {
   }
 }
 
-/** The documents a url stored in earlier crawls, whatever reader version stored them. */
+/**
+ * The documents a url stored in earlier crawls: by the document's own url (validators are kept
+ * only for some pages), and through its validators (a redirect or canonical url stored it elsewhere).
+ */
 async function storedIds(sql: Sql, sourceId: string, url: string): Promise<string[]> {
-  const rows = await sql<{ external_id: string }[]>`SELECT external_id FROM page_validators WHERE source_id = ${sourceId} AND url = ${url}`;
+  const rows = await sql<{ external_id: string }[]>`
+    SELECT external_id FROM documents WHERE source_id = ${sourceId} AND url = ${url}
+    UNION SELECT external_id FROM page_validators WHERE source_id = ${sourceId} AND url = ${url}`;
   return rows.map((r) => r.external_id);
 }
 

@@ -1633,6 +1633,7 @@ class App {
 
   private async send(text: string, isRetry = false, images: PendingFile[] = []): Promise<void> {
     if (this.running) return;
+    this.loadSeq++; // a restore still under way would replace what the visitor is now writing
     if (this.view !== "chat") this.renderChat();
     const content = text.slice(0, 4000);
     if (this.mode === "human" && this.conversationId) return this.sendToPerson(content);
