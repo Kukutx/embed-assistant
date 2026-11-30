@@ -43,7 +43,7 @@ export function sniffImage(b: Uint8Array): MediaType | null {
  */
 export async function readFileText(
   data: Uint8Array,
-  o: { name: string | null; contentType: string },
+  o: { name: string | null; contentType: string; signal?: AbortSignal },
 ): Promise<{ mediaType: MediaType; text: string; truncated: boolean }> {
   const bytes = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
   const name = o.name ?? "";
@@ -66,7 +66,7 @@ export async function readFileText(
   let partial = false;
   try {
     // The declared type as sent, so its charset (text/plain; charset=gbk) reaches the decoder.
-    const doc = await extractDocument(bytes, { contentType: o.contentType || mediaType, name: name || "file", limits: FILE_PARSE_LIMITS });
+    const doc = await extractDocument(bytes, { contentType: o.contentType || mediaType, name: name || "file", limits: FILE_PARSE_LIMITS, signal: o.signal });
     text = doc.text.trim();
     partial = doc.truncated === true;
   } catch (err) {

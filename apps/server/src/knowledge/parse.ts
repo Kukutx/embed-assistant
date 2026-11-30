@@ -150,18 +150,35 @@ const resolveModules = () => (modules ??= { unpdf: pathToFileURL(req.resolve("un
  */
 class Lane {
   private running = 0;
-  private readonly waiting: (() => void)[] = [];
+  private readonly waiting: { start: () => void; cancel: () => void }[] = [];
   constructor(
     private readonly concurrency: number,
     private readonly maxWaiting: number,
     readonly heapMb: number,
   ) {}
 
-  async run<T>(fn: () => Promise<T>): Promise<T> {
+  async run<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    if (signal?.aborted) throw cancelled();
     if (this.running >= this.concurrency) {
       if (this.waiting.length >= this.maxWaiting) throw new ParseError("the server is busy reading other files: try again in a minute", false);
       // A finishing task hands its slot straight to the next waiter, so no newcomer can take it in between.
-      await new Promise<void>((r) => this.waiting.push(r));
+      // A waiter whose request is cancelled leaves the queue at once.
+      await new Promise<void>((resolve, reject) => {
+        const waiter = {
+          start: () => {
+            signal?.removeEventListener("abort", waiter.cancel);
+            resolve();
+          },
+          cancel: () => {
+            const i = this.waiting.indexOf(waiter);
+            if (i < 0) return;
+            this.waiting.splice(i, 1);
+            reject(cancelled());
+          },
+        };
+        this.waiting.push(waiter);
+        signal?.addEventListener("abort", waiter.cancel, { once: true });
+      });
     } else {
       this.running++;
     }
@@ -169,16 +186,18 @@ class Lane {
       return await fn();
     } finally {
       const next = this.waiting.shift();
-      if (next) next();
+      if (next) next.start();
       else this.running--;
     }
   }
 }
 
+const cancelled = () => new ParseError("the upload was cancelled", false);
+
 const LANES = { knowledge: new Lane(2, 32, 512), visitor: new Lane(1, 16, 256) };
 
-/** Parse a PDF or Word file in a worker thread, within the limits. */
-export function parseInWorker(kind: "pdf" | "docx", bytes: Buffer, limits: ParseLimits): Promise<ParseResult> {
+/** Parse a PDF or Word file in a worker thread, within the limits; `signal` stops it (queued or running) once nobody waits for it. */
+export function parseInWorker(kind: "pdf" | "docx", bytes: Buffer, limits: ParseLimits, signal?: AbortSignal): Promise<ParseResult> {
   const lane = LANES[limits.lane ?? "knowledge"];
   return lane.run(
     () =>
@@ -201,10 +220,14 @@ export function parseInWorker(kind: "pdf" | "docx", bytes: Buffer, limits: Parse
           if (done) return;
           done = true;
           clearTimeout(timer);
+          signal?.removeEventListener("abort", stop);
           // Settle (and free the slot) only once the worker is gone, so no more than the lane allows run at once.
           void worker.terminate().then(fn, fn);
         };
         const timer = setTimeout(() => finish(() => reject(new ParseError("the file took too long to read", true))), limits.timeoutMs);
+        const stop = () => finish(() => reject(cancelled()));
+        if (signal?.aborted) stop();
+        else signal?.addEventListener("abort", stop, { once: true });
         worker.on("message", (m: { ok: true; result: ParseResult } | { ok: false; code?: "damaged" | "too_large"; message?: string }) =>
           finish(() => {
             if (m.ok) return resolve(m.result);
@@ -224,5 +247,6 @@ export function parseInWorker(kind: "pdf" | "docx", bytes: Buffer, limits: Parse
         );
         worker.on("exit", (code) => finish(() => reject(new ParseError(`the reader stopped (exit ${code})`, false))));
       }),
+    signal,
   );
 }

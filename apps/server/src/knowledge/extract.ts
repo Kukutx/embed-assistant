@@ -88,7 +88,7 @@ function frontMatter(md: string): { title: string | null; body: string; publishe
 
 export async function extractDocument(
   bytes: Buffer,
-  o: { contentType: string; name: string; baseUrl?: string; limits?: ParseLimits },
+  o: { contentType: string; name: string; baseUrl?: string; limits?: ParseLimits; signal?: AbortSignal },
 ): Promise<ExtractedDocument> {
   const kind = detectKind(o.contentType, o.name, bytes);
   if (!kind) throw new UnsupportedDocumentError(`unsupported file type (${o.contentType || o.name})`);
@@ -106,9 +106,9 @@ export async function extractDocument(
       return { title: titleOf(text, o.name), text };
     }
     case "pdf":
-      return extractPdf(bytes, o.name, o.limits ?? KNOWLEDGE_LIMITS);
+      return extractPdf(bytes, o.name, o.limits ?? KNOWLEDGE_LIMITS, o.signal);
     case "docx":
-      return extractDocx(bytes, o.name, o.limits ?? KNOWLEDGE_LIMITS);
+      return extractDocx(bytes, o.name, o.limits ?? KNOWLEDGE_LIMITS, o.signal);
   }
 }
 
@@ -122,8 +122,8 @@ async function parsed<T>(p: Promise<T>): Promise<T> {
   }
 }
 
-async function extractPdf(bytes: Buffer, name: string, limits: ParseLimits): Promise<ExtractedDocument> {
-  const r = await parsed(parseInWorker("pdf", bytes, limits));
+async function extractPdf(bytes: Buffer, name: string, limits: ParseLimits, signal?: AbortSignal): Promise<ExtractedDocument> {
+  const r = await parsed(parseInWorker("pdf", bytes, limits, signal));
   if (r.kind !== "pdf") throw new Error("unexpected parse result");
   const pages = r.pages.map((t) => t.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim());
   if (r.totalPages > pages.length && !limits.partial) {
@@ -138,8 +138,8 @@ async function extractPdf(bytes: Buffer, name: string, limits: ParseLimits): Pro
   return { title, text: body, ...(r.totalPages > pages.length ? { truncated: true } : {}) };
 }
 
-async function extractDocx(bytes: Buffer, name: string, limits: ParseLimits): Promise<ExtractedDocument> {
-  const r = await parsed(parseInWorker("docx", bytes, limits));
+async function extractDocx(bytes: Buffer, name: string, limits: ParseLimits, signal?: AbortSignal): Promise<ExtractedDocument> {
+  const r = await parsed(parseInWorker("docx", bytes, limits, signal));
   if (r.kind !== "docx") throw new Error("unexpected parse result");
   const page = extractPage(`<main>${r.html}</main>`, "https://invalid.local/");
   if (!page.text.trim()) throw new UnsupportedDocumentError("the document has no text");

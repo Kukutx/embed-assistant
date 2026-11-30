@@ -254,7 +254,8 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services): void {
       }
       if (!filesOn(widget, assistant.model_alias)) throw badRequest("this assistant cannot read files: attach an image (PNG, JPEG, GIF or WebP)");
       if (data.byteLength > ATTACHMENT_FILE_MAX_BYTES) throw badRequest("file larger than 10 MiB");
-      const file = await readFileText(data, { name, contentType: c.req.header("content-type") ?? "" });
+      // A visitor who leaves (closes the page, cancels the upload) frees their place in the reading queue.
+      const file = await readFileText(data, { name, contentType: c.req.header("content-type") ?? "", signal: c.req.raw.signal });
       const att = await createAttachment(sql, { tenantId: conv.tenant_id, conversationId: conv.id, mediaType: file.mediaType, name: name ?? "file", data, text: file.text, truncated: file.truncated });
       return c.json(att, 201);
     },

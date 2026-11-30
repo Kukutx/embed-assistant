@@ -109,6 +109,22 @@ describe("attachments (unit)", () => {
     expect((await Promise.all(queued)).every((r) => r.kind === "pdf")).toBe(true);
   }, 60_000);
 
+  it("lets a visitor who leaves give up their place, queued or running", async () => {
+    const pdf = Buffer.from(readFileSync(new URL("./fixtures/returns.pdf", import.meta.url)));
+    const visitor = { maxPages: 1, timeoutMs: 20_000, maxUnpackedBytes: 1, partial: true, lane: "visitor" as const };
+    const left = Array.from({ length: 17 }, () => new AbortController());
+    const gone = left.map((a) => parseInWorker("pdf", pdf, visitor, a.signal).then(() => null, (err: Error) => err.message));
+    // The queue is full; every visitor leaves, the running one and the 16 waiting...
+    for (const a of left) a.abort();
+    expect(await Promise.all(gone)).toEqual(left.map(() => "the upload was cancelled"));
+    // ...so the queue is free again at once, and a new visitor is read.
+    const stayed = Array.from({ length: 17 }, () => parseInWorker("pdf", pdf, visitor));
+    expect((await Promise.all(stayed)).every((r) => r.kind === "pdf")).toBe(true);
+    const already = new AbortController();
+    already.abort();
+    await expect(parseInWorker("pdf", pdf, visitor, already.signal)).rejects.toThrow(/cancelled/);
+  }, 60_000);
+
   it("reads a visitor's text file in the charset its upload declares", async () => {
     const gbk = Uint8Array.from([0xc4, 0xe3, 0xba, 0xc3]);
     const r = await readFileText(gbk, { name: "note.txt", contentType: "text/plain; charset=gbk" });
