@@ -74,7 +74,7 @@ function measureZip(inflate: typeof inflateRawSync, b: Buffer, limit: number): n
       const method = b.readUInt16LE(at + 10);
       const compressed = b.readUInt32LE(at + 20);
       const local = b.readUInt32LE(at + 42);
-      if (compressed === 0xffffffff || b.readUInt32LE(at + 24) === 0xffffffff || local === 0xffffffff) return null; // ZIP64 entry
+      if (compressed === 0xffffffff || b.readUInt32LE(at + 24) === 0xffffffff || local === 0xffffffff || b.readUInt16LE(at + 34) === 0xffff) return null; // ZIP64 entry
       at += 46 + b.readUInt16LE(at + 28) + b.readUInt16LE(at + 30) + b.readUInt16LE(at + 32);
       if (local + 30 > b.length || b.readUInt32LE(local) !== 0x04034b50) return null;
       const start = local + 30 + b.readUInt16LE(local + 26) + b.readUInt16LE(local + 28);
