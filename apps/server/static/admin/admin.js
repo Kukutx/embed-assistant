@@ -2757,7 +2757,8 @@ async function evalSuite(main, id) {
   const reload = () => route();
   const active = runs.items.find((r) => r.status === "queued" || r.status === "running");
   if (active) pollTimer = setTimeout(reload, 2000);
-  main.closest("main").querySelector(".top h1").textContent = suite.name;
+  const heading = main.closest(".page")?.querySelector(".page-head h1");
+  if (heading) heading.textContent = suite.name;
 
   const judge = h("input", { type: "checkbox", checked: true });
   const target = h("select", {}, assistantsList.map((a) => h("option", { value: a.id, text: a.id === suite.assistantId ? tx("{0} (suite default)", a.name) : a.name })));

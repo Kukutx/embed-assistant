@@ -50,10 +50,17 @@ ready() {
 # reference (a moving tag such as "latest" may point elsewhere after the pull). It is also written to
 # .upgrade-previous until the upgrade ends, so a run that was killed outright is rolled back from it
 # by the next run instead of becoming the new baseline.
-# A record counts only when it holds all three fields; anything else is ignored before .env changes.
-if [ -f .upgrade-previous ] && [ "$(grep -cE '^previous_(line|image|ref)=' .upgrade-previous)" = 3 ]; then
-  # shellcheck disable=SC1091
-  . ./.upgrade-previous
+# A record counts only when each field appears exactly once and both image fields are non-empty;
+# anything else is ignored (the else branch sets all three again) before .env changes.
+record_fields_ok() {
+  [ -f .upgrade-previous ] || return 1
+  local f
+  for f in line image ref; do
+    [ "$(grep -c "^previous_$f=" .upgrade-previous)" = 1 ] || return 1
+  done
+}
+# shellcheck disable=SC1091
+if record_fields_ok && . ./.upgrade-previous && [ -n "$previous_image" ] && [ -n "$previous_ref" ]; then
   echo "an earlier upgrade did not finish: its starting point is kept to go back to" >&2
 else
   previous_line=$(grep -m1 '^EMBED_ASSISTANT_VERSION=' .env || true)

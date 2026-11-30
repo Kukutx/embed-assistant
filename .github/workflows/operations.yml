@@ -19,7 +19,8 @@ permissions:
 
 concurrency:
   group: deploy
-  cancel-in-progress: false
+  # Keep every pending run: the default keeps one, so a status run would cancel a waiting deploy.
+  queue: max
 
 jobs:
   run:
