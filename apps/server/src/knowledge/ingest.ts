@@ -310,10 +310,12 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
           storedHash = (await upsertDocument(deps, source, { externalId, title: page.title, url: externalId, content: page.text, published: page.published, modified: page.modified }, lease.fence)).hash;
           seen.add(externalId);
         }
-        // Validators are kept only for a page that stored its own document, without a redirect, with all its links.
+        // Which document the page stored is always remembered (a later failure of this url keeps it);
+        // its validators only for a page read without a redirect, with all its links.
         const links = page.links ?? [];
-        const reusable = storedHash && res.url === url && links.length <= MAX_REPLAY_LINKS ? { externalId, hash: storedHash } : null;
-        await lease.write((tx) => rememberPage(tx, sourceId, url, reusable, links, res.headers));
+        const stored = storedHash ? { externalId, hash: storedHash } : null;
+        const replayable = res.url === url && links.length <= MAX_REPLAY_LINKS;
+        await lease.write((tx) => rememberPage(tx, sourceId, url, stored, replayable, links, res.headers));
         return links;
       } catch (err) {
         if (err instanceof SyncLeaseLost) throw err;
@@ -423,8 +425,8 @@ class PageFailure extends Error {
 }
 
 /**
- * The documents a url stored in earlier crawls: by the document's own url (validators are kept
- * only for some pages), and through its validators (a redirect or canonical url stored it elsewhere).
+ * The documents a url stored in earlier crawls: through its page record (also after a redirect or
+ * under a canonical url), and by the document's own url (pages stored before such records were kept).
  */
 async function storedIds(sql: Sql, sourceId: string, url: string): Promise<string[]> {
   const rows = await sql<{ external_id: string }[]>`
@@ -449,18 +451,23 @@ export function conditionalHeaders(known: Pick<KnownPage, "etag" | "last_modifie
   return h;
 }
 
-/** Keep a page's validators for the next sync, bound to the document content it stored; otherwise forget them. */
+/**
+ * Remember which document a url stored, and (when `replayable`) its validators for the next sync,
+ * bound to the content it stored; a url that stored nothing is forgotten.
+ */
 async function rememberPage(
   sql: Tx,
   sourceId: string,
   url: string,
   stored: { externalId: string; hash: string } | null,
+  replayable: boolean,
   links: string[],
   headers: Record<string, string>,
 ): Promise<void> {
-  const etag = headers["etag"] ?? null;
-  const lastModified = headers["last-modified"] ?? null;
-  if (!stored || (!etag && !lastModified)) {
+  const etag = (replayable && headers["etag"]) || null;
+  const lastModified = (replayable && headers["last-modified"]) || null;
+  if (!etag && !lastModified) links = [];
+  if (!stored) {
     await sql`DELETE FROM page_validators WHERE source_id = ${sourceId} AND url = ${url}`;
     return;
   }

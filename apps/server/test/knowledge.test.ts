@@ -133,6 +133,8 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
   let notModified = 0;
   /** What /help/after-hidden answers instead of its page (a status code), when set. */
   let afterHiddenStatus: number | null = null;
+  /** /moved/old.pdf and /moved/alias fail (500) when set. */
+  let movedFail = false;
   /** Runs before /help/faq answers (to act while a sync is under way). */
   let beforeFaq: (() => Promise<unknown>) | null = null;
   const admin = async (method: string, path: string, body?: unknown, status?: number) => {
@@ -184,6 +186,15 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
       if (rq.url === "/help/after-hidden" && afterHiddenStatus) return void rs.writeHead(afterHiddenStatus).end("unavailable");
       if (rq.url === "/help/after-hidden") return page("After hidden", "<p>Reached through a noindex page, which still passes on its links.</p>");
       if (rq.url?.startsWith("/help/") || rq.url?.startsWith("/blog/")) return page("Should not be crawled", "<p>This page is out of scope or disallowed for crawlers.</p>");
+      if (rq.url === "/moved/llms.txt")
+        return send("text/plain", `# Moved\n\n- [Old](/moved/old.pdf)\n- [Alias](/moved/alias)\n${Array.from({ length: 8 }, (_, i) => `- [P${i}](/moved/p${i}.md)`).join("\n")}\n`);
+      if ((rq.url === "/moved/old.pdf" || rq.url === "/moved/alias") && movedFail) return void rs.writeHead(500).end("down");
+      if (rq.url === "/moved/old.pdf") return void rs.writeHead(301, { location: "/moved/new.pdf" }).end();
+      if (rq.url === "/moved/new.pdf") return send("application/pdf", fixture("returns.pdf"));
+      if (rq.url === "/moved/alias")
+        return send("text/html", `<!doctype html><html><head><title>Canonical page</title><link rel="canonical" href="${base}/moved/canonical"></head><body><main><h1>Canonical page</h1><p>Stored under its canonical address, not the one it was read from.</p></main></body></html>`);
+      const moved = /^\/moved\/p(\d)\.md$/.exec(rq.url ?? "");
+      if (moved) return send("text/markdown", `# Page ${moved[1]}\n\nOne of several plain pages, there so the crawl prunes.`);
       if (rq.url === "/setup.md") return send("text/markdown", "# Setup guide\n\nInstall the agent with one command and restart.");
       if (rq.url === "/returns.pdf") return send("application/pdf", fixture("returns.pdf"));
       rs.writeHead(404).end();
@@ -312,6 +323,21 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
     expect(after).toMatchObject({ status: "succeeded", documentCount: 2, lastError: "1 page(s) failed" });
     const titles = (await admin("GET", `/sources/${src.id}/documents`)).map((d: { title: string }) => d.title).sort();
     expect(titles).toEqual(["Returns guide", "Setup guide"]);
+  });
+
+  it("keeps the document of a failed page stored under another address (a redirect, a canonical url)", async () => {
+    const src = await admin("POST", "/sources", { name: "moved", type: "sitemap", url: `${base}/moved/llms.txt` }, 201);
+    await ingestSource(s.ingest, tenantId, src.id);
+    const titles = async () => (await admin("GET", `/sources/${src.id}/documents`)).map((d: { title: string }) => d.title).sort();
+    const before = await titles();
+    expect(before).toEqual(expect.arrayContaining(["Canonical page", "Returns guide"]));
+    expect(before).toHaveLength(10);
+    // Both now fail (2 of 10, so the crawl still prunes): what they stored elsewhere stays.
+    movedFail = true;
+    await ingestSource(s.ingest, tenantId, src.id);
+    expect(await admin("GET", `/sources/${src.id}`)).toMatchObject({ status: "succeeded", lastError: "2 page(s) failed" });
+    expect(await titles()).toEqual(before);
+    movedFail = false;
   });
 
   it("crawls a website by following links in scope", async () => {
