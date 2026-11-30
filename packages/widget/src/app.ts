@@ -210,6 +210,10 @@ class App {
   private loadSeq = 0;
   /** The conversation load under way, which a question waits for so it lands after that history. */
   private pendingLoad: Promise<void> | null = null;
+  /** A question is waiting for that load: a second one is not taken meanwhile. */
+  private sendWaiting = false;
+  /** Counts resets (a new chat, another identity), so a waiting question knows it was left behind. */
+  private resets = 0;
   private running: { runId: string | null; abort: AbortController; vm: ViewMessage; cancelTimer?: number } | null = null;
   /** `human` while a person on the team handles the conversation. */
   private mode: "assistant" | "human" = "assistant";
@@ -1134,6 +1138,7 @@ class App {
 
   private resetChat(focus = true) {
     this.loadSeq++; // a load still under way belongs to the conversation being left
+    this.resets++;
     this.running?.abort.abort();
     this.running = null;
     this.stopFollowing();
@@ -1471,7 +1476,7 @@ class App {
     this.recognition?.stop();
     const images = this.mode === "assistant" ? this.pending : [];
     const text = this.input.value.trim() || (images.some((p) => !p.image) ? this.t.fileQuestion : images.length ? this.t.imageQuestion : "");
-    if (!text || this.running) return;
+    if (!text || this.running || this.sendWaiting) return;
     this.input.value = "";
     this.pending = [];
     this.renderTray();
@@ -1643,12 +1648,28 @@ class App {
   }
 
   private async send(text: string, isRetry = false, images: PendingFile[] = []): Promise<void> {
-    if (this.running) return;
+    if (this.running || this.sendWaiting) return;
     // A question asked while the conversation is still loading waits for it, so it shows after
     // the history it continues; anything loading after that is then out of date.
     if (this.pendingLoad) {
-      await this.pendingLoad;
+      const conversation = this.conversationId;
+      const resets = this.resets;
+      this.sendWaiting = true;
+      try {
+        await this.pendingLoad;
+      } finally {
+        this.sendWaiting = false;
+      }
       if (this.running) return;
+      if (this.resets !== resets || this.conversationId !== conversation) {
+        // The visitor left that conversation meanwhile (a new chat, another one, another identity):
+        // the question goes nowhere else; it is put back in the box to send again.
+        if (!isRetry && !this.input.value) {
+          this.input.value = text;
+          this.onInput();
+        }
+        return;
+      }
       this.renderChat();
     }
     this.loadSeq++;

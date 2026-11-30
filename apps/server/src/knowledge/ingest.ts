@@ -271,6 +271,8 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
     const seen = new Set<string>();
     /** Documents of pages that failed this time (not gone): kept as they were, not pruned. */
     const kept = new Set<string>();
+    /** The content hash each document seen in this crawl holds. */
+    const hashes = new Map<string, string>();
     let keepAll = false;
     let failures = 0;
     let attempted = 0;
@@ -286,9 +288,11 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
         const fetchPage = (headers: Record<string, string>) => safeFetch(url, { ...fetchOpts, maxBytes: 20 * 1024 * 1024, accept: CRAWL_ACCEPT, headers });
         let res = await fetchPage(conditionalHeaders(known));
         if (res.status === 304) {
-          // Validators only vouch for the page they came from: a 304 after a redirect elsewhere proves nothing.
-          if (known && res.url === url) {
+          // Validators only vouch for the page they came from: a 304 after a redirect elsewhere, or
+          // one nobody asked for (no validators were sent), proves nothing.
+          if (known && res.url === url && (known.etag || known.last_modified)) {
             seen.add(known.external_id);
+            hashes.set(known.external_id, known.content_hash);
             return known.links;
           }
           res = await fetchPage({});
@@ -306,9 +310,15 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
         if (!page) return [];
         const externalId = page.canonical ?? res.url;
         let storedHash: string | null = null;
-        if (!page.noindex && page.text.trim().length >= 20 && !seen.has(externalId)) {
-          storedHash = (await upsertDocument(deps, source, { externalId, title: page.title, url: externalId, content: page.text, published: page.published, modified: page.modified }, lease.fence)).hash;
-          seen.add(externalId);
+        if (!page.noindex && page.text.trim().length >= 20) {
+          if (seen.has(externalId)) {
+            // Another url of this crawl stored the same document (a shared canonical url): point here too.
+            storedHash = hashes.get(externalId) ?? null;
+          } else {
+            storedHash = (await upsertDocument(deps, source, { externalId, title: page.title, url: externalId, content: page.text, published: page.published, modified: page.modified }, lease.fence)).hash;
+            seen.add(externalId);
+            hashes.set(externalId, storedHash);
+          }
         }
         // Which document the page stored is always remembered (a later failure of this url keeps it);
         // its validators only for a page read without a redirect, with all its links.
@@ -407,13 +417,10 @@ interface KnownPage {
   etag: string | null;
   last_modified: string | null;
   external_id: string;
+  content_hash: string;
   links: string[];
 }
 
-/**
- * The validators of a page stored by the current reader, while its document still holds the content
- * this page stored (another page or a push may have replaced it since).
- */
 /** A page fetch that failed; `gone` (404, 410, or now behind a sign-in: 401, 403) means its old copy must go. */
 class PageFailure extends Error {
   constructor(
@@ -435,9 +442,13 @@ async function storedIds(sql: Sql, sourceId: string, url: string): Promise<strin
   return rows.map((r) => r.external_id);
 }
 
+/**
+ * The validators of a page stored by the current reader, while its document still holds the content
+ * this page stored (another page or a push may have replaced it since).
+ */
 async function knownPage(sql: Sql, sourceId: string, url: string): Promise<KnownPage | null> {
   const [row] = await sql<KnownPage[]>`
-    SELECT v.etag, v.last_modified, v.external_id, v.links FROM page_validators v
+    SELECT v.etag, v.last_modified, v.external_id, v.content_hash, v.links FROM page_validators v
     WHERE v.source_id = ${sourceId} AND v.url = ${url} AND v.reader = ${PAGE_READER_VERSION}
       AND EXISTS (SELECT 1 FROM documents d WHERE d.source_id = v.source_id AND d.external_id = v.external_id
                     AND d.content_hash = v.content_hash)`;
