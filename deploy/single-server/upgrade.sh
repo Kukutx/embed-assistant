@@ -50,7 +50,8 @@ ready() {
 # reference (a moving tag such as "latest" may point elsewhere after the pull). It is also written to
 # .upgrade-previous until the upgrade ends, so a run that was killed outright is rolled back from it
 # by the next run instead of becoming the new baseline.
-if [ -f .upgrade-previous ] && grep -q '^previous_ref=' .upgrade-previous; then
+# A record counts only when it holds all three fields; anything else is ignored before .env changes.
+if [ -f .upgrade-previous ] && [ "$(grep -cE '^previous_(line|image|ref)=' .upgrade-previous)" = 3 ]; then
   # shellcheck disable=SC1091
   . ./.upgrade-previous
   echo "an earlier upgrade did not finish: its starting point is kept to go back to" >&2
