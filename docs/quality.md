@@ -134,6 +134,16 @@ top questions and knowledge gaps, and has an *Add to evals* button), each with
 one or two phrases the answer must contain, plus a few questions that must be
 refused.
 
+## Overview
+
+The console opens on **Overview** (`GET /v1/admin/overview?days=7&tz=Europe/Rome`): the outcomes of the last 7, 30 or 90 days next to the period just before it, so a change shows at a glance.
+
+- **Conversations**, **Resolved by the assistant** (same rule as Insights, below), **Handed to a person**, **Questions without an answer** and **Helpful ratings**. Counts change in percent, rates in percentage points; green and red show whether the change is good, not whether the number went up.
+- Periods are whole calendar days in the viewer's time zone, today so far included. The previous period ends at the same time of day, so a morning look compares mornings.
+- **Conversations per day**, with resolved and handed-off counts on hover.
+- **Needs attention**: visitors waiting for a person, questions without knowledge, answers rated not helpful, failed answers, knowledge sources whose last sync failed and MCP servers that cannot be reached, each linking to where it is fixed.
+- Tokens, response times and model aliases are folded away under *Usage and performance*.
+
 ## Insights
 
 `GET /v1/admin/insights?days=30` (the console's *Insights* page) summarises a period:

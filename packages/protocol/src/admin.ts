@@ -830,6 +830,49 @@ export const Insights = z.object({
 });
 export type Insights = z.infer<typeof Insights>;
 
+/** Outcome counts for one period of the overview. */
+export const OverviewPeriod = z.object({
+  from: Timestamp,
+  to: Timestamp,
+  conversations: z.number().int(),
+  /** Conversations with at least one completed answer. */
+  engaged: z.number().int(),
+  /** Engaged conversations the assistant resolved on its own (same rule as Insights). */
+  resolved: z.number().int(),
+  questions: z.number().int(),
+  /** Questions where retrieval found no relevant knowledge. */
+  unanswered: z.number().int(),
+  handoffs: z.number().int(),
+  feedbackUp: z.number().int(),
+  feedbackDown: z.number().int(),
+});
+export type OverviewPeriod = z.infer<typeof OverviewPeriod>;
+
+/** How the assistants are doing for the business: this period against the one before, and what needs a person. */
+export const Overview = z.object({
+  current: OverviewPeriod,
+  /** The period of the same length just before `current`. */
+  previous: OverviewPeriod,
+  /** One entry per calendar day of `current` (in the requested time zone), oldest first. */
+  daily: z.array(z.object({ date: z.string(), conversations: z.number().int(), resolved: z.number().int(), handoffs: z.number().int() })),
+  /** Things a person should look at. Counts are for `current` unless they describe a state. */
+  attention: z.object({
+    /** Visitors waiting for a person now (handed off, nobody took over yet). */
+    waitingHandoffs: z.number().int(),
+    /** Distinct questions without matching knowledge. */
+    knowledgeGaps: z.number().int(),
+    /** Answers rated not helpful. */
+    downvoted: z.number().int(),
+    /** Answers that failed with an error. */
+    failedAnswers: z.number().int(),
+    /** Knowledge sources whose last sync failed. */
+    failedSources: z.array(z.object({ id: Id, name: z.string(), error: z.string().nullable() })),
+    /** Enabled MCP servers whose last connection failed. */
+    failedMcpServers: z.array(z.object({ id: Id, name: z.string(), error: z.string().nullable() })),
+  }),
+});
+export type Overview = z.infer<typeof Overview>;
+
 /** A group of similar visitor questions, with how well the assistant handled them. */
 export const QuestionTopic = z.object({
   name: z.string(),

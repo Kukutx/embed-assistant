@@ -164,10 +164,37 @@ td.row .btn{padding:4px 10px;font-size:13px}
 .thumb-file{display:inline-flex;align-items:center;gap:4px;max-width:260px;padding:6px 10px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:inherit;font:inherit;font-size:13px;cursor:pointer}
 .thumb-file b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .steps{margin:0;padding-left:20px;display:grid;gap:8px}.steps li.done{color:var(--muted)}
+/* overview: outcome tiles, daily chart, what needs a person */
+a.kpi{color:inherit;text-decoration:none;transition:border-color .12s}
+a.kpi:hover{border-color:var(--border-strong)}
+.kpi{justify-content:flex-start}
+.delta{font-size:12.5px;color:var(--muted);margin-top:auto}
+.delta.up{color:var(--ok)}.delta.down{color:var(--danger)}
+.delta .arrow{font-size:10px}
+.split{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:12px;margin-bottom:16px}
+.split>.card{margin:0}
+.chart-wrap{position:relative;padding-top:18px}
+.chart{display:block;width:100%;height:150px}
+.chart .bar{fill:var(--accent)}
+.chart .hit{fill:transparent}
+.chart .col{outline:none}
+.chart .col:hover .hit,.chart .col:focus-visible .hit{fill:var(--hover)}
+.chart .axis{stroke:var(--border-strong)}
+.chart-max{position:absolute;top:0;left:0;font-size:11.5px;color:var(--muted)}
+.chart-ticks{display:flex;justify-content:space-between;font-size:11.5px;color:var(--muted);margin-top:4px}
+.chart-tip{position:absolute;top:0;width:max-content;max-width:min(260px,100%);background:var(--panel);border:1px solid var(--border-strong);border-radius:8px;box-shadow:var(--shadow-lg);padding:6px 10px;font-size:12.5px;pointer-events:none;white-space:normal}
+.attention{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+details.fold>summary{cursor:pointer;list-style:none}
+details.fold>summary::-webkit-details-marker{display:none}
+details.fold>summary h2{display:inline;margin:0}
+details.fold>summary::before{content:"▸";display:inline-block;width:16px;color:var(--muted)}
+details.fold[open]>summary::before{content:"▾"}
+details.fold[open]>summary{margin-bottom:12px}
 
 /* ---------------------------------------------------------------- narrow screens: the menu becomes a drawer */
 @media (max-width:1100px){main{padding:24px 24px 48px}.page.pending{inset:24px 24px auto 24px}}
 @media (max-width:900px){
+  .split{grid-template-columns:minmax(0,1fr)}
   .layout{grid-template-columns:minmax(0,1fr)}
   .side{position:fixed;inset:0 auto 0 0;width:min(300px,86vw);transform:translateX(-100%);visibility:hidden;transition:transform .2s ease,visibility 0s linear .2s;box-shadow:var(--shadow-lg)}
   .nav-open .side{transform:none;visibility:visible;transition:transform .2s ease}

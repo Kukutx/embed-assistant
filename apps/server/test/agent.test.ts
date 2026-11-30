@@ -418,6 +418,32 @@ describe.skipIf(!DB)("agent features (postgres)", () => {
     expect(r.rate).toBeCloseTo(r.resolved / r.engaged);
   });
 
+  it("compares outcomes with the previous period on the overview", async () => {
+    const ins = await json(admin("GET", "/insights?days=7"), 200);
+    const ov = await json(admin("GET", "/overview?days=7&tz=Europe/Rome"), 200);
+    expect(ov.daily).toHaveLength(7);
+    expect(ov.daily.reduce((n: number, d: { conversations: number }) => n + d.conversations, 0)).toBe(ov.current.conversations);
+    expect(ov.current).toMatchObject({ conversations: ins.conversations, questions: ins.questions, handoffs: ins.handoffs, resolved: ins.resolution.resolved, engaged: ins.resolution.engaged });
+    expect(ov.previous.conversations).toBe(0);
+    expect(new Date(ov.previous.to).getTime() - new Date(ov.previous.from).getTime()).toBe(new Date(ov.current.to).getTime() - new Date(ov.current.from).getTime());
+    expect(ov.attention.waitingHandoffs).toBe(2);
+    expect(ov.attention.downvoted).toBe(ins.feedbackDown);
+    expect(ov.attention.failedSources).toEqual([]);
+
+    // A conversation from eight days ago counts in the previous period, not in the current one.
+    const [moved] = await sql<{ id: string; created_at: Date }[]>`
+      SELECT id, created_at FROM conversations WHERE assistant_id = ${assistantId} ORDER BY created_at LIMIT 1`;
+    await sql`UPDATE conversations SET created_at = now() - interval '8 days' WHERE id = ${moved!.id}`;
+    try {
+      const after = await json(admin("GET", "/overview?days=7&tz=not/a-zone"), 200);
+      expect(after.previous.conversations).toBe(1);
+      expect(after.current.conversations).toBe(ov.current.conversations - 1);
+    } finally {
+      await sql`UPDATE conversations SET created_at = ${moved!.created_at} WHERE id = ${moved!.id}`;
+    }
+    expect((await admin("GET", "/overview?days=0")).status).toBe(400);
+  });
+
   it("scopes API keys", async () => {
     const created = await json(admin("POST", "/keys", { name: "mcp client", scopes: ["mcp"], access: ["public"] }), 201);
     expect(created.key).toMatch(/^ea_mcp_/);
