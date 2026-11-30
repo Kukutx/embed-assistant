@@ -2303,15 +2303,19 @@ async function conversationPane(pane, id, conv, canReply, refresh) {
             e.preventDefault();
             const content = input.value.trim();
             if (!content) return;
+            // Emptied while sending, so a refresh meanwhile cannot carry the sent text into a new composer.
+            input.value = "";
             try {
               await api("POST", `/conversations/${id}/reply`, { content });
-              input.value = "";
               if (!human) {
                 refresh("active");
                 return route();
               }
               await draw();
             } catch (err) {
+              // Give the text back, to this composer or to the one that replaced it during a refresh.
+              const composer = input.isConnected ? input : pane.ownerDocument.querySelector(`main > .page[data-route="${CSS.escape(location.hash)}"] .inbox-pane textarea`);
+              if (composer) composer.value = composer.value ? `${content}\n${composer.value}` : content;
               alert(errorText(err));
             }
           },
@@ -2990,7 +2994,7 @@ async function route() {
   const content = h("div", { class: "content" });
   const page = h(
     "section",
-    { class: "page pending", "aria-busy": "true", "aria-labelledby": "page-title" },
+    { class: "page pending", "aria-busy": "true", "aria-labelledby": "page-title", "data-route": location.hash },
     h("div", { class: "page-head" }, h("div", {}, group ? h("div", { class: "eyebrow", text: group }) : null, h("h1", { id: "page-title", text: view.title }))),
     content,
   );
@@ -3001,8 +3005,9 @@ async function route() {
     shown = true;
     const old = [...main.children].filter((child) => child !== page);
     page.classList.remove("pending");
-    // After the new page is visible, so it can take the focus.
-    if (!changed) keepDrafts(old, page);
+    // Only from a page of the very same route (the same conversation, say), and after the new page
+    // is visible, so it can take the focus.
+    keepDrafts(old.filter((child) => child.dataset.route === page.dataset.route), page);
     for (const child of old) child.remove();
     if (changed) window.scrollTo(0, 0);
   };
