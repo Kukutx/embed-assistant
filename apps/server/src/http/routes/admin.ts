@@ -5,6 +5,8 @@ import {
   Assistant,
   AssistantInput,
   AssistantPatch,
+  AssistantPreview,
+  AssistantPreviewInput,
   AssistantTemplate,
   AssistantVersionDetail,
   AssistantVersionList,
@@ -30,7 +32,9 @@ import {
   WidgetPatch,
   WidgetSecret,
 } from "@embed-assistant/protocol";
-import { getVersion, listVersions } from "../../assistants/versions.js";
+import { getVersion, listVersions, rowAtVersion } from "../../assistants/versions.js";
+import { answerOnce } from "../../runs/answer.js";
+import { metrics } from "../../lib/metrics.js";
 import { listTemplates } from "../../templates/assistants.js";
 import { getAttachmentData, attachmentResponse } from "../../attachments/attachments.js";
 import { conversationTraces } from "../../runs/trace.js";
@@ -44,7 +48,9 @@ import {
   deleteDocument,
   deleteSource,
   deleteWidget,
+  assistantConfig,
   getAssistant,
+  type AssistantRow,
   getSource,
   getWidget,
   isPushedSource,
@@ -146,6 +152,43 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
     async (c, { body }) => {
       await validateAssistantRefs(tid(c), body);
       return c.json(toAssistant(await createAssistant(sql, tid(c), body, { by: actorName(c), note: body.changeNote })), 201);
+    });
+
+  route(app, {
+      method: "post", path: "/v1/admin/assistants/preview", tag: A, summary: "Try an assistant configuration before saving it",
+      description: "Answers one question with the saved assistant changed by `draft` (or, without `assistantId`, a new assistant's defaults changed by it): the same guardrails, retrieval and prompt as the widget, but no conversation is stored and actions, MCP tools and page tools do not run. Uses model tokens; up to 60 questions a minute per tenant.",
+      auth: "admin", body: AssistantPreviewInput, response: { status: 200, schema: AssistantPreview },
+    },
+    async (c, { body }) => {
+      await s.limiter.hit(`preview:${tid(c)}`, 60, 60);
+      let base: AssistantRow;
+      if (body.assistantId) {
+        const a = await getAssistant(sql, tid(c), body.assistantId);
+        if (!a) throw notFound("assistant");
+        base = a;
+      } else {
+        const now = new Date();
+        const { changeNote: _note, ...defaults } = AssistantInput.parse({ name: body.draft.name ?? "Preview" });
+        base = rowAtVersion({ id: "ast_preview", tenant_id: tid(c), version: 0, created_at: now, updated_at: now } as AssistantRow, defaults, 0);
+      }
+      const draft = stripUndefined(body.draft);
+      await validateAssistantRefs(tid(c), draft);
+      const assistant = rowAtVersion(base, { ...assistantConfig(base), ...draft }, base.version);
+      const signal = AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(120_000)]);
+      const r = await answerOnce({ sql, models: s.models, log: s.log }, { tenantId: tid(c), assistant, question: body.question, history: body.history, access: body.access, signal });
+      if (r.deploymentId) {
+        metrics.tokens.inc({ direction: "input", deployment: r.deploymentId }, r.usage.inputTokens);
+        metrics.tokens.inc({ direction: "output", deployment: r.deploymentId }, r.usage.outputTokens);
+      }
+      return c.json({
+        answer: r.answer.trim(),
+        citations: r.citations.map((x) => ({ index: x.index, documentId: x.documentId, title: x.title, url: x.url, ...(x.verified ? { verified: true } : {}) })),
+        guardrail: r.guardrail,
+        handoff: r.handoff,
+        refused: r.refused,
+        usage: r.usage,
+        latencyMs: r.latencyMs,
+      });
     });
 
   route(app, { method: "get", path: "/v1/admin/assistants/{id}", tag: A, summary: "Get an assistant", auth: "admin", response: { status: 200, schema: Assistant } },

@@ -96,6 +96,10 @@ Every result carries `previous`: the same case in the previous completed run
 of the suite, so regressions (passed before, fails now) and fixes stand out;
 the console sorts failures first and labels them.
 
+### Trying a change before saving
+
+The assistant editor in the console has a **Try it** chat beside the form. Each question is answered with what the form holds at that moment, saved or not: change the instructions, a guardrail or the sources and ask again. It uses the same guardrails, retrieval, prompt, playbooks and knowledge search as the widget, keeps the turns of the chat as context for follow-up questions, and shows the sources (verified answers marked), whether a guardrail refused the question or the model asked for a person, and the tokens and time used. Nothing is stored and actions, MCP tools and page tools do not run, as in evaluation runs. Over the API it is `POST /v1/admin/assistants/preview` (permission to edit assistants, up to 60 questions a minute per tenant).
+
 ### Versions
 
 Every save of an assistant is kept as a numbered **version** with who saved it,

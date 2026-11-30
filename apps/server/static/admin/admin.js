@@ -638,48 +638,49 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
     return h("label", { class: "check" }, c, `${s.name} `, h("span", { class: "badge", text: s.access.join(", ") }));
   });
   const msg = h("div");
+  // The configuration in the form, as the API takes it (saved on submit, tried in the preview).
+  const collect = () => ({
+    name: f.name.value.trim(),
+    instructions: f.instructions.value,
+    modelAlias: f.modelAlias.value,
+    greeting: f.greeting.value,
+    suggestions: lines(f.suggestions.value),
+    placeholder: f.placeholder.value.trim() || null,
+    disclaimer: f.disclaimer.value.trim() || null,
+    sourceIds: sourceChecks.map((l) => l.querySelector("input")).filter((c) => c.checked).map((c) => c.value),
+    groundedOnly: f.groundedOnly.checked,
+    mcpServerIds: mcpChecks.map((l) => l.querySelector("input")).filter((c) => c.checked).map((c) => c.value),
+    actionIds: actionChecks.map((l) => l.querySelector("input")).filter((c) => c.checked).map((c) => c.value),
+    followUps: f.followUps.checked,
+    queryRewrite: f.queryRewrite.checked,
+    agenticSearch: f.agenticSearch.checked,
+    clientTools: f.clientTools.checked,
+    redactPii: f.redactPii.checked,
+    memory: f.memory.checked,
+    playbookIds: playbookChecks.map((l) => l.querySelector("input")).filter((c) => c.checked).map((c) => c.value),
+    style: { tone: f.tone.value, length: f.length.value, timeZone: f.timeZone.value.trim() || null },
+    handoff: {
+      enabled: f.handoffEnabled.checked,
+      message: f.handoffMessage.value.trim() || tx("I've passed this conversation to our team."),
+      url: f.handoffUrl.value.trim() || null,
+      label: f.handoffLabel.value.trim() || null,
+    },
+    guardrails: {
+      blockedTerms: lines(f.blockedTerms.value),
+      blockedTopics: lines(f.blockedTopics.value),
+      moderation: f.moderation.checked,
+      promptInjection: f.promptInjection.checked,
+      checkAnswers: f.checkAnswers.checked,
+      refusalMessage: f.refusalMessage.value.trim() || undefined,
+      ...(a?.guardrails?.supportMessage ? { supportMessage: a.guardrails.supportMessage } : {}),
+    },
+  });
   const form = h(
     "form",
     {
       onsubmit: async (e) => {
         e.preventDefault();
-        const body = {
-          name: f.name.value.trim(),
-          instructions: f.instructions.value,
-          modelAlias: f.modelAlias.value,
-          greeting: f.greeting.value,
-          suggestions: lines(f.suggestions.value),
-          placeholder: f.placeholder.value.trim() || null,
-          disclaimer: f.disclaimer.value.trim() || null,
-          sourceIds: sourceChecks.map((l) => l.querySelector("input")).filter((c) => c.checked).map((c) => c.value),
-          groundedOnly: f.groundedOnly.checked,
-          mcpServerIds: mcpChecks.map((l) => l.querySelector("input")).filter((c) => c.checked).map((c) => c.value),
-          actionIds: actionChecks.map((l) => l.querySelector("input")).filter((c) => c.checked).map((c) => c.value),
-          followUps: f.followUps.checked,
-          queryRewrite: f.queryRewrite.checked,
-          agenticSearch: f.agenticSearch.checked,
-          clientTools: f.clientTools.checked,
-          redactPii: f.redactPii.checked,
-          memory: f.memory.checked,
-          playbookIds: playbookChecks.map((l) => l.querySelector("input")).filter((c) => c.checked).map((c) => c.value),
-          style: { tone: f.tone.value, length: f.length.value, timeZone: f.timeZone.value.trim() || null },
-          handoff: {
-            enabled: f.handoffEnabled.checked,
-            message: f.handoffMessage.value.trim() || tx("I've passed this conversation to our team."),
-            url: f.handoffUrl.value.trim() || null,
-            label: f.handoffLabel.value.trim() || null,
-          },
-          guardrails: {
-            blockedTerms: lines(f.blockedTerms.value),
-            blockedTopics: lines(f.blockedTopics.value),
-            moderation: f.moderation.checked,
-            promptInjection: f.promptInjection.checked,
-            checkAnswers: f.checkAnswers.checked,
-            refusalMessage: f.refusalMessage.value.trim() || undefined,
-            ...(a?.guardrails?.supportMessage ? { supportMessage: a.guardrails.supportMessage } : {}),
-          },
-          ...(f.changeNote.value.trim() ? { changeNote: f.changeNote.value.trim() } : {}),
-        };
+        const body = { ...collect(), ...(f.changeNote.value.trim() ? { changeNote: f.changeNote.value.trim() } : {}) };
         try {
           await api(a ? "PATCH" : "POST", a ? `/assistants/${a.id}` : "/assistants", body);
           dlg.close();
@@ -736,7 +737,98 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
     msg,
     h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit", text: a ? tx("Save") : tx("Create") })),
   );
-  const dlg = modal(a ? tx("Edit {0}", a.name) : tx("New assistant"), form);
+  // The preview answers with what the form holds now; a new assistant has no name until it is typed.
+  const pane = previewPane(() => {
+    const draft = collect();
+    return { ...(a ? { assistantId: a.id } : {}), draft: { ...draft, name: draft.name || tx("New assistant") } };
+  });
+  const dlg = modal(a ? tx("Edit {0}", a.name) : tx("New assistant"), h("div", { class: "with-preview" }, form, pane));
+  dlg.classList.add("xwide");
+}
+
+/**
+ * A small chat that answers with an unsaved configuration (POST /assistants/preview): nothing is stored,
+ * and actions, MCP tools and page tools do not run. `config()` returns { assistantId?, draft }.
+ */
+// The widget's Markdown renderer (built with the widget), loaded once; plain text when the bundle is missing.
+let markdownModule;
+const loadMarkdown = () => (markdownModule ??= import("/widget/markdown.js").catch(() => null));
+async function answerBody(text) {
+  const md = await loadMarkdown();
+  if (!md) return h("div", { class: "body", text });
+  const body = h("div", { class: "body md" });
+  body.append(md.renderMarkdown(text, { citation: (n) => h("sup", { class: "cite", text: `[${n}]` }) }));
+  return body;
+}
+
+function previewPane(config) {
+  let history = [];
+  const log = h("div", { class: "pv-log", "aria-live": "polite" }, h("p", { class: "muted small", text: tx("Ask what visitors ask. Answers use the settings in the form, saved or not.") }));
+  const input = h("textarea", { rows: 2, maxlength: 4000, placeholder: tx("Ask a question…"), "aria-label": tx("Question") });
+  const ask = h("button", { class: "btn primary", type: "submit", text: tx("Ask") });
+  const reset = h("button", { class: "btn", type: "button", text: tx("Start over") });
+  const turn = (who, cls, ...content) => {
+    const el = h("div", { class: `bubble ${cls}` }, h("div", { class: "who", text: who }), ...content);
+    log.append(el);
+    log.scrollTop = log.scrollHeight;
+    return el;
+  };
+  reset.onclick = () => {
+    history = [];
+    log.replaceChildren(h("p", { class: "muted small", text: tx("Ask what visitors ask. Answers use the settings in the form, saved or not.") }));
+    input.focus();
+  };
+  const submit = async () => {
+    const question = input.value.trim();
+    if (!question || ask.disabled) return;
+    if (log.firstChild?.tagName === "P") log.replaceChildren();
+    input.value = "";
+    ask.disabled = true;
+    turn(tx("You"), "visitor", h("div", { class: "body", text: question }));
+    const pending = turn(tx("Assistant"), "ai", h("div", { class: "body muted", text: tx("Thinking…") }));
+    try {
+      const r = await api("POST", "/assistants/preview", { ...config(), question, history });
+      const notes = [];
+      if (r.guardrail) notes.push(h("span", { class: "badge warn", text: tx("Refused by a guardrail: {0}", r.guardrail.kind) }));
+      else if (r.refused) notes.push(h("span", { class: "badge warn", text: tx("Refused") }));
+      if (r.handoff) notes.push(h("span", { class: "badge", text: tx("Asked for a person") }));
+      const used = r.usage.inputTokens + r.usage.outputTokens;
+      // replaceChildren would print a null as text: keep only the parts there are.
+      pending.replaceChildren(...[
+        h("div", { class: "who", text: tx("Assistant") }),
+        await answerBody(r.answer || "…"),
+        r.citations.length
+          ? h("ol", { class: "pv-cites small" }, r.citations.map((c) => h("li", { value: c.index }, c.url ? h("a", { href: c.url, target: "_blank", rel: "noopener", text: c.title }) : c.title, c.verified ? h("span", { class: "badge ok", text: tx("verified") }) : null)))
+          : null,
+        h("div", { class: "pv-meta small muted" }, ...notes, used ? tx("{0} tokens · {1}s", used, (r.latencyMs / 1000).toFixed(1)) : tx("{0}s", (r.latencyMs / 1000).toFixed(1))),
+      ].filter(Boolean));
+      // Refused questions never reach the model, so they stay out of the context of the next one.
+      if (!r.guardrail) history = [...history, { role: "user", content: question }, { role: "assistant", content: r.answer || "…" }].slice(-20);
+    } catch (err) {
+      pending.replaceChildren(h("div", { class: "who", text: tx("Assistant") }), notice(errorText(err), true));
+    } finally {
+      ask.disabled = false;
+      input.focus();
+    }
+  };
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      submit();
+    }
+  });
+  // Not a <form>: it sits next to the assistant form, and a nested form would submit that one.
+  ask.type = "button";
+  ask.onclick = submit;
+  return h(
+    "aside",
+    { class: "pv", "aria-label": tx("Try it") },
+    h("h3", { text: tx("Try it") }),
+    h("p", { class: "hint", text: tx("Nothing is stored, and actions and tools do not run. Uses model tokens.") }),
+    log,
+    input,
+    h("div", { class: "row" }, ask, reset),
+  );
 }
 
 const CONFIG_LABELS = {

@@ -680,5 +680,19 @@
 "{0} of conversations": "{0} delle conversazioni",
 "{0} vs previous {1} days": "{0} rispetto ai {1} giorni precedenti",
 "answers failed with an error": "risposte non riuscite per un errore",
-"all good": "tutto a posto"
+"all good": "tutto a posto",
+"Ask what visitors ask. Answers use the settings in the form, saved or not.": "Fai le domande che fanno i visitatori. Le risposte usano le impostazioni del modulo, salvate o no.",
+"Ask a question…": "Fai una domanda…",
+"Ask": "Chiedi",
+"Start over": "Ricomincia",
+"You": "Tu",
+"Thinking…": "Sto pensando…",
+"Refused by a guardrail: {0}": "Rifiutata dalle protezioni: {0}",
+"Refused": "Rifiutata",
+"Asked for a person": "Ha chiesto una persona",
+"verified": "verificata",
+"{0} tokens · {1}s": "{0} token · {1} s",
+"Try it": "Prova",
+"Nothing is stored, and actions and tools do not run. Uses model tokens.": "Non viene salvato nulla e azioni e strumenti non vengono eseguiti. Consuma token del modello.",
+"{0}s": "{0} s"
 }

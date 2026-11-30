@@ -444,6 +444,25 @@ describe.skipIf(!DB)("agent features (postgres)", () => {
     expect((await admin("GET", "/overview?days=0")).status).toBe(400);
   });
 
+  it("answers with an unsaved configuration in the preview", async () => {
+    const before = (await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM conversations WHERE tenant_id = (SELECT tenant_id FROM assistants WHERE id = ${assistantId})`)[0]!.n;
+    const saved = await json(admin("GET", `/assistants/${assistantId}`), 200);
+    const r = await json(admin("POST", "/assistants/preview", { assistantId, draft: { instructions: "Always mention the preview marker XQ7." }, question: "How long do refunds take?" }), 200);
+    expect(r.answer).toContain("Answer to:");
+    expect(r.refused).toBe(false);
+    expect(model.requests.at(-1)!.system).toContain("Always mention the preview marker XQ7.");
+    // A draft guardrail applies at once; nothing is saved and no conversation is stored.
+    const blocked = await json(admin("POST", "/assistants/preview", { assistantId, draft: { guardrails: { blockedTerms: ["refunds"] } }, question: "How long do refunds take?" }), 200);
+    expect(blocked).toMatchObject({ refused: true, guardrail: { kind: "term" } });
+    expect(await json(admin("GET", `/assistants/${assistantId}`), 200)).toMatchObject({ version: saved.version, instructions: saved.instructions });
+    expect((await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM conversations WHERE tenant_id = (SELECT tenant_id FROM assistants WHERE id = ${assistantId})`)[0]!.n).toBe(before);
+    // A new assistant can be tried before it exists; unknown references are refused as on save.
+    const fresh = await json(admin("POST", "/assistants/preview", { draft: { name: "Draft", instructions: "New one.", modelAlias: "agent" }, question: "Hello there" }), 200);
+    expect(fresh.answer).toContain("Answer to:");
+    expect((await admin("POST", "/assistants/preview", { draft: { sourceIds: ["src_missing"] }, question: "Hi" })).status).toBe(400);
+    expect((await admin("POST", "/assistants/preview", { assistantId: "ast_missing", question: "Hi" })).status).toBe(404);
+  });
+
   it("scopes API keys", async () => {
     const created = await json(admin("POST", "/keys", { name: "mcp client", scopes: ["mcp"], access: ["public"] }), 201);
     expect(created.key).toMatch(/^ea_mcp_/);

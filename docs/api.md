@@ -81,6 +81,7 @@ Rules:
 |---|---|
 | `/v1/admin/assistants`, `/widgets` (+ `/rotate-secret`, `/snippet`) | Configuration |
 | `/v1/admin/assistants/{id}/sources` (`POST { sourceId }`) | Add one knowledge source to an assistant without overwriting other changes made meanwhile |
+| `/v1/admin/assistants/preview` (`POST { assistantId?, draft, question, history?, access? }`) | Answer one question with unsaved changes (`draft`, fields as in `PATCH`) to an assistant, or a new one: no conversation is stored and actions, MCP tools and page tools do not run ([quality.md](quality.md#trying-a-change-before-saving)) |
 | `/v1/admin/assistant-templates?locale=en\|it\|zh` | Starting points for common uses (customer support, online store, developer docs, IT helpdesk, HR, public services, education): instructions, texts, style, handoff and blocked topics to send to `POST /v1/admin/assistants` |
 | `/v1/admin/assistants/{id}/versions` (+ `/{version}`, `/{version}/restore`) | Version history: every saved configuration, who saved it, the change note and which fields changed; restore saves an old configuration as a new version |
 | `/v1/admin/sources` (+ `PATCH`, `/sync`, `/documents`, `/files` multipart upload) | Knowledge |
