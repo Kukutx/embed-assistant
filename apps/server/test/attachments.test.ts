@@ -59,6 +59,22 @@ describe("attachments (unit)", () => {
     short.writeUInt16LE(short.readUInt16LE(eocd + 10) - 1, eocd + 10);
     short.writeUInt16LE(short.readUInt16LE(eocd + 8) - 1, eocd + 8);
     expect(zipInflatedSize(short, 64 * 1024 * 1024)).toBeNull();
+    // A directory that stops short of the end record leaves a gap where a reader finds more
+    // entries (or shifted offsets): the last entry is moved out of the counted directory.
+    const gap = Buffer.from(docx);
+    let lastEntry = gap.readUInt32LE(eocd + 16);
+    for (let n = 1, at = lastEntry; n < gap.readUInt16LE(eocd + 10); n++) {
+      at += 46 + gap.readUInt16LE(at + 28) + gap.readUInt16LE(at + 30) + gap.readUInt16LE(at + 32);
+      lastEntry = at;
+    }
+    gap.writeUInt16LE(gap.readUInt16LE(eocd + 10) - 1, eocd + 10);
+    gap.writeUInt16LE(gap.readUInt16LE(eocd + 8) - 1, eocd + 8);
+    gap.writeUInt32LE(lastEntry - gap.readUInt32LE(eocd + 16), eocd + 12);
+    expect(zipInflatedSize(gap, 64 * 1024 * 1024)).toBeNull();
+    // ZIP64 markers point readers elsewhere, so they are refused too.
+    const zip64 = Buffer.from(docx);
+    zip64.writeUInt32LE(0xffffffff, eocd + 12);
+    expect(zipInflatedSize(zip64, 64 * 1024 * 1024)).toBeNull();
     await expect(parseInWorker("docx", zipOf("word/document.xml", Buffer.alloc(8 * 1024 * 1024)), { maxPages: 10, timeoutMs: 5000, maxUnpackedBytes: 1024 * 1024, partial: true })).rejects.toThrow(/too large/);
     // Measuring happens in the worker too: unpacking a big file never stalls the server's event loop.
     const big = zipOf("word/document.xml", Buffer.alloc(128 * 1024 * 1024));

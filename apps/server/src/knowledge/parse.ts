@@ -60,17 +60,21 @@ function measureZip(inflate: typeof inflateRawSync, b: Buffer, limit: number): n
     const count = b.readUInt16LE(i + 10);
     const dirSize = b.readUInt32LE(i + 12);
     let at = b.readUInt32LE(i + 16);
-    if (count === 0xffff || at === 0xffffffff) return null; // ZIP64: no normal Word file needs it
-    // The directory must hold exactly the entries the end record counts, so none escapes measuring
-    // (zip readers list entries by scanning signatures, not by trusting the count).
+    // Any ZIP64 marker sends zip readers to other offsets: no normal Word file needs ZIP64.
+    for (const o of [4, 6, 8, 10]) if (b.readUInt16LE(i + o) === 0xffff) return null;
+    if (dirSize === 0xffffffff || at === 0xffffffff) return null;
+    // The directory must hold exactly the entries the end record counts and end right where the
+    // end record starts, so none escapes measuring: zip readers list entries by scanning
+    // signatures, not by trusting the count, and shift offsets when there is a gap.
     const dirEnd = at + dirSize;
-    if (count === 0 || dirEnd > i) return null;
+    if (count === 0 || dirEnd !== i) return null;
     let total = 0;
     for (let n = 0; n < count; n++) {
       if (at + 46 > b.length || b.readUInt32LE(at) !== 0x02014b50) return null;
       const method = b.readUInt16LE(at + 10);
       const compressed = b.readUInt32LE(at + 20);
       const local = b.readUInt32LE(at + 42);
+      if (compressed === 0xffffffff || b.readUInt32LE(at + 24) === 0xffffffff || local === 0xffffffff) return null; // ZIP64 entry
       at += 46 + b.readUInt16LE(at + 28) + b.readUInt16LE(at + 30) + b.readUInt16LE(at + 32);
       if (local + 30 > b.length || b.readUInt32LE(local) !== 0x04034b50) return null;
       const start = local + 30 + b.readUInt16LE(local + 26) + b.readUInt16LE(local + 28);
