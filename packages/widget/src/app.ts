@@ -318,6 +318,8 @@ class App {
       // Signed-in visitors may read more of the knowledge.
       this.help = { collections: null, collection: null, q: "", seq: this.help.seq + 1 };
       if (this.built) this.resetChat();
+      // An article or list the previous visitor could read must not stay on screen.
+      if (this.built && (this.view === "article" || this.view === "help")) this.showHome();
     }
   }
 
@@ -351,7 +353,10 @@ class App {
           // Help center tabs: open on Home, with the last conversation ready to continue.
           if (this.conversationId) await this.loadConversation(this.conversationId, false);
           if (this.view === "chat" && !this.running) this.showHome();
-        } else if (this.conversationId && this.messages.length === 0) await this.loadConversation(this.conversationId);
+        } else if (this.conversationId && this.messages.length === 0) {
+          // With the tabs, the visitor may be in Help or Messages: restore the conversation without leaving them.
+          await this.loadConversation(this.conversationId, !this.tabsOn() || this.view === "chat");
+        }
         else if (!this.messages.length && this.view === "chat") this.renderChat();
       })
       .catch((err) => this.showBanner(this.errorText(err)));

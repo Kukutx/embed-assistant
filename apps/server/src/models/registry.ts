@@ -203,9 +203,19 @@ export class ModelRegistry {
     return this.firstAvailable(alias)?.vision === true;
   }
 
-  /** The context window of the deployment that would serve the alias first, when the operator set one. */
+  /**
+   * The smallest context window among the deployments that may serve the alias (the first
+   * one, or a failover after it), when the operator set one: a request sized for it fits all.
+   */
   contextTokens(alias: string): number | null {
-    return this.firstAvailable(alias)?.contextTokens ?? null;
+    const ids = this.file.aliases[alias] ?? this.file.aliases.standard ?? [];
+    let min: number | null = null;
+    for (const id of ids) {
+      const d = this.deployments.get(id);
+      if (!d?.available() || d.provider === "builtin" || !d.contextTokens) continue;
+      min = min === null ? d.contextTokens : Math.min(min, d.contextTokens);
+    }
+    return min;
   }
 
   /**

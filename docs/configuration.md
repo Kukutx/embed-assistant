@@ -26,7 +26,7 @@ All settings are environment variables (a `.env` file works with Docker Compose 
 | `OPENAI_VISION` | `true`: the model accepts images (set `false` for a text-only model behind `OPENAI_BASE_URL`) |
 | `OLLAMA_BASE_URL`, `OLLAMA_MODEL` | `llama3.2` |
 | `OLLAMA_VISION` | `false`: set `true` when `OLLAMA_MODEL` is a vision model (e.g. `llama3.2-vision`, `qwen2.5vl`) |
-| `OLLAMA_CONTEXT_TOKENS` | `8192`: the context length Ollama runs the model with (its `num_ctx`); text from visitors' files is cut to fit |
+| `OLLAMA_CONTEXT_TOKENS` | `8192`: how much context this server assumes Ollama gives the model, to cut text from visitors' files to fit. It does not change Ollama: set it to the context length Ollama really uses (`OLLAMA_CONTEXT_LENGTH` on the Ollama server, or the model's `num_ctx`) |
 | `EMBEDDINGS_BASE_URL`, `EMBEDDINGS_API_KEY`, `EMBEDDINGS_MODEL` | (optional, any OpenAI-compatible `/embeddings`). Stored passages without a vector from this model are embedded in the background |
 | `EMBEDDINGS_BATCH_SIZE` | `64`: texts per embeddings request; lower it (e.g. `8`) for a model on a small CPU-only server |
 | `RERANK_BASE_URL`, `RERANK_API_KEY`, `RERANK_MODEL` | (optional, any `POST /rerank` endpoint in the Cohere shape: Cohere, Jina, vLLM, Infinity...) |

@@ -1,7 +1,7 @@
 import type { Attachment } from "@embed-assistant/protocol";
 import { ATTACHMENTS_PER_MESSAGE } from "@embed-assistant/protocol";
 import type { Sql } from "../db/pool.js";
-import { detectKind, extractDocument, UnsupportedDocumentError } from "../knowledge/extract.js";
+import { detectKind, DocumentReadError, extractDocument, UnsupportedDocumentError } from "../knowledge/extract.js";
 import type { ParseLimits } from "../knowledge/parse.js";
 import { badRequest } from "../lib/errors.js";
 import { newId } from "../lib/ids.js";
@@ -65,11 +65,12 @@ export async function readFileText(
   let text: string;
   let partial = false;
   try {
-    const doc = await extractDocument(bytes, { contentType: mediaType, name: name || "file", limits: FILE_PARSE_LIMITS });
+    // The declared type as sent, so its charset (text/plain; charset=gbk) reaches the decoder.
+    const doc = await extractDocument(bytes, { contentType: o.contentType || mediaType, name: name || "file", limits: FILE_PARSE_LIMITS });
     text = doc.text.trim();
     partial = doc.truncated === true;
   } catch (err) {
-    if (err instanceof UnsupportedDocumentError) throw badRequest(err.message);
+    if (err instanceof UnsupportedDocumentError || err instanceof DocumentReadError) throw badRequest(err.message);
     throw badRequest("the file could not be read (it may be damaged or password-protected)");
   }
   if (!text) throw badRequest("the file has no text to read");

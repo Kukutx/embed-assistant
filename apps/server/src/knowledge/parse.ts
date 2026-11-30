@@ -58,8 +58,13 @@ function measureZip(inflate: typeof inflateRawSync, b: Buffer, limit: number): n
   for (let i = b.length - 22; i >= Math.max(0, b.length - 22 - 0xffff); i--) {
     if (b.readUInt32LE(i) !== 0x06054b50) continue;
     const count = b.readUInt16LE(i + 10);
+    const dirSize = b.readUInt32LE(i + 12);
     let at = b.readUInt32LE(i + 16);
     if (count === 0xffff || at === 0xffffffff) return null; // ZIP64: no normal Word file needs it
+    // The directory must hold exactly the entries the end record counts, so none escapes measuring
+    // (zip readers list entries by scanning signatures, not by trusting the count).
+    const dirEnd = at + dirSize;
+    if (count === 0 || dirEnd > i) return null;
     let total = 0;
     for (let n = 0; n < count; n++) {
       if (at + 46 > b.length || b.readUInt32LE(at) !== 0x02014b50) return null;
@@ -85,6 +90,7 @@ function measureZip(inflate: typeof inflateRawSync, b: Buffer, limit: number): n
       }
       if (total > limit) return limit + 1;
     }
+    if (at !== dirEnd) return null;
     return total;
   }
   return null;

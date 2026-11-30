@@ -25,7 +25,14 @@ export interface ExtractedDocument {
 
 export type DocumentKind = "html" | "markdown" | "text" | "pdf" | "docx";
 
+/** Not a kind of file that can be read (an image, an archive...): skipped, never a failure. */
 export class UnsupportedDocumentError extends Error {}
+
+/**
+ * A supported file (PDF, Word) that could not be read this time: damaged, too long, too
+ * slow. A failure, so a crawl keeps the copy it stored before instead of pruning it.
+ */
+export class DocumentReadError extends Error {}
 
 /** Decide how to read a resource from its content type, file name and first bytes. */
 export function detectKind(contentType: string, name: string, bytes: Buffer): DocumentKind | null {
@@ -102,7 +109,7 @@ async function parsed<T>(p: Promise<T>): Promise<T> {
   try {
     return await p;
   } catch (err) {
-    if (err instanceof ParseError && err.badFile) throw new UnsupportedDocumentError(err.message);
+    if (err instanceof ParseError && err.badFile) throw new DocumentReadError(err.message);
     throw err;
   }
 }
@@ -113,7 +120,7 @@ async function extractPdf(bytes: Buffer, name: string, limits: ParseLimits): Pro
   const pages = r.pages.map((t) => t.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim());
   if (r.totalPages > pages.length && !limits.partial) {
     // Knowledge stored in part would look complete and replace a complete earlier copy.
-    throw new UnsupportedDocumentError(`the PDF has ${r.totalPages} pages, more than the ${limits.maxPages} that can be read: split it into smaller files`);
+    throw new DocumentReadError(`the PDF has ${r.totalPages} pages, more than the ${limits.maxPages} that can be read: split it into smaller files`);
   }
   if (!pages.some(Boolean)) throw new UnsupportedDocumentError("the PDF has no extractable text (scanned images need OCR first)");
   const title = r.title?.trim() ? r.title.trim().slice(0, 500) : titleOf("", name);

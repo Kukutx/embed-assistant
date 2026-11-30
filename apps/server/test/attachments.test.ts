@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { deflateRawSync } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { generateAdminKey } from "../src/auth/adminKey.js";
-import { cleanName, sniffImage } from "../src/attachments/attachments.js";
+import { cleanName, readFileText, sniffImage } from "../src/attachments/attachments.js";
 import { parseInWorker, zipInflatedSize } from "../src/knowledge/parse.js";
 import { loadConfig } from "../src/config.js";
 import { createSql, type Sql } from "../src/db/pool.js";
@@ -48,6 +48,17 @@ describe("attachments (unit)", () => {
     // A real bomb (50 MiB of zeros in a few KiB) stops at the cap without unpacking it all.
     expect(zipInflatedSize(zipOf("word/document.xml", Buffer.alloc(50 * 1024 * 1024)), 1024 * 1024)).toBe(1024 * 1024 + 1);
     expect(zipInflatedSize(Buffer.from("not a zip at all, just text padding......"), 1024)).toBeNull();
+    // An end record that hides entries (count 0, or a directory size that skips some) is refused:
+    // zip readers find entries by their signatures, so every one must be measured.
+    const hidden = Buffer.from(docx);
+    const eocd = hidden.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+    hidden.writeUInt16LE(0, eocd + 8);
+    hidden.writeUInt16LE(0, eocd + 10);
+    expect(zipInflatedSize(hidden, 64 * 1024 * 1024)).toBeNull();
+    const short = Buffer.from(docx);
+    short.writeUInt16LE(short.readUInt16LE(eocd + 10) - 1, eocd + 10);
+    short.writeUInt16LE(short.readUInt16LE(eocd + 8) - 1, eocd + 8);
+    expect(zipInflatedSize(short, 64 * 1024 * 1024)).toBeNull();
     await expect(parseInWorker("docx", zipOf("word/document.xml", Buffer.alloc(8 * 1024 * 1024)), { maxPages: 10, timeoutMs: 5000, maxUnpackedBytes: 1024 * 1024, partial: true })).rejects.toThrow(/too large/);
     // Measuring happens in the worker too: unpacking a big file never stalls the server's event loop.
     const big = zipOf("word/document.xml", Buffer.alloc(128 * 1024 * 1024));
@@ -69,6 +80,12 @@ describe("attachments (unit)", () => {
     expect(r.kind === "pdf" && r.pages.length).toBe(1);
     await expect(parseInWorker("pdf", pdf, { maxPages: 10, timeoutMs: 1, maxUnpackedBytes: 1, partial: true })).rejects.toThrow(/too long/);
     await expect(parseInWorker("pdf", Buffer.from("%PDF-1.7 broken"), { maxPages: 10, timeoutMs: 20_000, maxUnpackedBytes: 1, partial: true })).rejects.toThrow();
+  });
+
+  it("reads a visitor's text file in the charset its upload declares", async () => {
+    const gbk = Uint8Array.from([0xc4, 0xe3, 0xba, 0xc3]);
+    const r = await readFileText(gbk, { name: "note.txt", contentType: "text/plain; charset=gbk" });
+    expect(r).toMatchObject({ mediaType: "text/plain", text: "你好" });
   });
 
   it("cleans display names", () => {

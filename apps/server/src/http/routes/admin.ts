@@ -60,7 +60,7 @@ import {
 } from "../../db/store.js";
 import { enqueueJob } from "../../knowledge/jobs.js";
 import { upsertDocument } from "../../knowledge/ingest.js";
-import { extractDocument, UnsupportedDocumentError } from "../../knowledge/extract.js";
+import { DocumentReadError, extractDocument, UnsupportedDocumentError } from "../../knowledge/extract.js";
 import { normalizeDate } from "../../knowledge/html.js";
 import { encrypt } from "../../lib/crypto.js";
 import { badRequest, notFound } from "../../lib/errors.js";
@@ -346,8 +346,9 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
           const r = await upsertDocument(s.ingest, src, { externalId: `file:${name}`, title: doc.title, url: null, content: doc.text, published: doc.published, modified: doc.modified });
           results.push({ name, documentId: r.id, title: doc.title, changed: r.changed, error: null });
         } catch (err) {
-          if (!(err instanceof UnsupportedDocumentError)) s.log.warn({ err, file: name }, "file ingest failed");
-          results.push({ name, documentId: null, title: null, changed: false, error: err instanceof UnsupportedDocumentError ? err.message : "could not read this file" });
+          const known = err instanceof UnsupportedDocumentError || err instanceof DocumentReadError;
+          if (!known) s.log.warn({ err, file: name }, "file ingest failed");
+          results.push({ name, documentId: null, title: null, changed: false, error: known ? err.message : "could not read this file" });
         }
       }
       if (results.some((x) => x.documentId)) await setSourceStatus(sql, tid(c), src.id, "succeeded");

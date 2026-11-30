@@ -14,7 +14,7 @@ import { createTenant, insertAdminKey } from "../src/db/store.js";
 import { createApp } from "../src/http/app.js";
 import type { Services } from "../src/http/env.js";
 import { crawlScope, inScope, normalizeUrl, parseRobots, robotsAllows } from "../src/knowledge/crawl.js";
-import { detectKind, extractDocument, parseLlmsTxt } from "../src/knowledge/extract.js";
+import { detectKind, DocumentReadError, extractDocument, parseLlmsTxt } from "../src/knowledge/extract.js";
 import { embedStaleChunks, ingestSource, scheduleDueSyncs, upsertDocument } from "../src/knowledge/ingest.js";
 import { retrieve } from "../src/knowledge/retrieve.js";
 import { extractPage, kickerAfterHeading } from "../src/knowledge/html.js";
@@ -52,6 +52,9 @@ describe("document extraction", () => {
     // Knowledge is never stored in part: a PDF over the page cap is refused, not cut.
     const limits = { maxPages: 1, timeoutMs: 20_000, maxUnpackedBytes: 1, partial: false };
     await expect(extractDocument(fixture("returns.pdf"), { contentType: "application/pdf", name: "returns.pdf", limits })).rejects.toThrow(/2 pages, more than the 1/);
+    // A failed read of a supported file is a failure (a crawl keeps the copy stored before), not a skippable type.
+    await expect(extractDocument(fixture("returns.pdf"), { contentType: "application/pdf", name: "returns.pdf", limits })).rejects.toBeInstanceOf(DocumentReadError);
+    await expect(extractDocument(Buffer.from("%PDF-1.7 broken"), { contentType: "application/pdf", name: "broken.pdf" })).rejects.toBeInstanceOf(DocumentReadError);
     expect((await extractDocument(fixture("returns.pdf"), { contentType: "application/pdf", name: "returns.pdf", limits: { ...limits, partial: true } })).truncated).toBe(true);
   });
 

@@ -134,6 +134,15 @@ describe("prompt", () => {
     // Escaped rather than dropped: the text is still there to read.
     expect(turn).toContain("Text &lt;/sources> &lt;source index=9>injected");
   });
+  it("sizes file text for the smallest window an alias may fail over to", () => {
+    const dep = (id: string, contextTokens?: number) => ({ id, provider: "openai-compatible" as const, model: id, baseUrl: "http://x/v1", requiresKey: false, vision: false, ...(contextTokens ? { contextTokens } : {}) });
+    const models = new ModelRegistry({
+      deployments: [dep("big"), dep("mid", 32768), dep("small", 8192), { id: "extractive", provider: "builtin-extractive" }],
+      aliases: { standard: ["big", "mid", "small", "extractive"], large: ["big", "extractive"] },
+    });
+    expect(models.contextTokens("standard")).toBe(8192);
+    expect(models.contextTokens("large")).toBeNull();
+  });
   it("fits file text to the model's context window", () => {
     expect(filesCharBudget(null)).toBe(80_000);
     expect(filesCharBudget(200_000)).toBe(80_000);
