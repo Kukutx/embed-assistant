@@ -139,8 +139,8 @@ describe.skipIf(!DB)("help center (postgres)", () => {
     expect(found.items[0]).toMatchObject({ title: "Getting started", collectionId: guides });
     const hidden = await json(req("GET", `/v1/help/articles?q=${encodeURIComponent("salary bands")}`, { token }));
     expect(hidden.items.map((a: { title: string }) => a.title)).not.toContain("Salary bands");
-    const [{ n }] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM searches`;
-    expect(n).toBe(2);
+    // Searches are logged without holding up the answer, so the rows can land a moment later.
+    await expect.poll(async () => (await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM searches`)[0]!.n).toBe(2);
 
     // Reading: the article as markdown.
     const id = inGuides.items[1].id;
