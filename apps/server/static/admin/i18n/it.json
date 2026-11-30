@@ -611,5 +611,14 @@
 "Home, Messages and Help tabs at the bottom of the panel. Help lists the knowledge as articles visitors can browse, search and read.": "Schede Home, Messaggi e Aiuto in fondo al pannello. Aiuto mostra le conoscenze come articoli che i visitatori possono sfogliare, cercare e leggere.",
 "Download {0}": "Scarica {0}",
 "File": "File",
-"file unavailable": "file non disponibile"
+"file unavailable": "file non disponibile",
+"Activity": "Attività",
+"Build": "Configurazione",
+"Deploy": "Pubblicazione",
+"Administration": "Amministrazione",
+"Menu": "Menu",
+"Light": "Chiaro",
+"Dark": "Scuro",
+"Follow the system": "Come il sistema",
+"Not sent:": "Non inviato:"
 }

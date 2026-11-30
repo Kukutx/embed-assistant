@@ -2,6 +2,12 @@
 
 All notable changes are documented here. The project follows [Semantic Versioning](https://semver.org/); the `/v1` HTTP protocol is backward compatible across 1.x.
 
+## 1.0.33
+
+- **Admin console redesign**: the menu is grouped (Activity, Build, Deploy, Administration) with an icon per page and stays in place while the page scrolls. Language, theme, the API reference and signing out move into an account menu at the bottom. The console has its own light and dark themes, or follows the system (the default); the widget's theme setting uses the same names. On narrow screens the menu opens as a drawer. Cards, tables, buttons, badges and form fields are tidier and easier to scan.
+- Switching pages no longer flashes: the page on screen stays until the next one has its content, and a slow page shows its title and a loading line instead of an empty screen. Refreshing the same page keeps the scroll position. The Insights page no longer shows stray "null" text between its sections.
+- **Server status and backups from GitHub**: the single-server install gains `status.sh` (version and health, containers, memory, disk and the latest backups; exits 1 when the server does not answer), and an Operations workflow runs `status` or `backup` on your server over the same restricted SSH key as the Deploy workflow ([`deploy/ssh-deploy`](deploy/ssh-deploy/)).
+
 ## 1.0.32
 
 - **OpenTelemetry 3**: tracing moves to the OpenTelemetry JS 3.x SDK (`@opentelemetry/sdk-trace`, API 1.10, OTLP exporter 0.301), which replaces the 2.x packages that no longer receive updates. Configuration is unchanged: the same `OTEL_*` variables turn tracing on, name the service and choose the sampler (`OTEL_TRACES_SAMPLER` / `OTEL_TRACES_SAMPLER_ARG`), and the standard `OTEL_BSP_*` batch settings and `OTEL_SPAN_*` / `OTEL_ATTRIBUTE_*` limits still apply. A test now checks that spans reach an OTLP collector.

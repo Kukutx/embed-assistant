@@ -44,6 +44,8 @@ function h(tag, props = {}, ...children) {
   for (const c of children.flat()) if (c !== null && c !== undefined && c !== false) el.append(c);
   return el;
 }
+/** The children that are really there: leaves out null, undefined and false (append() would print them as text). */
+const present = (...kids) => kids.flat().filter((c) => c !== null && c !== undefined && c !== false);
 const fmtDate = (s) => (s ? new Date(s).toLocaleString(LANG) : "—");
 const getKey = () => sessionStorage.getItem(KEY);
 
@@ -106,6 +108,65 @@ function copyButton(text) {
     setTimeout(() => (b.textContent = tx("Copy")), 1200);
   };
   return b;
+}
+
+// Line icons (24×24, drawn with the current text color).
+const ICONS = {
+  overview: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
+  inbox: "M3 13h5l1.5 3h5l1.5-3h5M5.5 5h13L21 13v6H3v-6z",
+  conversations: "M4 5h16v11H9.5L5 20v-4H4z",
+  insights: "M5 20V11M12 20V4M19 20v-6",
+  assistants: "M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9zM18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z",
+  knowledge: "M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.5A1.5 1.5 0 0 0 5 19.5zM5 19.5A1.5 1.5 0 0 0 6.5 21H19v-3",
+  actions: "M13 2L4.5 13.5H11L10 22l8.5-11.5H12z",
+  playbooks: "M10 6h10M10 12h10M10 18h10M3.5 6l1.5 1.5L7.5 5M3.5 12l1.5 1.5 2.5-2.5M3.5 18l1.5 1.5 2.5-2.5",
+  mcp: "M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4",
+  widgets: "M3 5h18v14H3zM3 9h18M10 13l-2 2 2 2M14 13l2 2-2 2",
+  evals: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8.5 12.5l2.5 2.5 4.5-5",
+  webhooks: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1",
+  team: "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2.5 21a6.5 6.5 0 0 1 13 0M16 3.3a4 4 0 0 1 0 7.4M18 14.2a6.5 6.5 0 0 1 3.5 6.8",
+  audit: "M3 12a9 9 0 1 0 2.6-6.4L3 8M3 3v5h5M12 7.5V12l3 2",
+  settings: "M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1M15 4v4M9 10v4M17 16v4",
+  menu: "M4 6h16M4 12h16M4 18h16",
+  close: "M6 6l12 12M18 6L6 18",
+  external: "M14 4h6v6M20 4l-9 9M18 14v6H4V6h6",
+  signout: "M15 4h4v16h-4M10 8l-4 4 4 4M6 12h11",
+  logo: "M5 5h14v10H10l-5 4z",
+  chevron: "M7 14l5-5 5 5",
+};
+function icon(name) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("class", "icon");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("d", ICONS[name] ?? "");
+  svg.append(path);
+  return svg;
+}
+function brand(subtitle) {
+  return h("div", { class: "brand" }, h("span", { class: "mark" }, icon("logo")), h("span", {}, "embed-assistant", subtitle ? h("small", { text: subtitle }) : null));
+}
+
+// Light, dark, or the system's choice; theme.js applies the saved one before the page paints.
+const THEME_KEY = "embed-assistant-admin-theme";
+const THEMES = () => ({ auto: tx("Follow the system"), light: tx("Light"), dark: tx("Dark") });
+function themeSelect() {
+  let saved = "auto";
+  try { saved = localStorage.getItem(THEME_KEY) || "auto"; } catch {}
+  return h(
+    "select",
+    {
+      "aria-label": tx("Theme"),
+      onchange: (e) => {
+        const v = e.target.value;
+        try { v === "auto" ? localStorage.removeItem(THEME_KEY) : localStorage.setItem(THEME_KEY, v); } catch {}
+        if (v === "auto") delete document.documentElement.dataset.theme;
+        else document.documentElement.dataset.theme = v;
+      },
+    },
+    Object.entries(THEMES()).map(([v, name]) => h("option", { value: v, text: name, selected: v === saved })),
+  );
 }
 
 // ------------------------------------------------------------------ login
@@ -176,22 +237,30 @@ function loginView(error) {
     field(tx("Admin key"), input, tx("Printed by `pnpm seed`. Kept only in this browser tab.")),
     h("button", { class: "btn", type: "submit", text: tx("Sign in with key") }),
   );
-  return h("div", { class: "login" }, h("div", { class: "card" }, h("h1", { text: "embed-assistant" }), h("p", { class: "muted", text: tx("Admin console") }), msg, sso, form), h("div", { class: "login-lang" }, langSelect()));
+  return h("div", { class: "login" }, h("div", { class: "card" }, brand(tx("Admin console")), msg, sso, form), h("div", { class: "login-lang" }, langSelect()));
 }
 
 // ------------------------------------------------------------------ views
+// Navigation order, in groups. The first view the signed-in key may open is the landing page.
+const GROUPS = () => [
+  [null, ["overview"]],
+  [tx("Activity"), ["inbox", "conversations", "insights"]],
+  [tx("Build"), ["assistants", "knowledge", "actions", "playbooks", "mcp", "evals"]],
+  [tx("Deploy"), ["widgets", "webhooks"]],
+  [tx("Administration"), ["team", "audit", "settings"]],
+];
 const VIEWS = {
   overview: { title: tx("Overview"), render: overview, perm: "analytics:read" },
   inbox: { title: tx("Inbox"), render: inbox, perm: "conversations:read" },
+  conversations: { title: tx("Conversations"), render: conversations, perm: "conversations:read" },
   insights: { title: tx("Insights"), render: insights, perm: "analytics:read" },
   assistants: { title: tx("Assistants"), render: assistants, perm: "config:read" },
-  widgets: { title: tx("Widgets"), render: widgets, perm: "config:read" },
   knowledge: { title: tx("Knowledge"), render: knowledge, perm: "config:read" },
   actions: { title: tx("Actions"), render: actions, perm: "config:read" },
   playbooks: { title: tx("Playbooks"), render: playbooks, perm: "config:read" },
   mcp: { title: tx("MCP servers"), render: mcpServers, perm: "config:read" },
-  conversations: { title: tx("Conversations"), render: conversations, perm: "conversations:read" },
   evals: { title: tx("Evaluations"), render: evals, perm: "config:read" },
+  widgets: { title: tx("Widgets"), render: widgets, perm: "config:read" },
   webhooks: { title: tx("Webhooks"), render: webhooks, perm: "config:read" },
   team: { title: tx("Team and sign-in"), render: team, perm: "security:manage" },
   audit: { title: tx("Audit log"), render: auditLog, perm: "security:manage" },
@@ -763,7 +832,7 @@ function widgetForm(w, assistantsList, done) {
     assistantId: h("select", {}, assistantsList.map((a) => h("option", { value: a.id, text: a.name }))),
     origins: h("textarea", { value: (w?.allowedOrigins ?? [location.origin]).join("\n"), rows: 3 }),
     accent: h("input", { type: "color", value: w?.theme.accentColor ?? "#2563eb" }),
-    mode: h("select", {}, ["auto", "light", "dark"].map((m) => h("option", { value: m, text: m }))),
+    mode: h("select", {}, Object.entries(THEMES()).map(([m, name]) => h("option", { value: m, text: name }))),
     position: h("select", {}, ["bottom-right", "bottom-left"].map((m) => h("option", { value: m, text: m }))),
     radius: h("input", { type: "number", min: 0, max: 24, value: String(w?.theme.radius ?? 16) }),
     icon: h("select", {}, [["chat", tx("Chat bubble")], ["help", tx("Question mark")], ["support", tx("Headset")], ["sparkle", tx("Sparkle")]].map(([v, t]) => h("option", { value: v, text: t }))),
@@ -846,7 +915,7 @@ function widgetForm(w, assistantsList, done) {
 async function knowledge(main) {
   const list = await api("GET", "/sources");
   const badge = (s) => h("span", { class: `badge ${s === "succeeded" ? "ok" : s === "failed" ? "bad" : s === "idle" ? "" : "warn"}`, text: s });
-  main.append(
+  main.append(...present(
     h("div", { class: "row", style: "margin-bottom:12px" }, h("button", { class: "btn primary", onclick: () => sourceForm(() => route()), text: tx("Add knowledge") })),
     h(
       "div",
@@ -908,7 +977,7 @@ async function knowledge(main) {
         : h("p", { class: "muted", text: tx("No knowledge yet. Add a website, a sitemap, or push documents through the API.") }),
     ),
     list.length ? await searchTester() : null,
-  );
+  ));
   if (list.some((s) => s.status === "queued" || s.status === "running")) pollTimer = setTimeout(() => route(), 3000);
 }
 
@@ -1445,7 +1514,7 @@ async function insights(main) {
       hint ? h("p", { class: "muted small", text: hint }) : null,
       rows.length ? h("table", {}, h("tbody", {}, rows)) : h("p", { class: "muted", text: empty }),
     );
-  main.append(
+  main.append(...present(
     h("div", { class: "row", style: "margin-bottom:12px" }, ...[7, 30, 90].map((d) => h("button", { class: `btn${d === days ? " primary" : ""}`, text: tx("{0} days", d), onclick: () => (location.hash = `#/insights?days=${d}`) }))),
     h(
       "div",
@@ -1522,7 +1591,7 @@ async function insights(main) {
       ins.guardrails.map((g) => h("tr", {}, h("td", { text: GUARDRAIL_LABELS[g.kind] ?? g.kind }), h("td", { class: "small", text: `${g.count}×` }))),
       tx("Nothing was blocked in this period."),
     ),
-  );
+  ));
 }
 
 const GUARDRAIL_LABELS = {
@@ -2213,7 +2282,7 @@ async function conversationPane(pane, id, conv, canReply, refresh) {
     }
   };
   const human = state?.mode === "human";
-  header.append(
+  header.append(...present(
     h("div", {}, h("h2", { style: "margin:0", text: state?.title || tx("Conversation") }), h("div", { class: "small muted", text: state ? `${state.subjectId}${state.handoffReason ? ` · ${state.handoffReason}` : ""}` : "" })),
     canReply
       ? h(
@@ -2224,7 +2293,7 @@ async function conversationPane(pane, id, conv, canReply, refresh) {
           state?.handoffResolvedAt && !human ? null : h("button", { class: "btn", text: tx("Resolve"), onclick: () => act(() => api("POST", `/conversations/${id}/release`, { resolve: true }), "resolved") }),
         )
       : null,
-  );
+  ));
   const input = h("textarea", { placeholder: human ? tx("Reply to the visitor…") : tx("Replying takes the conversation over from the assistant…"), rows: 3 });
   const form = canReply
     ? h(
@@ -2234,16 +2303,24 @@ async function conversationPane(pane, id, conv, canReply, refresh) {
             e.preventDefault();
             const content = input.value.trim();
             if (!content) return;
+            // Emptied while sending, so a refresh meanwhile cannot carry the sent text into a new composer.
+            input.value = "";
+            const routeAtSend = pane.closest(".page")?.dataset.route;
             try {
               await api("POST", `/conversations/${id}/reply`, { content });
-              input.value = "";
               if (!human) {
                 refresh("active");
                 return route();
               }
               await draw();
             } catch (err) {
-              alert(errorText(err));
+              // Give the text back to this conversation's composer, or the one that replaced it during a
+              // refresh of the same route; if that conversation is no longer open, show it in the message.
+              const composer = input.isConnected
+                ? input
+                : routeAtSend && document.querySelector(`main > .page[data-route="${CSS.escape(routeAtSend)}"] .inbox-pane textarea`);
+              if (composer) composer.value = composer.value ? `${content}\n${composer.value}` : content;
+              alert(composer ? errorText(err) : `${errorText(err)}\n\n${tx("Not sent:")}\n${content}`);
             }
           },
         },
@@ -2254,7 +2331,7 @@ async function conversationPane(pane, id, conv, canReply, refresh) {
   input.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) form?.requestSubmit();
   });
-  pane.append(header, thread, form);
+  pane.append(...present(header, thread, form));
   await draw();
   // Live updates of the open conversation.
   const timer = setInterval(() => (pane.isConnected ? draw().catch(() => {}) : clearInterval(timer)), 2500);
@@ -2688,7 +2765,8 @@ async function evalSuite(main, id) {
   const reload = () => route();
   const active = runs.items.find((r) => r.status === "queued" || r.status === "running");
   if (active) pollTimer = setTimeout(reload, 2000);
-  main.closest("main").querySelector(".top h1").textContent = suite.name;
+  const heading = main.closest(".page")?.querySelector(".page-head h1");
+  if (heading) heading.textContent = suite.name;
 
   const judge = h("input", { type: "checkbox", checked: true });
   const target = h("select", {}, assistantsList.map((a) => h("option", { value: a.id, text: a.id === suite.assistantId ? tx("{0} (suite default)", a.name) : a.name })));
@@ -2888,23 +2966,90 @@ async function evalRunDialog(runId) {
 }
 
 // ------------------------------------------------------------------ shell + router
+let routeSeq = 0;
+let shownView = null;
+
+function groupOf(name) {
+  return GROUPS().find(([, ids]) => ids.includes(name))?.[0] ?? null;
+}
+
+/**
+ * Shows the view named in the URL. The page on screen stays until the new one has its content, so the
+ * layout never collapses to an empty page while data loads; a slow new view shows its header and a
+ * loading line after a moment. A refresh of the same view replaces it in place, keeping the scroll position.
+ */
 async function route() {
   clearTimeout(pollTimer);
+  const seq = ++routeSeq;
   const name = (location.hash.replace(/^#\//, "") || "overview").split(/[/?]/)[0];
   const view = VIEWS[name] && allowed(VIEWS[name].perm) ? VIEWS[name] : Object.values(VIEWS).find((v) => allowed(v.perm));
-  document.querySelectorAll("aside [data-view]").forEach((b) => {
+  document.querySelectorAll(".nav [data-view]").forEach((b) => {
     b.setAttribute("aria-current", b.dataset.view === name ? "page" : "false");
-    if (b.dataset.view === name) b.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    if (b.dataset.view === name) b.scrollIntoView?.({ block: "nearest" });
   });
   const main = document.querySelector("main");
+  // Picking a page in the drawer closes it and moves focus to the page that opens.
+  closeNav(main);
   if (!main || !view) return;
-  const content = h("div");
-  main.replaceChildren(h("div", { class: "top" }, h("h1", { text: view.title })), content);
   document.title = tx("{0} · embed-assistant", view.title);
+  const changed = shownView !== name;
+  shownView = name;
+  const group = groupOf(name);
+  const content = h("div", { class: "content" });
+  const page = h(
+    "section",
+    { class: "page pending", "aria-busy": "true", "aria-labelledby": "page-title", "data-route": location.hash },
+    h("div", { class: "page-head" }, h("div", {}, group ? h("div", { class: "eyebrow", text: group }) : null, h("h1", { id: "page-title", text: view.title }))),
+    content,
+  );
+  main.append(page);
+  let shown = false;
+  const show = () => {
+    if (shown || seq !== routeSeq) return;
+    shown = true;
+    const old = [...main.children].filter((child) => child !== page);
+    page.classList.remove("pending");
+    // Only from a page of the very same route (the same conversation, say), and after the new page
+    // is visible, so it can take the focus.
+    keepDrafts(old.filter((child) => child.dataset.route === page.dataset.route), page);
+    for (const child of old) child.remove();
+    if (changed) window.scrollTo(0, 0);
+  };
+  const loading = h("div", { class: "loading", role: "status" }, h("span", { class: "spinner" }), tx("Loading…"));
+  const slow = changed
+    ? setTimeout(() => {
+        if (seq !== routeSeq) return;
+        content.before(loading);
+        show();
+      }, 200)
+    : null;
   try {
     await view.render(content);
   } catch (err) {
     if (err.status !== 401) content.replaceChildren(notice(errorText(err), true));
+  }
+  clearTimeout(slow);
+  loading.remove();
+  page.removeAttribute("aria-busy");
+  if (seq === routeSeq) show();
+  else if (!shown) page.remove();
+}
+
+// A refresh of the same page (a poll, a reload after an action) must not drop text someone typed in
+// the meantime: carry each non-empty text area over to the one in the same place on the new page,
+// with the focus and cursor if it had them.
+function keepDrafts(oldPages, page) {
+  const fresh = [...page.querySelectorAll("textarea")];
+  for (const old of oldPages) {
+    [...old.querySelectorAll("textarea")].forEach((area, i) => {
+      const next = fresh[i];
+      if (!area.value || !next || next.value || next.placeholder !== area.placeholder) return;
+      next.value = area.value;
+      if (document.activeElement === area) {
+        next.focus({ preventScroll: true });
+        next.setSelectionRange(area.selectionStart, area.selectionEnd);
+      }
+    });
   }
 }
 
@@ -2917,7 +3062,7 @@ async function signOut() {
 }
 
 function langSelect() {
-  return h("select", { class: "lang", "aria-label": tx("Language"), onchange: (e) => setLang(e.target.value) },
+  return h("select", { "aria-label": tx("Language"), onchange: (e) => setLang(e.target.value) },
     Object.entries(LANGS).map(([v, name]) => h("option", { value: v, text: name, selected: v === LANG })));
 }
 
@@ -2933,30 +3078,82 @@ function render(error) {
     });
     return;
   }
-  const nav = Object.entries(VIEWS)
-    .filter(([, v]) => allowed(v.perm))
-    .map(([id, v]) => h("button", { "data-view": id, onclick: () => (location.hash = `#/${id}`), text: v.title }));
+  shownView = null;
+  const item = (id) => h("button", { class: "nav-item", type: "button", "data-view": id, onclick: () => {
+    // Picking the page already open fires no hashchange, so close the drawer here.
+    if (location.hash === `#/${id}`) closeNav(document.querySelector("main"));
+    else location.hash = `#/${id}`;
+  } }, icon(id), h("span", { text: VIEWS[id].title }));
+  const groups = GROUPS()
+    .map(([label, ids]) => [label, ids.filter((id) => VIEWS[id] && allowed(VIEWS[id].perm))])
+    .filter(([, ids]) => ids.length)
+    .map(([label, ids]) => h("div", { class: "nav-group", role: "group", "aria-label": label ?? undefined }, label ? h("div", { class: "nav-label", "aria-hidden": "true", text: label }) : null, ids.map(item)));
+  const who = me.email ?? me.name ?? tx("API key");
+  const openNav = () => {
+    document.body.classList.add("nav-open");
+    document.querySelector(".mobilebar .btn")?.setAttribute("aria-expanded", "true");
+    document.querySelector(".nav [aria-current=page]")?.focus();
+  };
   app.replaceChildren(
     h(
       "div",
       { class: "layout" },
       h(
         "aside",
-        {},
-        h("div", { class: "brand", text: "embed-assistant" }),
-        nav,
-        h("div", { class: "spacer" }),
-        h("div", { class: "small muted", style: "padding:4px 10px" }, h("div", { text: me.email ?? me.name ?? tx("API key") }), h("span", { class: "badge", text: me.role })),
-        h("a", { class: "small", href: "/openapi.json", target: "_blank", text: tx("API reference (OpenAPI)") }),
-        h("button", { onclick: signOut, text: tx("Sign out") }),
-        langSelect(),
+        { class: "side", "aria-label": tx("Menu") },
+        brand(tx("Admin console")),
+        h("nav", { class: "nav" }, groups),
+        h(
+          "details",
+          { class: "account" },
+          h(
+            "summary",
+            { class: "who", title: who },
+            h("span", { class: "avatar", text: who.trim().charAt(0) || "?" }),
+            h("span", { class: "who-text" }, h("span", { class: "name", text: who }), h("span", { class: "role", text: me.role })),
+            icon("chevron"),
+          ),
+          h(
+            "div",
+            { class: "account-menu" },
+            field(tx("Language"), langSelect()),
+            field(tx("Theme"), themeSelect()),
+            h("a", { class: "btn ghost", href: "/openapi.json", target: "_blank", rel: "noopener" }, icon("external"), tx("API reference (OpenAPI)")),
+            h("button", { class: "btn ghost", type: "button", onclick: signOut }, icon("signout"), tx("Sign out")),
+          ),
+        ),
       ),
-      h("main"),
+      h("div", { class: "backdrop", onclick: () => closeNav(document.querySelector(".mobilebar .btn")) }),
+      h(
+        "div",
+        { style: "min-width:0" },
+        h("div", { class: "mobilebar" }, h("button", { class: "btn ghost", type: "button", "aria-label": tx("Menu"), "aria-expanded": "false", onclick: openNav }, icon("menu")), brand()),
+        h("main", { tabindex: "-1" }),
+      ),
     ),
   );
   route();
 }
 
+// Closes the menu drawer if it is open and moves focus to `focusTo`, so keyboard users are not left
+// inside a hidden drawer.
+function closeNav(focusTo) {
+  if (!document.body.classList.contains("nav-open")) return;
+  document.body.classList.remove("nav-open");
+  document.querySelector(".mobilebar .btn")?.setAttribute("aria-expanded", "false");
+  focusTo?.focus({ preventScroll: true });
+}
+
+// Escape or a click elsewhere closes the menu drawer and the account menu.
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  closeNav(document.querySelector(".mobilebar .btn"));
+  document.querySelector("details.account[open]")?.removeAttribute("open");
+});
+document.addEventListener("click", (e) => {
+  const open = document.querySelector("details.account[open]");
+  if (open && !open.contains(e.target)) open.removeAttribute("open");
+});
 window.addEventListener("hashchange", () => getKey() && me && route());
 if (location.hash.startsWith("#/login")) finishSso().then((error) => error !== undefined && render(error || undefined), (err) => render(errorText(err)));
 else render();
