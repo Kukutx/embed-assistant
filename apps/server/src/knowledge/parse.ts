@@ -137,10 +137,15 @@ const resolveModules = () => (modules ??= { unpdf: pathToFileURL(req.resolve("un
 
 /** Files parsed at once; the rest wait their turn. */
 const CONCURRENCY = 2;
+/** Files waiting for a slot; beyond this the server is busy and says so instead of piling up memory. */
+const MAX_WAITING = 32;
 let running = 0;
 const waiting: (() => void)[] = [];
 async function slot<T>(fn: () => Promise<T>): Promise<T> {
-  if (running >= CONCURRENCY) await new Promise<void>((r) => waiting.push(r));
+  if (running >= CONCURRENCY) {
+    if (waiting.length >= MAX_WAITING) throw new ParseError("the server is busy reading other files: try again in a minute", false);
+    await new Promise<void>((r) => waiting.push(r));
+  }
   running++;
   try {
     return await fn();
@@ -173,8 +178,8 @@ export function parseInWorker(kind: "pdf" | "docx", bytes: Buffer, limits: Parse
           if (done) return;
           done = true;
           clearTimeout(timer);
-          fn();
-          void worker.terminate();
+          // Settle (and free the slot) only once the worker is gone, so no more than CONCURRENCY run at once.
+          void worker.terminate().then(fn, fn);
         };
         const timer = setTimeout(() => finish(() => reject(new ParseError("the file took too long to read", true))), limits.timeoutMs);
         worker.on("message", (m: { ok: true; result: ParseResult } | { ok: false; code?: "damaged" | "too_large"; message?: string }) =>

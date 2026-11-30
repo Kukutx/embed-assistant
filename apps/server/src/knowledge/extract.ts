@@ -109,7 +109,7 @@ async function parsed<T>(p: Promise<T>): Promise<T> {
   try {
     return await p;
   } catch (err) {
-    if (err instanceof ParseError && err.badFile) throw new DocumentReadError(err.message);
+    if (err instanceof ParseError) throw new DocumentReadError(err.message);
     throw err;
   }
 }
