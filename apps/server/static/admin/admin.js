@@ -2979,8 +2979,9 @@ async function route() {
     b.setAttribute("aria-current", b.dataset.view === name ? "page" : "false");
     if (b.dataset.view === name) b.scrollIntoView?.({ block: "nearest" });
   });
-  document.body.classList.remove("nav-open");
   const main = document.querySelector("main");
+  // Picking a page in the drawer closes it and moves focus to the page that opens.
+  closeNav(main);
   if (!main || !view) return;
   document.title = tx("{0} · embed-assistant", view.title);
   const changed = shownView !== name;
@@ -3054,10 +3055,10 @@ function render(error) {
     .filter(([, ids]) => ids.length)
     .map(([label, ids]) => h("div", { class: "nav-group", role: "group", "aria-label": label ?? undefined }, label ? h("div", { class: "nav-label", "aria-hidden": "true", text: label }) : null, ids.map(item)));
   const who = me.email ?? me.name ?? tx("API key");
-  const toggle = (open) => {
-    document.body.classList.toggle("nav-open", open);
-    document.querySelector(".mobilebar .btn")?.setAttribute("aria-expanded", String(open));
-    if (open) document.querySelector(".nav [aria-current=page]")?.focus();
+  const openNav = () => {
+    document.body.classList.add("nav-open");
+    document.querySelector(".mobilebar .btn")?.setAttribute("aria-expanded", "true");
+    document.querySelector(".nav [aria-current=page]")?.focus();
   };
   app.replaceChildren(
     h(
@@ -3088,11 +3089,11 @@ function render(error) {
           ),
         ),
       ),
-      h("div", { class: "backdrop", onclick: () => toggle(false) }),
+      h("div", { class: "backdrop", onclick: () => closeNav(document.querySelector(".mobilebar .btn")) }),
       h(
         "div",
         { style: "min-width:0" },
-        h("div", { class: "mobilebar" }, h("button", { class: "btn ghost", type: "button", "aria-label": tx("Menu"), "aria-expanded": "false", onclick: () => toggle(true) }, icon("menu")), brand()),
+        h("div", { class: "mobilebar" }, h("button", { class: "btn ghost", type: "button", "aria-label": tx("Menu"), "aria-expanded": "false", onclick: openNav }, icon("menu")), brand()),
         h("main", { tabindex: "-1" }),
       ),
     ),
@@ -3100,10 +3101,19 @@ function render(error) {
   route();
 }
 
+// Closes the menu drawer if it is open and moves focus to `focusTo`, so keyboard users are not left
+// inside a hidden drawer.
+function closeNav(focusTo) {
+  if (!document.body.classList.contains("nav-open")) return;
+  document.body.classList.remove("nav-open");
+  document.querySelector(".mobilebar .btn")?.setAttribute("aria-expanded", "false");
+  focusTo?.focus({ preventScroll: true });
+}
+
 // Escape or a click elsewhere closes the menu drawer and the account menu.
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
-  document.body.classList.remove("nav-open");
+  closeNav(document.querySelector(".mobilebar .btn"));
   document.querySelector("details.account[open]")?.removeAttribute("open");
 });
 document.addEventListener("click", (e) => {
