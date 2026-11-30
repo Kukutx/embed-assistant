@@ -425,7 +425,12 @@ describe.skipIf(!DB)("agent features (postgres)", () => {
     expect(ov.daily.reduce((n: number, d: { conversations: number }) => n + d.conversations, 0)).toBe(ov.current.conversations);
     expect(ov.current).toMatchObject({ conversations: ins.conversations, questions: ins.questions, handoffs: ins.handoffs, resolved: ins.resolution.resolved, engaged: ins.resolution.engaged });
     expect(ov.previous.conversations).toBe(0);
-    expect(new Date(ov.previous.to).getTime() - new Date(ov.previous.from).getTime()).toBe(new Date(ov.current.to).getTime() - new Date(ov.current.from).getTime());
+    // The previous period is the same calendar span 7 days earlier, in Rome's wall-clock time (daylight saving may change its length).
+    const wall = (d: string) => new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Rome", dateStyle: "short", timeStyle: "medium" }).format(new Date(d));
+    const weekBefore = (local: string) => new Date(Date.parse(`${local.replace(" ", "T")}Z`) - 7 * 86_400_000).toISOString().slice(0, 19).replace("T", " ");
+    expect(wall(ov.current.from)).toMatch(/ 00:00:00$/);
+    expect(wall(ov.previous.from)).toBe(weekBefore(wall(ov.current.from)));
+    expect(wall(ov.previous.to)).toBe(weekBefore(wall(ov.current.to)));
     expect(ov.attention.waitingHandoffs).toBe(2);
     expect(ov.attention.downvoted).toBe(ins.feedbackDown);
     expect(ov.attention.failedSources).toEqual([]);
@@ -456,6 +461,10 @@ describe.skipIf(!DB)("agent features (postgres)", () => {
     expect(blocked).toMatchObject({ refused: true, guardrail: { kind: "term" } });
     expect(await json(admin("GET", `/assistants/${assistantId}`), 200)).toMatchObject({ version: saved.version, instructions: saved.instructions });
     expect((await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM conversations WHERE tenant_id = (SELECT tenant_id FROM assistants WHERE id = ${assistantId})`)[0]!.n).toBe(before);
+    // With masking on, the model gets the question masked, as from the widget.
+    const masked = await json(admin("POST", "/assistants/preview", { assistantId, draft: { redactPii: true }, question: "Is mario.rossi@example.com registered?", history: [{ role: "user", content: "I am mario.rossi@example.com" }, { role: "assistant", content: "Hello." }] }), 200);
+    expect(JSON.stringify(model.requests.at(-1)!.messages)).not.toContain("mario.rossi@example.com");
+    expect(masked.answer).not.toContain("mario.rossi@example.com");
     // A new assistant can be tried before it exists; unknown references are refused as on save.
     const fresh = await json(admin("POST", "/assistants/preview", { draft: { name: "Draft", instructions: "New one.", modelAlias: "agent" }, question: "Hello there" }), 200);
     expect(fresh.answer).toContain("Answer to:");

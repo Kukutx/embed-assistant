@@ -763,6 +763,8 @@ async function answerBody(text) {
 
 function previewPane(config) {
   let history = [];
+  // Bumped by "Start over", so an answer still on its way does not bring the cleared turns back.
+  let generation = 0;
   const log = h("div", { class: "pv-log", "aria-live": "polite" }, h("p", { class: "muted small", text: tx("Ask what visitors ask. Answers use the settings in the form, saved or not.") }));
   const input = h("textarea", { rows: 2, maxlength: 4000, placeholder: tx("Ask a question…"), "aria-label": tx("Question") });
   const ask = h("button", { class: "btn primary", type: "submit", text: tx("Ask") });
@@ -774,6 +776,7 @@ function previewPane(config) {
     return el;
   };
   reset.onclick = () => {
+    generation += 1;
     history = [];
     log.replaceChildren(h("p", { class: "muted small", text: tx("Ask what visitors ask. Answers use the settings in the form, saved or not.") }));
     input.focus();
@@ -784,10 +787,12 @@ function previewPane(config) {
     if (log.firstChild?.tagName === "P") log.replaceChildren();
     input.value = "";
     ask.disabled = true;
+    const started = generation;
     turn(tx("You"), "visitor", h("div", { class: "body", text: question }));
     const pending = turn(tx("Assistant"), "ai", h("div", { class: "body muted", text: tx("Thinking…") }));
     try {
       const r = await api("POST", "/assistants/preview", { ...config(), question, history });
+      if (started !== generation) return;
       const notes = [];
       if (r.guardrail) notes.push(h("span", { class: "badge warn", text: tx("Refused by a guardrail: {0}", r.guardrail.kind) }));
       else if (r.refused) notes.push(h("span", { class: "badge warn", text: tx("Refused") }));
@@ -803,8 +808,10 @@ function previewPane(config) {
         h("div", { class: "pv-meta small muted" }, ...notes, used ? tx("{0} tokens · {1}s", used, (r.latencyMs / 1000).toFixed(1)) : tx("{0}s", (r.latencyMs / 1000).toFixed(1))),
       ].filter(Boolean));
       // Refused questions never reach the model, so they stay out of the context of the next one.
-      if (!r.guardrail) history = [...history, { role: "user", content: question }, { role: "assistant", content: r.answer || "…" }].slice(-20);
+      // Earlier turns are limited to 8000 characters each; a longer answer keeps its beginning as context.
+      if (!r.guardrail) history = [...history, { role: "user", content: question }, { role: "assistant", content: (r.answer || "…").slice(0, 8000) }].slice(-20);
     } catch (err) {
+      if (started !== generation) return;
       pending.replaceChildren(h("div", { class: "who", text: tx("Assistant") }), notice(errorText(err), true));
     } finally {
       ask.disabled = false;

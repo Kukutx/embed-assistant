@@ -35,6 +35,7 @@ import {
 import { getVersion, listVersions, rowAtVersion } from "../../assistants/versions.js";
 import { answerOnce } from "../../runs/answer.js";
 import { metrics } from "../../lib/metrics.js";
+import { redactPii } from "../../lib/pii.js";
 import { listTemplates } from "../../templates/assistants.js";
 import { getAttachmentData, attachmentResponse } from "../../attachments/attachments.js";
 import { conversationTraces } from "../../runs/trace.js";
@@ -175,7 +176,10 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       await validateAssistantRefs(tid(c), draft);
       const assistant = rowAtVersion(base, { ...assistantConfig(base), ...draft }, base.version);
       const signal = AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(120_000)]);
-      const r = await answerOnce({ sql, models: s.models, log: s.log }, { tenantId: tid(c), assistant, question: body.question, history: body.history, access: body.access, signal });
+      // As in the widget, visitors' text reaches the model masked when the assistant masks personal data.
+      const mask = (t: string) => (assistant.redact_pii ? redactPii(t) : t);
+      const history = body.history.map((t) => (t.role === "user" ? { ...t, content: mask(t.content) } : t));
+      const r = await answerOnce({ sql, models: s.models, log: s.log }, { tenantId: tid(c), assistant, question: mask(body.question), history, access: body.access, signal });
       if (r.deploymentId) {
         metrics.tokens.inc({ direction: "input", deployment: r.deploymentId }, r.usage.inputTokens);
         metrics.tokens.inc({ direction: "output", deployment: r.deploymentId }, r.usage.outputTokens);
