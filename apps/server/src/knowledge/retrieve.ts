@@ -114,7 +114,7 @@ export async function retrieve(
   let ranked = [...scores.values()].sort((a, b) => b.score - a.score).map((x) => x.c);
   if (reranker && ranked.length > 1) ranked = await rerankCandidates(reranker, log, p.query, ranked);
   const perDoc = new Map<string, number>();
-  const picked: Copy[] = [];
+  let picked: Copy[] = [];
   const named = namedDocuments(ranked);
   const count = (doc: string, delta: number) => perDoc.set(doc, (perDoc.get(doc) ?? 0) + delta);
   // Candidates past the limit are still read: a fuller copy of a picked passage can replace it.
@@ -142,13 +142,23 @@ export async function retrieve(
   // A verified answer can be longer than one chunk: give the model the whole question and answer.
   const verifiedIds = [...new Set(picked.filter((x) => x.c.verified).map((x) => x.c.document_id))];
   if (verifiedIds.length) {
+    // Only while the caller may still read the source: its access can change after the chunks were read.
     const rows = await sql<{ document_id: string; question: string; answer: string }[]>`
-      SELECT document_id, question, answer FROM verified_answers WHERE tenant_id = ${p.tenantId} AND document_id = ANY(${verifiedIds})`;
+      SELECT va.document_id, va.question, va.answer FROM verified_answers va
+      JOIN knowledge_sources s ON s.id = va.source_id AND s.tenant_id = va.tenant_id
+      WHERE va.tenant_id = ${p.tenantId} AND va.document_id = ANY(${verifiedIds}) AND s.access && ${p.access}`;
     const full = new Map(rows.map((r) => [r.document_id, indexedText(questionLines(r.question), r.answer)]));
     for (const x of picked) {
       const text = x.c.verified ? full.get(x.c.document_id) : undefined;
-      if (text) x.c = { ...x.c, content: text, heading: x.c.title };
+      if (text) {
+        x.c = { ...x.c, content: text, heading: x.c.title };
+        x.tokens = shingles(text);
+      }
     }
+    // A page can copy a part of the answer that was not the chunk picked above: compare pages with
+    // the whole answer, and drop the copies.
+    const answers = picked.filter((x) => x.c.verified);
+    picked = picked.filter((x) => x.c.verified || !answers.some((a) => a.c.document_id !== x.c.document_id && sameText(a, x)));
   }
   return picked.map(({ c }, i) => ({
     index: i + 1,

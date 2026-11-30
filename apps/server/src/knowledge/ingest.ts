@@ -53,7 +53,7 @@ export async function upsertDocument(
   fence?: WriteFence,
   /** Run every read and write in this transaction (the caller holds its locks and commits). */
   within?: import("postgres").TransactionSql<{}>,
-): Promise<{ id: string; changed: boolean; hash: string }> {
+): Promise<{ id: string; changed: boolean; hash: string; vectorDim?: number | null }> {
   const sql: Tx = within ?? deps.sql;
   const inTx = <T>(fn: (tx: import("postgres").TransactionSql<{}>) => Promise<T>): Promise<T> =>
     within ? fn(within) : (deps.sql.begin(fn) as Promise<T>);
@@ -96,8 +96,11 @@ export async function upsertDocument(
       deps.log.warn({ err, doc: doc.externalId }, "embedding failed; storing chunks without vectors");
     }
   }
-  // DDL runs outside the caller's transaction (it is done once per dimension and process).
-  await ensureVectorIndex(deps.sql, vectors?.[0]?.length ?? null);
+  // The vector index is created once per dimension and process, on a connection of its own. A
+  // caller's transaction already holds one pool connection, so with `within` the caller creates it
+  // after commit (vectorDim): waiting here for a second connection could exhaust the pool.
+  const vectorDim = vectors?.[0]?.length ?? null;
+  if (!within) await ensureVectorIndex(deps.sql, vectorDim);
 
   return inTx(async (tx) => {
     await fence?.(tx);
@@ -126,12 +129,12 @@ export async function upsertDocument(
                 ${toSearchText(`${doc.title} ${c.heading ?? ""} ${c.content}`)}, ${source.access},
                 ${vec ? `[${vec.join(",")}]` : null}::vector, ${vec ? deps.embeddings!.model : null}, ${vec ? vec.length : null})`;
     }
-    return { id: docId, changed: true, hash };
+    return { id: docId, changed: true, hash, vectorDim };
   });
 }
 
 /** One partial HNSW index per embedding dimension (models can change without a migration). */
-async function ensureVectorIndex(sql: Sql, dim: number | null): Promise<void> {
+export async function ensureVectorIndex(sql: Sql, dim: number | null | undefined): Promise<void> {
   if (!dim || dim > MAX_HNSW_DIM || indexedDims.has(dim)) return;
   await sql.unsafe(
     `CREATE INDEX IF NOT EXISTS chunks_embedding_${dim} ON chunks USING hnsw ((embedding::vector(${dim})) vector_cosine_ops) WHERE embedding_dim = ${dim}`,

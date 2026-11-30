@@ -338,7 +338,9 @@ export async function updateAssistant(
   patch: Partial<AssistantInput>,
   meta: ChangeMeta = {},
 ): Promise<AssistantRow | null> {
-  const current = await getAssistant(sql, tenantId, id);
+  // Read and write under a row lock, so a concurrent update cannot write back fields it read before this one.
+  if (!("savepoint" in sql)) return (sql as Sql).begin((tx) => updateAssistant(tx, tenantId, id, patch, meta));
+  const [current] = await sql<AssistantRow[]>`SELECT * FROM assistants WHERE tenant_id = ${tenantId} AND id = ${id} FOR UPDATE`;
   if (!current) return null;
   const next = {
     name: patch.name ?? current.name,

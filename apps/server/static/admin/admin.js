@@ -1466,10 +1466,11 @@ async function answersDialog(s) {
           e.preventDefault();
           save.disabled = true;
           const target = editing;
+          const sent = { question: f.question.value, answer: f.answer.value };
           try {
-            await api("PUT", `/sources/${s.id}/answers`, { ...(target ? { id: target.id } : {}), question: f.question.value, answer: f.answer.value });
-            // Clear the editor only if it still holds what was saved (another answer may be open now).
-            if (editing === target) edit(null);
+            await api("PUT", `/sources/${s.id}/answers`, { ...(target ? { id: target.id } : {}), ...sent });
+            // Clear the editor only if it still holds what was saved: another answer may be open now, or this one edited further.
+            if (editing === target && f.question.value === sent.question && f.answer.value === sent.answer) edit(null);
             await load();
             msg.replaceChildren(notice(tx("Saved.")));
           } catch (err) {
@@ -1532,6 +1533,9 @@ async function verifyAnswerDialog({ question, answer = "", assistantId = null })
       {
         onsubmit: async (e) => {
           e.preventDefault();
+          // What was submitted, even if the fields change while the requests below run.
+          const question = f.question.value;
+          const answer = f.answer.value;
           try {
             if (!pick.value) {
               // Selected at once, so trying again after a later step failed reuses it.
@@ -1542,9 +1546,9 @@ async function verifyAnswerDialog({ question, answer = "", assistantId = null })
             const sourceId = pick.value;
             // A question the source already answers (in any of its wordings) gets its answer replaced, not a second one.
             const norm = (q) => q.trim().toLowerCase().replace(/\s+/g, " ");
-            const asked = norm(firstLine(f.question.value));
+            const asked = norm(firstLine(question));
             const existing = (await api("GET", `/sources/${sourceId}/answers`)).find((x) => x.question.split("\n").some((l) => norm(l) === asked));
-            const saved = await api("PUT", `/sources/${sourceId}/answers`, { ...(existing ? { id: existing.id, question: mergeLines(existing.question, f.question.value) } : { question: f.question.value }), answer: f.answer.value });
+            const saved = await api("PUT", `/sources/${sourceId}/answers`, { ...(existing ? { id: existing.id, question: mergeLines(existing.question, question) } : { question }), answer });
             for (const { a, box } of useIn) {
               if (box.checked && !a.sourceIds.includes(sourceId)) {
                 // Added on the server, so changes others made to the assistant meanwhile stay.
@@ -1553,7 +1557,7 @@ async function verifyAnswerDialog({ question, answer = "", assistantId = null })
             }
             if (evalPick?.value) {
               // The visitor's wording as the question; the saved answer's document as the source to cite.
-              await api("POST", `/evals/${evalPick.value}/cases`, { cases: [{ question: firstLine(f.question.value), expectedAnswer: f.answer.value.trim(), expectedSources: [saved.documentId] }] });
+              await api("POST", `/evals/${evalPick.value}/cases`, { cases: [{ question: firstLine(question), expectedAnswer: answer.trim(), expectedSources: [saved.documentId] }] });
             }
             dlg.close();
           } catch (err) {

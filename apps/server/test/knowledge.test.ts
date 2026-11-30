@@ -296,6 +296,13 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
     const exported = await retrieve(sql, { embeddings: null }, s.log, { tenantId, sourceIds: [src.id], access: ["public"], query: "export invoices step period columns archive" });
     expect(exported.filter((x) => x.documentId === long.documentId)).toHaveLength(1);
     expect(exported.find((x) => x.documentId === long.documentId)!.content).toBe(`How do I export my invoices?\n\n${steps}`);
+    // A page that copies part of the answer gives way to it, whichever chunk of the answer search picked.
+    const tail = steps.split("\n\n").slice(-3).join("\n\n");
+    await upsertDocument(s.ingest, { id: pages.id, tenant_id: tenantId, access: ["public"] }, { externalId: "export-copy", title: "Exports", url: null, content: tail });
+    const withCopy = await retrieve(sql, { embeddings: null }, s.log, { tenantId, sourceIds: [src.id, pages.id], access: ["public"], query: "export invoices step period columns archive", limit: 4 });
+    expect(withCopy.some((x) => x.title === "Exports")).toBe(false);
+    expect(withCopy.filter((x) => x.documentId === long.documentId)).toHaveLength(1);
+    await sql`DELETE FROM documents WHERE source_id = ${pages.id} AND external_id = 'export-copy'`;
 
     // Concurrent edits of one answer leave the row and the indexed text in agreement.
     await Promise.all(["First edit of the answer.", "Second edit of the answer."].map((answer) => admin("PUT", `/sources/${src.id}/answers`, { id: long.id, question: long.question, answer }, 200)));
@@ -322,6 +329,16 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
     expect(attached.sourceIds).toEqual([pages.id, src.id]);
     expect((await admin("POST", `/assistants/${assistant.id}/sources`, { sourceId: src.id }, 200)).sourceIds).toEqual([pages.id, src.id]);
     await admin("POST", `/assistants/${assistant.id}/sources`, { sourceId: "src_missing" }, 404);
+    // An edit of other fields at the same time does not write back the source list it read before.
+    const third = await admin("POST", "/sources", { name: "More answers", type: "answers", url: null }, 201);
+    await Promise.all([
+      admin("PATCH", `/assistants/${assistant.id}`, { instructions: "Be brief." }, 200),
+      admin("POST", `/assistants/${assistant.id}/sources`, { sourceId: third.id }, 200),
+      admin("PATCH", `/assistants/${assistant.id}`, { greeting: "Hello!" }, 200),
+    ]);
+    const after = await admin("GET", `/assistants/${assistant.id}`, undefined, 200);
+    expect(after).toMatchObject({ sourceIds: [pages.id, src.id, third.id], instructions: "Be brief.", greeting: "Hello!" });
+    await admin("DELETE", `/sources/${third.id}`, undefined, 204);
 
     // Spreadsheet import: a known first question replaces its answer, a new one is added.
     const imported = await admin("POST", `/sources/${src.id}/answers/import`, {

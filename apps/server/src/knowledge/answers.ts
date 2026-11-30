@@ -10,7 +10,7 @@ import { badRequest } from "../lib/errors.js";
 import { newId } from "../lib/ids.js";
 import { iso } from "../lib/time.js";
 import { indexedText, questionLines } from "./answerText.js";
-import { upsertDocument, type IngestDeps } from "./ingest.js";
+import { ensureVectorIndex, upsertDocument, type IngestDeps } from "./ingest.js";
 
 type Tx = import("postgres").TransactionSql<{}>;
 
@@ -62,8 +62,13 @@ export async function saveAnswer(
   const answer = input.answer.trim();
   const id = input.id ?? newId("ans");
   const externalId = `answer:${id}`;
-  return deps.sql.begin(async (tx) => {
+  const saved = await deps.sql.begin(async (tx) => {
     await lockAnswer(tx, id);
+    // Read the source's access in this transaction (FOR SHARE waits for a concurrent access change),
+    // so the chunks get the groups that hold when they commit.
+    const [current] = await tx<{ access: string[] }[]>`
+      SELECT access FROM knowledge_sources WHERE tenant_id = ${source.tenant_id} AND id = ${source.id} FOR SHARE`;
+    if (!current) return null;
     const [existing] = await tx<AnswerRow[]>`
       SELECT * FROM verified_answers WHERE tenant_id = ${source.tenant_id} AND source_id = ${source.id} AND id = ${id}`;
     if (input.id && !existing) return null;
@@ -71,7 +76,7 @@ export async function saveAnswer(
     const updatedAt = changed ? new Date() : existing.updated_at;
     const doc = await upsertDocument(
       deps,
-      source,
+      { ...source, access: current.access },
       {
         externalId,
         title: lines[0]!,
@@ -90,8 +95,11 @@ export async function saveAnswer(
         updated_by = CASE WHEN ${changed} THEN EXCLUDED.updated_by ELSE verified_answers.updated_by END,
         updated_at = EXCLUDED.updated_at
       RETURNING *`;
-    return { answer: toAnswer(row!), changed };
+    return { answer: toAnswer(row!), changed, vectorDim: doc.vectorDim };
   });
+  if (!saved) return null;
+  await ensureVectorIndex(deps.sql, saved.vectorDim);
+  return { answer: saved.answer, changed: saved.changed };
 }
 
 const lockAnswer = (tx: Tx, id: string) => tx`SELECT pg_advisory_xact_lock(hashtext(${`answer:${id}`}))`;
