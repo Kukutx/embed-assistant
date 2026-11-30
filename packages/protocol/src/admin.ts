@@ -194,6 +194,33 @@ export const AssistantPatch = z.object(AssistantFields).partial().extend({
   changeNote: z.string().trim().max(300).optional(),
 });
 
+/**
+ * Try a configuration before saving it: the question is answered with the saved assistant (or a new one's
+ * defaults) changed by `draft`, without a conversation and without side effects.
+ */
+export const AssistantPreviewInput = z.object({
+  /** The assistant to start from; omit it to try a new assistant. */
+  assistantId: Id.optional(),
+  /** Unsaved changes, as in PATCH; a new assistant needs at least its sources here. */
+  draft: z.object(AssistantFields).partial().default({}),
+  question: z.string().trim().min(1).max(4000),
+  /** Earlier turns of this preview, oldest first. */
+  history: z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().trim().min(1).max(8000) })).max(20).default([]),
+  /** Access groups to answer as (besides `public`), for restricted knowledge. */
+  access: z.array(AccessTag).max(20).default([]),
+});
+export const AssistantPreview = z.object({
+  answer: z.string(),
+  citations: z.array(z.object({ index: z.number().int(), documentId: z.string(), title: z.string(), url: z.string().nullable(), verified: z.boolean().optional() })),
+  /** The guardrail that refused the question, if one did. */
+  guardrail: z.object({ kind: GuardrailKind, detail: z.string() }).nullable(),
+  /** The model asked for a person (a preview only reports it). */
+  handoff: z.boolean(),
+  refused: z.boolean(),
+  usage: z.object({ inputTokens: z.number().int(), outputTokens: z.number().int() }),
+  latencyMs: z.number().int(),
+});
+
 /** An assistant's configuration as stored in its version history. */
 export const AssistantConfig = z.object(AssistantFields);
 export type AssistantConfig = z.infer<typeof AssistantConfig>;
@@ -829,6 +856,49 @@ export const Insights = z.object({
     .optional(),
 });
 export type Insights = z.infer<typeof Insights>;
+
+/** Outcome counts for one period of the overview. */
+export const OverviewPeriod = z.object({
+  from: Timestamp,
+  to: Timestamp,
+  conversations: z.number().int(),
+  /** Conversations with at least one completed answer. */
+  engaged: z.number().int(),
+  /** Engaged conversations the assistant resolved on its own (same rule as Insights). */
+  resolved: z.number().int(),
+  questions: z.number().int(),
+  /** Questions where retrieval found no relevant knowledge. */
+  unanswered: z.number().int(),
+  handoffs: z.number().int(),
+  feedbackUp: z.number().int(),
+  feedbackDown: z.number().int(),
+});
+export type OverviewPeriod = z.infer<typeof OverviewPeriod>;
+
+/** How the assistants are doing for the business: this period against the one before, and what needs a person. */
+export const Overview = z.object({
+  current: OverviewPeriod,
+  /** The period of the same length just before `current`. */
+  previous: OverviewPeriod,
+  /** One entry per calendar day of `current` (in the requested time zone), oldest first. */
+  daily: z.array(z.object({ date: z.string(), conversations: z.number().int(), resolved: z.number().int(), handoffs: z.number().int() })),
+  /** Things a person should look at. Counts are for `current` unless they describe a state. */
+  attention: z.object({
+    /** Visitors waiting for a person now (handed off, nobody took over yet). */
+    waitingHandoffs: z.number().int(),
+    /** Distinct questions without matching knowledge. */
+    knowledgeGaps: z.number().int(),
+    /** Answers rated not helpful. */
+    downvoted: z.number().int(),
+    /** Answers that failed with an error. */
+    failedAnswers: z.number().int(),
+    /** Knowledge sources whose last sync failed. */
+    failedSources: z.array(z.object({ id: Id, name: z.string(), error: z.string().nullable() })),
+    /** Enabled MCP servers whose last connection failed. */
+    failedMcpServers: z.array(z.object({ id: Id, name: z.string(), error: z.string().nullable() })),
+  }),
+});
+export type Overview = z.infer<typeof Overview>;
 
 /** A group of similar visitor questions, with how well the assistant handled them. */
 export const QuestionTopic = z.object({

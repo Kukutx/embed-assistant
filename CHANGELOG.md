@@ -2,6 +2,13 @@
 
 All notable changes are documented here. The project follows [Semantic Versioning](https://semver.org/); the `/v1` HTTP protocol is backward compatible across 1.x.
 
+## 1.0.35
+
+- **Overview with outcomes**: the console opens on the results of the last 7, 30 or 90 days next to the period before: conversations, the share resolved by the assistant, conversations handed to a person, questions without an answer and helpful ratings, each with its change (green or red by whether the change is good, not by direction). A daily chart shows conversations with resolved and handed-off counts on hover, and *Needs attention* lists visitors waiting for a person, knowledge gaps, unhelpful and failed answers, sources whose last sync failed and unreachable MCP servers, each linking to where it is fixed. Token use, response times and model aliases are folded under *Usage and performance*.
+- Periods are whole calendar days in the viewer's time zone; the previous period ends at the same time of day. Over the API: `GET /v1/admin/overview?days=7&tz=Europe/Rome` (analytics permission).
+- **Try a change before saving**: the assistant editor has a *Try it* chat beside the form that answers with the settings in the form, saved or not, so a new instruction, guardrail or source can be checked before visitors see it. Answers are shown as in the widget, with their sources (verified answers marked), any guardrail refusal or request for a person, and the tokens and time used. Nothing is stored and actions, MCP tools and page tools do not run. Over the API: `POST /v1/admin/assistants/preview`, also for an assistant that does not exist yet.
+- The widget bundle includes its Markdown renderer as `/widget/markdown.js`, which the console uses to show answers.
+
 ## 1.0.34
 
 - **Verified answers**: a new kind of knowledge source holds questions with the answer your team checked. The first line of a question is the one shown; further lines are other ways people ask it. They are searched like other knowledge (extra question lines, and an embedding model, help differently worded questions match); the model gets them marked as verified and follows them over sources that disagree, keeping their facts and steps. The offline extractive mode quotes a verified answer ranked first on its own, and a page repeating the same text gives way to it. Citations carry `verified: true`, and the widget labels them *Verified by the team*.

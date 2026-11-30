@@ -22,6 +22,10 @@ const loader = await build({
   define: { __VERSION__: JSON.stringify(pkg.version), __APP_FILE__: JSON.stringify(appFile) },
 });
 await writeFile("dist/loader.js", loader.outputFiles[0].contents);
+
+// The Markdown renderer as a module, so the admin console shows answers the way the widget does.
+const markdown = await build({ ...common, format: "esm", entryPoints: ["src/markdown.ts"] });
+await writeFile("dist/markdown.js", markdown.outputFiles[0].contents);
 await writeFile("dist/manifest.json", JSON.stringify({ version: pkg.version, loader: "loader.js", app: appFile }, null, 2));
 
 // Type declarations for sites written in TypeScript: served as /widget/embed-assistant.d.ts.

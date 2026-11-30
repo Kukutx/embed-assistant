@@ -96,6 +96,10 @@ Every result carries `previous`: the same case in the previous completed run
 of the suite, so regressions (passed before, fails now) and fixes stand out;
 the console sorts failures first and labels them.
 
+### Trying a change before saving
+
+The assistant editor in the console has a **Try it** chat beside the form. Each question is answered with what the form holds at that moment, saved or not: change the instructions, a guardrail or the sources and ask again. It uses the same guardrails, retrieval, prompt, playbooks and knowledge search as the widget, keeps the turns of the chat as context for follow-up questions, and shows the sources (verified answers marked), whether a guardrail refused the question or the model asked for a person, and the tokens and time used. Nothing is stored and actions, MCP tools and page tools do not run, as in evaluation runs. Over the API it is `POST /v1/admin/assistants/preview` (permission to edit assistants, up to 60 questions a minute per tenant).
+
 ### Versions
 
 Every save of an assistant is kept as a numbered **version** with who saved it,
@@ -133,6 +137,16 @@ Good suites start small: 20 questions visitors really ask (Insights lists the
 top questions and knowledge gaps, and has an *Add to evals* button), each with
 one or two phrases the answer must contain, plus a few questions that must be
 refused.
+
+## Overview
+
+The console opens on **Overview** (`GET /v1/admin/overview?days=7&tz=Europe/Rome`): the outcomes of the last 7, 30 or 90 days next to the period just before it, so a change shows at a glance.
+
+- **Conversations**, **Resolved by the assistant** (same rule as Insights, below), **Handed to a person**, **Questions without an answer** and **Helpful ratings**. Counts change in percent, rates in percentage points; green and red show whether the change is good, not whether the number went up.
+- Periods are whole calendar days in the viewer's time zone, today so far included. The previous period ends at the same time of day, so a morning look compares mornings.
+- **Conversations per day**, with resolved and handed-off counts on hover.
+- **Needs attention**: visitors waiting for a person, questions without knowledge, answers rated not helpful, failed answers, knowledge sources whose last sync failed and MCP servers that cannot be reached, each linking to where it is fixed.
+- Tokens, response times and model aliases are folded away under *Usage and performance*.
 
 ## Insights
 

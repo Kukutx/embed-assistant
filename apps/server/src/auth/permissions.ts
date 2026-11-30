@@ -19,7 +19,7 @@ export interface Actor {
 }
 
 const SECURITY = new Set(["keys", "settings", "users", "sso", "audit-log"]);
-const ANALYTICS = new Set(["insights", "usage"]);
+const ANALYTICS = new Set(["insights", "usage", "overview"]);
 const ANY = new Set(["me", "logout"]);
 
 /**

@@ -1,0 +1,109 @@
+/**
+ * The console's landing numbers: business outcomes for a period against the period before, a
+ * daily series and what needs a person. Periods are whole calendar days in the viewer's time zone
+ * (today so far included); the previous period ends at the same time of day, so a morning look
+ * compares mornings.
+ */
+import type { Overview, OverviewPeriod } from "@embed-assistant/protocol";
+import type { Sql } from "../db/pool.js";
+import { iso } from "../lib/time.js";
+
+/** True when both Node and the database know the IANA zone; otherwise the caller falls back to UTC. */
+export function validTimeZone(tz: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Per-conversation outcome flags, with the same "resolved" rule as Insights. */
+const conversationsIn = (sql: Sql, tenantId: string, from: Date, to: Date) => sql`
+  SELECT cv.id, cv.created_at, cv.handoff_at IS NOT NULL AS handed,
+    EXISTS (SELECT 1 FROM runs r WHERE r.conversation_id = cv.id AND r.status = 'completed') AS engaged,
+    EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = cv.id AND m.feedback = 'down') AS down,
+    coalesce((SELECT r.source_count = 0 AND r.guardrail IS NULL FROM runs r
+              WHERE r.conversation_id = cv.id AND r.status = 'completed' ORDER BY r.created_at DESC LIMIT 1), false) AS gap
+  FROM conversations cv
+  WHERE cv.tenant_id = ${tenantId} AND cv.created_at >= ${from} AND cv.created_at < ${to}`;
+
+async function period(sql: Sql, tenantId: string, from: Date, to: Date): Promise<OverviewPeriod> {
+  const [[c], [r], [f]] = await Promise.all([
+    sql<{ conversations: number; engaged: number; resolved: number; handoffs: number }[]>`
+      WITH c AS (${conversationsIn(sql, tenantId, from, to)})
+      SELECT count(*)::int AS conversations, count(*) FILTER (WHERE engaged)::int AS engaged,
+        count(*) FILTER (WHERE engaged AND NOT handed AND NOT down AND NOT gap)::int AS resolved,
+        count(*) FILTER (WHERE handed)::int AS handoffs
+      FROM c`,
+    sql<{ questions: number; unanswered: number }[]>`
+      SELECT count(*)::int AS questions, count(*) FILTER (WHERE source_count = 0 AND guardrail IS NULL)::int AS unanswered
+      FROM runs WHERE tenant_id = ${tenantId} AND created_at >= ${from} AND created_at < ${to}`,
+    sql<{ up: number; down: number }[]>`
+      SELECT count(*) FILTER (WHERE feedback = 'up')::int AS up, count(*) FILTER (WHERE feedback = 'down')::int AS down
+      FROM messages WHERE tenant_id = ${tenantId} AND created_at >= ${from} AND created_at < ${to} AND feedback IS NOT NULL`,
+  ]);
+  return {
+    from: iso(from),
+    to: iso(to),
+    conversations: c?.conversations ?? 0,
+    engaged: c?.engaged ?? 0,
+    resolved: c?.resolved ?? 0,
+    questions: r?.questions ?? 0,
+    unanswered: r?.unanswered ?? 0,
+    handoffs: c?.handoffs ?? 0,
+    feedbackUp: f?.up ?? 0,
+    feedbackDown: f?.down ?? 0,
+  };
+}
+
+export async function overview(sql: Sql, tenantId: string, days: number, timeZone: string): Promise<Overview> {
+  const tz = validTimeZone(timeZone) ? timeZone : "UTC";
+  // Local midnight `days - 1` days ago, as an instant; the previous period is shifted by `days` days.
+  const [b] = await sql<{ from: Date; to: Date; prev_from: Date; prev_to: Date }[]>`
+    SELECT (date_trunc('day', now() AT TIME ZONE ${tz}) - make_interval(days => ${days - 1})) AT TIME ZONE ${tz} AS from,
+      now() AS to,
+      (date_trunc('day', now() AT TIME ZONE ${tz}) - make_interval(days => ${2 * days - 1})) AT TIME ZONE ${tz} AS prev_from,
+      ((now() AT TIME ZONE ${tz}) - make_interval(days => ${days})) AT TIME ZONE ${tz} AS prev_to`;
+  const { from, to, prev_from: prevFrom, prev_to: prevTo } = b!;
+  const [current, previous, daily, [attention], failedSources, failedMcpServers] = await Promise.all([
+    period(sql, tenantId, from, to),
+    period(sql, tenantId, prevFrom, prevTo),
+    sql<{ date: string; conversations: number; resolved: number; handoffs: number }[]>`
+      WITH c AS (${conversationsIn(sql, tenantId, from, to)}),
+      d AS (SELECT generate_series((${from}::timestamptz AT TIME ZONE ${tz})::date, (${to}::timestamptz AT TIME ZONE ${tz})::date, interval '1 day')::date AS date)
+      SELECT to_char(d.date, 'YYYY-MM-DD') AS date,
+        count(c.id)::int AS conversations,
+        count(c.id) FILTER (WHERE c.engaged AND NOT c.handed AND NOT c.down AND NOT c.gap)::int AS resolved,
+        count(c.id) FILTER (WHERE c.handed)::int AS handoffs
+      FROM d LEFT JOIN c ON (c.created_at AT TIME ZONE ${tz})::date = d.date
+      GROUP BY d.date ORDER BY d.date`,
+    sql<{ waiting: number; gaps: number; down: number; failed: number }[]>`
+      SELECT
+        (SELECT count(*) FROM conversations WHERE tenant_id = ${tenantId} AND handoff_at IS NOT NULL
+           AND handoff_resolved_at IS NULL AND mode = 'assistant' AND deleted_at IS NULL)::int AS waiting,
+        (SELECT count(DISTINCT lower(regexp_replace(btrim(m.content), '\\s+', ' ', 'g')))
+           FROM runs r JOIN messages m ON m.id = r.user_message_id
+           WHERE r.tenant_id = ${tenantId} AND r.created_at >= ${from} AND r.source_count = 0 AND r.guardrail IS NULL)::int AS gaps,
+        (SELECT count(*) FROM messages WHERE tenant_id = ${tenantId} AND created_at >= ${from} AND feedback = 'down')::int AS down,
+        (SELECT count(*) FROM runs WHERE tenant_id = ${tenantId} AND created_at >= ${from} AND status = 'failed')::int AS failed`,
+    sql<{ id: string; name: string; error: string | null }[]>`
+      SELECT id, name, last_error AS error FROM knowledge_sources WHERE tenant_id = ${tenantId} AND status = 'failed' ORDER BY name`,
+    sql<{ id: string; name: string; error: string | null }[]>`
+      SELECT id, title AS name, last_error AS error FROM mcp_servers
+      WHERE tenant_id = ${tenantId} AND enabled AND last_error IS NOT NULL ORDER BY title`,
+  ]);
+  return {
+    current,
+    previous,
+    daily,
+    attention: {
+      waitingHandoffs: attention!.waiting,
+      knowledgeGaps: attention!.gaps,
+      downvoted: attention!.down,
+      failedAnswers: attention!.failed,
+      failedSources,
+      failedMcpServers,
+    },
+  };
+}

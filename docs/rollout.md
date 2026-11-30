@@ -67,4 +67,4 @@ Turn on the weekly digest (**Settings**) to get this by webhook.
 
 ## 7. Decide
 
-After 2 to 4 weeks, compare the resolution rate, the support tickets on the same topics and the model tokens used (**Overview**, or `GET /v1/admin/usage`). Then widen it (all pages, more sources, actions that do things for the visitor) or stop. Removing it is deleting the script tag.
+After 2 to 4 weeks, compare the resolution rate, the support tickets on the same topics and the model tokens used (**Overview** compares each period with the one before; over the API `GET /v1/admin/overview` and `GET /v1/admin/usage`). Then widen it (all pages, more sources, actions that do things for the visitor) or stop. Removing it is deleting the script tag.

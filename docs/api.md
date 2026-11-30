@@ -81,6 +81,7 @@ Rules:
 |---|---|
 | `/v1/admin/assistants`, `/widgets` (+ `/rotate-secret`, `/snippet`) | Configuration |
 | `/v1/admin/assistants/{id}/sources` (`POST { sourceId }`) | Add one knowledge source to an assistant without overwriting other changes made meanwhile |
+| `/v1/admin/assistants/preview` (`POST { assistantId?, draft, question, history?, access? }`) | Answer one question with unsaved changes (`draft`, fields as in `PATCH`) to an assistant, or a new one: no conversation is stored and actions, MCP tools and page tools do not run ([quality.md](quality.md#trying-a-change-before-saving)) |
 | `/v1/admin/assistant-templates?locale=en\|it\|zh` | Starting points for common uses (customer support, online store, developer docs, IT helpdesk, HR, public services, education): instructions, texts, style, handoff and blocked topics to send to `POST /v1/admin/assistants` |
 | `/v1/admin/assistants/{id}/versions` (+ `/{version}`, `/{version}/restore`) | Version history: every saved configuration, who saved it, the change note and which fields changed; restore saves an old configuration as a new version |
 | `/v1/admin/sources` (+ `PATCH`, `/sync`, `/documents`, `/files` multipart upload) | Knowledge |
@@ -94,6 +95,7 @@ Rules:
 | `/v1/admin/conversations/{id}/runs` | How each answer was produced: passages given to the model, tools and their timings, tokens, model deployment, assistant version, guardrail, errors and an event timeline |
 | `/v1/admin/subjects/{subjectId}` (`DELETE`) | Erase everything about one visitor (conversations and memories) |
 | `/v1/admin/subjects/{subjectId}/memories` (`GET`, `DELETE`) | What assistants remember about one signed-in user ([identity.md](identity.md#long-term-memory)) |
+| `/v1/admin/overview?days=&tz=` | Outcomes for the last `days` calendar days in time zone `tz` against the period before, conversations per day, and what needs a person ([quality.md](quality.md#overview)) |
 | `/v1/admin/insights?days=`, `/usage`, `/models` | Analytics |
 | `/v1/admin/insights/topics` (`POST` to start, `GET` to list), `/v1/admin/insights/topics/{id}` | Question topics with outcomes and suggested articles ([quality.md](quality.md#topics-and-the-weekly-digest)) |
 | `/v1/admin/assistants/{id}/search?q=&access=` | Test what retrieval finds |

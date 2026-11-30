@@ -14,6 +14,7 @@ import {
   CreatedWebhook,
   ErrorCode,
   Insights,
+  Overview,
   TenantSettings,
   TenantSettingsPatch,
   TopicReport,
@@ -35,6 +36,7 @@ import { iso, isoOrNull } from "../../lib/time.js";
 import { safeFetch } from "../../knowledge/safeFetch.js";
 import { HANDOFF_TOOL, SEARCH_TOOL } from "../../runs/tools.js";
 import { createTopicReport, getTopicReport, listTopicReports, toTopicReport } from "../../insights/topics.js";
+import { overview } from "../../insights/overview.js";
 import {
   createWebhook,
   deleteWebhook,
@@ -52,6 +54,7 @@ import type { AppEnv, Services } from "../env.js";
 
 const tid = (c: Context<AppEnv>) => c.get("tenantId");
 const Days = z.object({ days: z.coerce.number().int().min(1).max(365).default(30) });
+const OverviewQuery = z.object({ days: z.coerce.number().int().min(1).max(365).default(7), tz: z.string().max(64).default("UTC") });
 const ExportQuery = Days.extend({
   /** One visitor or user (right of access): all their conversations, whatever their age. */
   subjectId: z.string().min(1).max(300).optional(),
@@ -385,6 +388,16 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
       if (!r) throw notFound("topic report");
       return c.json(toTopicReport(r));
     });
+
+  // ------------------------------------------------------------------ overview
+  route(app, {
+      method: "get", path: "/v1/admin/overview", tag: A, summary: "Outcomes against the previous period",
+      description:
+        "Conversations, resolved by the assistant, handoffs, unanswered questions and ratings for the last `days` calendar days " +
+        "(today included) in time zone `tz`, the same counts for the period before, a daily series and what needs a person.",
+      auth: "admin", query: OverviewQuery, response: { status: 200, schema: Overview },
+    },
+    async (c, { query }) => c.json(await overview(sql, tid(c), query.days, query.tz)));
 
   // ------------------------------------------------------------------ insights
   route(app, {

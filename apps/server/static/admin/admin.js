@@ -46,6 +46,8 @@ function h(tag, props = {}, ...children) {
 }
 /** The children that are really there: leaves out null, undefined and false (append() would print them as text). */
 const present = (...kids) => kids.flat().filter((c) => c !== null && c !== undefined && c !== false);
+/** A query parameter of the current view (`#/view?name=value`). */
+const hashParam = (name) => new URLSearchParams(location.hash.split("?")[1] ?? "").get(name);
 const fmtDate = (s) => (s ? new Date(s).toLocaleString(LANG) : "—");
 const getKey = () => sessionStorage.getItem(KEY);
 
@@ -269,42 +271,183 @@ const VIEWS = {
 let pollTimer = null;
 
 async function overview(main) {
-  const [usage, models] = await Promise.all([api("GET", "/usage?days=7"), api("GET", "/models")]);
+  const days = [7, 30, 90].includes(Number(hashParam("days"))) ? Number(hashParam("days")) : 7;
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  const [ov, usage, models] = await Promise.all([
+    api("GET", `/overview?days=${days}&tz=${encodeURIComponent(tz)}`),
+    api("GET", `/usage?days=${days}`),
+    api("GET", "/models"),
+  ]);
   const setup = allowed("config:read") ? await setupCard(models).catch(() => null) : null;
-  if (setup) main.append(setup);
-  const stat = (k, v) => h("div", { class: "card stat" }, h("div", { class: "v", text: String(v) }), h("div", { class: "k", text: k }));
-  const satisfaction = usage.feedbackUp + usage.feedbackDown ? `${Math.round((100 * usage.feedbackUp) / (usage.feedbackUp + usage.feedbackDown))}%` : "—";
+  const { current: cur, previous: prev } = ov;
+  const rate = (n, d) => (d ? n / d : null);
+  const pct = (r) => (r === null ? "—" : `${Math.round(r * 100)}%`);
+  /** Change against the previous period: relative for counts, in points for rates. `better` is +1, -1 or 0 (neutral). */
+  const delta = (now, before, { points = false, better = 0 } = {}) => {
+    if (now === null || before === null) return h("div", { class: "delta muted", text: tx("no data for the previous {0} days", days) });
+    let d;
+    let label;
+    if (points) {
+      d = Math.round((now - before) * 100);
+      label = tx("{0} pts", `${d > 0 ? "+" : d < 0 ? "−" : "±"}${Math.abs(d)}`);
+    } else if (before === 0) {
+      if (now === 0) return h("div", { class: "delta muted", text: tx("same as the previous {0} days", days) });
+      return h("div", { class: "delta muted", text: tx("none in the previous {0} days", days) });
+    } else {
+      d = Math.round(((now - before) / before) * 100);
+      label = `${d > 0 ? "+" : d < 0 ? "−" : "±"}${Math.abs(d)}%`;
+    }
+    const tone = !d || !better ? "" : d * better > 0 ? " up" : " down";
+    return h("div", { class: `delta${tone}` }, h("span", { class: "arrow", "aria-hidden": "true", text: d > 0 ? "▲" : d < 0 ? "▼" : "●" }), " ", tx("{0} vs previous {1} days", label, days));
+  };
+  const kpi = (title, value, detail, change, href) =>
+    h(
+      href ? "a" : "div",
+      { class: "card stat kpi", href },
+      h("div", { class: "k", text: title }),
+      h("div", { class: "v", text: String(value) }),
+      detail ? h("div", { class: "small muted", text: detail }) : null,
+      change,
+    );
+  const sat = (p) => rate(p.feedbackUp, p.feedbackUp + p.feedbackDown);
+  const can = (perm) => allowed(perm);
   main.append(
-    h("p", { class: "muted", text: tx("Last 7 days") }),
+    ...present(
+      h("div", { class: "row", style: "margin-bottom:12px" }, ...[7, 30, 90].map((d) => h("button", { class: `btn${d === days ? " primary" : ""}`, text: tx("{0} days", d), onclick: () => (location.hash = `#/overview?days=${d}`) }))),
+      setup,
+      h(
+        "div",
+        { class: "grid" },
+        kpi(tx("Conversations"), cur.conversations.toLocaleString(LANG), tx("{0} questions", cur.questions.toLocaleString(LANG)), delta(cur.conversations, prev.conversations), can("conversations:read") ? "#/conversations" : null),
+        kpi(
+          tx("Resolved by the assistant"),
+          pct(rate(cur.resolved, cur.engaged)),
+          tx("{0} of {1} conversations with an answer", cur.resolved, cur.engaged),
+          delta(rate(cur.resolved, cur.engaged), rate(prev.resolved, prev.engaged), { points: true, better: 1 }),
+          `#/insights?days=${days}`,
+        ),
+        kpi(
+          tx("Handed to a person"),
+          cur.handoffs.toLocaleString(LANG),
+          tx("{0} of conversations", pct(rate(cur.handoffs, cur.conversations))),
+          delta(rate(cur.handoffs, cur.conversations), rate(prev.handoffs, prev.conversations), { points: true, better: -1 }),
+          can("conversations:read") ? "#/inbox" : null,
+        ),
+        kpi(
+          tx("Questions without an answer"),
+          pct(rate(cur.unanswered, cur.questions)),
+          tx("{0} of {1} questions found no knowledge", cur.unanswered, cur.questions),
+          delta(rate(cur.unanswered, cur.questions), rate(prev.unanswered, prev.questions), { points: true, better: -1 }),
+          `#/insights?days=${days}`,
+        ),
+        kpi(tx("Helpful ratings"), pct(sat(cur)), `${cur.feedbackUp} 👍 · ${cur.feedbackDown} 👎`, delta(sat(cur), sat(prev), { points: true, better: 1 }), `#/insights?days=${days}`),
+      ),
+      h("div", { class: "split" }, dailyChart(ov.daily), attentionCard(ov.attention, days)),
+      usageDetails(usage, models, days),
+    ),
+  );
+}
+
+/** Conversations per day; hover or focus a day for its resolved and handed-off counts. */
+function dailyChart(daily) {
+  const NS = "http://www.w3.org/2000/svg";
+  const s = (tag, attrs = {}) => {
+    const el = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+    return el;
+  };
+  const max = Math.max(1, ...daily.map((d) => d.conversations));
+  const W = 600;
+  const H = 140;
+  const top = 4;
+  const slot = W / daily.length;
+  const bar = Math.max(2, Math.min(28, slot - 4));
+  const day = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString(LANG, { day: "numeric", month: "short" });
+  const tip = h("div", { class: "chart-tip", hidden: true });
+  const wrap = h("div", { class: "chart-wrap" });
+  const svg = s("svg", { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: "none", class: "chart", role: "group", "aria-label": tx("Conversations per day") });
+  svg.append(s("line", { x1: 0, x2: W, y1: H - 0.5, y2: H - 0.5, class: "axis", "vector-effect": "non-scaling-stroke" }));
+  daily.forEach((d, i) => {
+    const x = i * slot + (slot - bar) / 2;
+    const hgt = (d.conversations / max) * (H - top);
+    const lines = [[tx("Conversations"), d.conversations], [tx("Resolved by the assistant"), d.resolved], [tx("Handed to a person"), d.handoffs]];
+    const g = s("g", { class: "col", tabindex: 0, role: "img", "aria-label": `${day(d.date)}: ${lines.map(([k, v]) => `${k} ${v}`).join(", ")}` });
+    g.append(s("rect", { x: i * slot, y: 0, width: slot, height: H, class: "hit" }));
+    if (d.conversations) g.append(s("path", { d: roundedTop(x, H, bar, hgt, Math.min(4, bar / 2, hgt)), class: "bar" }));
+    const show = () => {
+      tip.replaceChildren(h("strong", { text: day(d.date) }), ...lines.map(([k, v]) => h("div", {}, `${k}: `, h("b", { text: String(v) }))));
+      tip.hidden = false;
+      const room = wrap.clientWidth;
+      const center = ((i + 0.5) / daily.length) * room;
+      tip.style.left = `${Math.max(0, Math.min(room - tip.offsetWidth, center - tip.offsetWidth / 2))}px`;
+    };
+    g.addEventListener("mouseenter", show);
+    g.addEventListener("focus", show);
+    g.addEventListener("mouseleave", () => (tip.hidden = true));
+    g.addEventListener("blur", () => (tip.hidden = true));
+    svg.append(g);
+  });
+  wrap.append(h("div", { class: "chart-max", text: String(max) }), svg, tip, h("div", { class: "chart-ticks" }, h("span", { text: day(daily[0].date) }), h("span", { text: day(daily.at(-1).date) })));
+  const total = daily.reduce((n, d) => n + d.conversations, 0);
+  return h("div", { class: "card" }, h("h2", { text: tx("Conversations per day") }), total ? wrap : h("p", { class: "muted", text: tx("No conversations in this period yet.") }));
+}
+
+/** A bar from the baseline up, rounded only at its data end. */
+function roundedTop(x, base, w, hgt, r) {
+  const y = base - hgt;
+  return `M${x},${base}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${base}Z`;
+}
+
+function attentionCard(a, days) {
+  const item = (n, text, href, detail) => h("li", {}, h("span", { class: "badge warn", text: String(n) }), " ", href ? h("a", { href, text }) : h("span", { text }), detail ? h("div", { class: "small muted clamp", text: detail }) : null);
+  const rows = [
+    a.waitingHandoffs && allowed("conversations:read") ? item(a.waitingHandoffs, tx("visitors waiting for a person"), "#/inbox") : null,
+    a.knowledgeGaps ? item(a.knowledgeGaps, tx("questions found no knowledge: write the answers"), `#/insights?days=${days}`) : null,
+    a.downvoted ? item(a.downvoted, tx("answers rated not helpful: correct them"), `#/insights?days=${days}`) : null,
+    a.failedAnswers ? item(a.failedAnswers, tx("answers failed with an error"), allowed("conversations:read") ? "#/conversations" : null) : null,
+    ...a.failedSources.map((x) => item("!", tx("Knowledge sync failed: {0}", x.name), "#/knowledge", x.error)),
+    ...a.failedMcpServers.map((x) => item("!", tx("MCP server not reachable: {0}", x.name), "#/mcp", x.error)),
+  ].filter(Boolean);
+  return h(
+    "div",
+    { class: "card" },
+    h("h2", { text: tx("Needs attention") }),
+    rows.length ? h("ul", { class: "attention" }, rows) : h("p", { class: "muted" }, h("span", { class: "badge ok", text: tx("all good") }), " ", tx("Nothing needs a person right now.")),
+  );
+}
+
+/** Technical numbers, folded away: tokens, speed and which models answer. */
+function usageDetails(usage, models, days) {
+  const stat = (k, v) => h("div", { class: "card stat" }, h("div", { class: "v", text: String(v) }), h("div", { class: "k", text: k }));
+  return h(
+    "details",
+    { class: "card fold" },
+    h("summary", {}, h("h2", { text: tx("Usage and performance") })),
+    h("p", { class: "muted small", text: tx("Last {0} days", days) }),
     h(
       "div",
       { class: "grid" },
       stat(tx("Answers"), usage.runs),
       stat(tx("Failed"), usage.failedRuns),
-      stat(tx("Tokens in / out"), `${usage.inputTokens.toLocaleString()} / ${usage.outputTokens.toLocaleString()}`),
-      stat(tx("Helpful ratings"), satisfaction),
+      stat(tx("Tokens in / out"), `${usage.inputTokens.toLocaleString(LANG)} / ${usage.outputTokens.toLocaleString(LANG)}`),
       stat(tx("Time to first token (p50)"), usage.p50FirstTokenMs ? `${Math.round(usage.p50FirstTokenMs)} ms` : "—"),
       stat(tx("Time to first token (p95)"), usage.p95FirstTokenMs ? `${Math.round(usage.p95FirstTokenMs)} ms` : "—"),
     ),
+    h("h2", { text: tx("Model aliases") }),
+    h("p", { class: "muted small", text: tx("Assistants pick an alias. Deployments are tried in order; unavailable ones (no credentials) are skipped.") }),
     h(
-      "div",
-      { class: "card" },
-      h("h2", { text: tx("Model aliases") }),
-      h("p", { class: "muted small", text: tx("Assistants pick an alias. Deployments are tried in order; unavailable ones (no credentials) are skipped.") }),
+      "table",
+      {},
+      h("thead", {}, h("tr", {}, h("th", { text: tx("Alias") }), h("th", { text: tx("Deployments (in failover order)") }))),
       h(
-        "table",
+        "tbody",
         {},
-        h("thead", {}, h("tr", {}, h("th", { text: tx("Alias") }), h("th", { text: tx("Deployments (in failover order)") }))),
-        h(
-          "tbody",
-          {},
-          models.map((m) =>
-            h(
-              "tr",
-              {},
-              h("td", {}, h("code", { text: m.alias })),
-              h("td", {}, m.deployments.map((d) => h("span", { class: `badge ${d.available ? "ok" : ""}`, title: d.available ? "available" : tx("not configured"), text: `${d.id} · ${d.model}${d.vision ? tx(" · sees images") : ""}` }), " ")),
-            ),
+        models.map((m) =>
+          h(
+            "tr",
+            {},
+            h("td", {}, h("code", { text: m.alias })),
+            h("td", {}, m.deployments.map((d) => h("span", { class: `badge ${d.available ? "ok" : ""}`, title: d.available ? "available" : tx("not configured"), text: `${d.id} · ${d.model}${d.vision ? tx(" · sees images") : ""}` }), " ")),
           ),
         ),
       ),
@@ -495,48 +638,49 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
     return h("label", { class: "check" }, c, `${s.name} `, h("span", { class: "badge", text: s.access.join(", ") }));
   });
   const msg = h("div");
+  // The configuration in the form, as the API takes it (saved on submit, tried in the preview).
+  const collect = () => ({
+    name: f.name.value.trim(),
+    instructions: f.instructions.value,
+    modelAlias: f.modelAlias.value,
+    greeting: f.greeting.value,
+    suggestions: lines(f.suggestions.value),
+    placeholder: f.placeholder.value.trim() || null,
+    disclaimer: f.disclaimer.value.trim() || null,
+    sourceIds: sourceChecks.map((l) => l.querySelector("input")).filter((c) => c.checked).map((c) => c.value),
+    groundedOnly: f.groundedOnly.checked,
+    mcpServerIds: mcpChecks.map((l) => l.querySelector("input")).filter((c) => c.checked).map((c) => c.value),
+    actionIds: actionChecks.map((l) => l.querySelector("input")).filter((c) => c.checked).map((c) => c.value),
+    followUps: f.followUps.checked,
+    queryRewrite: f.queryRewrite.checked,
+    agenticSearch: f.agenticSearch.checked,
+    clientTools: f.clientTools.checked,
+    redactPii: f.redactPii.checked,
+    memory: f.memory.checked,
+    playbookIds: playbookChecks.map((l) => l.querySelector("input")).filter((c) => c.checked).map((c) => c.value),
+    style: { tone: f.tone.value, length: f.length.value, timeZone: f.timeZone.value.trim() || null },
+    handoff: {
+      enabled: f.handoffEnabled.checked,
+      message: f.handoffMessage.value.trim() || tx("I've passed this conversation to our team."),
+      url: f.handoffUrl.value.trim() || null,
+      label: f.handoffLabel.value.trim() || null,
+    },
+    guardrails: {
+      blockedTerms: lines(f.blockedTerms.value),
+      blockedTopics: lines(f.blockedTopics.value),
+      moderation: f.moderation.checked,
+      promptInjection: f.promptInjection.checked,
+      checkAnswers: f.checkAnswers.checked,
+      refusalMessage: f.refusalMessage.value.trim() || undefined,
+      ...(a?.guardrails?.supportMessage ? { supportMessage: a.guardrails.supportMessage } : {}),
+    },
+  });
   const form = h(
     "form",
     {
       onsubmit: async (e) => {
         e.preventDefault();
-        const body = {
-          name: f.name.value.trim(),
-          instructions: f.instructions.value,
-          modelAlias: f.modelAlias.value,
-          greeting: f.greeting.value,
-          suggestions: lines(f.suggestions.value),
-          placeholder: f.placeholder.value.trim() || null,
-          disclaimer: f.disclaimer.value.trim() || null,
-          sourceIds: sourceChecks.map((l) => l.querySelector("input")).filter((c) => c.checked).map((c) => c.value),
-          groundedOnly: f.groundedOnly.checked,
-          mcpServerIds: mcpChecks.map((l) => l.querySelector("input")).filter((c) => c.checked).map((c) => c.value),
-          actionIds: actionChecks.map((l) => l.querySelector("input")).filter((c) => c.checked).map((c) => c.value),
-          followUps: f.followUps.checked,
-          queryRewrite: f.queryRewrite.checked,
-          agenticSearch: f.agenticSearch.checked,
-          clientTools: f.clientTools.checked,
-          redactPii: f.redactPii.checked,
-          memory: f.memory.checked,
-          playbookIds: playbookChecks.map((l) => l.querySelector("input")).filter((c) => c.checked).map((c) => c.value),
-          style: { tone: f.tone.value, length: f.length.value, timeZone: f.timeZone.value.trim() || null },
-          handoff: {
-            enabled: f.handoffEnabled.checked,
-            message: f.handoffMessage.value.trim() || tx("I've passed this conversation to our team."),
-            url: f.handoffUrl.value.trim() || null,
-            label: f.handoffLabel.value.trim() || null,
-          },
-          guardrails: {
-            blockedTerms: lines(f.blockedTerms.value),
-            blockedTopics: lines(f.blockedTopics.value),
-            moderation: f.moderation.checked,
-            promptInjection: f.promptInjection.checked,
-            checkAnswers: f.checkAnswers.checked,
-            refusalMessage: f.refusalMessage.value.trim() || undefined,
-            ...(a?.guardrails?.supportMessage ? { supportMessage: a.guardrails.supportMessage } : {}),
-          },
-          ...(f.changeNote.value.trim() ? { changeNote: f.changeNote.value.trim() } : {}),
-        };
+        const body = { ...collect(), ...(f.changeNote.value.trim() ? { changeNote: f.changeNote.value.trim() } : {}) };
         try {
           await api(a ? "PATCH" : "POST", a ? `/assistants/${a.id}` : "/assistants", body);
           dlg.close();
@@ -593,7 +737,107 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
     msg,
     h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit", text: a ? tx("Save") : tx("Create") })),
   );
-  const dlg = modal(a ? tx("Edit {0}", a.name) : tx("New assistant"), form);
+  // The preview answers with what the form holds now; a new assistant has no name until it is typed.
+  const pane = previewPane(() => {
+    const draft = collect();
+    return { ...(a ? { assistantId: a.id } : {}), draft: { ...draft, name: draft.name || tx("New assistant") } };
+  });
+  const dlg = modal(a ? tx("Edit {0}", a.name) : tx("New assistant"), h("div", { class: "with-preview" }, form, pane));
+  dlg.classList.add("xwide");
+}
+
+/**
+ * A small chat that answers with an unsaved configuration (POST /assistants/preview): nothing is stored,
+ * and actions, MCP tools and page tools do not run. `config()` returns { assistantId?, draft }.
+ */
+// The widget's Markdown renderer (built with the widget), loaded once; plain text when the bundle is missing.
+let markdownModule;
+const loadMarkdown = () => (markdownModule ??= import("/widget/markdown.js").catch(() => null));
+async function answerBody(text) {
+  const md = await loadMarkdown();
+  if (!md) return h("div", { class: "body", text });
+  const body = h("div", { class: "body md" });
+  body.append(md.renderMarkdown(text, { citation: (n) => h("sup", { class: "cite", text: `[${n}]` }) }));
+  return body;
+}
+
+function previewPane(config) {
+  let history = [];
+  // Bumped by "Start over", so an answer still on its way does not bring the cleared turns back.
+  let generation = 0;
+  const log = h("div", { class: "pv-log", "aria-live": "polite" }, h("p", { class: "muted small", text: tx("Ask what visitors ask. Answers use the settings in the form, saved or not.") }));
+  const input = h("textarea", { rows: 2, maxlength: 4000, placeholder: tx("Ask a question…"), "aria-label": tx("Question") });
+  const ask = h("button", { class: "btn primary", type: "submit", text: tx("Ask") });
+  const reset = h("button", { class: "btn", type: "button", text: tx("Start over") });
+  const turn = (who, cls, ...content) => {
+    const el = h("div", { class: `bubble ${cls}` }, h("div", { class: "who", text: who }), ...content);
+    log.append(el);
+    log.scrollTop = log.scrollHeight;
+    return el;
+  };
+  reset.onclick = () => {
+    generation += 1;
+    history = [];
+    log.replaceChildren(h("p", { class: "muted small", text: tx("Ask what visitors ask. Answers use the settings in the form, saved or not.") }));
+    input.focus();
+  };
+  const submit = async () => {
+    const question = input.value.trim();
+    if (!question || ask.disabled) return;
+    if (log.firstChild?.tagName === "P") log.replaceChildren();
+    input.value = "";
+    ask.disabled = true;
+    const started = generation;
+    turn(tx("You"), "visitor", h("div", { class: "body", text: question }));
+    const pending = turn(tx("Assistant"), "ai", h("div", { class: "body muted", text: tx("Thinking…") }));
+    try {
+      const r = await api("POST", "/assistants/preview", { ...config(), question, history });
+      const answer = await answerBody(r.answer || "…");
+      // Checked after every wait: a reset during either drops this answer.
+      if (started !== generation) return;
+      const notes = [];
+      if (r.guardrail) notes.push(h("span", { class: "badge warn", text: tx("Refused by a guardrail: {0}", r.guardrail.kind) }));
+      else if (r.refused) notes.push(h("span", { class: "badge warn", text: tx("Refused") }));
+      if (r.handoff) notes.push(h("span", { class: "badge", text: tx("Asked for a person") }));
+      const used = r.usage.inputTokens + r.usage.outputTokens;
+      // replaceChildren would print a null as text: keep only the parts there are.
+      pending.replaceChildren(...[
+        h("div", { class: "who", text: tx("Assistant") }),
+        answer,
+        r.citations.length
+          ? h("ol", { class: "pv-cites small" }, r.citations.map((c) => h("li", { value: c.index }, c.url ? h("a", { href: c.url, target: "_blank", rel: "noopener", text: c.title }) : c.title, c.verified ? h("span", { class: "badge ok", text: tx("verified") }) : null)))
+          : null,
+        h("div", { class: "pv-meta small muted" }, ...notes, used ? tx("{0} tokens · {1}s", used, (r.latencyMs / 1000).toFixed(1)) : tx("{0}s", (r.latencyMs / 1000).toFixed(1))),
+      ].filter(Boolean));
+      // Refused questions never reach the model, so they stay out of the context of the next one.
+      // Earlier turns are limited to 8000 characters each; a longer answer keeps its beginning as context.
+      if (!r.guardrail) history = [...history, { role: "user", content: question }, { role: "assistant", content: (r.answer || "…").slice(0, 8000) }].slice(-20);
+    } catch (err) {
+      if (started !== generation) return;
+      pending.replaceChildren(h("div", { class: "who", text: tx("Assistant") }), notice(errorText(err), true));
+    } finally {
+      ask.disabled = false;
+      input.focus();
+    }
+  };
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      submit();
+    }
+  });
+  // Not a <form>: it sits next to the assistant form, and a nested form would submit that one.
+  ask.type = "button";
+  ask.onclick = submit;
+  return h(
+    "aside",
+    { class: "pv", "aria-label": tx("Try it") },
+    h("h3", { text: tx("Try it") }),
+    h("p", { class: "hint", text: tx("Nothing is stored, and actions and tools do not run. Uses model tokens.") }),
+    log,
+    input,
+    h("div", { class: "row" }, ask, reset),
+  );
 }
 
 const CONFIG_LABELS = {
@@ -1886,7 +2130,7 @@ async function download(path, filename) {
 
 // ------------------------------------------------------------------ insights
 async function insights(main) {
-  const days = Number(new URLSearchParams(location.hash.split("?")[1] ?? "").get("days") ?? 30);
+  const days = Number(hashParam("days") ?? 30);
   const ins = await api("GET", `/insights?days=${days}`);
   const stat = (k, v) => h("div", { class: "card stat" }, h("div", { class: "v", text: String(v) }), h("div", { class: "k", text: k }));
   const pct = (n, d) => (d ? `${Math.round((100 * n) / d)}%` : "—");
