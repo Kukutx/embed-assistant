@@ -49,6 +49,10 @@ describe("document extraction", () => {
     const dated = await extractDocument(Buffer.from("---\ntitle: News\ndate: 2026-11-20\nlastmod: 2026-11-25T08:00:00Z\n---\nBody"), { contentType: "text/markdown", name: "n.md" });
     expect(dated).toMatchObject({ published: "2026-11-20", modified: "2026-11-25T08:00:00Z" });
     await expect(extractDocument(Buffer.from([0, 1, 2, 255]), { contentType: "image/png", name: "a.png" })).rejects.toThrow(/unsupported/);
+    // Knowledge is never stored in part: a PDF over the page cap is refused, not cut.
+    const limits = { maxPages: 1, timeoutMs: 20_000, maxUnpackedBytes: 1, partial: false };
+    await expect(extractDocument(fixture("returns.pdf"), { contentType: "application/pdf", name: "returns.pdf", limits })).rejects.toThrow(/2 pages, more than the 1/);
+    expect((await extractDocument(fixture("returns.pdf"), { contentType: "application/pdf", name: "returns.pdf", limits: { ...limits, partial: true } })).truncated).toBe(true);
   });
 
   it("reads text in the encoding it was written in", async () => {

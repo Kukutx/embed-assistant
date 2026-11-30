@@ -111,6 +111,10 @@ async function extractPdf(bytes: Buffer, name: string, limits: ParseLimits): Pro
   const r = await parsed(parseInWorker("pdf", bytes, limits));
   if (r.kind !== "pdf") throw new Error("unexpected parse result");
   const pages = r.pages.map((t) => t.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim());
+  if (r.totalPages > pages.length && !limits.partial) {
+    // Knowledge stored in part would look complete and replace a complete earlier copy.
+    throw new UnsupportedDocumentError(`the PDF has ${r.totalPages} pages, more than the ${limits.maxPages} that can be read: split it into smaller files`);
+  }
   if (!pages.some(Boolean)) throw new UnsupportedDocumentError("the PDF has no extractable text (scanned images need OCR first)");
   const title = r.title?.trim() ? r.title.trim().slice(0, 500) : titleOf("", name);
   // Page markers become headings, so citations can point people to the right page.

@@ -385,7 +385,7 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
  * Version of the page reader (HTML to text, chunking). Bump it when a change alters what a page
  * yields, so re-syncs read every page again instead of trusting 304 Not Modified.
  */
-export const PAGE_READER_VERSION = 2;
+export const PAGE_READER_VERSION = 3;
 /** Pages with more links than this are always fetched in full, so a 304 never replays a cut list. */
 const MAX_REPLAY_LINKS = 2000;
 

@@ -48,15 +48,27 @@ describe("attachments (unit)", () => {
     // A real bomb (50 MiB of zeros in a few KiB) stops at the cap without unpacking it all.
     expect(zipInflatedSize(zipOf("word/document.xml", Buffer.alloc(50 * 1024 * 1024)), 1024 * 1024)).toBe(1024 * 1024 + 1);
     expect(zipInflatedSize(Buffer.from("not a zip at all, just text padding......"), 1024)).toBeNull();
-    await expect(parseInWorker("docx", zipOf("word/document.xml", Buffer.alloc(8 * 1024 * 1024)), { maxPages: 10, timeoutMs: 5000, maxUnpackedBytes: 1024 * 1024 })).rejects.toThrow(/too large/);
+    await expect(parseInWorker("docx", zipOf("word/document.xml", Buffer.alloc(8 * 1024 * 1024)), { maxPages: 10, timeoutMs: 5000, maxUnpackedBytes: 1024 * 1024, partial: true })).rejects.toThrow(/too large/);
+    // Measuring happens in the worker too: unpacking a big file never stalls the server's event loop.
+    const big = zipOf("word/document.xml", Buffer.alloc(128 * 1024 * 1024));
+    let lag = 0;
+    let last = Date.now();
+    const tick = setInterval(() => {
+      lag = Math.max(lag, Date.now() - last);
+      last = Date.now();
+    }, 10);
+    await expect(parseInWorker("docx", big, { maxPages: 10, timeoutMs: 20_000, maxUnpackedBytes: 64 * 1024 * 1024, partial: true })).rejects.toThrow(/too large/);
+    clearInterval(tick);
+    expect(lag).toBeLessThan(150);
+    expect((await parseInWorker("docx", docx, { maxPages: 10, timeoutMs: 20_000, maxUnpackedBytes: 1024 * 1024, partial: true })).kind).toBe("docx");
   });
 
   it("reads PDFs in a worker with a time limit and a page cap", async () => {
     const pdf = Buffer.from(readFileSync(new URL("./fixtures/returns.pdf", import.meta.url)));
-    const r = await parseInWorker("pdf", pdf, { maxPages: 1, timeoutMs: 20_000, maxUnpackedBytes: 1 });
+    const r = await parseInWorker("pdf", pdf, { maxPages: 1, timeoutMs: 20_000, maxUnpackedBytes: 1, partial: true });
     expect(r.kind === "pdf" && r.pages.length).toBe(1);
-    await expect(parseInWorker("pdf", pdf, { maxPages: 10, timeoutMs: 1, maxUnpackedBytes: 1 })).rejects.toThrow(/too long/);
-    await expect(parseInWorker("pdf", Buffer.from("%PDF-1.7 broken"), { maxPages: 10, timeoutMs: 20_000, maxUnpackedBytes: 1 })).rejects.toThrow();
+    await expect(parseInWorker("pdf", pdf, { maxPages: 10, timeoutMs: 1, maxUnpackedBytes: 1, partial: true })).rejects.toThrow(/too long/);
+    await expect(parseInWorker("pdf", Buffer.from("%PDF-1.7 broken"), { maxPages: 10, timeoutMs: 20_000, maxUnpackedBytes: 1, partial: true })).rejects.toThrow();
   });
 
   it("cleans display names", () => {

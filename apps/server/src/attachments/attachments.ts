@@ -18,7 +18,7 @@ export const MAX_PENDING_PER_CONVERSATION = 12;
 export const FILE_TEXT_MAX_CHARS = 60_000;
 
 /** How much of a visitor's file is read: a few hundred pages is far more than fits in the text kept anyway. */
-export const FILE_PARSE_LIMITS: ParseLimits = { maxPages: 300, timeoutMs: 30_000, maxUnpackedBytes: 64 * 1024 * 1024 };
+export const FILE_PARSE_LIMITS: ParseLimits = { maxPages: 300, timeoutMs: 30_000, maxUnpackedBytes: 64 * 1024 * 1024, partial: true };
 
 export const isImage = (mediaType: string) => mediaType.startsWith("image/");
 
