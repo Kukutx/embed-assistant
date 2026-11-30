@@ -86,6 +86,7 @@ const TOOLS: ServerTool[] = [
                 url: { type: ["string", "null"] },
                 heading: { type: ["string", "null"] },
                 content: { type: "string" },
+                verified: { type: "boolean", description: "An answer checked by the site owner's team: prefer it over other passages." },
               },
               required: ["documentId", "title", "content"],
             },
@@ -106,10 +107,10 @@ const TOOLS: ServerTool[] = [
         query: String(args.query),
         limit: Number(args.limit ?? 8),
       });
-      const results = passages.map((p) => ({ documentId: p.documentId, title: p.title, url: p.url, heading: p.heading, content: p.content }));
+      const results = passages.map((p) => ({ documentId: p.documentId, title: p.title, url: p.url, heading: p.heading, content: p.content, ...(p.verified ? { verified: true } : {}) }));
       const text = results.length
         ? results
-            .map((r, i) => `[${i + 1}] ${r.title}${r.heading ? ` › ${r.heading}` : ""}${r.url ? `\n${r.url}` : ""}\n\n${r.content}`)
+            .map((r, i) => `[${i + 1}] ${r.verified ? "(verified answer) " : ""}${r.title}${r.heading ? ` › ${r.heading}` : ""}${r.url ? `\n${r.url}` : ""}\n\n${r.content}`)
             .join("\n\n---\n\n")
         : "No relevant passages found.";
       return { text, structured: { results } };

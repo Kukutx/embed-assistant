@@ -2,6 +2,12 @@
 
 All notable changes are documented here. The project follows [Semantic Versioning](https://semver.org/); the `/v1` HTTP protocol is backward compatible across 1.x.
 
+## 1.0.34
+
+- **Verified answers**: a new kind of knowledge source holds questions with the answer your team checked. The first line of a question is the one shown; further lines are other ways people ask it. They are searched like other knowledge (extra question lines, and an embedding model, help differently worded questions match); the model gets them marked as verified and follows them over sources that disagree, keeping their facts and steps. The offline extractive mode quotes a verified answer ranked first on its own, and a page repeating the same text gives way to it. Citations carry `verified: true`, and the widget labels them *Verified by the team*.
+- Ways to write them: in the console (*Knowledge → Add knowledge → Verified answers*, with a filterable list, editing and CSV import and export); *Correct this answer* on an assistant reply in Conversations, the Inbox or the unhelpful answers on Insights, which can also add the source to assistants and the pair to an evaluation suite; *Write the answer* on a knowledge gap; and the API: `GET`/`PUT /v1/admin/sources/{id}/answers`, `DELETE .../answers/{answerId}` and `POST .../answers/import` (up to 1000 pairs; a matching first question line replaces the answer). Deleting an answer's document from the documents list deletes the answer too. `POST /v1/admin/assistants/{id}/sources` adds one source to an assistant without overwriting changes made to it meanwhile.
+- Console fixes: elements meant to be hidden (such as *Load more* with no further pages) no longer show, and form fields beside a field with a long hint keep their height. Source types show their names (*Website*, *Manual / API push*…) instead of internal codes.
+
 ## 1.0.33
 
 - **Admin console redesign**: the menu is grouped (Activity, Build, Deploy, Administration) with an icon per page and stays in place while the page scrolls. Language, theme, the API reference and signing out move into an account menu at the bottom. The console has its own light and dark themes, or follows the system (the default); the widget's theme setting uses the same names. On narrow screens the menu opens as a drawer. Cards, tables, buttons, badges and form fields are tidier and easier to scan.

@@ -1,3 +1,4 @@
+import { answerPart } from "../knowledge/answerText.js";
 import type { ChatChunk, ChatModel, ChatRequest } from "./types.js";
 
 /**
@@ -15,9 +16,13 @@ export class ExtractiveChat implements ChatModel {
   }
 
   async *stream(req: ChatRequest): AsyncIterable<ChatChunk> {
-    const top = req.sources.slice(0, 3);
+    const best = req.sources[0];
+    // A verified answer ranked first is the team's own answer to this question: quote only that.
+    const top = best?.verified ? [best] : req.sources.slice(0, 3);
     let text: string;
-    if (top.length === 0) {
+    if (best?.verified) {
+      text = `${answerPart(best)} [${best.index}]`;
+    } else if (top.length === 0) {
       text =
         "I couldn't find anything about that in the documentation I have access to. " +
         "Try rephrasing your question, or contact the support team.";

@@ -17,8 +17,11 @@ import { crawlScope, inScope, normalizeUrl, parseRobots, robotsAllows } from "..
 import { detectKind, DocumentReadError, extractDocument, parseLlmsTxt } from "../src/knowledge/extract.js";
 import { embedStaleChunks, ingestSource, scheduleDueSyncs, upsertDocument } from "../src/knowledge/ingest.js";
 import { retrieve } from "../src/knowledge/retrieve.js";
+import { ExtractiveChat } from "../src/models/extractive.js";
+import { buildUserTurn, toCitation } from "../src/runs/prompt.js";
 import { extractPage, kickerAfterHeading } from "../src/knowledge/html.js";
 import { chunkText } from "../src/knowledge/chunk.js";
+import { flatHeadings } from "../src/knowledge/answerText.js";
 import { parseRerank } from "../src/models/rerank.js";
 import { createLogger } from "../src/lib/log.js";
 import { ModelRegistry } from "../src/models/registry.js";
@@ -26,6 +29,17 @@ import { createServices } from "../src/services.js";
 
 const DB = process.env.TEST_DATABASE_URL;
 const fixture = (name: string) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url));
+
+describe("flatHeadings", () => {
+  it("turns headings into bold lines outside code blocks only", () => {
+    expect(flatHeadings("# Title\n   ## Sub\n    # indented code")).toBe("**Title**\n**Sub**\n    # indented code");
+    // A line that starts like a fence but has text after it does not close the block.
+    expect(flatHeadings("```text\n```not a closing fence\n# code text\n```\n# Heading")).toBe("```text\n```not a closing fence\n# code text\n```\n**Heading**");
+    // A shorter or different marker does not close it either; a backtick in the info string means no fence opened.
+    expect(flatHeadings("````\n```\n# code\n~~~\n````  \n# After")).toBe("````\n```\n# code\n~~~\n````  \n**After**");
+    expect(flatHeadings("``` a`b\n# Heading")).toBe("``` a`b\n**Heading**");
+  });
+});
 
 describe("document extraction", () => {
   it("detects kinds from type, name and bytes", () => {
@@ -255,6 +269,113 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
     expect(refused.status).toBe(400);
     const empty = await app.request(`/v1/admin/sources/${src.id}/files`, { method: "POST", headers: { authorization: `Bearer ${adminKey}` }, body: new FormData() });
     expect(empty.status).toBe(400);
+  });
+
+  it("keeps verified answers editable, marks them in search and lets the model follow them", async () => {
+    const src = await admin("POST", "/sources", { name: "Checked answers", type: "answers" }, 201);
+    expect(src).toMatchObject({ url: null, syncIntervalHours: null });
+    const pages = await admin("POST", "/sources", { name: "Billing pages", type: "manual" }, 201);
+    const page = "Invoices are emailed on the first day of each month and can be downloaded from the account page.";
+    await admin("PUT", `/sources/${pages.id}/documents`, { title: "Billing", content: `# Billing\n\n${page}` }, 200);
+    const saved = await admin("PUT", `/sources/${src.id}/answers`, {
+      question: "When are invoices sent?\n# What day do invoices arrive?\nwhen are invoices sent?",
+      answer: "## Timing\n\nInvoices are emailed on the third working day of each month.",
+    }, 200);
+    // Blank, repeated and heading-marked question lines are cleaned up; the first line is the question.
+    expect(saved).toMatchObject({ question: "When are invoices sent?\nWhat day do invoices arrive?", updatedBy: "test" });
+    const again = await admin("PUT", `/sources/${src.id}/answers`, { id: saved.id, question: saved.question, answer: saved.answer }, 200);
+    expect(again.updatedAt).toBe(saved.updatedAt);
+    expect(await admin("GET", `/sources/${src.id}`, undefined, 200)).toMatchObject({ status: "succeeded", documentCount: 1 });
+
+    const found = await retrieve(sql, { embeddings: null }, s.log, { tenantId, sourceIds: [src.id, pages.id], access: ["public"], query: "what day do invoices arrive" });
+    const verified = found.find((x) => x.verified);
+    expect(verified).toMatchObject({ title: "When are invoices sent?", url: null });
+    expect(verified!.content).toContain("**Timing**");
+    expect(found.find((x) => x.title === "Billing")?.verified).toBeUndefined();
+    expect(buildUserTurn({ question: "x", sources: [verified!], context: undefined })).toContain('verified="true"');
+    expect(toCitation(verified!)).toMatchObject({ verified: true, snippet: "**Timing** Invoices are emailed on the third working day of each month." });
+    // The offline model quotes a verified answer ranked first on its own, without the question lines.
+    let text = "";
+    const req = { system: "", messages: [], question: "x", sources: [{ ...verified!, index: 1 }], maxOutputTokens: 100, signal: AbortSignal.timeout(1000) };
+    for await (const c of new ExtractiveChat().stream(req)) if (c.type === "text") text += c.text;
+    expect(text).toBe("**Timing**\n\nInvoices are emailed on the third working day of each month. [1]");
+
+    // A long answer is indexed in several chunks, but the model gets it once and whole.
+    const steps = Array.from({ length: 12 }, (_, i) => `Step ${i + 1}: open the export page, choose the period and the columns you need, then confirm the download of the archive.`).join("\n\n");
+    const long = await admin("PUT", `/sources/${src.id}/answers`, { question: "How do I export my invoices?", answer: steps }, 200);
+    const [chunks] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM chunks WHERE document_id = ${long.documentId}`;
+    expect(chunks!.n).toBeGreaterThan(1);
+    const exported = await retrieve(sql, { embeddings: null }, s.log, { tenantId, sourceIds: [src.id], access: ["public"], query: "export invoices step period columns archive" });
+    expect(exported.filter((x) => x.documentId === long.documentId)).toHaveLength(1);
+    expect(exported.find((x) => x.documentId === long.documentId)!.content).toBe(`How do I export my invoices?\n\n${steps}`);
+    // A page that copies part of the answer gives way to it, whichever chunk of the answer search picked.
+    const tail = steps.split("\n\n").slice(-3).join("\n\n");
+    await upsertDocument(s.ingest, { id: pages.id, tenant_id: tenantId, access: ["public"] }, { externalId: "export-copy", title: "Exports", url: null, content: tail });
+    const withCopy = await retrieve(sql, { embeddings: null }, s.log, { tenantId, sourceIds: [src.id, pages.id], access: ["public"], query: "export invoices step period columns archive", limit: 4 });
+    expect(withCopy.some((x) => x.title === "Exports")).toBe(false);
+    expect(withCopy.filter((x) => x.documentId === long.documentId)).toHaveLength(1);
+    await sql`DELETE FROM documents WHERE source_id = ${pages.id} AND external_id = 'export-copy'`;
+
+    // Concurrent edits of one answer leave the row and the indexed text in agreement.
+    await Promise.all(["First edit of the answer.", "Second edit of the answer."].map((answer) => admin("PUT", `/sources/${src.id}/answers`, { id: long.id, question: long.question, answer }, 200)));
+    const [row] = await sql<{ answer: string }[]>`SELECT answer FROM verified_answers WHERE id = ${long.id}`;
+    const [indexed] = await sql<{ content: string }[]>`SELECT string_agg(content, ' ' ORDER BY ord) AS content FROM chunks WHERE document_id = ${long.documentId}`;
+    expect(indexed!.content).toContain(row!.answer);
+    await admin("DELETE", `/sources/${src.id}/answers/${long.id}`, undefined, 204);
+
+    // Headings become bold lines, but a "# comment" inside a code block stays code.
+    const code = await admin("PUT", `/sources/${src.id}/answers`, { question: "How do I call the API from Python?", answer: "## Example\n\n```python\n# send the key\nrequests.get(url)\n```" }, 200);
+    const [codeHit] = await retrieve(sql, { embeddings: null }, s.log, { tenantId, sourceIds: [src.id], access: ["public"], query: "call the API from Python" });
+    expect(codeHit!.content).toBe("How do I call the API from Python?\n\n**Example**\n\n```python\n# send the key\nrequests.get(url)\n```");
+    await admin("DELETE", `/sources/${src.id}/answers/${code.id}`, undefined, 204);
+
+    // A document pushed into the source without an answer row (an older server) is not verified.
+    await upsertDocument(s.ingest, { id: src.id, tenant_id: tenantId, access: ["public"] }, { externalId: "stray", title: "When are invoices sent? (stray)", url: null, content: "When are invoices sent? On no particular day." });
+    const stray = await retrieve(sql, { embeddings: null }, s.log, { tenantId, sourceIds: [src.id], access: ["public"], query: "when are invoices sent" });
+    expect(stray.find((x) => x.title.endsWith("(stray)"))?.verified).toBeUndefined();
+    await sql`DELETE FROM documents WHERE source_id = ${src.id} AND external_id = 'stray'`;
+
+    // Adding the source to an assistant keeps its other sources.
+    const assistant = await admin("POST", "/assistants", { name: "Billing help", sourceIds: [pages.id] }, 201);
+    const attached = await admin("POST", `/assistants/${assistant.id}/sources`, { sourceId: src.id }, 200);
+    expect(attached.sourceIds).toEqual([pages.id, src.id]);
+    expect((await admin("POST", `/assistants/${assistant.id}/sources`, { sourceId: src.id }, 200)).sourceIds).toEqual([pages.id, src.id]);
+    await admin("POST", `/assistants/${assistant.id}/sources`, { sourceId: "src_missing" }, 404);
+    // An edit of other fields at the same time does not write back the source list it read before.
+    const third = await admin("POST", "/sources", { name: "More answers", type: "answers", url: null }, 201);
+    await Promise.all([
+      admin("PATCH", `/assistants/${assistant.id}`, { instructions: "Be brief." }, 200),
+      admin("POST", `/assistants/${assistant.id}/sources`, { sourceId: third.id }, 200),
+      admin("PATCH", `/assistants/${assistant.id}`, { greeting: "Hello!" }, 200),
+    ]);
+    const after = await admin("GET", `/assistants/${assistant.id}`, undefined, 200);
+    expect(after).toMatchObject({ sourceIds: [pages.id, src.id, third.id], instructions: "Be brief.", greeting: "Hello!" });
+    await admin("DELETE", `/sources/${third.id}`, undefined, 204);
+
+    // Spreadsheet import: a known first question replaces its answer, a new one is added.
+    const imported = await admin("POST", `/sources/${src.id}/answers/import`, {
+      items: [
+        { question: "WHEN are invoices sent?", answer: "On the second working day." },
+        { question: "Can I pay by bank transfer?", answer: "Yes, from the billing page." },
+      ],
+    }, 200);
+    expect(imported).toEqual({ created: 1, updated: 1, unchanged: 0 });
+    const list = await admin("GET", `/sources/${src.id}/answers`, undefined, 200);
+    expect(list.map((a: { answer: string }) => a.answer).sort()).toEqual(["On the second working day.", "Yes, from the billing page."]);
+
+    // Answers are written as answers, never as documents, and an answers source is not crawled.
+    await admin("PUT", `/sources/${src.id}/documents`, { title: "x", content: "y" }, 400);
+    await admin("POST", `/sources/${src.id}/sync`, undefined, 400);
+    await admin("PUT", `/sources/${pages.id}/answers`, { question: "q", answer: "a" }, 400);
+    await admin("PUT", `/sources/${src.id}/answers`, { id: "ans_missing", question: "q", answer: "a" }, 404);
+    await admin("PUT", `/sources/${src.id}/answers`, { question: "#", answer: "a" }, 400);
+
+    // Deleting an answer removes its document; deleting the document removes its answer.
+    const [first, second] = list as { id: string; documentId: string }[];
+    await admin("DELETE", `/sources/${src.id}/answers/${first!.id}`, undefined, 204);
+    await admin("DELETE", `/sources/${src.id}/documents/${second!.documentId}`, undefined, 204);
+    expect(await admin("GET", `/sources/${src.id}/answers`, undefined, 200)).toEqual([]);
+    expect(await admin("GET", `/sources/${src.id}/documents`, undefined, 200)).toEqual([]);
   });
 
   it("reorders search results with a reranker, and falls back to the fused order", async () => {

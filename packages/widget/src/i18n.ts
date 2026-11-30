@@ -9,6 +9,8 @@ export interface Strings {
   send: string;
   stop: string;
   sources: string;
+  /** Label of a source that is an answer checked by the site's team. */
+  verified: string;
   copy: string;
   copied: string;
   helpful: string;
@@ -96,6 +98,7 @@ const en: Strings = {
   send: "Send",
   stop: "Stop generating",
   sources: "Sources",
+  verified: "Verified by the team",
   copy: "Copy",
   copied: "Copied",
   helpful: "Helpful",
@@ -177,6 +180,7 @@ const zh: Strings = {
   send: "发送",
   stop: "停止生成",
   sources: "来源",
+  verified: "团队核定",
   copy: "复制",
   copied: "已复制",
   helpful: "有帮助",
@@ -258,6 +262,7 @@ const it: Strings = {
   send: "Invia",
   stop: "Interrompi",
   sources: "Fonti",
+  verified: "Verificata dal team",
   copy: "Copia",
   copied: "Copiato",
   helpful: "Utile",
@@ -339,6 +344,7 @@ const es: Strings = {
   send: "Enviar",
   stop: "Detener",
   sources: "Fuentes",
+  verified: "Verificada por el equipo",
   copy: "Copiar",
   copied: "Copiado",
   helpful: "Útil",
@@ -420,6 +426,7 @@ const fr: Strings = {
   send: "Envoyer",
   stop: "Arrêter",
   sources: "Sources",
+  verified: "Vérifiée par l’équipe",
   copy: "Copier",
   copied: "Copié",
   helpful: "Utile",
@@ -501,6 +508,7 @@ const de: Strings = {
   send: "Senden",
   stop: "Stoppen",
   sources: "Quellen",
+  verified: "Vom Team geprüft",
   copy: "Kopieren",
   copied: "Kopiert",
   helpful: "Hilfreich",
@@ -582,6 +590,7 @@ const ja: Strings = {
   send: "送信",
   stop: "生成を停止",
   sources: "出典",
+  verified: "チーム確認済み",
   copy: "コピー",
   copied: "コピーしました",
   helpful: "役に立った",
@@ -663,6 +672,7 @@ const pt: Strings = {
   send: "Enviar",
   stop: "Parar",
   sources: "Fontes",
+  verified: "Verificada pela equipe",
   copy: "Copiar",
   copied: "Copiado",
   helpful: "Útil",

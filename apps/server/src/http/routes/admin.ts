@@ -21,6 +21,10 @@ import {
   RunTraceList,
   TemplateQuery,
   UsageSummary,
+  VerifiedAnswer,
+  VerifiedAnswerImport,
+  VerifiedAnswerImportResult,
+  VerifiedAnswerInput,
   Widget,
   WidgetInput,
   WidgetPatch,
@@ -43,6 +47,7 @@ import {
   getAssistant,
   getSource,
   getWidget,
+  isPushedSource,
   listAssistants,
   listDocuments,
   listMessages,
@@ -60,6 +65,7 @@ import {
 } from "../../db/store.js";
 import { enqueueJob } from "../../knowledge/jobs.js";
 import { upsertDocument } from "../../knowledge/ingest.js";
+import { deleteAnswer, importAnswers, listAnswers, saveAnswer } from "../../knowledge/answers.js";
 import { DocumentReadError, extractDocument, UnsupportedDocumentError } from "../../knowledge/extract.js";
 import { normalizeDate } from "../../knowledge/html.js";
 import { encrypt } from "../../lib/crypto.js";
@@ -71,6 +77,7 @@ import type { WidgetCache } from "../middleware.js";
 
 const tid = (c: Context<AppEnv>) => c.get("tenantId");
 
+const AttachSource = z.object({ sourceId: z.string().min(1).max(64), changeNote: z.string().trim().max(300).optional() });
 const CreatedWidget = z.object({ widget: Widget, identitySecret: z.string(), embedSnippet: z.string() });
 const Snippet = z.object({ html: z.string() });
 const UsageQuery = z.object({ days: z.coerce.number().int().min(1).max(90).default(7) });
@@ -153,6 +160,25 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       await validateAssistantRefs(tid(c), body);
       const { changeNote, ...patch } = body;
       const a = await updateAssistant(sql, tid(c), param(c, "id"), stripUndefined(patch), { by: actorName(c), note: changeNote });
+      if (!a) throw notFound("assistant");
+      return c.json(toAssistant(a));
+    });
+
+  route(app, {
+      method: "post", path: "/v1/admin/assistants/{id}/sources", tag: A, summary: "Add a knowledge source to an assistant",
+      description: "Adds one source to the assistant's sources (a no-op when it is there already), without overwriting changes made meanwhile. Saves a new version.",
+      auth: "admin", body: AttachSource, response: { status: 200, schema: Assistant },
+    },
+    async (c, { body }) => {
+      if (!(await getSource(sql, tid(c), body.sourceId))) throw notFound("source");
+      const a = await sql.begin(async (tx) => {
+        // The row lock makes concurrent edits of this assistant wait, so the list read here is current.
+        const [locked] = await tx<{ source_ids: string[] }[]>`
+          SELECT source_ids FROM assistants WHERE tenant_id = ${tid(c)} AND id = ${param(c, "id")} FOR UPDATE`;
+        if (!locked) return null;
+        if (locked.source_ids.includes(body.sourceId)) return getAssistant(tx, tid(c), param(c, "id"));
+        return updateAssistant(tx, tid(c), param(c, "id"), { sourceIds: [...locked.source_ids, body.sourceId] }, { by: actorName(c), note: body.changeNote });
+      });
       if (!a) throw notFound("assistant");
       return c.json(toAssistant(a));
     });
@@ -276,12 +302,12 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       method: "post", path: "/v1/admin/sources", tag: A, summary: "Create a knowledge source",
       description:
         "url and sitemap sources are crawled in the background right away (a sitemap URL ending in /llms.txt is read as an llms.txt index). " +
-        "manual sources are filled with PUT .../documents or by uploading files.",
+        "manual sources are filled with PUT .../documents or by uploading files; answers sources with PUT .../answers.",
       auth: "admin", body: KnowledgeSourceInput, response: { status: 201, schema: KnowledgeSource },
     },
     async (c, { body }) => {
       const src = await createSource(sql, tid(c), body);
-      if (src.type !== "manual") {
+      if (!isPushedSource(src.type)) {
         await setSourceStatus(sql, tid(c), src.id, "queued");
         await enqueueJob(sql, tid(c), "ingest_source", { sourceId: src.id });
         src.status = "queued";
@@ -300,7 +326,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
     async (c) => {
       const src = await getSource(sql, tid(c), param(c, "id"));
       if (!src) throw notFound("source");
-      if (src.type === "manual") throw badRequest("manual sources are updated with PUT /documents");
+      if (isPushedSource(src.type)) throw badRequest(`${src.type} sources are not crawled: update them with PUT /${src.type === "answers" ? "answers" : "documents"}`);
       if (src.status !== "queued" && src.status !== "running") {
         await setSourceStatus(sql, tid(c), src.id, "queued");
         await enqueueJob(sql, tid(c), "ingest_source", { sourceId: src.id });
@@ -376,6 +402,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
     async (c, { body }) => {
       const src = await getSource(sql, tid(c), param(c, "id"));
       if (!src) throw notFound("source");
+      if (src.type === "answers") throw badRequest("answers sources are updated with PUT /answers");
       const result = await upsertDocument(s.ingest, src, {
         externalId: body.externalId ?? body.url ?? body.title,
         title: body.title,
@@ -391,6 +418,50 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
   route(app, { method: "delete", path: "/v1/admin/sources/{id}/documents/{docId}", tag: A, summary: "Delete a document", auth: "admin", response: { status: 204 } },
     async (c) => {
       if (!(await deleteDocument(sql, tid(c), param(c, "id"), param(c, "docId")))) throw notFound("document");
+      return c.body(null, 204);
+    });
+
+  // Verified answers: only in `answers` sources.
+  const answersSource = async (c: Context<AppEnv>) => {
+    const src = await getSource(sql, tid(c), param(c, "id"));
+    if (!src) throw notFound("source");
+    if (src.type !== "answers") throw badRequest("verified answers belong in an answers source");
+    return src;
+  };
+
+  route(app, { method: "get", path: "/v1/admin/sources/{id}/answers", tag: A, summary: "List verified answers", auth: "admin", response: { status: 200, schema: z.array(VerifiedAnswer) } },
+    async (c) => c.json(await listAnswers(s.ingest, tid(c), (await answersSource(c)).id)));
+
+  route(app, {
+      method: "put", path: "/v1/admin/sources/{id}/answers", tag: A, summary: "Add or replace a verified answer",
+      description:
+        "A question (first line; further lines are other ways people ask it) and the answer the team checked. " +
+        "Assistants that read this source follow it over other sources when it answers the visitor's question. Send `id` to replace an answer.",
+      auth: "admin", body: VerifiedAnswerInput, response: { status: 200, schema: VerifiedAnswer },
+    },
+    async (c, { body }) => {
+      const src = await answersSource(c);
+      const r = await saveAnswer(s.ingest, src, body, actorName(c));
+      if (!r) throw notFound("answer");
+      await setSourceStatus(sql, tid(c), src.id, "succeeded");
+      return c.json(r.answer);
+    });
+
+  route(app, {
+      method: "post", path: "/v1/admin/sources/{id}/answers/import", tag: A, summary: "Import verified answers",
+      description: "Up to 1000 question and answer pairs, e.g. from a spreadsheet. A pair whose first question line matches an existing answer replaces it.",
+      auth: "admin", body: VerifiedAnswerImport, response: { status: 200, schema: VerifiedAnswerImportResult },
+    },
+    async (c, { body }) => {
+      const src = await answersSource(c);
+      const r = await importAnswers(s.ingest, src, body.items, actorName(c));
+      await setSourceStatus(sql, tid(c), src.id, "succeeded");
+      return c.json(r);
+    });
+
+  route(app, { method: "delete", path: "/v1/admin/sources/{id}/answers/{answerId}", tag: A, summary: "Delete a verified answer", auth: "admin", response: { status: 204 } },
+    async (c) => {
+      if (!(await deleteAnswer(s.ingest, tid(c), (await answersSource(c)).id, param(c, "answerId")))) throw notFound("answer");
       return c.body(null, 204);
     });
 

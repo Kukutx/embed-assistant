@@ -2,6 +2,7 @@ import type { Logger } from "pino";
 import type { Sql } from "../db/pool.js";
 import type { Reranker } from "../models/rerank.js";
 import type { EmbeddingModel, SourcePassage } from "../models/types.js";
+import { indexedText, questionLines } from "./answerText.js";
 import { queryTokens, searchTokens, termMatches, toTsQuery } from "./tokenize.js";
 
 export interface RetrieveParams {
@@ -22,6 +23,8 @@ interface Candidate {
   content: string;
   published_at: string | null;
   modified_at: string | null;
+  /** From an `answers` source: a verified answer written by the team. */
+  verified: boolean;
 }
 
 const RRF_K = 60;
@@ -58,7 +61,7 @@ export async function retrieve(
 
   const keywordP: Promise<Candidate[]> = tsq
     ? sql<Candidate[]>`
-        SELECT c.id, c.document_id, d.title, d.url, c.heading, c.content, d.published_at, d.modified_at
+        SELECT c.id, c.document_id, d.title, d.url, c.heading, c.content, d.published_at, d.modified_at, EXISTS (SELECT 1 FROM verified_answers va WHERE va.document_id = d.id) AS verified
         FROM chunks c JOIN documents d ON d.id = c.document_id, to_tsquery('simple', ${tsq}) q
         WHERE c.tenant_id = ${p.tenantId} AND c.source_id = ANY(${p.sourceIds})
           AND c.access && ${p.access} AND c.tsv @@ q
@@ -74,7 +77,7 @@ export async function retrieve(
       const dim = vec.length;
       const literal = `[${vec.join(",")}]`;
       return await sql<Candidate[]>`
-        SELECT c.id, c.document_id, d.title, d.url, c.heading, c.content, d.published_at, d.modified_at
+        SELECT c.id, c.document_id, d.title, d.url, c.heading, c.content, d.published_at, d.modified_at, EXISTS (SELECT 1 FROM verified_answers va WHERE va.document_id = d.id) AS verified
         FROM chunks c JOIN documents d ON d.id = c.document_id
         WHERE c.tenant_id = ${p.tenantId} AND c.source_id = ANY(${p.sourceIds})
           AND c.access && ${p.access}
@@ -110,13 +113,29 @@ export async function retrieve(
 
   let ranked = [...scores.values()].sort((a, b) => b.score - a.score).map((x) => x.c);
   if (reranker && ranked.length > 1) ranked = await rerankCandidates(reranker, log, p.query, ranked);
+  // A verified answer can be longer than one chunk: its passages carry the whole question and answer,
+  // so the model gets it whole and pages copying any part of it are found as copies below.
+  const verifiedIds = [...new Set(ranked.filter((c) => c.verified).map((c) => c.document_id))];
+  if (verifiedIds.length) {
+    // Only while the caller may still read the source: its access can change after the chunks were read.
+    const rows = await sql<{ document_id: string; question: string; answer: string }[]>`
+      SELECT va.document_id, va.question, va.answer FROM verified_answers va
+      JOIN knowledge_sources s ON s.id = va.source_id AND s.tenant_id = va.tenant_id
+      WHERE va.tenant_id = ${p.tenantId} AND va.document_id = ANY(${verifiedIds}) AND s.access && ${p.access}`;
+    const full = new Map(rows.map((r) => [r.document_id, indexedText(questionLines(r.question), r.answer)]));
+    ranked = ranked.map((c) => {
+      const text = c.verified ? full.get(c.document_id) : undefined;
+      return text ? { ...c, content: text, heading: c.title } : c;
+    });
+  }
   const perDoc = new Map<string, number>();
   const picked: Copy[] = [];
   const named = namedDocuments(ranked);
   const count = (doc: string, delta: number) => perDoc.set(doc, (perDoc.get(doc) ?? 0) + delta);
   // Candidates past the limit are still read: a fuller copy of a picked passage can replace it.
-  for (const c of ranked) {
-    if ((perDoc.get(c.document_id) ?? 0) >= 2) continue;
+  const consider = (c: Candidate) => {
+    // Up to two passages of a document; one of a verified answer (it carries the whole answer).
+    if ((perDoc.get(c.document_id) ?? 0) >= (c.verified ? 1 : 2)) return;
     const tokens = shingles(c.content);
     // The same text often appears on several pages (a listing or home page repeats an article's
     // summary). Keep one copy: the page the copy links to if there is one, else the fuller passage,
@@ -124,16 +143,22 @@ export async function retrieve(
     const dups = picked.flatMap((p, i) => (p.c.document_id !== c.document_id && sameText(p, { c, tokens }) ? [i] : []));
     if (dups.length) {
       const next = { c, tokens, named: named.has(c.document_id) };
-      if (!preferred(next, dups.map((i) => picked[i]!))) continue;
+      if (!preferred(next, dups.map((i) => picked[i]!))) return;
       for (const i of dups) count(picked[i]!.c.document_id, -1);
       for (const i of dups.slice(1).reverse()) picked.splice(i, 1);
       picked[dups[0]!] = next;
       count(c.document_id, 1);
-      continue;
+      return;
     }
-    if (picked.length >= limit) continue;
+    if (picked.length >= limit) return;
     count(c.document_id, 1);
     picked.push({ c, tokens, named: named.has(c.document_id) });
+  };
+  for (const c of ranked) consider(c);
+  // One passage can replace several copies and free slots: fill them with candidates passed over.
+  if (picked.length < limit) {
+    const seen = new Set(picked.map((x) => x.c.id));
+    for (const c of ranked) if (!seen.has(c.id) && picked.length < limit) consider(c);
   }
   return picked.map(({ c }, i) => ({
     index: i + 1,
@@ -144,6 +169,7 @@ export async function retrieve(
     content: c.content,
     published: c.published_at,
     modified: c.modified_at,
+    ...(c.verified ? { verified: true } : {}),
   }));
 }
 
@@ -213,11 +239,14 @@ function sameText(a: Copy, b: Copy): boolean {
 }
 
 /**
- * Whether `next` replaces the picked copies of its text. A card never replaces the page it names and
+ * Whether `next` replaces the picked copies of its text. A verified answer always wins. A card never replaces the page it names and
  * always gives way to it; a page some card names beats copies no card names; otherwise the fuller
  * copy wins.
  */
 function preferred(next: Copy, kept: Copy[]): boolean {
+  // A verified answer is the team's own wording of the text: it stays, and replaces page copies.
+  if (kept.some((k) => k.c.verified)) return false;
+  if (next.c.verified) return true;
   if (kept.some((k) => isCardFor(next.c, k.c))) return false;
   if (kept.some((k) => isCardFor(k.c, next.c))) return true;
   if (kept.some((k) => k.named && !next.named)) return false;
