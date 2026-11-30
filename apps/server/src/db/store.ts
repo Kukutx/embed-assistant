@@ -136,7 +136,7 @@ export interface SourceRow {
   id: string;
   tenant_id: string;
   name: string;
-  type: "url" | "sitemap" | "website" | "manual";
+  type: "url" | "sitemap" | "website" | "manual" | "answers";
   url: string | null;
   access: string[];
   max_pages: number;
@@ -647,6 +647,9 @@ export async function getSource(sql: Tx, tenantId: string, id: string): Promise<
   return rows[0] ?? null;
 }
 
+/** Sources filled by uploads or API pushes (or the console), never crawled. */
+export const isPushedSource = (type: SourceRow["type"]): boolean => type === "manual" || type === "answers";
+
 export async function createSource(
   sql: Tx,
   tenantId: string,
@@ -656,7 +659,7 @@ export async function createSource(
   const rows = await sql<SourceRow[]>`
     INSERT INTO knowledge_sources (id, tenant_id, name, type, url, access, max_pages, sync_interval_hours)
     VALUES (${id}, ${tenantId}, ${input.name}, ${input.type}, ${input.url}, ${input.access}, ${input.maxPages},
-            ${input.type === "manual" ? null : (input.syncIntervalHours ?? null)})
+            ${isPushedSource(input.type) ? null : (input.syncIntervalHours ?? null)})
     RETURNING *, 0 AS document_count`;
   return rows[0]!;
 }
@@ -672,9 +675,9 @@ export async function updateSource(
     if (!c) return null;
     const access = p.access ?? c.access;
     await tx`
-      UPDATE knowledge_sources SET name = ${p.name ?? c.name}, url = ${c.type === "manual" ? null : (p.url ?? c.url)},
+      UPDATE knowledge_sources SET name = ${p.name ?? c.name}, url = ${isPushedSource(c.type) ? null : (p.url ?? c.url)},
         access = ${access}, max_pages = ${p.maxPages ?? c.max_pages},
-        sync_interval_hours = ${c.type === "manual" ? null : p.syncIntervalHours !== undefined ? p.syncIntervalHours : c.sync_interval_hours},
+        sync_interval_hours = ${isPushedSource(c.type) ? null : p.syncIntervalHours !== undefined ? p.syncIntervalHours : c.sync_interval_hours},
         updated_at = now()
       WHERE tenant_id = ${tenantId} AND id = ${id}`;
     if (p.access) await tx`UPDATE chunks SET access = ${access} WHERE tenant_id = ${tenantId} AND source_id = ${id}`;
@@ -686,7 +689,7 @@ export async function updateSource(
 export async function dueSources(sql: Sql, limit = 50): Promise<{ id: string; tenant_id: string }[]> {
   return sql<{ id: string; tenant_id: string }[]>`
     SELECT id, tenant_id FROM knowledge_sources
-    WHERE type <> 'manual' AND sync_interval_hours IS NOT NULL AND status NOT IN ('queued', 'running')
+    WHERE type NOT IN ('manual', 'answers') AND sync_interval_hours IS NOT NULL AND status NOT IN ('queued', 'running')
       AND tenant_id IN (SELECT id FROM tenants WHERE status = 'active')
       -- updated_at moves with every status change, so it marks the last attempt (successful or not).
       AND updated_at < now() - make_interval(hours => sync_interval_hours)

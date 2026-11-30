@@ -17,6 +17,8 @@ import { crawlScope, inScope, normalizeUrl, parseRobots, robotsAllows } from "..
 import { detectKind, DocumentReadError, extractDocument, parseLlmsTxt } from "../src/knowledge/extract.js";
 import { embedStaleChunks, ingestSource, scheduleDueSyncs, upsertDocument } from "../src/knowledge/ingest.js";
 import { retrieve } from "../src/knowledge/retrieve.js";
+import { ExtractiveChat } from "../src/models/extractive.js";
+import { buildUserTurn, toCitation } from "../src/runs/prompt.js";
 import { extractPage, kickerAfterHeading } from "../src/knowledge/html.js";
 import { chunkText } from "../src/knowledge/chunk.js";
 import { parseRerank } from "../src/models/rerank.js";
@@ -255,6 +257,61 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
     expect(refused.status).toBe(400);
     const empty = await app.request(`/v1/admin/sources/${src.id}/files`, { method: "POST", headers: { authorization: `Bearer ${adminKey}` }, body: new FormData() });
     expect(empty.status).toBe(400);
+  });
+
+  it("keeps verified answers editable, marks them in search and lets the model follow them", async () => {
+    const src = await admin("POST", "/sources", { name: "Checked answers", type: "answers" }, 201);
+    expect(src).toMatchObject({ url: null, syncIntervalHours: null });
+    const pages = await admin("POST", "/sources", { name: "Billing pages", type: "manual" }, 201);
+    const page = "Invoices are emailed on the first day of each month and can be downloaded from the account page.";
+    await admin("PUT", `/sources/${pages.id}/documents`, { title: "Billing", content: `# Billing\n\n${page}` }, 200);
+    const saved = await admin("PUT", `/sources/${src.id}/answers`, {
+      question: "When are invoices sent?\n# What day do invoices arrive?\nwhen are invoices sent?",
+      answer: "## Timing\n\nInvoices are emailed on the third working day of each month.",
+    }, 200);
+    // Blank, repeated and heading-marked question lines are cleaned up; the first line is the question.
+    expect(saved).toMatchObject({ question: "When are invoices sent?\nWhat day do invoices arrive?", updatedBy: "test" });
+    const again = await admin("PUT", `/sources/${src.id}/answers`, { id: saved.id, question: saved.question, answer: saved.answer }, 200);
+    expect(again.updatedAt).toBe(saved.updatedAt);
+    expect(await admin("GET", `/sources/${src.id}`, undefined, 200)).toMatchObject({ status: "succeeded", documentCount: 1 });
+
+    const found = await retrieve(sql, { embeddings: null }, s.log, { tenantId, sourceIds: [src.id, pages.id], access: ["public"], query: "what day do invoices arrive" });
+    const verified = found.find((x) => x.verified);
+    expect(verified).toMatchObject({ title: "When are invoices sent?", url: null });
+    expect(verified!.content).toContain("**Timing**");
+    expect(found.find((x) => x.title === "Billing")?.verified).toBeUndefined();
+    expect(buildUserTurn({ question: "x", sources: [verified!], context: undefined })).toContain('verified="true"');
+    expect(toCitation(verified!)).toMatchObject({ verified: true, snippet: "**Timing** Invoices are emailed on the third working day of each month." });
+    // The offline model quotes a verified answer ranked first on its own, without the question lines.
+    let text = "";
+    const req = { system: "", messages: [], question: "x", sources: [{ ...verified!, index: 1 }], maxOutputTokens: 100, signal: AbortSignal.timeout(1000) };
+    for await (const c of new ExtractiveChat().stream(req)) if (c.type === "text") text += c.text;
+    expect(text).toBe("**Timing**\n\nInvoices are emailed on the third working day of each month. [1]");
+
+    // Spreadsheet import: a known first question replaces its answer, a new one is added.
+    const imported = await admin("POST", `/sources/${src.id}/answers/import`, {
+      items: [
+        { question: "WHEN are invoices sent?", answer: "On the second working day." },
+        { question: "Can I pay by bank transfer?", answer: "Yes, from the billing page." },
+      ],
+    }, 200);
+    expect(imported).toEqual({ created: 1, updated: 1, unchanged: 0 });
+    const list = await admin("GET", `/sources/${src.id}/answers`, undefined, 200);
+    expect(list.map((a: { answer: string }) => a.answer).sort()).toEqual(["On the second working day.", "Yes, from the billing page."]);
+
+    // Answers are written as answers, never as documents, and an answers source is not crawled.
+    await admin("PUT", `/sources/${src.id}/documents`, { title: "x", content: "y" }, 400);
+    await admin("POST", `/sources/${src.id}/sync`, undefined, 400);
+    await admin("PUT", `/sources/${pages.id}/answers`, { question: "q", answer: "a" }, 400);
+    await admin("PUT", `/sources/${src.id}/answers`, { id: "ans_missing", question: "q", answer: "a" }, 404);
+    await admin("PUT", `/sources/${src.id}/answers`, { question: "#", answer: "a" }, 400);
+
+    // Deleting an answer removes its document; deleting the document removes its answer.
+    const [first, second] = list as { id: string; documentId: string }[];
+    await admin("DELETE", `/sources/${src.id}/answers/${first!.id}`, undefined, 204);
+    await admin("DELETE", `/sources/${src.id}/documents/${second!.documentId}`, undefined, 204);
+    expect(await admin("GET", `/sources/${src.id}/answers`, undefined, 200)).toEqual([]);
+    expect(await admin("GET", `/sources/${src.id}/documents`, undefined, 200)).toEqual([]);
   });
 
   it("reorders search results with a reranker, and falls back to the fused order", async () => {

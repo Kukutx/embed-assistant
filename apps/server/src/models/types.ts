@@ -52,6 +52,8 @@ export interface SourcePassage {
   /** Dates the document declares about itself (ISO 8601), when known. */
   published?: string | null | undefined;
   modified?: string | null | undefined;
+  /** A verified answer the team wrote (from an `answers` source). */
+  verified?: boolean | undefined;
 }
 
 export interface ChatRequest {

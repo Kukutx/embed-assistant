@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { emitWebhook } from "../webhooks/webhooks.js";
 import type { Logger } from "pino";
 import type { Sql } from "../db/pool.js";
-import { dueSources, getSource, setSourceStatus, type SourceRow } from "../db/store.js";
+import { dueSources, getSource, isPushedSource, setSourceStatus, type SourceRow } from "../db/store.js";
 import { enqueueJob } from "./jobs.js";
 import { sha256Hex } from "../lib/crypto.js";
 import { newId } from "../lib/ids.js";
@@ -261,7 +261,7 @@ export async function ingestSource(deps: IngestDeps, tenantId: string, sourceId:
 async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: string, lease: LeaseGuard): Promise<void> {
   const source = await getSource(deps.sql, tenantId, sourceId);
   if (!source) return;
-  if (source.type === "manual") {
+  if (isPushedSource(source.type)) {
     await lease.write((tx) => setSourceStatus(tx, tenantId, sourceId, "succeeded"));
     return;
   }

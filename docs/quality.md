@@ -139,9 +139,19 @@ refused.
 `GET /v1/admin/insights?days=30` (the console's *Insights* page) summarises a period:
 
 - **Resolved by the assistant**: the share of conversations with at least one answer that the assistant handled on its own. A conversation is *not* resolved when a person was asked for, an answer was rated not helpful, or its last answer found no knowledge (with sources configured). `resolution` has the counts behind the rate. It is a conservative proxy: a visitor who leaves without rating counts as resolved, so read it with satisfaction and handoffs.
-- **Knowledge gaps**: questions that matched no knowledge, most frequent first.
+- **Knowledge gaps**: questions that matched no knowledge, most frequent first. *Write the answer* saves one as a verified answer (see below); *Add to evals* turns it into a test case.
 - **Searches without results**: queries sent to `POST /v1/search` that matched nothing (`searches`).
 - Top questions, answers rated not helpful, tool calls and errors, and guardrail refusals.
+
+## Verified answers
+
+The fastest fix for a wrong or missing answer is to write the right one. A *Verified answers* source (Knowledge → Add knowledge → Verified answers) holds questions with the answer your team checked; the first line of a question is the one shown, further lines are other ways people ask it. They are searched like any other knowledge, so a visitor's own wording finds them, and each passage reaches the model marked as verified: the model bases its answer on it, keeps its facts and steps, and follows it over sources that disagree. The offline extractive mode quotes a verified answer ranked first on its own. Citations from them carry `verified: true`, and the widget labels them *Verified by the team*.
+
+Ways to add them:
+
+- **From a conversation**: *Correct this answer* on an assistant reply (Conversations, Inbox, or *Answers rated not helpful* on Insights) opens the question and the reply; edit the reply, pick the source and the assistants that should use it, and optionally add the pair to an evaluation suite with the answer as reference, so every later run checks it.
+- **From a knowledge gap**: *Write the answer* on Insights.
+- **In bulk**: *Import CSV* in the source's answers (two columns, question and answer; the separator is detected, a header row is skipped) or `POST /v1/admin/sources/{id}/answers/import`. A row whose first question line matches an existing answer replaces it. *Export CSV* writes the same format.
 
 ## Topics and the weekly digest
 

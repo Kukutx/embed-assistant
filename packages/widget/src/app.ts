@@ -1231,7 +1231,13 @@ class App {
       for (const c of ordered) {
         const num = shown.get(c.index) ?? c.index;
         const when = c.date ? this.formatDate(c.date) : null;
-        const inner = [h("b", { text: String(num) }), h("span", { text: c.title }), ...(when ? [h("time", { class: "ea-source-date", datetime: c.date!, text: when })] : [])];
+        const inner = [
+          h("b", { text: String(num) }),
+          c.verified
+            ? h("div", { class: "ea-source-text" }, h("span", { text: c.title }), h("small", { class: "ea-source-verified", text: `✓ ${t.verified}` }))
+            : h("span", { text: c.title }),
+          ...(when ? [h("time", { class: "ea-source-date", datetime: c.date!, text: when })] : []),
+        ];
         const href = c.url ? safeUrl(c.url) : null;
         let item: HTMLElement;
         if (href) item = h("a", { class: "ea-source", href, target: "_blank", rel: "noopener noreferrer", title: c.snippet }, ...inner);

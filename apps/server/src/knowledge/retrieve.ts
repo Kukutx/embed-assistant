@@ -22,6 +22,8 @@ interface Candidate {
   content: string;
   published_at: string | null;
   modified_at: string | null;
+  /** From an `answers` source: a verified answer written by the team. */
+  verified: boolean;
 }
 
 const RRF_K = 60;
@@ -58,8 +60,8 @@ export async function retrieve(
 
   const keywordP: Promise<Candidate[]> = tsq
     ? sql<Candidate[]>`
-        SELECT c.id, c.document_id, d.title, d.url, c.heading, c.content, d.published_at, d.modified_at
-        FROM chunks c JOIN documents d ON d.id = c.document_id, to_tsquery('simple', ${tsq}) q
+        SELECT c.id, c.document_id, d.title, d.url, c.heading, c.content, d.published_at, d.modified_at, s.type = 'answers' AS verified
+        FROM chunks c JOIN documents d ON d.id = c.document_id JOIN knowledge_sources s ON s.id = c.source_id, to_tsquery('simple', ${tsq}) q
         WHERE c.tenant_id = ${p.tenantId} AND c.source_id = ANY(${p.sourceIds})
           AND c.access && ${p.access} AND c.tsv @@ q
         ORDER BY ts_rank_cd(c.tsv, q, 1) DESC
@@ -74,8 +76,8 @@ export async function retrieve(
       const dim = vec.length;
       const literal = `[${vec.join(",")}]`;
       return await sql<Candidate[]>`
-        SELECT c.id, c.document_id, d.title, d.url, c.heading, c.content, d.published_at, d.modified_at
-        FROM chunks c JOIN documents d ON d.id = c.document_id
+        SELECT c.id, c.document_id, d.title, d.url, c.heading, c.content, d.published_at, d.modified_at, s.type = 'answers' AS verified
+        FROM chunks c JOIN documents d ON d.id = c.document_id JOIN knowledge_sources s ON s.id = c.source_id
         WHERE c.tenant_id = ${p.tenantId} AND c.source_id = ANY(${p.sourceIds})
           AND c.access && ${p.access}
           AND c.embedding_dim = ${dim} AND c.embedding_model = ${embeddings.model}
@@ -144,6 +146,7 @@ export async function retrieve(
     content: c.content,
     published: c.published_at,
     modified: c.modified_at,
+    ...(c.verified ? { verified: true } : {}),
   }));
 }
 
@@ -213,11 +216,14 @@ function sameText(a: Copy, b: Copy): boolean {
 }
 
 /**
- * Whether `next` replaces the picked copies of its text. A card never replaces the page it names and
+ * Whether `next` replaces the picked copies of its text. A verified answer always wins. A card never replaces the page it names and
  * always gives way to it; a page some card names beats copies no card names; otherwise the fuller
  * copy wins.
  */
 function preferred(next: Copy, kept: Copy[]): boolean {
+  // A verified answer is the team's own wording of the text: it stays, and replaces page copies.
+  if (kept.some((k) => k.c.verified)) return false;
+  if (next.c.verified) return true;
   if (kept.some((k) => isCardFor(next.c, k.c))) return false;
   if (kept.some((k) => isCardFor(k.c, next.c))) return true;
   if (kept.some((k) => k.named && !next.named)) return false;

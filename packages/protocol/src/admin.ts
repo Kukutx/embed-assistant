@@ -359,8 +359,9 @@ export const WidgetSecret = z.object({ widgetId: Id, identitySecret: z.string() 
  * `url`: one page. `sitemap`: every page of a sitemap.xml (or an llms.txt index).
  * `website`: start from a page and follow links on the same site, under the same folder.
  * `manual`: documents uploaded or pushed through the API.
+ * `answers`: verified answers, written by the team (see VerifiedAnswer); assistants follow them over other sources.
  */
-export const SourceType = z.enum(["url", "sitemap", "website", "manual"]);
+export const SourceType = z.enum(["url", "sitemap", "website", "manual", "answers"]);
 export const IngestStatus = z.enum(["idle", "queued", "running", "succeeded", "failed"]);
 
 export const KnowledgeSource = z.object({
@@ -393,7 +394,7 @@ export const KnowledgeSourceInput = z
     /** Crawled sources: re-crawl every N hours (null = only on demand). */
     syncIntervalHours: z.number().int().min(1).max(720).nullable().default(null),
   })
-  .refine((v) => v.type === "manual" || v.url !== null, {
+  .refine((v) => v.type === "manual" || v.type === "answers" || v.url !== null, {
     message: "url is required for url, sitemap and website sources",
     path: ["url"],
   });
@@ -440,6 +441,44 @@ export const DocumentInput = z.object({
   modifiedAt: IsoDate.nullable().optional(),
 });
 export type DocumentInput = z.infer<typeof DocumentInput>;
+
+/**
+ * A verified answer: a question (first line; further lines are other ways people ask it) and the answer
+ * the team checked. Search marks it as verified, and assistants follow it over other sources.
+ */
+export const VerifiedAnswer = z.object({
+  id: Id,
+  sourceId: Id,
+  question: z.string(),
+  answer: z.string(),
+  /** The indexed document search reads. */
+  documentId: Id.nullable(),
+  updatedBy: z.string().nullable(),
+  createdAt: Timestamp,
+  updatedAt: Timestamp,
+});
+export type VerifiedAnswer = z.infer<typeof VerifiedAnswer>;
+
+export const VerifiedAnswerInput = z.object({
+  /** Omit to add a new answer; set to replace an existing one. */
+  id: Id.optional(),
+  question: z.string().trim().min(1).max(2000),
+  answer: z.string().trim().min(1).max(20_000),
+});
+export type VerifiedAnswerInput = z.infer<typeof VerifiedAnswerInput>;
+
+/** Bulk import (e.g. from a spreadsheet). A row whose first question line matches an existing answer replaces it. */
+export const VerifiedAnswerImport = z.object({
+  items: z.array(VerifiedAnswerInput.omit({ id: true })).min(1).max(1000),
+});
+export type VerifiedAnswerImport = z.infer<typeof VerifiedAnswerImport>;
+
+export const VerifiedAnswerImportResult = z.object({
+  created: z.number().int(),
+  updated: z.number().int(),
+  unchanged: z.number().int(),
+});
+export type VerifiedAnswerImportResult = z.infer<typeof VerifiedAnswerImportResult>;
 
 export const KnowledgeDocument = z.object({
   id: Id,

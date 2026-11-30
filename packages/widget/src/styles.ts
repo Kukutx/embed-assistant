@@ -112,6 +112,8 @@ a.ea-source:hover,button.ea-source:hover{background:var(--ea-surface-2)}
 button.ea-source{font:inherit;font-size:13px;width:100%;text-align:start;cursor:pointer}
 .ea-source b{flex:none;min-width:18px;height:18px;display:grid;place-items:center;border-radius:9px;background:var(--ea-surface);font-size:11px;color:var(--ea-muted)}
 .ea-source span{flex:1;min-width:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.ea-source-text{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.ea-source-verified{font-size:12px;color:var(--ea-accent-link)}
 .ea-source-date{flex:none;margin-inline-start:auto;padding-inline-start:6px;font-size:12px;color:var(--ea-faint);white-space:nowrap}
 .ea-source.ea-flash{border-color:var(--ea-accent)}
 

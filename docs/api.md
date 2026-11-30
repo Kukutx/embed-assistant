@@ -83,6 +83,7 @@ Rules:
 | `/v1/admin/assistant-templates?locale=en\|it\|zh` | Starting points for common uses (customer support, online store, developer docs, IT helpdesk, HR, public services, education): instructions, texts, style, handoff and blocked topics to send to `POST /v1/admin/assistants` |
 | `/v1/admin/assistants/{id}/versions` (+ `/{version}`, `/{version}/restore`) | Version history: every saved configuration, who saved it, the change note and which fields changed; restore saves an old configuration as a new version |
 | `/v1/admin/sources` (+ `PATCH`, `/sync`, `/documents`, `/files` multipart upload) | Knowledge |
+| `/v1/admin/sources/{id}/answers` (`GET`, `PUT`, `/{answerId}` `DELETE`, `/import`) | Verified answers of an `answers` source: question (first line; further lines are other wordings) and answer. `PUT` with `id` replaces one; `/import` takes up to 1000 pairs and replaces answers whose first question line matches. Citations from them carry `verified: true` |
 | `/v1/admin/actions` (+ `/test`) | HTTP tools |
 | `/v1/admin/playbooks` | Procedures the assistant follows ([tools.md](tools.md#playbooks)) |
 | `/v1/admin/mcp-servers` (+ `/refresh`, `/test`) | Remote MCP servers as tools ([mcp.md](mcp.md)) |
