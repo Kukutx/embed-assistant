@@ -8,6 +8,8 @@
 # When an executable ./after-upgrade.sh exists (your own checks, such as an evaluation run), it runs
 # last and a failure there fails the upgrade (the new version stays: it is running and ready).
 set -euo pipefail
+# Temporary copies of .env hold secrets: only the owner may read them.
+umask 077
 cd "$(dirname "$0")"
 v=${1:-latest}
 if [[ $v != latest && ! $v =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
@@ -31,8 +33,8 @@ setversion() {
 # Put the version line back exactly as it was (quotes and comments included), or remove it if there was none.
 restoreversion() {
   awk -v line="$1" '/^EMBED_ASSISTANT_VERSION=/ { if (line != "" && !done) print line; done = 1; next } { print } END { if (line != "" && !done) print line }' .env >.env.restore
-  cat .env.restore >.env
-  rm -f .env.restore
+  # A rename replaces .env in one step: an interruption leaves the old file or the new one, never half of it.
+  mv -f .env.restore .env
 }
 probe() {
   docker compose exec -T server node -e "fetch('http://127.0.0.1:8787/$1', { signal: AbortSignal.timeout(5000) }).then(async (r) => { process.stdout.write(await r.text()); process.exit(r.ok ? 0 : 1); }, () => process.exit(1))"
@@ -49,7 +51,7 @@ ready() {
 # reference (a moving tag such as "latest" may point elsewhere after the pull). It is also written to
 # .upgrade-previous until the upgrade ends, so a run that was killed outright is rolled back from it
 # by the next run instead of becoming the new baseline.
-if [ -f .upgrade-previous ]; then
+if [ -f .upgrade-previous ] && grep -q '^previous_ref=' .upgrade-previous; then
   # shellcheck disable=SC1091
   . ./.upgrade-previous
   echo "an earlier upgrade did not finish: its starting point is kept to go back to" >&2
@@ -62,7 +64,9 @@ else
     previous_image=$(docker inspect -f '{{.Image}}' "$running")
     previous_ref=$(docker inspect -f '{{.Config.Image}}' "$running")
   fi
-  printf 'previous_line=%q\nprevious_image=%q\nprevious_ref=%q\n' "$previous_line" "$previous_image" "$previous_ref" >.upgrade-previous
+  # Written whole and then renamed, so a reader finds the full record or none.
+  printf 'previous_line=%q\nprevious_image=%q\nprevious_ref=%q\n' "$previous_line" "$previous_image" "$previous_ref" >.upgrade-previous.tmp
+  mv -f .upgrade-previous.tmp .upgrade-previous
 fi
 state=upgrading
 rollback() {
@@ -72,7 +76,13 @@ rollback() {
   # Point the previous reference at the image that was running, so a moved tag cannot bring the new one back.
   if [ -n "$previous_image" ] && [ -n "$previous_ref" ]; then docker tag "$previous_image" "$previous_ref"; fi
   docker compose up -d --pull never server || true
-  if ready; then rm -f .upgrade-previous; else echo "the previous version did not become ready either: see docker compose logs server" >&2; fi
+  if ! ready; then
+    echo "the previous version did not become ready either: see docker compose logs server" >&2
+  elif [ -n "$previous_image" ] && [ "$(docker inspect -f '{{.Image}}' "$(docker compose ps -q server | head -1)")" != "$previous_image" ]; then
+    echo "a server is running, but not the image that ran before: see docker compose ps" >&2
+  else
+    rm -f .upgrade-previous
+  fi
   exit 1
 }
 # An upgrade stopped half-way (an error, Ctrl-C, a lost SSH session) also goes back.
