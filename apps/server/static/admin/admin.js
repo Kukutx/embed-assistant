@@ -1439,7 +1439,7 @@ async function answersDialog(s) {
     saveFile(
       `${s.name.replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "") || "answers"}.csv`,
       // The byte order mark makes spreadsheet apps read the file as UTF-8.
-      `﻿${toCsv([["question", "answer"], ...items.map((a) => [a.question, a.answer])])}`,
+      `\uFEFF${toCsv([["question", "answer"], ...items.map((a) => [a.question, a.answer])])}`,
       "text/csv",
     );
   body.replaceChildren(
@@ -1535,13 +1535,13 @@ async function verifyAnswerDialog({ question, answer = "", assistantId = null })
             const norm = (q) => q.trim().toLowerCase().replace(/\s+/g, " ");
             const asked = norm(firstLine(f.question.value));
             const existing = pick.value ? (await api("GET", `/sources/${sourceId}/answers`)).find((x) => x.question.split("\n").some((l) => norm(l) === asked)) : null;
-            await api("PUT", `/sources/${sourceId}/answers`, { ...(existing ? { id: existing.id, question: `${existing.question}\n${f.question.value}` } : { question: f.question.value }), answer: f.answer.value });
+            const saved = await api("PUT", `/sources/${sourceId}/answers`, { ...(existing ? { id: existing.id, question: `${existing.question}\n${f.question.value}` } : { question: f.question.value }), answer: f.answer.value });
             for (const { a, box } of useIn) {
               if (box.checked && !a.sourceIds.includes(sourceId)) await api("PATCH", `/assistants/${a.id}`, { sourceIds: [...a.sourceIds, sourceId], changeNote: tx("Added verified answers") });
             }
             if (evalPick?.value) {
-              const q = firstLine(f.question.value);
-              await api("POST", `/evals/${evalPick.value}/cases`, { cases: [{ question: q, expectedAnswer: f.answer.value.trim(), expectedSources: [q] }] });
+              // The visitor's wording as the question; the saved answer's document as the source to cite.
+              await api("POST", `/evals/${evalPick.value}/cases`, { cases: [{ question: firstLine(f.question.value), expectedAnswer: f.answer.value.trim(), expectedSources: [saved.documentId] }] });
             }
             dlg.close();
           } catch (err) {
@@ -1580,10 +1580,20 @@ function correctButton(msgs, i, assistantId) {
 
 /** Rows of a CSV or TSV file; quoted cells may hold separators, quotes and line breaks. The separator is guessed from the first line. */
 function parseDelimited(text) {
-  text = text.replace(/^﻿/, "");
-  const head = text.split(/\r?\n/, 1)[0] ?? "";
-  const seps = ["\t", ";", ","].map((c) => [c, head.split(c).length - 1]).sort((a, b) => b[1] - a[1]);
-  const sep = seps[0][1] ? seps[0][0] : ",";
+  text = text.replace(/^\uFEFF/, "");
+  // Count candidate separators in the first record, outside quoted cells (which may hold any of them).
+  const counts = { "\t": 0, ";": 0, ",": 0 };
+  for (let i = 0, quoted = false; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '"') quoted = !quoted;
+    else if (!quoted && (ch === "\n" || ch === "\r")) break;
+    else if (!quoted && ch in counts) counts[ch]++;
+  }
+  const [sep, most] = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
+  return parseRows(text, most ? sep : ",");
+}
+
+function parseRows(text, sep) {
   const rows = [];
   let row = [];
   let cell = "";

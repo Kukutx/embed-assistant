@@ -288,6 +288,22 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
     for await (const c of new ExtractiveChat().stream(req)) if (c.type === "text") text += c.text;
     expect(text).toBe("**Timing**\n\nInvoices are emailed on the third working day of each month. [1]");
 
+    // A long answer is indexed in several chunks, but the model gets it once and whole.
+    const steps = Array.from({ length: 12 }, (_, i) => `Step ${i + 1}: open the export page, choose the period and the columns you need, then confirm the download of the archive.`).join("\n\n");
+    const long = await admin("PUT", `/sources/${src.id}/answers`, { question: "How do I export my invoices?", answer: steps }, 200);
+    const [chunks] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM chunks WHERE document_id = ${long.documentId}`;
+    expect(chunks!.n).toBeGreaterThan(1);
+    const exported = await retrieve(sql, { embeddings: null }, s.log, { tenantId, sourceIds: [src.id], access: ["public"], query: "export invoices step period columns archive" });
+    expect(exported.filter((x) => x.documentId === long.documentId)).toHaveLength(1);
+    expect(exported.find((x) => x.documentId === long.documentId)!.content).toBe(`How do I export my invoices?\n\n${steps}`);
+
+    // Concurrent edits of one answer leave the row and the indexed text in agreement.
+    await Promise.all(["First edit of the answer.", "Second edit of the answer."].map((answer) => admin("PUT", `/sources/${src.id}/answers`, { id: long.id, question: long.question, answer }, 200)));
+    const [row] = await sql<{ answer: string }[]>`SELECT answer FROM verified_answers WHERE id = ${long.id}`;
+    const [indexed] = await sql<{ content: string }[]>`SELECT string_agg(content, ' ' ORDER BY ord) AS content FROM chunks WHERE document_id = ${long.documentId}`;
+    expect(indexed!.content).toContain(row!.answer);
+    await admin("DELETE", `/sources/${src.id}/answers/${long.id}`, undefined, 204);
+
     // Spreadsheet import: a known first question replaces its answer, a new one is added.
     const imported = await admin("POST", `/sources/${src.id}/answers/import`, {
       items: [

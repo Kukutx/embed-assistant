@@ -2,6 +2,7 @@ import type { Logger } from "pino";
 import type { Sql } from "../db/pool.js";
 import type { Reranker } from "../models/rerank.js";
 import type { EmbeddingModel, SourcePassage } from "../models/types.js";
+import { indexedText, questionLines } from "./answerText.js";
 import { queryTokens, searchTokens, termMatches, toTsQuery } from "./tokenize.js";
 
 export interface RetrieveParams {
@@ -136,6 +137,22 @@ export async function retrieve(
     if (picked.length >= limit) continue;
     count(c.document_id, 1);
     picked.push({ c, tokens, named: named.has(c.document_id) });
+  }
+  // A verified answer can be longer than one chunk: give the model the whole question and answer,
+  // once, wherever its best chunk ranked.
+  const verifiedIds = [...new Set(picked.filter((x) => x.c.verified).map((x) => x.c.document_id))];
+  if (verifiedIds.length) {
+    const rows = await sql<{ document_id: string; question: string; answer: string }[]>`
+      SELECT document_id, question, answer FROM verified_answers WHERE tenant_id = ${p.tenantId} AND document_id = ANY(${verifiedIds})`;
+    const full = new Map(rows.map((r) => [r.document_id, indexedText(questionLines(r.question), r.answer)]));
+    for (let i = picked.length - 1; i >= 0; i--) {
+      const x = picked[i]!;
+      if (x.c.verified && picked.findIndex((y) => y.c.document_id === x.c.document_id) !== i) picked.splice(i, 1);
+    }
+    for (const x of picked) {
+      const text = x.c.verified ? full.get(x.c.document_id) : undefined;
+      if (text) x.c = { ...x.c, content: text, heading: x.c.title };
+    }
   }
   return picked.map(({ c }, i) => ({
     index: i + 1,

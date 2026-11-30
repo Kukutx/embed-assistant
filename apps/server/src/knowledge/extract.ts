@@ -98,11 +98,11 @@ export async function extractDocument(
       return { title: page.title === (o.baseUrl ?? "https://invalid.local/") ? titleOf(page.text, o.name) : page.title, text: page.text, canonical: o.baseUrl ? page.canonical : null, links: page.nofollow ? [] : page.links, noindex: page.noindex, published: page.published, modified: page.modified };
     }
     case "markdown": {
-      const { title, body, published, modified } = frontMatter(decodeText(bytes, { contentType: o.contentType }).replace(/^﻿/, ""));
+      const { title, body, published, modified } = frontMatter(decodeText(bytes, { contentType: o.contentType }).replace(/^\uFEFF/, ""));
       return { title: title ?? titleOf(body, o.name), text: body.trim(), published, modified };
     }
     case "text": {
-      const text = decodeText(bytes, { contentType: o.contentType }).replace(/^﻿/, "").trim();
+      const text = decodeText(bytes, { contentType: o.contentType }).replace(/^\uFEFF/, "").trim();
       return { title: titleOf(text, o.name), text };
     }
     case "pdf":
