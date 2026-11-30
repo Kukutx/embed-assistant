@@ -2305,6 +2305,7 @@ async function conversationPane(pane, id, conv, canReply, refresh) {
             if (!content) return;
             // Emptied while sending, so a refresh meanwhile cannot carry the sent text into a new composer.
             input.value = "";
+            const routeAtSend = pane.closest(".page")?.dataset.route;
             try {
               await api("POST", `/conversations/${id}/reply`, { content });
               if (!human) {
@@ -2313,10 +2314,13 @@ async function conversationPane(pane, id, conv, canReply, refresh) {
               }
               await draw();
             } catch (err) {
-              // Give the text back, to this composer or to the one that replaced it during a refresh.
-              const composer = input.isConnected ? input : pane.ownerDocument.querySelector(`main > .page[data-route="${CSS.escape(location.hash)}"] .inbox-pane textarea`);
+              // Give the text back to this conversation's composer, or the one that replaced it during a
+              // refresh of the same route; if that conversation is no longer open, show it in the message.
+              const composer = input.isConnected
+                ? input
+                : routeAtSend && document.querySelector(`main > .page[data-route="${CSS.escape(routeAtSend)}"] .inbox-pane textarea`);
               if (composer) composer.value = composer.value ? `${content}\n${composer.value}` : content;
-              alert(errorText(err));
+              alert(composer ? errorText(err) : `${errorText(err)}\n\n${tx("Not sent:")}\n${content}`);
             }
           },
         },
