@@ -32,7 +32,15 @@ export class UnsupportedDocumentError extends Error {}
  * A supported file (PDF, Word) that could not be read this time: damaged, too long, too
  * slow. A failure, so a crawl keeps the copy it stored before instead of pruning it.
  */
-export class DocumentReadError extends Error {}
+export class DocumentReadError extends Error {
+  constructor(
+    message: string,
+    /** The server was busy, not the file at fault: the same file may read fine later. */
+    readonly retryable = false,
+  ) {
+    super(message);
+  }
+}
 
 /** Decide how to read a resource from its content type, file name and first bytes. */
 export function detectKind(contentType: string, name: string, bytes: Buffer): DocumentKind | null {
@@ -109,7 +117,7 @@ async function parsed<T>(p: Promise<T>): Promise<T> {
   try {
     return await p;
   } catch (err) {
-    if (err instanceof ParseError) throw new DocumentReadError(err.message);
+    if (err instanceof ParseError) throw new DocumentReadError(err.message, !err.badFile);
     throw err;
   }
 }

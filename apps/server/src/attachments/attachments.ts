@@ -1,9 +1,9 @@
 import type { Attachment } from "@embed-assistant/protocol";
-import { ATTACHMENTS_PER_MESSAGE } from "@embed-assistant/protocol";
+import { ATTACHMENTS_PER_MESSAGE, ErrorCode } from "@embed-assistant/protocol";
 import type { Sql } from "../db/pool.js";
 import { detectKind, DocumentReadError, extractDocument, UnsupportedDocumentError } from "../knowledge/extract.js";
 import type { ParseLimits } from "../knowledge/parse.js";
-import { badRequest } from "../lib/errors.js";
+import { ApiError, badRequest } from "../lib/errors.js";
 import { newId } from "../lib/ids.js";
 import type { ImageInput } from "../models/types.js";
 
@@ -70,6 +70,8 @@ export async function readFileText(
     text = doc.text.trim();
     partial = doc.truncated === true;
   } catch (err) {
+    // A busy server is not the file's fault: say so in a way clients retry.
+    if (err instanceof DocumentReadError && err.retryable) throw new ApiError(ErrorCode.RateLimited, err.message, undefined, 30);
     if (err instanceof UnsupportedDocumentError || err instanceof DocumentReadError) throw badRequest(err.message);
     throw badRequest("the file could not be read (it may be damaged or password-protected)");
   }

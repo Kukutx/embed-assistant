@@ -131,6 +131,8 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
 
   let fullDeep = 0;
   let notModified = 0;
+  /** What /help/after-hidden answers instead of its page (a status code), when set. */
+  let afterHiddenStatus: number | null = null;
   /** Runs before /help/faq answers (to act while a sync is under way). */
   let beforeFaq: (() => Promise<unknown>) | null = null;
   const admin = async (method: string, path: string, body?: unknown, status?: number) => {
@@ -179,6 +181,7 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
         return page("Deep page", "<p>Tracking numbers arrive by email once the parcel leaves.</p>");
       }
       if (rq.url === "/help/hidden") return page("Hidden", "<p>This page asks search engines not to index it at all.</p><a href=\"/help/after-hidden\">next</a>", '<meta name="robots" content="noindex">');
+      if (rq.url === "/help/after-hidden" && afterHiddenStatus) return void rs.writeHead(afterHiddenStatus).end("unavailable");
       if (rq.url === "/help/after-hidden") return page("After hidden", "<p>Reached through a noindex page, which still passes on its links.</p>");
       if (rq.url?.startsWith("/help/") || rq.url?.startsWith("/blog/")) return page("Should not be crawled", "<p>This page is out of scope or disallowed for crawlers.</p>");
       if (rq.url === "/setup.md") return send("text/markdown", "# Setup guide\n\nInstall the agent with one command and restart.");
@@ -395,6 +398,16 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
     await sql`DELETE FROM source_sync_leases WHERE source_id = ${src.id}`;
     await ingestSource(s.ingest, tenantId, src.id);
     expect((await admin("GET", `/sources/${src.id}`)).status).toBe("succeeded");
+    // A page that fails this time keeps the document it stored before, even when the crawl prunes...
+    afterHiddenStatus = 500;
+    await ingestSource(s.ingest, tenantId, src.id);
+    expect(await admin("GET", `/sources/${src.id}`)).toMatchObject({ status: "succeeded", lastError: "1 page(s) failed" });
+    expect((await admin("GET", `/sources/${src.id}/documents`)).map((d: { title: string }) => d.title)).toContain("After hidden");
+    // ...while a page that is gone loses it.
+    afterHiddenStatus = 404;
+    await ingestSource(s.ingest, tenantId, src.id);
+    expect((await admin("GET", `/sources/${src.id}/documents`)).map((d: { title: string }) => d.title)).not.toContain("After hidden");
+    afterHiddenStatus = null;
   });
 
   it("embeds unchanged documents again when an embedding model is added or changed", async () => {

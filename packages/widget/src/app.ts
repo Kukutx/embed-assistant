@@ -206,13 +206,24 @@ class App {
   private context: PageContextInput;
   private conversationId: string | null;
   private messages: ViewMessage[] = [];
+  /** Counts conversation loads, so a slower, older one cannot overwrite a newer one. */
+  private loadSeq = 0;
   private running: { runId: string | null; abort: AbortController; vm: ViewMessage; cancelTimer?: number } | null = null;
   /** `human` while a person on the team handles the conversation. */
   private mode: "assistant" | "human" = "assistant";
   private agentName: string | null = null;
   private follow: { id: string; abort: AbortController } | null = null;
   /** "home", "help" and "article" exist only with the help center tabs. */
-  private view: "chat" | "history" | "home" | "help" | "article" = "chat";
+  private currentView: "chat" | "history" | "home" | "help" | "article" = "chat";
+  /** Counts view changes, so work that finishes later can tell whether the visitor moved meanwhile. */
+  private moves = 0;
+  private get view() {
+    return this.currentView;
+  }
+  private set view(v: "chat" | "history" | "home" | "help" | "article") {
+    this.currentView = v;
+    this.moves++;
+  }
   /** The bottom tab the visitor is in (help center tabs only). */
   private tab: "home" | "messages" | "help" = "home";
   private help: { collections: HelpCollection[] | null; collection: HelpCollection | null; q: string; seq: number } = { collections: null, collection: null, q: "", seq: 0 };
@@ -350,12 +361,14 @@ class App {
     this.ready()
       .then(async () => {
         if (this.tabsOn() && this.view === "chat" && !this.messages.length && !this.running) {
-          // Help center tabs: open on Home, with the last conversation ready to continue.
-          if (this.conversationId) await this.loadConversation(this.conversationId, false);
-          if (this.view === "chat" && !this.running) this.showHome();
+          // Help center tabs: open on Home, with the last conversation ready to continue. If the
+          // visitor goes somewhere else meanwhile, they stay there (and see it, if they went to the chat).
+          const moves = this.moves;
+          if (this.conversationId) await this.loadConversation(this.conversationId, () => this.moves !== moves && this.view === "chat");
+          if (this.moves === moves && this.view === "chat" && !this.running) this.showHome();
         } else if (this.conversationId && this.messages.length === 0) {
           // With the tabs, the visitor may be in Help or Messages: restore the conversation without leaving them.
-          await this.loadConversation(this.conversationId, !this.tabsOn() || this.view === "chat");
+          await this.loadConversation(this.conversationId, () => !this.tabsOn() || this.view === "chat");
         }
         else if (!this.messages.length && this.view === "chat") this.renderChat();
       })
@@ -972,18 +985,24 @@ class App {
     }
   }
 
-  /** Load a conversation; `show` false keeps the current view (Home shows it as "continue"). */
-  private async loadConversation(id: string, show = true) {
+  /**
+   * Load a conversation; `show` false keeps the current view (Home shows it as "continue"),
+   * a function decides once the conversation has loaded (the visitor may have moved meanwhile).
+   */
+  private async loadConversation(id: string, show: boolean | (() => boolean) = true) {
     if (this.running) return;
+    const seq = ++this.loadSeq;
     try {
       const [page, conv] = await Promise.all([this.client.listMessages(id), this.client.getConversation(id)]);
+      if (seq !== this.loadSeq || this.running) return; // superseded by a newer load or a new question
       this.setConversation(id);
       this.messages = page.items.map((m) => this.fromMessage(m));
       this.setMode(conv.mode ?? "assistant", conv.agentName ?? null, false);
       if (conv.handoffRequestedAt || conv.mode === "human") this.startFollowing(id);
       // An answer still streaming elsewhere (e.g. after a reload) shows as interrupted; refresh to see the final text.
-      if (show) this.renderChat();
+      if (typeof show === "function" ? show() : show) this.renderChat();
     } catch (err) {
+      if (seq !== this.loadSeq) return;
       if (err instanceof ApiError && err.status === 404) {
         this.resetChat(false);
         if (this.view === "history") void this.showHistory();
@@ -1103,6 +1122,7 @@ class App {
   }
 
   private resetChat(focus = true) {
+    this.loadSeq++; // a load still under way belongs to the conversation being left
     this.running?.abort.abort();
     this.running = null;
     this.stopFollowing();

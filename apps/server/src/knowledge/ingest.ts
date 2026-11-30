@@ -269,6 +269,8 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
   const fetchOpts = { allowPrivate: deps.allowPrivate };
   try {
     const seen = new Set<string>();
+    /** Documents of pages that failed this time (not gone): kept as they were, not pruned. */
+    const kept = new Set<string>();
     let failures = 0;
     let attempted = 0;
     /** Links found by a website crawl that are gone or need a sign-in: skipped, not failures. */
@@ -295,7 +297,7 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
           deps.log.info({ url, status: res.status }, "ingest: linked page skipped");
           return [];
         }
-        if (res.status >= 400) throw new Error(`HTTP ${res.status}`);
+        if (res.status >= 400) throw new PageFailure(`HTTP ${res.status}`, res.status === 404 || res.status === 410);
         const page = await extractDocument(res.bytes, { contentType: res.contentType, name: res.url, baseUrl: res.url }).catch((err) => {
           if (err instanceof UnsupportedDocumentError) return null;
           throw err;
@@ -316,6 +318,12 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
         if (err instanceof SyncLeaseLost) throw err;
         failures++;
         deps.log.warn({ url, err: (err as Error).message }, "ingest: page failed");
+        // A page that could not be read this time (a timeout, a busy reader, a server error) keeps
+        // what it had: only a page that is gone loses its document.
+        if (!(err instanceof PageFailure && err.gone)) {
+          kept.add(url);
+          for (const id of await storedIds(deps.sql, sourceId, url).catch(() => [])) kept.add(id);
+        }
         return [];
       }
     };
@@ -359,8 +367,9 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
     // Pruning and the final status are written under the lease, in one transaction.
     await lease.write(async (tx) => {
       if (prune) {
-        await tx`DELETE FROM documents WHERE source_id = ${sourceId} AND NOT (external_id = ANY(${[...seen]}))`;
-        await tx`DELETE FROM page_validators WHERE source_id = ${sourceId} AND NOT (external_id = ANY(${[...seen]}))`;
+        const keep = [...seen, ...kept];
+        await tx`DELETE FROM documents WHERE source_id = ${sourceId} AND NOT (external_id = ANY(${keep}))`;
+        await tx`DELETE FROM page_validators WHERE source_id = ${sourceId} AND NOT (external_id = ANY(${keep}))`;
       }
       await setSourceStatus(tx, tenantId, sourceId, "succeeded", failures ? `${failures} page(s) failed` : null);
     });
@@ -400,6 +409,22 @@ interface KnownPage {
  * The validators of a page stored by the current reader, while its document still holds the content
  * this page stored (another page or a push may have replaced it since).
  */
+/** A page fetch that failed; `gone` (404, 410) means the page no longer exists. */
+class PageFailure extends Error {
+  constructor(
+    message: string,
+    readonly gone: boolean,
+  ) {
+    super(message);
+  }
+}
+
+/** The documents a url stored in earlier crawls, whatever reader version stored them. */
+async function storedIds(sql: Sql, sourceId: string, url: string): Promise<string[]> {
+  const rows = await sql<{ external_id: string }[]>`SELECT external_id FROM page_validators WHERE source_id = ${sourceId} AND url = ${url}`;
+  return rows.map((r) => r.external_id);
+}
+
 async function knownPage(sql: Sql, sourceId: string, url: string): Promise<KnownPage | null> {
   const [row] = await sql<KnownPage[]>`
     SELECT v.etag, v.last_modified, v.external_id, v.links FROM page_validators v

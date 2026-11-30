@@ -148,14 +148,17 @@ const waiting: (() => void)[] = [];
 async function slot<T>(fn: () => Promise<T>): Promise<T> {
   if (running >= CONCURRENCY) {
     if (waiting.length >= MAX_WAITING) throw new ParseError("the server is busy reading other files: try again in a minute", false);
+    // A finishing task hands its slot straight to the next waiter, so no newcomer can take it in between.
     await new Promise<void>((r) => waiting.push(r));
+  } else {
+    running++;
   }
-  running++;
   try {
     return await fn();
   } finally {
-    running--;
-    waiting.shift()?.();
+    const next = waiting.shift();
+    if (next) next();
+    else running--;
   }
 }
 
