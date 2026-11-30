@@ -1473,9 +1473,15 @@ async function answersDialog(s) {
           const target = editing;
           const sent = { question: f.question.value, answer: f.answer.value };
           try {
-            await api("PUT", `/sources/${s.id}/answers`, { ...(target ? { id: target.id } : {}), ...sent });
+            const saved = await api("PUT", `/sources/${s.id}/answers`, { ...(target ? { id: target.id } : {}), ...sent });
             // Clear the editor only if it still holds what was saved: another answer may be open now, or this one edited further.
             if (editing === target && f.question.value === sent.question && f.answer.value === sent.answer) edit(null);
+            else if (!target && editing === null) {
+              // A new answer's draft changed during the save: keep the text, and save further changes to that answer.
+              editing = saved;
+              formTitle.textContent = tx("Edit answer");
+              cancel.hidden = false;
+            }
             await load();
             msg.replaceChildren(notice(tx("Saved.")));
           } catch (err) {

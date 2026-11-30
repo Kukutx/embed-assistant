@@ -98,7 +98,8 @@ export async function saveAnswer(
     return { answer: toAnswer(row!), changed, vectorDim: doc.vectorDim };
   });
   if (!saved) return null;
-  await ensureVectorIndex(deps.sql, saved.vectorDim);
+  // The answer is committed and searchable either way; without the index, vector search is only slower.
+  await ensureVectorIndex(deps.sql, saved.vectorDim).catch((err) => deps.log.warn({ err }, "creating the vector index failed"));
   return { answer: saved.answer, changed: saved.changed };
 }
 

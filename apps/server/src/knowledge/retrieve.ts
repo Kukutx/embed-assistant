@@ -113,13 +113,28 @@ export async function retrieve(
 
   let ranked = [...scores.values()].sort((a, b) => b.score - a.score).map((x) => x.c);
   if (reranker && ranked.length > 1) ranked = await rerankCandidates(reranker, log, p.query, ranked);
+  // A verified answer can be longer than one chunk: its passages carry the whole question and answer,
+  // so the model gets it whole and pages copying any part of it are found as copies below.
+  const verifiedIds = [...new Set(ranked.filter((c) => c.verified).map((c) => c.document_id))];
+  if (verifiedIds.length) {
+    // Only while the caller may still read the source: its access can change after the chunks were read.
+    const rows = await sql<{ document_id: string; question: string; answer: string }[]>`
+      SELECT va.document_id, va.question, va.answer FROM verified_answers va
+      JOIN knowledge_sources s ON s.id = va.source_id AND s.tenant_id = va.tenant_id
+      WHERE va.tenant_id = ${p.tenantId} AND va.document_id = ANY(${verifiedIds}) AND s.access && ${p.access}`;
+    const full = new Map(rows.map((r) => [r.document_id, indexedText(questionLines(r.question), r.answer)]));
+    ranked = ranked.map((c) => {
+      const text = c.verified ? full.get(c.document_id) : undefined;
+      return text ? { ...c, content: text, heading: c.title } : c;
+    });
+  }
   const perDoc = new Map<string, number>();
-  let picked: Copy[] = [];
+  const picked: Copy[] = [];
   const named = namedDocuments(ranked);
   const count = (doc: string, delta: number) => perDoc.set(doc, (perDoc.get(doc) ?? 0) + delta);
   // Candidates past the limit are still read: a fuller copy of a picked passage can replace it.
   for (const c of ranked) {
-    // Up to two passages of a document; one of a verified answer, which the model gets whole below.
+    // Up to two passages of a document; one of a verified answer (it carries the whole answer).
     if ((perDoc.get(c.document_id) ?? 0) >= (c.verified ? 1 : 2)) continue;
     const tokens = shingles(c.content);
     // The same text often appears on several pages (a listing or home page repeats an article's
@@ -138,27 +153,6 @@ export async function retrieve(
     if (picked.length >= limit) continue;
     count(c.document_id, 1);
     picked.push({ c, tokens, named: named.has(c.document_id) });
-  }
-  // A verified answer can be longer than one chunk: give the model the whole question and answer.
-  const verifiedIds = [...new Set(picked.filter((x) => x.c.verified).map((x) => x.c.document_id))];
-  if (verifiedIds.length) {
-    // Only while the caller may still read the source: its access can change after the chunks were read.
-    const rows = await sql<{ document_id: string; question: string; answer: string }[]>`
-      SELECT va.document_id, va.question, va.answer FROM verified_answers va
-      JOIN knowledge_sources s ON s.id = va.source_id AND s.tenant_id = va.tenant_id
-      WHERE va.tenant_id = ${p.tenantId} AND va.document_id = ANY(${verifiedIds}) AND s.access && ${p.access}`;
-    const full = new Map(rows.map((r) => [r.document_id, indexedText(questionLines(r.question), r.answer)]));
-    for (const x of picked) {
-      const text = x.c.verified ? full.get(x.c.document_id) : undefined;
-      if (text) {
-        x.c = { ...x.c, content: text, heading: x.c.title };
-        x.tokens = shingles(text);
-      }
-    }
-    // A page can copy a part of the answer that was not the chunk picked above: compare pages with
-    // the whole answer, and drop the copies.
-    const answers = picked.filter((x) => x.c.verified);
-    picked = picked.filter((x) => x.c.verified || !answers.some((a) => a.c.document_id !== x.c.document_id && sameText(a, x)));
   }
   return picked.map(({ c }, i) => ({
     index: i + 1,
