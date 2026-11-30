@@ -41,23 +41,40 @@ ready() {
 
 previous=$(grep -m1 '^EMBED_ASSISTANT_VERSION=' .env | cut -d= -f2- || true)
 previous=${previous:-latest}
+# The image running now, by id: a moving tag such as "latest" may point elsewhere after the pull.
+running=$(docker compose ps -q server 2>/dev/null | head -1)
+previous_image=
+repo=
+if [ -n "$running" ]; then
+  previous_image=$(docker inspect -f '{{.Image}}' "$running")
+  repo=$(docker inspect -f '{{.Config.Image}}' "$running")
+  repo=${repo%:*}
+fi
+state=upgrading
 rollback() {
+  state=rolling-back
   echo "$1: going back to $previous" >&2
   setversion "$previous"
-  docker compose up -d server
+  # Point the previous tag at the image that was running, so a moved "latest" cannot bring the new one back.
+  if [ -n "$previous_image" ]; then docker tag "$previous_image" "$repo:$previous"; fi
+  docker compose up -d --pull never server || true
   ready || echo "the previous version did not become ready either: see docker compose logs server" >&2
   exit 1
 }
+# An upgrade stopped half-way (an error, Ctrl-C, a lost SSH session) also goes back.
+trap '[ "$state" = upgrading ] && rollback "the upgrade stopped before it finished"' EXIT
+trap 'exit 1' INT TERM HUP
 
 setversion "$v"
 docker compose pull -q server || rollback "the image for $v could not be pulled"
-docker compose up -d server
+docker compose up -d server || rollback "$v could not be started"
 ready || rollback "$v did not become ready"
-health=$(probe healthz)
+health=$(probe healthz) || rollback "$v did not answer its health check"
 echo "healthz $health"
 if [ "$v" != latest ] && ! grep -q "\"version\":\"$v\"" <<<"$health"; then
   rollback "the server reports another version than $v"
 fi
+state=done
 # Earlier versions' images are no longer needed.
 docker image prune -f >/dev/null
 if [ -x ./after-upgrade.sh ]; then ./after-upgrade.sh; fi
