@@ -17,3 +17,5 @@ CREATE TABLE IF NOT EXISTS verified_answers (
   updated_at  timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS verified_answers_source_idx ON verified_answers (source_id, updated_at DESC);
+-- Search marks a passage verified only when its document belongs to an answer row.
+CREATE INDEX IF NOT EXISTS verified_answers_document_idx ON verified_answers (document_id);

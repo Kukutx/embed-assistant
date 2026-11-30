@@ -304,6 +304,25 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
     expect(indexed!.content).toContain(row!.answer);
     await admin("DELETE", `/sources/${src.id}/answers/${long.id}`, undefined, 204);
 
+    // Headings become bold lines, but a "# comment" inside a code block stays code.
+    const code = await admin("PUT", `/sources/${src.id}/answers`, { question: "How do I call the API from Python?", answer: "## Example\n\n```python\n# send the key\nrequests.get(url)\n```" }, 200);
+    const [codeHit] = await retrieve(sql, { embeddings: null }, s.log, { tenantId, sourceIds: [src.id], access: ["public"], query: "call the API from Python" });
+    expect(codeHit!.content).toBe("How do I call the API from Python?\n\n**Example**\n\n```python\n# send the key\nrequests.get(url)\n```");
+    await admin("DELETE", `/sources/${src.id}/answers/${code.id}`, undefined, 204);
+
+    // A document pushed into the source without an answer row (an older server) is not verified.
+    await upsertDocument(s.ingest, { id: src.id, tenant_id: tenantId, access: ["public"] }, { externalId: "stray", title: "When are invoices sent? (stray)", url: null, content: "When are invoices sent? On no particular day." });
+    const stray = await retrieve(sql, { embeddings: null }, s.log, { tenantId, sourceIds: [src.id], access: ["public"], query: "when are invoices sent" });
+    expect(stray.find((x) => x.title.endsWith("(stray)"))?.verified).toBeUndefined();
+    await sql`DELETE FROM documents WHERE source_id = ${src.id} AND external_id = 'stray'`;
+
+    // Adding the source to an assistant keeps its other sources.
+    const assistant = await admin("POST", "/assistants", { name: "Billing help", sourceIds: [pages.id] }, 201);
+    const attached = await admin("POST", `/assistants/${assistant.id}/sources`, { sourceId: src.id }, 200);
+    expect(attached.sourceIds).toEqual([pages.id, src.id]);
+    expect((await admin("POST", `/assistants/${assistant.id}/sources`, { sourceId: src.id }, 200)).sourceIds).toEqual([pages.id, src.id]);
+    await admin("POST", `/assistants/${assistant.id}/sources`, { sourceId: "src_missing" }, 404);
+
     // Spreadsheet import: a known first question replaces its answer, a new one is added.
     const imported = await admin("POST", `/sources/${src.id}/answers/import`, {
       items: [

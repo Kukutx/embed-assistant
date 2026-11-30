@@ -638,7 +638,6 @@
 "No rows with a question and an answer were found.": "Non ci sono righe con una domanda e una risposta.",
 "Importing {0} answers…": "Importazione di {0} risposte…",
 "Imported: {0} new, {1} updated, {2} unchanged.": "Importate: {0} nuove, {1} aggiornate, {2} invariate.",
-"Questions with the answer your team checked. When a visitor asks one of them (in any wording), assistants that read this source answer from it and follow it over other sources.": "Domande con la risposta controllata dal tuo team. Quando un visitatore ne fa una, anche con parole diverse, gli assistenti che usano questa fonte rispondono da qui e la seguono prima delle altre fonti.",
 "Import CSV": "Importa CSV",
 "Two columns: question and answer. More ways to ask a question go on extra lines of its cell. A row with a question that already exists replaces its answer.": "Due colonne: domanda e risposta. Altri modi di porre la stessa domanda vanno su righe aggiuntive della stessa cella. Una riga con una domanda già presente ne sostituisce la risposta.",
 "Export CSV": "Esporta CSV",
@@ -655,5 +654,6 @@
 "Checks on every run that the assistant still gives this answer.": "A ogni esecuzione verifica che l'assistente dia ancora questa risposta.",
 "Correct this answer": "Correggi questa risposta",
 "Save the right answer as a verified answer: assistants will follow it next time.": "Salva la risposta corretta come risposta verificata: la prossima volta gli assistenti la seguiranno.",
-"Write the answer": "Scrivi la risposta"
+"Write the answer": "Scrivi la risposta",
+"Questions with the answer your team checked. When a visitor's question matches one of them, assistants that read this source answer from it and follow it over other sources. Add other ways people ask as extra lines of the question; with an embedding model, differently worded questions match too.": "Domande con la risposta controllata dal tuo team. Quando la domanda di un visitatore corrisponde a una di queste, gli assistenti che usano questa fonte rispondono da qui e la seguono prima delle altre fonti. Aggiungi altri modi di porre la domanda come righe in più; con un modello di embedding corrispondono anche domande formulate diversamente."
 }

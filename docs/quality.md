@@ -145,7 +145,7 @@ refused.
 
 ## Verified answers
 
-The fastest fix for a wrong or missing answer is to write the right one. A *Verified answers* source (Knowledge → Add knowledge → Verified answers) holds questions with the answer your team checked; the first line of a question is the one shown, further lines are other ways people ask it. They are searched like any other knowledge, so a visitor's own wording finds them, and each passage reaches the model marked as verified: the model bases its answer on it, keeps its facts and steps, and follows it over sources that disagree. The offline extractive mode quotes a verified answer ranked first on its own. Citations from them carry `verified: true`, and the widget labels them *Verified by the team*.
+The fastest fix for a wrong or missing answer is to write the right one. A *Verified answers* source (Knowledge → Add knowledge → Verified answers) holds questions with the answer your team checked; the first line of a question is the one shown, further lines are other ways people ask it. They are searched like any other knowledge: keyword search finds questions in similar words, and with an embedding model differently worded ones too, so add the common other wordings as extra question lines. Each passage reaches the model marked as verified: the model bases its answer on it, keeps its facts and steps, and follows it over sources that disagree. The offline extractive mode quotes a verified answer ranked first on its own. Citations from them carry `verified: true`, and the widget labels them *Verified by the team*.
 
 Ways to add them:
 

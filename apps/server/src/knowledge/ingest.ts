@@ -51,8 +51,12 @@ export async function upsertDocument(
   source: Pick<SourceRow, "id" | "tenant_id" | "access">,
   doc: DocumentPayload,
   fence?: WriteFence,
+  /** Run every read and write in this transaction (the caller holds its locks and commits). */
+  within?: import("postgres").TransactionSql<{}>,
 ): Promise<{ id: string; changed: boolean; hash: string }> {
-  const { sql } = deps;
+  const sql: Tx = within ?? deps.sql;
+  const inTx = <T>(fn: (tx: import("postgres").TransactionSql<{}>) => Promise<T>): Promise<T> =>
+    within ? fn(within) : (deps.sql.begin(fn) as Promise<T>);
   const published = doc.published ?? null;
   const modified = doc.modified ?? null;
   // Dates are not part of the hash: a date-only change updates the row without re-chunking or re-embedding.
@@ -72,7 +76,7 @@ export async function upsertDocument(
         WHERE id = ${id} AND content_hash = ${hash}`;
     };
     if (fence) {
-      await sql.begin(async (tx) => {
+      await inTx(async (tx) => {
         await fence(tx);
         await touch(tx);
       });
@@ -92,9 +96,10 @@ export async function upsertDocument(
       deps.log.warn({ err, doc: doc.externalId }, "embedding failed; storing chunks without vectors");
     }
   }
-  await ensureVectorIndex(sql, vectors?.[0]?.length ?? null);
+  // DDL runs outside the caller's transaction (it is done once per dimension and process).
+  await ensureVectorIndex(deps.sql, vectors?.[0]?.length ?? null);
 
-  return sql.begin(async (tx) => {
+  return inTx(async (tx) => {
     await fence?.(tx);
     let id = existing[0]?.id;
     if (id) {

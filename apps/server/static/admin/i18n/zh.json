@@ -638,7 +638,6 @@
 "No rows with a question and an answer were found.": "没有找到同时包含问题和答案的行。",
 "Importing {0} answers…": "正在导入 {0} 条答案…",
 "Imported: {0} new, {1} updated, {2} unchanged.": "已导入：新增 {0} 条，更新 {1} 条，未变 {2} 条。",
-"Questions with the answer your team checked. When a visitor asks one of them (in any wording), assistants that read this source answer from it and follow it over other sources.": "由团队核对过答案的问题。访客问到其中一个（措辞不同也可以）时，使用这个来源的助手会按这里的答案回答，并优先于其他来源。",
 "Import CSV": "导入 CSV",
 "Two columns: question and answer. More ways to ask a question go on extra lines of its cell. A row with a question that already exists replaces its answer.": "两列：问题和答案。同一问题的其他问法写在同一单元格的新行里。问题已存在的行会替换原来的答案。",
 "Export CSV": "导出 CSV",
@@ -655,5 +654,6 @@
 "Checks on every run that the assistant still gives this answer.": "每次评测都检查助手是否仍给出这个答案。",
 "Correct this answer": "改正这个回答",
 "Save the right answer as a verified answer: assistants will follow it next time.": "把正确答案存为核定答案，助手下次会照此回答。",
-"Write the answer": "补写答案"
+"Write the answer": "补写答案",
+"Questions with the answer your team checked. When a visitor's question matches one of them, assistants that read this source answer from it and follow it over other sources. Add other ways people ask as extra lines of the question; with an embedding model, differently worded questions match too.": "由团队核对过答案的问题。访客的问题与其中一个匹配时，使用这个来源的助手会按这里的答案回答，并优先于其他来源。把其他问法写成问题的额外行；配置了向量模型时，措辞不同的问题也能匹配。"
 }

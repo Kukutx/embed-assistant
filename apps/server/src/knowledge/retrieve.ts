@@ -61,8 +61,8 @@ export async function retrieve(
 
   const keywordP: Promise<Candidate[]> = tsq
     ? sql<Candidate[]>`
-        SELECT c.id, c.document_id, d.title, d.url, c.heading, c.content, d.published_at, d.modified_at, s.type = 'answers' AS verified
-        FROM chunks c JOIN documents d ON d.id = c.document_id JOIN knowledge_sources s ON s.id = c.source_id, to_tsquery('simple', ${tsq}) q
+        SELECT c.id, c.document_id, d.title, d.url, c.heading, c.content, d.published_at, d.modified_at, EXISTS (SELECT 1 FROM verified_answers va WHERE va.document_id = d.id) AS verified
+        FROM chunks c JOIN documents d ON d.id = c.document_id, to_tsquery('simple', ${tsq}) q
         WHERE c.tenant_id = ${p.tenantId} AND c.source_id = ANY(${p.sourceIds})
           AND c.access && ${p.access} AND c.tsv @@ q
         ORDER BY ts_rank_cd(c.tsv, q, 1) DESC
@@ -77,8 +77,8 @@ export async function retrieve(
       const dim = vec.length;
       const literal = `[${vec.join(",")}]`;
       return await sql<Candidate[]>`
-        SELECT c.id, c.document_id, d.title, d.url, c.heading, c.content, d.published_at, d.modified_at, s.type = 'answers' AS verified
-        FROM chunks c JOIN documents d ON d.id = c.document_id JOIN knowledge_sources s ON s.id = c.source_id
+        SELECT c.id, c.document_id, d.title, d.url, c.heading, c.content, d.published_at, d.modified_at, EXISTS (SELECT 1 FROM verified_answers va WHERE va.document_id = d.id) AS verified
+        FROM chunks c JOIN documents d ON d.id = c.document_id
         WHERE c.tenant_id = ${p.tenantId} AND c.source_id = ANY(${p.sourceIds})
           AND c.access && ${p.access}
           AND c.embedding_dim = ${dim} AND c.embedding_model = ${embeddings.model}
@@ -119,7 +119,8 @@ export async function retrieve(
   const count = (doc: string, delta: number) => perDoc.set(doc, (perDoc.get(doc) ?? 0) + delta);
   // Candidates past the limit are still read: a fuller copy of a picked passage can replace it.
   for (const c of ranked) {
-    if ((perDoc.get(c.document_id) ?? 0) >= 2) continue;
+    // Up to two passages of a document; one of a verified answer, which the model gets whole below.
+    if ((perDoc.get(c.document_id) ?? 0) >= (c.verified ? 1 : 2)) continue;
     const tokens = shingles(c.content);
     // The same text often appears on several pages (a listing or home page repeats an article's
     // summary). Keep one copy: the page the copy links to if there is one, else the fuller passage,
@@ -138,17 +139,12 @@ export async function retrieve(
     count(c.document_id, 1);
     picked.push({ c, tokens, named: named.has(c.document_id) });
   }
-  // A verified answer can be longer than one chunk: give the model the whole question and answer,
-  // once, wherever its best chunk ranked.
+  // A verified answer can be longer than one chunk: give the model the whole question and answer.
   const verifiedIds = [...new Set(picked.filter((x) => x.c.verified).map((x) => x.c.document_id))];
   if (verifiedIds.length) {
     const rows = await sql<{ document_id: string; question: string; answer: string }[]>`
       SELECT document_id, question, answer FROM verified_answers WHERE tenant_id = ${p.tenantId} AND document_id = ANY(${verifiedIds})`;
     const full = new Map(rows.map((r) => [r.document_id, indexedText(questionLines(r.question), r.answer)]));
-    for (let i = picked.length - 1; i >= 0; i--) {
-      const x = picked[i]!;
-      if (x.c.verified && picked.findIndex((y) => y.c.document_id === x.c.document_id) !== i) picked.splice(i, 1);
-    }
     for (const x of picked) {
       const text = x.c.verified ? full.get(x.c.document_id) : undefined;
       if (text) x.c = { ...x.c, content: text, heading: x.c.title };

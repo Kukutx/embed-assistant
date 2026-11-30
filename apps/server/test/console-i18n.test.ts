@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -25,6 +26,11 @@ describe("admin console translations", () => {
       for (const [k, v] of Object.entries(catalog)) expect(placeholders(v), `placeholders of "${k}"`).toEqual(placeholders(k));
     });
   }
+
+  it("ships console scripts that parse", () => {
+    // The console has no build step: a syntax error would only show as a blank page in the browser.
+    for (const file of readdirSync(dir).filter((f) => f.endsWith(".js"))) execFileSync(process.execPath, ["--check", join(dir, file)], { stdio: "pipe" });
+  });
 
   it("lists every catalog in the language picker", () => {
     const langs = /const LANGS = \{([^}]*)\}/.exec(source)![1]!;

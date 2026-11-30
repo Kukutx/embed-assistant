@@ -1432,7 +1432,9 @@ async function answersDialog(s) {
       importOut.replaceChildren(notice(tx("Imported: {0} new, {1} updated, {2} unchanged.", total.created, total.updated, total.unchanged)));
       await load();
     } catch (err) {
+      // Batches before the failed one are saved: show them.
       importOut.replaceChildren(notice(errorText(err), true));
+      await load().catch(() => {});
     }
   });
   const exportCsv = () =>
@@ -1443,7 +1445,7 @@ async function answersDialog(s) {
       "text/csv",
     );
   body.replaceChildren(
-    h("p", { class: "muted small", text: tx("Questions with the answer your team checked. When a visitor asks one of them (in any wording), assistants that read this source answer from it and follow it over other sources.") }),
+    h("p", { class: "muted small", text: tx("Questions with the answer your team checked. When a visitor's question matches one of them, assistants that read this source answer from it and follow it over other sources. Add other ways people ask as extra lines of the question; with an embedding model, differently worded questions match too.") }),
     h(
       "div",
       { class: "row", style: "margin-bottom:8px" },
@@ -1529,15 +1531,23 @@ async function verifyAnswerDialog({ question, answer = "", assistantId = null })
         onsubmit: async (e) => {
           e.preventDefault();
           try {
-            let sourceId = pick.value;
-            if (!sourceId) sourceId = (await api("POST", "/sources", { name: tx("Verified answers"), type: "answers", url: null, access: ["public"], maxPages: 1 })).id;
+            if (!pick.value) {
+              // Selected at once, so trying again after a later step failed reuses it.
+              const created = await api("POST", "/sources", { name: tx("Verified answers"), type: "answers", url: null, access: ["public"], maxPages: 1 });
+              pick.prepend(h("option", { value: created.id, text: created.name }));
+              pick.value = created.id;
+            }
+            const sourceId = pick.value;
             // A question the source already answers (in any of its wordings) gets its answer replaced, not a second one.
             const norm = (q) => q.trim().toLowerCase().replace(/\s+/g, " ");
             const asked = norm(firstLine(f.question.value));
-            const existing = pick.value ? (await api("GET", `/sources/${sourceId}/answers`)).find((x) => x.question.split("\n").some((l) => norm(l) === asked)) : null;
+            const existing = (await api("GET", `/sources/${sourceId}/answers`)).find((x) => x.question.split("\n").some((l) => norm(l) === asked));
             const saved = await api("PUT", `/sources/${sourceId}/answers`, { ...(existing ? { id: existing.id, question: `${existing.question}\n${f.question.value}` } : { question: f.question.value }), answer: f.answer.value });
             for (const { a, box } of useIn) {
-              if (box.checked && !a.sourceIds.includes(sourceId)) await api("PATCH", `/assistants/${a.id}`, { sourceIds: [...a.sourceIds, sourceId], changeNote: tx("Added verified answers") });
+              if (box.checked && !a.sourceIds.includes(sourceId)) {
+                // Added on the server, so changes others made to the assistant meanwhile stay.
+                a.sourceIds = (await api("POST", `/assistants/${a.id}/sources`, { sourceId, changeNote: tx("Added verified answers") })).sourceIds;
+              }
             }
             if (evalPick?.value) {
               // The visitor's wording as the question; the saved answer's document as the source to cite.

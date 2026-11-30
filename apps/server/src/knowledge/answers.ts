@@ -45,8 +45,10 @@ export async function listAnswers(deps: Pick<IngestDeps, "sql">, tenantId: strin
 }
 
 /**
- * Add an answer, or replace the one with `id`. The indexed document is written first; an unchanged
- * answer is a no-op that keeps its date. Returns null when `id` names no answer of this source.
+ * Add an answer, or replace the one with `id`. The row and its indexed document are written in one
+ * transaction that holds a lock per answer (deleting takes it too), so concurrent saves and deletes
+ * of one answer always leave the row and the indexed text in agreement. An unchanged answer is a
+ * no-op that keeps its date. Returns null when `id` names no answer of this source.
  */
 export async function saveAnswer(
   deps: IngestDeps,
@@ -58,50 +60,45 @@ export async function saveAnswer(
   if (!lines.length) throw badRequest("the question is empty");
   const question = lines.join("\n");
   const answer = input.answer.trim();
-  const [existing] = input.id
-    ? await deps.sql<AnswerRow[]>`SELECT * FROM verified_answers WHERE tenant_id = ${source.tenant_id} AND source_id = ${source.id} AND id = ${input.id}`
-    : [];
-  if (input.id && !existing) return null;
-  const id = existing?.id ?? newId("ans");
-  const changed = !existing || existing.question !== question || existing.answer !== answer;
-  const updatedAt = changed ? new Date() : existing.updated_at;
+  const id = input.id ?? newId("ans");
   const externalId = `answer:${id}`;
-  // The row is written inside the document's own write transaction, under a lock per answer, so
-  // concurrent saves of one answer commit the row and the indexed text together, in one order.
-  const writeRow = async (tx: Tx) => {
-    await tx`SELECT pg_advisory_xact_lock(hashtext(${externalId}))`;
-    await tx`
+  return deps.sql.begin(async (tx) => {
+    await lockAnswer(tx, id);
+    const [existing] = await tx<AnswerRow[]>`
+      SELECT * FROM verified_answers WHERE tenant_id = ${source.tenant_id} AND source_id = ${source.id} AND id = ${id}`;
+    if (input.id && !existing) return null;
+    const changed = !existing || existing.question !== question || existing.answer !== answer;
+    const updatedAt = changed ? new Date() : existing.updated_at;
+    const doc = await upsertDocument(
+      deps,
+      source,
+      {
+        externalId,
+        title: lines[0]!,
+        url: null,
+        content: indexedText(lines, answer),
+        // The date tells the model how current the answer is, like a page's last-updated date.
+        modified: updatedAt.toISOString(),
+      },
+      undefined,
+      tx,
+    );
+    const [row] = await tx<AnswerRow[]>`
       INSERT INTO verified_answers (id, tenant_id, source_id, document_id, question, answer, updated_by, updated_at)
-      VALUES (${id}, ${source.tenant_id}, ${source.id},
-        (SELECT d.id FROM documents d WHERE d.source_id = ${source.id} AND d.external_id = ${externalId}),
-        ${question}, ${answer}, ${actor}, ${updatedAt})
+      VALUES (${id}, ${source.tenant_id}, ${source.id}, ${doc.id}, ${question}, ${answer}, ${actor}, ${updatedAt})
       ON CONFLICT (id) DO UPDATE SET document_id = EXCLUDED.document_id, question = EXCLUDED.question, answer = EXCLUDED.answer,
         updated_by = CASE WHEN ${changed} THEN EXCLUDED.updated_by ELSE verified_answers.updated_by END,
-        updated_at = EXCLUDED.updated_at`;
-  };
-  const doc = await upsertDocument(
-    deps,
-    source,
-    {
-      externalId,
-      title: lines[0]!,
-      url: null,
-      content: indexedText(lines, answer),
-      // The date tells the model how current the answer is, like a page's last-updated date.
-      modified: updatedAt.toISOString(),
-    },
-    writeRow,
-  );
-  // A new answer's document gets its id in that same transaction, after the row: link it now.
-  const [row] = await deps.sql<AnswerRow[]>`
-    UPDATE verified_answers SET document_id = ${doc.id} WHERE id = ${id} RETURNING *`;
-  if (!row) return null;
-  return { answer: toAnswer(row!), changed };
+        updated_at = EXCLUDED.updated_at
+      RETURNING *`;
+    return { answer: toAnswer(row!), changed };
+  });
 }
+
+const lockAnswer = (tx: Tx, id: string) => tx`SELECT pg_advisory_xact_lock(hashtext(${`answer:${id}`}))`;
 
 export async function deleteAnswer(deps: Pick<IngestDeps, "sql">, tenantId: string, sourceId: string, id: string): Promise<boolean> {
   return deps.sql.begin(async (tx) => {
-    await tx`SELECT pg_advisory_xact_lock(hashtext(${`answer:${id}`}))`;
+    await lockAnswer(tx, id);
     const [row] = await tx<{ document_id: string | null }[]>`
       DELETE FROM verified_answers WHERE tenant_id = ${tenantId} AND source_id = ${sourceId} AND id = ${id} RETURNING document_id`;
     if (!row) return false;

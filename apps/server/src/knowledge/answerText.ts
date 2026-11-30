@@ -20,8 +20,24 @@ export function questionLines(question: string): string[] {
  * so the answer is not split away from its question into sections of its own.
  */
 export function indexedText(lines: string[], answer: string): string {
-  const flat = (t: string) => t.replace(/^\s*#{1,6}\s+(.*)$/gm, "**$1**");
-  return `${lines.join("\n")}\n\n${flat(answer)}`;
+  return `${lines.join("\n")}\n\n${flatHeadings(answer)}`;
+}
+
+/** Markdown headings as bold lines; lines inside fenced code blocks (a "# comment" in a script) stay as they are. */
+export function flatHeadings(text: string): string {
+  let fence: string | null = null;
+  return text
+    .split("\n")
+    .map((line) => {
+      const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+      if (marker && (!fence || (marker[0] === fence[0] && marker.length >= fence.length))) {
+        fence = fence ? null : marker;
+        return line;
+      }
+      // At most three spaces before "#": four make an indented code line, not a heading.
+      return fence ? line : line.replace(/^ {0,3}#{1,6}\s+(.*)$/, "**$1**");
+    })
+    .join("\n");
 }
 
 /** The answer part of a verified passage: the text after its question lines, when the passage starts with them. */

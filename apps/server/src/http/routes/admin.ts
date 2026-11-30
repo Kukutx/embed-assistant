@@ -77,6 +77,7 @@ import type { WidgetCache } from "../middleware.js";
 
 const tid = (c: Context<AppEnv>) => c.get("tenantId");
 
+const AttachSource = z.object({ sourceId: z.string().min(1).max(64), changeNote: z.string().trim().max(300).optional() });
 const CreatedWidget = z.object({ widget: Widget, identitySecret: z.string(), embedSnippet: z.string() });
 const Snippet = z.object({ html: z.string() });
 const UsageQuery = z.object({ days: z.coerce.number().int().min(1).max(90).default(7) });
@@ -159,6 +160,25 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       await validateAssistantRefs(tid(c), body);
       const { changeNote, ...patch } = body;
       const a = await updateAssistant(sql, tid(c), param(c, "id"), stripUndefined(patch), { by: actorName(c), note: changeNote });
+      if (!a) throw notFound("assistant");
+      return c.json(toAssistant(a));
+    });
+
+  route(app, {
+      method: "post", path: "/v1/admin/assistants/{id}/sources", tag: A, summary: "Add a knowledge source to an assistant",
+      description: "Adds one source to the assistant's sources (a no-op when it is there already), without overwriting changes made meanwhile. Saves a new version.",
+      auth: "admin", body: AttachSource, response: { status: 200, schema: Assistant },
+    },
+    async (c, { body }) => {
+      if (!(await getSource(sql, tid(c), body.sourceId))) throw notFound("source");
+      const a = await sql.begin(async (tx) => {
+        // The row lock makes concurrent edits of this assistant wait, so the list read here is current.
+        const [locked] = await tx<{ source_ids: string[] }[]>`
+          SELECT source_ids FROM assistants WHERE tenant_id = ${tid(c)} AND id = ${param(c, "id")} FOR UPDATE`;
+        if (!locked) return null;
+        if (locked.source_ids.includes(body.sourceId)) return getAssistant(tx, tid(c), param(c, "id"));
+        return updateAssistant(tx, tid(c), param(c, "id"), { sourceIds: [...locked.source_ids, body.sourceId] }, { by: actorName(c), note: body.changeNote });
+      });
       if (!a) throw notFound("assistant");
       return c.json(toAssistant(a));
     });
