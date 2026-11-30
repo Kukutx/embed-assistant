@@ -28,6 +28,12 @@ setversion() {
     echo "EMBED_ASSISTANT_VERSION=$1" >> .env
   fi
 }
+# Put the version line back exactly as it was (quotes and comments included), or remove it if there was none.
+restoreversion() {
+  awk -v line="$1" '/^EMBED_ASSISTANT_VERSION=/ { if (line != "" && !done) print line; done = 1; next } { print } END { if (line != "" && !done) print line }' .env >.env.restore
+  cat .env.restore >.env
+  rm -f .env.restore
+}
 probe() {
   docker compose exec -T server node -e "fetch('http://127.0.0.1:8787/$1', { signal: AbortSignal.timeout(5000) }).then(async (r) => { process.stdout.write(await r.text()); process.exit(r.ok ? 0 : 1); }, () => process.exit(1))"
 }
@@ -39,26 +45,34 @@ ready() {
   return 1
 }
 
-previous=$(grep -m1 '^EMBED_ASSISTANT_VERSION=' .env | cut -d= -f2- || true)
-previous=${previous:-latest}
-# The image running now, by id: a moving tag such as "latest" may point elsewhere after the pull.
-running=$(docker compose ps -q server 2>/dev/null | head -1)
-previous_image=
-repo=
-if [ -n "$running" ]; then
-  previous_image=$(docker inspect -f '{{.Image}}' "$running")
-  repo=$(docker inspect -f '{{.Config.Image}}' "$running")
-  repo=${repo%:*}
+# What to go back to: the version line in .env and the image running now, by id and by its resolved
+# reference (a moving tag such as "latest" may point elsewhere after the pull). It is also written to
+# .upgrade-previous until the upgrade ends, so a run that was killed outright is rolled back from it
+# by the next run instead of becoming the new baseline.
+if [ -f .upgrade-previous ]; then
+  # shellcheck disable=SC1091
+  . ./.upgrade-previous
+  echo "an earlier upgrade did not finish: its starting point is kept to go back to" >&2
+else
+  previous_line=$(grep -m1 '^EMBED_ASSISTANT_VERSION=' .env || true)
+  previous_image=
+  previous_ref=
+  running=$(docker compose ps -q server 2>/dev/null | head -1)
+  if [ -n "$running" ]; then
+    previous_image=$(docker inspect -f '{{.Image}}' "$running")
+    previous_ref=$(docker inspect -f '{{.Config.Image}}' "$running")
+  fi
+  printf 'previous_line=%q\nprevious_image=%q\nprevious_ref=%q\n' "$previous_line" "$previous_image" "$previous_ref" >.upgrade-previous
 fi
 state=upgrading
 rollback() {
   state=rolling-back
-  echo "$1: going back to $previous" >&2
-  setversion "$previous"
-  # Point the previous tag at the image that was running, so a moved "latest" cannot bring the new one back.
-  if [ -n "$previous_image" ]; then docker tag "$previous_image" "$repo:$previous"; fi
+  echo "$1: going back to ${previous_ref:-${previous_line:-the previous version}}" >&2
+  restoreversion "$previous_line"
+  # Point the previous reference at the image that was running, so a moved tag cannot bring the new one back.
+  if [ -n "$previous_image" ] && [ -n "$previous_ref" ]; then docker tag "$previous_image" "$previous_ref"; fi
   docker compose up -d --pull never server || true
-  ready || echo "the previous version did not become ready either: see docker compose logs server" >&2
+  if ready; then rm -f .upgrade-previous; else echo "the previous version did not become ready either: see docker compose logs server" >&2; fi
   exit 1
 }
 # An upgrade stopped half-way (an error, Ctrl-C, a lost SSH session) also goes back.
@@ -75,6 +89,7 @@ if [ "$v" != latest ] && ! grep -q "\"version\":\"$v\"" <<<"$health"; then
   rollback "the server reports another version than $v"
 fi
 state=done
+rm -f .upgrade-previous
 # Earlier versions' images are no longer needed.
 docker image prune -f >/dev/null
 if [ -x ./after-upgrade.sh ]; then ./after-upgrade.sh; fi
