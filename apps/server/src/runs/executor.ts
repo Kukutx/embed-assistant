@@ -19,7 +19,7 @@ import { listMemories, memorySession, touchMemories } from "../memory/memories.j
 import { isImage, loadFileTexts, loadImages } from "../attachments/attachments.js";
 import { listPlaybooks, openPlaybook, PLAYBOOK_TOOL, playbookToolDef } from "../playbooks/playbooks.js";
 import { requestHandoff } from "./handoff.js";
-import { answerTimeZone, buildSystemPrompt, buildUserTurn, extractCitations, toCitation, trimHistory } from "./prompt.js";
+import { answerTimeZone, buildSystemPrompt, buildUserTurn, extractCitations, filesCharBudget, toCitation, trimHistory } from "./prompt.js";
 import {
   actionTool,
   clientTool,
@@ -384,6 +384,7 @@ export class RunExecutor {
             memory,
             images: attached.length,
             files: blocked ? undefined : await filesLoad,
+            filesBudget: filesCharBudget(this.models.contextTokens(a.model_alias)),
             now: { date: new Date(), timeZone: answerTimeZone(styleOf(a).timeZone, job.context?.timeZone) },
           }),
           ...(imagesLoad && !blocked ? { images: await imagesLoad } : {}),

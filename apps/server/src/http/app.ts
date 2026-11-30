@@ -70,7 +70,7 @@ export function createApp(s: Services): Hono<AppEnv> {
 
   // Public widget API: CORS for any origin, allowlist enforced per widget in the handlers.
   // Note: in Hono "/x/*" also matches "/x", so each prefix is listed once.
-  for (const p of ["/v1/widgets/*", "/v1/sessions", "/v1/conversations/*", "/v1/runs/*", "/v1/messages/*", "/v1/memories/*", "/v1/search"]) {
+  for (const p of ["/v1/widgets/*", "/v1/sessions", "/v1/conversations/*", "/v1/runs/*", "/v1/messages/*", "/v1/memories/*", "/v1/search", "/v1/help/*"]) {
     app.use(p, publicCors());
   }
   // Bound request bodies before anything parses them.

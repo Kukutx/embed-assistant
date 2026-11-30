@@ -1,8 +1,10 @@
 /** Images (for vision models) and files (read as text, any language model) that visitors attach to a question. */
 import { readFileSync } from "node:fs";
+import { deflateRawSync } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { generateAdminKey } from "../src/auth/adminKey.js";
-import { cleanName, sniffImage, zipUnpackedSize } from "../src/attachments/attachments.js";
+import { cleanName, readFileText, sniffImage } from "../src/attachments/attachments.js";
+import { parseInWorker, zipInflatedSize } from "../src/knowledge/parse.js";
 import { loadConfig } from "../src/config.js";
 import { createSql, type Sql } from "../src/db/pool.js";
 import { migrate } from "../src/db/migrate.js";
@@ -33,17 +35,84 @@ describe("attachments (unit)", () => {
     expect(sniffImage(new Uint8Array())).toBeNull();
   });
 
-  it("reads the unpacked size a Word file declares, to refuse zip bombs before opening them", () => {
+  it("measures what a Word file really unpacks to, so zip bombs are refused before they are opened", async () => {
     const docx = Buffer.from(readFileSync(new URL("./fixtures/shipping.docx", import.meta.url)));
-    const size = zipUnpackedSize(docx);
+    const size = zipInflatedSize(docx, 64 * 1024 * 1024);
     expect(size).toBeGreaterThan(docx.length);
     expect(size).toBeLessThan(1024 * 1024);
-    // A directory entry that claims 4 GiB unpacked.
-    const bomb = Buffer.from(docx);
-    const end = bomb.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
-    bomb.writeUInt32LE(0xfffffff0, bomb.readUInt32LE(end + 16) + 24);
-    expect(zipUnpackedSize(bomb)).toBeGreaterThan(4e9);
-    expect(zipUnpackedSize(Buffer.from("not a zip at all, just text padding......"))).toBeNull();
+    // The archive's own size claims are not trusted: a lying directory changes nothing.
+    const liar = Buffer.from(docx);
+    const end = liar.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+    liar.writeUInt32LE(0xfffffff0, liar.readUInt32LE(end + 16) + 24);
+    expect(zipInflatedSize(liar, 64 * 1024 * 1024)).toBe(size);
+    // A real bomb (50 MiB of zeros in a few KiB) stops at the cap without unpacking it all.
+    expect(zipInflatedSize(zipOf("word/document.xml", Buffer.alloc(50 * 1024 * 1024)), 1024 * 1024)).toBe(1024 * 1024 + 1);
+    expect(zipInflatedSize(Buffer.from("not a zip at all, just text padding......"), 1024)).toBeNull();
+    // An end record that hides entries (count 0, or a directory size that skips some) is refused:
+    // zip readers find entries by their signatures, so every one must be measured.
+    const hidden = Buffer.from(docx);
+    const eocd = hidden.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+    hidden.writeUInt16LE(0, eocd + 8);
+    hidden.writeUInt16LE(0, eocd + 10);
+    expect(zipInflatedSize(hidden, 64 * 1024 * 1024)).toBeNull();
+    const short = Buffer.from(docx);
+    short.writeUInt16LE(short.readUInt16LE(eocd + 10) - 1, eocd + 10);
+    short.writeUInt16LE(short.readUInt16LE(eocd + 8) - 1, eocd + 8);
+    expect(zipInflatedSize(short, 64 * 1024 * 1024)).toBeNull();
+    // A directory that stops short of the end record leaves a gap where a reader finds more
+    // entries (or shifted offsets): the last entry is moved out of the counted directory.
+    const gap = Buffer.from(docx);
+    let lastEntry = gap.readUInt32LE(eocd + 16);
+    for (let n = 1, at = lastEntry; n < gap.readUInt16LE(eocd + 10); n++) {
+      at += 46 + gap.readUInt16LE(at + 28) + gap.readUInt16LE(at + 30) + gap.readUInt16LE(at + 32);
+      lastEntry = at;
+    }
+    gap.writeUInt16LE(gap.readUInt16LE(eocd + 10) - 1, eocd + 10);
+    gap.writeUInt16LE(gap.readUInt16LE(eocd + 8) - 1, eocd + 8);
+    gap.writeUInt32LE(lastEntry - gap.readUInt32LE(eocd + 16), eocd + 12);
+    expect(zipInflatedSize(gap, 64 * 1024 * 1024)).toBeNull();
+    // ZIP64 markers point readers elsewhere, so they are refused too.
+    const zip64 = Buffer.from(docx);
+    zip64.writeUInt32LE(0xffffffff, eocd + 12);
+    expect(zipInflatedSize(zip64, 64 * 1024 * 1024)).toBeNull();
+    await expect(parseInWorker("docx", zipOf("word/document.xml", Buffer.alloc(8 * 1024 * 1024)), { maxPages: 10, timeoutMs: 5000, maxUnpackedBytes: 1024 * 1024, partial: true })).rejects.toThrow(/too large/);
+    // Measuring happens in the worker too: unpacking a big file never stalls the server's event loop.
+    const big = zipOf("word/document.xml", Buffer.alloc(128 * 1024 * 1024));
+    let lag = 0;
+    let last = Date.now();
+    const tick = setInterval(() => {
+      lag = Math.max(lag, Date.now() - last);
+      last = Date.now();
+    }, 10);
+    await expect(parseInWorker("docx", big, { maxPages: 10, timeoutMs: 20_000, maxUnpackedBytes: 64 * 1024 * 1024, partial: true })).rejects.toThrow(/too large/);
+    clearInterval(tick);
+    expect(lag).toBeLessThan(150);
+    expect((await parseInWorker("docx", docx, { maxPages: 10, timeoutMs: 20_000, maxUnpackedBytes: 1024 * 1024, partial: true })).kind).toBe("docx");
+  });
+
+  it("reads PDFs in a worker with a time limit and a page cap", async () => {
+    const pdf = Buffer.from(readFileSync(new URL("./fixtures/returns.pdf", import.meta.url)));
+    const r = await parseInWorker("pdf", pdf, { maxPages: 1, timeoutMs: 20_000, maxUnpackedBytes: 1, partial: true });
+    expect(r.kind === "pdf" && r.pages.length).toBe(1);
+    await expect(parseInWorker("pdf", pdf, { maxPages: 10, timeoutMs: 1, maxUnpackedBytes: 1, partial: true })).rejects.toThrow(/too long/);
+    await expect(parseInWorker("pdf", Buffer.from("%PDF-1.7 broken"), { maxPages: 10, timeoutMs: 20_000, maxUnpackedBytes: 1, partial: true })).rejects.toThrow();
+  });
+
+  it("gives visitors' files a queue of their own, and says when it is full", async () => {
+    const pdf = Buffer.from(readFileSync(new URL("./fixtures/returns.pdf", import.meta.url)));
+    const visitor = { maxPages: 1, timeoutMs: 20_000, maxUnpackedBytes: 1, partial: true, lane: "visitor" as const };
+    // One running and 16 waiting fill the visitors' queue: the next one is told the server is busy...
+    const queued = Array.from({ length: 17 }, () => parseInWorker("pdf", pdf, visitor));
+    await expect(parseInWorker("pdf", pdf, visitor)).rejects.toMatchObject({ badFile: false, message: expect.stringMatching(/busy/) });
+    // ...while knowledge work goes ahead in its own queue.
+    expect((await parseInWorker("pdf", pdf, { ...visitor, lane: "knowledge" })).kind).toBe("pdf");
+    expect((await Promise.all(queued)).every((r) => r.kind === "pdf")).toBe(true);
+  }, 60_000);
+
+  it("reads a visitor's text file in the charset its upload declares", async () => {
+    const gbk = Uint8Array.from([0xc4, 0xe3, 0xba, 0xc3]);
+    const r = await readFileText(gbk, { name: "note.txt", contentType: "text/plain; charset=gbk" });
+    expect(r).toMatchObject({ mediaType: "text/plain", text: "你好" });
   });
 
   it("cleans display names", () => {
@@ -253,7 +322,13 @@ describe.skipIf(!DB)("attachments (postgres)", () => {
   });
 
   it("tells a model without vision that an image was attached", async () => {
+    // An image uploaded while the model could see it is refused once the model cannot.
+    const early = await session("att-visitor-eeeeeeeeeeeeeee2");
+    const earlyConv = await conversation(early);
+    const shot = await json(upload(early, earlyConv, PNG), 201);
     await admin("PATCH", `/assistants/${assistantId}`, { modelAlias: "text-only" }, 200);
+    await json(req("POST", `/v1/conversations/${earlyConv}/runs`, { token: early, body: { content: "What is this?", attachmentIds: [shot.id] } }), 400);
+    expect((await json(req("GET", `/v1/conversations/${earlyConv}/messages`, { token: early }))).items).toHaveLength(0);
     const cfg = await json(req("GET", `/v1/widgets/${widgetId}/config`));
     expect(cfg.features.attachments).toBe(false);
     const token = await session("att-visitor-eeeeeeeeeeeeeeee");
@@ -314,3 +389,32 @@ describe.skipIf(!DB)("attachments (postgres)", () => {
     await admin("PATCH", `/assistants/${assistantId}`, { modelAlias: "standard" }, 200);
   });
 });
+
+/** A one-entry ZIP archive (deflated), enough for the unpacked-size checks. */
+function zipOf(name: string, content: Buffer): Buffer {
+  const data = deflateRawSync(content, { level: 9 });
+  const n = Buffer.from(name);
+  const local = Buffer.alloc(30);
+  local.writeUInt32LE(0x04034b50, 0);
+  local.writeUInt16LE(20, 4);
+  local.writeUInt16LE(8, 8);
+  local.writeUInt32LE(data.length, 18);
+  local.writeUInt32LE(content.length, 22);
+  local.writeUInt16LE(n.length, 26);
+  const central = Buffer.alloc(46);
+  central.writeUInt32LE(0x02014b50, 0);
+  central.writeUInt16LE(20, 6);
+  central.writeUInt16LE(8, 10);
+  central.writeUInt32LE(data.length, 20);
+  central.writeUInt32LE(content.length, 24);
+  central.writeUInt16LE(n.length, 28);
+  central.writeUInt32LE(0, 42);
+  const dirAt = local.length + n.length + data.length;
+  const endRec = Buffer.alloc(22);
+  endRec.writeUInt32LE(0x06054b50, 0);
+  endRec.writeUInt16LE(1, 8);
+  endRec.writeUInt16LE(1, 10);
+  endRec.writeUInt32LE(central.length + n.length, 12);
+  endRec.writeUInt32LE(dirAt, 16);
+  return Buffer.concat([local, n, data, central, n, endRec]);
+}

@@ -7,6 +7,9 @@ import { ApiError, Client } from "./client.js";
 import { stringsFor, type Strings } from "./i18n.js";
 import { citationNumbers, plainText, renderMarkdown, safeUrl } from "./markdown.js";
 import { ATTACHMENT_FILE_EXTENSIONS, ATTACHMENT_FILE_MAX_BYTES, ATTACHMENT_FILE_TYPES, ATTACHMENT_IMAGE_TYPES, ATTACHMENT_MAX_BYTES, ATTACHMENTS_PER_MESSAGE, contrastText, DEFAULT_ACCENT, lookIcon, renderLauncher, resolveLook, safeImageUrl, type AppHandle, type MountContext, type PageContextInput, type UserTokenProvider } from "./shared.js";
+
+/** Languages written right to left: the panel mirrors for them. */
+const RTL = new Set(["ar", "he", "fa", "ur", "yi", "ps", "ckb", "dv", "sd", "ug"]);
 import { STYLES } from "./styles.js";
 
 // ------------------------------------------------------------------ speech
@@ -203,16 +206,35 @@ class App {
   private context: PageContextInput;
   private conversationId: string | null;
   private messages: ViewMessage[] = [];
+  /** Counts conversation loads, so a slower, older one cannot overwrite a newer one. */
+  private loadSeq = 0;
+  /** The conversation load under way, which a question waits for so it lands after that history. */
+  private pendingLoad: Promise<void> | null = null;
+  /** A question is waiting for that load: a second one is not taken meanwhile. */
+  private sendWaiting = false;
+  /** Counts resets (a new chat, another identity), so a waiting question knows it was left behind. */
+  private resets = 0;
   private running: { runId: string | null; abort: AbortController; vm: ViewMessage; cancelTimer?: number } | null = null;
   /** `human` while a person on the team handles the conversation. */
   private mode: "assistant" | "human" = "assistant";
   private agentName: string | null = null;
   private follow: { id: string; abort: AbortController } | null = null;
   /** "home", "help" and "article" exist only with the help center tabs. */
-  private view: "chat" | "history" | "home" | "help" | "article" = "chat";
+  private currentView: "chat" | "history" | "home" | "help" | "article" = "chat";
+  /** Counts view changes, so work that finishes later can tell whether the visitor moved meanwhile. */
+  private moves = 0;
+  private get view() {
+    return this.currentView;
+  }
+  private set view(v: "chat" | "history" | "home" | "help" | "article") {
+    this.currentView = v;
+    this.moves++;
+  }
   /** The bottom tab the visitor is in (help center tabs only). */
   private tab: "home" | "messages" | "help" = "home";
   private help: { collections: HelpCollection[] | null; collection: HelpCollection | null; q: string; seq: number } = { collections: null, collection: null, q: "", seq: 0 };
+  /** Where Back leaves an article: the Help tab, or the answer that cited it. */
+  private articleFrom: "help" | "chat" = "help";
   private opened = false;
   private expanded = false;
   private built = false;
@@ -251,10 +273,24 @@ class App {
   constructor(private readonly ctx: MountContext) {
     const o = ctx.options;
     this.client = new Client(o.apiBase, o.widgetId, o.locale ?? navigator.language);
-    ({ t: this.t, lang: this.lang } = stringsFor(o.locale, navigator.language));
+    ({ t: this.t, lang: this.lang } = this.strings(o.locale, navigator.language));
     this.context = { ...ctx.initial.context };
     if (ctx.initial.identify) this.client.setTokenProvider(ctx.initial.identify);
     this.conversationId = this.client.get("conversation");
+  }
+
+  /**
+   * The texts for the first language the widget ships, with the host's own wording on top.
+   * With your own wording for a language it does not ship, that language is the one used.
+   */
+  private strings(...candidates: (string | null | undefined)[]): { t: Strings; lang: string } {
+    const base = stringsFor(...candidates);
+    const own = this.ctx.options.strings;
+    if (!own) return base;
+    const t = { ...base.t };
+    for (const [k, v] of Object.entries(own)) if (k in t && typeof v === "string" && v.trim()) (t as unknown as Record<string, string>)[k] = v.slice(0, 500);
+    const asked = this.ctx.options.locale?.toLowerCase().split(/[-_]/)[0];
+    return { t, lang: asked && /^[a-z]{2,3}$/.test(asked) ? asked : base.lang };
   }
 
   // ---------------------------------------------------------------- public handle
@@ -271,6 +307,16 @@ class App {
     },
     identify: (p) => this.identify(p),
     search: async (q, limit) => (await this.client.search(q, limit)).results,
+    showHelp: (o) => {
+      this.open();
+      void this.ready().then(() => {
+        // Without the help center there is nothing to show beyond the chat itself.
+        if (!this.tabsOn()) return;
+        if (o?.articleId) return void this.showArticle(o.articleId, "help");
+        this.help = { ...this.help, collection: null, q: (o?.query ?? "").trim().slice(0, 500) };
+        void this.showHelp();
+      });
+    },
     destroy: () => {
       this.running?.abort.abort();
       this.recognition?.abort();
@@ -289,6 +335,8 @@ class App {
       // Signed-in visitors may read more of the knowledge.
       this.help = { collections: null, collection: null, q: "", seq: this.help.seq + 1 };
       if (this.built) this.resetChat();
+      // An article or list the previous visitor could read must not stay on screen.
+      if (this.built && (this.view === "article" || this.view === "help")) this.showHome();
     }
   }
 
@@ -297,7 +345,7 @@ class App {
       .config()
       .then((cfg) => {
         this.cfg = cfg;
-        ({ t: this.t, lang: this.lang } = stringsFor(this.ctx.options.locale, cfg.defaultLocale, navigator.language));
+        ({ t: this.t, lang: this.lang } = this.strings(this.ctx.options.locale, cfg.defaultLocale, navigator.language));
         if (this.built) this.applyConfig();
       })
       .catch((err) => {
@@ -319,10 +367,15 @@ class App {
     this.ready()
       .then(async () => {
         if (this.tabsOn() && this.view === "chat" && !this.messages.length && !this.running) {
-          // Help center tabs: open on Home, with the last conversation ready to continue.
-          if (this.conversationId) await this.loadConversation(this.conversationId, false);
-          if (this.view === "chat" && !this.running) this.showHome();
-        } else if (this.conversationId && this.messages.length === 0) await this.loadConversation(this.conversationId);
+          // Help center tabs: open on Home, with the last conversation ready to continue. If the
+          // visitor goes somewhere else meanwhile, they stay there (and see it, if they went to the chat).
+          const moves = this.moves;
+          if (this.conversationId) await this.loadConversation(this.conversationId, () => this.moves !== moves && this.view === "chat");
+          if (this.moves === moves && this.view === "chat" && !this.running) this.showHome();
+        } else if (this.conversationId && this.messages.length === 0) {
+          // With the tabs, the visitor may be in Help or Messages: restore the conversation without leaving them.
+          await this.loadConversation(this.conversationId, () => !this.tabsOn() || this.view === "chat");
+        }
         else if (!this.messages.length && this.view === "chat") this.renderChat();
       })
       .catch((err) => this.showBanner(this.errorText(err)));
@@ -363,7 +416,7 @@ class App {
 
     this.titleText = h("span", { text: "" });
     this.avatar = h("div", { class: "ea-avatar" });
-    this.backBtn = h("button", { class: "ea-icon-btn", type: "button", html: I.back, hidden: true });
+    this.backBtn = h("button", { class: "ea-icon-btn", type: "button", html: I.back, hidden: true, "data-role": "back" });
     this.historyBtn = h("button", { class: "ea-icon-btn", type: "button", html: I.history });
     this.handoffBtn = h("button", { class: "ea-icon-btn", type: "button", html: I.person, hidden: true });
     this.newBtn = h("button", { class: "ea-icon-btn", type: "button", html: I.compose });
@@ -372,7 +425,7 @@ class App {
     closeBtn.dataset.role = "close";
 
     this.body = h("div", { class: "ea-body", role: "log", "aria-live": "off", tabindex: "-1" });
-    this.input = h("textarea", { class: "ea-input", rows: "1", maxlength: "4000" });
+    this.input = h("textarea", { class: "ea-input", rows: "1", maxlength: "4000", dir: "auto" });
     this.sendBtn = h("button", { class: "ea-send", type: "button", html: I.send, disabled: true });
     this.disclaimer = h("p", { class: "ea-disclaimer" });
     this.micBtn = h("button", { class: "ea-icon-btn ea-mic", type: "button", html: I.mic, hidden: true, "aria-pressed": "false" });
@@ -517,6 +570,7 @@ class App {
     this.micBtn.hidden = !(cfg?.features.voice && speechRecognition());
     this.syncAttach();
     this.panel.lang = this.lang;
+    this.panel.dir = RTL.has(this.lang) ? "rtl" : "ltr";
     this.applyTheme();
     this.applyLabels();
     this.chrome();
@@ -594,7 +648,7 @@ class App {
       else this.help.collection = null;
       return void this.showHelp();
     }
-    if (this.view === "article") return void this.showHelp();
+    if (this.view === "article") return void (this.articleFrom === "chat" ? this.showChat() : this.showHelp());
     this.showTab(this.tab);
   }
 
@@ -710,12 +764,13 @@ class App {
   private articleRow(a: HelpArticleSummary): HTMLElement {
     const b = h("button", { class: "ea-help-row", type: "button" }, h("span", { class: "ea-help-row-text" }, h("b", { text: a.title }), a.snippet ? h("span", { class: "ea-help-snippet", text: a.snippet }) : null));
     b.insertAdjacentHTML("beforeend", I.chevron);
-    b.addEventListener("click", () => void this.showArticle(a.id));
+    b.addEventListener("click", () => void this.showArticle(a.id, "help"));
     return b;
   }
 
-  private async showArticle(id: string) {
+  private async showArticle(id: string, from: "help" | "chat") {
     this.view = "article";
+    this.articleFrom = from;
     const seq = ++this.help.seq;
     this.body.replaceChildren(this.loading());
     this.body.scrollTop = 0;
@@ -936,18 +991,33 @@ class App {
     }
   }
 
-  /** Load a conversation; `show` false keeps the current view (Home shows it as "continue"). */
-  private async loadConversation(id: string, show = true) {
-    if (this.running) return;
+  /**
+   * Load a conversation; `show` false keeps the current view (Home shows it as "continue"),
+   * a function decides once the conversation has loaded (the visitor may have moved meanwhile).
+   */
+  private loadConversation(id: string, show: boolean | (() => boolean) = true): Promise<void> {
+    if (this.running) return Promise.resolve();
+    const p = this.fetchConversation(id, show);
+    this.pendingLoad = p;
+    void p.finally(() => {
+      if (this.pendingLoad === p) this.pendingLoad = null;
+    });
+    return p;
+  }
+
+  private async fetchConversation(id: string, show: boolean | (() => boolean)) {
+    const seq = ++this.loadSeq;
     try {
       const [page, conv] = await Promise.all([this.client.listMessages(id), this.client.getConversation(id)]);
+      if (seq !== this.loadSeq || this.running) return; // superseded by a newer load or a new question
       this.setConversation(id);
       this.messages = page.items.map((m) => this.fromMessage(m));
       this.setMode(conv.mode ?? "assistant", conv.agentName ?? null, false);
       if (conv.handoffRequestedAt || conv.mode === "human") this.startFollowing(id);
       // An answer still streaming elsewhere (e.g. after a reload) shows as interrupted; refresh to see the final text.
-      if (show) this.renderChat();
+      if (typeof show === "function" ? show() : show) this.renderChat();
     } catch (err) {
+      if (seq !== this.loadSeq) return;
       if (err instanceof ApiError && err.status === 404) {
         this.resetChat(false);
         if (this.view === "history") void this.showHistory();
@@ -1067,6 +1137,8 @@ class App {
   }
 
   private resetChat(focus = true) {
+    this.loadSeq++; // a load still under way belongs to the conversation being left
+    this.resets++;
     this.running?.abort.abort();
     this.running = null;
     this.stopFollowing();
@@ -1097,7 +1169,7 @@ class App {
     wrap.replaceChildren();
     if (vm.role === "user") {
       if (vm.images?.length) wrap.appendChild(this.imageRow(vm.images));
-      wrap.appendChild(h("div", { class: "ea-bubble", text: vm.content }));
+      wrap.appendChild(h("div", { class: "ea-bubble", dir: "auto", text: vm.content }));
       return;
     }
     if (vm.role === "notice") {
@@ -1120,7 +1192,7 @@ class App {
     }
     if (vm.confirm) wrap.appendChild(this.confirmCard(vm));
     const busyTool = vm.tools.some((x) => x.state === "running" || x.state === "waiting");
-    const content = h("div", { class: `ea-content${streaming && vm.content && !vm.phase && !busyTool ? " ea-caret" : ""}` });
+    const content = h("div", { class: `ea-content${streaming && vm.content && !vm.phase && !busyTool ? " ea-caret" : ""}`, dir: "auto" });
     const byIndex = new Map(vm.citations.map((c) => [c.index, c]));
     const shown = citationNumbers(vm.content, streaming ? undefined : new Set(byIndex.keys()));
     if (vm.content) {
@@ -1161,9 +1233,13 @@ class App {
         const when = c.date ? this.formatDate(c.date) : null;
         const inner = [h("b", { text: String(num) }), h("span", { text: c.title }), ...(when ? [h("time", { class: "ea-source-date", datetime: c.date!, text: when })] : [])];
         const href = c.url ? safeUrl(c.url) : null;
-        const item = href
-          ? h("a", { class: "ea-source", href, target: "_blank", rel: "noopener noreferrer", title: c.snippet }, ...inner)
-          : h("div", { class: "ea-source", title: c.snippet }, ...inner);
+        let item: HTMLElement;
+        if (href) item = h("a", { class: "ea-source", href, target: "_blank", rel: "noopener noreferrer", title: c.snippet }, ...inner);
+        else if (this.tabsOn()) {
+          // A source with no web page (an uploaded file, a written article) opens in the help reader.
+          item = h("button", { class: "ea-source", type: "button", title: c.snippet }, ...inner);
+          item.addEventListener("click", () => void this.showArticle(c.documentId, "chat"));
+        } else item = h("div", { class: "ea-source", title: c.snippet }, ...inner);
         item.dataset.index = String(num);
         list.appendChild(item);
       }
@@ -1400,7 +1476,7 @@ class App {
     this.recognition?.stop();
     const images = this.mode === "assistant" ? this.pending : [];
     const text = this.input.value.trim() || (images.some((p) => !p.image) ? this.t.fileQuestion : images.length ? this.t.imageQuestion : "");
-    if (!text || this.running) return;
+    if (!text || this.running || this.sendWaiting) return;
     this.input.value = "";
     this.pending = [];
     this.renderTray();
@@ -1572,7 +1648,31 @@ class App {
   }
 
   private async send(text: string, isRetry = false, images: PendingFile[] = []): Promise<void> {
-    if (this.running) return;
+    if (this.running || this.sendWaiting) return;
+    // A question asked while the conversation is still loading waits for it, so it shows after
+    // the history it continues; anything loading after that is then out of date.
+    if (this.pendingLoad) {
+      const conversation = this.conversationId;
+      const resets = this.resets;
+      this.sendWaiting = true;
+      try {
+        await this.pendingLoad;
+      } finally {
+        this.sendWaiting = false;
+      }
+      if (this.running) return;
+      if (this.resets !== resets || this.conversationId !== conversation) {
+        // The visitor left that conversation meanwhile (a new chat, another one, another identity):
+        // the question goes nowhere else; it is put back in the box to send again.
+        if (!isRetry && !this.input.value) {
+          this.input.value = text;
+          this.onInput();
+        }
+        return;
+      }
+      this.renderChat();
+    }
+    this.loadSeq++;
     if (this.view !== "chat") this.renderChat();
     const content = text.slice(0, 4000);
     if (this.mode === "human" && this.conversationId) return this.sendToPerson(content);

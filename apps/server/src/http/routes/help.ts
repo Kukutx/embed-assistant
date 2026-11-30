@@ -129,7 +129,7 @@ export function helpRoutes(app: Hono<AppEnv>, s: Services): void {
       const offset = Number(query.cursor ?? 0);
       const rows = await sql<{ id: string; source_id: string; title: string; url: string | null; date: string | null; first: string | null }[]>`
         SELECT d.id, d.source_id, d.title, d.url, coalesce(d.modified_at, d.published_at) AS date,
-               (SELECT k.content FROM chunks k WHERE k.document_id = d.id ORDER BY k.ord LIMIT 1) AS first
+               (SELECT k.content FROM chunks k WHERE k.document_id = d.id AND k.access && ${sc.access}::text[] ORDER BY k.ord LIMIT 1) AS first
         FROM documents d
         WHERE d.tenant_id = ${sc.tenantId} AND d.source_id IN ${sql(ids)}
           AND EXISTS (SELECT 1 FROM chunks k WHERE k.document_id = d.id AND k.access && ${sc.access}::text[])
@@ -162,7 +162,8 @@ export function helpRoutes(app: Hono<AppEnv>, s: Services): void {
         id: d.id, collectionId: d.source_id, title: d.title, url: d.url, date: d.date,
         snippet: previewText(chunks[0]!.content), content: articleMarkdown(d.title, chunks),
       };
-      c.header("Cache-Control", "private, max-age=60");
+      // What a visitor may read depends on who they are: never cache it.
+      c.header("Cache-Control", "no-store");
       return c.json(body);
     });
 }

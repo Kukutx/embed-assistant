@@ -12,6 +12,7 @@ export interface OpenAICompatibleOptions {
   requiresKey: boolean;
   /** The model accepts images (`image_url` content parts). */
   vision?: boolean;
+  contextTokens?: number | undefined;
   timeoutMs?: number;
 }
 
@@ -24,10 +25,12 @@ export class OpenAICompatibleChat implements ChatModel {
   readonly id: string;
   readonly model: string;
   readonly vision: boolean;
+  readonly contextTokens: number | undefined;
   constructor(private readonly o: OpenAICompatibleOptions) {
     this.id = o.id;
     this.model = o.model;
     this.vision = o.vision ?? false;
+    this.contextTokens = o.contextTokens;
   }
 
   available(): boolean {

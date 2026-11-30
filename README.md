@@ -74,7 +74,7 @@ Add your site's origin (for example `https://www.example.com`) to the widget's *
 | Attribute | Meaning |
 |---|---|
 | `data-widget-id` | Required. |
-| `data-locale` | UI language (`en`, `zh`, `it`, `es`, `fr`, `de`, `ja`, `pt`). Defaults to the visitor's browser. Answers always follow the user's language. |
+| `data-locale` | UI language (`en`, `zh`, `it`, `es`, `fr`, `de`, `ja`, `pt` built in; any other with your own `strings`, below). Defaults to the visitor's browser. Answers always follow the user's language. Right-to-left languages (Arabic, Hebrew, Persian, Urdu...) mirror the panel. |
 | `data-position` | `bottom-right` or `bottom-left`. |
 | `data-accent-color` | Hex color, e.g. `#0f766e`. |
 | `data-mode` | `light`, `dark` or `auto`. |
@@ -94,6 +94,7 @@ JavaScript API, available as soon as the loader runs (calls are queued until the
 EmbedAssistant.open();                       // also: close(), toggle()
 EmbedAssistant.ask("How do I export my data?");
 const hits = await EmbedAssistant.search("export data"); // knowledge search, no AI answer
+EmbedAssistant.showHelp({ query: "export" });  // help center tabs: search, or { articleId: hits[0].documentId }
 EmbedAssistant.setContext({ attributes: { plan: "pro", page: "billing" } });
 EmbedAssistant.identify(async () => (await fetch("/api/assistant-token")).text());
 EmbedAssistant.on("message", (m) => analytics.track("assistant_answer", m));
@@ -111,6 +112,8 @@ EmbedAssistant.registerTool({
 
 Single-page apps (React, Vue, Svelte, Angular…) can set `window.EmbedAssistantConfig = { widgetId: "wgt_…" }` and inject the script once. See [examples/](examples/).
 
+`EmbedAssistantConfig.strings` replaces any of the widget's own texts, for a language it does not ship or for your own wording, e.g. `{ locale: "ar", strings: { askQuestion: "اطرح سؤالاً", searchHelp: "ابحث في المساعدة" } }`. The keys are those of the built-in English texts ([packages/widget/src/i18n.ts](packages/widget/src/i18n.ts)); missing ones fall back to the closest built-in language. Greeting, suggestions, placeholder and disclaimer are set per assistant in the console.
+
 ## Signed-in users
 
 Anonymous visitors only see knowledge tagged `public`. To recognise a user, your **backend** signs an HS256 JWT with the widget's identity secret:
@@ -123,7 +126,7 @@ Anonymous visitors only see knowledge tagged `public`. To recognise a user, your
 
 ## Knowledge
 
-- **Website, sitemap or [llms.txt](https://llmstxt.org)**: crawled in the background with an SSRF-safe fetcher (private networks are blocked), on demand or on a schedule (every 6 hours, daily, weekly…). A website source follows links from a start page on the same site and under its folder, and respects `robots.txt` and `noindex`/`nofollow`. HTML, Markdown, text, PDF and Word pages are read; pages that disappear are removed. Re-syncs send the page's `ETag`/`Last-Modified` back, so pages the site reports as unchanged (304) are not downloaded or read again.
+- **Website, sitemap or [llms.txt](https://llmstxt.org)**: crawled in the background with an SSRF-safe fetcher (private networks are blocked), on demand or on a schedule (every 6 hours, daily, weekly…). A website source follows links from a start page on the same site and under its folder, and respects `robots.txt` and `noindex`/`nofollow`. HTML, Markdown, text, PDF and Word pages are read; pages that disappear are removed, while a page that fails only this time (a timeout, a server error) keeps what it had. Re-syncs send the page's `ETag`/`Last-Modified` back, so pages the site reports as unchanged (304) are not downloaded or read again.
 - **Files**: upload PDF, Word (.docx), Markdown, HTML or text files in the console or with `POST /v1/admin/sources/{id}/files` (multipart). Uploading the same file name again replaces it.
 - **Push**: `PUT /v1/admin/sources/{id}/documents` with `{ title, content, url?, externalId? }` from a CMS, ticketing system, docs build or script. Unchanged content is a no-op.
 - **Access tags** on each source decide who can get answers from it. Changing them re-tags everything already stored.

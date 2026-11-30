@@ -269,6 +269,11 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
   const fetchOpts = { allowPrivate: deps.allowPrivate };
   try {
     const seen = new Set<string>();
+    /** Documents of pages that failed this time (not gone): kept as they were, not pruned. */
+    const kept = new Set<string>();
+    /** The content hash each document seen in this crawl holds. */
+    const hashes = new Map<string, string>();
+    let keepAll = false;
     let failures = 0;
     let attempted = 0;
     /** Links found by a website crawl that are gone or need a sign-in: skipped, not failures. */
@@ -283,9 +288,11 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
         const fetchPage = (headers: Record<string, string>) => safeFetch(url, { ...fetchOpts, maxBytes: 20 * 1024 * 1024, accept: CRAWL_ACCEPT, headers });
         let res = await fetchPage(conditionalHeaders(known));
         if (res.status === 304) {
-          // Validators only vouch for the page they came from: a 304 after a redirect elsewhere proves nothing.
-          if (known && res.url === url) {
+          // Validators only vouch for the page they came from: a 304 after a redirect elsewhere, or
+          // one nobody asked for (no validators were sent), proves nothing.
+          if (known && res.url === url && (known.etag || known.last_modified)) {
             seen.add(known.external_id);
+            hashes.set(known.external_id, known.content_hash);
             return known.links;
           }
           res = await fetchPage({});
@@ -295,7 +302,7 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
           deps.log.info({ url, status: res.status }, "ingest: linked page skipped");
           return [];
         }
-        if (res.status >= 400) throw new Error(`HTTP ${res.status}`);
+        if (res.status >= 400) throw new PageFailure(`HTTP ${res.status}`, SKIPPABLE_STATUS.has(res.status));
         const page = await extractDocument(res.bytes, { contentType: res.contentType, name: res.url, baseUrl: res.url }).catch((err) => {
           if (err instanceof UnsupportedDocumentError) return null;
           throw err;
@@ -303,19 +310,35 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
         if (!page) return [];
         const externalId = page.canonical ?? res.url;
         let storedHash: string | null = null;
-        if (!page.noindex && page.text.trim().length >= 20 && !seen.has(externalId)) {
-          storedHash = (await upsertDocument(deps, source, { externalId, title: page.title, url: externalId, content: page.text, published: page.published, modified: page.modified }, lease.fence)).hash;
-          seen.add(externalId);
+        if (!page.noindex && page.text.trim().length >= 20) {
+          if (seen.has(externalId)) {
+            // Another url of this crawl stored the same document (a shared canonical url): point here too.
+            storedHash = hashes.get(externalId) ?? null;
+          } else {
+            storedHash = (await upsertDocument(deps, source, { externalId, title: page.title, url: externalId, content: page.text, published: page.published, modified: page.modified }, lease.fence)).hash;
+            seen.add(externalId);
+            hashes.set(externalId, storedHash);
+          }
         }
-        // Validators are kept only for a page that stored its own document, without a redirect, with all its links.
+        // Which document the page stored is always remembered (a later failure of this url keeps it);
+        // its validators only for a page read without a redirect, with all its links.
         const links = page.links ?? [];
-        const reusable = storedHash && res.url === url && links.length <= MAX_REPLAY_LINKS ? { externalId, hash: storedHash } : null;
-        await lease.write((tx) => rememberPage(tx, sourceId, url, reusable, links, res.headers));
+        const stored = storedHash ? { externalId, hash: storedHash } : null;
+        const replayable = res.url === url && links.length <= MAX_REPLAY_LINKS;
+        await lease.write((tx) => rememberPage(tx, sourceId, url, stored, replayable, links, res.headers));
         return links;
       } catch (err) {
         if (err instanceof SyncLeaseLost) throw err;
         failures++;
         deps.log.warn({ url, err: (err as Error).message }, "ingest: page failed");
+        // A page that could not be read this time (a timeout, a busy reader, a server error) keeps
+        // what it had: only a page that is gone, or now asks for a sign-in, loses its document.
+        if (!(err instanceof PageFailure && err.gone)) {
+          kept.add(url);
+          const ids = await storedIds(deps.sql, sourceId, url).catch(() => null);
+          if (ids) for (const id of ids) kept.add(id);
+          else keepAll = true; // which documents the page had is unknown: prune nothing this time
+        }
         return [];
       }
     };
@@ -355,12 +378,13 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
     if (seen.size === 0) throw new Error(`no pages could be ingested (${failures} failed)`);
     // Only prune when most pages succeeded, so a flaky crawl doesn't wipe the index.
     // Many sign-in walls at once look like a blocked crawler rather than private pages: keep the index then.
-    const prune = failures <= attempted * 0.2 && skipped <= attempted * 0.5;
+    const prune = !keepAll && failures <= attempted * 0.2 && skipped <= attempted * 0.5;
     // Pruning and the final status are written under the lease, in one transaction.
     await lease.write(async (tx) => {
       if (prune) {
-        await tx`DELETE FROM documents WHERE source_id = ${sourceId} AND NOT (external_id = ANY(${[...seen]}))`;
-        await tx`DELETE FROM page_validators WHERE source_id = ${sourceId} AND NOT (external_id = ANY(${[...seen]}))`;
+        const keep = [...seen, ...kept];
+        await tx`DELETE FROM documents WHERE source_id = ${sourceId} AND NOT (external_id = ANY(${keep}))`;
+        await tx`DELETE FROM page_validators WHERE source_id = ${sourceId} AND NOT (external_id = ANY(${keep}))`;
       }
       await setSourceStatus(tx, tenantId, sourceId, "succeeded", failures ? `${failures} page(s) failed` : null);
     });
@@ -385,7 +409,7 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
  * Version of the page reader (HTML to text, chunking). Bump it when a change alters what a page
  * yields, so re-syncs read every page again instead of trusting 304 Not Modified.
  */
-export const PAGE_READER_VERSION = 2;
+export const PAGE_READER_VERSION = 3;
 /** Pages with more links than this are always fetched in full, so a 304 never replays a cut list. */
 const MAX_REPLAY_LINKS = 2000;
 
@@ -393,7 +417,29 @@ interface KnownPage {
   etag: string | null;
   last_modified: string | null;
   external_id: string;
+  content_hash: string;
   links: string[];
+}
+
+/** A page fetch that failed; `gone` (404, 410, or now behind a sign-in: 401, 403) means its old copy must go. */
+class PageFailure extends Error {
+  constructor(
+    message: string,
+    readonly gone: boolean,
+  ) {
+    super(message);
+  }
+}
+
+/**
+ * The documents a url stored in earlier crawls: through its page record (also after a redirect or
+ * under a canonical url), and by the document's own url (pages stored before such records were kept).
+ */
+async function storedIds(sql: Sql, sourceId: string, url: string): Promise<string[]> {
+  const rows = await sql<{ external_id: string }[]>`
+    SELECT external_id FROM documents WHERE source_id = ${sourceId} AND url = ${url}
+    UNION SELECT external_id FROM page_validators WHERE source_id = ${sourceId} AND url = ${url}`;
+  return rows.map((r) => r.external_id);
 }
 
 /**
@@ -402,7 +448,7 @@ interface KnownPage {
  */
 async function knownPage(sql: Sql, sourceId: string, url: string): Promise<KnownPage | null> {
   const [row] = await sql<KnownPage[]>`
-    SELECT v.etag, v.last_modified, v.external_id, v.links FROM page_validators v
+    SELECT v.etag, v.last_modified, v.external_id, v.content_hash, v.links FROM page_validators v
     WHERE v.source_id = ${sourceId} AND v.url = ${url} AND v.reader = ${PAGE_READER_VERSION}
       AND EXISTS (SELECT 1 FROM documents d WHERE d.source_id = v.source_id AND d.external_id = v.external_id
                     AND d.content_hash = v.content_hash)`;
@@ -416,18 +462,23 @@ export function conditionalHeaders(known: Pick<KnownPage, "etag" | "last_modifie
   return h;
 }
 
-/** Keep a page's validators for the next sync, bound to the document content it stored; otherwise forget them. */
+/**
+ * Remember which document a url stored, and (when `replayable`) its validators for the next sync,
+ * bound to the content it stored; a url that stored nothing is forgotten.
+ */
 async function rememberPage(
   sql: Tx,
   sourceId: string,
   url: string,
   stored: { externalId: string; hash: string } | null,
+  replayable: boolean,
   links: string[],
   headers: Record<string, string>,
 ): Promise<void> {
-  const etag = headers["etag"] ?? null;
-  const lastModified = headers["last-modified"] ?? null;
-  if (!stored || (!etag && !lastModified)) {
+  const etag = (replayable && headers["etag"]) || null;
+  const lastModified = (replayable && headers["last-modified"]) || null;
+  if (!etag && !lastModified) links = [];
+  if (!stored) {
     await sql`DELETE FROM page_validators WHERE source_id = ${sourceId} AND url = ${url}`;
     return;
   }

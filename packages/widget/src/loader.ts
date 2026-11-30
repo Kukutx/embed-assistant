@@ -66,6 +66,7 @@ import {
     pageContext: flag("pageContext", "pageContext", true),
     zIndex: Number(pick("zIndex", "zIndex")) || 2147483000,
     target: pick("target", "target"),
+    strings: globalCfg.strings && typeof globalCfg.strings === "object" ? (globalCfg.strings as Record<string, string>) : undefined,
   };
   const assetBase = script?.src ? script.src.replace(/[^/]*$/, "") : `${options.apiBase}/widget/`;
 
@@ -205,6 +206,7 @@ import {
         if (!app) failed.push(reject);
         withApp((a) => a.search(q, opts?.limit).then(resolve, reject));
       }),
+    showHelp: (o) => withApp((a) => a.showHelp(o)),
     setContext: (ctx) => {
       initial.context = { ...initial.context, ...ctx };
       app?.setContext(ctx);

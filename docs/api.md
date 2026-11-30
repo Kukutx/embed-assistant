@@ -60,7 +60,7 @@ With `features.helpCenter` on, the widget shows Home, Messages and Help tabs at 
 - `GET /v1/help/articles?collection=&cursor=&limit=`: articles by title, in pages (`nextCursor`). With `q=`, the best matches first, each with the passage that matched; searches count in Insights.
 - `GET /v1/help/articles/{id}`: one article as markdown (`content`), with its `url` when it came from a website.
 
-Visitors only see documents they could also get as sources in an answer, so signed-in users with more access groups see more articles.
+Visitors only see documents they could also get as sources in an answer, so signed-in users with more access groups see more articles. In an answer, a source that has no web page of its own (an uploaded file, an article written in the console) opens in the widget's reader. From the page, `EmbedAssistant.showHelp()` opens the Help tab, `showHelp({ query })` a search and `showHelp({ articleId })` one article (a citation's or search result's `documentId`), for "?" links next to your own forms.
 
 ### Search without an answer
 

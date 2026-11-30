@@ -33,6 +33,8 @@ const DeploymentSchema = z.discriminatedUnion("provider", [
     requiresKey: z.boolean().default(true),
     /** The model accepts images. Without it, attached images are replaced by a short note. */
     vision: z.boolean().default(false),
+    /** The model's context window in tokens, when it is small (a local model): long files are cut to fit. */
+    contextTokens: z.number().int().min(1024).optional(),
   }),
   z.object({ id: z.string(), provider: z.literal("builtin-extractive") }),
 ]);
@@ -103,6 +105,7 @@ export function defaultModelsFile(cfg: Config): ModelsFile {
       baseUrl: `${cfg.OLLAMA_BASE_URL.replace(/\/$/, "")}/v1`,
       requiresKey: false,
       vision: cfg.OLLAMA_VISION,
+      contextTokens: cfg.OLLAMA_CONTEXT_TOKENS,
     });
     standard.push("ollama");
     fast.push("ollama");
@@ -198,6 +201,21 @@ export class ModelRegistry {
   /** True when the deployment that would serve the alias first can see images. */
   supportsVision(alias: string): boolean {
     return this.firstAvailable(alias)?.vision === true;
+  }
+
+  /**
+   * The smallest context window among the deployments that may serve the alias (the first
+   * one, or a failover after it), when the operator set one: a request sized for it fits all.
+   */
+  contextTokens(alias: string): number | null {
+    const ids = this.file.aliases[alias] ?? this.file.aliases.standard ?? [];
+    let min: number | null = null;
+    for (const id of ids) {
+      const d = this.deployments.get(id);
+      if (!d?.available() || d.provider === "builtin" || !d.contextTokens) continue;
+      min = min === null ? d.contextTokens : Math.min(min, d.contextTokens);
+    }
+    return min;
   }
 
   /**
@@ -318,6 +336,7 @@ function buildDeployment(d: ModelsFile["deployments"][number]): ChatModel {
         apiKey: d.apiKey || undefined,
         requiresKey: d.requiresKey,
         vision: d.vision,
+        contextTokens: d.contextTokens,
       });
     case "builtin-extractive":
       return new ExtractiveChat(d.id);

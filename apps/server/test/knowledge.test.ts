@@ -14,7 +14,7 @@ import { createTenant, insertAdminKey } from "../src/db/store.js";
 import { createApp } from "../src/http/app.js";
 import type { Services } from "../src/http/env.js";
 import { crawlScope, inScope, normalizeUrl, parseRobots, robotsAllows } from "../src/knowledge/crawl.js";
-import { detectKind, extractDocument, parseLlmsTxt } from "../src/knowledge/extract.js";
+import { detectKind, DocumentReadError, extractDocument, parseLlmsTxt } from "../src/knowledge/extract.js";
 import { embedStaleChunks, ingestSource, scheduleDueSyncs, upsertDocument } from "../src/knowledge/ingest.js";
 import { retrieve } from "../src/knowledge/retrieve.js";
 import { extractPage, kickerAfterHeading } from "../src/knowledge/html.js";
@@ -49,6 +49,27 @@ describe("document extraction", () => {
     const dated = await extractDocument(Buffer.from("---\ntitle: News\ndate: 2026-11-20\nlastmod: 2026-11-25T08:00:00Z\n---\nBody"), { contentType: "text/markdown", name: "n.md" });
     expect(dated).toMatchObject({ published: "2026-11-20", modified: "2026-11-25T08:00:00Z" });
     await expect(extractDocument(Buffer.from([0, 1, 2, 255]), { contentType: "image/png", name: "a.png" })).rejects.toThrow(/unsupported/);
+    // Knowledge is never stored in part: a PDF over the page cap is refused, not cut.
+    const limits = { maxPages: 1, timeoutMs: 20_000, maxUnpackedBytes: 1, partial: false };
+    await expect(extractDocument(fixture("returns.pdf"), { contentType: "application/pdf", name: "returns.pdf", limits })).rejects.toThrow(/2 pages, more than the 1/);
+    // A failed read of a supported file is a failure (a crawl keeps the copy stored before), not a skippable type.
+    await expect(extractDocument(fixture("returns.pdf"), { contentType: "application/pdf", name: "returns.pdf", limits })).rejects.toBeInstanceOf(DocumentReadError);
+    await expect(extractDocument(Buffer.from("%PDF-1.7 broken"), { contentType: "application/pdf", name: "broken.pdf" })).rejects.toBeInstanceOf(DocumentReadError);
+    expect((await extractDocument(fixture("returns.pdf"), { contentType: "application/pdf", name: "returns.pdf", limits: { ...limits, partial: true } })).truncated).toBe(true);
+  });
+
+  it("reads text in the encoding it was written in", async () => {
+    const read = async (bytes: Buffer, contentType: string, name: string) => (await extractDocument(bytes, { contentType, name })).text;
+    // A spreadsheet's CSV export in Windows-1252, with no charset anywhere.
+    expect(await read(Buffer.from([0x43, 0x69, 0x74, 0x74, 0xe0, 0x3b, 0x80, 0x0a, 0x4e, 0xe4, 0x63, 0x68, 0x73, 0x74, 0x65]), "", "export.csv")).toBe("Città;€\nNächste");
+    // UTF-16 text with a byte order mark.
+    expect(await read(Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from("Prénom, 名前", "utf16le")]), "", "names.txt")).toBe("Prénom, 名前");
+    // A page that declares GBK in a meta tag (common on older Chinese sites).
+    const gbk = Buffer.concat([Buffer.from('<html><head><meta charset="gbk"><title>t</title></head><body><main><p>'), Buffer.from([0xc4, 0xe3, 0xba, 0xc3]), Buffer.from("</p></main></body></html>")]);
+    expect(await read(gbk, "text/html", "page.html")).toContain("你好");
+    // Declared Latin-1 but really UTF-8 (a frequent server misconfiguration): the bytes win.
+    expect(await read(Buffer.from("Perché sì"), "text/plain; charset=ISO-8859-1", "a.txt")).toBe("Perché sì");
+    expect(await read(Buffer.from([0x63, 0x61, 0x66, 0xe9]), "text/plain; charset=iso-8859-1", "b.txt")).toBe("café");
   });
 
   it("reads rerank responses in their common shapes", () => {
@@ -110,6 +131,10 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
 
   let fullDeep = 0;
   let notModified = 0;
+  /** What /help/after-hidden answers instead of its page (a status code), when set. */
+  let afterHiddenStatus: number | null = null;
+  /** /moved/old.pdf and /moved/alias fail (500) when set. */
+  let movedFail = false;
   /** Runs before /help/faq answers (to act while a sync is under way). */
   let beforeFaq: (() => Promise<unknown>) | null = null;
   const admin = async (method: string, path: string, body?: unknown, status?: number) => {
@@ -158,8 +183,18 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
         return page("Deep page", "<p>Tracking numbers arrive by email once the parcel leaves.</p>");
       }
       if (rq.url === "/help/hidden") return page("Hidden", "<p>This page asks search engines not to index it at all.</p><a href=\"/help/after-hidden\">next</a>", '<meta name="robots" content="noindex">');
+      if (rq.url === "/help/after-hidden" && afterHiddenStatus) return void rs.writeHead(afterHiddenStatus).end("unavailable");
       if (rq.url === "/help/after-hidden") return page("After hidden", "<p>Reached through a noindex page, which still passes on its links.</p>");
       if (rq.url?.startsWith("/help/") || rq.url?.startsWith("/blog/")) return page("Should not be crawled", "<p>This page is out of scope or disallowed for crawlers.</p>");
+      if (rq.url === "/moved/llms.txt")
+        return send("text/plain", `# Moved\n\n- [Old](/moved/old.pdf)\n- [Alias](/moved/alias)\n${Array.from({ length: 8 }, (_, i) => `- [P${i}](/moved/p${i}.md)`).join("\n")}\n`);
+      if ((rq.url === "/moved/old.pdf" || rq.url === "/moved/alias") && movedFail) return void rs.writeHead(500).end("down");
+      if (rq.url === "/moved/old.pdf") return void rs.writeHead(301, { location: "/moved/new.pdf" }).end();
+      if (rq.url === "/moved/new.pdf") return send("application/pdf", fixture("returns.pdf"));
+      if (rq.url === "/moved/alias")
+        return send("text/html", `<!doctype html><html><head><title>Canonical page</title><link rel="canonical" href="${base}/moved/canonical"></head><body><main><h1>Canonical page</h1><p>Stored under its canonical address, not the one it was read from.</p></main></body></html>`);
+      const moved = /^\/moved\/p(\d)\.md$/.exec(rq.url ?? "");
+      if (moved) return send("text/markdown", `# Page ${moved[1]}\n\nOne of several plain pages, there so the crawl prunes.`);
       if (rq.url === "/setup.md") return send("text/markdown", "# Setup guide\n\nInstall the agent with one command and restart.");
       if (rq.url === "/returns.pdf") return send("application/pdf", fixture("returns.pdf"));
       rs.writeHead(404).end();
@@ -290,6 +325,21 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
     expect(titles).toEqual(["Returns guide", "Setup guide"]);
   });
 
+  it("keeps the document of a failed page stored under another address (a redirect, a canonical url)", async () => {
+    const src = await admin("POST", "/sources", { name: "moved", type: "sitemap", url: `${base}/moved/llms.txt` }, 201);
+    await ingestSource(s.ingest, tenantId, src.id);
+    const titles = async () => (await admin("GET", `/sources/${src.id}/documents`)).map((d: { title: string }) => d.title).sort();
+    const before = await titles();
+    expect(before).toEqual(expect.arrayContaining(["Canonical page", "Returns guide"]));
+    expect(before).toHaveLength(10);
+    // Both now fail (2 of 10, so the crawl still prunes): what they stored elsewhere stays.
+    movedFail = true;
+    await ingestSource(s.ingest, tenantId, src.id);
+    expect(await admin("GET", `/sources/${src.id}`)).toMatchObject({ status: "succeeded", lastError: "2 page(s) failed" });
+    expect(await titles()).toEqual(before);
+    movedFail = false;
+  });
+
   it("crawls a website by following links in scope", async () => {
     const src = await admin("POST", "/sources", { name: "Help site", type: "website", url: `${base}/help/` }, 201);
     expect(src.type).toBe("website");
@@ -374,6 +424,16 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
     await sql`DELETE FROM source_sync_leases WHERE source_id = ${src.id}`;
     await ingestSource(s.ingest, tenantId, src.id);
     expect((await admin("GET", `/sources/${src.id}`)).status).toBe("succeeded");
+    // A page that fails this time keeps the document it stored before, even when the crawl prunes...
+    afterHiddenStatus = 500;
+    await ingestSource(s.ingest, tenantId, src.id);
+    expect(await admin("GET", `/sources/${src.id}`)).toMatchObject({ status: "succeeded", lastError: "1 page(s) failed" });
+    expect((await admin("GET", `/sources/${src.id}/documents`)).map((d: { title: string }) => d.title)).toContain("After hidden");
+    // ...while a page that is gone loses it.
+    afterHiddenStatus = 404;
+    await ingestSource(s.ingest, tenantId, src.id);
+    expect((await admin("GET", `/sources/${src.id}/documents`)).map((d: { title: string }) => d.title)).not.toContain("After hidden");
+    afterHiddenStatus = null;
   });
 
   it("embeds unchanged documents again when an embedding model is added or changed", async () => {

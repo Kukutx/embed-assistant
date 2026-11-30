@@ -105,6 +105,11 @@ describe.skipIf(!DB)("help center (postgres)", () => {
     const token = await session();
     await json(req("GET", "/v1/help/collections", { token }), 404);
     await json(req("GET", "/v1/help/collections"), 401);
+    // Called from the host page's origin, like the rest of the widget API.
+    const pre = await app.request("/v1/help/articles", { method: "OPTIONS", headers: { origin: ORIGIN, "access-control-request-method": "GET", "access-control-request-headers": "authorization" } });
+    expect(pre.status).toBeLessThan(300);
+    expect(pre.headers.get("access-control-allow-origin")).toBeTruthy();
+    expect((await req("GET", "/v1/help/collections", { token })).headers.get("access-control-allow-origin")).toBeTruthy();
   });
 
   it("lists, searches and reads only what the visitor may read", async () => {
@@ -134,15 +139,25 @@ describe.skipIf(!DB)("help center (postgres)", () => {
     expect(found.items[0]).toMatchObject({ title: "Getting started", collectionId: guides });
     const hidden = await json(req("GET", `/v1/help/articles?q=${encodeURIComponent("salary bands")}`, { token }));
     expect(hidden.items.map((a: { title: string }) => a.title)).not.toContain("Salary bands");
-    const [{ n }] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM searches`;
-    expect(n).toBe(2);
+    // Searches are logged without holding up the answer, so the rows can land a moment later.
+    await expect.poll(async () => (await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM searches`)[0]!.n).toBe(2);
 
     // Reading: the article as markdown.
     const id = inGuides.items[1].id;
-    const art = await json(req("GET", `/v1/help/articles/${id}`, { token }));
+    const res = await req("GET", `/v1/help/articles/${id}`, { token });
+    // What a visitor may read depends on who they are, so nothing is cached.
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    const art = await json(res);
     expect(art.content).toBe("Create an account with your work email.\n\n## Invite your team\n\nOpen Settings and choose Invite.");
     const [salary] = await sql<{ id: string }[]>`SELECT id FROM documents WHERE external_id = 'salary'`;
     await json(req("GET", `/v1/help/articles/${salary!.id}`, { token }), 404);
     await json(req("GET", "/v1/help/articles/doc_nope", { token }), 404);
+
+    // A part the visitor may not read never shows up, not even as the preview.
+    await sql`UPDATE chunks SET access = '{staff}' WHERE document_id = ${id} AND ord = (SELECT min(ord) FROM chunks WHERE document_id = ${id})`;
+    const after = await json(req("GET", `/v1/help/articles?collection=${guides}`, { token }));
+    const row = after.items.find((a: { id: string }) => a.id === id);
+    expect(row.snippet).not.toContain("work email");
+    expect((await json(req("GET", `/v1/help/articles/${id}`, { token }))).content).not.toContain("work email");
   });
 });
