@@ -8,8 +8,6 @@
 # When an executable ./after-upgrade.sh exists (your own checks, such as an evaluation run), it runs
 # last and a failure there fails the upgrade (the new version stays: it is running and ready).
 set -euo pipefail
-# Temporary copies of .env hold secrets: only the owner may read them.
-umask 077
 cd "$(dirname "$0")"
 v=${1:-latest}
 if [[ $v != latest && ! $v =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
@@ -32,7 +30,8 @@ setversion() {
 }
 # Put the version line back exactly as it was (quotes and comments included), or remove it if there was none.
 restoreversion() {
-  awk -v line="$1" '/^EMBED_ASSISTANT_VERSION=/ { if (line != "" && !done) print line; done = 1; next } { print } END { if (line != "" && !done) print line }' .env >.env.restore
+  # The copy holds the secrets in .env: only the owner may read it (umask in a subshell, so after-upgrade.sh keeps yours).
+  (umask 077 && awk -v line="$1" '/^EMBED_ASSISTANT_VERSION=/ { if (line != "" && !done) print line; done = 1; next } { print } END { if (line != "" && !done) print line }' .env >.env.restore)
   # A rename replaces .env in one step: an interruption leaves the old file or the new one, never half of it.
   mv -f .env.restore .env
 }
