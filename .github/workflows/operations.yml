@@ -1,0 +1,47 @@
+name: Operations
+
+# Everyday server tasks from GitHub, with no machine of yours in between ("Run workflow"):
+#   status  version and health, containers, memory, disk, latest backups (status.sh)
+#   backup  a database backup now (backup.sh)
+# Uses the same host, user and key as the Deploy workflow; the key's authorized_keys line must list
+# <action>-status and <action>-backup. See deploy/ssh-deploy.
+on:
+  workflow_dispatch:
+    inputs:
+      task:
+        description: Task
+        type: choice
+        options: [status, backup]
+        default: status
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  run:
+    if: vars.DEPLOY_HOST != '' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: ${{ inputs.task }}
+        env:
+          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ vars.DEPLOY_KNOWN_HOSTS }}
+          HOST: ${{ vars.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ vars.DEPLOY_USER || 'deploy' }}
+          ACTION: ${{ vars.DEPLOY_ACTION || 'embed-assistant' }}
+          TASK: ${{ inputs.task }}
+        run: |
+          case "$TASK" in status|backup) ;; *) echo "::error::unknown task: $TASK"; exit 1 ;; esac
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o BatchMode=yes -o ServerAliveInterval=30 \
+            "$DEPLOY_USER@$HOST" "$ACTION-$TASK"
+      - if: always()
+        run: rm -f ~/.ssh/deploy_key

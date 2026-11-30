@@ -611,5 +611,13 @@
 "Home, Messages and Help tabs at the bottom of the panel. Help lists the knowledge as articles visitors can browse, search and read.": "面板底部显示“首页”“消息”“帮助”三个标签。“帮助”把知识库列成文章，访客可以浏览、搜索和阅读。",
 "Download {0}": "下载 {0}",
 "File": "文件",
-"file unavailable": "文件不可用"
+"file unavailable": "文件不可用",
+"Activity": "动态",
+"Build": "配置",
+"Deploy": "发布",
+"Administration": "管理",
+"Menu": "菜单",
+"Light": "浅色",
+"Dark": "深色",
+"Follow the system": "跟随系统"
 }
