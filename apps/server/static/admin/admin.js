@@ -1350,6 +1350,8 @@ async function answersDialog(s) {
   dlg.addEventListener("close", () => route());
   let items = [];
   let editing = null;
+  // Counts the drafts opened in the editor, so a save that ends late only touches the draft it saved.
+  let session = 0;
   const f = {
     question: h("textarea", { required: true, rows: 2, maxlength: 2000, placeholder: tx("How do I reset my password?") }),
     answer: h("textarea", { required: true, rows: 6, maxlength: 20000, placeholder: tx("The answer, as the assistant should give it. Markdown is fine.") }),
@@ -1360,6 +1362,7 @@ async function answersDialog(s) {
   const formTitle = h("h2", { style: "margin-top:20px", text: tx("Add an answer") });
   const edit = (a) => {
     editing = a;
+    session += 1;
     f.question.value = a?.question ?? "";
     f.answer.value = a?.answer ?? "";
     formTitle.textContent = a ? tx("Edit answer") : tx("Add an answer");
@@ -1471,12 +1474,13 @@ async function answersDialog(s) {
           e.preventDefault();
           save.disabled = true;
           const target = editing;
+          const opened = session;
           const sent = { question: f.question.value, answer: f.answer.value };
           try {
             const saved = await api("PUT", `/sources/${s.id}/answers`, { ...(target ? { id: target.id } : {}), ...sent });
             // Clear the editor only if it still holds what was saved: another answer may be open now, or this one edited further.
-            if (editing === target && f.question.value === sent.question && f.answer.value === sent.answer) edit(null);
-            else if (!target && editing === null) {
+            if (session === opened && f.question.value === sent.question && f.answer.value === sent.answer) edit(null);
+            else if (!target && session === opened) {
               // A new answer's draft changed during the save: keep the text, and save further changes to that answer.
               editing = saved;
               formTitle.textContent = tx("Edit answer");
