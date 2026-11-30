@@ -792,6 +792,8 @@ function previewPane(config) {
     const pending = turn(tx("Assistant"), "ai", h("div", { class: "body muted", text: tx("Thinking…") }));
     try {
       const r = await api("POST", "/assistants/preview", { ...config(), question, history });
+      const answer = await answerBody(r.answer || "…");
+      // Checked after every wait: a reset during either drops this answer.
       if (started !== generation) return;
       const notes = [];
       if (r.guardrail) notes.push(h("span", { class: "badge warn", text: tx("Refused by a guardrail: {0}", r.guardrail.kind) }));
@@ -801,7 +803,7 @@ function previewPane(config) {
       // replaceChildren would print a null as text: keep only the parts there are.
       pending.replaceChildren(...[
         h("div", { class: "who", text: tx("Assistant") }),
-        await answerBody(r.answer || "…"),
+        answer,
         r.citations.length
           ? h("ol", { class: "pv-cites small" }, r.citations.map((c) => h("li", { value: c.index }, c.url ? h("a", { href: c.url, target: "_blank", rel: "noopener", text: c.title }) : c.title, c.verified ? h("span", { class: "badge ok", text: tx("verified") }) : null)))
           : null,
