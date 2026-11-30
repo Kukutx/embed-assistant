@@ -43,6 +43,8 @@ const EnvSchema = z.object({
   OLLAMA_MODEL: z.string().default("llama3.2"),
   /** Set when OLLAMA_MODEL is a vision model (e.g. llama3.2-vision, qwen2.5vl). */
   OLLAMA_VISION: bool.default(false),
+  /** The context length the Ollama server runs the model with (its num_ctx), so long files are cut to fit. */
+  OLLAMA_CONTEXT_TOKENS: z.coerce.number().int().min(1024).default(8192),
   /** OpenAI-compatible embeddings endpoint (OpenAI, Ollama, vLLM...). Optional. */
   EMBEDDINGS_BASE_URL: z.string().url().optional(),
   EMBEDDINGS_API_KEY: z.string().optional(),

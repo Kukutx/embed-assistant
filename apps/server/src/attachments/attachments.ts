@@ -2,6 +2,7 @@ import type { Attachment } from "@embed-assistant/protocol";
 import { ATTACHMENTS_PER_MESSAGE } from "@embed-assistant/protocol";
 import type { Sql } from "../db/pool.js";
 import { detectKind, extractDocument, UnsupportedDocumentError } from "../knowledge/extract.js";
+import type { ParseLimits } from "../knowledge/parse.js";
 import { badRequest } from "../lib/errors.js";
 import { newId } from "../lib/ids.js";
 import type { ImageInput } from "../models/types.js";
@@ -16,34 +17,10 @@ export const MAX_PENDING_PER_CONVERSATION = 12;
 /** Text kept from one file (about 15k tokens); the rest is cut, and the model is told so. */
 export const FILE_TEXT_MAX_CHARS = 60_000;
 
-/** A Word file's content once unpacked; beyond this it is refused before it is opened (zip bombs). */
-export const DOCX_MAX_UNPACKED_BYTES = 64 * 1024 * 1024;
+/** How much of a visitor's file is read: a few hundred pages is far more than fits in the text kept anyway. */
+export const FILE_PARSE_LIMITS: ParseLimits = { maxPages: 300, timeoutMs: 30_000, maxUnpackedBytes: 64 * 1024 * 1024 };
 
 export const isImage = (mediaType: string) => mediaType.startsWith("image/");
-
-/**
- * Total unpacked size a ZIP file declares in its central directory, or null when the
- * directory cannot be read (or uses ZIP64, which no normal Word file needs).
- */
-export function zipUnpackedSize(b: Buffer): number | null {
-  // The end-of-central-directory record sits in the last 22 bytes plus an optional comment of up to 64 KiB.
-  for (let i = b.length - 22; i >= Math.max(0, b.length - 22 - 0xffff); i--) {
-    if (b.readUInt32LE(i) !== 0x06054b50) continue;
-    const count = b.readUInt16LE(i + 10);
-    let at = b.readUInt32LE(i + 16);
-    if (count === 0xffff || at === 0xffffffff) return null;
-    let total = 0;
-    for (let n = 0; n < count; n++) {
-      if (at + 46 > b.length || b.readUInt32LE(at) !== 0x02014b50) return null;
-      const size = b.readUInt32LE(at + 24);
-      if (size === 0xffffffff) return null;
-      total += size;
-      at += 46 + b.readUInt16LE(at + 28) + b.readUInt16LE(at + 30) + b.readUInt16LE(at + 32);
-    }
-    return total;
-  }
-  return null;
-}
 
 /**
  * The image type from the file's first bytes. The declared Content-Type is
@@ -85,20 +62,19 @@ export async function readFileText(
               : "text/plain"
             : null;
   if (!mediaType) throw badRequest("unsupported file: use PDF, Word (.docx), text, Markdown or CSV, or an image");
-  if (kind === "docx") {
-    const unpacked = zipUnpackedSize(bytes);
-    if (unpacked === null || unpacked > DOCX_MAX_UNPACKED_BYTES) throw badRequest("the Word file could not be read (it is damaged or too large once unpacked)");
-  }
   let text: string;
+  let partial = false;
   try {
-    text = (await extractDocument(bytes, { contentType: mediaType, name: name || "file" })).text.trim();
+    const doc = await extractDocument(bytes, { contentType: mediaType, name: name || "file", limits: FILE_PARSE_LIMITS });
+    text = doc.text.trim();
+    partial = doc.truncated === true;
   } catch (err) {
     if (err instanceof UnsupportedDocumentError) throw badRequest(err.message);
     throw badRequest("the file could not be read (it may be damaged or password-protected)");
   }
   if (!text) throw badRequest("the file has no text to read");
-  const truncated = text.length > FILE_TEXT_MAX_CHARS;
-  return { mediaType, text: truncated ? text.slice(0, FILE_TEXT_MAX_CHARS) : text, truncated };
+  const truncated = partial || text.length > FILE_TEXT_MAX_CHARS;
+  return { mediaType, text: text.slice(0, FILE_TEXT_MAX_CHARS), truncated };
 }
 
 /** A display name without paths or control characters. */

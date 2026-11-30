@@ -26,6 +26,7 @@ All settings are environment variables (a `.env` file works with Docker Compose 
 | `OPENAI_VISION` | `true`: the model accepts images (set `false` for a text-only model behind `OPENAI_BASE_URL`) |
 | `OLLAMA_BASE_URL`, `OLLAMA_MODEL` | `llama3.2` |
 | `OLLAMA_VISION` | `false`: set `true` when `OLLAMA_MODEL` is a vision model (e.g. `llama3.2-vision`, `qwen2.5vl`) |
+| `OLLAMA_CONTEXT_TOKENS` | `8192`: the context length Ollama runs the model with (its `num_ctx`); text from visitors' files is cut to fit |
 | `EMBEDDINGS_BASE_URL`, `EMBEDDINGS_API_KEY`, `EMBEDDINGS_MODEL` | (optional, any OpenAI-compatible `/embeddings`). Stored passages without a vector from this model are embedded in the background |
 | `EMBEDDINGS_BATCH_SIZE` | `64`: texts per embeddings request; lower it (e.g. `8`) for a model on a small CPU-only server |
 | `RERANK_BASE_URL`, `RERANK_API_KEY`, `RERANK_MODEL` | (optional, any `POST /rerank` endpoint in the Cohere shape: Cohere, Jina, vLLM, Infinity...) |
@@ -43,7 +44,7 @@ Without `MODELS_CONFIG`, these aliases are generated from whatever is configured
 {
   "deployments": [
     { "id": "claude", "provider": "anthropic", "model": "claude-opus-5-5", "apiKey": "${ANTHROPIC_API_KEY}", "effort": "low" },
-    { "id": "vllm", "provider": "openai-compatible", "model": "qwen3-vl", "baseUrl": "http://vllm:8000/v1", "requiresKey": false, "vision": true },
+    { "id": "vllm", "provider": "openai-compatible", "model": "qwen3-vl", "baseUrl": "http://vllm:8000/v1", "requiresKey": false, "vision": true, "contextTokens": 32768 },
     { "id": "extractive", "provider": "builtin-extractive" }
   ],
   "aliases": { "standard": ["claude", "vllm", "extractive"] },
@@ -52,7 +53,7 @@ Without `MODELS_CONFIG`, these aliases are generated from whatever is configured
 }
 ```
 
-- Providers: `anthropic` (official SDK; `effort`, `baseUrl` optional), `openai-compatible` (`/chat/completions` streaming; `vision: true` when the model accepts images), `builtin-extractive` (no model, quotes sources).
+- Providers: `anthropic` (official SDK; `effort`, `baseUrl` optional), `openai-compatible` (`/chat/completions` streaming; `vision: true` when the model accepts images; `contextTokens` for a model with a small context window, so file text sent with questions is cut to about a third of it), `builtin-extractive` (no model, quotes sources).
 - With widget `features.attachments`, files (PDF, Word, text) are offered whenever the assistant uses a language model (not the built-in extractive mode), since the model gets their text. Images are offered only when the alias's first available deployment can see images. Claude models always can. If a failover lands on a text-only deployment, the images are replaced by a note so the model asks the visitor to describe them instead of guessing.
 - A deployment without credentials is skipped. A failure *before the first token* moves to the next deployment; after text has streamed the run fails rather than mixing two answers.
 - A reranker is optional. When set, the best 20 fused search results are reordered by it before the top ones go to the model (`{model, query, documents, top_n}` in, `{results: [{index, relevance_score}]}` out). If it fails or takes more than 3 seconds, the fused order is used. It helps most with many similar documents; measure it with an evaluation before and after.

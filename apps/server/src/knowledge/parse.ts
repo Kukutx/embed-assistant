@@ -1,0 +1,180 @@
+/**
+ * PDF and Word parsing, kept away from the server's own event loop and memory: each
+ * file is read in a short-lived worker thread with a time limit, a heap limit and a
+ * page cap, a few at a time. A hostile or broken file (a PDF that never finishes, a
+ * Word file that unpacks to gigabytes) costs one worker, never the server.
+ */
+import { createRequire } from "node:module";
+import { pathToFileURL } from "node:url";
+import { inflateRawSync } from "node:zlib";
+import { Worker } from "node:worker_threads";
+
+export interface ParseLimits {
+  /** Pages read from a PDF; later pages are left out and the result says so. */
+  maxPages: number;
+  /** Wall-clock time for one file. */
+  timeoutMs: number;
+  /** Bytes a Word file may unpack to (measured, not taken from the file's own claims). */
+  maxUnpackedBytes: number;
+}
+
+/** Knowledge files: large manuals are normal. */
+export const KNOWLEDGE_LIMITS: ParseLimits = { maxPages: 5000, timeoutMs: 180_000, maxUnpackedBytes: 512 * 1024 * 1024 };
+
+export type ParseResult =
+  | { kind: "pdf"; pages: string[]; totalPages: number; title: string | null }
+  | { kind: "docx"; html: string };
+
+export class ParseError extends Error {
+  constructor(
+    message: string,
+    /** The file is the problem (damaged, too large, too slow), not the server. */
+    readonly badFile: boolean,
+    /** What the parser said, for logs. */
+    readonly detail?: string,
+  ) {
+    super(message);
+  }
+}
+
+/**
+ * The real unpacked size of a ZIP file (a .docx), inflating each entry with a hard cap
+ * so the measurement itself cannot be bombed. Returns `limit + 1` once the content goes
+ * past `limit`, and null when the archive cannot be read.
+ */
+export function zipInflatedSize(b: Buffer, limit: number): number | null {
+  // The end-of-central-directory record sits in the last 22 bytes plus an optional comment of up to 64 KiB.
+  for (let i = b.length - 22; i >= Math.max(0, b.length - 22 - 0xffff); i--) {
+    if (b.readUInt32LE(i) !== 0x06054b50) continue;
+    const count = b.readUInt16LE(i + 10);
+    let at = b.readUInt32LE(i + 16);
+    if (count === 0xffff || at === 0xffffffff) return null; // ZIP64: no normal Word file needs it
+    let total = 0;
+    for (let n = 0; n < count; n++) {
+      if (at + 46 > b.length || b.readUInt32LE(at) !== 0x02014b50) return null;
+      const method = b.readUInt16LE(at + 10);
+      const compressed = b.readUInt32LE(at + 20);
+      const local = b.readUInt32LE(at + 42);
+      at += 46 + b.readUInt16LE(at + 28) + b.readUInt16LE(at + 30) + b.readUInt16LE(at + 32);
+      if (local + 30 > b.length || b.readUInt32LE(local) !== 0x04034b50) return null;
+      const start = local + 30 + b.readUInt16LE(local + 26) + b.readUInt16LE(local + 28);
+      if (start + compressed > b.length) return null;
+      const left = limit - total;
+      if (method === 0) {
+        total += compressed;
+      } else if (method === 8) {
+        try {
+          total += inflateRawSync(b.subarray(start, start + compressed), { maxOutputLength: left + 1 }).length;
+        } catch (err) {
+          if ((err as { code?: string }).code === "ERR_BUFFER_TOO_LARGE") return limit + 1;
+          return null;
+        }
+      } else {
+        return null;
+      }
+      if (total > limit) return limit + 1;
+    }
+    return total;
+  }
+  return null;
+}
+
+// Runs inside the worker (plain JavaScript: it is evaluated, not compiled). Only dynamic
+// imports, so it runs the same whether the worker treats it as a script or a module.
+const WORKER = `
+import("node:worker_threads").then(async ({ parentPort, workerData: w }) => {
+  try {
+    if (w.kind === "pdf") {
+      const { getDocumentProxy, getMeta } = await import(w.unpdf);
+      const pdf = await getDocumentProxy(new Uint8Array(w.bytes));
+      const n = Math.min(pdf.numPages, w.maxPages);
+      const pages = [];
+      for (let i = 1; i <= n; i++) {
+        const page = await pdf.getPage(i);
+        const content = await page.getTextContent();
+        pages.push(content.items.filter((x) => x.str != null).map((x) => x.str + (x.hasEOL ? "\\n" : "")).join(""));
+        page.cleanup();
+      }
+      const meta = await getMeta(pdf).catch(() => null);
+      const title = typeof meta?.info?.Title === "string" ? meta.info.Title : null;
+      parentPort.postMessage({ ok: true, result: { kind: "pdf", pages, totalPages: pdf.numPages, title } });
+    } else {
+      const mammoth = (await import(w.mammoth)).default;
+      const { value } = await mammoth.convertToHtml({ buffer: Buffer.from(w.bytes) });
+      parentPort.postMessage({ ok: true, result: { kind: "docx", html: value } });
+    }
+  } catch (err) {
+    parentPort.postMessage({ ok: false, message: String((err && err.message) || err) });
+  }
+});
+`;
+
+const req = createRequire(import.meta.url);
+let modules: { unpdf: string; mammoth: string } | null = null;
+const resolveModules = () => (modules ??= { unpdf: pathToFileURL(req.resolve("unpdf")).href, mammoth: pathToFileURL(req.resolve("mammoth")).href });
+
+/** Files parsed at once; the rest wait their turn. */
+const CONCURRENCY = 2;
+let running = 0;
+const waiting: (() => void)[] = [];
+async function slot<T>(fn: () => Promise<T>): Promise<T> {
+  if (running >= CONCURRENCY) await new Promise<void>((r) => waiting.push(r));
+  running++;
+  try {
+    return await fn();
+  } finally {
+    running--;
+    waiting.shift()?.();
+  }
+}
+
+/** Parse a PDF or Word file in a worker thread, within the limits. */
+export function parseInWorker(kind: "pdf" | "docx", bytes: Buffer, limits: ParseLimits): Promise<ParseResult> {
+  if (kind === "docx") {
+    const size = zipInflatedSize(bytes, limits.maxUnpackedBytes);
+    if (size === null) return Promise.reject(new ParseError("the Word file is damaged", true));
+    if (size > limits.maxUnpackedBytes) return Promise.reject(new ParseError("the Word file is too large once unpacked", true));
+  }
+  return slot(
+    () =>
+      new Promise<ParseResult>((resolve, reject) => {
+        // A copy, so the caller's buffer stays usable after the transfer.
+        const copy = new Uint8Array(bytes).buffer;
+        const worker = new Worker(WORKER, {
+          eval: true,
+          workerData: { kind, bytes: copy, maxPages: limits.maxPages, ...resolveModules() },
+          transferList: [copy],
+          resourceLimits: { maxOldGenerationSizeMb: 512, maxYoungGenerationSizeMb: 64 },
+          stdout: true,
+          stderr: true,
+        });
+        // pdf.js prints font warnings; they are not the server's log.
+        worker.stdout.resume();
+        worker.stderr.resume();
+        let done = false;
+        const finish = (fn: () => void) => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          fn();
+          void worker.terminate();
+        };
+        const timer = setTimeout(() => finish(() => reject(new ParseError("the file took too long to read", true))), limits.timeoutMs);
+        worker.on("message", (m: { ok: true; result: ParseResult } | { ok: false; message: string }) =>
+          finish(() =>
+            m.ok ? resolve(m.result) : reject(new ParseError("the file could not be read (it may be damaged or password-protected)", true, m.message)),
+          ),
+        );
+        worker.on("error", (err: Error & { code?: string }) =>
+          finish(() =>
+            reject(
+              err.code === "ERR_WORKER_OUT_OF_MEMORY"
+                ? new ParseError("the file needs too much memory to read", true)
+                : new ParseError("the file could not be read (it may be damaged or password-protected)", true, err.message),
+            ),
+          ),
+        );
+        worker.on("exit", (code) => finish(() => reject(new ParseError(`the reader stopped (exit ${code})`, false))));
+      }),
+  );
+}

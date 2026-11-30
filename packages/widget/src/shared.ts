@@ -69,6 +69,11 @@ export interface WidgetOptions {
   target?: string | undefined;
   /** Set by the loader when the chat is rendered inline in `target`. */
   inline?: boolean;
+  /**
+   * Your own wording for any of the widget's texts (`EmbedAssistantConfig.strings`), e.g. for a
+   * language the widget does not ship: `{ placeholder: "اكتب سؤالك", send: "إرسال" }` with `locale: "ar"`.
+   */
+  strings?: Record<string, string> | undefined;
 }
 
 /** One search hit: `title` is "Document › Section", `snippet` a short excerpt, `index` the rank (from 1). */
@@ -93,6 +98,11 @@ export interface EmbedAssistantApi {
    * Resolves to the best passages first; only knowledge this visitor may read.
    */
   search(query: string, options?: { limit?: number }): Promise<SearchResult[]>;
+  /**
+   * Open the help center (widgets with `features.helpCenter`): its start, a search, or one
+   * article by id. Without the help center it just opens the chat.
+   */
+  showHelp(options?: { articleId?: string; query?: string }): void;
   /** Extra context sent with every question (merged with page url/title). */
   setContext(ctx: PageContextInput): void;
   /** Recognise the signed-in user: a function returning a JWT signed by your backend (or null to sign out). */
@@ -125,6 +135,7 @@ export interface AppHandle {
   setContext(ctx: PageContextInput): void;
   identify(provider: UserTokenProvider | null): void;
   search(query: string, limit?: number): Promise<SearchResult[]>;
+  showHelp(options?: { articleId?: string; query?: string }): void;
   destroy(): void;
   isOpen(): boolean;
 }

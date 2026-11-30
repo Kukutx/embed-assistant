@@ -252,7 +252,7 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services): void {
         const att = await createAttachment(sql, { tenantId: conv.tenant_id, conversationId: conv.id, mediaType: image, name, data });
         return c.json(att, 201);
       }
-      if (!filesOn(widget, assistant.model_alias)) throw badRequest("unsupported image: use PNG, JPEG, GIF or WebP");
+      if (!filesOn(widget, assistant.model_alias)) throw badRequest("this assistant cannot read files: attach an image (PNG, JPEG, GIF or WebP)");
       if (data.byteLength > ATTACHMENT_FILE_MAX_BYTES) throw badRequest("file larger than 10 MiB");
       const file = await readFileText(data, { name, contentType: c.req.header("content-type") ?? "" });
       const att = await createAttachment(sql, { tenantId: conv.tenant_id, conversationId: conv.id, mediaType: file.mediaType, name: name ?? "file", data, text: file.text, truncated: file.truncated });
@@ -355,6 +355,10 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services): void {
         });
         if (body.attachmentIds?.length) {
           userMessage.attachments = await claimAttachments(tx, { tenantId: conv.tenant_id, conversationId: conv.id, messageId: userMessage.id, ids: body.attachmentIds });
+          // The model may have changed since the upload: never send images it cannot see.
+          if (userMessage.attachments.some((a) => a.mediaType.startsWith("image/")) && !imagesOn(widget, assistant.model_alias)) {
+            throw badRequest("this assistant cannot read images");
+          }
         }
         const runRows = await tx<RunRow[]>`
           INSERT INTO runs (id, tenant_id, conversation_id, widget_id, user_message_id, status, model_alias,

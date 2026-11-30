@@ -1,8 +1,10 @@
 /** Images (for vision models) and files (read as text, any language model) that visitors attach to a question. */
 import { readFileSync } from "node:fs";
+import { deflateRawSync } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { generateAdminKey } from "../src/auth/adminKey.js";
-import { cleanName, sniffImage, zipUnpackedSize } from "../src/attachments/attachments.js";
+import { cleanName, sniffImage } from "../src/attachments/attachments.js";
+import { parseInWorker, zipInflatedSize } from "../src/knowledge/parse.js";
 import { loadConfig } from "../src/config.js";
 import { createSql, type Sql } from "../src/db/pool.js";
 import { migrate } from "../src/db/migrate.js";
@@ -33,17 +35,28 @@ describe("attachments (unit)", () => {
     expect(sniffImage(new Uint8Array())).toBeNull();
   });
 
-  it("reads the unpacked size a Word file declares, to refuse zip bombs before opening them", () => {
+  it("measures what a Word file really unpacks to, so zip bombs are refused before they are opened", async () => {
     const docx = Buffer.from(readFileSync(new URL("./fixtures/shipping.docx", import.meta.url)));
-    const size = zipUnpackedSize(docx);
+    const size = zipInflatedSize(docx, 64 * 1024 * 1024);
     expect(size).toBeGreaterThan(docx.length);
     expect(size).toBeLessThan(1024 * 1024);
-    // A directory entry that claims 4 GiB unpacked.
-    const bomb = Buffer.from(docx);
-    const end = bomb.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
-    bomb.writeUInt32LE(0xfffffff0, bomb.readUInt32LE(end + 16) + 24);
-    expect(zipUnpackedSize(bomb)).toBeGreaterThan(4e9);
-    expect(zipUnpackedSize(Buffer.from("not a zip at all, just text padding......"))).toBeNull();
+    // The archive's own size claims are not trusted: a lying directory changes nothing.
+    const liar = Buffer.from(docx);
+    const end = liar.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+    liar.writeUInt32LE(0xfffffff0, liar.readUInt32LE(end + 16) + 24);
+    expect(zipInflatedSize(liar, 64 * 1024 * 1024)).toBe(size);
+    // A real bomb (50 MiB of zeros in a few KiB) stops at the cap without unpacking it all.
+    expect(zipInflatedSize(zipOf("word/document.xml", Buffer.alloc(50 * 1024 * 1024)), 1024 * 1024)).toBe(1024 * 1024 + 1);
+    expect(zipInflatedSize(Buffer.from("not a zip at all, just text padding......"), 1024)).toBeNull();
+    await expect(parseInWorker("docx", zipOf("word/document.xml", Buffer.alloc(8 * 1024 * 1024)), { maxPages: 10, timeoutMs: 5000, maxUnpackedBytes: 1024 * 1024 })).rejects.toThrow(/too large/);
+  });
+
+  it("reads PDFs in a worker with a time limit and a page cap", async () => {
+    const pdf = Buffer.from(readFileSync(new URL("./fixtures/returns.pdf", import.meta.url)));
+    const r = await parseInWorker("pdf", pdf, { maxPages: 1, timeoutMs: 20_000, maxUnpackedBytes: 1 });
+    expect(r.kind === "pdf" && r.pages.length).toBe(1);
+    await expect(parseInWorker("pdf", pdf, { maxPages: 10, timeoutMs: 1, maxUnpackedBytes: 1 })).rejects.toThrow(/too long/);
+    await expect(parseInWorker("pdf", Buffer.from("%PDF-1.7 broken"), { maxPages: 10, timeoutMs: 20_000, maxUnpackedBytes: 1 })).rejects.toThrow();
   });
 
   it("cleans display names", () => {
@@ -253,7 +266,13 @@ describe.skipIf(!DB)("attachments (postgres)", () => {
   });
 
   it("tells a model without vision that an image was attached", async () => {
+    // An image uploaded while the model could see it is refused once the model cannot.
+    const early = await session("att-visitor-eeeeeeeeeeeeeee2");
+    const earlyConv = await conversation(early);
+    const shot = await json(upload(early, earlyConv, PNG), 201);
     await admin("PATCH", `/assistants/${assistantId}`, { modelAlias: "text-only" }, 200);
+    await json(req("POST", `/v1/conversations/${earlyConv}/runs`, { token: early, body: { content: "What is this?", attachmentIds: [shot.id] } }), 400);
+    expect((await json(req("GET", `/v1/conversations/${earlyConv}/messages`, { token: early }))).items).toHaveLength(0);
     const cfg = await json(req("GET", `/v1/widgets/${widgetId}/config`));
     expect(cfg.features.attachments).toBe(false);
     const token = await session("att-visitor-eeeeeeeeeeeeeeee");
@@ -314,3 +333,32 @@ describe.skipIf(!DB)("attachments (postgres)", () => {
     await admin("PATCH", `/assistants/${assistantId}`, { modelAlias: "standard" }, 200);
   });
 });
+
+/** A one-entry ZIP archive (deflated), enough for the unpacked-size checks. */
+function zipOf(name: string, content: Buffer): Buffer {
+  const data = deflateRawSync(content, { level: 9 });
+  const n = Buffer.from(name);
+  const local = Buffer.alloc(30);
+  local.writeUInt32LE(0x04034b50, 0);
+  local.writeUInt16LE(20, 4);
+  local.writeUInt16LE(8, 8);
+  local.writeUInt32LE(data.length, 18);
+  local.writeUInt32LE(content.length, 22);
+  local.writeUInt16LE(n.length, 26);
+  const central = Buffer.alloc(46);
+  central.writeUInt32LE(0x02014b50, 0);
+  central.writeUInt16LE(20, 6);
+  central.writeUInt16LE(8, 10);
+  central.writeUInt32LE(data.length, 20);
+  central.writeUInt32LE(content.length, 24);
+  central.writeUInt16LE(n.length, 28);
+  central.writeUInt32LE(0, 42);
+  const dirAt = local.length + n.length + data.length;
+  const endRec = Buffer.alloc(22);
+  endRec.writeUInt32LE(0x06054b50, 0);
+  endRec.writeUInt16LE(1, 8);
+  endRec.writeUInt16LE(1, 10);
+  endRec.writeUInt32LE(central.length + n.length, 12);
+  endRec.writeUInt32LE(dirAt, 16);
+  return Buffer.concat([local, n, data, central, n, endRec]);
+}

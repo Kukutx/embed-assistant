@@ -54,11 +54,18 @@ ${PUBLIC.map(pick).join("\n").replace(/^(?=.)/gm, "  ")}
     position?: "bottom-right" | "bottom-left";
     accentColor?: string;
     mode?: "light" | "dark" | "auto";
+    icon?: "chat" | "help" | "support" | "sparkle";
+    iconUrl?: string;
+    launcherLabel?: string;
+    teaser?: string;
+    teaserDelay?: number;
     launcher?: boolean;
     open?: boolean;
     pageContext?: boolean;
     zIndex?: number;
     target?: string;
+    /** Your own wording for any of the widget's texts, by key (e.g. for a language it does not ship). */
+    strings?: Record<string, string>;
   }
   interface Window {
     EmbedAssistant?: EmbedAssistantApi;

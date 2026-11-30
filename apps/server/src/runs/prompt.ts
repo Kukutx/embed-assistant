@@ -81,9 +81,23 @@ const MEMORY_RULE =
   "when they ask you to forget something or a fact changed, call forget with its number (and remember the new fact).";
 
 /** Prevent a document or a stored fact from closing our delimiters. */
-const neutralize = (s: string) => s.replace(/<\/?(sources|source|page_context|memory|user_files|file)\b[^>]*>/gi, "");
+/**
+ * Untrusted text cannot open or close one of the prompt's own blocks. The tag is escaped,
+ * not removed, so text that legitimately shows such a tag (an XML example, say) still reads.
+ */
+const neutralize = (s: string) => s.replace(/<(\/?(?:sources|source|page_context|memory|user_files|file)\b)/gi, "&lt;$1");
 /** Text from the user's files per question (about 20k tokens), the files sent with it first. */
 const FILES_CHAR_BUDGET = 80_000;
+
+/**
+ * How much file text fits in one question: the full budget for large models, about a
+ * third of the context window for a model whose window is known to be small (a token is
+ * about four characters), so sources, history and the answer still fit.
+ */
+export function filesCharBudget(contextTokens: number | null | undefined): number {
+  if (!contextTokens) return FILES_CHAR_BUDGET;
+  return Math.max(2_000, Math.min(FILES_CHAR_BUDGET, Math.floor(contextTokens * 4 * 0.3)));
+}
 
 /** The `<memory>` block: numbered facts, most recent first. */
 export function memoryBlock(facts: string[]): string {
@@ -126,6 +140,8 @@ export function buildUserTurn(
     images?: number | undefined;
     /** Text of the files the user shared in this conversation (newest first). */
     files?: { name: string; text: string; truncated: boolean; current: boolean }[] | undefined;
+    /** Characters of file text that fit (see filesCharBudget). */
+    filesBudget?: number | undefined;
     /** When set, the turn starts with the current date (models do not know it otherwise). */
     now?: { date: Date; timeZone: string } | undefined;
   },
@@ -155,7 +171,7 @@ export function buildUserTurn(
     ].filter(Boolean);
     parts.push(`<page_context>\n${neutralize(lines.join("\n"))}\n</page_context>`);
   }
-  if (p.files?.length) parts.push(filesBlock(p.files));
+  if (p.files?.length) parts.push(filesBlock(p.files, p.filesBudget ?? FILES_CHAR_BUDGET));
   if (p.images) {
     parts.push(
       `(The user attached ${p.images === 1 ? "an image" : `${p.images} images`} to this question, such as a screenshot. ` +
@@ -166,8 +182,8 @@ export function buildUserTurn(
   return parts.join("\n\n");
 }
 
-function filesBlock(files: NonNullable<Parameters<typeof buildUserTurn>[0]["files"]>): string {
-  let left = FILES_CHAR_BUDGET;
+function filesBlock(files: NonNullable<Parameters<typeof buildUserTurn>[0]["files"]>, budget: number): string {
+  let left = budget;
   const body: string[] = [];
   for (const f of [...files.filter((x) => x.current), ...files.filter((x) => !x.current)]) {
     if (left <= 0) break;

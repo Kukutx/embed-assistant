@@ -51,6 +51,20 @@ describe("document extraction", () => {
     await expect(extractDocument(Buffer.from([0, 1, 2, 255]), { contentType: "image/png", name: "a.png" })).rejects.toThrow(/unsupported/);
   });
 
+  it("reads text in the encoding it was written in", async () => {
+    const read = async (bytes: Buffer, contentType: string, name: string) => (await extractDocument(bytes, { contentType, name })).text;
+    // A spreadsheet's CSV export in Windows-1252, with no charset anywhere.
+    expect(await read(Buffer.from([0x43, 0x69, 0x74, 0x74, 0xe0, 0x3b, 0x80, 0x0a, 0x4e, 0xe4, 0x63, 0x68, 0x73, 0x74, 0x65]), "", "export.csv")).toBe("Città;€\nNächste");
+    // UTF-16 text with a byte order mark.
+    expect(await read(Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from("Prénom, 名前", "utf16le")]), "", "names.txt")).toBe("Prénom, 名前");
+    // A page that declares GBK in a meta tag (common on older Chinese sites).
+    const gbk = Buffer.concat([Buffer.from('<html><head><meta charset="gbk"><title>t</title></head><body><main><p>'), Buffer.from([0xc4, 0xe3, 0xba, 0xc3]), Buffer.from("</p></main></body></html>")]);
+    expect(await read(gbk, "text/html", "page.html")).toContain("你好");
+    // Declared Latin-1 but really UTF-8 (a frequent server misconfiguration): the bytes win.
+    expect(await read(Buffer.from("Perché sì"), "text/plain; charset=ISO-8859-1", "a.txt")).toBe("Perché sì");
+    expect(await read(Buffer.from([0x63, 0x61, 0x66, 0xe9]), "text/plain; charset=iso-8859-1", "b.txt")).toBe("café");
+  });
+
   it("reads rerank responses in their common shapes", () => {
     expect(parseRerank({ results: [{ index: 1, relevance_score: 0.2 }, { index: 0, relevance_score: 0.9 }] }, 2)).toEqual([0, 1]);
     expect(parseRerank({ data: [{ index: 2, relevance_score: 0.5 }, { index: 7, relevance_score: 1 }] }, 3)).toEqual([2]);

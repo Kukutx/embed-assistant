@@ -7,6 +7,9 @@ import { ApiError, Client } from "./client.js";
 import { stringsFor, type Strings } from "./i18n.js";
 import { citationNumbers, plainText, renderMarkdown, safeUrl } from "./markdown.js";
 import { ATTACHMENT_FILE_EXTENSIONS, ATTACHMENT_FILE_MAX_BYTES, ATTACHMENT_FILE_TYPES, ATTACHMENT_IMAGE_TYPES, ATTACHMENT_MAX_BYTES, ATTACHMENTS_PER_MESSAGE, contrastText, DEFAULT_ACCENT, lookIcon, renderLauncher, resolveLook, safeImageUrl, type AppHandle, type MountContext, type PageContextInput, type UserTokenProvider } from "./shared.js";
+
+/** Languages written right to left: the panel mirrors for them. */
+const RTL = new Set(["ar", "he", "fa", "ur", "yi", "ps", "ckb", "dv", "sd", "ug"]);
 import { STYLES } from "./styles.js";
 
 // ------------------------------------------------------------------ speech
@@ -213,6 +216,8 @@ class App {
   /** The bottom tab the visitor is in (help center tabs only). */
   private tab: "home" | "messages" | "help" = "home";
   private help: { collections: HelpCollection[] | null; collection: HelpCollection | null; q: string; seq: number } = { collections: null, collection: null, q: "", seq: 0 };
+  /** Where Back leaves an article: the Help tab, or the answer that cited it. */
+  private articleFrom: "help" | "chat" = "help";
   private opened = false;
   private expanded = false;
   private built = false;
@@ -251,10 +256,24 @@ class App {
   constructor(private readonly ctx: MountContext) {
     const o = ctx.options;
     this.client = new Client(o.apiBase, o.widgetId, o.locale ?? navigator.language);
-    ({ t: this.t, lang: this.lang } = stringsFor(o.locale, navigator.language));
+    ({ t: this.t, lang: this.lang } = this.strings(o.locale, navigator.language));
     this.context = { ...ctx.initial.context };
     if (ctx.initial.identify) this.client.setTokenProvider(ctx.initial.identify);
     this.conversationId = this.client.get("conversation");
+  }
+
+  /**
+   * The texts for the first language the widget ships, with the host's own wording on top.
+   * With your own wording for a language it does not ship, that language is the one used.
+   */
+  private strings(...candidates: (string | null | undefined)[]): { t: Strings; lang: string } {
+    const base = stringsFor(...candidates);
+    const own = this.ctx.options.strings;
+    if (!own) return base;
+    const t = { ...base.t };
+    for (const [k, v] of Object.entries(own)) if (k in t && typeof v === "string" && v.trim()) (t as unknown as Record<string, string>)[k] = v.slice(0, 500);
+    const asked = this.ctx.options.locale?.toLowerCase().split(/[-_]/)[0];
+    return { t, lang: asked && /^[a-z]{2,3}$/.test(asked) ? asked : base.lang };
   }
 
   // ---------------------------------------------------------------- public handle
@@ -271,6 +290,16 @@ class App {
     },
     identify: (p) => this.identify(p),
     search: async (q, limit) => (await this.client.search(q, limit)).results,
+    showHelp: (o) => {
+      this.open();
+      void this.ready().then(() => {
+        // Without the help center there is nothing to show beyond the chat itself.
+        if (!this.tabsOn()) return;
+        if (o?.articleId) return void this.showArticle(o.articleId, "help");
+        this.help = { ...this.help, collection: null, q: (o?.query ?? "").trim().slice(0, 500) };
+        void this.showHelp();
+      });
+    },
     destroy: () => {
       this.running?.abort.abort();
       this.recognition?.abort();
@@ -297,7 +326,7 @@ class App {
       .config()
       .then((cfg) => {
         this.cfg = cfg;
-        ({ t: this.t, lang: this.lang } = stringsFor(this.ctx.options.locale, cfg.defaultLocale, navigator.language));
+        ({ t: this.t, lang: this.lang } = this.strings(this.ctx.options.locale, cfg.defaultLocale, navigator.language));
         if (this.built) this.applyConfig();
       })
       .catch((err) => {
@@ -363,7 +392,7 @@ class App {
 
     this.titleText = h("span", { text: "" });
     this.avatar = h("div", { class: "ea-avatar" });
-    this.backBtn = h("button", { class: "ea-icon-btn", type: "button", html: I.back, hidden: true });
+    this.backBtn = h("button", { class: "ea-icon-btn", type: "button", html: I.back, hidden: true, "data-role": "back" });
     this.historyBtn = h("button", { class: "ea-icon-btn", type: "button", html: I.history });
     this.handoffBtn = h("button", { class: "ea-icon-btn", type: "button", html: I.person, hidden: true });
     this.newBtn = h("button", { class: "ea-icon-btn", type: "button", html: I.compose });
@@ -372,7 +401,7 @@ class App {
     closeBtn.dataset.role = "close";
 
     this.body = h("div", { class: "ea-body", role: "log", "aria-live": "off", tabindex: "-1" });
-    this.input = h("textarea", { class: "ea-input", rows: "1", maxlength: "4000" });
+    this.input = h("textarea", { class: "ea-input", rows: "1", maxlength: "4000", dir: "auto" });
     this.sendBtn = h("button", { class: "ea-send", type: "button", html: I.send, disabled: true });
     this.disclaimer = h("p", { class: "ea-disclaimer" });
     this.micBtn = h("button", { class: "ea-icon-btn ea-mic", type: "button", html: I.mic, hidden: true, "aria-pressed": "false" });
@@ -517,6 +546,7 @@ class App {
     this.micBtn.hidden = !(cfg?.features.voice && speechRecognition());
     this.syncAttach();
     this.panel.lang = this.lang;
+    this.panel.dir = RTL.has(this.lang) ? "rtl" : "ltr";
     this.applyTheme();
     this.applyLabels();
     this.chrome();
@@ -594,7 +624,7 @@ class App {
       else this.help.collection = null;
       return void this.showHelp();
     }
-    if (this.view === "article") return void this.showHelp();
+    if (this.view === "article") return void (this.articleFrom === "chat" ? this.showChat() : this.showHelp());
     this.showTab(this.tab);
   }
 
@@ -710,12 +740,13 @@ class App {
   private articleRow(a: HelpArticleSummary): HTMLElement {
     const b = h("button", { class: "ea-help-row", type: "button" }, h("span", { class: "ea-help-row-text" }, h("b", { text: a.title }), a.snippet ? h("span", { class: "ea-help-snippet", text: a.snippet }) : null));
     b.insertAdjacentHTML("beforeend", I.chevron);
-    b.addEventListener("click", () => void this.showArticle(a.id));
+    b.addEventListener("click", () => void this.showArticle(a.id, "help"));
     return b;
   }
 
-  private async showArticle(id: string) {
+  private async showArticle(id: string, from: "help" | "chat") {
     this.view = "article";
+    this.articleFrom = from;
     const seq = ++this.help.seq;
     this.body.replaceChildren(this.loading());
     this.body.scrollTop = 0;
@@ -1097,7 +1128,7 @@ class App {
     wrap.replaceChildren();
     if (vm.role === "user") {
       if (vm.images?.length) wrap.appendChild(this.imageRow(vm.images));
-      wrap.appendChild(h("div", { class: "ea-bubble", text: vm.content }));
+      wrap.appendChild(h("div", { class: "ea-bubble", dir: "auto", text: vm.content }));
       return;
     }
     if (vm.role === "notice") {
@@ -1120,7 +1151,7 @@ class App {
     }
     if (vm.confirm) wrap.appendChild(this.confirmCard(vm));
     const busyTool = vm.tools.some((x) => x.state === "running" || x.state === "waiting");
-    const content = h("div", { class: `ea-content${streaming && vm.content && !vm.phase && !busyTool ? " ea-caret" : ""}` });
+    const content = h("div", { class: `ea-content${streaming && vm.content && !vm.phase && !busyTool ? " ea-caret" : ""}`, dir: "auto" });
     const byIndex = new Map(vm.citations.map((c) => [c.index, c]));
     const shown = citationNumbers(vm.content, streaming ? undefined : new Set(byIndex.keys()));
     if (vm.content) {
@@ -1161,9 +1192,13 @@ class App {
         const when = c.date ? this.formatDate(c.date) : null;
         const inner = [h("b", { text: String(num) }), h("span", { text: c.title }), ...(when ? [h("time", { class: "ea-source-date", datetime: c.date!, text: when })] : [])];
         const href = c.url ? safeUrl(c.url) : null;
-        const item = href
-          ? h("a", { class: "ea-source", href, target: "_blank", rel: "noopener noreferrer", title: c.snippet }, ...inner)
-          : h("div", { class: "ea-source", title: c.snippet }, ...inner);
+        let item: HTMLElement;
+        if (href) item = h("a", { class: "ea-source", href, target: "_blank", rel: "noopener noreferrer", title: c.snippet }, ...inner);
+        else if (this.tabsOn()) {
+          // A source with no web page (an uploaded file, a written article) opens in the help reader.
+          item = h("button", { class: "ea-source", type: "button", title: c.snippet }, ...inner);
+          item.addEventListener("click", () => void this.showArticle(c.documentId, "chat"));
+        } else item = h("div", { class: "ea-source", title: c.snippet }, ...inner);
         item.dataset.index = String(num);
         list.appendChild(item);
       }

@@ -83,6 +83,8 @@ export interface ChatModel {
   readonly model: string;
   /** Accepts images in user turns. The router strips them (with a note) for models that do not. */
   readonly vision?: boolean;
+  /** Context window in tokens, when known to be small; long inputs (files) are cut to fit it. */
+  readonly contextTokens?: number | undefined;
   /** False when credentials are missing; the router skips it. */
   available(): boolean;
   stream(req: ChatRequest): AsyncIterable<ChatChunk>;

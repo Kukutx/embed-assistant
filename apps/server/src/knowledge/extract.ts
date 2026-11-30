@@ -3,7 +3,9 @@
  * Supported: HTML, Markdown, plain text (and CSV/JSON as text), PDF, DOCX.
  * Parsers load lazily so the server starts fast and only pays for what it uses.
  */
+import { bomEncoding, decodeText } from "./decode.js";
 import { extractPage, normalizeDate } from "./html.js";
+import { KNOWLEDGE_LIMITS, type ParseLimits, ParseError, parseInWorker } from "./parse.js";
 
 export interface ExtractedDocument {
   title: string;
@@ -17,6 +19,8 @@ export interface ExtractedDocument {
   /** Dates the document declares (HTML metadata, Markdown front matter), ISO 8601. */
   published?: string | null;
   modified?: string | null;
+  /** A PDF had more pages than the limit: only the first ones were read. */
+  truncated?: boolean;
 }
 
 export type DocumentKind = "html" | "markdown" | "text" | "pdf" | "docx";
@@ -36,6 +40,8 @@ export function detectKind(contentType: string, name: string, bytes: Buffer): Do
   if (ct.startsWith("text/") || ["txt", "csv", "tsv", "json", "yaml", "yml", "rst", "adoc"].includes(ext) || ct === "application/json") {
     return /^\s*<(!doctype html|html)[\s>]/i.test(bytes.subarray(0, 512).toString("utf8")) ? "html" : "text";
   }
+  // UTF-16 text (some spreadsheet and Windows exports) starts with a byte order mark.
+  if (bomEncoding(bytes)?.startsWith("utf-16")) return /^\s*</.test(decodeText(bytes.subarray(0, 4096))) ? "html" : "text";
   // Unknown types: accept only if it decodes as text.
   const sample = bytes.subarray(0, 4096).toString("utf8");
   if (!sample.includes("�") && !/[\x00-\x08\x0E-\x1F]/.test(sample)) return /^\s*</.test(sample) ? "html" : "text";
@@ -65,50 +71,58 @@ function frontMatter(md: string): { title: string | null; body: string; publishe
   return { title: field("title"), body: md.slice(m[0].length), published: date("date|published|pubDate"), modified: date("updated|lastmod|modified|last_modified") };
 }
 
-export async function extractDocument(bytes: Buffer, o: { contentType: string; name: string; baseUrl?: string }): Promise<ExtractedDocument> {
+export async function extractDocument(
+  bytes: Buffer,
+  o: { contentType: string; name: string; baseUrl?: string; limits?: ParseLimits },
+): Promise<ExtractedDocument> {
   const kind = detectKind(o.contentType, o.name, bytes);
   if (!kind) throw new UnsupportedDocumentError(`unsupported file type (${o.contentType || o.name})`);
   switch (kind) {
     case "html": {
-      const page = extractPage(bytes.toString("utf8"), o.baseUrl ?? "https://invalid.local/");
+      const page = extractPage(decodeText(bytes, { contentType: o.contentType, html: true }), o.baseUrl ?? "https://invalid.local/");
       return { title: page.title === (o.baseUrl ?? "https://invalid.local/") ? titleOf(page.text, o.name) : page.title, text: page.text, canonical: o.baseUrl ? page.canonical : null, links: page.nofollow ? [] : page.links, noindex: page.noindex, published: page.published, modified: page.modified };
     }
     case "markdown": {
-      const { title, body, published, modified } = frontMatter(bytes.toString("utf8").replace(/^﻿/, ""));
+      const { title, body, published, modified } = frontMatter(decodeText(bytes, { contentType: o.contentType }).replace(/^﻿/, ""));
       return { title: title ?? titleOf(body, o.name), text: body.trim(), published, modified };
     }
     case "text": {
-      const text = bytes.toString("utf8").replace(/^﻿/, "").trim();
+      const text = decodeText(bytes, { contentType: o.contentType }).replace(/^﻿/, "").trim();
       return { title: titleOf(text, o.name), text };
     }
     case "pdf":
-      return extractPdf(bytes, o.name);
+      return extractPdf(bytes, o.name, o.limits ?? KNOWLEDGE_LIMITS);
     case "docx":
-      return extractDocx(bytes, o.name);
+      return extractDocx(bytes, o.name, o.limits ?? KNOWLEDGE_LIMITS);
   }
 }
 
-async function extractPdf(bytes: Buffer, name: string): Promise<ExtractedDocument> {
-  const { getDocumentProxy, extractText, getMeta } = await import("unpdf");
-  const pdf = await getDocumentProxy(new Uint8Array(bytes));
+/** A file the parser could not read, as the reason people see. */
+async function parsed<T>(p: Promise<T>): Promise<T> {
   try {
-    const [{ text }, meta] = await Promise.all([extractText(pdf, { mergePages: false }), getMeta(pdf).catch(() => null)]);
-    const pages = text.map((t) => t.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim()).filter(Boolean);
-    if (!pages.length) throw new UnsupportedDocumentError("the PDF has no extractable text (scanned images need OCR first)");
-    const title = typeof meta?.info?.Title === "string" && meta.info.Title.trim() ? meta.info.Title.trim().slice(0, 500) : titleOf("", name);
-    // Page markers become headings, so citations can point people to the right page.
-    const body = pages.length > 1 ? pages.map((p, i) => `## Page ${i + 1}\n\n${p}`).join("\n\n") : pages[0]!;
-    return { title, text: body };
-  } finally {
-    // Free pdf.js resources (method exists at runtime but is not in the published types).
-    await (pdf as unknown as { destroy?: () => Promise<void> }).destroy?.().catch(() => {});
+    return await p;
+  } catch (err) {
+    if (err instanceof ParseError && err.badFile) throw new UnsupportedDocumentError(err.message);
+    throw err;
   }
 }
 
-async function extractDocx(bytes: Buffer, name: string): Promise<ExtractedDocument> {
-  const mammoth = (await import("mammoth")).default;
-  const { value: html } = await mammoth.convertToHtml({ buffer: bytes });
-  const page = extractPage(`<main>${html}</main>`, "https://invalid.local/");
+async function extractPdf(bytes: Buffer, name: string, limits: ParseLimits): Promise<ExtractedDocument> {
+  const r = await parsed(parseInWorker("pdf", bytes, limits));
+  if (r.kind !== "pdf") throw new Error("unexpected parse result");
+  const pages = r.pages.map((t) => t.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim());
+  if (!pages.some(Boolean)) throw new UnsupportedDocumentError("the PDF has no extractable text (scanned images need OCR first)");
+  const title = r.title?.trim() ? r.title.trim().slice(0, 500) : titleOf("", name);
+  // Page markers become headings, so citations can point people to the right page.
+  const numbered = pages.map((p, i) => ({ p, n: i + 1 })).filter((x) => x.p);
+  const body = r.totalPages > 1 ? numbered.map((x) => `## Page ${x.n}\n\n${x.p}`).join("\n\n") : numbered[0]!.p;
+  return { title, text: body, ...(r.totalPages > pages.length ? { truncated: true } : {}) };
+}
+
+async function extractDocx(bytes: Buffer, name: string, limits: ParseLimits): Promise<ExtractedDocument> {
+  const r = await parsed(parseInWorker("docx", bytes, limits));
+  if (r.kind !== "docx") throw new Error("unexpected parse result");
+  const page = extractPage(`<main>${r.html}</main>`, "https://invalid.local/");
   if (!page.text.trim()) throw new UnsupportedDocumentError("the document has no text");
   return { title: titleOf(page.text, name), text: page.text };
 }
