@@ -18,6 +18,11 @@ export interface ParseLimits {
   maxUnpackedBytes: number;
   /** A PDF longer than maxPages is read in part (true) or refused (false: knowledge must be complete). */
   partial: boolean;
+  /**
+   * Whose work this is: visitors' files have a queue of their own (one at a time, a smaller heap),
+   * so visitors cannot hold up knowledge uploads and crawls, nor the other way round.
+   */
+  lane?: "knowledge" | "visitor";
 }
 
 /** Knowledge files: large manuals are normal. */
@@ -139,32 +144,43 @@ const req = createRequire(import.meta.url);
 let modules: { unpdf: string; mammoth: string } | null = null;
 const resolveModules = () => (modules ??= { unpdf: pathToFileURL(req.resolve("unpdf")).href, mammoth: pathToFileURL(req.resolve("mammoth")).href });
 
-/** Files parsed at once; the rest wait their turn. */
-const CONCURRENCY = 2;
-/** Files waiting for a slot; beyond this the server is busy and says so instead of piling up memory. */
-const MAX_WAITING = 32;
-let running = 0;
-const waiting: (() => void)[] = [];
-async function slot<T>(fn: () => Promise<T>): Promise<T> {
-  if (running >= CONCURRENCY) {
-    if (waiting.length >= MAX_WAITING) throw new ParseError("the server is busy reading other files: try again in a minute", false);
-    // A finishing task hands its slot straight to the next waiter, so no newcomer can take it in between.
-    await new Promise<void>((r) => waiting.push(r));
-  } else {
-    running++;
-  }
-  try {
-    return await fn();
-  } finally {
-    const next = waiting.shift();
-    if (next) next();
-    else running--;
+/**
+ * A queue of files to parse: `concurrency` at once, up to `maxWaiting` waiting (beyond that the
+ * server is busy and says so instead of piling up memory), each worker with `heapMb` of heap.
+ */
+class Lane {
+  private running = 0;
+  private readonly waiting: (() => void)[] = [];
+  constructor(
+    private readonly concurrency: number,
+    private readonly maxWaiting: number,
+    readonly heapMb: number,
+  ) {}
+
+  async run<T>(fn: () => Promise<T>): Promise<T> {
+    if (this.running >= this.concurrency) {
+      if (this.waiting.length >= this.maxWaiting) throw new ParseError("the server is busy reading other files: try again in a minute", false);
+      // A finishing task hands its slot straight to the next waiter, so no newcomer can take it in between.
+      await new Promise<void>((r) => this.waiting.push(r));
+    } else {
+      this.running++;
+    }
+    try {
+      return await fn();
+    } finally {
+      const next = this.waiting.shift();
+      if (next) next();
+      else this.running--;
+    }
   }
 }
 
+const LANES = { knowledge: new Lane(2, 32, 512), visitor: new Lane(1, 16, 256) };
+
 /** Parse a PDF or Word file in a worker thread, within the limits. */
 export function parseInWorker(kind: "pdf" | "docx", bytes: Buffer, limits: ParseLimits): Promise<ParseResult> {
-  return slot(
+  const lane = LANES[limits.lane ?? "knowledge"];
+  return lane.run(
     () =>
       new Promise<ParseResult>((resolve, reject) => {
         // A copy, so the caller's buffer stays usable after the transfer.
@@ -173,7 +189,7 @@ export function parseInWorker(kind: "pdf" | "docx", bytes: Buffer, limits: Parse
           eval: true,
           workerData: { kind, bytes: copy, maxPages: limits.maxPages, maxUnpackedBytes: limits.maxUnpackedBytes, ...resolveModules() },
           transferList: [copy],
-          resourceLimits: { maxOldGenerationSizeMb: 512, maxYoungGenerationSizeMb: 64 },
+          resourceLimits: { maxOldGenerationSizeMb: lane.heapMb, maxYoungGenerationSizeMb: 64 },
           stdout: true,
           stderr: true,
         });
@@ -185,7 +201,7 @@ export function parseInWorker(kind: "pdf" | "docx", bytes: Buffer, limits: Parse
           if (done) return;
           done = true;
           clearTimeout(timer);
-          // Settle (and free the slot) only once the worker is gone, so no more than CONCURRENCY run at once.
+          // Settle (and free the slot) only once the worker is gone, so no more than the lane allows run at once.
           void worker.terminate().then(fn, fn);
         };
         const timer = setTimeout(() => finish(() => reject(new ParseError("the file took too long to read", true))), limits.timeoutMs);

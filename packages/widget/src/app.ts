@@ -208,6 +208,8 @@ class App {
   private messages: ViewMessage[] = [];
   /** Counts conversation loads, so a slower, older one cannot overwrite a newer one. */
   private loadSeq = 0;
+  /** The conversation load under way, which a question waits for so it lands after that history. */
+  private pendingLoad: Promise<void> | null = null;
   private running: { runId: string | null; abort: AbortController; vm: ViewMessage; cancelTimer?: number } | null = null;
   /** `human` while a person on the team handles the conversation. */
   private mode: "assistant" | "human" = "assistant";
@@ -989,8 +991,17 @@ class App {
    * Load a conversation; `show` false keeps the current view (Home shows it as "continue"),
    * a function decides once the conversation has loaded (the visitor may have moved meanwhile).
    */
-  private async loadConversation(id: string, show: boolean | (() => boolean) = true) {
-    if (this.running) return;
+  private loadConversation(id: string, show: boolean | (() => boolean) = true): Promise<void> {
+    if (this.running) return Promise.resolve();
+    const p = this.fetchConversation(id, show);
+    this.pendingLoad = p;
+    void p.finally(() => {
+      if (this.pendingLoad === p) this.pendingLoad = null;
+    });
+    return p;
+  }
+
+  private async fetchConversation(id: string, show: boolean | (() => boolean)) {
     const seq = ++this.loadSeq;
     try {
       const [page, conv] = await Promise.all([this.client.listMessages(id), this.client.getConversation(id)]);
@@ -1633,7 +1644,14 @@ class App {
 
   private async send(text: string, isRetry = false, images: PendingFile[] = []): Promise<void> {
     if (this.running) return;
-    this.loadSeq++; // a restore still under way would replace what the visitor is now writing
+    // A question asked while the conversation is still loading waits for it, so it shows after
+    // the history it continues; anything loading after that is then out of date.
+    if (this.pendingLoad) {
+      await this.pendingLoad;
+      if (this.running) return;
+      this.renderChat();
+    }
+    this.loadSeq++;
     if (this.view !== "chat") this.renderChat();
     const content = text.slice(0, 4000);
     if (this.mode === "human" && this.conversationId) return this.sendToPerson(content);

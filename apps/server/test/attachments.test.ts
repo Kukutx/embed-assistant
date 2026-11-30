@@ -98,6 +98,17 @@ describe("attachments (unit)", () => {
     await expect(parseInWorker("pdf", Buffer.from("%PDF-1.7 broken"), { maxPages: 10, timeoutMs: 20_000, maxUnpackedBytes: 1, partial: true })).rejects.toThrow();
   });
 
+  it("gives visitors' files a queue of their own, and says when it is full", async () => {
+    const pdf = Buffer.from(readFileSync(new URL("./fixtures/returns.pdf", import.meta.url)));
+    const visitor = { maxPages: 1, timeoutMs: 20_000, maxUnpackedBytes: 1, partial: true, lane: "visitor" as const };
+    // One running and 16 waiting fill the visitors' queue: the next one is told the server is busy...
+    const queued = Array.from({ length: 17 }, () => parseInWorker("pdf", pdf, visitor));
+    await expect(parseInWorker("pdf", pdf, visitor)).rejects.toMatchObject({ badFile: false, message: expect.stringMatching(/busy/) });
+    // ...while knowledge work goes ahead in its own queue.
+    expect((await parseInWorker("pdf", pdf, { ...visitor, lane: "knowledge" })).kind).toBe("pdf");
+    expect((await Promise.all(queued)).every((r) => r.kind === "pdf")).toBe(true);
+  }, 60_000);
+
   it("reads a visitor's text file in the charset its upload declares", async () => {
     const gbk = Uint8Array.from([0xc4, 0xe3, 0xba, 0xc3]);
     const r = await readFileText(gbk, { name: "note.txt", contentType: "text/plain; charset=gbk" });

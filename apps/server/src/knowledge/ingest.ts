@@ -271,6 +271,7 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
     const seen = new Set<string>();
     /** Documents of pages that failed this time (not gone): kept as they were, not pruned. */
     const kept = new Set<string>();
+    let keepAll = false;
     let failures = 0;
     let attempted = 0;
     /** Links found by a website crawl that are gone or need a sign-in: skipped, not failures. */
@@ -322,7 +323,9 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
         // what it had: only a page that is gone, or now asks for a sign-in, loses its document.
         if (!(err instanceof PageFailure && err.gone)) {
           kept.add(url);
-          for (const id of await storedIds(deps.sql, sourceId, url).catch(() => [])) kept.add(id);
+          const ids = await storedIds(deps.sql, sourceId, url).catch(() => null);
+          if (ids) for (const id of ids) kept.add(id);
+          else keepAll = true; // which documents the page had is unknown: prune nothing this time
         }
         return [];
       }
@@ -363,7 +366,7 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
     if (seen.size === 0) throw new Error(`no pages could be ingested (${failures} failed)`);
     // Only prune when most pages succeeded, so a flaky crawl doesn't wipe the index.
     // Many sign-in walls at once look like a blocked crawler rather than private pages: keep the index then.
-    const prune = failures <= attempted * 0.2 && skipped <= attempted * 0.5;
+    const prune = !keepAll && failures <= attempted * 0.2 && skipped <= attempted * 0.5;
     // Pruning and the final status are written under the lease, in one transaction.
     await lease.write(async (tx) => {
       if (prune) {
