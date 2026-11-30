@@ -1,20 +1,20 @@
 /** Tracing: HTTP server spans continue incoming traces; model calls get GenAI spans; outgoing requests carry traceparent. */
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { InMemorySpanExporter, SimpleSpanProcessor } from "@opentelemetry/sdk-trace-base";
-import { NodeTracerProvider } from "@opentelemetry/sdk-trace-node";
+import { context, SpanKind } from "@opentelemetry/api";
+import { InMemorySpanExporter, SamplingDecision, SimpleSpanProcessor } from "@opentelemetry/sdk-trace";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
 import { createApp } from "../src/http/app.js";
 import { safeFetch } from "../src/knowledge/safeFetch.js";
 import { createLogger } from "../src/lib/log.js";
-import { telemetryEnabled, withSpan } from "../src/lib/telemetry.js";
+import { registerTracing, samplerFromEnv, spanLimitsFromEnv, telemetryEnabled, withSpan, type TelemetryHandle } from "../src/lib/telemetry.js";
 import { ModelRegistry } from "../src/models/registry.js";
 import type { ChatChunk, ChatModel } from "../src/models/types.js";
 import { createServices } from "../src/services.js";
 
 const exporter = new InMemorySpanExporter();
-let provider: NodeTracerProvider;
+let provider: TelemetryHandle;
 
 class TinyModel implements ChatModel {
   readonly id = "tiny";
@@ -30,10 +30,8 @@ class TinyModel implements ChatModel {
 }
 
 describe("telemetry", () => {
-  beforeAll(() => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    provider = new NodeTracerProvider({ spanProcessors: [new SimpleSpanProcessor(exporter as any)] });
-    provider.register();
+  beforeAll(async () => {
+    provider = await registerTracing({ spanProcessors: [new SimpleSpanProcessor({ exporter })], env: {} });
   });
   afterAll(() => provider.shutdown());
 
@@ -41,6 +39,24 @@ describe("telemetry", () => {
     expect(telemetryEnabled({})).toBe(false);
     expect(telemetryEnabled({ OTEL_EXPORTER_OTLP_ENDPOINT: "http://collector:4318" })).toBe(true);
     expect(telemetryEnabled({ OTEL_EXPORTER_OTLP_ENDPOINT: "http://c:4318", OTEL_SDK_DISABLED: "true" })).toBe(false);
+  });
+
+  it("samples as OTEL_TRACES_SAMPLER says", async () => {
+    const decide = async (env: NodeJS.ProcessEnv, traceId = "00000000000000000000000000000001") =>
+      (await samplerFromEnv(env)).shouldSample(context.active(), traceId, "x", SpanKind.INTERNAL, {}, []).decision;
+    expect(await decide({})).toBe(SamplingDecision.RECORD_AND_SAMPLED);
+    expect(await decide({ OTEL_TRACES_SAMPLER: "always_off" })).toBe(SamplingDecision.NOT_RECORD);
+    expect(await decide({ OTEL_TRACES_SAMPLER: "traceidratio", OTEL_TRACES_SAMPLER_ARG: "0" })).toBe(SamplingDecision.NOT_RECORD);
+    expect(await decide({ OTEL_TRACES_SAMPLER: "parentbased_traceidratio", OTEL_TRACES_SAMPLER_ARG: "1" })).toBe(SamplingDecision.RECORD_AND_SAMPLED);
+  });
+
+  it("takes span limits from the OTEL_* variables, the span-specific ones first", () => {
+    expect(spanLimitsFromEnv({})).toEqual({});
+    expect(spanLimitsFromEnv({ OTEL_ATTRIBUTE_VALUE_LENGTH_LIMIT: "100", OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT: "64", OTEL_ATTRIBUTE_COUNT_LIMIT: "10", OTEL_SPAN_EVENT_COUNT_LIMIT: "0", OTEL_SPAN_LINK_COUNT_LIMIT: "x" })).toEqual({
+      attributeValueLengthLimit: 64,
+      attributeCountLimit: 10,
+      eventCountLimit: 0,
+    });
   });
 
   it("continues incoming traces on HTTP requests", async () => {
