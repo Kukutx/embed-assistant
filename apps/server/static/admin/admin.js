@@ -2999,8 +2999,11 @@ async function route() {
   const show = () => {
     if (shown || seq !== routeSeq) return;
     shown = true;
-    for (const old of [...main.children]) if (old !== page) old.remove();
+    const old = [...main.children].filter((child) => child !== page);
     page.classList.remove("pending");
+    // After the new page is visible, so it can take the focus.
+    if (!changed) keepDrafts(old, page);
+    for (const child of old) child.remove();
     if (changed) window.scrollTo(0, 0);
   };
   const loading = h("div", { class: "loading", role: "status" }, h("span", { class: "spinner" }), tx("Loading…"));
@@ -3021,6 +3024,24 @@ async function route() {
   page.removeAttribute("aria-busy");
   if (seq === routeSeq) show();
   else if (!shown) page.remove();
+}
+
+// A refresh of the same page (a poll, a reload after an action) must not drop text someone typed in
+// the meantime: carry each non-empty text area over to the one in the same place on the new page,
+// with the focus and cursor if it had them.
+function keepDrafts(oldPages, page) {
+  const fresh = [...page.querySelectorAll("textarea")];
+  for (const old of oldPages) {
+    [...old.querySelectorAll("textarea")].forEach((area, i) => {
+      const next = fresh[i];
+      if (!area.value || !next || next.value || next.placeholder !== area.placeholder) return;
+      next.value = area.value;
+      if (document.activeElement === area) {
+        next.focus({ preventScroll: true });
+        next.setSelectionRange(area.selectionStart, area.selectionEnd);
+      }
+    });
+  }
 }
 
 async function signOut() {
@@ -3049,7 +3070,11 @@ function render(error) {
     return;
   }
   shownView = null;
-  const item = (id) => h("button", { class: "nav-item", type: "button", "data-view": id, onclick: () => (location.hash = `#/${id}`) }, icon(id), h("span", { text: VIEWS[id].title }));
+  const item = (id) => h("button", { class: "nav-item", type: "button", "data-view": id, onclick: () => {
+    // Picking the page already open fires no hashchange, so close the drawer here.
+    if (location.hash === `#/${id}`) closeNav(document.querySelector("main"));
+    else location.hash = `#/${id}`;
+  } }, icon(id), h("span", { text: VIEWS[id].title }));
   const groups = GROUPS()
     .map(([label, ids]) => [label, ids.filter((id) => VIEWS[id] && allowed(VIEWS[id].perm))])
     .filter(([, ids]) => ids.length)
