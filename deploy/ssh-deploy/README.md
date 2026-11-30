@@ -15,10 +15,10 @@ echo 'deploy ALL=(root) NOPASSWD: /etc/deploy-gate/*' > /etc/sudoers.d/deploy-ga
 printf '#!/bin/sh\nexec /opt/embed-assistant/upgrade.sh "$@"\n' > /etc/deploy-gate/embed-assistant
 chmod 755 /etc/deploy-gate/embed-assistant
 
-# A new key, allowed to run the gate only:
+# A new key, allowed to run the gate only, and through it only the embed-assistant action:
 ssh-keygen -t ed25519 -N '' -C github-deploy -f /root/github-deploy
 install -d -m 700 -o deploy -g deploy /home/deploy/.ssh
-echo "command=\"/usr/local/bin/deploy-gate\",restrict $(cat /root/github-deploy.pub)" > /home/deploy/.ssh/authorized_keys
+echo "command=\"/usr/local/bin/deploy-gate embed-assistant\",restrict $(cat /root/github-deploy.pub)" > /home/deploy/.ssh/authorized_keys
 chown deploy:deploy /home/deploy/.ssh/authorized_keys && chmod 600 /home/deploy/.ssh/authorized_keys
 ```
 
@@ -36,4 +36,6 @@ Then copy `/root/github-deploy` (the private key) into the repository secret bel
 
 The workflow runs `ssh deploy@<host> embed-assistant <version>`, which runs [`upgrade.sh`](../single-server/upgrade.sh): it pulls that version, waits until the server is ready, checks the version it reports and then runs `after-upgrade.sh` when you have one (for example an evaluation suite). The workflow's log is visible to everyone who can see the repository, so keep that script's output free of private data.
 
-Another app on the same server gets its own `/etc/deploy-gate/<name>` and runs `ssh deploy@<host> <name> [argument]` from its own workflow, with the same or its own key.
+Another app on the same server gets its own `/etc/deploy-gate/<name>` and its own key, whose `authorized_keys` line names only that action (`command="/usr/local/bin/deploy-gate <name>",restrict ...`); its workflow runs `ssh deploy@<host> <name> [argument]`. A key can run only the actions its line lists.
+
+For a second safeguard, put the secret in a GitHub environment (Settings, Environments) instead of the repository, limited to the `main` branch or with required reviewers, and add `environment: <name>` to the job.

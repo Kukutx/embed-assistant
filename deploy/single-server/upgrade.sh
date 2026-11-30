@@ -4,8 +4,9 @@
 #   sudo /opt/embed-assistant/upgrade.sh 1.0.32     # or "latest"
 #
 # The version is kept in .env (EMBED_ASSISTANT_VERSION), so a later `docker compose up` stays on it.
+# When the new version does not become ready, or reports another version, the previous one is put back.
 # When an executable ./after-upgrade.sh exists (your own checks, such as an evaluation run), it runs
-# last and a failure there fails the upgrade.
+# last and a failure there fails the upgrade (the new version stays: it is running and ready).
 set -euo pipefail
 cd "$(dirname "$0")"
 v=${1:-latest}
@@ -13,28 +14,49 @@ if [[ $v != latest && ! $v =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   echo "usage: upgrade.sh [x.y.z|latest]" >&2
   exit 2
 fi
-if grep -q '^EMBED_ASSISTANT_VERSION=' .env; then
-  sed -i "s/^EMBED_ASSISTANT_VERSION=.*/EMBED_ASSISTANT_VERSION=$v/" .env
-else
-  echo "EMBED_ASSISTANT_VERSION=$v" >> .env
-fi
-docker compose pull -q server
-docker compose up -d server
-probe() { docker compose exec -T server node -e "fetch('http://127.0.0.1:8787/$1').then(async (r) => { process.stdout.write(await r.text()); process.exit(r.ok ? 0 : 1); }, () => process.exit(1))"; }
-ready=
-for _ in $(seq 1 90); do
-  if probe readyz >/dev/null 2>&1; then ready=1; break; fi
-  sleep 2
-done
-if [ -z "$ready" ]; then
-  echo "the server did not become ready: see docker compose logs server" >&2
+# One upgrade at a time on this host, whoever starts it.
+exec 9>.upgrade.lock
+if ! flock -w 600 9; then
+  echo "another upgrade is still running" >&2
   exit 1
 fi
+
+setversion() {
+  if grep -q '^EMBED_ASSISTANT_VERSION=' .env; then
+    sed -i "s/^EMBED_ASSISTANT_VERSION=.*/EMBED_ASSISTANT_VERSION=$1/" .env
+  else
+    echo "EMBED_ASSISTANT_VERSION=$1" >> .env
+  fi
+}
+probe() {
+  docker compose exec -T server node -e "fetch('http://127.0.0.1:8787/$1', { signal: AbortSignal.timeout(5000) }).then(async (r) => { process.stdout.write(await r.text()); process.exit(r.ok ? 0 : 1); }, () => process.exit(1))"
+}
+ready() {
+  for _ in $(seq 1 90); do
+    if probe readyz >/dev/null 2>&1; then return 0; fi
+    sleep 2
+  done
+  return 1
+}
+
+previous=$(grep -m1 '^EMBED_ASSISTANT_VERSION=' .env | cut -d= -f2- || true)
+previous=${previous:-latest}
+rollback() {
+  echo "$1: going back to $previous" >&2
+  setversion "$previous"
+  docker compose up -d server
+  ready || echo "the previous version did not become ready either: see docker compose logs server" >&2
+  exit 1
+}
+
+setversion "$v"
+docker compose pull -q server || rollback "the image for $v could not be pulled"
+docker compose up -d server
+ready || rollback "$v did not become ready"
 health=$(probe healthz)
 echo "healthz $health"
 if [ "$v" != latest ] && ! grep -q "\"version\":\"$v\"" <<<"$health"; then
-  echo "the server reports another version than $v" >&2
-  exit 1
+  rollback "the server reports another version than $v"
 fi
 # Earlier versions' images are no longer needed.
 docker image prune -f >/dev/null
