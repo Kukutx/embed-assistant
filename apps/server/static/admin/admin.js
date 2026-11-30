@@ -1465,9 +1465,11 @@ async function answersDialog(s) {
         onsubmit: async (e) => {
           e.preventDefault();
           save.disabled = true;
+          const target = editing;
           try {
-            await api("PUT", `/sources/${s.id}/answers`, { ...(editing ? { id: editing.id } : {}), question: f.question.value, answer: f.answer.value });
-            edit(null);
+            await api("PUT", `/sources/${s.id}/answers`, { ...(target ? { id: target.id } : {}), question: f.question.value, answer: f.answer.value });
+            // Clear the editor only if it still holds what was saved (another answer may be open now).
+            if (editing === target) edit(null);
             await load();
             msg.replaceChildren(notice(tx("Saved.")));
           } catch (err) {
@@ -1542,7 +1544,7 @@ async function verifyAnswerDialog({ question, answer = "", assistantId = null })
             const norm = (q) => q.trim().toLowerCase().replace(/\s+/g, " ");
             const asked = norm(firstLine(f.question.value));
             const existing = (await api("GET", `/sources/${sourceId}/answers`)).find((x) => x.question.split("\n").some((l) => norm(l) === asked));
-            const saved = await api("PUT", `/sources/${sourceId}/answers`, { ...(existing ? { id: existing.id, question: `${existing.question}\n${f.question.value}` } : { question: f.question.value }), answer: f.answer.value });
+            const saved = await api("PUT", `/sources/${sourceId}/answers`, { ...(existing ? { id: existing.id, question: mergeLines(existing.question, f.question.value) } : { question: f.question.value }), answer: f.answer.value });
             for (const { a, box } of useIn) {
               if (box.checked && !a.sourceIds.includes(sourceId)) {
                 // Added on the server, so changes others made to the assistant meanwhile stay.
@@ -1571,6 +1573,16 @@ async function verifyAnswerDialog({ question, answer = "", assistantId = null })
     ),
     { wide: true },
   );
+}
+
+/** Question lines of both texts, each once (ignoring case), in order. */
+function mergeLines(a, b) {
+  const seen = new Set();
+  return `${a}\n${b}`
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l && !seen.has(l.toLowerCase()) && seen.add(l.toLowerCase()))
+    .join("\n");
 }
 
 /** "Correct this answer" for an assistant reply, with the visitor question before it. */

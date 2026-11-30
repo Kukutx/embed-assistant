@@ -151,7 +151,7 @@ Ways to add them:
 
 - **From a conversation**: *Correct this answer* on an assistant reply (Conversations, Inbox, or *Answers rated not helpful* on Insights) opens the question and the reply; edit the reply, pick the source and the assistants that should use it, and optionally add the pair to an evaluation suite with the answer as reference, so every later run checks it.
 - **From a knowledge gap**: *Write the answer* on Insights.
-- **In bulk**: *Import CSV* in the source's answers (two columns, question and answer; the separator is detected, a header row is skipped) or `POST /v1/admin/sources/{id}/answers/import`. A row whose first question line matches an existing answer replaces it. *Export CSV* writes the same format.
+- **In bulk**: *Import CSV* in the source's answers takes a spreadsheet export with two columns, question and answer (comma, semicolon or tab, detected; a header row is skipped). *Export CSV* writes the same format. Over the API, `POST /v1/admin/sources/{id}/answers/import` takes JSON, not CSV: `{ "items": [{ "question": "…", "answer": "…" }] }`, up to 1000 items. Either way, a row whose first question line matches an existing answer replaces it.
 
 ## Topics and the weekly digest
 
