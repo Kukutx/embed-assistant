@@ -133,9 +133,9 @@ export async function retrieve(
   const named = namedDocuments(ranked);
   const count = (doc: string, delta: number) => perDoc.set(doc, (perDoc.get(doc) ?? 0) + delta);
   // Candidates past the limit are still read: a fuller copy of a picked passage can replace it.
-  for (const c of ranked) {
+  const consider = (c: Candidate) => {
     // Up to two passages of a document; one of a verified answer (it carries the whole answer).
-    if ((perDoc.get(c.document_id) ?? 0) >= (c.verified ? 1 : 2)) continue;
+    if ((perDoc.get(c.document_id) ?? 0) >= (c.verified ? 1 : 2)) return;
     const tokens = shingles(c.content);
     // The same text often appears on several pages (a listing or home page repeats an article's
     // summary). Keep one copy: the page the copy links to if there is one, else the fuller passage,
@@ -143,16 +143,22 @@ export async function retrieve(
     const dups = picked.flatMap((p, i) => (p.c.document_id !== c.document_id && sameText(p, { c, tokens }) ? [i] : []));
     if (dups.length) {
       const next = { c, tokens, named: named.has(c.document_id) };
-      if (!preferred(next, dups.map((i) => picked[i]!))) continue;
+      if (!preferred(next, dups.map((i) => picked[i]!))) return;
       for (const i of dups) count(picked[i]!.c.document_id, -1);
       for (const i of dups.slice(1).reverse()) picked.splice(i, 1);
       picked[dups[0]!] = next;
       count(c.document_id, 1);
-      continue;
+      return;
     }
-    if (picked.length >= limit) continue;
+    if (picked.length >= limit) return;
     count(c.document_id, 1);
     picked.push({ c, tokens, named: named.has(c.document_id) });
+  };
+  for (const c of ranked) consider(c);
+  // One passage can replace several copies and free slots: fill them with candidates passed over.
+  if (picked.length < limit) {
+    const seen = new Set(picked.map((x) => x.c.id));
+    for (const c of ranked) if (!seen.has(c.id) && picked.length < limit) consider(c);
   }
   return picked.map(({ c }, i) => ({
     index: i + 1,
