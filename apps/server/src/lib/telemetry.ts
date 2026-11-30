@@ -12,6 +12,7 @@
  * (`gen_ai.*`). Message contents are never recorded.
  */
 import { context, propagation, SpanKind, SpanStatusCode, trace, type Attributes, type Span } from "@opentelemetry/api";
+import type { Sampler, SpanProcessor } from "@opentelemetry/sdk-trace";
 
 export const tracer = trace.getTracer("embed-assistant");
 
@@ -27,23 +28,62 @@ export function telemetryEnabled(env: NodeJS.ProcessEnv = process.env): boolean 
 /** Register the tracing SDK when configured. Safe to call once at startup. */
 export async function initTelemetry(version: string, env: NodeJS.ProcessEnv = process.env): Promise<TelemetryHandle | null> {
   if (!telemetryEnabled(env)) return null;
-  const [{ NodeTracerProvider, BatchSpanProcessor }, { OTLPTraceExporter }, { resourceFromAttributes }] = await Promise.all([
-    import("@opentelemetry/sdk-trace-node"),
-    import("@opentelemetry/exporter-trace-otlp-http"),
-    import("@opentelemetry/resources"),
-  ]);
-  const provider = new NodeTracerProvider({
-    resource: resourceFromAttributes({
-      "service.name": env.OTEL_SERVICE_NAME || "embed-assistant",
-      "service.version": version,
-    }),
-    // The exporter and the processor read the standard OTEL_* variables.
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    spanProcessors: [new BatchSpanProcessor(new OTLPTraceExporter() as any)],
+  const [{ BatchSpanProcessor }, { OTLPTraceExporter }] = await Promise.all([import("@opentelemetry/sdk-trace"), import("@opentelemetry/exporter-trace-otlp-http")]);
+  // The exporter reads the standard OTEL_EXPORTER_OTLP_* variables itself; the batch settings come from OTEL_BSP_*.
+  const num = (name: string) => {
+    const n = Number(env[name]);
+    return env[name]?.trim() && Number.isInteger(n) && n > 0 ? n : undefined;
+  };
+  const batch = {
+    maxQueueSize: num("OTEL_BSP_MAX_QUEUE_SIZE"),
+    maxExportBatchSize: num("OTEL_BSP_MAX_EXPORT_BATCH_SIZE"),
+    scheduledDelayMillis: num("OTEL_BSP_SCHEDULE_DELAY"),
+    exportTimeoutMillis: num("OTEL_BSP_EXPORT_TIMEOUT"),
+  };
+  return registerTracing({
+    spanProcessors: [new BatchSpanProcessor({ exporter: new OTLPTraceExporter(), ...Object.fromEntries(Object.entries(batch).filter(([, v]) => v !== undefined)) })],
+    attributes: { "service.name": env.OTEL_SERVICE_NAME || "embed-assistant", "service.version": version },
+    env,
   });
-  // Global provider, AsyncLocalStorage context manager, W3C trace-context + baggage propagation.
-  provider.register();
+}
+
+/**
+ * Register a global tracer provider: AsyncLocalStorage context, W3C trace-context and
+ * baggage propagation, and the sampler named by OTEL_TRACES_SAMPLER.
+ */
+export async function registerTracing(o: { spanProcessors: SpanProcessor[]; attributes?: Attributes; env?: NodeJS.ProcessEnv }): Promise<TelemetryHandle> {
+  const [{ TracerProvider }, { AsyncLocalStorageContextManager }, { CompositePropagator, W3CBaggagePropagator, W3CTraceContextPropagator }, { defaultResource, resourceFromAttributes }] =
+    await Promise.all([import("@opentelemetry/sdk-trace"), import("@opentelemetry/context-async-hooks"), import("@opentelemetry/core"), import("@opentelemetry/resources")]);
+  context.setGlobalContextManager(new AsyncLocalStorageContextManager().enable());
+  propagation.setGlobalPropagator(new CompositePropagator({ propagators: [new W3CTraceContextPropagator(), new W3CBaggagePropagator()] }));
+  const provider = new TracerProvider({
+    resource: defaultResource().merge(resourceFromAttributes(o.attributes ?? {})),
+    sampler: await samplerFromEnv(o.env ?? process.env),
+    spanProcessors: o.spanProcessors,
+  });
+  trace.setGlobalTracerProvider(provider);
   return { shutdown: () => provider.shutdown() };
+}
+
+/** The sampler named by OTEL_TRACES_SAMPLER / OTEL_TRACES_SAMPLER_ARG (OpenTelemetry spec); parent-based always-on by default. */
+export async function samplerFromEnv(env: NodeJS.ProcessEnv): Promise<Sampler> {
+  const { AlwaysOffSampler, AlwaysOnSampler, ParentBasedSampler, TraceIdRatioBasedSampler } = await import("@opentelemetry/sdk-trace");
+  const arg = Number(env.OTEL_TRACES_SAMPLER_ARG);
+  const ratio = () => new TraceIdRatioBasedSampler(env.OTEL_TRACES_SAMPLER_ARG && Number.isFinite(arg) && arg >= 0 && arg <= 1 ? arg : 1);
+  switch ((env.OTEL_TRACES_SAMPLER ?? "").trim().toLowerCase()) {
+    case "always_on":
+      return new AlwaysOnSampler();
+    case "always_off":
+      return new AlwaysOffSampler();
+    case "traceidratio":
+      return ratio();
+    case "parentbased_always_off":
+      return new ParentBasedSampler({ root: new AlwaysOffSampler() });
+    case "parentbased_traceidratio":
+      return new ParentBasedSampler({ root: ratio() });
+    default:
+      return new ParentBasedSampler({ root: new AlwaysOnSampler() });
+  }
 }
 
 /** Run `fn` inside a new active span; records errors and ends the span. */

@@ -2,6 +2,11 @@
 
 All notable changes are documented here. The project follows [Semantic Versioning](https://semver.org/); the `/v1` HTTP protocol is backward compatible across 1.x.
 
+## 1.0.32
+
+- **OpenTelemetry 3**: tracing moves to the OpenTelemetry JS 3.x SDK (`@opentelemetry/sdk-trace`, API 1.10, OTLP exporter 0.301), which replaces the 2.x packages that no longer receive updates. Configuration is unchanged: the same `OTEL_*` variables turn tracing on, name the service and choose the sampler (`OTEL_TRACES_SAMPLER` / `OTEL_TRACES_SAMPLER_ARG`), and the standard `OTEL_BSP_*` batch settings still apply. A test now checks that spans reach an OTLP collector.
+- Built and type-checked with TypeScript 7.
+
 ## 1.0.31
 
 - **A visitor who leaves gives up their place**: when a visitor closes the page or cancels an upload while their PDF or Word file waits in the reading queue, it leaves the queue at once; when it is already being read, the reader stops. Abandoned uploads no longer fill the visitors' queue (16 waiting) and turn later visitors away with 429.
