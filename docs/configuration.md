@@ -101,6 +101,7 @@ Tracing is off until an OTLP endpoint is set. It uses the standard OpenTelemetry
 | `OTEL_SERVICE_NAME` | Defaults to `embed-assistant`. |
 | `OTEL_TRACES_SAMPLER` / `OTEL_TRACES_SAMPLER_ARG` | e.g. `parentbased_traceidratio` and `0.1` to keep 10 %. |
 | `OTEL_BSP_SCHEDULE_DELAY`, `OTEL_BSP_MAX_QUEUE_SIZE`, `OTEL_BSP_MAX_EXPORT_BATCH_SIZE`, `OTEL_BSP_EXPORT_TIMEOUT` | Batching of exported spans (milliseconds and counts), as in the OpenTelemetry specification. |
+| `OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT`, `OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT` (or the general `OTEL_ATTRIBUTE_*` ones), `OTEL_SPAN_EVENT_COUNT_LIMIT`, `OTEL_SPAN_LINK_COUNT_LIMIT`, `OTEL_EVENT_ATTRIBUTE_COUNT_LIMIT`, `OTEL_LINK_ATTRIBUTE_COUNT_LIMIT` | Span limits, as in the OpenTelemetry specification. |
 | `OTEL_SDK_DISABLED=true` | Force tracing off. |
 
 What you get:

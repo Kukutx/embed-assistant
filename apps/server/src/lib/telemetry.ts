@@ -12,7 +12,7 @@
  * (`gen_ai.*`). Message contents are never recorded.
  */
 import { context, propagation, SpanKind, SpanStatusCode, trace, type Attributes, type Span } from "@opentelemetry/api";
-import type { Sampler, SpanProcessor } from "@opentelemetry/sdk-trace";
+import type { Sampler, SpanLimits, SpanProcessor } from "@opentelemetry/sdk-trace";
 
 export const tracer = trace.getTracer("embed-assistant");
 
@@ -30,18 +30,14 @@ export async function initTelemetry(version: string, env: NodeJS.ProcessEnv = pr
   if (!telemetryEnabled(env)) return null;
   const [{ BatchSpanProcessor }, { OTLPTraceExporter }] = await Promise.all([import("@opentelemetry/sdk-trace"), import("@opentelemetry/exporter-trace-otlp-http")]);
   // The exporter reads the standard OTEL_EXPORTER_OTLP_* variables itself; the batch settings come from OTEL_BSP_*.
-  const num = (name: string) => {
-    const n = Number(env[name]);
-    return env[name]?.trim() && Number.isInteger(n) && n > 0 ? n : undefined;
-  };
-  const batch = {
-    maxQueueSize: num("OTEL_BSP_MAX_QUEUE_SIZE"),
-    maxExportBatchSize: num("OTEL_BSP_MAX_EXPORT_BATCH_SIZE"),
-    scheduledDelayMillis: num("OTEL_BSP_SCHEDULE_DELAY"),
-    exportTimeoutMillis: num("OTEL_BSP_EXPORT_TIMEOUT"),
-  };
+  const batch = defined({
+    maxQueueSize: envInt(env, "OTEL_BSP_MAX_QUEUE_SIZE", 1),
+    maxExportBatchSize: envInt(env, "OTEL_BSP_MAX_EXPORT_BATCH_SIZE", 1),
+    scheduledDelayMillis: envInt(env, "OTEL_BSP_SCHEDULE_DELAY", 0),
+    exportTimeoutMillis: envInt(env, "OTEL_BSP_EXPORT_TIMEOUT", 1),
+  });
   return registerTracing({
-    spanProcessors: [new BatchSpanProcessor({ exporter: new OTLPTraceExporter(), ...Object.fromEntries(Object.entries(batch).filter(([, v]) => v !== undefined)) })],
+    spanProcessors: [new BatchSpanProcessor({ exporter: new OTLPTraceExporter(), ...batch })],
     attributes: { "service.name": env.OTEL_SERVICE_NAME || "embed-assistant", "service.version": version },
     env,
   });
@@ -56,13 +52,37 @@ export async function registerTracing(o: { spanProcessors: SpanProcessor[]; attr
     await Promise.all([import("@opentelemetry/sdk-trace"), import("@opentelemetry/context-async-hooks"), import("@opentelemetry/core"), import("@opentelemetry/resources")]);
   context.setGlobalContextManager(new AsyncLocalStorageContextManager().enable());
   propagation.setGlobalPropagator(new CompositePropagator({ propagators: [new W3CTraceContextPropagator(), new W3CBaggagePropagator()] }));
+  const env = o.env ?? process.env;
   const provider = new TracerProvider({
     resource: defaultResource().merge(resourceFromAttributes(o.attributes ?? {})),
-    sampler: await samplerFromEnv(o.env ?? process.env),
+    sampler: await samplerFromEnv(env),
+    spanLimits: spanLimitsFromEnv(env),
     spanProcessors: o.spanProcessors,
   });
   trace.setGlobalTracerProvider(provider);
   return { shutdown: () => provider.shutdown() };
+}
+
+/** A whole number from the environment, at least `min`; anything else counts as unset. */
+function envInt(env: NodeJS.ProcessEnv, name: string, min: number): number | undefined {
+  const raw = env[name]?.trim();
+  const n = Number(raw);
+  return raw && Number.isInteger(n) && n >= min ? n : undefined;
+}
+
+const defined = <T extends object>(o: T): Partial<T> => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as Partial<T>;
+
+/** Span limits from the OTEL_SPAN_* / OTEL_ATTRIBUTE_* variables (OpenTelemetry spec), the span-specific ones first. */
+export function spanLimitsFromEnv(env: NodeJS.ProcessEnv): SpanLimits {
+  const pick = (...names: string[]) => names.map((n) => envInt(env, n, 0)).find((v) => v !== undefined);
+  return defined({
+    attributeValueLengthLimit: pick("OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT", "OTEL_ATTRIBUTE_VALUE_LENGTH_LIMIT"),
+    attributeCountLimit: pick("OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT", "OTEL_ATTRIBUTE_COUNT_LIMIT"),
+    eventCountLimit: pick("OTEL_SPAN_EVENT_COUNT_LIMIT"),
+    linkCountLimit: pick("OTEL_SPAN_LINK_COUNT_LIMIT"),
+    attributePerEventCountLimit: pick("OTEL_EVENT_ATTRIBUTE_COUNT_LIMIT"),
+    attributePerLinkCountLimit: pick("OTEL_LINK_ATTRIBUTE_COUNT_LIMIT"),
+  });
 }
 
 /** The sampler named by OTEL_TRACES_SAMPLER / OTEL_TRACES_SAMPLER_ARG (OpenTelemetry spec); parent-based always-on by default. */

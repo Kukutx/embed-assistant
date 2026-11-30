@@ -8,7 +8,7 @@ import { loadConfig } from "../src/config.js";
 import { createApp } from "../src/http/app.js";
 import { safeFetch } from "../src/knowledge/safeFetch.js";
 import { createLogger } from "../src/lib/log.js";
-import { registerTracing, samplerFromEnv, telemetryEnabled, withSpan, type TelemetryHandle } from "../src/lib/telemetry.js";
+import { registerTracing, samplerFromEnv, spanLimitsFromEnv, telemetryEnabled, withSpan, type TelemetryHandle } from "../src/lib/telemetry.js";
 import { ModelRegistry } from "../src/models/registry.js";
 import type { ChatChunk, ChatModel } from "../src/models/types.js";
 import { createServices } from "../src/services.js";
@@ -48,6 +48,15 @@ describe("telemetry", () => {
     expect(await decide({ OTEL_TRACES_SAMPLER: "always_off" })).toBe(SamplingDecision.NOT_RECORD);
     expect(await decide({ OTEL_TRACES_SAMPLER: "traceidratio", OTEL_TRACES_SAMPLER_ARG: "0" })).toBe(SamplingDecision.NOT_RECORD);
     expect(await decide({ OTEL_TRACES_SAMPLER: "parentbased_traceidratio", OTEL_TRACES_SAMPLER_ARG: "1" })).toBe(SamplingDecision.RECORD_AND_SAMPLED);
+  });
+
+  it("takes span limits from the OTEL_* variables, the span-specific ones first", () => {
+    expect(spanLimitsFromEnv({})).toEqual({});
+    expect(spanLimitsFromEnv({ OTEL_ATTRIBUTE_VALUE_LENGTH_LIMIT: "100", OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT: "64", OTEL_ATTRIBUTE_COUNT_LIMIT: "10", OTEL_SPAN_EVENT_COUNT_LIMIT: "0", OTEL_SPAN_LINK_COUNT_LIMIT: "x" })).toEqual({
+      attributeValueLengthLimit: 64,
+      attributeCountLimit: 10,
+      eventCountLimit: 0,
+    });
   });
 
   it("continues incoming traces on HTTP requests", async () => {

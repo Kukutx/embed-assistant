@@ -16,18 +16,25 @@ it("exports spans to the configured OTLP endpoint", async () => {
   });
   await new Promise<void>((r) => collector.listen(0, "127.0.0.1", r));
   const port = (collector.address() as AddressInfo).port;
-  // The exporter reads its settings from the process environment, as in production.
-  vi.stubEnv("OTEL_EXPORTER_OTLP_ENDPOINT", `http://127.0.0.1:${port}`);
-  vi.stubEnv("OTEL_SERVICE_NAME", "otlp-check");
-  vi.stubEnv("OTEL_BSP_SCHEDULE_DELAY", "10");
-  const handle = await initTelemetry("9.9.9");
-  expect(handle).not.toBeNull();
-  await withSpan("otlp.check", {}, async () => "ok");
-  await handle!.shutdown();
-  collector.close();
-  vi.unstubAllEnvs();
-  expect(posts.map((p) => p.path)).toContain("/v1/traces");
-  const body = Buffer.concat(posts.map((p) => p.body)).toString("latin1");
-  expect(body).toContain("otlp.check");
-  expect(body).toContain("otlp-check");
+  try {
+    // The exporter reads its settings from the process environment, as in production; nothing inherited may redirect or disable it.
+    for (const name of Object.keys(process.env).filter((n) => n.startsWith("OTEL_"))) vi.stubEnv(name, undefined);
+    vi.stubEnv("OTEL_EXPORTER_OTLP_ENDPOINT", `http://127.0.0.1:${port}`);
+    vi.stubEnv("OTEL_SERVICE_NAME", "otlp-check");
+    vi.stubEnv("OTEL_BSP_SCHEDULE_DELAY", "0");
+    const handle = await initTelemetry("9.9.9");
+    expect(handle).not.toBeNull();
+    try {
+      await withSpan("otlp.check", {}, async () => "ok");
+    } finally {
+      await handle?.shutdown();
+    }
+    expect(posts.map((p) => p.path)).toContain("/v1/traces");
+    const body = Buffer.concat(posts.map((p) => p.body)).toString("latin1");
+    expect(body).toContain("otlp.check");
+    expect(body).toContain("otlp-check");
+  } finally {
+    vi.unstubAllEnvs();
+    await new Promise((r) => collector.close(r));
+  }
 });
