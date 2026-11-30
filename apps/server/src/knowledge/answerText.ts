@@ -29,10 +29,20 @@ export function flatHeadings(text: string): string {
   return text
     .split("\n")
     .map((line) => {
-      const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
-      if (marker && (!fence || (marker[0] === fence[0] && marker.length >= fence.length))) {
-        fence = fence ? null : marker;
-        return line;
+      const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+      if (m) {
+        const [, marker, rest] = m as unknown as [string, string, string];
+        if (!fence) {
+          // An opening backtick fence cannot have backticks in its info string (CommonMark).
+          if (marker[0] !== "`" || !rest.includes("`")) {
+            fence = marker;
+            return line;
+          }
+        } else if (marker[0] === fence[0] && marker.length >= fence.length && !rest.trim()) {
+          // A closing fence has nothing but spaces after its marker.
+          fence = null;
+          return line;
+        }
       }
       // At most three spaces before "#": four make an indented code line, not a heading.
       return fence ? line : line.replace(/^ {0,3}#{1,6}\s+(.*)$/, "**$1**");

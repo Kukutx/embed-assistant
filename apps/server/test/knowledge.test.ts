@@ -21,6 +21,7 @@ import { ExtractiveChat } from "../src/models/extractive.js";
 import { buildUserTurn, toCitation } from "../src/runs/prompt.js";
 import { extractPage, kickerAfterHeading } from "../src/knowledge/html.js";
 import { chunkText } from "../src/knowledge/chunk.js";
+import { flatHeadings } from "../src/knowledge/answerText.js";
 import { parseRerank } from "../src/models/rerank.js";
 import { createLogger } from "../src/lib/log.js";
 import { ModelRegistry } from "../src/models/registry.js";
@@ -28,6 +29,17 @@ import { createServices } from "../src/services.js";
 
 const DB = process.env.TEST_DATABASE_URL;
 const fixture = (name: string) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url));
+
+describe("flatHeadings", () => {
+  it("turns headings into bold lines outside code blocks only", () => {
+    expect(flatHeadings("# Title\n   ## Sub\n    # indented code")).toBe("**Title**\n**Sub**\n    # indented code");
+    // A line that starts like a fence but has text after it does not close the block.
+    expect(flatHeadings("```text\n```not a closing fence\n# code text\n```\n# Heading")).toBe("```text\n```not a closing fence\n# code text\n```\n**Heading**");
+    // A shorter or different marker does not close it either; a backtick in the info string means no fence opened.
+    expect(flatHeadings("````\n```\n# code\n~~~\n````  \n# After")).toBe("````\n```\n# code\n~~~\n````  \n**After**");
+    expect(flatHeadings("``` a`b\n# Heading")).toBe("``` a`b\n**Heading**");
+  });
+});
 
 describe("document extraction", () => {
   it("detects kinds from type, name and bytes", () => {
