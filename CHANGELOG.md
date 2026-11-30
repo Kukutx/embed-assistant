@@ -6,6 +6,7 @@ All notable changes are documented here. The project follows [Semantic Versionin
 
 - **OpenTelemetry 3**: tracing moves to the OpenTelemetry JS 3.x SDK (`@opentelemetry/sdk-trace`, API 1.10, OTLP exporter 0.301), which replaces the 2.x packages that no longer receive updates. Configuration is unchanged: the same `OTEL_*` variables turn tracing on, name the service and choose the sampler (`OTEL_TRACES_SAMPLER` / `OTEL_TRACES_SAMPLER_ARG`), and the standard `OTEL_BSP_*` batch settings still apply. A test now checks that spans reach an OTLP collector.
 - Built and type-checked with TypeScript 7.
+- **Deploy from GitHub Actions**: a Deploy workflow upgrades your own server after each release (or by hand), over SSH with a key that can only run the actions you allow on that server ([`deploy/ssh-deploy`](deploy/ssh-deploy/)); it does nothing until `DEPLOY_HOST` is set. The single-server install gains `upgrade.sh`, which pulls a version, waits until the server is ready, checks the version it reports and runs your own `after-upgrade.sh` checks.
 
 ## 1.0.31
 

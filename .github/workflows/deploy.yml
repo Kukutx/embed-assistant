@@ -1,0 +1,56 @@
+name: Deploy
+
+# Upgrades your own server after each release, or by hand ("Run workflow"), over SSH with a key that can
+# only run one action there. Does nothing until the DEPLOY_HOST variable is set: see deploy/ssh-deploy.
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to deploy (x.y.z or latest)"
+        default: latest
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: vars.DEPLOY_HOST != '' && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        if: github.event_name == 'workflow_run'
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - id: version
+        env:
+          INPUT: ${{ inputs.version }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_run ]; then v=$(node -p "require('./package.json').version"); else v=${INPUT:-latest}; fi
+          if [ "$v" != latest ] && ! [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "::error::not a version: $v"; exit 1; fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - name: Upgrade
+        env:
+          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ vars.DEPLOY_KNOWN_HOSTS }}
+          HOST: ${{ vars.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ vars.DEPLOY_USER || 'deploy' }}
+          ACTION: ${{ vars.DEPLOY_ACTION || 'embed-assistant' }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o BatchMode=yes -o ServerAliveInterval=30 \
+            "$DEPLOY_USER@$HOST" "$ACTION $VERSION"
+      - if: always()
+        run: rm -f ~/.ssh/deploy_key
