@@ -214,8 +214,8 @@ describe.skipIf(!DB)("API (postgres)", () => {
     expect((await json(admin("GET", `/assistants/${assistantId}/search?q=zebracorn`), 200)).results).toEqual([]);
     const asStaff = await json(admin("GET", `/assistants/${assistantId}/search?q=zebracorn&access=staff`), 200);
     expect(asStaff.results[0].title).toContain("Zebracorn");
-    // Searches show up in Insights, with the ones that found nothing.
-    await new Promise((ok) => setTimeout(ok, 50));
+    // Searches show up in Insights, with the ones that found nothing (logged a moment after the answer).
+    await expect.poll(async () => (await json(admin("GET", "/insights?days=1"), 200)).searches.count).toBe(2);
     const ins = await json(admin("GET", "/insights?days=1"), 200);
     expect(ins.searches).toMatchObject({ count: 2, withoutResults: 1, gaps: [expect.objectContaining({ question: "zebracorn escalation", count: 1 })] });
     expect(ins.resolution.engaged).toBeGreaterThan(0);
