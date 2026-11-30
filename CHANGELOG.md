@@ -2,6 +2,10 @@
 
 All notable changes are documented here. The project follows [Semantic Versioning](https://semver.org/); the `/v1` HTTP protocol is backward compatible across 1.x.
 
+## 1.0.31
+
+- **A visitor who leaves gives up their place**: when a visitor closes the page or cancels an upload while their PDF or Word file waits in the reading queue, it leaves the queue at once; when it is already being read, the reader stops. Abandoned uploads no longer fill the visitors' queue (16 waiting) and turn later visitors away with 429.
+
 ## 1.0.30
 
 - **Any language, either direction**: `EmbedAssistantConfig.strings` replaces any of the widget's own texts, so sites in a language the widget does not ship (Arabic, Korean, Dutch...) can show their own wording; with `locale` set to it, dates follow that language too. Right-to-left languages (Arabic, Hebrew, Persian, Urdu...) mirror the panel, and questions, answers and the input follow the direction of their own text, so a Hebrew question reads correctly in an English widget and the other way round.
