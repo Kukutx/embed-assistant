@@ -45,10 +45,12 @@ export async function quickStart() {
   const defaultName = (t) => (t.id ? t.name : tx("Assistant"));
   const f = {
     website: h("input", { type: "text", inputmode: "url", autocomplete: "url", placeholder: "https://www.example.com" }),
-    name: h("input", { required: true, maxlength: 200, value: defaultName(picked) }),
+    name: h("input", { required: true, maxlength: 100, value: defaultName(picked) }),
   };
   const msg = h("div", { "aria-live": "polite" });
   const submit = h("button", { class: "btn primary", type: "submit", text: tx("Create") });
+  // What a failed attempt already created: a retry finishes the rest instead of creating it twice.
+  const made = {};
 
   const form = h(
     "form",
@@ -63,10 +65,13 @@ export async function quickStart() {
         submit.disabled = true;
         msg.replaceChildren(notice(tx("Creating…")));
         try {
-          const result = await create(picked, s, f.name.value.trim());
+          const result = await create(picked, s, f.name.value.trim(), made);
           form.replaceWith(done(result, s));
         } catch (err) {
           msg.replaceChildren(notice(errorText(err), true));
+          // The answers that went into what was created can no longer change.
+          if (made.sourceIds?.length || made.assistant) for (const x of form.querySelectorAll("fieldset")) x.disabled = true;
+          submit.textContent = tx("Try again");
           submit.disabled = false;
         }
       },
@@ -88,15 +93,15 @@ export async function quickStart() {
   radios[0].querySelector("input").focus();
 }
 
-/** Knowledge, then the assistant that answers from it, then the widget that shows it. */
-async function create(t, s, name) {
-  const sourceIds = [];
-  if (s) {
-    const src = await api("POST", "/sources", { name: s.host, type: "website", url: s.url, maxPages: 200, syncIntervalHours: 168 });
-    sourceIds.push(src.id);
-  }
+/**
+ * Knowledge, then the assistant that answers from it, then the widget that shows it. Each step
+ * is kept in `made`, so a retry after a failure skips what already exists.
+ */
+async function create(t, s, name, made) {
+  made.sourceIds ??= s ? [(await api("POST", "/sources", { name: s.host.slice(0, 100), type: "website", url: s.url, maxPages: 200, syncIntervalHours: 168 })).id] : [];
+  const sourceIds = made.sourceIds;
   const x = t.assistant;
-  const assistant = await api("POST", "/assistants", {
+  made.assistant ??= await api("POST", "/assistants", {
     name,
     sourceIds,
     ...(x
@@ -112,11 +117,12 @@ async function create(t, s, name) {
         }
       : {}),
   });
+  const assistant = made.assistant;
   // The console's own address too, so the demo page can show the chat before the site has the code.
   const origins = [...new Set([...(s ? [s.origin] : []), location.origin])];
   const widget = await api("POST", "/widgets", {
     assistantId: assistant.id,
-    name: s ? s.host : name,
+    name: (s ? s.host : name).slice(0, 100),
     allowedOrigins: origins,
     ...(t.widget ? { theme: { teaser: t.widget.teaser }, features: { helpCenter: t.widget.helpCenter, attachments: t.widget.attachments } } : {}),
   });

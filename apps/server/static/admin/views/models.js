@@ -137,7 +137,9 @@ function modelForm(x, names) {
     enabled: h("input", { type: "checkbox", checked: x?.enabled ?? true }),
   };
   const options = h("datalist", { id: "ea-model-names" });
-  const aliasBoxes = names.map((n) => h("input", { type: "checkbox", value: n, checked: x ? x.aliases.includes(n) : n === "standard" }));
+  const aliasBoxes = [...new Set([...names, ...(x?.aliases ?? [])])].map((n) => h("input", { type: "checkbox", value: n, checked: x ? x.aliases.includes(n) : n === "standard" }));
+  // A new alias, for assistants that should use this model only (for example "support").
+  const otherAlias = h("input", { pattern: "[a-z][a-z0-9_\\-]{0,31}", maxlength: 32, placeholder: "support" });
   const keyHint = h("span", { class: "hint" });
   const urlField = field(tx("Server address (base URL)"), f.baseUrl, tx("Where the server answers the OpenAI-style API, usually ending in /v1."));
   const localNote = h("p", { class: "small muted" });
@@ -183,14 +185,19 @@ function modelForm(x, names) {
     else if (x) body.connectionId = x.id;
     return body;
   };
+  /** What a probe was about: its result no longer applies once this changes. */
+  const target = () => JSON.stringify(probe());
   const loadButton = h("button", {
     class: "btn",
     type: "button",
     text: tx("Load the server's models"),
     onclick: async (e) => {
       e.target.disabled = true;
+      const at = target();
       try {
         const r = await api("POST", "/model-connections/models", probe());
+        // Dropped when the kind of server or its address changed meanwhile.
+        if (target() !== at) return;
         options.replaceChildren(...r.models.map((m) => h("option", { value: m })));
         result.replaceChildren(notice(r.models.length ? tx("{0} models found: pick one in the Model field.", r.models.length) : tx("The server lists no models."), !r.models.length));
         if (r.models.length && !f.model.value) f.model.value = r.models[0];
@@ -209,10 +216,12 @@ function modelForm(x, names) {
       if (!f.model.value.trim()) return f.model.reportValidity();
       e.target.disabled = true;
       result.replaceChildren(notice(tx("Asking the model for a one-word reply…")));
+      const at = target();
       try {
-        result.replaceChildren(testResult(await api("POST", "/model-connections/test", probe())));
+        const r = await api("POST", "/model-connections/test", probe());
+        result.replaceChildren(target() === at ? testResult(r) : "");
       } catch (err) {
-        result.replaceChildren(notice(errorText(err), true));
+        result.replaceChildren(target() === at ? notice(errorText(err), true) : "");
       } finally {
         e.target.disabled = false;
       }
@@ -224,7 +233,8 @@ function modelForm(x, names) {
     {
       onsubmit: async (e) => {
         e.preventDefault();
-        const chosen = aliasBoxes.filter((b) => b.checked).map((b) => b.value);
+        if (!otherAlias.reportValidity()) return;
+        const chosen = [...new Set([...aliasBoxes.filter((b) => b.checked).map((b) => b.value), ...(otherAlias.value.trim() ? [otherAlias.value.trim()] : [])])];
         if (!chosen.length) return msg.replaceChildren(notice(tx("Choose at least one alias for this model."), true));
         const body = {
           name: f.name.value.trim(),
@@ -254,7 +264,7 @@ function modelForm(x, names) {
     options,
     h("div", { class: "row" }, loadButton, testButton),
     result,
-    h("fieldset", { class: "aliases" }, h("legend", { text: tx("Answers for these aliases") }), aliasBoxes.map((b) => h("label", { class: "check" }, b, h("code", { text: b.value })))),
+    h("fieldset", { class: "aliases" }, h("legend", { text: tx("Answers for these aliases") }), aliasBoxes.map((b) => h("label", { class: "check" }, b, h("code", { text: b.value }))), h("label", { class: "check other-alias" }, tx("Another alias"), otherAlias)),
     h("p", { class: "small muted", text: tx("New assistants use standard. Short helper tasks (rewriting follow-up questions, suggestions, summaries) use fast when a model serves it.") }),
     visionLabel,
     h("label", { class: "check" }, f.enabled, tx("On")),

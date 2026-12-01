@@ -769,5 +769,8 @@
 "Writing a draft from the conversation and your knowledge…": "Scrivo una bozza dalla conversazione e dalla tua conoscenza…",
 "Draft: check it and fill in any [check: …] before sending.": "Bozza: controllala e completa ogni [check: …] prima di inviarla.",
 "From:": "Da:",
-"No matching knowledge was found.": "Non è stata trovata conoscenza pertinente."
+"No matching knowledge was found.": "Non è stata trovata conoscenza pertinente.",
+"The draft was not used: the reply changed while it was being written.": "La bozza non è stata usata: la risposta è cambiata mentre veniva scritta.",
+"Another alias": "Un altro alias",
+"Try again": "Riprova"
 }

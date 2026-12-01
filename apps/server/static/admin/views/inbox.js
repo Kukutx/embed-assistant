@@ -108,6 +108,9 @@ async function conversationPane(pane, id, conv, canReply, refresh) {
   ));
   const input = h("textarea", { placeholder: human ? tx("Reply to the visitor…") : tx("Replying takes the conversation over from the assistant…"), rows: 3, "aria-label": tx("Reply") });
   const draftNote = h("div", { class: "small muted", "aria-live": "polite" });
+  // Bumped on every edit and send, so a draft that arrives after the person changed the reply is dropped.
+  let revision = 0;
+  input.addEventListener("input", () => revision++);
   // The AI writes a reply into the box; the person reads, edits and sends it. Nothing is sent here.
   const draftButton = h("button", {
     class: "btn",
@@ -117,9 +120,11 @@ async function conversationPane(pane, id, conv, canReply, refresh) {
       if (input.value.trim() && !(await confirmAction(tx("Replace what you have written with a draft?"), tx("Replace"), { danger: false }))) return;
       draftButton.disabled = true;
       draftNote.replaceChildren(tx("Writing a draft from the conversation and your knowledge…"));
+      const at = revision;
       try {
         const r = await api("POST", `/conversations/${id}/draft`);
         if (!input.isConnected) return;
+        if (revision !== at) return draftNote.replaceChildren(tx("The draft was not used: the reply changed while it was being written."));
         input.value = r.draft;
         input.rows = Math.min(14, Math.max(3, r.draft.split("\n").length + 1));
         input.focus();
@@ -146,6 +151,7 @@ async function conversationPane(pane, id, conv, canReply, refresh) {
             if (!content) return;
             // Emptied while sending, so a refresh meanwhile cannot carry the sent text into a new composer.
             input.value = "";
+            revision++;
             draftNote.replaceChildren();
             const routeAtSend = pane.closest(".page")?.dataset.route;
             try {

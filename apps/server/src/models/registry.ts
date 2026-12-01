@@ -147,6 +147,9 @@ export interface TenantDeployment {
   aliases: string[];
 }
 
+/** An alias's entry, ignoring inherited names such as "constructor" (aliases are user input). */
+const ownEntry = (rec: Record<string, string[]>, alias: string): string[] | undefined => (Object.hasOwn(rec, alias) ? rec[alias] : undefined);
+
 export class ModelRegistry {
   private readonly deployments = new Map<string, ChatModel>();
   /** Console connections: tenant -> alias -> deployment ids, tried before the server's own. */
@@ -177,7 +180,7 @@ export class ModelRegistry {
   /** Register or replace a deployment programmatically (tests, plugins). */
   register(model: ChatModel, aliases: string[] = []): void {
     this.deployments.set(model.id, model);
-    for (const a of aliases) this.file.aliases[a] = [model.id, ...(this.file.aliases[a] ?? []).filter((x) => x !== model.id)];
+    for (const a of aliases) this.file.aliases[a] = [model.id, ...(ownEntry(this.file.aliases, a) ?? []).filter((x) => x !== model.id)];
   }
 
   /**
@@ -193,7 +196,7 @@ export class ModelRegistry {
   /** Replace one tenant's console connections (in the order to try them). */
   setTenantDeployments(tenantId: string, list: TenantDeployment[]): void {
     for (const id of this.tenantDeploymentIds.get(tenantId) ?? []) this.deployments.delete(id);
-    const aliases: Record<string, string[]> = {};
+    const aliases: Record<string, string[]> = Object.create(null) as Record<string, string[]>;
     for (const d of list) {
       if (this.file.deployments.some((x) => x.id === d.model.id)) throw new Error(`deployment id ${d.model.id} is taken`);
       this.deployments.set(d.model.id, d.model);
@@ -215,8 +218,9 @@ export class ModelRegistry {
 
   /** Deployment ids for the alias (the tenant's own first), or undefined when nobody defines it. */
   private ids(alias: string): string[] | undefined {
-    const own = this.tenantId ? this.tenantAliases.get(this.tenantId)?.[alias] : undefined;
-    const base = this.file.aliases[alias];
+    const mine = this.tenantId ? this.tenantAliases.get(this.tenantId) : undefined;
+    const own = mine ? ownEntry(mine, alias) : undefined;
+    const base = ownEntry(this.file.aliases, alias);
     return own ? [...own, ...(base ?? [])] : base;
   }
 

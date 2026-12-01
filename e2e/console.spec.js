@@ -91,10 +91,12 @@ test("connects an AI model and explains why a private address is refused", async
   // The test server keeps the default: no calls to private addresses typed in the console.
   await dialog.getByRole("button", { name: "Test the connection" }).click();
   await expect(dialog.locator(".notice.error")).toContainText("OUTBOUND_ALLOW_PRIVATE_NETWORKS");
+  await dialog.getByRole("textbox", { name: "Another alias" }).fill("support");
   await dialog.getByRole("button", { name: "Connect", exact: true }).click();
   await expect(page.locator("dialog[open]")).toHaveCount(0);
   const main = page.locator("main");
   await expect(main).toContainText("llama3.3");
+  await expect(main.locator("table").first()).toContainText("support");
   await expect(main.locator(".chain").first()).toContainText("connected here");
   await page.getByRole("button", { name: "Disconnect" }).click();
   await page.locator("dialog[open]").getByRole("button", { name: "Disconnect" }).click();

@@ -71,6 +71,17 @@ describe("model registry per tenant", () => {
     expect(() => r.setTenantDeployments("ten_a", [{ model: new Fixed("extractive"), aliases: ["standard"] }])).toThrow(/taken/);
   });
 
+  it("treats alias names like constructor as plain names", () => {
+    const r = new ModelRegistry(file());
+    r.setTenantDeployments("ten_a", [{ model: new Fixed("mdl_1"), aliases: ["constructor"] }]);
+    const a = r.forTenant("ten_a");
+    expect(a.hasAlias("constructor")).toBe(true);
+    expect(a.firstAvailable("constructor")!.id).toBe("mdl_1");
+    expect(r.hasAlias("constructor")).toBe(false);
+    expect(r.forTenant("ten_b").firstAvailable("tostring")!.id).toBe("extractive");
+    expect(r.forTenant("ten_b").hasAlias("hasOwnProperty")).toBe(false);
+  });
+
   it("drafts inbox replies only with a language model", async () => {
     const r = new ModelRegistry(file());
     const draft = draftReply({ sql: null as never, models: r, log: createLogger("silent") }, {
