@@ -167,7 +167,11 @@ async function conversationPane(pane, id, conv, canReply, refresh) {
               const composer = input.isConnected
                 ? input
                 : routeAtSend && document.querySelector(`main > .page[data-route="${CSS.escape(routeAtSend)}"] .inbox-pane textarea`);
-              if (composer) composer.value = composer.value ? `${content}\n${composer.value}` : content;
+              if (composer) {
+                composer.value = composer.value ? `${content}\n${composer.value}` : content;
+                // Counts as an edit, so a draft still being written does not replace the restored text.
+                composer.dispatchEvent(new Event("input"));
+              }
               showError(composer ? errorText(err) : `${errorText(err)}\n\n${tx("Not sent:")}\n${content}`);
             }
           },
