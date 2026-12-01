@@ -14,6 +14,8 @@ export interface OpenAICompatibleOptions {
   vision?: boolean;
   contextTokens?: number | undefined;
   timeoutMs?: number;
+  /** Replaces the global fetch (address checks for servers an admin entered in the console). */
+  fetch?: typeof fetch;
 }
 
 /**
@@ -41,7 +43,7 @@ export class OpenAICompatibleChat implements ChatModel {
     const signal = AbortSignal.any([req.signal, AbortSignal.timeout(this.o.timeoutMs ?? 120_000)]);
     let res: Response;
     try {
-      res = await fetch(`${this.o.baseUrl.replace(/\/$/, "")}/chat/completions`, {
+      res = await (this.o.fetch ?? fetch)(`${this.o.baseUrl.replace(/\/$/, "")}/chat/completions`, {
         method: "POST",
         signal,
         headers: {
@@ -62,7 +64,9 @@ export class OpenAICompatibleChat implements ChatModel {
       });
     } catch (err) {
       if (req.signal.aborted) throw err;
-      throw new ModelError(`connection failed: ${(err as Error).message}`, true);
+      // "fetch failed" alone says nothing: add the cause (refused, DNS, blocked address…).
+      const cause = (err as Error).cause instanceof Error ? `: ${((err as Error).cause as Error).message}` : "";
+      throw new ModelError(`connection failed: ${(err as Error).message}${cause}`, true);
     }
     if (!res.ok || !res.body) {
       const text = await res.text().catch(() => "");

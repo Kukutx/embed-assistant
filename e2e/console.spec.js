@@ -79,6 +79,28 @@ test("tries an unsaved assistant change in the preview", async ({ page }) => {
   await expect(dialog.locator(".pv-log .bubble")).toHaveCount(0);
 });
 
+test("connects an AI model and explains why a private address is refused", async ({ page }) => {
+  await signIn(page);
+  await openPage(page, "models");
+  await page.getByRole("button", { name: "Connect a model" }).click();
+  const dialog = page.locator("dialog[open]");
+  await dialog.getByLabel("Kind of server").selectOption("ollama");
+  await expect(dialog.getByLabel("Server address (base URL)")).toHaveValue("http://localhost:11434/v1");
+  await dialog.getByRole("combobox", { name: /^Model/ }).fill("llama3.3");
+  await expectAccessible(page, { include: "dialog[open]" });
+  // The test server keeps the default: no calls to private addresses typed in the console.
+  await dialog.getByRole("button", { name: "Test the connection" }).click();
+  await expect(dialog.locator(".notice.error")).toContainText("OUTBOUND_ALLOW_PRIVATE_NETWORKS");
+  await dialog.getByRole("button", { name: "Connect", exact: true }).click();
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
+  const main = page.locator("main");
+  await expect(main).toContainText("llama3.3");
+  await expect(main.locator(".chain").first()).toContainText("connected here");
+  await page.getByRole("button", { name: "Disconnect" }).click();
+  await page.locator("dialog[open]").getByRole("button", { name: "Disconnect" }).click();
+  await expect(main).toContainText("No models connected here yet");
+});
+
 test("creates a knowledge source and finds it in the list", async ({ page }) => {
   await signIn(page);
   await openPage(page, "knowledge");

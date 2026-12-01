@@ -59,7 +59,7 @@ The script creates `.env` with a random `SECRET_KEY`, starts Postgres and the se
 - a **demo page** at `http://localhost:8787/demo?widget=wgt_…`, and a **demo gallery** link that switches between seven example sites (SaaS support, online store, developer docs, IT helpdesk, HR, public services, education)
 - the **embed snippet** for your site
 
-It works without any API key (offline quoting mode). Add `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` (or `OLLAMA_BASE_URL`) to `.env` and run `docker compose up -d` to get full AI answers.
+It works without any API key (offline quoting mode). For full AI answers, connect a model in the console under *AI models* (a Claude or OpenAI key, or your own Ollama or vLLM server), or add `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `OLLAMA_BASE_URL` to `.env` and run `docker compose up -d`.
 
 Adding it to a site that is already live? Follow the step-by-step [rollout guide](docs/rollout.md): knowledge, evaluation, the script tag, and what to watch each week.
 

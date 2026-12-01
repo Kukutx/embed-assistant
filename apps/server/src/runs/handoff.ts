@@ -58,8 +58,9 @@ export async function requestHandoff(deps: { sql: Sql; models: ModelRegistry; lo
     sources: m.citations.map((c) => ({ title: c.title, url: c.url })),
     createdAt: m.created_at.toISOString(),
   }));
-  const summary = await summarizeForHandoff(deps.models, {
-    alias: auxAlias(deps.models, p.assistant.model_alias),
+  const models = deps.models.forTenant(p.tenantId);
+  const summary = await summarizeForHandoff(models, {
+    alias: auxAlias(models, p.assistant.model_alias),
     transcript,
     reason: p.reason,
   }).catch(() => null);

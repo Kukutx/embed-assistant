@@ -2,9 +2,12 @@ import type { ModelRegistry } from "../models/registry.js";
 import type { SourcePassage, TextTurn } from "../models/types.js";
 import { queryTokens } from "../knowledge/tokenize.js";
 
-/** Alias used for cheap auxiliary calls; falls back to the assistant's own alias. */
+/**
+ * Alias used for cheap auxiliary calls: `fast` when a language model serves it, otherwise the
+ * assistant's own alias (say a tenant connected only a `standard` model in the console).
+ */
 export function auxAlias(models: ModelRegistry, fallback: string): string {
-  return models.hasAlias("fast") ? "fast" : fallback;
+  return models.hasLanguageModel("fast") ? "fast" : fallback;
 }
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);

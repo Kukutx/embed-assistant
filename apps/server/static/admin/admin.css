@@ -249,3 +249,7 @@ dialog.narrow{width:min(460px,calc(100vw - 32px))}
 .notice.pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .btn.danger-solid{background:var(--danger);border-color:var(--danger);color:var(--danger-fg)}
 .btn.danger-solid:hover{background:color-mix(in srgb,var(--danger) 85%,#000)}
+/* AI models */
+.chain{margin:0;padding-left:18px}.chain li{margin:2px 0}
+fieldset.aliases{border:1px solid var(--border);border-radius:10px;padding:8px 12px;margin:12px 0 4px;display:flex;flex-wrap:wrap;gap:4px 18px}
+fieldset.aliases legend{font-size:13px;font-weight:600;padding:0 4px}

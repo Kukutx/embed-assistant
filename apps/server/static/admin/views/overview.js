@@ -195,7 +195,7 @@ async function setupCard(models) {
   const local = (o) => /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(o) || o === "*";
   const liveWidget = widgetsList.some((w) => (w.allowedOrigins ?? []).some((o) => !local(o)));
   const steps = [
-    [realModel, tx("Connect an AI model"), tx("Set ANTHROPIC_API_KEY, OPENAI_API_KEY (or any OpenAI-compatible server) in the server environment. Until then answers are quotes from your knowledge, not written answers."), null],
+    [realModel, tx("Connect an AI model"), tx("Add a cloud API key (Claude, OpenAI…) or your own model server (Ollama, vLLM…). Until then answers are quotes from your knowledge, not written answers."), "models"],
     [docs > 0, tx("Add your knowledge"), tx("A website (start page), a sitemap, files or documents pushed through the API."), "knowledge"],
     [assistantsList.length > 0, tx("Set up an assistant"), tx("Greeting, suggested questions, tone and where to hand off when it cannot help."), "assistants"],
     [liveWidget, tx("Allow your website"), tx("Add your site's address (for example https://www.example.com) to a widget's allowed websites, then paste its embed code."), "widgets"],

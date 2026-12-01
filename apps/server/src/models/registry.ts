@@ -140,8 +140,20 @@ export interface RoutedChunk {
   chunk: ChatChunk;
 }
 
+/** A deployment an admin connected in the console, for one tenant. */
+export interface TenantDeployment {
+  model: ChatModel;
+  /** Aliases it serves, ahead of the server's own deployments for them. */
+  aliases: string[];
+}
+
 export class ModelRegistry {
   private readonly deployments = new Map<string, ChatModel>();
+  /** Console connections: tenant -> alias -> deployment ids, tried before the server's own. */
+  private readonly tenantAliases = new Map<string, Record<string, string[]>>();
+  private readonly tenantDeploymentIds = new Map<string, string[]>();
+  /** Set on the view returned by forTenant(). */
+  private readonly tenantId: string | null = null;
   readonly embeddings: EmbeddingModel | null;
   readonly reranker: Reranker | null;
 
@@ -168,24 +180,71 @@ export class ModelRegistry {
     for (const a of aliases) this.file.aliases[a] = [model.id, ...(this.file.aliases[a] ?? []).filter((x) => x !== model.id)];
   }
 
+  /**
+   * The registry as one tenant sees it: the models its admins connected in the console come
+   * first for the aliases they serve, then the server's own deployments as failover. Cheap;
+   * shares all state with this registry.
+   */
+  forTenant(tenantId: string): ModelRegistry {
+    const root = this.tenantId === null ? this : (Object.getPrototypeOf(this) as ModelRegistry);
+    return Object.create(root, { tenantId: { value: tenantId } }) as ModelRegistry;
+  }
+
+  /** Replace one tenant's console connections (in the order to try them). */
+  setTenantDeployments(tenantId: string, list: TenantDeployment[]): void {
+    for (const id of this.tenantDeploymentIds.get(tenantId) ?? []) this.deployments.delete(id);
+    const aliases: Record<string, string[]> = {};
+    for (const d of list) {
+      if (this.file.deployments.some((x) => x.id === d.model.id)) throw new Error(`deployment id ${d.model.id} is taken`);
+      this.deployments.set(d.model.id, d.model);
+      for (const a of d.aliases) (aliases[a] ??= []).push(d.model.id);
+    }
+    if (list.length) {
+      this.tenantAliases.set(tenantId, aliases);
+      this.tenantDeploymentIds.set(tenantId, list.map((d) => d.model.id));
+    } else {
+      this.tenantAliases.delete(tenantId);
+      this.tenantDeploymentIds.delete(tenantId);
+    }
+  }
+
+  /** Tenants that currently have console connections. */
+  tenantsWithDeployments(): string[] {
+    return [...this.tenantDeploymentIds.keys()];
+  }
+
+  /** Deployment ids for the alias (the tenant's own first), or undefined when nobody defines it. */
+  private ids(alias: string): string[] | undefined {
+    const own = this.tenantId ? this.tenantAliases.get(this.tenantId)?.[alias] : undefined;
+    const base = this.file.aliases[alias];
+    return own ? [...own, ...(base ?? [])] : base;
+  }
+
+  /** Like ids(), falling back to the standard alias for an unknown one. */
+  private resolve(alias: string): string[] {
+    return this.ids(alias) ?? this.ids("standard") ?? [];
+  }
+
   hasAlias(alias: string): boolean {
-    return alias in this.file.aliases;
+    return this.ids(alias) !== undefined;
   }
 
   describe(): ModelAliasInfo[] {
-    return Object.entries(this.file.aliases).map(([alias, ids]) => ({
+    const own = (this.tenantId && this.tenantAliases.get(this.tenantId)) || {};
+    const ownIds = new Set(Object.values(own).flat());
+    const names = [...new Set([...Object.keys(this.file.aliases), ...Object.keys(own)])];
+    return names.map((alias) => ({
       alias,
-      deployments: ids.map((id) => {
+      deployments: (this.ids(alias) ?? []).map((id) => {
         const d = this.deployments.get(id)!;
-        return { id, provider: d.provider, model: d.model, available: d.available(), vision: d.vision === true };
+        return { id, provider: d.provider, model: d.model, available: d.available(), vision: d.vision === true, ...(ownIds.has(id) ? { connected: true } : {}) };
       }),
     }));
   }
 
   /** The deployment that would serve the alias first, or null. */
   firstAvailable(alias: string): ChatModel | null {
-    const ids = this.file.aliases[alias] ?? this.file.aliases.standard ?? [];
-    for (const id of ids) {
+    for (const id of this.resolve(alias)) {
       const d = this.deployments.get(id);
       if (d?.available()) return d;
     }
@@ -208,9 +267,8 @@ export class ModelRegistry {
    * one, or a failover after it), when the operator set one: a request sized for it fits all.
    */
   contextTokens(alias: string): number | null {
-    const ids = this.file.aliases[alias] ?? this.file.aliases.standard ?? [];
     let min: number | null = null;
-    for (const id of ids) {
+    for (const id of this.resolve(alias)) {
       const d = this.deployments.get(id);
       if (!d?.available() || d.provider === "builtin" || !d.contextTokens) continue;
       min = min === null ? d.contextTokens : Math.min(min, d.contextTokens);
@@ -252,7 +310,7 @@ export class ModelRegistry {
    * After text has streamed we never splice another model's answer in.
    */
   async *stream(alias: string, req: ChatRequest, opts: { languageOnly?: boolean } = {}): AsyncGenerator<RoutedChunk> {
-    const ids = this.file.aliases[alias] ?? this.file.aliases.standard;
+    const ids = this.ids(alias) ?? this.ids("standard");
     if (!ids) throw new ModelError(`unknown model alias ${alias}`, false);
     const candidates = ids
       .map((id) => this.deployments.get(id)!)

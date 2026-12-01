@@ -138,7 +138,7 @@ export function evalRoutes(app: Hono<AppEnv>, s: Services): void {
       if (body.version !== undefined) {
         const saved = await getVersion(sql, a.tenant_id, a.id, body.version);
         if (!saved) throw badRequest(`version ${body.version} is not in the history of assistant ${a.id}`);
-        if (!s.models.hasAlias(saved.config.modelAlias)) throw badRequest(`version ${body.version} uses the model alias "${saved.config.modelAlias}", which is no longer configured`);
+        if (!s.models.forTenant(a.tenant_id).hasAlias(saved.config.modelAlias)) throw badRequest(`version ${body.version} uses the model alias "${saved.config.modelAlias}", which is no longer configured`);
       }
       const actor = c.get("actor");
       const run = await createRun(sql, {

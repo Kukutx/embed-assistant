@@ -13,6 +13,7 @@ export const ENCRYPTED_COLUMNS = [
   { table: "webhooks", id: "id", column: "secret" },
   { table: "mcp_servers", id: "id", column: "headers" },
   { table: "sso_configs", id: "tenant_id", column: "client_secret_enc" },
+  { table: "model_connections", id: "id", column: "api_key_enc" },
 ] as const;
 
 export interface RotationReport {

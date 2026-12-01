@@ -2,6 +2,14 @@
 
 All notable changes are documented here. The project follows [Semantic Versioning](https://semver.org/); the `/v1` HTTP protocol is backward compatible across 1.x.
 
+## 1.0.38
+
+- **Connect AI models in the console**: *Build → AI models* adds a model without touching the server: Anthropic (Claude) with an API key, OpenAI, or a model server on your own hardware (Ollama, vLLM, LM Studio or any OpenAI-compatible server). The form fills in the usual address, lists the models the server offers, and sends a one-line test prompt before saving. Each connection says which aliases it answers (`standard`, `fast`, `private` or a new one); for those it comes first, and the server's own models stay behind it as failover. The page also shows, for every alias, which models answer and in what order.
+- Connections belong to one tenant and change nothing for the others. API keys are encrypted with `SECRET_KEY` (and re-encrypted by `rotateSecrets.js`), never returned, and redacted in the audit log. Calls go through the same address checks as crawling and tools: a server on a private network needs `OUTBOUND_ALLOW_PRIVATE_NETWORKS=true`, and the console says so when that is what stopped it. Every instance loads a change at once when it makes it and within 15 seconds otherwise. Over the API: `/v1/admin/model-connections` (`GET`, `POST`, `PATCH`, `DELETE`, `/test`, `/models`); `GET /v1/admin/models` marks deployments connected in the console.
+- Short helper tasks (rewriting follow-up questions, suggested questions, summaries, evaluation judging, topic grouping) use the `fast` alias only when a language model serves it, so a tenant that connected only a `standard` model gets them from that model instead of skipping them.
+- A failed connection to an OpenAI-compatible server now says why (refused, unknown host, blocked address) instead of only "fetch failed".
+- The getting-started card on the Overview links to the new page.
+
 ## 1.0.37
 
 - **Confirmations in the console's own dialog**: deleting, removing, revoking, restoring and rotating a secret now ask in a dialog that matches the console (language, theme, keyboard: *Cancel* has focus, Escape cancels) instead of the browser's `confirm()`. The action button is red when it deletes. Errors from an action appear in the same kind of dialog instead of `alert()`.

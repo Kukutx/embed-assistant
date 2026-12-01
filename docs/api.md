@@ -89,6 +89,7 @@ Rules:
 | `/v1/admin/actions` (+ `/test`) | HTTP tools |
 | `/v1/admin/playbooks` | Procedures the assistant follows ([tools.md](tools.md#playbooks)) |
 | `/v1/admin/mcp-servers` (+ `/refresh`, `/test`) | Remote MCP servers as tools ([mcp.md](mcp.md)) |
+| `/v1/admin/model-connections` (+ `PATCH`, `DELETE`, `/test`, `/models`) | AI models connected in the console for this tenant: a Claude key or an OpenAI-compatible server, the aliases it serves, its key (write-only) ([configuration.md](configuration.md#models-connected-in-the-console)). `/test` sends a one-line prompt; `/models` lists the server's model names |
 | `/v1/admin/webhooks` (+ `/test`, `/rotate-secret`, `/deliveries`) | Webhooks |
 | `/v1/admin/conversations` (+ `?handoff=waiting\|active\|resolved`, `DELETE`, `/export?days=` as NDJSON) | Transcripts and the handoff inbox |
 | `/v1/admin/conversations/{id}/assign`, `/reply`, `/release` | Live takeover by a person |

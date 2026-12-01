@@ -36,6 +36,7 @@ export function publicRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCach
       assertOrigin(c, widget);
       const assistant = await getAssistant(s.sql, widget.tenant_id, widget.assistant_id);
       if (!assistant) throw notFound("widget");
+      const models = s.models.forTenant(widget.tenant_id);
       const body: PublicWidgetConfig = {
         widgetId: widget.id,
         assistant: {
@@ -50,11 +51,11 @@ export function publicRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCach
         features: {
           ...widget.features,
           voice: widget.features.voice ?? false,
-          attachments: widget.features.attachments === true && s.models.supportsVision(assistant.model_alias),
-          files: widget.features.attachments === true && s.models.hasLanguageModel(assistant.model_alias),
+          attachments: widget.features.attachments === true && models.supportsVision(assistant.model_alias),
+          files: widget.features.attachments === true && models.hasLanguageModel(assistant.model_alias),
           helpCenter: widget.features.helpCenter === true,
         },
-        memory: assistant.memory && s.models.hasLanguageModel(assistant.model_alias),
+        memory: assistant.memory && models.hasLanguageModel(assistant.model_alias),
         handoff: { enabled: assistant.handoff.enabled, url: assistant.handoff.url, label: assistant.handoff.label },
         protocolVersion: PROTOCOL_VERSION,
       };

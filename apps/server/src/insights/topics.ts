@@ -314,9 +314,11 @@ export async function analyzeTopicsJob(deps: TopicDeps, job: JobRow): Promise<vo
   const [r] = await sql<ReportRow[]>`
     UPDATE topic_reports SET status = 'running' WHERE id = ${reportId} AND status IN ('queued', 'running') RETURNING *`;
   if (!r) return;
+  // The tenant's console-connected models first, then the server's.
+  deps = { ...deps, models: deps.models.forTenant(r.tenant_id) };
   try {
     const questions = await collectQuestions(sql, r);
-    const aux = deps.models.hasAlias("fast") ? "fast" : "standard";
+    const aux = deps.models.hasLanguageModel("fast") ? "fast" : "standard";
     const modelOk = deps.models.hasLanguageModel(aux);
     let method: "model" | "keywords" = "keywords";
     let groups = modelOk && questions.length >= 2 ? await groupWithModel(deps.models, aux, questions) : null;

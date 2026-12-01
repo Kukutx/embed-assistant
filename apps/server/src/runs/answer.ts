@@ -74,7 +74,9 @@ export function knowledgeSearch(sources: SourcePassage[], find: (q: string) => P
   };
 }
 
-export async function answerOnce(deps: AnswerDeps, p: AnswerInput): Promise<AnswerResult> {
+export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<AnswerResult> {
+  // The tenant's console-connected models first, then the server's.
+  const deps = { ...base, models: base.models.forTenant(p.tenantId) };
   const started = Date.now();
   const signal = p.signal ?? AbortSignal.timeout(120_000);
   const a = p.assistant;

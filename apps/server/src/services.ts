@@ -9,6 +9,7 @@ import { deriveKey, keyring } from "./lib/crypto.js";
 import { createLogger, type Logger } from "./lib/log.js";
 import { metrics } from "./lib/metrics.js";
 import { RateLimiter } from "./lib/rateLimit.js";
+import { ConnectionSync } from "./models/connections.js";
 import { loadModelsFile, ModelRegistry } from "./models/registry.js";
 import { RunEventBus } from "./runs/events.js";
 import { RunExecutor } from "./runs/executor.js";
@@ -45,6 +46,7 @@ export function createServices(cfg: Config, overrides: { sql?: Sql; log?: Logger
     sql,
     log,
     models,
+    connections: new ConnectionSync({ sql, key: secretsKey, allowPrivate: cfg.OUTBOUND_ALLOW_PRIVATE_NETWORKS }, models, log),
     bus,
     executor: new RunExecutor(sql, bus, models, log, {
       secretsKey,
