@@ -61,6 +61,8 @@ The script creates `.env` with a random `SECRET_KEY`, starts Postgres and the se
 
 It works without any API key (offline quoting mode). For full AI answers, connect a model in the console under *AI models* (a Claude or OpenAI key, or your own Ollama or vLLM server), or add `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `OLLAMA_BASE_URL` to `.env` and run `docker compose up -d`.
 
+To set up your own site, sign in to the console and press **Quick setup**: pick what the assistant is for, enter your website, and copy the embed code it gives you.
+
 Adding it to a site that is already live? Follow the step-by-step [rollout guide](docs/rollout.md): knowledge, evaluation, the script tag, and what to watch each week.
 
 ## Embed it

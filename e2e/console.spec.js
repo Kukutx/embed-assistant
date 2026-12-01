@@ -101,6 +101,32 @@ test("connects an AI model and explains why a private address is refused", async
   await expect(main).toContainText("No models connected here yet");
 });
 
+test("sets up an assistant and its widget in one step", async ({ page, context }) => {
+  await signIn(page);
+  await openPage(page, "assistants");
+  await page.getByRole("button", { name: "Quick setup" }).click();
+  const dialog = page.locator("dialog[open]");
+  const choices = dialog.getByRole("radio");
+  await expect(choices.first()).toBeFocused();
+  expect(await choices.count()).toBeGreaterThan(3);
+  await expectAccessible(page, { include: "dialog[open]" });
+  await choices.nth(1).check();
+  await dialog.getByLabel(/^Address/).fill("not a web address");
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(dialog.locator(".notice.error")).toContainText("does not look like a web address");
+  // No website: nothing is crawled, and the widget is allowed on this server for the sample page.
+  await dialog.getByLabel(/^Address/).fill("");
+  await dialog.getByLabel(/^Name/).fill("Quick setup e2e");
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(dialog).toContainText("Your assistant is ready.");
+  await expect(dialog.locator("pre")).toContainText("<script");
+  const [demo] = await Promise.all([context.waitForEvent("page"), dialog.getByRole("link", { name: "Try it on a sample page" }).click()]);
+  await expect(demo.getByRole("button", { name: "Open chat" })).toBeVisible();
+  await demo.close();
+  await dialog.getByRole("button", { name: "Close" }).first().click();
+  await expect(page.locator("main")).toContainText("Quick setup e2e");
+});
+
 test("creates a knowledge source and finds it in the list", async ({ page }) => {
   await signIn(page);
   await openPage(page, "knowledge");

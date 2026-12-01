@@ -2,6 +2,10 @@
 
 All notable changes are documented here. The project follows [Semantic Versioning](https://semver.org/); the `/v1` HTTP protocol is backward compatible across 1.x.
 
+## 1.0.39
+
+- **Quick setup**: one dialog takes a new team from nothing to a chat on their website. Pick what the assistant is for (one of the templates, or something else), enter the website and a name; the console creates a knowledge source that reads the site (up to 200 pages, refreshed weekly), an assistant from the template that answers from it, and a widget allowed on that site, then shows the embed code with a copy button and a link to try the chat on a sample page. The website is optional. It opens from the getting-started card on the Overview and from the Assistants page, and uses the same API calls as the separate pages.
+
 ## 1.0.38
 
 - **Connect AI models in the console**: *Build → AI models* adds a model without touching the server: Anthropic (Claude) with an API key, OpenAI, or a model server on your own hardware (Ollama, vLLM, LM Studio or any OpenAI-compatible server). The form fills in the usual address, lists the models the server offers, and sends a one-line test prompt before saving. Each connection says which aliases it answers (`standard`, `fast`, `private` or a new one); for those it comes first, and the server's own models stay behind it as failover. The page also shows, for every alias, which models answer and in what order.
