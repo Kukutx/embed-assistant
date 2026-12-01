@@ -1,5 +1,5 @@
 import { tx } from "../lib/i18n.js";
-import { THEMES, api, copyButton, errorText, field, h, lines, modal, notice } from "../lib/ui.js";
+import { api, confirmAction, copyButton, errorText, field, h, lines, modal, notice, THEMES } from "../lib/ui.js";
 import { route } from "../lib/nav.js";
 
 export async function widgets(main) {
@@ -35,7 +35,7 @@ export async function widgets(main) {
                       class: "btn",
                       text: tx("Rotate secret"),
                       onclick: async () => {
-                        if (!confirm(tx("Rotate the identity secret? User tokens signed with the old secret stop working immediately."))) return;
+                        if (!(await confirmAction(tx("Rotate the identity secret? User tokens signed with the old secret stop working immediately."), tx("Rotate secret")))) return;
                         const r = await api("POST", `/widgets/${w.id}/rotate-secret`);
                         modal(tx("New identity secret"), secretBox(r.identitySecret));
                       },
@@ -44,7 +44,7 @@ export async function widgets(main) {
                       class: "btn danger",
                       text: tx("Delete"),
                       onclick: async () => {
-                        if (!confirm(tx("Delete widget \"{0}\"? Its conversations are deleted too.", w.name))) return;
+                        if (!(await confirmAction(tx("Delete widget \"{0}\"? Its conversations are deleted too.", w.name), tx("Delete")))) return;
                         await api("DELETE", `/widgets/${w.id}`);
                         route();
                       },

@@ -694,5 +694,7 @@
 "{0} tokens · {1}s": "{0} 个 token · {1} 秒",
 "Try it": "试一试",
 "Nothing is stored, and actions and tools do not run. Uses model tokens.": "不保存任何内容，操作和工具不会执行。会消耗模型 token。",
-"{0}s": "{0} 秒"
+"{0}s": "{0} 秒",
+"Please confirm": "请确认",
+"Something went wrong": "出错了"
 }

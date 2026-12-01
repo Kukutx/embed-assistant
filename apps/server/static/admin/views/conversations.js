@@ -1,5 +1,5 @@
 import { tx } from "../lib/i18n.js";
-import { api, fmtDate, getKey, h, modal, notice } from "../lib/ui.js";
+import { api, confirmAction, fmtDate, getKey, h, modal, notice, showError } from "../lib/ui.js";
 import { correctButton } from "./answers.js";
 import { GUARDRAIL_LABELS } from "./insights.js";
 
@@ -25,7 +25,7 @@ export async function conversations(main) {
               class: "btn danger",
               text: tx("Delete"),
               onclick: async (e) => {
-                if (!confirm(tx("Delete this conversation permanently?"))) return;
+                if (!(await confirmAction(tx("Delete this conversation permanently?"), tx("Delete")))) return;
                 await api("DELETE", `/conversations/${c.id}`);
                 e.target.closest("tr").remove();
               },
@@ -194,7 +194,7 @@ function traceDialog(t) {
 
 async function download(path, filename) {
   const res = await fetch(`/v1/admin${path}`, { headers: { authorization: `Bearer ${getKey()}` } });
-  if (!res.ok) return alert(tx("Export failed (HTTP {0})", res.status));
+  if (!res.ok) return showError(tx("Export failed (HTTP {0})", res.status));
   const url = URL.createObjectURL(await res.blob());
   const a = h("a", { href: url, download: filename });
   document.body.append(a);

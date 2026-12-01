@@ -1,8 +1,11 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import AxeBuilder from "@axe-core/playwright";
 import { expect, test as base } from "@playwright/test";
 
-const adminKey = () => readFileSync(join(import.meta.dirname, ".admin-key"), "utf8").trim();
+/** What e2e/start-server.mjs seeded: the admin key and the demo widget. */
+export const seed = () => JSON.parse(readFileSync(join(import.meta.dirname, ".seed.json"), "utf8"));
+const adminKey = () => seed().adminKey;
 
 /**
  * A page that fails the test on any uncaught script error or console error, so a broken module
@@ -47,4 +50,21 @@ export async function openPage(page, view) {
   await expect(page).toHaveURL(new RegExp(`#/${view}`));
   await expect(page.locator("section.page:not(.pending) .loading")).toHaveCount(0);
   await expect(page.locator("section.page[aria-busy]")).toHaveCount(0);
+}
+
+/** Every page in the menu, as the signed-in key sees it. */
+export const menuViews = (page) => page.locator(".nav [data-view]").evaluateAll((els) => els.map((el) => el.dataset.view));
+
+/**
+ * Accessibility check with axe-core (WCAG 2.1 A and AA rules). Fails on serious and critical
+ * violations; `include` limits it to part of the page.
+ */
+export async function expectAccessible(page, { include } = {}) {
+  let builder = new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]);
+  if (include) builder = builder.include(include);
+  const { violations } = await builder.analyze();
+  const serious = violations
+    .filter((v) => v.impact === "serious" || v.impact === "critical")
+    .map((v) => `${v.id} (${v.impact}): ${v.help} — ${v.nodes.slice(0, 3).map((n) => n.target.join(" ") + " " + (n.any[0]?.message ?? "")).join(", ")}`);
+  expect(serious, "accessibility violations").toEqual([]);
 }

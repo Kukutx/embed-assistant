@@ -21,15 +21,18 @@ await admin.unsafe(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
 await admin.unsafe(`CREATE DATABASE ${database}`);
 await admin.end();
 
-const env = { ...process.env, NODE_ENV: "production", DATABASE_URL: url.href, PORT: process.env.E2E_PORT ?? "8788", LOG_LEVEL: "warn" };
+const port = process.env.E2E_PORT ?? "8788";
+// PUBLIC_BASE_URL makes the seeded widget accept this origin, so the demo page can embed it.
+const env = { ...process.env, NODE_ENV: "production", DATABASE_URL: url.href, PORT: port, PUBLIC_BASE_URL: `http://localhost:${port}`, LOG_LEVEL: "warn" };
 // A fixed key for a throwaway database; never used outside these tests.
 env.SECRET_KEY = "e2e-only-secret-key-not-for-real-use-0123456789";
 for (const k of ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL", "OLLAMA_BASE_URL", "EMBEDDINGS_BASE_URL", "RERANK_BASE_URL", "LOCAL_EMBEDDINGS", "MODELS_CONFIG"]) delete env[k];
 
 const seeded = execFileSync(process.execPath, [join(server, "dist", "cli", "seed.js")], { env, encoding: "utf8" });
-const key = /\bea_admin_\S+/.exec(seeded)?.[0];
-if (!key) throw new Error(`seed printed no admin key:\n${seeded}`);
-writeFileSync(join(root, "e2e", ".admin-key"), key, { mode: 0o600 });
+const adminKey = /\bea_admin_\S+/.exec(seeded)?.[0];
+const widgetId = /\/demo\?widget=(wgt_\w+)/.exec(seeded)?.[1];
+if (!adminKey || !widgetId) throw new Error(`seed printed no admin key or widget:\n${seeded}`);
+writeFileSync(join(root, "e2e", ".seed.json"), JSON.stringify({ adminKey, widgetId }), { mode: 0o600 });
 
 const child = spawn(process.execPath, [join(server, "dist", "main.js")], { env, stdio: "inherit" });
 for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => child.kill(signal));

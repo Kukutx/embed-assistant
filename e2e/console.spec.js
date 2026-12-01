@@ -1,4 +1,4 @@
-import { allowConsoleError, expect, openPage, signIn, test, title } from "./helpers.js";
+import { allowConsoleError, expect, expectAccessible, menuViews, openPage, signIn, test, title } from "./helpers.js";
 
 test("refuses a wrong admin key and stays on the sign-in page", async ({ page }) => {
   await page.goto("/admin/");
@@ -10,15 +10,58 @@ test("refuses a wrong admin key and stays on the sign-in page", async ({ page })
   await expect(page.locator(".nav")).toHaveCount(0);
 });
 
-test("opens every page in the menu", async ({ page }) => {
+for (const lang of ["en", "it", "zh"]) {
+  test(`opens every page in the menu (${lang})`, async ({ page }) => {
+    await signIn(page, { lang });
+    await expect(page.locator("html")).toHaveAttribute("lang", lang);
+    const views = await menuViews(page);
+    expect(views.length).toBeGreaterThan(10);
+    for (const view of views) {
+      await openPage(page, view);
+      await expect(page.locator(`.nav [data-view="${view}"]`)).toHaveAttribute("aria-current", "page");
+      await expect(title(page)).toHaveText(await page.locator(`.nav [data-view="${view}"]`).innerText());
+    }
+  });
+}
+
+for (const colorScheme of ["light", "dark"]) {
+  test(`every page meets WCAG 2.1 AA (axe, ${colorScheme} theme)`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme });
+    await page.goto("/admin/");
+    await expectAccessible(page);
+    await signIn(page);
+    for (const view of await menuViews(page)) {
+      await openPage(page, view);
+      await expectAccessible(page);
+    }
+  });
+}
+
+test("asks before deleting, in the console's own dialog", async ({ page }) => {
   await signIn(page);
-  const views = await page.locator(".nav [data-view]").evaluateAll((els) => els.map((el) => el.dataset.view));
-  expect(views.length).toBeGreaterThan(10);
-  for (const view of views) {
-    await openPage(page, view);
-    await expect(page.locator(`.nav [data-view="${view}"]`)).toHaveAttribute("aria-current", "page");
-    await expect(title(page)).toHaveText(await page.locator(`.nav [data-view="${view}"]`).innerText());
-  }
+  await openPage(page, "webhooks");
+  // A webhook to delete: created through the API so the test does not depend on the form.
+  const created = await page.evaluate(async () => {
+    const r = await fetch("/v1/admin/webhooks", {
+      method: "POST",
+      headers: { authorization: `Bearer ${sessionStorage.getItem("embed-assistant-admin-key")}`, "content-type": "application/json" },
+      body: JSON.stringify({ url: "https://hooks.example.com/e2e", events: ["conversation.created"] }),
+    });
+    return r.ok;
+  });
+  expect(created).toBe(true);
+  await openPage(page, "overview");
+  await openPage(page, "webhooks");
+  await expect(page.locator("main")).toContainText("hooks.example.com");
+  await page.getByRole("button", { name: "Delete" }).first().click();
+  const dialog = page.locator("dialog[open]");
+  await expect(dialog).toContainText("Delete this webhook?");
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("main")).toContainText("hooks.example.com");
+  await page.getByRole("button", { name: "Delete" }).first().click();
+  await page.locator("dialog[open]").getByRole("button", { name: "Delete" }).click();
+  await expect(page.locator("main")).not.toContainText("hooks.example.com");
 });
 
 test("tries an unsaved assistant change in the preview", async ({ page }) => {

@@ -1,7 +1,7 @@
 // ------------------------------------------------------------------ evaluations
 import { allowed } from "../lib/auth.js";
 import { tx } from "../lib/i18n.js";
-import { api, csv, errorText, field, fmtDate, h, lines, modal, notice } from "../lib/ui.js";
+import { api, confirmAction, csv, errorText, field, fmtDate, h, lines, modal, notice } from "../lib/ui.js";
 import { refreshLater, route } from "../lib/nav.js";
 
 const pctOf = (x) => (x === null || x === undefined ? "—" : `${Math.round(x * 100)}%`);
@@ -338,7 +338,7 @@ async function evalSuite(main, id) {
                 class: "btn danger",
                 text: tx("Delete suite"),
                 onclick: async () => {
-                  if (!confirm(tx("Delete \"{0}\" with its cases and runs?", suite.name))) return;
+                  if (!(await confirmAction(tx("Delete \"{0}\" with its cases and runs?", suite.name), tx("Delete")))) return;
                   await api("DELETE", `/evals/${id}`);
                   location.hash = "#/evals";
                 },
