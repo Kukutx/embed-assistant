@@ -54,7 +54,7 @@ export async function inbox(main) {
   const tick = () => {
     if (!location.hash.startsWith("#/inbox")) return;
     // Don't re-render under someone typing a reply.
-    if (document.querySelector("dialog[open]") || (pane.contains(document.activeElement) && document.activeElement.value)) refreshLater(tick, 8000);
+    if (pane.contains(document.activeElement) && document.activeElement.value) refreshLater(tick, 8000);
     else route();
   };
   refreshLater(tick, 8000);
