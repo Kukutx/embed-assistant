@@ -1,7 +1,8 @@
 {
   "name": "embed-assistant-monorepo",
-  "version": "1.0.35",
+  "version": "1.0.36",
   "private": true,
+  "type": "module",
   "description": "Generic, model-agnostic AI assistant that embeds into any web product with one script tag.",
   "license": "Apache-2.0",
   "packageManager": "pnpm@10.28.0",
@@ -16,6 +17,14 @@
     "seed": "pnpm --filter @embed-assistant/server seed",
     "migrate": "pnpm --filter @embed-assistant/server migrate",
     "test:db": "TEST_DATABASE_URL=${TEST_DATABASE_URL:-postgres://postgres:postgres@localhost:5432/embed_assistant_test} pnpm --filter @embed-assistant/server test",
-    "openapi": "pnpm --filter @embed-assistant/server --silent openapi"
+    "openapi": "pnpm --filter @embed-assistant/server --silent openapi",
+    "lint": "eslint .",
+    "e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.65.1",
+    "eslint": "^10.15.0",
+    "globals": "^17.14.0"
   }
 }

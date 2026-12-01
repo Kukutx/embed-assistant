@@ -38,7 +38,14 @@ const NAMED: Record<string, string | [string, string]> = {
   "DELETE /evals/:id/cases/:caseId": "eval-cases.delete",
   "POST /assistants/:id/versions/:version/restore": ["assistants.restore-version", "id"],
   "DELETE /subjects/:subjectId/memories": ["memories.erase", "subjectId"],
+  "POST /assistants/preview": "assistants.preview",
 };
+
+/**
+ * Requests that change nothing but are recorded because they run a model: who ran them and when is
+ * kept, not the request body, which holds questions the route itself never stores.
+ */
+const BODY_NOT_RECORDED = new Set(["POST /assistants/preview"]);
 
 /** Sensitive reads that are audited like changes. */
 const AUDITED_READS = new Set(["GET /conversations/export"]);
@@ -218,7 +225,7 @@ export function auditTrail(s: Services): MiddlewareHandler<AppEnv> {
     try {
       let changes: unknown = null;
       const type = c.req.header("content-type") ?? "";
-      if (type.includes("application/json")) {
+      if (type.includes("application/json") && !BODY_NOT_RECORDED.has(`${c.req.method} ${c.req.routePath.slice("/v1/admin".length)}`)) {
         // The route already parsed the body; Hono caches it, so this does not read the stream again.
         changes = redactForAudit(await c.req.json().catch(() => null));
         if (JSON.stringify(changes ?? null).length > MAX_JSON) changes = { truncated: true };

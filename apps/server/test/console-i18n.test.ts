@@ -5,7 +5,9 @@ import { describe, expect, it } from "vitest";
 
 // The admin console is written in English; i18n/<lang>.json maps English UI texts to translations.
 const dir = join(import.meta.dirname, "..", "static", "admin");
-const source = readFileSync(join(dir, "admin.js"), "utf8");
+// Every console script: admin.js (the shell), lib/ and views/.
+const scripts = readdirSync(dir, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".js")).map((f) => join(dir, f));
+const source = scripts.map((f) => readFileSync(f, "utf8")).join("\n");
 const keys = new Set([...source.matchAll(/\btx\(("(?:[^"\\]|\\.)*")/g)].map((m) => JSON.parse(m[1]!) as string));
 /** Texts that read the same in every language (examples of values to type). */
 const SAME = new Set(["company.com, subsidiary.com", "public, users, staff"]);
@@ -29,7 +31,8 @@ describe("admin console translations", () => {
 
   it("ships console scripts that parse", () => {
     // The console has no build step: a syntax error would only show as a blank page in the browser.
-    for (const file of readdirSync(dir).filter((f) => f.endsWith(".js"))) execFileSync(process.execPath, ["--check", join(dir, file)], { stdio: "pipe" });
+    expect(scripts.length).toBeGreaterThan(10);
+    for (const file of scripts) execFileSync(process.execPath, ["--check", file], { stdio: "pipe" });
   });
 
   it("lists every catalog in the language picker", () => {
