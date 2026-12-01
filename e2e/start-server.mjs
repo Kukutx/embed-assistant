@@ -31,7 +31,8 @@ for (const k of ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL", "OLLA
 const seeded = execFileSync(process.execPath, [join(server, "dist", "cli", "seed.js")], { env, encoding: "utf8" });
 const adminKey = /\bea_admin_\S+/.exec(seeded)?.[0];
 const widgetId = /\/demo\?widget=(wgt_\w+)/.exec(seeded)?.[1];
-if (!adminKey || !widgetId) throw new Error(`seed printed no admin key or widget:\n${seeded}`);
+// The output holds the admin key and widget secrets, so it is not repeated in the error.
+if (!adminKey || !widgetId) throw new Error(`the seed output has no ${adminKey ? "demo widget link" : "admin key"}; check apps/server/src/cli/seed.ts`);
 writeFileSync(join(root, "e2e", ".seed.json"), JSON.stringify({ adminKey, widgetId }), { mode: 0o600 });
 
 const child = spawn(process.execPath, [join(server, "dist", "main.js")], { env, stdio: "inherit" });
