@@ -1,4 +1,4 @@
-import { allowConsoleError, expect, expectAccessible, menuViews, openPage, signIn, test, title } from "./helpers.js";
+import { allowConsoleError, expect, expectAccessible, menuViews, openPage, seed, signIn, test, title } from "./helpers.js";
 
 test("refuses a wrong admin key and stays on the sign-in page", async ({ page }) => {
   await page.goto("/admin/");
@@ -125,6 +125,28 @@ test("sets up an assistant and its widget in one step", async ({ page, context }
   await demo.close();
   await dialog.getByRole("button", { name: "Close" }).first().click();
   await expect(page.locator("main")).toContainText("Quick setup e2e");
+});
+
+test("offers an AI draft in the inbox, and says when no model can write one", async ({ page }) => {
+  await signIn(page);
+  // A visitor asks for a person on the demo widget (allowed on this server's own origin).
+  const ok = await page.evaluate(async (widgetId) => {
+    const post = (path, body, token) =>
+      fetch(path, { method: "POST", headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) }).then((r) => r.json());
+    const { token } = await post("/v1/sessions", { widgetId, anonymousId: "e2e-inbox-draft-visitor-0001" });
+    const conv = await post("/v1/conversations", {}, token);
+    await post(`/v1/conversations/${conv.id}/runs`, { content: "Can a person help me with my invoice?" }, token);
+    const r = await fetch(`/v1/conversations/${conv.id}/handoff`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify({ reason: "invoice question" }) });
+    return r.ok;
+  }, seed().widgetId);
+  expect(ok).toBe(true);
+  await openPage(page, "inbox");
+  await page.locator(".inbox-item").first().click();
+  await page.getByRole("button", { name: "Draft with AI" }).click();
+  // The test server has no language model: the console says what is needed instead of failing silently.
+  allowConsoleError(page, /status of 409 .*\/draft$/);
+  await expect(page.locator(".inbox-pane .notice.error")).toContainText("needs a language model");
+  await expect(page.getByRole("textbox", { name: "Reply" })).toHaveValue("");
 });
 
 test("creates a knowledge source and finds it in the list", async ({ page }) => {

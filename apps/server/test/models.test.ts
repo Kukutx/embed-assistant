@@ -16,6 +16,7 @@ import { createLogger } from "../src/lib/log.js";
 import { ConnectionSync, testConnection } from "../src/models/connections.js";
 import { ModelRegistry } from "../src/models/registry.js";
 import { auxAlias } from "../src/runs/assist.js";
+import { draftReply } from "../src/runs/draft.js";
 import type { ChatChunk, ChatModel, ChatRequest } from "../src/models/types.js";
 import { createServices } from "../src/services.js";
 
@@ -68,6 +69,15 @@ describe("model registry per tenant", () => {
   it("refuses an id the server's configuration already uses", () => {
     const r = new ModelRegistry(file());
     expect(() => r.setTenantDeployments("ten_a", [{ model: new Fixed("extractive"), aliases: ["standard"] }])).toThrow(/taken/);
+  });
+
+  it("drafts inbox replies only with a language model", async () => {
+    const r = new ModelRegistry(file());
+    const draft = draftReply({ sql: null as never, models: r, log: createLogger("silent") }, {
+      conversation: { id: "conv_1", tenant_id: "ten_a", subject_kind: "anonymous" } as never,
+      assistant: { model_alias: "standard" } as never,
+    });
+    await expect(draft).rejects.toThrow(/needs a language model/);
   });
 
   it("explains a blocked private address", async () => {

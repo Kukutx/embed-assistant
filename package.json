@@ -1,6 +1,6 @@
 {
   "name": "embed-assistant-monorepo",
-  "version": "1.0.39",
+  "version": "1.0.40",
   "private": true,
   "type": "module",
   "description": "Generic, model-agnostic AI assistant that embeds into any web product with one script tag.",

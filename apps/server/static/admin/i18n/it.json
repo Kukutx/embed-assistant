@@ -761,5 +761,13 @@
 "Paste this code before </body> on every page where the chat should appear, or in your site builder's custom code setting.": "Incolla questo codice prima di </body> in ogni pagina dove deve comparire la chat, oppure nell'impostazione del codice personalizzato del tuo site builder.",
 "Try it on a sample page": "Provalo su una pagina di esempio",
 "Fine-tune the assistant": "Rifinisci l'assistente",
-"started": "avviato"
+"started": "avviato",
+"Reply": "Risposta",
+"Draft with AI": "Bozza con l'IA",
+"Replace what you have written with a draft?": "Sostituire quello che hai scritto con una bozza?",
+"Replace": "Sostituisci",
+"Writing a draft from the conversation and your knowledge…": "Scrivo una bozza dalla conversazione e dalla tua conoscenza…",
+"Draft: check it and fill in any [check: …] before sending.": "Bozza: controllala e completa ogni [check: …] prima di inviarla.",
+"From:": "Da:",
+"No matching knowledge was found.": "Non è stata trovata conoscenza pertinente."
 }

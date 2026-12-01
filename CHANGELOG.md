@@ -2,6 +2,10 @@
 
 All notable changes are documented here. The project follows [Semantic Versioning](https://semver.org/); the `/v1` HTTP protocol is backward compatible across 1.x.
 
+## 1.0.40
+
+- **Draft a reply with AI in the inbox**: next to *Send*, *Draft with AI* writes a reply to the visitor's latest message from the whole conversation (including what the team already wrote) and the knowledge the assistant answers from, in the visitor's language and the assistant's tone. It goes into the reply box for the person to read, edit and send; nothing is sent, stored or taken over. Where the knowledge does not settle something, the draft leaves a placeholder such as `[check: delivery date]`, and the console lists the documents it used. Knowledge is searched with the visitor's access (public, plus `users` for a signed-in visitor). Over the API: `POST /v1/admin/conversations/{id}/draft` (permission to reply; 409 when no language model serves the assistant).
+
 ## 1.0.39
 
 - **Quick setup**: one dialog takes a new team from nothing to a chat on their website. Pick what the assistant is for (one of the templates, or something else), enter the website and a name; the console creates a knowledge source that reads the site (up to 200 pages, refreshed weekly), an assistant from the template that answers from it, and a widget allowed on that site, then shows the embed code with a copy button and a link to try the chat on a sample page. The website is optional. It opens from the getting-started card on the Overview and from the Assistants page, and uses the same API calls as the separate pages.

@@ -93,6 +93,7 @@ Rules:
 | `/v1/admin/webhooks` (+ `/test`, `/rotate-secret`, `/deliveries`) | Webhooks |
 | `/v1/admin/conversations` (+ `?handoff=waiting\|active\|resolved`, `DELETE`, `/export?days=` as NDJSON) | Transcripts and the handoff inbox |
 | `/v1/admin/conversations/{id}/assign`, `/reply`, `/release` | Live takeover by a person |
+| `/v1/admin/conversations/{id}/draft` | A reply drafted by AI from the conversation and the assistant's knowledge, for a person to edit and send with `/reply` (nothing is sent or stored) |
 | `/v1/admin/conversations/{id}/runs` | How each answer was produced: passages given to the model, tools and their timings, tokens, model deployment, assistant version, guardrail, errors and an event timeline |
 | `/v1/admin/subjects/{subjectId}` (`DELETE`) | Erase everything about one visitor (conversations and memories) |
 | `/v1/admin/subjects/{subjectId}/memories` (`GET`, `DELETE`) | What assistants remember about one signed-in user ([identity.md](identity.md#long-term-memory)) |

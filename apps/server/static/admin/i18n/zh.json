@@ -761,5 +761,13 @@
 "Paste this code before </body> on every page where the chat should appear, or in your site builder's custom code setting.": "把这段代码粘贴到每个需要显示聊天窗口的页面的 </body> 之前，或者粘贴到建站工具的自定义代码设置里。",
 "Try it on a sample page": "在示例页面上试用",
 "Fine-tune the assistant": "细调助手",
-"started": "已开始"
+"started": "已开始",
+"Reply": "回复",
+"Draft with AI": "AI 起草",
+"Replace what you have written with a draft?": "用草稿替换你已写的内容？",
+"Replace": "替换",
+"Writing a draft from the conversation and your knowledge…": "正在根据对话和知识库起草……",
+"Draft: check it and fill in any [check: …] before sending.": "草稿：发送前请检查，并补全所有 [check: …]。",
+"From:": "依据：",
+"No matching knowledge was found.": "没有找到相关的知识。"
 }

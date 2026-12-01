@@ -636,6 +636,14 @@ export const AssignRequest = z.object({
   /** Take over from another person. */
   force: z.boolean().default(false),
 });
+/** A reply the AI drafted for a person on the team to edit and send (nothing is sent or stored). */
+export const AgentDraft = z.object({
+  draft: z.string(),
+  /** The documents the draft was written from. */
+  sources: z.array(z.object({ title: z.string(), url: z.string().nullable() })),
+});
+export type AgentDraft = z.infer<typeof AgentDraft>;
+
 export const AgentReplyRequest = z.object({
   content: z.string().trim().min(1).max(8000),
   displayName: z.string().trim().min(1).max(80).optional(),
