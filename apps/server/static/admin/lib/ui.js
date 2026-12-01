@@ -78,7 +78,7 @@ let dialogMessages = 0;
 /**
  * Asks before an action that cannot be undone, in the console's own dialog (the browser's confirm()
  * blocks the page and cannot be styled or translated). Resolves true only when the action button
- * is pressed; Cancel, Escape and Close resolve false. Cancel has the focus, so Enter does not act.
+ * is pressed; Cancel, Escape, Close and leaving the page resolve false. Cancel has the focus, so Enter does not act.
  */
 export function confirmAction(message, actionLabel, { danger = true } = {}) {
   return new Promise((resolve) => {
@@ -90,7 +90,13 @@ export function confirmAction(message, actionLabel, { danger = true } = {}) {
     // Screen readers read the message with the dialog's name when focus lands on Cancel.
     dlg.setAttribute("aria-describedby", id);
     dlg.classList.add("narrow");
-    dlg.addEventListener("close", () => resolve(ok));
+    // Consent belongs to the page it was asked on: leaving that page (Back, a link) cancels.
+    const leave = () => dlg.close();
+    window.addEventListener("hashchange", leave);
+    dlg.addEventListener("close", () => {
+      window.removeEventListener("hashchange", leave);
+      resolve(ok);
+    });
     cancel.focus();
   });
 }

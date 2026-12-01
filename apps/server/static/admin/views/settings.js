@@ -89,8 +89,10 @@ export async function settings(main) {
           {
             onsubmit: async (e) => {
               e.preventDefault();
-              if (!subject.value.trim() || !(await confirmAction(tx("Delete every conversation of {0}?", subject.value.trim()), tx("Delete")))) return;
-              const r = await api("DELETE", `/subjects/${encodeURIComponent(subject.value.trim())}`);
+              // Erase exactly the visitor named in the question, even if the field changes meanwhile.
+              const who = subject.value.trim();
+              if (!who || !(await confirmAction(tx("Delete every conversation of {0}?", who), tx("Delete")))) return;
+              const r = await api("DELETE", `/subjects/${encodeURIComponent(who)}`);
               out.replaceChildren(notice(tx("Deleted {0} conversation(s).", r.deletedConversations)));
             },
           },
