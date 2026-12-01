@@ -1,6 +1,6 @@
 // ------------------------------------------------------------------ settings
 import { tx } from "../lib/i18n.js";
-import { api, csv, errorText, field, fmtDate, h, notice } from "../lib/ui.js";
+import { api, confirmAction, csv, errorText, field, fmtDate, h, notice, showError } from "../lib/ui.js";
 import { route } from "../lib/nav.js";
 import { secretBox } from "./widgets.js";
 
@@ -19,7 +19,7 @@ export async function settings(main) {
         h("td", {}, h("strong", { text: k.name }), h("div", { class: "small mono muted", text: `${k.prefix}…` })),
         h("td", {}, k.scopes.map((x) => h("span", { class: "badge", text: x })), k.scopes.includes("mcp") ? h("div", { class: "small muted", text: tx("access: {0}", k.access.join(", ")) }) : null),
         h("td", { class: "small", text: k.lastUsedAt ? fmtDate(k.lastUsedAt) : tx("never") }),
-        h("td", {}, h("button", { class: "btn danger", text: tx("Revoke"), onclick: async () => { if (!confirm(tx("Revoke \"{0}\"?", k.name))) return; try { await api("DELETE", `/keys/${k.id}`); route(); } catch (err) { alert(errorText(err)); } } })),
+        h("td", {}, h("button", { class: "btn danger", text: tx("Revoke"), onclick: async () => { if (!(await confirmAction(tx("Revoke \"{0}\"?", k.name), tx("Revoke")))) return; try { await api("DELETE", `/keys/${k.id}`); route(); } catch (err) { showError(errorText(err)); } } })),
       ),
     );
   }
@@ -89,8 +89,10 @@ export async function settings(main) {
           {
             onsubmit: async (e) => {
               e.preventDefault();
-              if (!subject.value.trim() || !confirm(tx("Delete every conversation of {0}?", subject.value.trim()))) return;
-              const r = await api("DELETE", `/subjects/${encodeURIComponent(subject.value.trim())}`);
+              // Erase exactly the visitor named in the question, even if the field changes meanwhile.
+              const who = subject.value.trim();
+              if (!who || !(await confirmAction(tx("Delete every conversation of {0}?", who), tx("Delete")))) return;
+              const r = await api("DELETE", `/subjects/${encodeURIComponent(who)}`);
               out.replaceChildren(notice(tx("Deleted {0} conversation(s).", r.deletedConversations)));
             },
           },

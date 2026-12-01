@@ -1,7 +1,7 @@
 // ------------------------------------------------------------------ inbox (live handoffs)
 import { allowed } from "../lib/auth.js";
 import { tx } from "../lib/i18n.js";
-import { api, errorText, fmtDate, h, present } from "../lib/ui.js";
+import { api, errorText, fmtDate, h, present, showError } from "../lib/ui.js";
 import { refreshLater, route } from "../lib/nav.js";
 import { correctButton } from "./answers.js";
 import { attachmentThumbs, runTraces, traceButton } from "./conversations.js";
@@ -90,7 +90,7 @@ async function conversationPane(pane, id, conv, canReply, refresh) {
       refresh(nextTab);
       route();
     } catch (err) {
-      alert(errorText(err));
+      showError(errorText(err));
     }
   };
   const human = state?.mode === "human";
@@ -132,7 +132,7 @@ async function conversationPane(pane, id, conv, canReply, refresh) {
                 ? input
                 : routeAtSend && document.querySelector(`main > .page[data-route="${CSS.escape(routeAtSend)}"] .inbox-pane textarea`);
               if (composer) composer.value = composer.value ? `${content}\n${composer.value}` : content;
-              alert(composer ? errorText(err) : `${errorText(err)}\n\n${tx("Not sent:")}\n${content}`);
+              showError(composer ? errorText(err) : `${errorText(err)}\n\n${tx("Not sent:")}\n${content}`);
             }
           },
         },

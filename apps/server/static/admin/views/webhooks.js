@@ -1,6 +1,6 @@
 // ------------------------------------------------------------------ webhooks
 import { tx } from "../lib/i18n.js";
-import { api, errorText, field, fmtDate, h, modal, notice } from "../lib/ui.js";
+import { api, confirmAction, errorText, field, fmtDate, h, modal, notice } from "../lib/ui.js";
 import { route } from "../lib/nav.js";
 import { secretBox } from "./widgets.js";
 
@@ -45,7 +45,7 @@ export async function webhooks(main) {
                       class: "btn danger",
                       text: tx("Delete"),
                       onclick: async () => {
-                        if (!confirm(tx("Delete this webhook?"))) return;
+                        if (!(await confirmAction(tx("Delete this webhook?"), tx("Delete")))) return;
                         await api("DELETE", `/webhooks/${w.id}`);
                         route();
                       },

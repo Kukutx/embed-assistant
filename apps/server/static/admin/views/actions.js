@@ -1,6 +1,6 @@
 // ------------------------------------------------------------------ actions
 import { tx } from "../lib/i18n.js";
-import { api, errorText, field, h, modal, notice } from "../lib/ui.js";
+import { api, confirmAction, errorText, field, h, modal, notice } from "../lib/ui.js";
 import { route } from "../lib/nav.js";
 import { actionTest } from "./playbooks.js";
 
@@ -36,7 +36,7 @@ export async function actions(main) {
                       class: "btn danger",
                       text: tx("Delete"),
                       onclick: async () => {
-                        if (!confirm(tx("Delete action \"{0}\"?", x.title))) return;
+                        if (!(await confirmAction(tx("Delete action \"{0}\"?", x.title), tx("Delete")))) return;
                         await api("DELETE", `/actions/${x.id}`);
                         route();
                       },

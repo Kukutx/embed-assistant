@@ -1,7 +1,7 @@
 // ------------------------------------------------------------------ team and sign-in
 import { me } from "../lib/auth.js";
 import { tx } from "../lib/i18n.js";
-import { api, copyButton, csv, errorText, field, fmtDate, h, notice } from "../lib/ui.js";
+import { api, confirmAction, copyButton, csv, errorText, field, fmtDate, h, notice, showError } from "../lib/ui.js";
 import { route } from "../lib/nav.js";
 
 const ROLES = [
@@ -26,7 +26,7 @@ export async function team(main) {
       try {
         await api("PATCH", `/users/${u.id}`, { role: role.value });
       } catch (err) {
-        alert(errorText(err));
+        showError(errorText(err));
         route();
       }
     };
@@ -44,8 +44,8 @@ export async function team(main) {
           locked
             ? null
             : [
-                h("button", { class: "btn", text: u.disabled ? tx("Enable") : tx("Disable"), onclick: async () => { try { await api("PATCH", `/users/${u.id}`, { disabled: !u.disabled }); route(); } catch (err) { alert(errorText(err)); } } }),
-                h("button", { class: "btn danger", text: tx("Remove"), onclick: async () => { if (!confirm(tx("Remove {0}?", u.email))) return; try { await api("DELETE", `/users/${u.id}`); route(); } catch (err) { alert(errorText(err)); } } }),
+                h("button", { class: "btn", text: u.disabled ? tx("Enable") : tx("Disable"), onclick: async () => { try { await api("PATCH", `/users/${u.id}`, { disabled: !u.disabled }); route(); } catch (err) { showError(errorText(err)); } } }),
+                h("button", { class: "btn danger", text: tx("Remove"), onclick: async () => { if (!(await confirmAction(tx("Remove {0}?", u.email), tx("Remove")))) return; try { await api("DELETE", `/users/${u.id}`); route(); } catch (err) { showError(errorText(err)); } } }),
               ],
         ),
       ),
@@ -129,7 +129,7 @@ export async function team(main) {
           { class: "row" },
           h("button", { class: "btn primary", type: "submit", text: tx("Save") }),
           sso.updatedAt
-            ? h("button", { class: "btn danger", type: "button", text: tx("Remove single sign-on"), onclick: async () => { if (!confirm(tx("Remove single sign-on? Console users are signed out; API keys keep working."))) return; await api("DELETE", "/sso"); route(); } })
+            ? h("button", { class: "btn danger", type: "button", text: tx("Remove single sign-on"), onclick: async () => { if (!(await confirmAction(tx("Remove single sign-on? Console users are signed out; API keys keep working."), tx("Remove single sign-on")))) return; await api("DELETE", "/sso"); route(); } })
             : null,
         ),
       ),

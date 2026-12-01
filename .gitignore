@@ -8,5 +8,7 @@ coverage/
 .DS_Store
 playwright-report/
 test-results/
+e2e/.seed.json
+# Written by e2e/start-server.mjs before 1.0.37.
 e2e/.admin-key
 .pgdata/

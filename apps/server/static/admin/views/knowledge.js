@@ -1,5 +1,5 @@
 import { tx } from "../lib/i18n.js";
-import { api, csv, errorText, field, fmtDate, h, modal, notice, present } from "../lib/ui.js";
+import { api, confirmAction, csv, errorText, field, fmtDate, h, modal, notice, present, showError } from "../lib/ui.js";
 import { refreshLater, route } from "../lib/nav.js";
 import { answersDialog } from "./answers.js";
 
@@ -57,7 +57,7 @@ export async function knowledge(main) {
                       class: "btn danger",
                       text: tx("Delete"),
                       onclick: async () => {
-                        if (!confirm(tx("Delete \"{0}\" and all its documents?", s.name))) return;
+                        if (!(await confirmAction(tx("Delete \"{0}\" and all its documents?", s.name), tx("Delete")))) return;
                         await api("DELETE", `/sources/${s.id}`);
                         route();
                       },
@@ -91,7 +91,7 @@ export async function topicsCard(days) {
           await api("POST", "/insights/topics", { days });
           draw();
         } catch (err) {
-          alert(errorText(err));
+          showError(errorText(err));
         }
       },
     });

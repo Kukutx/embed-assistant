@@ -1,7 +1,7 @@
 // ------------------------------------------------------------------ verified answers
 import { allowed } from "../lib/auth.js";
 import { tx } from "../lib/i18n.js";
-import { api, errorText, field, fmtDate, h, modal, notice } from "../lib/ui.js";
+import { api, confirmAction, errorText, field, fmtDate, h, modal, notice, showError } from "../lib/ui.js";
 import { route } from "../lib/nav.js";
 import { saveFile } from "./evals.js";
 
@@ -69,13 +69,13 @@ export async function answersDialog(s) {
               type: "button",
               text: tx("Delete"),
               onclick: async () => {
-                if (!confirm(tx("Delete the answer to \"{0}\"?", main))) return;
+                if (!(await confirmAction(tx("Delete the answer to \"{0}\"?", main), tx("Delete")))) return;
                 try {
                   await api("DELETE", `/sources/${s.id}/answers/${a.id}`);
                   if (editing?.id === a.id) edit(null);
                   await load();
                 } catch (err) {
-                  alert(errorText(err));
+                  showError(errorText(err));
                 }
               },
             }),

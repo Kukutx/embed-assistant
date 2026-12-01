@@ -1,6 +1,6 @@
 import { allowed } from "../lib/auth.js";
 import { LANG, tx } from "../lib/i18n.js";
-import { api, errorText, field, fmtDate, h, lines, modal, notice } from "../lib/ui.js";
+import { api, confirmAction, errorText, field, fmtDate, h, lines, modal, notice, showError } from "../lib/ui.js";
 import { route } from "../lib/nav.js";
 
 export async function assistants(main) {
@@ -30,7 +30,7 @@ export async function assistants(main) {
                 h(
                   "tr",
                   {},
-                  h("td", {}, h("strong", { text: a.name }), h("div", { class: "muted small mono", text: `${a.id} · v${a.version}` })),
+                  h("td", {}, h("strong", { text: a.name }), h("div", { class: "muted small", title: a.id, text: `v${a.version}` })),
                   h("td", {}, h("code", { text: a.modelAlias })),
                   h("td", { text: a.sourceIds.map((id) => sources.find((s) => s.id === id)?.name ?? id).join(", ") || "—" }),
                   h("td", { text: a.groundedOnly ? tx("Sources only") : tx("Sources + general") }),
@@ -44,7 +44,7 @@ export async function assistants(main) {
                       class: "btn danger",
                       text: tx("Delete"),
                       onclick: async () => {
-                        if (!confirm(tx("Delete assistant \"{0}\" and its widgets?", a.name))) return;
+                        if (!(await confirmAction(tx("Delete assistant \"{0}\" and its widgets?", a.name), tx("Delete")))) return;
                         await api("DELETE", `/assistants/${a.id}`);
                         route();
                       },
@@ -408,13 +408,13 @@ async function versionHistory(a, refs) {
                     class: "btn",
                     text: tx("Restore"),
                     onclick: async () => {
-                      if (!confirm(tx("Restore v{0} of \"{1}\"? It is saved as a new version and goes live immediately.", v.version, a.name))) return;
+                      if (!(await confirmAction(tx("Restore v{0} of \"{1}\"? It is saved as a new version and goes live immediately.", v.version, a.name), tx("Restore"), { danger: false }))) return;
                       try {
                         await api("POST", `/assistants/${a.id}/versions/${v.version}/restore`, {});
                         dlg.close();
                         route();
                       } catch (err) {
-                        alert(errorText(err));
+                        showError(errorText(err));
                       }
                     },
                   }),

@@ -1,6 +1,6 @@
 // ------------------------------------------------------------------ MCP servers
 import { tx } from "../lib/i18n.js";
-import { api, errorText, field, fmtDate, h, modal, notice } from "../lib/ui.js";
+import { api, confirmAction, errorText, field, fmtDate, h, modal, notice } from "../lib/ui.js";
 import { route } from "../lib/nav.js";
 
 export async function mcpServers(main) {
@@ -70,7 +70,7 @@ export async function mcpServers(main) {
                       class: "btn danger",
                       text: tx("Remove"),
                       onclick: async () => {
-                        if (!confirm(tx("Remove MCP server \"{0}\"?", x.title))) return;
+                        if (!(await confirmAction(tx("Remove MCP server \"{0}\"?", x.title), tx("Remove")))) return;
                         await api("DELETE", `/mcp-servers/${x.id}`);
                         route();
                       },

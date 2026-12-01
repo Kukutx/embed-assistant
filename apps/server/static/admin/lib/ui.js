@@ -72,6 +72,43 @@ export function modal(title, content, { wide = false } = {}) {
   return dlg;
 }
 
+/** Ids that tie a dialog to its message (aria-describedby). */
+let dialogMessages = 0;
+
+/**
+ * Asks before an action that cannot be undone, in the console's own dialog (the browser's confirm()
+ * blocks the page and cannot be styled or translated). Resolves true only when the action button
+ * is pressed; Cancel, Escape, Close and leaving the page resolve false. Cancel has the focus, so Enter does not act.
+ */
+export function confirmAction(message, actionLabel, { danger = true } = {}) {
+  return new Promise((resolve) => {
+    let ok = false;
+    const cancel = h("button", { class: "btn", type: "button", text: tx("Cancel"), onclick: () => dlg.close() });
+    const act = h("button", { class: `btn ${danger ? "danger-solid" : "primary"}`, type: "button", text: actionLabel, onclick: () => { ok = true; dlg.close(); } });
+    const id = `dlg-msg-${++dialogMessages}`;
+    const dlg = modal(tx("Please confirm"), h("div", { class: "confirm" }, h("p", { id, text: message }), h("div", { class: "row end" }, cancel, act)));
+    // Screen readers read the message with the dialog's name when focus lands on Cancel.
+    dlg.setAttribute("aria-describedby", id);
+    dlg.classList.add("narrow");
+    // Consent belongs to the page it was asked on: leaving that page (Back, a link) cancels.
+    const leave = () => dlg.close();
+    window.addEventListener("hashchange", leave);
+    dlg.addEventListener("close", () => {
+      window.removeEventListener("hashchange", leave);
+      resolve(ok);
+    });
+    cancel.focus();
+  });
+}
+
+/** Shows an error that has no form to appear in (a failed row action, a failed download). */
+export function showError(text) {
+  const id = `dlg-msg-${++dialogMessages}`;
+  const dlg = modal(tx("Something went wrong"), h("div", {}, h("p", { id, class: "notice error pre", text }), h("div", { class: "row end" }, h("button", { class: "btn", type: "button", text: tx("Close"), onclick: () => dlg.close() }))));
+  dlg.setAttribute("aria-describedby", id);
+  dlg.classList.add("narrow");
+}
+
 export function field(label, input, hint) {
   return h("label", {}, label, input, hint ? h("span", { class: "hint", text: hint }) : null);
 }

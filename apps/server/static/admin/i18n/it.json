@@ -694,5 +694,7 @@
 "{0} tokens · {1}s": "{0} token · {1} s",
 "Try it": "Prova",
 "Nothing is stored, and actions and tools do not run. Uses model tokens.": "Non viene salvato nulla e azioni e strumenti non vengono eseguiti. Consuma token del modello.",
-"{0}s": "{0} s"
+"{0}s": "{0} s",
+"Please confirm": "Conferma",
+"Something went wrong": "Qualcosa è andato storto"
 }

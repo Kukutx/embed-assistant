@@ -1,6 +1,6 @@
 {
   "name": "embed-assistant-monorepo",
-  "version": "1.0.36",
+  "version": "1.0.37",
   "private": true,
   "type": "module",
   "description": "Generic, model-agnostic AI assistant that embeds into any web product with one script tag.",
@@ -22,6 +22,7 @@
     "e2e": "playwright test"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.0",
     "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.65.1",
     "eslint": "^10.15.0",

@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>embed-assistant demo</title>
+<link rel="icon" href="/admin/icon.svg" type="image/svg+xml">
 <style>
   :root{color-scheme:light dark;--bg:#fafafa;--fg:#1b1d21;--muted:#5d636d;--card:#fff;--border:#e3e5e8;--accent:#2563eb;--bar:#17181b;--bar-fg:#e9eaec}
   @media (prefers-color-scheme:dark){:root{--bg:#121315;--fg:#ececee;--muted:#a1a6af;--card:#1b1c1f;--border:#2b2d31;--bar:#0b0b0c}}
@@ -24,6 +25,7 @@
   nav span{color:var(--muted);font-weight:400;font-size:14px;white-space:nowrap}
   main.wrap{padding-top:48px;padding-bottom:140px}
   .kind{display:inline-block;color:var(--accent);font-weight:600;font-size:13px;letter-spacing:.04em;text-transform:uppercase;margin-bottom:8px}
+  @media (prefers-color-scheme:dark){.kind{color:color-mix(in srgb,var(--accent) 55%,#fff)}}
   h1{font-size:34px;line-height:1.2;margin:0 0 12px;letter-spacing:-.02em}
   p.lead{color:var(--muted);font-size:18px;margin:0 0 28px;max-width:640px}
   .ask{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 36px}

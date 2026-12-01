@@ -2,6 +2,14 @@
 
 All notable changes are documented here. The project follows [Semantic Versioning](https://semver.org/); the `/v1` HTTP protocol is backward compatible across 1.x.
 
+## 1.0.37
+
+- **Confirmations in the console's own dialog**: deleting, removing, revoking, restoring and rotating a secret now ask in a dialog that matches the console (language, theme, keyboard: *Cancel* has focus, Escape cancels) instead of the browser's `confirm()`. The action button is red when it deletes. Errors from an action appear in the same kind of dialog instead of `alert()`.
+- **Accessibility**: the browser tests check the sign-in page and every page of the console with axe-core against WCAG 2.1 A and AA, in the light and the dark theme, and fail on serious or critical problems. Fixed what they found: menu group labels and warning badges had too little contrast in the light theme, and white text on the primary and red buttons in the dark theme. The demo page passes too.
+- **More browser tests**: every page in English, Italian and Chinese; the delete confirmation; and the widget as a visitor uses it on the demo page (asking a question, the answer with its sources, closing and reopening without losing the conversation), in both themes.
+- The assistants list shows the version under each name; the internal ID moved to the tooltip.
+- The demo page has a favicon.
+
 ## 1.0.36
 
 - **Admin console code split into modules**: the console is still plain JavaScript with no build step, but instead of one 3,800-line file it is now a small shell and router (`admin.js`), shared code in `lib/` (language, DOM and API helpers, sign-in, navigation, the list of pages) and one file per page in `views/`. A new page is a file in `views/` plus one line in `lib/pages.js`.
