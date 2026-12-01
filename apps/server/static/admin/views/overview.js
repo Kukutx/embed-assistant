@@ -1,6 +1,7 @@
 import { allowed } from "../lib/auth.js";
 import { LANG, tx } from "../lib/i18n.js";
 import { api, h, hashParam, present } from "../lib/ui.js";
+import { quickStart } from "./quickstart.js";
 
 export async function overview(main) {
   const days = [7, 30, 90].includes(Number(hashParam("days"))) ? Number(hashParam("days")) : 7;
@@ -195,7 +196,7 @@ async function setupCard(models) {
   const local = (o) => /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(o) || o === "*";
   const liveWidget = widgetsList.some((w) => (w.allowedOrigins ?? []).some((o) => !local(o)));
   const steps = [
-    [realModel, tx("Connect an AI model"), tx("Set ANTHROPIC_API_KEY, OPENAI_API_KEY (or any OpenAI-compatible server) in the server environment. Until then answers are quotes from your knowledge, not written answers."), null],
+    [realModel, tx("Connect an AI model"), tx("Add a cloud API key (Claude, OpenAI…) or your own model server (Ollama, vLLM…). Until then answers are quotes from your knowledge, not written answers."), "models"],
     [docs > 0, tx("Add your knowledge"), tx("A website (start page), a sitemap, files or documents pushed through the API."), "knowledge"],
     [assistantsList.length > 0, tx("Set up an assistant"), tx("Greeting, suggested questions, tone and where to hand off when it cannot help."), "assistants"],
     [liveWidget, tx("Allow your website"), tx("Add your site's address (for example https://www.example.com) to a widget's allowed websites, then paste its embed code."), "widgets"],
@@ -206,6 +207,14 @@ async function setupCard(models) {
     "div",
     { class: "card" },
     h("h2", { text: tx("Getting started · {0} of {1} done", steps.filter(([d]) => d).length, steps.length) }),
+    assistantsList.length && liveWidget
+      ? null
+      : h(
+          "div",
+          { class: "row", style: "margin:4px 0 12px" },
+          h("button", { class: "btn primary", type: "button", onclick: () => quickStart(), text: tx("Quick setup") }),
+          h("span", { class: "muted small", text: tx("Template, website and embed code in one step.") }),
+        ),
     h(
       "ol",
       { class: "steps" },

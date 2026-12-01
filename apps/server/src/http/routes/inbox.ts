@@ -10,8 +10,9 @@
  * reply with a display name, so a ticketing system can carry the chat.
  */
 import type { Context, Hono } from "hono";
-import { AdminConversation, AgentReplyRequest, AssignRequest, ErrorCode, Message, ReleaseRequest } from "@embed-assistant/protocol";
-import { adminGetConversation, insertMessage, toAdminConversation, toConversation, toMessage, type ConversationRow } from "../../db/store.js";
+import { AdminConversation, AgentDraft, AgentReplyRequest, AssignRequest, ErrorCode, Message, ReleaseRequest } from "@embed-assistant/protocol";
+import { adminGetConversation, getAssistant, insertMessage, toAdminConversation, toConversation, toMessage, type ConversationRow } from "../../db/store.js";
+import { draftReply, DraftUnavailable } from "../../runs/draft.js";
 import { ApiError, notFound } from "../../lib/errors.js";
 import { param, route } from "../define.js";
 import type { AppEnv, Services } from "../env.js";
@@ -97,6 +98,25 @@ export function inboxRoutes(app: Hono<AppEnv>, s: Services): void {
       const message = toMessage(msg);
       await s.bus.appendConversation(conv.id, "message.created", { message });
       return c.json(message, 201);
+    });
+
+  route(app, {
+      method: "post", path: "/v1/admin/conversations/{id}/draft", tag: A, summary: "Draft a reply with AI",
+      description:
+        "Writes a reply to the visitor's latest message from the conversation and the assistant's knowledge (searched with the visitor's access), " +
+        "for a person to edit and send with `/reply`. Nothing is sent or stored, and the conversation is not taken over. 409 without a language model.",
+      auth: "admin", response: { status: 200, schema: AgentDraft },
+    },
+    async (c) => {
+      const conv = await load(c);
+      const assistant = await getAssistant(sql, conv.tenant_id, conv.assistant_id);
+      if (!assistant) throw notFound("assistant");
+      try {
+        return c.json(await draftReply({ sql, models: s.models, log: s.log }, { conversation: conv, assistant, signal: c.req.raw.signal }));
+      } catch (err) {
+        if (err instanceof DraftUnavailable) throw new ApiError(err.modelFailed ? ErrorCode.ModelUnavailable : ErrorCode.Conflict, err.message);
+        throw err;
+      }
     });
 
   route(app, {

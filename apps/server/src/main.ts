@@ -23,6 +23,9 @@ const { log, sql } = s;
 const applied = await migrate(sql);
 if (applied.length) log.info({ applied }, "migrations applied");
 await s.bus.listen();
+// AI models connected in the console; reloaded after each change and every few seconds.
+await s.connections.refresh().catch((err: unknown) => log.warn({ err }, "model connections could not be loaded"));
+s.connections.start();
 
 const worker = cfg.RUN_WORKER
   ? new JobWorker(sql, log, {
@@ -82,6 +85,7 @@ async function shutdown(signal: string) {
   stopping = true;
   log.info({ signal }, "shutting down");
   timers.forEach(clearInterval);
+  s.connections.stop();
   server.close();
   await Promise.allSettled([worker?.stop(), s.executor.shutdown(10_000)]);
   await sql.end({ timeout: 5 });

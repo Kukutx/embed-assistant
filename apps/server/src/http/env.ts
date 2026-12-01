@@ -6,6 +6,7 @@ import type { SessionClaims, SessionSigner } from "../auth/session.js";
 import type { Actor } from "../auth/permissions.js";
 import type { IngestDeps } from "../knowledge/ingest.js";
 import type { RateLimiter } from "../lib/rateLimit.js";
+import type { ConnectionSync } from "../models/connections.js";
 import type { ModelRegistry } from "../models/registry.js";
 import type { RunEventBus } from "../runs/events.js";
 import type { RunExecutor } from "../runs/executor.js";
@@ -17,6 +18,8 @@ export interface Services {
   sql: Sql;
   log: Logger;
   models: ModelRegistry;
+  /** Loads the AI models tenants connect in the console into `models`. */
+  connections: ConnectionSync;
   bus: RunEventBus;
   executor: RunExecutor;
   limiter: RateLimiter;

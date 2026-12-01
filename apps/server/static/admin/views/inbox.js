@@ -1,7 +1,7 @@
 // ------------------------------------------------------------------ inbox (live handoffs)
 import { allowed } from "../lib/auth.js";
 import { tx } from "../lib/i18n.js";
-import { api, errorText, fmtDate, h, present, showError } from "../lib/ui.js";
+import { api, confirmAction, errorText, fmtDate, h, notice, present, showError } from "../lib/ui.js";
 import { refreshLater, route } from "../lib/nav.js";
 import { correctButton } from "./answers.js";
 import { attachmentThumbs, runTraces, traceButton } from "./conversations.js";
@@ -54,7 +54,7 @@ export async function inbox(main) {
   const tick = () => {
     if (!location.hash.startsWith("#/inbox")) return;
     // Don't re-render under someone typing a reply.
-    if (document.querySelector("dialog[open]") || (pane.contains(document.activeElement) && document.activeElement.value)) refreshLater(tick, 8000);
+    if (pane.contains(document.activeElement) && document.activeElement.value) refreshLater(tick, 8000);
     else route();
   };
   refreshLater(tick, 8000);
@@ -106,7 +106,41 @@ async function conversationPane(pane, id, conv, canReply, refresh) {
         )
       : null,
   ));
-  const input = h("textarea", { placeholder: human ? tx("Reply to the visitor…") : tx("Replying takes the conversation over from the assistant…"), rows: 3 });
+  const input = h("textarea", { placeholder: human ? tx("Reply to the visitor…") : tx("Replying takes the conversation over from the assistant…"), rows: 3, "aria-label": tx("Reply") });
+  const draftNote = h("div", { class: "small muted", "aria-live": "polite" });
+  // Bumped on every edit and send, so a draft that arrives after the person changed the reply is dropped.
+  let revision = 0;
+  input.addEventListener("input", () => revision++);
+  // The AI writes a reply into the box; the person reads, edits and sends it. Nothing is sent here.
+  const draftButton = h("button", {
+    class: "btn",
+    type: "button",
+    text: tx("Draft with AI"),
+    onclick: async () => {
+      if (input.value.trim() && !(await confirmAction(tx("Replace what you have written with a draft?"), tx("Replace"), { danger: false }))) return;
+      draftButton.disabled = true;
+      draftNote.replaceChildren(tx("Writing a draft from the conversation and your knowledge…"));
+      const at = revision;
+      try {
+        const r = await api("POST", `/conversations/${id}/draft`);
+        if (!input.isConnected) return;
+        if (revision !== at) return draftNote.replaceChildren(tx("The draft was not used: the reply changed while it was being written."));
+        input.value = r.draft;
+        input.rows = Math.min(14, Math.max(3, r.draft.split("\n").length + 1));
+        input.focus();
+        draftNote.replaceChildren(
+          tx("Draft: check it and fill in any [check: …] before sending."),
+          ...(r.sources.length
+            ? [" ", tx("From:"), " ", ...r.sources.flatMap((x, i) => [i ? ", " : "", x.url ? h("a", { href: x.url, target: "_blank", rel: "noopener", text: x.title }) : x.title])]
+            : [" ", tx("No matching knowledge was found.")]),
+        );
+      } catch (err) {
+        draftNote.replaceChildren(notice(errorText(err), true));
+      } finally {
+        draftButton.disabled = false;
+      }
+    },
+  });
   const form = canReply
     ? h(
         "form",
@@ -117,6 +151,8 @@ async function conversationPane(pane, id, conv, canReply, refresh) {
             if (!content) return;
             // Emptied while sending, so a refresh meanwhile cannot carry the sent text into a new composer.
             input.value = "";
+            revision++;
+            draftNote.replaceChildren();
             const routeAtSend = pane.closest(".page")?.dataset.route;
             try {
               await api("POST", `/conversations/${id}/reply`, { content });
@@ -131,13 +167,18 @@ async function conversationPane(pane, id, conv, canReply, refresh) {
               const composer = input.isConnected
                 ? input
                 : routeAtSend && document.querySelector(`main > .page[data-route="${CSS.escape(routeAtSend)}"] .inbox-pane textarea`);
-              if (composer) composer.value = composer.value ? `${content}\n${composer.value}` : content;
+              if (composer) {
+                composer.value = composer.value ? `${content}\n${composer.value}` : content;
+                // Counts as an edit, so a draft still being written does not replace the restored text.
+                composer.dispatchEvent(new Event("input"));
+              }
               showError(composer ? errorText(err) : `${errorText(err)}\n\n${tx("Not sent:")}\n${content}`);
             }
           },
         },
         input,
-        h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit", text: tx("Send") }), h("span", { class: "small muted", text: tx("Ctrl+Enter to send. The visitor sees your reply instantly.") })),
+        draftNote,
+        h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit", text: tx("Send") }), draftButton, h("span", { class: "small muted", text: tx("Ctrl+Enter to send. The visitor sees your reply instantly.") })),
       )
     : null;
   input.addEventListener("keydown", (e) => {

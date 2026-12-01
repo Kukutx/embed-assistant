@@ -2,6 +2,7 @@ import { allowed } from "../lib/auth.js";
 import { LANG, tx } from "../lib/i18n.js";
 import { api, confirmAction, errorText, field, fmtDate, h, lines, modal, notice, showError } from "../lib/ui.js";
 import { route } from "../lib/nav.js";
+import { quickStart } from "./quickstart.js";
 
 export async function assistants(main) {
   const [list, sources, models, actionList, mcpList, playbookList] = await Promise.all([
@@ -14,7 +15,12 @@ export async function assistants(main) {
   ]);
   const edit = (a) => assistantForm(a, sources, models, actionList, mcpList, () => route(), playbookList);
   main.append(
-    h("div", { class: "row", style: "margin-bottom:12px" }, h("button", { class: "btn primary", onclick: () => edit(null), text: tx("New assistant") })),
+    h(
+      "div",
+      { class: "row", style: "margin-bottom:12px" },
+      h("button", { class: "btn primary", onclick: () => edit(null), text: tx("New assistant") }),
+      h("button", { class: "btn", onclick: () => quickStart(), text: tx("Quick setup") }),
+    ),
     h(
       "div",
       { class: "card" },

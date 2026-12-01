@@ -60,6 +60,16 @@ Without `MODELS_CONFIG`, these aliases are generated from whatever is configured
 - Prompt caching: with Claude, the instructions and the conversation so far are marked cacheable, so each new question mostly pays for its own sources. OpenAI-compatible servers that cache prompt prefixes benefit from the same stable order.
 - Changing the embeddings model is safe: chunks remember their model and dimension, and a vector index per dimension is created automatically. Re-sync sources to re-embed.
 
+### Models connected in the console
+
+Admins can also connect chat models themselves, without a restart, under *Build → AI models* (or `POST /v1/admin/model-connections`): a Claude model with an Anthropic API key, or any OpenAI-compatible server (OpenAI, Ollama, vLLM, LM Studio, a gateway) with an optional key. The console lists the server's models to pick from and can send a one-line test prompt before saving.
+
+- A connection belongs to one tenant. For the aliases it serves, it is tried before the deployments above, which stay as failover; a new alias name works too. Other tenants do not see it.
+- Keys are encrypted with `SECRET_KEY` (included in `rotateSecrets.js`), never returned, and redacted in the audit log.
+- Calls use the SSRF-safe client: a server on a private or loopback address (a local Ollama, a GPU box on the office network) needs `OUTBOUND_ALLOW_PRIVATE_NETWORKS=true`. Keep it off on shared hosts, where tenants should not reach your internal network; configure such servers here with `OLLAMA_BASE_URL` or `models.json` instead.
+- The address must be reachable from this server: in Docker, `localhost` is the container itself.
+- Each instance loads changes at once when it makes them and every 15 seconds otherwise. Embeddings and the reranker are set only in the server configuration, since changing them re-indexes the knowledge.
+
 ## Limits
 
 | Variable | Default | |
@@ -80,7 +90,7 @@ Without `MODELS_CONFIG`, these aliases are generated from whatever is configured
 | `METRICS_TOKEN` | | Require a bearer token for `/metrics`. |
 | `PLATFORM_ADMIN_TOKEN` | | At least 32 characters. Enables the [platform API](operations.md#tenants) to create, suspend and delete tenants. Unset: that API does not exist. |
 | `INGEST_ALLOW_PRIVATE_NETWORKS` | `false` | Allow crawling private/loopback addresses (local development only). |
-| `OUTBOUND_ALLOW_PRIVATE_NETWORKS` | `false` | Allow actions and webhooks to call private/loopback addresses (for APIs on your internal network; keep off on shared hosts). |
+| `OUTBOUND_ALLOW_PRIVATE_NETWORKS` | `false` | Allow actions, webhooks, MCP servers, single sign-on and models connected in the console to call private/loopback addresses (for services on your internal network; keep off on shared hosts). |
 
 ## Data
 

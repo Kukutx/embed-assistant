@@ -16,6 +16,7 @@ import { platformAuth, platformRoutes } from "./routes/platform.js";
 import { adminAgentRoutes } from "./routes/adminAgent.js";
 import { mcpRoutes } from "../mcp/server.js";
 import { adminMcpRoutes } from "./routes/adminMcp.js";
+import { adminModelRoutes } from "./routes/adminModels.js";
 import { chatRoutes } from "./routes/chat.js";
 import { memoryRoutes } from "./routes/memory.js";
 import { helpRoutes } from "./routes/help.js";
@@ -105,6 +106,7 @@ export function createApp(s: Services): Hono<AppEnv> {
   adminRoutes(app, s, widgets);
   adminAgentRoutes(app, s);
   adminMcpRoutes(app, s);
+  adminModelRoutes(app, s);
   authRoutes(app, s);
   inboxRoutes(app, s);
   evalRoutes(app, s);

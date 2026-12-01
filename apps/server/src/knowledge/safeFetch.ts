@@ -83,7 +83,7 @@ export interface FetchedDocument {
 
 const USER_AGENT = "embed-assistant-ingest/1.0 (+https://github.com/kukutx/embed-assistant)";
 
-function makeAgent(allowPrivate: boolean): Agent {
+function makeAgent(allowPrivate: boolean, timeoutMs = 15_000): Agent {
   return new Agent({
     connect: {
       lookup(hostname, options, callback) {
@@ -98,12 +98,31 @@ function makeAgent(allowPrivate: boolean): Agent {
         });
       },
     },
-    headersTimeout: 15_000,
-    bodyTimeout: 15_000,
+    headersTimeout: timeoutMs,
+    bodyTimeout: timeoutMs,
   });
 }
 
 const agents = new Map<boolean, Agent>();
+/** Model servers may take a while to load a model before the first byte, and pause while thinking. */
+const slowAgents = new Map<boolean, Agent>();
+
+/**
+ * A `fetch` for long streaming calls to addresses an admin typed in (a model server): the same
+ * address checks as safeFetch at connect time, no redirects, no size limit, 2-minute timeouts.
+ */
+export function guardedFetch(allowPrivate: boolean): typeof fetch {
+  return (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    if (url.protocol !== "http:" && url.protocol !== "https:") throw new FetchBlockedError(`unsupported protocol ${url.protocol}`);
+    if (url.username || url.password) throw new FetchBlockedError("credentials in URL are not allowed");
+    const host = url.hostname.replace(/^\[|\]$/g, "");
+    if (!allowPrivate && isIP(host) && isPrivateAddress(host)) throw new FetchBlockedError(`blocked address ${host}`);
+    let agent = slowAgents.get(allowPrivate);
+    if (!agent) slowAgents.set(allowPrivate, (agent = makeAgent(allowPrivate, 120_000)));
+    return (await undiciFetch(input as never, { ...(init as object), dispatcher: agent, redirect: "error" })) as unknown as Response;
+  }) as typeof fetch;
+}
 
 const decoded = (bytes: Buffer) => ({ bytes, body: bytes.toString("utf8") });
 

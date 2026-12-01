@@ -10,6 +10,7 @@ import { inbox } from "../views/inbox.js";
 import { insights } from "../views/insights.js";
 import { knowledge } from "../views/knowledge.js";
 import { mcpServers } from "../views/mcp.js";
+import { models } from "../views/models.js";
 import { overview } from "../views/overview.js";
 import { playbooks } from "../views/playbooks.js";
 import { settings } from "../views/settings.js";
@@ -20,7 +21,7 @@ import { widgets } from "../views/widgets.js";
 export const GROUPS = () => [
   [null, ["overview"]],
   [tx("Activity"), ["inbox", "conversations", "insights"]],
-  [tx("Build"), ["assistants", "knowledge", "actions", "playbooks", "mcp", "evals"]],
+  [tx("Build"), ["assistants", "models", "knowledge", "actions", "playbooks", "mcp", "evals"]],
   [tx("Deploy"), ["widgets", "webhooks"]],
   [tx("Administration"), ["team", "audit", "settings"]],
 ];
@@ -30,6 +31,7 @@ export const VIEWS = {
   conversations: { title: tx("Conversations"), render: conversations, perm: "conversations:read" },
   insights: { title: tx("Insights"), render: insights, perm: "analytics:read" },
   assistants: { title: tx("Assistants"), render: assistants, perm: "config:read" },
+  models: { title: tx("AI models"), render: models, perm: "config:read" },
   knowledge: { title: tx("Knowledge"), render: knowledge, perm: "config:read" },
   actions: { title: tx("Actions"), render: actions, perm: "config:read" },
   playbooks: { title: tx("Playbooks"), render: playbooks, perm: "config:read" },

@@ -192,4 +192,19 @@ describe.skipIf(!DB)("agent inbox (postgres)", () => {
     await json(req("POST", `/v1/conversations/${conv}/handoff`, { token, body: {} }), 200);
     expect((await admin("GET", "/conversations?handoff=waiting")).items).toHaveLength(1);
   });
+
+  it("drafts a reply for the person to edit, without sending it or taking over", async () => {
+    const count = async () => (await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM messages WHERE conversation_id = ${conv}`)[0]!.n;
+    const before = await count();
+    const d = await json(req("POST", `/v1/admin/conversations/${conv}/draft`, { token: adminKey }), 200);
+    expect(d.draft).toMatch(/^AI: /);
+    expect(d.sources).toEqual([]);
+    const r = model.requests.at(-1)!;
+    expect(r.system).toContain("draft a reply that a person on a support team will review");
+    expect(r.question).toContain("Team (Maria): Hi, I'm Maria. Let me check.");
+    expect(r.question).toContain("Visitor: Thanks, one more question");
+    expect(await count()).toBe(before);
+    expect((await admin("GET", `/conversations/${conv}`)).mode).toBe("assistant");
+    await json(req("POST", "/v1/admin/conversations/conv_missing/draft", { token: adminKey }), 404);
+  });
 });

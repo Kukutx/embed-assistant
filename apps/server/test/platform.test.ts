@@ -139,7 +139,7 @@ describe.skipIf(!DB)("platform API and secret rotation (postgres)", () => {
     expect((await p("GET", "/tenants")).items.map((t: { name: string }) => t.name)).toEqual(["Beta", "Gamma"]);
   }, 20_000);
 
-  it("rotates SECRET_KEY without breaking sessions, widgets, actions or webhooks", async () => {
+  it("rotates SECRET_KEY without breaking sessions, widgets, actions, webhooks or model keys", async () => {
     const before = build({ PLATFORM_ADMIN_TOKEN: PLATFORM });
     const t = await before.call("POST", "/v1/platform/tenants", { token: PLATFORM, body: { name: "Rotate" }, status: 201 });
     const admin = (c: typeof before.call, method: string, path: string, body?: unknown, status?: number) => c(method, `/v1/admin${path}`, { token: t.adminKey, body, status });
@@ -150,6 +150,7 @@ describe.skipIf(!DB)("platform API and secret rotation (postgres)", () => {
       headers: { authorization: "Bearer upstream-secret" }, parameters: { type: "object", properties: {} },
     }, 201);
     await admin(before.call, "POST", "/webhooks", { url: "https://hooks.example/y", events: ["message.completed"] }, 201);
+    await admin(before.call, "POST", "/model-connections", { name: "Cloud", provider: "anthropic", model: "claude-haiku-5-5", apiKey: "sk-ant-rotate-0123456789" }, 201);
     const oldSession = (await before.call("POST", "/v1/sessions", { body: { widgetId: created.widget.id, anonymousId: "rotate-test-abcdefghijklmnop" }, status: 201 })).token;
 
     // Deploy with the new key, the old one kept as previous.
@@ -164,7 +165,7 @@ describe.skipIf(!DB)("platform API and secret rotation (postgres)", () => {
     expect(dry.find((r) => r.table === "widgets")!.rotated).toBeGreaterThanOrEqual(1);
     const report = await rotateSecrets(sql, during.s.secretsKey);
     expect(report.map((r) => [r.table, r.rotated > 0, r.unreadable])).toEqual([
-      ["widgets", true, 0], ["actions", true, 0], ["webhooks", true, 0], ["mcp_servers", false, 0], ["sso_configs", false, 0],
+      ["widgets", true, 0], ["actions", true, 0], ["webhooks", true, 0], ["mcp_servers", false, 0], ["sso_configs", false, 0], ["model_connections", true, 0],
     ]);
     expect((await rotateSecrets(sql, during.s.secretsKey)).every((r) => r.rotated === 0)).toBe(true);
 
@@ -176,5 +177,7 @@ describe.skipIf(!DB)("platform API and secret rotation (postgres)", () => {
     expect(decrypt(after.s.secretsKey, hook!.secret)).toMatch(/^whsec_/);
     const [action] = await sql<{ headers: string }[]>`SELECT headers FROM actions WHERE tenant_id = ${t.tenant.id}`;
     expect(JSON.parse(decrypt(after.s.secretsKey, action!.headers))).toEqual({ authorization: "Bearer upstream-secret" });
+    const [model] = await sql<{ api_key_enc: string }[]>`SELECT api_key_enc FROM model_connections WHERE tenant_id = ${t.tenant.id}`;
+    expect(decrypt(after.s.secretsKey, model!.api_key_enc)).toBe("sk-ant-rotate-0123456789");
   });
 });

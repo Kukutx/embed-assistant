@@ -89,9 +89,11 @@ Rules:
 | `/v1/admin/actions` (+ `/test`) | HTTP tools |
 | `/v1/admin/playbooks` | Procedures the assistant follows ([tools.md](tools.md#playbooks)) |
 | `/v1/admin/mcp-servers` (+ `/refresh`, `/test`) | Remote MCP servers as tools ([mcp.md](mcp.md)) |
+| `/v1/admin/model-connections` (+ `PATCH`, `DELETE`, `/test`, `/models`) | AI models connected in the console for this tenant: a Claude key or an OpenAI-compatible server, the aliases it serves, its key (write-only) ([configuration.md](configuration.md#models-connected-in-the-console)). `/test` sends a one-line prompt; `/models` lists the server's model names |
 | `/v1/admin/webhooks` (+ `/test`, `/rotate-secret`, `/deliveries`) | Webhooks |
 | `/v1/admin/conversations` (+ `?handoff=waiting\|active\|resolved`, `DELETE`, `/export?days=` as NDJSON) | Transcripts and the handoff inbox |
 | `/v1/admin/conversations/{id}/assign`, `/reply`, `/release` | Live takeover by a person |
+| `/v1/admin/conversations/{id}/draft` | A reply drafted by AI from the conversation and the assistant's knowledge, for a person to edit and send with `/reply` (nothing is sent or stored) |
 | `/v1/admin/conversations/{id}/runs` | How each answer was produced: passages given to the model, tools and their timings, tokens, model deployment, assistant version, guardrail, errors and an event timeline |
 | `/v1/admin/subjects/{subjectId}` (`DELETE`) | Erase everything about one visitor (conversations and memories) |
 | `/v1/admin/subjects/{subjectId}/memories` (`GET`, `DELETE`) | What assistants remember about one signed-in user ([identity.md](identity.md#long-term-memory)) |

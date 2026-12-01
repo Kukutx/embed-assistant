@@ -17,11 +17,13 @@ const timers = new Set();
 /**
  * Runs `fn` after `ms` to refresh the current page; opening any page cancels it. Each call has its
  * own timer, so a page still loading after the user moved on cannot cancel the new page's refresh.
+ * While a dialog is open the refresh waits, so a form or a confirmation never outlives its page.
  */
 export function refreshLater(fn, ms) {
   const timer = setTimeout(() => {
     timers.delete(timer);
-    fn();
+    if (document.querySelector("dialog[open]")) refreshLater(fn, ms);
+    else fn();
   }, ms);
   timers.add(timer);
 }

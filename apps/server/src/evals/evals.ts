@@ -451,7 +451,8 @@ export async function runEvalJob(deps: EvalDeps, job: JobRow): Promise<void> {
       SELECT * FROM eval_cases WHERE suite_id = ${run.suite_id} AND created_at <= ${run.created_at}
         AND id NOT IN (SELECT case_id FROM eval_results WHERE run_id = ${runId})
       ORDER BY created_at, id`;
-    const judgeAlias = deps.models.hasAlias("judge") ? "judge" : auxAlias(deps.models, assistant.model_alias);
+    const models = deps.models.forTenant(run.tenant_id);
+    const judgeAlias = models.hasAlias("judge") ? "judge" : auxAlias(models, assistant.model_alias);
     let next = 0;
     let stopped = false;
     let lastBeat = Date.now();
@@ -479,7 +480,7 @@ export async function runEvalJob(deps: EvalDeps, job: JobRow): Promise<void> {
         if (r && c.expected_answer) {
           checks.push(
             run.judge
-              ? await judgeAnswer(deps.models, { alias: judgeAlias, question: c.question, reference: c.expected_answer, answer: r.answer })
+              ? await judgeAnswer(models, { alias: judgeAlias, question: c.question, reference: c.expected_answer, answer: r.answer })
               : (() => {
                   const recall = lexicalRecall(r.answer, c.expected_answer);
                   return { name: "judge" as const, passed: recall >= LEXICAL_PASS, score: recall, detail: `lexical match ${Math.round(recall * 100)}%` };

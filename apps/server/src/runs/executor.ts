@@ -170,7 +170,7 @@ export class RunExecutor {
   private async buildTools(job: RunJob, onSearch: (q: string) => Promise<string>, onHandoff: (reason: string) => Promise<string>): Promise<Map<string, RunTool>> {
     const a = job.assistant;
     const tools = new Map<string, RunTool>();
-    if (!this.models.hasLanguageModel(a.model_alias)) return tools;
+    if (!this.models.forTenant(job.tenantId).hasLanguageModel(a.model_alias)) return tools;
     if (a.agentic_search && a.source_ids.length) {
       tools.set(SEARCH_TOOL, {
         def: searchToolDef,
@@ -243,6 +243,8 @@ export class RunExecutor {
     let firstTokenMs: number | null = null;
     const toolLog: { name: string; isError: boolean }[] = [];
     const a = job.assistant;
+    // The tenant's console-connected models first, then the server's.
+    const models = this.models.forTenant(job.tenantId);
 
     try {
       await sql`UPDATE runs SET status = 'running', started_at = now(), heartbeat_at = now() WHERE id = ${job.runId}`;
@@ -255,20 +257,20 @@ export class RunExecutor {
         WHERE conversation_id = ${job.conversationId} AND id <> ${job.userMessage.id} AND status = 'complete'
         ORDER BY created_at DESC, id DESC LIMIT 40`;
       const history = trimHistory(historyRows.reverse().map((r) => ({ role: r.role, content: r.content + attachedNote(r.attachments ?? []) })));
-      const aux = auxAlias(this.models, a.model_alias);
+      const aux = auxAlias(models, a.model_alias);
 
       // Guardrails: the term list is checked locally; the classifier runs in parallel with retrieval.
       const g = guardrailsOf(a);
       const terms = new TermMatcher(g.blockedTerms);
       const termHit = terms.find(job.userMessage.content) !== null;
       const guard = checkQuestion(
-        { models: this.models, log: this.log },
+        { models, log: this.log },
         { alias: aux, question: job.userMessage.content, previous: [...history].reverse().find((t) => t.role === "user")?.content, guardrails: g, terms, signal },
       );
 
       // Playbooks the model may open, loaded while retrieval runs.
       const playbooksLoad =
-        a.playbook_ids.length && this.models.hasLanguageModel(a.model_alias)
+        a.playbook_ids.length && models.hasLanguageModel(a.model_alias)
           ? listPlaybooks(sql, job.tenantId, a.playbook_ids)
               .then((rows) => rows.filter((r) => r.enabled))
               .catch((err: unknown) => {
@@ -287,7 +289,7 @@ export class RunExecutor {
       });
       // Long-term memory (signed-in users only), loaded while retrieval runs.
       const memoryRows =
-        a.memory && job.subject.kind === "user" && this.models.hasLanguageModel(a.model_alias)
+        a.memory && job.subject.kind === "user" && models.hasLanguageModel(a.model_alias)
           ? Promise.all([listMemories(sql, job.tenantId, job.subject.id), touchMemories(sql, job.tenantId, job.subject.id)]).then(([rows]) => rows).catch((err: unknown) => {
               this.log.warn({ err, runId: job.runId }, "could not load memories");
               return [];
@@ -295,11 +297,11 @@ export class RunExecutor {
           : null;
 
       const query = a.source_ids.length && !termHit
-        ? await contextualQuery(this.models, { alias: aux, question: job.userMessage.content, history, useModel: a.query_rewrite, signal })
+        ? await contextualQuery(models, { alias: aux, question: job.userMessage.content, history, useModel: a.query_rewrite, signal })
         : job.userMessage.content;
       const retrieveFor = (q: string) =>
         withSpan("retrieval", { attributes: { "embed_assistant.source_count": a.source_ids.length } }, async (span) => {
-          const r = await retrieve(sql, this.models, this.log, { tenantId: job.tenantId, sourceIds: a.source_ids, access: job.access, query: q });
+          const r = await retrieve(sql, models, this.log, { tenantId: job.tenantId, sourceIds: a.source_ids, access: job.access, query: q });
           span.setAttribute("embed_assistant.passages", r.length);
           return r;
         });
@@ -325,7 +327,7 @@ export class RunExecutor {
       let handedOff = false;
       const onHandoff = async (reason: string): Promise<string> => {
         const r = await requestHandoff(
-          { sql, models: this.models, log: this.log },
+          { sql, models, log: this.log },
           { tenantId: job.tenantId, conversationId: job.conversationId, assistant: a, reason: reason || null, trigger: "assistant", subject: job.subject, context: job.context ?? null },
         );
         if (!handedOff) {
@@ -384,7 +386,7 @@ export class RunExecutor {
             memory,
             images: attached.length,
             files: blocked ? undefined : await filesLoad,
-            filesBudget: filesCharBudget(this.models.contextTokens(a.model_alias)),
+            filesBudget: filesCharBudget(models.contextTokens(a.model_alias)),
             now: { date: new Date(), timeZone: answerTimeZone(styleOf(a).timeZone, job.context?.timeZone) },
           }),
           ...(imagesLoad && !blocked ? { images: await imagesLoad } : {}),
@@ -419,7 +421,7 @@ export class RunExecutor {
         let raw: { provider: string; content: unknown } | undefined;
         const sep = text && !text.endsWith("\n") ? "\n\n" : "";
         let sepSent = false;
-        for await (const { deploymentId: dep, chunk } of this.models.stream(a.model_alias, {
+        for await (const { deploymentId: dep, chunk } of models.stream(a.model_alias, {
           system,
           messages: transcript,
           question: job.userMessage.content,
@@ -480,7 +482,7 @@ export class RunExecutor {
       await emit(job.runId, ++seq, "message.completed", { message: toMessage(finished) });
 
       if (a.follow_ups && !refused && !handedOff && !guardrail) {
-        const suggestions = await suggestFollowUps(this.models, { alias: aux, question: job.userMessage.content, answer: text, sources, signal });
+        const suggestions = await suggestFollowUps(models, { alias: aux, question: job.userMessage.content, answer: text, sources, signal });
         if (suggestions.length) {
           await sql`UPDATE messages SET suggestions = ${sql.json(suggestions)} WHERE id = ${assistantMsg.id}`;
           await emit(job.runId, ++seq, "message.suggestions", { messageId: assistantMsg.id, suggestions });

@@ -48,7 +48,7 @@ Every knowledge source has access tags. public is visible to everyone, users to 
 The server talks to Claude through the official Anthropic SDK, to any OpenAI-compatible endpoint (OpenAI, Azure OpenAI, Ollama, vLLM, LiteLLM, LM Studio and others), and has a built-in offline mode that answers by quoting the documentation.
 
 ## Aliases and failover
-Assistants use a model alias such as standard, fast or private instead of a vendor model name. Each alias lists deployments in order. If the first one is unavailable before the answer starts, the next one takes over automatically. Change models in one configuration file without touching assistants.
+Assistants use a model alias such as standard, fast or private instead of a vendor model name. Each alias lists deployments in order. If the first one is unavailable before the answer starts, the next one takes over automatically. Change models in one configuration file, or connect them in the admin console under AI models, without touching assistants.
 
 ## Self-hosting
 Everything runs with one Postgres database (with pgvector). No other infrastructure is needed. Point an alias at a local Ollama model to keep all data on your own servers.`,

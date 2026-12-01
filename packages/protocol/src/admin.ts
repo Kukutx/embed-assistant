@@ -520,10 +520,94 @@ export type KnowledgeDocument = z.infer<typeof KnowledgeDocument>;
 export const ModelAliasInfo = z.object({
   alias: z.string(),
   deployments: z.array(
-    z.object({ id: z.string(), provider: z.string(), model: z.string(), available: z.boolean(), vision: z.boolean().optional() }),
+    z.object({
+      id: z.string(),
+      provider: z.string(),
+      model: z.string(),
+      available: z.boolean(),
+      vision: z.boolean().optional(),
+      /** Connected in the console (a model connection id); otherwise from the server's configuration. */
+      connected: z.boolean().optional(),
+    }),
   ),
 });
 export type ModelAliasInfo = z.infer<typeof ModelAliasInfo>;
+
+// ---------------------------------------------------------------------------
+// Model connections: AI models a tenant's admins connect in the console
+// ---------------------------------------------------------------------------
+
+export const ModelProvider = z.enum(["anthropic", "openai-compatible"]);
+export type ModelProvider = z.infer<typeof ModelProvider>;
+export const ModelAliasName = z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/, "lowercase letters, digits, - and _, starting with a letter (max 32)");
+
+export const ModelConnection = z.object({
+  id: Id,
+  name: z.string(),
+  /** `anthropic` (Claude) or `openai-compatible` (OpenAI, Ollama, vLLM, LM Studio, gateways…). */
+  provider: ModelProvider,
+  /** API base URL; null = the provider's default (Anthropic only). */
+  baseUrl: z.string().nullable(),
+  model: z.string(),
+  /** An API key is stored (write-only, encrypted at rest). */
+  hasApiKey: z.boolean(),
+  /** Last four characters of the stored key, to tell keys apart. */
+  apiKeyHint: z.string().nullable(),
+  /** Aliases this model serves, before the server's own models for them. */
+  aliases: z.array(z.string()),
+  vision: z.boolean(),
+  contextTokens: z.number().int().nullable(),
+  enabled: z.boolean(),
+  createdAt: Timestamp,
+  updatedAt: Timestamp,
+});
+export type ModelConnection = z.infer<typeof ModelConnection>;
+
+const ModelConnectionFields = {
+  name: z.string().min(1).max(100),
+  provider: ModelProvider,
+  baseUrl: HttpUrl.nullable(),
+  model: z.string().min(1).max(200),
+  /** Write-only. On update: omit to keep the stored key, null to remove it. */
+  apiKey: z.string().min(1).max(4096).nullable(),
+  aliases: z.array(ModelAliasName).min(1).max(10),
+  vision: z.boolean(),
+  /** Context window in tokens, for small (local) models: long files are cut to fit. */
+  contextTokens: z.number().int().min(1024).max(10_000_000).nullable(),
+  enabled: z.boolean(),
+};
+export const ModelConnectionInput = z.object({
+  name: ModelConnectionFields.name,
+  provider: ModelConnectionFields.provider,
+  baseUrl: ModelConnectionFields.baseUrl.default(null),
+  model: ModelConnectionFields.model,
+  apiKey: ModelConnectionFields.apiKey.default(null),
+  aliases: ModelConnectionFields.aliases.default(["standard"]),
+  vision: ModelConnectionFields.vision.default(false),
+  contextTokens: ModelConnectionFields.contextTokens.default(null),
+  enabled: ModelConnectionFields.enabled.default(true),
+});
+export type ModelConnectionInput = z.infer<typeof ModelConnectionInput>;
+export const ModelConnectionPatch = z.object(ModelConnectionFields).partial();
+export type ModelConnectionPatch = z.infer<typeof ModelConnectionPatch>;
+
+/** Connection details to try before saving; `connectionId` reuses a saved connection's key when `apiKey` is left out. */
+export const ModelConnectionProbe = z.object({
+  provider: ModelProvider,
+  baseUrl: HttpUrl.nullable().default(null),
+  model: z.string().min(1).max(200).optional(),
+  apiKey: z.string().min(1).max(4096).nullable().optional(),
+  connectionId: Id.optional(),
+});
+export type ModelConnectionProbe = z.infer<typeof ModelConnectionProbe>;
+export const ModelConnectionTestResult = z.object({
+  ok: z.boolean(),
+  /** The start of the model's reply to a one-line test prompt. */
+  reply: z.string(),
+  error: z.string().nullable(),
+  durationMs: z.number().int(),
+});
+export const ModelList = z.object({ models: z.array(z.string()) });
 
 export const AdminConversation = z.object({
   id: Id,
@@ -552,6 +636,14 @@ export const AssignRequest = z.object({
   /** Take over from another person. */
   force: z.boolean().default(false),
 });
+/** A reply the AI drafted for a person on the team to edit and send (nothing is sent or stored). */
+export const AgentDraft = z.object({
+  draft: z.string(),
+  /** The documents the draft was written from. */
+  sources: z.array(z.object({ title: z.string(), url: z.string().nullable() })),
+});
+export type AgentDraft = z.infer<typeof AgentDraft>;
+
 export const AgentReplyRequest = z.object({
   content: z.string().trim().min(1).max(8000),
   displayName: z.string().trim().min(1).max(80).optional(),

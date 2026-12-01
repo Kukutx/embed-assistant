@@ -123,8 +123,9 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       const missing = input.actionIds.filter((id) => !found.has(id));
       if (missing.length) throw badRequest("unknown actions", { missing });
     }
-    if (input.modelAlias !== undefined && !s.models.hasAlias(input.modelAlias)) {
-      throw badRequest(`unknown model alias "${input.modelAlias}"`, { aliases: s.models.describe().map((m) => m.alias) });
+    const models = s.models.forTenant(tenantId);
+    if (input.modelAlias !== undefined && !models.hasAlias(input.modelAlias)) {
+      throw badRequest(`unknown model alias "${input.modelAlias}"`, { aliases: models.describe().map((m) => m.alias) });
     }
     if (input.sourceIds?.length) {
       const rows = await sql<{ id: string }[]>`
@@ -258,8 +259,9 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       const v = await getVersion(sql, tid(c), param(c, "id"), n);
       if (!v) throw notFound("version");
       const cfg = v.config;
-      if (!s.models.hasAlias(cfg.modelAlias)) {
-        throw badRequest(`version ${n} uses the model alias "${cfg.modelAlias}", which is no longer configured`, { aliases: s.models.describe().map((m) => m.alias) });
+      const models = s.models.forTenant(tid(c));
+      if (!models.hasAlias(cfg.modelAlias)) {
+        throw badRequest(`version ${n} uses the model alias "${cfg.modelAlias}", which is no longer configured`, { aliases: models.describe().map((m) => m.alias) });
       }
       const existing = async (table: "knowledge_sources" | "actions" | "mcp_servers" | "playbooks", ids: string[]) =>
         ids.length ? new Set((await sql<{ id: string }[]>`SELECT id FROM ${sql(table)} WHERE tenant_id = ${tid(c)} AND id = ANY(${ids})`).map((r) => r.id)) : new Set<string>();
@@ -563,7 +565,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
 
   // ---------------------------------------------------------- models and usage
   route(app, { method: "get", path: "/v1/admin/models", tag: A, summary: "Model aliases and deployments", auth: "admin", response: { status: 200, schema: z.array(ModelAliasInfo) } },
-    (c) => c.json(s.models.describe()));
+    (c) => c.json(s.models.forTenant(tid(c)).describe()));
 
   route(app, { method: "get", path: "/v1/admin/usage", tag: A, summary: "Usage and quality summary", auth: "admin", query: UsageQuery, response: { status: 200, schema: UsageSummary } },
     async (c, { query }) => {

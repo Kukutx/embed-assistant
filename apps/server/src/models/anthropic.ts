@@ -13,6 +13,8 @@ export interface AnthropicOptions {
   effort?: Effort;
   /** Server-side refusal fallback (supported on the current Opus/Sonnet/Fable models). */
   serverFallback?: boolean;
+  /** Replaces the global fetch (address checks for servers an admin entered in the console). */
+  fetch?: typeof fetch;
 }
 
 /** Models that accept the server-side `fallbacks: "default"` parameter. */
@@ -37,7 +39,7 @@ export class AnthropicChat implements ChatModel {
 
   private getClient(): Anthropic {
     // maxRetries 0: the router owns retries and failover across deployments.
-    this.client ??= new Anthropic({ apiKey: this.o.apiKey, baseURL: this.o.baseUrl ?? null, maxRetries: 0, timeout: 120_000 });
+    this.client ??= new Anthropic({ apiKey: this.o.apiKey, baseURL: this.o.baseUrl ?? null, maxRetries: 0, timeout: 120_000, ...(this.o.fetch ? { fetch: this.o.fetch } : {}) });
     return this.client;
   }
 

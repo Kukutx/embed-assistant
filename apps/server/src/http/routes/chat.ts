@@ -210,11 +210,11 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services): void {
   );
 
   /** Images are accepted when the widget allows attachments and the assistant's model can see them. */
-  const imagesOn = (widget: { features: { attachments?: boolean } }, modelAlias: string) =>
-    widget.features.attachments === true && s.models.supportsVision(modelAlias);
+  const imagesOn = (widget: { tenant_id: string; features: { attachments?: boolean } }, modelAlias: string) =>
+    widget.features.attachments === true && s.models.forTenant(widget.tenant_id).supportsVision(modelAlias);
   /** Files are read as text, so any language model can use them (not the built-in extractive mode). */
-  const filesOn = (widget: { features: { attachments?: boolean } }, modelAlias: string) =>
-    widget.features.attachments === true && s.models.hasLanguageModel(modelAlias);
+  const filesOn = (widget: { tenant_id: string; features: { attachments?: boolean } }, modelAlias: string) =>
+    widget.features.attachments === true && s.models.forTenant(widget.tenant_id).hasLanguageModel(modelAlias);
 
   route(
     app,
