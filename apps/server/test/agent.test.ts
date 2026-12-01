@@ -470,6 +470,10 @@ describe.skipIf(!DB)("agent features (postgres)", () => {
     expect(fresh.answer).toContain("Answer to:");
     expect((await admin("POST", "/assistants/preview", { draft: { sourceIds: ["src_missing"] }, question: "Hi" })).status).toBe(400);
     expect((await admin("POST", "/assistants/preview", { assistantId: "ast_missing", question: "Hi" })).status).toBe(404);
+    // The audit log records each preview without the questions asked in it.
+    const audited = await sql<{ changes: unknown }[]>`SELECT changes FROM audit_log WHERE action = 'assistants.preview'`;
+    expect(audited.length).toBeGreaterThanOrEqual(4);
+    expect(audited.every((r) => r.changes === null)).toBe(true);
   });
 
   it("scopes API keys", async () => {

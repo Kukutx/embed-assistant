@@ -9,6 +9,7 @@ All notable changes are documented here. The project follows [Semantic Versionin
 - **Lint**: `pnpm lint` checks the console, scripts and tests with ESLint; CI runs it. TypeScript stays checked by `tsc` in strict mode.
 - Fix: signing in with a wrong admin key now says so; before, the error went to a form that had already been replaced and the page showed nothing.
 - The console has a favicon.
+- The audit log records each *Try it* preview as `assistants.preview` (who and when) but no longer keeps the questions and draft settings sent with it, since the preview itself stores nothing.
 
 ## 1.0.35
 

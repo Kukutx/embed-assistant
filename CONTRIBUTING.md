@@ -12,7 +12,7 @@ Guidelines:
 - Keep the widget dependency-free and never assign untrusted text to `innerHTML`.
 - New dependencies must be widely used and maintained; installs only accept versions older than 7 days (`minimumReleaseAge`).
 - Commit messages: imperative mood, explain why.
-- Admin console texts are English in the console's ES modules (`apps/server/static/admin/`: `admin.js` is the shell and router, `lib/` the shared code, `views/` one file per page), wrapped in `tx("…")` (`tx("{0} days", n)` for values). Add the translation of each new text to every file in `apps/server/static/admin/i18n/`; `console-i18n.test.ts` fails otherwise. A new language is a new `<lang>.json` plus its entry in `LANGS` (`lib/i18n.js`). A new page is a file in `views/` plus its line in `lib/pages.js`; add it to `e2e/console.spec.js` only if it needs more than opening (every menu page is opened already).
+- Admin console texts are English in the console's ES modules (`apps/server/static/admin/`: `admin.js` is the shell and router, `lib/` the shared code, `views/` one file per page), wrapped in `tx("…")` (`tx("{0} days", n)` for values). Add the translation of each new text to every file in `apps/server/static/admin/i18n/`; `console-i18n.test.ts` fails otherwise. A new language is a new `<lang>.json` plus its entry in `LANGS` (`lib/i18n.js`). A new page is a file in `views/` that exports its render function; in `lib/pages.js` import it, add it to `VIEWS` (title, render function, permission) and to a group in `GROUPS` (otherwise it is not in the menu); add it to `e2e/console.spec.js` only if it needs more than opening (every menu page is opened already).
 
 ## Releasing
 

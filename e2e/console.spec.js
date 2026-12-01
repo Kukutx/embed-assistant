@@ -1,10 +1,10 @@
-import { expect, openPage, signIn, test, title } from "./helpers.js";
+import { allowConsoleError, expect, openPage, signIn, test, title } from "./helpers.js";
 
 test("refuses a wrong admin key and stays on the sign-in page", async ({ page }) => {
   await page.goto("/admin/");
   await page.locator('input[type="password"]').fill("ea_admin_wrong");
   // The refused key is a 401 from the API; the browser logs that failed request on its own.
-  page.removeAllListeners("console");
+  allowConsoleError(page, /status of 401 .*\/v1\/admin\/me$/);
   await page.locator('form button[type="submit"]').last().click();
   await expect(page.locator(".login .notice")).toBeVisible();
   await expect(page.locator(".nav")).toHaveCount(0);

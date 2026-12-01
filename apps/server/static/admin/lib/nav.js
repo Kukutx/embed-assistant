@@ -12,15 +12,21 @@ export const route = () => shell.route();
 /** Redraws the whole console: the sign-in page when signed out, otherwise the shell and the current page. */
 export const render = (error) => shell.render(error);
 
-let pollTimer = null;
+const timers = new Set();
 
-/** Runs `fn` after `ms` to refresh the current page; opening any page cancels it. */
+/**
+ * Runs `fn` after `ms` to refresh the current page; opening any page cancels it. Each call has its
+ * own timer, so a page still loading after the user moved on cannot cancel the new page's refresh.
+ */
 export function refreshLater(fn, ms) {
-  clearTimeout(pollTimer);
-  pollTimer = setTimeout(fn, ms);
+  const timer = setTimeout(() => {
+    timers.delete(timer);
+    fn();
+  }, ms);
+  timers.add(timer);
 }
 
 export function cancelRefresh() {
-  clearTimeout(pollTimer);
-  pollTimer = null;
+  for (const timer of timers) clearTimeout(timer);
+  timers.clear();
 }

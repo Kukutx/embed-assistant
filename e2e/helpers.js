@@ -8,13 +8,21 @@ const adminKey = () => readFileSync(join(import.meta.dirname, ".admin-key"), "ut
  * A page that fails the test on any uncaught script error or console error, so a broken module
  * import or a runtime error in a page shows up even when the page still looks fine.
  */
+const expectedErrors = new WeakMap();
+
+/** Lets one console error that the test provokes on purpose through; every other one still fails it. */
+export function allowConsoleError(page, pattern) {
+  expectedErrors.set(page, [...(expectedErrors.get(page) ?? []), pattern]);
+}
+
 export const test = base.extend({
   page: async ({ page }, use) => {
     const errors = [];
     page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
     page.on("console", (msg) => msg.type() === "error" && errors.push(`console: ${msg.text()} ${msg.location().url}`));
     await use(page);
-    expect(errors, "script errors in the console").toEqual([]);
+    const expected = expectedErrors.get(page) ?? [];
+    expect(errors.filter((e) => !expected.some((re) => re.test(e))), "script errors in the console").toEqual([]);
   },
 });
 export { expect };
