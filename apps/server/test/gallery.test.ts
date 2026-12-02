@@ -31,10 +31,11 @@ describe("assistant templates", () => {
       const local = listTemplates(locale);
       expect(local.map((t) => t.id)).toEqual(en.map((t) => t.id));
       local.forEach((t, i) => {
-        // Visitor-facing texts are translated; the instructions the model reads stay the same.
+        // Visitor-facing texts are translated; the instructions the model reads stay the same,
+        // unless a text has its own for operators who edit them in that language.
         expect(t.assistant.greeting).not.toBe(en[i]!.assistant.greeting);
         expect(t.name).not.toBe(en[i]!.name);
-        expect(t.assistant.instructions).toBe(en[i]!.assistant.instructions);
+        if (!TEMPLATES[i]!.text[locale].instructions) expect(t.assistant.instructions).toBe(en[i]!.assistant.instructions);
       });
     }
     for (const locale of ["en", "it", "zh"] as const) {
@@ -46,6 +47,17 @@ describe("assistant templates", () => {
         expect(t.widget.teaser?.length ?? 0).toBeGreaterThan(0);
       }
     }
+  });
+
+  it("sets up the public services template for an Italian municipality", () => {
+    const pa = listTemplates("it").find((t) => t.id === "public-services")!;
+    expect(pa.widget).toMatchObject({ preset: "institutional", defaultLocale: "it", helpCenter: true, attachments: false });
+    expect(pa.assistant).toMatchObject({ redactPii: true, promptInjection: true });
+    expect(pa.assistant.handoff.enabled).toBe(true);
+    // AI Act art. 50: the disclaimer says the assistant uses AI.
+    expect(pa.assistant.disclaimer).toMatch(/intelligenza artificiale/);
+    expect(pa.assistant.instructions).toMatch(/dai del tu/);
+    expect(listTemplates("en").find((t) => t.id === "public-services")!.widget.defaultLocale).toBeUndefined();
   });
 
   it("has one demo site per template, with knowledge behind every evaluation question", () => {

@@ -180,7 +180,7 @@ function usageDetails(usage, models, days) {
             "tr",
             {},
             h("td", {}, h("code", { text: m.alias })),
-            h("td", {}, m.deployments.map((d) => h("span", { class: `badge ${d.available ? "ok" : ""}`, title: d.available ? "available" : tx("not configured"), text: `${d.id} · ${d.model}${d.vision ? tx(" · sees images") : ""}` }), " ")),
+            h("td", {}, m.deployments.map((d) => h("span", { class: `badge ${d.available ? "ok" : ""}`, title: d.available ? tx("available") : tx("not configured"), text: `${d.id} · ${d.model}${d.vision ? tx(" · sees images") : ""}` }), " ")),
           ),
         ),
       ),

@@ -32,6 +32,10 @@ for (const [net, prefix] of [
 for (const [net, prefix] of [
   ["::", 128],
   ["::1", 128],
+  // IPv4-compatible, 6to4 and Teredo addresses can carry an IPv4 address inside.
+  ["::", 96],
+  ["2002::", 16],
+  ["2001::", 32],
   ["fc00::", 7],
   ["fe80::", 10],
   ["ff00::", 8],
@@ -41,16 +45,36 @@ for (const [net, prefix] of [
   blocked.addSubnet(net, prefix, "ipv6");
 }
 
+/** Cloud metadata services: never reachable, even where private networks are allowed. */
+const metadata = new BlockList();
+for (const a of ["169.254.169.254", "169.254.170.2", "100.100.100.200"]) metadata.addAddress(a, "ipv4");
+metadata.addAddress("fd00:ec2::254", "ipv6");
+
+const mappedIpv4 = (address: string) => /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address)?.[1];
+
 export function isPrivateAddress(address: string): boolean {
   const family = isIP(address);
   if (family === 4) return blocked.check(address, "ipv4");
   if (family === 6) {
-    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address);
-    if (mapped) return blocked.check(mapped[1]!, "ipv4");
+    const mapped = mappedIpv4(address);
+    if (mapped) return blocked.check(mapped, "ipv4");
     return blocked.check(address, "ipv6");
   }
   return true;
 }
+
+export function isMetadataAddress(address: string): boolean {
+  const family = isIP(address);
+  if (family === 4) return metadata.check(address, "ipv4");
+  if (family === 6) {
+    const mapped = mappedIpv4(address);
+    return mapped ? metadata.check(mapped, "ipv4") : metadata.check(address, "ipv6");
+  }
+  return false;
+}
+
+/** Whether an address may not be called: always for metadata services, otherwise unless private networks are allowed. */
+const refused = (address: string, allowPrivate: boolean) => isMetadataAddress(address) || (!allowPrivate && isPrivateAddress(address));
 
 export class FetchBlockedError extends Error {}
 
@@ -90,8 +114,8 @@ function makeAgent(allowPrivate: boolean, timeoutMs = 15_000): Agent {
         dnsLookup(hostname, { ...options, all: true }, (err, addresses) => {
           if (err) return callback(err, "", 0);
           const list = (Array.isArray(addresses) ? addresses : [addresses]) as LookupAddress[];
-          const bad = !allowPrivate && list.find((a) => isPrivateAddress(a.address));
-          if (bad) return callback(new FetchBlockedError(`blocked address ${bad.address} for ${hostname}`), "", 0);
+          // The resolved address is not named: errors reach admins and must not map the internal network.
+          if (list.some((a) => refused(a.address, allowPrivate))) return callback(new FetchBlockedError(`blocked address: ${hostname} resolves to a private or reserved network`), "", 0);
           if (options.all) return (callback as unknown as (e: null, a: LookupAddress[]) => void)(null, list);
           const first = list[0]!;
           callback(null, first.address, first.family);
@@ -117,7 +141,7 @@ export function guardedFetch(allowPrivate: boolean): typeof fetch {
     if (url.protocol !== "http:" && url.protocol !== "https:") throw new FetchBlockedError(`unsupported protocol ${url.protocol}`);
     if (url.username || url.password) throw new FetchBlockedError("credentials in URL are not allowed");
     const host = url.hostname.replace(/^\[|\]$/g, "");
-    if (!allowPrivate && isIP(host) && isPrivateAddress(host)) throw new FetchBlockedError(`blocked address ${host}`);
+    if (isIP(host) && refused(host, allowPrivate)) throw new FetchBlockedError("blocked address: a private or reserved network");
     let agent = slowAgents.get(allowPrivate);
     if (!agent) slowAgents.set(allowPrivate, (agent = makeAgent(allowPrivate, 120_000)));
     return (await undiciFetch(input as never, { ...(init as object), dispatcher: agent, redirect: "error" })) as unknown as Response;
@@ -131,15 +155,15 @@ export async function safeFetch(rawUrl: string, opts: SafeFetchOptions): Promise
   const agent = agents.get(opts.allowPrivate) ?? makeAgent(opts.allowPrivate);
   agents.set(opts.allowPrivate, agent);
   let url = new URL(rawUrl);
+  const origin = url.origin;
   const method = (opts.method ?? "GET").toUpperCase();
   // Only safe methods follow redirects (a redirected POST could replay a side effect elsewhere).
   const maxRedirects = method === "GET" || method === "HEAD" ? (opts.maxRedirects ?? 5) : 0;
   for (let hop = 0; hop <= maxRedirects; hop++) {
     if (url.protocol !== "http:" && url.protocol !== "https:") throw new FetchBlockedError(`unsupported protocol ${url.protocol}`);
     if (url.username || url.password) throw new FetchBlockedError("credentials in URL are not allowed");
-    if (!opts.allowPrivate && isIP(url.hostname.replace(/^\[|\]$/g, "")) && isPrivateAddress(url.hostname.replace(/^\[|\]$/g, ""))) {
-      throw new FetchBlockedError(`blocked address ${url.hostname}`);
-    }
+    const host = url.hostname.replace(/^\[|\]$/g, "");
+    if (isIP(host) && refused(host, opts.allowPrivate)) throw new FetchBlockedError("blocked address: a private or reserved network");
     const res = await undiciFetch(url, {
       dispatcher: agent,
       redirect: "manual",
@@ -147,7 +171,8 @@ export async function safeFetch(rawUrl: string, opts: SafeFetchOptions): Promise
       signal: opts.signal ? AbortSignal.any([opts.signal, AbortSignal.timeout(opts.timeoutMs ?? 20_000)]) : AbortSignal.timeout(opts.timeoutMs ?? 20_000),
       headers: {
         ...injectTraceHeaders({}),
-        ...opts.headers,
+        // Caller headers may carry secrets or identity: never send them to another origin after a redirect.
+        ...(url.origin === origin ? opts.headers : {}),
         "user-agent": opts.userAgent ?? USER_AGENT,
         accept: opts.accept ?? "text/html,application/xhtml+xml,text/plain,text/markdown;q=0.9,*/*;q=0.5",
       },
@@ -185,14 +210,10 @@ export async function safeFetch(rawUrl: string, opts: SafeFetchOptions): Promise
   throw new FetchBlockedError("too many redirects");
 }
 
-/** Whether an http(s) URL points at a private network (by literal IP or localhost name). */
-export function isObviouslyPrivateUrl(raw: string): boolean {
-  try {
-    const u = new URL(raw);
-    const host = u.hostname.replace(/^\[|\]$/g, "");
-    if (host === "localhost" || host.endsWith(".localhost")) return true;
-    return isIP(host) !== 0 && isPrivateAddress(host);
-  } catch {
-    return true;
-  }
+/** Conditional request headers from the validators a server sent with an earlier response. */
+export function conditionalHeaders(known: { etag?: string | null | undefined; last_modified?: string | null | undefined } | null | undefined): Record<string, string> {
+  const h: Record<string, string> = {};
+  if (known?.etag) h["if-none-match"] = known.etag;
+  if (known?.last_modified) h["if-modified-since"] = known.last_modified;
+  return h;
 }

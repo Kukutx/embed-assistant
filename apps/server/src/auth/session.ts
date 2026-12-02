@@ -12,6 +12,8 @@ export interface SessionClaims {
   subjectEmail?: string | null;
   /** Knowledge access tags this session may read. */
   access: string[];
+  /** Locale the widget asked for when the session started. */
+  locale?: string | null;
 }
 
 const ISSUER = "embed-assistant";
@@ -37,6 +39,7 @@ export class SessionSigner {
       nam: claims.subjectName,
       ...(claims.subjectEmail ? { eml: claims.subjectEmail } : {}),
       acc: claims.access,
+      ...(claims.locale ? { loc: claims.locale } : {}),
     })
       .setProtectedHeader({ alg: "HS256", typ: "JWT" })
       .setSubject(claims.subjectId)
@@ -82,6 +85,7 @@ export class SessionSigner {
         subjectName: typeof p.nam === "string" ? p.nam : null,
         subjectEmail: typeof p.eml === "string" ? p.eml : null,
         access: p.acc.filter((x): x is string => typeof x === "string"),
+        locale: typeof p.loc === "string" ? p.loc : null,
       };
     } catch (err) {
       if (err instanceof joseErrors.JOSEError) throw unauthorized("invalid or expired session token");

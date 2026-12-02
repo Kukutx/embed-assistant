@@ -42,6 +42,8 @@ export function routePermission(method: string, path: string): Permission | null
   }
   if (first === "subjects") return read ? "conversations:read" : "conversations:delete";
   if (read) return "config:read";
+  // Testing api source settings sends request headers (credentials) to an API: like actions, config:write.
+  if (first === "sources" && segs[1] === "test-api") return "config:write";
   if (first === "sources") return "knowledge:write";
   return "config:write";
 }

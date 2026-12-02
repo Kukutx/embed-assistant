@@ -1,0 +1,52 @@
+/** State the chat UI's modules share: the settings in force and the view on screen. */
+import type { PublicWidgetConfig } from "@embed-assistant/protocol";
+import type { Client } from "./client.js";
+import type { Strings } from "./i18n.js";
+import type { Variants } from "./theme.js";
+
+/** Texts, language and settings in force. One object, updated in place when the config arrives: read it at use time. */
+export interface Env {
+  t: Strings;
+  lang: string;
+  /** The widget's public settings; null until loaded. */
+  cfg: PublicWidgetConfig | null;
+  /** Layout variants of the theme; set when the panel is built, before anything is drawn. */
+  vars: Variants | null;
+}
+
+/** The help center tabs (Home, Messages, Help) are on. */
+export const tabsOn = (env: Env): boolean => env.cfg?.features.helpCenter === true;
+
+/** "home", "help" and "article" exist only with the help center tabs. */
+export type View = "chat" | "history" | "home" | "help" | "article";
+export type Tab = "home" | "messages" | "help";
+
+/** The view on screen, and the bottom tab the visitor is in (help center tabs only). */
+export class Nav {
+  private current: View = "chat";
+  /** Counts view changes, so work that finishes later can tell whether the visitor moved meanwhile. */
+  moves = 0;
+  tab: Tab = "home";
+  get view(): View {
+    return this.current;
+  }
+  set view(v: View) {
+    this.current = v;
+    this.moves++;
+  }
+}
+
+/** What the views need from the panel. */
+export interface Screen {
+  env: Env;
+  nav: Nav;
+  client: Client;
+  /** The scrolling area the views draw into. */
+  body: HTMLElement;
+  /** Header, footer and tab bar for the current view. */
+  chrome(): void;
+  /** An error above the composer. */
+  banner(text: string): void;
+  /** A new, empty conversation, shown. */
+  newChat(): void;
+}

@@ -86,7 +86,7 @@ function playbookForm(x) {
     h("div", { class: "two" }, field(tx("Name"), f.name, tx("Lowercase, what the model uses to open it.")), field(tx("Title"), f.title)),
     field(tx("When to use"), f.description, tx("The model decides from this alone whether the playbook applies. Be specific.")),
     field(tx("Steps"), f.instructions, tx("Plain language or Markdown. Conditions (if…, otherwise…), what to ask, which actions to call, when to hand off.")),
-    h("label", { class: "check" }, f.enabled, tx("Enabled")),
+    h("label", { class: "check" }, f.enabled, tx("Playbook enabled")),
     msg,
     allowed("config:write") ? h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit", text: x ? tx("Save") : tx("Create") })) : "",
   );

@@ -1,6 +1,7 @@
 import type { ChatChunk, ChatModel, ChatRequest, ChatTurn, EmbeddingModel } from "./types.js";
 import { ModelError, isRetryableStatus } from "./types.js";
 import { readSseData } from "./sse.js";
+import { callDeadline, DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_TIMEOUT_MS, streamError, type CallDeadline } from "./deadline.js";
 import { injectTraceHeaders } from "../lib/telemetry.js";
 
 export interface OpenAICompatibleOptions {
@@ -13,7 +14,10 @@ export interface OpenAICompatibleOptions {
   /** The model accepts images (`image_url` content parts). */
   vision?: boolean;
   contextTokens?: number | undefined;
+  /** Longest time one streamed answer may take (ms). */
   timeoutMs?: number;
+  /** Longest wait for the first token (ms). */
+  firstTokenTimeoutMs?: number | undefined;
   /** Replaces the global fetch (address checks for servers an admin entered in the console). */
   fetch?: typeof fetch;
 }
@@ -40,12 +44,20 @@ export class OpenAICompatibleChat implements ChatModel {
   }
 
   async *stream(req: ChatRequest): AsyncIterable<ChatChunk> {
-    const signal = AbortSignal.any([req.signal, AbortSignal.timeout(this.o.timeoutMs ?? 120_000)]);
+    const deadline = callDeadline(req.signal, this.o.timeoutMs ?? DEFAULT_TIMEOUT_MS, this.o.firstTokenTimeoutMs ?? DEFAULT_FIRST_TOKEN_TIMEOUT_MS);
+    try {
+      yield* this.read(req, deadline);
+    } finally {
+      deadline.done();
+    }
+  }
+
+  private async *read(req: ChatRequest, deadline: CallDeadline): AsyncIterable<ChatChunk> {
     let res: Response;
     try {
       res = await (this.o.fetch ?? fetch)(`${this.o.baseUrl.replace(/\/$/, "")}/chat/completions`, {
         method: "POST",
-        signal,
+        signal: deadline.signal,
         headers: {
           "content-type": "application/json",
           ...injectTraceHeaders({}),
@@ -64,6 +76,8 @@ export class OpenAICompatibleChat implements ChatModel {
       });
     } catch (err) {
       if (req.signal.aborted) throw err;
+      const expired = deadline.expired(false);
+      if (expired) throw expired;
       // "fetch failed" alone says nothing: add the cause (refused, DNS, blocked address…).
       const cause = (err as Error).cause instanceof Error ? `: ${((err as Error).cause as Error).message}` : "";
       throw new ModelError(`connection failed: ${(err as Error).message}${cause}`, true);
@@ -73,39 +87,56 @@ export class OpenAICompatibleChat implements ChatModel {
       throw new ModelError(`upstream ${res.status}: ${text.slice(0, 300)}`, isRetryableStatus(res.status), res.status);
     }
     const calls = new Map<number, { id: string; name: string; args: string }>();
-    for await (const data of readSseData(res.body)) {
-      if (data === "[DONE]") break;
-      let parsed: {
-        choices?: {
-          delta?: { content?: string | null; tool_calls?: { index?: number; id?: string; function?: { name?: string; arguments?: string } }[] };
-          finish_reason?: string | null;
-        }[];
-        usage?: { prompt_tokens?: number; completion_tokens?: number } | null;
-      };
-      try {
-        parsed = JSON.parse(data);
-      } catch {
-        continue;
-      }
-      const choice = parsed.choices?.[0];
-      const delta = choice?.delta?.content;
-      if (delta) yield { type: "text", text: delta };
-      for (const tc of choice?.delta?.tool_calls ?? []) {
-        const i = tc.index ?? 0;
-        const cur = calls.get(i) ?? { id: "", name: "", args: "" };
-        if (tc.id) cur.id = tc.id;
-        if (tc.function?.name) cur.name += tc.function.name;
-        if (tc.function?.arguments) cur.args += tc.function.arguments;
-        calls.set(i, cur);
-      }
-      if (choice?.finish_reason === "content_filter") yield { type: "refusal" };
-      if (parsed.usage) {
-        yield {
-          type: "usage",
-          inputTokens: parsed.usage.prompt_tokens ?? 0,
-          outputTokens: parsed.usage.completion_tokens ?? 0,
+    let emitted = false;
+    try {
+      for await (const data of readSseData(res.body)) {
+        if (data === "[DONE]") break;
+        let parsed: {
+          choices?: {
+            delta?: {
+              content?: string | null;
+              reasoning_content?: string | null;
+              reasoning?: string | null;
+              tool_calls?: { index?: number; id?: string; function?: { name?: string; arguments?: string } }[];
+            };
+            finish_reason?: string | null;
+          }[];
+          usage?: { prompt_tokens?: number; completion_tokens?: number } | null;
         };
+        try {
+          parsed = JSON.parse(data);
+        } catch {
+          continue;
+        }
+        const choice = parsed.choices?.[0];
+        const d = choice?.delta;
+        // Reasoning and tool calls count as the model answering, not only text.
+        if (d?.content || d?.reasoning_content || d?.reasoning || d?.tool_calls?.length) deadline.started();
+        const delta = d?.content;
+        if (delta) {
+          emitted = true;
+          yield { type: "text", text: delta };
+        }
+        for (const tc of d?.tool_calls ?? []) {
+          const i = tc.index ?? 0;
+          const cur = calls.get(i) ?? { id: "", name: "", args: "" };
+          if (tc.id) cur.id = tc.id;
+          if (tc.function?.name) cur.name += tc.function.name;
+          if (tc.function?.arguments) cur.args += tc.function.arguments;
+          calls.set(i, cur);
+        }
+        if (choice?.finish_reason === "content_filter") yield { type: "refusal" };
+        if (parsed.usage) {
+          yield {
+            type: "usage",
+            inputTokens: parsed.usage.prompt_tokens ?? 0,
+            outputTokens: parsed.usage.completion_tokens ?? 0,
+          };
+        }
       }
+    } catch (err) {
+      if (req.signal.aborted) throw err;
+      throw streamError(err, emitted, deadline);
     }
     for (const [i, c] of [...calls.entries()].sort((a, b) => a[0] - b[0])) {
       if (!c.name) continue;

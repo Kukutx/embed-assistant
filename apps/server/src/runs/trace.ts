@@ -2,6 +2,10 @@
 import type { GuardrailKind, RunTrace } from "@embed-assistant/protocol";
 import type { Sql } from "../db/pool.js";
 import { iso } from "../lib/time.js";
+import type { RunTimings } from "./timings.js";
+
+/** A trace with its timings typed as the runner records them. */
+export type RunTraceWithTimings = RunTrace & { timings: RunTimings | null };
 
 interface RunRow {
   id: string;
@@ -22,6 +26,9 @@ interface RunRow {
   guardrail_detail: string | null;
   error_code: string | null;
   error_message: string | null;
+  /** Set once the run's text deltas were deleted (see compactRunEvents). */
+  delta_count?: number | null;
+  timings?: RunTimings | null;
 }
 
 interface EventRow {
@@ -35,11 +42,11 @@ interface EventRow {
 const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
 
 /** Runs of a conversation, oldest first, each with its events folded into a trace. */
-export async function conversationTraces(sql: Sql, tenantId: string, conversationId: string, limit = 100): Promise<RunTrace[]> {
+export async function conversationTraces(sql: Sql, tenantId: string, conversationId: string, limit = 100): Promise<RunTraceWithTimings[]> {
   const runs = await sql<RunRow[]>`
     SELECT id, status, user_message_id, assistant_message_id, model_alias, deployment_id, assistant_version,
            created_at, started_at, finished_at, first_token_ms, input_tokens, output_tokens, retrieval_query,
-           guardrail, guardrail_detail, error_code, error_message
+           guardrail, guardrail_detail, error_code, error_message, delta_count, timings
     FROM runs WHERE tenant_id = ${tenantId} AND conversation_id = ${conversationId}
     ORDER BY created_at DESC LIMIT ${limit}`;
   if (!runs.length) return [];
@@ -56,7 +63,7 @@ export async function conversationTraces(sql: Sql, tenantId: string, conversatio
   return runs.map((r) => toTrace(r, byRun.get(r.id) ?? []));
 }
 
-export function toTrace(r: RunRow, events: EventRow[]): RunTrace {
+export function toTrace(r: RunRow, events: EventRow[]): RunTraceWithTimings {
   const start = (r.started_at ?? r.created_at).getTime();
   const at = (d: Date) => Math.max(0, d.getTime() - start);
   let deltaCount = 0;
@@ -122,6 +129,7 @@ export function toTrace(r: RunRow, events: EventRow[]): RunTrace {
     guardrail: r.guardrail ? { kind: r.guardrail as GuardrailKind, detail: r.guardrail_detail } : null,
     error: r.error_code ? { code: r.error_code, message: r.error_message } : null,
     timeline,
-    deltaCount,
+    deltaCount: r.delta_count ?? deltaCount,
+    timings: r.timings ?? null,
   };
 }

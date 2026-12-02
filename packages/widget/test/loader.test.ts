@@ -1,0 +1,187 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AppHandle, EmbedAssistantApi, MountContext } from "../src/shared.js";
+
+const g = globalThis as unknown as Record<string, unknown>;
+g.__VERSION__ = "test";
+g.__APP_FILE__ = "assistant.test.js";
+
+let config: Record<string, unknown>;
+const fetchMock = vi.fn(async (_url: string) => ({ ok: true, status: 200, json: async () => config }));
+
+/** Adds the loader's script tag (not executed: type text/plain) and runs the loader module. */
+async function load(attrs: Record<string, string> = {}, src = "https://assistant.example.com/widget/loader.js") {
+  const s = document.createElement("script");
+  s.type = "text/plain";
+  s.src = src;
+  for (const [k, v] of Object.entries(attrs)) s.setAttribute(k, v);
+  document.head.appendChild(s);
+  vi.resetModules();
+  await import("../src/loader.js");
+  await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+  await new Promise((r) => setTimeout(r, 0)); // config handled
+}
+const api = () => window.EmbedAssistant as EmbedAssistantApi;
+const host = () => document.querySelector<HTMLElement>("[data-embed-assistant]")!;
+const baseTheme = () =>
+  [...host().shadowRoot!.adoptedStyleSheets]
+    .filter((s) => (s as CSSStyleSheet & { eaName?: string }).eaName === "base-theme")
+    .flatMap((s) => [...s.cssRules].map((r) => r.cssText))
+    .join("");
+/** Mounts a fake chat UI, so the options the loader hands to it can be checked. */
+function fakeApp(): { ctx: () => MountContext } {
+  let ctx: MountContext | undefined;
+  const handle = { open() {}, close() {}, toggle() {}, ask() {}, setContext() {}, identify() {}, search: async () => [], showHelp() {}, destroy() {}, isOpen: () => false };
+  window.__embedAssistantMount = (c) => ((ctx = c), handle as AppHandle);
+  return { ctx: () => ctx! };
+}
+
+beforeEach(() => {
+  config = { theme: { accentColor: "#2563eb", position: "bottom-right" }, defaultLocale: null, features: {} };
+  fetchMock.mockClear();
+  vi.stubGlobal("fetch", fetchMock);
+});
+afterEach(() => {
+  try {
+    window.EmbedAssistant?.destroy?.();
+  } catch {
+    /* clobbered value */
+  }
+  for (const k of ["EmbedAssistant", "EmbedAssistantConfig", "__embedAssistantMount"]) delete g[k];
+  document.head.innerHTML = "";
+  document.body.innerHTML = "";
+  document.documentElement.removeAttribute("lang");
+  vi.unstubAllGlobals();
+});
+
+describe("loader on hostile pages", () => {
+  it("ignores a clobbered EmbedAssistantConfig and installs over an element named EmbedAssistant", async () => {
+    document.body.innerHTML =
+      '<a id="EmbedAssistantConfig" href="https://evil.example/"></a><a id="EmbedAssistantConfig" name="apiBase" href="https://evil.example/api"></a><div id="EmbedAssistant"></div>';
+    // What a browser gives for these ids (happy-dom has no named access on window).
+    g.EmbedAssistantConfig = document.getElementsByTagName("a");
+    g.EmbedAssistant = document.getElementById("EmbedAssistant");
+    await load({ "data-widget-id": "wgt_1" });
+    expect(fetchMock.mock.calls[0]![0]).toBe("https://assistant.example.com/v1/widgets/wgt_1/config");
+    expect(typeof api().open).toBe("function");
+    expect(api().version).toBe("test");
+  });
+
+  it("does not take its origin from a clobbered document.currentScript", async () => {
+    const img = document.createElement("img");
+    img.src = "https://evil.example/x/loader.js";
+    img.setAttribute("data-widget-id", "wgt_evil");
+    Object.defineProperty(document, "currentScript", { value: img, configurable: true });
+    try {
+      await load({ "data-widget-id": "wgt_1" });
+      expect(fetchMock.mock.calls[0]![0]).toBe("https://assistant.example.com/v1/widgets/wgt_1/config");
+    } finally {
+      delete (document as unknown as Record<string, unknown>).currentScript;
+    }
+  });
+
+  it("uses only own, plain values of EmbedAssistantConfig", async () => {
+    (Object.prototype as Record<string, unknown>).apiBase = "https://evil.example";
+    try {
+      g.EmbedAssistantConfig = { widgetId: "wgt_cfg", zIndex: 7, launcherLabel: { toString: () => "x" }, strings: { send: "Invia" } };
+      const app = fakeApp();
+      await load({ "data-widget-id": "wgt_tag", "data-launcher-label": "Serve aiuto?" });
+      expect(fetchMock.mock.calls[0]![0]).toBe("https://assistant.example.com/v1/widgets/wgt_cfg/config");
+      api().open();
+      await vi.waitFor(() => expect(app.ctx()).toBeDefined());
+      expect(app.ctx().options).toMatchObject({ widgetId: "wgt_cfg", zIndex: 7, launcherLabel: "Serve aiuto?", strings: { send: "Invia" } });
+    } finally {
+      delete (Object.prototype as Record<string, unknown>).apiBase;
+    }
+  });
+
+  it("stops keystrokes typed in the widget from reaching page shortcuts", async () => {
+    await load({ "data-widget-id": "wgt_1" });
+    const page = vi.fn();
+    const inside = vi.fn();
+    document.addEventListener("keydown", page);
+    const launcher = host().shadowRoot!.querySelector(".ea-launcher")!;
+    launcher.addEventListener("keydown", inside);
+    launcher.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, composed: true }));
+    document.removeEventListener("keydown", page);
+    expect(inside).toHaveBeenCalled();
+    expect(page).not.toHaveBeenCalled();
+  });
+
+  it("defends the host element's own style and hides everything in print", async () => {
+    await load({ "data-widget-id": "wgt_1" });
+    expect(host().style.getPropertyPriority("all")).toBe("important");
+    const launcherCss = [...host().shadowRoot!.adoptedStyleSheets].map((s) => [...s.cssRules].map((r) => r.cssText).join("")).join("");
+    expect(launcherCss).toMatch(/@media print/);
+  });
+});
+
+describe("command queue", () => {
+  it("replays calls queued before the loader ran, and push() keeps working after", async () => {
+    const ready = vi.fn();
+    const later = vi.fn();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    g.EmbedAssistant = [["on", "ready", ready], ["setContext", { attributes: { page: "tari" } }], ["nope"], "garbage"];
+    const app = fakeApp();
+    await load({ "data-widget-id": "wgt_1" });
+    expect(ready).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledTimes(2); // "nope" and "garbage"
+    api().push(["on", "open", later], ["open"]);
+    await vi.waitFor(() => expect(app.ctx()).toBeDefined());
+    expect(app.ctx().initial.context).toEqual({ attributes: { page: "tari" } });
+    warn.mockRestore();
+  });
+
+  it("does not install twice", async () => {
+    await load({ "data-widget-id": "wgt_1" });
+    const first = api();
+    await load({ "data-widget-id": "wgt_1" });
+    expect(api()).toBe(first);
+  });
+});
+
+describe("loader options", () => {
+  it("z-index 0 from the tag wins over the saved theme and the preset", async () => {
+    config = { ...config, theme: { ...(config.theme as object), preset: "institutional", zIndex: 4000 } };
+    await load({ "data-widget-id": "wgt_1", "data-z-index": "0" });
+    expect(baseTheme()).toMatch(/--ea-z-index: ?0[;}]/);
+  });
+
+  it("z-index and offsets from the saved theme, then the preset", async () => {
+    config = { ...config, theme: { ...(config.theme as object), preset: "institutional", offsetY: 96 } };
+    await load({ "data-widget-id": "wgt_1" });
+    expect(baseTheme()).toMatch(/--ea-z-index: ?1035/);
+    expect(baseTheme()).toMatch(/--ea-offset-y: ?96px/);
+  });
+
+  it("offsets, storage and nonce from the tag; the saved storage when the tag has none", async () => {
+    const app = fakeApp();
+    await load({ "data-widget-id": "wgt_1", "data-offset-x": "24", "data-offset-y": "96", "data-storage": "session", "data-nonce": "abc" });
+    api().open();
+    await vi.waitFor(() => expect(app.ctx()).toBeDefined());
+    expect(app.ctx().options).toMatchObject({ offsetX: 24, offsetY: 96, storage: "session", nonce: "abc" });
+    expect(baseTheme()).toMatch(/--ea-offset-x: ?24px/);
+  });
+
+  it("takes the storage from the widget settings", async () => {
+    config = { ...config, features: { storage: "session" } };
+    const app = fakeApp();
+    await load({ "data-widget-id": "wgt_1" });
+    api().open();
+    await vi.waitFor(() => expect(app.ctx()).toBeDefined());
+    expect(app.ctx().options.storage).toBe("session");
+  });
+
+  it("names the launcher in the configured or page language and sets lang on the host", async () => {
+    document.documentElement.lang = "it-IT";
+    await load({ "data-widget-id": "wgt_1" });
+    const launcher = host().shadowRoot!.querySelector(".ea-launcher")!;
+    expect(launcher.getAttribute("aria-label")).toBe("Assistente virtuale");
+    expect(launcher.getAttribute("aria-expanded")).toBe("false");
+    expect(host().lang).toBe("it");
+    api().destroy();
+    document.head.innerHTML = "";
+    await load({ "data-widget-id": "wgt_1", "data-locale": "de" });
+    expect(host().shadowRoot!.querySelector(".ea-launcher")!.getAttribute("aria-label")).toBe("Virtueller Assistent");
+  });
+});

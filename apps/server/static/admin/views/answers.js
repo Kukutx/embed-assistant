@@ -90,6 +90,7 @@ export async function answersDialog(s) {
     draw();
   };
   const fileInput = h("input", { type: "file", accept: ".csv,.tsv,.txt,text/csv", hidden: true });
+  const csvHint = h("p", { id: `csv-hint-${s.id}`, class: "muted small", style: "margin:0 0 8px", text: tx("Two columns: question and answer. More ways to ask a question go on extra lines of its cell. A row with a question that already exists replaces its answer.") });
   const importOut = h("div");
   fileInput.addEventListener("change", async () => {
     const file = fileInput.files[0];
@@ -130,9 +131,10 @@ export async function answersDialog(s) {
       count,
       h("span", { style: "flex:1" }),
       fileInput,
-      h("button", { class: "btn", type: "button", text: tx("Import CSV"), title: tx("Two columns: question and answer. More ways to ask a question go on extra lines of its cell. A row with a question that already exists replaces its answer."), onclick: () => fileInput.click() }),
+      h("button", { class: "btn", type: "button", text: tx("Import CSV"), "aria-describedby": csvHint.id, onclick: () => fileInput.click() }),
       h("button", { class: "btn", type: "button", text: tx("Export CSV"), onclick: exportCsv }),
     ),
+    csvHint,
     importOut,
     h("table", {}, h("thead", {}, h("tr", {}, [tx("Question and answer"), tx("Updated"), ""].map((t) => h("th", { text: t })))), tbody),
     formTitle,

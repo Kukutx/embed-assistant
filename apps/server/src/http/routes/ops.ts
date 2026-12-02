@@ -13,8 +13,10 @@ export function opsRoutes(app: Hono<AppEnv>, s: Services): void {
   route(app, { method: "get", path: "/healthz", tag: "Ops", summary: "Liveness", auth: "none", response: { status: 200, schema: Health } },
     (c) => c.json({ status: "ok" as const, version: s.version }));
 
-  route(app, { method: "get", path: "/readyz", tag: "Ops", summary: "Readiness (database reachable)", auth: "none", response: { status: 200, schema: Health } },
+  route(app, { method: "get", path: "/readyz", tag: "Ops", summary: "Readiness (database reachable, not shutting down)", auth: "none", response: { status: 200, schema: Health } },
     async (c) => {
+      // While shutting down, load balancers should stop sending new questions here.
+      if (!s.executor.accepting) return c.json({ status: "unavailable" as const, version: s.version }, 503);
       try {
         await s.sql`SELECT 1`;
         return c.json({ status: "ok" as const, version: s.version });
@@ -29,7 +31,9 @@ export function opsRoutes(app: Hono<AppEnv>, s: Services): void {
         const token = bearer(c) ?? "";
         if (!safeEqual(sha256(token), sha256(s.cfg.METRICS_TOKEN))) throw unauthorized();
       }
-      const extra = `# HELP ea_active_runs Runs executing in this process\n# TYPE ea_active_runs gauge\nea_active_runs ${s.executor.activeCount}\n`;
+      const extra =
+        `# HELP ea_active_runs Runs executing or waiting in this process\n# TYPE ea_active_runs gauge\nea_active_runs ${s.executor.activeCount}\n` +
+        `# HELP ea_queued_runs Runs waiting for a free slot (MAX_CONCURRENT_RUNS)\n# TYPE ea_queued_runs gauge\nea_queued_runs ${s.executor.queuedCount}\n`;
       return c.text(metrics.render() + "\n" + extra, 200, { "content-type": "text/plain; version=0.0.4" });
     });
 

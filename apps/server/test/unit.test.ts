@@ -1,12 +1,17 @@
+import { createServer, type IncomingHttpHeaders } from "node:http";
+import type { AddressInfo } from "node:net";
 import { SignJWT } from "jose";
 import { describe, expect, it } from "vitest";
 import { isOriginAllowed } from "../src/auth/origin.js";
+import { forwardedClientIp } from "../src/http/middleware.js";
 import { verifyUserToken } from "../src/auth/userToken.js";
 import { chunkText } from "../src/knowledge/chunk.js";
 import { extractPage, pageTitle, parseSitemap } from "../src/knowledge/html.js";
-import { isPrivateAddress } from "../src/knowledge/safeFetch.js";
+import { isPrivateAddress, safeFetch } from "../src/knowledge/safeFetch.js";
 import { queryTokens, searchTokens, stem, termMatches, toTsQuery } from "../src/knowledge/tokenize.js";
 import { decrypt, deriveKey, encrypt } from "../src/lib/crypto.js";
+import { answerLanguage, detectLanguage, languageOf, messages } from "../src/i18n/messages.js";
+import { ExtractiveChat } from "../src/models/extractive.js";
 import { ModelRegistry } from "../src/models/registry.js";
 import { ModelError, type ChatChunk, type ChatModel, type ChatRequest } from "../src/models/types.js";
 import { coversPassage } from "../src/knowledge/retrieve.js";
@@ -76,6 +81,46 @@ describe("SSRF guard", () => {
       expect(isPrivateAddress(a), a).toBe(true);
     }
     for (const a of ["8.8.8.8", "1.1.1.1", "2606:4700:4700::1111"]) expect(isPrivateAddress(a), a).toBe(false);
+  });
+  it("does not forward caller headers across a cross-origin redirect", async () => {
+    const seen: IncomingHttpHeaders[] = [];
+    const listen = (handler: Parameters<typeof createServer>[1]) =>
+      new Promise<{ url: string; close: () => void }>((resolve) => {
+        const srv = createServer(handler);
+        srv.listen(0, "127.0.0.1", () => resolve({ url: `http://127.0.0.1:${(srv.address() as AddressInfo).port}`, close: () => srv.close() }));
+      });
+    const other = await listen((rq, rs) => {
+      seen.push(rq.headers);
+      rs.end("other");
+    });
+    const first = await listen((rq, rs) => {
+      seen.push(rq.headers);
+      if (rq.url === "/same") return rs.writeHead(302, { location: "/away" }).end();
+      if (rq.url === "/away") return rs.writeHead(302, { location: `${other.url}/x` }).end();
+      rs.end("unexpected");
+    });
+    try {
+      const doc = await safeFetch(`${first.url}/same`, { allowPrivate: true, headers: { authorization: "Bearer secret", "ea-user-id": "u1" } });
+      expect(doc.body).toBe("other");
+      expect(seen).toHaveLength(3);
+      expect(seen[0]!.authorization).toBe("Bearer secret");
+      expect(seen[1]!.authorization).toBe("Bearer secret"); // same-origin hop keeps them
+      expect(seen[2]!.authorization).toBeUndefined();
+      expect(seen[2]!["ea-user-id"]).toBeUndefined();
+    } finally {
+      first.close();
+      other.close();
+    }
+  });
+});
+
+describe("client ip behind proxies", () => {
+  it("reads X-Forwarded-For from the right, past the trusted hops", () => {
+    expect(forwardedClientIp("6.6.6.6, 203.0.113.7", 1)).toBe("203.0.113.7");
+    expect(forwardedClientIp("6.6.6.6, 203.0.113.7, 10.0.0.2", 2)).toBe("203.0.113.7");
+    expect(forwardedClientIp("203.0.113.7", 3)).toBe("203.0.113.7");
+    expect(forwardedClientIp(undefined, 1)).toBeUndefined();
+    expect(forwardedClientIp("203.0.113.7", 0)).toBeUndefined();
   });
 });
 
@@ -359,5 +404,37 @@ describe("follow-up knowledge searches", () => {
     const longer = { title: "Status news", heading: null, content: `${notice.content} Scheduled exports run one hour later.` };
     expect(coversPassage(notice, longer)).toBe(false);
     expect(coversPassage(longer, notice)).toBe(true);
+  });
+});
+
+describe("answer language", () => {
+  it("detects the question's language from stop words and script", () => {
+    expect(detectLanguage("How do I change my password?")).toBe("en");
+    expect(detectLanguage("Come posso cambiare la password?")).toBe("it");
+    expect(detectLanguage("¿Cómo puedo cambiar mi contraseña?")).toBe("es");
+    expect(detectLanguage("Comment changer mon mot de passe ?")).toBe("fr");
+    expect(detectLanguage("Wie kann ich mein Passwort ändern?")).toBe("de");
+    expect(detectLanguage("如何重置密码？")).toBe("zh");
+    expect(detectLanguage("パスワードを変更する")).toBeNull();
+    expect(detectLanguage("password reset")).toBeNull();
+  });
+  it("falls back to the page, session and widget locales, then English", () => {
+    expect(answerLanguage("password reset", "it-IT", "fr")).toBe("it");
+    expect(answerLanguage("password reset", undefined, "pt-BR", "de")).toBe("de");
+    expect(answerLanguage("password reset")).toBe("en");
+    expect(answerLanguage("How do I reset my password?", "it")).toBe("en");
+    expect(languageOf("zh-Hans-CN")).toBe("zh");
+    expect(messages("xx").refusal).toBe(messages("en").refusal);
+  });
+  it("writes the extractive answer in the run's language", async () => {
+    const run = async (language: string, sources: ChatRequest["sources"]) => {
+      let text = "";
+      const req = { system: "", messages: [], question: "", sources, maxOutputTokens: 100, signal: new AbortController().signal, language };
+      for await (const c of new ExtractiveChat().stream(req)) if (c.type === "text") text += c.text;
+      return text;
+    };
+    const passage = { index: 1, documentId: "d1", title: "Resi", url: null, heading: null, content: "I resi sono gratuiti entro 30 giorni." };
+    expect(await run("it", [passage])).toMatch(/^Ecco cosa ho trovato nelle fonti disponibili:/);
+    expect(await run("zh", [])).toBe(messages("zh").extractiveNothing);
   });
 });

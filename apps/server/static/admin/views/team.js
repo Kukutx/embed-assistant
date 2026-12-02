@@ -34,10 +34,10 @@ export async function team(main) {
       h(
         "tr",
         {},
-        h("td", {}, h("strong", { text: u.name ?? u.email }), h("div", { class: "small muted", text: u.email }), self ? h("span", { class: "badge", text: "you" }) : null),
+        h("td", {}, h("strong", { text: u.name ?? u.email }), h("div", { class: "small muted", text: u.email }), self ? h("span", { class: "badge", text: tx("you") }) : null),
         h("td", {}, role),
         h("td", {}, u.disabled ? h("span", { class: "badge bad", text: tx("disabled") }) : u.lastLoginAt ? h("span", { class: "badge ok", text: tx("active") }) : h("span", { class: "badge warn", text: tx("invited") })),
-        h("td", { class: "small", text: u.lastLoginAt ? fmtDate(u.lastLoginAt) : "never" }),
+        h("td", { class: "small", text: u.lastLoginAt ? fmtDate(u.lastLoginAt) : tx("never") }),
         h(
           "td",
           { class: "row" },
@@ -53,7 +53,7 @@ export async function team(main) {
   }
   if (!users.length) rows.append(h("tr", {}, h("td", { colspan: 5, class: "muted", text: tx("No console users yet. Invite people below; they sign in with single sign-on.") })));
 
-  const email = h("input", { type: "email", required: true, placeholder: "name@company.com" });
+  const email = h("input", { type: "email", required: true, placeholder: tx("name@company.com") });
   const name = h("input", { placeholder: tx("Optional") });
   const role = roleSelect("editor");
   const inviteMsg = h("div");
@@ -122,7 +122,7 @@ export async function team(main) {
         h("div", { class: "two" }, field(tx("Client id"), clientId), field(tx("Client secret"), clientSecret)),
         field(tx("Allowed e-mail domains"), domains, tx("Comma separated. Empty allows any domain for invited people.")),
         field(tx("Create accounts on first sign-in"), auto, tx("Off is safest: only people you invite can sign in.")),
-        h("label", { class: "check" }, enabled, tx("Enabled")),
+        h("label", { class: "check" }, enabled, tx("Single sign-on enabled")),
         ssoMsg,
         h(
           "div",

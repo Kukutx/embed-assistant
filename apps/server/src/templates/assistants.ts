@@ -1,12 +1,14 @@
 /**
  * Assistant templates: tested starting points for common uses. They only fill in
  * instructions, texts and settings; knowledge, tools and widgets stay the operator's.
- * Visitor-facing texts exist in the console languages (en, it, zh); instructions are
- * in English because the model reads them, and it answers in the visitor's language.
+ * Visitor-facing texts exist in the console languages (en, it, zh). Instructions are in
+ * English (the model answers in the visitor's language), unless a text has its own for
+ * operators who will edit them in that language.
  */
-import { type AssistantTemplate, DEFAULT_HANDOFF_MESSAGE } from "@embed-assistant/protocol";
+import { type AssistantTemplate, DEFAULT_HANDOFF_MESSAGE, type WidgetInput } from "@embed-assistant/protocol";
 
 type Locale = "en" | "it" | "zh";
+type WidgetPreset = WidgetInput["theme"]["preset"];
 
 interface LocalText {
   name: string;
@@ -17,6 +19,14 @@ interface LocalText {
   placeholder: string | null;
   teaser: string;
   handoffMessage?: string;
+  /** Instructions in this language, used as they are instead of the English ones. */
+  instructions?: string;
+  /** Blocked topics in this language, instead of the template's. */
+  blockedTopics?: string[];
+  /** Shown when a guardrail refuses a question; the console's default when absent. */
+  refusalMessage?: string;
+  /** The widget's default UI language, e.g. "it" for an Italian municipality; the visitor's browser when absent. */
+  widgetLocale?: string;
 }
 
 export interface TemplateDef {
@@ -26,22 +36,32 @@ export interface TemplateDef {
   length: "short" | "medium" | "detailed";
   handoff: boolean;
   blockedTopics: string[];
-  /** Suggested widget layout: Home, Messages and Help tabs (sites with many articles), and attachments. */
-  widget: { helpCenter: boolean; attachments: boolean };
+  /** Mask e-mails, phone numbers, card numbers and IBANs. */
+  redactPii?: boolean;
+  /** Refuse attempts to override the instructions or reveal the prompt. */
+  promptInjection?: boolean;
+  /** Suggested widget layout: design preset, Home, Messages and Help tabs (sites with many articles), and attachments. */
+  widget: { helpCenter: boolean; attachments: boolean; preset?: WidgetPreset };
   disclaimer: Record<Locale, string>;
   text: Record<Locale, LocalText>;
 }
 
+/** A template as listed, with the optional settings the protocol type does not name yet. */
+export type ListedTemplate = AssistantTemplate & {
+  assistant: AssistantTemplate["assistant"] & { redactPii?: boolean; promptInjection?: boolean; refusalMessage?: string };
+  widget: AssistantTemplate["widget"] & { preset?: WidgetPreset; defaultLocale?: string };
+};
+
 const DISCLAIMER: Record<Locale, string> = {
   en: "AI answers can be wrong. Check important information.",
-  it: "Le risposte dell'IA possono contenere errori. Verifica le informazioni importanti.",
+  it: "Le risposte sono generate dall'intelligenza artificiale e possono contenere errori. Verifica le informazioni importanti.",
   zh: "AI 的回答可能有误，重要信息请核实。",
 };
 
 const HANDOFF: Record<Locale, string> = {
   en: DEFAULT_HANDOFF_MESSAGE,
-  it: "Ho passato la conversazione al nostro team. Ti risponderemo il prima possibile.",
-  zh: "已将对话转给我们的团队，我们会尽快回复你。",
+  it: "Ho inoltrato la tua richiesta a un operatore. Ti risponderemo il prima possibile.",
+  zh: "已将你的请求转给工作人员，我们会尽快回复你。",
 };
 
 /** Shared rules, appended to every template's own instructions. */
@@ -76,13 +96,13 @@ export const TEMPLATES: TemplateDef[] = [
       },
       it: {
         name: "Assistenza clienti",
-        description: "Risponde su piani, fatturazione, account e problemi comuni, e passa la conversazione al supporto quando serve.",
+        description: "Risponde a domande su piani, fatturazione, account e problemi comuni, e passa la conversazione all'assistenza quando serve.",
         fitsFor: "Prodotti SaaS, app, servizi in abbonamento",
         greeting: "Ciao! Posso aiutarti con l'account, la fatturazione e i problemi più comuni.",
         suggestions: ["Come cambio piano?", "Non riesco ad accedere", "Dove trovo le fatture?"],
         placeholder: "Descrivi la tua domanda o il problema",
-        teaser: "Serve aiuto con il tuo account? Chiedi a me.",
-        handoffMessage: "Ho passato la conversazione al nostro team. Ti risponderemo il prima possibile.",
+        teaser: "Ti serve aiuto con il tuo account? Chiedi pure.",
+        handoffMessage: "Ho inoltrato la tua richiesta all'assistenza. Ti risponderemo il prima possibile.",
       },
       zh: {
         name: "客户支持",
@@ -123,10 +143,10 @@ export const TEMPLATES: TemplateDef[] = [
         description: "Aiuta i clienti con spedizioni, resi, pagamenti e ordini, prima e dopo l'acquisto.",
         fitsFor: "E-commerce, vendita al dettaglio, marketplace",
         greeting: "Ciao! Domande su spedizioni, resi o sul tuo ordine? Sono qui per aiutarti.",
-        suggestions: ["Quanto ci mette la consegna?", "Come faccio un reso?", "Quali metodi di pagamento accettate?"],
+        suggestions: ["Quanto tempo ci vuole per la consegna?", "Come faccio un reso?", "Quali metodi di pagamento accettate?"],
         placeholder: "Chiedi di prodotti, spedizioni o resi",
-        teaser: "Domande su consegne o resi? Chiedi a me.",
-        handoffMessage: "Ho passato la conversazione al servizio clienti. Ti risponderemo il prima possibile.",
+        teaser: "Domande su consegne o resi? Chiedi pure.",
+        handoffMessage: "Ho inoltrato la tua richiesta al servizio clienti. Ti risponderemo il prima possibile.",
       },
       zh: {
         name: "网店",
@@ -169,7 +189,7 @@ export const TEMPLATES: TemplateDef[] = [
         greeting: "Ciao! Chiedimi qualsiasi cosa su API, SDK e integrazione.",
         suggestions: ["Come autentico le richieste?", "Quali sono i limiti di richieste?", "Come verifico i webhook?"],
         placeholder: "Fai una domanda tecnica",
-        teaser: "Bloccato su un'integrazione? Chiedi alla documentazione.",
+        teaser: "Problemi con l'integrazione? Chiedi pure.",
       },
       zh: {
         name: "开发者文档",
@@ -213,7 +233,7 @@ export const TEMPLATES: TemplateDef[] = [
         suggestions: ["Come reimposto la password?", "Come mi collego alla VPN?", "Come chiedo un nuovo software?"],
         placeholder: "Descrivi il problema informatico",
         teaser: "Problemi informatici? Chiedi prima a me.",
-        handoffMessage: "Ho passato la richiesta al team IT. Ti risponderanno il prima possibile.",
+        handoffMessage: "Ho inoltrato la richiesta al supporto IT. Ti risponderanno il prima possibile.",
       },
       zh: {
         name: "IT 服务台",
@@ -252,13 +272,13 @@ export const TEMPLATES: TemplateDef[] = [
       },
       it: {
         name: "Risorse umane",
-        description: "Risponde ai dipendenti su ferie, rimborsi spese, lavoro da remoto e altre policy.",
-        fitsFor: "Manuali per i dipendenti, portali HR, wiki interne",
-        greeting: "Buongiorno! Chiedimi di ferie, rimborsi spese, lavoro da remoto e altre policy aziendali.",
-        suggestions: ["Quanti giorni di ferie ho?", "Come presento le note spese?", "Qual è la policy sul lavoro da remoto?"],
-        placeholder: "Chiedi di una policy o di una procedura",
-        teaser: "Domande su ferie o rimborsi? Chiedi a me.",
-        handoffMessage: "Ho passato la richiesta all'ufficio del personale. Ti risponderanno il prima possibile.",
+        description: "Risponde ai dipendenti su ferie, note spese, lavoro da remoto e altre regole aziendali.",
+        fitsFor: "Manuali per i dipendenti, portali del personale, wiki interne",
+        greeting: "Posso rispondere alle tue domande su ferie, note spese, lavoro da remoto e altre regole aziendali.",
+        suggestions: ["Quanti giorni di ferie ho?", "Come presento le note spese?", "Quali sono le regole sul lavoro da remoto?"],
+        placeholder: "Chiedi di una regola o di una procedura",
+        teaser: "Domande su ferie o note spese? Chiedi pure.",
+        handoffMessage: "Ho inoltrato la richiesta all'ufficio del personale. Ti risponderanno il prima possibile.",
       },
       zh: {
         name: "人事与制度",
@@ -278,12 +298,18 @@ export const TEMPLATES: TemplateDef[] = [
       "You are the information assistant of a public organisation. Help people find services, opening hours, requirements, fees, deadlines and how to apply. " +
       "Use plain language and give the exact documents, steps and dates from the knowledge. " +
       "You cannot see personal applications or records: point to the right office or online service.",
-    widget: { helpCenter: false, attachments: false },
+    widget: { helpCenter: true, attachments: false, preset: "institutional" },
     tone: "formal",
     length: "medium",
-    handoff: false,
-    blockedTopics: ["political opinions", "legal advice"],
-    disclaimer: DISCLAIMER,
+    handoff: true,
+    redactPii: true,
+    promptInjection: true,
+    blockedTopics: ["political or electoral opinions", "personal legal or tax advice", "medical diagnoses or advice"],
+    disclaimer: {
+      ...DISCLAIMER,
+      // AI Act art. 50: say that the assistant uses AI.
+      it: "Risposte generate dall'intelligenza artificiale: verificale sul sito ufficiale. Non inserire dati personali.",
+    },
     text: {
       en: {
         name: "Public services",
@@ -295,13 +321,38 @@ export const TEMPLATES: TemplateDef[] = [
         teaser: "Looking for a service? Ask me.",
       },
       it: {
-        name: "Servizi pubblici",
-        description: "Aiuta a trovare servizi, requisiti, scadenze e orari, con un linguaggio semplice.",
-        fitsFor: "Pubbliche amministrazioni, enti, aziende di servizi, organizzazioni non profit",
-        greeting: "Buongiorno! Posso aiutarla a trovare servizi, requisiti e orari.",
-        suggestions: ["Cosa serve per rinnovare la carta d'identità?", "Quando passa la raccolta rifiuti?", "Come chiedo il permesso di parcheggio?"],
-        placeholder: "Chieda di un servizio o di una pratica",
-        teaser: "Cerca un servizio? Chieda a me.",
+        name: "Comune – servizi al cittadino",
+        description: "Aiuta cittadini e imprese a trovare servizi online, uffici, orari, tributi, segnalazioni ed eventi del Comune.",
+        fitsFor: "Comuni, unioni di comuni, enti locali",
+        greeting: "Sono l'assistente virtuale del Comune. Posso aiutarti a trovare servizi online, uffici, orari, scadenze ed eventi.",
+        suggestions: [
+          "Come rinnovo la carta d'identità elettronica?",
+          "Come pago la TARI?",
+          "Come faccio una segnalazione?",
+          "Come prenoto un appuntamento all'anagrafe?",
+          "Quali eventi ci sono questo fine settimana?",
+          "Come accedo ai servizi online con SPID o CIE?",
+        ],
+        placeholder: "Scrivi la tua domanda, ad esempio «Come pago la TARI?»",
+        teaser: "Cerchi un servizio del Comune? Chiedi pure.",
+        handoffMessage: "Ho inoltrato la tua richiesta all'Ufficio Relazioni con il Pubblico (URP). Ti risponderemo il prima possibile negli orari di apertura.",
+        refusalMessage: "Mi dispiace, su questo argomento non posso aiutarti. Posso darti informazioni sui servizi, gli uffici e le attività del Comune.",
+        blockedTopics: ["opinioni politiche o elettorali", "consulenza legale o fiscale personalizzata", "diagnosi o consigli medici"],
+        widgetLocale: "it",
+        // In Italian: the municipality's staff edit them.
+        instructions:
+          "Sei l'assistente virtuale del Comune. Aiuti cittadini, imprese e visitatori a trovare informazioni su servizi online, uffici e orari, " +
+          "documenti (carta d'identità, certificati, residenza), tributi (IMU, TARI) e pagamenti pagoPA, segnalazioni, appuntamenti, bandi, eventi e notizie. " +
+          "Usa un linguaggio semplice e dai del tu. Rispondi direttamente, senza salutare a ogni messaggio: prima la risposta, poi i dettagli utili. " +
+          "Per ogni servizio indica, se le fonti lo riportano: a chi è rivolto, cosa serve, come si richiede (online o allo sportello), costi, scadenze " +
+          "e ufficio competente con orari e contatti; se le fonti riportano il link al servizio online o alla pagina ufficiale, mettilo in evidenza, ma non inventare mai indirizzi. " +
+          "Se un servizio online richiede l'accesso, ricorda che si entra con SPID, CIE o CNS. " +
+          "Non puoi vedere pratiche, pagamenti o dati personali: non chiedere codice fiscale, documenti o altri dati personali e indirizza al servizio online o all'ufficio competente. " +
+          "Per pericoli o emergenze indica subito il 112 e, se le fonti lo riportano, il numero della Polizia locale; per i problemi non urgenti indica il servizio di segnalazione. " +
+          "Per eventi e notizie confronta sempre le date con la data di oggi: distingui gli eventi passati da quelli in programma e non presentare una notizia come se fosse un evento. " +
+          "Rispondi solo in base alle fonti e non inventare mai importi, date, scadenze, requisiti o recapiti. " +
+          "Se le fonti non contengono la risposta, dillo chiaramente e indica l'ufficio o la pagina a cui rivolgersi. " +
+          "Non esprimere opinioni politiche e non commentare l'operato dell'amministrazione.",
       },
       zh: {
         name: "公共服务",
@@ -311,6 +362,7 @@ export const TEMPLATES: TemplateDef[] = [
         suggestions: ["换身份证需要什么材料？", "垃圾什么时候收？", "怎么申请停车许可？"],
         placeholder: "询问某项服务或办事流程",
         teaser: "想办什么事？问我吧。",
+        blockedTopics: ["政治或选举观点", "针对个人的法律或税务咨询", "医疗诊断或建议"],
       },
     },
   },
@@ -343,7 +395,7 @@ export const TEMPLATES: TemplateDef[] = [
         greeting: "Ciao! Chiedimi di ammissioni, scadenze, esami e servizi per gli studenti.",
         suggestions: ["Quando scade l'iscrizione?", "Come mi iscrivo a un esame?", "Che orari ha la biblioteca?"],
         placeholder: "Chiedi di corsi, esami o servizi",
-        teaser: "Domande su iscrizioni o esami? Chiedi a me.",
+        teaser: "Domande su iscrizioni o esami? Chiedi pure.",
       },
       zh: {
         name: "教育",
@@ -358,7 +410,7 @@ export const TEMPLATES: TemplateDef[] = [
   },
 ];
 
-export function templateFor(def: TemplateDef, locale: Locale = "en"): AssistantTemplate {
+export function templateFor(def: TemplateDef, locale: Locale = "en"): ListedTemplate {
   const t = def.text[locale];
   return {
     id: def.id,
@@ -366,19 +418,22 @@ export function templateFor(def: TemplateDef, locale: Locale = "en"): AssistantT
     description: t.description,
     fitsFor: t.fitsFor,
     assistant: {
-      instructions: `${def.instructions} ${COMMON}`,
+      instructions: t.instructions ?? `${def.instructions} ${COMMON}`,
       greeting: t.greeting,
       suggestions: t.suggestions,
       placeholder: t.placeholder,
       disclaimer: def.disclaimer[locale],
       handoff: { enabled: def.handoff, message: t.handoffMessage ?? HANDOFF[locale], url: null, label: null },
       style: { tone: def.tone, length: def.length, timeZone: null },
-      blockedTopics: def.blockedTopics,
+      blockedTopics: t.blockedTopics ?? def.blockedTopics,
+      ...(def.redactPii !== undefined ? { redactPii: def.redactPii } : {}),
+      ...(def.promptInjection !== undefined ? { promptInjection: def.promptInjection } : {}),
+      ...(t.refusalMessage ? { refusalMessage: t.refusalMessage } : {}),
     },
-    widget: { teaser: t.teaser, ...def.widget },
+    widget: { teaser: t.teaser, ...def.widget, ...(t.widgetLocale ? { defaultLocale: t.widgetLocale } : {}) },
   };
 }
 
-export function listTemplates(locale: Locale = "en"): AssistantTemplate[] {
+export function listTemplates(locale: Locale = "en"): ListedTemplate[] {
   return TEMPLATES.map((d) => templateFor(d, locale));
 }

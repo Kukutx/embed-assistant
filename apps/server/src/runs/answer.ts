@@ -14,12 +14,12 @@ import type { ModelRegistry } from "../models/registry.js";
 import type { ChatTurn, SourcePassage, TextTurn, ToolCall, ToolResult } from "../models/types.js";
 import { auxAlias, contextualQuery } from "./assist.js";
 import { AnswerWatch, checkQuestion, TermMatcher } from "./guardrails.js";
-import { answerTimeZone, buildSystemPrompt, buildUserTurn, extractCitations } from "./prompt.js";
+import { answerTimeZone, buildSystemPrompt, buildUserTurn, extractCitations, sourcesBlock, type PromptClock } from "./prompt.js";
 import { HANDOFF_TOOL, handoffToolDef, SEARCH_TOOL, searchToolDef } from "./tools.js";
 import { listPlaybooks, openPlaybook, PLAYBOOK_TOOL, playbookToolDef } from "../playbooks/playbooks.js";
+import { answerLanguage, localizedDefault, messages } from "../i18n/messages.js";
 
 const MAX_STEPS = 4;
-const REFUSAL_TEXT = "Sorry, I can't help with that request.";
 
 export interface AnswerDeps {
   sql: Sql;
@@ -36,6 +36,10 @@ export interface AnswerInput {
   history?: TextTurn[];
   maxOutputTokens?: number;
   signal?: AbortSignal;
+  /** Fallback answer language when the question does not show one (e.g. the eval's or caller's locale). */
+  locale?: string | null;
+  /** Each piece of answer text as it streams (e.g. to keep a partial answer when a time limit stops it). */
+  onText?: (piece: string) => void;
 }
 
 export interface AnswerResult {
@@ -55,7 +59,8 @@ export interface AnswerResult {
  * Extra knowledge searches append passages with new numbers so earlier
  * citations stay valid. Returns the text for the model and the new passages.
  */
-export function knowledgeSearch(sources: SourcePassage[], find: (q: string) => Promise<SourcePassage[]>, max = 30) {
+export function knowledgeSearch(sources: SourcePassage[], find: (q: string) => Promise<SourcePassage[]>, opts: { max?: number; now?: PromptClock } = {}) {
+  const max = opts.max ?? 30;
   const seen = new Set(sources.map((x) => `${x.documentId}:${x.content.slice(0, 200)}`));
   return async (q: string): Promise<{ text: string; fresh: SourcePassage[] }> => {
     const found = await find(q.slice(0, 300));
@@ -86,6 +91,7 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
   const aux = auxAlias(deps.models, a.model_alias);
   const access = [...new Set(["public", ...p.access])];
   const usage = { inputTokens: 0, outputTokens: 0 };
+  const language = answerLanguage(p.question, p.locale);
   const result = (over: Partial<AnswerResult>): AnswerResult => ({
     answer: "",
     citations: [],
@@ -102,7 +108,7 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
   const find = (q: string) => retrieve(deps.sql, deps.models, deps.log, { tenantId: p.tenantId, sourceIds: a.source_ids, access, query: q });
   const lastUser = [...history].reverse().find((t) => t.role === "user")?.content;
   const [blocked, sources] = await Promise.all([
-    checkQuestion(deps, { alias: aux, question: p.question, previous: lastUser, guardrails: g, terms, signal }),
+    checkQuestion(deps, { alias: aux, question: p.question, previous: lastUser, guardrails: g, terms, signal, language }),
     (async () => {
       if (!a.source_ids.length || terms.find(p.question)) return [] as SourcePassage[];
       const q = await contextualQuery(deps.models, { alias: aux, question: p.question, history, useModel: a.query_rewrite, signal });
@@ -111,7 +117,8 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
   ]);
   if (blocked) return result({ answer: blocked.message, guardrail: { kind: blocked.kind, detail: blocked.detail }, refused: true });
 
-  const search = knowledgeSearch(sources, find);
+  const now = { date: new Date(), timeZone: answerTimeZone(styleOf(a).timeZone, null) };
+  const search = knowledgeSearch(sources, find, { now });
   const canUseTools = deps.models.hasLanguageModel(a.model_alias);
   // Playbooks only read text, so they run here too (evaluations test them).
   const playbooks = canUseTools && a.playbook_ids.length ? (await listPlaybooks(deps.sql, p.tenantId, a.playbook_ids)).filter((r) => r.enabled) : [];
@@ -128,7 +135,7 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
     style: styleOf(a),
     playbooks,
   });
-  const transcript: ChatTurn[] = [...history, { role: "user", content: buildUserTurn({ question: p.question, sources, context: undefined, now: { date: new Date(), timeZone: answerTimeZone(styleOf(a).timeZone, null) } }) }];
+  const transcript: ChatTurn[] = [...history, { role: "user", content: buildUserTurn({ question: p.question, sources, context: undefined, now }) }];
 
   const watch = new AnswerWatch(terms);
   let text = "";
@@ -148,6 +155,7 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
       sources,
       maxOutputTokens: p.maxOutputTokens ?? 2048,
       signal,
+      language,
       ...(tools.length && !lastStep ? { tools } : {}),
     })) {
       deploymentId = dep;
@@ -155,6 +163,7 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
         const piece = (stepText === "" && text && !text.endsWith("\n") ? "\n\n" : "") + chunk.text;
         stepText += chunk.text;
         text += piece;
+        p.onText?.(piece);
         if (g.checkAnswers && (answerTerm = watch.push(piece))) break;
       } else if (chunk.type === "usage") {
         usage.inputTokens += chunk.inputTokens;
@@ -180,8 +189,9 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
   }
   if (answerTerm) {
     metrics.guardrails.inc({ result: "blocked", rule: "answer_term" });
-    return result({ answer: g.refusalMessage, sources, guardrail: { kind: "answer_term", detail: answerTerm }, refused: true, deploymentId, handoff });
+    return result({ answer: localizedDefault(g.refusalMessage, language, "guardrailRefusal"), sources, guardrail: { kind: "answer_term", detail: answerTerm }, refused: true, deploymentId, handoff });
   }
-  if (refused && !text.trim()) text = REFUSAL_TEXT;
-  return result({ answer: text.trim(), citations: extractCitations(text, sources), sources, handoff, refused, deploymentId });
+  if (refused && !text.trim()) text = messages(language).refusal;
+  // A refusal cites nothing, even when the model numbered sources in it.
+  return result({ answer: text.trim(), citations: refused ? [] : extractCitations(text, sources), sources, handoff, refused, deploymentId });
 }

@@ -4,13 +4,13 @@
  * or define `window.EmbedAssistantConfig = { widgetId: "wgt_..." }` before loading it.
  *
  * It renders the launcher immediately and downloads the chat UI only on first use.
+ * It distrusts the page it runs on: see "Host pages" in docs/security.md.
  */
 import {
   renderLauncher,
   resolveLook,
   type Look,
   DEFAULT_ACCENT,
-  contrastText,
   type AppHandle,
   type EmbedAssistantApi,
   type EventName,
@@ -20,98 +20,169 @@ import {
   type UserTokenProvider,
   type WidgetOptions,
 } from "./shared.js";
+import { presetName } from "./presets.js";
+import { applyBaseTheme, intIn, resolveTheme, setStyle, setStyleNonce, type SavedTheme } from "./theme-base.js";
+
+/** Button name and hint close label, before the chat UI (and its texts) is loaded. */
+const TEXTS: Record<string, [string, string]> = {
+  en: ["Virtual assistant", "Dismiss"],
+  it: ["Assistente virtuale", "Chiudi"],
+  zh: ["虚拟助手", "关闭"],
+  es: ["Asistente virtual", "Cerrar"],
+  fr: ["Assistant virtuel", "Fermer"],
+  de: ["Virtueller Assistent", "Schließen"],
+  ja: ["バーチャルアシスタント", "閉じる"],
+  pt: ["Assistente virtual", "Fechar"],
+};
+const FONT = 'var(--ea-font,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif)';
 
 (() => {
-  if (window.EmbedAssistant) return; // loaded twice
+  const w = window as unknown as Record<string, unknown>;
+  const own = (o: unknown, k: string): unknown => (o && Object.prototype.hasOwnProperty.call(o, k) ? (o as Record<string, unknown>)[k] : undefined);
+  // Page objects count only as plain objects: <a id="EmbedAssistantConfig" name="apiBase" href="…"> (DOM clobbering)
+  // makes window.EmbedAssistantConfig an element, which must not configure anything.
+  const plain = (x: unknown): x is object => !!x && Object.getPrototypeOf(x) === Object.prototype;
+  const existing = w.EmbedAssistant;
+  try {
+    // Loaded twice. An element with id="EmbedAssistant" or a frame named so is not an installed API.
+    if (typeof own(existing, "open") === "function" && typeof own(existing, "version") === "string") return;
+  } catch {
+    /* a cross-origin frame named EmbedAssistant */
+  }
+  // Calls queued before the loader ran: window.EmbedAssistant = [["open"], ["on", "ready", fn]].
+  const queue: unknown[] = Array.isArray(existing) ? existing : [];
 
-  const script =
-    (document.currentScript as HTMLScriptElement | null) ??
-    document.querySelector<HTMLScriptElement>("script[src*='/widget/loader.js']");
-  const ds = script?.dataset ?? {};
-  const globalCfg = ((window as unknown as { EmbedAssistantConfig?: Record<string, unknown> }).EmbedAssistantConfig ?? {}) as Record<
-    string,
-    unknown
-  >;
-  const pick = (key: string, dataKey: string): string | undefined => {
-    const v = globalCfg[key] ?? ds[dataKey];
-    return v === undefined || v === null ? undefined : String(v);
-  };
-  const flag = (key: string, dataKey: string, dflt: boolean) => {
-    const v = pick(key, dataKey);
+  // Only a real script element: <img name="currentScript" src="https://evil/…"> must not choose where code is loaded from.
+  const isScript = (s: unknown): s is HTMLScriptElement => s instanceof HTMLScriptElement;
+  const current = document.currentScript;
+  const found = isScript(current) ? current : document.querySelector("script[src*='/widget/loader.js']");
+  const script = isScript(found) ? found : null;
+  const ds = script?.dataset;
+  const globalCfg = plain(w.EmbedAssistantConfig) ? w.EmbedAssistantConfig : undefined;
+  if (w.EmbedAssistantConfig !== undefined && !globalCfg) console.warn("[embed-assistant] window.EmbedAssistantConfig ignored: not a plain object");
+  const text = (v: unknown) => (typeof v === "string" || typeof v === "number" || typeof v === "boolean" ? String(v) : undefined);
+  /** An option from EmbedAssistantConfig (wins) or the script's data-* attribute; only plain values. */
+  const pick = (key: string): string | undefined => text(own(globalCfg, key)) ?? text(own(ds, key));
+  const flag = (key: string, dflt: boolean) => {
+    const v = pick(key);
     return v === undefined ? dflt : v !== "false" && v !== "0";
   };
+  const int = (key: string, max: number) => {
+    const v = pick(key);
+    return v ? intIn(Number(v), max) : undefined;
+  };
 
-  const widgetId = pick("widgetId", "widgetId");
+  const widgetId = pick("widgetId");
   if (!widgetId) {
     console.warn("[embed-assistant] missing data-widget-id");
     return;
   }
   const scriptOrigin = script?.src ? new URL(script.src, location.href).origin : location.origin;
-  const position = pick("position", "position");
-  const mode = pick("mode", "mode");
+  const position = pick("position");
+  const mode = pick("mode");
+  const accent = pick("accentColor");
+  const preset = pick("preset");
+  const storage = pick("storage");
+  const teaserDelay = pick("teaserDelay");
+  const strings = own(globalCfg, "strings");
   const options: WidgetOptions = {
     widgetId,
-    apiBase: (pick("apiBase", "apiBase") ?? scriptOrigin).replace(/\/$/, ""),
-    locale: pick("locale", "locale"),
+    apiBase: (pick("apiBase") ?? scriptOrigin).replace(/\/$/, ""),
+    locale: pick("locale"),
     position: position === "bottom-left" || position === "bottom-right" ? position : undefined,
-    accentColor: /^#[0-9a-f]{6}$/i.test(pick("accentColor", "accentColor") ?? "") ? pick("accentColor", "accentColor") : undefined,
+    // "#rrggbb", or "auto" to use the host page's brand colour (theme-base.ts hostAccent).
+    accentColor: /^#[0-9a-f]{6}$/i.test(accent ?? "") || accent === "auto" ? accent : undefined,
+    accentProbe: pick("accentProbe"),
     mode: mode === "light" || mode === "dark" || mode === "auto" ? mode : undefined,
-    icon: pick("icon", "icon"),
-    iconUrl: pick("iconUrl", "iconUrl"),
-    launcherLabel: pick("launcherLabel", "launcherLabel"),
-    teaser: pick("teaser", "teaser"),
-    teaserDelay: Number.isFinite(Number(pick("teaserDelay", "teaserDelay"))) && pick("teaserDelay", "teaserDelay") !== undefined ? Number(pick("teaserDelay", "teaserDelay")) : undefined,
-    launcher: flag("launcher", "launcher", true),
-    open: flag("open", "open", false),
-    pageContext: flag("pageContext", "pageContext", true),
-    zIndex: Number(pick("zIndex", "zIndex")) || 2147483000,
-    target: pick("target", "target"),
-    strings: globalCfg.strings && typeof globalCfg.strings === "object" ? (globalCfg.strings as Record<string, string>) : undefined,
+    preset: preset ? presetName(preset) : undefined,
+    icon: pick("icon"),
+    iconUrl: pick("iconUrl"),
+    launcherLabel: pick("launcherLabel"),
+    teaser: pick("teaser"),
+    teaserDelay: teaserDelay && Number.isFinite(Number(teaserDelay)) ? Number(teaserDelay) : undefined,
+    launcher: flag("launcher", true),
+    open: flag("open", false),
+    pageContext: flag("pageContext", true),
+    messageContent: flag("messageContent", true),
+    zIndex: int("zIndex", 2147483647),
+    offsetX: int("offsetX", 400),
+    offsetY: int("offsetY", 400),
+    launcherShape: pick("launcherShape"),
+    storage: storage === "session" || storage === "local" ? storage : undefined,
+    nonce: pick("nonce") ?? (script?.nonce || undefined),
+    target: pick("target"),
+    // The chat UI uses only its string values.
+    strings: plain(strings) ? (strings as Record<string, string>) : undefined,
   };
   const assetBase = script?.src ? script.src.replace(/[^/]*$/, "") : `${options.apiBase}/widget/`;
 
   // ---------------------------------------------------------------- host + launcher
   const host = document.createElement("div");
   host.setAttribute("data-embed-assistant", "");
-  host.style.cssText = "all:initial;position:static;";
+  // !important beats page rules such as [data-embed-assistant]{letter-spacing:2px!important}. `all` leaves
+  // custom properties alone, so the documented token overrides ([data-embed-assistant]{--ea-…}) still apply.
+  host.style.cssText = "all:initial!important";
+  // Keys typed in the widget are not the page's keyboard shortcuts (the widget handles its own, e.g. Esc, inside).
+  for (const type of ["keydown", "keyup", "keypress"]) host.addEventListener(type, (e) => e.stopPropagation());
   const root = host.attachShadow({ mode: "open" });
-  const style = document.createElement("style");
-  root.appendChild(style);
-  const setLauncherStyle = (accent: string, pos: string) => {
+  setStyleNonce(root, options.nonce);
+  // Launcher and hint use the design tokens (styles.ts); fallbacks cover the time before the app is loaded.
+  const setLauncherStyle = (pos: string) => {
     const side = pos === "bottom-left" ? "left" : "right";
-    style.textContent = `
-      .ea-launcher{position:fixed;${side}:20px;bottom:20px;z-index:${options.zIndex};width:56px;height:56px;border-radius:50%;
-        border:0;cursor:pointer;background:${accent};color:${contrastText(accent)};display:grid;place-items:center;
-        box-shadow:0 6px 24px rgba(0,0,0,.18),0 2px 6px rgba(0,0,0,.12);transition:transform .15s ease,box-shadow .15s ease;
-        -webkit-tap-highlight-color:transparent;padding:0}
-      .ea-launcher.ea-pill{width:auto;height:52px;border-radius:26px;padding:0 20px 0 16px;display:flex;align-items:center;gap:8px;
-        font:600 15px/1 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;letter-spacing:.01em;white-space:nowrap;max-width:calc(100vw - 40px)}
-      .ea-launcher-label{overflow:hidden;text-overflow:ellipsis}
-      .ea-look-icon{display:grid;place-items:center}
-      .ea-look-img{display:block;object-fit:contain;border-radius:6px}
-      .ea-teaser{position:fixed;${side}:20px;bottom:88px;z-index:${options.zIndex};max-width:min(300px,calc(100vw - 40px));
-        display:flex;align-items:flex-start;gap:4px;padding:10px 6px 10px 14px;border-radius:14px;background:#fff;color:#16181d;
-        box-shadow:0 8px 28px rgba(16,24,40,.18),0 1px 4px rgba(16,24,40,.1);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
-        animation:ea-teaser-in .2s ease-out}
-      .ea-teaser.ea-dark{background:#25272c;color:#ececee}
-      .ea-teaser-text{all:unset;cursor:pointer;flex:1;overflow-wrap:anywhere}
-      .ea-teaser-close{all:unset;cursor:pointer;width:24px;height:24px;display:grid;place-items:center;border-radius:6px;opacity:.6;flex:none;font-size:18px;line-height:1}
-      .ea-teaser-close:hover{opacity:1}
-      .ea-teaser-text:focus-visible,.ea-teaser-close:focus-visible{outline:2px solid ${accent};outline-offset:2px}
-      @keyframes ea-teaser-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
-      @media (prefers-reduced-motion:reduce){.ea-teaser{animation:none}}
-      @media print{.ea-teaser{display:none}}
-      .ea-launcher:hover{transform:scale(1.05)}
-      .ea-launcher.ea-pill:hover{transform:translateY(-1px)}
-      .ea-launcher:focus-visible{outline:3px solid ${accent};outline-offset:3px}
-      @media (forced-colors: active){.ea-launcher{border:2px solid ButtonText}}
-      .ea-launcher[hidden]{display:none}
-      @media (prefers-reduced-motion:reduce){.ea-launcher{transition:none}.ea-launcher:hover{transform:none}}
-      @media print{.ea-launcher{display:none}}`;
+    const z = "z-index:var(--ea-z-index,2147483000)";
+    setStyle(
+      root,
+      "launcher",
+      `.ea-launcher{position:fixed;${side}:var(--ea-offset-x,20px);bottom:var(--ea-offset-y,20px);${z};
+width:var(--ea-launcher-size,56px);height:var(--ea-launcher-size,56px);border-radius:var(--ea-launcher-radius,50%);
+border:var(--ea-launcher-border,none);cursor:pointer;background:var(--ea-launcher-bg,var(--ea-accent));
+color:var(--ea-launcher-fg,var(--ea-accent-text));display:grid;place-items:center;
+box-shadow:var(--ea-launcher-shadow,0 6px 24px rgba(0,0,0,.18),0 2px 6px rgba(0,0,0,.12));transition:transform .15s ease,box-shadow .15s ease;
+-webkit-tap-highlight-color:transparent;padding:0}
+.ea-launcher.ea-pill{width:auto;height:52px;border-radius:var(--ea-launcher-pill-radius,26px);padding-block:0;padding-inline:16px 20px;
+display:flex;align-items:center;gap:8px;font:600 15px/1 ${FONT};letter-spacing:.01em;white-space:nowrap;max-width:calc(100vw - 40px)}
+.ea-launcher-label{overflow:hidden;text-overflow:ellipsis}
+.ea-look-icon{display:grid;place-items:center}
+.ea-look-img{display:block;object-fit:contain;border-radius:6px}
+.ea-panel:not(.ea-inline){${z}}
+.ea-teaser{position:fixed;${side}:var(--ea-offset-x,20px);bottom:calc(var(--ea-offset-y,20px) + var(--ea-launcher-size,56px) + 12px);${z};
+max-width:min(300px,calc(100vw - 40px));display:flex;align-items:flex-start;gap:4px;padding-block:10px;padding-inline:14px 6px;
+border-radius:var(--ea-radius-md,min(12px,var(--ea-radius,16px)));border-inline-start:3px solid var(--ea-accent);
+background:var(--ea-bg,#fff);color:var(--ea-fg,#16181d);box-shadow:0 8px 28px rgba(16,24,40,.18),0 1px 4px rgba(16,24,40,.1);
+font:14px/1.45 ${FONT};animation:ea-teaser-in .2s ease-out}
+:host([data-ea-scheme=dark]) .ea-teaser{background:var(--ea-surface,#25272c);color:var(--ea-fg,#ececee)}
+.ea-teaser-text{all:unset;cursor:pointer;flex:1;overflow-wrap:anywhere}
+.ea-teaser-close{all:unset;cursor:pointer;width:24px;height:24px;display:grid;place-items:center;border-radius:var(--ea-radius-sm,6px);opacity:.6;flex:none;font-size:18px;line-height:1}
+.ea-teaser-close:hover{opacity:1}
+.ea-teaser-text:focus-visible,.ea-teaser-close:focus-visible{outline:2px solid var(--ea-focus,var(--ea-accent));outline-offset:2px}
+@keyframes ea-teaser-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.ea-launcher:hover{filter:brightness(.94);transform:translateY(-1px)}
+.ea-launcher:focus-visible{outline:3px solid var(--ea-focus,var(--ea-accent));outline-offset:2px;
+box-shadow:0 0 0 2px var(--ea-focus-halo,#fff),0 0 0 7px var(--ea-focus-halo,#fff)}
+.ea-launcher[hidden]{display:none}
+@media (forced-colors:active){.ea-launcher{border:2px solid ButtonText}}
+@media (prefers-reduced-motion:reduce){.ea-teaser{animation:none}.ea-launcher{transition:none}.ea-launcher:hover{transform:none}}
+@media print{:host,.ea-launcher,.ea-teaser,.ea-panel{display:none!important}}`,
+    );
   };
-  setLauncherStyle(options.accentColor ?? DEFAULT_ACCENT, options.position ?? "bottom-right");
+  setLauncherStyle(options.position ?? "bottom-right");
+
+  // Theme: preset + accent + light/dark (theme-base.ts resolveTheme), applied again when the saved settings arrive.
+  const themeFor = (saved?: SavedTheme) =>
+    resolveTheme(options, saved, Boolean(matchMedia?.("(prefers-color-scheme: dark)").matches), DEFAULT_ACCENT);
+  applyBaseTheme(root, themeFor());
 
   let launcher: HTMLButtonElement | null = null;
+  // Texts of the button and the hint in the configured language, else the page's, else the browser's.
+  let dismiss = TEXTS.en![1];
+  const setLanguage = (...locales: (string | null | undefined)[]) => {
+    const lang = locales.map((l) => l?.toLowerCase().split(/[-_]/)[0]).find((l) => l && own(TEXTS, l)) ?? "en";
+    const [name, close] = TEXTS[lang]!;
+    host.lang = lang;
+    dismiss = close;
+    launcher?.setAttribute("data-ea-name", name);
+  };
+  const pageLang = document.documentElement.lang;
   // Inline mode: render inside a page element instead of floating.
   let container: Element | null = null;
   if (options.target) {
@@ -123,21 +194,20 @@ import {
     if (container) {
       options.inline = true;
       options.launcher = false;
-      host.style.cssText = "all:initial;display:block;width:100%;height:100%;min-height:inherit;";
+      host.style.cssText = "all:initial!important;display:block!important;width:100%!important;height:100%!important;min-height:inherit!important";
     } else console.warn(`[embed-assistant] target ${options.target} not found; using the floating button`);
   }
   if (options.launcher) {
     launcher = document.createElement("button");
     launcher.type = "button";
     launcher.className = "ea-launcher";
-    launcher.setAttribute("aria-label", "Open chat");
-    launcher.setAttribute("aria-expanded", "false");
-    renderLauncher(launcher, resolveLook(options, undefined), false);
     launcher.hidden = true; // shown once the widget config confirms this site is allowed
     launcher.addEventListener("click", () => api.toggle());
     launcher.addEventListener("pointerenter", () => void loadApp(), { once: true });
     root.appendChild(launcher);
   }
+  setLanguage(options.locale, pageLang, navigator.language);
+  if (launcher) renderLauncher(launcher, resolveLook(options, undefined), false);
 
   // ---------------------------------------------------------------- events + queue
   const listeners = new Map<EventName, Set<Listener>>();
@@ -166,6 +236,8 @@ import {
       s.src = assetBase + __APP_FILE__;
       s.async = true;
       s.crossOrigin = "anonymous";
+      const nonce = script?.nonce || options.nonce;
+      if (nonce) s.nonce = nonce;
       s.onload = () => resolve();
       s.onerror = () => reject(new Error("failed to load chat UI"));
       document.head.appendChild(s);
@@ -192,6 +264,18 @@ import {
     if (app) return fn(app);
     pending.push(fn);
     void loadApp();
+  };
+
+  /** Runs one queued command: ["open"], ["ask", "…"], ["on", "message", fn]… Only the API's own methods. */
+  const run = (command: unknown) => {
+    try {
+      const [method, ...args] = command as [string, ...unknown[]];
+      const fn = Array.isArray(command) && typeof method === "string" ? own(api, method) : undefined;
+      if (typeof fn === "function") fn(...args);
+      else console.warn("[embed-assistant] unknown command", command);
+    } catch (err) {
+      console.error(err);
+    }
   };
 
   const api: EmbedAssistantApi = {
@@ -237,8 +321,10 @@ import {
       host.remove();
       delete window.EmbedAssistant;
     },
+    push: (...commands) => commands.forEach(run),
   };
   window.EmbedAssistant = api;
+  queue.forEach(run);
 
   // ---------------------------------------------------------------- teaser
   // A short message next to the button after a few seconds ("Questions about your order?"),
@@ -266,13 +352,12 @@ import {
     teaser = null;
     if (remember) rememberTeaser();
   }
-  const DISMISS: Record<string, string> = { en: "Dismiss", it: "Chiudi", zh: "关闭", es: "Cerrar", fr: "Fermer", de: "Schließen", ja: "閉じる", pt: "Fechar" };
-  function scheduleTeaser(text: string, delaySeconds: number, dark: boolean, lang: string) {
+  function scheduleTeaser(text: string, delaySeconds: number) {
     if (!launcher || !text.trim() || teaserSeen()) return;
     teaserTimer = setTimeout(() => {
       if (!launcher || launcher.hidden || app?.isOpen()) return;
       teaser = document.createElement("div");
-      teaser.className = `ea-teaser${dark ? " ea-dark" : ""}`;
+      teaser.className = "ea-teaser";
       teaser.setAttribute("role", "status");
       const body = document.createElement("button");
       body.type = "button";
@@ -283,7 +368,7 @@ import {
       close.type = "button";
       close.className = "ea-teaser-close";
       close.textContent = "×";
-      close.setAttribute("aria-label", DISMISS[lang.slice(0, 2).toLowerCase()] ?? DISMISS.en!);
+      close.setAttribute("aria-label", dismiss);
       close.addEventListener("click", () => hideTeaser(true));
       teaser.append(body, close);
       root.appendChild(teaser);
@@ -300,24 +385,20 @@ import {
       .then(async (res) => {
         if (!res.ok) throw new Error(`config ${res.status}`);
         const cfg = (await res.json()) as {
-          theme: { accentColor: string; position: string; mode?: string; teaser?: string | null; teaserDelay?: number } & Look;
+          theme: SavedTheme & Look & { position: string; teaser?: string | null; teaserDelay?: number };
           defaultLocale?: string | null;
+          features?: { storage?: string };
         };
-        setLauncherStyle(options.accentColor ?? cfg.theme.accentColor, options.position ?? cfg.theme.position);
+        // The chat UI reads the storage from the options when it starts (the page's choice wins).
+        if (cfg.features?.storage === "session") options.storage ??= "session";
+        setLanguage(options.locale, cfg.defaultLocale, pageLang, navigator.language);
+        setLauncherStyle(options.position ?? cfg.theme.position);
+        applyBaseTheme(root, themeFor(cfg.theme));
         if (launcher && !app?.isOpen()) renderLauncher(launcher, resolveLook(options, cfg.theme), false);
         if (launcher) launcher.hidden = false;
         emit("ready");
         if (options.open || options.inline) api.open();
-        else {
-          const mode = options.mode ?? cfg.theme.mode ?? "auto";
-          const dark = mode === "dark" || (mode === "auto" && matchMedia?.("(prefers-color-scheme: dark)").matches);
-          scheduleTeaser(
-            options.teaser ?? cfg.theme.teaser ?? "",
-            options.teaserDelay ?? cfg.theme.teaserDelay ?? 8,
-            Boolean(dark),
-            options.locale ?? cfg.defaultLocale ?? navigator.language ?? "en",
-          );
-        }
+        else scheduleTeaser(options.teaser ?? cfg.theme.teaser ?? "", options.teaserDelay ?? cfg.theme.teaserDelay ?? 8);
       })
       .catch((err: Error) => {
         console.warn("[embed-assistant] widget unavailable on this site:", err.message);

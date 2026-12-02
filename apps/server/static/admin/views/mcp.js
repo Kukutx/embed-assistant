@@ -47,7 +47,7 @@ export async function mcpServers(main) {
                   h(
                     "td",
                     { class: "small" },
-                    x.lastError ? h("div", { class: "bad clamp", text: x.lastError }) : h("span", { class: "badge ok", text: x.protocolVersion ?? "ok" }),
+                    x.lastError ? h("div", { class: "bad clamp", text: x.lastError }) : h("span", { class: "badge ok", text: x.protocolVersion ?? tx("connected") }),
                     x.enabled ? null : h("span", { class: "badge", text: tx("disabled") }),
                     x.confirm ? h("span", { class: "badge warn", text: tx("asks first") }) : null,
                     x.requireUser ? h("span", { class: "badge", text: tx("signed-in only") }) : null,
@@ -133,7 +133,7 @@ function mcpForm(x) {
     field(tx("Allowed tools"), f.allowedTools, tx("Comma-separated tool names. Empty exposes every tool the server lists.")),
     h("label", { class: "check" }, f.confirm, tx("Ask the visitor before each call (tools the server marks read-only run directly)")),
     h("label", { class: "check" }, f.requireUser, tx("Signed-in users only")),
-    h("label", { class: "check" }, f.enabled, tx("Enabled")),
+    h("label", { class: "check" }, f.enabled, tx("Server enabled")),
     msg,
     h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit", text: x ? tx("Save") : tx("Connect") })),
   );
@@ -155,7 +155,7 @@ function mcpTest(x) {
         e.preventDefault();
         try {
           const r = await api("POST", `/mcp-servers/${x.id}/test`, { tool: tool.value, arguments: JSON.parse(args.value || "{}") });
-          out.replaceChildren(h("p", {}, h("span", { class: `badge ${r.isError ? "bad" : "ok"}`, text: r.isError ? "error" : "ok" }), ` ${r.durationMs} ms`), h("pre", { text: r.output }));
+          out.replaceChildren(h("p", {}, h("span", { class: `badge ${r.isError ? "bad" : "ok"}`, text: r.isError ? tx("failed") : tx("ok") }), ` ${r.durationMs} ms`), h("pre", { text: r.output }));
         } catch (err) {
           out.replaceChildren(notice(err instanceof SyntaxError ? tx("Invalid JSON: {0}", err.message) : errorText(err), true));
         }

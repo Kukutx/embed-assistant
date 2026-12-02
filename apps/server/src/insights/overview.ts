@@ -7,6 +7,7 @@
 import type { Overview, OverviewPeriod } from "@embed-assistant/protocol";
 import type { Sql } from "../db/pool.js";
 import { iso } from "../lib/time.js";
+import { fewAtATime, REPORT_QUERY_WIDTH } from "./fewAtATime.js";
 
 /** True when both Node and the database know the IANA zone; otherwise the caller falls back to UTC. */
 export function validTimeZone(tz: string): boolean {
@@ -29,17 +30,18 @@ const conversationsIn = (sql: Sql, tenantId: string, from: Date, to: Date) => sq
   WHERE cv.tenant_id = ${tenantId} AND cv.created_at >= ${from} AND cv.created_at < ${to}`;
 
 async function period(sql: Sql, tenantId: string, from: Date, to: Date): Promise<OverviewPeriod> {
-  const [[c], [r], [f]] = await Promise.all([
-    sql<{ conversations: number; engaged: number; resolved: number; handoffs: number }[]>`
+  // One at a time: the overview runs two periods side by side and shares the pool with visitors.
+  const [[c], [r], [f]] = await fewAtATime(1, [
+    () => sql<{ conversations: number; engaged: number; resolved: number; handoffs: number }[]>`
       WITH c AS (${conversationsIn(sql, tenantId, from, to)})
       SELECT count(*)::int AS conversations, count(*) FILTER (WHERE engaged)::int AS engaged,
         count(*) FILTER (WHERE engaged AND NOT handed AND NOT down AND NOT gap)::int AS resolved,
         count(*) FILTER (WHERE handed)::int AS handoffs
       FROM c`,
-    sql<{ questions: number; unanswered: number }[]>`
+    () => sql<{ questions: number; unanswered: number }[]>`
       SELECT count(*)::int AS questions, count(*) FILTER (WHERE source_count = 0 AND guardrail IS NULL)::int AS unanswered
       FROM runs WHERE tenant_id = ${tenantId} AND created_at >= ${from} AND created_at < ${to}`,
-    sql<{ up: number; down: number }[]>`
+    () => sql<{ up: number; down: number }[]>`
       SELECT count(*) FILTER (WHERE feedback = 'up')::int AS up, count(*) FILTER (WHERE feedback = 'down')::int AS down
       FROM messages WHERE tenant_id = ${tenantId} AND created_at >= ${from} AND created_at < ${to} AND feedback IS NOT NULL`,
   ]);
@@ -66,10 +68,10 @@ export async function overview(sql: Sql, tenantId: string, days: number, timeZon
       (date_trunc('day', now() AT TIME ZONE ${tz}) - make_interval(days => ${2 * days - 1})) AT TIME ZONE ${tz} AS prev_from,
       ((now() AT TIME ZONE ${tz}) - make_interval(days => ${days})) AT TIME ZONE ${tz} AS prev_to`;
   const { from, to, prev_from: prevFrom, prev_to: prevTo } = b!;
-  const [current, previous, daily, [attention], failedSources, failedMcpServers] = await Promise.all([
-    period(sql, tenantId, from, to),
-    period(sql, tenantId, prevFrom, prevTo),
-    sql<{ date: string; conversations: number; resolved: number; handoffs: number }[]>`
+  const [current, previous, daily, [attention], failedSources, failedMcpServers] = await fewAtATime(REPORT_QUERY_WIDTH, [
+    () => period(sql, tenantId, from, to),
+    () => period(sql, tenantId, prevFrom, prevTo),
+    () => sql<{ date: string; conversations: number; resolved: number; handoffs: number }[]>`
       WITH c AS (${conversationsIn(sql, tenantId, from, to)}),
       d AS (SELECT generate_series((${from}::timestamptz AT TIME ZONE ${tz})::date, (${to}::timestamptz AT TIME ZONE ${tz})::date, interval '1 day')::date AS date)
       SELECT to_char(d.date, 'YYYY-MM-DD') AS date,
@@ -78,7 +80,7 @@ export async function overview(sql: Sql, tenantId: string, days: number, timeZon
         count(c.id) FILTER (WHERE c.handed)::int AS handoffs
       FROM d LEFT JOIN c ON (c.created_at AT TIME ZONE ${tz})::date = d.date
       GROUP BY d.date ORDER BY d.date`,
-    sql<{ waiting: number; gaps: number; down: number; failed: number }[]>`
+    () => sql<{ waiting: number; gaps: number; down: number; failed: number }[]>`
       SELECT
         (SELECT count(*) FROM conversations WHERE tenant_id = ${tenantId} AND handoff_at IS NOT NULL
            AND handoff_resolved_at IS NULL AND mode = 'assistant' AND deleted_at IS NULL)::int AS waiting,
@@ -87,9 +89,9 @@ export async function overview(sql: Sql, tenantId: string, days: number, timeZon
            WHERE r.tenant_id = ${tenantId} AND r.created_at >= ${from} AND r.source_count = 0 AND r.guardrail IS NULL)::int AS gaps,
         (SELECT count(*) FROM messages WHERE tenant_id = ${tenantId} AND created_at >= ${from} AND feedback = 'down')::int AS down,
         (SELECT count(*) FROM runs WHERE tenant_id = ${tenantId} AND created_at >= ${from} AND status = 'failed')::int AS failed`,
-    sql<{ id: string; name: string; error: string | null }[]>`
+    () => sql<{ id: string; name: string; error: string | null }[]>`
       SELECT id, name, last_error AS error FROM knowledge_sources WHERE tenant_id = ${tenantId} AND status = 'failed' ORDER BY name`,
-    sql<{ id: string; name: string; error: string | null }[]>`
+    () => sql<{ id: string; name: string; error: string | null }[]>`
       SELECT id, title AS name, last_error AS error FROM mcp_servers
       WHERE tenant_id = ${tenantId} AND enabled AND last_error IS NOT NULL ORDER BY title`,
   ]);

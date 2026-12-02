@@ -8,6 +8,7 @@ const STATUS: Record<ErrorCode, number> = {
   not_found: 404,
   conflict: 409,
   rate_limited: 429,
+  busy: 429,
   budget_exceeded: 429,
   model_unavailable: 503,
   internal_error: 500,

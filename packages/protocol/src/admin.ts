@@ -243,47 +243,12 @@ export const Origin = z
   .regex(/^(https?:\/\/[^/\s]+|\*)$/, "an origin like https://example.com, or *");
 
 export const WidgetIcon = z.enum(["chat", "help", "support", "sparkle"]);
-
-export const Widget = z.object({
-  id: Id,
-  assistantId: Id,
-  name: z.string(),
-  allowedOrigins: z.array(z.string()),
-  theme: z.object({
-    accentColor: z.string(),
-    mode: z.enum(["light", "dark", "auto"]),
-    position: z.enum(["bottom-right", "bottom-left"]),
-    radius: z.number().int(),
-    icon: WidgetIcon.optional(),
-    iconUrl: z.string().nullable().optional(),
-    launcherLabel: z.string().nullable().optional(),
-    teaser: z.string().nullable().optional(),
-    teaserDelay: z.number().int().optional(),
-    notice: z.string().nullable().optional(),
-    noticeUrl: z.string().nullable().optional(),
-    links: z.array(z.object({ label: z.string(), url: z.string(), description: z.string().nullable() })).optional(),
-  }),
-  defaultLocale: z.string().nullable(),
-  features: z.object({
-    feedback: z.boolean(),
-    sources: z.boolean(),
-    history: z.boolean(),
-    /** Microphone button (the browser's speech recognition; some browsers send audio to their vendor's service). */
-    voice: z.boolean(),
-    /**
-     * Visitors can attach images (screenshots; needs a model that can see images) and files
-     * (PDF, Word, text; read as text, so any language model works).
-     */
-    attachments: z.boolean(),
-    /** Home, Messages and Help tabs at the bottom of the panel, with the knowledge browsable as articles. */
-    helpCenter: z.boolean(),
-  }),
-  /** Daily cap of model tokens for this widget; null = tenant default. */
-  dailyTokenBudget: z.number().int().positive().nullable(),
-  createdAt: Timestamp,
-  updatedAt: Timestamp,
-});
-export type Widget = z.infer<typeof Widget>;
+/** Widget design: default; institutional (public administration, Bootstrap Italia look, the site's brand colour); minimal; rounded. */
+export const WidgetPreset = z.enum(["default", "institutional", "minimal", "rounded"]);
+/** Icon of a start-screen link. */
+export const LinkIcon = z.enum(["link", "doc", "calendar", "user", "alert", "phone", "mail", "pin"]);
+/** Where the widget keeps the visitor's conversation and session: `session` forgets them when the tab closes (shared PCs). */
+export const WidgetStorage = z.enum(["local", "session"]);
 
 /** An http(s) link a visitor can open. */
 const WebUrl = z
@@ -310,14 +275,108 @@ const OneLine = () =>
     .string()
     .overwrite((v) => v.replace(/\s+/g, " "))
     .trim();
+
+/**
+ * Theme fields added in 1.0.41, written once for the theme input and both responses.
+ * Absent or null = the preset's default.
+ */
+const ThemeExtras = {
+  /** Stacking order of the button and the panel. */
+  zIndex: z.number().int().min(0).max(2147483647).nullable().optional(),
+  /** Distance in px of the button and the panel from the side and the bottom of the window. */
+  offsetX: z.number().int().min(0).max(400).nullable().optional(),
+  offsetY: z.number().int().min(0).max(400).nullable().optional(),
+  /** A line under the title in the header. */
+  subtitle: OneLine().max(80).nullable().optional(),
+  /** A paragraph under the greeting. */
+  intro: z.string().trim().max(300).nullable().optional(),
+  /** Headings over the suggested questions and the links, instead of the built-in texts. */
+  suggestionsTitle: OneLine().max(60).nullable().optional(),
+  linksTitle: OneLine().max(60).nullable().optional(),
+  /** Privacy notice linked in the footer (`notice` is an announcement, not this). */
+  privacyUrl: WebUrl.nullable().optional(),
+  /** Answer feedback as icons or as text buttons. */
+  feedbackStyle: z.enum(["icons", "text"]).optional(),
+  /** Author and time over each message. */
+  messageMeta: z.enum(["none", "name-time"]).optional(),
+  /** Headings on the start screen. */
+  sections: z.boolean().optional(),
+  /** Floating button shape; absent = the preset's (round in every built-in preset). */
+  launcherShape: z.enum(["circle", "square"]).optional(),
+};
+
+/**
+ * The saved theme as the API returns it: the admin Widget and the public config (WidgetTheme in index.ts,
+ * which adds defaults for widgets saved by older versions). Validation on input: ThemeInput.
+ */
+export const WidgetThemeFields = {
+  accentColor: z.string(),
+  mode: z.enum(["light", "dark", "auto"]),
+  position: z.enum(["bottom-right", "bottom-left"]),
+  radius: z.number().int(),
+  /** Absent on widgets saved before 1.0.41 (= default). */
+  preset: WidgetPreset.optional(),
+  /** Built-in icon of the button and header. Absent before 1.0.22 (= chat). */
+  icon: WidgetIcon.optional(),
+  /** The site's own icon or logo (https), used instead of the built-in icon. */
+  iconUrl: z.string().nullable().optional(),
+  /** Text shown next to the icon on the floating button. */
+  launcherLabel: z.string().nullable().optional(),
+  /** Short message shown next to the button after `teaserDelay` seconds. Absent before 1.0.24. */
+  teaser: z.string().nullable().optional(),
+  teaserDelay: z.number().int().optional(),
+  /** Announcement at the top of the start screen. Absent before 1.0.27. */
+  notice: z.string().nullable().optional(),
+  noticeUrl: z.string().nullable().optional(),
+  /** Links on the start screen. Absent before 1.0.27. */
+  links: z
+    .array(z.object({ label: z.string(), url: z.string(), description: z.string().nullable(), icon: LinkIcon.nullable().optional() }))
+    .optional(),
+  ...ThemeExtras,
+};
+
+export const Widget = z.object({
+  id: Id,
+  assistantId: Id,
+  name: z.string(),
+  allowedOrigins: z.array(z.string()),
+  theme: z.object(WidgetThemeFields),
+  defaultLocale: z.string().nullable(),
+  features: z.object({
+    feedback: z.boolean(),
+    sources: z.boolean(),
+    history: z.boolean(),
+    /** Microphone button (the browser's speech recognition; some browsers send audio to their vendor's service). */
+    voice: z.boolean(),
+    /**
+     * Visitors can attach images (screenshots; needs a model that can see images) and files
+     * (PDF, Word, text; read as text, so any language model works).
+     */
+    attachments: z.boolean(),
+    /** Home, Messages and Help tabs at the bottom of the panel, with the knowledge browsable as articles. */
+    helpCenter: z.boolean(),
+    /** Absent = local. */
+    storage: WidgetStorage.optional(),
+  }),
+  /** Daily cap of model tokens for this widget; null = tenant default. */
+  dailyTokenBudget: z.number().int().positive().nullable(),
+  createdAt: Timestamp,
+  updatedAt: Timestamp,
+});
+export type Widget = z.infer<typeof Widget>;
+
 export const QuickLink = z.object({
   label: OneLine().min(1).max(60),
   url: WebUrl,
   description: OneLine().max(140).nullable().default(null),
+  /** Absent or null = the generic link icon. */
+  icon: LinkIcon.nullable().optional(),
 });
 export type QuickLink = z.infer<typeof QuickLink>;
 
 const ThemeInput = z.object({
+  /** Design preset; the settings below (accent colour, radius…) apply on top of it. */
+  preset: WidgetPreset.default("default"),
   accentColor: z
     .string()
     .regex(/^#[0-9a-fA-F]{6}$/)
@@ -346,6 +405,7 @@ const ThemeInput = z.object({
   noticeUrl: WebUrl.nullable().default(null),
   /** Links on the start screen (help center, status page, contact form…), up to 6. */
   links: z.array(QuickLink).max(6).default([]),
+  ...ThemeExtras,
 });
 const FeaturesInput = z.object({
   feedback: z.boolean().default(true),
@@ -354,6 +414,8 @@ const FeaturesInput = z.object({
   voice: z.boolean().default(false),
   attachments: z.boolean().default(false),
   helpCenter: z.boolean().default(false),
+  /** Absent = local. */
+  storage: WidgetStorage.optional(),
 });
 
 const WidgetFields = {
@@ -370,7 +432,7 @@ export const WidgetInput = z.object({
   assistantId: WidgetFields.assistantId,
   name: WidgetFields.name,
   allowedOrigins: WidgetFields.allowedOrigins.default([]),
-  theme: ThemeInput.default({ accentColor: "#2563eb", mode: "auto", position: "bottom-right", radius: 16, icon: "chat", iconUrl: null, launcherLabel: null, teaser: null, teaserDelay: 8, notice: null, noticeUrl: null, links: [] }),
+  theme: ThemeInput.default({ preset: "default", accentColor: "#2563eb", mode: "auto", position: "bottom-right", radius: 16, icon: "chat", iconUrl: null, launcherLabel: null, teaser: null, teaserDelay: 8, notice: null, noticeUrl: null, links: [] }),
   defaultLocale: WidgetFields.defaultLocale.default(null),
   features: FeaturesInput.default({ feedback: true, sources: true, history: true, voice: false, attachments: false, helpCenter: false }),
   dailyTokenBudget: WidgetFields.dailyTokenBudget.default(null),
@@ -387,9 +449,86 @@ export const WidgetSecret = z.object({ widgetId: Id, identitySecret: z.string() 
  * `website`: start from a page and follow links on the same site, under the same folder.
  * `manual`: documents uploaded or pushed through the API.
  * `answers`: verified answers, written by the team (see VerifiedAnswer); assistants follow them over other sources.
+ * `api`: a JSON REST API read on a schedule; each item becomes a document (see ApiSourceConfig).
  */
-export const SourceType = z.enum(["url", "sitemap", "website", "manual", "answers"]);
+export const SourceType = z.enum(["url", "sitemap", "website", "manual", "answers", "api"]);
 export const IngestStatus = z.enum(["idle", "queued", "running", "succeeded", "failed"]);
+
+/** Dotted path into a JSON value: `title`, `author.name`, `tags.0`. Empty = the value itself. */
+const JsonPath = z.string().trim().max(200).regex(/^[^\s{}]*$/, "a dotted path such as data.items");
+const RequestHeaders = z
+  .record(z.string().regex(/^[A-Za-z0-9-]{1,64}$/), z.string().max(4096))
+  .refine((h) => Object.keys(h).length <= 20, "at most 20 headers");
+
+/** How an `api` source asks for the next page. */
+export const ApiPagination = z
+  .object({
+    /**
+     * `none`: one request. `page`: page number in `param` (default `page`, from 1).
+     * `offset`: item offset in `param` (default `offset`, from 0). `cursor`: the value at `cursorPath`
+     * in the response goes in `param` (default `cursor`). `nextUrl`: the response gives the next page's URL at `nextPath`.
+     */
+    type: z.enum(["none", "page", "offset", "cursor", "nextUrl"]).default("none"),
+    param: z.string().trim().min(1).max(64).optional(),
+    /** Query parameter for the page size, sent with `size`. */
+    sizeParam: z.string().trim().min(1).max(64).optional(),
+    size: z.number().int().min(1).max(1000).optional(),
+    cursorPath: JsonPath.optional(),
+    nextPath: JsonPath.optional(),
+  })
+  .refine((p) => p.type !== "cursor" || !!p.cursorPath, { message: "cursor pagination needs cursorPath", path: ["cursorPath"] })
+  .refine((p) => p.type !== "nextUrl" || !!p.nextPath, { message: "nextUrl pagination needs nextPath", path: ["nextPath"] });
+export type ApiPagination = z.infer<typeof ApiPagination>;
+
+/** Which item fields make the document. Values are dotted paths into each item. */
+export const ApiFieldMap = z.object({
+  /** Stable key of the item. Without it, a hash of title and date is used. */
+  id: JsonPath.min(1).optional(),
+  title: JsonPath.min(1),
+  url: JsonPath.min(1).optional(),
+  /** One field, or several joined in order (empty ones are skipped). */
+  body: z.union([JsonPath.min(1), z.array(JsonPath.min(1)).min(1).max(20)]),
+  published: JsonPath.min(1).optional(),
+  modified: JsonPath.min(1).optional(),
+});
+export type ApiFieldMap = z.infer<typeof ApiFieldMap>;
+
+const ApiSourceFields = {
+  method: z.literal("GET").default("GET"),
+  /** Where the items are in the response: "" = the response is the array; else a dotted path (`data.items`). */
+  itemsPath: JsonPath.default(""),
+  fields: ApiFieldMap,
+  /** How body fields are written: plain text, Markdown, or HTML (converted to text). */
+  bodyFormat: z.enum(["text", "markdown", "html"]).default("text"),
+  /** Document text with `{{dotted.path}}` placeholders (no logic). Empty = title, then the body fields. */
+  template: z.string().max(20_000).optional(),
+  /** Document URL when items have none, e.g. `https://example.com/news/{{id}}`. */
+  urlTemplate: z.string().max(2048).optional(),
+  pagination: ApiPagination.default({ type: "none" }),
+};
+
+/**
+ * Settings of an `api` source. `headers` (e.g. `{ "Authorization": "Bearer ..." }`) are write-only:
+ * stored encrypted and never returned; reads show `headerNames`.
+ */
+export const ApiSourceConfig = z.object({
+  ...ApiSourceFields,
+  headers: RequestHeaders.optional(),
+});
+export type ApiSourceConfig = z.infer<typeof ApiSourceConfig>;
+
+/** An `api` source's settings as the API returns them (header values left out). */
+export const ApiSourceSettings = z.object({
+  method: z.literal("GET"),
+  itemsPath: z.string(),
+  fields: ApiFieldMap,
+  bodyFormat: z.enum(["text", "markdown", "html"]),
+  template: z.string().optional(),
+  urlTemplate: z.string().optional(),
+  pagination: ApiPagination,
+  headerNames: z.array(z.string()),
+});
+export type ApiSourceSettings = z.infer<typeof ApiSourceSettings>;
 
 export const KnowledgeSource = z.object({
   id: Id,
@@ -404,6 +543,8 @@ export const KnowledgeSource = z.object({
   maxPages: z.number().int(),
   /** Re-crawl automatically every N hours; null = only on demand. */
   syncIntervalHours: z.number().int().nullable(),
+  /** `api` sources: how the API is read; null for other types. */
+  config: ApiSourceSettings.nullable().optional(),
   lastIngestedAt: Timestamp.nullable(),
   createdAt: Timestamp,
 });
@@ -416,14 +557,20 @@ export const KnowledgeSourceInput = z
     url: HttpUrl.nullable().default(null),
     /** Who may see answers from this source: `public`, `users`, or a custom group. */
     access: z.array(AccessTag).min(1).max(20).default(["public"]),
-    /** sitemap, llms.txt and website: maximum pages to fetch. */
+    /** sitemap, llms.txt and website: maximum pages to fetch. api: maximum items to read. */
     maxPages: z.number().int().min(1).max(5000).default(200),
     /** Crawled sources: re-crawl every N hours (null = only on demand). */
     syncIntervalHours: z.number().int().min(1).max(720).nullable().default(null),
+    /** api sources only (required there): how to read the API at `url`. */
+    config: ApiSourceConfig.optional(),
   })
   .refine((v) => v.type === "manual" || v.type === "answers" || v.url !== null, {
-    message: "url is required for url, sitemap and website sources",
+    message: "url is required for url, sitemap, website and api sources",
     path: ["url"],
+  })
+  .refine((v) => v.type !== "api" || v.config !== undefined, {
+    message: "config is required for api sources",
+    path: ["config"],
   });
 export type KnowledgeSourceInput = z.infer<typeof KnowledgeSourceInput>;
 
@@ -435,9 +582,39 @@ export const KnowledgeSourcePatch = z
     access: z.array(AccessTag).min(1).max(20),
     maxPages: z.number().int().min(1).max(5000),
     syncIntervalHours: z.number().int().min(1).max(720).nullable(),
+    /** api sources: replaces the settings. Without `headers`, the stored headers are kept; `{}` removes them. */
+    config: ApiSourceConfig,
   })
   .partial();
 export type KnowledgeSourcePatch = z.infer<typeof KnowledgeSourcePatch>;
+
+/**
+ * Read an API with these settings without saving anything (to check the mapping). Without
+ * `config.headers`, the headers stored for `sourceId` are used.
+ */
+export const ApiSourceTestInput = z.object({
+  url: HttpUrl,
+  config: ApiSourceConfig,
+  sourceId: Id.optional(),
+});
+export type ApiSourceTestInput = z.infer<typeof ApiSourceTestInput>;
+
+export const ApiSourceTestResult = z.object({
+  /** Items in the first page of the response. */
+  itemCount: z.number().int(),
+  /** The first documents, as they would be stored (content cut for preview). */
+  documents: z.array(
+    z.object({
+      externalId: z.string(),
+      title: z.string(),
+      url: z.string().nullable(),
+      published: z.string().nullable(),
+      modified: z.string().nullable(),
+      content: z.string(),
+    }),
+  ),
+});
+export type ApiSourceTestResult = z.infer<typeof ApiSourceTestResult>;
 
 /** Result of uploading files to a source (one entry per file). */
 export const FileUploadResult = z.object({
@@ -510,6 +687,8 @@ export type VerifiedAnswerImportResult = z.infer<typeof VerifiedAnswerImportResu
 export const KnowledgeDocument = z.object({
   id: Id,
   sourceId: Id,
+  /** Your own id for the document (DocumentInput.externalId; defaults to its url or title; `file:<name>` for uploads). */
+  externalId: z.string(),
   title: z.string(),
   url: z.string().nullable(),
   chunkCount: z.number().int(),
@@ -1367,6 +1546,21 @@ export const RunTrace = z.object({
   createdAt: Timestamp,
   durationMs: z.number().int().nullable(),
   firstTokenMs: z.number().int().nullable(),
+  /** Where the run's time went, in ms (null on runs before 1.0.41). */
+  timings: z
+    .object({
+      queueMs: z.number().nullable(),
+      rewriteMs: z.number().nullable(),
+      retrievalMs: z.number().nullable(),
+      rerankMs: z.number().nullable(),
+      firstTokenMs: z.number().nullable(),
+      totalMs: z.number().nullable(),
+      /** Deployments that failed before their first token; the next one took over. */
+      failovers: z.array(z.object({ deployment: z.string(), error: z.string() })),
+      /** Why the extractive mode answered, if it did. */
+      extractive: z.enum(["budget", "model", "none"]),
+    })
+    .nullable(),
   usage: z.object({ inputTokens: z.number().int(), outputTokens: z.number().int() }),
   retrievalQuery: z.string().nullable(),
   /** Passages given to the model (after extra searches, the final set). */

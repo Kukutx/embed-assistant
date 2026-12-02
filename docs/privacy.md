@@ -14,19 +14,32 @@ written to local disk besides logs and backups.
 
 | Data | Contents | Personal data |
 | --- | --- | --- |
-| Conversations and messages | Questions, answers, citations, tool calls, feedback and comments, handoff reason and summary, page context (URL, title, locale, the browser time zone, attributes the site passes) | Whatever visitors type; the subject id (`anon:<random>` or `user:<your id>`) |
+| Conversations and messages | Questions, answers, citations, tool calls, feedback and comments, handoff reason and summary, page context (the page's address without its query string or fragment, title, locale, the browser time zone, attributes the site passes) | Whatever visitors type; the subject id (`anon:<random>` or `user:<your id>`) |
 | Attachments | Images and files (PDF, Word, text) visitors attach when a widget allows it, and the text read from the files | Whatever the image or file contains |
+| Answer events | What was streamed while each answer was written (its text in pieces, the sources found, tool calls, how it ended), so a stream can resume; and per answer its timings and the model used | The answer's text, which the message also holds; timings hold no text |
 | Long-term memory | Short facts about signed-in users (off by default) | Yes, by design; visible to and erasable by the user |
 | Searches | Text of `POST /v1/search` and help center search queries and result counts, for Insights | Query text only; no subject id |
 | Topic reports | Groups of similar questions with a few example questions | Example question text |
 | Knowledge | Documents, passages and their vectors | Only what your sources contain |
 | Console users and audit log | Name, e-mail, role, sign-ins; admin changes with IP, user agent and a redacted request body | Staff data |
-| Rate-limit counters | Counters keyed by subject id or IP address | IP addresses, for at most 2 days |
+| Rate-limit counters | Counters keyed by an HMAC (keyed from `SECRET_KEY`) of the subject id or IP address | No plain IP addresses; the keyed hashes are kept at most 2 days |
 
 **Masking.** With *Redact personal data* on (per assistant), e-mail addresses,
-phone numbers, card numbers (Luhn-checked) and IBANs (mod-97) are replaced
-before a question, feedback comment, search or memory is stored. It is pattern
-based: a safety net, not a guarantee. Images and attached files are not masked.
+Italian tax codes (*codice fiscale*, also with letters in place of digits),
+Italian VAT numbers (*partita IVA*, 11 digits with a valid check digit,
+optionally after `IT`), phone numbers (8 to 15 digits, including Italian
+mobiles and landlines with or without `+39`), card numbers (Luhn-checked) and
+IBANs (mod-97) are replaced before a question, feedback comment, search or
+memory is stored. Dates, opening hours (`08.30-12.30`) and amounts with
+thousands separators are left alone. It is pattern based: a safety net, not a
+guarantee. Images and attached files are not masked.
+
+**Page addresses.** The widget may send the address of the page the visitor
+is on. The server keeps only its origin and path: the query string and the
+fragment are dropped before the address is stored or given to the model,
+because on many portals they carry record ids or tokens
+(`servizio.php?pratica=123&token=…`). The path itself is kept, so avoid
+personal data in paths.
 
 **Encryption.** Secrets (provider keys, tool and webhook secrets) are encrypted
 with AES-256-GCM; admin keys are stored as hashes. Conversation text is not
@@ -72,6 +85,7 @@ they are separate, and the backup storage.
 | Data | Kept |
 | --- | --- |
 | Conversations, messages, attachments, live events | The tenant's *retention days* (`PATCH /v1/admin/settings` `retentionDays`, or *Settings* in the console), else `DEFAULT_RETENTION_DAYS`; `0` keeps them. Counted from the last message |
+| Streamed pieces of an answer's text | 1 hour after the answer ended (the message keeps the full text; only how many pieces there were stays, for the run inspector). The answer's other events follow the conversation |
 | Long-term memory | The same period, counted from the fact's last use |
 | Searches and topic reports | The same period |
 | Attachments uploaded but never sent | 24 hours |

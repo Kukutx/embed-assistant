@@ -1,0 +1,391 @@
+/**
+ * The conversation on screen: the list of messages (drawn again at most once per frame while an answer
+ * streams, and kept in view), and how one message is drawn: author, steps, the answer, its sources,
+ * copy and feedback, follow-up questions, the approval card, attachments.
+ */
+import type { Citation } from "@embed-assistant/protocol";
+import type { Client } from "../client.js";
+import { DOTS, I, fileLabel, h, link, markdownOptions } from "../dom.js";
+import { clock, formatDate, maskedData } from "../format.js";
+import type { Strings } from "../i18n.js";
+import { webUrl } from "../links.js";
+import { citationNumbers, plainText, renderMarkdown, safeUrl } from "../markdown.js";
+import type { MountContext } from "../shared.js";
+import { tabsOn, type Env, type Nav } from "../state.js";
+import type { ChatController } from "./controller.js";
+import type { ViewMessage } from "./model.js";
+
+export interface MessageDeps {
+  env: Env;
+  nav: Nav;
+  chat: ChatController;
+  client: Client;
+  ctx: Pick<MountContext, "emit">;
+  announce(text: string): void;
+  /** A source with no web page, opened in the help reader. */
+  openArticle(documentId: string): void;
+  /** The start screen, shown while there are no messages. */
+  start(): HTMLElement;
+  /** The start-screen links, offered when an answer fails (null: none). */
+  links(): HTMLElement | null;
+}
+
+export class MessageView {
+  /** The streaming answer is kept in view (until its question reaches the top, or the visitor scrolls). */
+  following = false;
+  private readonly els = new Map<ViewMessage, HTMLElement>();
+  private readonly queued = new Set<ViewMessage>();
+  private raf = 0;
+
+  constructor(
+    private readonly body: HTMLElement,
+    private readonly d: MessageDeps,
+  ) {
+    // Scrolling up while an answer streams stops the auto-scroll.
+    const stopFollowing = () => (this.following = false);
+    body.addEventListener("wheel", (e) => e.deltaY < 0 && stopFollowing(), { passive: true });
+    body.addEventListener("touchmove", stopFollowing, { passive: true });
+    body.addEventListener("keydown", (e) => ["ArrowUp", "PageUp", "Home"].includes(e.key) && stopFollowing());
+  }
+
+  /** Every message, or the start screen when there is none. */
+  render() {
+    const { body } = this;
+    body.replaceChildren();
+    this.els.clear();
+    if (this.d.chat.messages.length === 0) {
+      // The start screen reads from the top (notice, greeting, links), not from the end like a conversation.
+      body.appendChild(this.d.start());
+      body.scrollTop = 0;
+    } else {
+      for (const vm of this.d.chat.messages) body.appendChild(this.messageEl(vm));
+      this.scrollToEnd();
+    }
+  }
+
+  /** A message added at the end; drawn while the conversation is on screen. */
+  add(vm: ViewMessage) {
+    if (this.d.nav.view !== "chat") return;
+    this.body.querySelector(".ea-welcome")?.remove();
+    this.body.appendChild(this.messageEl(vm));
+    this.scrollToEnd();
+  }
+
+  remove(vm: ViewMessage) {
+    this.els.get(vm)?.remove();
+  }
+
+  /** Draws one message again, batched per animation frame (streaming deltas arrive fast). */
+  update(vm: ViewMessage) {
+    this.queued.add(vm);
+    if (this.raf) return;
+    this.raf = requestAnimationFrame(() => {
+      this.raf = 0;
+      const stick = this.d.chat.running ? this.following : this.nearBottom();
+      for (const m of this.queued) {
+        const el = this.els.get(m);
+        if (el) fillMessage(this.d, el, m);
+      }
+      this.queued.clear();
+      if (stick) this.followAnswer();
+    });
+  }
+
+  private messageEl(vm: ViewMessage): HTMLElement {
+    const wrap = h("div", { class: `ea-msg ea-msg-${vm.role}` });
+    fillMessage(this.d, wrap, vm);
+    this.els.set(vm, wrap);
+    return wrap;
+  }
+
+  /**
+   * Keeps a streaming answer in view, but only until the question reaches the top of the panel:
+   * a long answer then stays where it starts, to be read from the beginning.
+   */
+  private followAnswer() {
+    const b = this.body;
+    let target = b.scrollHeight - b.clientHeight;
+    // The latest question, also when the whole answer arrived before this frame.
+    const last = [...this.d.chat.messages].reverse().find((m) => m.role === "user");
+    const question = last ? this.els.get(last) : undefined;
+    if (question) {
+      const top = question.getBoundingClientRect().top - b.getBoundingClientRect().top + b.scrollTop - 12;
+      if (top < target) {
+        target = top;
+        this.following = false;
+      }
+    }
+    if (target > b.scrollTop) b.scrollTo({ top: target, behavior: "instant" as ScrollBehavior });
+  }
+
+  private nearBottom(): boolean {
+    return this.body.scrollHeight - this.body.scrollTop - this.body.clientHeight < 80;
+  }
+
+  private scrollToEnd() {
+    this.body.scrollTop = this.body.scrollHeight;
+  }
+}
+
+/** Who wrote a message: the visitor, the person on the team, or the assistant. */
+function speaker(env: Env, vm: ViewMessage): string {
+  if (vm.role === "user") return env.t.you;
+  return vm.author || env.cfg?.assistant.name || env.t.poweredBy;
+}
+
+/** The speaker of a message: a visible "Name · 11:39" line, or a label for screen readers only. */
+function metaLine(env: Env, vm: ViewMessage, visible: boolean): HTMLElement {
+  const name = speaker(env, vm);
+  if (!visible) return h("span", { class: "ea-sr", text: `${name}:` });
+  const time = clock(env.lang, vm.createdAt);
+  return h(
+    "div",
+    { class: "ea-meta" },
+    h("b", { text: name }),
+    time ? h("span", { "aria-hidden": "true", text: "·" }) : null,
+    time ? h("time", { datetime: vm.createdAt, text: time }) : null,
+  );
+}
+
+function fillMessage(d: MessageDeps, wrap: HTMLElement, vm: ViewMessage) {
+  const { env, chat } = d;
+  wrap.replaceChildren();
+  const meta = env.vars!.meta === "name-time";
+  if (vm.role === "user") {
+    wrap.appendChild(metaLine(env, vm, meta));
+    if (vm.images?.length) wrap.appendChild(imageRow(d, vm.images));
+    wrap.appendChild(h("div", { class: "ea-bubble", dir: "auto", text: maskedData(env.t, vm.content) }));
+    return;
+  }
+  if (vm.role === "notice") {
+    if (vm.handoff) wrap.appendChild(handoffBox(env.t, vm.handoff));
+    else if (vm.content) wrap.appendChild(h("div", { class: "ea-system", text: vm.content }));
+    return;
+  }
+  // A person on the team: their name is shown (it also tells screen readers who wrote).
+  if (vm.author && !meta) wrap.appendChild(h("div", { class: "ea-author" }, h("span", { class: "ea-author-dot" }), h("span", { text: vm.author })));
+  else wrap.appendChild(metaLine(env, vm, meta));
+  const t = env.t;
+  const streaming = vm.status === "streaming";
+  if (vm.tools.length) {
+    const list = h("div", { class: "ea-tools" });
+    for (const tc of vm.tools) {
+      const icon =
+        tc.state === "running" ? h("span", { class: "ea-spin" }) : h("span", { html: tc.state === "error" || tc.state === "declined" ? I.x : tc.state === "waiting" ? I.tool : I.ok });
+      const label = tc.state === "declined" ? `${tc.title} · ${t.declined}` : tc.title;
+      list.appendChild(h("span", { class: `ea-tool${tc.state === "error" ? " ea-tool-error" : ""}` }, icon, h("span", { text: label })));
+    }
+    wrap.appendChild(list);
+  }
+  if (vm.confirm) wrap.appendChild(confirmCard(d, vm));
+  const busyTool = vm.tools.some((x) => x.state === "running" || x.state === "waiting");
+  const content = h("div", { class: `ea-content${streaming && vm.content && !vm.phase && !busyTool ? " ea-caret" : ""}`, dir: "auto" });
+  const byIndex = new Map(vm.citations.map((c) => [c.index, c]));
+  const shown = citationNumbers(vm.content, streaming ? undefined : new Set(byIndex.keys()));
+  if (vm.content) {
+    content.appendChild(renderMarkdown(maskedData(t, vm.content), markdownOptions(t, { citation: (n) => citationChip(d, shown.get(n) ?? n, byIndex.get(n), wrap) })));
+  }
+  if (streaming && vm.phase && !busyTool) {
+    content.appendChild(
+      h("div", { class: "ea-status" }, h("span", { class: "ea-dots", html: DOTS }), h("span", { text: vm.phase === "searching" ? t.searching : t.thinking })),
+    );
+  }
+  // A failed answer with no text shows only the error (no empty box).
+  if (vm.content || streaming) wrap.appendChild(content);
+
+  if (vm.status === "cancelled") wrap.appendChild(h("div", { class: "ea-note", text: t.stopped }));
+  if (vm.error) {
+    const err = h("div", { class: "ea-error", role: "alert" }, h("span", { text: vm.error }));
+    if (vm.retryText) {
+      const retry = h("button", { class: "ea-link-btn", type: "button", text: t.retry });
+      retry.addEventListener("click", () => chat.retry(vm));
+      err.appendChild(retry);
+    }
+    wrap.appendChild(err);
+    // The start-screen links, as another way to find the answer.
+    const alt = chat.messages.at(-1) === vm ? d.links() : null;
+    if (alt) wrap.appendChild(h("div", { class: "ea-error-alt" }, h("p", { class: "ea-section-title", text: t.errorAlternatives }), alt));
+  }
+
+  if (!streaming && vm.citations.length && env.cfg?.features.sources !== false) wrap.appendChild(sources(d, vm, shown));
+  if (vm.handoff) wrap.appendChild(handoffBox(t, vm.handoff));
+  if (vm.status === "complete" && vm.content && !vm.author) wrap.appendChild(actions(d, vm));
+  if (vm.status === "complete" && vm.suggestions.length && !chat.answering && chat.messages.at(-1) === vm) {
+    const box = h("div", { class: "ea-followups" }, h("div", { class: "ea-followups-label", text: t.related }));
+    for (const q of vm.suggestions) {
+      const b = h("button", { class: "ea-followup", type: "button", text: q });
+      b.addEventListener("click", () => void chat.send(q));
+      box.appendChild(b);
+    }
+    wrap.appendChild(box);
+  }
+}
+
+/** The answer's sources, numbered as cited in the text. */
+function sources(d: MessageDeps, vm: ViewMessage, shown: Map<number, number>): HTMLElement {
+  const { env } = d;
+  const t = env.t;
+  const list = h("div", { class: "ea-sources" }, h("div", { class: "ea-sources-label", text: t.sources }));
+  const ordered = [...vm.citations].sort((a, b) => (shown.get(a.index) ?? 99 + a.index) - (shown.get(b.index) ?? 99 + b.index));
+  for (const c of ordered) {
+    const num = shown.get(c.index) ?? c.index;
+    const when = c.date ? formatDate(env.lang, c.date) : null;
+    const inner = [
+      h("b", { text: String(num) }),
+      c.verified
+        ? h("div", { class: "ea-source-text" }, h("span", { text: c.title }), h("small", { class: "ea-source-verified", text: `✓ ${t.verified}` }))
+        : h("span", { text: c.title }),
+      ...(when ? [h("time", { class: "ea-source-date", datetime: c.date!, text: when })] : []),
+    ];
+    const href = c.url ? safeUrl(c.url) : null;
+    let item: HTMLElement;
+    if (href) item = link(t, href, "card", { class: "ea-source", title: c.snippet }, ...inner);
+    else if (tabsOn(env)) {
+      // A source with no web page (an uploaded file, a written article) opens in the help reader.
+      item = h("button", { class: "ea-source", type: "button", title: c.snippet }, ...inner);
+      item.addEventListener("click", () => d.openArticle(c.documentId));
+    } else item = h("div", { class: "ea-source", title: c.snippet }, ...inner);
+    item.dataset.index = String(num);
+    list.appendChild(item);
+  }
+  return list;
+}
+
+function handoffBox(t: Strings, ho: { message: string; url: string | null }): HTMLElement {
+  const box = h("div", { class: "ea-handoff", role: "status" }, h("span", { text: ho.message }));
+  const href = ho.url ? webUrl(ho.url) : null;
+  if (href) box.appendChild(link(t, href, "inline", {}, href.replace(/^(https?:\/\/|mailto:)/, "").replace(/\/$/, "")));
+  return box;
+}
+
+/** A step that waits for the visitor's approval: what it will do, Allow and Deny. */
+function confirmCard(d: MessageDeps, vm: ViewMessage): HTMLElement {
+  const c = vm.confirm!;
+  const t = d.env.t;
+  const dl = h("dl");
+  for (const [k, v] of Object.entries(c.input).slice(0, 10)) {
+    const text = typeof v === "string" ? v : JSON.stringify(v);
+    dl.append(h("dt", { text: k }), h("dd", { text: text.length > 200 ? `${text.slice(0, 200)}…` : text }));
+  }
+  const allow = h("button", { class: "ea-btn ea-btn-primary", type: "button", text: t.allow, disabled: c.busy });
+  const deny = h("button", { class: "ea-btn", type: "button", text: t.deny, disabled: c.busy });
+  allow.addEventListener("click", () => void d.chat.decide(vm, true));
+  deny.addEventListener("click", () => void d.chat.decide(vm, false));
+  return h(
+    "div",
+    { class: "ea-confirm", role: "group", "aria-label": t.approvalNeeded },
+    h("p", { text: t.approvalNeeded }),
+    h("b", { text: c.title }),
+    dl.childElementCount ? dl : null,
+    h("div", { class: "ea-confirm-row" }, allow, deny),
+  );
+}
+
+function citationChip(d: MessageDeps, n: number, c: Citation | undefined, wrap: HTMLElement): Node | null {
+  if (d.env.cfg?.features.sources === false) return document.createTextNode("");
+  const label = c ? `${n}: ${c.title}` : String(n);
+  const href = c?.url ? safeUrl(c.url) : null;
+  if (href) return link(d.env.t, href, "plain", { class: "ea-cite", title: label, "aria-label": label }, String(n));
+  const b = h("button", { class: "ea-cite", type: "button", title: label, "aria-label": label, text: String(n) });
+  b.addEventListener("click", () => {
+    const target = wrap.querySelector<HTMLElement>(`.ea-source[data-index="${n}"]`);
+    if (!target) return;
+    target.scrollIntoView({ block: "nearest" });
+    target.classList.add("ea-flash");
+    setTimeout(() => target.classList.remove("ea-flash"), 1200);
+  });
+  return b;
+}
+
+/** Copy, and the feedback: thumbs (icons) or "Was this answer helpful? Yes / No" (text). */
+function actions(d: MessageDeps, vm: ViewMessage): HTMLElement {
+  const { env } = d;
+  const t = env.t;
+  const asText = env.vars!.feedback === "text";
+  const row = h("div", { class: asText ? "ea-actions ea-actions-text" : "ea-actions" });
+  const copy = h("button", { class: "ea-icon-btn ea-copy", type: "button", html: I.copy, "aria-label": t.copy, title: t.copy });
+  copy.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(plainText(vm.content, { urls: true }));
+      copy.innerHTML = I.check;
+      copy.title = t.copied;
+      d.announce(t.copied);
+      setTimeout(() => {
+        copy.innerHTML = I.copy;
+        copy.title = t.copy;
+      }, 1500);
+    } catch {
+      /* clipboard blocked by the host page's permissions policy */
+    }
+  });
+  if (!asText) row.appendChild(copy);
+  if (env.cfg?.features.feedback !== false && vm.id) {
+    const label = asText ? h("span", { id: `ea-rate-${vm.key}` }) : null;
+    const buttons: HTMLButtonElement[] = [];
+    // Updated in place (not re-rendered), so keyboard focus stays on the button.
+    const sync = () => {
+      for (const b of buttons) b.setAttribute("aria-pressed", String(vm.feedback === b.dataset.rating));
+      if (label) label.textContent = vm.feedback ? t.feedbackThanks : t.feedbackQuestion;
+    };
+    const vote = async (rating: "up" | "down") => {
+      if (vm.feedback === rating) return;
+      const prev = vm.feedback;
+      vm.feedback = rating;
+      sync();
+      try {
+        await d.client.feedback(vm.id!, rating);
+        d.announce(asText ? t.feedbackThanks : t.thanks);
+        d.ctx.emit("feedback", { conversationId: d.chat.conversationId, messageId: vm.id, rating });
+      } catch {
+        vm.feedback = prev;
+        sync();
+      }
+    };
+    for (const rating of ["up", "down"] as const) {
+      const name = rating === "up" ? t.helpful : t.notHelpful;
+      const b = asText
+        ? h("button", { class: "ea-rate-btn", type: "button", html: I.check }, h("span", { text: rating === "up" ? t.yes : t.no }))
+        : h("button", { class: "ea-icon-btn", type: "button", html: rating === "up" ? I.up : I.down, "aria-label": name, title: name });
+      b.dataset.rating = rating;
+      b.addEventListener("click", () => void vote(rating));
+      buttons.push(b);
+    }
+    sync();
+    if (label) row.appendChild(h("div", { class: "ea-rate", role: "group", "aria-labelledby": label.id }, label, ...buttons));
+    else row.append(...buttons);
+  }
+  if (asText) row.appendChild(copy);
+  return row;
+}
+
+/** Thumbnails and file cards on a user message; stored ones are fetched with the session token. */
+function imageRow(d: MessageDeps, images: NonNullable<ViewMessage["images"]>): HTMLElement {
+  const t = d.env.t;
+  const row = h("div", { class: "ea-images" });
+  for (const im of images) {
+    if (im.file) {
+      // A file: downloaded on click (a plain link could not send the session token).
+      const card = h("button", { class: "ea-file", type: "button", title: im.name ?? "" }, fileLabel(im.name, im.size ?? im.blob?.size));
+      card.addEventListener("click", async () => {
+        const url = im.blob ? URL.createObjectURL(im.blob) : im.attachmentId ? await d.chat.attachmentUrl(im.attachmentId) : null;
+        if (!url) return;
+        const a = h("a", { href: url, download: im.name || "file" });
+        a.click();
+        if (im.blob) setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      });
+      row.appendChild(card);
+      continue;
+    }
+    const img = h("img", { alt: im.name || t.attachedImage, loading: "lazy" });
+    const thumb = h("a", { class: "ea-image", target: "_blank", rel: "noopener" }, img, h("span", { class: "ea-sr", text: ` ${t.newTab}` }));
+    const show = (url: string | null) => {
+      if (!url) return thumb.replaceWith(h("span", { class: "ea-image ea-image-missing", text: t.attachedImage }));
+      img.src = url;
+      thumb.setAttribute("href", url);
+    };
+    if (im.url) show(im.url);
+    else if (im.attachmentId) void d.chat.attachmentUrl(im.attachmentId)?.then(show);
+    row.appendChild(thumb);
+  }
+  return row;
+}

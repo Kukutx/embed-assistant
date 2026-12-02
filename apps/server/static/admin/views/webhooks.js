@@ -4,6 +4,7 @@ import { api, confirmAction, errorText, field, fmtDate, h, modal, notice } from 
 import { route } from "../lib/nav.js";
 import { secretBox } from "./widgets.js";
 
+const DELIVERY_STATUS = { queued: tx("queued"), running: tx("sending"), succeeded: tx("delivered"), failed: tx("not delivered") };
 const WEBHOOK_EVENTS = ["conversation.created", "message.completed", "feedback.submitted", "handoff.requested", "source.synced", "audit.recorded"];
 
 export async function webhooks(main) {
@@ -84,7 +85,7 @@ function webhookForm(w) {
     field(tx("Endpoint URL"), url),
     field(tx("Description"), description),
     h("fieldset", { class: "box" }, h("legend", { text: tx("Events") }), checks),
-    h("label", { class: "check" }, enabled, tx("Enabled")),
+    h("label", { class: "check" }, enabled, tx("Webhook enabled")),
     msg,
     h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit", text: w ? tx("Save") : tx("Create") })),
   );
@@ -101,7 +102,7 @@ async function deliveries(w) {
           "table",
           {},
           h("thead", {}, h("tr", {}, [tx("Event"), tx("Status"), tx("Attempts"), tx("Last error"), tx("Created")].map((t) => h("th", { text: t })))),
-          h("tbody", {}, rows.map((d) => h("tr", {}, h("td", {}, h("code", { text: d.event })), h("td", {}, h("span", { class: `badge ${d.status === "succeeded" ? "ok" : d.status === "failed" ? "bad" : "warn"}`, text: d.status })), h("td", { text: String(d.attempts) }), h("td", { class: "small", text: d.lastError ?? "" }), h("td", { class: "small", text: fmtDate(d.createdAt) })))),
+          h("tbody", {}, rows.map((d) => h("tr", {}, h("td", {}, h("code", { text: d.event })), h("td", {}, h("span", { class: `badge ${d.status === "succeeded" ? "ok" : d.status === "failed" ? "bad" : "warn"}`, text: DELIVERY_STATUS[d.status] ?? d.status })), h("td", { text: String(d.attempts) }), h("td", { class: "small", text: d.lastError ?? "" }), h("td", { class: "small", text: fmtDate(d.createdAt) })))),
         )
       : h("p", { class: "muted", text: tx("No deliveries yet.") }),
   );

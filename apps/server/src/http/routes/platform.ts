@@ -52,7 +52,7 @@ export function platformRoutes(app: Hono<AppEnv>, s: Services): void {
       target_type: "tenant",
       target_id: tenantId,
       status,
-      ip: c.get("clientIp") ?? null,
+      ip: c.get("clientAddress") ?? null,
       user_agent: c.req.header("user-agent")?.slice(0, 300) ?? null,
       request_id: c.get("requestId") ?? null,
       trace_id: "trace_id" in ids ? ids.trace_id : null,

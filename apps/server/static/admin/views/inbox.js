@@ -32,7 +32,7 @@ export async function inbox(main) {
             { class: `inbox-item${c.id === openId ? " current" : ""}`, onclick: () => go(tab, c.id) },
             h("strong", { text: c.title || tx("(untitled)") }),
             h("span", { class: "small muted", text: c.handoffReason || c.subjectId.slice(0, 40) }),
-            h("span", { class: "small muted" }, c.mode === "human" ? h("span", { class: "badge ok", text: c.assignee?.name ?? "person" }) : null, ` ${fmtDate(c.updatedAt)}`),
+            h("span", { class: "small muted" }, c.mode === "human" ? h("span", { class: "badge ok", text: c.assignee?.name ?? tx("person") }) : null, ` ${fmtDate(c.updatedAt)}`),
           ),
         )
       : h("p", { class: "muted small", style: "padding:8px", text: tab === "waiting" ? tx("Nobody is waiting. Handoffs appear here as soon as a visitor asks for a person.") : tx("Nothing here.") }),
@@ -129,7 +129,7 @@ async function conversationPane(pane, id, conv, canReply, refresh) {
         input.rows = Math.min(14, Math.max(3, r.draft.split("\n").length + 1));
         input.focus();
         draftNote.replaceChildren(
-          tx("Draft: check it and fill in any [check: …] before sending."),
+          tx("Draft: check it and fill in the parts in square brackets, such as [check: …], before sending."),
           ...(r.sources.length
             ? [" ", tx("From:"), " ", ...r.sources.flatMap((x, i) => [i ? ", " : "", x.url ? h("a", { href: x.url, target: "_blank", rel: "noopener", text: x.title }) : x.title])]
             : [" ", tx("No matching knowledge was found.")]),

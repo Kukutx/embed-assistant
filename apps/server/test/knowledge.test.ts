@@ -271,6 +271,23 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
     expect(empty.status).toBe(400);
   });
 
+  it("finds and deletes pushed documents by externalId, only in manual sources", async () => {
+    const src = await admin("POST", "/sources", { name: "CMS", type: "manual" }, 201);
+    await admin("PUT", `/sources/${src.id}/documents`, { externalId: "cms-1", title: "Opening hours", content: "We are open from 9 to 17." }, 200);
+    await admin("PUT", `/sources/${src.id}/documents`, { title: "Parking", content: "Parking is free for visitors." }, 200);
+    const all = await admin("GET", `/sources/${src.id}/documents`, undefined, 200);
+    expect(all.map((d: { externalId: string }) => d.externalId).sort()).toEqual(["Parking", "cms-1"]);
+    const one = await admin("GET", `/sources/${src.id}/documents?externalId=cms-1`, undefined, 200);
+    expect(one).toEqual([expect.objectContaining({ externalId: "cms-1", title: "Opening hours" })]);
+    await admin("DELETE", `/sources/${src.id}/documents?externalId=cms-1`, undefined, 204);
+    await admin("DELETE", `/sources/${src.id}/documents?externalId=cms-1`, undefined, 404);
+    await admin("DELETE", `/sources/${src.id}/documents`, undefined, 400);
+    expect(await admin("GET", `/sources/${src.id}/documents?externalId=cms-1`, undefined, 200)).toEqual([]);
+
+    const crawled = await admin("POST", "/sources", { name: "Crawled", type: "url", url: `${base}/setup.md` }, 201);
+    await admin("PUT", `/sources/${crawled.id}/documents`, { title: "x", content: "y" }, 400);
+  });
+
   it("keeps verified answers editable, marks them in search and lets the model follow them", async () => {
     const src = await admin("POST", "/sources", { name: "Checked answers", type: "answers" }, 201);
     expect(src).toMatchObject({ url: null, syncIntervalHours: null });

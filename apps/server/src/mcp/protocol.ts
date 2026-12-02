@@ -38,12 +38,6 @@ export interface JsonRpcRequest {
   params?: Record<string, unknown>;
 }
 
-export interface JsonRpcError {
-  code: number;
-  message: string;
-  data?: unknown;
-}
-
 export interface McpToolDef {
   name: string;
   title?: string;

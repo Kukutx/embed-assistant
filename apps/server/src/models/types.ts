@@ -68,6 +68,8 @@ export interface ChatRequest {
   signal: AbortSignal;
   /** Tools the model may call. Providers without tool support ignore them. */
   tools?: ToolDef[];
+  /** Language of the answer (en, it, zh...), for text a provider writes itself (extractive). */
+  language?: string;
 }
 
 export type ChatChunk =

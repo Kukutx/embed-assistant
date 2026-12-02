@@ -2,6 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import type { ChatChunk, ChatModel, ChatRequest, ChatTurn } from "./types.js";
 import { ModelError, isRetryableStatus } from "./types.js";
 import { injectTraceHeaders } from "../lib/telemetry.js";
+import { callDeadline, DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_TIMEOUT_MS, type CallDeadline } from "./deadline.js";
 
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
@@ -13,6 +14,10 @@ export interface AnthropicOptions {
   effort?: Effort;
   /** Server-side refusal fallback (supported on the current Opus/Sonnet/Fable models). */
   serverFallback?: boolean;
+  /** Longest time one streamed answer may take (ms). */
+  timeoutMs?: number | undefined;
+  /** Longest wait for the first token (ms). */
+  firstTokenTimeoutMs?: number | undefined;
   /** Replaces the global fetch (address checks for servers an admin entered in the console). */
   fetch?: typeof fetch;
 }
@@ -39,11 +44,26 @@ export class AnthropicChat implements ChatModel {
 
   private getClient(): Anthropic {
     // maxRetries 0: the router owns retries and failover across deployments.
-    this.client ??= new Anthropic({ apiKey: this.o.apiKey, baseURL: this.o.baseUrl ?? null, maxRetries: 0, timeout: 120_000, ...(this.o.fetch ? { fetch: this.o.fetch } : {}) });
+    this.client ??= new Anthropic({
+      apiKey: this.o.apiKey,
+      baseURL: this.o.baseUrl ?? null,
+      maxRetries: 0,
+      timeout: this.o.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+      ...(this.o.fetch ? { fetch: this.o.fetch } : {}),
+    });
     return this.client;
   }
 
   async *stream(req: ChatRequest): AsyncIterable<ChatChunk> {
+    const deadline = callDeadline(req.signal, this.o.timeoutMs ?? DEFAULT_TIMEOUT_MS, this.o.firstTokenTimeoutMs ?? DEFAULT_FIRST_TOKEN_TIMEOUT_MS);
+    try {
+      yield* this.read(req, deadline);
+    } finally {
+      deadline.done();
+    }
+  }
+
+  private async *read(req: ChatRequest, deadline: CallDeadline): AsyncIterable<ChatChunk> {
     const useFallback = (this.o.serverFallback ?? true) && FALLBACK_MODELS.test(this.o.model);
     let stream;
     try {
@@ -61,15 +81,16 @@ export class AnthropicChat implements ChatModel {
           ...(useFallback ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const } : {}),
         },
         // traceparent lets a gateway or proxy in front of the API join the trace.
-        { signal: req.signal, headers: injectTraceHeaders({}) },
+        { signal: deadline.signal, headers: injectTraceHeaders({}) },
       );
     } catch (err) {
-      throw toModelError(err);
+      throw toModelError(err, false, deadline);
     }
 
     let inputTokens = 0;
     let outputTokens = 0;
     let stopReason: string | null = null;
+    let emitted = false;
     try {
       for await (const event of stream) {
         switch (event.type) {
@@ -80,7 +101,12 @@ export class AnthropicChat implements ChatModel {
               (event.message.usage.cache_creation_input_tokens ?? 0);
             break;
           case "content_block_delta":
-            if (event.delta.type === "text_delta") yield { type: "text", text: event.delta.text };
+            // Thinking and tool input count as the model answering, not only text.
+            deadline.started();
+            if (event.delta.type === "text_delta") {
+              emitted = true;
+              yield { type: "text", text: event.delta.text };
+            }
             break;
           case "message_delta":
             outputTokens = event.usage.output_tokens ?? outputTokens;
@@ -102,7 +128,7 @@ export class AnthropicChat implements ChatModel {
       }
     } catch (err) {
       if (req.signal.aborted) throw err;
-      throw toModelError(err);
+      throw toModelError(err, emitted, deadline);
     }
     yield { type: "usage", inputTokens, outputTokens };
   }
@@ -140,13 +166,16 @@ export function toAnthropicMessages(turns: ChatTurn[]): { role: "user" | "assist
   return out as { role: "user" | "assistant"; content: never }[];
 }
 
-function toModelError(err: unknown): ModelError {
-  if (err instanceof Anthropic.APIConnectionError) return new ModelError(`anthropic connection: ${err.message}`, true);
-  if (err instanceof Anthropic.APIError) {
-    const status = err.status ?? 0;
-    return new ModelError(`anthropic ${status}: ${err.message}`, status === 0 || isRetryableStatus(status), status);
+/** Failures before the first token may fail over (except requests the API rejects); later ones may not. */
+function toModelError(err: unknown, emitted: boolean, deadline: CallDeadline): ModelError {
+  if (err instanceof ModelError) return err;
+  const expired = deadline.expired(emitted);
+  if (expired) return expired;
+  if (err instanceof Anthropic.APIConnectionError) return new ModelError(`anthropic connection: ${err.message}`, !emitted);
+  if (err instanceof Anthropic.APIError && err.status) {
+    return new ModelError(`anthropic ${err.status}: ${err.message}`, !emitted && isRetryableStatus(err.status), err.status);
   }
-  return new ModelError(`anthropic: ${(err as Error)?.message ?? String(err)}`, false);
+  return new ModelError(`anthropic: ${(err as Error)?.message ?? String(err)}`, !emitted);
 }
 
 const CACHEABLE = new Set(["text", "image", "tool_use", "tool_result"]);

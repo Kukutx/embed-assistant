@@ -23,6 +23,9 @@ export interface Strings {
   deleteConversation: string;
   errorGeneric: string;
   errorRateLimited: string;
+  errorBusy: string;
+  /** Shown in place of personal data the server masked ("[tax id]"). */
+  maskedData: string;
   errorBudget: string;
   errorNetwork: string;
   errorUnavailable: string;
@@ -86,6 +89,47 @@ export interface Strings {
   showMore: string;
   openOriginal: string;
   stillNeedHelp: string;
+  /** Speaker label of the visitor's messages ("Tu · 11:39"). */
+  you: string;
+  /** Header menu with new conversation and history. */
+  moreActions: string;
+  /** Handoff button after the request. */
+  handoffRequested: string;
+  /** Header subtitle while waiting for a person. */
+  handoffWaiting: string;
+  /** `{name}`: the person answering. */
+  handoffWith: string;
+  /** Start-screen section titles. */
+  faqTitle: string;
+  servicesTitle: string;
+  /** Text feedback: question, thanks, buttons. */
+  feedbackQuestion: string;
+  feedbackThanks: string;
+  yes: string;
+  no: string;
+  /** Hidden text on links that open in a new tab. */
+  newTab: string;
+  /** Privacy link in the footer. */
+  privacy: string;
+  /** Names of scrollable tables and code blocks in answers. */
+  tableLabel: string;
+  codeLabel: string;
+  /** Name of the bottom tab bar. */
+  tabsLabel: string;
+  /** Button that shows the footer notes on very small screens. */
+  notes: string;
+  /** Closes an error banner. */
+  dismiss: string;
+  errorConflict: string;
+  /** Before the start-screen links, after an error. */
+  errorAlternatives: string;
+  /** Attach button: files only, or images and files. */
+  attachDocument: string;
+  attachAny: string;
+  /** `{types}`: "PDF, DOCX, …". */
+  attachTypes: string;
+  /** `{size}`: "10 MB". */
+  attachLimit: string;
 }
 
 const en: Strings = {
@@ -111,6 +155,8 @@ const en: Strings = {
   deleteConversation: "Delete conversation",
   errorGeneric: "Something went wrong. Please try again.",
   errorRateLimited: "You're sending messages too quickly. Please wait a moment.",
+  errorBusy: "The assistant is very busy right now. Please try again in a few seconds.",
+  maskedData: "hidden",
   errorBudget: "The assistant is unavailable right now. Please try again later.",
   errorNetwork: "Connection problem. Check your network and try again.",
   errorUnavailable: "The assistant is not available on this page.",
@@ -168,6 +214,30 @@ const en: Strings = {
   showMore: "Show more",
   openOriginal: "Open the original page",
   stillNeedHelp: "Still need help?",
+  you: "You",
+  moreActions: "More actions",
+  handoffRequested: "Request sent",
+  handoffWaiting: "Waiting for an operator",
+  handoffWith: "You're talking to {name}",
+  faqTitle: "Frequently asked questions",
+  servicesTitle: "Online services",
+  feedbackQuestion: "Was this answer helpful?",
+  feedbackThanks: "Thanks for your feedback.",
+  yes: "Yes",
+  no: "No",
+  newTab: "(opens in a new tab)",
+  privacy: "Privacy notice",
+  tableLabel: "Table",
+  codeLabel: "Code",
+  tabsLabel: "Sections",
+  notes: "Notes",
+  dismiss: "Dismiss",
+  errorConflict: "This conversation is in use, perhaps in another tab. Please try again in a moment.",
+  errorAlternatives: "In the meantime, you can visit:",
+  attachDocument: "Attach a file",
+  attachAny: "Attach images or files",
+  attachTypes: "Accepted formats: {types}.",
+  attachLimit: "Maximum size per file: {size}.",
 };
 
 const zh: Strings = {
@@ -180,7 +250,7 @@ const zh: Strings = {
   send: "发送",
   stop: "停止生成",
   sources: "来源",
-  verified: "团队核定",
+  verified: "工作人员已核实",
   copy: "复制",
   copied: "已复制",
   helpful: "有帮助",
@@ -188,11 +258,13 @@ const zh: Strings = {
   thanks: "感谢你的反馈",
   retry: "重试",
   thinking: "思考中…",
-  searching: "正在查找资料…",
+  searching: "正在查找相关内容…",
   noConversations: "还没有对话。",
   deleteConversation: "删除对话",
   errorGeneric: "出了点问题，请重试。",
   errorRateLimited: "发送太频繁了，请稍等片刻。",
+  errorBusy: "助手现在比较繁忙，请过几秒再试。",
+  maskedData: "已隐藏",
   errorBudget: "助手暂时不可用，请稍后再试。",
   errorNetwork: "网络连接有问题，请检查网络后重试。",
   errorUnavailable: "此页面无法使用该助手。",
@@ -202,7 +274,7 @@ const zh: Strings = {
   collapse: "收起",
   answerReady: "回答已生成",
   poweredBy: "AI 助手",
-  talkToHuman: "联系人工客服",
+  talkToHuman: "联系工作人员",
   approvalNeeded: "允许执行此操作吗？",
   allow: "允许",
   deny: "不允许",
@@ -210,12 +282,12 @@ const zh: Strings = {
   approved: "已允许",
   related: "相关问题",
   working: "处理中…",
-  handoffFailed: "无法联系团队，请重试。",
+  handoffFailed: "无法联系工作人员，请重试。",
   agentJoined: "{name} 已加入对话",
   backToAssistant: "已切换回 AI 助手",
   messagePerson: "给 {name} 发消息…",
   memoryUpdated: "已更新记忆",
-  stepSearch: "正在查找资料库",
+  stepSearch: "正在检索知识库",
   stepHandoff: "正在联系工作人员",
   stepPlaybook: "正在查看操作指南",
   memoryTitle: "我记住的内容",
@@ -250,78 +322,104 @@ const zh: Strings = {
   showMore: "显示更多",
   openOriginal: "打开原网页",
   stillNeedHelp: "还需要帮助？",
+  you: "你",
+  moreActions: "更多操作",
+  handoffRequested: "已发送请求",
+  handoffWaiting: "正在等待工作人员",
+  handoffWith: "{name} 正在为你服务",
+  faqTitle: "常见问题",
+  servicesTitle: "在线服务",
+  feedbackQuestion: "这个回答有帮助吗？",
+  feedbackThanks: "感谢你的评价。",
+  yes: "有",
+  no: "没有",
+  newTab: "（在新标签页中打开）",
+  privacy: "隐私声明",
+  tableLabel: "表格",
+  codeLabel: "代码",
+  tabsLabel: "版块",
+  notes: "注意事项",
+  dismiss: "关闭提示",
+  errorConflict: "此对话正在使用中，可能是在另一个标签页里。请稍后再试。",
+  errorAlternatives: "你也可以先查看：",
+  attachDocument: "添加文件",
+  attachAny: "添加图片或文件",
+  attachTypes: "支持的格式：{types}。",
+  attachLimit: "单个文件最大 {size}。",
 };
 
 const it: Strings = {
   openChat: "Apri la chat",
   closeChat: "Chiudi la chat",
-  newChat: "Nuova chat",
+  newChat: "Nuova conversazione",
   history: "Conversazioni",
   back: "Indietro",
-  placeholder: "Fai una domanda…",
+  placeholder: "Scrivi la tua domanda…",
   send: "Invia",
-  stop: "Interrompi",
+  stop: "Interrompi la risposta",
   sources: "Fonti",
-  verified: "Verificata dal team",
+  verified: "Verificata dalla redazione",
   copy: "Copia",
   copied: "Copiato",
   helpful: "Utile",
   notHelpful: "Non utile",
-  thanks: "Grazie per il feedback",
+  thanks: "Grazie per la valutazione.",
   retry: "Riprova",
-  thinking: "Sto pensando…",
-  searching: "Sto cercando…",
-  noConversations: "Ancora nessuna conversazione.",
-  deleteConversation: "Elimina conversazione",
-  errorGeneric: "Qualcosa è andato storto. Riprova.",
-  errorRateLimited: "Stai inviando messaggi troppo velocemente. Attendi un momento.",
-  errorBudget: "L'assistente non è disponibile ora. Riprova più tardi.",
-  errorNetwork: "Problema di connessione. Controlla la rete e riprova.",
-  errorUnavailable: "L'assistente non è disponibile su questa pagina.",
-  stopped: "Interrotto.",
+  thinking: "Preparo la risposta…",
+  searching: "Cerco nelle fonti…",
+  noConversations: "Non hai ancora conversazioni.",
+  deleteConversation: "Elimina la conversazione",
+  errorGeneric: "Si è verificato un errore. Riprova.",
+  errorRateLimited: "Hai inviato troppi messaggi in poco tempo. Attendi qualche secondo e riprova.",
+  errorBusy: "In questo momento l'assistente è molto richiesto. Riprova tra qualche secondo.",
+  maskedData: "dato oscurato",
+  errorBudget: "Al momento l'assistente non è disponibile. Riprova più tardi.",
+  errorNetwork: "Problema di rete. Verifica la connessione a internet e riprova.",
+  errorUnavailable: "L'assistente non è disponibile in questa pagina.",
+  stopped: "Risposta interrotta.",
   untitled: "Nuova conversazione",
   expand: "Espandi",
   collapse: "Riduci",
   answerReady: "Risposta pronta",
-  poweredBy: "Assistente IA",
-  talkToHuman: "Parla con una persona",
-  approvalNeeded: "Consentire questa azione?",
+  poweredBy: "Assistente virtuale",
+  talkToHuman: "Parla con un operatore",
+  approvalNeeded: "Vuoi consentire questa operazione?",
   allow: "Consenti",
   deny: "Non consentire",
   declined: "Non consentita",
   approved: "Consentita",
   related: "Domande correlate",
-  working: "In corso…",
-  handoffFailed: "Impossibile contattare il team. Riprova.",
-  agentJoined: "{name} si è unito alla conversazione",
-  backToAssistant: "Stai di nuovo parlando con l'assistente",
+  working: "Operazione in corso…",
+  handoffFailed: "Non è stato possibile contattare un operatore. Riprova.",
+  agentJoined: "Ti risponde {name}",
+  backToAssistant: "Ora ti risponde di nuovo l'assistente virtuale",
   messagePerson: "Scrivi a {name}…",
   memoryUpdated: "Memoria aggiornata",
-  stepSearch: "Ricerca nella base di conoscenza",
-  stepHandoff: "Contatto con l'assistenza",
+  stepSearch: "Ricerca nelle informazioni del sito",
+  stepHandoff: "Contatto con un operatore",
   stepPlaybook: "Consultazione della procedura",
   memoryTitle: "Cosa ricordo",
-  memoryHint: "Cose che mi hai detto e che ricordo tra una conversazione e l'altra. Elimina ciò che non vuoi che ricordi.",
+  memoryHint: "Informazioni che mi hai dato e che ricordo nelle conversazioni successive. Elimina quelle che non vuoi che ricordi.",
   memoryEmpty: "Non ricordo ancora nulla.",
   forget: "Dimentica",
   forgetAll: "Dimentica tutto",
-  voiceStart: "Fai la domanda a voce",
-  voiceStop: "Smetti di ascoltare",
+  voiceStart: "Detta la domanda",
+  voiceStop: "Interrompi la dettatura",
   listening: "Ti ascolto…",
   attachImage: "Allega un'immagine",
-  removeImage: "Rimuovi immagine",
+  removeImage: "Rimuovi l'immagine",
   attachedImage: "Immagine allegata",
   imageQuestion: "Puoi aiutarmi con questa immagine?",
-  imageUnsupported: "Questo file non può essere allegato. Usa un'immagine PNG, JPEG, GIF o WebP.",
+  imageUnsupported: "Non è possibile allegare questo file. Usa un'immagine PNG, JPEG, GIF o WebP.",
   tooManyImages: "Puoi allegare fino a {n} immagini per domanda.",
-  attachFile: "Aggiungi foto e file",
-  removeFile: "Rimuovi file",
+  attachFile: "Allega foto e file",
+  removeFile: "Rimuovi il file",
   fileQuestion: "Puoi aiutarmi con questo file?",
-  fileUnsupported: "Questo tipo di file non si può allegare qui.",
+  fileUnsupported: "Non è possibile allegare questo tipo di file.",
   fileTooLarge: "Il file supera i 10 MB.",
   tooManyFiles: "Puoi allegare fino a {n} file per domanda.",
-  tabHome: "Home",
-  tabMessages: "Messaggi",
+  tabHome: "Inizio",
+  tabMessages: "Conversazioni",
   tabHelp: "Aiuto",
   searchHelp: "Cerca nella guida",
   askQuestion: "Fai una domanda",
@@ -329,9 +427,33 @@ const it: Strings = {
   articleCount: "{n} articoli",
   oneArticle: "1 articolo",
   noArticles: "Nessun articolo trovato.",
-  showMore: "Mostra altri",
+  showMore: "Mostra altri articoli",
   openOriginal: "Apri la pagina originale",
-  stillNeedHelp: "Serve ancora aiuto?",
+  stillNeedHelp: "Hai ancora bisogno di aiuto?",
+  you: "Tu",
+  moreActions: "Altre azioni",
+  handoffRequested: "Richiesta inviata",
+  handoffWaiting: "In attesa di un operatore",
+  handoffWith: "Ti risponde {name}",
+  faqTitle: "Domande frequenti",
+  servicesTitle: "Servizi online",
+  feedbackQuestion: "La risposta è stata utile?",
+  feedbackThanks: "Grazie per la valutazione.",
+  yes: "Sì",
+  no: "No",
+  newTab: "(si apre in una nuova scheda)",
+  privacy: "Informativa privacy",
+  tableLabel: "Tabella",
+  codeLabel: "Codice",
+  tabsLabel: "Sezioni",
+  notes: "Avvertenze",
+  dismiss: "Chiudi l'avviso",
+  errorConflict: "La conversazione è già in uso, forse in un'altra scheda. Riprova tra qualche istante.",
+  errorAlternatives: "Nel frattempo puoi consultare:",
+  attachDocument: "Allega un file",
+  attachAny: "Allega immagini o file",
+  attachTypes: "Formati accettati: {types}.",
+  attachLimit: "Dimensione massima per file: {size}.",
 };
 
 const es: Strings = {
@@ -357,6 +479,8 @@ const es: Strings = {
   deleteConversation: "Eliminar conversación",
   errorGeneric: "Algo salió mal. Inténtalo de nuevo.",
   errorRateLimited: "Estás enviando mensajes demasiado rápido. Espera un momento.",
+  errorBusy: "El asistente está muy ocupado en este momento. Inténtalo de nuevo en unos segundos.",
+  maskedData: "dato oculto",
   errorBudget: "El asistente no está disponible ahora. Inténtalo más tarde.",
   errorNetwork: "Problema de conexión. Revisa tu red e inténtalo de nuevo.",
   errorUnavailable: "El asistente no está disponible en esta página.",
@@ -414,6 +538,30 @@ const es: Strings = {
   showMore: "Mostrar más",
   openOriginal: "Abrir la página original",
   stillNeedHelp: "¿Sigues necesitando ayuda?",
+  you: "Tú",
+  moreActions: "Más acciones",
+  handoffRequested: "Solicitud enviada",
+  handoffWaiting: "Esperando a un operador",
+  handoffWith: "Te atiende {name}",
+  faqTitle: "Preguntas frecuentes",
+  servicesTitle: "Servicios en línea",
+  feedbackQuestion: "¿Te ha sido útil la respuesta?",
+  feedbackThanks: "Gracias por tu valoración.",
+  yes: "Sí",
+  no: "No",
+  newTab: "(se abre en una pestaña nueva)",
+  privacy: "Política de privacidad",
+  tableLabel: "Tabla",
+  codeLabel: "Código",
+  tabsLabel: "Secciones",
+  notes: "Avisos",
+  dismiss: "Cerrar el aviso",
+  errorConflict: "Esta conversación ya está en uso, quizá en otra pestaña. Inténtalo de nuevo en unos instantes.",
+  errorAlternatives: "Mientras tanto, puedes consultar:",
+  attachDocument: "Adjuntar un archivo",
+  attachAny: "Adjuntar imágenes o archivos",
+  attachTypes: "Formatos aceptados: {types}.",
+  attachLimit: "Tamaño máximo por archivo: {size}.",
 };
 
 const fr: Strings = {
@@ -439,6 +587,8 @@ const fr: Strings = {
   deleteConversation: "Supprimer la conversation",
   errorGeneric: "Une erreur s'est produite. Veuillez réessayer.",
   errorRateLimited: "Vous envoyez des messages trop vite. Patientez un instant.",
+  errorBusy: "L'assistant est très sollicité en ce moment. Réessayez dans quelques secondes.",
+  maskedData: "donnée masquée",
   errorBudget: "L'assistant est indisponible pour le moment. Réessayez plus tard.",
   errorNetwork: "Problème de connexion. Vérifiez votre réseau et réessayez.",
   errorUnavailable: "L'assistant n'est pas disponible sur cette page.",
@@ -496,6 +646,30 @@ const fr: Strings = {
   showMore: "Afficher plus",
   openOriginal: "Ouvrir la page d’origine",
   stillNeedHelp: "Besoin d’aide supplémentaire ?",
+  you: "Vous",
+  moreActions: "Plus d’actions",
+  handoffRequested: "Demande envoyée",
+  handoffWaiting: "En attente d’un conseiller",
+  handoffWith: "{name} vous répond",
+  faqTitle: "Questions fréquentes",
+  servicesTitle: "Services en ligne",
+  feedbackQuestion: "Cette réponse vous a-t-elle été utile ?",
+  feedbackThanks: "Merci pour votre avis.",
+  yes: "Oui",
+  no: "Non",
+  newTab: "(s’ouvre dans un nouvel onglet)",
+  privacy: "Politique de confidentialité",
+  tableLabel: "Tableau",
+  codeLabel: "Code",
+  tabsLabel: "Sections",
+  notes: "Avertissements",
+  dismiss: "Fermer l’alerte",
+  errorConflict: "Cette conversation est déjà utilisée, peut-être dans un autre onglet. Réessayez dans un instant.",
+  errorAlternatives: "En attendant, vous pouvez consulter :",
+  attachDocument: "Joindre un fichier",
+  attachAny: "Joindre des images ou des fichiers",
+  attachTypes: "Formats acceptés : {types}.",
+  attachLimit: "Taille maximale par fichier : {size}.",
 };
 
 const de: Strings = {
@@ -521,6 +695,8 @@ const de: Strings = {
   deleteConversation: "Unterhaltung löschen",
   errorGeneric: "Etwas ist schiefgelaufen. Bitte erneut versuchen.",
   errorRateLimited: "Sie senden zu schnell. Bitte warten Sie kurz.",
+  errorBusy: "Der Assistent ist gerade stark ausgelastet. Bitte versuchen Sie es in ein paar Sekunden erneut.",
+  maskedData: "ausgeblendet",
   errorBudget: "Der Assistent ist gerade nicht verfügbar. Bitte später erneut versuchen.",
   errorNetwork: "Verbindungsproblem. Prüfen Sie Ihr Netzwerk und versuchen Sie es erneut.",
   errorUnavailable: "Der Assistent ist auf dieser Seite nicht verfügbar.",
@@ -578,6 +754,30 @@ const de: Strings = {
   showMore: "Mehr anzeigen",
   openOriginal: "Originalseite öffnen",
   stillNeedHelp: "Brauchst du noch Hilfe?",
+  you: "Sie",
+  moreActions: "Weitere Aktionen",
+  handoffRequested: "Anfrage gesendet",
+  handoffWaiting: "Warten auf das Team",
+  handoffWith: "{name} antwortet Ihnen",
+  faqTitle: "Häufige Fragen",
+  servicesTitle: "Online-Dienste",
+  feedbackQuestion: "War diese Antwort hilfreich?",
+  feedbackThanks: "Danke für Ihre Bewertung.",
+  yes: "Ja",
+  no: "Nein",
+  newTab: "(öffnet in einem neuen Tab)",
+  privacy: "Datenschutzhinweise",
+  tableLabel: "Tabelle",
+  codeLabel: "Code",
+  tabsLabel: "Bereiche",
+  notes: "Hinweise",
+  dismiss: "Hinweis schließen",
+  errorConflict: "Diese Unterhaltung wird gerade verwendet, vielleicht in einem anderen Tab. Bitte versuchen Sie es gleich noch einmal.",
+  errorAlternatives: "In der Zwischenzeit finden Sie hier weitere Informationen:",
+  attachDocument: "Datei anhängen",
+  attachAny: "Bilder oder Dateien anhängen",
+  attachTypes: "Erlaubte Formate: {types}.",
+  attachLimit: "Maximale Größe pro Datei: {size}.",
 };
 
 const ja: Strings = {
@@ -603,6 +803,8 @@ const ja: Strings = {
   deleteConversation: "会話を削除",
   errorGeneric: "問題が発生しました。もう一度お試しください。",
   errorRateLimited: "送信が速すぎます。少し待ってからお試しください。",
+  errorBusy: "現在アシスタントが混み合っています。数秒後にもう一度お試しください。",
+  maskedData: "非表示",
   errorBudget: "現在アシスタントは利用できません。後でもう一度お試しください。",
   errorNetwork: "接続に問題があります。ネットワークを確認してください。",
   errorUnavailable: "このページではアシスタントを利用できません。",
@@ -660,6 +862,30 @@ const ja: Strings = {
   showMore: "さらに表示",
   openOriginal: "元のページを開く",
   stillNeedHelp: "まだお困りですか？",
+  you: "あなた",
+  moreActions: "その他の操作",
+  handoffRequested: "リクエスト送信済み",
+  handoffWaiting: "担当者を待っています",
+  handoffWith: "{name} が対応しています",
+  faqTitle: "よくある質問",
+  servicesTitle: "オンラインサービス",
+  feedbackQuestion: "この回答は役に立ちましたか？",
+  feedbackThanks: "評価ありがとうございます。",
+  yes: "はい",
+  no: "いいえ",
+  newTab: "（新しいタブで開きます）",
+  privacy: "プライバシーポリシー",
+  tableLabel: "表",
+  codeLabel: "コード",
+  tabsLabel: "セクション",
+  notes: "注意事項",
+  dismiss: "通知を閉じる",
+  errorConflict: "この会話は別のタブなどで使用中です。しばらくしてからもう一度お試しください。",
+  errorAlternatives: "こちらもご覧ください：",
+  attachDocument: "ファイルを添付",
+  attachAny: "画像またはファイルを添付",
+  attachTypes: "対応形式：{types}。",
+  attachLimit: "1 ファイルあたり最大 {size}。",
 };
 
 const pt: Strings = {
@@ -685,6 +911,8 @@ const pt: Strings = {
   deleteConversation: "Excluir conversa",
   errorGeneric: "Algo deu errado. Tente novamente.",
   errorRateLimited: "Você está enviando mensagens rápido demais. Aguarde um momento.",
+  errorBusy: "O assistente está muito ocupado neste momento. Tente novamente daqui a alguns segundos.",
+  maskedData: "dado oculto",
   errorBudget: "O assistente não está disponível agora. Tente mais tarde.",
   errorNetwork: "Problema de conexão. Verifique sua rede e tente novamente.",
   errorUnavailable: "O assistente não está disponível nesta página.",
@@ -742,6 +970,30 @@ const pt: Strings = {
   showMore: "Mostrar mais",
   openOriginal: "Abrir a página original",
   stillNeedHelp: "Ainda precisa de ajuda?",
+  you: "Você",
+  moreActions: "Mais ações",
+  handoffRequested: "Solicitação enviada",
+  handoffWaiting: "Aguardando um atendente",
+  handoffWith: "{name} está atendendo você",
+  faqTitle: "Perguntas frequentes",
+  servicesTitle: "Serviços online",
+  feedbackQuestion: "Esta resposta foi útil?",
+  feedbackThanks: "Obrigado pela avaliação.",
+  yes: "Sim",
+  no: "Não",
+  newTab: "(abre em uma nova aba)",
+  privacy: "Aviso de privacidade",
+  tableLabel: "Tabela",
+  codeLabel: "Código",
+  tabsLabel: "Seções",
+  notes: "Avisos",
+  dismiss: "Fechar o aviso",
+  errorConflict: "Esta conversa já está em uso, talvez em outra aba. Tente novamente em instantes.",
+  errorAlternatives: "Enquanto isso, você pode consultar:",
+  attachDocument: "Anexar um arquivo",
+  attachAny: "Anexar imagens ou arquivos",
+  attachTypes: "Formatos aceitos: {types}.",
+  attachLimit: "Tamanho máximo por arquivo: {size}.",
 };
 
 const TABLE: Record<string, Strings> = { en, zh, it, es, fr, de, ja, pt };
@@ -755,5 +1007,3 @@ export function stringsFor(...candidates: (string | null | undefined)[]): { lang
   }
   return { lang: "en", t: en };
 }
-
-export const SUPPORTED_LOCALES = Object.keys(TABLE);

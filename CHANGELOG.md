@@ -2,6 +2,107 @@
 
 All notable changes are documented here. The project follows [Semantic Versioning](https://semver.org/); the `/v1` HTTP protocol is backward compatible across 1.x.
 
+## 1.0.41
+
+Hardening before production use: capacity limits, graceful shutdown, safer syncs of `api` sources, search that holds up with many tenants, and a startup check of the configuration. Read **Before you upgrade** first.
+
+### Before you upgrade
+
+- **Breaking: documents can be pushed to manual sources only.** `PUT /v1/admin/sources/{id}/documents` now answers 400 for every source type except `manual` (a crawled or `api` source would overwrite pushed documents on its next sync). Push to a `manual` source instead.
+- **`api` sources need `config:write`** (owners and admins) to create, change or test, since their headers are credentials; editors can still sync and delete them.
+- **Anonymous sessions without an `Origin` header are refused in production** (403 `origin_not_allowed`), so scripts cannot mint new visitors freely. Set `ANONYMOUS_SESSIONS_WITHOUT_ORIGIN=true` if you start anonymous sessions from a server; sessions with a user token are not affected.
+- **`TRUST_PROXY` reads `X-Forwarded-For` from the right**: the client address is the entry `TRUST_PROXY_HOPS` (default 1) from the right, so a forged header cannot dodge the limits. With a CDN in front of your load balancer, set `TRUST_PROXY_HOPS=2`.
+- **The server may refuse to start on a configuration that used to be silently ignored**: embeddings or a reranker set by halves (`EMBEDDINGS_BASE_URL` without `EMBEDDINGS_MODEL`, and the like), or a `models.json` that cannot be read, is not JSON, or has a wrong field. The message names the variable, file and field. See [startup check](docs/configuration.md#startup-check).
+- **Migrations 022 to 026** run on start, in one transaction. 022, 025 and 026 create indexes with a plain `CREATE INDEX`, which blocks writes to that table while it builds: on large `chunks`, `messages` or `documents` tables, create them by hand first with `CREATE INDEX CONCURRENTLY` under the same names, or upgrade in a quiet hour. 024 also resets the rate-limit counters.
+- **pgvector 0.8 or later** is recommended: older versions cannot keep scanning the vector index past other tenants' passages, and the server warns at start.
+
+### Behaviour changes
+
+- **A used-up daily token budget gives extractive answers** (quotes from the sources, no tokens) until the next UTC day, instead of 429 `budget_exceeded`. Counted in `ea_budget_extractive_runs_total`.
+- **Page addresses are stored without their query string or fragment**, for storage and for the model (they often carry record ids or tokens); migration 024 cleans the stored ones.
+- **Capacity limits per process**: answers generated at once (`MAX_CONCURRENT_RUNS`) with a bounded queue (`RUN_QUEUE_MAX`), answers in progress per IP, open event streams per visitor and per IP, uploads per IP per hour, bytes per visitor per day and, optionally, per tenant. Past them a request gets 429 with `Retry-After`. These limits, the circuit breaker and `maxConcurrent` are counted per process: with N replicas, divide them by N.
+- **Per-IP limits group IPv6 addresses by /64** (one subscriber holds a whole /64) and treat IPv4-mapped addresses as IPv4; logs and the audit log keep the full address.
+- **Graceful shutdown**: on SIGTERM `/readyz` fails and new questions get 503; answers in progress get `SHUTDOWN_GRACE_MS`, then end with `run.failed` `executor_lost`. Answers of a crashed instance are ended by the others (`RUN_REAPER_*`). `docker-compose.yml` sets `stop_grace_period: 60s`.
+- **Model calls**: a deployment that sends no first token in time fails over to the next one; one that fails several times in a row is skipped for a cool-down; `maxConcurrent` caps calls per deployment. The Ollama deployment from `OLLAMA_*` now waits as long as `OLLAMA_TIMEOUT_MS` for its first token unless `MODEL_FIRST_TOKEN_TIMEOUT_MS` is set, since a CPU-only server queues parallel requests. For local models, set `maxConcurrent` in `models.json` ([configuration](docs/configuration.md#modelsjson)).
+- **`api` sources guard the stored documents** against an API that changed: an item whose body fields are all empty keeps its stored copy and counts as failed (no more documents reduced to their title); when most items have no text (a renamed field) the sync fails and writes nothing; when a complete sync returns less than half the items of the last good one, nothing is removed; an empty list fails the sync. The source's `lastError` says which field or count, and *Test* shows the same error ([knowledge](docs/knowledge.md#when-the-api-changes-under-you)).
+- **Questions about "the latest" items** (*ultime notizie*, *latest news*, *最新*… in the supported languages) also get the 6 most recently published documents the visitor may read, alternating with the best matches. Other questions are searched as before.
+- **Vector search with many tenants**: each search raises `hnsw.ef_search` and, with pgvector 0.8+, scans iteratively, so a tenant among many no longer gets fewer (or no) vector results. The vector index for a new embedding dimension is built in the background with `CREATE INDEX CONCURRENTLY` (writes to `chunks` go on), and an index left INVALID by an interrupted build is rebuilt.
+- **Text the server writes itself follows the run's language**: the extractive introduction, refusals, failure messages, the default guardrail and handoff texts and the handoff summary. `run.failed` has a stable `code` (`model_error`, `timeout`, `internal_error`, `executor_lost`).
+- **Behind a proxy without `TRUST_PROXY`**, the server now warns every 10 minutes in production while requests come from private or loopback addresses (all visitors would share the proxy's per-IP limits) and counts them in `ea_private_peer_requests_total`.
+- **SSRF**: IPv4-in-IPv6 (`::/96`, 6to4, Teredo) addresses are blocked, cloud metadata addresses are refused even when private networks are allowed, errors no longer show the resolved address, and request headers are dropped on a redirect to another origin.
+- **Personal-data masking** also covers Italian tax codes and VAT numbers, and leaves dates, opening hours and amounts alone. Rate-limit counters are keyed by an HMAC, never by plain IP address.
+- **Streaming costs about a quarter of the database queries**:
+  - text goes out every 150 ms or 400 characters, the first words at once;
+  - each event is stored and announced in one statement and travels inside the notification, so streams read the table only to start or resume;
+  - measured: 44 queries per streamed answer instead of about 165.
+- **Answers being produced on a stopped or crashed instance end within about 15 s** (`RUN_REAPER_STALE_MS`, before 30–45 s), and a stream whose run ended without a final event closes with `executor_lost` instead of waiting.
+- **Text deltas are deleted an hour after a run ends**; the answer itself stays in the conversation, and the inspector keeps the count.
+- **A full queue answers 429 `busy`**, no longer `rate_limited`, so the widget doesn't tell a visitor who asked once that they sent too many messages.
+- **Every run records where its time went** (`runs.timings`: queue, rewrite, search, rerank, first token, total, failovers, why the extractive mode answered), shown in the run inspector API. One `run ended` log line per run carries the request id, tenant, status, failure code and timings.
+- **Maintenance runs on one replica at a time** (advisory locks): the sync scheduler, the embedding backfill, retention and the other cleanups no longer run twice with several replicas.
+- **Sources carry how far their date is from today** (`published_when="320 days ago"`, `"in 12 days"`), so small models no longer present past events as upcoming.
+- **Evaluations**: cases answered at once and the time limit of one case are configurable (`EVAL_CONCURRENCY`, `EVAL_CASE_TIMEOUT_MS`); a case that runs out of time records an error that names the limit.
+- **The next question can be asked as soon as an answer is complete**. Before, the send button stayed a Stop button while the server wrote the follow-up questions (3–6 s with a local model), so a quick visitor's question was ignored or stopped the answer. Now:
+  - a question asked in that time shows at once and is sent when the previous run ends;
+  - the widget's `message` event and the screen-reader announcement come with the complete text, not after the follow-up questions;
+  - a Stop pressed before the run was created also stops it on the server, so the next question isn't refused with 409.
+
+### New settings
+
+| Variable | Default |
+| --- | --- |
+| `TRUST_PROXY_HOPS` | `1` |
+| `OPENAI_TIMEOUT_MS`, `OLLAMA_TIMEOUT_MS`, `ANTHROPIC_TIMEOUT_MS` | `120000` |
+| `MODEL_FIRST_TOKEN_TIMEOUT_MS` | `60000` (Ollama: `OLLAMA_TIMEOUT_MS`) |
+| `MODEL_CIRCUIT_FAILURES` / `MODEL_CIRCUIT_COOLDOWN_MS` | `3` / `30000` |
+| `GUARDRAIL_TIMEOUT_MS`, `QUERY_REWRITE_TIMEOUT_MS`, `SUGGESTIONS_TIMEOUT_MS`, `HANDOFF_SUMMARY_TIMEOUT_MS` | `5000`, `4000`, `6000`, `8000` |
+| `MAX_CONCURRENT_RUNS` / `RUN_QUEUE_MAX` / `MAX_ACTIVE_RUNS_PER_IP` | `100` / `100` / `10` |
+| `MAX_STREAMS_PER_SUBJECT` / `MAX_STREAMS_PER_IP` | `8` / `200` |
+| `ANONYMOUS_SESSIONS_WITHOUT_ORIGIN` | unset (allowed only outside production) |
+| `UPLOADS_PER_HOUR_IP` / `UPLOAD_BYTES_PER_DAY_SUBJECT` / `UPLOAD_STORAGE_PER_TENANT` | `60` / `52428800` / `0` (no cap) |
+| `RETRIEVAL_MIN_SIMILARITY` | `0` (off) |
+| `RETRIEVAL_HNSW_EF_SEARCH` / `RETRIEVAL_HNSW_ITERATIVE_SCAN` | `100` / `relaxed_order` |
+| `API_SOURCE_PAGE_DELAY_MS` | `250` |
+| `SHUTDOWN_GRACE_MS` | `25000` |
+| `RUN_REAPER_STALE_MS` / `RUN_REAPER_INTERVAL_MS` | `12000` / `5000` |
+| `EVAL_CONCURRENCY` / `EVAL_CASE_TIMEOUT_MS` | `4` / `90000` |
+
+`models.json` deployments accept `timeoutMs` (Anthropic too), `firstTokenTimeoutMs` and `maxConcurrent`. See [configuration](docs/configuration.md), which now also has a table of [where each setting lives](docs/configuration.md#where-each-setting-lives) (server, tenant, assistant, widget, page) and which one wins.
+
+### Migrations
+
+- `022_chunk_document_index`: index on `chunks(document_id)`, used when a document's chunks are replaced or deleted.
+- `023_api_sources`: the `api` source type, with its settings (`config`) and encrypted request headers.
+- `024_hardening`: `sync_state` for `api` sources (validators and the item count of the last good sync), rate-limit counters reset, query strings removed from stored page addresses, index for attachment storage per tenant.
+- `025_runs_performance`: per-run timings, compacted streaming events, an index for the reaper, and indexes on messages for insights and the overview.
+- `026_documents_published`: index on `documents(tenant_id, published_at)` for questions about the latest items.
+
+### Widget and console
+
+- **Design presets**: `default`, `institutional` (public administration, Bootstrap Italia look: the site's brand colour and font, square corners, solid header, list suggestions, boxed answers), `minimal`, `rounded`. Presets are data (design tokens plus variants); see [theming](docs/theming.md).
+- **New widget settings** (console and API): z-index, offsets, subtitle, intro text, start-screen headings, a privacy-notice link, link icons, answer rating as icons or as text ("Was this answer helpful? Yes / No"), a name-and-time line on messages, and conversation storage per tab (`session`) for shared computers.
+- **Accessibility**:
+  - one accessible name for the launcher, in the page's language;
+  - speaker labels for screen readers;
+  - tables and code blocks reachable by keyboard;
+  - full screen at 200% zoom and a compact header at 400%;
+  - the phone's Back button closes the chat;
+  - colour-independent pressed states;
+  - contrast-safe accent and link colours, and a two-tone focus ring.
+- **Masked personal data reads in the visitor's language**: the server's markers (`[tax id]`, `[email]`…) show as "[dato oscurato]", "[hidden]" and so on, in the visitor's message, the answer and the screen-reader announcement. The stored text keeps the markers.
+- **Links**: relative links resolve against the page; same-site links open in the same tab, other sites in a new one with an icon. A link whose text names another address shows the real one.
+- **Robust on hostile pages**: the global config is read only from a plain object (no DOM clobbering), page CSS cannot leak into the widget, keys typed in the chat don't trigger page shortcuts, and the whole widget is hidden in print.
+- **Console**: complete Italian and Chinese texts with consistent terms, the new widget settings (saving keeps fields the form doesn't show), help text visible instead of in tooltips, advanced assistant options collapsed, and a "Comune – servizi al cittadino" template (institutional style, Italian instructions, handoff, masking and prompt-injection check on).
+- **PHP helper** to embed the widget from PHP pages: [examples/php](examples/php/).
+
+### Also
+
+- **Release workflow** refuses to publish a version that is already released, a tag that doesn't match `package.json`, a manual run off `main`, or a commit whose CI has not passed.
+- New metrics: `ea_model_circuit_open_total`, `ea_budget_extractive_runs_total`, `ea_rejected_total{reason}`, `ea_queued_runs`, `ea_private_peer_requests_total`.
+- New API: `POST /v1/admin/sources/test-api`; `GET` and `DELETE /v1/admin/sources/{id}/documents?externalId=`; documents carry their `externalId`.
+- The widget gains presets (`data-preset`), `data-accent-color="auto"`, `data-z-index`, `data-offset-x` / `data-offset-y`, `data-storage` and `data-nonce`, a command queue, and styles that work under a strict CSP ([theming](docs/theming.md), [security](docs/security.md)). The loader is about 7 KB gzipped.
+- Removed unused exports: `API_PREFIX` and `RunEventOf` (protocol package), `SUPPORTED_LOCALES` and `CSS_PREFIX` (widget sources), `isObviouslyPrivateUrl` and `JsonRpcError` (server).
+
 ## 1.0.40
 
 - **Draft a reply with AI in the inbox**: next to *Send*, *Draft with AI* writes a reply to the visitor's latest message from the whole conversation (including what the team already wrote) and the knowledge the assistant answers from, in the visitor's language and the assistant's tone. It goes into the reply box for the person to read, edit and send; nothing is sent, stored or taken over. Where the knowledge does not settle something, the draft leaves a placeholder such as `[check: delivery date]`, and the console lists the documents it used. Knowledge is searched with the visitor's access (public, plus `users` for a signed-in visitor). Over the API: `POST /v1/admin/conversations/{id}/draft` (permission to reply; 409 when no language model serves the assistant).

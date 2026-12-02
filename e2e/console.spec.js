@@ -123,7 +123,7 @@ test("sets up an assistant and its widget in one step", async ({ page, context }
   await expect(dialog).toContainText("Your assistant is ready.");
   await expect(dialog.locator("pre")).toContainText("<script");
   const [demo] = await Promise.all([context.waitForEvent("page"), dialog.getByRole("link", { name: "Try it on a sample page" }).click()]);
-  await expect(demo.getByRole("button", { name: "Open chat" })).toBeVisible();
+  await expect(demo.getByRole("button", { name: "Virtual assistant" })).toBeVisible();
   await demo.close();
   await dialog.getByRole("button", { name: "Close" }).first().click();
   await expect(page.locator("main")).toContainText("Quick setup e2e");

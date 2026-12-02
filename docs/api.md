@@ -29,7 +29,7 @@ data: {"seq":4,"runId":"run_…","type":"message.delta","ts":"…","data":{"mess
 | `handoff.requested` | `{ message, url }` |
 | `message.suggestions` | `{ messageId, suggestions }` (follow-up questions) |
 | `run.completed` | `{ usage }` |
-| `run.failed` | `{ code, message }` (message is safe to show) |
+| `run.failed` | `{ code, message }`: `code` is stable (`model_error`, `timeout`, `internal_error`, `executor_lost`; more may be added), `message` is safe to show and written in the answer's language |
 | `run.cancelled` | `{}` |
 
 Reconnect with `Last-Event-ID: <seq>` (or `?after=<seq>`) to continue exactly where you left off. Events are stored, so any server instance can serve the stream. Clients must ignore unknown event types and fields.
@@ -70,7 +70,7 @@ Rules:
 
 - One active run per conversation (`409 conflict` otherwise).
 - Repeating an `idempotencyKey` returns the original run instead of asking twice.
-- Errors: `{ "error": { "code", "message", "requestId", "details?" } }`. `429` responses carry `Retry-After`.
+- Errors: `{ "error": { "code", "message", "requestId", "details?" } }`. `429` responses carry `Retry-After`. `POST /runs` also answers `429 busy` with `Retry-After` when the server is at capacity (answers in progress per process or per IP; not the visitor's doing, unlike `rate_limited`) and `503 model_unavailable` with `Retry-After` while the instance shuts down; past a widget's daily token budget it still answers, in the extractive mode. Anonymous `POST /v1/sessions` needs an `Origin` header in production (see `ANONYMOUS_SESSIONS_WITHOUT_ORIGIN`).
 - Every response carries `x-request-id` (send your own, up to 64 characters of `[A-Za-z0-9_.-]`, to correlate with your logs). Requests may carry a W3C `traceparent`; with tracing on, the server continues that trace.
 
 ## Admin API
@@ -85,6 +85,8 @@ Rules:
 | `/v1/admin/assistant-templates?locale=en\|it\|zh` | Starting points for common uses (customer support, online store, developer docs, IT helpdesk, HR, public services, education): instructions, texts, style, handoff and blocked topics to send to `POST /v1/admin/assistants` |
 | `/v1/admin/assistants/{id}/versions` (+ `/{version}`, `/{version}/restore`) | Version history: every saved configuration, who saved it, the change note and which fields changed; restore saves an old configuration as a new version |
 | `/v1/admin/sources` (+ `PATCH`, `/sync`, `/documents`, `/files` multipart upload) | Knowledge |
+| `/v1/admin/sources/{id}/documents` (`GET ?externalId=`, `PUT`, `DELETE ?externalId=`, `/{docId}` `DELETE`) | Documents of a source. Each one carries its `externalId` (the one you pushed; otherwise its URL or title, `file:<name>` for uploads), so a CMS or script can find and remove its own documents without keeping our ids. `PUT` and file uploads only go to `manual` sources: crawled sources would drop them on the next sync |
+| `/v1/admin/sources/test-api` (`POST { url, config, sourceId? }`) | Reads the first page of a JSON API with the settings of an `api` source and returns the first 3 documents it would store, without saving ([knowledge.md](knowledge.md#api-sources-json)) |
 | `/v1/admin/sources/{id}/answers` (`GET`, `PUT`, `/{answerId}` `DELETE`, `/import`) | Verified answers of an `answers` source: question (first line; further lines are other wordings) and answer. `PUT` with `id` replaces one; `/import` takes up to 1000 pairs and replaces answers whose first question line matches. Citations from them carry `verified: true` |
 | `/v1/admin/actions` (+ `/test`) | HTTP tools |
 | `/v1/admin/playbooks` | Procedures the assistant follows ([tools.md](tools.md#playbooks)) |

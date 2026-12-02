@@ -20,6 +20,19 @@ import type {
 } from "@embed-assistant/protocol";
 import type { UserTokenProvider } from "./shared.js";
 
+/** Waits `ms`, or less if `signal` aborts. */
+function pause(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((r) => {
+    const done = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", done);
+      r();
+    };
+    const timer = setTimeout(done, ms);
+    signal.addEventListener("abort", done, { once: true });
+  });
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -36,9 +49,12 @@ export class ApiError extends Error {
 
 const TERMINAL = new Set(["run.completed", "run.failed", "run.cancelled"]);
 
-function storage(): Storage | null {
+export type StorageKind = "local" | "session";
+
+/** localStorage or sessionStorage, or null where the browser blocks it (then state lives in memory only). */
+function storage(kind: StorageKind): Storage | null {
   try {
-    const s = window.localStorage;
+    const s = kind === "session" ? window.sessionStorage : window.localStorage;
     s.getItem("x");
     return s;
   } catch {
@@ -57,13 +73,51 @@ export class Client {
   private session: Session | null = null;
   private sessionPromise: Promise<Session> | null = null;
   private tokenProvider: UserTokenProvider | null = null;
-  private readonly store = storage();
+  private kind: StorageKind = "local";
+  private store = storage("local");
 
+  /**
+   * `storage`: where the anonymous id, the session and the conversation are kept, when the page chose it
+   * (data-storage). Without it the widget setting applies once config() has loaded it; until then, local.
+   */
   constructor(
     readonly base: string,
     readonly widgetId: string,
     private locale: string | undefined,
-  ) {}
+    private readonly storageOption?: StorageKind,
+  ) {
+    if (storageOption) this.setStorage(storageOption);
+  }
+
+  /** Where state is kept now. */
+  get storageKind(): StorageKind {
+    return this.kind;
+  }
+
+  /**
+   * Keep state in local or session storage (sessionStorage: forgotten when the tab closes, for shared PCs).
+   * Moving to session storage deletes what this widget kept in localStorage, so the next person on the
+   * same browser does not continue that conversation. Returns true when the storage changed: read it again.
+   */
+  setStorage(kind: StorageKind): boolean {
+    if (kind === this.kind) return false;
+    if (kind === "session") {
+      try {
+        const local = window.localStorage;
+        const prefix = this.key("");
+        for (let i = local.length - 1; i >= 0; i--) {
+          const k = local.key(i);
+          if (k?.startsWith(prefix)) local.removeItem(k);
+        }
+      } catch {
+        /* storage blocked: nothing to delete */
+      }
+    }
+    this.kind = kind;
+    this.store = storage(kind);
+    if (!this.tokenProvider) this.session = null;
+    return true;
+  }
 
   /** Per-browser key namespace for this widget. */
   key(name: string): string {
@@ -105,8 +159,11 @@ export class Client {
     return this.session?.subject.kind ?? null;
   }
 
+  /** The widget's public settings; also applies its storage setting unless the page chose one (see setStorage). */
   async config(): Promise<PublicWidgetConfig> {
-    return this.request<PublicWidgetConfig>("GET", `/v1/widgets/${encodeURIComponent(this.widgetId)}/config`, undefined, false);
+    const cfg = await this.request<PublicWidgetConfig>("GET", `/v1/widgets/${encodeURIComponent(this.widgetId)}/config`, undefined, false);
+    if (!this.storageOption) this.setStorage(cfg.features?.storage === "session" ? "session" : "local");
+    return cfg;
   }
 
   private fresh(s: Session | null): s is Session {
@@ -241,9 +298,6 @@ export class Client {
     const q = name ? `?name=${encodeURIComponent(name.slice(0, 200))}` : "";
     return this.request("POST", `/v1/conversations/${encodeURIComponent(conversationId)}/attachments${q}`, file);
   }
-  deleteAttachment(conversationId: string, id: string): Promise<void> {
-    return this.request("DELETE", `/v1/conversations/${encodeURIComponent(conversationId)}/attachments/${encodeURIComponent(id)}`);
-  }
   /** The image or file bytes (sent with the session token, so they cannot be loaded with a plain <img src> or link). */
   attachmentBlob(conversationId: string, id: string): Promise<Blob> {
     return this.request("GET", `/v1/conversations/${encodeURIComponent(conversationId)}/attachments/${encodeURIComponent(id)}`, undefined, true, false, "blob");
@@ -317,7 +371,7 @@ export class Client {
         if (signal.aborted) return;
         if (err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 401 && err.status !== 429) throw err;
         if (++attempt > 6) throw err instanceof ApiError ? err : new ApiError(0, "network", "network error");
-        await new Promise((r) => setTimeout(r, Math.min(8000, 400 * 2 ** attempt)));
+        await pause(Math.min(8000, 400 * 2 ** attempt), signal);
       }
     }
   }
@@ -357,7 +411,7 @@ export class Client {
         attempt++;
       }
       // The server ends streams after a few minutes; reconnect (with backoff after errors).
-      await new Promise((r) => setTimeout(r, attempt ? Math.min(30_000, 500 * 2 ** attempt) : 100));
+      await pause(attempt ? Math.min(30_000, 500 * 2 ** attempt) : 100, signal);
     }
   }
 }
