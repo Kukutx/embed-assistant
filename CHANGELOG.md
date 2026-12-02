@@ -13,7 +13,17 @@ Hardening before production use: capacity limits, graceful shutdown, safer syncs
 - **Anonymous sessions without an `Origin` header are refused in production** (403 `origin_not_allowed`), so scripts cannot mint new visitors freely. Set `ANONYMOUS_SESSIONS_WITHOUT_ORIGIN=true` if you start anonymous sessions from a server; sessions with a user token are not affected.
 - **`TRUST_PROXY` reads `X-Forwarded-For` from the right**: the client address is the entry `TRUST_PROXY_HOPS` (default 1) from the right, so a forged header cannot dodge the limits. With a CDN in front of your load balancer, set `TRUST_PROXY_HOPS=2`.
 - **The server may refuse to start on a configuration that used to be silently ignored**: embeddings or a reranker set by halves (`EMBEDDINGS_BASE_URL` without `EMBEDDINGS_MODEL`, and the like), or a `models.json` that cannot be read, is not JSON, or has a wrong field. The message names the variable, file and field. See [startup check](docs/configuration.md#startup-check).
-- **Migrations 022 to 026** run on start, in one transaction. 022, 025 and 026 create indexes with a plain `CREATE INDEX`, which blocks writes to that table while it builds: on large `chunks`, `messages` or `documents` tables, create them by hand first with `CREATE INDEX CONCURRENTLY` under the same names, or upgrade in a quiet hour. 024 also resets the rate-limit counters.
+- **Migrations 022 to 026** run on start, in one transaction, and every lock they take is held until all of them commit. Old instances still serving wait on these tables until then: 023 alters `knowledge_sources` and 025 alters `runs` (both block reads too), 024 resets the rate-limit counters (old instances wait to count a request) and rewrites the page addresses stored in `runs` (a full scan), and 022, 024, 025 and 026 build indexes with a plain `CREATE INDEX`, which blocks writes to `chunks`, `attachments`, `runs`, `messages` and `documents`. Plan a short maintenance window: stop the old instances, start one new instance and wait for `/readyz`, then scale out. To keep that window short on large tables, create the indexes by hand first, under the same names (the migrations then skip them):
+  ```sql
+  CREATE INDEX CONCURRENTLY IF NOT EXISTS chunks_document ON chunks (document_id);
+  CREATE INDEX CONCURRENTLY IF NOT EXISTS attachments_tenant ON attachments (tenant_id) INCLUDE (size);
+  CREATE INDEX CONCURRENTLY IF NOT EXISTS runs_unfinished ON runs (heartbeat_at) WHERE finished_at IS NULL;
+  CREATE INDEX CONCURRENTLY IF NOT EXISTS messages_tenant_created ON messages (tenant_id, created_at);
+  CREATE INDEX CONCURRENTLY IF NOT EXISTS messages_feedback ON messages (tenant_id, created_at) WHERE feedback IS NOT NULL;
+  CREATE INDEX CONCURRENTLY IF NOT EXISTS documents_published ON documents (tenant_id, published_at DESC) WHERE published_at IS NOT NULL;
+  ```
+  `runs_uncompacted` needs a column that 025 adds, so it is built by the migration. A `CONCURRENTLY` build that fails leaves an INVALID index that the migration would skip: drop it and run the statement again.
+- **Database connections**: each instance now opens one more connection while a maintenance task runs (the task's lock is held outside the pool, so `DATABASE_POOL_MAX=1` works). Plan for `DATABASE_POOL_MAX + 2` per instance. PgBouncer must run in session mode; see [scaling](docs/operations.md#scaling).
 - **pgvector 0.8 or later** is recommended: older versions cannot keep scanning the vector index past other tenants' passages, and the server warns at start.
 
 ### Behaviour changes
@@ -94,6 +104,33 @@ Hardening before production use: capacity limits, graceful shutdown, safer syncs
 - **Robust on hostile pages**: the global config is read only from a plain object (no DOM clobbering), page CSS cannot leak into the widget, keys typed in the chat don't trigger page shortcuts, and the whole widget is hidden in print.
 - **Console**: complete Italian and Chinese texts with consistent terms, the new widget settings (saving keeps fields the form doesn't show), help text visible instead of in tooltips, advanced assistant options collapsed, and a "Comune – servizi al cittadino" template (institutional style, Italian instructions, handoff, masking and prompt-injection check on).
 - **PHP helper** to embed the widget from PHP pages: [examples/php](examples/php/).
+
+### Fixes from the review and from testing
+
+- **Model streams that break**: a stream that stops without `[DONE]` or a finish reason (the model server crashed), or that carries an error, is now a model error. Before, it was stored as a complete, empty answer. It now fails over like any other model error.
+- **Failover covers account and server problems**: a rejected or revoked key (401/403), no credit (402, or 400 "credit balance"), and a model the server has not loaded (404, or LM Studio's 400 "no models loaded") now move on to the next deployment, down to the extractive mode, instead of failing the answer. Same rule for Anthropic and OpenAI-compatible servers ([operations](docs/operations.md)).
+- **Answer language**: when the question itself shows its language, the model is told to answer in it, so a visitor writing in English on an Italian site gets English even when the instructions and sources are Italian. Chat and evaluations use the same rule.
+- **Answers and the database**:
+  - a failed final event is retried;
+  - lost answers are cleaned up one at a time, so one failure does not block the others;
+  - an answer taken over by another instance no longer leaves a message stuck mid-reply;
+  - a stream whose run was stored as completed ends with `run.completed`.
+- **Models**: a paused deployment is probed by one call at a time. An `apiKey` with any unset `${VAR}` skips its deployment. Run traces record failovers as `HTTP <status>`, `timeout` or `error` instead of the provider's text. `RUN_REAPER_STALE_MS` must be at least `6000`.
+- **`api` sources**:
+  - a sync stopped by the 500-request limit, or by the new limit of 100 MB of responses per sync, counts as incomplete and removes nothing;
+  - a 304 page that now points elsewhere is read again;
+  - validators of a redirect target are no longer saved under the original URL;
+  - item ids are kept exactly as the API sends them (long or unusual ones as a hash);
+  - headers are refused over plain `http`, except on localhost.
+  - One full read without conditional requests follows the upgrade; unchanged texts are not embedded again.
+- **Locks**:
+  - maintenance takes its lock on its own connection, so `DATABASE_POOL_MAX=1` no longer deadlocks;
+  - the tenant storage cap holds under concurrent uploads;
+  - a source change no longer writes back headers re-encrypted by a rotation;
+  - chunks get the source's current access.
+- **Widget**:
+  - a link with a malformed percent escape no longer stops the answer from rendering;
+  - asking for a person and sending the first question at the same time use one conversation.
 
 ### Also
 

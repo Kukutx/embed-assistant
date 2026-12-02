@@ -32,7 +32,7 @@ import {
 } from "./tools.js";
 import type { RunEventBus, SendRunEvent } from "./events.js";
 import { listMcpServers, mcpRunTools } from "../mcp/servers.js";
-import { answerLanguage, localizedDefault, messages, type FailureCode } from "../i18n/messages.js";
+import { answerLanguage, localizedDefault, messages, statedLanguage, type FailureCode } from "../i18n/messages.js";
 import { newTimings, timedReranker, timeInto, withRunTimings, type RunTimings } from "./timings.js";
 
 export interface RunSubject {
@@ -287,10 +287,16 @@ export class RunExecutor {
       RETURNING id, status, assistant_message_id, context->>'locale' AS locale,
         (SELECT content FROM messages WHERE id = user_message_id) AS question,
         (SELECT default_locale FROM widgets WHERE id = widget_id) AS default_locale`;
+    // One run at a time, each on its own: a failure leaves the others unaffected. A run left without
+    // its final event is still ended for the visitor by its stream (status already set above).
     for (const r of rows) {
-      if (r.status === "cancelled") await this.bus.appendNext(r.id, "run.cancelled", {});
-      else await this.bus.appendNext(r.id, "run.failed", { code: "executor_lost", message: lostRunMessage(r.question, r.locale, r.default_locale) });
-      if (r.assistant_message_id) await this.sql`UPDATE messages SET status = ${r.status === "cancelled" ? "cancelled" : "failed"} WHERE id = ${r.assistant_message_id} AND status = 'streaming'`;
+      try {
+        if (r.assistant_message_id) await this.sql`UPDATE messages SET status = ${r.status === "cancelled" ? "cancelled" : "failed"} WHERE id = ${r.assistant_message_id} AND status = 'streaming'`;
+        if (r.status === "cancelled") await this.bus.appendNext(r.id, "run.cancelled", {});
+        else await this.bus.appendNext(r.id, "run.failed", { code: "executor_lost", message: lostRunMessage(r.question, r.locale, r.default_locale) });
+      } catch (err) {
+        this.log.error({ err, run: r.id }, "failed to record a lost run's end");
+      }
     }
     return rows.length;
   }
@@ -542,14 +548,19 @@ export class RunExecutor {
         for (const t of mem.tools) if (!tools.has(t.def.name)) tools.set(t.def.name, t);
       }
 
-      assistantMsg = await insertMessage(sql, {
-        tenantId: job.tenantId,
-        conversationId: job.conversationId,
-        role: "assistant",
-        content: "",
-        status: "streaming",
+      // Created and linked together, only while the run is not ended: the reaper then sees the message, or none exists.
+      assistantMsg = await sql.begin(async (tx) => {
+        const m = await insertMessage(tx, {
+          tenantId: job.tenantId,
+          conversationId: job.conversationId,
+          role: "assistant",
+          content: "",
+          status: "streaming",
+        });
+        const [linked] = await tx`UPDATE runs SET assistant_message_id = ${m.id} WHERE id = ${job.runId} AND finished_at IS NULL RETURNING id`;
+        if (!linked) throw new RunTakenOver("finished");
+        return m;
       });
-      await sql`UPDATE runs SET assistant_message_id = ${assistantMsg.id} WHERE id = ${job.runId}`;
       await send("message.started", { messageId: assistantMsg.id });
 
       const system = buildSystemPrompt({
@@ -576,6 +587,7 @@ export class RunExecutor {
             files: blocked ? undefined : await filesLoad,
             filesBudget: filesCharBudget(models.contextTokens(a.model_alias)),
             now,
+            answerIn: statedLanguage(job.userMessage.content),
           }),
           ...(imagesLoad && !blocked ? { images: await imagesLoad } : {}),
         },
@@ -694,7 +706,18 @@ export class RunExecutor {
           timings = ${sql.json(timings as never)}
         WHERE id = ${job.runId} AND finished_at IS NULL RETURNING id`;
       if (!done) throw new RunTakenOver("finished");
-      await send("run.completed", { usage });
+      // The run is stored as completed: its final event must follow, so a failed append is tried once more.
+      try {
+        await send("run.completed", { usage });
+      } catch (err) {
+        this.log.warn({ err, run: job.runId }, "run.completed append failed; retrying");
+        try {
+          await bus.appendNext(job.runId, "run.completed", { usage });
+        } catch (again) {
+          // The run's streams still end it (they see the run ended without a final event).
+          this.log.error({ err: again, run: job.runId }, "failed to record run.completed");
+        }
+      }
       this.logEnd(job, "completed", null, deploymentId, timings);
       void emitWebhook(sql, job.tenantId, "message.completed", {
         conversationId: job.conversationId,

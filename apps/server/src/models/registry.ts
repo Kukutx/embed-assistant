@@ -79,12 +79,18 @@ const ENV_REF = /\$\{([A-Z0-9_]+)\}/g;
 /** `${VAR}` replaced from the environment; `missing` gets each unset variable with the path that uses it. */
 function substituteEnv(value: unknown, env: NodeJS.ProcessEnv, path: string, missing: { path: string; name: string }[], used: Set<string>): unknown {
   if (typeof value === "string") {
-    return value.replace(ENV_REF, (_, name: string) => {
+    let unset = false;
+    const out = value.replace(ENV_REF, (_, name: string) => {
       used.add(name);
       const v = env[name];
-      if (v === undefined || v.trim() === "") missing.push({ path, name });
+      if (v === undefined || v.trim() === "") {
+        missing.push({ path, name });
+        unset = true;
+      }
       return v?.trim() ? v : "";
     });
+    // A key with any part unset is no key: the deployment is skipped.
+    return unset && /(^|\.)apiKey$/.test(path) ? "" : out;
   }
   if (Array.isArray(value)) return value.map((v, i) => substituteEnv(v, env, `${path}[${i}]`, missing, used));
   if (value && typeof value === "object") {
@@ -275,7 +281,8 @@ export interface RegistryOptions {
 interface Circuit {
   failures: number;
   openUntil: number;
-  probing: boolean;
+  /** Token of the call probing the deployment (0 = none). */
+  probe: number;
 }
 
 /** Stands in when an alias has no extractive deployment of its own (extractive-only views). */
@@ -296,6 +303,8 @@ export class ModelRegistry {
   /** The registry itself (views share its state). */
   private readonly root: ModelRegistry;
   private readonly circuits = new Map<string, Circuit>();
+  /** Last probe token given out. */
+  private probes = 0;
   private readonly inFlight = new Map<string, number>();
   private readonly limits = new Map<string, number>();
   readonly embeddings: EmbeddingModel | null;
@@ -467,20 +476,24 @@ export class ModelRegistry {
     }
   }
 
-  /** Whether a call may go to this deployment now (circuit closed or probing, and below its concurrency cap). */
-  private admit(id: string): boolean {
+  /**
+   * Whether a call may go to this deployment now (circuit closed or probing, and below its concurrency cap):
+   * null if not, else the call's probe token (0 when it is not the probe).
+   */
+  private admit(id: string): number | null {
     const limit = this.limits.get(id);
-    if (limit !== undefined && (this.inFlight.get(id) ?? 0) >= limit) return false;
+    if (limit !== undefined && (this.inFlight.get(id) ?? 0) >= limit) return null;
     const c = this.circuits.get(id);
     const threshold = this.opts.circuit?.failures ?? 0;
-    if (!c || !threshold || c.failures < threshold) return true;
-    if (c.probing || Date.now() < c.openUntil) return false;
+    if (!c || !threshold || c.failures < threshold) return 0;
+    if (c.probe || Date.now() < c.openUntil) return null;
     // Cool-down over: this call probes the deployment; the others keep skipping it.
-    c.probing = true;
-    return true;
+    c.probe = ++this.probes;
+    return c.probe;
   }
 
-  private settle(id: string, outcome: "ok" | "failed" | "unknown"): void {
+  /** Record how a call went; only the probing call itself ends the probe. */
+  private settle(id: string, outcome: "ok" | "failed" | "unknown", probe: number): void {
     const threshold = this.opts.circuit?.failures ?? 0;
     if (!threshold) return;
     if (outcome === "ok") {
@@ -488,14 +501,14 @@ export class ModelRegistry {
       return;
     }
     const c = this.circuits.get(id);
+    const wasProbe = probe !== 0 && c?.probe === probe;
     if (outcome === "unknown") {
       // The caller gave up (a helper's own time limit, a cancelled run): the next call may probe.
-      if (c) c.probing = false;
+      if (c && wasProbe) c.probe = 0;
       return;
     }
-    const next = c ?? { failures: 0, openUntil: 0, probing: false };
-    const wasProbe = next.probing;
-    next.probing = false;
+    const next = c ?? { failures: 0, openUntil: 0, probe: 0 };
+    if (wasProbe) next.probe = 0;
     next.failures++;
     if (next.failures >= threshold) {
       next.openUntil = Date.now() + (this.opts.circuit?.cooldownMs ?? 30_000);
@@ -520,7 +533,8 @@ export class ModelRegistry {
     let lastErr: ModelError | null = null;
     let tried = 0;
     for (const d of candidates) {
-      if (!root.admit(d.id)) continue;
+      const probe = root.admit(d.id);
+      if (probe === null) continue;
       tried++;
       root.inFlight.set(d.id, (root.inFlight.get(d.id) ?? 0) + 1);
       let emitted = false;
@@ -529,7 +543,7 @@ export class ModelRegistry {
       const settle = (outcome: "ok" | "failed" | "unknown") => {
         if (settled) return;
         settled = true;
-        root.settle(d.id, outcome);
+        root.settle(d.id, outcome, probe);
       };
       // GenAI semantic conventions; prompts and completions are never recorded.
       const span = tracer.startSpan(`chat ${d.model}`, {

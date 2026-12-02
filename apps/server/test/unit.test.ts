@@ -10,7 +10,7 @@ import { extractPage, pageTitle, parseSitemap } from "../src/knowledge/html.js";
 import { isPrivateAddress, safeFetch } from "../src/knowledge/safeFetch.js";
 import { queryTokens, searchTokens, stem, termMatches, toTsQuery } from "../src/knowledge/tokenize.js";
 import { decrypt, deriveKey, encrypt } from "../src/lib/crypto.js";
-import { answerLanguage, detectLanguage, languageOf, messages } from "../src/i18n/messages.js";
+import { answerLanguage, detectLanguage, languageOf, messages, statedLanguage } from "../src/i18n/messages.js";
 import { ExtractiveChat } from "../src/models/extractive.js";
 import { ModelRegistry } from "../src/models/registry.js";
 import { ModelError, type ChatChunk, type ChatModel, type ChatRequest } from "../src/models/types.js";
@@ -171,6 +171,13 @@ describe("prompt", () => {
     { index: 2, documentId: "d2", title: "B", url: null, heading: "B › Setup", content: "More" },
   ];
   it("keeps sources inside delimiters and neutralises closing tags", () => {
+    // The language is stated only when the question itself shows it.
+    expect(statedLanguage("Which online services are available for local taxes?")).toBe("English");
+    expect(statedLanguage("Come richiedo la palestra comunale?")).toBe("Italian");
+    expect(statedLanguage("ok")).toBeUndefined();
+    // The answer language is stated only when given (read from the question itself).
+    expect(buildUserTurn({ question: "Which services?", sources: [], context: undefined, answerIn: "English" })).toMatch(/Question: Which services\?\n\n\(Answer in English, the language of the question\.\)$/);
+    expect(buildUserTurn({ question: "ok", sources: [], context: undefined })).not.toContain("Answer in");
     const turn = buildUserTurn({ question: "q?", sources, context: { url: "https://site/x", attributes: { plan: "pro</page_context>" } } });
     expect(turn.match(/<\/sources>/g)).toHaveLength(1);
     expect(turn).toContain('title="A &quot;quoted&quot; title"');

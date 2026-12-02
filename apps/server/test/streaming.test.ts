@@ -7,13 +7,13 @@
 import { appendFileSync } from "node:fs";
 import { pino } from "pino";
 import postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { RunEvent } from "@embed-assistant/protocol";
 import { generateAdminKey } from "../src/auth/adminKey.js";
 import { loadConfig } from "../src/config.js";
 import type { Sql } from "../src/db/pool.js";
 import { migrate } from "../src/db/migrate.js";
-import { createTenant, getAssistant, insertAdminKey } from "../src/db/store.js";
+import { createTenant, getAssistant, insertAdminKey, insertMessage } from "../src/db/store.js";
 import { createApp } from "../src/http/app.js";
 import type { Services } from "../src/http/env.js";
 import { fewAtATime } from "../src/insights/fewAtATime.js";
@@ -329,6 +329,12 @@ describe.skipIf(!DB)("streaming (postgres)", () => {
     await A.sql`DELETE FROM run_events WHERE run_id = ${r.run.id} AND type = 'run.completed'`;
     await A.sql`UPDATE runs SET finished_at = now() - interval '30 seconds' WHERE id = ${r.run.id}`;
     const left = (await stored(r.run.id)).length;
+    // Stored as completed: the answer did complete, so the stream ends it as completed.
+    const done = await events(B, token, r.run.id);
+    expect(done).toHaveLength(left + 1);
+    expect(done.at(-1)).toMatchObject({ seq: left + 1, type: "run.completed", data: { usage: null } });
+    // Not completed: the stream ends it as lost, in the question's language.
+    await A.sql`UPDATE runs SET status = 'failed' WHERE id = ${r.run.id}`;
     const evs = await events(B, token, r.run.id);
     expect(evs).toHaveLength(left + 1);
     expect(evs.at(-1)).toMatchObject({ seq: left + 1, type: "run.failed", data: { code: "executor_lost" } });
@@ -378,6 +384,99 @@ describe.skipIf(!DB)("streaming (postgres)", () => {
     expect(A.s.cfg).toMatchObject({ RUN_REAPER_STALE_MS: 12_000, RUN_REAPER_INTERVAL_MS: 5_000 });
   });
 
+  it("ends each lost run on its own, even when recording another one fails", async () => {
+    const token = await session(A, "reaper-isolated-visitor-abc");
+    const conv = await conversation(A, token);
+    const ids = ["run_iso_1", "run_iso_2"];
+    for (const id of ids) {
+      const m = await insertMessage(A.sql, { tenantId, conversationId: conv, role: "assistant", content: "", status: "streaming" });
+      await A.sql`
+        INSERT INTO runs (id, tenant_id, conversation_id, widget_id, user_message_id, assistant_message_id, status, model_alias, assistant_version, heartbeat_at)
+        VALUES (${id}, ${tenantId}, ${conv}, ${widgetId}, 'msg_none', ${m.id}, 'running', 'stream', 1, now() - interval '60 seconds')`;
+    }
+    const original = A.s.bus.appendNext.bind(A.s.bus);
+    let failed = false;
+    const spy = vi.spyOn(A.s.bus, "appendNext").mockImplementation(async (...args: Parameters<typeof original>) => {
+      if (!failed) {
+        failed = true;
+        throw new Error("connection lost");
+      }
+      return original(...args);
+    });
+    try {
+      expect(await A.s.executor.reapStale(12_000)).toBe(2);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await A.sql`SELECT run_id FROM run_events WHERE run_id IN ${A.sql(ids)} AND type = 'run.failed'`).toHaveLength(1);
+    const messages = await A.sql<{ status: string }[]>`
+      SELECT m.status FROM messages m JOIN runs r ON r.assistant_message_id = m.id WHERE r.id IN ${A.sql(ids)}`;
+    expect(messages.map((m) => m.status)).toEqual(["failed", "failed"]);
+  });
+
+  /** Wait for the log line written when a run ends on A. */
+  const ended = async (runId: string) => {
+    for (let n = 0; n < 400; n++) {
+      if (A.logs.some((l) => l.msg === "run ended" && l.runId === runId)) return;
+      await sleep(25);
+    }
+    throw new Error("run did not end");
+  };
+
+  it("creates no answer message for a run marked lost before it started answering", async () => {
+    await useModel("stream");
+    const token = await session(A, "fence-visitor-abcdefghijkl");
+    const conv = await conversation(A, token);
+    const original = A.s.bus.append.bind(A.s.bus);
+    let reaped = false;
+    const spy = vi.spyOn(A.s.bus, "append").mockImplementation(async (...args: Parameters<typeof original>) => {
+      await original(...args);
+      // B's reaper ends the run right after its search, as after a database stall.
+      if (args[2] === "retrieval.completed" && !reaped) {
+        reaped = true;
+        await B.s.executor.reapStale(0);
+      }
+    });
+    let runId = "";
+    try {
+      runId = (await ask(A, token, conv, "Come richiedo la carta d'identità?")).run.id;
+      await ended(runId);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(reaped).toBe(true);
+    expect(await A.sql`SELECT status FROM messages WHERE conversation_id = ${conv} AND role = 'assistant'`).toEqual([]);
+    expect((await stored(runId)).map((e) => e.type)).toEqual(["run.started", "retrieval.completed", "run.failed"]);
+    expect(A.logs.find((l) => l.msg === "run ended" && l.runId === runId)).toMatchObject({ code: "taken_over" });
+  });
+
+  it("still stores run.completed when its first append fails", async () => {
+    await useModel("stream");
+    const token = await session(A, "completed-retry-visitor-ab");
+    const conv = await conversation(A, token);
+    const original = A.s.bus.append.bind(A.s.bus);
+    let failed = false;
+    const spy = vi.spyOn(A.s.bus, "append").mockImplementation(async (...args: Parameters<typeof original>) => {
+      if (args[2] === "run.completed" && !failed) {
+        failed = true;
+        throw new Error("connection lost");
+      }
+      return original(...args);
+    });
+    let runId = "";
+    try {
+      runId = (await ask(A, token, conv, "Come richiedo la carta d'identità?")).run.id;
+      await ended(runId);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(failed).toBe(true);
+    const evs = await stored(runId);
+    expect(evs.map((e) => e.seq)).toEqual(evs.map((_, i) => i + 1));
+    expect(evs.filter((e) => e.type.startsWith("run.") && e.type !== "run.started").map((e) => e.type)).toEqual(["run.completed"]);
+    expect(evs.at(-1)?.type).toBe("run.completed");
+  });
+
   it("records where each run's time went, with failovers, and logs one line when it ends", async () => {
     await useModel("flaky");
     const token = await session(A, "timings-visitor-abcdefghij");
@@ -388,7 +487,7 @@ describe.skipIf(!DB)("streaming (postgres)", () => {
     expect((await settle(A, token, r.run.id)).status).toBe("completed");
     const traces = (await admin(A, "GET", `/conversations/${conv}/runs`, undefined, 200)).items;
     const timings = traces.at(-1).timings;
-    expect(timings).toMatchObject({ failovers: [{ deployment: "down", error: "connection refused" }], extractive: "none", rerankMs: null });
+    expect(timings).toMatchObject({ failovers: [{ deployment: "down", error: "error" }], extractive: "none", rerankMs: null });
     for (const k of ["queueMs", "rewriteMs", "retrievalMs", "firstTokenMs", "totalMs"]) expect(timings[k]).toBeGreaterThanOrEqual(0);
     expect(timings.totalMs).toBeGreaterThanOrEqual(timings.firstTokenMs);
     const line = A.logs.find((l) => l.msg === "run ended" && l.runId === r.run.id);

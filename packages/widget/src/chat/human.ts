@@ -125,11 +125,8 @@ export class Human {
     const { client, ctx, view } = this.d;
     await this.d.ready();
     if (!view.inChat()) view.showChat();
-    let conversationId = chat.conversationId;
-    if (!conversationId) {
-      conversationId = (await client.createConversation()).id;
-      chat.setConversation(conversationId);
-    }
+    const conversationId = await chat.ensureConversation();
+    if (chat.conversationId !== conversationId) return; // a new chat started meanwhile
     const r = await client.handoff(conversationId);
     chat.append(localMessage("notice", "", { handoff: { message: r.message, url: r.url } }));
     view.announce(r.message);

@@ -581,6 +581,44 @@ describe("a person on the team", () => {
     expect(s.view.announce).toHaveBeenCalledWith("A person will answer here.");
   });
 
+  it("a person asked for and a question sent at once share one new conversation", async () => {
+    const s = setup();
+    const created = deferred<Conversation>();
+    s.client.createConversation.mockReturnValueOnce(created.promise).mockResolvedValueOnce(conv({ id: "conv_2" }));
+    const asking = s.chat.human.request();
+    const sending = s.chat.send("Q");
+    await vi.waitFor(() => expect(s.client.createConversation).toHaveBeenCalledOnce());
+    created.resolve(conv());
+    await Promise.all([asking, sending]);
+    expect(s.client.createConversation).toHaveBeenCalledOnce();
+    expect(s.client.handoff).toHaveBeenCalledWith("conv_1");
+    expect(s.client.createRun.mock.calls[0]![0]).toBe("conv_1");
+    expect(s.chat.conversationId).toBe("conv_1");
+  });
+
+  it("a new chat while the conversation for a person is created: nothing is asked", async () => {
+    const s = setup();
+    const created = deferred<Conversation>();
+    s.client.createConversation.mockReturnValueOnce(created.promise);
+    const asking = s.chat.human.request();
+    await vi.waitFor(() => expect(s.client.createConversation).toHaveBeenCalledOnce());
+    s.chat.reset(false);
+    created.resolve(conv());
+    await asking;
+    expect(s.chat.conversationId).toBeNull();
+    expect(s.client.handoff).not.toHaveBeenCalled();
+    expect(s.chat.human.pending).toBe(false);
+  });
+
+  it("a failed creation is not shared: the next try creates the conversation again", async () => {
+    const s = setup();
+    s.client.createConversation.mockRejectedValueOnce(new ApiError(503, "unavailable", "down", null, null));
+    await expect(s.chat.human.request()).rejects.toThrow();
+    await s.chat.human.request();
+    expect(s.client.createConversation).toHaveBeenCalledTimes(2);
+    expect(s.client.handoff).toHaveBeenCalledWith("conv_1");
+  });
+
   it("a person joins, answers, and hands the conversation back", async () => {
     const s = setup();
     await s.chat.human.request();

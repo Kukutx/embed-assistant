@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Reranker } from "../models/rerank.js";
+import { ModelError } from "../models/types.js";
 
 /** Where one run's time went (milliseconds), stored in runs.timings and logged when the run ends. */
 export interface RunTimings {
@@ -38,7 +39,14 @@ export const withRunTimings = <T>(t: RunTimings, fn: () => Promise<T>): Promise<
 /** Record a model failover on the run in progress, if any (called from ModelRegistry's onFailover). */
 export function noteFailover(deployment: string, err: Error): void {
   const t = current.getStore();
-  if (t && t.failovers.length < 10) t.failovers.push({ deployment, error: (err.message || String(err)).slice(0, 200) });
+  if (t && t.failovers.length < 10) t.failovers.push({ deployment, error: failoverReason(err) });
+}
+
+/** A short, safe reason: provider error text may echo secrets, so it is not stored. */
+export function failoverReason(err: Error): string {
+  if (err instanceof ModelError && err.status) return `HTTP ${err.status}`;
+  if (/\bwithin \d+ ms\b/.test(err.message)) return "timeout";
+  return "error";
 }
 
 /** Add the time `fn` takes to a field. */

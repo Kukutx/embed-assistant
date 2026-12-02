@@ -103,12 +103,21 @@ function claimedHost(label: string): string | null {
   return /^(https?:\/\/|www\.)/i.test(text) || COMMON_TLDS.test(host) ? host.replace(/^www\./, "") : null;
 }
 
+/** Percent-decoded text; null when an escape is malformed. */
+function decoded(s: string): string | null {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return null;
+  }
+}
+
 /** False when the text looks like an address (a URL, a domain, an e-mail) other than the real one. */
 function honestLabel(label: string, href: string): boolean {
   const claimed = claimedHost(label);
   if (!claimed) return true;
   const u = new URL(href);
-  if (claimed.startsWith("mailto:")) return u.protocol === "mailto:" && decodeURIComponent(u.pathname).toLowerCase() === claimed.slice(7);
+  if (claimed.startsWith("mailto:")) return u.protocol === "mailto:" && decoded(u.pathname)?.toLowerCase() === claimed.slice(7);
   if (u.protocol === "mailto:") return false;
   const host = u.hostname.toLowerCase().replace(/^www\./, "");
   return host === claimed || host.endsWith(`.${claimed}`);

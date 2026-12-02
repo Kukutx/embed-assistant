@@ -31,7 +31,8 @@ const baseTheme = () =>
 /** Mounts a fake chat UI, so the options the loader hands to it can be checked. */
 function fakeApp(): { ctx: () => MountContext } {
   let ctx: MountContext | undefined;
-  const handle = { open() {}, close() {}, toggle() {}, ask() {}, setContext() {}, identify() {}, search: async () => [], showHelp() {}, destroy() {}, isOpen: () => false };
+  // open() tells the page, like the real app.
+  const handle = { open: () => ctx?.emit("open"), close() {}, toggle() {}, ask() {}, setContext() {}, identify() {}, search: async () => [], showHelp() {}, destroy() {}, isOpen: () => false };
   window.__embedAssistantMount = (c) => ((ctx = c), handle as AppHandle);
   return { ctx: () => ctx! };
 }
@@ -128,6 +129,8 @@ describe("command queue", () => {
     expect(warn).toHaveBeenCalledTimes(2); // "nope" and "garbage"
     api().push(["on", "open", later], ["open"]);
     await vi.waitFor(() => expect(app.ctx()).toBeDefined());
+    // Both live commands ran: the listener was added, then open() reached it.
+    await vi.waitFor(() => expect(later).toHaveBeenCalledTimes(1));
     expect(app.ctx().initial.context).toEqual({ attributes: { page: "tari" } });
     warn.mockRestore();
   });

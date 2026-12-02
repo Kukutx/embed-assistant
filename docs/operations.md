@@ -59,25 +59,40 @@ buffer responses and must allow long-lived requests (ingress-nginx:
   the embedding backfill, rate-limit, session and audit clean-up) runs on a
   timer in every instance, but each task runs on one instance at a time: the
   instance that takes the task's advisory lock (`pg_try_advisory_xact_lock`)
-  runs it and the others skip that round. Weekly digests work the same way.
+  runs it and the others skip that round. The lock is held on a connection of
+  its own, opened for the task and closed after it, so the task never waits
+  for its own pool. Weekly digests work the same way.
 - **Jobs** (crawling, webhook delivery, evaluations) run on every instance with
   `RUN_WORKER=true` and are claimed with `FOR UPDATE SKIP LOCKED`. Each kind
   has its own lane, so a long crawl never delays webhooks. Dedicate instances
   with `RUN_WORKER=false` on the web tier and `worker.separate=true` in Helm.
-- **Database**: size the pool with `DATABASE_POOL_MAX` per instance; the sum
-  over all instances must stay below the server's `max_connections` (or put
-  PgBouncer in transaction mode in front; the maintenance locks are
-  transaction locks, so they work there too). Each open chat stream holds no
+- **Database**: size the pool with `DATABASE_POOL_MAX` per instance. Each
+  instance also keeps one connection for live events (`LISTEN`) and opens one
+  more while a maintenance task runs, so plan for `DATABASE_POOL_MAX + 2` per
+  instance; the sum over all instances must stay below the server's
+  `max_connections`. A pooler such as PgBouncer must run in **session** mode:
+  transaction mode breaks `LISTEN` (streams on other instances would stop
+  receiving events) and the session lock taken while the vector index is
+  built. Each open chat stream holds no
   connection; it waits on a shared notification channel. Each event of an
   answer is stored and announced in one statement, and its content travels
   in the notification (up to 7.5 KB), so a stream on any instance reads the
   table only to start or resume (`Last-Event-ID`), after a missed
   notification, or for a larger event. While nothing arrives, a stream
   checks the run every 2 seconds; if the run ended without its final event
-  (its instance died at that moment) the stream ends it with `run.failed`
-  `executor_lost` instead of leaving the widget waiting.
+  (its instance died at that moment) the stream ends it, with `run.completed`
+  when the answer was already stored as complete and with `run.failed`
+  `executor_lost` otherwise, instead of leaving the widget waiting. Because
+  notifications carry the answers' text, and any role that can connect to the
+  database can `LISTEN`, give only the application's own role access to it.
 - **Models**: spread load and survive outages with several deployments per
-  alias in `models.json` (automatic failover), and cap spend with token budgets.
+  alias in `models.json` or connected in the console (automatic failover), and
+  cap spend with token budgets. A deployment is skipped for the next one when it
+  times out, is overloaded or rate-limited, or when its own account or server is
+  the problem: a rejected or revoked key (401/403), no credit (402, or 400
+  "credit balance"), a model that server has not loaded (404, or 400 "no models
+  loaded"). A request the model rejects for its content does not fail over. The
+  last fallback is the built-in extractive mode, which needs no model.
 
 ## Stopping and restarting
 
@@ -193,6 +208,13 @@ indexes). The usual procedure:
 3. Roll out the new image. The first instance to start applies migrations
    under an advisory lock; the others wait for it. Old instances keep serving
    during the rollout because the schema changes are additive.
+
+All pending migrations run in one transaction, and every table lock they take
+is held until the last one commits. A migration that alters a busy table (or
+builds an index on a large one) makes old instances wait on that table for the
+whole batch. The changelog says when a release does this; then create its
+indexes by hand first with `CREATE INDEX CONCURRENTLY`, or upgrade in a short
+maintenance window.
 
 Rolling back the image is safe after an additive migration; the database is
 not rolled back.

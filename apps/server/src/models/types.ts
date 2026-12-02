@@ -113,3 +113,12 @@ export class ModelError extends Error {
 }
 
 export const isRetryableStatus = (status: number): boolean => status === 408 || status === 409 || status === 429 || status >= 500;
+
+/**
+ * Whether another deployment may answer after this error: temporary failures, and problems of this
+ * deployment's account or server (bad or revoked key, no credit, model not loaded) rather than of the request.
+ */
+export function failsOver(status: number, message = ""): boolean {
+  if (isRetryableStatus(status) || [401, 402, 403, 404].includes(status)) return true;
+  return status === 400 && /credit balance|billing|quota|insufficient (funds|credit)|no models? (is |are )?loaded|model .{0,80}not (found|loaded)|model_not_found/i.test(message);
+}

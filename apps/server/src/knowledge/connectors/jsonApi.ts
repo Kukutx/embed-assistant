@@ -18,6 +18,8 @@ const ACCEPT = "application/json,text/json;q=0.9,*/*;q=0.5";
 const MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
 /** Requests per sync at most, whatever the pagination says. */
 const MAX_REQUESTS = 500;
+/** Response bytes one sync may hold in memory at most. */
+const MAX_SYNC_BYTES = 100 * 1024 * 1024;
 const PREVIEW_CHARS = 1500;
 /** Items of the first page a preview reads to check the body fields. */
 const PREVIEW_SAMPLE = 50;
@@ -184,10 +186,13 @@ const mostWithoutText = (noBody: number, total: number) => noBody > 0 && noBody 
 const noTextMessage = (noBody: number, total: number, cfg: Pick<ApiReadConfig, "fields">) =>
   `${noBody} of ${total} items have no text in ${bodyFieldsLabel(cfg)}: the API may have renamed it; check config.fields.body (nothing was changed)`;
 
-/** The key of an item: its id field, else a hash of its title and date. */
+/** An id stored as it is; any other id is stored as its hash. */
+const PLAIN_ID = /^(?!sha256:)[^\s\p{Cc}](?:[^\p{Cc}]{0,510}[^\s\p{Cc}])?$/u;
+
+/** The key of an item: its id field (kept exact), else a hash of its title and date. */
 export function itemKey(item: unknown, cfg: ApiReadConfig): { externalId: string; ownId: boolean } {
-  const id = cfg.fields.id ? oneLine(asText(valueAt(item, cfg.fields.id))) : "";
-  if (id) return { externalId: id.slice(0, 512), ownId: true };
+  const id = cfg.fields.id ? asText(valueAt(item, cfg.fields.id)) : "";
+  if (id.trim()) return { externalId: PLAIN_ID.test(id) ? id : `sha256:${sha256Hex(id)}`, ownId: true };
   const title = oneLine(asText(valueAt(item, cfg.fields.title)));
   const date = cfg.fields.published ? asText(valueAt(item, cfg.fields.published)).trim() : "";
   return { externalId: `item-${sha256Hex(`${title}\n${date}`).slice(0, 32)}`, ownId: false };
@@ -250,7 +255,7 @@ const MAX_JSON_DEPTH = 64;
 const MAX_RETRIES = 3;
 const MAX_RETRY_WAIT_MS = 60_000;
 /** Version of the item reader: bump it when a change alters the documents items yield (validators are then ignored once). */
-export const API_READER_VERSION = 1;
+export const API_READER_VERSION = 2;
 
 /** The API kept answering 429 or 503: the sync fails and stored documents stay as they are. */
 export class ApiThrottled extends Error {}
@@ -307,6 +312,8 @@ export interface ApiReadOptions {
   known?: ApiPageRecord[] | undefined;
   /** Waits (tests replace it). */
   sleep?: (ms: number) => Promise<void>;
+  /** Response bytes one read may hold (tests lower it). */
+  maxBytes?: number | undefined;
 }
 
 export interface ApiPage {
@@ -319,6 +326,8 @@ export interface ApiPage {
   /** 304 Not Modified: the page is the one in `record`. */
   notModified: boolean;
   record: ApiPageRecord;
+  /** Size of the response body. */
+  bytes: number;
 }
 
 const scalar = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : typeof v === "number" ? String(v) : null);
@@ -326,7 +335,34 @@ const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 type Fetched =
   | { notModified: true; headers: Record<string, string> }
-  | { notModified: false; data: unknown; items: unknown[]; headers: Record<string, string>; url: string };
+  | { notModified: false; data: unknown; items: unknown[]; headers: Record<string, string>; url: string; bytes: number };
+
+/** Plain http is accepted with headers only for the local machine. */
+const LOOPBACK = /^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])$/i;
+
+/** Configured headers (often credentials) are never sent in clear text over the network. */
+function checkTransport(apiUrl: string, headers: Record<string, string>): void {
+  const u = new URL(apiUrl);
+  if (Object.keys(headers).length && u.protocol === "http:" && !LOOPBACK.test(u.hostname)) {
+    throw new ApiPageError("the API headers are only sent over https: use an https:// address, or remove the headers");
+  }
+}
+
+/** The cursor or next-page URL a response points to (only for cursor and nextUrl pagination). */
+function linkedNext(p: ApiReadConfig["pagination"], data: unknown, pageUrl: string, apiUrl: string): string | null {
+  if (p.type === "cursor") {
+    const cursor = scalar(valueAt(data, p.cursorPath ?? ""));
+    if (!cursor) return null;
+    const c = new URL(apiUrl);
+    c.searchParams.set(p.param ?? "cursor", cursor);
+    return c.toString();
+  }
+  if (p.type === "nextUrl") {
+    const link = scalar(valueAt(data, p.nextPath ?? ""));
+    return link ? httpUrl(link, pageUrl) : null;
+  }
+  return null;
+}
 
 /**
  * One request. 429 and 503 are retried after Retry-After (or a short backoff), a few times and
@@ -372,9 +408,11 @@ async function fetchPage(url: string, cfg: ApiReadConfig, o: ApiReadOptions, ori
     if (!Array.isArray(items)) {
       throw new ApiPageError(cfg.itemsPath ? `no list of items at "${cfg.itemsPath}"` : "the response is not a list: set where the items are (items path)");
     }
-    return { notModified: false, data, items, headers: res.headers, url: res.url };
+    return { notModified: false, data, items, headers: res.headers, url: res.url, bytes: res.bytes.length };
   }
 }
+
+const budgetMessage = (max: number) => `the responses read exceed ${Math.round(max / (1024 * 1024)) || "<1"} MB, the limit per sync`;
 
 const validatorsOf = (headers: Record<string, string>, before?: ApiPageRecord) => {
   const etag = headers["etag"] || before?.etag;
@@ -387,20 +425,24 @@ const validatorsOf = (headers: Record<string, string>, before?: ApiPageRecord) =
  * when the API keeps asking to slow down). Stops at maxItems, at an empty or short page, when the
  * next cursor or URL repeats, and when a page comes back the same as the one before (an API that
  * ignores the page parameter). With `known`, a page that did not change comes back as notModified,
- * and the read goes on the way it went last time.
+ * and the read goes on the way it went last time. Reaching the request limit or the byte budget
+ * with pages left throws ApiPageError: the read is incomplete.
  */
 export async function* readApiPages(apiUrl: string, cfg: ApiReadConfig, o: ApiReadOptions): AsyncGenerator<ApiPage> {
+  checkTransport(apiUrl, o.headers);
   const p = cfg.pagination;
   const origin = new URL(apiUrl).origin;
   const known = new Map((o.known ?? []).map((r) => [r.url, r]));
   const sleep = o.sleep ?? pause;
+  const maxBytes = o.maxBytes ?? MAX_SYNC_BYTES;
   let next: string | null = apiUrl;
   let pageNo = 1;
   let offset = 0;
   let count = 0;
+  let bytes = 0;
   let previous = "";
   const requested = new Set<string>();
-  for (let n = 1; next && count < o.maxItems && n <= MAX_REQUESTS; n++) {
+  for (let n = 1; next && count < o.maxItems; n++) {
     o.check?.();
     const u = new URL(next);
     if (p.type === "page") u.searchParams.set(p.param ?? "page", String(pageNo));
@@ -408,6 +450,9 @@ export async function* readApiPages(apiUrl: string, cfg: ApiReadConfig, o: ApiRe
     if (p.type !== "none" && p.type !== "nextUrl" && p.size && p.sizeParam) u.searchParams.set(p.sizeParam, String(p.size));
     const url = u.toString();
     if (requested.has(url)) break;
+    // Pages are left: stopping here is not the end of the list.
+    if (n > MAX_REQUESTS) throw new ApiPageError(`page ${n}: the limit of ${MAX_REQUESTS} requests per sync was reached`);
+    if (bytes > maxBytes) throw new ApiPageError(`page ${n}: ${budgetMessage(maxBytes)}`);
     requested.add(url);
     if (n > 1 && o.pageDelayMs) await sleep(o.pageDelayMs);
 
@@ -438,38 +483,25 @@ export async function* readApiPages(apiUrl: string, cfg: ApiReadConfig, o: ApiRe
           offset += total;
           following = short ? null : apiUrl;
           break;
-        case "cursor": {
-          if (page.notModified) {
-            following = before!.next;
-            break;
-          }
-          const cursor = scalar(valueAt(page.data, p.cursorPath ?? ""));
-          if (cursor) {
-            const c = new URL(apiUrl);
-            c.searchParams.set(p.param ?? "cursor", cursor);
-            following = c.toString();
-          }
+        case "cursor":
+        case "nextUrl":
+          following = page.notModified ? before!.next : linkedNext(p, page.data, page.url, apiUrl);
           break;
-        }
-        case "nextUrl": {
-          if (page.notModified) {
-            following = before!.next;
-            break;
-          }
-          const link = scalar(valueAt(page.data, p.nextPath ?? ""));
-          following = link ? httpUrl(link, page.url) : null;
-          break;
-        }
       }
     }
     const take = Math.min(total, o.maxItems - count);
     count += take;
+    const size = page.notModified ? 0 : page.bytes;
+    bytes += size;
+    // Validators vouch only for the URL that sent them, not for the request before a redirect.
+    const validators = page.notModified ? validatorsOf(page.headers, before) : page.url === url ? validatorsOf(page.headers) : {};
     yield {
       items: page.notModified ? [] : page.items.slice(0, take),
       total,
       take,
       notModified: page.notModified,
-      record: { url, ...validatorsOf(page.headers, page.notModified ? before : undefined), total, fingerprint, next: following },
+      record: { url, ...validators, total, fingerprint, next: following },
+      bytes: size,
     };
     next = following;
   }
@@ -488,7 +520,7 @@ export interface ApiSyncResult {
   failed: string[];
   /** External ids of items whose body fields are all empty (keep their old copy). */
   noBody: string[];
-  /** A page after the first could not be read: the documents of the pages not read are unknown. */
+  /** A page after the first could not be read, or a limit stopped the read: the documents of the pages not read are unknown. */
   pageError: string | null;
   /** Every request answered 304 Not Modified: nothing was read or stored. */
   unchanged: boolean;
@@ -510,7 +542,7 @@ async function readAll(apiUrl: string, cfg: ApiReadConfig, o: ApiReadOptions): P
 
 /**
  * The pages that answered 304 read again without validators, so every item is known. Null when
- * one of them changed in the meantime (then the whole API is read again).
+ * one of them changed in the meantime, items or next-page pointer (then the whole API is read again).
  */
 async function fillUnchanged(
   apiUrl: string,
@@ -520,25 +552,33 @@ async function fillUnchanged(
 ): Promise<{ pages: ApiPage[]; pageError: string | null } | null> {
   const origin = new URL(apiUrl).origin;
   const sleep = o.sleep ?? pause;
+  const maxBytes = o.maxBytes ?? MAX_SYNC_BYTES;
+  const p = cfg.pagination;
+  let bytes = pages.reduce((sum, x) => sum + x.bytes, 0);
   const out: ApiPage[] = [];
   for (const [i, page] of pages.entries()) {
     if (!page.notModified) {
       out.push(page);
       continue;
     }
+    // Like a later page failing: keep what was read, prune nothing.
+    const partial = (why: string) => ({ pages: [...out, ...pages.slice(i + 1).filter((x) => !x.notModified)], pageError: `page ${i + 1}: ${why}` });
+    if (bytes > maxBytes) return partial(budgetMessage(maxBytes));
     o.check?.();
     if (o.pageDelayMs) await sleep(o.pageDelayMs);
     let fresh: Fetched;
     try {
       fresh = await fetchPage(page.record.url, cfg, o, origin, undefined);
     } catch (err) {
-      const why = `page ${i + 1}: ${(err as Error).message}`;
-      if (err instanceof ApiThrottled) throw new ApiThrottled(why);
-      // Like a later page failing: keep what was read, prune nothing.
-      return { pages: [...out, ...pages.slice(i + 1).filter((x) => !x.notModified)], pageError: why };
+      if (err instanceof ApiThrottled) throw new ApiThrottled(`page ${i + 1}: ${err.message}`);
+      return partial((err as Error).message);
     }
     if (fresh.notModified || sha256Hex(JSON.stringify(fresh.items)) !== page.record.fingerprint) return null;
-    out.push({ ...page, items: fresh.items.slice(0, page.take), notModified: false, record: { ...page.record, ...validatorsOf(fresh.headers, page.record) } });
+    if ((p.type === "cursor" || p.type === "nextUrl") && page.total && linkedNext(p, fresh.data, fresh.url, apiUrl) !== page.record.next) return null;
+    bytes += fresh.bytes;
+    const { url, total, fingerprint, next } = page.record;
+    const validators = fresh.url === url ? validatorsOf(fresh.headers, page.record) : {};
+    out.push({ ...page, items: fresh.items.slice(0, page.take), notModified: false, record: { url, ...validators, total, fingerprint, next }, bytes: fresh.bytes });
   }
   return { pages: out, pageError: null };
 }
@@ -566,7 +606,12 @@ export async function syncApi(
       read = { pages: read.pages.filter((p) => !p.notModified), pageError: read.pageError };
     } else {
       // When a page changed between the two reads, the API is read again without validators.
-      read = (await fillUnchanged(apiUrl, cfg, o, read.pages)) ?? (await readAll(apiUrl, cfg, { ...o, known: undefined }));
+      const filled = await fillUnchanged(apiUrl, cfg, o, read.pages);
+      if (filled) read = filled;
+      else {
+        read.pages = []; // free the first read before the second one
+        read = await readAll(apiUrl, cfg, { ...o, known: undefined });
+      }
     }
   }
   const out: ApiSyncResult = { items: 0, empty: 0, failed: [], noBody: [], pageError: read.pageError, unchanged: false, pages: read.pageError === null ? read.pages.map((p) => p.record) : null };

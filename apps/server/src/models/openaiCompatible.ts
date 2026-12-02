@@ -1,5 +1,5 @@
 import type { ChatChunk, ChatModel, ChatRequest, ChatTurn, EmbeddingModel } from "./types.js";
-import { ModelError, isRetryableStatus } from "./types.js";
+import { ModelError, failsOver, isRetryableStatus } from "./types.js";
 import { readSseData } from "./sse.js";
 import { callDeadline, DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_TIMEOUT_MS, streamError, type CallDeadline } from "./deadline.js";
 import { injectTraceHeaders } from "../lib/telemetry.js";
@@ -84,13 +84,18 @@ export class OpenAICompatibleChat implements ChatModel {
     }
     if (!res.ok || !res.body) {
       const text = await res.text().catch(() => "");
-      throw new ModelError(`upstream ${res.status}: ${text.slice(0, 300)}`, isRetryableStatus(res.status), res.status);
+      throw new ModelError(`upstream ${res.status}: ${text.slice(0, 300)}`, failsOver(res.status, text), res.status);
     }
     const calls = new Map<number, { id: string; name: string; args: string }>();
     let emitted = false;
+    // A stream that stops without [DONE] or a finish reason was cut off (e.g. the model server crashed).
+    let finished = false;
     try {
       for await (const data of readSseData(res.body)) {
-        if (data === "[DONE]") break;
+        if (data === "[DONE]") {
+          finished = true;
+          break;
+        }
         let parsed: {
           choices?: {
             delta?: {
@@ -102,13 +107,19 @@ export class OpenAICompatibleChat implements ChatModel {
             finish_reason?: string | null;
           }[];
           usage?: { prompt_tokens?: number; completion_tokens?: number } | null;
+          error?: { message?: string } | string;
         };
         try {
           parsed = JSON.parse(data);
         } catch {
           continue;
         }
+        if (parsed.error) {
+          const message = typeof parsed.error === "string" ? parsed.error : parsed.error.message;
+          throw new ModelError(`stream error: ${String(message ?? "unknown").slice(0, 300)}`, !emitted);
+        }
         const choice = parsed.choices?.[0];
+        if (choice?.finish_reason) finished = true;
         const d = choice?.delta;
         // Reasoning and tool calls count as the model answering, not only text.
         if (d?.content || d?.reasoning_content || d?.reasoning || d?.tool_calls?.length) deadline.started();
@@ -134,6 +145,7 @@ export class OpenAICompatibleChat implements ChatModel {
           };
         }
       }
+      if (!finished) throw new ModelError("stream ended before the answer was finished", !emitted);
     } catch (err) {
       if (req.signal.aborted) throw err;
       throw streamError(err, emitted, deadline);

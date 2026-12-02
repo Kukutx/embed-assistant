@@ -54,6 +54,7 @@ import {
   cleanName,
   readFileText,
   createAttachment,
+  StorageFullError,
   deleteUnsentAttachment,
   getAttachmentData,
   attachmentResponse,
@@ -141,15 +142,30 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services): void {
     };
   }
 
-  /** The tenant's attachment storage, when capped (UPLOAD_STORAGE_PER_TENANT; 0 = no cap). */
+  function storageFull(tenantId: string): ApiError {
+    metrics.rejected.inc({ reason: "upload_storage" });
+    s.log.warn({ tenantId }, "attachment storage quota reached (UPLOAD_STORAGE_PER_TENANT)");
+    return new ApiError(ErrorCode.RateLimited, "attachment storage for this site is full; try again later", undefined, 3600);
+  }
+
+  /**
+   * The tenant's attachment storage, when capped (UPLOAD_STORAGE_PER_TENANT; 0 = no cap). An early
+   * check that saves reading a file; createAttachment checks again under a lock when it stores.
+   */
   async function storageQuota(tenantId: string, bytes: number): Promise<void> {
     const cap = s.cfg.UPLOAD_STORAGE_PER_TENANT;
     if (!cap) return;
     const [row] = await sql<{ used: string }[]>`SELECT coalesce(sum(size), 0)::bigint AS used FROM attachments WHERE tenant_id = ${tenantId}`;
-    if (Number(row?.used ?? 0) + bytes > cap) {
-      metrics.rejected.inc({ reason: "upload_storage" });
-      s.log.warn({ tenantId }, "attachment storage quota reached (UPLOAD_STORAGE_PER_TENANT)");
-      throw new ApiError(ErrorCode.RateLimited, "attachment storage for this site is full; try again later", undefined, 3600);
+    if (Number(row?.used ?? 0) + bytes > cap) throw storageFull(tenantId);
+  }
+
+  /** Stores an upload; the tenant's storage cap is checked again in the same transaction. */
+  async function storeAttachment(input: Parameters<typeof createAttachment>[1]) {
+    try {
+      return await createAttachment(sql, input, s.cfg.UPLOAD_STORAGE_PER_TENANT);
+    } catch (err) {
+      if (err instanceof StorageFullError) throw storageFull(input.tenantId);
+      throw err;
     }
   }
 
@@ -323,7 +339,7 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services): void {
         if (data.byteLength > ATTACHMENT_MAX_BYTES) throw badRequest("image larger than 3.75 MiB");
         await storageQuota(conv.tenant_id, data.byteLength);
         await dailyUploadBytes(c, data.byteLength);
-        const att = await createAttachment(sql, { tenantId: conv.tenant_id, conversationId: conv.id, mediaType: image, name, data });
+        const att = await storeAttachment({ tenantId: conv.tenant_id, conversationId: conv.id, mediaType: image, name, data });
         return c.json(att, 201);
       }
       if (!filesOn(widget, assistant.model_alias)) throw badRequest("this assistant cannot read files: attach an image (PNG, JPEG, GIF or WebP)");
@@ -333,7 +349,7 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services): void {
       const file = await readFileText(data, { name, contentType: c.req.header("content-type") ?? "", signal: c.req.raw.signal });
       // Only a file that could be read counts towards the visitor's daily bytes.
       await dailyUploadBytes(c, data.byteLength);
-      const att = await createAttachment(sql, { tenantId: conv.tenant_id, conversationId: conv.id, mediaType: file.mediaType, name: name ?? "file", data, text: file.text, truncated: file.truncated });
+      const att = await storeAttachment({ tenantId: conv.tenant_id, conversationId: conv.id, mediaType: file.mediaType, name: name ?? "file", data, text: file.text, truncated: file.truncated });
       return c.json(att, 201);
     },
   );
@@ -651,6 +667,8 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services): void {
   async function endedWithoutFinalEvent(runId: string, seq: number, status: string): Promise<RunEvent> {
     const ts = new Date().toISOString();
     if (status === "cancelled") return { seq, runId, type: "run.cancelled", data: {}, ts } as RunEvent;
+    // The answer was stored as complete before its final event was lost: it did complete.
+    if (status === "completed") return { seq, runId, type: "run.completed", data: { usage: null }, ts } as RunEvent;
     const [r] = await sql<{ question: string | null; locale: string | null; default_locale: string | null }[]>`
       SELECT (SELECT content FROM messages WHERE id = r.user_message_id) AS question, r.context->>'locale' AS locale,
         (SELECT default_locale FROM widgets WHERE id = r.widget_id) AS default_locale

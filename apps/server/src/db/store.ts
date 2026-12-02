@@ -702,6 +702,8 @@ export async function updateSource(
   },
 ): Promise<SourceRow | null> {
   return sql.begin(async (tx) => {
+    // Lock the row first: what is read below is written back (a secret rotation may be rewriting it).
+    await tx`SELECT 1 FROM knowledge_sources WHERE tenant_id = ${tenantId} AND id = ${id} FOR UPDATE`;
     const c = await getSource(tx, tenantId, id);
     if (!c) return null;
     const access = p.access ?? c.access;

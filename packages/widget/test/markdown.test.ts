@@ -91,6 +91,14 @@ describe("links", () => {
     expect(a[0]!.getAttribute("href")).toBe("https://evil.example/x");
   });
 
+  it("renders a link with a malformed percent escape instead of throwing", () => {
+    const d = html("Scrivi a [support%ops@example.com](mailto:support%ops@example.com) oppure [x%zz.it](https://x.it/%zz).");
+    const a = [...d.querySelectorAll("a")];
+    expect(a.map((x) => x.textContent)).toEqual(["support%ops@example.com", "x%zz.it"]);
+    expect(a[0]!.getAttribute("href")).toBe("mailto:support%ops@example.com");
+    expect(d.textContent).toContain("Scrivi a");
+  });
+
   it("renders a long run of backticks quickly", () => {
     // Took 6.6 s with a regex for code spans (cubic time).
     const run = `x ${"`".repeat(4000)}`;

@@ -109,6 +109,11 @@ export async function upsertDocument(
 
   return inTx(async (tx) => {
     await fence?.(tx);
+    // The source's current access: it may have changed since the caller read the source.
+    // FOR SHARE makes a concurrent access change wait for this write, then update these chunks too.
+    const [current] = await tx<{ access: string[] }[]>`
+      SELECT access FROM knowledge_sources WHERE tenant_id = ${source.tenant_id} AND id = ${source.id} FOR SHARE`;
+    const access = current?.access ?? source.access;
     let id = existing[0]?.id;
     if (id) {
       await tx`UPDATE documents SET title = ${doc.title}, url = ${doc.url}, published_at = ${published}, modified_at = ${modified},
@@ -131,7 +136,7 @@ export async function upsertDocument(
         INSERT INTO chunks (id, tenant_id, source_id, document_id, ord, heading, content, search_text, access,
                             embedding, embedding_model, embedding_dim)
         VALUES (${newId("chk")}, ${source.tenant_id}, ${source.id}, ${docId}, ${i}, ${c.heading}, ${c.content},
-                ${toSearchText(`${doc.title} ${c.heading ?? ""} ${c.content}`)}, ${source.access},
+                ${toSearchText(`${doc.title} ${c.heading ?? ""} ${c.content}`)}, ${access},
                 ${vec ? `[${vec.join(",")}]` : null}::vector, ${vec ? deps.embeddings!.model : null}, ${vec ? vec.length : null})`;
     }
     return { id: docId, changed: true, hash, vectorDim };

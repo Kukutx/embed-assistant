@@ -13,6 +13,7 @@ import { classifyQuestion } from "../src/runs/guardrails.js";
 import { draftReply } from "../src/runs/draft.js";
 import { RunExecutor } from "../src/runs/executor.js";
 import { citationTitle } from "../src/runs/prompt.js";
+import { newTimings, noteFailover, withRunTimings } from "../src/runs/timings.js";
 import { previewText } from "../src/http/routes/help.js";
 import { cleanContext } from "../src/http/routes/chat.js";
 import { pageUrlOnly, partitaIvaValid, redactPii } from "../src/lib/pii.js";
@@ -207,6 +208,62 @@ describe("circuit breaker", () => {
     r.register(slow, ["standard"]);
     for (let i = 0; i < 3; i++) expect(await r.complete("standard", { system: "", prompt: "x", timeoutMs: 20 })).toBeNull();
     expect(slow.calls).toBe(3);
+  });
+
+  it("lets only the probing call end its probe", async () => {
+    // Each call fails at once, or waits until its caller gives up.
+    class Scripted implements ChatModel {
+      readonly id = "gpu";
+      readonly provider = "test";
+      readonly model = "gpu";
+      calls = 0;
+      constructor(private readonly plan: ("wait" | "fail")[]) {}
+      available() {
+        return true;
+      }
+      async *stream(r: ChatRequest): AsyncIterable<ChatChunk> {
+        const step = this.plan[this.calls++] ?? "fail";
+        if (step === "fail") throw new ModelError("connection refused", true);
+        await new Promise((_, reject) => r.signal.addEventListener("abort", () => reject(r.signal.reason), { once: true }));
+        yield { type: "text", text: "never" };
+      }
+    }
+    const r = new ModelRegistry(extractiveFile(), { circuit: { failures: 1, cooldownMs: 50 } });
+    const gpu = new Scripted(["wait", "fail", "wait"]);
+    r.register(gpu, ["standard"]);
+    const old = new AbortController();
+    const oldCall = collect(r.stream("standard", req(old.signal))).catch(() => null);
+    await sleep(10);
+    expect((await collect(r.stream("standard", req())))[0]).toMatch(/^extractive:/); // fails: paused
+    await sleep(60);
+    const probe = new AbortController();
+    const probeCall = collect(r.stream("standard", req(probe.signal))).catch(() => null);
+    await sleep(10);
+    expect(gpu.calls).toBe(3);
+    // The older call gives up: the probe still runs, so the next call skips the deployment.
+    old.abort(new Error("cancelled"));
+    await oldCall;
+    expect((await collect(r.stream("standard", req())))[0]).toMatch(/^extractive:/);
+    expect(gpu.calls).toBe(3);
+    // The probe gives up: the next call probes.
+    probe.abort(new Error("cancelled"));
+    await probeCall;
+    await collect(r.stream("standard", req()));
+    expect(gpu.calls).toBe(4);
+  });
+
+  it("stores a safe failover reason, not the provider's text", async () => {
+    const t = newTimings();
+    await withRunTimings(t, async () => {
+      noteFailover("gw", new ModelError("upstream 503: invalid key sk-secret-123", true, 503));
+      noteFailover("local", new ModelError("no first token within 100 ms", true));
+      noteFailover("other", new ModelError("connection failed: sk-secret-123", true));
+    });
+    expect(t.failovers).toEqual([
+      { deployment: "gw", error: "HTTP 503" },
+      { deployment: "local", error: "timeout" },
+      { deployment: "other", error: "error" },
+    ]);
   });
 
   it("sends calls past a deployment's maxConcurrent to the next one", async () => {

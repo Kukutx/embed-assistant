@@ -108,8 +108,11 @@ const EnvSchema = z.object({
   UPLOAD_BYTES_PER_DAY_SUBJECT: z.coerce.number().int().min(1).default(50 * 1024 * 1024),
   /** 0 = no cap. */
   UPLOAD_STORAGE_PER_TENANT: z.coerce.number().int().min(0).default(0),
-  /** A run whose executor stopped renewing it for this long is ended (ms); checked every RUN_REAPER_INTERVAL_MS. */
-  RUN_REAPER_STALE_MS: z.coerce.number().int().min(1_000).max(600_000).default(12_000),
+  /**
+   * A run whose executor stopped renewing it for this long is ended (ms); checked every RUN_REAPER_INTERVAL_MS.
+   * At least a few heartbeats (every 2 s), so a slow one does not end a healthy run.
+   */
+  RUN_REAPER_STALE_MS: z.coerce.number().int().min(6_000).max(600_000).default(12_000),
   RUN_REAPER_INTERVAL_MS: z.coerce.number().int().min(500).max(600_000).default(5_000),
   /** Vector search: drop passages less similar than this (cosine, 0-1; 0 = off). */
   RETRIEVAL_MIN_SIMILARITY: z.coerce.number().min(0).max(1).default(0),

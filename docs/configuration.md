@@ -16,7 +16,7 @@ At start (and in the CLI tools) the server checks settings that parse but cannot
 | `SECRET_KEY` | (required) | At least 32 characters. Session tokens and the encryption key for stored secrets (widget identity secrets, action and MCP headers, webhook and SSO secrets) are derived from it. Back it up with the database. To change it, follow [key rotation](operations.md#rotating-secret_key). |
 | `SECRET_KEY_PREVIOUS` | | Former `SECRET_KEY` values (space-separated) during a rotation: secrets they encrypted still decrypt and sessions they signed stay valid. |
 | `DATABASE_URL` | `postgres://postgres:postgres@localhost:5432/embed_assistant` | Postgres 14+ with the `vector` extension available. |
-| `DATABASE_POOL_MAX` | `10` | Connections per instance. |
+| `DATABASE_POOL_MAX` | `10` | Connections per instance. Each instance also keeps one for live events and opens one while a maintenance task runs; see [scaling](operations.md#scaling). |
 | `PUBLIC_BASE_URL` | `http://localhost:8787` | Used in embed snippets and the OpenAPI document. |
 | `HOST` / `PORT` | `0.0.0.0` / `8787` | |
 | `LOG_LEVEL` | `info` | JSON logs on stdout. |
@@ -126,7 +126,7 @@ The four helper time limits fail silently by design: on a slow local model raise
 | Variable | Default | |
 |---|---|---|
 | `RUN_WORKER` | `true` | Run background jobs (crawling, webhook delivery, evaluations) in this process. Safe on every instance; with several you can dedicate some to it. |
-| `RUN_REAPER_STALE_MS` / `RUN_REAPER_INTERVAL_MS` | `12000` / `5000` | An answer whose process stopped sending its heartbeat for `RUN_REAPER_STALE_MS` (the process crashed or was killed) is ended as failed, so the visitor is not left waiting; every instance checks every `RUN_REAPER_INTERVAL_MS`. |
+| `RUN_REAPER_STALE_MS` / `RUN_REAPER_INTERVAL_MS` | `12000` / `5000` | An answer whose process stopped sending its heartbeat for `RUN_REAPER_STALE_MS` (the process crashed or was killed) is ended as failed, so the visitor is not left waiting; every instance checks every `RUN_REAPER_INTERVAL_MS`. `RUN_REAPER_STALE_MS` must be at least `6000` (three heartbeats). |
 | `SERVE_WIDGET` / `WIDGET_DIST_DIR` | `true` | Serve `/widget/*`. Disable when you host the files on a CDN. |
 | `SERVE_CONSOLE` | `true` | Serve `/admin/` and `/demo`. |
 | `METRICS_TOKEN` | | Require a bearer token for `/metrics`. Without it `/metrics` is public (a warning is logged at start in production): set it, or block the path at the proxy. |

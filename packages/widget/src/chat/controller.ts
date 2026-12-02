@@ -104,6 +104,8 @@ export class ChatController {
   private pendingLoad: Promise<void> | null = null;
   /** Counts resets (a new chat, another identity), so a waiting question knows it was left behind. */
   private resets = 0;
+  /** A new conversation being created, shared by everyone who needs one meanwhile. */
+  private creating: { resets: number; id: Promise<string> } | null = null;
   /** Object URLs of stored attachments shown in the current conversation, by attachment id. */
   private readonly imageUrls = new Map<string, Promise<string | null>>();
 
@@ -175,6 +177,28 @@ export class ChatController {
     }
     this.conversationId = id;
     this.d.client.set("conversation", id);
+  }
+
+  /**
+   * The current conversation's id, created when there is none yet. A question and a handoff asked
+   * at the same time get the same one; a failed creation is not kept, so the next try starts again.
+   */
+  ensureConversation(): Promise<string> {
+    if (this.conversationId) return Promise.resolve(this.conversationId);
+    const resets = this.resets;
+    if (this.creating?.resets !== resets) {
+      const id = this.d.client.createConversation().then((c) => {
+        // Not attached to a new chat started meanwhile.
+        if (this.resets === resets) this.setConversation(c.id);
+        return c.id;
+      });
+      const done = () => {
+        if (this.creating?.id === id) this.creating = null;
+      };
+      id.then(done, done);
+      this.creating = { resets, id };
+    }
+    return this.creating.id;
   }
 
   /** A stored attachment of this conversation as an object URL (fetched once, with the session token). */
@@ -295,12 +319,8 @@ export class ChatController {
         vm.phase = null;
         return;
       }
-      let conversationId = this.conversationId;
-      if (!conversationId) {
-        conversationId = (await client.createConversation()).id;
-        if (left()) return;
-        this.setConversation(conversationId);
-      }
+      let conversationId = await this.ensureConversation();
+      if (left()) return;
       const key = client.newIdempotencyKey();
       let attachmentIds: string[] = [];
       const upload = async (conv: string) => {

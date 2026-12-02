@@ -235,3 +235,9 @@ export function detectLanguage(text: string): Language | null {
 export function answerLanguage(question: string, ...locales: (string | null | undefined)[]): Language {
   return detectLanguage(question) ?? locales.map(languageOf).find((l) => l !== null) ?? "en";
 }
+
+/** The question's language for the model ("English"), only when the question itself shows it. */
+export function statedLanguage(question: string): string | undefined {
+  const language = detectLanguage(question);
+  return language ? languageName(language) : undefined;
+}

@@ -178,6 +178,17 @@ describe("variants", () => {
     expect(w.$$(".ea-msg .ea-sr").map((e) => e.textContent)).toEqual(["Tu:", "Assistente del Comune:"]);
   });
 
+  it("saved theme settings win over a preset that says otherwise", async () => {
+    const w = mount("institutional", { feedbackStyle: "icons", messageMeta: "none", sections: false });
+    w.handle.open();
+    await until(() => w.$(".ea-suggestion"));
+    expect(w.$$(".ea-section-title")).toHaveLength(0);
+    await ask(w);
+    expect(w.$(".ea-rate")).toBeNull();
+    expect(w.$$(".ea-actions .ea-icon-btn[aria-pressed]")).toHaveLength(2);
+    expect(w.$(".ea-meta")).toBeNull();
+  });
+
   it("theme settings override the preset", async () => {
     const w = mount(undefined, { feedbackStyle: "text", messageMeta: "name-time", sections: true, suggestionsTitle: "Le domande più richieste", subtitle: "Comune di Esempio" });
     await ask(w);

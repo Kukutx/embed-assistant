@@ -200,6 +200,8 @@ export function buildUserTurn(
     filesBudget?: number | undefined;
     /** When set, the turn starts with the current date (models do not know it otherwise). */
     now?: PromptClock | undefined;
+    /** The question's language, when it is clear from the question itself (e.g. "English"). */
+    answerIn?: string | undefined;
   },
 ): string {
   const parts: string[] = [];
@@ -224,6 +226,8 @@ export function buildUserTurn(
     );
   }
   parts.push(`Question: ${p.question}`);
+  // Sources and site instructions are often in another language: say which one the visitor wrote in.
+  if (p.answerIn) parts.push(`(Answer in ${p.answerIn}, the language of the question.)`);
   return parts.join("\n\n");
 }
 

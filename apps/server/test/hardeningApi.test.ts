@@ -227,6 +227,23 @@ describe.skipIf(!DB)("hardening (postgres)", () => {
     cfg().UPLOADS_PER_HOUR_IP = 60;
   });
 
+  it("keeps the tenant's storage cap under concurrent uploads", async () => {
+    const upload = (token: string, conv: string) => req("POST", `/v1/conversations/${conv}/attachments?name=shot.png`, { token, raw: PNG });
+    const visitors = await Promise.all(["race-a", "race-b", "race-c"].map(async (v) => {
+      const token = await session(`upload-${v}-visitor-abcdefgh`);
+      return { token, conv: await conversation(token) };
+    }));
+    const [{ used }] = await sql<{ used: string }[]>`SELECT coalesce(sum(size), 0)::bigint AS used FROM attachments`;
+    cfg().UPLOAD_STORAGE_PER_TENANT = Number(used) + PNG.byteLength; // room for one more image
+    try {
+      const statuses = (await Promise.all(visitors.map((v) => upload(v.token, v.conv)))).map((r) => r.status);
+      expect(statuses.filter((s) => s === 201)).toHaveLength(1);
+      expect(statuses.filter((s) => s === 429)).toHaveLength(2);
+    } finally {
+      cfg().UPLOAD_STORAGE_PER_TENANT = 0;
+    }
+  });
+
   it("counts a visitor's daily bytes only for accepted uploads, and caps tenant storage only when set", async () => {
     const upload = (token: string, conv: string, name = "shot.png", raw = PNG) =>
       req("POST", `/v1/conversations/${conv}/attachments?name=${name}`, { token, raw });

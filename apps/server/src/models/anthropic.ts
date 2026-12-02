@@ -1,6 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { ChatChunk, ChatModel, ChatRequest, ChatTurn } from "./types.js";
-import { ModelError, isRetryableStatus } from "./types.js";
+import { ModelError, failsOver } from "./types.js";
 import { injectTraceHeaders } from "../lib/telemetry.js";
 import { callDeadline, DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_TIMEOUT_MS, type CallDeadline } from "./deadline.js";
 
@@ -173,7 +173,7 @@ function toModelError(err: unknown, emitted: boolean, deadline: CallDeadline): M
   if (expired) return expired;
   if (err instanceof Anthropic.APIConnectionError) return new ModelError(`anthropic connection: ${err.message}`, !emitted);
   if (err instanceof Anthropic.APIError && err.status) {
-    return new ModelError(`anthropic ${err.status}: ${err.message}`, !emitted && isRetryableStatus(err.status), err.status);
+    return new ModelError(`anthropic ${err.status}: ${err.message}`, !emitted && failsOver(err.status, err.message), err.status);
   }
   return new ModelError(`anthropic: ${(err as Error)?.message ?? String(err)}`, !emitted);
 }

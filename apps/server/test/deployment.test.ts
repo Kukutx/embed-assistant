@@ -91,6 +91,22 @@ describe("startup configuration check", () => {
     expect(() => loadModelsFile(loadConfig(BASE), {})).not.toThrow();
   });
 
+  it("drops a whole apiKey when any part of it is unset, and keeps one fully set", () => {
+    const p = modelsFile("compound.json", { ...valid, deployments: [{ ...valid.deployments[0], apiKey: "sk-${TEST_KEY_A}-${TEST_KEY_B}" }, ...valid.deployments.slice(1)] });
+    const partial = readModelsFile(p, { TEST_KEY_A: "a" });
+    expect(partial.warnings).toEqual([expect.stringMatching(/deployments\[0\]\.apiKey uses \$\{TEST_KEY_B\}, which is not set/)]);
+    expect(partial.file.deployments[0]).toMatchObject({ apiKey: "" });
+    expect(readModelsFile(p, { TEST_KEY_A: "a", TEST_KEY_B: "b" }).file.deployments[0]).toMatchObject({ apiKey: "sk-a-b" });
+    // A deployment without a key keeps working.
+    expect(partial.file.deployments[1]).not.toHaveProperty("apiKey");
+  });
+
+  it("keeps RUN_REAPER_STALE_MS above a few heartbeats", () => {
+    expect(() => loadConfig({ ...BASE, RUN_REAPER_STALE_MS: "1000" })).toThrow(/RUN_REAPER_STALE_MS/);
+    expect(() => loadConfig({ ...BASE, RUN_REAPER_STALE_MS: "5999" })).toThrow(/RUN_REAPER_STALE_MS/);
+    expect(loadConfig({ ...BASE, RUN_REAPER_STALE_MS: "6000" }).RUN_REAPER_STALE_MS).toBe(6000);
+  });
+
   it("warns that provider variables are ignored with MODELS_CONFIG, unless the file reads them", () => {
     const p = modelsFile("valid2.json", valid);
     const cfg = loadConfig({ ...BASE, MODELS_CONFIG: p, TEST_ANTHROPIC_KEY: "k", OLLAMA_BASE_URL: "http://ollama:11434", EMBEDDINGS_BASE_URL: "http://emb/v1" });

@@ -17,7 +17,7 @@ import { AnswerWatch, checkQuestion, TermMatcher } from "./guardrails.js";
 import { answerTimeZone, buildSystemPrompt, buildUserTurn, extractCitations, sourcesBlock, type PromptClock } from "./prompt.js";
 import { HANDOFF_TOOL, handoffToolDef, SEARCH_TOOL, searchToolDef } from "./tools.js";
 import { listPlaybooks, openPlaybook, PLAYBOOK_TOOL, playbookToolDef } from "../playbooks/playbooks.js";
-import { answerLanguage, localizedDefault, messages } from "../i18n/messages.js";
+import { answerLanguage, localizedDefault, messages, statedLanguage } from "../i18n/messages.js";
 
 const MAX_STEPS = 4;
 
@@ -135,7 +135,7 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
     style: styleOf(a),
     playbooks,
   });
-  const transcript: ChatTurn[] = [...history, { role: "user", content: buildUserTurn({ question: p.question, sources, context: undefined, now }) }];
+  const transcript: ChatTurn[] = [...history, { role: "user", content: buildUserTurn({ question: p.question, sources, context: undefined, now, answerIn: statedLanguage(p.question) }) }];
 
   const watch = new AnswerWatch(terms);
   let text = "";
