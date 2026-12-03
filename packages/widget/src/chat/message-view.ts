@@ -165,36 +165,38 @@ function metaLine(env: Env, vm: ViewMessage): HTMLElement {
 
 function fillMessage(d: MessageDeps, wrap: HTMLElement, vm: ViewMessage) {
   const { env, chat } = d;
+  const t = env.t;
+  const streaming = vm.status === "streaming";
+  const done = vm.status === "complete";
+  const stopped = vm.status === "cancelled";
+  const last = chat.messages.at(-1) === vm;
   wrap.replaceChildren();
   if (vm.role === "user") {
     wrap.appendChild(speakerLabel(env, vm));
     if (vm.images?.length) wrap.appendChild(imageRow(d, vm.images));
-    wrap.appendChild(h("div", { class: "ea-bubble", dir: "auto", text: maskedData(env.t, vm.content) }));
+    wrap.appendChild(h("div", { class: "ea-bubble", dir: "auto", text: maskedData(t, vm.content) }));
     wrap.appendChild(metaLine(env, vm));
     return;
   }
   if (vm.role === "notice") {
-    if (vm.handoff) wrap.appendChild(handoffBox(env.t, vm.handoff));
+    if (vm.handoff) wrap.appendChild(handoffBox(t, vm.handoff));
     else if (vm.content) wrap.appendChild(h("div", { class: "ea-system", text: vm.content }));
     return;
   }
   // Nothing to read (e.g. only a request for a person): its notice alone, else nothing at all.
-  const blank = !vm.content && vm.status !== "streaming" && vm.status !== "cancelled" && !vm.tools.length && !vm.confirm && !vm.error;
+  const blank = !vm.content && !streaming && !stopped && !vm.tools.length && !vm.confirm && !vm.error;
   wrap.hidden = blank && !vm.handoff;
   if (blank) {
-    if (vm.handoff) wrap.appendChild(handoffBox(env.t, vm.handoff));
+    if (vm.handoff) wrap.appendChild(handoffBox(t, vm.handoff));
     return;
   }
   wrap.appendChild(speakerLabel(env, vm));
-  const t = env.t;
-  const streaming = vm.status === "streaming";
   if (vm.tools.length) {
     const list = h("div", { class: "ea-tools" });
-    for (const tc of vm.tools) {
-      const icon =
-        tc.state === "running" ? h("span", { class: "ea-spin" }) : h("span", { html: tc.state === "error" || tc.state === "declined" ? I.x : tc.state === "waiting" ? I.tool : I.ok });
-      const label = tc.state === "declined" ? `${tc.title} · ${t.declined}` : tc.title;
-      list.appendChild(h("span", { class: `ea-tool${tc.state === "error" ? " ea-tool-error" : ""}` }, icon, h("span", { text: label })));
+    for (const { state, title } of vm.tools) {
+      const icon = state === "running" ? h("span", { class: "ea-spin" }) : h("span", { html: state === "error" || state === "declined" ? I.x : state === "waiting" ? I.tool : I.ok });
+      const label = state === "declined" ? `${title} · ${t.declined}` : title;
+      list.appendChild(h("span", { class: `ea-tool${state === "error" ? " ea-tool-error" : ""}` }, icon, h("span", { text: label })));
     }
     wrap.appendChild(list);
   }
@@ -217,8 +219,8 @@ function fillMessage(d: MessageDeps, wrap: HTMLElement, vm: ViewMessage) {
   // Under the answer or reply, from its start, so it does not jump in.
   wrap.appendChild(metaLine(env, vm));
 
-  if (vm.status === "complete" && vm.quotes) wrap.appendChild(h("div", { class: "ea-note", text: t.quotesOnly }));
-  if (vm.status === "cancelled") wrap.appendChild(h("div", { class: "ea-note", text: t.stopped }));
+  if (done && vm.quotes) wrap.appendChild(h("div", { class: "ea-note", text: t.quotesOnly }));
+  if (stopped) wrap.appendChild(h("div", { class: "ea-note", text: t.stopped }));
   if (vm.error) {
     const err = h("div", { class: "ea-error", role: "alert" }, h("span", { text: vm.error }));
     if (vm.retryText) {
@@ -228,14 +230,18 @@ function fillMessage(d: MessageDeps, wrap: HTMLElement, vm: ViewMessage) {
     }
     wrap.appendChild(err);
     // The start-screen links, as another way to find the answer.
-    const alt = chat.messages.at(-1) === vm ? d.links() : null;
+    const alt = last ? d.links() : null;
     if (alt) wrap.appendChild(h("div", { class: "ea-error-alt" }, h("p", { class: "ea-section-title", text: t.errorAlternatives }), alt));
   }
 
   if (!streaming && vm.citations.length && env.cfg?.features.sources !== false) wrap.appendChild(sources(d, vm, shown));
-  if (vm.handoff) wrap.appendChild(handoffBox(t, vm.handoff));
-  if (vm.status === "complete" && vm.content && !vm.author) wrap.appendChild(actions(d, vm));
-  if (vm.status === "complete" && vm.suggestions.length && !chat.answering && chat.messages.at(-1) === vm) {
+  // An answer that repeats the handoff message (models often do) shows it once; nothing to rate when that is all it says.
+  const said = vm.handoff ? bare(vm.handoff.message) : "";
+  const text = bare(vm.content);
+  const repeats = !!said && text.includes(said);
+  if (vm.handoff && (!repeats || vm.handoff.url)) wrap.appendChild(handoffBox(t, vm.handoff, repeats));
+  if (done && vm.content && !vm.author && !(said && text === said)) wrap.appendChild(actions(d, vm));
+  if (done && vm.suggestions.length && !chat.answering && last) {
     const box = h("div", { class: "ea-followups" }, h("div", { class: "ea-followups-label", text: t.related }));
     for (const q of vm.suggestions) {
       const b = h("button", { class: "ea-followup", type: "button", text: q });
@@ -276,8 +282,12 @@ function sources(d: MessageDeps, vm: ViewMessage, shown: Map<number, number>): H
   return list;
 }
 
-function handoffBox(t: Strings, ho: { message: string; url: string | null }): HTMLElement {
-  const box = h("div", { class: "ea-handoff", role: "status" }, h("span", { text: ho.message }));
+/** Letters and digits only, lower case: the same words with other spacing or punctuation compare equal. */
+const bare = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+
+/** The handoff message and link; `linkOnly` when the answer already says the message. */
+function handoffBox(t: Strings, ho: { message: string; url: string | null }, linkOnly?: boolean): HTMLElement {
+  const box = h("div", { class: "ea-handoff", role: "status" }, !linkOnly && h("span", { text: ho.message }));
   const href = ho.url ? webUrl(ho.url) : null;
   if (href) box.appendChild(link(t, href, "inline", {}, href.replace(/^(https?:\/\/|mailto:)/, "").replace(/\/$/, "")));
   return box;

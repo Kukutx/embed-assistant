@@ -841,6 +841,15 @@ export function answerLanguage(question: string, ...locales: (string | null | un
 }
 
 /**
+ * answerLanguage for several visitor messages, newest first: the newest that shows its language
+ * decides (a visitor may switch language; "ok" shows none), else all of them together.
+ */
+export function latestLanguage(newestFirst: string[], ...locales: (string | null | undefined)[]): Language {
+  const clear = newestFirst.find((text) => textLanguage(text, ...locales));
+  return answerLanguage(clear ?? newestFirst.join("\n"), ...locales);
+}
+
+/**
  * The question's language for the model ("English", "Portuguese"), only when the question itself
  * clearly shows it: a wrong hint makes the model answer in the wrong language, no hint is safe.
  */
