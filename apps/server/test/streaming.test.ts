@@ -166,10 +166,12 @@ describe.skipIf(!DB)("streaming (postgres)", () => {
     expect(res.status).toBe(200);
     return parseSse(await res.text());
   };
+  const FINAL = ["run.completed", "run.failed", "run.cancelled"];
+  /** Waits until the run has ended and its final event is stored (the run is stored as ended just before that event). */
   const settle = async (i: Instance, token: string, runId: string) => {
     for (let n = 0; n < 400; n++) {
       const run = await json(req(i, "GET", `/v1/runs/${runId}`, { token }));
-      if (run.status !== "queued" && run.status !== "running") return run as { status: string };
+      if (run.status !== "queued" && run.status !== "running" && FINAL.includes((await stored(runId)).at(-1)?.type ?? "")) return run as { status: string };
       await sleep(25);
     }
     throw new Error("run did not end");
@@ -179,8 +181,8 @@ describe.skipIf(!DB)("streaming (postgres)", () => {
   /** Seqs 1..n with no gap or repeat, one final event at the end. */
   const expectWellFormed = (evs: Ev[]) => {
     expect(evs.map((e) => e.seq)).toEqual(evs.map((_, i) => i + 1));
-    expect(evs.filter((e) => ["run.completed", "run.failed", "run.cancelled"].includes(e.type))).toHaveLength(1);
-    expect(["run.completed", "run.failed", "run.cancelled"]).toContain(evs.at(-1)?.type);
+    expect(evs.filter((e) => FINAL.includes(e.type))).toHaveLength(1);
+    expect(FINAL).toContain(evs.at(-1)?.type);
   };
 
   beforeAll(async () => {
