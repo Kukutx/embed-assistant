@@ -162,7 +162,11 @@ console.log(`widget ${pkg.version}: loader.js ${kb(loader.outputFiles[0].content
 // AI notice marked with the language of its texts.
 // 192.8 KB (2026-12-03, 1.0.43; measured 197,385 B, 573 B more): a person taking over shows at once while the chat is
 // open, also without a request (the conversation followed while the visitor looks at it, picked up where it stopped).
-const BUDGET = { loader: 18.3 * 1024, loaderGzip: 7.6 * 1024, app: 192.8 * 1024 };
+// 193.2 KB (2026-12-03, 1.0.43; measured 197,774 B, 389 B more): review fixes. Nothing followed once the widget is
+// removed, a conversation whose load failed followed once used, and the word kept with a source number made of letters,
+// digits and punctuation only, cut only between characters (never inside an emoji, a flag or a joined letter), with four
+// numbers at most together.
+const BUDGET = { loader: 18.3 * 1024, loaderGzip: 7.6 * 1024, app: 193.2 * 1024 };
 const loaderGzip = gzipSync(loader.outputFiles[0].contents).length;
 if (loader.outputFiles[0].contents.length > BUDGET.loader || loaderGzip > BUDGET.loaderGzip || appCode.length > BUDGET.app) {
   const limit = (n) => `${(n / 1024).toFixed(1)} KB`;

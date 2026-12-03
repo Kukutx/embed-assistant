@@ -158,6 +158,7 @@ class App {
       this.stopWatching();
       this.chat.destroy();
       this.composer?.recognition?.abort();
+      this.chat.human.look(false);
       this.chat.human.unfollow();
       window.removeEventListener("popstate", this.onPopState);
       document.removeEventListener("visibilitychange", this.onVisibility);

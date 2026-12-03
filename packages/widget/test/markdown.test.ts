@@ -90,6 +90,11 @@ describe("renderMarkdown", () => {
     expect(groups("Vedi [1][2](https://e.it/x).")).toEqual(["Vedi 1"]);
   });
 
+  it("keeps four markers together at most: the next ones start a group of their own", () => {
+    expect(groups("Vedi [1][2][3][4][5][6].")).toEqual(["Vedi 1234", "56."]);
+    expect(groups("Vedi [1], [2], [3], [4], [5].")).toEqual(["Vedi 1, 2, 3, 4,", "5."]);
+  });
+
   it("leaves the marker alone after code, a link or emphasis (not plain text), as before", () => {
     expect(groups("Il codice `URP-12` [1].")).toEqual(["1."]);
     expect(groups("Vedi [la pagina](https://e.it/x) [1].")).toEqual(["1."]);
@@ -98,14 +103,35 @@ describe("renderMarkdown", () => {
     expect(groups("[1] all'inizio")).toEqual(["1"]);
   });
 
-  it("keeps only the end of a long word, never between a letter and its accent or inside an emoji", () => {
+  it("keeps only the end of a long word made of letters, never between a letter and its accent or inside an emoji", () => {
     expect(groups(`${"x".repeat(40)} [1].`)).toEqual([`${"x".repeat(12)} 1.`]);
     const accent = `aaaaa${"é"}${"b".repeat(11)} [1]`; // the 12th character back is the accent
     expect(groups(accent)).toEqual([`${"b".repeat(11)} 1`]);
-    const emoji = `${"😀".repeat(8)}a [1]`; // the 12th character back is the second half of an emoji
-    const [g] = groups(emoji);
-    expect(g).toBe(`${"😀".repeat(5)}a 1`);
+    const emoji = `${"😀".repeat(8)}a [1]`;
+    expect(groups(emoji)).toEqual(["a 1"]);
     expect(html(emoji, sup).textContent).toBe(`${"😀".repeat(8)}a 1`);
+    // Nothing joined after an emoji or a symbol: a flag, a skin tone, a sign stay whole.
+    expect(groups("ab🇮🇹👍👍👍👍👍[1]")).toEqual(["1"]);
+    expect(groups("Grazie 👍🏽[1]")).toEqual(["1"]);
+    expect(groups("Costa 20 €[1].")).toEqual(["1."]);
+    expect(groups("ok❤️[1]")).toEqual(["1"]);
+  });
+
+  it("cuts a word only where a character ends, as Intl.Segmenter finds it, in any script", () => {
+    // Accents, emoji with modifiers and joiners, flags, keycaps, Indic conjuncts, Thai, Hangul jamo, Arabic number signs.
+    const parts = ["a", "é", "e\u0301", "7", "(", ".", "€", "👍", "👍🏽", "🇮🇹", "\u2764\ufe0f", "#\ufe0f\u20e3", "👨\u200d👩", "\u0915\u094d\u0937", "\u0915\u094d\u200d\u0937", "\u0e01\u0e33", "\u0e33", "\u1100\u1161\u11a8", "\u1161", "\u1100", "\u0600\u0661\u0662", "\uff76\uff9e", "\uff9e", "中", "\u200c"];
+    const seg = new Intl.Segmenter();
+    let seed = 7;
+    const pick = () => parts[(seed = (seed * 48271) % 2147483647) % parts.length]!;
+    for (let k = 0; k < 2000; k++) {
+      let text = "Vedi ";
+      for (let n = 1 + (k % 9); n--; ) text += pick();
+      const p = html(`${text}[1]`, sup).querySelector("p")!;
+      const g = [...p.querySelectorAll("span")].find((s) => s.style.whiteSpace === "nowrap")!;
+      const cut = p.textContent!.length - g.textContent!.length;
+      const ends = new Set([...seg.segment(text)].map((x) => x.index)).add(text.length);
+      if (!ends.has(cut)) expect.fail(`cut at ${cut} in ${JSON.stringify(text)}`);
+    }
   });
 
   it("while streaming, a marker not yet closed stays text until it is", () => {

@@ -841,6 +841,51 @@ describe("a person taking over a conversation nobody asked a person for", () => 
     await ask(w);
     await until(() => follows === 1);
   });
+
+  it("a conversation whose load failed is followed once the visitor asks in it", async () => {
+    const { follows, route } = unasked();
+    const w = mount(undefined, {}, (path, method, body, init) =>
+      path === "/v1/conversations/conv_1/messages" ? json({ error: { code: "internal_error", message: "x" } }, 500) : route(path, method, body, init),
+    );
+    w.handle.open();
+    await until(() => w.$(".ea-banner"));
+    expect(follows).toHaveLength(0);
+    const input = w.$<HTMLTextAreaElement>(".ea-input")!;
+    input.value = "Orari?";
+    input.dispatchEvent(new Event("input"));
+    w.$<HTMLButtonElement>(".ea-send")!.click();
+    await until(() => follows.length === 1);
+  });
+
+  /** Whether the widget, removed while `path` was under way, follows the conversation once it is answered. */
+  async function removedDuring(stored: boolean, path: string, method: string, act: (w: ReturnType<typeof mount>) => Promise<void>) {
+    const { route } = unasked();
+    if (!stored) vi.stubGlobal("localStorage", memoryStorage());
+    let answer: (() => void) | undefined;
+    const w = mount(undefined, {}, (p, m, body, init) =>
+      p === path && m === method ? new Promise<Response>((r) => (answer = () => r((route(p, m, body, init) ?? json({ id: "conv_1", title: null, createdAt: OLD, updatedAt: OLD })) as Response))) : route(p, m, body, init),
+    );
+    await act(w);
+    await until(() => answer);
+    w.handle.destroy();
+    answer!();
+    await tick();
+    await tick();
+    return w.sent.some((r) => r.path === "/v1/conversations/conv_1/events");
+  }
+
+  it("removed while the conversation loads: never followed", async () => {
+    expect(await removedDuring(true, "/v1/conversations/conv_1/messages", "GET", async (w) => w.handle.open())).toBe(false);
+  });
+
+  it("removed while the conversation is created: never followed", async () => {
+    const followed = await removedDuring(false, "/v1/conversations", "POST", async (w) => {
+      w.handle.open();
+      await until(() => w.$(".ea-suggestion"));
+      w.$<HTMLButtonElement>(".ea-suggestion")!.click();
+    });
+    expect(followed).toBe(false);
+  });
 });
 
 describe("replies from a person while the panel is closed", () => {

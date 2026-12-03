@@ -71,7 +71,8 @@ export class Human {
 
   /** Listen for a person joining and their replies (after a handoff, or while the visitor looks at the chat). */
   follow(id: string) {
-    if (this.following?.id === id) return;
+    // Never after the widget is removed (a load or a request still under way then): nothing could stop it.
+    if (this.following?.id === id || this.chat.destroyed) return;
     this.following?.abort.abort();
     const abort = new AbortController();
     this.following = { id, abort };

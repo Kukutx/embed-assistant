@@ -49,8 +49,16 @@ const NEXT_CITE = /([,;\s]*)\[(\d{1,2})\](?!\()/y;
 const CITE_TAIL = /[.,;:!?)\]\xbb\u201d\u2019\u3001\u3002\uff01\uff09\uff0c\uff1a\uff1b\uff1f]+/y;
 /** Most characters of the word before a marker kept on its line (a whole long word could overflow a phone screen). */
 const CITE_WORD = 12;
+/** Markers kept together at most: the ones after them start a group of their own. */
+const CITE_MOST = 4;
 /** Scripts written without spaces, which break between any two characters: two of them are enough. */
 const NO_SPACES = /[\u3040-\u9fff\uac00-\ud7af\uff00-\uffef]/;
+/** What the end of a word kept with its marker is made of: letters, accents, digits, punctuation (no symbol, no emoji). */
+const WORD = /[\p{L}\p{M}\p{N}\p{P}]/u;
+/** Never cut before these: they join the character before (accents, vowel signs, Hangul vowels and finals, sound marks). */
+const JOINS_BEFORE = /[\p{M}\u0e33\u0eb3\u1160-\u11ff\ud7b0-\ud7ff\uff9e\uff9f]/u;
+/** Nor after these: they join the character after (joiners, Indic viramas, Hangul initials, signs before a number). */
+const JOINS_AFTER = /[\u200c\u200d\u094d\u09cd\u0acd\u0b4d\u0c4d\u0d4d\u1100-\u115f\ua960-\ua97f\u0600-\u0605\u06dd\u070f\u0890\u0891\u08e2\u0d4e]/;
 /** Placeholder of a code span:  index . */
 const CODE_MARK = /\uE000(\d+)\uE001/g;
 
@@ -202,7 +210,7 @@ function inline(text: string, parent: Node, opts: RenderOptions, codes: string[]
       if (node) {
         const s = citeGroup(parent.lastChild, node);
         // The markers right after it, then the punctuation after them ("17 [1][2]." never leaves "." alone).
-        for (let r; (NEXT_CITE.lastIndex = last), (r = NEXT_CITE.exec(text)); ) {
+        for (let r, n = 1; n < CITE_MOST && ((NEXT_CITE.lastIndex = last), (r = NEXT_CITE.exec(text))); n++) {
           const more = opts.citation!(Number(r[2]));
           if (!more) break;
           s.append(r[1]!, more);
@@ -242,9 +250,9 @@ function citeGroup(prev: ChildNode | null, node: Node): HTMLSpanElement {
     while (i && /\s/.test(d[i - 1]!)) i--;
     let j = i;
     const most = NO_SPACES.test(d[i - 1] ?? "") ? 2 : CITE_WORD;
-    while (j && i - j < most && !/\s/.test(d[j - 1]!)) j--;
-    // Never between a letter and its accent, or inside an emoji.
-    while (j < i && /[\p{M}\u200d\udc00-\udfff]/u.test(d[j]!)) j++;
+    while (j && i - j < most && WORD.test(d[j - 1]!)) j--;
+    // Only where one character ends and the next begins: a letter with its accent, or an emoji, stays whole.
+    while (j < i && (JOINS_BEFORE.test(d[j]!) || JOINS_AFTER.test(d[j - 1] ?? ""))) j++;
     if (j < i) s.append(prev.splitText(j));
   }
   s.append(node);
