@@ -98,6 +98,9 @@ async function until(test: () => unknown, ms = 3000) {
   }
 }
 
+/** Every widget mounted by the running test: removed after it, so none of them sends anything during the next tests. */
+const mounted: { destroy(): void }[] = [];
+
 /** `opts`: embed options over the defaults; `withLauncher`: a launcher button, as the loader adds one. */
 function mount(preset: string | undefined, theme: Json = {}, route?: Route, opts: Json & { withLauncher?: boolean } = {}) {
   const sent = api(theme, route);
@@ -118,6 +121,7 @@ function mount(preset: string | undefined, theme: Json = {}, route?: Route, opts
   });
   const $ = <T extends Element = HTMLElement>(s: string) => root.querySelector<T>(s);
   const $$ = (s: string) => [...root.querySelectorAll<HTMLElement>(s)];
+  mounted.push(handle);
   return { host, root, handle, events, sent, $, $$ };
 }
 
@@ -139,6 +143,7 @@ beforeEach(() => {
   (window as unknown as { happyDOM: { setURL(u: string): void } }).happyDOM.setURL(PAGE);
 });
 afterEach(() => {
+  for (const handle of mounted.splice(0)) handle.destroy();
   document.body.innerHTML = "";
   vi.unstubAllGlobals();
 });
