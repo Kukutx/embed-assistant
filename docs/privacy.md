@@ -221,7 +221,7 @@ them there too. Every export and erasure is recorded in the audit log.
 
 - Pick retention days for each tenant; the default keeps conversations.
 - Turn on *Mask personal data* (assistant settings, *Behavior*) for assistants where visitors may type such data.
-- Mention the assistant, the model providers and the retention in your privacy notice, and label the assistant as AI (the widget's disclaimer text is configurable; without one, the widget shows its own short notice in the visitor's language, e.g. "AI answers can be wrong. Check important information."). Next to the assistant's name the widget always shows a small fixed "AI" tag in the visitor's language (not configurable); replies by people on the team carry their name instead.
+- Mention the assistant, the model providers and the retention in your privacy notice, and label the assistant as AI (the widget's disclaimer text is configurable; without one, the widget shows its own short notice in the visitor's language, e.g. "AI answers can be wrong. Check important information."). Under every answer, after the assistant's name, the widget always shows a small fixed "AI" tag in the visitor's language (not configurable); replies by people on the team carry their name instead.
 - List the processors above in your records and sign their data processing terms.
 - Keep `OUTBOUND_ALLOW_PRIVATE_NETWORKS` off unless tools must reach internal hosts.
 - Give console roles that only read what each person needs (see [access.md](access.md)), and review the audit log of exports and erasures.

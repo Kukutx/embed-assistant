@@ -28,11 +28,12 @@ services:
       DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:-postgres}@db:5432/embed_assistant
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8787}
       SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .env (run ./scripts/quickstart.sh to generate one)}
-      # Inside the container the server always listens on 8787; PORT in .env only sets the host side
-      # (e.g. PORT=127.0.0.1:8787 to accept connections from this computer only).
+      # Inside the container the server always listens on port 8787 of every interface. Where it is reachable on
+      # this machine: PUBLISH_PORT in .env (e.g. 127.0.0.1:8787 for this computer only); PORT if it is not set.
+      HOST: "0.0.0.0"
       PORT: "8787"
     ports:
-      - "${PORT:-8787}:8787"
+      - "${PUBLISH_PORT:-${PORT:-8787}}:8787"
     # Lets the server reach models running on the host (e.g. OLLAMA_BASE_URL=http://host.docker.internal:11434) on Linux too.
     extra_hosts:
       - "host.docker.internal:host-gateway"

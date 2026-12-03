@@ -153,8 +153,8 @@ console.log(`widget ${pkg.version}: loader.js ${kb(loader.outputFiles[0].content
 // 190.5 KB (measured 195,069 B, 516 B more): one record per run and per page tool call, kept forward only and swept
 // after an hour (tabs writing at once undid each other's), the same user identified again keeps the chat, pages in
 // the back/forward cache wait for their own tools and stop waiting for a run's lock (a question being sent goes on),
-// and a refused lock counts as none (the page that asked runs its tools). The AI tag as plain text, under the name and in the
-// line under every message, fits in the same room.
+// and a refused lock counts as none (the page that asked runs its tools). The AI tag as plain text, in the line under every
+// answer, fits in the same room.
 const BUDGET = { loader: 18.3 * 1024, loaderGzip: 7.6 * 1024, app: 190.5 * 1024 };
 const loaderGzip = gzipSync(loader.outputFiles[0].contents).length;
 if (loader.outputFiles[0].contents.length > BUDGET.loader || loaderGzip > BUDGET.loaderGzip || appCode.length > BUDGET.app) {

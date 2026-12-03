@@ -2,6 +2,14 @@
 
 All notable changes are documented here. The project follows [Semantic Versioning](https://semver.org/); the `/v1` HTTP protocol is backward compatible across 1.x.
 
+## 1.0.43 (Unreleased)
+
+### Fixes
+
+- **Docker Compose: `PUBLISH_PORT` for the host side.** In 1.0.42 `.env.example` suggested `PORT=127.0.0.1:8787`, which a source run (`pnpm dev`, seed, migrate) reading the same `.env` refuses (`PORT` must be a number). `PUBLISH_PORT` (e.g. `127.0.0.1:8787`) now sets where Compose publishes the server; `PORT` still does when it is unset, so existing `.env` files keep working. Both compose files (also `deploy/single-server`) now set `HOST=0.0.0.0` and `PORT=8787` in the container: `HOST=127.0.0.1` in `.env` made the server unreachable from outside the container while its health check still passed.
+- Tests: every widget mounted by a test is removed after it (one kept following a conversation into later tests and failed CI on a slow runner); the AI tag under an answer is checked against the page's own texts too.
+- Docs: the privacy checklist says where the fixed AI tag is (under every answer, after the assistant's name).
+
 ## 1.0.42
 
 ### Before you upgrade
