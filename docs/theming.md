@@ -67,7 +67,8 @@ opened the chat wants to see it, so the panel stacks above them in every preset.
 such widgets are usually added after the chat, so a full-page colour filter one adds at 2147483646 still covers
 it. The panel's menus and dialogs are inside it and stay above it. On a phone the open panel fills the screen and
 the button is hidden; the panel's close button and the phone's Back button close it. An inline chat
-(`data-target`) is part of the page and keeps the button's level.
+(`data-target`) is part of the page and keeps the button's level. To keep a cookie banner or the site's
+modals above the open chat, as before 1.0.43, set `zIndexOpen` to the button's level (1035 with `institutional`).
 
 ## Accent colour
 
