@@ -72,7 +72,7 @@ Work through these in order. The **Getting started** card on the **Overview** pa
 6. **Check the assistant's texts.** In **Build → Assistants → Edit**: the **Name** (visitors see it as the chat title), the **Greeting**, the **Suggested questions**, the **Disclaimer** (the line that tells visitors answers come from AI) and **Human handoff**.
 7. **Settle privacy before going live.** Set how long conversations are kept (**Settings → Delete conversations after (days)**), add the link to your privacy notice (**Widgets → Edit → Privacy notice**) and go through the [privacy guide](privacy-and-data.md) with your data protection officer.
 8. **Invite your colleagues.** **Administration → Team and sign-in**, once single sign-on is set up. Give each person the smallest role they need.
-9. **Write a quality test.** **Build → Quality tests → New test set**, with 20 to 30 real questions. Run it after every change.
+9. **Write a quality test.** **Build → Quality tests → New test set**, with 10 to 20 real questions. Run it after every change.
 10. **Add the chat to the site.** Give your web team the code and the [website integration guide](website-integration.md). Start on a test site.
 11. **Make it a habit.** Once a week, look at **Overview** and **Insights** and fix what they point to (see the [weekly routine](admin-guide.md#a-weekly-routine)).
 

@@ -1,8 +1,9 @@
 # Guardrails, evaluations and insights
 
 Three tools keep answers safe and good as you change instructions, models and
-knowledge: **guardrails** decide what the assistant refuses, and
-**evaluations** measure how well it answers a fixed set of questions.
+knowledge: **guardrails** decide what the assistant refuses, **evaluations**
+measure how well it answers a fixed set of questions, and **insights** show
+where it falls short with real visitors.
 
 ## Guardrails
 
@@ -133,8 +134,8 @@ until `status` is `completed`, and fail the pipeline if `passed / total` or
 `score` drops below your bar. Keep the suite in your repository and import it
 with `POST /v1/admin/evals/{id}/cases`.
 
-Good suites start small: 20 questions visitors really ask (Insights lists the
-top questions and knowledge gaps, and has an *Add to evals* button), each with
+Good suites start small: 10 to 20 questions visitors really ask (Insights lists the
+top questions and knowledge gaps, and has an *Add to a test set* button), each with
 one or two phrases the answer must contain, plus a few questions that must be
 refused.
 
@@ -154,7 +155,7 @@ The console opens on **Overview** (`GET /v1/admin/overview?days=7&tz=Europe/Rome
 `GET /v1/admin/insights?days=30` (the console's *Insights* page) summarises a period:
 
 - **Resolved by the assistant**: the share of conversations with at least one answer that the assistant handled on its own. A conversation is *not* resolved when a person was asked for, an answer was rated not helpful, or its last answer found no knowledge (with sources configured). `resolution` has the counts behind the rate. It is a conservative proxy: a visitor who leaves without rating counts as resolved, so read it with satisfaction and handoffs.
-- **Knowledge gaps**: questions that matched no knowledge, most frequent first. *Write the answer* saves one as a verified answer (see below); *Add to evals* turns it into a test case.
+- **Knowledge gaps**: questions that matched no knowledge, most frequent first. *Write the answer* saves one as a verified answer (see below); *Add to a test set* turns it into a test case.
 - **Searches without results**: queries sent to `POST /v1/search` that matched nothing (`searches`).
 - Top questions, answers rated not helpful, tool calls and errors, and guardrail refusals.
 

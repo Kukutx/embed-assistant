@@ -143,7 +143,7 @@ Apri **Risultati** dell'esecuzione: le verifiche di ogni domanda mostrano che co
 | **Comportamento atteso** | Ha risposto quando doveva rifiutare o passare a un operatore, o viceversa | Controlla gli argomenti bloccati e l'inoltro a un operatore dell'assistente |
 | **Risposta di riferimento** (punteggio basso) | La risposta differisce nella sostanza da quella di riferimento | Confrontale; correggi le fonti o aggiorna la risposta di riferimento |
 | «Questa domanda non è riuscita per un errore.» e nei **Dettagli tecnici** compare «timed out…» | Il modello è troppo lento per il test | Chiedi all'assistenza tecnica di alzare il tempo massimo o di eseguire meno domande alla volta |
-| Molte domande «peggiorate» dopo una modifica | La modifica ha peggiorato le risposte | **Assistenti → Cronologia → Confronta** e, se serve, **Ripristina** la versione precedente |
+| Molte domande segnate come «peggiorata» dopo una modifica | La modifica ha peggiorato le risposte | **Assistenti → Cronologia → Confronta** e, se serve, **Ripristina** la versione precedente |
 
 I test e il confronto con le risposte di riferimento hanno bisogno di un modello linguistico: con le sole citazioni non possono dare punteggi attendibili.
 
@@ -152,7 +152,7 @@ I test e il confronto con le risposte di riferimento hanno bisogno di un modello
 | Sintomo | Causa probabile | Che cosa fare |
 | --- | --- | --- |
 | Non arriva mai nessuna richiesta | **Parla con un operatore** è disattivato nell'assistente | **Assistenti → Modifica → Inoltro a un operatore** |
-| In **Richieste all'operatore** si vedono le richieste ma mancano il pulsante **Prendi in carico** e la casella di risposta | Il ruolo della persona consente di leggere le richieste ma non di rispondere (**Redattore**, **Analista**) | Assegna il ruolo **Operatore** in **Utenti e accesso** |
+| In **Richieste all'operatore** si vedono le richieste ma mancano il pulsante **Prendi in carico** e il campo di risposta | Il ruolo della persona consente di leggere le richieste ma non di rispondere (**Redattore**, **Analista**) | Assegna il ruolo **Operatore** in **Utenti e accesso** |
 | **Bozza con l'IA** dà errore | Nessun modello linguistico disponibile, oppure non ha risposto | Scrivi la risposta a mano; controlla **Modelli di IA** |
 | Il visitatore vede ancora «In attesa di un operatore» | Nessuno ha ancora preso in carico o chiuso la richiesta, oppure la pagina del visitatore è offline | Prendila in carico o segnala come risolta in **Richieste all'operatore**: la sua chat si aggiorna appena torna in linea |
 | Il visitatore vede un nome strano | In **Il tuo nome per i visitatori** è rimasto un valore indesiderato | Correggi il campo prima della risposta successiva; per un nome di ufficio, imposta **Nome del team mostrato ai visitatori** nell'assistente |

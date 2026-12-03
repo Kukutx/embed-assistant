@@ -183,7 +183,7 @@ Widgets and custom UIs follow `GET /v1/conversations/{id}/events` (Server-Sent E
 
 #### The name visitors see
 
-The person answering appears in the widget's header ("You're talking to …"), over their messages and in the input box. The name is, in this order:
+The person answering appears in the widget's header ("You're talking to …"), under their messages and in the input box. The name is, in this order:
 
 1. the `displayName` sent with *Take over* or the reply: the console sends the one typed under *Your name for visitors* (kept in that browser, per account);
 2. for a console user, their own name (never their e-mail address);
