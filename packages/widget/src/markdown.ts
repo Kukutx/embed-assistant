@@ -36,10 +36,11 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string): HTMLEl
 }
 
 // Code spans are cut out first (see protectCode), so this pattern never sees backticks as syntax.
+// Links and images: the address may hold one level of parentheses ("…/Foo_(bar)").
 const INLINE =
-  /\*\*([\s\S]+?)\*\*|\*([^*\s](?:[\s\S]*?[^*\s])?)\*|\[([^\]\n]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|\[(\d{1,2})\]|(https?:\/\/[^\s<>()]*[^\s<>().,;:!?'"*])/g;
+  /\*\*([\s\S]+?)\*\*|\*([^*\s](?:[\s\S]*?[^*\s])?)\*|(!?)\[([^\]\n]*)\]\(((?:[^()\s\uE000]|\([^()\s\uE000]*\))+)(?:\s+"[^"]*")?\)|\[(\d{1,2})\]|(https?:\/\/[^\s<>()\uE000]*[^\s<>().,;:!?'"*\uE000])/g;
 /** Placeholder of a code span:  index . */
-const CODE_MARK = /(\d+)/g;
+const CODE_MARK = /\uE000(\d+)\uE001/g;
 
 /**
  * Replaces code spans with placeholders in one linear pass. A regex for code spans takes
@@ -69,7 +70,7 @@ function protectCode(text: string, codes: string[]): string {
     const open = runs[k]!;
     const end = runs[close]!;
     const code = text.slice(open.at + open.len, end.at);
-    out += `${text.slice(last, open.at)}${codes.length}`;
+    out += `${text.slice(last, open.at)}\uE000${codes.length}\uE001`;
     codes.push(code.replace(/^ ([\s\S]*) $/, "$1"));
     last = end.at + end.len;
     k = close;
@@ -92,7 +93,7 @@ function appendText(text: string, parent: Node, codes: string[]): void {
 
 const COMMON_TLDS = /\.(it|eu|com|org|net|gov|edu|info|io|uk|de|fr|es|ch)$/i;
 
-/** The host a link's visible text names ("www.comune.it/pagamenti" → comune.it), or null. */
+/** The host a link's visible text names ("www.example.org/pagamenti" → example.org), or null. */
 function claimedHost(label: string): string | null {
   const text = label.replace(/[*_`]/g, "").trim();
   if (/^[^\s@/]+@[^\s@/]+\.[a-z]{2,}$/i.test(text)) return `mailto:${text.toLowerCase()}`;
@@ -131,7 +132,7 @@ function finishLink(a: HTMLAnchorElement, opts: RenderOptions): void {
 
 export function renderInline(text: string, parent: Node, opts: RenderOptions): void {
   const codes: string[] = [];
-  inline(protectCode(text.replace(/[]/g, ""), codes), parent, opts, codes);
+  inline(protectCode(text.replace(/[\uE000\uE001]/g, ""), codes), parent, opts, codes);
 }
 
 function inline(text: string, parent: Node, opts: RenderOptions, codes: string[]): void {
@@ -148,32 +149,43 @@ function inline(text: string, parent: Node, opts: RenderOptions, codes: string[]
       const i = el("em");
       inline(m[2], i, opts, codes);
       parent.appendChild(i);
-    } else if (m[3] !== undefined && m[4] !== undefined) {
-      const href = safeUrl(m[4]);
+    } else if (m[4] !== undefined && m[5] !== undefined) {
+      // An image is never loaded (tracking, unknown hosts): it becomes a link named by its text.
+      const href = safeUrl(m[5]);
+      const text = m[4].trim();
       if (href) {
         const a = el("a");
         a.href = href;
-        const label = m[3].replace(CODE_MARK, (_, n: string) => codes[Number(n)] ?? "");
-        // Text that names another address shows the real one instead.
-        if (honestLabel(label, href)) inline(m[3], a, opts, codes);
+        const label = text.replace(CODE_MARK, (_, n: string) => codes[Number(n)] ?? "");
+        // Text that names another address (or no text) shows the real one instead.
+        if (label && honestLabel(label, href)) inline(text, a, opts, codes);
         else a.textContent = href.replace(/^(https?:\/\/|mailto:)/, "").replace(/\/$/, "");
         finishLink(a, opts);
         parent.appendChild(a);
       } else {
-        inline(m[3], parent, opts, codes);
+        // An address that is not allowed (data:, javascript:…): its text only.
+        inline(text, parent, opts, codes);
       }
-    } else if (m[5] !== undefined) {
-      const node = opts.citation?.(Number(m[5]));
-      parent.appendChild(node ?? document.createTextNode(m[0]));
     } else if (m[6] !== undefined) {
-      const href = safeUrl(m[6]);
+      const node = opts.citation?.(Number(m[6]));
+      // The punctuation right after a marker stays on its line ("17 [1]." never leaves "." alone).
+      const tail = node && /^[.,;:!?)\]\xbb\u201d\u2019]+/.exec(text.slice(last))?.[0];
+      if (tail) {
+        const s = el("span");
+        s.style.whiteSpace = "nowrap";
+        s.append(node, tail);
+        parent.appendChild(s);
+        re.lastIndex = last += tail.length;
+      } else parent.appendChild(node ?? document.createTextNode(m[0]));
+    } else if (m[7] !== undefined) {
+      const href = safeUrl(m[7]);
       if (href) {
         const a = el("a");
         a.href = href;
-        a.textContent = m[6];
+        a.textContent = m[7];
         finishLink(a, opts);
         parent.appendChild(a);
-      } else parent.appendChild(document.createTextNode(m[6]));
+      } else parent.appendChild(document.createTextNode(m[7]));
     }
   }
   if (last < text.length) appendText(text.slice(last), parent, codes);
@@ -364,8 +376,8 @@ function blocks(lines: string[], opts: RenderOptions, level: (marks: number) => 
 export function plainText(md: string, { urls = false }: { urls?: boolean } = {}): string {
   return md
     .replace(/\s?\[(\d{1,2})\](?!\()/g, "")
-    .replace(/\[([^\]\n]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g, (_, text: string, url: string) =>
-      urls && text.trim() !== url ? `${text} (${url.replace(/^mailto:/, "")})` : text,
+    .replace(/!?\[([^\]\n]*)\]\(((?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"]*")?\)/g, (_, text: string, url: string) =>
+      urls && safeUrl(url) && text.trim() !== url ? `${text.trim() ? `${text} ` : ""}(${url.replace(/^mailto:/, "")})` : text,
     )
     .replace(/^\s*(```|~~~).*$/gm, "")
     .replace(/`+/g, "")

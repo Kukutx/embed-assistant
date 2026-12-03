@@ -60,6 +60,22 @@ describe("renderMarkdown", () => {
     expect(d.querySelector("a")?.textContent).toBe("docs");
   });
 
+  it("keeps the punctuation right after a citation marker on its line", () => {
+    const sup = (n: number) => Object.assign(document.createElement("sup"), { textContent: String(n) });
+    const d = html("Open until 17 [1]. Also [2]), and [3] here.", sup);
+    const [one, two, three] = [...d.querySelectorAll("sup")];
+    expect(one!.parentElement!.style.whiteSpace).toBe("nowrap");
+    expect(one!.parentElement!.textContent).toBe("1.");
+    expect(two!.parentElement!.textContent).toBe("2),");
+    expect(three!.parentElement!.tagName).toBe("P"); // nothing to keep with it
+    expect(d.textContent).toBe("Open until 17 1. Also 2), and 3 here.");
+  });
+
+  it("a marker with nothing to show stays text, its punctuation too", () => {
+    expect(html("Unknown [9]. Next", () => null).textContent).toBe("Unknown [9]. Next");
+    expect(html("No sources [1], here.").textContent).toBe("No sources [1], here.");
+  });
+
   it("strips citation markers for copy", () => {
     expect(plainText("Hello [1] world [2][3].")).toBe("Hello world.");
   });
@@ -84,10 +100,10 @@ describe("links", () => {
 
   it("shows the real address when the text names another one", () => {
     const d = html(
-      "[https://www.comune.it/pagamenti](https://evil.example/x) [www.comune.it](https://comune.it/a) [comune.it](https://servizi.comune.it/b) [info@comune.it](mailto:x@evil.example) [modulo.pdf](https://comune.it/m.pdf) [Pagamenti](https://evil.example/y)",
+      "[https://www.example.org/pagamenti](https://evil.example/x) [www.example.org](https://example.org/a) [example.org](https://servizi.example.org/b) [info@example.org](mailto:x@evil.example) [modulo.pdf](https://example.org/m.pdf) [Pagamenti](https://evil.example/y)",
     );
     const a = [...d.querySelectorAll("a")];
-    expect(a.map((x) => x.textContent)).toEqual(["evil.example/x", "www.comune.it", "comune.it", "x@evil.example", "modulo.pdf", "Pagamenti"]);
+    expect(a.map((x) => x.textContent)).toEqual(["evil.example/x", "www.example.org", "example.org", "x@evil.example", "modulo.pdf", "Pagamenti"]);
     expect(a[0]!.getAttribute("href")).toBe("https://evil.example/x");
   });
 
@@ -146,5 +162,37 @@ describe("citationNumbers", () => {
   it("numbers cited passages in order of first appearance", () => {
     expect([...citationNumbers("Closed [6]. Buses [6][4]. Link [x](/a) and [9].", new Set([4, 6]))]).toEqual([[6, 1], [4, 2]]);
     expect([...citationNumbers("A [3] b [3] c [1]")]).toEqual([[3, 1], [1, 2]]);
+  });
+});
+
+describe("images and addresses with parentheses", () => {
+  it("an image is never loaded: a link named by its text, or only its text when the address is not allowed", () => {
+    const d = html("![Map of the office](https://example.org/map.png) ![](https://example.org/x.png) ![tracker](data:image/png;base64,AAAA) ![js](javascript:alert(1))");
+    expect(d.querySelector("img")).toBeNull();
+    expect([...d.querySelectorAll("a")].map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
+      ["Map of the office", "https://example.org/map.png"],
+      ["example.org/x.png", "https://example.org/x.png"],
+    ]);
+    expect(d.textContent).toContain("tracker");
+    expect(d.textContent).not.toContain("data:");
+    expect(d.textContent).not.toContain("alert");
+  });
+
+  it("an image whose text names another site shows the real address", () => {
+    const a = html("![www.bank.example](https://evil.example/x.png)").querySelector("a")!;
+    expect(a.textContent).toBe("evil.example/x.png");
+  });
+
+  it("addresses with parentheses stay whole, and nothing is left over", () => {
+    const d = html("See [Rome](https://en.wikipedia.org/wiki/Rome_(city)) and [file](data:text/plain;charset=utf-8,(hello)).");
+    expect(d.querySelector("a")!.getAttribute("href")).toBe("https://en.wikipedia.org/wiki/Rome_(city)");
+    expect(d.querySelectorAll("a")).toHaveLength(1);
+    expect(d.textContent).toBe("See Rome and file.");
+  });
+
+  it("plain text: images and links become their text", () => {
+    expect(plainText("![Map](https://e.it/m.png) and [x](data:text/html,(a))")).toBe("Map and x");
+    expect(plainText("![Map](https://e.it/m.png)", { urls: true })).toBe("Map (https://e.it/m.png)");
+    expect(plainText("[x](data:text/html,(a))", { urls: true })).toBe("x");
   });
 });

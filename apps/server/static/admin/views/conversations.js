@@ -1,79 +1,153 @@
+import { allowed } from "../lib/auth.js";
 import { tx } from "../lib/i18n.js";
-import { api, confirmAction, fmtDate, getKey, h, modal, notice, showError } from "../lib/ui.js";
-import { correctButton } from "./answers.js";
+import { api, busy, confirmAction, errorText, fmtDate, fmtDuration, fmtNumber, getKey, h, headRow, maskedText, modal, notice, safely, showError } from "../lib/ui.js";
+import { correctButton, csvFile } from "./answers.js";
+import { saveFile } from "./evals.js";
 import { GUARDRAIL_LABELS } from "./insights.js";
 
 /** Visitor kinds and answer states as the API names them. */
 const SUBJECT_KINDS = { user: tx("signed in"), anonymous: tx("anonymous") };
 const MESSAGE_STATUS = { streaming: tx("in progress"), failed: tx("error"), cancelled: tx("stopped") };
+/** Periods of the "Last activity" filter, in days (1 = since midnight). */
+const PERIODS = () => [["", tx("Any time")], ["1", tx("Today")], ["7", tx("Last 7 days")], ["30", tx("Last 30 days")]];
+const DAY = 86_400_000;
 
 export async function conversations(main) {
+  // Read-only roles get no buttons that would be refused.
+  const canDelete = allowed("conversations:delete");
   const table = h("tbody");
-  const more = h("button", { class: "btn", text: tx("Load more"), hidden: true });
+  const more = h("button", { class: "btn", type: "button", text: tx("Load more"), hidden: true });
   let cursor = null;
+  /** Conversations on screen, each with its table row (a deleted one's row is no longer connected). */
+  const loaded = [];
+  // Searches the conversations loaded so far: the API has no search.
+  const search = h("input", { type: "search", placeholder: tx("Search titles and visitors"), "aria-label": tx("Search titles and visitors"), oninput: () => filter() });
+  const period = h("select", { "aria-label": tx("Last activity"), onchange: () => filter() }, PERIODS().map(([v, t]) => h("option", { value: v, text: t })));
+  const status = h("span", { class: "small muted", "aria-live": "polite" });
+  const emptyCell = h("td", { colspan: 5, class: "muted" });
+  const empty = h("tr", {}, emptyCell);
+  const filter = () => {
+    const q = search.value.trim().toLowerCase();
+    const days = Number(period.value);
+    const since = days === 1 ? new Date().setHours(0, 0, 0, 0) : days ? Date.now() - days * DAY : 0;
+    const rows = loaded.filter((x) => x.row.isConnected);
+    let shown = 0;
+    for (const { c, row } of rows) {
+      const text = `${c.title ? maskedText(c.title) : ""}\n${c.subjectId}`.toLowerCase();
+      row.hidden = !((!q || text.includes(q)) && (!since || Date.parse(c.updatedAt) >= since));
+      if (!row.hidden) shown++;
+    }
+    empty.hidden = shown > 0;
+    emptyCell.textContent = rows.length ? tx("No conversation matches.") : tx("No conversations yet.");
+    status.textContent = !q && !days
+      ? ""
+      : `${tx("{0} of {1} loaded conversations.", fmtNumber(shown), fmtNumber(rows.length))}${cursor ? ` ${tx("Use Load more to search older ones.")}` : ""}`;
+  };
+  const row = (c) =>
+    h(
+      "tr",
+      {},
+      h(
+        "td",
+        { "data-label": tx("Conversation") },
+        h("button", { class: "btn cell-btn", type: "button", title: c.title ? maskedText(c.title).slice(0, 500) : undefined, onclick: () => transcript(c) }, h("span", { class: "clamp", dir: "auto", text: c.title ? maskedText(c.title) : tx("(untitled)") })),
+        c.handoffRequestedAt ? [" ", h("span", { class: "badge warn", text: tx("Handoff requested") })] : null,
+      ),
+      h("td", { "data-label": tx("Visitor") }, h("span", { class: "badge", text: SUBJECT_KINDS[c.subjectKind] ?? c.subjectKind }), " ", h("span", { class: "small mono muted ellipsis", title: c.subjectId, dir: "ltr", text: c.subjectId })),
+      h("td", { "data-label": tx("Messages"), text: fmtNumber(c.messageCount) }),
+      h("td", { class: "small", "data-label": tx("Last activity"), text: fmtDate(c.updatedAt) }),
+      h(
+        "td",
+        { class: "row" },
+        canDelete
+          ? h("button", {
+              class: "btn danger",
+              type: "button",
+              text: tx("Delete"),
+              onclick: (e) => {
+                const tr = e.currentTarget.closest("tr");
+                return busy(e.currentTarget, async () => {
+                  if (!(await confirmAction(tx("Delete this conversation permanently?"), tx("Delete")))) return;
+                  try {
+                    await api("DELETE", `/conversations/${c.id}`);
+                    tr.remove();
+                    filter();
+                  } catch (err) {
+                    showError(errorText(err));
+                  }
+                });
+              },
+            })
+          : null,
+      ),
+    );
   const load = async () => {
     const page = await api("GET", `/conversations?limit=50${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`);
     for (const c of page.items) {
-      table.append(
-        h(
-          "tr",
-          {},
-          h("td", {}, h("button", { class: "btn", onclick: () => transcript(c), text: c.title || tx("(untitled)") }), c.handoffRequestedAt ? [" ", h("span", { class: "badge warn", text: tx("Handoff requested") })] : null),
-          h("td", {}, h("span", { class: "badge", text: SUBJECT_KINDS[c.subjectKind] ?? c.subjectKind }), " ", h("span", { class: "small mono muted", text: c.subjectId.slice(0, 40) })),
-          h("td", { text: String(c.messageCount) }),
-          h("td", { class: "small", text: fmtDate(c.updatedAt) }),
-          h(
-            "td",
-            {},
-            h("button", {
-              class: "btn danger",
-              text: tx("Delete"),
-              onclick: async (e) => {
-                if (!(await confirmAction(tx("Delete this conversation permanently?"), tx("Delete")))) return;
-                await api("DELETE", `/conversations/${c.id}`);
-                e.target.closest("tr").remove();
-              },
-            }),
-          ),
-        ),
-      );
+      const tr = row(c);
+      loaded.push({ c, row: tr });
+      table.append(tr);
     }
     cursor = page.nextCursor;
     more.hidden = !cursor;
+    filter();
   };
-  more.onclick = load;
+  more.onclick = safely(load);
+  const exportBusy = (fn) => (e) => busy(e.currentTarget, () => fn().catch((err) => showError(err.status !== undefined ? errorText(err) : err.message)));
   main.append(
-    h("div", { class: "row", style: "margin-bottom:12px" }, h("button", { class: "btn", text: tx("Export last 30 days (NDJSON)"), onclick: () => download("/conversations/export?days=30", "conversations.ndjson") })),
-    h("div", { class: "card" }, h("table", {}, h("thead", {}, h("tr", {}, [tx("Conversation"), tx("Visitor"), tx("Messages"), tx("Last activity"), ""].map((t) => h("th", { text: t })))), table), more),
+    h(
+      "div",
+      { class: "row toolbar", style: "margin-bottom:12px" },
+      search,
+      period,
+      status,
+      allowed("conversations:export")
+        ? [
+            h("span", { style: "flex:1" }),
+            h("button", { class: "btn", type: "button", text: tx("Export last 30 days (CSV)"), onclick: exportBusy(exportCsv) }),
+            h("button", { class: "btn", type: "button", title: tx("One JSON object per line, with every message: for developers and data requests."), text: tx("Export last 30 days (NDJSON)"), onclick: exportBusy(() => download("/conversations/export?days=30", "conversations.ndjson")) }),
+          ]
+        : null,
+    ),
+    h(
+      "div",
+      { class: "card" },
+      h("table", { class: "stacked" }, headRow([tx("Conversation"), tx("Visitor"), tx("Messages"), tx("Last activity"), ""]), table, h("tbody", {}, empty)),
+      more,
+    ),
   );
   await load();
-  if (!table.children.length) table.append(h("tr", {}, h("td", { colspan: 5, class: "muted", text: tx("No conversations yet.") })));
 }
 
 async function transcript(c) {
   const body = h("div", {}, h("p", { class: "muted", text: tx("Loading…") }));
-  modal(c.title || tx("Conversation"), body, { wide: true });
-  const [page, traces] = await Promise.all([api("GET", `/conversations/${c.id}/messages?limit=200`), runTraces(c.id)]);
-  body.replaceChildren(
-    ...page.items.map((m, i) =>
-      h(
-        "div",
-        { class: "msg" },
+  modal(c.title ? maskedText(c.title) : tx("Conversation"), body, { wide: true });
+  try {
+    const [page, traces] = await Promise.all([api("GET", `/conversations/${c.id}/messages?limit=200`), runTraces(c.id)]);
+    if (!page.items.length) return body.replaceChildren(h("p", { class: "muted", text: tx("This conversation has no messages.") }));
+    body.replaceChildren(
+      ...page.items.map((m, i) =>
         h(
           "div",
-          { class: "who" },
-          m.role === "user" ? tx("Visitor") : m.author ? m.author.name : tx("Assistant"),
-          m.feedback ? [" ", h("span", { class: `badge ${m.feedback === "up" ? "ok" : "bad"}`, text: m.feedback === "up" ? tx("helpful") : tx("not helpful") })] : null,
-          m.status !== "complete" ? [" ", h("span", { class: "badge warn", text: MESSAGE_STATUS[m.status] ?? m.status })] : null,
-          traceButton(traces.get(m.id)),
-          correctButton(page.items, i, c.assistantId),
+          { class: "msg" },
+          h(
+            "div",
+            { class: "who" },
+            m.role === "user" ? tx("Visitor") : m.author ? m.author.name : tx("Assistant"),
+            m.feedback ? [" ", h("span", { class: `badge ${m.feedback === "up" ? "ok" : "bad"}`, text: m.feedback === "up" ? tx("helpful") : tx("not helpful") })] : null,
+            m.status !== "complete" ? [" ", h("span", { class: "badge warn", text: MESSAGE_STATUS[m.status] ?? m.status })] : null,
+            traceButton(traces.get(m.id)),
+            correctButton(page.items, i, c.assistantId),
+          ),
+          h("div", { class: "body", dir: "auto", text: maskedText(m.content) }),
+          attachmentThumbs(c.id, m),
+          m.citations.length ? h("div", { class: "small muted", text: tx("Sources: {0}", m.citations.map((x) => `[${x.index}] ${x.title}`).join(" · ")) }) : null,
         ),
-        h("div", { class: "body", text: m.content }),
-        attachmentThumbs(c.id, m),
-        m.citations.length ? h("div", { class: "small muted", text: tx("Sources: {0}", m.citations.map((x) => `[${x.index}] ${x.title}`).join(" · ")) }) : null,
       ),
-    ),
-  );
+    );
+  } catch (err) {
+    body.replaceChildren(notice(errorText(err), true));
+  }
 }
 
 /** Images and files a visitor attached, fetched with the admin key (an <img src> or a plain link cannot send it). */
@@ -123,7 +197,7 @@ export function traceButton(t) {
   return t ? h("button", { class: "btn small", style: "margin-left:8px;padding:2px 8px", type: "button", text: tx("Details"), onclick: () => traceDialog(t) }) : null;
 }
 
-const ms = (n) => (n === null || n === undefined ? "—" : n < 1000 ? `${n} ms` : `${(n / 1000).toFixed(1)} s`);
+const ms = (n) => (n === null || n === undefined ? "—" : fmtDuration(n));
 
 /** How one answer was produced: model, timings, tokens, passages, tools and the event timeline. */
 function traceDialog(t) {
@@ -139,7 +213,7 @@ function traceDialog(t) {
         { class: "grid" },
         stat(tx("Total time"), ms(t.durationMs)),
         stat(tx("First word"), ms(t.firstTokenMs)),
-        stat(tx("Tokens in / out"), `${t.usage.inputTokens} / ${t.usage.outputTokens}`),
+        stat(tx("Tokens in / out"), `${fmtNumber(t.usage.inputTokens)} / ${fmtNumber(t.usage.outputTokens)}`),
         stat(tx("Model"), t.deploymentId ? `${t.modelAlias} → ${t.deploymentId}` : t.modelAlias),
         stat(tx("Assistant version"), `v${t.assistantVersion}`),
       ),
@@ -190,16 +264,24 @@ function traceDialog(t) {
           h("tbody", {}, t.timeline.map((e) => h("tr", {}, h("td", { class: "mono", style: "width:90px", text: `+${ms(e.atMs)}` }), h("td", { class: "mono", text: e.type })))),
         ),
       ),
-      h("p", { class: "muted small", text: tx("{0} text chunks streamed · run {1}", t.deltaCount, t.runId) }),
+      h("p", { class: "muted small", text: tx("{0} text chunks streamed · run {1}", fmtNumber(t.deltaCount), t.runId) }),
     ),
     { wide: true },
   );
 }
 
+/** An export from the server; a failure is thrown with a message for the person. */
+async function fetchExport(path) {
+  const res = await fetch(`/v1/admin${path}`, { headers: { authorization: `Bearer ${getKey()}` } }).catch(() => {
+    throw new Error(tx("The server cannot be reached. Check the connection and try again."));
+  });
+  if (!res.ok) throw new Error(tx("Export failed (HTTP {0})", res.status));
+  return res;
+}
+
 async function download(path, filename) {
-  const res = await fetch(`/v1/admin${path}`, { headers: { authorization: `Bearer ${getKey()}` } });
-  if (!res.ok) return showError(tx("Export failed (HTTP {0})", res.status));
-  const url = URL.createObjectURL(await res.blob());
+  const blob = await (await fetchExport(path)).blob();
+  const url = URL.createObjectURL(blob);
   const a = h("a", { href: url, download: filename });
   document.body.append(a);
   a.click();
@@ -207,3 +289,20 @@ async function download(path, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
+/** The last 30 days as a spreadsheet: one row per message, masked personal data in words. */
+async function exportCsv() {
+  const text = await (await fetchExport("/conversations/export?days=30")).text();
+  const rows = [[tx("Conversation"), tx("Visitor"), tx("When"), tx("Written by"), tx("Message"), tx("Rating"), tx("Comment")]];
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    const c = JSON.parse(line);
+    const title = c.title ? maskedText(c.title) : tx("(untitled)");
+    for (const m of c.messages ?? []) {
+      const rating = m.feedback === "up" ? tx("helpful") : m.feedback === "down" ? tx("not helpful") : "";
+      // A person of the team by name (as in the conversation), the assistant otherwise.
+      const by = m.role === "user" ? tx("Visitor") : m.author?.name ? tx("{0} (team)", m.author.name) : tx("Assistant");
+      rows.push([title, c.subjectId, fmtDate(m.createdAt), by, maskedText(m.content), rating, m.feedbackComment ?? ""]);
+    }
+  }
+  saveFile(`conversations-${new Date().toISOString().slice(0, 10)}.csv`, csvFile(rows), "text/csv;charset=utf-8");
+}

@@ -1,10 +1,11 @@
 /** Live agent inbox: take over a handed-off chat, reply in real time, hand back. */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { generateAdminKey } from "../src/auth/adminKey.js";
+import { createLoginCode, createUser, redeemLoginCode } from "../src/auth/console.js";
 import { loadConfig } from "../src/config.js";
 import { createSql, type Sql } from "../src/db/pool.js";
 import { migrate } from "../src/db/migrate.js";
-import { createTenant, insertAdminKey } from "../src/db/store.js";
+import { createTenant, insertAdminKey, insertMessage } from "../src/db/store.js";
 import { createApp } from "../src/http/app.js";
 import type { Services } from "../src/http/env.js";
 import { createLogger } from "../src/lib/log.js";
@@ -64,6 +65,8 @@ describe.skipIf(!DB)("agent inbox (postgres)", () => {
   let widgetId: string;
   let token: string;
   let conv: string;
+  let tenantId: string;
+  let assistantId: string;
   const model = new RecordingModel();
 
   const req = (method: string, path: string, opts: { token?: string; body?: unknown; headers?: Record<string, string> } = {}) =>
@@ -103,11 +106,12 @@ describe.skipIf(!DB)("agent inbox (postgres)", () => {
     s = createServices(cfg, { sql, log: createLogger("silent"), models });
     await s.bus.listen();
     app = createApp(s);
-    const tenantId = await createTenant(sql, "Inbox");
+    tenantId = await createTenant(sql, "Inbox");
     const k = generateAdminKey();
     await insertAdminKey(sql, tenantId, "helpdesk-bridge", k.hash, k.prefix);
     adminKey = k.key;
     const a = await admin("POST", "/assistants", { name: "Help", handoff: { enabled: true, message: "A person will join.", url: null, label: null }, followUps: false, queryRewrite: false });
+    assistantId = a.id;
     const w = await admin("POST", "/widgets", { assistantId: a.id, name: "Shop", allowedOrigins: [ORIGIN] });
     widgetId = w.widget.id;
     token = (await json(req("POST", "/v1/sessions", { body: { widgetId, anonymousId: "inbox-test-abcdefghijklmnop" } }), 201)).token;
@@ -159,7 +163,7 @@ describe.skipIf(!DB)("agent inbox (postgres)", () => {
   it("routes visitor messages to the person, not the AI", async () => {
     const before = model.requests.length;
     const refused = await json(req("POST", `/v1/conversations/${conv}/runs`, { token, body: { content: "Any news?" } }), 409);
-    expect(refused.error.details).toEqual({ mode: "human" });
+    expect(refused.error.details).toEqual({ reason: "human_mode", mode: "human" });
     await admin("POST", "/webhooks", { url: "https://helpdesk.example/hook", events: ["message.received"] });
     const sent = await json(req("POST", `/v1/conversations/${conv}/messages`, { token, body: { content: "Any news?" } }), 201);
     expect(sent).toMatchObject({ role: "user", content: "Any news?" });
@@ -172,8 +176,10 @@ describe.skipIf(!DB)("agent inbox (postgres)", () => {
     const hook = JSON.parse(job!.payload.body);
     expect(hook.data).toMatchObject({ conversationId: conv, message: { content: "Any news?" }, assignee: { name: "Maria" } });
 
-    // Someone else cannot silently take over.
-    await json(req("POST", `/v1/admin/conversations/${conv}/assign`, { token: adminKey, body: { displayName: "Bob" } }), 409);
+    // Someone else (another key) cannot silently take over.
+    const other = generateAdminKey();
+    await insertAdminKey(sql, tenantId, "other-desk", other.hash, other.prefix);
+    await json(req("POST", `/v1/admin/conversations/${conv}/assign`, { token: other.key, body: { displayName: "Bob" } }), 409);
     const msgs = await json(req("GET", `/v1/admin/conversations/${conv}/messages`, { token: adminKey }));
     expect(msgs.items.map((m: { content: string }) => m.content)).toEqual(["Where is my parcel?", "AI: Where is my parcel?", "Hi, I'm Maria. Let me check.", "Any news?"]);
   });
@@ -206,5 +212,174 @@ describe.skipIf(!DB)("agent inbox (postgres)", () => {
     expect(await count()).toBe(before);
     expect((await admin("GET", `/conversations/${conv}`)).mode).toBe("assistant");
     await json(req("POST", "/v1/admin/conversations/conv_missing/draft", { token: adminKey }), 404);
+  });
+
+  /** A new conversation in which the visitor asked `question`. */
+  const fresh = async (question: string) => {
+    const id = (await json(req("POST", "/v1/conversations", { token, body: {} }), 201)).id as string;
+    await insertMessage(sql, { tenantId, conversationId: id, role: "user", content: question, status: "complete" });
+    return id;
+  };
+  const handoff = (extra: object = {}) => ({ handoff: { enabled: true, message: "A person will join.", url: null, label: null, ...extra } });
+
+  it("lists the parts of a draft still to fill in, and after the team's reply drafts only a follow-up", async () => {
+    // The test model writes back its prompt, so the draft holds what the visitor wrote.
+    const c = await fresh("Il pacco arriva [da verificare: data]? Scrivete a [email] o a [email]. Vedi [la pagina](https://example.com/p) e la nota [1].");
+    const d = await json(req("POST", `/v1/admin/conversations/${c}/draft`, { token: adminKey }), 200);
+    expect(d.toFill).toEqual(["[da verificare: data]", "[email]"]);
+    // The assistant answered last: still a normal draft.
+    await insertMessage(sql, { tenantId, conversationId: c, role: "assistant", content: "Ecco cosa so.", status: "complete" });
+    await json(req("POST", `/v1/admin/conversations/${c}/draft`, { token: adminKey }), 200);
+    expect(model.requests.at(-1)!.system).not.toContain("The team wrote last");
+
+    // The team wrote last: refused without asking the model, unless a follow-up is asked for.
+    await json(req("POST", `/v1/admin/conversations/${c}/reply`, { token: adminKey, body: { content: "Un attimo, verifico." } }), 201);
+    const asked = model.requests.length;
+    const refused = await json(req("POST", `/v1/admin/conversations/${c}/draft`, { token: adminKey }), 409);
+    expect(refused.error.details).toEqual({ reason: "no_new_visitor_message" });
+    expect(model.requests.length).toBe(asked);
+    const follow = await json(req("POST", `/v1/admin/conversations/${c}/draft?followUp=true`, { token: adminKey }), 200);
+    expect(follow.draft).toContain("Un attimo, verifico.");
+    expect(model.requests.at(-1)!.system).toContain("The team wrote last");
+    await json(req("POST", `/v1/admin/conversations/${c}/draft?followUp=maybe`, { token: adminKey }), 400);
+
+    // The visitor wrote again: a normal draft.
+    await insertMessage(sql, { tenantId, conversationId: c, role: "user", content: "Grazie, aspetto.", status: "complete" });
+    await json(req("POST", `/v1/admin/conversations/${c}/draft`, { token: adminKey }), 200);
+    expect(model.requests.at(-1)!.system).not.toContain("The team wrote last");
+  });
+
+  it("never shows visitors an API key's label: default team name in the visitor's language, or the assistant's", async () => {
+    const en = await fresh("Where is my parcel? It has not arrived yet.");
+    const taken = await admin("POST", `/conversations/${en}/assign`, {});
+    expect(taken.assignee).toEqual({ id: null, name: "Support team" });
+    expect((await json(req("GET", `/v1/conversations/${en}`, { token }))).agentName).toBe("Support team");
+
+    const italian = await fresh("Dove si trova il mio pacco? Non è ancora arrivato.");
+    const reply = await json(req("POST", `/v1/admin/conversations/${italian}/reply`, { token: adminKey, body: { content: "Buongiorno, controllo subito." } }), 201);
+    expect(reply.author).toEqual({ type: "human", name: "Operatore" });
+    expect((await admin("GET", `/conversations/${italian}`)).assignee.name).toBe("Operatore");
+
+    // Messages that show no language: the widget's default locale.
+    await admin("PATCH", `/widgets/${widgetId}`, { defaultLocale: "de-CH" });
+    const german = await fresh("ok?");
+    expect((await admin("POST", `/conversations/${german}/assign`, {})).assignee.name).toBe("Support-Team");
+    await admin("PATCH", `/widgets/${widgetId}`, { defaultLocale: null });
+
+    // The assistant's team name; an update without it keeps it.
+    await admin("PATCH", `/assistants/${assistantId}`, handoff({ agentName: "  Ufficio Relazioni\ncon il Pubblico " }));
+    await admin("PATCH", `/assistants/${assistantId}`, handoff());
+    expect((await admin("GET", `/assistants/${assistantId}`)).handoff.agentName).toBe("Ufficio Relazioni con il Pubblico");
+    const team = await fresh("Dove si trova il mio pacco?");
+    expect((await admin("POST", `/conversations/${team}/assign`, {})).assignee.name).toBe("Ufficio Relazioni con il Pubblico");
+
+    // A name sent with the request wins.
+    const named = await fresh("Where is my parcel?");
+    expect((await admin("POST", `/conversations/${named}/assign`, { displayName: "Giulia" })).assignee.name).toBe("Giulia");
+
+    // A key label stored by an older release is replaced on the next reply.
+    const old = await fresh("Where is my parcel?");
+    await sql`UPDATE conversations SET mode = 'human', assignee_name = 'helpdesk-bridge', handoff_at = now() WHERE id = ${old}`;
+    const fixed = await json(req("POST", `/v1/admin/conversations/${old}/reply`, { token: adminKey, body: { content: "Hello again." } }), 201);
+    expect(fixed.author.name).toBe("Ufficio Relazioni con il Pubblico");
+    expect((await admin("GET", `/conversations/${old}`)).assignee.name).toBe("Ufficio Relazioni con il Pubblico");
+
+    const stored = await sql<{ name: string | null }[]>`SELECT assignee_name AS name FROM conversations UNION ALL SELECT author_name FROM messages`;
+    expect(stored.map((r) => r.name)).not.toContain("helpdesk-bridge");
+    await admin("PATCH", `/assistants/${assistantId}`, handoff({ agentName: null }));
+  });
+
+  it("shows a console user's own name, never their e-mail address", async () => {
+    const signIn = async (email: string, name: string | null) => {
+      const user = await createUser(sql, tenantId, { email, name, role: "agent" });
+      const session = await redeemLoginCode(sql, await createLoginCode(sql, user!.id), 1, { ip: null, userAgent: null });
+      return { id: user!.id, token: session!.token };
+    };
+    const giulia = await signIn("giulia.bianchi@shop.example", "Giulia Bianchi");
+    const a = await fresh("Where is my parcel?");
+    expect((await json(req("POST", `/v1/admin/conversations/${a}/assign`, { token: giulia.token, body: {} }), 200)).assignee).toEqual({ id: giulia.id, name: "Giulia Bianchi" });
+    // An account without a name: the team name (here the default), not part of the e-mail address.
+    const luca = await signIn("luca@shop.example", null);
+    const b = await fresh("Where is my parcel?");
+    const reply = await json(req("POST", `/v1/admin/conversations/${b}/reply`, { token: luca.token, body: { content: "On its way." } }), 201);
+    expect(reply.author.name).toBe("Support team");
+    await admin("PATCH", `/assistants/${assistantId}`, handoff({ agentName: "Customer service" }));
+    const d = await fresh("Where is my parcel?");
+    expect((await json(req("POST", `/v1/admin/conversations/${d}/assign`, { token: luca.token, body: {} }), 200)).assignee).toEqual({ id: luca.id, name: "Customer service" });
+    await admin("PATCH", `/assistants/${assistantId}`, handoff({ agentName: null }));
+    // A name typed in the console wins over the account's.
+    const c = await fresh("Where is my parcel?");
+    expect((await json(req("POST", `/v1/admin/conversations/${c}/assign`, { token: giulia.token, body: { displayName: "Giulia" } }), 200)).assignee.name).toBe("Giulia");
+    // Another person, in plain words.
+    const busy = await json(req("POST", `/v1/admin/conversations/${c}/assign`, { token: luca.token, body: {} }), 409);
+    expect(busy.error.message).toBe("Giulia is already handling this conversation");
+  });
+
+  it("tells API keys apart by key, not by the name visitors see", async () => {
+    const k = generateAdminKey();
+    await insertAdminKey(sql, tenantId, "second-bridge", k.hash, k.prefix);
+    const second = k.key;
+    const assign = (key: string, id: string, body: object, status: number) => json(req("POST", `/v1/admin/conversations/${id}/assign`, { token: key, body }), status);
+
+    // Two bridges without a display name: visitors would see the same name, yet they are two people.
+    const a = await fresh("Where is my parcel?");
+    expect((await assign(adminKey, a, {}, 200)).assignee).toEqual({ id: null, name: "Support team" });
+    await assign(adminKey, a, {}, 200); // the same key again: still its own
+    expect((await assign(second, a, {}, 409)).error.message).toBe("Support team is already handling this conversation");
+    await assign(second, a, { force: true }, 200);
+    await assign(adminKey, a, {}, 409);
+    // "Mine" for a key: what it took over.
+    const mine = await json(req("GET", "/v1/admin/conversations?handoff=active&assignee=me", { token: second }));
+    expect(mine.items.map((x: { id: string }) => x.id)).toEqual([a]);
+
+    // One key is one handler: another name only changes what visitors see.
+    const b = await fresh("Where is my parcel?");
+    await assign(adminKey, b, { displayName: "Maria" }, 200);
+    expect((await assign(adminKey, b, {}, 200)).assignee.name).toBe("Maria");
+    expect((await assign(adminKey, b, { displayName: "Bob" }, 200)).assignee.name).toBe("Bob");
+    await assign(second, b, { displayName: "Bob" }, 409);
+
+    // Taken over by a key in 1.0.41 (its label stored as the name, no key id): that key may take it again.
+    const old = await fresh("Where is my parcel?");
+    await sql`UPDATE conversations SET mode = 'human', assignee_name = 'second-bridge', handoff_at = now() WHERE id = ${old}`;
+    await assign(adminKey, old, {}, 409);
+    expect((await assign(second, old, {}, 200)).assignee).toEqual({ id: null, name: "Support team" });
+    await assign(adminKey, old, {}, 409);
+    for (const id of [a, b, old]) await admin("POST", `/conversations/${id}/release`, {});
+  });
+
+  it("tells the visitor when a request ends before anyone wrote, resolved or handed back", async () => {
+    const pub = async (id: string) => json(req("GET", `/v1/conversations/${id}`, { token }), 200);
+    const updated = async (id: string, act: () => Promise<unknown>, ms = 3000) => {
+      const stream = await req("GET", `/v1/conversations/${id}/events`, { token });
+      await act();
+      const events = await readEvents(stream, (e) => e.some((x) => x.event === "conversation.updated"), ms);
+      return (events.find((x) => x.event === "conversation.updated")?.data as { data: { conversation: Record<string, unknown> } } | undefined)?.data.conversation ?? null;
+    };
+    const c = await fresh("Where is my parcel?");
+    await json(req("POST", `/v1/conversations/${c}/handoff`, { token, body: {} }), 200);
+    expect(await pub(c)).toMatchObject({ mode: "assistant", handoffEnded: null });
+
+    // Resolved while nobody had joined: the widget is told all the same.
+    expect(await updated(c, () => admin("POST", `/conversations/${c}/release`, { resolve: true }))).toMatchObject({ mode: "assistant", handoffEnded: "resolved" });
+    expect(await pub(c)).toMatchObject({ handoffEnded: "resolved" });
+
+    // A new request: waiting again.
+    await json(req("POST", `/v1/conversations/${c}/handoff`, { token, body: {} }), 200);
+    expect(await pub(c)).toMatchObject({ handoffEnded: null });
+
+    // Taken over and handed back without a reply: the assistant answers, the request waits in the queue.
+    await admin("POST", `/conversations/${c}/assign`, {});
+    expect(await updated(c, () => admin("POST", `/conversations/${c}/release`, { resolve: false }))).toMatchObject({ mode: "assistant", handoffEnded: "released" });
+    expect((await admin("GET", "/conversations?handoff=waiting")).items.map((x: { id: string }) => x.id)).toContain(c);
+    expect(await pub(c)).toMatchObject({ handoffEnded: "released" });
+
+    // Handed back (over the API) while nobody had joined: told too.
+    const d = await fresh("Where is my parcel?");
+    await json(req("POST", `/v1/conversations/${d}/handoff`, { token, body: {} }), 200);
+    expect(await updated(d, () => admin("POST", `/conversations/${d}/release`, { resolve: false }))).toMatchObject({ handoffEnded: "released" });
+    // Nothing changed for the visitor: no event.
+    expect(await updated(d, () => admin("POST", `/conversations/${d}/release`, { resolve: false }), 1000)).toBeNull();
+    await admin("POST", `/conversations/${d}/release`, {});
   });
 });

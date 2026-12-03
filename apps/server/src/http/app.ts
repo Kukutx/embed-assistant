@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { ATTACHMENT_FILE_MAX_BYTES, ATTACHMENT_MAX_BYTES, ErrorCode, type ErrorBody } from "@embed-assistant/protocol";
+import { ATTACHMENT_FILE_MAX_BYTES, ATTACHMENT_MAX_BYTES, ErrorCode, STORABLE_TEXT_HINT, type ErrorBody } from "@embed-assistant/protocol";
 import { auditTrail } from "../lib/audit.js";
 import { ApiError } from "../lib/errors.js";
 import type { AppEnv, Services } from "./env.js";
@@ -28,6 +28,26 @@ import { serveDir } from "./static.js";
 import { demoSitesPayload } from "../templates/gallery.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
+
+/** Every API route group, in one place: the server and the OpenAPI command (cli/openapi.ts) both use it. */
+export function registerRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache): void {
+  opsRoutes(app, s);
+  publicRoutes(app, s, widgets);
+  chatRoutes(app, s, widgets);
+  memoryRoutes(app, s);
+  searchRoutes(app, s);
+  helpRoutes(app, s);
+  adminRoutes(app, s, widgets);
+  adminAgentRoutes(app, s);
+  adminMcpRoutes(app, s);
+  adminModelRoutes(app, s);
+  authRoutes(app, s);
+  inboxRoutes(app, s);
+  evalRoutes(app, s);
+  playbookRoutes(app, s);
+  platformRoutes(app, s);
+  mcpRoutes(app, s);
+}
 /** apps/server/{src,dist}/http -> repository root */
 const repoRoot = join(here, "..", "..", "..", "..");
 
@@ -41,6 +61,17 @@ const tooLarge = (c: Context) => {
   return c.json(body, 413);
 };
 const publicBodyLimit = bodyLimit({ maxSize: 64 * 1024, onError: tooLarge });
+
+/**
+ * A Postgres error about text it cannot store: a NUL character (22021, 22P05 in JSON) or an
+ * unpaired surrogate in JSON (22P02 about Unicode).
+ */
+export function unstorableTextError(err: unknown): boolean {
+  const e = err as { code?: unknown; message?: unknown; detail?: unknown } | null;
+  if (!e || typeof e.code !== "string") return false;
+  if (e.code === "22021" || e.code === "22P05") return true;
+  return e.code === "22P02" && /unicode|surrogate/i.test(`${String(e.message ?? "")} ${String(e.detail ?? "")}`);
+}
 
 export function createApp(s: Services): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
@@ -59,6 +90,12 @@ export function createApp(s: Services): Hono<AppEnv> {
       if (err.retryAfterSeconds) c.header("Retry-After", String(err.retryAfterSeconds));
       const body: ErrorBody = { error: { code: err.code, message: err.message, requestId, ...(err.details !== undefined ? { details: err.details } : {}) } };
       return c.json(body, err.status as 400);
+    }
+    if (unstorableTextError(err)) {
+      // A safety net: request text is checked before it reaches the database.
+      s.log.warn({ requestId, path: c.req.path, code: (err as { code?: string }).code }, "text the database cannot store was refused");
+      const body: ErrorBody = { error: { code: ErrorCode.BadRequest, message: `text ${STORABLE_TEXT_HINT}`, requestId, details: [{ path: "", message: STORABLE_TEXT_HINT, code: "custom", reason: "text_unstorable" }] } };
+      return c.json(body, 400);
     }
     s.log.error({ err, requestId, path: c.req.path }, "unhandled error");
     const body: ErrorBody = { error: { code: ErrorCode.Internal, message: "internal error", requestId } };
@@ -82,7 +119,11 @@ export function createApp(s: Services): Hono<AppEnv> {
   app.use("/mcp", bodyLimit({ maxSize: 256 * 1024, onError: tooLarge }));
   app.use("/auth/*", bodyLimit({ maxSize: 16 * 1024, onError: tooLarge }));
   // Visitor uploads (images and files) are the only large public bodies.
-  const attachmentLimit = bodyLimit({ maxSize: Math.max(ATTACHMENT_MAX_BYTES, ATTACHMENT_FILE_MAX_BYTES) + 1024, onError: tooLarge });
+  const attachmentMax = Math.max(ATTACHMENT_MAX_BYTES, ATTACHMENT_FILE_MAX_BYTES);
+  const attachmentLimit = bodyLimit({
+    maxSize: attachmentMax + 1024,
+    onError: (c) => c.json({ error: { code: ErrorCode.FileTooLarge, message: "file too large", details: { limit: attachmentMax } } } satisfies ErrorBody, 413),
+  });
   app.use("/v1/*", async (c, next) => {
     if (c.req.path.startsWith("/v1/admin/") || c.req.path.startsWith("/v1/platform/")) return next();
     if (c.req.method === "POST" && /^\/v1\/conversations\/[^/]+\/attachments$/.test(c.req.path)) return attachmentLimit(c, next);
@@ -97,22 +138,7 @@ export function createApp(s: Services): Hono<AppEnv> {
   app.use("/v1/admin/*", adminAuth(s));
   app.use("/v1/admin/*", auditTrail(s));
 
-  opsRoutes(app, s);
-  publicRoutes(app, s, widgets);
-  chatRoutes(app, s);
-  memoryRoutes(app, s);
-  searchRoutes(app, s);
-  helpRoutes(app, s);
-  adminRoutes(app, s, widgets);
-  adminAgentRoutes(app, s);
-  adminMcpRoutes(app, s);
-  adminModelRoutes(app, s);
-  authRoutes(app, s);
-  inboxRoutes(app, s);
-  evalRoutes(app, s);
-  playbookRoutes(app, s);
-  platformRoutes(app, s);
-  mcpRoutes(app, s);
+  registerRoutes(app, s, widgets);
 
   if (s.cfg.SERVE_WIDGET) {
     const widgetDir = resolveWidgetDir(s.cfg.WIDGET_DIST_DIR);

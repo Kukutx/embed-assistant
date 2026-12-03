@@ -1,13 +1,14 @@
 // embed-assistant admin console: the shell (menu, header, account menu) and the router.
 // Plain ES modules, no build step; talks only to /v1/admin/*. Pages live in views/, shared code in lib/.
 import { allowed, finishSso, loginView, me, signedIn, signOut } from "./lib/auth.js";
+import { pageTitle } from "./lib/brand.js";
 import { tx } from "./lib/i18n.js";
 import { cancelRefresh, registerShell } from "./lib/nav.js";
 import { GROUPS, VIEWS } from "./lib/pages.js";
-import { KEY, app, brand, errorText, field, getKey, h, icon, langSelect, notice, themeSelect } from "./lib/ui.js";
+import { KEY, app, brand, errorText, field, getKey, h, icon, langSelect, mayLeave, notice, roleName, skipLink, supportLine, themeSelect } from "./lib/ui.js";
+import { stopWaiting, watchWaiting } from "./lib/waiting.js";
 
 // ------------------------------------------------------------------ shell + router
-const ROLE_NAMES = { owner: tx("Owner"), admin: tx("Admin"), editor: tx("Editor"), analyst: tx("Analyst"), agent: tx("Agent") };
 let routeSeq = 0;
 let shownView = null;
 
@@ -33,7 +34,7 @@ async function route() {
   // Picking a page in the drawer closes it and moves focus to the page that opens.
   closeNav(main);
   if (!main || !view) return;
-  document.title = tx("{0} · embed-assistant", view.title);
+  pageTitle(view.title);
   const changed = shownView !== name;
   shownView = name;
   const group = groupOf(name);
@@ -68,7 +69,13 @@ async function route() {
   try {
     await view.render(content);
   } catch (err) {
-    if (err.status !== 401) content.replaceChildren(notice(errorText(err), true));
+    if (err.status === 401 && !changed) {
+      // The session ended during a refresh: keep the page on screen (and what was typed in it).
+      clearTimeout(slow);
+      page.remove();
+      return;
+    }
+    content.replaceChildren(notice(errorText(err), true));
   }
   clearTimeout(slow);
   loading.remove();
@@ -97,6 +104,7 @@ function keepDrafts(oldPages, page) {
 
 function render(error) {
   if (!getKey()) {
+    stopWaiting();
     app.replaceChildren(loginView(error));
     return;
   }
@@ -124,6 +132,7 @@ function render(error) {
     document.querySelector(".nav [aria-current=page]")?.focus();
   };
   app.replaceChildren(
+    skipLink(() => document.querySelector("main")),
     h(
       "div",
       { class: "layout" },
@@ -139,7 +148,7 @@ function render(error) {
             "summary",
             { class: "who", title: who },
             h("span", { class: "avatar", text: who.trim().charAt(0) || "?" }),
-            h("span", { class: "who-text" }, h("span", { class: "name", text: who }), h("span", { class: "role", text: ROLE_NAMES[me.role] ?? me.role })),
+            h("span", { class: "who-text" }, h("span", { class: "name", text: who }), h("span", { class: "role", text: roleName(me.role) })),
             icon("chevron"),
           ),
           h(
@@ -149,6 +158,8 @@ function render(error) {
             field(tx("Theme"), themeSelect()),
             h("a", { class: "btn ghost", href: "/openapi.json", target: "_blank", rel: "noopener" }, icon("external"), tx("API reference (OpenAPI)")),
             h("button", { class: "btn ghost", type: "button", onclick: signOut }, icon("signout"), tx("Sign out")),
+            supportLine(),
+            serverVersion(),
           ),
         ),
       ),
@@ -161,7 +172,20 @@ function render(error) {
       ),
     ),
   );
+  watchWaiting();
   route();
+}
+
+let version = null;
+/** The server version, for support requests; read once from the public readiness check. */
+function serverVersion() {
+  const line = h("div", { class: "small muted", style: "padding:0 8px" });
+  version ??= fetch("/readyz")
+    .then((r) => r.json())
+    .then((j) => j.version ?? null)
+    .catch(() => null);
+  version.then((v) => v && line.replaceChildren(tx("Server version {0}", v)));
+  return line;
 }
 
 // Closes the menu drawer if it is open and moves focus to `focusTo`, so keyboard users are not left
@@ -184,7 +208,22 @@ document.addEventListener("click", (e) => {
   if (open && !open.contains(e.target)) open.removeAttribute("open");
 });
 registerShell({ route, render });
-window.addEventListener("hashchange", () => getKey() && me && route());
+// Leaving a page (the menu, Back) with unsaved changes asks first; staying puts the address back.
+let leaving = null;
+window.addEventListener("hashchange", async (e) => {
+  if (!getKey() || !me) return;
+  // Another change (Back, Forward) while the question is open: that answer decides.
+  if (leaving) return;
+  leaving = mayLeave();
+  const ok = await leaving.finally(() => (leaving = null));
+  if (!ok) {
+    history.pushState(null, "", e.oldURL);
+    return;
+  }
+  // Dialogs kept open for the question belong to the page being left.
+  for (const d of document.querySelectorAll("dialog[open]")) d.close();
+  route();
+});
 if (location.hash.startsWith("#/login")) finishSso().then((error) => error !== undefined && render(error || undefined), (err) => render(errorText(err)));
 else render();
 

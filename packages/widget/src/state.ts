@@ -17,8 +17,8 @@ export interface Env {
 /** The help center tabs (Home, Messages, Help) are on. */
 export const tabsOn = (env: Env): boolean => env.cfg?.features.helpCenter === true;
 
-/** "home", "help" and "article" exist only with the help center tabs. */
-export type View = "chat" | "history" | "home" | "help" | "article";
+/** "home", "help" and "article" exist only with the help center tabs; "signin" only on widgets for signed-in users. */
+export type View = "chat" | "history" | "home" | "help" | "article" | "signin";
 export type Tab = "home" | "messages" | "help";
 
 /** The view on screen, and the bottom tab the visitor is in (help center tabs only). */

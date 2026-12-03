@@ -124,7 +124,7 @@ describe.skipIf(!DB)("streaming (postgres)", () => {
       },
     }) as unknown as Sql;
     const cfg = loadConfig({ SECRET_KEY: "test-secret-key-0123456789abcdefghijkl", DATABASE_URL: DB, LOG_LEVEL: "silent", SERVE_WIDGET: "false", SERVE_CONSOLE: "false" });
-    const models = new ModelRegistry({ deployments: [{ id: "extractive", provider: "builtin-extractive" }], aliases: { standard: ["extractive"] } }, { onFailover: noteFailover });
+    const models = new ModelRegistry({ deployments: [{ id: "extractive", provider: "builtin-extractive" }], aliases: { standard: ["extractive"] } }, { onFailover: (from, err, helper) => noteFailover(from, err, helper ? "helper" : "answer") });
     models.register(new StreamModel("stream", 60, 20), ["stream", "flaky"]);
     models.register(new DownModel("down", true), ["flaky"]);
     models.register(new DownModel("rejects", false), ["broken"]);

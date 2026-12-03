@@ -65,6 +65,8 @@ To set up your own site, sign in to the console and press **Quick setup**: pick 
 
 Adding it to a site that is already live? Follow the step-by-step [rollout guide](docs/rollout.md): knowledge, evaluation, the script tag, and what to watch each week.
 
+Running it day to day? The [product manuals](docs/guide/README.md), in English and Italian, are written for administrators, operators, web teams and privacy officers, with no technical knowledge needed.
+
 ## Embed it
 
 ```html
@@ -135,6 +137,8 @@ Anonymous visitors only see knowledge tagged `public`. To recognise a user, your
 ```
 
 `exp` must be at most one hour ahead. Users get the access tags `public`, `users` and every group in `groups`. Any language with a JWT library works; see [docs/identity.md](docs/identity.md) for Node.js, Python, Go, Java, C#, Ruby and Rust.
+
+Each widget also decides **who can use the assistant**: everyone (the default) or only signed-in users (`access: "signed-in"`, with an optional sign-in page and message). With the second, anonymous sessions are refused (403 `sign_in_required`) and visitors who are not signed in see a short sign-in screen instead of the chat, which keeps traffic and model costs down. See [docs/identity.md](docs/identity.md#who-can-use-the-assistant-access-mode).
 
 ## Knowledge
 

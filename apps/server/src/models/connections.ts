@@ -6,17 +6,24 @@
  * Every replica loads the connections into its ModelRegistry at start, after each change it
  * makes, and every SYNC_MS (so changes made on another replica arrive within that time).
  */
-import type { ModelConnection, ModelConnectionInput, ModelConnectionPatch, ModelConnectionProbe } from "@embed-assistant/protocol";
+import { createHash } from "node:crypto";
+import type { DataLocation, ModelConnection, ModelConnectionInput, ModelConnectionPatch, ModelConnectionProbe } from "@embed-assistant/protocol";
 import type { Logger } from "pino";
 import type { Sql } from "../db/pool.js";
-import { FetchBlockedError, guardedFetch } from "../knowledge/safeFetch.js";
+import { guardedFetch, refusedBeforeLookup } from "../knowledge/safeFetch.js";
 import { decrypt, encrypt } from "../lib/crypto.js";
 import { newId } from "../lib/ids.js";
 import { iso } from "../lib/time.js";
 import { AnthropicChat } from "./anthropic.js";
 import { OpenAICompatibleChat } from "./openaiCompatible.js";
-import type { ModelRegistry, TenantDeployment } from "./registry.js";
-import type { ChatModel } from "./types.js";
+import type { ModelRegistry, TenantDeployment, TenantOrder } from "./registry.js";
+import { ModelError, type ChatModel } from "./types.js";
+import { modelProblem, type ModelProblemCode } from "./problems.js";
+import { ApiError } from "../lib/errors.js";
+import { ErrorCode } from "@embed-assistant/protocol";
+import { maskSecrets } from "../lib/secrets.js";
+import { dataLocation } from "./location.js";
+import { PRIVATE_ALIAS } from "./registry.js";
 
 export const SYNC_MS = 15_000;
 const ANTHROPIC_URL = "https://api.anthropic.com";
@@ -34,6 +41,10 @@ export interface ModelConnectionRow {
   vision: boolean;
   context_tokens: number | null;
   enabled: boolean;
+  /** 032: trusted with private data although outside this network. */
+  trusted_private: boolean;
+  input_price_per_mtok: number | null;
+  output_price_per_mtok: number | null;
   created_at: Date;
   updated_at: Date;
 }
@@ -45,9 +56,19 @@ export interface ConnectionDeps {
   allowPrivate: boolean;
   /** MODEL_FIRST_TOKEN_TIMEOUT_MS for the models built here. */
   firstTokenTimeoutMs?: number;
+  /** MODEL_STALL_TIMEOUT_MS for the models built here. */
+  stallTimeoutMs?: number;
 }
 
-export const toModelConnection = (r: ModelConnectionRow): ModelConnection => ({
+/**
+ * Where a console connection sends the data. Without OUTBOUND_ALLOW_PRIVATE_NETWORKS this server
+ * reaches only public addresses, so every connection is outside, whatever its address says.
+ */
+export function connectionLocation(t: { provider: string; baseUrl: string | null }, allowPrivate: boolean): DataLocation {
+  return dataLocation({ ...t, outside: !allowPrivate });
+}
+
+export const toModelConnection = (r: ModelConnectionRow, allowPrivate: boolean): ModelConnection => ({
   id: r.id,
   name: r.name,
   provider: r.provider,
@@ -59,6 +80,10 @@ export const toModelConnection = (r: ModelConnectionRow): ModelConnection => ({
   vision: r.vision,
   contextTokens: r.context_tokens,
   enabled: r.enabled,
+  trustedPrivate: r.trusted_private,
+  location: connectionLocation({ provider: r.provider, baseUrl: r.base_url }, allowPrivate),
+  inputPricePerMillion: r.input_price_per_mtok,
+  outputPricePerMillion: r.output_price_per_mtok,
   createdAt: iso(r.created_at),
   updatedAt: iso(r.updated_at),
 });
@@ -76,10 +101,12 @@ export async function getConnection(sql: Sql, tenantId: string, id: string): Pro
 
 export async function createConnection(d: ConnectionDeps, tenantId: string, input: ModelConnectionInput): Promise<ModelConnectionRow> {
   const [row] = await d.sql<ModelConnectionRow[]>`
-    INSERT INTO model_connections (id, tenant_id, name, provider, base_url, model, api_key_enc, api_key_hint, aliases, vision, context_tokens, enabled)
+    INSERT INTO model_connections (id, tenant_id, name, provider, base_url, model, api_key_enc, api_key_hint, aliases, vision, context_tokens, enabled,
+      trusted_private, input_price_per_mtok, output_price_per_mtok)
     VALUES (${newId("mdl")}, ${tenantId}, ${input.name}, ${input.provider}, ${input.baseUrl}, ${input.model},
       ${input.apiKey ? encrypt(d.key, input.apiKey) : null}, ${input.apiKey ? hint(input.apiKey) : null},
-      ${[...new Set(input.aliases)]}, ${input.vision}, ${input.contextTokens}, ${input.enabled})
+      ${[...new Set(input.aliases)]}, ${input.vision}, ${input.contextTokens}, ${input.enabled},
+      ${input.trustedPrivate ?? false}, ${input.inputPricePerMillion ?? null}, ${input.outputPricePerMillion ?? null})
     RETURNING *`;
   return row!;
 }
@@ -98,6 +125,9 @@ export async function updateConnection(d: ConnectionDeps, tenantId: string, id: 
   if (patch.vision !== undefined) set.vision = patch.vision;
   if (patch.contextTokens !== undefined) set.context_tokens = patch.contextTokens;
   if (patch.enabled !== undefined) set.enabled = patch.enabled;
+  if (patch.trustedPrivate !== undefined) set.trusted_private = patch.trustedPrivate;
+  if (patch.inputPricePerMillion !== undefined) set.input_price_per_mtok = patch.inputPricePerMillion;
+  if (patch.outputPricePerMillion !== undefined) set.output_price_per_mtok = patch.outputPricePerMillion;
   if (!Object.keys(set).length) return getConnection(d.sql, tenantId, id);
   const [row] = await d.sql<ModelConnectionRow[]>`
     UPDATE model_connections SET ${d.sql(set)}, updated_at = now()
@@ -119,6 +149,8 @@ export interface ConnectionTarget {
   apiKey: string | null;
   vision?: boolean;
   contextTokens?: number | null;
+  /** Trusted with private data although outside this network. */
+  trustedPrivate?: boolean;
 }
 
 /** A problem with the details themselves, found before any call. */
@@ -128,10 +160,34 @@ export function targetProblem(t: Pick<ConnectionTarget, "provider" | "baseUrl" |
   return null;
 }
 
-export function buildChatModel(t: ConnectionTarget, allowPrivate: boolean, firstTokenTimeoutMs?: number): ChatModel {
+/** A model outside this network may serve `private` only when trusted with private data. */
+export function privateProblem(t: { provider: string; baseUrl: string | null; aliases: string[]; trustedPrivate: boolean }, allowPrivate: boolean): boolean {
+  return t.aliases.includes(PRIVATE_ALIAS) && !t.trustedPrivate && connectionLocation(t, allowPrivate) === "external";
+}
+
+/** Whether the address guard refuses this address before any lookup (guardedFetch): never, or only while private addresses may not be called. */
+function refusedTarget(baseUrl: string | null, allowPrivate: boolean): "outbound" | "address" | undefined {
+  // No address of its own: the provider's public API.
+  if (!baseUrl) return undefined;
+  let url: URL;
+  try {
+    url = new URL(baseUrl);
+  } catch {
+    return undefined;
+  }
+  if (refusedBeforeLookup(url, true)) return "address";
+  return !allowPrivate && refusedBeforeLookup(url, false) ? "outbound" : undefined;
+}
+
+export function buildChatModel(t: ConnectionTarget, allowPrivate: boolean, firstTokenTimeoutMs?: number, stallTimeoutMs?: number): ChatModel {
   const fetch = guardedFetch(allowPrivate);
+  // Where it is: by its address, or outside while private addresses may not be called (connectionLocation).
+  // Only an admin's explicit trust lets one outside serve private.
+  const privateOverride = t.trustedPrivate ? true : undefined;
+  const outside = allowPrivate ? undefined : true;
+  const refusedAddress = refusedTarget(t.baseUrl, allowPrivate);
   if (t.provider === "anthropic") {
-    return new AnthropicChat({ id: t.id, model: t.model, apiKey: t.apiKey ?? undefined, baseUrl: t.baseUrl ?? undefined, fetch, firstTokenTimeoutMs });
+    return new AnthropicChat({ id: t.id, model: t.model, apiKey: t.apiKey ?? undefined, baseUrl: t.baseUrl ?? undefined, fetch, firstTokenTimeoutMs, stallTimeoutMs, privateOverride, outside, refusedAddress });
   }
   return new OpenAICompatibleChat({
     id: t.id,
@@ -142,26 +198,26 @@ export function buildChatModel(t: ConnectionTarget, allowPrivate: boolean, first
     vision: t.vision ?? false,
     contextTokens: t.contextTokens ?? undefined,
     firstTokenTimeoutMs,
+    stallTimeoutMs,
     fetch,
+    privateOverride,
+    outside,
+    refusedAddress,
   });
 }
 
-/** Explain a failed call in words an admin can act on. */
-export function describeConnectionError(err: unknown, allowPrivate: boolean): string {
-  const blocked = (e: unknown): boolean => e instanceof FetchBlockedError || (e instanceof Error && (blocked(e.cause) || /blocked address/.test(e.message)));
-  if (blocked(err) && !allowPrivate) {
-    return "This address is on a private network, which the server does not call by default. To use a model server on your own network, set OUTBOUND_ALLOW_PRIVATE_NETWORKS=true on the server, or configure it with OLLAMA_BASE_URL or models.json.";
-  }
-  const msg = err instanceof Error ? err.message : String(err);
-  const cause = err instanceof Error && err.cause instanceof Error ? `: ${err.cause.message}` : "";
-  return `${msg}${cause && !msg.includes(cause.slice(2)) ? cause : ""}`.slice(0, 500);
-}
+/** What the server answered, for the logs (shortened). */
+const logDetail = (err: unknown) => maskSecrets(err instanceof ModelError && err.detail ? err.detail : err instanceof Error ? err.message : String(err)).slice(0, 500);
 
-/** Send a one-line prompt and report the reply, the time taken and any error. */
-export async function testConnection(t: ConnectionTarget, allowPrivate: boolean): Promise<{ ok: boolean; reply: string; error: string | null; durationMs: number }> {
+/** Send a one-line prompt and report the reply, the time taken and any error (a stable code and a message for people). */
+export async function testConnection(
+  t: ConnectionTarget,
+  allowPrivate: boolean,
+  log?: Pick<Logger, "warn">,
+): Promise<{ ok: boolean; reply: string; error: string | null; code: ModelProblemCode | null; status: number | null; durationMs: number }> {
   const started = Date.now();
   const problem = targetProblem(t);
-  if (problem) return { ok: false, reply: "", error: problem, durationMs: 0 };
+  if (problem) return { ok: false, reply: "", error: problem, code: t.provider === "anthropic" ? "auth_failed" : "unreachable", status: null, durationMs: 0 };
   const model = buildChatModel(t, allowPrivate);
   let reply = "";
   try {
@@ -177,10 +233,19 @@ export async function testConnection(t: ConnectionTarget, allowPrivate: boolean)
       if (chunk.type === "text") reply += chunk.text;
       if (reply.length > 200) break;
     }
-    return { ok: true, reply: reply.trim().slice(0, 200), error: null, durationMs: Date.now() - started };
+    return { ok: true, reply: reply.trim().slice(0, 200), error: null, code: null, status: null, durationMs: Date.now() - started };
   } catch (err) {
-    return { ok: false, reply: "", error: describeConnectionError(err, allowPrivate), durationMs: Date.now() - started };
+    const p = modelProblem(err, allowPrivate);
+    log?.warn({ provider: t.provider, code: p.code, status: p.status, err: logDetail(err) }, "model connection test failed");
+    return { ok: false, reply: "", error: p.message, code: p.code, status: p.status, durationMs: Date.now() - started };
   }
+}
+
+/** A failed model-list call as a 400 with a stable `details.reason` (and `details.status`). */
+export function connectionError(err: unknown, allowPrivate: boolean, log?: Pick<Logger, "warn">): ApiError {
+  const p = modelProblem(err, allowPrivate);
+  log?.warn({ code: p.code, status: p.status, err: logDetail(err) }, "model list failed");
+  return new ApiError(ErrorCode.BadRequest, p.message, { reason: p.code, ...(p.status ? { status: p.status } : {}) });
 }
 
 /** Model names the server offers (`GET /models`), for picking one; sorted. */
@@ -197,12 +262,12 @@ export async function listProviderModels(t: Omit<ConnectionTarget, "id" | "model
         : {};
   const res = await guardedFetch(allowPrivate)(url, { headers, signal: AbortSignal.timeout(20_000) });
   const text = await res.text();
-  if (!res.ok) throw new Error(`${url} answered ${res.status}: ${text.slice(0, 200)}`);
+  if (!res.ok) throw new ModelError(`${url} answered ${res.status}`, false, res.status, text.slice(0, 300));
   let body: { data?: { id?: unknown }[]; models?: { name?: unknown; model?: unknown }[] };
   try {
     body = JSON.parse(text) as typeof body;
   } catch {
-    throw new Error(`${url} did not answer with JSON; check the base URL`);
+    throw new ModelError("the answer is not JSON", false, undefined, text.slice(0, 300));
   }
   // OpenAI and Anthropic: { data: [{ id }] }; Ollama's native /api/tags: { models: [{ name }] }.
   const names = [...(body.data ?? []).map((m) => m.id), ...(body.models ?? []).map((m) => m.name ?? m.model)];
@@ -224,7 +289,7 @@ export class ConnectionSync {
   private timer: NodeJS.Timeout | null = null;
   private running: Promise<void> | null = null;
   /** id -> updated_at of the deployments built last time, to rebuild only what changed. */
-  private built = new Map<string, { stamp: number; model: ChatModel }>();
+  private built = new Map<string, { stamp: number; model: ChatModel; target: string }>();
 
   constructor(
     private readonly d: ConnectionDeps,
@@ -260,7 +325,7 @@ export class ConnectionSync {
   private async load(): Promise<void> {
     const rows = await this.d.sql<ModelConnectionRow[]>`SELECT * FROM model_connections WHERE enabled ORDER BY tenant_id, created_at, id`;
     const byTenant = new Map<string, TenantDeployment[]>();
-    const built = new Map<string, { stamp: number; model: ChatModel }>();
+    const built = new Map<string, { stamp: number; model: ChatModel; target: string }>();
     for (const r of rows) {
       const stamp = r.updated_at.getTime();
       let entry = this.built.get(r.id);
@@ -275,20 +340,38 @@ export class ConnectionSync {
         if (r.provider === "anthropic" && !apiKey) continue;
         entry = {
           stamp,
+          // What its calls go to: a change forgets its failures (ModelRegistry.setTenantDeployments).
+          target: createHash("sha256").update(JSON.stringify([r.provider, r.base_url, r.model, apiKey])).digest("base64url"),
           model: buildChatModel(
-            { id: r.id, provider: r.provider, baseUrl: r.base_url, model: r.model, apiKey, vision: r.vision, contextTokens: r.context_tokens },
+            { id: r.id, provider: r.provider, baseUrl: r.base_url, model: r.model, apiKey, vision: r.vision, contextTokens: r.context_tokens, trustedPrivate: r.trusted_private },
             this.d.allowPrivate,
             this.d.firstTokenTimeoutMs,
+            this.d.stallTimeoutMs,
           ),
         };
       }
       built.set(r.id, entry);
       const list = byTenant.get(r.tenant_id) ?? [];
-      list.push({ model: entry.model, aliases: r.aliases });
+      list.push({ model: entry.model, aliases: r.aliases, target: entry.target });
       byTenant.set(r.tenant_id, list);
     }
     for (const t of this.models.tenantsWithDeployments()) if (!byTenant.has(t)) this.models.setTenantDeployments(t, []);
     for (const [t, list] of byTenant) this.models.setTenantDeployments(t, list);
     this.built = built;
+    await this.loadOrders();
+  }
+
+  /** Saved model orders (model_orders), applied after the connections they may name. */
+  private async loadOrders(): Promise<void> {
+    const rows = await this.d.sql<{ tenant_id: string; alias: string; deployment_ids: string[]; unused_ids: string[] }[]>`
+      SELECT tenant_id, alias, deployment_ids, unused_ids FROM model_orders ORDER BY tenant_id, alias`;
+    const byTenant = new Map<string, Record<string, TenantOrder>>();
+    for (const r of rows) {
+      const orders = byTenant.get(r.tenant_id) ?? {};
+      orders[r.alias] = { order: r.deployment_ids, unused: r.unused_ids };
+      byTenant.set(r.tenant_id, orders);
+    }
+    for (const t of this.models.tenantsWithOrders()) if (!byTenant.has(t)) this.models.setTenantOrders(t, {});
+    for (const [t, orders] of byTenant) this.models.setTenantOrders(t, orders);
   }
 }

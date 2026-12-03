@@ -30,20 +30,27 @@ export function contrast(a: string, b: string): number {
   return (hi! + 0.05) / (lo! + 0.05);
 }
 
-/** Text colour (near-black or white) with the higher contrast on the given background. */
+/** White or near-black text, whichever contrasts more with the background. */
+const lightOrDark = (hex: string) => (contrast(hex, "#ffffff") >= contrast(hex, "#111111") ? "#ffffff" : "#111111");
+
+/**
+ * Readable text colour on the given background: white or near-black, whichever contrasts more; pure black on
+ * the mid tones where neither reaches 4.5:1 (WCAG AA), as it always does.
+ */
 export function contrastText(bg: string): string {
   const hex = toHex(bg);
   if (!hex) return "#ffffff";
-  return contrast(hex, "#ffffff") >= contrast(hex, "#111111") ? "#ffffff" : "#111111";
+  const text = lightOrDark(hex);
+  return contrast(hex, text) < 4.5 ? "#000000" : text;
 }
 
 /**
- * The colour itself when its text colour (contrastText) reaches `min`, otherwise the first slightly darker
+ * The colour itself when white or near-black text reaches `min` on it, otherwise the first slightly darker
  * shade on which white text does. For backgrounds that carry text: header, launcher, the visitor's messages.
  */
 export function accessibleAccent(color: string, min = 4.5): string {
   const hex = toHex(color);
-  if (!hex || contrast(hex, contrastText(hex)) >= min) return color;
+  if (!hex || contrast(hex, lightOrDark(hex)) >= min) return color;
   for (let w = 0.98; w > 0; w -= 0.02) {
     const c = mix(hex, "#000000", w);
     if (contrast(c, "#ffffff") >= min) return c;

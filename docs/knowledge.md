@@ -102,33 +102,35 @@ The API must be reachable from the server: addresses on private networks need `I
 
 To change the settings, `PATCH /v1/admin/sources/{id}` with a new `config` (it replaces the old one). Without `headers` the stored headers are kept; `"headers": {}` removes them.
 
-### Example: news of a municipality portal
+### Example: a news API
 
-The Digital City news API at `https://www.portal.digital-city.it/api/v1/news` returns the list itself, with no id or address per item:
+A news API at `https://www.example.com/api/v1/news` returns the list itself, with no id or address per item:
 
 ```json
 [
   {
-    "title": "Avviso alla cittadinanza: CHIUSURE COMUNALI",
-    "body": "Si avvisa la cittadinanza che il giorno 16 gennaio 2026 tutti gli uffici comunali saranno chiusi per il santo patrono.\n",
-    "data": "2026-01-15",
-    "link_utili": "",
-    "ulteriori_info": "<p>Si raccomanda di prendere appuntamento attraverso il relativo servizio online.</p>\n"
+    "title": "Offices closed on Friday",
+    "body": "All offices will be closed on Friday 16 January for the local holiday.
+",
+    "date": "2026-01-15",
+    "links": "",
+    "more_info": "<p>Please book an appointment through the online service.</p>
+"
   }
 ]
 ```
 
 ```json
 {
-  "name": "Notizie del Comune",
+  "name": "News",
   "type": "api",
-  "url": "https://www.portal.digital-city.it/api/v1/news",
+  "url": "https://www.example.com/api/v1/news",
   "syncIntervalHours": 6,
   "config": {
     "itemsPath": "",
-    "fields": { "title": "title", "body": ["body", "ulteriori_info", "link_utili"], "published": "data" }
+    "fields": { "title": "title", "body": ["body", "more_info", "links"], "published": "date" }
   }
 }
 ```
 
-Each news item becomes a document titled after the news, with the text, the further information (its HTML read as text) and the useful link, dated with `data`. A news item whose three body fields are all empty is not stored (its earlier copy, if any, stays). Items are told apart by title and date. Without a `url` field or `urlTemplate`, citations show the title without a link; if the portal has a page per news item, add its address pattern as `urlTemplate`.
+Each news item becomes a document titled after the news, with the text, the further information (its HTML read as text) and the useful links, dated with `date`. A news item whose three body fields are all empty is not stored (its earlier copy, if any, stays). Items are told apart by title and date. Without a `url` field or `urlTemplate`, citations show the title without a link; if the site has a page per news item, add its address pattern as `urlTemplate`.

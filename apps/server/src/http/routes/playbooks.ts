@@ -2,9 +2,9 @@
 import type { Context, Hono } from "hono";
 import { z } from "zod";
 import { Playbook, PlaybookInput, PlaybookPatch } from "@embed-assistant/protocol";
-import { conflict, notFound } from "../../lib/errors.js";
+import { conflictBecause, notFound } from "../../lib/errors.js";
 import { createPlaybook, deletePlaybook, getPlaybook, listPlaybooks, toPlaybook, updatePlaybook } from "../../playbooks/playbooks.js";
-import { param, route } from "../define.js";
+import { actorName, param, route } from "../define.js";
 import type { AppEnv, Services } from "../env.js";
 
 const isUniqueViolation = (err: unknown) => (err as { code?: string })?.code === "23505";
@@ -13,7 +13,7 @@ export function playbookRoutes(app: Hono<AppEnv>, s: Services): void {
   const { sql } = s;
   const T = "Admin: playbooks";
   const tid = (c: Context<AppEnv>) => c.get("tenantId");
-  const taken = (name?: string) => conflict(`a playbook named "${name ?? ""}" already exists`);
+  const taken = (name?: string) => conflictBecause(`a playbook named "${name ?? ""}" already exists`, "name_taken");
 
   route(app, { method: "get", path: "/v1/admin/playbooks", tag: T, summary: "List playbooks", auth: "admin", response: { status: 200, schema: z.object({ items: z.array(Playbook) }) } },
     async (c) => c.json({ items: (await listPlaybooks(sql, tid(c))).map(toPlaybook) }));
@@ -55,7 +55,7 @@ export function playbookRoutes(app: Hono<AppEnv>, s: Services): void {
 
   route(app, { method: "delete", path: "/v1/admin/playbooks/{id}", tag: T, summary: "Delete a playbook (and detach it from assistants)", auth: "admin", response: { status: 204 } },
     async (c) => {
-      if (!(await deletePlaybook(sql, tid(c), param(c, "id")))) throw notFound("playbook");
+      if (!(await deletePlaybook(sql, tid(c), param(c, "id"), actorName(c)))) throw notFound("playbook");
       return c.body(null, 204);
     });
 }

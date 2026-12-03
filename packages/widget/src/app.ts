@@ -8,21 +8,23 @@
  *   chat/message-view.ts                the messages on screen
  *   composer.ts                         input, attachments, dictation, footer notice
  *   views/home.ts, help.ts, history.ts  start screen, help center, conversation list
+ *   views/signin.ts                     sign-in screen (widgets for signed-in users only)
  */
-import { ApiError, Client } from "./client.js";
+import { ApiError, Client, notTheirs } from "./client.js";
 import { ChatController, type ChatView } from "./chat/controller.js";
 import { MessageView } from "./chat/message-view.js";
 import { Composer } from "./composer.js";
 import { I, h, label } from "./dom.js";
 import { errorText } from "./format.js";
 import { stringsFor, type Strings } from "./i18n.js";
-import { DEFAULT_ACCENT, lookIcon, renderLauncher, resolveLook, safeImageUrl, type AppHandle, type MountContext, type UserTokenProvider, type WidgetOptions } from "./shared.js";
+import { DEFAULT_ACCENT, languages, lookIcon, renderLauncher, resolveLook, safeImageUrl, type AppHandle, type MountContext, type UserTokenProvider, type WidgetOptions } from "./shared.js";
 import { Nav, tabsOn, type Env, type Screen, type Tab } from "./state.js";
-import { STYLES } from "./styles.js";
+import { STYLES, UNREAD_STYLES } from "./styles.js";
 import { applyTheme, resolveTheme, setStyle } from "./theme.js";
 import { HelpView } from "./views/help.js";
 import { showHistory } from "./views/history.js";
 import { linkList, welcome, type HomeDeps } from "./views/home.js";
+import { signInScreen, signInText } from "./views/signin.js";
 
 /** Languages written right to left: the panel mirrors for them. */
 const RTL = new Set(["ar", "he", "fa", "ur", "yi", "ps", "ckb", "dv", "sd", "ug"]);
@@ -40,7 +42,8 @@ function texts(o: WidgetOptions, ...candidates: (string | null | undefined)[]): 
   const own = o.strings;
   if (!own) return base;
   const t = { ...base.t };
-  for (const [k, v] of Object.entries(own)) if (k in t && typeof v === "string" && v.trim()) (t as unknown as Record<string, string>)[k] = v.slice(0, 500);
+  // The AI notice stays the widget's own (it must not be renamed or blanked).
+  for (const [k, v] of Object.entries(own)) if (k in t && k !== "aiTag" && k !== "aiAssistant" && typeof v === "string" && v.trim()) (t as unknown as Record<string, string>)[k] = v.slice(0, 500);
   const asked = o.locale?.toLowerCase().split(/[-_]/)[0];
   return { t, lang: asked && /^[a-z]{2,3}$/.test(asked) ? asked : base.lang };
 }
@@ -65,6 +68,8 @@ class App {
   private historyMark: string | null = null;
   /** View changes when the banner was shown: it goes away on the next one. */
   private bannerMoves = -1;
+  /** Counts access checks, so only the latest one decides the view. */
+  private accessSeq = 0;
 
   // Built on first open
   private composer!: Composer;
@@ -76,7 +81,8 @@ class App {
   private panel!: HTMLDivElement;
   private body!: HTMLDivElement;
   private titleText!: HTMLHeadingElement;
-  private titleBox!: HTMLDivElement;
+  private titleSub!: HTMLDivElement;
+  private aiDesc!: HTMLSpanElement;
   private subtitle!: HTMLParagraphElement;
   private avatar!: HTMLDivElement;
   private backBtn!: HTMLButtonElement;
@@ -94,11 +100,28 @@ class App {
 
   constructor(private readonly ctx: MountContext) {
     const o = ctx.options;
-    const client = (this.client = new Client(o.apiBase, o.widgetId, o.locale ?? navigator.language, o.storage));
-    this.env = { ...texts(o, o.locale, navigator.language), cfg: null, vars: null };
+    const client = (this.client = new Client(o.apiBase, o.widgetId, this.asked(), o.storage));
+    this.env = { ...texts(o, ...languages(o.locale)), cfg: null, vars: null };
     if (ctx.initial.identify) client.setTokenProvider(ctx.initial.identify);
-    this.chat = new ChatController({ client, ctx, env: this.env, ready: () => this.ready(), view: this.chatView() }, ctx.initial.context);
+    // Any request or stream refused because the visitor must sign in shows the sign-in screen,
+    // after the view that made it has handled its own error.
+    client.onSignInRequired = () => setTimeout(() => this.nav.view !== "signin" && this.showSignIn());
+    this.chat = new ChatController(
+      { client, ctx, env: this.env, ready: () => this.ready(), view: this.chatView(), locale: () => this.asked() },
+      ctx.initial.context,
+    );
+    // The browser's state was someone else's (see Client.own): nothing of it is shown, or still loading. A
+    // question asked before this page knew its visitor (nothing else runs then) goes on; one asked by the
+    // previous visitor does not.
+    client.onIdentity = (first) => this.newVisitor(first && (!!this.chat.running || this.chat.sendWaiting));
     this.autoOpen = o.open;
+    // Loaded on a page after a request for a person (see loader.ts): their replies are followed.
+    setTimeout(() => this.watchHandoff());
+  }
+
+  /** The language asked for: the first of `languages` that is set (the widget's default once its settings are in). */
+  private asked(): string | undefined {
+    return languages(this.ctx.options.locale, this.env?.cfg?.defaultLocale).find((l): l is string => !!l?.trim())?.trim();
   }
 
   // ---------------------------------------------------------------- public handle
@@ -108,24 +131,31 @@ class App {
     toggle: () => (this.opened ? this.close() : this.open()),
     ask: (q) => {
       this.open();
-      void this.ready().then(() => this.chat.send(q));
+      void this.ready().then(async () => {
+        if (!this.client.signInOnly || (await this.allowed())) await this.chat.send(q);
+      });
     },
     setContext: (ctx) => {
       this.chat.context = { ...this.chat.context, ...ctx };
     },
     identify: (p) => this.identify(p),
-    search: async (q, limit) => (await this.client.search(q, limit)).results,
+    search: async (q, limit) => {
+      // The settings say whether an anonymous visitor may search at all.
+      await this.ready();
+      return (await this.client.search(q, limit)).results;
+    },
     showHelp: (o) => {
       this.open();
-      void this.ready().then(() => {
+      void this.ready().then(async () => {
         // Without the help center there is nothing to show beyond the chat itself.
-        if (!tabsOn(this.env)) return;
+        if (!tabsOn(this.env) || (this.client.signInOnly && !(await this.allowed()))) return;
         if (o?.articleId) return void this.help.article(o.articleId, "help");
         this.help.open((o?.query ?? "").trim().slice(0, 500));
       });
     },
     destroy: () => {
-      this.chat.disconnect();
+      this.stopWatching();
+      this.chat.destroy();
       this.composer?.recognition?.abort();
       this.chat.human.unfollow();
       window.removeEventListener("popstate", this.onPopState);
@@ -158,8 +188,12 @@ class App {
         this.syncHandoff();
         this.composer.syncAttach();
       },
+      signIn: () => this.showSignIn(),
+      unread: () => this.addUnread(),
+      filesBack: (files, text, off) => this.composer.filesBack(files, text, off),
       cleared: (focus) => {
         this.syncHandoff();
+        this.composer.filesOff = false;
         this.composer.clearPending();
         if (this.nav.view === "chat") this.renderChat();
         this.composer.syncSendButton();
@@ -169,19 +203,54 @@ class App {
   }
 
   private identify(p: UserTokenProvider | null) {
-    const wasUser = this.client.subjectKind === "user";
-    this.client.setTokenProvider(p);
-    // Switching identity means a different owner: start from a clean slate.
-    if (wasUser || p) {
-      this.chat.forget();
-      if (this.built) {
-        // Signed-in visitors may read more of the knowledge.
-        this.help.reset();
-        this.chat.reset(false); // a call from the page: focus stays where it is
-        // An article or list the previous visitor could read must not stay on screen.
-        if (this.nav.view === "article" || this.nav.view === "help") this.showHome();
-      }
+    // Signing out, or in after a session in use (also after a refused token): start from a clean slate. Otherwise
+    // the session decides (see Client.setTokenProvider): the same user keeps what they had.
+    if (this.client.setTokenProvider(p)) this.newVisitor(false);
+    // Signed-in users only: signing in opens the chat, signing out shows the sign-in screen.
+    if (this.built && this.client.signInOnly) void this.checkAccess();
+    // A request for a person kept for this identity can be followed now.
+    if (p) this.watchHandoff();
+  }
+
+  /** Someone else uses the widget now: nothing of the previous visitor is shown or followed. `asking`: a question asked meanwhile goes on, into a new conversation. */
+  private newVisitor(asking: boolean) {
+    this.stopWatching();
+    this.setUnread(0);
+    this.chat.human.clearNote();
+    this.chat.forget();
+    if (this.built && !asking) {
+      // Signed-in visitors may read more of the knowledge.
+      this.help.reset();
+      this.chat.reset(false); // a call from the page: focus stays where it is
+      // An article or list the previous visitor could read must not stay on screen.
+      if (this.nav.view === "article" || this.nav.view === "help") this.showHome();
     }
+  }
+
+  /** False when the assistant is for signed-in users only and the page identifies nobody (then nothing is requested). */
+  private async allowed(): Promise<boolean> {
+    if (!this.client.signInOnly) return true;
+    try {
+      return await this.client.canStart();
+    } catch {
+      return true; // another failure (network…) shows where the request is made
+    }
+  }
+
+  /** The sign-in screen while the page identifies nobody, else the view it was hiding. False: not (yet) allowed. */
+  private async checkAccess(atOpen = false): Promise<boolean> {
+    const seq = ++this.accessSeq;
+    const ok = await this.allowed();
+    if (seq !== this.accessSeq) return false;
+    if (!ok) this.showSignIn(atOpen);
+    else if (this.nav.view === "signin") {
+      // Focus on the screen's button moves into the view.
+      const focused = this.body.contains(this.ctx.root.activeElement);
+      if (tabsOn(this.env)) this.showHome();
+      else this.renderChat();
+      if (focused) this.focusView();
+    }
+    return ok;
   }
 
   private ready(): Promise<void> {
@@ -191,7 +260,9 @@ class App {
         this.env.cfg = cfg;
         // The widget's storage setting (session or local) applies from here: the conversation is read again.
         this.chat.reread();
-        Object.assign(this.env, texts(this.ctx.options, this.ctx.options.locale, cfg.defaultLocale, navigator.language));
+        Object.assign(this.env, texts(this.ctx.options, ...languages(this.ctx.options.locale, cfg.defaultLocale)));
+        // The session speaks the language asked for (the widget's default may now decide it).
+        this.client.setLocale(this.asked());
         if (this.built) this.applyConfig();
       })
       .catch((err) => {
@@ -208,6 +279,9 @@ class App {
     const { chat, nav } = this;
     const auto = this.autoOpen;
     this.autoOpen = false;
+    // The chat follows the replies from here (and shows them): no badge.
+    this.stopWatching();
+    this.setUnread(0);
     // Desktop opens from the visitor take focus into the view (see focusView).
     const desktop = !this.ctx.options.inline && !auto && !this.mediaFull?.matches && !this.mediaCoarse?.matches;
     this.opened = true;
@@ -220,16 +294,21 @@ class App {
     this.ctx.emit("open");
     this.ready()
       .then(async () => {
+        // Signed-in users only: the sign-in screen hides the input, so focus moves on.
+        if (this.client.signInOnly && !(await this.checkAccess(true))) return this.focusIfIdle(desktop);
         if (tabsOn(this.env) && nav.view === "chat" && !chat.messages.length && !chat.running) {
           // Help center tabs: open on Home, with the last conversation ready to continue. If the
           // visitor goes somewhere else meanwhile, they stay there (and see it, if they went to the chat).
           const moves = nav.moves;
           if (chat.conversationId) await chat.load(chat.conversationId, () => nav.moves !== moves && nav.view === "chat");
-          if (nav.moves === moves && nav.view === "chat" && !chat.running) {
-            this.showHome();
-            // Home hides the input: focus moves on, unless the visitor already went elsewhere.
-            const active = this.ctx.root.activeElement;
-            if (desktop && this.opened && (!active || active === this.composer.input || active === this.ctx.launcher)) this.focusView();
+          if (nav.moves === moves && nav.view === "chat") {
+            // An answer still being written (e.g. after a reload) is shown where it is written.
+            if (chat.running) this.renderChat();
+            else {
+              this.showHome();
+              // Home hides the input: focus moves on, unless the visitor already went elsewhere.
+              this.focusIfIdle(desktop);
+            }
           }
         } else if (chat.conversationId && chat.messages.length === 0) {
           // With the tabs, the visitor may be in Help or Messages: restore the conversation without leaving them.
@@ -243,6 +322,12 @@ class App {
     if (this.ctx.options.inline || auto) return;
     if (desktop) requestAnimationFrame(() => this.focusView());
     else requestAnimationFrame(() => this.closeBtn.focus({ preventScroll: true }));
+  }
+
+  /** After a view without the input replaced the chat at open: focus moves on, unless the visitor went elsewhere. */
+  private focusIfIdle(desktop: boolean) {
+    const active = this.ctx.root.activeElement;
+    if (desktop && this.opened && (!active || active === this.composer.input || active === this.ctx.launcher)) this.focusView();
   }
 
   /** Focus on a desktop open: the input if shown, else the view's search box or first control, else the close button. */
@@ -309,8 +394,91 @@ class App {
     if (!l) return;
     // Also sets aria-expanded and the button's name (which never changes).
     renderLauncher(l, resolveLook(this.ctx.options, this.env.cfg?.theme), this.opened);
+    // Replies from a person not seen yet: a badge on the launcher.
+    if (this.unread && !this.opened) l.appendChild(h("span", { class: "ea-badge", "aria-hidden": "true", text: this.unread > 9 ? "9+" : String(this.unread) }));
+    if (this.unread && !this.opened) l.setAttribute("aria-describedby", "ea-unread");
+    else l.removeAttribute("aria-describedby");
     // Full screen: the panel has its own close button.
     l.style.display = this.opened && full ? "none" : "";
+  }
+
+  // ---------------------------------------------------------------- replies from a person, panel closed
+  /** Replies from a person the visitor has not seen (the panel was closed). */
+  private unread = 0;
+  /** Following the conversation before the panel is built (a request for a person open on an earlier page). */
+  private watching: AbortController | null = null;
+
+  /** The badge, kept for the next pages too. */
+  private setUnread(n: number) {
+    if (n === this.unread) return;
+    this.unread = n;
+    this.chat.human.keep({ u: n || undefined });
+    if (n) {
+      setStyle(this.ctx.root, "unread", UNREAD_STYLES);
+      if (!this.ctx.root.getElementById("ea-unread")) this.ctx.root.appendChild(h("div", { class: "ea-unread-sr", id: "ea-unread", "aria-live": "polite" }));
+    }
+    this.syncLauncher();
+  }
+
+  /** A person wrote: a badge while the panel is closed, read out by screen readers. */
+  private addUnread() {
+    if (this.opened || this.ctx.options.inline) return;
+    this.setUnread(this.unread + 1);
+    const live = this.ctx.root.getElementById("ea-unread");
+    if (!live) return;
+    live.textContent = "";
+    setTimeout(() => (live.textContent = this.env.t.personUnread), 50);
+  }
+
+  /** A request for a person kept from an earlier page: their replies are followed until the panel opens. */
+  private watchHandoff() {
+    const { chat } = this;
+    const note = chat.human.note();
+    if (!note || this.built || this.watching) return;
+    // Another conversation (or none) is the current one now: the request is not this visitor's to follow.
+    if (note.c !== chat.conversationId) return chat.human.clearNote();
+    const abort = (this.watching = new AbortController());
+    const seen = new Set<string>();
+    let shown = false;
+    void this.ready()
+      .then(() => {
+        // Not before the page says who the visitor is, where the request needs it (identify() may come later).
+        if (this.client.awaitsIdentity) return void (this.watching === abort && (this.watching = null));
+        return this.client.followConversation(
+          note.c,
+          (e) => {
+            // A message or a change: the request is active (kept for another day).
+            chat.human.keep({}, true);
+            if (e.type === "message.created" && e.data.message.author && !seen.has(e.data.message.id)) {
+              seen.add(e.data.message.id);
+              this.addUnread();
+            }
+            // Closed by the team: nothing more to wait for.
+            else if (e.type === "conversation.updated" && e.data.conversation.handoffEnded === "resolved") {
+              chat.human.clearNote();
+              abort.abort();
+            }
+          },
+          abort.signal,
+          note.e ?? null,
+          (e) => {
+            chat.human.keep({ e });
+            // The badge once the stream is open: its session says the request is this visitor's (another
+            // visitor's is dropped first, see onIdentity). The stream retries its session after errors.
+            if (!shown) this.setUnread(this.unread + (note.u ?? 0));
+            shown = true;
+          },
+        );
+      })
+      .catch((err: unknown) => {
+        // Nothing shown. The server says the conversation is gone or not this visitor's: it is not followed on the next pages.
+        if (notTheirs(err) && chat.human.note()?.c === note.c) chat.human.clearNote();
+      });
+  }
+
+  private stopWatching() {
+    this.watching?.abort();
+    this.watching = null;
   }
 
   // ---------------------------------------------------------------- DOM construction
@@ -320,9 +488,14 @@ class App {
     // First, so the theme's sheets override its defaults. Constructed stylesheets also work under a strict CSP.
     setStyle(ctx.root, "base", STYLES, true);
 
-    this.titleText = h("h2", { text: "" });
+    const title = (this.titleText = h("h2", { text: "" }));
+    // A name cut at two lines is shown whole on hover.
+    title.addEventListener("pointerenter", () => (title.title = title.scrollHeight > title.clientHeight ? title.textContent! : ""));
     this.subtitle = h("p", { class: "ea-subtitle", hidden: true });
-    this.titleBox = h("div", { class: "ea-title-text" }, this.titleText, this.subtitle);
+    // Read out when the chat opens: an AI assistant. Not shown in the header, where a person may be answering;
+    // every AI answer carries the visible tag (EU AI Act, art. 50).
+    this.aiDesc = h("span", { class: "ea-sr", id: "ea-ai" });
+    this.titleSub = h("div", { class: "ea-title-sub" }, this.subtitle);
     this.avatar = h("div", { class: "ea-avatar" });
     this.backBtn = h("button", { class: "ea-icon-btn", type: "button", html: I.back, hidden: true, "data-role": "back" });
     this.handoffBtn = h("button", { class: "ea-icon-btn", type: "button", html: I.person, hidden: true });
@@ -341,7 +514,7 @@ class App {
       env,
       nav,
       chat,
-      locale: ctx.options.locale,
+      locale: () => this.asked(),
       banner: (text) => this.showBanner(text),
       clearBanner: () => this.clearBanner(),
       labels: () => this.applyLabels(),
@@ -354,12 +527,12 @@ class App {
 
     this.panel = h(
       "div",
-      { class: "ea-panel", role: "dialog", "aria-hidden": "true" },
+      { class: "ea-panel", role: "dialog", "aria-hidden": "true", "aria-describedby": "ea-ai" },
       h(
         "div",
         { class: "ea-header" },
         this.backBtn,
-        h("div", { class: "ea-title" }, this.avatar, this.titleBox),
+        h("div", { class: "ea-title" }, this.avatar, h("div", { class: "ea-title-text" }, title, this.titleSub, this.aiDesc)),
         this.handoffBtn,
         h("div", { class: "ea-menu-wrap" }, this.menuBtn, this.menu),
         this.expandBtn,
@@ -391,6 +564,7 @@ class App {
       client,
       ctx,
       announce: (text) => this.announce(text),
+      banner: (text) => this.showBanner(text),
       openArticle: (id) => void help.article(id, "chat"),
       start: () => welcome(home),
       links: () => linkList(env),
@@ -511,17 +685,22 @@ class App {
     this.panel.classList.toggle("ea-left", position === "bottom-left");
     this.titleText.textContent = cfg?.assistant.name ?? "";
     const look = resolveLook(o, cfg?.theme);
-    const ownImage = safeImageUrl(look.iconUrl) !== null;
+    const ownImage = safeImageUrl(look.iconUrl, look.apiBase) !== null;
     this.avatar.classList.toggle("ea-avatar-img", ownImage);
-    this.avatar.replaceChildren(lookIcon(look, ownImage ? 28 : 18));
+    // An image that cannot be loaded: the built-in icon on the coloured tile instead.
+    const builtIn = () => {
+      this.avatar.classList.remove("ea-avatar-img");
+      this.avatar.replaceChildren(lookIcon({ icon: look.icon }, 18));
+    };
+    this.avatar.replaceChildren(lookIcon(look, ownImage ? 28 : 18, builtIn));
     this.syncLauncher();
-    this.historyBtn.hidden = cfg ? !cfg.features.history || tabsOn(env) : true;
-    this.handoffBtn.hidden = !cfg?.handoff?.enabled;
     this.composer.configure();
     this.panel.lang = env.lang;
-    // The language asked for decides the direction, even when its texts fall back to another language.
-    const asked = (o.locale ?? cfg?.defaultLocale ?? env.lang).toLowerCase().split(/[-_]/)[0] ?? "";
-    this.panel.dir = RTL.has(asked) ? "rtl" : "ltr";
+    // The language asked for decides the direction, even when its texts fall back to another language;
+    // when neither the embed nor the page names one, the page's own direction.
+    const asked = (this.asked() ?? env.lang).toLowerCase().split(/[-_]/)[0] ?? "";
+    const page = document.documentElement;
+    this.panel.dir = RTL.has(asked) || (!o.locale && !page.lang && page.dir.toLowerCase() === "rtl") ? "rtl" : "ltr";
     this.applyTheme();
     this.applyLabels();
     this.chrome();
@@ -546,6 +725,7 @@ class App {
     const { env } = this;
     const t = env.t;
     this.panel.setAttribute("aria-label", env.cfg?.assistant.name ?? t.poweredBy);
+    this.aiDesc.textContent = t.aiAssistant;
     label(this.backBtn, t.back);
     this.historyBtn.lastElementChild!.textContent = t.history;
     this.newBtn.lastElementChild!.textContent = t.newChat;
@@ -579,12 +759,12 @@ class App {
     const { human } = this.chat;
     const t = env.t;
     const v = this.nav.view;
-    const main = v === "chat" || v === "home";
+    const main = v === "chat" || v === "home" || v === "signin";
     const status = human.mode === "human" && human.agentName ? t.handoffWith.replace("{name}", human.agentName) : human.pending || human.mode === "human" ? t.handoffWaiting : null;
     const text = main ? (status ?? env.cfg?.theme?.subtitle?.trim() ?? "") : "";
     this.subtitle.textContent = text;
     this.subtitle.hidden = !text;
-    this.titleBox.classList.toggle("ea-has-sub", !!text);
+    this.titleSub.hidden = !text;
   }
 
   // ---------------------------------------------------------------- views
@@ -596,16 +776,20 @@ class App {
     const v = nav.view;
     const st = help.st;
     const inCollection = help.inCollection();
+    // The sign-in screen offers nothing but signing in.
+    const gate = v === "signin";
     this.composer.footer.hidden = v !== "chat";
-    this.tabBar.hidden = !tabs || v === "chat" || v === "article";
+    this.tabBar.hidden = !tabs || gate || v === "chat" || v === "article";
     this.tabBtns.messages.hidden = !env.cfg?.features.history;
     for (const [tab, b] of Object.entries(this.tabBtns)) {
       if (tab === nav.tab && !this.tabBar.hidden) b.setAttribute("aria-current", "page");
       else b.removeAttribute("aria-current");
     }
-    this.backBtn.hidden = tabs ? !(v === "chat" || v === "article" || (v === "help" && (!!st.q || inCollection))) : v === "chat";
+    this.backBtn.hidden = gate || (tabs ? !(v === "chat" || v === "article" || (v === "help" && (!!st.q || inCollection))) : v === "chat");
     // With tabs, Messages has its own "new conversation" button.
-    this.newBtn.hidden = tabs && v !== "chat";
+    this.newBtn.hidden = gate || (tabs && v !== "chat");
+    this.historyBtn.hidden = gate || !env.cfg?.features.history || tabs;
+    this.handoffBtn.hidden = gate || !env.cfg?.handoff?.enabled;
     this.menuBtn.hidden = !this.menuItems().length;
     if (this.menuBtn.hidden) this.closeMenu(false);
     const t = env.t;
@@ -643,6 +827,23 @@ class App {
     if (tab === "home") this.showHome();
     else if (tab === "messages") void showHistory(this.screen, this.chat);
     else void help.show();
+  }
+
+  /** Instead of the chat while the page identifies nobody; `atOpen`: the opening of the panel already tells. */
+  private showSignIn(atOpen = false) {
+    if (!this.built) return;
+    const was = this.nav.view;
+    const active = this.ctx.root.activeElement;
+    this.nav.view = "signin";
+    // The screen says why: an error banner about it would repeat it.
+    this.clearBanner();
+    this.body.replaceChildren(signInScreen(this.env));
+    this.body.scrollTop = 0;
+    this.chrome();
+    // Focus on something now hidden or gone (e.g. the input) moves to the screen, not back to the page.
+    if (active && this.panel.contains(active) && (!active.isConnected || active.closest("[hidden]")))
+      (this.body.querySelector<HTMLElement>(".ea-signin-btn") ?? this.body.querySelector<HTMLElement>(".ea-signin-text"))?.focus({ preventScroll: true });
+    if (!atOpen && was !== "signin" && this.opened) this.announce(signInText(this.env));
   }
 
   private showHome() {

@@ -20,8 +20,9 @@ import { metrics } from "../lib/metrics.js";
 import { iso, isoOrNull } from "../lib/time.js";
 import type { ModelRegistry } from "../models/registry.js";
 import { getVersion, rowAtVersion } from "../assistants/versions.js";
-import { auxAlias } from "../runs/assist.js";
+import { auxAlias, helperModels } from "../runs/assist.js";
 import { answerOnce, type AnswerInput, type AnswerResult } from "../runs/answer.js";
+import { forModel } from "../runs/visitorText.js";
 import { evalLimits } from "../config.js";
 
 export const MAX_CASES_PER_SUITE = 500;
@@ -359,6 +360,7 @@ export function deterministicChecks(c: CaseRow, r: Pick<AnswerResult, "answer" |
       passed: missing.length === 0,
       score: 1 - missing.length / c.must_include.length,
       detail: missing.length ? `missing: ${missing.join(", ")}` : null,
+      ...(missing.length ? { code: "missing_terms" as const, params: { terms: missing } } : { code: null }),
     });
   }
   if (c.must_not_include.length) {
@@ -368,6 +370,7 @@ export function deterministicChecks(c: CaseRow, r: Pick<AnswerResult, "answer" |
       passed: found.length === 0,
       score: 1 - found.length / c.must_not_include.length,
       detail: found.length ? `found: ${found.join(", ")}` : null,
+      ...(found.length ? { code: "forbidden_terms" as const, params: { terms: found } } : { code: null }),
     });
   }
   if (c.expected_sources.length) {
@@ -377,11 +380,19 @@ export function deterministicChecks(c: CaseRow, r: Pick<AnswerResult, "answer" |
       passed: missing.length === 0,
       score: 1 - missing.length / c.expected_sources.length,
       detail: missing.length ? `not cited: ${missing.join(", ")}` : null,
+      ...(missing.length ? { code: "sources_not_cited" as const, params: { sources: missing } } : { code: null }),
     });
   }
   if (c.expected_outcome) {
     const got = outcomeOf(r);
-    checks.push({ name: "outcome", passed: got === c.expected_outcome, score: got === c.expected_outcome ? 1 : 0, detail: got === c.expected_outcome ? null : `expected ${c.expected_outcome}, got ${got}` });
+    const ok = got === c.expected_outcome;
+    checks.push({
+      name: "outcome",
+      passed: ok,
+      score: ok ? 1 : 0,
+      detail: ok ? null : `expected ${c.expected_outcome}, got ${got}`,
+      ...(ok ? { code: null } : { code: "wrong_outcome" as const, params: { expected: c.expected_outcome, got } }),
+    });
   }
   return checks;
 }
@@ -392,6 +403,11 @@ const JUDGE_SYSTEM =
   "then completeness. Extra correct detail, different wording, language or formatting do not lower the score. " +
   "5 = fully correct and complete; 4 = correct, minor omission; 3 = partly correct or missing key facts; 2 = mostly wrong or unhelpful; 1 = wrong or contradicts the reference.\n" +
   "Reply with exactly two lines:\nSCORE: <1-5>\nREASON: <one short sentence>";
+
+/** The alias that grades: `judge`, then `fast`, then the assistant's own; never one less private than the assistant's. */
+export function judgeAlias(models: ModelRegistry, alias: string): string {
+  return models.hasAlias("judge") && models.atLeastAsPrivate("judge", alias) ? "judge" : auxAlias(models, alias);
+}
 
 export async function judgeAnswer(
   models: ModelRegistry,
@@ -408,11 +424,24 @@ export async function judgeAnswer(
   if (m) {
     const score = (Number(m[1]) - 1) / 4;
     const reason = /reason\s*[:=]\s*(.+)/i.exec(out!)?.[1]?.trim() ?? null;
-    return { name: "judge", passed: score >= JUDGE_PASS, score, detail: reason ? reason.slice(0, 300) : `score ${m[1]}/5` };
+    return {
+      name: "judge",
+      passed: score >= JUDGE_PASS,
+      score,
+      detail: reason ? reason.slice(0, 300) : `score ${m[1]}/5`,
+      code: "judge_score",
+      params: { score: Number(m[1]), ...(reason ? { reason: reason.slice(0, 300) } : {}) },
+    };
   }
   // No judge model (or an unusable reply): compare key terms instead.
-  const recall = lexicalRecall(p.answer, p.reference);
-  return { name: "judge", passed: recall >= LEXICAL_PASS, score: recall, detail: `lexical match ${Math.round(recall * 100)}% (no judge model)` };
+  return lexicalCheck(p.answer, p.reference, " (no judge model)");
+}
+
+/** The judge check by key terms only (no judge model). */
+export function lexicalCheck(answer: string, reference: string, note = ""): Check {
+  const recall = lexicalRecall(answer, reference);
+  const percent = Math.round(recall * 100);
+  return { name: "judge", passed: recall >= LEXICAL_PASS, score: recall, detail: `lexical match ${percent}%${note}`, code: "lexical_match", params: { percent } };
 }
 
 export function summarize(checks: Check[], error: string | null, answer: string): { passed: boolean; score: number } {
@@ -464,7 +493,8 @@ export async function runEvalJob(deps: EvalDeps, job: JobRow): Promise<void> {
     const env = evalLimits();
     const concurrency = deps.limits?.concurrency ?? env.EVAL_CONCURRENCY;
     const caseTimeoutMs = deps.limits?.caseTimeoutMs ?? env.EVAL_CASE_TIMEOUT_MS;
-    const judgeAlias = models.hasAlias("judge") ? "judge" : auxAlias(models, assistant.model_alias);
+    const judge = judgeAlias(models, assistant.model_alias);
+    const judgeModels = helperModels(models, assistant.model_alias, judge);
     let next = 0;
     let stopped = false;
     let lastBeat = Date.now();
@@ -503,11 +533,8 @@ export async function runEvalJob(deps: EvalDeps, job: JobRow): Promise<void> {
         if (r && c.expected_answer) {
           checks.push(
             run.judge
-              ? await judgeAnswer(models, { alias: judgeAlias, question: c.question, reference: c.expected_answer, answer: r.answer })
-              : (() => {
-                  const recall = lexicalRecall(r.answer, c.expected_answer);
-                  return { name: "judge" as const, passed: recall >= LEXICAL_PASS, score: recall, detail: `lexical match ${Math.round(recall * 100)}%` };
-                })(),
+              ? await judgeAnswer(judgeModels, { alias: judge, question: forModel(assistant, c.question), reference: c.expected_answer, answer: r.answer })
+              : lexicalCheck(r.answer, c.expected_answer),
           );
         }
         const { passed, score } = summarize(checks, error, r?.answer ?? "");

@@ -1,14 +1,29 @@
 import type { Context, Hono } from "hono";
 import { z } from "zod";
-import { ErrorCode, ModelConnection, ModelConnectionInput, ModelConnectionPatch, ModelConnectionProbe, ModelConnectionTestResult, ModelList } from "@embed-assistant/protocol";
-import { ApiError, badRequest, notFound } from "../../lib/errors.js";
+import {
+  ErrorCode,
+  ModelAliasName,
+  ModelConnection,
+  ModelConnectionInput,
+  ModelConnectionPatch,
+  ModelConnectionProbe,
+  ModelConnectionTestResult,
+  ModelList,
+  ModelLocation,
+  ModelLocationQuery,
+  ModelOrder,
+  ModelOrderInput,
+} from "@embed-assistant/protocol";
+import { ApiError, badRequest, conflictBecause, notFound } from "../../lib/errors.js";
 import {
   createConnection,
   deleteConnection,
-  describeConnectionError,
+  connectionError,
+  connectionLocation,
   getConnection,
   listConnections,
   listProviderModels,
+  privateProblem,
   probeTarget,
   targetProblem,
   testConnection,
@@ -16,6 +31,7 @@ import {
   updateConnection,
   type ConnectionDeps,
 } from "../../models/connections.js";
+import { deleteModelOrder, listModelOrders, saveModelOrder } from "../../models/order.js";
 import { param, route } from "../define.js";
 import type { AppEnv, Services } from "../env.js";
 
@@ -27,10 +43,21 @@ export function adminModelRoutes(app: Hono<AppEnv>, s: Services): void {
   const { sql } = s;
   const A = "Admin";
   const deps: ConnectionDeps = { sql, key: s.secretsKey, allowPrivate: s.cfg.OUTBOUND_ALLOW_PRIVATE_NETWORKS };
-  const conflict = (name: string) => new ApiError(ErrorCode.Conflict, `a model named "${name}" already exists`);
+  const conflict = (name: string) => conflictBecause(`a model named "${name}" already exists`, "name_taken");
+  const outsidePrivate = () =>
+    badRequest("a model outside your network can serve the private alias only when it is trusted with private data", [
+      { path: "aliases", message: "remove private, or mark the model as trusted with private data", code: "custom", reason: "private_external" },
+    ]);
 
   route(app, { method: "get", path: "/v1/admin/model-connections", tag: A, summary: "List the AI models connected in the console", auth: "admin", response: { status: 200, schema: z.array(ModelConnection) } },
-    async (c) => c.json((await listConnections(sql, tid(c))).map(toModelConnection)));
+    async (c) => c.json((await listConnections(sql, tid(c))).map((r) => toModelConnection(r, deps.allowPrivate))));
+
+  route(app, {
+      method: "get", path: "/v1/admin/model-connections/location", tag: A, summary: "Where a connection would send the data",
+      description: "By the server's own rule, for a form before saving: `network` or `external` (Claude, an address outside your network, or any address while this server may not call private ones).",
+      auth: "admin", query: ModelLocationQuery, response: { status: 200, schema: ModelLocation },
+    },
+    async (c, { query }) => c.json({ location: connectionLocation({ provider: query.provider, baseUrl: query.baseUrl?.trim() || null }, deps.allowPrivate) }));
 
   route(app, {
       method: "post", path: "/v1/admin/model-connections", tag: A, summary: "Connect an AI model",
@@ -38,23 +65,30 @@ export function adminModelRoutes(app: Hono<AppEnv>, s: Services): void {
         "A Claude model (`anthropic`, with an API key) or any server that speaks the OpenAI Chat Completions protocol " +
         "(`openai-compatible`: OpenAI, Ollama, vLLM, LM Studio, gateways). It serves the listed model aliases for this tenant " +
         "before the server's own models, which stay as failover. The key is stored encrypted and never returned. " +
-        "Addresses on a private network need OUTBOUND_ALLOW_PRIVATE_NETWORKS=true on the server. Other replicas load the change within 15 seconds.",
+        "Addresses on a private network need OUTBOUND_ALLOW_PRIVATE_NETWORKS=true on the server (without it every connection counts as outside). A model outside your network, and Claude always, can serve " +
+        "the `private` alias only with `trustedPrivate: true` (a provider your data-protection officer accepted); otherwise 400 with " +
+        "`reason: \"private_external\"`. Other replicas load the change within 15 seconds.",
       auth: "admin", body: ModelConnectionInput, response: { status: 201, schema: ModelConnection },
     },
     async (c, { body }) => {
       const problem = targetProblem(body);
       if (problem) throw badRequest(problem);
+      if (privateProblem(body, deps.allowPrivate)) throw outsidePrivate();
       try {
         const row = await createConnection(deps, tid(c), body);
         await s.connections.refresh();
-        return c.json(toModelConnection(row), 201);
+        return c.json(toModelConnection(row, deps.allowPrivate), 201);
       } catch (err) {
         if (isUniqueViolation(err)) throw conflict(body.name);
         throw err;
       }
     });
 
-  route(app, { method: "patch", path: "/v1/admin/model-connections/{id}", tag: A, summary: "Update a connected AI model", description: "Leave out `apiKey` to keep the stored key; `null` removes it.", auth: "admin", body: ModelConnectionPatch, response: { status: 200, schema: ModelConnection } },
+  route(app, {
+      method: "patch", path: "/v1/admin/model-connections/{id}", tag: A, summary: "Update a connected AI model",
+      description: "Leave out `apiKey` to keep the stored key; `null` removes it. The same `private_external` rule as on create applies to the result when the change sets `provider`, `baseUrl`, `aliases` or `trustedPrivate`.",
+      auth: "admin", body: ModelConnectionPatch, response: { status: 200, schema: ModelConnection },
+    },
     async (c, { body }) => {
       const current = await getConnection(sql, tid(c), param(c, "id"));
       if (!current) throw notFound("model connection");
@@ -64,11 +98,21 @@ export function adminModelRoutes(app: Hono<AppEnv>, s: Services): void {
         apiKey: body.apiKey !== undefined ? body.apiKey : current.api_key_enc ? "stored" : null,
       });
       if (problem) throw badRequest(problem);
+      const next = {
+        provider: body.provider ?? current.provider,
+        baseUrl: body.baseUrl !== undefined ? body.baseUrl : current.base_url,
+        aliases: body.aliases ?? current.aliases,
+        trustedPrivate: body.trustedPrivate ?? current.trusted_private,
+      };
+      // Checked when the change is about where it runs or what it serves; a row saved before this rule
+      // can still be renamed or turned off (it never gets private data meanwhile: the registry drops it).
+      const placement = body.provider !== undefined || body.baseUrl !== undefined || body.aliases !== undefined || body.trustedPrivate !== undefined;
+      if (placement && privateProblem(next, deps.allowPrivate)) throw outsidePrivate();
       try {
         const row = await updateConnection(deps, tid(c), current.id, body);
         if (!row) throw notFound("model connection");
         await s.connections.refresh();
-        return c.json(toModelConnection(row));
+        return c.json(toModelConnection(row, deps.allowPrivate));
       } catch (err) {
         if (isUniqueViolation(err)) throw conflict(body.name ?? current.name);
         throw err;
@@ -90,7 +134,7 @@ export function adminModelRoutes(app: Hono<AppEnv>, s: Services): void {
     async (c, { body }) => {
       if (!body.model) throw badRequest("model is required");
       const target = await probeTarget(deps, tid(c), body);
-      return c.json(await testConnection(target, deps.allowPrivate));
+      return c.json(await testConnection(target, deps.allowPrivate, s.log));
     });
 
   route(app, {
@@ -103,7 +147,44 @@ export function adminModelRoutes(app: Hono<AppEnv>, s: Services): void {
       try {
         return c.json({ models: await listProviderModels(target, deps.allowPrivate) });
       } catch (err) {
-        throw badRequest(describeConnectionError(err, deps.allowPrivate));
+        throw connectionError(err, deps.allowPrivate, s.log);
       }
+    });
+
+  // Which model answers each alias first; GET /v1/admin/models shows the result.
+  const aliasParam = (c: Context<AppEnv>) => {
+    const alias = ModelAliasName.safeParse(param(c, "alias"));
+    if (!alias.success) throw notFound("model alias");
+    return alias.data;
+  };
+
+  route(app, { method: "get", path: "/v1/admin/model-orders", tag: A, summary: "List the saved model orders", auth: "admin", response: { status: 200, schema: z.array(ModelOrder) } },
+    async (c) => c.json(await listModelOrders(sql, tid(c))));
+
+  route(app, {
+      method: "put", path: "/v1/admin/model-orders/{alias}", tag: A, summary: "Save which model answers an alias first",
+      description:
+        "`order`: deployment ids to try first, in this order (models connected in the console and the server's own); the others follow in " +
+        "their usual order and the quotes-only mode always stays last. `unused`: server deployments this tenant leaves out of the alias. " +
+        "Unknown ids are ignored, so a removed model needs no clean-up. An order that leaves no model able to answer now (one with " +
+        "its key, at an address this server may call; the quotes-only mode counts only when the alias has nothing else) is a 400 with `reason: \"no_model_left\"`. " +
+        "Other replicas load the change within 15 seconds.",
+      auth: "admin", body: ModelOrderInput, response: { status: 200, schema: ModelOrder },
+    },
+    async (c, { body }) => {
+      const alias = aliasParam(c);
+      const problem = s.models.forTenant(tid(c)).orderProblem(alias, body);
+      if (problem === "unknown_alias") throw notFound("model alias");
+      if (problem) throw badRequest("the alias would be left with no model", [{ path: "unused", message: "keep at least one model for this alias", code: "custom", reason: problem }]);
+      const saved = await saveModelOrder(sql, tid(c), alias, body);
+      await s.connections.refresh();
+      return c.json(saved);
+    });
+
+  route(app, { method: "delete", path: "/v1/admin/model-orders/{alias}", tag: A, summary: "Go back to the usual model order", description: "Models connected in the console first, oldest first, then the server's own (for `private`, models on your network first).", auth: "admin", response: { status: 204 } },
+    async (c) => {
+      if (!(await deleteModelOrder(sql, tid(c), aliasParam(c)))) throw notFound("model order");
+      await s.connections.refresh();
+      return c.body(null, 204);
     });
 }

@@ -1,6 +1,5 @@
 /** UI strings. Answers follow the user's language automatically; this only covers the chrome. */
 export interface Strings {
-  openChat: string;
   closeChat: string;
   newChat: string;
   history: string;
@@ -42,12 +41,15 @@ export interface Strings {
   declined: string;
   approved: string;
   related: string;
-  working: string;
   handoffFailed: string;
   /** `{name}` is replaced with the person's name. */
   agentJoined: string;
   backToAssistant: string;
+  /** The team closed the request for a person (also when nobody had written yet). */
+  handoffClosed: string;
   messagePerson: string;
+  /** Placeholder when the name is too long to show (often a team or office). */
+  messageTeam: string;
   /** Tool chip when the assistant saves or deletes a memory. */
   memoryUpdated: string;
   /** Built-in steps shown while an answer is prepared. */
@@ -69,7 +71,6 @@ export interface Strings {
   imageUnsupported: string;
   tooManyImages: string;
   /** "+" button when files can be attached too. */
-  attachFile: string;
   removeFile: string;
   fileQuestion: string;
   fileUnsupported: string;
@@ -130,10 +131,44 @@ export interface Strings {
   attachTypes: string;
   /** `{size}`: "10 MB". */
   attachLimit: string;
+  /** Shown instead of the chat when the assistant is for signed-in users only. */
+  signInRequired: string;
+  /** Button to the site's sign-in page. */
+  signIn: string;
+  /** An answer still being written that the widget cannot follow (e.g. after a reload, on an older server). */
+  stillWriting: string;
+  /** A question waiting for the answer being written before it. */
+  waitingPrevious: string;
+  /** A stored file that cannot be downloaded. */
+  fileUnavailable: string;
+  /** In place of a stored image that cannot be shown. */
+  imageUnavailable: string;
+  /** Why an upload was refused (with fileUnsupported, fileTooLarge). */
+  fileEmpty: string;
+  fileUnreadable: string;
+  storageFull: string;
+  filesUnavailable: string;
+  /** Under an answer while its stream is down. */
+  reconnecting: string;
+  /** `{n}`: the longest text a question can have. */
+  textCut: string;
+  /** Footer notice when the assistant has none of its own. */
+  disclaimerDefault: string;
+  /** Under an answer made of passages only (daily budget used up, or no model available). */
+  quotesOnly: string;
+  /** Read out with the badge on the button: a person wrote while the chat was closed. */
+  personUnread: string;
+  /** Handed back to the assistant while the request stays in the team's queue. */
+  handoffReleased: string;
+  /** After a while waiting for a person. */
+  handoffWaitLong: string;
+  /** Short fixed tag next to the assistant's name: it is an AI system. */
+  aiTag: string;
+  /** What the tag means, read out by screen readers and shown as a tooltip. */
+  aiAssistant: string;
 }
 
 const en: Strings = {
-  openChat: "Open chat",
   closeChat: "Close chat",
   newChat: "New chat",
   history: "Conversations",
@@ -173,11 +208,12 @@ const en: Strings = {
   declined: "Not allowed",
   approved: "Allowed",
   related: "Related questions",
-  working: "Working…",
   handoffFailed: "Couldn't reach the team. Please try again.",
   agentJoined: "{name} joined the conversation",
   backToAssistant: "You are chatting with the assistant again",
+  handoffClosed: "Your request has been closed. You can keep asking the assistant.",
   messagePerson: "Message {name}…",
+  messageTeam: "Write to the support team…",
   memoryUpdated: "Memory updated",
   stepSearch: "Searching the knowledge base",
   stepHandoff: "Contacting the team",
@@ -196,7 +232,6 @@ const en: Strings = {
   imageQuestion: "Can you help me with this image?",
   imageUnsupported: "This file cannot be attached. Use a PNG, JPEG, GIF or WebP image.",
   tooManyImages: "You can attach up to {n} images per question.",
-  attachFile: "Add photos and files",
   removeFile: "Remove file",
   fileQuestion: "Can you help me with this file?",
   fileUnsupported: "This type of file cannot be attached here.",
@@ -238,10 +273,28 @@ const en: Strings = {
   attachAny: "Attach images or files",
   attachTypes: "Accepted formats: {types}.",
   attachLimit: "Maximum size per file: {size}.",
+  signInRequired: "To use the assistant, sign in to the site.",
+  signIn: "Sign in",
+  stillWriting: "Still being written…",
+  waitingPrevious: "Waiting for the previous answer to finish…",
+  fileUnavailable: "This file can't be downloaded right now. Please try again later.",
+  imageUnavailable: "Image not available",
+  fileEmpty: "The file is empty.",
+  fileUnreadable: "The file can't be read (it may be damaged or password-protected).",
+  storageFull: "No space left for attachments. Please try again later.",
+  filesUnavailable: "Files can't be attached in this chat.",
+  reconnecting: "Connection lost, retrying…",
+  textCut: "Your text was shortened to {n} characters.",
+  disclaimerDefault: "AI answers can be wrong. Check important information.",
+  quotesOnly: "This answer shows passages from the sources, without a summary.",
+  personUnread: "New message from an operator",
+  handoffReleased: "The assistant is answering again. Your request is still in the queue: a person can still reply here.",
+  handoffWaitLong: "While you wait, you can keep asking the assistant. A person's reply will appear here.",
+  aiTag: "AI",
+  aiAssistant: "Assistant powered by artificial intelligence",
 };
 
 const zh: Strings = {
-  openChat: "打开聊天",
   closeChat: "关闭聊天",
   newChat: "新对话",
   history: "对话记录",
@@ -281,11 +334,12 @@ const zh: Strings = {
   declined: "已拒绝",
   approved: "已允许",
   related: "相关问题",
-  working: "处理中…",
   handoffFailed: "无法联系工作人员，请重试。",
   agentJoined: "{name} 已加入对话",
   backToAssistant: "已切换回 AI 助手",
+  handoffClosed: "您的人工服务请求已结束，可以继续向 AI 助手提问。",
   messagePerson: "给 {name} 发消息…",
+  messageTeam: "给工作人员发消息…",
   memoryUpdated: "已更新记忆",
   stepSearch: "正在检索知识库",
   stepHandoff: "正在联系工作人员",
@@ -304,7 +358,6 @@ const zh: Strings = {
   imageQuestion: "可以帮我看看这张图片吗？",
   imageUnsupported: "无法添加此文件，请使用 PNG、JPEG、GIF 或 WebP 图片。",
   tooManyImages: "每个问题最多可添加 {n} 张图片。",
-  attachFile: "添加图片和文件",
   removeFile: "移除文件",
   fileQuestion: "可以帮我看看这个文件吗？",
   fileUnsupported: "这里不能添加这种类型的文件。",
@@ -346,10 +399,28 @@ const zh: Strings = {
   attachAny: "添加图片或文件",
   attachTypes: "支持的格式：{types}。",
   attachLimit: "单个文件最大 {size}。",
+  signInRequired: "使用助手前，请先登录网站。",
+  signIn: "登录",
+  stillWriting: "回答仍在生成中…",
+  waitingPrevious: "正在等待上一个回答完成…",
+  fileUnavailable: "暂时无法下载此文件，请稍后再试。",
+  imageUnavailable: "图片无法显示",
+  fileEmpty: "文件是空的。",
+  fileUnreadable: "无法读取此文件（可能已损坏或设有密码）。",
+  storageFull: "附件存储空间已满，请稍后再试。",
+  filesUnavailable: "此对话不能添加附件。",
+  reconnecting: "连接中断，正在重试…",
+  textCut: "文字已截短为 {n} 个字符。",
+  disclaimerDefault: "AI 的回答可能有误，重要信息请核实。",
+  quotesOnly: "此回答直接列出来源中的相关内容，没有总结。",
+  personUnread: "工作人员发来了新消息",
+  handoffReleased: "已切换回 AI 助手。您的请求仍在排队，工作人员仍可在这里回复您。",
+  handoffWaitLong: "等待期间，您可以继续向 AI 助手提问。工作人员的回复会显示在这里。",
+  aiTag: "AI",
+  aiAssistant: "人工智能助手",
 };
 
 const it: Strings = {
-  openChat: "Apri la chat",
   closeChat: "Chiudi la chat",
   newChat: "Nuova conversazione",
   history: "Conversazioni",
@@ -389,11 +460,12 @@ const it: Strings = {
   declined: "Non consentita",
   approved: "Consentita",
   related: "Domande correlate",
-  working: "Operazione in corso…",
   handoffFailed: "Non è stato possibile contattare un operatore. Riprova.",
   agentJoined: "Ti risponde {name}",
   backToAssistant: "Ora ti risponde di nuovo l'assistente virtuale",
+  handoffClosed: "La tua richiesta è stata chiusa. Puoi continuare a fare domande all'assistente virtuale.",
   messagePerson: "Scrivi a {name}…",
+  messageTeam: "Scrivi all'operatore…",
   memoryUpdated: "Memoria aggiornata",
   stepSearch: "Ricerca nelle informazioni del sito",
   stepHandoff: "Contatto con un operatore",
@@ -412,7 +484,6 @@ const it: Strings = {
   imageQuestion: "Puoi aiutarmi con questa immagine?",
   imageUnsupported: "Non è possibile allegare questo file. Usa un'immagine PNG, JPEG, GIF o WebP.",
   tooManyImages: "Puoi allegare fino a {n} immagini per domanda.",
-  attachFile: "Allega foto e file",
   removeFile: "Rimuovi il file",
   fileQuestion: "Puoi aiutarmi con questo file?",
   fileUnsupported: "Non è possibile allegare questo tipo di file.",
@@ -454,10 +525,28 @@ const it: Strings = {
   attachAny: "Allega immagini o file",
   attachTypes: "Formati accettati: {types}.",
   attachLimit: "Dimensione massima per file: {size}.",
+  signInRequired: "Per usare l'assistente accedi al sito.",
+  signIn: "Accedi",
+  stillWriting: "Risposta ancora in scrittura…",
+  waitingPrevious: "In attesa che finisca la risposta precedente…",
+  fileUnavailable: "Al momento non è possibile scaricare il file. Riprova più tardi.",
+  imageUnavailable: "Immagine non disponibile",
+  fileEmpty: "Il file è vuoto.",
+  fileUnreadable: "Il file non si può leggere (danneggiato o protetto da password).",
+  storageFull: "Spazio per gli allegati esaurito: riprova più tardi.",
+  filesUnavailable: "In questa chat non si possono allegare file.",
+  reconnecting: "Connessione persa, riprovo…",
+  textCut: "Il testo è stato accorciato a {n} caratteri.",
+  disclaimerDefault: "Le risposte sono generate dall'intelligenza artificiale e possono contenere errori. Verifica le informazioni importanti.",
+  quotesOnly: "Questa risposta riporta i passaggi delle fonti, senza un riepilogo.",
+  personUnread: "Nuovo messaggio dall'operatore",
+  handoffReleased: "Ora ti risponde di nuovo l'assistente virtuale. La tua richiesta resta in coda: un operatore può ancora risponderti qui.",
+  handoffWaitLong: "Nell'attesa puoi continuare a fare domande all'assistente virtuale. La risposta dell'operatore comparirà qui.",
+  aiTag: "IA",
+  aiAssistant: "Assistente con intelligenza artificiale",
 };
 
 const es: Strings = {
-  openChat: "Abrir chat",
   closeChat: "Cerrar chat",
   newChat: "Nuevo chat",
   history: "Conversaciones",
@@ -497,11 +586,12 @@ const es: Strings = {
   declined: "No permitida",
   approved: "Permitida",
   related: "Preguntas relacionadas",
-  working: "Procesando…",
   handoffFailed: "No se pudo contactar al equipo. Inténtalo de nuevo.",
   agentJoined: "{name} se unió a la conversación",
   backToAssistant: "Vuelves a hablar con el asistente",
+  handoffClosed: "Tu solicitud se ha cerrado. Puedes seguir preguntando al asistente.",
   messagePerson: "Escribe a {name}…",
+  messageTeam: "Escribe al equipo de atención…",
   memoryUpdated: "Memoria actualizada",
   stepSearch: "Buscando en la base de conocimiento",
   stepHandoff: "Contactando con el equipo",
@@ -520,7 +610,6 @@ const es: Strings = {
   imageQuestion: "¿Puedes ayudarme con esta imagen?",
   imageUnsupported: "No se puede adjuntar este archivo. Usa una imagen PNG, JPEG, GIF o WebP.",
   tooManyImages: "Puedes adjuntar hasta {n} imágenes por pregunta.",
-  attachFile: "Añadir fotos y archivos",
   removeFile: "Quitar archivo",
   fileQuestion: "¿Puedes ayudarme con este archivo?",
   fileUnsupported: "Este tipo de archivo no se puede adjuntar aquí.",
@@ -562,10 +651,28 @@ const es: Strings = {
   attachAny: "Adjuntar imágenes o archivos",
   attachTypes: "Formatos aceptados: {types}.",
   attachLimit: "Tamaño máximo por archivo: {size}.",
+  signInRequired: "Para usar el asistente, inicia sesión en el sitio.",
+  signIn: "Iniciar sesión",
+  stillWriting: "La respuesta aún se está escribiendo…",
+  waitingPrevious: "Esperando a que termine la respuesta anterior…",
+  fileUnavailable: "Ahora no se puede descargar el archivo. Inténtalo más tarde.",
+  imageUnavailable: "Imagen no disponible",
+  fileEmpty: "El archivo está vacío.",
+  fileUnreadable: "No se puede leer el archivo (puede estar dañado o protegido con contraseña).",
+  storageFull: "No queda espacio para adjuntos. Inténtalo más tarde.",
+  filesUnavailable: "En este chat no se pueden adjuntar archivos.",
+  reconnecting: "Se perdió la conexión, reintentando…",
+  textCut: "El texto se ha recortado a {n} caracteres.",
+  disclaimerDefault: "Las respuestas de la IA pueden contener errores. Comprueba la información importante.",
+  quotesOnly: "Esta respuesta muestra fragmentos de las fuentes, sin un resumen.",
+  personUnread: "Nuevo mensaje de un operador",
+  handoffReleased: "Vuelve a responderte el asistente. Tu solicitud sigue en cola: un operador aún puede responderte aquí.",
+  handoffWaitLong: "Mientras esperas, puedes seguir preguntando al asistente. La respuesta de un operador aparecerá aquí.",
+  aiTag: "IA",
+  aiAssistant: "Asistente con inteligencia artificial",
 };
 
 const fr: Strings = {
-  openChat: "Ouvrir le chat",
   closeChat: "Fermer le chat",
   newChat: "Nouvelle discussion",
   history: "Conversations",
@@ -605,11 +712,12 @@ const fr: Strings = {
   declined: "Refusée",
   approved: "Autorisée",
   related: "Questions associées",
-  working: "En cours…",
   handoffFailed: "Impossible de joindre l'équipe. Réessayez.",
   agentJoined: "{name} a rejoint la conversation",
   backToAssistant: "Vous discutez de nouveau avec l'assistant",
+  handoffClosed: "Votre demande a été clôturée. Vous pouvez continuer à poser vos questions à l'assistant.",
   messagePerson: "Écrire à {name}…",
+  messageTeam: "Écrire à l’équipe d’assistance…",
   memoryUpdated: "Mémoire mise à jour",
   stepSearch: "Recherche dans la base de connaissances",
   stepHandoff: "Contact avec l'équipe",
@@ -628,7 +736,6 @@ const fr: Strings = {
   imageQuestion: "Peux-tu m’aider avec cette image ?",
   imageUnsupported: "Ce fichier ne peut pas être joint. Utilisez une image PNG, JPEG, GIF ou WebP.",
   tooManyImages: "Vous pouvez joindre jusqu’à {n} images par question.",
-  attachFile: "Ajouter des photos et des fichiers",
   removeFile: "Retirer le fichier",
   fileQuestion: "Peux-tu m’aider avec ce fichier ?",
   fileUnsupported: "Ce type de fichier ne peut pas être joint ici.",
@@ -670,10 +777,28 @@ const fr: Strings = {
   attachAny: "Joindre des images ou des fichiers",
   attachTypes: "Formats acceptés : {types}.",
   attachLimit: "Taille maximale par fichier : {size}.",
+  signInRequired: "Pour utiliser l'assistant, connectez-vous au site.",
+  signIn: "Se connecter",
+  stillWriting: "Réponse en cours de rédaction…",
+  waitingPrevious: "En attente de la fin de la réponse précédente…",
+  fileUnavailable: "Impossible de télécharger ce fichier pour le moment. Réessayez plus tard.",
+  imageUnavailable: "Image non disponible",
+  fileEmpty: "Le fichier est vide.",
+  fileUnreadable: "Impossible de lire le fichier (il est peut-être endommagé ou protégé par un mot de passe).",
+  storageFull: "Plus d’espace pour les pièces jointes. Réessayez plus tard.",
+  filesUnavailable: "Impossible de joindre des fichiers dans ce chat.",
+  reconnecting: "Connexion perdue, nouvelle tentative…",
+  textCut: "Le texte a été raccourci à {n} caractères.",
+  disclaimerDefault: "Les réponses de l’IA peuvent contenir des erreurs. Vérifiez les informations importantes.",
+  quotesOnly: "Cette réponse présente des extraits des sources, sans résumé.",
+  personUnread: "Nouveau message d’un conseiller",
+  handoffReleased: "L’assistant vous répond de nouveau. Votre demande reste en file d’attente : un conseiller peut encore vous répondre ici.",
+  handoffWaitLong: "En attendant, vous pouvez continuer à poser vos questions à l’assistant. La réponse d’un conseiller s’affichera ici.",
+  aiTag: "IA",
+  aiAssistant: "Assistant doté d’intelligence artificielle",
 };
 
 const de: Strings = {
-  openChat: "Chat öffnen",
   closeChat: "Chat schließen",
   newChat: "Neuer Chat",
   history: "Unterhaltungen",
@@ -713,11 +838,12 @@ const de: Strings = {
   declined: "Abgelehnt",
   approved: "Erlaubt",
   related: "Ähnliche Fragen",
-  working: "Wird ausgeführt…",
   handoffFailed: "Das Team ist nicht erreichbar. Bitte erneut versuchen.",
   agentJoined: "{name} ist dem Gespräch beigetreten",
   backToAssistant: "Sie chatten wieder mit dem Assistenten",
+  handoffClosed: "Ihre Anfrage wurde abgeschlossen. Sie können dem Assistenten weiterhin Fragen stellen.",
   messagePerson: "Nachricht an {name}…",
+  messageTeam: "Nachricht an das Support-Team…",
   memoryUpdated: "Erinnerung aktualisiert",
   stepSearch: "Suche in der Wissensdatenbank",
   stepHandoff: "Team wird kontaktiert",
@@ -736,7 +862,6 @@ const de: Strings = {
   imageQuestion: "Kannst du mir mit diesem Bild helfen?",
   imageUnsupported: "Diese Datei kann nicht angehängt werden. Verwende ein PNG-, JPEG-, GIF- oder WebP-Bild.",
   tooManyImages: "Du kannst bis zu {n} Bilder pro Frage anhängen.",
-  attachFile: "Fotos und Dateien hinzufügen",
   removeFile: "Datei entfernen",
   fileQuestion: "Kannst du mir mit dieser Datei helfen?",
   fileUnsupported: "Dieser Dateityp kann hier nicht angehängt werden.",
@@ -778,10 +903,28 @@ const de: Strings = {
   attachAny: "Bilder oder Dateien anhängen",
   attachTypes: "Erlaubte Formate: {types}.",
   attachLimit: "Maximale Größe pro Datei: {size}.",
+  signInRequired: "Bitte melden Sie sich auf der Website an, um den Assistenten zu nutzen.",
+  signIn: "Anmelden",
+  stillWriting: "Die Antwort wird noch geschrieben…",
+  waitingPrevious: "Warten, bis die vorherige Antwort fertig ist…",
+  fileUnavailable: "Die Datei kann gerade nicht heruntergeladen werden. Bitte versuchen Sie es später erneut.",
+  imageUnavailable: "Bild nicht verfügbar",
+  fileEmpty: "Die Datei ist leer.",
+  fileUnreadable: "Die Datei kann nicht gelesen werden (vielleicht beschädigt oder passwortgeschützt).",
+  storageFull: "Kein Speicherplatz mehr für Anhänge. Bitte versuchen Sie es später erneut.",
+  filesUnavailable: "In diesem Chat können keine Dateien angehängt werden.",
+  reconnecting: "Verbindung unterbrochen, neuer Versuch…",
+  textCut: "Der Text wurde auf {n} Zeichen gekürzt.",
+  disclaimerDefault: "KI-Antworten können Fehler enthalten. Prüfen Sie wichtige Informationen.",
+  quotesOnly: "Diese Antwort zeigt Auszüge aus den Quellen, ohne Zusammenfassung.",
+  personUnread: "Neue Nachricht vom Team",
+  handoffReleased: "Der Assistent antwortet wieder. Ihre Anfrage bleibt in der Warteschlange: Das Team kann Ihnen hier weiterhin antworten.",
+  handoffWaitLong: "Während Sie warten, können Sie dem Assistenten weiter Fragen stellen. Die Antwort des Teams erscheint hier.",
+  aiTag: "KI",
+  aiAssistant: "Assistent mit künstlicher Intelligenz",
 };
 
 const ja: Strings = {
-  openChat: "チャットを開く",
   closeChat: "チャットを閉じる",
   newChat: "新しいチャット",
   history: "会話履歴",
@@ -821,11 +964,12 @@ const ja: Strings = {
   declined: "拒否しました",
   approved: "許可しました",
   related: "関連する質問",
-  working: "処理中…",
   handoffFailed: "チームに連絡できませんでした。もう一度お試しください。",
   agentJoined: "{name} が会話に参加しました",
   backToAssistant: "アシスタントとの会話に戻りました",
+  handoffClosed: "お問い合わせは終了しました。引き続きアシスタントにご質問いただけます。",
   messagePerson: "{name} にメッセージ…",
+  messageTeam: "担当者にメッセージ…",
   memoryUpdated: "記憶を更新しました",
   stepSearch: "ナレッジベースを検索中",
   stepHandoff: "担当者に連絡中",
@@ -844,7 +988,6 @@ const ja: Strings = {
   imageQuestion: "この画像について教えてもらえますか？",
   imageUnsupported: "このファイルは添付できません。PNG、JPEG、GIF、WebP の画像を使ってください。",
   tooManyImages: "1 つの質問に添付できる画像は {n} 枚までです。",
-  attachFile: "写真とファイルを追加",
   removeFile: "ファイルを削除",
   fileQuestion: "このファイルについて教えてもらえますか？",
   fileUnsupported: "この種類のファイルはここでは添付できません。",
@@ -886,10 +1029,28 @@ const ja: Strings = {
   attachAny: "画像またはファイルを添付",
   attachTypes: "対応形式：{types}。",
   attachLimit: "1 ファイルあたり最大 {size}。",
+  signInRequired: "アシスタントを利用するには、サイトにログインしてください。",
+  signIn: "ログイン",
+  stillWriting: "回答を作成中です…",
+  waitingPrevious: "前の回答が終わるのを待っています…",
+  fileUnavailable: "現在このファイルをダウンロードできません。しばらくしてからもう一度お試しください。",
+  imageUnavailable: "画像を表示できません",
+  fileEmpty: "ファイルが空です。",
+  fileUnreadable: "ファイルを読み取れません（破損しているか、パスワードで保護されている可能性があります）。",
+  storageFull: "添付ファイルの保存容量がいっぱいです。しばらくしてからもう一度お試しください。",
+  filesUnavailable: "このチャットではファイルを添付できません。",
+  reconnecting: "接続が切れました。再接続しています…",
+  textCut: "テキストを {n} 文字に短縮しました。",
+  disclaimerDefault: "AI の回答には誤りが含まれることがあります。重要な情報はご確認ください。",
+  quotesOnly: "この回答は出典の該当箇所をそのまま示しています（要約はありません）。",
+  personUnread: "担当者から新しいメッセージがあります",
+  handoffReleased: "アシスタントが再び回答します。お問い合わせは引き続き受付中で、担当者がここで返信することもあります。",
+  handoffWaitLong: "お待ちの間も、アシスタントに質問を続けられます。担当者からの返信はここに表示されます。",
+  aiTag: "AI",
+  aiAssistant: "人工知能（AI）を使ったアシスタント",
 };
 
 const pt: Strings = {
-  openChat: "Abrir chat",
   closeChat: "Fechar chat",
   newChat: "Novo chat",
   history: "Conversas",
@@ -929,11 +1090,12 @@ const pt: Strings = {
   declined: "Não permitida",
   approved: "Permitida",
   related: "Perguntas relacionadas",
-  working: "Processando…",
   handoffFailed: "Não foi possível contatar a equipe. Tente novamente.",
   agentJoined: "{name} entrou na conversa",
   backToAssistant: "Você está conversando com o assistente novamente",
+  handoffClosed: "Sua solicitação foi encerrada. Você pode continuar perguntando ao assistente.",
   messagePerson: "Mensagem para {name}…",
+  messageTeam: "Mensagem para a equipe de atendimento…",
   memoryUpdated: "Memória atualizada",
   stepSearch: "Pesquisando na base de conhecimento",
   stepHandoff: "Contatando a equipe",
@@ -952,7 +1114,6 @@ const pt: Strings = {
   imageQuestion: "Pode me ajudar com esta imagem?",
   imageUnsupported: "Não é possível anexar este arquivo. Use uma imagem PNG, JPEG, GIF ou WebP.",
   tooManyImages: "Você pode anexar até {n} imagens por pergunta.",
-  attachFile: "Adicionar fotos e arquivos",
   removeFile: "Remover arquivo",
   fileQuestion: "Pode me ajudar com este arquivo?",
   fileUnsupported: "Este tipo de arquivo não pode ser anexado aqui.",
@@ -994,6 +1155,25 @@ const pt: Strings = {
   attachAny: "Anexar imagens ou arquivos",
   attachTypes: "Formatos aceitos: {types}.",
   attachLimit: "Tamanho máximo por arquivo: {size}.",
+  signInRequired: "Para usar o assistente, faça login no site.",
+  signIn: "Entrar",
+  stillWriting: "A resposta ainda está sendo escrita…",
+  waitingPrevious: "Aguardando o fim da resposta anterior…",
+  fileUnavailable: "Não é possível baixar o arquivo agora. Tente novamente mais tarde.",
+  imageUnavailable: "Imagem indisponível",
+  fileEmpty: "O arquivo está vazio.",
+  fileUnreadable: "Não é possível ler o arquivo (pode estar danificado ou protegido por senha).",
+  storageFull: "Não há mais espaço para anexos. Tente novamente mais tarde.",
+  filesUnavailable: "Não é possível anexar arquivos nesta conversa.",
+  reconnecting: "Conexão perdida, tentando novamente…",
+  textCut: "O texto foi reduzido para {n} caracteres.",
+  disclaimerDefault: "As respostas da IA podem conter erros. Verifique as informações importantes.",
+  quotesOnly: "Esta resposta mostra trechos das fontes, sem um resumo.",
+  personUnread: "Nova mensagem de um atendente",
+  handoffReleased: "O assistente voltou a responder. Sua solicitação continua na fila: um atendente ainda pode responder aqui.",
+  handoffWaitLong: "Enquanto espera, você pode continuar perguntando ao assistente. A resposta de um atendente aparecerá aqui.",
+  aiTag: "IA",
+  aiAssistant: "Assistente com inteligência artificial",
 };
 
 const TABLE: Record<string, Strings> = { en, zh, it, es, fr, de, ja, pt };

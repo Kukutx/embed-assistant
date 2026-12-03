@@ -3,6 +3,7 @@ import type { Sql } from "../db/pool.js";
 import type { Reranker } from "../models/rerank.js";
 import type { EmbeddingModel, SourcePassage } from "../models/types.js";
 import { indexedText, questionLines } from "./answerText.js";
+import { noteKeywordOnlySearch } from "./searchHealth.js";
 import { queryTokens, searchTokens, termMatches, toTsQuery } from "./tokenize.js";
 
 export interface RetrieveParams {
@@ -10,7 +11,10 @@ export interface RetrieveParams {
   sourceIds: string[];
   /** Access tags of the asking session; chunks must share at least one. */
   access: string[];
+  /** For the keyword search here. */
   query: string;
+  /** What the search models (embeddings, reranker) get instead of `query`: masked when the assistant masks personal data. */
+  modelQuery?: string;
   limit?: number;
 }
 
@@ -155,7 +159,7 @@ export async function retrieve(
   const vectorP: Promise<Candidate[]> = (async () => {
     if (!embeddings) return [];
     try {
-      const [vec] = await embeddings.embed([p.query], AbortSignal.timeout(10_000));
+      const [vec] = await embeddings.embed([p.modelQuery ?? p.query], AbortSignal.timeout(10_000));
       if (!vec?.length) return [];
       const support = await vectorSupport(sql, log);
       if (!support.version) return [];
@@ -184,6 +188,8 @@ export async function retrieve(
       })) as Candidate[];
     } catch (err) {
       log.warn({ err: (err as Error).message }, "vector search failed; using keyword results only");
+      // Shown to the admin as a capacity alert.
+      noteKeywordOnlySearch(p.tenantId, embeddings.id);
       return [];
     }
   })();
@@ -227,7 +233,7 @@ export async function retrieve(
   });
 
   let ranked = [...scores.values()].sort((a, b) => b.score - a.score).map((x) => x.c);
-  if (reranker && ranked.length > 1) ranked = await rerankCandidates(reranker, log, p.query, ranked);
+  if (reranker && ranked.length > 1) ranked = await rerankCandidates(reranker, log, p.modelQuery ?? p.query, ranked);
   // The newest documents take every other slot: matching the words, older items would crowd them out.
   if (recent.length) ranked = alternate(ranked, recent);
   // A verified answer can be longer than one chunk: its passages carry the whole question and answer,

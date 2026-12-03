@@ -77,6 +77,9 @@ Create actions in the console (*Actions*) or with `POST /v1/admin/actions`:
 - `confirm: true` makes the widget ask the visitor before the call ("Allow" / "Deny"). Use it for anything that changes data.
 - `requireUser: true` hides the action from anonymous visitors and forwards the signed-in user to your API.
 - Responses are given to the model as text (JSON is compacted, at most 16 KB). HTTP status ≥ 400 is reported to the model as an error.
+- When the assistant masks personal data, or text given to the model (messages, page, files, memory) still holds a placeholder from when it did, a call whose arguments contain a placeholder for a masked detail (`[email]`, `[phone]`…, also written another way, see [masking](privacy.md)) is never sent, to actions, MCP tools or page tools alike: the model is told the value was hidden for privacy and points the visitor to the official form or channel. Otherwise such text is ordinary data and the call is sent.
+- The trade-off: an argument with a data name in square brackets meant as a label (`[CF]`, `[tel]`) is refused too, because a missed placeholder would reach a real service; `{cf}`, `<tel>` and Markdown links are not.
+- With masking on, what a page tool returns is masked before the model sees it (the page runs in the visitor's browser). Action and MCP results are given as they are.
 - Requests go through the same SSRF-safe client as the crawler: private and loopback addresses are blocked unless `OUTBOUND_ALLOW_PRIVATE_NETWORKS=true`, and non-`GET` requests never follow redirects.
 - `POST /v1/admin/actions/{id}/test` calls the action with sample arguments, so you can check it before attaching it.
 
@@ -132,6 +135,7 @@ EmbedAssistant.registerTool({
 ```
 
 - The handler's return value (string or JSON) goes back to the model; a thrown error is reported as a tool error. Handlers have 60 seconds.
+- A handler runs at most once per call, in one page: the page that asked the question, while it follows the answer. Once that page is closed, reloaded or has left the conversation (on sites of several pages, a link clicked while the answer is written), one other page following the answer, or the reloaded page, runs the calls no page has started. A call a page started is never run again (the model is told its outcome is unknown, once), and a call the server has already answered is not run. A page the browser keeps in its back/forward cache counts as closed (it stops waiting to take over too); shown again, it follows the answer as after a reload, and a tool it was still running sends its own result. This needs Web Locks (current browsers); elsewhere only the page that asked runs page tools, and the server answers for it after its 2-minute wait once it is gone. Tool events the page already received are not sent to `onEvent` again.
 - Registration returns a function that unregisters the tool; `EmbedAssistant.unregisterTool(name)` works too.
 - At most 20 page tools are sent with a run. Names must match `^[a-zA-Z][a-zA-Z0-9_-]{0,63}$`.
 - Page tools are declared by the page, so treat them like any client input: never expose something through a page tool that the visitor could not already do in your UI.
@@ -140,7 +144,7 @@ Custom UIs (not using the widget) can offer the same thing over HTTP: send `clie
 
 ## Human handoff
 
-Turn on *handoff* in an assistant to give visitors a "talk to a person" button in the header, and to let the model offer it when it cannot help (`handoff_to_human` tool). Settings: the message shown to the visitor, an optional URL (your contact form, ticket page or live-chat tool) and a button label.
+Turn on *handoff* in an assistant to give visitors a "talk to a person" button in the header, and to let the model offer it when it cannot help (`handoff_to_human` tool). Settings: the message shown to the visitor, an optional URL (your contact form, ticket page or live-chat tool), a button label and the team name visitors see when the person answering has no name of their own (`agentName`, e.g. "Customer service"; see [the name visitors see](#the-name-visitors-see)).
 
 A handoff:
 
@@ -151,7 +155,9 @@ A handoff:
    ```
 3. sends the `handoff.requested` webhook with the transcript and a short summary, so a help desk can open a ticket with full context.
 
-Repeated requests within 10 minutes don't send another webhook. API: `POST /v1/conversations/{id}/handoff` with `{ reason? }`.
+Asking again while the request is still open keeps its time and reason (the visitor keeps their place in the inbox queue) and sends the webhook again at most every 10 minutes after the last one; while a person handles the conversation, nothing changes. After a hand-back, asking again keeps the visitor's place (from the hand-back) and the first reason, and always sends the webhook. After the request was resolved, asking again is a new request: it waits from then, with the new reason, and always sends the webhook. API: `POST /v1/conversations/{id}/handoff` with `{ reason? }`.
+
+When the answer comes from the extractive mode (no language model for the assistant, the daily token budget used up, or every model failed), nothing can call the tool: a visitor who types a short request for a person ("I want to talk to a human", "operatore", "转人工"…) is handed over all the same, with an empty answer and the `handoff.requested` event (1.0.42). Questions that only mention people are answered as usual.
 
 ### Live takeover from the console (or your helpdesk)
 
@@ -159,19 +165,32 @@ Handed-off conversations wait in the console's **Inbox**. A person with the `age
 
 - The conversation switches to `human` mode. The AI stops answering (an answer in progress is cancelled).
 - The visitor sees "Maria joined the conversation" and the reply immediately; their messages go to the person.
-- *Hand back to assistant* returns the conversation to the AI, which then sees what the person wrote. *Resolve* also removes it from the inbox; a new handoff request puts it back.
+- *Hand back to assistant* returns the conversation to the AI, which then sees what the person wrote; the request goes back to the waiting queue. *Resolve* closes it and removes it from the inbox; a new handoff request puts it back.
+- Either way, even when nobody had written yet, the widget tells the visitor in their language: the request was closed (resolve: no longer waiting), or the assistant answers again while the request stays in the queue and a person can still reply there (hand back: still "Waiting for an operator"). The conversation's `handoffEnded` (`resolved` or `released`) says which.
+- While waiting, after about 2 minutes without a person the widget adds one line: the visitor can keep asking the assistant, and a person's reply will appear in the chat. A reply that arrives while the chat is closed, or after the visitor moved to another page of the site, shows a red badge with the number of new messages on the chat button (read out by screen readers); it goes once the chat is opened. The request, the "[name] joined" notices and the handoff box stay in place after a reload; pages stop following the request 24 hours after its last message or change (page views do not count), or once the server says the conversation is gone or not this visitor's (a network error or a page the server refuses does not end it). Where the visitor must be identified first (a widget for signed-in users only, or a request kept for a signed-in user) they wait for `identify()`; the badge shows once the session confirms the request is this visitor's.
 
 Everything goes through the API, so a helpdesk or chat tool can carry the conversation instead of the console, with an `admin` API key:
 
 | Step | API |
 |---|---|
-| Find waiting conversations | `GET /v1/admin/conversations?handoff=waiting` (or the `handoff.requested` webhook) |
-| Take over | `POST /v1/admin/conversations/{id}/assign` `{ displayName? }` |
-| Reply | `POST /v1/admin/conversations/{id}/reply` `{ content, displayName? }` |
+| Find waiting conversations | `GET /v1/admin/conversations?handoff=waiting` (or the `handoff.requested` webhook); add `sort=waiting_oldest` for the longest waiting first. Each one has `waitingSince`: the last hand-back after the request (`handoffReleasedAt`), else the request (`handoffRequestedAt`) |
+| Take over | `POST /v1/admin/conversations/{id}/assign` `{ displayName?, force? }` (409 `already_handled` when someone else is handling it; `force: true` takes it from them) |
+| Reply | `POST /v1/admin/conversations/{id}/reply` `{ content, displayName? }` (takes over when nobody handles it; 409 `already_handled` when someone else does: take over first) |
 | Receive the visitor's messages | `message.received` webhook |
 | Hand back or resolve | `POST /v1/admin/conversations/{id}/release` `{ resolve }` |
 
-Widgets and custom UIs follow `GET /v1/conversations/{id}/events` (Server-Sent Events: `conversation.updated`, `message.created`) and, in `human` mode, send messages with `POST /v1/conversations/{id}/messages` instead of starting runs (`POST /runs` returns `409` with `details.mode = "human"`). Messages written by people carry `author: { type: "human", name }`.
+Widgets and custom UIs follow `GET /v1/conversations/{id}/events` (Server-Sent Events: `conversation.updated`, `message.created`) and, in `human` mode, send messages with `POST /v1/conversations/{id}/messages` instead of starting runs (`POST /runs` returns `409` with `details.reason = "human_mode"` and `details.mode = "human"`). Messages written by people carry `author: { type: "human", name }`.
+
+#### The name visitors see
+
+The person answering appears in the widget's header ("You're talking to …"), over their messages and in the input box. The name is, in this order:
+
+1. the `displayName` sent with *Take over* or the reply: the console sends the one typed under *Your name for visitors* (kept in that browser, per account);
+2. for a console user, their own name (never their e-mail address);
+3. the assistant's team name (`handoff.agentName`, *Team name shown to visitors* in the console), e.g. "Customer service";
+4. a default in the visitor's language: "Support team", *Operatore*, *Equipo de atención*, *Équipe d'assistance*, *Support-Team*, 人工客服 (English for other languages). The language is read from the visitor's latest messages, then the page's locale, then the widget's default locale.
+
+The label of an API key is never shown to visitors. Without `displayName`, a take-over or reply by whoever already handles the conversation keeps the name it showed, even if the team name or the visitor's language changed since. Who is handling a conversation does not depend on that name: a console user is identified by their account, an API key by the key. One key is one handler: a helpdesk bridge may answer as another person (`displayName`), which changes the name visitors see from then on, while another key, or another console user, gets 409 `already_handled`. So two bridges without a `displayName` are two handlers even though visitors see the same team name; a bridge that carries several people who must not answer each other's conversations needs a key per person. Take-overs, replies and hand-backs of one conversation happen one at a time: of two simultaneous take-overs one wins, and a reply never lands after a hand-back it did not see. Take-overs made by 1.0.41 (before the upgrade, or during a rollback) do not record the key and are recognised by name only: there every key, the one that took over included, must send the same `displayName` with each reply, or take over again; a bridge that sends `displayName` only when taking over gets 409 on them. A take-over without `displayName`, where 1.0.41 stored the key's label, goes back to that key on its next reply. In the input box a name of up to 20 characters is shown in full ("Message Maria Rossi…"); a longer one, usually an office, gives "Write to the support team…" in the visitor's language.
 
 ## Webhooks
 
@@ -181,7 +200,7 @@ Webhooks follow the [Standard Webhooks](https://www.standardwebhooks.com/) speci
 |---|---|
 | `conversation.created` | `{ conversation, subject }` |
 | `message.completed` | `{ conversationId, widgetId, assistantId, runId, subject, question, answer, tools, sourceCount, deploymentId, usage, guardrail }` (`guardrail` is null unless a [guardrail](quality.md) refused or replaced the answer) |
-| `insights.digest` | `{ reportId, period: { from, to, days }, summary: { conversations, questions, resolutionRate, satisfaction, handoffs }, topics: [{ name, questions, problemRate, examples, suggestion }], url }`: the [weekly digest](quality.md#topics-and-the-weekly-digest) (tenants with `weeklyDigest`) |
+| `insights.digest` | `{ reportId, period: { from, to, days }, summary: { conversations, questions, resolutionRate, satisfaction, handoffs }, topics: [{ name, questions, problemRate, examples, suggestion, private? }], url }`: the [weekly digest](quality.md#topics-and-the-weekly-digest) (tenants with `weeklyDigest`). A topic with questions asked under the `private` alias comes with `private: true`, `name: ""`, `examples: []` and `suggestion: null`: only its counts leave the server. |
 | `guardrail.triggered` | `{ conversationId, widgetId, assistantId, runId, subject, rule, detail, question }`: a [guardrail](quality.md) refused a question (`term`, `topic`, `harmful`, `injection`) or replaced an answer (`answer_term`) |
 | `feedback.submitted` | `{ conversationId, messageId, rating, comment }` |
 | `handoff.requested` | `{ conversation, subject, trigger, reason, summary, pageContext, transcript, requestedAt }` |

@@ -1,0 +1,494 @@
+# Guida per gli amministratori
+
+La console pagina per pagina, per proprietari, amministratori e redattori. Per ogni pagina trovi a che cosa serve, le operazioni più comuni passo per passo, che cosa dovresti vedere, gli errori frequenti e che cosa **non** fare. Le voci sono riportate come compaiono nella console in italiano; se usi la console in inglese, consulta la [guida in inglese](../en/admin-guide.md).
+
+Indice: [Prima di cominciare](#prima-di-cominciare) · [Panoramica](#panoramica) · [Assistenti](#assistenti) · [Widget](#widget) · [Base di conoscenza](#base-di-conoscenza) · [Modelli di IA](#modelli-di-ia) · [Conversazioni](#conversazioni) · [Richieste all'operatore](#richieste-alloperatore) · [Test di qualità](#test-di-qualità) · [Analisi](#analisi) · [Utenti e accesso](#utenti-e-accesso) · [Impostazioni](#impostazioni) · [Registro delle attività](#registro-delle-attività) · [Altre pagine](#altre-pagine) · [Una routine settimanale](#una-routine-settimanale)
+
+## Prima di cominciare
+
+- **Salvare significa pubblicare.** Non esistono bozze né un passaggio di pubblicazione separato: quando premi **Salva**, i visitatori ricevono subito la modifica. Prova prima le modifiche (con il riquadro **Prova** dell'assistente o con il pulsante **Prova** del widget).
+- **Le operazioni distruttive chiedono conferma.** La finestra **Conferma l'operazione** spiega che cosa succederà: leggila prima di premere il pulsante rosso. In questa guida le operazioni che non si possono annullare sono indicate con **Non si può annullare**.
+- **Il ruolo decide che cosa funziona.** La maggior parte delle pagine nasconde i pulsanti che il tuo ruolo non può usare e, dove puoi solo consultare, mostra **Visualizza** al posto di **Modifica**. Se un pulsante del genere compare comunque, premendolo ottieni solo un messaggio di errore. Vedi i [ruoli](per-iniziare.md#ruoli).
+- **Ogni modifica viene registrata** nel **Registro delle attività**, con chi l'ha fatta e quando.
+
+## Panoramica
+
+**A che cosa serve.** È la prima pagina della console: dice come sta andando l'assistente e che cosa richiede un intervento. In alto scegli **7 giorni**, **30 giorni** o **90 giorni**; ogni valore è confrontato con il periodo di pari durata immediatamente precedente. Il verde e il rosso indicano se la variazione è positiva, non se il numero è salito.
+
+Dall'alto verso il basso trovi:
+
+1. **Primi passi** (solo finché la configurazione non è completa): cinque passaggi contrassegnati «da fare» o «completato» e il pulsante **Configurazione rapida**, finché un assistente non ha un widget autorizzato sul tuo sito.
+2. **Cinque indicatori principali**, ognuno con il collegamento al dettaglio:
+   - **Conversazioni**, con il numero di domande;
+   - **Risolte dall'assistente**: la quota di conversazioni con almeno una risposta che l'assistente ha gestito da solo (nessuna richiesta di un operatore, nessuna risposta valutata non utile, l'ultima domanda ha trovato contenuti);
+   - **Passate a un operatore**;
+   - **Domande senza risposta**: domande per cui non sono stati trovati contenuti;
+   - **Valutazioni positive**: la quota di valutazioni favorevoli.
+3. **Conversazioni al giorno**: passando sopra una barra vedi le conversazioni risolte e quelle passate a un operatore in quel giorno.
+4. **Da controllare**: visitatori in attesa di un operatore, domande senza contenuti pertinenti, risposte valutate non utili, risposte non riuscite, fonti non aggiornate, server MCP non raggiungibili. Ogni riga porta alla pagina in cui intervenire.
+5. **Stato e previsioni**: vedi sotto.
+6. **Consumi e prestazioni** (chiuso per impostazione predefinita): token, tempi di risposta ed elenco degli alias dei modelli. Interessa soprattutto l'assistenza tecnica.
+
+### Stato e previsioni
+
+È pensato per chi segue l'assistente, tecnico o no, e risponde a due domande: *funziona tutto?* e *che cosa richiederà attenzione a breve?*
+
+Prima compaiono gli **avvisi**. Ognuno spiega che cosa è successo, che cosa significa e, dopo **Cosa fare:**, come intervenire, con un collegamento. Sono contrassegnati come **urgente** (i visitatori ne risentono già) oppure **da seguire** (richiederà attenzione a breve).
+
+| Avviso (inizio del testo) | Che cosa significa | Che cosa fare |
+| --- | --- | --- |
+| «Il …% delle risposte è stato dato da un sistema di riserva» | Il modello principale è andato spesso in errore (chiave rifiutata, credito esaurito, troppe richieste, modello non trovato, nessuna risposta in tempo, errori del fornitore) e ha risposto un altro modello o la modalità «Solo citazioni» | **Modelli di IA** → **Prova** su quel modello; verifica la chiave e il credito residuo presso il fornitore |
+| «La ricerca per significato non ha funzionato … volte nell'ultima ora» | Il modello di ricerca (embedding) non ha risposto, quindi le risposte hanno cercato solo per parole chiave e possono essere meno precise | Chiedi all'assistenza tecnica di controllare il modello di ricerca nella configurazione del server (non si imposta dalla console) |
+| «Il …% delle risposte non è riuscito» | I visitatori hanno ricevuto un messaggio di errore al posto della risposta | Controlla le risposte non riuscite in **Conversazioni**; se la quota continua a crescere, avvisa l'assistenza tecnica |
+| «Le risposte tardano a partire» | Il 5% più lento delle risposte aspetta troppo prima delle prime parole (oltre 10 secondi, salvo diversa impostazione) | Scegli un modello più veloce, oppure chiedi all'assistenza tecnica di aumentare le risorse |
+| «… ha esaurito il limite di token di oggi» | Quel widget risponde solo con citazioni fino al ripristino del limite | Se capita spesso, alza il limite giornaliero di token del widget |
+| «Di questo passo, … esaurirà il limite di token di oggi verso le …» | Il limite si esaurirà nel corso della giornata | Alza il limite, oppure avvisa i colleghi che per il resto del giorno le risposte saranno solo citazioni |
+| «… usa in media il …% del suo limite giornaliero di token» / «… usa ogni giorno più token» | Negli ultimi 7 giorni il consumo è vicino al limite o cresce verso di esso | Prevedi per tempo un limite più alto, oppure verifica perché le domande aumentano |
+| «Lo spazio per gli allegati è occupato al …%» | I file allegati dai visitatori stanno riempiendo lo spazio disponibile | Chiedi all'assistenza tecnica di alzare il limite, oppure riduci il periodo di conservazione |
+| «Non è stato possibile aggiornare la fonte …» | Le risposte continuano a usare l'ultima copia letta | **Base di conoscenza** → **Aggiorna ora**; se non riesce di nuovo, verifica che il sito o l'API siano raggiungibili |
+| «Gli assistenti con l'alias … non hanno un modello che tenga i dati in casa» | Rispondono solo con citazioni dai vostri contenuti, così nulla esce dalla vostra rete | In **Modelli di IA** collega un modello nella tua rete per questo alias, oppure chiedi all'assistenza tecnica di configurarne uno |
+| «Nessun modello serve l'alias …» | Gli assistenti con questo alias (l'avviso li nomina) rispondono con i modelli dell'alias `standard`: nessun modello lo serve, oppure nessuno dei suoi modelli può essere chiamato | Collega un modello per questo alias (se un suo modello è «non chiamabile», vedi quell'avviso), oppure assegna a quegli assistenti un altro alias. Solo `private` tiene i dati nella vostra rete |
+| «Nessun modello della tua rete può più rispondere per l'alias …» | Le domande di questo alias vanno ai servizi esterni autorizzati ai dati riservati | Collega un modello nella tua rete per questo alias, oppure controlla il suo ordine in **Modelli di IA**. L'avviso resta finché un modello della tua rete risponde a una domanda: **Prova** non lo toglie, salvare il modello con un altro indirizzo, modello o chiave sì |
+| «Un modello esterno alla tua rete risponde per primo per l'alias …» | Con l'ordine salvato, le sue domande vanno prima a un servizio esterno autorizzato ai dati riservati | In **Modelli di IA** metti per primo un modello della tua rete, salvo che il responsabile della protezione dei dati voglia far rispondere prima il servizio autorizzato |
+| «Il modello … non viene usato per l'alias …» | Il modello è fuori dalla tua rete e non è indicato come autorizzato ai dati riservati, quindi non riceve mai le domande di questo alias | Togli l'alias dal modello oppure, se il responsabile della protezione dei dati ha approvato il fornitore, spunta **Autorizzato ai dati riservati**. Se il modello viene dalla configurazione del server, chiedilo all'assistenza tecnica |
+| «Il modello … non può essere chiamato da questo server» | Questo server rifiuta il suo indirizzo, quindi non risponde mai, per qualsiasi alias (compresi i compiti di supporto); in **Modelli di IA** è indicato come «non chiamabile» | Se l'indirizzo è nella tua rete, chiedi all'assistenza tecnica di impostare `OUTBOUND_ALLOW_PRIVATE_NETWORKS=true`; se l'avviso dice che questo server non lo chiama mai (ad esempio un servizio di metadati cloud), assegna al modello un altro indirizzo. Oppure **Scollega** il modello |
+| «L'ordine salvato dell'alias … non viene usato» | Con quell'ordine nessun modello può rispondere adesso (ad esempio uno ha perso la chiave), quindi vale l'ordine predefinito | In **Modelli di IA** controlla l'ordine dell'alias, oppure premi **Torna all'ordine predefinito** |
+| «… consente …, che non fa entrare nessun sito» | Un `*` su una terminazione condivisa come `.co.uk` o `.github.io` coprirebbe i siti di chiunque, quindi viene ignorato | In **Widget** sostituiscilo con il tuo dominio, ad esempio `https://*.example.co.uk` |
+
+Seguono i **valori** del periodo:
+
+- **Risposte**, con quante non sono riuscite;
+- **Chi ha risposto**: **Modello cloud**, **Modello locale**, **Solo citazioni** (e **Non più configurato** per i modelli rimossi nel frattempo);
+- **Risposte di riserva**: risposte in cui un modello è andato in errore ed è subentrato il successivo, e risposte con sole citazioni perché nessun modello poteva rispondere o il limite era esaurito; anche le attività di supporto (come i suggerimenti di domande o il riepilogo per l'operatore) passate a un modello di riserva, che non toccano le risposte;
+- **Attesa delle prime parole**: l'attesa tipica e quella del 5% più lento;
+- **Limite giornaliero di token**: il consumo di oggi del widget più vicino al suo limite, quando si esaurirà di questo passo e la media degli ultimi 7 giorni;
+- **Allegati archiviati**, con il numero di fonti, documenti ed estratti;
+- **Costo stimato**, solo se hai inserito i prezzi dei modelli (vedi [Modelli di IA](#modelli-di-ia)).
+
+**Per modello e per widget** (chiuso per impostazione predefinita) riporta gli stessi valori suddivisi per modello e per widget.
+
+**Che cosa dovresti vedere.** «tutto a posto» con *Modelli, limiti di token e spazio di archiviazione sono nella norma.* In **Chi ha risposto**, quasi tutte le risposte date da un modello cloud o locale e poche o nessuna con sole citazioni. Le prime parole entro pochi secondi.
+
+**Errori frequenti.**
+
+- Trarre conclusioni da poche conversazioni. Gli avvisi su risposte di riserva, errori e lentezza compaiono solo dopo almeno 10 risposte nel periodo.
+- Scambiare il **Costo stimato** per una fattura. È il prodotto dei token per i prezzi che hai inserito e non conta i piccoli compiti di supporto. Il costo reale è quello fatturato dal fornitore.
+- Dimenticare che i limiti di token si azzerano alla **mezzanotte UTC**, cioè all'1 o alle 2 di notte ora italiana.
+
+**Che cosa non fare.** In questa pagina nulla modifica o elimina dati.
+
+## Assistenti
+
+**A che cosa serve.** Un assistente è l'insieme di istruzioni che sta dietro una chat: che cosa sa, come si esprime, che cosa rifiuta, quando propone un operatore. Lo stesso assistente può servire più widget, cioè più siti.
+
+L'elenco mostra **Nome** (con il numero di versione), **Modello** (l'alias), **Fonti**, **Modalità** (**Solo fonti** oppure **Fonti e conoscenze generali**) e **Aggiornato**, con i pulsanti **Modifica**, **Cronologia** ed **Elimina**. In alto: **Nuovo assistente** e **Configurazione rapida**.
+
+### Creare un assistente
+
+1. Premi **Nuovo assistente**.
+2. **Modello di partenza**: scegli quello più vicino al tuo caso (assistenza clienti, negozio online, documentazione per sviluppatori, helpdesk IT, risorse umane, servizi al cittadino, istruzione) oppure **Assistente da zero**. Il modello compila istruzioni, messaggio di benvenuto, domande suggerite, avvertenza, inoltro a un operatore, tono e argomenti bloccati; puoi cambiare tutto.
+3. **Nome**: i visitatori lo vedono come titolo della chat e accanto alle risposte. Scegline uno chiaro, ad esempio «Assistente virtuale – Servizio clienti».
+4. **Istruzioni**: in parole semplici, a chi si rivolge l'assistente, di che cosa si occupa, come comportarsi in caso di dubbio. Le regole di sicurezza e di citazione delle fonti valgono sempre: non serve scriverle.
+5. **Alias del modello**: lascia `standard`, salvo diversa indicazione dell'assistenza tecnica.
+6. **Messaggio di benvenuto**, **Domande suggerite** (una per riga, al massimo 6) e **Testo segnaposto del campo di domanda** (il testo grigio nel campo vuoto).
+7. **Avvertenza**: la riga in fondo alla chat. Usala per dire che le risposte sono generate dall'intelligenza artificiale e possono contenere errori. L'assistente da zero ne ha già una breve («Stai parlando con un assistente automatico, che può commettere errori: verifica le informazioni importanti.»), che puoi adattare (vedi la [guida su privacy e dati](privacy-e-dati.md#trasparenza-sulluso-dellia)).
+8. **Fonti**: seleziona le fonti che l'assistente può usare. Lascia selezionata l'opzione **Rispondi solo in base alle fonti (consigliato)**. Nel riquadro **Procedure** sotto le fonti seleziona le procedure che l'assistente può seguire (si scrivono nella pagina **Procedure**).
+9. **Tono**, **Lunghezza delle risposte** e **Fuso orario** (ad esempio `Europe/Rome`; se vuoto, si usa quello del visitatore).
+10. **Inoltro a un operatore**: seleziona **Offri il pulsante «Parla con un operatore»…** solo se qualcuno seguirà la pagina **Richieste all'operatore**. Poi compila il **Messaggio mostrato al visitatore**, l'eventuale **Link di contatto (facoltativo)** (un modulo di contatto, una pagina di prenotazione), il **Testo del pulsante** e il **Nome del team mostrato ai visitatori** (compare quando chi risponde non ha un nome proprio, ad esempio «Servizio clienti»; se vuoto, compare «Operatore»).
+11. **Protezioni**: **Termini bloccati** (le domande che ne contengono uno vengono rifiutate senza interpellare il modello), **Argomenti bloccati**, rifiuto delle richieste dannose e dei tentativi di aggirare le istruzioni, sostituzione delle risposte che contengono un termine bloccato, **Messaggio di rifiuto**.
+12. **Comportamento**: domande di approfondimento dopo le risposte; **Oscura i dati personali: indirizzi e-mail, numeri di telefono, codici fiscali, partite IVA, numeri di carta e IBAN** (all'inizio è disattivata: attivala ovunque i visitatori possano scrivere dati personali); **Ricorda gli utenti autenticati tra una conversazione e l'altra** (lasciala disattivata, salvo diverso parere del tuo RPD/DPO).
+13. **Impostazioni avanzate**: lasciale come sono, salvo richiesta dell'assistenza tecnica.
+14. Scrivi una **Nota della modifica** (cosa è cambiato e perché) e premi **Crea** o **Salva**.
+
+### Provare una modifica prima di salvarla
+
+Accanto al modulo, il riquadro **Prova** risponde con le impostazioni presenti nel modulo, salvate o no. Fai le domande dei visitatori e premi **Chiedi**; **Ricomincia** azzera la prova. Non viene salvato nulla e le azioni non vengono eseguite, ma si consumano token del modello. Sotto ogni risposta trovi le fonti ed eventuali indicazioni come **Rifiutata** o **Ha chiesto un operatore**.
+
+### Annullare una modifica
+
+**Cronologia** elenca ogni salvataggio come una versione, con chi l'ha salvata e che cosa è cambiato. **Confronta** mostra le differenze con la versione pubblicata; **Ripristina** riporta in uso una versione precedente salvandola come nuova versione, pubblicata subito.
+
+**Che cosa dovresti vedere.** Nel riquadro **Prova** le risposte citano le pagine che ti aspetti, gli argomenti bloccati vengono rifiutati con cortesia e, per una domanda non coperta dalle fonti, l'assistente dichiara di non avere l'informazione invece di inventarla.
+
+**Errori frequenti.**
+
+- Non selezionare nessuna fonte: l'assistente non ha nulla su cui basarsi.
+- Deselezionare **Rispondi solo in base alle fonti (consigliato)**: il modello può rispondere con conoscenze generali, magari superate o non valide per la tua organizzazione.
+- Istruzioni lunghe e contraddittorie. Brevi e precise funzionano meglio.
+- Attivare l'inoltro a un operatore senza che nessuno segua le richieste: i visitatori aspettano invano.
+
+**Che cosa non fare.**
+
+- **Eliminare** un assistente in uso. **Non si può annullare**: vengono eliminati i suoi widget (la chat sparisce da tutti i siti che li usano) e con essi tutte le relative conversazioni, oltre ai test di qualità e alla cronologia delle versioni. Il messaggio di conferma elenca tutto questo. Per sospendere la chat per un periodo, chiedi piuttosto al gruppo web di togliere il codice dal sito.
+- Ripristinare una versione precedente senza averla prima confrontata: viene pubblicata subito.
+
+## Widget
+
+**A che cosa serve.** Il widget è la chat così come appare su uno o più siti: quale assistente risponde, dove può comparire, chi può usarla, l'aspetto, la schermata iniziale, il limite giornaliero e le funzioni disponibili. L'elenco mostra **Nome** (con l'identificativo `wgt_…`), **Assistente** e **Siti autorizzati** (in rosso «nessuno (bloccato ovunque)» se l'elenco è vuoto), con i pulsanti **Incorpora**, **Prova**, **Modifica**, **Rigenera il segreto** ed **Elimina**.
+
+### Creare un widget
+
+1. Premi **Nuovo widget** (serve almeno un assistente).
+2. **Nome** e **Assistente**.
+3. **Siti autorizzati**: un indirizzo per riga, solo protocollo e dominio, ad esempio `https://www.example.it`, senza percorso di pagina. Inserisci l'indirizzo con e senza `www` se il sito risponde a entrambi, e aggiungi il sito di prova. L'indirizzo della console è già presente perché il pulsante **Prova** funzioni: lascialo. Usa `*` solo per una prova veloce, mai su un widget pubblicato.
+4. **Chi può usare l'assistente**: vedi sotto.
+5. Imposta l'aspetto e la schermata iniziale (più avanti), poi premi **Crea**.
+6. La finestra **Widget creato** mostra il **Codice di incorporamento** e il **Segreto di identità (mostrato una sola volta)**. Copia il codice per il gruppo web. Consegna il segreto, con un canale sicuro, solo agli sviluppatori che collegheranno l'accesso al sito: non verrà più mostrato.
+
+### Chi può usare l'assistente
+
+- **Tutti i visitatori** (impostazione predefinita): chiunque si trovi su un sito autorizzato può usare la chat.
+- **Solo chi ha effettuato l'accesso**: l'assistente risponde solo ai visitatori che il sito ha riconosciuto. Gli altri vedono un breve messaggio («Per usare l'assistente accedi al sito.») e, se compili **Indirizzo della pagina di accesso**, un pulsante **Accedi** che porta alla pagina di login; non possono scrivere domande. Puoi sostituire il testo con **Messaggio per chi non ha effettuato l'accesso**. Le chat già avviate da visitatori anonimi si interrompono entro pochi secondi: alla domanda successiva compare lo stesso messaggio.
+
+Scegli la seconda opzione per gli assistenti che trattano dati personali o servizi riservati, oppure per contenere traffico e costi. Funziona solo dopo che il gruppo web ha collegato l'accesso del sito alla chat (vedi [integrazione nel sito](integrazione-sito.md#utenti-autenticati)). Di norma, le informazioni pubblicate per tutti dovrebbero restare accessibili a ogni visitatore.
+
+### Aspetto e schermata iniziale
+
+- **Stile**: **Predefinito**, **Istituzionale** (aspetto da pubblica amministrazione, prende il colore dal sito), **Essenziale**, **Arrotondato**. Le impostazioni successive lo personalizzano; il **Raggio degli angoli** vale solo per lo stile **Predefinito**.
+- **Colore principale**, **Tema** (chiaro, scuro o come il sistema del visitatore), **Valutazione delle risposte** (icone, oppure il testo «La risposta è stata utile? Sì / No»), **Riga sotto i messaggi** (sotto i messaggi del visitatore: solo l'ora, oppure il nome e l'ora; risposte e repliche mostrano sempre sotto il testo chi le ha scritte e quando), **Titoli nella schermata iniziale**. Sotto il colore compare un avviso giallo quando è poco leggibile: il testo bianco sopra di esso ha un contrasto inferiore a 4,5:1 (il widget allora scrive in scuro sui suoi pulsanti, da solo) oppure, con il tema scuro, il colore si distingue poco dallo sfondo scuro (meno di 3:1). Il testo sui pulsanti viene sempre scelto in modo che resti leggibile.
+- **Icona del pulsante e dell'intestazione**: un'icona predefinita (**Fumetto**, **Punto interrogativo**, **Cuffie con microfono**, **Stella**); **Logo dell'organizzazione (da Aspetto della console)**, cioè il logo impostato in **Impostazioni → Aspetto della console**, che questo server fornisce al widget, quindi non serve pubblicarlo altrove (se lì non c'è un logo, il widget mostra il fumetto e il modulo lo segnala); oppure **Immagine da un indirizzo web**, un'immagine quadrata a un indirizzo `https://`. L'anteprima accanto mostra il pulsante e l'intestazione con i colori e l'icona del modulo, senza sottotitolo, pulsanti dell'intestazione e invito: per vedere la chat completa usa **Prova**. Se un'immagine non si carica, il widget mostra l'icona predefinita.
+- **Testo del pulsante** (ad esempio «Hai domande?», per rendere il pulsante più visibile), **Forma del pulsante**, **Messaggio di invito** (un breve invito accanto al pulsante, una volta per visita) e **Mostra l'invito dopo (secondi)**.
+- **Posizione e livello**: **Posizione** (in basso a destra o a sinistra); **Livello di sovrapposizione (z-index)**, da impostare se la chat copre il banner dei cookie o un menu, o se ne viene coperta; **Distanza dal lato** e **Distanza dal fondo** (da 0 a 400 pixel), per allontanare il pulsante da «Torna su» o dagli strumenti per l'accessibilità.
+- **Schermata iniziale e intestazione**: **Sottotitolo** (ad esempio il nome della tua organizzazione), **Testo introduttivo**, titoli delle domande suggerite e dei link, un **Avviso** in alto (un disservizio, gli orari festivi) con un eventuale link, e **Informativa privacy**: l'indirizzo della tua informativa, collegata in fondo alla chat.
+- **Link nella schermata iniziale**: al massimo 6 (pagine di aiuto, modulo di contatto, servizi online), ognuno con un'icona.
+- **Lingua predefinita dell'interfaccia**: la lingua della chat quando il sito non ne indica una (altrimenti si usa quella del browser del visitatore).
+- **Limite giornaliero di token**: il massimo di token che il widget può usare in un giorno, contati solo per questo widget. Se vuoto, vale il limite indicato in **Impostazioni**. Una volta esaurito, fino alla mezzanotte UTC il widget risponde solo con citazioni e link dalle tue fonti.
+
+### Funzioni
+
+- **Pulsanti di valutazione**, **Mostra le fonti**, **Cronologia delle conversazioni**.
+- **Memorizzazione della conversazione**: **Nel browser (anche dopo la chiusura)** oppure **Solo nella scheda aperta**, che cancella la conversazione alla chiusura della scheda. Usa la seconda sui computer condivisi (biblioteche, sportelli al pubblico, postazioni self-service).
+- **Dettatura vocale**: un pulsante con il microfono. Il riconoscimento lo fa il browser: Chrome ed Edge inviano l'audio al servizio online del produttore.
+- **Allegati**: i visitatori possono allegare file (PDF, Word, testo) e screenshot. Per le immagini serve un modello che le supporti. Con l'oscuramento dei dati personali attivo, il testo dei file viene oscurato; le immagini no.
+- **Schede del centro assistenza**: schede Inizio, Conversazioni e Aiuto; in Aiuto i visitatori consultano i contenuti come articoli.
+
+### Ottenere il codice e provare
+
+- **Incorpora** mostra la riga di codice da inserire nel sito, con il pulsante **Copia**. Vedi [integrazione nel sito](integrazione-sito.md).
+- **Prova** apre una pagina di esempio, ospitata sul server dell'assistente, con questo widget: puoi provarlo prima che il codice sia nel sito. La pagina usa la lingua predefinita del widget o, se non è impostata, quella della console.
+
+**Che cosa dovresti vedere.** Ogni widget pubblicato ha almeno un sito autorizzato; **Prova** mostra la chat con l'aspetto scelto e risposte corredate di fonti.
+
+**Errori frequenti.**
+
+- Un indirizzo con il protocollo sbagliato (`http` invece di `https`): la chat non compare nel sito. Il percorso (`/servizi` in `https://www.example.it/servizi`) invece viene tolto da solo al salvataggio, e `https://` viene aggiunto se manca.
+- Dimenticare il sito di prova o la versione dell'indirizzo senza `www`.
+- Scegliere **Solo chi ha effettuato l'accesso** prima che il gruppo web abbia collegato l'accesso: tutti i visitatori vedono il messaggio di accesso.
+- Un limite giornaliero così basso che nel pomeriggio le risposte diventano citazioni.
+
+**Che cosa non fare.**
+
+- **Eliminare** un widget in uso. **Non si può annullare**: la chat sparisce da ogni sito che usa il suo codice e tutte le sue conversazioni vengono eliminate.
+- **Rigenera il segreto** senza gli sviluppatori. Il vecchio segreto smette subito di funzionare e gli utenti autenticati vengono trattati come non autenticati finché il sito non usa quello nuovo. Fallo solo con un motivo preciso (ad esempio se il segreto è stato divulgato), insieme a loro.
+- Lasciare `*` nei **Siti autorizzati**, o svuotare l'elenco di un widget pubblicato (la chat risulta bloccata ovunque).
+
+## Base di conoscenza
+
+**A che cosa serve.** Raccoglie le fonti da cui nascono le risposte. Ogni fonte ha un tipo:
+
+| Tipo | Che cosa legge | Quando si aggiorna |
+| --- | --- | --- |
+| **Sito web (segue i link)** | Una pagina di partenza e le pagine collegate, sullo stesso sito e nella stessa cartella; rispetta il file `robots.txt` del sito | Secondo la programmazione, oppure quando premi **Aggiorna ora** |
+| **Sitemap o llms.txt** | Tutte le pagine elencate in un file `sitemap.xml` o `llms.txt` | Come sopra |
+| **Pagina singola** | Una sola pagina | Come sopra |
+| **API (JSON)** | Un elenco pubblicato da un vostro sistema (notizie, eventi, servizi, prodotti): ogni elemento diventa un documento | Come sopra |
+| **Caricamento manuale o tramite API** | I file che carichi (PDF, Word `.docx`, Markdown, HTML, testo, CSV o JSON; fino a 20 MB ciascuno) e i documenti inviati dai vostri sistemi | Quando carichi |
+| **Risposte verificate** | Domande con la risposta scritta dalla redazione | Quando salvi |
+
+L'elenco mostra **Fonte**, **Accesso** (i tag di accesso), **Stato** (**pronta**, **in coda**, **aggiornamento in corso**, **aggiornata**, **aggiornamento non riuscito** con l'ultimo errore), **Documenti** e **Ultimo aggiornamento**, con i pulsanti **Documenti** (o **Risposte**), **Carica file**, **Modifica**, **Aggiorna ora** ed **Elimina**. In fondo alla pagina c'è **Prova la ricerca**.
+
+### Aggiungere un sito web
+
+1. Premi **Aggiungi una fonte**.
+2. **Nome** (ad esempio «Pagine dei servizi») e **Tipo**: **Sito web (segue i link)**.
+3. **URL**: la pagina di partenza della sezione da coprire, ad esempio `https://www.example.it/servizi/`. Vengono lette solo le pagine contenute in quella cartella.
+4. **Tag di accesso**: lascia `public` per i contenuti che chiunque può leggere.
+5. **Numero massimo di pagine** (200 per impostazione predefinita) e **Aggiornamento automatico**: **Solo manualmente**, **Ogni 6 ore**, **Ogni giorno** oppure **Ogni settimana**. **Ogni giorno**, già selezionato, va bene per la maggior parte dei siti.
+6. Premi **Aggiungi**. La lettura avviene in background; la pagina si aggiorna da sola finché lo stato non diventa **aggiornata**.
+7. Seleziona la nuova fonte in ogni assistente che deve usarla (**Assistenti → Modifica → Fonti**). Possono farlo solo il **Proprietario** e l'**Amministratore**: il **Redattore** lo chiede a uno di loro.
+
+### Caricare file
+
+1. **Aggiungi una fonte**, tipo **Caricamento manuale o tramite API**, **Aggiungi**.
+2. Sulla riga della fonte premi **Carica file**, scegli i file e premi **Carica**. Per ogni file compare «salvato», «invariato» oppure un errore.
+3. Un file con lo stesso nome sostituisce la versione precedente. I PDF scansionati vanno prima elaborati con il riconoscimento del testo (OCR). I file caricati esistono solo nel database dell'assistente: conserva gli originali.
+
+### Controllare che cosa è stato letto
+
+- **Documenti** elenca i documenti della fonte, con collegamento e data. Per una fonte manuale puoi anche incollare un testo in **Aggiungi o sostituisci un documento**.
+- **Prova la ricerca** (in fondo alla pagina): scegli un assistente, scrivi una domanda come la scriverebbe un visitatore, aggiungi se serve dei gruppi di accesso e premi **Cerca**. Vedi gli estratti che l'assistente leggerebbe. Se tra questi non c'è la pagina giusta, l'assistente non potrà rispondere bene: correggi prima la fonte.
+
+### Tag di accesso
+
+`public` = tutti; `users` = qualsiasi visitatore autenticato dal tuo sito; ogni altro tag = i visitatori autenticati il cui account appartiene a quel gruppo (i gruppi li stabilisce il gruppo web). La modifica dei tag di una fonte si applica subito a tutti i suoi documenti.
+
+### Fonti API
+
+Servono per gli elenchi che i vostri sistemi già pubblicano (notizie, eventi, servizi, orari). Solo **Proprietario** e **Amministratore** possono aggiungerle, modificarle o provarle, perché contengono le credenziali di un altro sistema; i redattori possono aggiornarle ed eliminarle. Di solito si configurano con l'assistenza tecnica e con la documentazione dell'API.
+
+1. **Aggiungi una fonte**, tipo **API (JSON)**, **URL** dell'API.
+2. In **Impostazioni dell'API**: **Intestazioni (JSON, salvate cifrate)** per la chiave, se l'API la richiede (dopo il salvataggio non viene più mostrata); **Percorso degli elementi** (dove si trova l'elenco nella risposta; vuoto se la risposta è già l'elenco); **Campo del titolo (obbligatorio)** e **Campi del contenuto (obbligatori)**; i campi facoltativi **Campo ID**, **Campo URL**, **Campo della data di pubblicazione**, **Campo dell'ultimo aggiornamento**; **Formato del contenuto**; gli eventuali **Modello di URL** e **Modello del documento**; **Paginazione**.
+3. Premi **Prova**: vedi quanti elementi contiene la prima pagina e i primi documenti così come verranno salvati, senza salvare nulla.
+4. Premi **Aggiungi**.
+
+Se l'API cambia (un campo rinominato, un elenco molto più corto), la fonte protegge ciò che ha già: non elimina nulla e l'errore sotto lo **Stato** (apri **Dettagli tecnici**) indica quale campo o quale conteggio controllare. Mostra il messaggio a chi gestisce quel sistema.
+
+### Risposte verificate
+
+Il modo più rapido per correggere una risposta sbagliata o mancante è scrivere quella giusta.
+
+1. **Aggiungi una fonte**, tipo **Risposte verificate**, **Aggiungi**. Si apre l'elenco delle risposte.
+2. **Domanda**: la prima riga è la domanda così come viene mostrata; nelle righe successive aggiungi gli altri modi in cui le persone la pongono. **Risposta**: come l'assistente deve darla (elenchi e link sono ammessi). Premi **Salva risposta**.
+3. Il **Proprietario** o l'**Amministratore** seleziona questa fonte negli assistenti che devono usarla (**Assistenti → Modifica → Fonti**).
+
+Puoi anche cercare, modificare ed eliminare le risposte (**Filtra**, **Modifica**, **Elimina**) e usare **Importa CSV** / **Esporta CSV** (due colonne: domanda e risposta; una riga con una domanda già presente ne sostituisce la risposta). Da una conversazione, **Correggi questa risposta** apre **Salva come risposta verificata**, dove scegli la fonte (**Salva in**). Il **Proprietario** e l'**Amministratore** vedono anche gli assistenti che la usano (**Usata da**) e, se vogliono, possono indicare una serie di test che la verificherà a ogni esecuzione (**Aggiungi anche a una serie di test**). Nella chat, le risposte basate su di esse sono contrassegnate come «Verificata dalla redazione».
+
+**Che cosa dovresti vedere.** Fonti **aggiornate**, con un numero di documenti plausibile (una sezione di 150 pagine dà circa 150 documenti) e un **Ultimo aggiornamento** recente. **Prova la ricerca** restituisce come primo risultato la pagina giusta.
+
+**Errori frequenti.**
+
+- Una pagina di partenza troppo generica (la home legge sezioni che non c'entrano) o troppo specifica (perde le pagine vicine).
+- Pagine protette da login o costruite solo con JavaScript: non viene letto nulla, o quasi.
+- **Numero massimo di pagine** troppo basso: una parte del sito resta fuori.
+- **Solo manualmente** e poi nessuno preme **Aggiorna ora**: i contenuti invecchiano.
+- Aggiungere una fonte senza selezionarla nell'assistente.
+- Tag riservati su informazioni pubbliche: i visitatori anonimi non ricevono risposte da quella fonte.
+
+**Che cosa non fare.**
+
+- **Eliminare** una fonte. **Non si può annullare**: spariscono tutti i suoi documenti e, per una fonte di risposte verificate, tutte le risposte. File caricati e risposte verificate esistono solo qui: conserva gli originali, oppure usa prima **Esporta CSV**.
+- **Eliminare** con leggerezza un documento in **Documenti**. Un file caricato non si può recuperare: bisogna caricarlo di nuovo. Una pagina ancora presente sul sito potrebbe tornare con un aggiornamento successivo.
+- Inserire password o chiavi in un URL: in una fonte API usa le **Intestazioni**.
+
+## Modelli di IA
+
+**A che cosa serve.** Qui colleghi il modello linguistico che scrive le risposte: un modello cloud, con la chiave API del fornitore che hai scelto (ad esempio Anthropic, OpenAI o un altro servizio compatibile con l'interfaccia di OpenAI), oppure un server di modelli su infrastruttura vostra (ad esempio Ollama o vLLM: un *modello locale*, con cui i testi non escono dai vostri sistemi). Senza modelli, le risposte sono **Solo citazioni**. Solo **Proprietario** e **Amministratore** possono collegare e modificare i modelli.
+
+**Come funzionano gli alias.** Gli assistenti non indicano un modello preciso, ma un **alias**. `standard` è quello usato dai nuovi assistenti; `fast` serve ai piccoli compiti di supporto (riformulare le domande successive, suggerimenti, riassunti) quando gli è assegnato un modello; `private` si assegna spesso a un modello locale per gli usi più delicati; puoi crearne altri. Per ogni alias i modelli vengono provati **in ordine**: se il modello di turno non risponde, subentra il successivo. Finché non cambi l'ordine, vengono prima quelli collegati dalla console, poi quelli della configurazione del server (per `private`, prima i modelli della tua rete) e, di solito, per ultima la modalità **Solo citazioni**.
+
+La pagina ha due tabelle:
+
+- **Collegati qui**: **Nome**, **Modello**, **Usato per** (gli alias), **Stato** (**Attivo** o **Disattivato**, «supporta le immagini», le ultime cifre della chiave API, i prezzi), con **Prova**, **Modifica** e **Scollega**.
+- **Quale modello risponde**: per ogni **Alias**, i modelli **In ordine**, contrassegnati come «collegato qui», «configurazione del server», «non configurato» o «non chiamabile» (questo server rifiuta il suo indirizzo: la Panoramica dice cosa fare). Con le frecce **↑** e **↓** cambi l'ordine; togliendo la spunta a **Usa per questo alias** escludi da quell'alias un modello della configurazione del server (per uno collegato qui, cambia il suo **Usato per**); **Torna all'ordine predefinito** annulla l'ordine salvato. Ogni modifica viene salvata subito.
+
+### Collegare un modello con una chiave API
+
+1. Crea la chiave nell'account del fornitore. Verifica con il tuo RPD/DPO le condizioni del fornitore e la regione in cui tratta i dati.
+2. **Collega un modello** → **Tipo di server**: **Anthropic (Claude)**, **OpenAI**, **Ollama**, **vLLM** oppure **Altro server compatibile con OpenAI**.
+3. **Nome**: compare solo in questo elenco.
+4. **Indirizzo del server (URL di base)**: è già compilato per i tipi noti; per un altro server prendilo dalla documentazione del fornitore (di solito termina con `/v1`).
+5. **Chiave API**: incollala. Viene salvata cifrata e non verrà più mostrata; in seguito vedrai solo le ultime cifre.
+6. **Carica i modelli del server** e scegline uno nel campo **Modello**, oppure scrivi il nome del modello indicato dal fornitore.
+7. **Prova la connessione**: al modello viene chiesta una risposta di una parola. Dovresti leggere **Funziona** e «Ha risposto in …» (millisecondi o secondi) con la risposta; altrimenti «Non ha funzionato:» seguito dal motivo.
+8. **Risponde per questi alias**: `standard` è già selezionato. Se è il tuo unico modello, basta così.
+9. Facoltativi: **Prezzo per milione di token in entrata** e **in uscita**, presi dal listino del fornitore, in qualsiasi valuta. Servono solo per il **Costo stimato** della Panoramica.
+10. Seleziona **Il modello supporta le immagini** se è così (serve quando i visitatori allegano screenshot). Per un modello locale piccolo compila **Finestra di contesto (token)**; altrimenti lasciala vuota.
+11. Lascia selezionato **Usa questo modello (se disattivato, risponde il modello successivo nell'elenco)** e premi **Collega**.
+
+Per un **modello locale**, l'indirizzo deve essere raggiungibile dal server dell'assistente, non dal tuo computer: `localhost` indica il server dell'assistente stesso. I server della rete interna vanno inoltre autorizzati nella configurazione del server: rivolgiti all'assistenza tecnica. Fino ad allora il modello è indicato come «non chiamabile».
+
+**L'alias `private`** tiene i dati in casa: rispondono solo i modelli indicati come **nella tua rete**. Un servizio esterno (ad esempio un fornitore approvato per contratto dal responsabile della protezione dei dati) può rispondere solo se spunti **Autorizzato ai dati riservati**; finché non lo fai, `private` non si può spuntare. Se nessun modello può rispondere per `private`, i suoi assistenti rispondono con **Solo citazioni** e la Panoramica lo segnala. Rispondono per primi i modelli della tua rete, un servizio esterno autorizzato solo quando loro non possono (intanto la Panoramica lo segnala). Se nel suo ordine metti per primo un servizio autorizzato, la Panoramica segnala anche questo. Solo `private` dà questa garanzia: un altro alias, anche se servito da un modello locale, può comunque usare servizi esterni per i compiti di supporto e per la ricerca.
+
+Il server dell'assistente giudica un modello solo dal suo indirizzo. Un gateway, proxy o relay nella tua rete che inoltra le domande a un servizio esterno conta come **nella tua rete**: non assegnargli `private` se il responsabile della protezione dei dati non ha approvato il servizio a cui inoltra. Claude conta sempre come esterno, anche attraverso un relay di questo tipo.
+
+Alla sincronizzazione delle fonti, la tua conoscenza (pagine, documenti) va al modello di ricerca (embedding) impostato nella configurazione del server, anche se è un servizio esterno: `private` protegge le domande dei visitatori, non la tua conoscenza. Se nemmeno la conoscenza deve uscire, chiedi all'assistenza tecnica un modello di ricerca nella tua rete.
+
+### Sostituire una chiave, provare un modello
+
+- **Nuova chiave** (scaduta, revocata, cambio di account): **Modifica**, incollala in **Chiave API** (se lasci vuoto resta quella vecchia), **Prova la connessione**, **Salva**.
+- **Prova** nell'elenco verifica con un clic un modello già salvato. Usalo dopo ogni avviso della Panoramica.
+
+### Il subentro automatico
+
+Se il primo modello di un alias va in errore prima di iniziare a scrivere (chiave rifiutata, credito esaurito, troppe richieste, modello non trovato, nessuna risposta in tempo, errori del fornitore), risponde automaticamente il successivo, fino alla modalità **Solo citazioni**. Il visitatore non vede errori, ma la risposta può arrivare da un altro modello o essere fatta di sole citazioni. Un modello che sbaglia più volte di seguito viene saltato per una breve pausa e poi riprovato. Nella Panoramica, **Risposte di riserva** e l'avviso «Il …% delle risposte è stato dato da un sistema di riserva» segnalano che sta succedendo e perché.
+
+**Che cosa dovresti vedere.** **Prova** risponde **Funziona**; in **Quale modello risponde** il tuo modello è il primo per `standard` ed è disponibile.
+
+**Errori frequenti.**
+
+- La chiave di un fornitore inserita sotto un altro **Tipo di server**, o copiata con un carattere in meno.
+- Un nome di modello scritto male: «il modello non è stato trovato sul server».
+- Un account senza credito: le risposte passano senza preavviso al modello di riserva.
+- `localhost` come indirizzo di un modello locale che si trova su un'altra macchina.
+
+**Che cosa non fare.**
+
+- **Scollegare** il tuo unico modello: le risposte diventano subito solo citazioni e la chiave salvata viene eliminata.
+- Deselezionare **Usa questo modello** senza un altro modello per gli stessi alias.
+- Inviare le chiavi per e-mail o in chat. Incollale solo in questo modulo.
+
+## Conversazioni
+
+**A che cosa serve.** Raccoglie tutte le conversazioni, dalla più recente. L'elenco mostra **Conversazione** (il titolo è la prima domanda; «Operatore richiesto» se il visitatore ha chiesto una persona), **Visitatore** («autenticato» o «anonimo», con l'identificativo), **Messaggi** e **Ultima attività**. **Carica altri** mostra le più vecchie. Sopra l'elenco, **Cerca per titolo o visitatore** e **Ultima attività** filtrano le conversazioni già caricate (usa **Carica altri** per cercare anche tra quelle meno recenti). In alto ci sono **Esporta gli ultimi 30 giorni (CSV)** ed **Esporta gli ultimi 30 giorni (NDJSON)**.
+
+### Leggere una conversazione
+
+Fai clic sul titolo. Vedi chi ha scritto ogni messaggio (**Visitatore**, **Assistente** o il nome di una persona del tuo ufficio), le valutazioni («utile», «non utile»), le risposte non riuscite o interrotte e le fonti di ogni risposta. I dati personali oscurati dall'assistente compaiono come «[e-mail oscurata]», «[numero di telefono oscurato]» e simili.
+
+### Capire una risposta
+
+**Dettagli**, accanto a una risposta, apre **Dettagli della risposta**: tempo totale, tempo alla prima parola, token, modello che ha risposto, versione dell'assistente, estratti letti dal modello (**Fonti usate**), strumenti usati e cronologia degli eventi. Se gli estratti erano sbagliati, correggi la base di conoscenza; se erano giusti ma la risposta no, scrivi una risposta verificata o chiarisci le istruzioni.
+
+### Correggere una risposta
+
+**Correggi questa risposta** salva la risposta giusta come risposta verificata (vedi [Base di conoscenza](#risposte-verificate)). Il pulsante compare ai ruoli che possono modificare i contenuti.
+
+### Esportare
+
+**Esporta gli ultimi 30 giorni (CSV)** scarica i messaggi degli ultimi 30 giorni da aprire in un foglio di calcolo, uno per riga (conversazione, visitatore, data e ora, autore, messaggio, valutazione e commento). **Esporta gli ultimi 30 giorni (NDJSON)** scarica tutte le conversazioni degli ultimi 30 giorni in un formato tecnico (una per riga). Entrambi i file contengono dati personali: conservali al sicuro ed eliminali quando non servono più. Le esportazioni vengono registrate nel **Registro delle attività**.
+
+**Che cosa dovresti vedere.** Conversazioni recenti con titoli sensati e pochi segnali di «errore».
+
+**Errori frequenti.** Giudicare l'assistente da una sola conversazione (per questo c'è **Analisi**). Cercare le conversazioni di una persona per nome: l'elenco mostra solo identificativi (`user:…` per i visitatori autenticati, `anon:…` per gli anonimi) e la ricerca guarda solo titoli e identificativi delle conversazioni già caricate, quindi restringi con **Ultima attività** e usa **Carica altri**.
+
+**Che cosa non fare.** **Eliminare** una conversazione. **Non si può annullare**; possono farlo solo proprietari e amministratori. Per cancellare tutti i dati di una persona usa **Impostazioni → Cancella i dati di un visitatore**.
+
+## Richieste all'operatore
+
+**A che cosa serve.** Raccoglie le conversazioni in cui un visitatore ha chiesto di parlare con una persona. Come rispondere è spiegato nella [guida per gli operatori](guida-operatori.md). Come amministratore, assicurati che:
+
+1. l'assistente proponga l'inoltro (**Assistenti → Modifica → Inoltro a un operatore**), con un messaggio che chiarisca i tempi di risposta e un **Link di contatto** per quando nessuno è disponibile;
+2. chi risponde abbia il ruolo **Operatore** (oppure **Proprietario** o **Amministratore**): **Redattore** e **Analista** vedono le richieste ma non possono rispondere;
+3. negli orari di servizio qualcuno tenga aperta la pagina: le richieste compaiono solo lì, senza e-mail (a meno che l'assistenza tecnica non colleghi un helpdesk tramite webhook). Sopra l'elenco puoi attivare **Suono quando un visitatore si mette in attesa** e **Notifica del browser quando un visitatore si mette in attesa**: valgono solo in quel browser, finché la console è aperta in una scheda;
+4. sia impostato il **Nome del team mostrato ai visitatori**, se la tua organizzazione preferisce un nome di ufficio ai nomi delle persone.
+
+## Test di qualità
+
+**A che cosa serve.** Serie di test con domande reali e ciò che una buona risposta deve contenere. Eseguile dopo ogni modifica di istruzioni, contenuti o modello, per capire se la qualità è migliorata o peggiorata prima che se ne accorgano i visitatori. L'elenco mostra **Serie di test**, **Assistente**, **Domande**, **Ultima esecuzione** e **Punteggio**, con il pulsante **Apri**.
+
+### Creare una serie di test e aggiungere le domande
+
+1. **Nuova serie di test** → **Nome**, **Descrizione**, **Assistente** → **Crea**.
+2. **Aggiungi una domanda**:
+   - **Domanda**, come la scriverebbe un visitatore;
+   - **Risposta di riferimento** (facoltativa): un modello di IA confronta la risposta con questa e assegna un punteggio da 1 a 5;
+   - **Deve contenere**: brevi frasi che la risposta deve contenere, una per riga (un importo, una scadenza, il nome di un modulo);
+   - **Non deve contenere**: frasi che non deve contenere;
+   - **Deve citare**: l'indirizzo della pagina, l'identificativo del documento o parte del titolo da citare;
+   - **Comportamento atteso**: **Non verificato**, **Risposta**, **Rifiuto** oppure **Inoltro a un operatore**;
+   - **Conversazione precedente** (facoltativa, per le domande successive): righe che iniziano con `Utente:` o `Assistente:`;
+   - **Gruppi di accesso del visitatore** e **Tag** (facoltativi).
+3. Premi **Aggiungi**. Con **Importa** inserisci molte domande insieme (una per riga); anche **Analisi → Aggiungi a una serie di test** e **Correggi questa risposta** aggiungono domande.
+
+### Eseguire e leggere i risultati
+
+1. Nel riquadro **Esegui** lascia **Assistente** e **Versione** (**Pubblicata**) oppure scegli una versione precedente per un confronto, lascia selezionato **Fai confrontare a un modello di IA le risposte con quelle di riferimento** e premi **Esegui la serie di test**. L'esecuzione avviene in background e consuma token; non vengono salvate conversazioni e le azioni non vengono eseguite.
+2. **Esecuzioni** mostra ogni esecuzione: «x/y superati», **Punteggio** e **Token**. **Risultati** apre il dettaglio: prima le domande non superate, ogni verifica con la sua percentuale, e l'indicazione «peggiorata» o «ora superata» rispetto all'esecuzione precedente.
+
+**Che cosa dovresti vedere.** Parti con 10-20 domande. Punta ad almeno l'80% di domande superate e a nessun peggioramento dopo una modifica.
+
+**Errori frequenti.**
+
+- Frasi in **Deve contenere** troppo rigide: il modello si esprime a modo suo. Verifica il dato essenziale (un numero, un nome), non una frase intera.
+- **Deve citare** una pagina che nel frattempo ha cambiato titolo.
+- Chiedere il confronto con le risposte di riferimento senza un modello linguistico collegato: il confronto ne ha bisogno.
+- Modelli locali molto lenti: le domande superano il tempo massimo. Rivolgiti all'assistenza tecnica.
+
+**Che cosa non fare.** **Elimina la serie di test**: **Non si può annullare** (domande e storico delle esecuzioni). Anche l'eliminazione di una singola domanda chiede conferma e non si può annullare. Eseguire più volte serie molto ampie consuma token.
+
+## Analisi
+
+**A che cosa serve.** Mostra che cosa chiedono i visitatori e dove l'assistente non basta: è la pagina della revisione settimanale. Scegli 7, 30 o 90 giorni.
+
+- **Valori**: **Conversazioni**, **Risolte dall'assistente**, **Domande**, **Risposte basate sulle fonti**, **Passate a un operatore**, **Soddisfazione**, **Valutazioni**.
+- **Argomenti**: premi **Analizza gli ultimi … giorni** per raggruppare le domande per esigenza. In cima ci sono i gruppi che vanno peggio, con la quota di problemi e un **Articolo suggerito** da scrivere o aggiornare, con una traccia. L'analisi avviene in background e invia le domande al modello di IA.
+- **Lacune nei contenuti**: le domande che non hanno trovato contenuti, dalle più frequenti. **Scrivi la risposta** salva una risposta verificata; **Aggiungi a una serie di test** la trasforma in una domanda di prova.
+- **Ricerche senza risultati**: ricerche fatte in un campo di ricerca collegato all'assistente che non hanno trovato nulla.
+- **Risposte valutate non utili**, con il commento del visitatore, e **Correggi questa risposta**.
+- **Domande più frequenti**, **Strumenti** usati, **Protezioni** (domande rifiutate e risposte sostituite).
+
+**Errori frequenti.** Leggere **Risolte dall'assistente** come soddisfazione: chi se ne va senza valutare viene contato come risolto. Leggilo insieme a **Soddisfazione** e **Passate a un operatore**.
+
+**Che cosa non fare.** Qui nulla elimina dati. L'analisi degli argomenti consuma token del modello.
+
+## Utenti e accesso
+
+**A che cosa serve.** Gestisce gli account personali della console, i ruoli e il single sign-on con il sistema di autenticazione della tua organizzazione (ad esempio Microsoft Entra ID, Google Workspace, Okta o Keycloak). La pagina è visibile solo a **Proprietario** e **Amministratore**.
+
+Senza single sign-on nessuno può accedere con un account personale: funzionano solo le chiavi di amministrazione, che hanno tutti i permessi. Configurarlo è il primo passo per dare a ciascuno il ruolo adatto.
+
+### Configurare il single sign-on (con il tuo servizio informatico)
+
+1. Il servizio informatico crea un'applicazione web nel sistema di autenticazione, con l'indirizzo di reindirizzamento indicato in questa pagina (**Copia**).
+2. Compila **URL dell'emittente**, **ID client** e **Segreto client** forniti dal servizio informatico.
+3. **Domini e-mail consentiti**: i domini della tua organizzazione.
+4. **Crea gli account al primo accesso**: **Disattivata: solo persone invitate** è la scelta più sicura.
+5. Lascia selezionato **Single sign-on attivo** e premi **Salva**. Poi esci e prova **Accedi con single sign-on**; la chiave di amministrazione continua a funzionare.
+
+### Invitare e gestire le persone
+
+1. In **Invita**: **E-mail** (quella usata con il single sign-on), **Nome**, **Ruolo** → **Invita**. La persona risulta «invitato» fino al primo accesso, poi «attivo».
+2. Per cambiare ruolo, sceglilo nella riga della persona: vale subito e chiude le sue sessioni aperte.
+3. **Disattiva** blocca temporaneamente l'accesso (un'assenza lunga); **Attiva** lo ripristina. **Rimuovi** elimina l'account; le risposte già date restano nelle conversazioni.
+
+**Errori frequenti.** Invitare un indirizzo diverso da quello registrato nel sistema di autenticazione. Rendere tutti amministratori. Dare agli operatori il ruolo **Redattore**: i redattori non possono rispondere ai visitatori.
+
+**Che cosa non fare.** **Rimuovi il single sign-on**: tutti escono subito dalla console (le chiavi di amministrazione continuano a funzionare). Nessuno può modificare o rimuovere sé stesso, così non ci si chiude fuori per errore: mantieni almeno due proprietari.
+
+## Impostazioni
+
+La pagina è visibile solo a **Proprietario** e **Amministratore**.
+
+### Dati e utilizzo
+
+- **Elimina le conversazioni dopo (giorni)**: per quanto tempo si conservano conversazioni, allegati e ciò che l'assistente ricorda, contando dall'ultimo messaggio. Sono consigliati 90-180 giorni; decidi con il tuo RPD/DPO. Se il campo è vuoto le conversazioni si conservano per sempre e compare un avviso; se però l'assistenza tecnica ha impostato un valore predefinito sul server, il campo vuoto lo mostra in grigio e vale quel valore.
+- **Limite giornaliero di token per widget**: il limite di ogni widget che non ne ha uno proprio. Ogni widget conta il proprio consumo: non è una quota condivisa. Se il campo è vuoto, vale il valore predefinito del server, mostrato in grigio.
+- **Riepilogo settimanale delle analisi**: ogni 7 giorni raggruppa per argomento le domande della settimana e invia il riepilogo a un webhook (lo collega l'assistenza tecnica, ad esempio alla chat interna).
+
+Premi **Salva**. I dati scaduti vengono eliminati definitivamente da un'attività che gira ogni ora.
+
+### Aspetto della console
+
+Serve a dare alla console l'aspetto di uno strumento della tua organizzazione. Lo vede chiunque acceda, con qualsiasi ruolo; possono modificarlo solo **Proprietario** e **Amministratore**.
+
+- **Nome**: sostituisce "embed-assistant" nel menu, nella pagina di accesso e nella scheda del browser ("Impostazioni · *il tuo nome*"). Al massimo 60 caratteri.
+- **Sottotitolo**: la riga sotto il nome. Se resta vuoto, compare «Console di amministrazione» nella lingua di ciascuno.
+- **Logo o icona**: **Scegli un'immagine…** (PNG, JPEG o WebP, fino a 200 KB; i file SVG non sono accettati). Compare accanto al nome e come icona della scheda del browser. È preferibile un'immagine quadrata; le altre forme vengono adattate su un riquadro bianco. **Rimuovi il logo** ripristina l'icona predefinita. Anche i widget possono mostrare questo logo sul pulsante e nell'intestazione (**Widget → Modifica → Icona del pulsante e dell'intestazione → Logo dell'organizzazione**).
+- **Colore principale**: pulsanti, link ed evidenziazioni. Il colore del testo sui pulsanti e una tonalità più chiara per il tema scuro vengono calcolati automaticamente. Se il colore è troppo chiaro per essere letto su fondo bianco, compare un avviso: scegli una tonalità più scura. **Predefinito** ripristina il blu standard.
+- **Contatto per l'assistenza**: a chi rivolgersi in caso di dubbi, ad esempio "Assistenza informatica, int. 1234". Compare nel menu dell'account e nella pagina di accesso come «Serve aiuto? …». Un indirizzo e-mail o un indirizzo `https://` diventa un link.
+
+L'**Anteprima** mostra la parte alta del menu mentre scrivi. Premi **Salva**: la console cambia subito, senza ricaricare la pagina. **Ripristina l'aspetto predefinito** elimina tutto ciò che è stato impostato qui. Ogni modifica viene registrata nel **Registro delle attività**.
+
+La pagina di accesso mostra il vostro aspetto quando questo server serve solo la vostra organizzazione; su un server condiviso da più organizzazioni mantiene l'aspetto standard.
+
+### Chiavi API
+
+Chiavi per le integrazioni tecniche. In **Ambito** scegli **Contenuti per strumenti di IA (MCP)**, proposto per primo (permette ad altri strumenti di IA di leggere i tuoi contenuti; **Contenuti che la chiave può leggere** limita che cosa possono leggere), oppure **Accesso completo di amministrazione** (tutta l'interfaccia di amministrazione). **Crea la chiave** la mostra una sola volta. **Rinomina** cambia solo il nome (che compare in fondo al menu quando qualcuno accede con quella chiave); la chiave continua a funzionare. **Revoca** la disattiva subito; la chiave con cui hai effettuato l'accesso non si può revocare (accedi prima in un altro modo). Solo un **Proprietario** può creare, rinominare o revocare una chiave con **Accesso completo di amministrazione**; un **Amministratore** vede accanto la scritta «Solo un Proprietario può modificare questa chiave.». Crea chiavi solo su richiesta dell'assistenza tecnica e revoca quelle inutilizzate (controlla **Ultimo utilizzo**).
+
+### Cancellare i dati di un visitatore
+
+1. Trova l'identificativo del visitatore in **Conversazioni**, colonna **Visitatore** (`user:…` per un visitatore autenticato, `anon:…` per un anonimo).
+2. Incollalo in **ID del visitatore**, premi **Cancella** e conferma «Cancellare tutte le conversazioni di …?».
+3. Compare «N conversazioni eliminate.». Viene cancellato anche ciò che l'assistente ricordava di quella persona, e l'operazione resta nel **Registro delle attività**.
+
+Le copie inviate altrove (un helpdesk, un'esportazione) non vengono toccate: vanno cancellate anche lì. Vedi la [guida su privacy e dati](privacy-e-dati.md#richieste-degli-interessati).
+
+**Errori frequenti.** Ridurre la conservazione da un anno a 30 giorni: entro un'ora sparisce tutto ciò che ha più di 30 giorni. Se ti serve, esporta prima. Incollare un identificativo incompleto.
+
+**Che cosa non fare.** **Cancella**: **Non si può annullare**. **Revoca** di una chiave ancora usata da un'integrazione: si ferma subito. Conservare le chiavi in documenti o e-mail.
+
+## Registro delle attività
+
+**A che cosa serve.** Registra ogni modifica fatta dalla console o dall'interfaccia di amministrazione, ogni esportazione e cancellazione di conversazioni, ogni accesso alla console e ogni accesso negato. Le voci non si possono modificare né eliminare e si conservano per 400 giorni, salvo diversa impostazione del server. La pagina è visibile solo a **Proprietario** e **Amministratore**.
+
+La tabella mostra **Quando**, **Azione**, **Oggetto** (il nome o l'identificativo di ciò che è cambiato) e **Autore**; **non eseguita** indica un tentativo respinto. **Dettagli** apre la voce con l'indirizzo IP e, in **Dettagli tecnici**, tutti i dati registrati (chiavi e password restano nascoste). Per restringere l'elenco usa **Cosa è stato modificato** (un tipo di modifica, oppure **Tutto**), **Dal** e **Al**, oppure scrivi nella casella di ricerca l'identificativo di ciò che è stato modificato (ad esempio `wgt_…`).
+
+Usalo per sapere chi ha modificato un assistente e quando, per verificare con il tuo RPD/DPO esportazioni e cancellazioni, o per capire che cosa è cambiato poco prima di un problema. La semplice lettura di una conversazione non viene registrata: solo modifiche, esportazioni e cancellazioni.
+
+**Che cosa non fare.** Qui non si può eliminare nulla. Le voci contengono gli indirizzi IP del personale: non condividerle oltre le persone che ne hanno bisogno.
+
+## Altre pagine
+
+**Azioni**, **Procedure**, **Server MCP** e **Webhook** collegano l'assistente ad altri sistemi: consultare lo stato di una pratica o di un ordine, aprire una segnalazione, seguire una procedura passo per passo, inviare eventi a un helpdesk. Si configurano con l'assistenza tecnica; la documentazione tecnica, in inglese, è in [tools](../../tools.md) e [MCP](../../mcp.md).
+
+## Una routine settimanale
+
+Mezz'ora alla settimana basta per migliorare l'assistente con continuità:
+
+1. **Panoramica**, ultimi 7 giorni: ci sono avvisi in **Stato e previsioni**? Qualcosa in **Da controllare**?
+2. **Analisi → Argomenti → Analizza gli ultimi 7 giorni**: individua uno o due argomenti che vanno peggio.
+3. Per ciascuno, scrivi o correggi la pagina del sito, oppure aggiungi una risposta verificata.
+4. **Lacune nei contenuti**: usa **Scrivi la risposta** per le domande più frequenti.
+5. **Risposte valutate non utili**: leggi i commenti e, dove serve, usa **Correggi questa risposta**.
+6. Aggiungi alla serie di test le domande che hai corretto, poi premi **Esegui la serie di test**.
+7. Una volta al mese: controlla **Utenti e accesso** (persone non più in servizio), le **Chiavi API** inutilizzate e, nel **Registro delle attività**, esportazioni e cancellazioni.

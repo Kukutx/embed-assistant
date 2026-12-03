@@ -1,5 +1,29 @@
 import { describe, expect, it } from "vitest";
-import { AssistantInput, AssistantPatch, CreateRunRequest, CreateSessionRequest, RunEvent, WidgetInput, WidgetPatch, isTerminalEvent } from "../src/index.js";
+import {
+  AssistantInput,
+  AssistantPatch,
+  CapacityAlert,
+  ConversationEvent,
+  CreateRunRequest,
+  CreateSessionRequest,
+  ErrorCode,
+  isTerminalEvent,
+  isTimeZone,
+  ModelConnectionInput,
+  ModelConnectionPatch,
+  PublicWidgetConfig,
+  RunEvent,
+  WidgetInput,
+  WidgetPatch,
+  isStorableText,
+  isVisibleLine,
+  normalizeOrigin,
+  toStorableText,
+  VisibleLine,
+  Text,
+  ApiKeyInput,
+  VerifiedAnswerImport,
+} from "../src/index.js";
 
 describe("protocol", () => {
   it("validates run requests", () => {
@@ -18,6 +42,17 @@ describe("protocol", () => {
     expect(AssistantInput.parse({ name: "A" })).toMatchObject({ modelAlias: "standard", groundedOnly: true, sourceIds: [] });
     expect(AssistantPatch.parse({ name: "B" })).toEqual({ name: "B" });
     expect(WidgetPatch.parse({ name: "W" })).toEqual({ name: "W" });
+  });
+
+  it("takes an optional team name for the handoff, on one line", () => {
+    const handoff = (extra: object) => AssistantPatch.safeParse({ handoff: { enabled: true, message: "A person will join.", url: null, label: null, ...extra } });
+    const ok = handoff({ agentName: "  Ufficio Relazioni\ncon il Pubblico " });
+    expect(ok.success && ok.data.handoff?.agentName).toBe("Ufficio Relazioni con il Pubblico");
+    expect(handoff({}).success).toBe(true);
+    expect(handoff({ agentName: null }).success).toBe(true);
+    expect(handoff({ agentName: " \n " }).success).toBe(false);
+    expect(handoff({ agentName: "x".repeat(81) }).success).toBe(false);
+    expect(AssistantInput.parse({ name: "A" }).handoff.agentName).toBeUndefined();
   });
 
   it("accepts start-screen links and a notice, only with web addresses", () => {
@@ -75,10 +110,124 @@ describe("protocol", () => {
     expect(features("cookie").success).toBe(false);
   });
 
+  it("saves the organization logo as icon, which the public config never carries", () => {
+    const theme = (extra: object) => WidgetInput.safeParse({ assistantId: "ast_1", name: "W", theme: extra });
+    expect(theme({ icon: "brand" }).data?.theme).toMatchObject({ icon: "brand", iconUrl: null });
+    expect(theme({ icon: "logo" }).success).toBe(false);
+    // Older widgets: no icon (= chat) or a built-in one, unchanged.
+    expect(WidgetInput.parse({ assistantId: "ast_1", name: "W" }).theme.icon).toBe("chat");
+    expect(theme({ icon: "help", iconUrl: "https://cdn.example.org/logo.png" }).data?.theme).toMatchObject({ icon: "help", iconUrl: "https://cdn.example.org/logo.png" });
+    // Visitors get a built-in icon plus the logo's address in iconUrl.
+    const publicTheme = PublicWidgetConfig.shape.theme;
+    expect(publicTheme.safeParse({ icon: "chat", iconUrl: "https://assistant.example.org/v1/widgets/wgt_1/logo?v=abc" }).success).toBe(true);
+    expect(publicTheme.safeParse({ icon: "brand" }).success).toBe(false);
+  });
+
+  it("validates the access mode, open to everyone by default", () => {
+    const widget = (extra: object) => WidgetInput.safeParse({ assistantId: "ast_1", name: "W", ...extra });
+    expect(WidgetInput.parse({ assistantId: "ast_1", name: "W" })).toMatchObject({ access: "everyone", signInUrl: null, signInMessage: null });
+    const ok = widget({ access: "signed-in", signInUrl: " https://www.comune.example.it/accedi ", signInMessage: "Accedi con SPID\no CIE." });
+    expect(ok.success && ok.data).toMatchObject({ access: "signed-in", signInUrl: "https://www.comune.example.it/accedi", signInMessage: "Accedi con SPID o CIE." });
+    expect(widget({ access: "staff" }).success).toBe(false);
+    expect(widget({ signInUrl: "javascript:alert(1)" }).success).toBe(false);
+    expect(widget({ signInUrl: "/login" }).success).toBe(false);
+    expect(widget({ signInMessage: "x".repeat(201) }).success).toBe(false);
+    // A patch that leaves the mode out keeps the saved one.
+    expect(WidgetPatch.parse({ name: "W" })).not.toHaveProperty("access");
+    expect(WidgetPatch.parse({ access: "signed-in" })).toEqual({ access: "signed-in" });
+    expect(ErrorCode.SignInRequired).toBe("sign_in_required");
+    expect(PublicWidgetConfig.shape.access.safeParse(undefined).success).toBe(true);
+  });
+
+  it("says how a request for a person ended, absent from older servers", () => {
+    const updated = (conversation: object) =>
+      ConversationEvent.safeParse({ id: 1, conversationId: "conv_1", ts: "2026-01-01T00:00:00Z", type: "conversation.updated", data: { conversation: { id: "conv_1", title: null, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", ...conversation } } });
+    expect(updated({ mode: "assistant", handoffEnded: "resolved" }).success).toBe(true);
+    expect(updated({ mode: "assistant", handoffEnded: "released" }).success).toBe(true);
+    expect(updated({ handoffEnded: null }).success).toBe(true);
+    expect(updated({}).success).toBe(true);
+    expect(updated({ handoffEnded: "closed" }).success).toBe(false);
+  });
+
+  it("takes IANA time zones only, never UTC offsets", () => {
+    for (const tz of ["UTC", "Europe/Rome", "America/New_York", "Etc/GMT+2"]) expect(isTimeZone(tz), tz).toBe(true);
+    for (const tz of ["+02:00", "-0500", "+05", "Mars/Olympus", ""]) expect(isTimeZone(tz), tz).toBe(false);
+    const style = AssistantPatch.safeParse({ style: { timeZone: "+02:00" } });
+    expect(style.success).toBe(false);
+    expect(style.error?.issues[0]?.message).toContain("IANA time zone such as Europe/Rome, or UTC");
+  });
+
   it("parses events and knows terminal types", () => {
     const e = RunEvent.parse({ seq: 1, runId: "run_1", ts: "2026-01-01T00:00:00Z", type: "message.delta", data: { messageId: "msg_1", text: "hi" } });
     expect(e.type).toBe("message.delta");
     expect(isTerminalEvent("run.failed")).toBe(true);
     expect(isTerminalEvent("message.delta")).toBe(false);
+  });
+
+  it("takes optional model prices, never negative", () => {
+    const base = { name: "M", provider: "openai-compatible", baseUrl: "https://api.example.com/v1", model: "m" };
+    expect(ModelConnectionInput.parse(base)).toMatchObject({ inputPricePerMillion: null, outputPricePerMillion: null });
+    expect(ModelConnectionInput.parse({ ...base, inputPricePerMillion: 0.25, outputPricePerMillion: 2 })).toMatchObject({ inputPricePerMillion: 0.25, outputPricePerMillion: 2 });
+    expect(ModelConnectionInput.safeParse({ ...base, inputPricePerMillion: -1 }).success).toBe(false);
+    expect(ModelConnectionPatch.parse({ outputPricePerMillion: null })).toEqual({ outputPricePerMillion: null });
+    expect(ModelConnectionPatch.parse({ name: "N" })).toEqual({ name: "N" });
+  });
+
+  it("knows the capacity alert codes", () => {
+    const alert = { code: "budget_used_up", severity: "critical", params: { widget: "Site", used: 10, runsOutAt: null }, target: { type: "widget", id: "wgt_1", name: "Site" } };
+    expect(CapacityAlert.parse(alert).code).toBe("budget_used_up");
+    expect(CapacityAlert.safeParse({ ...alert, code: "something_else" }).success).toBe(false);
+    expect(CapacityAlert.safeParse({ ...alert, params: { list: [1] } }).success).toBe(false);
+  });
+});
+
+describe("text rules", () => {
+  it("refuses text no database stores: NUL and unpaired surrogates", () => {
+    expect(isStorableText("ok \ud83d\ude00")).toBe(true);
+    for (const bad of ["a\u0000b", "\ud83d", "x\ude00", "\ude00\ud83d"]) expect(isStorableText(bad), JSON.stringify(bad)).toBe(false);
+    expect(toStorableText("a\u0000b\ud83dc\ude00\ud83d\ude00")).toBe("ab\ufffdc\ufffd\ud83d\ude00");
+    const r = Text().safeParse("a\u0000");
+    expect(r.success).toBe(false);
+    expect(r.error?.issues[0]).toMatchObject({ code: "custom", params: { reason: "text_unstorable" } });
+    expect(CreateRunRequest.safeParse({ content: "hi\ud800" }).success).toBe(false);
+  });
+
+  it("keeps names visible and on one line", () => {
+    expect(VisibleLine().parse("  Maria \n Rossi ")).toBe("Maria Rossi");
+    expect(isVisibleLine("\u0645\u0631\u062d\u0628\u0627")).toBe(true);
+    // Joiners stay (emoji, Indic scripts); direction overrides and zero-width spaces do not.
+    expect(isVisibleLine("\ud83d\udc69\u200d\ud83d\udcbb")).toBe(true);
+    for (const bad of ["abc\u202edcba", "\u200b", "a\u0007", "\u2066x"]) expect(isVisibleLine(bad), JSON.stringify(bad)).toBe(false);
+    expect(ApiKeyInput.safeParse({ name: "\u200b\u200b", scopes: ["admin"] }).success).toBe(false);
+    const r = ApiKeyInput.safeParse({ name: "x\u202e", scopes: ["admin"] });
+    expect(r.error?.issues[0]).toMatchObject({ params: { reason: "text_not_visible" } });
+  });
+
+  it("normalizes origins and takes one wildcard shape", () => {
+    expect(normalizeOrigin(" HTTPS://WWW.Example.COM:443/ ")).toBe("https://www.example.com");
+    expect(normalizeOrigin("http://localhost:8080")).toBe("http://localhost:8080");
+    expect(normalizeOrigin("https://example.com/path")).toBe("https://example.com/path");
+    const origins = (list: string[]) => WidgetPatch.safeParse({ allowedOrigins: list });
+    expect(WidgetPatch.parse({ allowedOrigins: ["https://Example.com/"] }).allowedOrigins).toEqual(["https://example.com"]);
+    expect(origins(["*"]).success).toBe(true);
+    expect(origins(["https://*.Example.com:443/"]).data?.allowedOrigins).toEqual(["https://*.example.com"]);
+    expect(origins(["http://*.example.com:8080"]).data?.allowedOrigins).toEqual(["http://*.example.com:8080"]);
+    expect(origins(["example.com"]).error?.issues).toMatchObject([{ params: { reason: "origin_format" } }]);
+    for (const bad of ["*.example.com", "https://*", "https://*.com", "https://*.0.0.1", "https://a.*.example.com", "https://*.*.example.com", "https://*example.com", "https://*.example.com/path"]) {
+      expect(origins([bad]).error?.issues, bad).toMatchObject([{ params: { reason: "origin_wildcard" } }]);
+    }
+  });
+
+  it("takes time zone names, never offsets", () => {
+    expect(isTimeZone("Europe/Rome")).toBe(true);
+    expect(isTimeZone("UTC")).toBe(true);
+    for (const tz of ["+02:00", "-05:00", "\u221205:00", "Not/AZone"]) expect(isTimeZone(tz), tz).toBe(false);
+    const r = AssistantPatch.safeParse({ style: { timeZone: "+02:00" } });
+    expect(r.error?.issues[0]).toMatchObject({ params: { reason: "time_zone" } });
+  });
+
+  it("knows the 1.0.42 error codes and import fields", () => {
+    expect(ErrorCode).toMatchObject({ FileEmpty: "file_empty", FileUnreadable: "file_unreadable", FileType: "file_type", FileTooLarge: "file_too_large", StorageFull: "storage_full", FilesUnavailable: "files_unavailable", InvalidKey: "invalid_key", FileBinary: "file_binary" });
+    expect(VerifiedAnswerImport.parse({ items: [{ question: "q", answer: "a", line: 3 }], firstLine: 2 })).toEqual({ items: [{ question: "q", answer: "a", line: 3 }], firstLine: 2 });
   });
 });

@@ -16,10 +16,13 @@ export interface ViewMessage {
   citations: Citation[];
   status: Message["status"];
   feedback: "up" | "down" | null;
-  phase: "searching" | "thinking" | null;
+  /** While streaming: finding sources, writing, written somewhere this page cannot follow, or waiting for the answer before it. */
+  phase: "searching" | "thinking" | "elsewhere" | "queued" | null;
   error: string | null;
   /** user text to resend when retrying a failed answer */
   retryText?: string;
+  /** The question's images and files, sent again with it on a retry. */
+  retryFiles?: PendingFile[];
   suggestions: string[];
   tools: ToolChip[];
   confirm: { runId: string; callId: string; title: string; input: Record<string, unknown>; busy: boolean } | null;
@@ -30,6 +33,12 @@ export interface ViewMessage {
   images?: { url?: string | undefined; blob?: Blob | undefined; attachmentId?: string; name: string | null; file?: boolean; size?: number }[];
   /** ISO time: from the server, or when the message was created here. */
   createdAt: string;
+  /** The run writing this answer, when the server says (an answer still streaming after a reload). */
+  runId?: string | null;
+  /** Made of passages from the sources only (daily budget used up, or no model available). */
+  quotes?: boolean;
+  /** Its stream is down: the browser is offline or reconnects keep failing. */
+  offline?: boolean;
 }
 
 /** An image or file chosen for the next question. */
@@ -39,7 +48,20 @@ export interface PendingFile {
   /** Preview URL (images only). */
   url: string | null;
   image: boolean;
+  /** Why the server did not take it (shown in the tray). */
+  error?: string;
+  /** Already uploaded to this conversation and not sent yet: reused instead of uploading again. */
+  uploaded?: { conversationId: string; id: string };
 }
+
+/** Fields of a stored message from newer servers, read when present. */
+type Extra = { runId?: string | null; mode?: string | null };
+
+/** Answer modes that show the "passages only" notice (others are ignored). */
+const QUOTES = new Set(["quotes_budget", "quotes_fallback"]);
+
+/** True for an answer made of passages only. */
+export const quotesOnly = (m: Message): boolean => QUOTES.has(String((m as Message & Extra).mode));
 
 let keySeq = 0;
 
@@ -77,5 +99,7 @@ export function fromMessage(m: Message): ViewMessage {
     suggestions: m.suggestions ?? [],
     author: m.author?.name ?? null,
     createdAt: m.createdAt,
+    runId: m.status === "streaming" ? ((m as Message & Extra).runId ?? null) : null,
+    quotes: quotesOnly(m),
   });
 }

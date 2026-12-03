@@ -1,7 +1,7 @@
 import { recordError, SpanKind, tracer } from "../lib/telemetry.js";
 import { readFileSync } from "node:fs";
 import { z } from "zod";
-import type { ModelAliasInfo } from "@embed-assistant/protocol";
+import type { ModelAliasInfo, ModelAliasProblem, SearchModelInfo } from "@embed-assistant/protocol";
 import type { Config } from "../config.js";
 import { AnthropicChat } from "./anthropic.js";
 import { ExtractiveChat } from "./extractive.js";
@@ -10,7 +10,12 @@ import { HttpReranker, type Reranker } from "./rerank.js";
 import type { VectorSearchOptions } from "../knowledge/retrieve.js";
 import type { ChatChunk, ChatModel, ChatRequest, EmbeddingModel } from "./types.js";
 import { ModelError } from "./types.js";
-import { DEFAULT_FIRST_TOKEN_TIMEOUT_MS } from "./deadline.js";
+import { DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_STALL_TIMEOUT_MS } from "./deadline.js";
+import { blockedBy } from "../knowledge/safeFetch.js";
+import { atMost, dataLocation, privacyClass, worstClass, type Placed, type PrivacyClass } from "./location.js";
+
+/** The alias whose assistants keep their data on this network, or with services trusted for it. */
+export const PRIVATE_ALIAS = "private";
 
 /**
  * models.json — the only place that names vendors. Assistants reference aliases.
@@ -25,10 +30,14 @@ const DeploymentSchema = z.discriminatedUnion("provider", [
     baseUrl: z.string().optional(),
     effort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional(),
     serverFallback: z.boolean().optional(),
+    /** true: may get the data of `private` assistants even outside this network (trusted); false: counts as outside. Unset: by its address. */
+    private: z.boolean().optional(),
     /** Longest time one streamed answer may take, in ms (default ANTHROPIC_TIMEOUT_MS). */
     timeoutMs: z.number().int().min(1000).max(300_000).optional(),
     /** Longest wait for the first token, in ms (default MODEL_FIRST_TOKEN_TIMEOUT_MS). */
     firstTokenTimeoutMs: z.number().int().min(1000).max(300_000).optional(),
+    /** Longest pause between two tokens, in ms (default MODEL_STALL_TIMEOUT_MS). */
+    stallTimeoutMs: z.number().int().min(1000).max(300_000).optional(),
     /** Calls in progress at most; more go to the next deployment of the alias. */
     maxConcurrent: z.number().int().min(1).max(10_000).optional(),
   }),
@@ -39,6 +48,8 @@ const DeploymentSchema = z.discriminatedUnion("provider", [
     baseUrl: z.string(),
     apiKey: z.string().optional(),
     requiresKey: z.boolean().default(true),
+    /** true: may get the data of `private` assistants even outside this network (trusted); false: counts as outside. Unset: by its address. */
+    private: z.boolean().optional(),
     /** The model accepts images. Without it, attached images are replaced by a short note. */
     vision: z.boolean().default(false),
     /** The model's context window in tokens, when it is small (a local model): long files are cut to fit. */
@@ -47,6 +58,8 @@ const DeploymentSchema = z.discriminatedUnion("provider", [
     timeoutMs: z.number().int().min(1000).max(300_000).optional(),
     /** Longest wait for the first token, in ms (default MODEL_FIRST_TOKEN_TIMEOUT_MS). */
     firstTokenTimeoutMs: z.number().int().min(1000).max(300_000).optional(),
+    /** Longest pause between two tokens, in ms (default MODEL_STALL_TIMEOUT_MS). */
+    stallTimeoutMs: z.number().int().min(1000).max(300_000).optional(),
     /** Calls in progress at most; more go to the next deployment of the alias. */
     maxConcurrent: z.number().int().min(1).max(10_000).optional(),
   }),
@@ -65,11 +78,13 @@ const ModelsFileSchema = z.object({
       apiKey: z.string().optional(),
       /** Texts per request (default 64). */
       batchSize: z.number().int().min(1).max(2048).optional(),
+      /** Like a deployment's `private`: whether it may get the questions of `private` assistants. */
+      private: z.boolean().optional(),
     })
     .optional(),
   /** Optional reranker (`POST {baseUrl}/rerank`), applied to the fused search results. */
   rerank: z
-    .object({ id: z.string().default("rerank"), baseUrl: z.string(), model: z.string(), apiKey: z.string().optional() })
+    .object({ id: z.string().default("rerank"), baseUrl: z.string(), model: z.string(), apiKey: z.string().optional(), private: z.boolean().optional() })
     .optional(),
 });
 export type ModelsFile = z.infer<typeof ModelsFileSchema>;
@@ -158,6 +173,12 @@ export function readModelsFile(path: string, env: NodeJS.ProcessEnv = process.en
       const u = file[key]?.baseUrl;
       if (u !== undefined && !isHttpUrl(u)) problems.push(`${key}.baseUrl: "${u}" is not an http(s) address`);
     }
+    for (const id of Object.hasOwn(file.aliases, PRIVATE_ALIAS) ? file.aliases[PRIVATE_ALIAS]! : []) {
+      const d = file.deployments.find((x) => x.id === id);
+      if (d && privacyClass(placed(d)) === "external") {
+        warnings.push(`${where}: aliases.${PRIVATE_ALIAS} lists "${id}", which is outside this network and not marked "private": true: it is not used for that alias`);
+      }
+    }
     if (!problems.length) return { file, warnings, variables };
   }
   throw new Error(`${where}:\n${problems.map((p) => `    ${p}`).join("\n")}`);
@@ -170,8 +191,8 @@ export function defaultModelsFile(cfg: Config): ModelsFile {
   const fast: string[] = [];
   if (cfg.ANTHROPIC_API_KEY) {
     deployments.push(
-      { id: "anthropic", provider: "anthropic", model: cfg.ANTHROPIC_MODEL, apiKey: cfg.ANTHROPIC_API_KEY, effort: cfg.ANTHROPIC_EFFORT, timeoutMs: cfg.ANTHROPIC_TIMEOUT_MS },
-      { id: "anthropic-fast", provider: "anthropic", model: cfg.ANTHROPIC_FAST_MODEL, apiKey: cfg.ANTHROPIC_API_KEY, effort: cfg.ANTHROPIC_EFFORT, timeoutMs: cfg.ANTHROPIC_TIMEOUT_MS },
+      { id: "anthropic", provider: "anthropic", model: cfg.ANTHROPIC_MODEL, apiKey: cfg.ANTHROPIC_API_KEY, effort: cfg.ANTHROPIC_EFFORT, timeoutMs: cfg.ANTHROPIC_TIMEOUT_MS, private: cfg.ANTHROPIC_PRIVATE },
+      { id: "anthropic-fast", provider: "anthropic", model: cfg.ANTHROPIC_FAST_MODEL, apiKey: cfg.ANTHROPIC_API_KEY, effort: cfg.ANTHROPIC_EFFORT, timeoutMs: cfg.ANTHROPIC_TIMEOUT_MS, private: cfg.ANTHROPIC_PRIVATE },
     );
     standard.push("anthropic");
     fast.push("anthropic-fast");
@@ -186,6 +207,7 @@ export function defaultModelsFile(cfg: Config): ModelsFile {
       requiresKey: true,
       vision: cfg.OPENAI_VISION,
       timeoutMs: cfg.OPENAI_TIMEOUT_MS,
+      private: cfg.OPENAI_PRIVATE,
     });
     standard.push("openai");
     fast.push("openai");
@@ -202,6 +224,7 @@ export function defaultModelsFile(cfg: Config): ModelsFile {
       timeoutMs: cfg.OLLAMA_TIMEOUT_MS,
       // A CPU-only server queues parallel requests: the first token may take most of the answer's time.
       firstTokenTimeoutMs: cfg.MODEL_FIRST_TOKEN_TIMEOUT_MS ?? cfg.OLLAMA_TIMEOUT_MS,
+      private: cfg.OLLAMA_PRIVATE,
     });
     standard.push("ollama");
     fast.push("ollama");
@@ -209,7 +232,13 @@ export function defaultModelsFile(cfg: Config): ModelsFile {
   deployments.push({ id: "extractive", provider: "builtin-extractive" });
   standard.push("extractive");
   fast.push("extractive");
-  const file: ModelsFile = { deployments, aliases: { standard, fast, private: cfg.OLLAMA_BASE_URL ? ["ollama"] : ["extractive"] } };
+  // private: only models on this network or trusted for it (*_PRIVATE=true), then quotes only (the
+  // registry puts those on this network first).
+  const privateIds = ["ollama", "openai", "anthropic"]
+    .map((id) => deployments.find((d) => d.id === id))
+    .filter((d): d is ModelsFile["deployments"][number] => d !== undefined && privacyClass(placed(d)) !== "external")
+    .map((d) => d.id);
+  const file: ModelsFile = { deployments, aliases: { standard, fast, [PRIVATE_ALIAS]: [...privateIds, "extractive"] } };
   if (cfg.EMBEDDINGS_BASE_URL && cfg.EMBEDDINGS_MODEL) {
     file.embeddings = {
       id: "embeddings",
@@ -217,13 +246,17 @@ export function defaultModelsFile(cfg: Config): ModelsFile {
       model: cfg.EMBEDDINGS_MODEL,
       apiKey: cfg.EMBEDDINGS_API_KEY,
       ...(cfg.EMBEDDINGS_BATCH_SIZE ? { batchSize: cfg.EMBEDDINGS_BATCH_SIZE } : {}),
+      private: cfg.EMBEDDINGS_PRIVATE,
     };
   }
   if (cfg.RERANK_BASE_URL && cfg.RERANK_MODEL) {
-    file.rerank = { id: "rerank", baseUrl: cfg.RERANK_BASE_URL, model: cfg.RERANK_MODEL, apiKey: cfg.RERANK_API_KEY };
+    file.rerank = { id: "rerank", baseUrl: cfg.RERANK_BASE_URL, model: cfg.RERANK_MODEL, apiKey: cfg.RERANK_API_KEY, private: cfg.RERANK_PRIVATE };
   }
   return file;
 }
+
+/** A models.json entry as models/location.ts reads it. */
+const placed = (d: { provider: string; baseUrl?: string | undefined; private?: boolean | undefined }): Placed => ({ provider: d.provider, baseUrl: d.baseUrl, privateOverride: d.private });
 
 export function loadModelsFile(cfg: Config, env: NodeJS.ProcessEnv = process.env): ModelsFile {
   const file = cfg.MODELS_CONFIG ? readModelsFile(cfg.MODELS_CONFIG, env).file : defaultModelsFile(cfg);
@@ -231,12 +264,19 @@ export function loadModelsFile(cfg: Config, env: NodeJS.ProcessEnv = process.env
 }
 
 /** Time limits a deployment does not set come from the environment. */
-export function withTimeoutDefaults(file: ModelsFile, cfg: Pick<Config, "MODEL_FIRST_TOKEN_TIMEOUT_MS" | "ANTHROPIC_TIMEOUT_MS">): ModelsFile {
+export function withTimeoutDefaults(
+  file: ModelsFile,
+  cfg: Pick<Config, "MODEL_FIRST_TOKEN_TIMEOUT_MS" | "ANTHROPIC_TIMEOUT_MS"> & Partial<Pick<Config, "MODEL_STALL_TIMEOUT_MS">>,
+): ModelsFile {
   return {
     ...file,
     deployments: file.deployments.map((d) => {
       if (d.provider === "builtin-extractive") return d;
-      const out = { ...d, firstTokenTimeoutMs: d.firstTokenTimeoutMs ?? cfg.MODEL_FIRST_TOKEN_TIMEOUT_MS ?? DEFAULT_FIRST_TOKEN_TIMEOUT_MS };
+      const out = {
+        ...d,
+        firstTokenTimeoutMs: d.firstTokenTimeoutMs ?? cfg.MODEL_FIRST_TOKEN_TIMEOUT_MS ?? DEFAULT_FIRST_TOKEN_TIMEOUT_MS,
+        stallTimeoutMs: d.stallTimeoutMs ?? cfg.MODEL_STALL_TIMEOUT_MS ?? DEFAULT_STALL_TIMEOUT_MS,
+      };
       return d.provider === "anthropic" ? { ...out, timeoutMs: d.timeoutMs ?? cfg.ANTHROPIC_TIMEOUT_MS } : out;
     }),
   };
@@ -252,6 +292,27 @@ export interface TenantDeployment {
   model: ChatModel;
   /** Aliases it serves, ahead of the server's own deployments for them. */
   aliases: string[];
+  /** What its calls go to (address, model, key), as a fingerprint: a change forgets its failures. */
+  target?: string;
+}
+
+/** An alias's deployments for one tenant, and what was left out. */
+interface Chain {
+  ids: string[];
+  /** Server deployments the saved order leaves out. */
+  unused: string[];
+  /** Outside models `private` may not use. */
+  dropped: string[];
+  /** The saved order would leave no model able to answer: the usual chain is used. */
+  orderIgnored: boolean;
+}
+
+/** A tenant's saved order for one alias (model_orders). */
+export interface TenantOrder {
+  /** Deployment ids to try first, in this order. */
+  order: string[];
+  /** Server deployments left out of the alias. */
+  unused: string[];
 }
 
 /** Time limits of the short helper calls (ms). */
@@ -265,7 +326,10 @@ export interface HelperTimeouts {
 export const DEFAULT_HELPER_TIMEOUTS: HelperTimeouts = { guardrailMs: 5000, rewriteMs: 4000, suggestionsMs: 6000, handoffSummaryMs: 8000 };
 
 export interface RegistryOptions {
-  onFailover?: (from: string, err: ModelError) => void;
+  /** `helper`: the call was a helper (complete()), not an answer. */
+  onFailover?: (from: string, err: ModelError, helper: boolean) => void;
+  /** Tokens a helper call (complete()) used on a deployment. */
+  onHelperUsage?: (deployment: string, inputTokens: number, outputTokens: number) => void;
   /** A deployment failed `failures` times in a row and is skipped for the cool-down. */
   onCircuitOpen?: (deployment: string, failures: number) => void;
   /** Failures in a row (before the first token) that pause a deployment, and for how long. 0 failures = never. */
@@ -283,6 +347,11 @@ interface Circuit {
   openUntil: number;
   /** Token of the call probing the deployment (0 = none). */
   probe: number;
+  /**
+   * The address guard refused its last call (a name that resolves to an address it may not call): what
+   * would help, when one call may try it again, and whether that call is under way.
+   */
+  blocked?: { fix: "outbound" | "address"; until: number; checking?: boolean };
 }
 
 /** Stands in when an alias has no extractive deployment of its own (extractive-only views). */
@@ -296,13 +365,19 @@ export class ModelRegistry {
   /** Console connections: tenant -> alias -> deployment ids, tried before the server's own. */
   private readonly tenantAliases = new Map<string, Record<string, string[]>>();
   private readonly tenantDeploymentIds = new Map<string, string[]>();
+  /** Saved orders: tenant -> alias -> order. */
+  private readonly tenantOrders = new Map<string, Record<string, TenantOrder>>();
   /** Set on the view returned by forTenant(). */
   private readonly tenantId: string | null = null;
   /** Set on the view returned by extractiveOnly(). */
   private readonly builtinOnly: boolean = false;
+  /** Set on the view returned by callsWithin(). */
+  private readonly callLimit: PrivacyClass = "external";
   /** The registry itself (views share its state). */
   private readonly root: ModelRegistry;
   private readonly circuits = new Map<string, Circuit>();
+  /** Console connections' targets (TenantDeployment.target), by deployment id. */
+  private readonly targets = new Map<string, string>();
   /** Last probe token given out. */
   private probes = 0;
   private readonly inFlight = new Map<string, number>();
@@ -330,9 +405,9 @@ export class ModelRegistry {
       for (const id of ids) if (!this.deployments.has(id)) throw new Error(`alias ${alias} references unknown deployment ${id}`);
     }
     const e = file.embeddings;
-    this.embeddings = e ? new OpenAICompatibleEmbeddings({ id: e.id, baseUrl: e.baseUrl, model: e.model, apiKey: e.apiKey, batchSize: e.batchSize }) : null;
+    this.embeddings = e ? new OpenAICompatibleEmbeddings({ id: e.id, baseUrl: e.baseUrl, model: e.model, apiKey: e.apiKey, batchSize: e.batchSize, privateOverride: e.private }) : null;
     const r = file.rerank;
-    this.reranker = r ? new HttpReranker({ id: r.id, baseUrl: r.baseUrl, model: r.model, apiKey: r.apiKey }) : null;
+    this.reranker = r ? new HttpReranker({ id: r.id, baseUrl: r.baseUrl, model: r.model, apiKey: r.apiKey, privateOverride: r.private }) : null;
   }
 
   /** Register or replace a deployment programmatically (tests, plugins). */
@@ -358,12 +433,24 @@ export class ModelRegistry {
     return Object.create(this, { builtinOnly: { value: true } }) as ModelRegistry;
   }
 
+  /**
+   * This view, with calls that reach only models no less private than `limit`, checked at each call:
+   * an alias that falls back to `standard` meanwhile gets no further.
+   */
+  callsWithin(limit: PrivacyClass): ModelRegistry {
+    return Object.create(this, { callLimit: { value: limit } }) as ModelRegistry;
+  }
+
   /** Replace one tenant's console connections (in the order to try them). */
   setTenantDeployments(tenantId: string, list: TenantDeployment[]): void {
     for (const id of this.tenantDeploymentIds.get(tenantId) ?? []) this.deployments.delete(id);
     const aliases: Record<string, string[]> = Object.create(null) as Record<string, string[]>;
     for (const d of list) {
       if (this.file.deployments.some((x) => x.id === d.model.id)) throw new Error(`deployment id ${d.model.id} is taken`);
+      // A new address, model or key: its old failures (down, refused) no longer say anything.
+      const before = this.targets.get(d.model.id);
+      if (d.target !== undefined && before !== undefined && before !== d.target) this.circuits.delete(d.model.id);
+      if (d.target !== undefined) this.targets.set(d.model.id, d.target);
       this.deployments.set(d.model.id, d.model);
       for (const a of d.aliases) (aliases[a] ??= []).push(d.model.id);
     }
@@ -381,47 +468,331 @@ export class ModelRegistry {
     return [...this.tenantDeploymentIds.keys()];
   }
 
-  /** Deployment ids for the alias (the tenant's own first), or undefined when nobody defines it. */
+  /** Replace one tenant's saved orders, by alias (empty = the usual order everywhere). */
+  setTenantOrders(tenantId: string, orders: Record<string, TenantOrder>): void {
+    const own = Object.assign(Object.create(null) as Record<string, TenantOrder>, orders);
+    if (Object.keys(own).length) this.tenantOrders.set(tenantId, own);
+    else this.tenantOrders.delete(tenantId);
+  }
+
+  /** Tenants that currently have saved orders. */
+  tenantsWithOrders(): string[] {
+    return [...this.tenantOrders.keys()];
+  }
+
+  /**
+   * The alias's chain for this tenant, or undefined when nobody defines it. `private` keeps only
+   * models on this network or trusted for it (the others are `dropped`). A saved order that would
+   * leave no model able to answer now gives way to the usual chain (`orderIgnored`).
+   */
+  private chain(alias: string): Chain | undefined {
+    const base = this.baseChain(alias);
+    if (!base) return undefined;
+    const saved = this.savedOrder(alias);
+    if (!saved) return { ids: base.usual, unused: [], dropped: base.dropped, orderIgnored: false };
+    const r = this.applyOrder(base.usual, saved);
+    if (!this.keepsAnswering(base.usual, r.ids)) return { ids: base.usual, unused: [], dropped: base.dropped, orderIgnored: true };
+    return { ...r, dropped: base.dropped, orderIgnored: false };
+  }
+
+  /**
+   * The usual chain (no saved order). For `private`: the models it may not use left out, then those
+   * on this network first, trusted outside ones after them (a failover), the quotes-only mode last,
+   * each group in the usual order.
+   */
+  private baseChain(alias: string): { usual: string[]; dropped: string[] } | undefined {
+    const all = this.usualIds(alias);
+    if (!all) return undefined;
+    if (alias !== PRIVATE_ALIAS) return { usual: all, dropped: [] };
+    const dropped = all.filter((id) => this.classOf(id) === "external");
+    const group = (id: string) => (this.deployments.get(id)?.provider === "builtin" ? 2 : this.classOf(id) === "network" ? 0 : 1);
+    const kept = all.filter((id) => !dropped.includes(id));
+    return { usual: [0, 1, 2].flatMap((g) => kept.filter((id) => group(id) === g)), dropped };
+  }
+
+  /** Deployment ids for the alias, or undefined when nobody defines it. */
   private ids(alias: string): string[] | undefined {
+    return this.chain(alias)?.ids;
+  }
+
+  /** Deployment ids for the alias without a saved order: the tenant's own first, then the server's. */
+  private usualIds(alias: string): string[] | undefined {
     const mine = this.tenantId ? this.tenantAliases.get(this.tenantId) : undefined;
     const own = mine ? ownEntry(mine, alias) : undefined;
     const base = ownEntry(this.file.aliases, alias);
     return own ? [...own, ...(base ?? [])] : base;
   }
 
-  /** The deployments of these ids in order (only the built-in mode in an extractive-only view). */
-  private models(ids: string[]): ChatModel[] {
+  private savedOrder(alias: string): TenantOrder | undefined {
+    const orders = this.tenantId ? this.tenantOrders.get(this.tenantId) : undefined;
+    return orders ? orders[alias] : undefined;
+  }
+
+  /** Some deployment can answer now: a language model with what it needs (a key, an address this server may call). */
+  private canAnswer(ids: string[]): boolean {
+    return ids.some((id) => {
+      const d = this.deployments.get(id);
+      return !!d && d.provider !== "builtin" && d.available() && !this.cannotCall(d);
+    });
+  }
+
+  /**
+   * Whether `ids` still serve the alias: a model that can answer now, when the usual chain has one;
+   * otherwise anything at all (the quotes-only mode counts only when the usual chain is quotes-only).
+   */
+  private keepsAnswering(usual: string[], ids: string[]): boolean {
+    return this.canAnswer(usual) ? this.canAnswer(ids) : ids.length > 0 || usual.length === 0;
+  }
+
+  /**
+   * The usual chain with a saved order applied: the saved ids first, the others in their usual
+   * order, the quotes-only mode last. Left-out server deployments are dropped; unknown ids are ignored.
+   */
+  private applyOrder(usual: string[], saved: TenantOrder): { ids: string[]; unused: string[] } {
+    const connected = new Set(this.tenantId ? (this.tenantDeploymentIds.get(this.tenantId) ?? []) : []);
+    const builtin = (id: string) => this.deployments.get(id)?.provider === "builtin";
+    const unused = usual.filter((id) => saved.unused.includes(id) && !builtin(id) && !connected.has(id));
+    const models = usual.filter((id) => !builtin(id) && !unused.includes(id));
+    const first = [...new Set(saved.order)].filter((id) => models.includes(id));
+    return { ids: [...first, ...models.filter((id) => !first.includes(id)), ...usual.filter(builtin)], unused };
+  }
+
+  /**
+   * Why a saved order cannot apply to the alias for this tenant, or null: the alias is unknown, or
+   * no model able to answer now would be left (see keepsAnswering).
+   */
+  orderProblem(alias: string, saved: TenantOrder): "unknown_alias" | "no_model_left" | null {
+    const base = this.baseChain(alias);
+    if (!base) return "unknown_alias";
+    return this.keepsAnswering(base.usual, this.applyOrder(base.usual, saved).ids) ? null : "no_model_left";
+  }
+
+  /** The deployments of these ids in order (only the built-in mode in an extractive-only view, unless `full`). */
+  private models(ids: string[], full = false): ChatModel[] {
     const all = ids.map((id) => this.deployments.get(id)).filter((d): d is ChatModel => d !== undefined);
-    if (!this.builtinOnly) return all;
+    if (!this.builtinOnly || full) return all;
     const builtin = all.filter((d) => d.provider === "builtin");
     return builtin.length ? builtin : [FALLBACK_EXTRACTIVE];
   }
 
-  /** Like ids(), falling back to the standard alias for an unknown one. */
-  private resolve(alias: string): string[] {
-    return this.ids(alias) ?? this.ids("standard") ?? [];
+  /**
+   * The deployments that may serve the alias, in order. An unknown alias falls back to `standard`,
+   * except `private`: without models of its own it can call, it is the quotes-only mode (fail closed).
+   */
+  private serve(alias: string, full = false): ChatModel[] {
+    const own = this.ids(alias);
+    // Another alias that nobody defines, or with nothing that can be called, answers with `standard`.
+    if (alias !== PRIVATE_ALIAS) return this.models(own && !this.noneCallable(own) ? own : (this.ids("standard") ?? own ?? []), full);
+    // Private: quotes only when none of its models can be called (never another alias's models).
+    const list = this.models(own ?? [], full);
+    return list.length && !this.noneCallable(own ?? []) ? list : [this.quotesOnly()];
+  }
+
+  /** The configured quotes-only deployment, or the built-in one. */
+  private quotesOnly(): ChatModel {
+    for (const d of this.deployments.values()) if (d.provider === "builtin") return d;
+    return FALLBACK_EXTRACTIVE;
   }
 
   hasAlias(alias: string): boolean {
     return this.ids(alias) !== undefined;
   }
 
+  /** How private a deployment is (models/location.ts); an unknown id counts as outside. */
+  private classOf(id: string): PrivacyClass {
+    const d = this.deployments.get(id);
+    return d ? privacyClass(d) : "external";
+  }
+
+  /** The models a call on the alias may reach (those that can answer), also in an extractive-only view. */
+  private reachable(alias: string): ChatModel[] {
+    // Those refused by name that a call tries again (recheck) count too.
+    const again = this.retriable(alias);
+    return [...again, ...this.serve(alias, true).filter((d) => !again.includes(d))].filter((d) => d.available());
+  }
+
+  /**
+   * Why no call reaches the deployment, or null: the address guard refuses its address, or refused
+   * the addresses its name resolved to on its last call (until a call is not refused or its target changes).
+   */
+  private cannotCall(d: ChatModel | undefined): "outbound" | "address" | null {
+    if (!d) return null;
+    return d.refusedAddress ?? this.root.circuits.get(d.id)?.blocked?.fix ?? null;
+  }
+
+  /**
+   * The alias's models the guard refused by name, while nothing else of the alias can be called: no
+   * call would reach them otherwise, so calls try them again (recheck).
+   */
+  private retriable(alias: string): ChatModel[] {
+    const own = this.ids(alias) ?? [];
+    if (!this.noneCallable(own)) return [];
+    return this.models(own, true).filter((d) => !d.refusedAddress && !!this.root.circuits.get(d.id)?.blocked);
+  }
+
+  /** One of them to try first: its cool-down over, and no other call trying it. */
+  private recheck(alias: string): ChatModel | null {
+    // An extractive-only view calls no language model.
+    if (this.builtinOnly) return null;
+    const ready = (d: ChatModel) => {
+      const b = this.root.circuits.get(d.id)?.blocked;
+      return !!b && !b.checking && Date.now() >= b.until;
+    };
+    return this.retriable(alias).find(ready) ?? null;
+  }
+
+  /** True when the ids hold deployments and none of them can be called (the quotes-only mode can). */
+  private noneCallable(ids: string[]): boolean {
+    const list = ids.map((id) => this.deployments.get(id)).filter((d): d is ChatModel => d !== undefined);
+    return list.length > 0 && list.every((d) => this.cannotCall(d));
+  }
+
+  /** True while calls skip the deployment: it failed several times in a row (circuit open, or being probed). */
+  private paused(id: string): boolean {
+    const threshold = this.opts.circuit?.failures ?? 0;
+    const c = this.root.circuits.get(id);
+    return threshold > 0 && !!c && c.failures >= threshold && (c.probe !== 0 || Date.now() < c.openUntil);
+  }
+
+  /**
+   * True from the failure that opens its circuit (the first one without a circuit) until a call to it
+   * succeeds, the cool-down aside.
+   */
+  private down(id: string): boolean {
+    const c = this.root.circuits.get(id);
+    return !!c && c.failures >= Math.max(this.opts.circuit?.failures ?? 0, 1);
+  }
+
+  /** The language models of these ids that answer now: with what they need, and not down. */
+  private answering(ids: string[]): ChatModel[] {
+    return this.models(ids, true).filter((d) => d.provider !== "builtin" && d.available() && !this.cannotCall(d) && !this.down(d.id));
+  }
+
+  /**
+   * How far the data of the alias's assistants may go. Only `private` keeps it in: as far as the model
+   * that answers it first (on this network; a trusted outside one only when it comes first, as a
+   * failover once no model on this network can answer). Other aliases promise nothing: external.
+   */
+  dataLimit(alias: string): PrivacyClass {
+    if (alias !== PRIVATE_ALIAS) return "external";
+    const first = this.reachable(alias).find((d) => !this.paused(d.id) && !this.cannotCall(d));
+    return first ? privacyClass(first) : "network";
+  }
+
+  /**
+   * True when a call on `alias` cannot reach a model less private than `limit` (paused models count: they
+   * answer again after the cool-down). `private` holds only models allowed for private data: a call kept
+   * within `limit` (callsWithin) uses those of them within it, so one that can answer is enough.
+   */
+  canCarry(alias: string, limit: PrivacyClass): boolean {
+    const list = this.reachable(alias);
+    if (alias === PRIVATE_ALIAS) return list.some((d) => d.provider !== "builtin" && !this.cannotCall(d) && atMost(privacyClass(d), limit));
+    return atMost(worstClass(list.map((d) => privacyClass(d))), limit);
+  }
+
+  /** True when a helper call on `helper` may carry the data of `alias`'s assistants (models/location.ts). */
+  atLeastAsPrivate(helper: string, alias: string): boolean {
+    return helper === alias || this.canCarry(helper, this.dataLimit(alias));
+  }
+
+  /**
+   * Search models for an assistant on this alias: for `private`, embeddings and rerankers less private
+   * than its first model are left out (keyword search only, no reranking).
+   */
+  searchFor(alias: string): ModelRegistry {
+    return this.searchWithin(this.dataLimit(alias));
+  }
+
+  /** Search models that may get what a model of class `limit` gets. */
+  searchWithin(limit: PrivacyClass): ModelRegistry {
+    const drop = (m: Placed | null) => m !== null && !atMost(privacyClass({ baseUrl: m.baseUrl, privateOverride: m.privateOverride }), limit);
+    const props: PropertyDescriptorMap = {};
+    if (drop(this.embeddings)) props.embeddings = { value: null };
+    if (drop(this.reranker)) props.reranker = { value: null };
+    return Object.keys(props).length ? (Object.create(this, props) as ModelRegistry) : this;
+  }
+
+  /** What the console should know about these aliases for this tenant. */
+  aliasProblems(aliases: Iterable<string>): (ModelAliasProblem & { alias: string })[] {
+    const out: (ModelAliasProblem & { alias: string })[] = [];
+    for (const alias of new Set(aliases)) {
+      const c = this.chain(alias);
+      if (!c) {
+        // `private` answers with quotes only; any other alias with the `standard` models.
+        out.push({ alias, code: alias === PRIVATE_ALIAS ? "private_alias_missing" : "alias_missing" });
+        continue;
+      }
+      // One this server may not call: that is the fix, whatever else it would need.
+      const cut = [...c.ids, ...c.dropped].filter((id) => this.cannotCall(this.deployments.get(id)));
+      for (const id of c.dropped) if (!cut.includes(id)) out.push({ alias, code: "private_model_dropped", deployment: id });
+      for (const id of cut) out.push({ alias, code: "model_unreachable", deployment: id, fix: this.cannotCall(this.deployments.get(id))! });
+      // Another alias with nothing that can be called: its assistants get `standard` (see serve).
+      if (alias !== PRIVATE_ALIAS && alias !== "standard" && this.noneCallable(c.ids)) out.push({ alias, code: "alias_missing" });
+      if (c.orderIgnored) out.push({ alias, code: "model_order_ignored" });
+      if (alias !== PRIVATE_ALIAS) continue;
+      const answering = this.answering(c.ids);
+      // No model of its own can answer: quotes only.
+      if (!this.canAnswer(c.ids)) out.push({ alias, code: "private_alias_missing" });
+      // Only trusted outside models answer now (none on this network, or those down): the data leaves this network.
+      else if (answering.length && !answering.some((d) => privacyClass(d) === "network")) out.push({ alias, code: "private_outside_only" });
+      // A saved order puts a trusted outside model before those on this network.
+      else if (answering.length && privacyClass(answering[0]!) !== "network") out.push({ alias, code: "private_outside_first" });
+    }
+    return out;
+  }
+
+  /** Every alias defined for this view: the server's and this tenant's connections'. */
+  aliasNames(): string[] {
+    const own = (this.tenantId && this.tenantAliases.get(this.tenantId)) || {};
+    return [...new Set([...Object.keys(this.file.aliases), ...Object.keys(own)])];
+  }
+
   describe(): ModelAliasInfo[] {
     const own = (this.tenantId && this.tenantAliases.get(this.tenantId)) || {};
     const ownIds = new Set(Object.values(own).flat());
-    const names = [...new Set([...Object.keys(this.file.aliases), ...Object.keys(own)])];
-    return names.map((alias) => ({
-      alias,
-      deployments: (this.ids(alias) ?? []).map((id) => {
-        const d = this.deployments.get(id)!;
-        return { id, provider: d.provider, model: d.model, available: d.available(), vision: d.vision === true, ...(ownIds.has(id) ? { connected: true } : {}) };
-      }),
-    }));
+    const names = this.aliasNames();
+    const info = (id: string) => {
+      const d = this.deployments.get(id)!;
+      const cls = privacyClass(d);
+      return {
+        id,
+        provider: d.provider,
+        model: d.model,
+        available: d.available(),
+        vision: d.vision === true,
+        ...(ownIds.has(id) ? { connected: true } : {}),
+        location: dataLocation(d),
+        ...(cls === "trusted" ? { trustedPrivate: true } : {}),
+      };
+    };
+    const search = (m: (Placed & { id: string; model: string }) | null, limit: PrivacyClass): SearchModelInfo | null => {
+      if (!m) return null;
+      const p = { baseUrl: m.baseUrl, privateOverride: m.privateOverride };
+      return { id: m.id, model: m.model, location: dataLocation(p), ...(privacyClass(p) === "trusted" ? { trustedPrivate: true } : {}), used: atMost(privacyClass(p), limit) };
+    };
+    return names.map((alias) => {
+      const c = this.chain(alias) ?? { ids: [], unused: [], dropped: [], orderIgnored: false };
+      const limit = this.dataLimit(alias);
+      const problems = this.aliasProblems([alias]).map(({ alias: _, ...p }) => p);
+      return {
+        alias,
+        deployments: c.ids.map(info),
+        ...(this.savedOrder(alias) ? { unused: c.unused.map(info), ordered: true } : {}),
+        ...(c.dropped.length ? { dropped: c.dropped.map(info) } : {}),
+        ...(problems.length ? { problems } : {}),
+        search: { embeddings: search(this.embeddings, limit), reranker: search(this.reranker, limit) },
+      };
+    });
+  }
+
+  /** A deployment by id (console connections included), for reports. */
+  deployment(id: string): ChatModel | null {
+    return this.deployments.get(id) ?? null;
   }
 
   /** The deployment that would serve the alias first, or null. */
   firstAvailable(alias: string): ChatModel | null {
-    return this.models(this.resolve(alias)).find((d) => d.available()) ?? null;
+    return this.serve(alias).find((d) => d.available() && !this.cannotCall(d)) ?? null;
   }
 
   /** True when the alias is served by a real language model (not the offline quoting mode). */
@@ -441,8 +812,8 @@ export class ModelRegistry {
    */
   contextTokens(alias: string): number | null {
     let min: number | null = null;
-    for (const d of this.models(this.resolve(alias))) {
-      if (!d.available() || d.provider === "builtin" || !d.contextTokens) continue;
+    for (const d of this.serve(alias)) {
+      if (!d.available() || d.provider === "builtin" || !d.contextTokens || this.cannotCall(d)) continue;
       min = min === null ? d.contextTokens : Math.min(min, d.contextTokens);
     }
     return min;
@@ -460,15 +831,16 @@ export class ModelRegistry {
     const signal = AbortSignal.any([AbortSignal.timeout(p.timeoutMs ?? DEFAULT_HELPER_TIMEOUTS.handoffSummaryMs), ...(p.signal ? [p.signal] : [])]);
     let text = "";
     try {
-      for await (const { chunk } of this.stream(alias, {
+      for await (const { deploymentId, chunk } of this.stream(alias, {
         system: p.system,
         messages: [{ role: "user", content: p.prompt }],
         question: p.prompt,
         sources: [],
         maxOutputTokens: p.maxOutputTokens ?? 400,
         signal,
-      }, { languageOnly: true })) {
+      }, { languageOnly: true, helper: true })) {
         if (chunk.type === "text") text += chunk.text;
+        else if (chunk.type === "usage") this.opts.onHelperUsage?.(deploymentId, chunk.inputTokens, chunk.outputTokens);
       }
       return text.trim() || null;
     } catch {
@@ -492,10 +864,16 @@ export class ModelRegistry {
     return c.probe;
   }
 
+  /** The address guard refused a call to it: tried again after the cool-down (see recheck). */
+  private noteBlocked(id: string, fix: "outbound" | "address"): void {
+    const c = this.circuits.get(id) ?? { failures: 0, openUntil: 0, probe: 0 };
+    c.blocked = { fix, until: Date.now() + (this.opts.circuit?.cooldownMs ?? 30_000) };
+    this.circuits.set(id, c);
+  }
+
   /** Record how a call went; only the probing call itself ends the probe. */
   private settle(id: string, outcome: "ok" | "failed" | "unknown", probe: number): void {
     const threshold = this.opts.circuit?.failures ?? 0;
-    if (!threshold) return;
     if (outcome === "ok") {
       this.circuits.delete(id);
       return;
@@ -510,7 +888,8 @@ export class ModelRegistry {
     const next = c ?? { failures: 0, openUntil: 0, probe: 0 };
     if (wasProbe) next.probe = 0;
     next.failures++;
-    if (next.failures >= threshold) {
+    // Without a circuit, failures are only counted (see down).
+    if (threshold && next.failures >= threshold) {
       next.openUntil = Date.now() + (this.opts.circuit?.cooldownMs ?? 30_000);
       if (next.failures === threshold || wasProbe) this.opts.onCircuitOpen?.(id, next.failures);
     }
@@ -524,10 +903,13 @@ export class ModelRegistry {
    * Deployments that failed several times in a row, or are at their
    * concurrency cap, are skipped.
    */
-  async *stream(alias: string, req: ChatRequest, opts: { languageOnly?: boolean } = {}): AsyncGenerator<RoutedChunk> {
-    const ids = this.ids(alias) ?? this.ids("standard");
-    if (!ids) throw new ModelError(`unknown model alias ${alias}`, false);
-    const candidates = this.models(ids).filter((d) => d.available() && !(opts.languageOnly && d.provider === "builtin"));
+  async *stream(alias: string, req: ChatRequest, opts: { languageOnly?: boolean; helper?: boolean } = {}): AsyncGenerator<RoutedChunk> {
+    if (alias !== PRIVATE_ALIAS && !this.hasAlias(alias) && !this.hasAlias("standard")) throw new ModelError(`unknown model alias ${alias}`, false);
+    // A model refused by name is tried again first, the usual ones after it; none beyond this view's limit.
+    const again = this.recheck(alias);
+    const candidates = [...(again ? [again] : []), ...this.serve(alias).filter((d) => d !== again)].filter(
+      (d) => d.available() && !(opts.languageOnly && d.provider === "builtin") && atMost(privacyClass(d), this.callLimit),
+    );
     if (candidates.length === 0) throw new ModelError(`no available deployment for alias ${alias}`, false);
     const root = this.root;
     let lastErr: ModelError | null = null;
@@ -536,6 +918,8 @@ export class ModelRegistry {
       const probe = root.admit(d.id);
       if (probe === null) continue;
       tried++;
+      const recheck = d === again ? root.circuits.get(d.id)?.blocked : undefined;
+      if (recheck) recheck.checking = true;
       root.inFlight.set(d.id, (root.inFlight.get(d.id) ?? 0) + 1);
       let emitted = false;
       /** How this call went for the circuit: decided once, at the first token or the failure. */
@@ -583,12 +967,17 @@ export class ModelRegistry {
         const me = err instanceof ModelError ? err : new ModelError((err as Error)?.message ?? String(err), !emitted);
         // A request the provider rejected (4xx) says nothing about the deployment's health.
         settle(me.retryable ? "failed" : "unknown");
+        // Refused by the guard: why. Otherwise the call got past it, so a refusal noted before is over.
+        const refusal = blockedBy(err);
+        if (refusal) root.noteBlocked(d.id, refusal.always ? "address" : "outbound");
+        else delete root.circuits.get(d.id)?.blocked;
         if (emitted || !me.retryable) throw me;
         lastErr = me;
-        this.opts.onFailover?.(d.id, me);
+        this.opts.onFailover?.(d.id, me, opts.helper === true);
       } finally {
         // Also runs when the consumer stops iterating early.
         settle("unknown");
+        if (recheck) recheck.checking = false;
         const n = (root.inFlight.get(d.id) ?? 1) - 1;
         if (n > 0) root.inFlight.set(d.id, n);
         else root.inFlight.delete(d.id);
@@ -625,6 +1014,8 @@ function buildDeployment(d: ModelsFile["deployments"][number]): ChatModel {
         serverFallback: d.serverFallback ?? true,
         timeoutMs: d.timeoutMs,
         firstTokenTimeoutMs: d.firstTokenTimeoutMs,
+        stallTimeoutMs: d.stallTimeoutMs,
+        privateOverride: d.private,
       });
     case "openai-compatible":
       return new OpenAICompatibleChat({
@@ -637,6 +1028,8 @@ function buildDeployment(d: ModelsFile["deployments"][number]): ChatModel {
         contextTokens: d.contextTokens,
         ...(d.timeoutMs ? { timeoutMs: d.timeoutMs } : {}),
         firstTokenTimeoutMs: d.firstTokenTimeoutMs,
+        stallTimeoutMs: d.stallTimeoutMs,
+        privateOverride: d.private,
       });
     case "builtin-extractive":
       return new ExtractiveChat(d.id);

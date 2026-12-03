@@ -5,7 +5,26 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { build } from "esbuild";
 
 const pkg = JSON.parse(await readFile(new URL("./package.json", import.meta.url), "utf8"));
-const common = { bundle: true, minify: true, format: "iife", target: ["es2020", "chrome90", "firefox90", "safari15"], legalComments: "none", write: false };
+
+// CSS in /* css */ template literals ships without comments and line breaks (the source keeps them).
+// A break is dropped next to { } ; , where CSS never needs it, else it becomes a space.
+const compactCss = (css) =>
+  css
+    .replace(/\/\*[\s\S]*?\*\//g, "\n")
+    .replace(/\s*\n\s*/g, (m, i, s) => (/[{};,]/.test(s[i - 1] ?? "") || /[{}]/.test(s[i + m.length] ?? "") ? "" : " "))
+    .trim();
+const css = {
+  name: "compact-css",
+  setup(b) {
+    b.onLoad({ filter: /[\\/]src[\\/].*\.ts$/ }, async ({ path }) => {
+      const src = await readFile(path, "utf8");
+      if (!src.includes("/* css */ `")) return undefined;
+      // Plain ${name} values are kept as they are; templates with other ${} or escapes are left whole.
+      return { contents: src.replace(/\/\* css \*\/ `((?:[^`$\\]|\$\{\w+\})*)`/g, (_, t) => "`" + compactCss(t) + "`"), loader: "ts" };
+    });
+  },
+};
+const common = { bundle: true, minify: true, format: "iife", target: ["es2020", "chrome90", "firefox90", "safari15"], legalComments: "none", write: false, plugins: [css] };
 
 await rm("dist", { recursive: true, force: true });
 await mkdir("dist", { recursive: true });
@@ -27,6 +46,9 @@ await writeFile("dist/loader.js", loader.outputFiles[0].contents);
 // The Markdown renderer as a module, so the admin console shows answers the way the widget does.
 const markdown = await build({ ...common, format: "esm", entryPoints: ["src/markdown.ts"] });
 await writeFile("dist/markdown.js", markdown.outputFiles[0].contents);
+// The built-in icons and the text colour on the accent, so the console's preview draws the button as the widget does.
+const look = await build({ ...common, format: "esm", entryPoints: ["src/shared.ts"] });
+await writeFile("dist/look.js", look.outputFiles[0].contents);
 await writeFile("dist/manifest.json", JSON.stringify({ version: pkg.version, loader: "loader.js", app: appFile }, null, 2));
 
 // Type declarations for sites written in TypeScript: served as /widget/embed-assistant.d.ts.
@@ -98,6 +120,15 @@ ${PUBLIC.map(pick).join("\n").replace(/^(?=.)/gm, "  ")}
 `,
 );
 
+// ASCII only: a CDN may serve the chunks without a charset on a page in another encoding (write \u escapes in regexes).
+for (const [name, out] of [["loader.js", loader], [appFile, app], ["markdown.js", markdown], ["look.js", look]]) {
+  const at = out.outputFiles[0].text.search(/[\u0080-￿]/);
+  if (at >= 0) {
+    console.error(`widget: ${name} has a non-ASCII character at ${at}: ${JSON.stringify(out.outputFiles[0].text.slice(at - 30, at + 10))}`);
+    process.exit(1);
+  }
+}
+
 const kb = (b) => `${(b.length / 1024).toFixed(1)} KB`;
 console.log(`widget ${pkg.version}: loader.js ${kb(loader.outputFiles[0].contents)}, ${appFile} ${kb(appCode)}`);
 
@@ -107,13 +138,29 @@ console.log(`widget ${pkg.version}: loader.js ${kb(loader.outputFiles[0].content
 // fallbacks and the loader resolves the theme before the chat UI exists (preset, host brand colour with one probe,
 // contrast fix, stacking, offsets, focus halo). The rest is hardening for hostile pages: constructed stylesheets
 // (no inline <style>, so a strict CSP works), DOM-clobbering checks, the command queue, launcher texts in 8 languages.
-// App 160 KB (was 150, measured 152.6 in 1.0.41): lazy-loaded on hover or open; the chat UI gained text feedback,
-// meta lines, start-screen sections, the header menu and new texts in 8 languages.
-const BUDGET = { loader: 18 * 1024, loaderGzip: 7.5 * 1024, app: 160 * 1024 };
+// 18.3 / 7.6 KB in 1.0.42 (measured 18,714 / 7,708 B): one language order shared with the chat UI, the warning for a second
+// tag, and starting the chat UI on the next page while a request for a person is open (its unread badge). The system
+// font stack (one constant for every preset) is paid for by shipping the launcher CSS compact as well.
+// App 189.2 KB (was 164; measured 159.9 before and 189.1 after the 1.0.42 fixes): lazy-loaded on hover or open. The 1.0.42
+// fixes add following an answer again after a reload, the queue for a question asked meanwhile, upload reasons, the
+// unread badge, handoff notices kept across reloads, the fixed AI tag, and 17 texts in 8 languages (non-ASCII is written
+// as \u escapes, so Chinese and Japanese texts take 6 bytes a character). Shipping the CSS compact (compactCss) saves 2.1 KB; three texts no code used were removed.
+// The last 0.2 KB: page tools taken over by another page once the one that asked is gone (Web Locks), refused users
+// kept apart, and the short wait for identify() on pages that kept a signed-in user's state.
+// 190.2 KB (measured 190.0): shared computers and several tabs. identify() during a session request, one wait shared
+// by every caller, nothing kept loaded before the visitor is known, page tools started once across tabs and pages in
+// the back/forward cache, and the unread badge after a network error.
+// 190.5 KB (measured 195,069 B, 516 B more): one record per run and per page tool call, kept forward only and swept
+// after an hour (tabs writing at once undid each other's), the same user identified again keeps the chat, pages in
+// the back/forward cache wait for their own tools and stop waiting for a run's lock (a question being sent goes on),
+// and a refused lock counts as none (the page that asked runs its tools). The AI tag as plain text, under the name and in the
+// line under every message, fits in the same room.
+const BUDGET = { loader: 18.3 * 1024, loaderGzip: 7.6 * 1024, app: 190.5 * 1024 };
 const loaderGzip = gzipSync(loader.outputFiles[0].contents).length;
 if (loader.outputFiles[0].contents.length > BUDGET.loader || loaderGzip > BUDGET.loaderGzip || appCode.length > BUDGET.app) {
+  const limit = (n) => `${(n / 1024).toFixed(1)} KB`;
   console.error(
-    `widget bundle over budget (loader ${kb(loader.outputFiles[0].contents)} / 18 KB, gzip ${(loaderGzip / 1024).toFixed(1)} KB / 7.5 KB, app ${kb(appCode)} / 160 KB)`,
+    `widget bundle over budget (loader ${kb(loader.outputFiles[0].contents)} / ${limit(BUDGET.loader)}, gzip ${(loaderGzip / 1024).toFixed(1)} KB / ${limit(BUDGET.loaderGzip)}, app ${kb(appCode)} / ${limit(BUDGET.app)})`,
   );
   process.exit(1);
 }

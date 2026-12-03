@@ -6,6 +6,7 @@
  */
 import type { Playbook, PlaybookInput } from "@embed-assistant/protocol";
 import type { Sql } from "../db/pool.js";
+import { detachFromAssistants, inTransaction } from "../db/store.js";
 import { newId } from "../lib/ids.js";
 import { iso } from "../lib/time.js";
 import type { ToolDef } from "../models/types.js";
@@ -63,13 +64,13 @@ export async function updatePlaybook(sql: Sql, tenantId: string, id: string, p: 
   return r ?? null;
 }
 
-/** Deletes it and detaches it from assistants. */
-export async function deletePlaybook(sql: Sql, tenantId: string, id: string): Promise<boolean> {
-  return sql.begin(async (tx) => {
-    const rows = await tx`DELETE FROM playbooks WHERE tenant_id = ${tenantId} AND id = ${id} RETURNING id`;
-    if (rows.length) await tx`UPDATE assistants SET playbook_ids = array_remove(playbook_ids, ${id}) WHERE tenant_id = ${tenantId}`;
-    return rows.length > 0;
-  }) as Promise<boolean>;
+/** Deletes it and takes it off the assistants that use it (a new version of each, by `by`). */
+export async function deletePlaybook(sql: Sql, tenantId: string, id: string, by: string | null = null): Promise<boolean> {
+  return inTransaction(sql, async (tx) => {
+    const [gone] = await tx<{ name: string }[]>`DELETE FROM playbooks WHERE tenant_id = ${tenantId} AND id = ${id} RETURNING name`;
+    if (gone) await detachFromAssistants(tx, tenantId, "playbook_ids", id, { by, note: `Removed with the deleted playbook "${gone.name}"` });
+    return !!gone;
+  });
 }
 
 export function playbookToolDef(playbooks: Pick<PlaybookRow, "name">[]): ToolDef {

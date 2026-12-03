@@ -10,6 +10,7 @@ import { getAssistant } from "../../db/store.js";
 import { retrieve } from "../../knowledge/retrieve.js";
 import { notFound } from "../../lib/errors.js";
 import { redactPii } from "../../lib/pii.js";
+import { forModel } from "../../runs/visitorText.js";
 import { param, route } from "../define.js";
 import type { AppEnv, Services } from "../env.js";
 
@@ -109,7 +110,15 @@ export function helpRoutes(app: Hono<AppEnv>, s: Services): void {
       if (!ids.length) return c.json({ items: [], nextCursor: null });
 
       if (query.q) {
-        const passages = await retrieve(sql, s.models, s.log, { tenantId: sc.tenantId, sourceIds: ids, access: sc.access, query: query.q, limit: Math.min(query.limit, 20) });
+        // Search models only as private as the assistant's own; they get the masked text.
+        const passages = await retrieve(sql, s.models.forTenant(sc.tenantId).searchFor(sc.assistant.model_alias), s.log, {
+          tenantId: sc.tenantId,
+          sourceIds: ids,
+          access: sc.access,
+          query: query.q,
+          modelQuery: forModel(sc.assistant, query.q),
+          limit: Math.min(query.limit, 20),
+        });
         const best = new Map<string, (typeof passages)[number]>();
         for (const p of passages) if (!best.has(p.documentId)) best.set(p.documentId, p);
         const docs = best.size

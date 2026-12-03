@@ -1,9 +1,9 @@
 import { allowed } from "../lib/auth.js";
-import { LANG, tx } from "../lib/i18n.js";
-import { api, confirmAction, errorText, field, fmtDate, h, lines, modal, notice, showError } from "../lib/ui.js";
+import { LANG, plural, tx } from "../lib/i18n.js";
+import { api, busy, busySubmit, confirmAction, errorNotice, errorText, field, fmtDate, fmtDuration, fmtNumber, guardUnsaved, h, headRow, lines, modal, notice, safely, showError } from "../lib/ui.js";
 import { route } from "../lib/nav.js";
 import { GUARDRAIL_LABELS } from "./insights.js";
-import { quickStart } from "./quickstart.js";
+import { isStandardText, quickStart, shownText, STANDARD_TEXTS, standardShown } from "./quickstart.js";
 
 export async function assistants(main) {
   const [list, sources, models, actionList, mcpList, playbookList] = await Promise.all([
@@ -15,21 +15,25 @@ export async function assistants(main) {
     api("GET", "/playbooks").then((r) => r.items),
   ]);
   const edit = (a) => assistantForm(a, sources, models, actionList, mcpList, () => route(), playbookList);
+  // Read-only roles see the settings but get no buttons that would be refused.
+  const canWrite = allowed("config:write");
   main.append(
-    h(
-      "div",
-      { class: "row", style: "margin-bottom:12px" },
-      h("button", { class: "btn primary", onclick: () => edit(null), text: tx("New assistant") }),
-      h("button", { class: "btn", onclick: () => quickStart(), text: tx("Quick setup") }),
-    ),
+    canWrite
+      ? h(
+          "div",
+          { class: "row", style: "margin-bottom:12px" },
+          h("button", { class: "btn primary", type: "button", onclick: () => edit(null), text: tx("New assistant") }),
+          h("button", { class: "btn", type: "button", onclick: safely(quickStart), text: tx("Quick setup") }),
+        )
+      : "",
     h(
       "div",
       { class: "card" },
       list.length
         ? h(
             "table",
-            {},
-            h("thead", {}, h("tr", {}, [tx("Name"), tx("Model"), tx("Knowledge sources"), tx("Mode"), tx("Updated"), ""].map((t) => h("th", { text: t })))),
+            { class: "stacked" },
+            headRow([tx("Name"), tx("Model"), tx("Knowledge sources"), tx("Mode"), tx("Updated"), ""]),
             h(
               "tbody",
               {},
@@ -37,25 +41,34 @@ export async function assistants(main) {
                 h(
                   "tr",
                   {},
-                  h("td", {}, h("strong", { text: a.name }), h("div", { class: "muted small", title: a.id, text: `v${a.version}` })),
-                  h("td", {}, h("code", { text: a.modelAlias })),
-                  h("td", { text: a.sourceIds.map((id) => sources.find((s) => s.id === id)?.name ?? id).join(", ") || "—" }),
-                  h("td", { text: a.groundedOnly ? tx("Sources only") : tx("Sources + general") }),
-                  h("td", { class: "small", text: fmtDate(a.updatedAt) }),
+                  h("td", { "data-label": tx("Name") }, h("strong", { dir: "auto", text: a.name }), h("div", { class: "muted small", title: a.id, text: `v${a.version}` })),
+                  h("td", { "data-label": tx("Model") }, h("code", { text: a.modelAlias })),
+                  h("td", { "data-label": tx("Knowledge sources"), text: a.sourceIds.map((id) => sources.find((s) => s.id === id)?.name ?? id).join(", ") || "—" }),
+                  h("td", { "data-label": tx("Mode"), text: a.groundedOnly ? tx("Sources only") : tx("Sources + general") }),
+                  h("td", { class: "small", "data-label": tx("Updated"), text: fmtDate(a.updatedAt) }),
                   h(
                     "td",
                     { class: "row" },
-                    h("button", { class: "btn", onclick: () => edit(a), text: tx("Edit") }),
-                    h("button", { class: "btn", onclick: () => versionHistory(a, { sources, actionList, mcpList, playbookList }), text: tx("History") }),
-                    h("button", {
-                      class: "btn danger",
-                      text: tx("Delete"),
-                      onclick: async () => {
-                        if (!(await confirmAction(tx("Delete assistant \"{0}\" and its widgets?", a.name), tx("Delete")))) return;
-                        await api("DELETE", `/assistants/${a.id}`);
-                        route();
-                      },
-                    }),
+                    h("button", { class: "btn", type: "button", onclick: () => edit(a), text: canWrite ? tx("Edit") : tx("View") }),
+                    h("button", { class: "btn", type: "button", onclick: () => versionHistory(a, { sources, actionList, mcpList, playbookList }), text: tx("History") }),
+                    canWrite
+                      ? h("button", {
+                          class: "btn danger",
+                          type: "button",
+                          text: tx("Delete"),
+                          onclick: (e) =>
+                            busy(e.currentTarget, async () => {
+                              const question = tx("Delete assistant \"{0}\"? Its widgets (the chat disappears from every site that uses them), all their conversations, its quality tests and its version history are deleted too. This cannot be undone.", a.name);
+                              if (!(await confirmAction(question, tx("Delete")))) return;
+                              try {
+                                await api("DELETE", `/assistants/${a.id}`);
+                                route();
+                              } catch (err) {
+                                showError(errorText(err));
+                              }
+                            }),
+                        })
+                      : null,
                   ),
                 ),
               ),
@@ -67,14 +80,17 @@ export async function assistants(main) {
 }
 
 function assistantForm(a, sources, models, actionList, mcpList, done, playbookList = []) {
+  const canWrite = allowed("config:write");
+  // The limits are the API's, so a too long text is caught here, next to its field.
   const f = {
-    name: h("input", { value: a?.name ?? "", required: true, maxlength: 100 }),
-    instructions: h("textarea", { value: a?.instructions ?? "", rows: 6, placeholder: tx("Tone, scope, what to do when unsure…") }),
+    name: h("input", { value: a?.name ?? "", required: true, maxlength: 100, dir: "auto" }),
+    instructions: h("textarea", { value: a?.instructions ?? "", rows: 6, maxlength: 20000, placeholder: tx("Tone, scope, what to do when unsure…") }),
     modelAlias: h("select", {}, models.map((m) => h("option", { value: m.alias, text: m.alias }))),
-    greeting: h("input", { value: a?.greeting ?? tx("Hi! How can I help you today?") }),
-    suggestions: h("textarea", { value: (a?.suggestions ?? []).join("\n"), rows: 3 }),
-    placeholder: h("input", { value: a?.placeholder ?? "" }),
-    disclaimer: h("input", { value: a?.disclaimer ?? "" }),
+    greeting: h("input", { value: a?.greeting ?? tx("Hi! How can I help you today?"), maxlength: 500, dir: "auto" }),
+    suggestions: h("textarea", { value: (a?.suggestions ?? []).join("\n"), rows: 3, dir: "auto" }),
+    placeholder: h("input", { value: a?.placeholder ?? "", maxlength: 120, dir: "auto" }),
+    // New assistants say that visitors talk to an automated assistant (AI Act art. 50); editable.
+    disclaimer: h("input", { value: a ? (a.disclaimer ?? "") : tx("You are talking to an automated assistant. It can make mistakes: check important information."), maxlength: 300, dir: "auto" }),
     groundedOnly: h("input", { type: "checkbox", checked: a ? a.groundedOnly : true }),
     followUps: h("input", { type: "checkbox", checked: a ? a.followUps : true }),
     queryRewrite: h("input", { type: "checkbox", checked: a ? a.queryRewrite : true }),
@@ -83,22 +99,35 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
     redactPii: h("input", { type: "checkbox", checked: a ? a.redactPii : false }),
     memory: h("input", { type: "checkbox", checked: a ? a.memory : false }),
     handoffEnabled: h("input", { type: "checkbox", checked: a?.handoff?.enabled ?? false }),
-    handoffMessage: h("input", { value: a?.handoff?.message ?? tx("I've passed this conversation to our team. Someone will get back to you as soon as possible.") }),
-    handoffUrl: h("input", { value: a?.handoff?.url ?? "", placeholder: "https://example.com/contact" }),
-    handoffLabel: h("input", { value: a?.handoff?.label ?? "", placeholder: tx("Talk to a person") }),
+    // Built-in texts show in the console's language; left as they are, each visitor reads them in their own.
+    handoffMessage: h("input", { value: shownText("handoff", a?.handoff?.message ?? STANDARD_TEXTS.handoff), maxlength: 1000, dir: "auto" }),
+    handoffUrl: h("input", { value: a?.handoff?.url ?? "", maxlength: 2048, placeholder: "https://example.com/contact" }),
+    handoffLabel: h("input", { value: a?.handoff?.label ?? "", maxlength: 60, placeholder: tx("Talk to a person"), dir: "auto" }),
+    // Empty: the server's team name in each visitor's language, shown here in the console's.
+    handoffAgentName: h("input", { value: a?.handoff?.agentName ?? "", maxlength: 80, placeholder: tx("Support team"), dir: "auto" }),
     blockedTerms: h("textarea", { value: (a?.guardrails?.blockedTerms ?? []).join("\n"), rows: 3, placeholder: tx("One word or phrase per line") }),
     blockedTopics: h("textarea", { value: (a?.guardrails?.blockedTopics ?? []).join("\n"), rows: 3, placeholder: tx("e.g. medical diagnosis\ncompetitor products") }),
     moderation: h("input", { type: "checkbox", checked: a?.guardrails?.moderation ?? false }),
     promptInjection: h("input", { type: "checkbox", checked: a?.guardrails?.promptInjection ?? false }),
     checkAnswers: h("input", { type: "checkbox", checked: a?.guardrails?.checkAnswers ?? true }),
-    refusalMessage: h("input", { value: a?.guardrails?.refusalMessage ?? tx("Sorry, I can't help with that. Is there something else I can help you with?"), maxlength: 1000 }),
-    changeNote: h("input", { maxlength: 500, placeholder: tx("What changed and why (optional)") }),
+    refusalMessage: h("input", { value: shownText("refusal", a?.guardrails?.refusalMessage ?? STANDARD_TEXTS.refusal), maxlength: 1000, dir: "auto" }),
+    changeNote: h("input", { maxlength: 300, placeholder: tx("What changed and why (optional)") }),
     tone: h("select", {}, [["neutral", tx("Neutral")], ["friendly", tx("Friendly")], ["formal", tx("Formal")]].map(([v, t]) => h("option", { value: v, text: t }))),
     length: h("select", {}, [["short", tx("Short")], ["medium", tx("Medium")], ["detailed", tx("Detailed")]].map(([v, t]) => h("option", { value: v, text: t }))),
     timeZone: h("input", { value: a?.style?.timeZone ?? "", maxlength: 64, placeholder: tx("visitor's time zone"), list: "ea-timezones" }),
   };
   f.tone.value = a?.style?.tone ?? "neutral";
   f.length.value = a?.style?.length ?? "medium";
+  // The visitor texts as the form first showed them: left so, the stored text is sent back as it is.
+  const opened = { handoff: f.handoffMessage.value, refusal: f.refusalMessage.value };
+  // Named by their place in the API's body, so a refused save marks the field at fault.
+  const PATHS = {
+    name: "name", instructions: "instructions", modelAlias: "modelAlias", greeting: "greeting", suggestions: "suggestions", placeholder: "placeholder", disclaimer: "disclaimer",
+    handoffMessage: "handoff.message", handoffUrl: "handoff.url", handoffLabel: "handoff.label", handoffAgentName: "handoff.agentName",
+    blockedTerms: "guardrails.blockedTerms", blockedTopics: "guardrails.blockedTopics", refusalMessage: "guardrails.refusalMessage",
+    tone: "style.tone", length: "style.length", timeZone: "style.timeZone", changeNote: "changeNote",
+  };
+  for (const [k, path] of Object.entries(PATHS)) f[k].name = path;
   // New assistants can start from a template for a common use; it only fills the fields below.
   const templatePick = a ? null : h("select", {}, h("option", { value: "", text: tx("Blank assistant") }));
   const templateHint = h("span", { class: "hint", text: tx("Fills instructions, texts and settings for a common use. You can change everything afterwards.") });
@@ -107,7 +136,7 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
     const blank = {
       name: f.name.value, instructions: f.instructions.value, greeting: f.greeting.value, suggestions: f.suggestions.value,
       placeholder: f.placeholder.value, disclaimer: f.disclaimer.value, handoffEnabled: f.handoffEnabled.checked,
-      handoffMessage: f.handoffMessage.value, tone: f.tone.value, length: f.length.value, blockedTopics: f.blockedTopics.value,
+      handoffMessage: f.handoffMessage.value, handoffAgentName: f.handoffAgentName.value, tone: f.tone.value, length: f.length.value, blockedTopics: f.blockedTopics.value,
       refusalMessage: f.refusalMessage.value, redactPii: f.redactPii.checked, promptInjection: f.promptInjection.checked,
       hint: templateHint.textContent,
     };
@@ -117,7 +146,7 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
         templatePick.onchange = () => {
           const t = list.find((x) => x.id === templatePick.value);
           if (!t) {
-            for (const k of ["instructions", "greeting", "suggestions", "placeholder", "disclaimer", "handoffMessage", "tone", "length", "blockedTopics", "refusalMessage"]) f[k].value = blank[k];
+            for (const k of ["instructions", "greeting", "suggestions", "placeholder", "disclaimer", "handoffMessage", "handoffAgentName", "tone", "length", "blockedTopics", "refusalMessage"]) f[k].value = blank[k];
             for (const k of ["handoffEnabled", "redactPii", "promptInjection"]) f[k].checked = blank[k];
             if (list.some((o) => o.name === f.name.value)) f.name.value = blank.name;
             templateHint.textContent = blank.hint;
@@ -132,6 +161,7 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
           f.disclaimer.value = x.disclaimer ?? "";
           f.handoffEnabled.checked = x.handoff.enabled;
           f.handoffMessage.value = x.handoff.message;
+          f.handoffAgentName.value = x.handoff.agentName ?? blank.handoffAgentName;
           f.tone.value = x.style.tone;
           f.length.value = x.style.length;
           f.blockedTopics.value = x.blockedTopics.join("\n");
@@ -154,7 +184,7 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
   });
   const mcpChecks = mcpList.map((x) => {
     const c = h("input", { type: "checkbox", value: x.id, checked: a?.mcpServerIds?.includes(x.id) });
-    return h("label", { class: "check" }, c, `${x.title} `, h("span", { class: "muted small", text: tx("{0} tools", x.tools.length) }), x.lastError ? h("span", { class: "badge bad", text: tx("error") }) : null, x.enabled ? null : h("span", { class: "badge", text: tx("disabled") }));
+    return h("label", { class: "check" }, c, `${x.title} `, h("span", { class: "muted small", text: plural(x.tools.length, tx("{0} tool", fmtNumber(x.tools.length)), tx("{0} tools", fmtNumber(x.tools.length))) }), x.lastError ? h("span", { class: "badge bad", text: tx("error") }) : null, x.enabled ? null : h("span", { class: "badge", text: tx("disabled") }));
   });
   f.modelAlias.value = a?.modelAlias ?? "standard";
   const sourceChecks = sources.map((s) => {
@@ -162,6 +192,28 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
     return h("label", { class: "check" }, c, `${s.name} `, h("span", { class: "badge", text: s.access.join(", ") }));
   });
   const msg = h("div");
+  // A text left as the form showed it goes back as stored (a built-in or template text is stored in English,
+  // and each visitor reads it in their own language); the built-in text typed in the console's language counts as built-in.
+  const visitorText = (kind, input, stored) => {
+    const typed = input.value.trim();
+    if (!typed) return STANDARD_TEXTS[kind];
+    if (typeof stored === "string" && input.value === opened[kind]) return stored;
+    return typed === standardShown()[kind] ? STANDARD_TEXTS[kind] : typed;
+  };
+  // Lists with limits of the API: the browser stops the save and points at the field.
+  const listRule = (el, max, maxLength, tooMany, tooLong, minLength = 1, tooShort = "") => {
+    const check = () => {
+      const items = lines(el.value);
+      el.setCustomValidity(items.length > max ? tooMany(items.length - max) : items.some((x) => x.length > maxLength) ? tooLong : items.some((x) => x.length < minLength) ? tooShort : "");
+    };
+    el.addEventListener("input", check);
+    check();
+  };
+  listRule(f.suggestions, 6, 120, (n) => tx("Up to 6 suggested questions: remove {0}.", fmtNumber(n)), tx("Each suggested question can have up to 120 characters."));
+  listRule(f.blockedTopics, 30, 200, (n) => tx("Up to 30 blocked topics: remove {0}.", fmtNumber(n)), tx("Each blocked topic can have up to 200 characters."), 3, tx("Each blocked topic needs at least 3 characters."));
+  listRule(f.blockedTerms, 500, 100, (n) => tx("Up to 500 blocked terms: remove {0}.", fmtNumber(n)), tx("Each blocked term can have up to 100 characters."));
+  // The version this form started from: a save over a newer one asks first (the API keeps the last save).
+  let baseVersion = a?.version;
   // The configuration in the form, as the API takes it (saved on submit, tried in the preview).
   const collect = () => ({
     name: f.name.value.trim(),
@@ -185,9 +237,10 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
     style: { tone: f.tone.value, length: f.length.value, timeZone: f.timeZone.value.trim() || null },
     handoff: {
       enabled: f.handoffEnabled.checked,
-      message: f.handoffMessage.value.trim() || tx("I've passed this conversation to our team."),
+      message: visitorText("handoff", f.handoffMessage, a?.handoff?.message),
       url: f.handoffUrl.value.trim() || null,
       label: f.handoffLabel.value.trim() || null,
+      agentName: f.handoffAgentName.value.trim() || null,
     },
     guardrails: {
       blockedTerms: lines(f.blockedTerms.value),
@@ -195,29 +248,39 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
       moderation: f.moderation.checked,
       promptInjection: f.promptInjection.checked,
       checkAnswers: f.checkAnswers.checked,
-      refusalMessage: f.refusalMessage.value.trim() || undefined,
+      refusalMessage: visitorText("refusal", f.refusalMessage, a?.guardrails?.refusalMessage),
       ...(a?.guardrails?.supportMessage ? { supportMessage: a.guardrails.supportMessage } : {}),
     },
   });
   const form = h(
     "form",
     {
-      onsubmit: async (e) => {
-        e.preventDefault();
-        const body = { ...collect(), ...(f.changeNote.value.trim() ? { changeNote: f.changeNote.value.trim() } : {}) };
-        try {
-          await api(a ? "PATCH" : "POST", a ? `/assistants/${a.id}` : "/assistants", body);
-          dlg.close();
-          done();
-        } catch (err) {
-          msg.replaceChildren(notice(errorText(err), true));
-        }
-      },
+      onsubmit: (e) =>
+        busySubmit(e, async () => {
+          msg.replaceChildren();
+          const body = { ...collect(), ...(f.changeNote.value.trim() ? { changeNote: f.changeNote.value.trim() } : {}) };
+          try {
+            if (a) {
+              const now = await api("GET", `/assistants/${a.id}`);
+              if (now.version !== baseVersion) {
+                const ok = await confirmAction(tx("Someone else saved this assistant meanwhile: reload to see their changes. If you save now, your version replaces theirs."), tx("Save anyway"));
+                if (!ok) return msg.replaceChildren(notice(tx("Not saved. To see the other changes, close this window and open the assistant again."), true));
+                baseVersion = now.version;
+              }
+            }
+            await api(a ? "PATCH" : "POST", a ? `/assistants/${a.id}` : "/assistants", body);
+            saved?.();
+            dlg.close();
+            done();
+          } catch (err) {
+            msg.replaceChildren(errorNotice(err, form));
+          }
+        }),
     },
     templatePick ? h("label", {}, tx("Start from"), templatePick, templateHint) : null,
-    field(tx("Name"), f.name),
+    field(tx("Name"), f.name, tx("Visitors see it as the chat's title and next to the answers.")),
     field(tx("Instructions"), f.instructions, tx("Added to the system prompt. Safety and citation rules are always applied.")),
-    h("div", { class: "two" }, field(tx("Model alias"), f.modelAlias), field(tx("Greeting"), f.greeting)),
+    h("div", { class: "two" }, field(tx("Model alias"), f.modelAlias, tx("Only \"private\" also keeps helper tasks and search on your network.")), field(tx("Greeting"), f.greeting)),
     field(tx("Suggested questions"), f.suggestions, tx("One per line, up to 6.")),
     h("div", { class: "two" }, field(tx("Input placeholder"), f.placeholder), field(tx("Disclaimer"), f.disclaimer)),
     h("fieldset", { class: "box" }, h("legend", { text: tx("Knowledge sources") }), sourceChecks.length ? sourceChecks : h("span", { class: "muted", text: tx("No sources yet.") })),
@@ -231,8 +294,13 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
       { class: "box" },
       h("legend", { text: tx("Human handoff") }),
       h("label", { class: "check" }, f.handoffEnabled, tx("Offer “Talk to a person”: requests appear in the Inbox, and reach the handoff.requested webhook if you use one")),
-      field(tx("Message shown to the visitor"), f.handoffMessage),
+      field(tx("Message shown to the visitor"), f.handoffMessage, tx("Left as suggested, each visitor reads it in their own language.")),
       h("div", { class: "two" }, field(tx("Contact link (optional)"), f.handoffUrl), field(tx("Button label"), f.handoffLabel)),
+      field(
+        tx("Team name shown to visitors"),
+        f.handoffAgentName,
+        tx("Used when the person answering has no name of their own, e.g. “Customer service”. Empty: “Support team” in the visitor's language."),
+      ),
     ),
     h(
       "fieldset",
@@ -242,14 +310,14 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
       h("label", { class: "check" }, f.moderation, tx("Refuse harmful requests (violence, weapons, self-harm, sexual content, hate, illegal activity)")),
       h("label", { class: "check" }, f.promptInjection, tx("Refuse attempts to override the instructions or reveal the prompt")),
       h("label", { class: "check" }, f.checkAnswers, tx("Replace answers that contain a blocked term")),
-      field(tx("Refusal message"), f.refusalMessage),
+      field(tx("Refusal message"), f.refusalMessage, tx("Left as suggested, each visitor reads it in their own language.")),
     ),
     h(
       "fieldset",
       { class: "box" },
-      h("legend", { text: tx("Behaviour") }),
+      h("legend", { text: tx("Behavior") }),
       h("label", { class: "check" }, f.followUps, tx("Suggest follow-up questions after answers")),
-      h("label", { class: "check" }, f.redactPii, tx("Mask e-mails, phone numbers, card numbers and IBANs")),
+      h("label", { class: "check" }, f.redactPii, tx("Mask personal data: e-mails, phone numbers, tax codes, VAT numbers, card numbers and IBANs")),
       h("label", { class: "check" }, f.memory, tx("Remember signed-in users across conversations (they can see and erase it in the widget)")),
     ),
     // Search tuning and tools: folded away, open when the assistant already uses actions or MCP servers.
@@ -274,15 +342,20 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
     ),
     field(tx("Change note"), f.changeNote, tx("Kept in the version history. Every save is a new version you can compare, evaluate and restore.")),
     msg,
-    h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit", text: a ? tx("Save") : tx("Create") })),
+    canWrite ? h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit", text: a ? tx("Save") : tx("Create") })) : null,
   );
+  // Escape, Close, Back or the menu ask first when the form has changes that are not saved.
+  const saved = canWrite ? guardUnsaved(form) : null;
   // The preview answers with what the form holds now; a new assistant has no name until it is typed.
-  const pane = previewPane(() => {
-    const draft = collect();
-    return { ...(a ? { assistantId: a.id } : {}), draft: { ...draft, name: draft.name || tx("New assistant") } };
-  });
-  const dlg = modal(a ? tx("Edit {0}", a.name) : tx("New assistant"), h("div", { class: "with-preview" }, form, pane));
-  dlg.classList.add("xwide");
+  // It runs the model like a change would, so read-only roles do not get it.
+  const pane = canWrite
+    ? previewPane(() => {
+        const draft = collect();
+        return { ...(a ? { assistantId: a.id } : {}), draft: { ...draft, name: draft.name || tx("New assistant") } };
+      })
+    : null;
+  const dlg = modal(a ? (canWrite ? tx("Edit {0}", a.name) : a.name) : tx("New assistant"), pane ? h("div", { class: "with-preview" }, form, pane) : form, { wide: !pane });
+  if (pane) dlg.classList.add("xwide");
 }
 
 /**
@@ -346,7 +419,7 @@ function previewPane(config) {
         r.citations.length
           ? h("ol", { class: "pv-cites small" }, r.citations.map((c) => h("li", { value: c.index }, c.url ? h("a", { href: c.url, target: "_blank", rel: "noopener", text: c.title }) : c.title, c.verified ? h("span", { class: "badge ok", text: tx("verified") }) : null)))
           : null,
-        h("div", { class: "pv-meta small muted" }, ...notes, used ? tx("{0} tokens · {1}s", used, (r.latencyMs / 1000).toFixed(1)) : tx("{0}s", (r.latencyMs / 1000).toFixed(1))),
+        h("div", { class: "pv-meta small muted" }, ...notes, used ? tx("{0} tokens · {1}", fmtNumber(used), fmtDuration(r.latencyMs)) : fmtDuration(r.latencyMs)),
       ].filter(Boolean));
       // Refused questions never reach the model, so they stay out of the context of the next one.
       // Earlier turns are limited to 8000 characters each; a longer answer keeps its beginning as context.
@@ -387,29 +460,112 @@ const CONFIG_LABELS = {
   memory: tx("Memory"), playbookIds: tx("Playbooks"), style: tx("Tone, length and time zone"),
 };
 
-/** A config value as readable text: ids become names, objects become indented JSON. */
+/** Notes the server writes in English (an item deleted elsewhere), in the console's language; other notes as written. */
+const SERVER_NOTES = [
+  [/^Removed with the deleted source "(.*)"$/s, (n) => tx("Removed with the deleted source \"{0}\"", n)],
+  [/^Removed with the deleted action "(.*)"$/s, (n) => tx("Removed with the deleted action \"{0}\"", n)],
+  [/^Removed with the deleted MCP server "(.*)"$/s, (n) => tx("Removed with the deleted MCP server \"{0}\"", n)],
+  [/^Removed with the deleted playbook "(.*)"$/s, (n) => tx("Removed with the deleted playbook \"{0}\"", n)],
+];
+function noteText(note) {
+  for (const [re, say] of SERVER_NOTES) {
+    const m = re.exec(note);
+    if (m) return say(m[1]);
+  }
+  return note;
+}
+
+const shownValue = (v) => (v === null || v === undefined || v === "" ? "—" : String(v));
+const yesNo = (v) => (v ? tx("Yes") : tx("No"));
+const listValue = (v) => (Array.isArray(v) && v.length ? v.join("\n") : "—");
+/** A built-in visitor text in the console's language, marked as such; any other text as it is written. */
+const builtIn = (text) => ({ text, note: tx("Built-in text: each visitor reads it in their own language.") });
+const visitorValue = (kind) => (v) => (isStandardText(kind, v) ? builtIn(standardShown()[kind]) : shownValue(v));
+const TONES = () => ({ neutral: tx("Neutral"), friendly: tx("Friendly"), formal: tx("Formal") });
+const LENGTHS = () => ({ short: tx("Short"), medium: tx("Medium"), detailed: tx("Detailed") });
+
+/** The settings grouped in one field of the configuration: each part's label and how its value reads. */
+const CONFIG_PARTS = () => ({
+  handoff: {
+    enabled: [tx("Offer “Talk to a person”"), yesNo],
+    message: [tx("Message shown to the visitor"), visitorValue("handoff")],
+    url: [tx("Contact link"), shownValue],
+    label: [tx("Button label"), shownValue],
+    agentName: [tx("Team name shown to visitors"), (v) => (v ? String(v) : builtIn(tx("Support team")))],
+  },
+  guardrails: {
+    blockedTerms: [tx("Blocked terms"), listValue],
+    blockedTopics: [tx("Blocked topics"), listValue],
+    moderation: [tx("Refuse harmful requests (violence, weapons, self-harm, sexual content, hate, illegal activity)"), yesNo],
+    promptInjection: [tx("Refuse attempts to override the instructions or reveal the prompt"), yesNo],
+    checkAnswers: [tx("Replace answers that contain a blocked term"), yesNo],
+    refusalMessage: [tx("Refusal message"), visitorValue("refusal")],
+    supportMessage: [tx("Message when someone may be at risk of self-harm"), visitorValue("support")],
+  },
+  style: {
+    tone: [tx("Tone"), (v) => TONES()[v] ?? shownValue(v)],
+    length: [tx("Answer length"), (v) => LENGTHS()[v] ?? shownValue(v)],
+    timeZone: [tx("Time zone"), (v) => (v ? String(v) : tx("visitor's time zone"))],
+  },
+});
+
+/** A config value as readable text: ids become names, lists one per line. */
 function configText(key, value, refs) {
   const named = { sourceIds: refs.sources, actionIds: refs.actionList, mcpServerIds: refs.mcpList, playbookIds: refs.playbookList ?? [] }[key];
   if (named) return value.length ? value.map((id) => { const x = named.find((n) => n.id === id); return x ? x.title ?? x.name : tx("{0} (deleted)", id); }).join("\n") : "—";
-  if (value === null || value === "") return "—";
-  if (typeof value === "boolean") return value ? tx("Yes") : tx("No");
-  if (Array.isArray(value)) return value.length ? value.join("\n") : "—";
-  if (typeof value === "object") return JSON.stringify(value, null, 2);
-  return String(value);
+  if (typeof value === "boolean") return yesNo(value);
+  if (Array.isArray(value)) return listValue(value);
+  if (value && typeof value === "object") return Object.entries(value).map(([k, v]) => `${k}: ${typeof v === "object" ? JSON.stringify(v) : v}`).join("\n");
+  return shownValue(value);
+}
+
+/** Values compared as the server does: object keys in any order are the same. */
+const stable = (v) => JSON.stringify(v, (_k, x) => (x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort()) : x));
+
+/**
+ * The differences between two saved configurations, one row per setting: a grouped field (handoff,
+ * guardrails, style) gives a row for each of its parts that changed. [group label, label, old, new].
+ */
+function configDiff(before, after, refs) {
+  const parts = CONFIG_PARTS();
+  const rows = [];
+  for (const [k, label] of Object.entries(CONFIG_LABELS)) {
+    if (stable(before[k]) === stable(after[k])) continue;
+    if (!parts[k]) {
+      rows.push([null, label, configText(k, before[k], refs), configText(k, after[k], refs)]);
+      continue;
+    }
+    const keys = [...new Set([...Object.keys(parts[k]), ...Object.keys(before[k] ?? {}), ...Object.keys(after[k] ?? {})])];
+    for (const p of keys) {
+      const was = before[k]?.[p];
+      const now = after[k]?.[p];
+      if (stable(was) === stable(now)) continue;
+      const [partLabel, show] = parts[k][p] ?? [p, (v) => configText(p, v, refs)];
+      rows.push([label, partLabel, show(was), show(now)]);
+    }
+  }
+  return rows;
 }
 
 async function versionHistory(a, refs) {
   const body = h("div", {}, h("p", { class: "muted", text: tx("Loading…") }));
   const dlg = modal(tx("History of {0}", a.name), body, { wide: true });
   const canWrite = allowed("config:write");
-  const list = await api("GET", `/assistants/${a.id}/versions`);
+  let list;
+  try {
+    list = await api("GET", `/assistants/${a.id}/versions`);
+  } catch (err) {
+    body.replaceChildren(notice(errorText(err), true));
+    return;
+  }
   const current = list.items[0]?.version;
+  const heads = [tx("Version"), tx("Saved"), tx("Changed"), ""];
   body.replaceChildren(
-    h("p", { class: "muted small", text: tx("Every save is kept. Compare any version with the live one, evaluate it on a suite (Evaluations → Run → Version), or restore it as a new version.") }),
+    h("p", { class: "muted small", text: tx("Every save is kept. Compare any version with the live one, check it with a quality test (Quality tests → Run → Version), or restore it as a new version.") }),
     h(
       "table",
-      {},
-      h("thead", {}, h("tr", {}, [tx("Version"), tx("Saved"), tx("Changed"), ""].map((t) => h("th", { text: t })))),
+      { class: "stacked" },
+      headRow(heads),
       h(
         "tbody",
         {},
@@ -417,33 +573,35 @@ async function versionHistory(a, refs) {
           h(
             "tr",
             {},
-            h("td", {}, h("strong", { text: `v${v.version}` }), v.version === current ? [" ", h("span", { class: "badge ok", text: tx("Live") })] : null),
-            h("td", { class: "small" }, fmtDate(v.createdAt), h("div", { class: "muted", text: v.createdBy ?? "" })),
+            h("td", { "data-label": heads[0] }, h("strong", { text: `v${v.version}` }), v.version === current ? [" ", h("span", { class: "badge ok", text: tx("Live") })] : null),
+            h("td", { class: "small", "data-label": heads[1] }, fmtDate(v.createdAt), h("div", { class: "muted", dir: "auto", text: v.createdBy ?? "" })),
             h(
               "td",
-              { class: "small" },
-              v.note ? h("div", { text: v.note }) : null,
+              { class: "small", "data-label": heads[2] },
+              v.note ? h("div", { dir: "auto", text: noteText(v.note) }) : null,
               h("div", { class: "row", style: "gap:4px;flex-wrap:wrap" }, v.changes.length ? v.changes.map((c) => h("span", { class: "badge", text: CONFIG_LABELS[c] ?? c })) : h("span", { class: "muted", text: v.version === list.items.at(-1)?.version ? tx("first recorded version") : tx("no field changed") })),
             ),
             h(
               "td",
               { class: "row" },
-              v.version === current ? null : h("button", { class: "btn", text: tx("Compare"), onclick: () => compareVersion(a, v.version, current, refs) }),
+              v.version === current ? null : h("button", { class: "btn", type: "button", text: tx("Compare"), onclick: safely(() => compareVersion(a, v.version, current, refs)) }),
               v.version === current || !canWrite
                 ? null
                 : h("button", {
                     class: "btn",
+                    type: "button",
                     text: tx("Restore"),
-                    onclick: async () => {
-                      if (!(await confirmAction(tx("Restore v{0} of \"{1}\"? It is saved as a new version and goes live immediately.", v.version, a.name), tx("Restore"), { danger: false }))) return;
-                      try {
-                        await api("POST", `/assistants/${a.id}/versions/${v.version}/restore`, {});
-                        dlg.close();
-                        route();
-                      } catch (err) {
-                        showError(errorText(err));
-                      }
-                    },
+                    onclick: (e) =>
+                      busy(e.currentTarget, async () => {
+                        if (!(await confirmAction(tx("Restore v{0} of \"{1}\"? It is saved as a new version and goes live immediately.", v.version, a.name), tx("Restore"), { danger: false }))) return;
+                        try {
+                          await api("POST", `/assistants/${a.id}/versions/${v.version}/restore`, {});
+                          dlg.close();
+                          route();
+                        } catch (err) {
+                          showError(errorText(err));
+                        }
+                      }),
                   }),
             ),
           ),
@@ -455,19 +613,23 @@ async function versionHistory(a, refs) {
 
 async function compareVersion(a, version, current, refs) {
   const [old, live] = await Promise.all([api("GET", `/assistants/${a.id}/versions/${version}`), api("GET", `/assistants/${a.id}/versions/${current}`)]);
-  const keys = Object.keys(CONFIG_LABELS).filter((k) => JSON.stringify(old.config[k]) !== JSON.stringify(live.config[k]));
-  const cell = (k, v) => h("td", {}, h("pre", { class: "small", style: "white-space:pre-wrap;margin:0;max-height:240px;overflow:auto", text: configText(k, v, refs) }));
+  const rows = configDiff(old.config, live.config, refs);
+  const heads = [tx("Field"), `v${version}`, tx("v{0} (live)", current)];
+  const cell = (label, v) => {
+    const { text, note } = typeof v === "object" ? v : { text: v, note: null };
+    // Long texts (instructions) scroll inside their cell, which keyboard users can then focus.
+    return h("td", { "data-label": label }, h("div", { class: "cmp-value", dir: "auto", tabindex: text.length > 400 ? "0" : undefined, text }), note ? h("div", { class: "muted small", text: note }) : null);
+  };
   modal(
     tx("v{0} compared with live v{1}", version, current),
-    keys.length
+    rows.length
       ? h(
           "table",
-          {},
-          h("thead", {}, h("tr", {}, [tx("Field"), `v${version}`, tx("v{0} (live)", current)].map((t) => h("th", { text: t })))),
-          h("tbody", {}, keys.map((k) => h("tr", {}, h("td", { text: CONFIG_LABELS[k] }), cell(k, old.config[k]), cell(k, live.config[k])))),
+          { class: "stacked cmp" },
+          headRow(heads),
+          h("tbody", {}, rows.map(([group, label, was, now]) => h("tr", {}, h("td", { "data-label": heads[0] }, group ? h("div", { class: "muted small", text: group }) : null, h("strong", { text: label })), cell(heads[1], was), cell(heads[2], now)))),
         )
       : h("p", { class: "muted", text: tx("Same configuration as the live version.") }),
     { wide: true },
   );
 }
-

@@ -1,5 +1,5 @@
 import { readFile, stat } from "node:fs/promises";
-import { extname, join, normalize, sep } from "node:path";
+import { extname, join, normalize, resolve, sep } from "node:path";
 import type { Context } from "hono";
 
 const TYPES: Record<string, string> = {
@@ -26,13 +26,15 @@ export interface StaticOptions {
 
 /** Minimal static file responder with traversal protection and in-memory caching in production. */
 export function serveDir(opts: StaticOptions) {
-  const root = normalize(opts.root);
+  // Absolute, without a trailing separator ("dist/" and "dist" are the same folder).
+  const root = resolve(opts.root);
+  const inside = root.endsWith(sep) ? root : root + sep;
   const cache = new Map<string, { body: Uint8Array<ArrayBuffer>; etag: string }>();
   const production = process.env.NODE_ENV === "production";
 
   return async (c: Context, rel: string): Promise<Response | null> => {
     const safe = normalize(join(root, rel || "index.html"));
-    if (safe !== root && !safe.startsWith(root + sep)) return null;
+    if (safe !== root && !safe.startsWith(inside)) return null;
     let entry = production ? cache.get(safe) : undefined;
     if (!entry) {
       try {

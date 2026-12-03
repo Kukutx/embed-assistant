@@ -51,6 +51,45 @@ const indexedDims = new Set<number>();
 export type WriteFence = (tx: import("postgres").TransactionSql<{}>) => Promise<void>;
 type Tx = Sql | import("postgres").TransactionSql<{}>;
 
+/** What a document's content hash covers (dates are not part of it). */
+export const documentHash = (doc: Pick<DocumentPayload, "title" | "url" | "content">) => sha256Hex(`${doc.title}\n${doc.url ?? ""}\n${doc.content}`);
+
+/** A document's chunks and their vectors, computed before a transaction that writes many: embedding calls take time. */
+export interface PreparedDocument {
+  hash: string;
+  model: string | null;
+  chunks: ReturnType<typeof chunkText>;
+  vectors: number[][] | null;
+}
+
+async function embedChunks(deps: Pick<IngestDeps, "embeddings" | "log">, doc: Pick<DocumentPayload, "externalId" | "title">, chunks: ReturnType<typeof chunkText>): Promise<number[][] | null> {
+  if (!deps.embeddings || !chunks.length) return null;
+  try {
+    return await deps.embeddings.embed(chunks.map((c) => `${c.heading ?? doc.title}\n${c.content}`));
+  } catch (err) {
+    // Keyword search still works; log and continue rather than failing the document.
+    deps.log.warn({ err, doc: doc.externalId }, "embedding failed; storing chunks without vectors");
+    return null;
+  }
+}
+
+/** Chunks and vectors for upsertDocument, outside any transaction. */
+export async function prepareDocument(deps: Pick<IngestDeps, "embeddings" | "log">, doc: Pick<DocumentPayload, "externalId" | "title" | "url" | "content">): Promise<PreparedDocument> {
+  const chunks = chunkText(doc.content, doc.title);
+  return { hash: documentHash(doc), model: deps.embeddings?.model ?? null, chunks, vectors: await embedChunks(deps, doc, chunks) };
+}
+
+/** Which of `hashes` a document of the source already has, with chunks that need no new embedding (prepareDocument can skip them). */
+export async function currentDocumentHashes(deps: Pick<IngestDeps, "sql" | "embeddings">, source: Pick<SourceRow, "id" | "tenant_id">, hashes: string[]): Promise<Set<string>> {
+  const model = deps.embeddings?.model ?? null;
+  const rows = await deps.sql<{ content_hash: string }[]>`
+    SELECT d.content_hash FROM documents d
+    WHERE d.tenant_id = ${source.tenant_id} AND d.source_id = ${source.id} AND d.content_hash = ANY(${hashes})
+      AND NOT (${model}::text IS NOT NULL AND EXISTS (
+        SELECT 1 FROM chunks c WHERE c.document_id = d.id AND c.embedding_model IS DISTINCT FROM ${model}::text))`;
+  return new Set(rows.map((r) => r.content_hash));
+}
+
 export async function upsertDocument(
   deps: IngestDeps,
   source: Pick<SourceRow, "id" | "tenant_id" | "access">,
@@ -58,6 +97,8 @@ export async function upsertDocument(
   fence?: WriteFence,
   /** Run every read and write in this transaction (the caller holds its locks and commits). */
   within?: import("postgres").TransactionSql<{}>,
+  /** Chunks and vectors computed beforehand (prepareDocument), used when they match the content. */
+  prepared?: PreparedDocument,
 ): Promise<{ id: string; changed: boolean; hash: string; vectorDim?: number | null }> {
   const sql: Tx = within ?? deps.sql;
   const inTx = <T>(fn: (tx: import("postgres").TransactionSql<{}>) => Promise<T>): Promise<T> =>
@@ -65,7 +106,7 @@ export async function upsertDocument(
   const published = doc.published ?? null;
   const modified = doc.modified ?? null;
   // Dates are not part of the hash: a date-only change updates the row without re-chunking or re-embedding.
-  const hash = sha256Hex(`${doc.title}\n${doc.url ?? ""}\n${doc.content}`);
+  const hash = documentHash(doc);
   const model = deps.embeddings?.model ?? null;
   const existing = await sql<{ id: string; content_hash: string; stale: boolean }[]>`
     SELECT id, content_hash,
@@ -91,16 +132,9 @@ export async function upsertDocument(
     return { id, changed: false, hash };
   }
 
-  const chunks = chunkText(doc.content, doc.title);
-  let vectors: number[][] | null = null;
-  if (deps.embeddings && chunks.length) {
-    try {
-      vectors = await deps.embeddings.embed(chunks.map((c) => `${c.heading ?? doc.title}\n${c.content}`));
-    } catch (err) {
-      // Keyword search still works; log and continue rather than failing the document.
-      deps.log.warn({ err, doc: doc.externalId }, "embedding failed; storing chunks without vectors");
-    }
-  }
+  const ready = prepared && prepared.hash === hash && prepared.model === model ? prepared : null;
+  const chunks = ready?.chunks ?? chunkText(doc.content, doc.title);
+  const vectors = ready ? ready.vectors : await embedChunks(deps, doc, chunks);
   // The vector index is built in the background, on a connection of its own. A caller's transaction
   // already holds one pool connection, so with `within` the caller starts it after commit (vectorDim):
   // taking a second connection here could exhaust the pool.

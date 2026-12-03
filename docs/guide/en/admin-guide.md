@@ -1,0 +1,494 @@
+# Admin guide
+
+The console page by page, for owners, admins and content editors. For each page: what it is for, the common tasks step by step, what you should see, common mistakes, and what **not** to do. Labels are written as the English console shows them; if your console is in Italian, use the [Italian guide](../it/guida-amministratori.md).
+
+Contents: [Before you start](#before-you-start) · [Overview](#overview) · [Assistants](#assistants) · [Widgets](#widgets) · [Knowledge](#knowledge) · [AI models](#ai-models) · [Conversations](#conversations) · [Inbox](#inbox) · [Quality tests](#quality-tests) · [Insights](#insights) · [Team and sign-in](#team-and-sign-in) · [Settings](#settings) · [Audit log](#audit-log) · [Other pages](#other-pages) · [A weekly routine](#a-weekly-routine)
+
+## Before you start
+
+- **Saving publishes.** There is no draft or separate "publish" step: when you press **Save**, visitors get the change straight away. Try changes first (the **Try it** panel of an assistant, the **Try** button of a widget).
+- **Destructive actions ask first.** A **Please confirm** window shows what will happen. Read it before you press the red button. In this guide, actions that cannot be undone are marked **Cannot be undone**.
+- **Your role decides what works.** Most pages hide the buttons your role may not use, and show **View** instead of **Edit** when you may only read. Where such a button still shows, pressing it only shows an error. See [roles](getting-started.md#roles).
+- **Every change is recorded** in the **Audit log**, with who made it and when.
+
+## Overview
+
+**What it is for.** The first page of the console: how the assistant is doing and what needs a person. Pick **7 days**, **30 days** or **90 days** at the top; every figure is compared with the period of the same length just before. Green and red say whether a change is good, not whether the number went up.
+
+What is on the page, from top to bottom:
+
+1. **Getting started** (only until the setup is complete): five steps marked "to do" or "done", and the **Quick setup** button until an assistant has a widget allowed on your site.
+2. **Five key figures**, each a link to its details:
+   - **Conversations**, with the number of questions;
+   - **Resolved by the assistant**: the share of conversations with an answer that the assistant handled alone (nobody asked for a person, no answer rated not helpful, the last question found knowledge);
+   - **Handed to a person**;
+   - **Questions without an answer**: questions that found nothing in your knowledge;
+   - **Helpful ratings**: the share of positive ratings.
+3. **Conversations per day**: point at a bar to see resolved and handed-off conversations of that day.
+4. **Needs attention**: visitors waiting for a person, questions without knowledge, answers rated not helpful, failed answers, knowledge sources that could not be updated, unreachable MCP servers. Each line links to the page where you fix it.
+5. **Health and forecast**: see below.
+6. **Usage and performance** (folded): tokens, response times and the list of model aliases. Mostly for technical support.
+
+### Health and forecast
+
+Written for whoever looks after the assistant, technical or not. It answers two questions: *is everything working?* and *what will need attention soon?*
+
+**Alerts** come first. Each one says what happened, what it means and, after **What to do:**, what to do, with a link. They are labeled **urgent** (visitors are affected now) or **to watch** (it will need attention soon).
+
+| Alert (start of the text) | What it means | What to do |
+| --- | --- | --- |
+| "…% of answers needed a backup" | The main model often failed (refused key, no credit, too many requests, model not found, no answer in time, provider errors) and another model or the quotes-only mode answered | **AI models** → **Test** on that model; check the key and the remaining credit with the provider |
+| "Search by meaning failed … times in the last hour" | The search model (embeddings) did not answer, so answers found passages by key words only and may be less precise | Ask technical support to check the search model in the server's configuration (it is not set in the console) |
+| "…% of answers failed" | Visitors got an error instead of an answer | Look at the failed answers in **Conversations**; if the share keeps growing, call technical support |
+| "Answers are slow to start" | The slowest 5% of answers wait too long for their first words (above 10 seconds by default) | Choose a faster model, or ask technical support for more capacity |
+| "… used up today's token budget" | That widget answers with quotes only until the budget resets | If it happens often, raise the widget's daily token budget |
+| "At this pace, … runs out of today's token budget at about …" | It will run out later today | Raise the budget, or warn colleagues that answers will be quotes only for the rest of the day |
+| "… uses on average …% of its daily token budget" / "… uses more tokens every day" | Over the last 7 days use is close to the budget, or growing towards it | Plan a higher budget, or find out why questions are growing |
+| "Attachment storage is …% full" | Files attached by visitors are filling the space allowed | Ask technical support to raise the limit, or keep conversations for less time |
+| "The knowledge source … could not be updated" | Answers keep using the last copy that was read | **Knowledge** → **Sync**; if it fails again, check that the site or API is reachable |
+| "Assistants on the alias … have no model that keeps the data in-house" | They answer with quotes from your knowledge only, so nothing leaves your network | In **AI models** connect a model on your network for this alias, or ask technical support to configure one |
+| "No model serves the alias …" | The assistants on this alias (the alert names them) answer with the models of the `standard` alias: no model serves it, or none of its models can be called | Connect a model for this alias (if a model of it "cannot be called", see that alert), or give these assistants another alias. Only `private` keeps the data on your network |
+| "No model on your network is left to answer the alias …" | The questions of this alias go to the outside services trusted with private data | Connect a model on your network for this alias, or check its order in **AI models**. The alert stays until a model on your network answers a question: **Test** does not clear it, saving the model with another address, model or key does |
+| "A model outside your network answers the alias … first" | By the saved order, its questions go first to an outside service trusted with private data | In **AI models** put a model on your network first, unless your DPO wants the trusted service to answer first |
+| "The model … is not used for the alias …" | The model is outside your network and not marked as trusted with private data, so it never gets the questions of this alias | Remove the alias from the model or, if your DPO accepted the provider, tick **Trusted with private data**. If the model comes from the server's configuration, ask technical support to do it |
+| "The model … cannot be called from this server" | This server refuses its address, so it never answers, whatever alias it serves (helper tasks included); in **AI models** it is marked "cannot be called" | If its address is on your network, ask technical support to set `OUTBOUND_ALLOW_PRIVATE_NETWORKS=true`; if the alert says this server never calls it (for example a cloud metadata service), give the model another address. Or **Disconnect** the model |
+| "The saved order of the alias … is not used" | With that order no model can answer now (one may have lost its key), so the usual order applies | In **AI models** check the order of the alias, or press **Back to the usual order** |
+| "… allows …, which lets no site in" | A `*` on a shared ending such as `.co.uk` or `.github.io` would cover anyone's site, so it is ignored | In **Widgets** replace it with your own domain, such as `https://*.example.co.uk` |
+
+Then **figures** for the period:
+
+- **Answers**, with how many failed;
+- **Who answered**: **Cloud model**, **Local model**, **Quotes only** (and **No longer configured** for models since removed);
+- **Answered by a backup**: answers where a model failed and the next one took over, and quotes-only answers because no model could answer or the budget was used up; also background tasks (such as follow-up suggestions or the handoff summary) that moved to a backup model, which do not affect the answers;
+- **Time to the first words**: the typical wait and the wait of the slowest 5%;
+- **Daily token budget**: today's use of the widget closest to its limit, when it runs out at this pace, and the 7-day average;
+- **Attachments stored**, and the number of sources, documents and passages;
+- **Estimated cost**, only if you entered prices for your models (see [AI models](#ai-models)).
+
+**By model and by widget** (folded) gives the same figures per model and per widget.
+
+**What you should see.** "all good" with *Models, budgets and storage are within their limits*. Under **Who answered**, almost all answers from a cloud or local model and few or no quotes only. First words within a few seconds.
+
+**Common mistakes.**
+
+- Reading a trend into a handful of conversations. Alerts on backups, failures and speed wait for at least 10 answers in the period.
+- Taking **Estimated cost** for a bill. It multiplies tokens by the prices you typed in; short helper tasks are not counted. The real bill is the provider's.
+- Forgetting that budgets reset at **midnight UTC**, which is 1:00 or 2:00 in Central Europe.
+
+**What not to do.** Nothing on this page changes or deletes anything.
+
+## Assistants
+
+**What it is for.** An assistant is the set of instructions behind a chat: what it knows, how it speaks, what it refuses and when it offers a person. One assistant can serve several widgets (several sites).
+
+The list shows **Name** (with the version number), **Model** (the alias), **Knowledge sources**, **Mode** (**Sources only** or **Sources + general**) and **Updated**, with the buttons **Edit**, **History** and **Delete**. Above it: **New assistant** and **Quick setup**.
+
+### Create an assistant
+
+1. Press **New assistant**.
+2. **Start from**: pick the template closest to your use (customer support, online store, developer docs, IT helpdesk, HR and policies, public services, education) or **Blank assistant**. A template fills in instructions, greeting, suggested questions, disclaimer, handoff, tone and blocked topics; you can change everything.
+3. **Name**: visitors see it as the title of the chat and next to the answers. Choose something clear, for example "Virtual assistant – Customer care".
+4. **Instructions**: in plain words, who the assistant is for, what it covers, how to behave when unsure. Safety and citation rules always apply, so you do not need to write them.
+5. **Model alias**: leave `standard` unless technical support tells you otherwise.
+6. **Greeting**, **Suggested questions** (one per line, up to 6) and **Input placeholder** (the grey text in the empty box).
+7. **Disclaimer**: the line at the bottom of the chat. Use it to say that answers are generated by AI and can be wrong. A blank assistant starts with a short one ("You are talking to an automated assistant. It can make mistakes: check important information."); adapt it if needed (see the [privacy guide](privacy-and-data.md#ai-transparency)).
+8. **Knowledge sources**: tick the sources it may use. Keep **Answer only from knowledge sources (recommended for support)** ticked. In the **Playbooks** box below the sources, tick the playbooks the assistant may follow (you write them on the **Playbooks** page).
+9. **Tone**, **Answer length** and **Time zone** (for example `Europe/Rome`; empty means the visitor's own).
+10. **Human handoff**: tick **Offer "Talk to a person"…** only if someone will watch the **Inbox**. Then the **Message shown to the visitor**, an optional **Contact link** (a contact form, a booking page), the **Button label** and the **Team name shown to visitors** (used when the person answering has no name of their own, for example "Customer service"; empty: "Support team" in the visitor's language).
+11. **Guardrails**: **Blocked terms** (questions containing one are refused without calling the model), **Blocked topics**, refusing harmful requests, refusing attempts to override the instructions, replacing answers that contain a blocked term, and the **Refusal message**.
+12. **Behavior**: follow-up suggestions, **Mask personal data: e-mails, phone numbers, tax codes, VAT numbers, card numbers and IBANs** (off by default; turn it on wherever visitors might type personal data), and **Remember signed-in users across conversations** (off unless your DPO agrees).
+13. **Advanced settings**: leave as they are unless technical support asks.
+14. Write a **Change note** (what changed and why) and press **Create** or **Save**.
+
+### Try a change before saving
+
+Next to the form, the **Try it** panel answers with the settings in the form, saved or not. Ask what visitors ask and press **Ask**; **Start over** clears it. Nothing is stored and actions do not run, but it uses model tokens. Under each answer you see the sources, and badges such as **Refused** or **Asked for a person**.
+
+### Undo a change
+
+**History** lists every save as a version, with who saved it and what changed. **Compare** shows the differences with the live version; **Restore** brings back an old version as a new one, live immediately.
+
+**What you should see.** In **Try it**, answers cite the pages you expect; blocked topics are refused politely; a question the knowledge does not cover gets an honest "I don't know" rather than an invented answer.
+
+**Common mistakes.**
+
+- Ticking no knowledge source: the assistant then has nothing to answer from.
+- Unticking **Answer only from knowledge sources**: the model may answer from general knowledge, which can be outdated or wrong for your organization.
+- Long, contradictory instructions. Short and specific works better.
+- Turning on handoff when nobody watches the Inbox: visitors wait for nobody.
+
+**What not to do.**
+
+- **Delete** an assistant in use. **Cannot be undone**: it deletes the assistant's widgets (the chat disappears from every site using them) and, with them, all their conversations, as well as its quality tests and its version history. The confirmation lists all of this. To take a chat offline for a while, ask the web team to remove the code instead.
+- Restore an old version without comparing it first: it goes live at once.
+
+## Widgets
+
+**What it is for.** A widget is the chat as it appears on one or more sites: which assistant answers, where it may appear, who may use it, how it looks, its start screen, its daily budget and its features. The list shows **Name** (with the widget id `wgt_…`), **Assistant** and **Allowed websites** ("none (blocked everywhere)" in red when empty), with **Embed**, **Try**, **Edit**, **Rotate secret** and **Delete**.
+
+### Create a widget
+
+1. Press **New widget** (you need an assistant first).
+2. **Name** and **Assistant**.
+3. **Allowed websites**: one address per line, as protocol and domain only, for example `https://www.example.com`. No page path. Add the address with and without `www` if both are used, and your test site. The console's own address is filled in, so that **Try** works; keep it. Use `*` only for a quick test, never on a live widget.
+4. **Who can use the assistant**: see below.
+5. Set the look and the start screen (below), then press **Create**.
+6. The **Widget created** window shows the **Embed snippet** and the **Identity secret (shown once)**. Copy the snippet for your web team. Give the secret only to the developers who connect your site's sign-in, through a safe channel; it is never shown again.
+
+### Who can use the assistant
+
+- **All visitors** (default): anyone on the allowed sites can chat.
+- **Only people signed in to the site**: the assistant answers only visitors your site has identified. The others see a short message ("To use the assistant, sign in to the site.") and, if you fill in **Sign-in page address**, a **Sign in** button to your login page; they cannot type questions. You can replace the message with **Message for visitors who are not signed in**. Chats that anonymous visitors had already started stop within seconds: their next question shows the same message.
+
+Choose the second option for assistants that deal with personal data or reserved services, or to limit traffic and costs. It works only after your web team has connected the site's sign-in to the chat (see [website integration](website-integration.md#signed-in-users)). Information published for everyone should normally stay open to all visitors.
+
+### Look and start screen
+
+- **Style**: **Default**, **Institutional** (public administration look; it takes the color from the site), **Minimal**, **Rounded**. The settings below apply on top of it; **Corner radius** works with **Default** only.
+- **Accent color**, **Theme** (light, dark, or as the visitor's system), **Answer rating** (icons or the text "Was this answer helpful? Yes / No"), **Line under messages** (under the visitor's messages: the time only, or their name and time; answers and replies always show who wrote them and when, under the text), **Start screen headings**. A yellow note under the color appears when it is hard to read: white text on it below 4.5:1 (the widget then writes dark text on its buttons by itself), or, with the dark theme, too little contrast with the dark background (below 3:1). The text on buttons is always chosen so it stays readable.
+- **Icon of the button and the header**: a built-in icon (**Chat bubble**, **Question mark**, **Headset**, **Sparkle**); **Organization logo (from Console look)**, the logo set under **Settings → Console look**, which this server provides to the widget, so there is nothing to publish elsewhere (without a logo there, the widget shows the chat bubble and the form says so); or **Image at an address**, a square image at an `https://` address. The preview next to it shows the button and the header with the form's colours and icon, without the subtitle, the header buttons and the invitation: use **Try** to see the whole chat. If an image cannot be loaded, the widget shows the built-in icon.
+- **Button text** (for example "Ask us", to make the button easier to notice), **Button shape**, **Hint message** (a short invitation next to the button, once per visit) and **Show hint after (seconds)**.
+- **Position and stacking**: **Position** (bottom right or left); **Stacking order (z-index)**, to set if the chat covers the cookie banner or a menu, or is covered by them; **Distance from the side** and **from the bottom** (0 to 400 px), to keep the button away from "back to top" or accessibility buttons.
+- **Start screen and header**: **Subtitle** (for example your organization's name), **Introduction**, headings of the suggested questions and of the links, a **Notice** at the top (an outage, holiday opening hours) with an optional link, and **Privacy notice**: the address of your privacy notice, linked at the bottom of the chat.
+- **Links on the start screen**: up to 6 (help pages, contact form, online services), each with an icon.
+- **Default UI language**: the chat's language when the site does not set one (otherwise the visitor's browser language).
+- **Daily token budget**: the most tokens this widget may use per day, counted for this widget only. Empty uses the budget in **Settings**. When it runs out, the widget answers only with quotes and links from your knowledge until midnight UTC.
+
+### Features
+
+- **Feedback buttons**, **Show sources**, **Conversation history**.
+- **Where the conversation is kept**: **In the browser (also after closing)**, or **Only in the open tab**, which forgets the conversation when the tab closes. Use the second on shared computers (libraries, public counters, kiosks).
+- **Voice input**: a microphone button. The browser does the recognition: Chrome and Edge send the audio to their maker's online service.
+- **Attachments**: visitors can add files (PDF, Word, text) and screenshots. Images need a model that can see them. With personal data masking on, the text of files is masked; images are not.
+- **Help center tabs**: Home, Messages and Help tabs; Help lets visitors browse your knowledge as articles.
+
+### Get the code, try it
+
+- **Embed** shows the line of code for the site, with a **Copy** button. See [website integration](website-integration.md).
+- **Try** opens a sample page on the assistant server with this widget, so you can test before the site has the code. The page uses the widget's default language or, if none is set, the console's.
+
+**What you should see.** Every live widget has at least one allowed website; **Try** shows the chat with your look and answers with sources.
+
+**Common mistakes.**
+
+- An address with the wrong protocol (`http` instead of `https`): the chat does not appear on the site. A path (`/help` in `https://www.example.com/help`) is removed on save, and `https://` is added when missing.
+- Forgetting the test site, or the version of the address without `www`.
+- Choosing **Only people signed in to the site** before the web team has connected the sign-in: every visitor sees the sign-in message.
+- A daily budget so low that answers turn into quotes in the afternoon.
+
+**What not to do.**
+
+- **Delete** a widget in use. **Cannot be undone**: the chat disappears from every site that uses its code, and all its conversations are deleted.
+- **Rotate secret** without your developers. The old secret stops working at once, so signed-in visitors are treated as not signed in until the site uses the new one. Do it on purpose (for example if the secret leaked), together with them.
+- Leave `*` in **Allowed websites**, or empty the list of a live widget (the chat is then blocked everywhere).
+
+## Knowledge
+
+**What it is for.** Where answers come from. Each source has a type:
+
+| Type | What it reads | When it is updated |
+| --- | --- | --- |
+| **Website (follow links)** | A start page and the pages it links to, on the same site and under the same folder; respects the site's `robots.txt` | On its schedule, or when you press **Sync** |
+| **Sitemap or llms.txt** | Every page listed in a `sitemap.xml` or `llms.txt` file | As above |
+| **Single page** | One page | As above |
+| **API (JSON)** | A list published by one of your systems (news, events, services, products): each item becomes a document | As above |
+| **Manual / API push** | Files you upload (PDF, Word `.docx`, Markdown, HTML, text, CSV or JSON; up to 20 MB each) and documents your systems send | When you upload |
+| **Verified answers** | Questions with the answer your team wrote | When you save |
+
+The list shows **Source**, **Access** (its access tags), **Status** (**ready**, **queued**, **updating**, **up to date**, **update failed** with the last error), **Documents** and **Last update**, with **Documents** (or **Answers**), **Upload files**, **Edit**, **Sync** and **Delete**. At the bottom, **Test search**.
+
+### Add a website
+
+1. **Add knowledge**.
+2. **Name** (for example "Help pages") and **Type**: **Website (follow links)**.
+3. **URL**: the start page of the section to cover, for example `https://www.example.com/help/`. Only pages under that folder are read.
+4. **Access tags**: leave `public` for content anyone may read.
+5. **Max pages** (200 by default) and **Keep in sync**: **Only when I click Sync**, **Every 6 hours**, **Daily** or **Weekly**. **Daily**, selected already, suits most sites.
+6. **Add**. Reading runs in the background; the page refreshes by itself until the status is **up to date**.
+7. Tick the new source in each assistant that should use it (**Assistants → Edit → Knowledge sources**). Only an **Owner** or **Admin** can do this: an **Editor** asks one of them.
+
+### Upload files
+
+1. **Add knowledge**, type **Manual / API push**, **Add**.
+2. On its row, **Upload files**, choose the files, **Upload**. Each file shows "saved", "unchanged" or an error.
+3. A file with the same name replaces the earlier version. Scanned PDFs must go through text recognition (OCR) first. Uploaded files exist only in the assistant's database: keep the originals.
+
+### Check what was read
+
+- **Documents** lists the documents of a source, with their link and date. For a manual source you can also paste a document under **Add or replace a document**.
+- **Test search** (bottom of the page): pick an assistant, type a question as a visitor would, optionally add access groups, and press **Search**. You see the passages the assistant would read. If the right page is not among them, the assistant cannot answer well: fix the source first.
+
+### Access tags
+
+`public` = everyone; `users` = any visitor your site has signed in; any other tag = signed-in visitors whose site account belongs to that group (your web team decides the groups). Changing the tags of a source applies at once to all its documents.
+
+### API sources
+
+For lists your systems already publish (news, events, services, opening hours). Only **Owner** and **Admin** can add, change or test them, because they hold the credentials of another system; editors can sync and delete them. You will usually set one up with technical support and the documentation of the API.
+
+1. **Add knowledge**, type **API (JSON)**, **URL** of the API.
+2. Under **API settings**: **Headers (JSON, stored encrypted)** for the key, if the API needs one (never shown again after saving); **Items path** (where the list is in the response; empty if the response is the list); **Title field (required)** and **Content fields (required)**; optional **ID field**, **URL field**, **Publication date field**, **Last update field**; **Content format**; optional **URL template** and **Document template**; **Pagination**.
+3. Press **Test**: you see how many items the first page has and the first documents as they will be stored, without saving anything.
+4. **Add**.
+
+If the API changes (a field renamed, a much shorter list), the source protects what it has: nothing is deleted, and the error under its **Status** (open **Technical details**) says which field or count to check. Show the message to whoever runs that system.
+
+### Verified answers
+
+The quickest fix for a wrong or missing answer is to write the right one.
+
+1. **Add knowledge**, type **Verified answers**, **Add**. The list of answers opens.
+2. **Question**: the first line is the question as shown; add other ways people ask it on further lines. **Answer**: as the assistant should give it (lists and links are fine). **Save answer**.
+3. An **Owner** or **Admin** ticks this source in the assistants that should use it (**Assistants → Edit → Knowledge sources**).
+
+You can also **Filter**, **Edit** and **Delete** answers, and **Import CSV** / **Export CSV** (two columns: question and answer; a row whose question already exists replaces its answer). From a conversation, **Correct this answer** opens **Save as verified answer**, where you choose the source (**Save in**). An **Owner** or **Admin** also sees the assistants that use it (**Used by**) and, optionally, a test set that will check it on every run (**Also add to a test set**). In the chat, answers based on them are marked "Verified by the team".
+
+**What you should see.** Sources **up to date**, with a plausible number of documents (a section of 150 pages gives about 150 documents) and a recent **Last update**. **Test search** returns the right page first.
+
+**Common mistakes.**
+
+- A start page too high (the home page reads unrelated sections) or too deep (misses pages next to it).
+- Pages behind a login, or built only by JavaScript: nothing, or almost nothing, is read.
+- **Max pages** too low: part of the site is missing.
+- **Only when I click Sync** and then nobody clicks: content gets old.
+- Adding a source but not ticking it in the assistant.
+- Restricted tags on public information: anonymous visitors get no answers from it.
+
+**What not to do.**
+
+- **Delete** a source. **Cannot be undone**: all its documents go, and for a verified answers source all its answers. Uploaded files and verified answers exist only here: keep the originals, or **Export CSV** first.
+- **Delete** a document under **Documents** without thinking. An uploaded file cannot be recovered: upload it again. A page still on its site may come back at a later sync.
+- Put passwords or keys in a URL: use **Headers** in an API source.
+
+## AI models
+
+**What it is for.** The language model that writes the answers. You can connect a cloud model with an API key from your AI model provider (for example Anthropic, OpenAI, or another service compatible with the OpenAI interface), or a model server on your own hardware (for example Ollama or vLLM: a *local model*, so text never leaves your infrastructure). Without any model, answers are **Quotes only**. Only **Owner** and **Admin** can connect and change models.
+
+**How aliases work.** Assistants do not name a model: they ask for an **alias**. `standard` is what new assistants use; `fast` serves short helper tasks (rewriting follow-up questions, suggestions, summaries) when a model is assigned to it; `private` is often given to a local model for sensitive uses; you can create others. For each alias the models are tried **in order**: if one does not answer, the next takes over. Until you change the order, those connected in the console come first, then those of the server's configuration (for `private`, models on your network first), and usually **Quotes only** last.
+
+The page has two tables:
+
+- **Connected here**: **Name**, **Model**, **Used for** (aliases), **Status** (**On** or **Off**, "sees images", the last characters of the API key, the prices), with **Test**, **Edit** and **Disconnect**.
+- **Which model answers**: for each **Alias**, the models **In order**, marked "connected here", "server configuration", "not configured" or "cannot be called" (this server refuses its address: the Overview says what helps). The **↑** and **↓** arrows change the order; unticking **Use for this alias** leaves a model of the server's configuration out of that alias (for one connected here, change its **Used for**); **Back to the usual order** drops the saved order. Each change is saved at once.
+
+### Connect a model with an API key
+
+1. Create the key in your provider's account. Check with your DPO the provider's terms and the region where data is processed.
+2. **Connect a model** → **Kind of server**: **Anthropic (Claude)**, **OpenAI**, **Ollama**, **vLLM** or **Another OpenAI-compatible server**.
+3. **Name**: only shown in this list.
+4. **Server address (base URL)**: filled in for the known kinds; for another server, take it from the provider's documentation (it usually ends in `/v1`).
+5. **API key**: paste it. It is stored encrypted and never shown again; later you see only its last characters.
+6. **Load the server's models** and pick one in **Model**, or type the model name your provider gives.
+7. **Test the connection**: the model is asked for a one-word reply. You should read **Works** and "Replied in …" (milliseconds or seconds) with the reply. Otherwise "It did not work:" with the reason.
+8. **Answers for these aliases**: `standard` is ticked. If this is your only model, that is enough.
+9. Optional **Price per million input tokens** and **output tokens**, from the provider's price list, in any currency. They are used only for **Estimated cost** on the Overview.
+10. Tick **The model can see images** if it can (needed when visitors attach screenshots). For a small local model, fill in **Context window (tokens)**; otherwise leave it empty.
+11. Leave **Use this model (when off, the next model in the list answers)** ticked and press **Connect**.
+
+For a **local model**, the address must be reachable from the assistant server, not from your computer: `localhost` means the assistant server itself. Servers on your internal network must also be allowed in the server's configuration: ask technical support. Until then the model is marked "cannot be called".
+
+**The `private` alias** keeps the data in-house: only models marked **on your network** answer it. An outside service (for example a provider your DPO approved under contract) can answer it only if you tick **Trusted with private data**; until then `private` cannot be ticked for it. If no model can answer `private`, its assistants answer with **Quotes only** and the Overview says so. The models on your network answer first, a trusted outside service only when they cannot (the Overview warns while that happens). If you move a trusted service first in its order, the Overview warns about that too. Only `private` makes this promise: another alias, even one served by a local model, may still use outside services for helper tasks and search.
+
+The assistant server judges a model by its address alone. A gateway, proxy or relay on your network that passes the questions on to an outside service counts as **on your network**: do not give it `private` unless your DPO approved the service behind it. Claude always counts as outside, even through such a relay.
+
+When sources are synced, your knowledge (pages, documents) goes to the search model (embeddings) set in the server's configuration, even if it is an outside service: `private` protects visitors' questions, not your knowledge. If the knowledge itself must not leave, ask technical support for a search model on your network.
+
+### Replace a key, test a model
+
+- **New key** (expired, revoked, moved to another account): **Edit**, paste it in **API key** (empty keeps the old one), **Test the connection**, **Save**.
+- **Test** in the list checks a saved model in one click. Use it after every alert on the Overview.
+
+### Automatic fallback
+
+If the first model of an alias fails before it starts writing (key refused, no credit, too many requests, model not found, no answer in time, provider errors), the next one in the list answers, down to **Quotes only**. Visitors see no error, but the answer may come from another model, or be only quotes. A model that fails several times in a row is skipped for a short pause, then tried again. On the Overview, **Answered by a backup** and the alert "…% of answers needed a backup" tell you it is happening and why.
+
+**What you should see.** **Test** says **Works**; under **Which model answers** your model is first for `standard` and available.
+
+**Common mistakes.**
+
+- A key of one provider under another **Kind of server**, or copied with a missing character.
+- A model name with a typo: "the model was not found on the server".
+- An account with no credit left: answers silently move to the backup.
+- `localhost` as the address of a local model running on another machine.
+
+**What not to do.**
+
+- **Disconnect** your only model: answers become quotes only at once, and the stored key is deleted.
+- Untick **Use this model** without another model for the same aliases.
+- Send keys by e-mail or chat. Paste them only into this form.
+
+## Conversations
+
+**What it is for.** All conversations, newest first. The list shows **Conversation** (its title is the first question; "Handoff requested" when the visitor asked for a person), **Visitor** ("signed in" or "anonymous", with the visitor id), **Messages** and **Last activity**. **Load more** shows older ones. Above the list, **Search titles and visitors** and **Last activity** narrow the conversations loaded so far (use **Load more** to search older ones). At the top, **Export last 30 days (CSV)** and **Export last 30 days (NDJSON)**.
+
+### Read a conversation
+
+Click its title. You see who wrote each message (**Visitor**, **Assistant** or the name of a person on your team), the ratings ("helpful", "not helpful"), answers that failed or were stopped, and the sources of each answer. Personal data masked by the assistant shows as "[e-mail hidden]", "[phone number hidden]" and so on.
+
+### Understand an answer
+
+**Details** next to an answer opens **Answer details**: total time, time to the first word, tokens, the model that answered, the assistant version, the passages the model read (**Knowledge used**), tools used and a timeline. If the passages were wrong, fix the knowledge; if they were right but the answer was wrong, write a verified answer or adjust the instructions.
+
+### Correct an answer
+
+**Correct this answer** saves the right answer as a verified answer (see [Knowledge](#verified-answers)). It is shown to roles that can change knowledge.
+
+### Export
+
+**Export last 30 days (CSV)** downloads the messages of the last 30 days for a spreadsheet, one per row (conversation, visitor, when, who wrote it, message, rating and comment). **Export last 30 days (NDJSON)** downloads every conversation of the last 30 days in a technical format (one per line). Both contain personal data: keep them safe, delete them when done. Exports are recorded in the **Audit log**.
+
+**What you should see.** Recent conversations with titles that make sense; few "error" badges.
+
+**Common mistakes.** Judging the assistant on one conversation (use **Insights**). Looking for a person's conversations by name: the list shows only ids (`user:…` for signed-in visitors, `anon:…` for anonymous ones), and the search covers only titles and ids of the conversations loaded so far, so narrow by **Last activity** and use **Load more**.
+
+**What not to do.** **Delete** a conversation. **Cannot be undone**; only owners and admins may. To erase everything about one person, use **Settings → Erase a visitor's data**.
+
+## Inbox
+
+**What it is for.** Conversations where a visitor asked to talk to a person. How to answer is in the [operator guide](operator-guide.md). As an admin, make sure that:
+
+1. the assistant offers the handoff (**Assistants → Edit → Human handoff**), with a message that sets expectations (for example when someone will answer), and a **Contact link** for times when nobody is available;
+2. the people who answer have the **Agent** role (or **Owner** / **Admin**): **Editor** and **Analyst** can read the Inbox but not answer;
+3. someone keeps the Inbox open during opening hours: requests appear there only, with no e-mail (unless technical support connects a help desk through webhooks). Above the list you can turn on **Sound when a visitor starts waiting** and **Browser notification when a visitor starts waiting**: they work only in that browser, while the console is open in a tab;
+4. the **Team name shown to visitors** is set if your organization prefers a team name to personal names.
+
+## Quality tests
+
+**What it is for.** Test sets of real questions with what a good answer must contain. Run them after every change of instructions, knowledge or model, to see whether quality went up or down before visitors notice. The list shows **Test set**, **Assistant**, **Questions**, **Last run** and **Score**, with **Open**.
+
+### Create a test set and add questions
+
+1. **New test set** → **Name**, **Description**, **Assistant** → **Create**.
+2. **Add question**:
+   - **Question**, as a visitor would write it;
+   - **Reference answer** (optional): an AI model compares the answer with it and gives a score from 1 to 5;
+   - **Must include**: short phrases the answer must contain, one per line (a figure, a deadline, the name of a form);
+   - **Must not include**: phrases it must not contain;
+   - **Must cite**: the page address, document id or part of a title it should cite;
+   - **Expected behavior**: **Not checked**, **Answer**, **Refuse** or **Hand off**;
+   - **Earlier conversation** (optional, for follow-up questions): lines starting with `User:` or `Assistant:`;
+   - **Visitor access groups** and **Tags** (optional).
+3. **Add**. **Import** takes many questions at once (one per line); **Insights → Add to a test set** and **Correct this answer** add questions too.
+
+### Run and read the results
+
+1. In **Run**, keep the **Assistant** and **Version** (**Live**) or pick an earlier version to compare, keep **Let an AI model compare answers with the reference answers** ticked, press **Run test set**. It runs in the background and uses model tokens; no conversation is stored and actions do not run.
+2. **Runs** shows each run: "x/y passed", **Score** and **Tokens**. **Results** opens the details: failed questions first, each check with its percentage, and "got worse" or "now passes" compared with the previous run.
+
+**What you should see.** Start with 10 to 20 questions. Aim for at least 80% passed, and nothing that got worse after a change.
+
+**Common mistakes.**
+
+- **Must include** phrases that are too exact: the model words things its own way. Check the key fact (a number, a name), not a whole sentence.
+- **Must cite** a page whose title has changed.
+- Comparing with reference answers without an AI model connected: the comparison needs one.
+- Very slow local models: questions run out of time. Ask technical support.
+
+**What not to do.** **Delete test set**: **Cannot be undone** (questions and run history). Deleting a single question asks first and cannot be undone either. Large test sets run again and again cost tokens.
+
+## Insights
+
+**What it is for.** What visitors ask and where the assistant falls short, for the weekly review. Pick 7, 30 or 90 days.
+
+- **Figures**: **Conversations**, **Resolved by the assistant**, **Questions**, **Answered from knowledge**, **Handoffs to people**, **Satisfaction**, **Ratings**.
+- **Topics**: press **Analyze the last … days** to group the questions by what people need. The groups that go worst come first, with the share of problems and a **Suggested article** to write or update, with an outline. It runs in the background and sends the questions to the AI model.
+- **Knowledge gaps**: questions that found no knowledge, most frequent first. **Write the answer** saves a verified answer; **Add to a test set** makes it a test question.
+- **Searches without results**: searches typed in a search box connected to the assistant that found nothing.
+- **Answers rated not helpful**, with the visitor's comment, and **Correct this answer**.
+- **Top questions**, **Tools** used, **Guardrails** (refused questions and replaced answers).
+
+**Common mistakes.** Reading **Resolved by the assistant** as satisfaction: a visitor who leaves without rating counts as resolved. Read it together with **Satisfaction** and **Handoffs to people**.
+
+**What not to do.** Nothing here deletes anything. The topic analysis uses model tokens.
+
+## Team and sign-in
+
+**What it is for.** Personal console accounts, their roles, and single sign-on with your organization's identity provider (for example Microsoft Entra ID, Google Workspace, Okta or Keycloak). Only **Owner** and **Admin** see this page.
+
+Without single sign-on, nobody can sign in with a personal account: only admin keys work, and they have every right. Setting it up is the first step to giving each person the right role.
+
+### Set up single sign-on (with your IT)
+
+1. Your IT creates a web application in the identity provider with the redirect address shown on this page (**Copy**).
+2. Fill in **Issuer URL**, **Client id** and **Client secret** given by IT.
+3. **Allowed e-mail domains**: your organization's domains.
+4. **Create accounts on first sign-in**: **Off: invited people only** is the safest choice.
+5. Keep **Single sign-on enabled** ticked, press **Save**. Then sign out and try **Sign in with single sign-on**; your admin key keeps working.
+
+### Invite and manage people
+
+1. Under **Invite**: **E-mail** (the one they use with single sign-on), **Name**, **Role** → **Invite**. They show as "invited" until their first sign-in, then "active".
+2. To change a role, pick it in the person's row: it applies at once and ends their open sessions.
+3. **Disable** blocks access for a while (a long absence); **Enable** gives it back. **Remove** deletes the account; their past replies stay in the conversations.
+
+**Common mistakes.** Inviting an e-mail different from the one in the identity provider. Making everyone an admin. Giving operators the **Editor** role: editors cannot answer visitors.
+
+**What not to do.** **Remove single sign-on**: everyone is signed out of the console at once (admin keys keep working). You cannot change or remove yourself, so nobody locks themselves out by mistake: leave at least two owners.
+
+## Settings
+
+Only **Owner** and **Admin** see this page.
+
+### Data and usage
+
+- **Delete conversations after (days)**: how long conversations, attachments and what the assistant remembers are kept, counted from the last message. 90 to 180 days is recommended; decide with your DPO. Empty keeps them forever and shows a warning; if technical support has set a default on the server, the empty field shows it in grey and uses it.
+- **Daily token budget per widget**: the daily budget of every widget that has none of its own. Each widget counts its own use: it is not a pool they share. Empty uses the server's default, shown in grey in the field.
+- **Weekly insights digest**: every 7 days, analyzes the week's questions into topics and sends the summary to a webhook (technical support connects it, for example to your team chat).
+
+Press **Save**. Expired data is deleted for good by an hourly job.
+
+### Console look
+
+Makes the console look like your organization's own tool. Everyone who signs in sees it, whatever their role; only **Owner** and **Admin** can change it.
+
+- **Name**: replaces "embed-assistant" in the menu, on the sign-in page and in the browser tab ("Settings · *your name*"). Up to 60 characters.
+- **Subtitle**: the line under the name. Empty shows "Admin console" in each person's language.
+- **Logo or icon**: **Choose an image…** (PNG, JPEG or WebP, up to 200 KB; SVG is not accepted). It appears next to the name and as the browser tab icon. A square image works best; other shapes are fitted on a white tile. **Remove logo** brings back the built-in icon. Widgets can show the same logo on their button and header (**Widgets → Edit → Icon of the button and the header → Organization logo**).
+- **Accent color**: buttons, links and highlights. The text color on buttons and a lighter shade for the dark theme are worked out automatically. If the color is too light to read on white, a warning says so: choose a darker shade. **Default** brings back the standard blue.
+- **Support contact**: whom to ask for help, for example "IT help desk, ext. 1234". It appears in the account menu and on the sign-in page as "Need help? …". An e-mail address or an `https://` address becomes a link.
+
+The **Preview** shows the top of the menu as you type. Press **Save**: the console changes at once, without reloading. **Restore the default look** removes everything set here. Every change is recorded in the **Audit log**.
+
+The sign-in page shows your look when this server serves only your organization; on a server shared by several organizations it keeps the standard look.
+
+### API keys
+
+Keys for technical integrations. Under **Scope** choose **Knowledge for AI tools (MCP)**, offered first (lets other AI tools read your knowledge; **Knowledge the key may read** limits what they read), or **Full admin access** (the whole admin interface). **Create key** shows the key only once. **Rename** changes only the name (shown at the bottom of the menu while someone is signed in with that key); the key keeps working. **Revoke** stops it at once; the key you are signed in with cannot be revoked (sign in another way first). Only an **Owner** can create, rename or revoke a key with **Full admin access**; an **Admin** reads "Only an Owner can change this key." next to it. Create keys only when technical support asks, and revoke the ones nobody uses (see **Last used**).
+
+### Erase a visitor's data
+
+1. Find the visitor id in **Conversations**, column **Visitor** (`user:…` for a signed-in visitor, `anon:…` for an anonymous one).
+2. Paste it in **Subject id**, press **Erase** and confirm "Erase every conversation of …?".
+3. You read "N conversations deleted." What the assistant remembered about that person is deleted too, and the erasure is recorded in the **Audit log**.
+
+Copies sent elsewhere (a help desk, an export) are not reached: erase them there too. See the [privacy guide](privacy-and-data.md#requests-from-the-people-concerned).
+
+**Common mistakes.** Lowering retention from a year to 30 days: within an hour, everything older than 30 days is deleted. Export first if you need it. Pasting an incomplete id.
+
+**What not to do.** **Erase**: **Cannot be undone**. **Revoke** a key that an integration still uses: it stops at once. Keeping keys in documents or e-mails.
+
+## Audit log
+
+**What it is for.** A record of every change made through the console or the admin interface, every conversation export and erasure, every console sign-in and refused sign-in. Entries cannot be edited or deleted; they are kept 400 days by default (a server setting). Only **Owner** and **Admin** see it.
+
+The table shows **When**, **Action**, **What** (the name or id of what changed) and **By**; **not done** marks a refused attempt. **Details** opens the entry with the IP address and, under **Technical details**, everything recorded (secrets hidden). Narrow the list with **What was changed** (a kind of change, or **Everything**), **From** and **To**, or type the id of what was changed (for example `wgt_…`) in the search box.
+
+Use it to find who changed an assistant and when, to check exports and erasures with your DPO, or to see what changed just before a problem began. Reading a conversation is not recorded: only changes, exports and erasures.
+
+**What not to do.** Nothing can be deleted here. Entries hold staff IP addresses: do not share them outside the people who need them.
+
+## Other pages
+
+**Actions**, **Playbooks**, **MCP servers** and **Webhooks** connect the assistant to other systems: look up an order, open a ticket, follow a procedure step by step, send events to a help desk. Set them up with technical support; the technical documentation is in [tools](../../tools.md) and [MCP](../../mcp.md).
+
+## A weekly routine
+
+About half an hour a week keeps the assistant improving:
+
+1. **Overview**, last 7 days: any alert under **Health and forecast**? Anything under **Needs attention**?
+2. **Insights → Topics → Analyze the last 7 days**: pick the one or two topics that go worst.
+3. For each, write or fix the page on your site, or add a verified answer.
+4. **Knowledge gaps**: **Write the answer** for the most frequent ones.
+5. **Answers rated not helpful**: read the comments, **Correct this answer** where needed.
+6. Add the questions you fixed to your test set, then **Run test set**.
+7. Once a month: check **Team and sign-in** (people who left), unused **API keys**, and the **Audit log** for exports and erasures.

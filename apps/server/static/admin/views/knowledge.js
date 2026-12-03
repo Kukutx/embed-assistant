@@ -1,14 +1,15 @@
 import { allowed } from "../lib/auth.js";
-import { tx } from "../lib/i18n.js";
-import { api, confirmAction, csv, errorText, field, fmtDate, h, modal, notice, present, showError } from "../lib/ui.js";
+import { plural, tx } from "../lib/i18n.js";
+import { accessLabel, api, busy, busySubmit, confirmAction, csv, errorNotice, field, fmtBytes, fmtDate, fmtNumber, guardUnsaved, h, headRow, modal, notice, parseJson, present, safely, technicalDetails } from "../lib/ui.js";
 import { refreshLater, route } from "../lib/nav.js";
 import { answersDialog } from "./answers.js";
+import { outboundProblem } from "./webhooks.js";
 
 export async function knowledge(main) {
   const list = await api("GET", "/sources");
   const badge = (s) => h("span", { class: `badge ${s === "succeeded" ? "ok" : s === "failed" ? "bad" : s === "idle" ? "" : "warn"}`, text: SOURCE_STATUS[s] ?? s });
   main.append(...present(
-    h("div", { class: "row", style: "margin-bottom:12px" }, h("button", { class: "btn primary", onclick: () => sourceForm(() => route()), text: tx("Add knowledge") })),
+    canEdit() ? h("div", { class: "row", style: "margin-bottom:12px" }, h("button", { class: "btn primary", type: "button", onclick: () => sourceForm(() => route()), text: tx("Add knowledge") })) : null,
     h(
       "div",
       { class: "card" },
@@ -16,7 +17,7 @@ export async function knowledge(main) {
         ? h(
             "table",
             {},
-            h("thead", {}, h("tr", {}, [tx("Source"), tx("Access"), tx("Status"), tx("Documents"), tx("Last update"), ""].map((t) => h("th", { text: t })))),
+            headRow(tx("Source"), tx("Access"), tx("Status"), tx("Documents"), tx("Last update"), ""),
             h(
               "tbody",
               {},
@@ -27,43 +28,47 @@ export async function knowledge(main) {
                   h(
                     "td",
                     {},
-                    h("strong", { text: s.name }),
+                    h("strong", { dir: "auto", text: s.name }),
                     h("div", { class: "muted small", text: s.url ? `${SOURCE_TYPES[s.type] ?? s.type}: ${s.url}` : (SOURCE_TYPES[s.type] ?? s.type) }),
-                    s.syncIntervalHours ? h("div", { class: "muted small", text: tx("Re-syncs every {0} h", s.syncIntervalHours) }) : null,
+                    s.syncIntervalHours ? h("div", { class: "muted small", text: plural(s.syncIntervalHours, tx("Re-syncs every hour"), tx("Re-syncs every {0} hours", s.syncIntervalHours)) }) : null,
                     s.type === "api" && !canEditApi() ? h("div", { class: "muted small", text: tx("Only the Owner and Admin roles can change it.") }) : null,
                   ),
-                  h("td", {}, s.access.map((a) => h("span", { class: "badge", text: a }))),
-                  h("td", {}, badge(s.status), s.lastError ? h("div", { class: "small muted", text: s.lastError }) : null),
-                  h("td", { text: String(s.documentCount) }),
+                  h("td", {}, s.access.map((a) => h("span", { class: "badge", text: accessLabel(a) }))),
+                  h("td", {}, badge(s.status), s.lastError ? h("div", { class: "small muted" }, technicalDetails(s.lastError)) : null),
+                  h("td", { text: fmtNumber(s.documentCount) }),
                   h("td", { class: "small", text: fmtDate(s.lastIngestedAt) }),
                   h(
                     "td",
                     { class: "row" },
                     s.type === "answers"
-                      ? h("button", { class: "btn", onclick: () => answersDialog(s), text: tx("Answers") })
-                      : h("button", { class: "btn", onclick: () => documentsDialog(s), text: tx("Documents") }),
-                    s.type === "manual" ? h("button", { class: "btn", onclick: () => uploadDialog(s), text: tx("Upload files") }) : null,
-                    s.type === "api" && !canEditApi() ? null : h("button", { class: "btn", onclick: () => sourceEdit(s), text: tx("Edit") }),
-                    !isPushed(s)
+                      ? h("button", { class: "btn", type: "button", onclick: () => answersDialog(s), text: tx("Answers") })
+                      : h("button", { class: "btn", type: "button", onclick: () => documentsDialog(s), text: tx("Documents") }),
+                    s.type === "manual" && canEdit() ? h("button", { class: "btn", type: "button", onclick: () => uploadDialog(s), text: tx("Upload files") }) : null,
+                    !canEdit() || (s.type === "api" && !canEditApi()) ? null : h("button", { class: "btn", type: "button", onclick: () => sourceEdit(s), text: tx("Edit") }),
+                    !isPushed(s) && canEdit()
                       ? h("button", {
                           class: "btn",
+                          type: "button",
                           text: tx("Sync"),
                           disabled: s.status === "queued" || s.status === "running",
-                          onclick: async () => {
+                          onclick: safely(async () => {
                             await api("POST", `/sources/${s.id}/sync`);
                             route();
-                          },
+                          }),
                         })
                       : null,
-                    h("button", {
-                      class: "btn danger",
-                      text: tx("Delete"),
-                      onclick: async () => {
-                        if (!(await confirmAction(tx("Delete \"{0}\" and all its documents?", s.name), tx("Delete")))) return;
-                        await api("DELETE", `/sources/${s.id}`);
-                        route();
-                      },
-                    }),
+                    canEdit()
+                      ? h("button", {
+                          class: "btn danger",
+                          type: "button",
+                          text: tx("Delete"),
+                          onclick: safely(async () => {
+                            if (!(await confirmAction(tx("Delete \"{0}\" and all its documents?", s.name), tx("Delete")))) return;
+                            await api("DELETE", `/sources/${s.id}`);
+                            route();
+                          }),
+                        })
+                      : null,
                   ),
                 ),
               ),
@@ -82,29 +87,26 @@ export async function topicsCard(days) {
   const draw = async () => {
     const { items } = await api("GET", "/insights/topics").catch(() => ({ items: [] }));
     const latest = items[0];
-    const busy = latest && (latest.status === "queued" || latest.status === "running");
+    const running = latest && (latest.status === "queued" || latest.status === "running");
     const start = h("button", {
       class: "btn primary",
       type: "button",
-      disabled: busy,
-      text: busy ? tx("Analysing…") : tx("Analyse the last {0} days", days),
-      onclick: async () => {
-        try {
-          await api("POST", "/insights/topics", { days });
-          draw();
-        } catch (err) {
-          showError(errorText(err));
-        }
-      },
+      disabled: running,
+      text: running ? tx("Analyzing…") : tx("Analyze the last {0} days", days),
+      onclick: safely(async () => {
+        await api("POST", "/insights/topics", { days });
+        await draw();
+      }),
     });
     const done = items.find((r) => r.status === "completed");
     card.replaceChildren(
-      h("div", { class: "top" }, h("h2", { text: tx("Topics") }), start),
+      // Starting an analysis needs knowledge:write; others see only that one is running.
+      h("div", { class: "top" }, h("h2", { text: tx("Topics") }), allowed("knowledge:write") ? start : running ? h("span", { class: "muted small", text: tx("Analyzing…") }) : null),
       h("p", { class: "muted small", text: tx("Visitor questions grouped by what people need, with how each group went. Groups that go badly come first, with the article to write or fix.") }),
-      done ? topicsTable(done) : h("p", { class: "muted", text: busy ? tx("The first analysis is running…") : tx("No analysis yet.") }),
-      ...(latest?.status === "failed" ? [h("p", { class: "notice error", text: tx("Last analysis failed: {0}", latest.error ?? tx("unknown error")) })] : []),
+      done ? topicsTable(done) : h("p", { class: "muted", text: running ? tx("The first analysis is running…") : tx("No analysis yet.") }),
+      ...(latest?.status === "failed" ? [h("div", { class: "notice error" }, tx("The last analysis failed."), technicalDetails(latest.error))] : []),
     );
-    if (busy) setTimeout(() => card.isConnected && draw(), 3000);
+    if (running) setTimeout(() => card.isConnected && draw(), 3000);
   };
   await draw();
   return card;
@@ -115,12 +117,23 @@ function topicsTable(r) {
   return h(
     "div",
     {},
-    h("p", { class: "small muted", text: tx("{0} – {1} · {2} distinct questions · grouped {3}{4}", fmtDate(r.from), fmtDate(r.to), r.questionCount, r.method === "model" ? tx("by the AI model") : tx("by shared words"), r.trigger === "schedule" ? tx(" · weekly digest") : "") }),
+    h("p", { class: "small muted", text: tx("{0} – {1} · {2} distinct questions · grouped {3}{4}", fmtDate(r.from), fmtDate(r.to), fmtNumber(r.questionCount), r.method === "model" ? tx("by the AI model") : tx("by shared words"), r.trigger === "schedule" ? tx(" · weekly digest") : "") }),
+    r.summary?.leftOutQuestions
+      ? h("p", {
+          class: "small notice",
+          role: "status",
+          text: plural(
+            r.summary.leftOutQuestions,
+            tx("1 question was grouped by shared words only, with no suggestion: it comes from an assistant that keeps the data on your network, and no model there could analyse it."),
+            tx("{0} questions were grouped by shared words only, with no suggestions: they come from assistants that keep the data on your network, and no model there could analyse them.", fmtNumber(r.summary.leftOutQuestions)),
+          ),
+        })
+      : null,
     r.topics.length
       ? h(
           "table",
           {},
-          h("thead", {}, h("tr", {}, [tx("Topic"), tx("Questions"), tx("Problems"), tx("Suggested article")].map((t) => h("th", { text: t })))),
+          headRow(tx("Topic"), tx("Questions"), tx("Problems"), tx("Suggested article")),
           h(
             "tbody",
             {},
@@ -131,11 +144,11 @@ function topicsTable(r) {
                 h(
                   "td",
                   {},
-                  h("strong", { text: t.name }),
-                  h("div", { class: "small muted", text: t.examples.slice(0, 3).map((e) => `“${e}”`).join(" · ") }),
+                  h("strong", { dir: "auto", text: t.name }),
+                  h("div", { class: "small muted", dir: "auto", text: t.examples.slice(0, 3).map((e) => `“${e}”`).join(" · ") }),
                   t.relatedDocuments.length ? h("div", { class: "small", text: tx("Closest docs: {0}", t.relatedDocuments.map((d) => d.title).join(", ")) }) : null,
                 ),
-                h("td", { text: String(t.questions) }),
+                h("td", { text: fmtNumber(t.questions) }),
                 h(
                   "td",
                   {},
@@ -148,7 +161,7 @@ function topicsTable(r) {
                   t.suggestion
                     ? h(
                         "div",
-                        {},
+                        { dir: "auto" },
                         h("strong", { text: `${t.suggestion.action === "update" ? tx("Update") : tx("Write")}: ${t.suggestion.title}` }),
                         t.suggestion.outline.length ? h("ul", { class: "small" }, ...t.suggestion.outline.map((o) => h("li", { text: o }))) : null,
                       )
@@ -169,39 +182,45 @@ async function searchTester() {
   const pick = h("select", { "aria-label": tx("Assistant") }, ...assistants.map((a) => h("option", { value: a.id, text: a.name })));
   const q = h("input", { type: "search", placeholder: tx("A question visitors ask"), "aria-label": tx("Query"), style: "flex:1;min-width:220px" });
   const groups = h("input", { placeholder: tx("Access groups, comma-separated (optional)"), "aria-label": tx("Access groups"), style: "min-width:220px" });
-  const out = h("div", { style: "margin-top:12px" });
-  const run = async (e) => {
-    e?.preventDefault();
-    if (!q.value.trim()) return;
-    out.replaceChildren(h("p", { class: "muted", text: tx("Searching…") }));
-    try {
-      const params = new URLSearchParams({ q: q.value.trim(), ...(groups.value.trim() ? { access: groups.value.trim() } : {}) });
-      const r = await api("GET", `/assistants/${pick.value}/search?${params}`);
-      out.replaceChildren(
-        r.results.length
-          ? h(
-              "ol",
-              { class: "results" },
-              ...r.results.map((x) =>
-                h(
-                  "li",
-                  {},
-                  /^https?:\/\//i.test(x.url ?? "") ? h("a", { href: x.url, target: "_blank", rel: "noopener noreferrer", text: x.title }) : h("strong", { text: x.title }),
-                  h("div", { class: "small muted", text: x.snippet }),
+  const out = h("div", { style: "margin-top:12px", "aria-live": "polite" });
+  const run = (e) =>
+    busySubmit(e, async () => {
+      if (!q.value.trim()) return;
+      const chosen = assistants.find((a) => a.id === pick.value);
+      // Without sources the assistant searches nothing: say so instead of "nothing found".
+      if (chosen && Array.isArray(chosen.sourceIds) && !chosen.sourceIds.length) {
+        out.replaceChildren(notice(tx("“{0}” has no knowledge sources, so it finds nothing. Choose its sources in Assistants (Knowledge).", chosen.name), true));
+        return;
+      }
+      out.replaceChildren(h("p", { class: "muted", text: tx("Searching…") }));
+      try {
+        const params = new URLSearchParams({ q: q.value.trim(), ...(groups.value.trim() ? { access: groups.value.trim() } : {}) });
+        const r = await api("GET", `/assistants/${pick.value}/search?${params}`);
+        out.replaceChildren(
+          r.results.length
+            ? h(
+                "ol",
+                { class: "results" },
+                ...r.results.map((x) =>
+                  h(
+                    "li",
+                    { dir: "auto" },
+                    /^https?:\/\//i.test(x.url ?? "") ? h("a", { href: x.url, target: "_blank", rel: "noopener noreferrer", text: x.title }) : h("strong", { text: x.title }),
+                    h("div", { class: "small muted", text: x.snippet }),
+                  ),
                 ),
-              ),
-            )
-          : h("p", { class: "muted", text: tx("Nothing found. Visitors asking this get no grounded answer: add or fix a document.") }),
-      );
-    } catch (err) {
-      out.replaceChildren(h("p", { class: "notice error", text: errorText(err) }));
-    }
-  };
+              )
+            : h("p", { class: "muted", text: tx("Nothing found. Visitors asking this get no grounded answer: add or fix a document.") }),
+        );
+      } catch (err) {
+        out.replaceChildren(errorNotice(err));
+      }
+    });
   return h(
     "div",
     { class: "card", style: "margin-top:16px" },
     h("h2", { text: tx("Test search") }),
-    h("p", { class: "muted small", text: tx("The passages an assistant would read for a question (public knowledge plus the access groups you enter). Also available to your site as POST /v1/search.") }),
+    h("p", { class: "muted small", text: tx("The passages an assistant would read for a question (public knowledge plus the access groups you enter). Your website's developers can run the same search through the API.") }),
     h("form", { class: "row", onsubmit: run }, pick, q, groups, h("button", { class: "btn primary", type: "submit", text: tx("Search") })),
     out,
   );
@@ -209,6 +228,8 @@ async function searchTester() {
 
 /** Sources filled from the console or the API, never crawled. */
 const isPushed = (s) => s.type === "manual" || s.type === "answers";
+/** Adding, changing, syncing and deleting knowledge needs knowledge:write; read-only roles only look. */
+const canEdit = () => allowed("knowledge:write");
 /** API sources keep credentials and the server calls them: adding, changing and testing one needs config:write (sync and delete do not). */
 const canEditApi = () => allowed("config:write");
 const SOURCE_STATUS = { idle: tx("ready"), queued: tx("queued"), running: tx("updating"), succeeded: tx("up to date"), failed: tx("update failed") };
@@ -220,15 +241,17 @@ const SOURCE_TYPES = {
   manual: tx("Manual / API push"),
   answers: tx("Verified answers"),
 };
+const ACCESS_HINT = () => tx("Comma-separated. public = everyone; users = anyone signed in; other tags = people whose sign-in lists them among their groups.");
 
 function sourceForm(done) {
   const f = {
-    name: h("input", { required: true, placeholder: tx("Help center") }),
-    type: h("select", {}, Object.entries(SOURCE_TYPES).map(([value, text]) => h("option", { value, text, disabled: value === "api" && !canEditApi() }))),
-    url: h("input", { type: "url", placeholder: "https://example.com/help/" }),
-    access: h("input", { value: "public" }),
-    maxPages: h("input", { type: "number", min: 1, max: 5000, value: "200" }),
-    sync: syncSelect(null),
+    name: h("input", { name: "name", required: true, maxlength: 200, placeholder: tx("Help center") }),
+    type: h("select", { name: "type" }, Object.entries(SOURCE_TYPES).map(([value, text]) => h("option", { value, text, disabled: value === "api" && !canEditApi() }))),
+    url: h("input", { name: "url", type: "url", maxlength: 2048, placeholder: "https://example.com/help/" }),
+    access: h("input", { name: "access", value: "public" }),
+    maxPages: h("input", { name: "maxPages", type: "number", min: 1, max: 5000, step: 1, value: "200" }),
+    // New sites refresh daily, as the manual recommends; Sync now stays available.
+    sync: syncSelect(24),
   };
   const msg = h("div");
   const urlField = field(tx("URL"), f.url, tx("Website: the start page; links are followed on the same site under its folder, respecting robots.txt. Sitemap: a sitemap.xml or llms.txt."));
@@ -247,70 +270,72 @@ function sourceForm(done) {
   // Crawl settings only for crawled sources.
   const showType = () => {
     const pushed = isPushed({ type: f.type.value });
-    const api = f.type.value === "api";
+    const isApi = f.type.value === "api";
     for (const el of [urlField, pagesField, syncField]) el.hidden = pushed;
     f.url.required = !pushed;
-    f.url.placeholder = api ? "https://example.com/api/v1/news" : "https://example.com/help/";
-    urlField.querySelector(".hint").hidden = api;
-    pagesField.firstChild.textContent = api ? tx("Max items") : tx("Max pages");
-    apiBox.show(api);
+    f.url.placeholder = isApi ? "https://example.com/api/v1/news" : "https://example.com/help/";
+    urlField.querySelector(".hint").hidden = isApi;
+    pagesField.firstChild.textContent = isApi ? tx("Max items") : tx("Max pages");
+    apiBox.show(isApi);
     typeHint.textContent = PUSHED_HINTS[f.type.value] ?? "";
-    typeHint.hidden = !pushed && !api;
+    typeHint.hidden = !pushed && !isApi;
   };
   f.type.addEventListener("change", showType);
   showType();
   const form = h(
     "form",
     {
-      onsubmit: async (e) => {
-        e.preventDefault();
-        const pushed = isPushed({ type: f.type.value });
-        try {
-          const created = await api("POST", "/sources", {
-            name: f.name.value.trim(),
-            type: f.type.value,
-            url: pushed ? null : f.url.value.trim(),
-            access: csv(f.access.value),
-            maxPages: Number(f.maxPages.value),
-            syncIntervalHours: pushed ? null : Number(f.sync.value) || null,
-            ...(f.type.value === "api" ? { config: apiBox.value() } : {}),
-          });
-          dlg.close();
-          // A new answers source opens straight on its (empty) list of answers.
-          if (created.type === "answers") answersDialog(created);
-          else done();
-        } catch (err) {
-          msg.replaceChildren(notice(errorText(err), true));
-        }
-      },
+      onsubmit: (e) =>
+        busySubmit(e, async () => {
+          const pushed = isPushed({ type: f.type.value });
+          msg.replaceChildren();
+          try {
+            const created = await api("POST", "/sources", {
+              name: f.name.value.trim(),
+              type: f.type.value,
+              url: pushed ? null : f.url.value.trim(),
+              access: csv(f.access.value),
+              maxPages: Number(f.maxPages.value),
+              syncIntervalHours: pushed ? null : Number(f.sync.value) || null,
+              ...(f.type.value === "api" ? { config: apiBox.value() } : {}),
+            });
+            dlg.close();
+            // A new answers source opens straight on its (empty) list of answers.
+            if (created.type === "answers") answersDialog(created);
+            else done();
+          } catch (err) {
+            msg.replaceChildren(errorNotice(err, form));
+          }
+        }),
     },
     h("div", { class: "two" }, field(tx("Name"), f.name), field(tx("Type"), f.type)),
     apiNote,
     typeHint,
     urlField,
     apiBox.el,
-    h("div", { class: "two" }, field(tx("Access tags"), f.access, tx("public = everyone; users = any signed-in user; other tags = users whose token lists them in groups.")), pagesField),
+    h("div", { class: "two" }, field(tx("Access tags"), f.access, ACCESS_HINT()), pagesField),
     syncField,
     msg,
     h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit", text: tx("Add") })),
   );
+  guardUnsaved(form);
   const dlg = modal(tx("Add knowledge"), form);
 }
 
 const SYNC_OPTIONS = [[0, tx("Only when I click Sync")], [6, tx("Every 6 hours")], [24, tx("Daily")], [168, tx("Weekly")]];
 function syncSelect(current) {
-  const opts = SYNC_OPTIONS.some(([v]) => v === (current ?? 0)) ? SYNC_OPTIONS : [...SYNC_OPTIONS, [current, tx("Every {0} hours", current)]];
-  const sel = h("select", {}, opts.map(([v, t]) => h("option", { value: String(v), text: t })));
+  const opts = SYNC_OPTIONS.some(([v]) => v === (current ?? 0)) ? SYNC_OPTIONS : [...SYNC_OPTIONS, [current, plural(current, tx("Every hour"), tx("Every {0} hours", current))]];
+  const sel = h("select", { name: "syncIntervalHours" }, opts.map(([v, t]) => h("option", { value: String(v), text: t })));
   sel.value = String(current ?? 0);
   return sel;
 }
 
 function sourceEdit(s) {
   const f = {
-    name: h("input", { value: s.name, required: true }),
-    url: h("input", { type: "url", value: s.url ?? "" }),
-    access: h("input", { value: s.access.join(", ") }),
-    maxPages: h("input", { type: "number", min: 1, max: 5000, value: String(s.maxPages) }),
+    name: h("input", { name: "name", value: s.name, required: true, maxlength: 200 }),
+    url: h("input", { name: "url", type: "url", maxlength: 2048, value: s.url ?? "" }),
+    access: h("input", { name: "access", value: s.access.join(", ") }),
+    maxPages: h("input", { name: "maxPages", type: "number", min: 1, max: 5000, step: 1, value: String(s.maxPages) }),
     sync: syncSelect(s.syncIntervalHours),
   };
   const msg = h("div");
@@ -320,19 +345,20 @@ function sourceEdit(s) {
   const form = h(
     "form",
     {
-      onsubmit: async (e) => {
-        e.preventDefault();
-        try {
-          const body = { name: f.name.value.trim(), access: csv(f.access.value) };
-          if (crawled) Object.assign(body, { url: f.url.value.trim(), maxPages: Number(f.maxPages.value), syncIntervalHours: Number(f.sync.value) || null });
-          if (apiBox) body.config = apiBox.value();
-          await api("PATCH", `/sources/${s.id}`, body);
-          dlg.close();
-          route();
-        } catch (err) {
-          msg.replaceChildren(notice(errorText(err), true));
-        }
-      },
+      onsubmit: (e) =>
+        busySubmit(e, async () => {
+          msg.replaceChildren();
+          try {
+            const body = { name: f.name.value.trim(), access: csv(f.access.value) };
+            if (crawled) Object.assign(body, { url: f.url.value.trim(), maxPages: Number(f.maxPages.value), syncIntervalHours: Number(f.sync.value) || null });
+            if (apiBox) body.config = apiBox.value();
+            await api("PATCH", `/sources/${s.id}`, body);
+            dlg.close();
+            route();
+          } catch (err) {
+            msg.replaceChildren(errorNotice(err, form));
+          }
+        }),
     },
     field(tx("Name"), f.name),
     crawled ? field(tx("URL"), f.url) : null,
@@ -342,6 +368,7 @@ function sourceEdit(s) {
     msg,
     h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit", text: tx("Save") })),
   );
+  guardUnsaved(form);
   const dlg = modal(tx("Edit {0}", s.name), form, apiBox ? { wide: true } : undefined);
 }
 
@@ -354,6 +381,28 @@ const PAGINATION = [
   ["nextUrl", tx("Next page URL")],
 ];
 
+/** Why reading an API failed, by the API's code (test preview); null for an unknown code. */
+function apiReadProblem(code, status) {
+  switch (code) {
+    case "http_error":
+      return status === 401 || status === 403
+        ? tx("The API refused access (error {0}): check the headers with the API key or token.", status)
+        : tx("The API answered with error {0}: check the address.", status ?? "?");
+    case "not_json":
+      return tx("The address did not return JSON: check that it is the API's address, not a web page.");
+    case "unreachable":
+      return tx("The API could not be reached: check the address.");
+    case "timeout":
+      return tx("The API did not answer in time.");
+    case "blocked_address":
+      return outboundProblem("blocked_address");
+    case "items_not_found":
+      return tx("No list was found at the items path: check it (leave it empty when the response is the list itself).");
+    default:
+      return null;
+  }
+}
+
 /**
  * Settings of an API source: headers (write-only), where the items are, field mapping, body format,
  * templates and pagination, with a test that shows the first documents without saving.
@@ -362,29 +411,29 @@ function apiSettings(s, currentUrl) {
   const c = s?.config ?? {};
   const fields = c.fields ?? {};
   const p = c.pagination ?? { type: "none" };
-  const select = (options, value) => {
-    const el = h("select", {}, options.map(([v, t]) => h("option", { value: v, text: t })));
+  const select = (options, value, name) => {
+    const el = h("select", { name }, options.map(([v, t]) => h("option", { value: v, text: t })));
     el.value = value;
     return el;
   };
   const f = {
-    headers: h("textarea", { class: "mono", rows: 2, value: "", placeholder: c.headerNames?.length ? tx("Configured: {0}. Leave empty to keep.", c.headerNames.join(", ")) : '{ "Authorization": "Bearer …" }' }),
-    itemsPath: h("input", { class: "mono", value: c.itemsPath ?? "", placeholder: tx("empty = the response is the list") }),
-    title: h("input", { class: "mono", value: fields.title ?? "", placeholder: "title" }),
-    body: h("input", { class: "mono", value: Array.isArray(fields.body) ? fields.body.join(", ") : (fields.body ?? ""), placeholder: "body, summary" }),
-    id: h("input", { class: "mono", value: fields.id ?? "", placeholder: "id" }),
-    url: h("input", { class: "mono", value: fields.url ?? "", placeholder: "link" }),
-    published: h("input", { class: "mono", value: fields.published ?? "", placeholder: "date" }),
-    modified: h("input", { class: "mono", value: fields.modified ?? "", placeholder: "updated_at" }),
-    bodyFormat: select(BODY_FORMATS, c.bodyFormat ?? "text"),
-    template: h("textarea", { class: "mono", rows: 3, value: c.template ?? "", placeholder: "# {{title}}\n\n{{body}}" }),
-    urlTemplate: h("input", { class: "mono", value: c.urlTemplate ?? "", placeholder: "https://example.com/news/{{id}}" }),
-    pagination: select(PAGINATION, p.type),
-    param: h("input", { class: "mono", value: p.param ?? "" }),
-    sizeParam: h("input", { class: "mono", value: p.sizeParam ?? "", placeholder: "per_page" }),
-    size: h("input", { type: "number", min: 1, max: 1000, value: p.size ?? "" }),
-    cursorPath: h("input", { class: "mono", value: p.cursorPath ?? "", placeholder: "meta.next_cursor" }),
-    nextPath: h("input", { class: "mono", value: p.nextPath ?? "", placeholder: "links.next" }),
+    headers: h("textarea", { name: "config.headers", class: "mono", rows: 2, value: "", placeholder: c.headerNames?.length ? tx("Configured: {0}. Leave empty to keep.", c.headerNames.join(", ")) : '{ "Authorization": "Bearer …" }' }),
+    itemsPath: h("input", { name: "config.itemsPath", class: "mono", value: c.itemsPath ?? "", placeholder: tx("empty = the response is the list") }),
+    title: h("input", { name: "config.fields.title", class: "mono", value: fields.title ?? "", placeholder: "title" }),
+    body: h("input", { name: "config.fields.body", class: "mono", value: Array.isArray(fields.body) ? fields.body.join(", ") : (fields.body ?? ""), placeholder: "body, summary" }),
+    id: h("input", { name: "config.fields.id", class: "mono", value: fields.id ?? "", placeholder: "id" }),
+    url: h("input", { name: "config.fields.url", class: "mono", value: fields.url ?? "", placeholder: "link" }),
+    published: h("input", { name: "config.fields.published", class: "mono", value: fields.published ?? "", placeholder: "date" }),
+    modified: h("input", { name: "config.fields.modified", class: "mono", value: fields.modified ?? "", placeholder: "updated_at" }),
+    bodyFormat: select(BODY_FORMATS, c.bodyFormat ?? "text", "config.bodyFormat"),
+    template: h("textarea", { name: "config.template", class: "mono", rows: 3, value: c.template ?? "", placeholder: "# {{title}}\n\n{{body}}" }),
+    urlTemplate: h("input", { name: "config.urlTemplate", class: "mono", value: c.urlTemplate ?? "", placeholder: "https://example.com/news/{{id}}" }),
+    pagination: select(PAGINATION, p.type, "config.pagination.type"),
+    param: h("input", { name: "config.pagination.param", class: "mono", value: p.param ?? "" }),
+    sizeParam: h("input", { name: "config.pagination.sizeParam", class: "mono", value: p.sizeParam ?? "", placeholder: "per_page" }),
+    size: h("input", { name: "config.pagination.size", type: "number", min: 1, max: 1000, step: 1, value: p.size ?? "" }),
+    cursorPath: h("input", { name: "config.pagination.cursorPath", class: "mono", value: p.cursorPath ?? "", placeholder: "meta.next_cursor" }),
+    nextPath: h("input", { name: "config.pagination.nextPath", class: "mono", value: p.nextPath ?? "", placeholder: "links.next" }),
   };
   const paramField = field(tx("Query parameter"), f.param);
   const sizeFields = h("div", { class: "two" }, field(tx("Page size parameter (optional)"), f.sizeParam), field(tx("Page size (optional)"), f.size, tx("A shorter page is the last one.")));
@@ -420,46 +469,41 @@ function apiSettings(s, currentUrl) {
         ...(t === "nextUrl" ? opt("nextPath", f.nextPath) : {}),
       },
     };
-    if (f.headers.value.trim()) {
-      try {
-        config.headers = JSON.parse(f.headers.value);
-      } catch {
-        throw new Error(tx("Headers must be a JSON object, e.g. {\"Authorization\": \"Bearer …\"}."));
-      }
-    }
+    if (f.headers.value.trim()) config.headers = parseJson(f.headers.value, f.headers);
     return config;
   };
 
-  const out = h("div");
+  const out = h("div", { "aria-live": "polite" });
   const testBtn = h("button", {
     class: "btn",
     type: "button",
     text: tx("Test"),
-    onclick: async () => {
-      testBtn.disabled = true;
-      out.replaceChildren(h("p", { class: "muted", text: tx("Reading the API…") }));
-      try {
-        const r = await api("POST", "/sources/test-api", { url: currentUrl(), config: value(), ...(s ? { sourceId: s.id } : {}) });
-        out.replaceChildren(
-          h("p", { class: "small", text: tx("{0} items in the first page. The first documents, as they will be stored:", r.itemCount) }),
-          ...(r.documents.length
-            ? r.documents.map((d) =>
-                h(
-                  "div",
-                  { class: "card", style: "margin-top:8px" },
-                  h("strong", { text: d.title }),
-                  h("div", { class: "small muted", text: [d.url, d.published && tx("published {0}", d.published), `id: ${d.externalId}`].filter(Boolean).join(" · ") }),
-                  h("pre", { style: "white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto", text: d.content }),
-                ),
-              )
-            : [h("p", { class: "muted", text: tx("No item yields a document: check the title and content fields.") })]),
-        );
-      } catch (err) {
-        out.replaceChildren(notice(errorText(err), true));
-      } finally {
-        testBtn.disabled = false;
-      }
-    },
+    onclick: (e) =>
+      busy(e.currentTarget, async () => {
+        out.replaceChildren(h("p", { class: "muted", text: tx("Reading the API…") }));
+        try {
+          const r = await api("POST", "/sources/test-api", { url: currentUrl(), config: value(), ...(s ? { sourceId: s.id } : {}) });
+          out.replaceChildren(
+            h("p", { class: "small", text: plural(r.itemCount, tx("{0} item in the first page. The first documents, as they will be stored:", r.itemCount), tx("{0} items in the first page. The first documents, as they will be stored:", r.itemCount)) }),
+            ...(r.documents.length
+              ? r.documents.map((d) =>
+                  h(
+                    "div",
+                    { class: "card", style: "margin-top:8px", dir: "auto" },
+                    h("strong", { text: d.title }),
+                    h("div", { class: "small muted", text: [d.url, d.published && tx("published {0}", d.published), `id: ${d.externalId}`].filter(Boolean).join(" · ") }),
+                    h("pre", { style: "white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto", text: d.content }),
+                  ),
+                )
+              : [h("p", { class: "muted", text: tx("No item yields a document: check the title and content fields.") })]),
+          );
+        } catch (err) {
+          // The API's own code when it gives one; servers before 1.0.42 only say "could not read the API: …".
+          const d = err.details && !Array.isArray(err.details) ? err.details : {};
+          const why = apiReadProblem(d.code ?? d.reason, d.status) ?? (/^could not read the API/.test(err.message ?? "") ? tx("The API could not be read.") : null);
+          out.replaceChildren(why ? h("div", { class: "notice error", role: "alert" }, why, technicalDetails(err.message)) : errorNotice(err, el.closest("form") ?? undefined));
+        }
+      }),
   });
 
   const el = h(
@@ -496,111 +540,193 @@ function apiSettings(s, currentUrl) {
   };
 }
 
+/** Why one uploaded file was not added, by the API's code (file_type, file_too_large…); null for an unknown code. */
+function uploadProblem(r) {
+  switch (r.code) {
+    case "file_type":
+      return tx("This kind of file is not accepted, or its content does not match its name.");
+    case "file_empty":
+      return tx("The file is empty.");
+    case "file_unreadable":
+      return tx("The file could not be read: it may be damaged or protected by a password, or have no text in it.");
+    case "file_too_large":
+      return r.limit ? tx("The file is too large (at most {0}).", fmtBytes(r.limit)) : tx("The file is too large.");
+    default:
+      return null;
+  }
+}
+
 function uploadDialog(s) {
   const input = h("input", { type: "file", multiple: true, accept: ".pdf,.docx,.md,.markdown,.txt,.html,.htm,.csv,.json" });
-  const out = h("div");
-  const btn = h("button", { class: "btn primary", type: "submit", text: tx("Upload") });
+  const out = h("div", { "aria-live": "polite" });
   const form = h(
     "form",
     {
-      onsubmit: async (e) => {
-        e.preventDefault();
-        if (!input.files.length) return;
-        const fd = new FormData();
-        for (const file of input.files) fd.append("file", file);
-        btn.disabled = true;
-        out.replaceChildren(h("p", { class: "muted", text: tx("Reading {0} file(s)…", input.files.length) }));
-        try {
-          const { results } = await api("POST", `/sources/${s.id}/files`, fd);
-          out.replaceChildren(
-            h(
-              "table",
-              {},
-              h("tbody", {}, results.map((r) =>
-                h("tr", {}, h("td", { text: r.name }), h("td", {}, r.error ? h("span", { class: "bad", text: r.error }) : h("span", { class: "badge ok", text: r.changed ? tx("saved") : tx("unchanged") })), h("td", { class: "small muted", text: r.title ?? "" })),
-              )),
-            ),
-          );
-        } catch (err) {
-          out.replaceChildren(notice(errorText(err), true));
-        } finally {
-          btn.disabled = false;
-        }
-      },
+      onsubmit: (e) =>
+        busySubmit(e, async () => {
+          if (!input.files.length) return;
+          const fd = new FormData();
+          for (const file of input.files) fd.append("file", file);
+          out.replaceChildren(h("p", { class: "muted", text: plural(input.files.length, tx("Reading {0} file…", input.files.length), tx("Reading {0} files…", input.files.length)) }));
+          try {
+            const { results } = await api("POST", `/sources/${s.id}/files`, fd);
+            out.replaceChildren(
+              h(
+                "table",
+                {},
+                headRow(tx("File"), tx("Result"), tx("Title")),
+                h(
+                  "tbody",
+                  {},
+                  results.map((r) =>
+                    h(
+                      "tr",
+                      {},
+                      h("td", { dir: "auto", text: r.name }),
+                      h(
+                        "td",
+                        {},
+                        r.error
+                          ? h("div", { class: "bad" }, uploadProblem(r) ?? tx("This file could not be added."), uploadProblem(r) ? null : technicalDetails(r.error))
+                          : h("span", { class: "badge ok", text: r.changed ? tx("saved") : tx("unchanged") }),
+                      ),
+                      h("td", { class: "small muted", dir: "auto", text: r.title ?? "" }),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          } catch (err) {
+            out.replaceChildren(errorNotice(err));
+          }
+        }),
     },
-    field(tx("Files"), input, tx("PDF, Word (.docx), Markdown, HTML or text, up to 20 MB each. A file with the same name replaces the earlier version. Scanned PDFs need OCR first.")),
-    h("div", { class: "row" }, btn),
+    field(tx("Files"), input, tx("PDF, Word (.docx), Markdown, HTML, text, CSV or JSON, up to 20 MB each. A file with the same name replaces the earlier version. Scanned PDFs need OCR first.")),
+    h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit", text: tx("Upload") })),
     out,
   );
   const dlg = modal(tx("Upload to {0}", s.name), form, { wide: true });
   dlg.addEventListener("close", () => route());
 }
 
+
+/** Documents of a source, 500 at a time, with a filter by title. */
 async function documentsDialog(s) {
+  const PAGE = 500;
   const body = h("div", {}, h("p", { class: "muted", text: tx("Loading…") }));
   modal(tx("{0} · documents", s.name), body, { wide: true });
-  const load = async () => {
-    const docs = await api("GET", `/sources/${s.id}/documents?limit=500`);
-    const f = {
-      title: h("input", { required: true }),
-      url: h("input", { type: "url", placeholder: tx("optional") }),
-      content: h("textarea", { required: true, rows: 8, placeholder: tx("Markdown or plain text") }),
-    };
-    const msg = h("div");
-    // Only manual sources accept pushed documents: crawled and API sources are kept in sync by the server.
-    const pushForm = s.type !== "manual" ? [] : [
-      h("h2", { style: "margin-top:20px", text: tx("Add or replace a document") }),
-      h(
-        "form",
-        {
-          onsubmit: async (e) => {
-            e.preventDefault();
-            try {
-              await api("PUT", `/sources/${s.id}/documents`, { title: f.title.value.trim(), url: f.url.value.trim() || null, content: f.content.value });
-              load();
-            } catch (err) {
-              msg.replaceChildren(notice(errorText(err), true));
-            }
-          },
-        },
-        h("div", { class: "two" }, field(tx("Title"), f.title), field(tx("URL"), f.url)),
-        field(tx("Content"), f.content),
-        msg,
-        h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit", text: tx("Save document") })),
-      ),
-    ];
-    body.replaceChildren(
-      docs.length
-        ? h(
-            "table",
-            {},
-            h("thead", {}, h("tr", {}, [tx("Title"), tx("Chunks"), tx("Updated"), ""].map((t) => h("th", { text: t })))),
-            h(
-              "tbody",
-              {},
-              docs.map((d) =>
-                h(
-                  "tr",
-                  {},
-                  h("td", {}, d.url ? h("a", { href: d.url, target: "_blank", rel: "noopener noreferrer", text: d.title }) : d.title),
-                  h("td", { text: String(d.chunkCount) }),
-                  h("td", { class: "small", text: fmtDate(d.updatedAt) }),
-                  h("td", {}, h("button", {
-                    class: "btn danger",
-                    text: tx("Delete"),
-                    onclick: async () => {
-                      await api("DELETE", `/sources/${s.id}/documents/${d.id}`);
-                      load();
-                    },
-                  })),
-                ),
-              ),
-            ),
-          )
-        : h("p", { class: "muted", text: tx("No documents.") }),
-      ...pushForm,
-    );
+  let docs = [];
+  // As listed on the page (it may be older than the documents); and whether the server has more.
+  let total = s.documentCount ?? 0;
+  let more = false;
+  const filter = h("input", { type: "search", placeholder: tx("Filter by title"), "aria-label": tx("Filter by title"), style: "max-width:320px" });
+  const filterRow = h("div", { class: "row", style: "margin-bottom:8px" }, filter);
+  const count = h("p", { class: "small muted", "aria-live": "polite" });
+  const rows = h("tbody");
+  const table = h("table", {}, headRow(tx("Title"), tx("Passages"), tx("Updated"), canEdit() ? "" : []), rows);
+  const empty = h("p", { class: "muted", text: tx("No documents.") });
+  const moreBtn = h("button", { class: "btn", type: "button", text: tx("Show more") });
+  const draw = () => {
+    const q = filter.value.trim().toLowerCase();
+    const shown = q ? docs.filter((d) => d.title.toLowerCase().includes(q)) : docs;
+    rows.replaceChildren(...shown.map(docRow));
+    count.textContent = more
+      ? total > docs.length
+        ? tx("Showing {0} of {1} documents; the filter looks only at the ones shown.", fmtNumber(docs.length), fmtNumber(total))
+        : tx("Showing the first {0} documents; the filter looks only at the ones shown.", fmtNumber(docs.length))
+      : q
+        ? tx("{0} of {1} documents match.", fmtNumber(shown.length), fmtNumber(docs.length))
+        : "";
+    filterRow.hidden = table.hidden = !docs.length;
+    empty.hidden = docs.length > 0;
+    moreBtn.hidden = !more;
   };
-  load().catch((err) => body.replaceChildren(notice(errorText(err), true)));
-}
+  const docRow = (d) =>
+    h(
+      "tr",
+      {},
+      h("td", { dir: "auto" }, d.url ? h("a", { href: d.url, target: "_blank", rel: "noopener noreferrer", text: d.title }) : d.title),
+      h("td", { text: fmtNumber(d.chunkCount) }),
+      h("td", { class: "small", text: fmtDate(d.updatedAt) }),
+      canEdit()
+        ? h(
+            "td",
+            { class: "row" },
+            h("button", {
+              class: "btn danger",
+              type: "button",
+              text: tx("Delete"),
+              onclick: safely(async () => {
+                // An uploaded file is gone for good; a crawled page comes back at the next sync.
+                const question = s.type === "manual"
+                  ? tx("Delete \"{0}\"? The uploaded file cannot be recovered: to have it again, upload it again.", d.title)
+                  : tx("Delete \"{0}\"? Answers stop using it. If it is still at its source, it may come back at a later sync.", d.title);
+                if (!(await confirmAction(question, tx("Delete")))) return;
+                await api("DELETE", `/sources/${s.id}/documents/${d.id}`);
+                await load(true);
+              }),
+            }),
+          )
+        : null,
+    );
+  /** The first page again (reset) or the next one. */
+  const load = async (reset) => {
+    const page = await api("GET", `/sources/${s.id}/documents?limit=${PAGE}&offset=${reset ? 0 : docs.length}`);
+    docs = reset ? page : [...docs, ...page];
+    more = page.length === PAGE;
+    total = more ? Math.max(total, docs.length) : docs.length;
+    draw();
+  };
+  moreBtn.onclick = safely(() => load(false));
+  filter.oninput = draw;
 
+  const f = {
+    title: h("input", { name: "title", required: true, maxlength: 200 }),
+    url: h("input", { name: "url", type: "url", maxlength: 2048, placeholder: tx("optional") }),
+    content: h("textarea", { name: "content", required: true, rows: 8, placeholder: tx("Markdown or plain text") }),
+  };
+  const msg = h("div");
+  // Only manual sources accept pushed documents: crawled and API sources are kept in sync by the server.
+  const pushForm =
+    s.type !== "manual" || !canEdit()
+      ? null
+      : h(
+          "form",
+          {
+            onsubmit: (e) =>
+              busySubmit(e, async () => {
+                msg.replaceChildren();
+                try {
+                  await api("PUT", `/sources/${s.id}/documents`, { title: f.title.value.trim(), url: f.url.value.trim() || null, content: f.content.value });
+                  saved();
+                  msg.replaceChildren(notice(tx("Saved.")));
+                  await load(true);
+                } catch (err) {
+                  msg.replaceChildren(errorNotice(err, pushForm));
+                }
+              }),
+          },
+          h("div", { class: "two" }, field(tx("Title"), f.title), field(tx("URL"), f.url)),
+          field(tx("Content"), f.content),
+          msg,
+          h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit", text: tx("Save document") })),
+        );
+  const saved = pushForm ? guardUnsaved(pushForm) : () => {};
+  try {
+    await load(true);
+  } catch (err) {
+    body.replaceChildren(errorNotice(err));
+    return;
+  }
+  body.replaceChildren(
+    ...present(
+      filterRow,
+      count,
+      table,
+      empty,
+      moreBtn,
+      pushForm ? h("h2", { style: "margin-top:20px", text: tx("Add or replace a document") }) : null,
+      pushForm,
+    ),
+  );
+}

@@ -76,7 +76,29 @@ export function isMetadataAddress(address: string): boolean {
 /** Whether an address may not be called: always for metadata services, otherwise unless private networks are allowed. */
 const refused = (address: string, allowPrivate: boolean) => isMetadataAddress(address) || (!allowPrivate && isPrivateAddress(address));
 
-export class FetchBlockedError extends Error {}
+/** The guard refused a call. `always`: whatever the setting (a cloud metadata service, a bad URL), not only while private networks may not be called. */
+export class FetchBlockedError extends Error {
+  constructor(
+    message: string,
+    readonly always = false,
+  ) {
+    super(message);
+  }
+}
+
+/** Why the guard refuses this URL before any DNS lookup, or null (names are checked once resolved). */
+export function refusedBeforeLookup(url: URL, allowPrivate: boolean): string | null {
+  if (url.protocol !== "http:" && url.protocol !== "https:") return `unsupported protocol ${url.protocol}`;
+  if (url.username || url.password) return "credentials in URL are not allowed";
+  const host = url.hostname.replace(/^\[|\]$/g, "");
+  return isIP(host) && refused(host, allowPrivate) ? "blocked address: a private or reserved network" : null;
+}
+
+/** The guard's refusal behind this error (the error itself or one of its causes), or null. */
+export function blockedBy(err: unknown): FetchBlockedError | null {
+  for (let e = err, depth = 0; e instanceof Error && depth < 5; e = e.cause, depth++) if (e instanceof FetchBlockedError) return e;
+  return null;
+}
 
 export interface SafeFetchOptions {
   allowPrivate: boolean;
@@ -115,7 +137,10 @@ function makeAgent(allowPrivate: boolean, timeoutMs = 15_000): Agent {
           if (err) return callback(err, "", 0);
           const list = (Array.isArray(addresses) ? addresses : [addresses]) as LookupAddress[];
           // The resolved address is not named: errors reach admins and must not map the internal network.
-          if (list.some((a) => refused(a.address, allowPrivate))) return callback(new FetchBlockedError(`blocked address: ${hostname} resolves to a private or reserved network`), "", 0);
+          if (list.some((a) => refused(a.address, allowPrivate))) {
+            const always = list.some((a) => refused(a.address, true));
+            return callback(new FetchBlockedError(`blocked address: ${hostname} resolves to a private or reserved network`, always), "", 0);
+          }
           if (options.all) return (callback as unknown as (e: null, a: LookupAddress[]) => void)(null, list);
           const first = list[0]!;
           callback(null, first.address, first.family);
@@ -138,10 +163,8 @@ const slowAgents = new Map<boolean, Agent>();
 export function guardedFetch(allowPrivate: boolean): typeof fetch {
   return (async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
-    if (url.protocol !== "http:" && url.protocol !== "https:") throw new FetchBlockedError(`unsupported protocol ${url.protocol}`);
-    if (url.username || url.password) throw new FetchBlockedError("credentials in URL are not allowed");
-    const host = url.hostname.replace(/^\[|\]$/g, "");
-    if (isIP(host) && refused(host, allowPrivate)) throw new FetchBlockedError("blocked address: a private or reserved network");
+    const why = refusedBeforeLookup(url, allowPrivate);
+    if (why) throw new FetchBlockedError(why, refusedBeforeLookup(url, true) !== null);
     let agent = slowAgents.get(allowPrivate);
     if (!agent) slowAgents.set(allowPrivate, (agent = makeAgent(allowPrivate, 120_000)));
     return (await undiciFetch(input as never, { ...(init as object), dispatcher: agent, redirect: "error" })) as unknown as Response;
@@ -160,10 +183,8 @@ export async function safeFetch(rawUrl: string, opts: SafeFetchOptions): Promise
   // Only safe methods follow redirects (a redirected POST could replay a side effect elsewhere).
   const maxRedirects = method === "GET" || method === "HEAD" ? (opts.maxRedirects ?? 5) : 0;
   for (let hop = 0; hop <= maxRedirects; hop++) {
-    if (url.protocol !== "http:" && url.protocol !== "https:") throw new FetchBlockedError(`unsupported protocol ${url.protocol}`);
-    if (url.username || url.password) throw new FetchBlockedError("credentials in URL are not allowed");
-    const host = url.hostname.replace(/^\[|\]$/g, "");
-    if (isIP(host) && refused(host, opts.allowPrivate)) throw new FetchBlockedError("blocked address: a private or reserved network");
+    const why = refusedBeforeLookup(url, opts.allowPrivate);
+    if (why) throw new FetchBlockedError(why, refusedBeforeLookup(url, true) !== null);
     const res = await undiciFetch(url, {
       dispatcher: agent,
       redirect: "manual",

@@ -36,7 +36,7 @@ export const VIEWS = {
   actions: { title: tx("Actions"), render: actions, perm: "config:read" },
   playbooks: { title: tx("Playbooks"), render: playbooks, perm: "config:read" },
   mcp: { title: tx("MCP servers"), render: mcpServers, perm: "config:read" },
-  evals: { title: tx("Evaluations"), render: evals, perm: "config:read" },
+  evals: { title: tx("Quality tests"), render: evals, perm: "config:read" },
   widgets: { title: tx("Widgets"), render: widgets, perm: "config:read" },
   webhooks: { title: tx("Webhooks"), render: webhooks, perm: "config:read" },
   team: { title: tx("Team and sign-in"), render: team, perm: "security:manage" },

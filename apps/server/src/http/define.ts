@@ -1,8 +1,8 @@
 import type { Context, Hono } from "hono";
 import { z } from "zod";
-import { PROTOCOL_VERSION } from "@embed-assistant/protocol";
+import { ErrorCode, isStorableText, PROTOCOL_VERSION, STORABLE_TEXT_HINT } from "@embed-assistant/protocol";
 import { can, routePermission } from "../auth/permissions.js";
-import { badRequest, forbidden, unauthorized } from "../lib/errors.js";
+import { ApiError, badRequest, forbidden, unauthorized } from "../lib/errors.js";
 import type { AppEnv } from "./env.js";
 
 /**
@@ -25,6 +25,8 @@ export interface RouteSpec<B extends z.ZodType | undefined, Q extends z.ZodType 
   rawBody?: string[];
   query?: Q;
   response: { status: number; schema?: z.ZodType; description?: string; contentType?: string };
+  /** Error code for text no database can store in the body (default bad_request; e.g. file_binary for an imported file). */
+  unstorableCode?: ErrorCode;
 }
 
 type Infer<T> = T extends z.ZodType ? z.infer<T> : undefined;
@@ -47,12 +49,16 @@ export function route<B extends z.ZodType | undefined = undefined, Q extends z.Z
   app.on(spec.method.toUpperCase(), honoPath, async (c) => {
     if (spec.auth === "admin") {
       const actor = c.get("actor");
-      if (!actor || !can(actor.role, permission)) throw forbidden(`your role (${actor?.role ?? "none"}) does not allow this (needs ${permission})`);
+      if (!actor || !can(actor.role, permission)) {
+        throw forbidden(`your role (${actor?.role ?? "none"}) does not allow this (needs ${permission})`, { permission, role: actor?.role ?? null });
+      }
     }
     // Fail closed if a session route was mounted without the session middleware.
     if (spec.auth === "session" && !c.get("session")) throw unauthorized();
     let body: unknown = undefined;
     let query: unknown = undefined;
+    // Text no database can store (NUL, unpaired surrogates) is refused wherever it comes from.
+    for (const [name, value] of Object.entries(c.req.param() as Record<string, string>)) unstorable(value, name, "path");
     if (spec.body) {
       let raw: unknown;
       try {
@@ -60,19 +66,57 @@ export function route<B extends z.ZodType | undefined = undefined, Q extends z.Z
       } catch {
         throw badRequest("request body must be valid JSON");
       }
+      unstorable(raw, "", "body", 0, spec.unstorableCode);
       body = parseOr400(spec.body, raw, "body");
     }
-    if (spec.query) query = parseOr400(spec.query, c.req.query(), "query");
+    if (spec.query) {
+      const q = c.req.query();
+      unstorable(q, "", "query");
+      query = parseOr400(spec.query, q, "query");
+    }
     return handler(c, { body, query } as Input<B, Q>);
   });
 }
 
 function parseOr400(schema: z.ZodType, value: unknown, where: string): unknown {
   const r = schema.safeParse(value);
-  if (!r.success) {
-    throw badRequest(`invalid ${where}`, r.error.issues.map((i) => ({ path: i.path.join("."), message: i.message })));
-  }
+  if (!r.success) throw badRequest(`invalid ${where}`, r.error.issues.map(issueDetail));
   return r.data;
+}
+
+/**
+ * One validation problem for clients: `path` and `message` (for people), the zod issue `code`,
+ * its limits and kind when they apply, and a stable `reason` for refinements that have one.
+ */
+export function issueDetail(i: z.core.$ZodIssue): Record<string, unknown> {
+  const x = i as unknown as Record<string, unknown> & { params?: { reason?: unknown } };
+  const out: Record<string, unknown> = { path: i.path.join("."), message: i.message, code: i.code };
+  for (const k of ["maximum", "minimum", "inclusive", "origin", "format"]) {
+    if (x[k] !== undefined) out[k] = typeof x[k] === "bigint" ? Number(x[k]) : x[k];
+  }
+  if (typeof x.params?.reason === "string") out.reason = x.params.reason;
+  return out;
+}
+
+/** Throws 400 when any string in `value` (keys included) cannot be stored as text. */
+function unstorable(value: unknown, path: string, where: string, depth = 0, code: ErrorCode = ErrorCode.BadRequest): void {
+  const refuse = (at: string) => new ApiError(code, `invalid ${where}`, [{ path: at, message: STORABLE_TEXT_HINT, code: "custom", reason: "text_unstorable" }]);
+  if (typeof value === "string") {
+    if (!isStorableText(value)) throw refuse(path);
+    return;
+  }
+  if (!value || typeof value !== "object" || depth > 64) return;
+  for (const [k, v] of Object.entries(value)) {
+    const at = path ? `${path}.${k}` : k;
+    if (!isStorableText(k)) throw refuse(at);
+    unstorable(v, at, where, depth + 1, code);
+  }
+}
+
+/** Who is calling, as version history and audit notes name them. */
+export function actorName(c: Context<AppEnv>): string | null {
+  const a = c.get("actor");
+  return a ? (a.name ?? a.email ?? a.id) : null;
 }
 
 /** Path parameter helper that never returns undefined. */

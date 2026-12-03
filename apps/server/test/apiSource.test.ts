@@ -48,7 +48,7 @@ beforeAll(async () => {
     const n = (k: string, d: number) => (u.searchParams.has(k) ? Number(u.searchParams.get(k)) : d);
     switch (u.pathname) {
       case "/news":
-        // Like the Digital City news API: a root array, no id or url, HTML and entities in the fields.
+        // Like a typical news API: a root array, no id or url, HTML and entities in the fields.
         return json([
           { title: "Avviso: chiusura uffici &amp; sportelli", body: "Il giorno 16 gennaio gli uffici comunali sono chiusi per il santo patrono.\n", data: "2026-01-15", link_utili: "", ulteriori_info: "<p>Prenota l&#39;appuntamento <strong>online</strong>.</p>\n" },
           { title: "Corso di formazione a Lovere", body: "Sportello unico per l&rsquo;edilizia: presentare le istanze in modalit&agrave; telematica.", data: "13/01/2026", link_utili: "https://www.regione.lombardia.it/", ulteriori_info: "" },
@@ -115,7 +115,7 @@ describe("api source mapping", () => {
     expect(itemDate("yesterday")).toBeNull();
   });
 
-  it("maps fields to documents, without id or url (the Digital City news API)", async () => {
+  it("maps fields to documents, without id or url (a typical news API)", async () => {
     const [first, second, empty] = await Promise.all(
       (await (await fetch(`${base}/news`)).json()).slice(0, 3).map((item: unknown) => renderItem(item, news, `${base}/news`)),
     );
@@ -214,8 +214,16 @@ describe("api source pagination", () => {
     await expect(ids(`${base}/page`, cfg({ fields }))).rejects.toThrow(/not a list/);
     await expect(ids(`${base}/page`, cfg({ itemsPath: "data.nothing", fields }))).rejects.toThrow(/no list of items at "data.nothing"/);
     await expect(ids(`${base}/missing`, cfg({ fields }))).rejects.toThrow(/HTTP 404/);
+    // A stable reason for each (shown by the settings test as details.reason).
+    await expect(ids(`${base}/not-json`, cfg({ fields }))).rejects.toMatchObject({ reason: "not_json" });
+    await expect(ids(`${base}/page`, cfg({ itemsPath: "data.nothing", fields }))).rejects.toMatchObject({ reason: "items_not_found" });
+    await expect(ids(`${base}/missing`, cfg({ fields }))).rejects.toMatchObject({ reason: "http_error", status: 404 });
+    await expect(ids("http://127.0.0.1:9/items", cfg({ fields }))).rejects.toMatchObject({ reason: "unreachable", message: expect.stringMatching(/could not be reached/) });
     // Private addresses need INGEST_ALLOW_PRIVATE_NETWORKS.
-    await expect(previewApi(`${base}/news`, cfg({ fields: { title: "title", body: "body" } }), { allowPrivate: false, headers: {} })).rejects.toThrow(/blocked/);
+    await expect(previewApi(`${base}/news`, cfg({ fields: { title: "title", body: "body" } }), { allowPrivate: false, headers: {} })).rejects.toMatchObject({
+      reason: "blocked_address",
+      message: expect.stringMatching(/private network/),
+    });
   });
 });
 

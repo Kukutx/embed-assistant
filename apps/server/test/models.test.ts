@@ -13,12 +13,13 @@ import { createTenant, insertAdminKey } from "../src/db/store.js";
 import { createApp } from "../src/http/app.js";
 import type { Services } from "../src/http/env.js";
 import { createLogger } from "../src/lib/log.js";
-import { ConnectionSync, testConnection } from "../src/models/connections.js";
+import { ConnectionSync, connectionLocation, testConnection } from "../src/models/connections.js";
 import { ModelRegistry } from "../src/models/registry.js";
 import { auxAlias } from "../src/runs/assist.js";
 import { draftReply } from "../src/runs/draft.js";
 import type { ChatChunk, ChatModel, ChatRequest } from "../src/models/types.js";
 import { createServices } from "../src/services.js";
+import { ON_NETWORK, OUTSIDE } from "./fixtures/locations.js";
 
 const DB = process.env.TEST_DATABASE_URL;
 const KEY = "sk-local-test-0123456789abcd";
@@ -181,12 +182,13 @@ describe.skipIf(!DB)("model connections (postgres)", () => {
     const list = await admin(keyA, "POST", "/model-connections/models", { provider: "openai-compatible", baseUrl, apiKey: KEY }, 200);
     expect(list.models).toEqual(["local-big", "local-small"]);
     const t = await admin(keyA, "POST", "/model-connections/test", { provider: "openai-compatible", baseUrl, model: "local-big", apiKey: KEY }, 200);
-    expect(t).toMatchObject({ ok: true, error: null });
+    expect(t).toMatchObject({ ok: true, error: null, code: null, status: null });
     expect(t.reply).toContain("Hello from the local model");
     expect(seen.at(-1)).toMatchObject({ path: "/v1/chat/completions", auth: `Bearer ${KEY}`, model: "local-big" });
     const bad = await admin(keyA, "POST", "/model-connections/test", { provider: "openai-compatible", baseUrl: baseUrl.replace("/v1", "/nope"), model: "x" }, 200);
-    expect(bad.ok).toBe(false);
-    expect(bad.error).toMatch(/404/);
+    // A stable code and the status for clients; a short message for people.
+    expect(bad).toMatchObject({ ok: false, code: "model_not_found", status: 404 });
+    expect(bad.error).toMatch(/does not offer this model/);
   });
 
   it("checks the details it needs", async () => {
@@ -249,5 +251,114 @@ describe.skipIf(!DB)("model connections (postgres)", () => {
     await admin(keyA, "DELETE", `/model-connections/${connectionId}`, undefined, 204);
     await admin(keyA, "DELETE", `/model-connections/${connectionId}`, undefined, 404);
     expect(await standard(keyA)).toEqual(["extractive"]);
+  });
+
+  it("saves which model answers first, per tenant and alias", async () => {
+    s.models.register(new Fixed("server-big"), ["standard"]);
+    s.models.register(new Fixed("server-solo"), ["solo"]);
+    const conn = (await admin(keyA, "POST", "/model-connections", { name: "Second", provider: "openai-compatible", baseUrl, model: "local-big" }, 201)).id as string;
+    expect(await standard(keyA)).toEqual([conn, "server-big", "extractive"]);
+    expect(await admin(keyA, "GET", "/model-orders", undefined, 200)).toEqual([]);
+
+    await admin(keyA, "PUT", "/model-orders/standard", { order: ["server-big"] }, 200);
+    expect(await standard(keyA)).toEqual(["server-big", conn, "extractive"]);
+    expect(await standard(keyB)).toEqual(["server-big", "extractive"]);
+
+    // Unknown ids are kept but ignored; the quotes-only mode and connections cannot be left out.
+    const saved = await admin(keyA, "PUT", "/model-orders/standard", { order: ["extractive", "gone", conn], unused: ["server-big", "extractive", conn] }, 200);
+    expect(saved).toMatchObject({ alias: "standard", order: ["extractive", "gone", conn], unused: ["server-big", "extractive", conn] });
+    const info = ((await admin(keyA, "GET", "/models", undefined, 200)) as { alias: string; deployments: { id: string }[] }[]).find((m) => m.alias === "standard")!;
+    expect(info.deployments.map((d) => d.id)).toEqual([conn, "extractive"]);
+    expect(info).toMatchObject({ ordered: true, unused: [{ id: "server-big" }] });
+    expect(info.deployments[0]).toMatchObject({ connected: true, location: "network" });
+    expect(await admin(keyA, "GET", "/model-orders", undefined, 200)).toMatchObject([{ alias: "standard", order: ["extractive", "gone", conn] }]);
+    expect(await admin(keyB, "GET", "/model-orders", undefined, 200)).toEqual([]);
+
+    // Another replica loads it with the connections.
+    const other = new ModelRegistry({ deployments: [{ id: "extractive", provider: "builtin-extractive" }], aliases: { standard: ["extractive"] } });
+    other.register(new Fixed("server-big"), ["standard"]);
+    await new ConnectionSync({ sql, key: s.secretsKey, allowPrivate: true }, other, createLogger("silent")).refresh();
+    const tenantA = (await sql<{ tenant_id: string }[]>`SELECT tenant_id FROM model_connections WHERE id = ${conn}`)[0]!.tenant_id;
+    expect(other.forTenant(tenantA).firstAvailable("standard")!.id).toBe(conn);
+    expect(other.forTenant(tenantA).describe().find((m) => m.alias === "standard")!.deployments.map((d) => d.id)).toEqual([conn, "extractive"]);
+
+    // An alias left with no model, an unknown alias, a name that cannot be an alias.
+    const empty = await admin(keyA, "PUT", "/model-orders/solo", { order: [], unused: ["server-solo"] }, 400);
+    expect(empty.error.details[0]).toMatchObject({ path: "unused", reason: "no_model_left" });
+    await admin(keyA, "PUT", "/model-orders/nobody", { order: [] }, 404);
+    await admin(keyA, "PUT", "/model-orders/Not%20an%20alias", { order: [] }, 404);
+    await admin(keyA, "PUT", "/model-orders/standard", { order: "server-big" }, 400);
+
+    const audit = await sql<{ action: string; target_id: string | null }[]>`SELECT action, target_id FROM audit_log WHERE action LIKE 'model-orders%' ORDER BY id`;
+    expect(audit.map((a) => [a.action, a.target_id])).toEqual([["model-orders.upsert", "standard"], ["model-orders.upsert", "standard"]]);
+
+    // Back to the usual order, here and on the other replica.
+    await admin(keyA, "DELETE", "/model-orders/standard", undefined, 204);
+    await admin(keyA, "DELETE", "/model-orders/standard", undefined, 404);
+    expect(await standard(keyA)).toEqual([conn, "server-big", "extractive"]);
+    await new ConnectionSync({ sql, key: s.secretsKey, allowPrivate: true }, other, createLogger("silent")).refresh();
+    expect(other.forTenant(tenantA).describe().find((m) => m.alias === "standard")!.deployments.map((d) => d.id)).toEqual([conn, "server-big", "extractive"]);
+  });
+
+  it("lets a model outside the network serve private only when trusted, and drops older ones", async () => {
+    type Alias = { alias: string; deployments: { id: string }[]; dropped?: { id: string }[]; problems?: unknown[] };
+    const priv = async () => ((await admin(keyB, "GET", "/models", undefined, 200)) as Alias[]).find((m) => m.alias === "private")!;
+    const outside = { name: "Cloud", provider: "openai-compatible", baseUrl: "https://llm.example.com/v1", model: "big", aliases: ["standard", "private"] };
+    const refused = await admin(keyB, "POST", "/model-connections", outside, 400);
+    expect(refused.error.details[0]).toMatchObject({ path: "aliases", reason: "private_external" });
+    await admin(keyB, "POST", "/model-connections", { ...outside, provider: "anthropic", baseUrl: null, apiKey: KEY }, 400);
+    // Claude through a relay on this network still sends the data outside.
+    const relay = await admin(keyB, "POST", "/model-connections", { ...outside, provider: "anthropic", baseUrl: "http://127.0.0.1:4000", apiKey: KEY }, 400);
+    expect(relay.error.details[0]).toMatchObject({ reason: "private_external" });
+
+    const trusted = await admin(keyB, "POST", "/model-connections", { ...outside, trustedPrivate: true }, 201);
+    expect(trusted).toMatchObject({ trustedPrivate: true, location: "external" });
+    const audit = await sql<{ changes: { trustedPrivate?: boolean } | null }[]>`SELECT changes FROM audit_log WHERE action = 'model-connections.create'`;
+    expect(audit.some((a) => a.changes?.trustedPrivate === true)).toBe(true);
+    expect((await priv()).deployments[0]).toMatchObject({ id: trusted.id, location: "external", trustedPrivate: true });
+
+    // Taking the trust away while it serves private is refused; leaving private at the same time works.
+    const again = await admin(keyB, "PATCH", `/model-connections/${trusted.id}`, { trustedPrivate: false }, 400);
+    expect(again.error.details[0]).toMatchObject({ reason: "private_external" });
+    await admin(keyB, "PATCH", `/model-connections/${trusted.id}`, { trustedPrivate: false, aliases: ["standard"] }, 200);
+    // A server on this network needs no trust.
+    const office = await admin(keyB, "POST", "/model-connections", { name: "Office", provider: "openai-compatible", baseUrl, model: "local-big", aliases: ["private"] }, 201);
+    expect(office).toMatchObject({ trustedPrivate: false, location: "network" });
+
+    // One saved before this check: not used for private, and shown as a problem.
+    await sql`UPDATE model_connections SET aliases = ${["standard", "private"]} WHERE id = ${trusted.id}`;
+    await s.connections.refresh();
+    const info = await priv();
+    expect(info.deployments.map((d) => d.id)).toEqual([office.id]);
+    expect(info).toMatchObject({ dropped: [{ id: trusted.id }], problems: [{ code: "private_model_dropped", deployment: trusted.id }] });
+    await admin(keyB, "POST", "/assistants", { name: "In-house", modelAlias: "private" }, 201);
+    const cap = await admin(keyB, "GET", "/capacity?days=7", undefined, 200);
+    // A console connection: the admin can fix it here.
+    expect(cap.alerts).toContainEqual(expect.objectContaining({ code: "private_model_dropped", params: { alias: "private", deployment: trusted.id, source: "console" } }));
+    // It can still be renamed or turned off; touching what it serves needs the fix.
+    await admin(keyB, "PATCH", `/model-connections/${trusted.id}`, { name: "Cloud (old)" }, 200);
+    await admin(keyB, "PATCH", `/model-connections/${trusted.id}`, { aliases: ["standard", "private"] }, 400);
+    await admin(keyB, "PATCH", `/model-connections/${trusted.id}`, { enabled: false }, 200);
+  });
+
+  it("tells the console where a connection would send the data, by the server's own rule", async () => {
+    const at = async (provider: string, baseUrl?: string) =>
+      (await admin(keyA, "GET", `/model-connections/location?${new URLSearchParams({ provider, ...(baseUrl ? { baseUrl } : {}) })}`, undefined, 200)).location;
+    for (const u of ON_NETWORK) expect(await at("openai-compatible", u), u).toBe("network");
+    for (const u of OUTSIDE) expect(await at("openai-compatible", u), u).toBe("external");
+    for (const u of [...ON_NETWORK, ...OUTSIDE]) expect(await at("openai-compatible", u), u).toBe(connectionLocation({ provider: "openai-compatible", baseUrl: u }, true));
+    // Claude is outside whatever its address.
+    expect([await at("anthropic"), await at("anthropic", "http://localhost:4000")]).toEqual(["external", "external"]);
+  });
+
+  it("refuses a wildcard on a public suffix, and raises one saved before", async () => {
+    const a = await admin(keyB, "POST", "/assistants", { name: "Site" }, 201);
+    const bad = await admin(keyB, "POST", "/widgets", { assistantId: a.id, name: "Shop", allowedOrigins: ["https://www.example.com", "https://*.co.uk"] }, 400);
+    expect(bad.error.details).toEqual([expect.objectContaining({ path: "allowedOrigins.1", reason: "origin_public_suffix" })]);
+    const w = await admin(keyB, "POST", "/widgets", { assistantId: a.id, name: "Shop", allowedOrigins: ["https://*.example.co.uk"] }, 201);
+    await admin(keyB, "PATCH", `/widgets/${w.widget.id}`, { allowedOrigins: ["https://*.github.io"] }, 400);
+    await sql`UPDATE widgets SET allowed_origins = ${["https://*.github.io"]} WHERE id = ${w.widget.id}`;
+    const cap = await admin(keyB, "GET", "/capacity?days=7", undefined, 200);
+    expect(cap.alerts).toContainEqual(expect.objectContaining({ code: "origin_public_suffix", params: { widget: "Shop", entry: "https://*.github.io" } }));
   });
 });

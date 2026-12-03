@@ -3,8 +3,32 @@
 // website to learn from and allow, a name. It creates a knowledge source, an assistant and a
 // widget with the same API calls as the separate pages, then shows the embed code.
 import { LANG, tx } from "../lib/i18n.js";
-import { api, copyButton, errorText, field, h, modal, notice } from "../lib/ui.js";
+import { api, busySubmit, copyButton, errorNotice, field, guardUnsaved, h, modal, notice } from "../lib/ui.js";
 import { route } from "../lib/nav.js";
+
+/**
+ * Visitor texts with a built-in wording. Stored in English, the server shows them to each visitor in their
+ * own language; a changed text is shown as it is written. `shown` is the wording in the console's language.
+ */
+export const STANDARD_TEXTS = {
+  refusal: "Sorry, I can't help with that. Is there something else I can help you with?",
+  handoff: "I've passed your request to a member of staff. We'll get back to you as soon as possible.",
+  support:
+    "It sounds like you may be going through a hard time. You don't have to face it alone: please reach out to someone you trust, " +
+    "or contact a local crisis line or emergency services if you are in danger.",
+};
+export const standardShown = () => ({
+  refusal: tx("Sorry, I can't help with that. Is there something else I can help you with?"),
+  handoff: tx("I've passed your request to a member of staff. We'll get back to you as soon as possible."),
+  support: tx("It sounds like you may be going through a hard time. You don't have to face it alone: please reach out to someone you trust, or contact a local crisis line or emergency services if you are in danger."),
+});
+/** Built-in wordings of earlier releases, still stored on older assistants: shown and treated as built-in. */
+const EARLIER_STANDARD = { handoff: ["I've passed this conversation to our team. Someone will get back to you as soon as possible.", "I've passed this conversation to our team."] };
+/** Whether a stored visitor text is the built-in one (current or earlier wording). */
+export const isStandardText = (kind, stored) =>
+  typeof stored === "string" && (stored.trim() === STANDARD_TEXTS[kind] || (EARLIER_STANDARD[kind] ?? []).includes(stored.trim()));
+/** A stored visitor text as the console shows it: a built-in one in the console's language. */
+export const shownText = (kind, stored) => (isStandardText(kind, stored) ? standardShown()[kind] : stored);
 
 /** "https://www.example.com/help/" -> its origin and a short name, or null when it is not a web address. */
 function site(value) {
@@ -55,26 +79,25 @@ export async function quickStart() {
   const form = h(
     "form",
     {
-      onsubmit: async (e) => {
-        e.preventDefault();
-        const s = site(f.website.value);
-        if (f.website.value.trim() && !s) {
-          msg.replaceChildren(notice(tx("That does not look like a web address. Try something like https://www.example.com."), true));
-          return f.website.focus();
-        }
-        submit.disabled = true;
-        msg.replaceChildren(notice(tx("Creating…")));
-        try {
-          const result = await create(picked, s, f.name.value.trim(), made);
-          form.replaceWith(done(result, s));
-        } catch (err) {
-          msg.replaceChildren(notice(errorText(err), true));
-          // The answers that went into what was created can no longer change.
-          if (made.sourceIds?.length || made.assistant) for (const x of form.querySelectorAll("fieldset")) x.disabled = true;
-          submit.textContent = tx("Try again");
-          submit.disabled = false;
-        }
-      },
+      onsubmit: (e) =>
+        busySubmit(e, async () => {
+          const s = site(f.website.value);
+          if (f.website.value.trim() && !s) {
+            msg.replaceChildren(notice(tx("That does not look like a web address. Try something like https://www.example.com."), true));
+            return f.website.focus();
+          }
+          msg.replaceChildren(notice(tx("Creating…")));
+          try {
+            const result = await create(picked, s, f.name.value.trim(), made);
+            clean();
+            form.replaceWith(done(result, s));
+          } catch (err) {
+            msg.replaceChildren(errorNotice(err));
+            // The answers that went into what was created can no longer change.
+            if (made.sourceIds?.length || made.assistant) for (const x of form.querySelectorAll("fieldset")) x.disabled = true;
+            submit.textContent = tx("Try again");
+          }
+        }),
     },
     h("p", { class: "muted", text: tx("Three answers and the chat is ready for your website. You can change everything later.") }),
     h("fieldset", { class: "qs" }, h("legend", { text: tx("1. What will it help with?") }), h("div", { class: "choices" }, radios)),
@@ -84,10 +107,11 @@ export async function quickStart() {
       h("legend", { text: tx("2. Your website") }),
       field(tx("Address"), f.website, tx("The assistant learns from its pages (up to 200, kept up to date weekly) and the chat is allowed there. Leave empty to add knowledge later.")),
     ),
-    h("fieldset", { class: "qs" }, h("legend", { text: tx("3. Name") }), field(tx("Name"), f.name, tx("Shown to your team; visitors see the greeting."))),
+    h("fieldset", { class: "qs" }, h("legend", { text: tx("3. Name") }), field(tx("Name"), f.name, tx("Visitors see it as the chat's title and next to the answers."))),
     msg,
     h("div", { class: "row end" }, submit),
   );
+  const clean = guardUnsaved(form);
   const dlg = modal(tx("Quick setup"), form, { wide: true });
   dlg.addEventListener("close", () => route());
   radios[0].querySelector("input").focus();
@@ -101,8 +125,8 @@ async function create(t, s, name, made) {
   made.sourceIds ??= s ? [(await api("POST", "/sources", { name: s.host.slice(0, 100), type: "website", url: s.url, maxPages: 200, syncIntervalHours: 168 })).id] : [];
   const sourceIds = made.sourceIds;
   const x = t.assistant;
-  // Visitor-facing texts default to the console's language, as in the assistant form (the API's defaults are English).
-  const refusalMessage = x?.refusalMessage || tx("Sorry, I can't help with that. Is there something else I can help you with?");
+  // A template's own refusal, or the built-in one, which each visitor reads in their language.
+  const refusalMessage = x?.refusalMessage || STANDARD_TEXTS.refusal;
   made.assistant ??= await api("POST", "/assistants", {
     name,
     sourceIds,
@@ -125,7 +149,9 @@ async function create(t, s, name, made) {
         }
       : {
           greeting: tx("Hi! How can I help you today?"),
-          handoff: { enabled: false, message: tx("I've passed this conversation to our team. Someone will get back to you as soon as possible."), url: null, label: null },
+          // Say that visitors talk to an automated assistant (AI Act art. 50); editable later.
+          disclaimer: tx("You are talking to an automated assistant. It can make mistakes: check important information."),
+          handoff: { enabled: false, message: STANDARD_TEXTS.handoff, url: null, label: null },
           guardrails: { refusalMessage },
         }),
   });

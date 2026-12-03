@@ -1,7 +1,7 @@
 // ------------------------------------------------------------------ evaluations
 import { allowed } from "../lib/auth.js";
-import { tx } from "../lib/i18n.js";
-import { api, confirmAction, csv, errorText, field, fmtDate, h, lines, modal, notice } from "../lib/ui.js";
+import { plural, tx } from "../lib/i18n.js";
+import { api, busy, busySubmit, confirmAction, csv, errorNotice, field, fmtDate, fmtDuration, fmtNumber, guardUnsaved, h, headRow, lines, modal, parseJson, safely, technicalDetails } from "../lib/ui.js";
 import { refreshLater, route } from "../lib/nav.js";
 import { GUARDRAIL_LABELS } from "./insights.js";
 
@@ -11,10 +11,10 @@ const runBadge = (r) =>
   r.status === "completed"
     ? h("span", { class: `badge ${r.passed === r.total ? "ok" : "warn"}`, text: tx("{0}/{1} passed", r.passed, r.total) })
     : h("span", { class: `badge${r.status === "failed" ? " bad" : ""}`, text: r.status === "running" ? tx("running {0}/{1}", r.completed, r.total) : (RUN_STATUS[r.status] ?? r.status) });
-/** Expected behaviour of a case, as the API names it. */
+/** Expected behavior of a case, as the API names it. */
 const OUTCOMES = { answer: tx("Answer"), refuse: tx("Refuse"), handoff: tx("Hand off") };
 /** Checks of a result, named like the expectations of a case. */
-const CHECKS = { must_include: tx("Must include"), must_not_include: tx("Must not include"), sources: tx("Must cite"), outcome: tx("Expected behaviour"), judge: tx("Reference answer") };
+const CHECKS = { must_include: tx("Must include"), must_not_include: tx("Must not include"), sources: tx("Must cite"), outcome: tx("Expected behavior"), judge: tx("Reference answer") };
 
 export async function evals(main) {
   const id = location.hash.split(/[/?]/)[2];
@@ -23,8 +23,8 @@ export async function evals(main) {
   const names = new Map(assistantsList.map((a) => [a.id, a.name]));
   const canWrite = allowed("config:write");
   main.append(
-    h("p", { class: "muted", text: tx("Test suites of real questions with what a good answer must contain. Run them after changing instructions, models, knowledge or guardrails to measure quality and catch regressions before visitors do.") }),
-    canWrite ? h("div", { class: "row", style: "margin-bottom:12px" }, h("button", { class: "btn primary", text: tx("New suite"), onclick: () => suiteForm(null, assistantsList) })) : "",
+    h("p", { class: "muted", text: tx("Test sets of real questions with what a good answer must contain. Run them after changing instructions, models, knowledge or guardrails to measure quality and see what got worse before visitors do.") }),
+    canWrite ? h("div", { class: "row", style: "margin-bottom:12px" }, h("button", { class: "btn primary", type: "button", text: tx("New test set"), onclick: () => suiteForm(null, assistantsList) })) : "",
     h(
       "div",
       { class: "card" },
@@ -32,7 +32,7 @@ export async function evals(main) {
         ? h(
             "table",
             {},
-            h("thead", {}, h("tr", {}, [tx("Suite"), tx("Assistant"), tx("Cases"), tx("Last run"), tx("Score"), ""].map((x) => h("th", { text: x })))),
+            headRow(tx("Test set"), tx("Assistant"), tx("Questions"), tx("Last run"), tx("Score"), ""),
             h(
               "tbody",
               {},
@@ -40,36 +40,34 @@ export async function evals(main) {
                 h(
                   "tr",
                   {},
-                  h("td", {}, h("strong", { text: x.name }), x.description ? h("div", { class: "small muted", text: x.description }) : null),
-                  h("td", { class: "small", text: names.get(x.assistantId) ?? x.assistantId }),
-                  h("td", { text: String(x.caseCount) }),
+                  h("td", {}, h("strong", { dir: "auto", text: x.name }), x.description ? h("div", { class: "small muted", dir: "auto", text: x.description }) : null),
+                  h("td", { class: "small", dir: "auto", text: names.get(x.assistantId) ?? x.assistantId }),
+                  h("td", { text: fmtNumber(x.caseCount) }),
                   h("td", {}, x.lastRun ? runBadge(x.lastRun) : h("span", { class: "muted small", text: tx("never") }), x.lastRun ? h("div", { class: "small muted", text: fmtDate(x.lastRun.createdAt) }) : null),
                   h("td", { text: pctOf(x.lastRun?.score) }),
-                  h("td", { class: "row" }, h("button", { class: "btn", text: tx("Open"), onclick: () => (location.hash = `#/evals/${x.id}`) })),
+                  h("td", { class: "row" }, h("button", { class: "btn", type: "button", text: tx("Open"), onclick: () => (location.hash = `#/evals/${x.id}`) })),
                 ),
               ),
             ),
           )
-        : h("p", { class: "muted", text: tx("No suites yet. Start with 10-20 questions visitors really ask (Insights lists them), each with a phrase the answer must contain.") }),
+        : h("p", { class: "muted", text: tx("No test sets yet. Start with 10-20 questions visitors really ask (Insights lists them), each with a phrase the answer must contain.") }),
     ),
   );
 }
 
 function suiteForm(suite, assistantsList, done = () => route()) {
   const f = {
-    name: h("input", { value: suite?.name ?? "", required: true, maxlength: 100 }),
-    description: h("input", { value: suite?.description ?? "", maxlength: 1000 }),
-    assistantId: h("select", {}, assistantsList.map((a) => h("option", { value: a.id, text: a.name }))),
+    name: h("input", { name: "name", value: suite?.name ?? "", required: true, maxlength: 100 }),
+    description: h("input", { name: "description", value: suite?.description ?? "", maxlength: 1000 }),
+    assistantId: h("select", { name: "assistantId" }, assistantsList.map((a) => h("option", { value: a.id, text: a.name }))),
   };
   if (suite) f.assistantId.value = suite.assistantId;
   const msg = h("div");
-  const dlg = modal(
-    suite ? tx("Edit suite") : tx("New evaluation suite"),
-    h(
-      "form",
-      {
-        onsubmit: async (e) => {
-          e.preventDefault();
+  const form = h(
+    "form",
+    {
+      onsubmit: (e) =>
+        busySubmit(e, async () => {
           try {
             const body = { name: f.name.value.trim(), description: f.description.value.trim(), assistantId: f.assistantId.value };
             const out = await api(suite ? "PATCH" : "POST", suite ? `/evals/${suite.id}` : "/evals", body);
@@ -77,44 +75,44 @@ function suiteForm(suite, assistantsList, done = () => route()) {
             if (suite) done();
             else location.hash = `#/evals/${out.id}`;
           } catch (err) {
-            msg.replaceChildren(notice(errorText(err), true));
+            msg.replaceChildren(errorNotice(err, form));
           }
-        },
-      },
-      field(tx("Name"), f.name),
-      field(tx("Description"), f.description),
-      field(tx("Assistant"), f.assistantId),
-      msg,
-      h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit", text: suite ? tx("Save") : tx("Create") })),
-    ),
+        }),
+    },
+    field(tx("Name"), f.name),
+    field(tx("Description"), f.description),
+    field(tx("Assistant"), f.assistantId),
+    msg,
+    h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit", text: suite ? tx("Save") : tx("Create") })),
   );
+  guardUnsaved(form);
+  const dlg = modal(suite ? tx("Edit test set") : tx("New test set"), form);
 }
 
 function caseForm(suiteId, c, done) {
   const f = {
-    question: h("textarea", { value: c?.question ?? "", rows: 2, required: true, maxlength: 4000 }),
-    expectedAnswer: h("textarea", { value: c?.expectedAnswer ?? "", rows: 3, placeholder: tx("Optional. A model judge scores the answer against it (1-5).") }),
-    mustInclude: h("textarea", { value: (c?.mustInclude ?? []).join("\n"), rows: 2, placeholder: tx("One phrase per line") }),
-    mustNotInclude: h("textarea", { value: (c?.mustNotInclude ?? []).join("\n"), rows: 2, placeholder: tx("One phrase per line") }),
-    expectedSources: h("textarea", { value: (c?.expectedSources ?? []).join("\n"), rows: 2, placeholder: tx("URL, document id or part of a title, one per line") }),
-    expectedOutcome: h("select", {}, h("option", { value: "", text: tx("Not checked") }), Object.entries(OUTCOMES).map(([v, t]) => h("option", { value: v, text: t }))),
-    access: h("input", { value: (c?.access ?? []).join(", "), placeholder: tx("e.g. customers, staff") }),
-    tags: h("input", { value: (c?.tags ?? []).join(", ") }),
+    question: h("textarea", { name: "question", value: c?.question ?? "", rows: 2, required: true, maxlength: 4000 }),
+    expectedAnswer: h("textarea", { name: "expectedAnswer", value: c?.expectedAnswer ?? "", rows: 3, maxlength: 8000, placeholder: tx("Optional. An AI model compares the answer with it and gives a score from 1 to 5.") }),
+    mustInclude: h("textarea", { name: "mustInclude", value: (c?.mustInclude ?? []).join("\n"), rows: 2, placeholder: tx("One phrase per line") }),
+    mustNotInclude: h("textarea", { name: "mustNotInclude", value: (c?.mustNotInclude ?? []).join("\n"), rows: 2, placeholder: tx("One phrase per line") }),
+    expectedSources: h("textarea", { name: "expectedSources", value: (c?.expectedSources ?? []).join("\n"), rows: 2, placeholder: tx("URL, document id or part of a title, one per line") }),
+    expectedOutcome: h("select", { name: "expectedOutcome" }, h("option", { value: "", text: tx("Not checked") }), Object.entries(OUTCOMES).map(([v, t]) => h("option", { value: v, text: t }))),
+    access: h("input", { name: "access", value: (c?.access ?? []).join(", "), placeholder: tx("e.g. customers, staff") }),
+    tags: h("input", { name: "tags", value: (c?.tags ?? []).join(", ") }),
     history: h("textarea", {
-      value: (c?.history ?? []).map((t) => `${t.role === "user" ? "User" : "Assistant"}: ${t.content}`).join("\n"),
+      name: "history",
+      value: (c?.history ?? []).map((t) => `${t.role === "user" ? tx("User") : tx("Assistant")}: ${t.content}`).join("\n"),
       rows: 3,
       placeholder: tx("Optional, for follow-up questions:\nUser: Do you ship to Canada?\nAssistant: Yes, in 5-7 days."),
     }),
   };
   f.expectedOutcome.value = c?.expectedOutcome ?? "";
   const msg = h("div");
-  const dlg = modal(
-    c ? tx("Edit case") : tx("Add case"),
-    h(
-      "form",
-      {
-        onsubmit: async (e) => {
-          e.preventDefault();
+  const form = h(
+    "form",
+    {
+      onsubmit: (e) =>
+        busySubmit(e, async () => {
           const body = {
             question: f.question.value.trim(),
             expectedAnswer: f.expectedAnswer.value.trim() || null,
@@ -132,74 +130,141 @@ function caseForm(suiteId, c, done) {
             dlg.close();
             done();
           } catch (err) {
-            msg.replaceChildren(notice(errorText(err), true));
+            // A new question is sent as cases.0.…: its fields have the same names.
+            if (Array.isArray(err.details)) for (const d of err.details) d.path = String(d.path ?? "").replace(/^cases\.0\./, "");
+            msg.replaceChildren(errorNotice(err, form));
           }
-        },
-      },
-      field(tx("Earlier conversation"), f.history, tx("Lines starting with User: or Assistant: (continuation lines join the turn above).")),
-      field(tx("Question"), f.question),
-      field(tx("Reference answer"), f.expectedAnswer),
-      h("div", { class: "two" }, field(tx("Must include"), f.mustInclude), field(tx("Must not include"), f.mustNotInclude)),
-      h("div", { class: "two" }, field(tx("Must cite"), f.expectedSources), field(tx("Expected behaviour"), f.expectedOutcome, tx("Refuse: blocked by a guardrail or refused by the model (a polite “I can only help with…” counts as an answer). Hand off: passed to a person."))),
-      h("div", { class: "two" }, field(tx("Visitor access groups"), f.access, tx("Besides public; for restricted knowledge.")), field(tx("Tags"), f.tags)),
-      msg,
-      h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit", text: c ? tx("Save") : tx("Add") })),
-    ),
-    { wide: true },
+        }),
+    },
+    field(tx("Question"), f.question),
+    field(tx("Reference answer"), f.expectedAnswer),
+    h("div", { class: "two" }, field(tx("Must include"), f.mustInclude), field(tx("Must not include"), f.mustNotInclude)),
+    h("div", { class: "two" }, field(tx("Must cite"), f.expectedSources), field(tx("Expected behavior"), f.expectedOutcome, tx("Refuse: blocked by a guardrail or refused by the model (a polite “I can only help with…” counts as an answer). Hand off: passed to a person."))),
+    field(tx("Earlier conversation"), f.history, tx("Lines starting with User: or Assistant: (a line without one continues the turn above).")),
+    h("div", { class: "two" }, field(tx("Visitor access groups"), f.access, tx("Besides public; for restricted knowledge.")), field(tx("Tags"), f.tags)),
+    msg,
+    h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit", text: c ? tx("Save") : tx("Add") })),
   );
+  guardUnsaved(form);
+  const dlg = modal(c ? tx("Edit question") : tx("Add question"), form, { wide: true });
 }
+
+/** Words that start a turn: the English ones and the console language's own (Utente:, 用户:…). */
+const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const USER_WORDS = () => ["user", "visitor", tx("User"), tx("Visitor")];
+const TURN = () => new RegExp(`^\\s*(${[...USER_WORDS(), "assistant", "ai", tx("Assistant")].map(escape).join("|")})\\s*[:：]\\s*(.*)$`, "iu");
 
 /** "User: …" / "Assistant: …" lines into turns; other lines continue the previous turn. */
 function parseHistory(text) {
   const turns = [];
+  const turn = TURN();
+  const user = new Set(USER_WORDS().map((w) => w.toLowerCase()));
   for (const line of text.split("\n")) {
-    const m = /^\s*(user|visitor|assistant|ai)\s*:\s*(.*)$/i.exec(line);
-    if (m) turns.push({ role: /^(user|visitor)$/i.test(m[1]) ? "user" : "assistant", content: m[2] });
+    const m = turn.exec(line);
+    if (m) turns.push({ role: user.has(m[1].toLowerCase()) ? "user" : "assistant", content: m[2] });
     else if (turns.length && line.trim()) turns[turns.length - 1].content += `\n${line}`;
   }
   return turns.map((t) => ({ ...t, content: t.content.trim() })).filter((t) => t.content);
 }
 
-/** Paste JSON (an array), JSON Lines, or plain questions one per line. */
-function parseCases(text) {
+/** A question object as the import takes it. */
+const isCase = (o) => !!o && typeof o === "object" && !Array.isArray(o) && typeof o.question === "string";
+/** Text meant as JSON questions (it names the question field), not a question that starts with [ or {. */
+const meantAsJson = (s) => /"question"\s*:/.test(s);
+
+/**
+ * Paste JSON (an array), JSON Lines, or plain questions one per line. A line that starts with [ or {
+ * is JSON only when it is valid JSON of questions; JSON with a mistake in it is reported with its place.
+ */
+function parseCases(text, input) {
   const t = text.trim();
   if (!t) return [];
-  if (t.startsWith("[")) return JSON.parse(t);
+  if (t.startsWith("[")) {
+    let all = null;
+    try {
+      all = JSON.parse(t);
+    } catch {
+      if (meantAsJson(t)) parseJson(t, input);
+    }
+    if (Array.isArray(all) && all.length && all.every(isCase)) return all;
+    // A JSON list without the question field in each item is a mistake, not one long question.
+    if (Array.isArray(all)) throw new Error(tx("Each item needs a \"question\" field (see the fields listed above)."));
+  }
   return t
     .split("\n")
     .map((l) => l.trim())
     .filter(Boolean)
-    .map((l) => (l.startsWith("{") ? JSON.parse(l) : { question: l }));
+    .map((l, i) => {
+      if (!l.startsWith("{")) return { question: l };
+      let one;
+      try {
+        one = JSON.parse(l);
+      } catch {
+        one = undefined;
+        if (meantAsJson(l)) {
+          try {
+            parseJson(l);
+          } catch (e) {
+            throw new Error(tx("Line {0}: {1}", i + 1, e.message), { cause: e });
+          }
+        }
+      }
+      if (isCase(one)) return one;
+      if (one && typeof one === "object" && !Array.isArray(one)) throw new Error(tx("Line {0}: {1}", i + 1, tx("Each item needs a \"question\" field (see the fields listed above).")));
+      return { question: l };
+    });
 }
 
-function importCases(suiteId, done) {
-  const area = h("textarea", { rows: 12, class: "mono", placeholder: 'How do I reset my password?\n{"question": "Do you ship to Canada?", "mustInclude": ["Canada"], "expectedOutcome": "answer"}' });
+function importCases(suiteId, done, existing = []) {
+  const area = h("textarea", { name: "cases", rows: 12, class: "mono", placeholder: 'How do I reset my password?\n{"question": "Do you ship to Canada?", "mustInclude": ["Canada"], "expectedOutcome": "answer"}' });
   const msg = h("div");
-  const dlg = modal(
-    tx("Import cases"),
-    h(
-      "form",
-      {
-        onsubmit: async (e) => {
-          e.preventDefault();
+  const form = h(
+    "form",
+    {
+      onsubmit: (e) =>
+        busySubmit(e, async () => {
+          msg.replaceChildren();
+          let cases = [];
           try {
-            const cases = parseCases(area.value);
+            cases = parseCases(area.value, area);
             if (!cases.length) throw new Error(tx("Nothing to import."));
+            // The same question twice (here, or already in the test set): ask before adding it again.
+            const key = (q) => q.trim().toLowerCase().replace(/\s+/g, " ");
+            const seen = new Set(existing.map(key));
+            const repeated = cases.filter((c) => {
+              const k = key(c.question);
+              if (seen.has(k)) return true;
+              seen.add(k);
+              return false;
+            });
+            if (repeated.length) {
+              const list = repeated.slice(0, 5).map((c) => `“${c.question.slice(0, 80)}”`).join(", ") + (repeated.length > 5 ? " …" : "");
+              const message = plural(repeated.length, tx("{0} question is already in this test set or listed twice: {1}. Import the others only?", repeated.length, list), tx("{0} questions are already in this test set or listed twice: {1}. Import the others only?", repeated.length, list));
+              if (!(await confirmAction(message, tx("Import the others"), { danger: false }))) return;
+              cases = cases.filter((c) => !repeated.includes(c));
+              if (!cases.length) throw new Error(tx("Nothing to import."));
+            }
             await api("POST", `/evals/${suiteId}/cases`, { cases });
             dlg.close();
             done();
           } catch (err) {
-            msg.replaceChildren(notice(errorText(err), true));
+            // A refused value is named by its question (cases.2.expectedOutcome → Question “…” (expectedOutcome)).
+            for (const x of Array.isArray(err.details) ? err.details : []) {
+              const m = /^cases\.(\d+)(?:\.(.+))?$/.exec(x.path ?? "");
+              const c = m && cases[Number(m[1])];
+              if (c) x.label = `${tx("Question “{0}”", c.question.length > 60 ? `${c.question.slice(0, 60)}…` : c.question)}${m[2] ? ` (${m[2]})` : ""}`;
+            }
+            msg.replaceChildren(errorNotice(err));
           }
-        },
-      },
-      h("p", { class: "muted small", text: tx("One question per line, JSON Lines, or a JSON array of cases (fields: question, expectedAnswer, mustInclude, mustNotInclude, expectedSources, expectedOutcome, access, tags). Up to 500 per suite.") }),
-      area,
-      msg,
-      h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit", text: tx("Import") })),
-    ),
-    { wide: true },
+        }),
+    },
+    h("p", { class: "muted small", text: tx("One question per line, JSON Lines, or a JSON array of questions (fields: question, expectedAnswer, mustInclude, mustNotInclude, expectedSources, expectedOutcome, access, tags). Up to 500 per test set.") }),
+    area,
+    msg,
+    h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit", text: tx("Import") })),
   );
+  guardUnsaved(form);
+  const dlg = modal(tx("Import questions"), form, { wide: true });
 }
 
 /** Ask which suite to add a question to (from Insights). */
@@ -209,32 +274,32 @@ export async function addToSuite(question) {
     location.hash = "#/evals";
     return;
   }
-  const select = h("select", {}, suites.map((x) => h("option", { value: x.id, text: x.name })));
-  const q = h("textarea", { value: question, rows: 2 });
-  const must = h("textarea", { rows: 2, placeholder: tx("One phrase per line (optional)") });
+  const select = h("select", { name: "suite" }, suites.map((x) => h("option", { value: x.id, text: x.name })));
+  const q = h("textarea", { name: "question", value: question, rows: 2, maxlength: 4000 });
+  const must = h("textarea", { name: "mustInclude", rows: 2, placeholder: tx("One phrase per line (optional)") });
   const msg = h("div");
-  const dlg = modal(
-    tx("Add to evaluation suite"),
-    h(
-      "form",
-      {
-        onsubmit: async (e) => {
-          e.preventDefault();
+  const form = h(
+    "form",
+    {
+      onsubmit: (e) =>
+        busySubmit(e, async () => {
           try {
             await api("POST", `/evals/${select.value}/cases`, { cases: [{ question: q.value.trim(), mustInclude: lines(must.value) }] });
             dlg.close();
           } catch (err) {
-            msg.replaceChildren(notice(errorText(err), true));
+            if (Array.isArray(err.details)) for (const d of err.details) d.path = String(d.path ?? "").replace(/^cases\.0\./, "");
+            msg.replaceChildren(errorNotice(err, form));
           }
-        },
-      },
-      field(tx("Suite"), select),
-      field(tx("Question"), q),
-      field(tx("Must include"), must),
-      msg,
-      h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit", text: tx("Add") })),
-    ),
+        }),
+    },
+    field(tx("Test set"), select),
+    field(tx("Question"), q),
+    field(tx("Must include"), must),
+    msg,
+    h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit", text: tx("Add") })),
   );
+  guardUnsaved(form);
+  const dlg = modal(tx("Add to a test set"), form);
 }
 
 async function evalSuite(main, id) {
@@ -253,7 +318,7 @@ async function evalSuite(main, id) {
   if (heading) heading.textContent = suite.name;
 
   const judge = h("input", { type: "checkbox", checked: true });
-  const target = h("select", {}, assistantsList.map((a) => h("option", { value: a.id, text: a.id === suite.assistantId ? tx("{0} (suite default)", a.name) : a.name })));
+  const target = h("select", {}, assistantsList.map((a) => h("option", { value: a.id, text: a.id === suite.assistantId ? tx("{0} (default of the test set)", a.name) : a.name })));
   target.value = suite.assistantId;
   const version = h("select", {}, h("option", { value: "", text: tx("Live") }));
   const loadVersions = async () => {
@@ -265,6 +330,7 @@ async function evalSuite(main, id) {
   if (canWrite) loadVersions();
   const runMsg = h("div");
   const start = async () => {
+    runMsg.replaceChildren();
     try {
       await api("POST", `/evals/${id}/runs`, {
         judge: judge.checked,
@@ -273,7 +339,7 @@ async function evalSuite(main, id) {
       });
       reload();
     } catch (err) {
-      runMsg.replaceChildren(notice(errorText(err), true));
+      runMsg.replaceChildren(errorNotice(err));
     }
   };
   const expectations = (c) => [
@@ -286,14 +352,32 @@ async function evalSuite(main, id) {
     c.history?.length ? h("span", { class: "badge", text: tx("follow-up ({0} earlier turns)", c.history.length) }) : null,
   ];
   main.append(
-    suite.description ? h("p", { class: "muted", text: suite.description }) : "",
+    suite.description ? h("p", { class: "muted", dir: "auto", text: suite.description }) : "",
     canWrite
       ? h(
           "div",
           { class: "card" },
           h("h2", { text: tx("Run") }),
-          h("div", { class: "row" }, h("label", { class: "check" }, tx("Assistant"), target), h("label", { class: "check" }, tx("Version"), version), h("label", { class: "check" }, judge, tx("Score reference answers with a model judge")), h("button", { class: "btn primary", text: active ? tx("Running…") : tx("Run suite"), disabled: !!active || !cases.items.length, onclick: start }), active ? h("button", { class: "btn danger", text: tx("Cancel"), onclick: async () => { await api("POST", `/eval-runs/${active.id}/cancel`); reload(); } }) : null),
-          h("p", { class: "muted small", text: tx("Runs answer every case like a visitor would (no conversations are stored; actions, MCP and page tools never run) and use model tokens. Pick an earlier version to check whether a change helped, or another assistant to compare a changed copy on the same cases.") }),
+          h(
+            "div",
+            { class: "row" },
+            h("label", { class: "check" }, tx("Assistant"), target),
+            h("label", { class: "check" }, tx("Version"), version),
+            h("label", { class: "check" }, judge, tx("Let an AI model compare answers with the reference answers")),
+            h("button", { class: "btn primary", type: "button", text: active ? tx("Running…") : tx("Run test set"), disabled: !!active || !cases.items.length, onclick: (e) => busy(e.currentTarget, start) }),
+            active
+              ? h("button", {
+                  class: "btn danger",
+                  type: "button",
+                  text: tx("Cancel"),
+                  onclick: safely(async () => {
+                    await api("POST", `/eval-runs/${active.id}/cancel`);
+                    reload();
+                  }),
+                })
+              : null,
+          ),
+          h("p", { class: "muted small", text: tx("Runs answer every question like a visitor would (no conversations are stored; actions, MCP and page tools never run) and use model tokens. Pick an earlier version to check whether a change helped, or another assistant to compare a changed copy on the same questions.") }),
           runMsg,
         )
       : "",
@@ -305,7 +389,7 @@ async function evalSuite(main, id) {
         ? h(
             "table",
             {},
-            h("thead", {}, h("tr", {}, [tx("When"), tx("Assistant"), tx("Result"), tx("Score"), tx("Tokens"), ""].map((x) => h("th", { text: x })))),
+            headRow(tx("When"), tx("Assistant"), tx("Result"), tx("Score"), tx("Tokens"), ""),
             h(
               "tbody",
               {},
@@ -314,11 +398,11 @@ async function evalSuite(main, id) {
                   "tr",
                   {},
                   h("td", { class: "small", text: fmtDate(r.createdAt) }, h("div", { class: "muted", text: r.createdBy ?? "" })),
-                  h("td", { class: "small", text: `${names.get(r.assistantId) ?? r.assistantId} v${r.assistantVersion}${r.pinnedVersion ? tx(" (saved version)") : ""}` }),
-                  h("td", {}, runBadge(r), r.error ? h("div", { class: "small bad", text: r.error }) : null),
+                  h("td", { class: "small", dir: "auto", text: `${names.get(r.assistantId) ?? r.assistantId} v${r.assistantVersion}${r.pinnedVersion ? tx(" (saved version)") : ""}` }),
+                  h("td", {}, runBadge(r), r.error ? h("div", { class: "small bad" }, tx("The run stopped with an error."), technicalDetails(r.error)) : null),
                   h("td", { text: pctOf(r.score) }),
-                  h("td", { class: "small muted", text: `${r.inputTokens + r.outputTokens}` }),
-                  h("td", { class: "row" }, h("button", { class: "btn", text: tx("Results"), onclick: () => evalRunDialog(r.id) })),
+                  h("td", { class: "small muted", text: fmtNumber(r.inputTokens + r.outputTokens) }),
+                  h("td", { class: "row" }, h("button", { class: "btn", type: "button", text: tx("Results"), onclick: safely(() => evalRunDialog(r.id)) })),
                 ),
               ),
             ),
@@ -331,23 +415,24 @@ async function evalSuite(main, id) {
       h(
         "div",
         { class: "row", style: "justify-content:space-between;margin-bottom:8px" },
-        h("h2", { text: tx("Cases ({0})", cases.items.length), style: "margin:0" }),
+        h("h2", { text: tx("Test questions ({0})", fmtNumber(cases.items.length)), style: "margin:0" }),
         canWrite
           ? h(
               "div",
               { class: "row" },
-              h("button", { class: "btn primary", text: tx("Add case"), onclick: () => caseForm(id, null, reload) }),
-              h("button", { class: "btn", text: tx("Import"), onclick: () => importCases(id, reload) }),
-              h("button", { class: "btn", text: tx("Export"), onclick: () => saveJson(`${suite.name}.json`, cases.items.map(({ id: _i, createdAt: _c, updatedAt: _u, ...rest }) => rest)) }),
-              h("button", { class: "btn", text: tx("Edit suite"), onclick: () => suiteForm(suite, assistantsList, reload) }),
+              h("button", { class: "btn primary", type: "button", text: tx("Add question"), onclick: () => caseForm(id, null, reload) }),
+              h("button", { class: "btn", type: "button", text: tx("Import"), onclick: () => importCases(id, reload, cases.items.map((c) => c.question)) }),
+              h("button", { class: "btn", type: "button", text: tx("Export"), onclick: () => saveJson(`${suite.name}.json`, cases.items.map(({ id: _i, createdAt: _c, updatedAt: _u, ...rest }) => rest)) }),
+              h("button", { class: "btn", type: "button", text: tx("Edit test set"), onclick: () => suiteForm(suite, assistantsList, reload) }),
               h("button", {
                 class: "btn danger",
-                text: tx("Delete suite"),
-                onclick: async () => {
-                  if (!(await confirmAction(tx("Delete \"{0}\" with its cases and runs?", suite.name), tx("Delete")))) return;
+                type: "button",
+                text: tx("Delete test set"),
+                onclick: safely(async () => {
+                  if (!(await confirmAction(tx("Delete \"{0}\" with its questions and runs?", suite.name), tx("Delete")))) return;
                   await api("DELETE", `/evals/${id}`);
                   location.hash = "#/evals";
-                },
+                }),
               }),
             )
           : null,
@@ -363,20 +448,30 @@ async function evalSuite(main, id) {
                 h(
                   "tr",
                   {},
-                  h("td", {}, h("div", { text: c.question }), h("div", { class: "row", style: "margin-top:4px" }, expectations(c))),
+                  h("td", {}, h("div", { dir: "auto", text: c.question }), h("div", { class: "row", style: "margin-top:4px" }, expectations(c))),
                   canWrite
                     ? h(
                         "td",
                         { class: "row" },
-                        h("button", { class: "btn", text: tx("Edit"), onclick: () => caseForm(id, c, reload) }),
-                        h("button", { class: "btn danger", text: tx("Delete"), onclick: async () => { await api("DELETE", `/evals/${id}/cases/${c.id}`); reload(); } }),
+                        h("button", { class: "btn", type: "button", text: tx("Edit"), onclick: () => caseForm(id, c, reload) }),
+                        h("button", {
+                          class: "btn danger",
+                          type: "button",
+                          text: tx("Delete"),
+                          onclick: safely(async () => {
+                            const question = c.question.length > 80 ? `${c.question.slice(0, 80)}…` : c.question;
+                            if (!(await confirmAction(tx("Delete the question \"{0}\" from this test set?", question), tx("Delete")))) return;
+                            await api("DELETE", `/evals/${id}/cases/${c.id}`);
+                            reload();
+                          }),
+                        }),
                       )
                     : null,
                 ),
               ),
             ),
           )
-        : h("p", { class: "muted", text: tx("No cases yet.") }),
+        : h("p", { class: "muted", text: tx("No questions yet.") }),
     ),
   );
 }
@@ -394,15 +489,69 @@ export function saveFile(filename, text, type) {
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
+/** Items of a check's detail line ("missing: a, b"), for servers that send only the text. */
+const listAfter = (detail, prefix) => (detail?.startsWith(prefix) ? detail.slice(prefix.length).split(", ").filter(Boolean) : null);
+
+/**
+ * What a failed check found, in words: from its code and params (`params.terms`…) when the server
+ * gives them, else from its detail line. null when there is nothing to add to the check's name.
+ */
+function checkProblem(c) {
+  const p = c.params ?? {};
+  const d = c.detail ?? "";
+  switch (c.check ?? c.name) {
+    case "must_include": {
+      const terms = p.terms ?? listAfter(d, "missing: ");
+      return terms ? tx("Missing: {0}", terms.join(", ")) : null;
+    }
+    case "must_not_include": {
+      const terms = p.terms ?? listAfter(d, "found: ");
+      return terms ? tx("Contains: {0}", terms.join(", ")) : null;
+    }
+    case "sources": {
+      const items = p.sources ?? p.terms ?? listAfter(d, "not cited: ");
+      return items ? tx("Not cited: {0}", items.join(", ")) : null;
+    }
+    case "outcome": {
+      const m = /^expected (\w+), got (\w+)$/.exec(d);
+      const expected = p.expected ?? m?.[1];
+      const got = p.actual ?? p.got ?? m?.[2];
+      return expected && got ? tx("Expected: {0}. It did: {1}.", OUTCOMES[expected] ?? expected, OUTCOMES[got] ?? got) : null;
+    }
+    case "judge": {
+      const lexical = p.lexical ?? /^lexical match (\d+)%/.exec(d)?.[1];
+      if (c.code === "lexical_match" || lexical !== undefined) return tx("{0} of the reference answer's key words (no AI model compared them)", pctOf(c.score));
+      const score = p.score ?? /^score (\d)\/5$/.exec(d)?.[1] ?? Math.round(c.score * 4) + 1;
+      return tx("Score {0} of 5", score);
+    }
+    default:
+      return null;
+  }
+}
+
 async function evalRunDialog(runId) {
   const run = await api("GET", `/eval-runs/${runId}`);
   const failedFirst = [...run.results].sort((a, b) => Number(a.passed) - Number(b.passed));
   const change = (r) => {
     if (!r.previous) return null;
-    if (r.previous.passed && !r.passed) return h("span", { class: "badge bad", text: tx("regression") });
-    if (!r.previous.passed && r.passed) return h("span", { class: "badge ok", text: tx("fixed") });
+    if (r.previous.passed && !r.passed) return h("span", { class: "badge bad", text: tx("got worse") });
+    if (!r.previous.passed && r.passed) return h("span", { class: "badge ok", text: tx("now passes") });
     const d = r.score - r.previous.score;
-    return Math.abs(d) >= 0.05 ? h("span", { class: `badge ${d > 0 ? "ok" : "warn"}`, text: tx("{0}{1} pts", d > 0 ? "+" : "", Math.round(d * 100)) }) : null;
+    return Math.abs(d) >= 0.05 ? h("span", { class: `badge ${d > 0 ? "ok" : "warn"}`, text: plural(Math.abs(Math.round(d * 100)), tx("{0}{1} pt", d > 0 ? "+" : "", Math.round(d * 100)), tx("{0}{1} pts", d > 0 ? "+" : "", Math.round(d * 100))) }) : null;
+  };
+  /** One check: its name with pass or fail, then what it found; the judge's own words stay as written. */
+  const check = (c) => {
+    const name = CHECKS[c.check ?? c.name] ?? (c.check ?? c.name).replace(/_/g, " ");
+    const problem = c.passed ? null : checkProblem(c);
+    const reason = (c.check ?? c.name) === "judge" && c.detail && !/^(score \d\/5|lexical match)/.test(c.detail) ? c.detail : null;
+    return h(
+      "span",
+      { class: "row", style: "gap:4px" },
+      h("span", { class: `badge ${c.passed ? "ok" : "bad"}`, text: `${c.passed ? "✓" : "✗"} ${name}` }),
+      problem ? h("span", { text: problem }) : null,
+      reason ? h("span", { class: "muted", dir: "auto", text: `“${reason}”` }) : null,
+      !c.passed && !problem && c.detail ? technicalDetails(c.detail) : null,
+    );
   };
   const regressions = run.results.filter((r) => r.previous?.passed && !r.passed).length;
   modal(
@@ -414,10 +563,10 @@ async function evalRunDialog(runId) {
         "div",
         { class: "grid", style: "margin-bottom:12px" },
         ...[
-          [tx("Passed"), `${run.passed}/${run.total}`],
+          [tx("Passed"), `${fmtNumber(run.passed)}/${fmtNumber(run.total)}`],
           [tx("Score"), pctOf(run.score)],
-          [tx("Regressions"), run.previousRunId ? String(regressions) : "—"],
-          [tx("Tokens"), String(run.inputTokens + run.outputTokens)],
+          [tx("Got worse"), run.previousRunId ? fmtNumber(regressions) : "—"],
+          [tx("Tokens"), fmtNumber(run.inputTokens + run.outputTokens)],
         ].map(([k, v]) => h("div", { class: "card stat" }, h("div", { class: "v", text: v }), h("div", { class: "k", text: k }))),
       ),
       h(
@@ -433,17 +582,19 @@ async function evalRunDialog(runId) {
               h(
                 "td",
                 {},
-                h("div", { class: "row" }, h("span", { class: `badge ${r.passed ? "ok" : "bad"}`, text: r.passed ? tx("pass") : tx("fail") }), h("strong", { text: r.question }), change(r)),
-                h("div", { class: "small clamp", style: "margin-top:4px", text: r.error ? tx("Error: {0}", r.error) : r.answer }),
+                h("div", { class: "row" }, h("span", { class: `badge ${r.passed ? "ok" : "bad"}`, text: r.passed ? tx("pass") : tx("fail") }), h("strong", { dir: "auto", text: r.question }), change(r)),
+                r.error
+                  ? h("div", { class: "small bad", style: "margin-top:4px" }, tx("This question failed with an error."), technicalDetails(r.error))
+                  : h("div", { class: "small clamp", dir: "auto", style: "margin-top:4px", text: r.answer }),
                 h(
                   "div",
                   { class: "row small", style: "margin-top:4px" },
-                  r.checks.map((c) => h("span", { class: `badge ${c.passed ? "ok" : "bad"}`, title: c.detail ?? "", text: `${CHECKS[c.name] ?? c.name.replace(/_/g, " ")} ${Math.round(c.score * 100)}%${c.detail && !c.passed ? `: ${c.detail}` : ""}` })),
+                  r.checks.map(check),
                   r.guardrail ? h("span", { class: "badge warn", text: tx("guardrail: {0}", GUARDRAIL_LABELS[r.guardrail] ?? r.guardrail) }) : null,
                   r.citations.length ? h("span", { class: "muted", text: tx("cites {0}", r.citations.map((c) => c.title).join(", ")) }) : null,
                 ),
               ),
-              h("td", { class: "small muted", style: "white-space:nowrap", text: `${pctOf(r.score)} · ${(r.latencyMs / 1000).toFixed(1)}s` }),
+              h("td", { class: "small muted", style: "white-space:nowrap", text: `${pctOf(r.score)} · ${fmtDuration(r.latencyMs)}` }),
             ),
           ),
         ),
@@ -452,4 +603,3 @@ async function evalRunDialog(runId) {
     { wide: true },
   );
 }
-

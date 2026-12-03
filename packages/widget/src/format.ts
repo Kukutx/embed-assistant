@@ -44,8 +44,38 @@ export function errorText(t: Strings, err: unknown): string {
     if (err.code === "rate_limited") return t.errorRateLimited;
     if (err.code === "budget_exceeded" || err.code === "model_unavailable") return t.errorBudget;
     if (err.code === "origin_not_allowed") return t.errorUnavailable;
+    if (err.code === "sign_in_required") return t.signInRequired;
     // The server's text is technical and in English.
     if (err.code === "conflict") return t.errorConflict;
   }
   return t.errorGeneric;
+}
+
+/** Why the server did not take a file, by error code. */
+const UPLOAD: Record<string, keyof Strings> = {
+  file_empty: "fileEmpty",
+  file_unreadable: "fileUnreadable",
+  file_type: "fileUnsupported",
+  file_too_large: "fileTooLarge",
+  storage_full: "storageFull",
+  files_unavailable: "filesUnavailable",
+};
+
+/** The error code of a refused upload; servers before 1.0.42 only say it in English (bad_request, rate_limited). */
+export function uploadCode(err: unknown): string | null {
+  if (!(err instanceof ApiError)) return null;
+  const m = err.message;
+  if (err.code === "rate_limited" && /storage/i.test(m)) return "storage_full";
+  if (err.code !== "bad_request") return err.code;
+  if (/larger than/i.test(m)) return "file_too_large";
+  if (/empty|no text/i.test(m)) return "file_empty";
+  if (/not enabled/i.test(m)) return "files_unavailable";
+  if (/damaged|password|could not be read/i.test(m)) return "file_unreadable";
+  return /unsupported|cannot read/i.test(m) ? "file_type" : err.code;
+}
+
+/** Why a file could not be attached, in words for the visitor. */
+export function uploadErrorText(t: Strings, err: unknown): string {
+  const key = UPLOAD[uploadCode(err) ?? ""];
+  return key ? t[key] : errorText(t, err);
 }

@@ -2,6 +2,10 @@
 // The chat UI mounted as the loader mounts it, against a scripted API (no server).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../src/app.js";
+import { IDENTIFY_GRACE_MS } from "../src/client.js";
+import { personPlaceholder } from "../src/composer.js";
+import { stringsFor } from "../src/i18n.js";
+import { STYLES } from "../src/styles.js";
 
 const PAGE = "https://www.comune.example.it/servizi/anagrafe?pratica=123&token=abc";
 const OLD = "2025-11-20T10:39:00.000Z";
@@ -47,16 +51,18 @@ function sse(events: [string, Json][]): Response {
 const ANSWER = "### Orari\n\nL'anagrafe è aperta dal lunedì al venerdì [1].";
 
 /** A test's own answer to a request (undefined: the default route). */
-type Route = (path: string, method: string) => Response | Promise<Response> | undefined;
+type Route = (path: string, method: string, body?: unknown) => Response | Promise<Response> | undefined;
 
-/** Routes the widget's requests; records the bodies it sent. */
+/** Routes the widget's requests; records the bodies it sent. A request already stopped is not sent (as in browsers). */
 function api(theme: Json = {}, route?: Route) {
   const sent: { method: string; path: string; body: unknown }[] = [];
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.signal?.aborted) throw new DOMException("aborted", "AbortError");
     const path = new URL(url).pathname;
     const method = init?.method ?? "GET";
-    sent.push({ method, path, body: init?.body ? JSON.parse(String(init.body)) : undefined });
-    const own = route?.(path, method);
+    const body: unknown = init?.body ? JSON.parse(String(init.body)) : undefined;
+    sent.push({ method, path, body });
+    const own = route?.(path, method, body);
     if (own) return own;
     if (path.endsWith("/config")) return json(config(theme));
     if (path === "/v1/sessions") return json({ token: "tok", expiresAt: new Date(Date.now() + 3600_000).toISOString(), subject: { id: "s", kind: "anonymous", name: null } });
@@ -92,18 +98,20 @@ async function until(test: () => unknown, ms = 3000) {
   }
 }
 
-function mount(preset: string | undefined, theme: Json = {}, route?: Route) {
+/** `opts`: embed options over the defaults; `withLauncher`: a launcher button, as the loader adds one. */
+function mount(preset: string | undefined, theme: Json = {}, route?: Route, opts: Json & { withLauncher?: boolean } = {}) {
   const sent = api(theme, route);
   const host = document.createElement("div");
   host.setAttribute("data-embed-assistant", "");
   document.body.appendChild(host);
   const root = host.attachShadow({ mode: "open" });
   const events: [string, unknown][] = [];
+  const { withLauncher, ...own } = opts;
   const handle = window.__embedAssistantMount!({
-    options: { widgetId: "wgt_1", apiBase: "https://api.example", locale: "it", preset, launcher: false, open: false, pageContext: true },
+    options: { widgetId: "wgt_1", apiBase: "https://api.example", locale: "it", preset, launcher: false, open: false, pageContext: true, ...own } as never,
     root,
     host,
-    launcher: null,
+    launcher: withLauncher ? root.appendChild(Object.assign(document.createElement("button"), { className: "ea-launcher" })) : null,
     emit: (e, d) => void events.push([e, d]),
     initial: { context: {}, identify: null },
     tools: new Map(),
@@ -135,8 +143,22 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("header icon", () => {
+  it("shows the image from the config, and the built-in icon on the coloured tile when it cannot be loaded", async () => {
+    const w = mount(undefined, { icon: "chat", iconUrl: "https://api.example/v1/widgets/wgt_1/logo?v=abc" });
+    w.handle.open();
+    await until(() => w.$(".ea-avatar img"));
+    const avatar = w.$(".ea-avatar")!;
+    expect(avatar.classList.contains("ea-avatar-img")).toBe(true);
+    w.$(".ea-avatar img")!.dispatchEvent(new Event("error"));
+    expect(avatar.classList.contains("ea-avatar-img")).toBe(false);
+    expect(avatar.querySelector("img")).toBeNull();
+    expect(avatar.querySelector("svg")!.getAttribute("width")).toBe("18");
+  });
+});
+
 describe("variants", () => {
-  it("institutional: sections, text feedback, name and time over messages", async () => {
+  it("institutional: sections, text feedback, name and time under messages", async () => {
     const w = mount("institutional");
     await ask(w);
     expect(w.host.getAttribute("data-ea-feedback")).toBe("text");
@@ -151,11 +173,13 @@ describe("variants", () => {
     await until(() => w.events.some(([e]) => e === "feedback"));
     expect(w.events.find(([e]) => e === "feedback")![1]).toEqual({ conversationId: "conv_1", messageId: "msg_a", rating: "up" });
     expect(w.root.activeElement).toBe(yes);
-    // Meta line: "Tu · 11:39" today, with the date on other days.
+    // Meta line under each message: "Tu · 11:39" today, with the date on other days.
     const [user, bot] = w.$$(".ea-meta");
+    expect(user!.previousElementSibling!.className).toBe("ea-bubble");
     expect(user!.querySelector("b")!.textContent).toBe("Tu");
     expect(user!.querySelector("time")!.textContent).toBe(clock(user!.querySelector("time")!.getAttribute("datetime")!, { hour: "2-digit", minute: "2-digit" }));
     expect(bot!.querySelector("b")!.textContent).toBe("Assistente del Comune");
+    expect(bot!.previousElementSibling!.className).toBe("ea-content"); // the answer's line is under it, as in every preset
     expect(bot!.querySelector("time")!.getAttribute("datetime")).toBe(OLD);
     expect(bot!.querySelector("time")!.textContent).toBe(clock(OLD, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }));
   });
@@ -168,14 +192,17 @@ describe("variants", () => {
     expect(w.$$(".ea-section-title").every((e) => e.tagName === "H3")).toBe(true);
   });
 
-  it("default: icons, no meta line, speaker names for screen readers", async () => {
+  it("default: icons, only the answer's line under it, speaker names read out first", async () => {
     const w = mount(undefined);
     await ask(w);
     expect(w.$$(".ea-section-title")).toHaveLength(0);
     expect(w.$(".ea-rate")).toBeNull();
     expect(w.$$(".ea-actions .ea-icon-btn[aria-pressed]")).toHaveLength(2);
-    expect(w.$(".ea-meta")).toBeNull();
-    expect(w.$$(".ea-msg .ea-sr").map((e) => e.textContent)).toEqual(["Tu:", "Assistente del Comune:"]);
+    // Under each message: the visitor's time only, the assistant's name, tag and time.
+    expect(w.$$(".ea-meta").map((e) => e.previousElementSibling!.className)).toEqual(["ea-bubble", "ea-content"]);
+    expect(w.$(".ea-msg-user .ea-meta b")).toBeNull();
+    expect(w.$(".ea-msg-user .ea-meta time")).not.toBeNull();
+    expect(w.$$(".ea-msg > .ea-sr").map((e) => e.textContent)).toEqual(["Tu:", "Assistente del Comune:"]);
   });
 
   it("saved theme settings win over a preset that says otherwise", async () => {
@@ -186,7 +213,8 @@ describe("variants", () => {
     await ask(w);
     expect(w.$(".ea-rate")).toBeNull();
     expect(w.$$(".ea-actions .ea-icon-btn[aria-pressed]")).toHaveLength(2);
-    expect(w.$(".ea-meta")).toBeNull();
+    expect(w.$$(".ea-meta").map((e) => e.previousElementSibling!.className)).toEqual(["ea-bubble", "ea-content"]); // under each message
+    expect(w.$(".ea-msg-user .ea-meta b")).toBeNull(); // the visitor's time only
   });
 
   it("theme settings override the preset", async () => {
@@ -294,6 +322,30 @@ describe("views", () => {
     expect(w.$<HTMLButtonElement>(".ea-send")!.disabled).toBe(false);
   });
 
+  it("the input names the person answering in full, or the team when the name is long", async () => {
+    const { t } = stringsFor("it");
+    expect(personPlaceholder(t, "Maria Rossi")).toBe("Scrivi a Maria Rossi…");
+    expect(personPlaceholder(t, " Operatore ")).toBe("Scrivi a Operatore…");
+    expect(personPlaceholder(t, "Ufficio  Tributi")).toBe("Scrivi a Ufficio Tributi…");
+    expect(personPlaceholder(t, "x".repeat(20))).toBe(`Scrivi a ${"x".repeat(20)}…`);
+    expect(personPlaceholder(t, "Ufficio Relazioni con il Pubblico")).toBe("Scrivi all'operatore…");
+    expect(personPlaceholder(stringsFor("en").t, "Support team")).toBe("Message Support team…");
+    expect(personPlaceholder(stringsFor("en").t, "Customer Relations Office")).toBe("Write to the support team…");
+
+    const w = mount(undefined, {}, (path, method) => {
+      if (path === "/v1/conversations/conv_1/runs") return json({ error: { code: "conflict", message: "human mode", details: { mode: "human" } } }, 409);
+      if (path === "/v1/conversations/conv_1" && method === "GET") return json({ id: "conv_1", title: null, createdAt: OLD, updatedAt: OLD, mode: "human", agentName: "Ufficio Relazioni con il Pubblico" });
+      return undefined;
+    });
+    w.handle.open();
+    await until(() => w.$(".ea-suggestion"));
+    w.$<HTMLButtonElement>(".ea-suggestion")!.click();
+    const input = w.$<HTMLTextAreaElement>(".ea-input")!;
+    await until(() => input.placeholder === "Scrivi all'operatore…");
+    expect(input.getAttribute("aria-label")).toBe("Scrivi all'operatore…");
+    expect(w.$(".ea-subtitle")!.textContent).toBe("Ti risponde Ufficio Relazioni con il Pubblico");
+  });
+
   it("Help tab: an older load that fails late shows no error in the newer view", async () => {
     let calls = 0;
     let fail = () => {};
@@ -326,5 +378,868 @@ describe("views", () => {
     w.$$("[role=menuitem]")[1]!.click();
     await until(() => w.$(".ea-body .ea-dots"));
     expect(w.$(".ea-body > .ea-status")!.classList.contains("ea-loading")).toBe(true);
+  });
+});
+
+/** A widget for signed-in users only; sessions are answered as the server answers them. */
+const signedIn =
+  (extra: Json = {}): Route =>
+  (path, method, body) => {
+    if (path.endsWith("/config")) return json({ ...config(), access: "signed-in", signInUrl: "https://www.comune.example.it/area-personale", signInMessage: null, ...extra });
+    if (path === "/v1/sessions" && method === "POST") {
+      if (!(body as { userToken?: string }).userToken) return json({ error: { code: "sign_in_required", message: "sign in" } }, 403);
+      return json({ token: "tok", expiresAt: new Date(Date.now() + 3600_000).toISOString(), subject: { id: "user:1", kind: "user", name: "Maria" } });
+    }
+    return undefined;
+  };
+const sessions = (w: ReturnType<typeof mount>) => w.sent.filter((r) => r.path === "/v1/sessions");
+
+it("a widget removed stops listening to the page", () => {
+  const add = vi.spyOn(globalThis, "addEventListener");
+  const w = mount(undefined);
+  const signal = (add.mock.calls.find(([t]) => t === "pagehide")?.[2] as AddEventListenerOptions).signal!;
+  expect(signal.aborted).toBe(false);
+  w.handle.destroy();
+  expect(signal.aborted).toBe(true);
+});
+
+describe("signed-in users only", () => {
+  it("anonymous visitors see the sign-in screen, with no input and no session request", async () => {
+    const w = mount(undefined, {}, signedIn());
+    w.handle.open();
+    await until(() => w.$(".ea-signin"));
+    expect(w.$(".ea-signin-text")!.textContent).toBe("Per usare l'assistente accedi al sito.");
+    const button = w.$<HTMLAnchorElement>(".ea-signin-btn")!;
+    expect(button.textContent).toBe("Accedi");
+    expect(button.getAttribute("href")).toBe("https://www.comune.example.it/area-personale");
+    expect(button.hasAttribute("target")).toBe(false);
+    expect(button.getAttribute("aria-describedby")).toBe("ea-signin-text");
+    expect(w.$(".ea-footer")!.hidden).toBe(true);
+    expect(w.$("[aria-haspopup=menu]")!.hidden).toBe(true);
+    expect(w.$("[data-role=back]")!.hidden).toBe(true);
+    expect(w.$(".ea-header h2")!.textContent).toBe("Assistente del Comune");
+    await tick();
+    expect(w.root.activeElement).toBe(button);
+    // A question from the page asks nothing either.
+    w.handle.ask("Orari dell'anagrafe");
+    await tick(100);
+    expect(w.$(".ea-signin")).not.toBeNull();
+    expect(w.sent.filter((r) => r.method !== "GET" || r.path !== "/v1/widgets/wgt_1/config")).toEqual([]);
+  });
+
+  it("without a sign-in page: only the text, in the site's own words", async () => {
+    const w = mount(undefined, {}, signedIn({ signInUrl: null, signInMessage: "Il servizio è riservato a chi ha effettuato l'accesso con SPID o CIE." }));
+    w.handle.open();
+    await until(() => w.$(".ea-signin"));
+    expect(w.$(".ea-signin-text")!.textContent).toBe("Il servizio è riservato a chi ha effettuato l'accesso con SPID o CIE.");
+    expect(w.$(".ea-signin a")).toBeNull();
+    expect(sessions(w)).toEqual([]);
+  });
+
+  it("identify() opens the chat; signing out brings the sign-in screen back", async () => {
+    const w = mount(undefined, {}, signedIn());
+    w.handle.open();
+    await until(() => w.$(".ea-signin"));
+    w.handle.identify(() => "user-token");
+    await until(() => w.$(".ea-suggestion"));
+    expect(w.$(".ea-signin")).toBeNull();
+    expect(w.$(".ea-footer")!.hidden).toBe(false);
+    expect(sessions(w)).toHaveLength(1);
+    expect(sessions(w)[0]!.body).toMatchObject({ widgetId: "wgt_1", userToken: "user-token" });
+    expect(sessions(w)[0]!.body).not.toHaveProperty("anonymousId");
+    w.$<HTMLButtonElement>(".ea-suggestion")!.click();
+    await until(() => w.$(".ea-msg-assistant .ea-actions"));
+
+    w.handle.identify(null);
+    await until(() => w.$(".ea-signin"));
+    expect(w.$(".ea-msg")).toBeNull();
+    expect(w.$(".ea-footer")!.hidden).toBe(true);
+    expect(sessions(w)).toHaveLength(1);
+  });
+
+  it("a page whose user is signed out (the token function returns null) stays on the sign-in screen", async () => {
+    const w = mount(undefined, {}, signedIn());
+    w.handle.identify(() => null);
+    w.handle.open();
+    await until(() => w.$(".ea-signin"));
+    expect(sessions(w)).toEqual([]);
+  });
+
+  it("a refusal from the server, after the settings changed, shows the sign-in screen and keeps the question", async () => {
+    const w = mount(undefined, {}, (path) => (path === "/v1/sessions" ? json({ error: { code: "sign_in_required", message: "sign in" } }, 403) : undefined));
+    w.handle.open();
+    await until(() => w.$(".ea-suggestion"));
+    w.$<HTMLButtonElement>(".ea-suggestion")!.click();
+    await until(() => w.$(".ea-signin"));
+    expect(w.$(".ea-msg")).toBeNull();
+    expect(w.$<HTMLTextAreaElement>(".ea-input")!.value).toBe("Orari dell'anagrafe");
+    expect(sessions(w)).toHaveLength(1);
+    expect(w.events.some(([e]) => e === "error")).toBe(false);
+  });
+
+  const refused = () => json({ error: { code: "sign_in_required", message: "sign in" } }, 403);
+
+  it("an answer's stream refused after the settings changed: the sign-in screen, no error, no retry", async () => {
+    const w = mount(undefined, {}, (path) => (path === "/v1/runs/run_1/events" ? refused() : undefined));
+    w.handle.open();
+    await until(() => w.$(".ea-suggestion"));
+    w.$<HTMLButtonElement>(".ea-suggestion")!.click();
+    await until(() => w.$(".ea-signin"));
+    await tick(100);
+    expect(w.sent.filter((r) => r.path === "/v1/runs/run_1/events")).toHaveLength(1);
+    expect(w.$(".ea-banner")).toBeNull();
+    expect(w.$<HTMLTextAreaElement>(".ea-input")!.value).toBe("Orari dell'anagrafe");
+    expect(w.events.some(([e]) => e === "error")).toBe(false);
+  });
+
+  it("focus on the input moves to the sign-in screen that hides it, not back to the page", async () => {
+    const w = mount(undefined, {}, (path) => (path === "/v1/sessions" ? refused() : undefined));
+    w.handle.open();
+    await until(() => w.$(".ea-suggestion"));
+    const input = w.$<HTMLTextAreaElement>(".ea-input")!;
+    input.focus();
+    input.value = "Orari?";
+    input.dispatchEvent(new Event("input"));
+    w.$<HTMLButtonElement>(".ea-send")!.click();
+    await until(() => w.$(".ea-signin"));
+    expect(w.root.activeElement).toBe(w.$(".ea-signin-text"));
+  });
+
+  it("any other view refused for the same reason shows the sign-in screen, not an error", async () => {
+    const w = mount(undefined, {}, (path, method) => (path === "/v1/conversations" && method === "GET" ? refused() : undefined));
+    w.handle.open();
+    await until(() => w.$(".ea-suggestion"));
+    w.$$("[role=menuitem]")[1]!.click();
+    await until(() => w.$(".ea-signin"));
+    await tick(100);
+    expect(w.$(".ea-signin")).not.toBeNull();
+    expect(w.$(".ea-banner")).toBeNull();
+  });
+});
+
+/** A Storage in memory, so a test can set what an earlier page kept. */
+function memoryStorage(items: Record<string, string> = {}): Storage {
+  const m = new Map(Object.entries(items));
+  return {
+    get length() {
+      return m.size;
+    },
+    key: (i: number) => [...m.keys()][i] ?? null,
+    getItem: (k: string) => m.get(k) ?? null,
+    setItem: (k: string, v: string) => void m.set(k, String(v)),
+    removeItem: (k: string) => void m.delete(k),
+    clear: () => m.clear(),
+  };
+}
+
+/** A conversation's event stream (a person joining, their replies). */
+function conversationEvents(events: [string, Json][]): Response {
+  const text = events.map(([type, data], i) => `id: ${i + 1}\ndata: ${JSON.stringify({ id: i + 1, conversationId: "conv_1", ts: OLD, type, data })}\n\n`).join("");
+  const body = new ReadableStream<Uint8Array>({
+    start(c) {
+      c.enqueue(new TextEncoder().encode(text));
+      c.close();
+    },
+  });
+  return { ok: true, status: 200, headers: new Headers(), body } as unknown as Response;
+}
+
+const IT = stringsFor("it").t;
+const itNumber = (n: number) => new Intl.NumberFormat("it").format(n);
+
+describe("language and direction", () => {
+  afterEach(() => {
+    document.documentElement.lang = "";
+    document.documentElement.dir = "";
+  });
+
+  /** The widget's own labels on Home (section headings, privacy link) and the chat's description read out (AI assistant). */
+  const labels = (w: ReturnType<typeof mount>) => ({
+    sections: w.$$(".ea-section-title").map((e) => e.textContent),
+    privacy: w.$(".ea-disclaimer a")!.textContent,
+    ai: w.$("#ea-ai")!.textContent,
+  });
+  const labelsIn = (lang: string) => {
+    const t = stringsFor(lang).t;
+    return { sections: [t.faqTitle, t.servicesTitle], privacy: expect.stringContaining(t.privacy), ai: t.aiAssistant };
+  };
+  const PRIVACY = { privacyUrl: "https://comune.example.it/privacy" };
+  const lastRun = (w: ReturnType<typeof mount>) => w.sent.filter((r) => r.path === "/v1/conversations/conv_1/runs").at(-1)!;
+
+  it("the widget's default language comes before the page's (the console's texts are in it): labels, session, questions", async () => {
+    document.documentElement.lang = "en";
+    const w = mount("institutional", PRIVACY, undefined, { locale: undefined });
+    w.handle.open();
+    await until(() => w.$(".ea-suggestion"));
+    expect(labels(w)).toEqual(labelsIn("it"));
+    await ask(w);
+    expect(sessions(w).at(-1)!.body).toMatchObject({ locale: "it" });
+    expect(lastRun(w).body).toMatchObject({ context: { locale: "it" } });
+  });
+
+  it("data-locale comes before the widget's default and the page's language", async () => {
+    document.documentElement.lang = "en";
+    const w = mount("institutional", PRIVACY, undefined, { locale: "de" });
+    w.handle.open();
+    await until(() => w.$(".ea-suggestion"));
+    expect(labels(w)).toEqual(labelsIn("de"));
+    await ask(w);
+    expect(lastRun(w).body).toMatchObject({ context: { locale: "de" } });
+  });
+
+  it("no default language on the widget: the page's language, then the browser's", async () => {
+    const noDefault: Route = (path) => (path.endsWith("/config") ? json({ ...config(PRIVACY), defaultLocale: null }) : undefined);
+    document.documentElement.lang = "de-DE";
+    const w = mount("institutional", PRIVACY, noDefault, { locale: undefined });
+    w.handle.open();
+    await until(() => w.$(".ea-suggestion"));
+    expect(labels(w)).toEqual(labelsIn("de"));
+    await ask(w);
+    expect(lastRun(w).body).toMatchObject({ context: { locale: "de-DE" } });
+    w.handle.destroy();
+    document.documentElement.lang = "";
+    const b = mount("institutional", PRIVACY, noDefault, { locale: undefined });
+    b.handle.open();
+    await until(() => b.$(".ea-suggestion"));
+    expect(labels(b)).toEqual(labelsIn(navigator.language));
+  });
+
+  it("a right-to-left language turns the panel, even when its texts fall back to another language", async () => {
+    const w = mount(undefined, {}, undefined, { locale: "ar" });
+    w.handle.open();
+    await until(() => w.$(".ea-suggestion"));
+    expect(w.$(".ea-panel")!.dir).toBe("rtl");
+    expect(sessions(w)).toEqual([]);
+  });
+
+  it("with no language named anywhere, the page's own direction", async () => {
+    document.documentElement.dir = "rtl";
+    const w = mount(undefined, {}, undefined, { locale: undefined });
+    w.handle.open();
+    await until(() => w.$(".ea-suggestion"));
+    expect(w.$(".ea-panel")!.dir).toBe("rtl");
+  });
+});
+
+describe("footer notice", () => {
+  it("not set in the console: the widget's own notice, in the visitor's language", async () => {
+    const w = mount(undefined, {}, (path) => (path.endsWith("/config") ? json({ ...config(), assistant: { ...(config().assistant as Json), disclaimer: null } }) : undefined));
+    w.handle.open();
+    await until(() => w.$(".ea-suggestion"));
+    expect(w.$(".ea-disclaimer")!.textContent).toBe(IT.disclaimerDefault);
+  });
+});
+
+describe("the longest question", () => {
+  it("a counter near the limit; a longer text is cut and the visitor told", async () => {
+    const w = mount(undefined);
+    w.handle.open();
+    await until(() => w.$(".ea-suggestion"));
+    const input = w.$<HTMLTextAreaElement>(".ea-input")!;
+    expect(input.getAttribute("maxlength")).toBe("4000");
+    input.value = "a".repeat(3700);
+    input.dispatchEvent(new Event("input"));
+    expect(w.$(".ea-count")!.hidden).toBe(false);
+    expect(w.$(".ea-count")!.textContent).toBe(`${itNumber(3700)} / ${itNumber(4000)}`);
+    // Text put in without typing (dictation) is held to the limit too.
+    input.value = "b".repeat(5000);
+    input.dispatchEvent(new Event("input"));
+    expect(input.value).toHaveLength(4000);
+    expect(w.$(".ea-banner-text")!.textContent).toBe(IT.textCut.replace("{n}", itNumber(4000)));
+    input.value = "short";
+    input.dispatchEvent(new Event("input"));
+    expect(w.$(".ea-count")!.hidden).toBe(true);
+  });
+});
+
+describe("answers made of passages only", () => {
+  it("say so under the answer", async () => {
+    const message = { id: "msg_a", conversationId: "conv_1", role: "assistant", content: "«Testo della fonte.»", citations: [], status: "complete", feedback: null, createdAt: OLD, mode: "quotes_budget" };
+    const w = mount(undefined, {}, (path) =>
+      path === "/v1/runs/run_1/events" ? sse([["message.started", { messageId: "msg_a" }], ["message.completed", { message }], ["run.completed", { usage: null }]]) : undefined,
+    );
+    await ask(w);
+    expect(w.$(".ea-msg-assistant .ea-note")!.textContent).toBe(IT.quotesOnly);
+  });
+});
+
+describe("a user token the server refuses (signed-in users only)", () => {
+  it("the sign-in screen, and the reason in the console; also with servers before 1.0.42 (401)", async () => {
+    for (const refusal of [
+      json({ error: { code: "sign_in_required", message: "refused", details: { reason: "token_expired" } } }, 403),
+      json({ error: { code: "unauthorized", message: "invalid user token" } }, 401),
+    ]) {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const w = mount(undefined, {}, (path, method, body) =>
+        path === "/v1/sessions" && (body as { userToken?: string }).userToken ? refusal : signedIn()(path, method, body),
+      );
+      w.handle.identify(() => "bad-token");
+      w.handle.open();
+      await until(() => w.$(".ea-signin"));
+      expect(warn.mock.calls.some(([m]) => String(m).includes("user token was refused"))).toBe(true);
+      expect(w.$(".ea-banner")).toBeNull();
+      warn.mockRestore();
+      document.body.innerHTML = "";
+    }
+  });
+});
+
+describe("stored attachments that cannot be fetched", () => {
+  it("an image says it is not available; a file says it cannot be downloaded", async () => {
+    vi.stubGlobal("localStorage", memoryStorage({ "embed-assistant:wgt_1:conversation": "conv_1" }));
+    const question = {
+      id: "msg_u",
+      conversationId: "conv_1",
+      role: "user",
+      content: "Guarda",
+      citations: [],
+      status: "complete",
+      feedback: null,
+      createdAt: OLD,
+      attachments: [
+        { id: "att_img", mediaType: "image/png", name: "foto.png", size: 10 },
+        { id: "att_pdf", mediaType: "application/pdf", name: "modulo.pdf", size: 2048 },
+      ],
+    };
+    const w = mount(undefined, {}, (path) => {
+      if (path === "/v1/conversations/conv_1/messages") return json({ items: [question], nextCursor: null });
+      if (path === "/v1/conversations/conv_1") return json({ id: "conv_1", title: null, createdAt: OLD, updatedAt: OLD });
+      if (path.startsWith("/v1/conversations/conv_1/attachments/")) return json({ error: { code: "not_found", message: "gone" } }, 404);
+      return undefined;
+    });
+    w.handle.open();
+    await until(() => w.$(".ea-image-missing"));
+    expect(w.$(".ea-image-missing")!.textContent).toBe(IT.imageUnavailable);
+    w.$<HTMLButtonElement>(".ea-file")!.click();
+    await until(() => w.$(".ea-banner"));
+    expect(w.$(".ea-banner-text")!.textContent).toBe(IT.fileUnavailable);
+  });
+});
+
+describe("replies from a person while the panel is closed", () => {
+  it("a badge on the launcher, read out and kept for the next pages; gone once the chat opens", async () => {
+    const store = memoryStorage({ "embed-assistant:wgt_1:conversation": "conv_1", "embed-assistant:wgt_1:handoff": JSON.stringify({ c: "conv_1", e: "4", t: Date.now() }) });
+    vi.stubGlobal("localStorage", store);
+    const reply = { id: "msg_h", conversationId: "conv_1", role: "assistant", content: "Buongiorno", citations: [], status: "complete", feedback: null, createdAt: OLD, author: { type: "human", name: "Maria" } };
+    let follows = 0;
+    const w = mount(
+      undefined,
+      {},
+      (path) => {
+        if (path === "/v1/conversations/conv_1/events")
+          // The same reply twice (a replay): counted once. Then the stream stays open.
+          return follows++ ? new Promise<Response>(() => {}) : conversationEvents([["message.created", { message: reply }], ["message.created", { message: reply }]]);
+        if (path === "/v1/conversations/conv_1/messages") return json({ items: [reply], nextCursor: null });
+        if (path === "/v1/conversations/conv_1") return json({ id: "conv_1", title: null, createdAt: OLD, updatedAt: OLD, handoffRequestedAt: OLD, mode: "human", agentName: "Maria" });
+        return undefined;
+      },
+      { withLauncher: true },
+    );
+    await until(() => w.$(".ea-launcher .ea-badge"));
+    expect(w.$(".ea-launcher .ea-badge")!.textContent).toBe("1");
+    expect(w.$(".ea-launcher")!.getAttribute("aria-describedby")).toBe("ea-unread");
+    await until(() => w.$("#ea-unread")!.textContent === IT.personUnread);
+    expect(JSON.parse(store.getItem("embed-assistant:wgt_1:handoff")!)).toMatchObject({ c: "conv_1", e: "2", u: 1 });
+    w.handle.open();
+    expect(w.$(".ea-launcher .ea-badge")).toBeNull();
+    expect(w.$(".ea-launcher")!.hasAttribute("aria-describedby")).toBe(false);
+    expect(JSON.parse(store.getItem("embed-assistant:wgt_1:handoff")!)).not.toHaveProperty("u");
+    await until(() => w.$(".ea-msg-assistant"));
+  });
+
+  it("a request for another conversation is not followed, and is forgotten", async () => {
+    const store = memoryStorage({ "embed-assistant:wgt_1:conversation": "conv_2", "embed-assistant:wgt_1:handoff": JSON.stringify({ c: "conv_1", t: Date.now() }) });
+    vi.stubGlobal("localStorage", store);
+    const w = mount(undefined, {}, undefined, { withLauncher: true });
+    await tick(100);
+    expect(store.getItem("embed-assistant:wgt_1:handoff")).toBeNull();
+    expect(w.sent.some((r) => r.path.endsWith("/events"))).toBe(false);
+  });
+});
+
+describe("the AI notice", () => {
+  const stored = (items: Json[]) => (path: string) => {
+    if (path === "/v1/conversations/conv_1/messages") return json({ items, nextCursor: null });
+    if (path === "/v1/conversations/conv_1") return json({ id: "conv_1", title: null, createdAt: OLD, updatedAt: OLD });
+    return undefined;
+  };
+  const message = (m: Json) => ({ conversationId: "conv_1", citations: [], status: "complete", feedback: null, createdAt: OLD, ...m });
+
+  it("no AI tag in the header, where a person may be answering; the chat is read out as an AI assistant", async () => {
+    const w = mount(undefined, {}, (path) => (path.endsWith("/config") ? helpConfig() : path === "/v1/help/collections" ? json({ items: [] }) : undefined));
+    w.handle.open();
+    await until(() => w.$(".ea-ask"));
+    expect(w.$(".ea-header .ea-ai")).toBeNull();
+    expect(w.$(".ea-title-sub")!.hidden).toBe(true); // no subtitle: nothing under the name
+    const desc = w.$("#ea-ai")!;
+    expect(desc.className).toBe("ea-sr");
+    expect(desc.closest(".ea-header")).not.toBeNull();
+    expect(desc.textContent).toBe(IT.aiAssistant);
+    expect(w.$(".ea-panel")!.getAttribute("aria-describedby")).toBe(desc.id);
+  });
+
+  it("a long name wraps; cut at two lines, it is shown whole on hover", async () => {
+    const name = "Assistente virtuale del Comune di San Giovanni in Persiceto";
+    const w = mount(undefined, {}, (path) =>
+      path.endsWith("/config") ? json({ ...config({ subtitle: "Digital City" }), assistant: { ...(config().assistant as Json), name } }) : undefined,
+    );
+    w.handle.open();
+    await until(() => w.$(".ea-suggestion"));
+    const title = w.$(".ea-title h2")!;
+    expect(title.textContent).toBe(name);
+    expect([...w.$(".ea-title-sub")!.children].map((e) => e.className)).toEqual(["ea-subtitle"]);
+    expect(w.$(".ea-title-sub")!.hidden).toBe(false);
+    const lines = (scroll: number) => Object.defineProperties(title, { scrollHeight: { value: scroll, configurable: true }, clientHeight: { value: 40, configurable: true } });
+    lines(60); // a third line cut off
+    title.dispatchEvent(new Event("pointerenter"));
+    expect(title.title).toBe(name);
+    lines(40);
+    title.dispatchEvent(new Event("pointerenter"));
+    expect(title.title).toBe("");
+  });
+
+  it.each([undefined, "institutional", "minimal", "rounded"])("under every message (%s preset): the assistant's name, tag and time, its meaning read out; a person's dot, name and time, never the tag", async (preset) => {
+    vi.stubGlobal("localStorage", memoryStorage({ "embed-assistant:wgt_1:conversation": "conv_1" }));
+    const w = mount(
+      preset,
+      {},
+      stored([
+        message({ id: "msg_u", role: "user", content: "Orari?" }),
+        message({ id: "msg_a", role: "assistant", content: "Dal lunedì al venerdì." }),
+        message({ id: "msg_p", role: "assistant", content: "Confermo.", author: { type: "human", name: "Marco" } }),
+      ]),
+    );
+    w.handle.open();
+    await until(() => w.$$(".ea-msg-assistant").length === 2);
+    const [bot, person] = w.$$(".ea-msg-assistant");
+    // "Assistente del Comune · IA · 11:39" directly under the answer, nothing above it but the name read out.
+    expect(bot!.querySelectorAll(".ea-meta")).toHaveLength(1);
+    const line = bot!.querySelector(".ea-content + .ea-meta")!;
+    expect(line.querySelector("b")!.textContent).toBe("Assistente del Comune");
+    expect(line.querySelector("b + .ea-ai [aria-hidden=true]")!.textContent).toBe(IT.aiTag);
+    expect(line.querySelector(".ea-ai .ea-sr")!.textContent).toBe(IT.aiAssistant);
+    expect(line.querySelector("time")!.getAttribute("datetime")).toBe(OLD);
+    expect(line.querySelector("b")!.getAttribute("aria-hidden")).toBe("true"); // already read out before the answer
+    expect(bot!.firstElementChild!.className).toBe("ea-sr");
+    expect(bot!.firstElementChild!.textContent).toBe("Assistente del Comune:");
+    // A person on the team: "● Marco · 11:39" under the reply, never the tag; their name read out first.
+    expect(person!.querySelectorAll(".ea-meta")).toHaveLength(1);
+    const theirs = person!.querySelector(".ea-content + .ea-meta")!;
+    expect([...theirs.children].map((e) => e.className || e.tagName)).toEqual(["ea-author-dot", "B", "SPAN", "TIME"]);
+    expect(theirs.querySelector("b")!.textContent).toBe("Marco");
+    expect(theirs.querySelector("b")!.getAttribute("aria-hidden")).toBe("true");
+    expect(person!.querySelector(".ea-ai")).toBeNull();
+    expect(person!.firstElementChild!.textContent).toBe("Marco:");
+    // The visitor: their line under their bubble too.
+    expect(w.$(".ea-msg-user .ea-bubble + .ea-meta time")).not.toBeNull();
+    // The "·" between name and time is not read out.
+    const dots = w.$$(".ea-meta > span:not([class])");
+    expect(dots.length).toBeGreaterThan(1);
+    for (const dot of dots) expect([dot.textContent, dot.getAttribute("aria-hidden")]).toEqual(["·", "true"]);
+  });
+
+  it("the line under an answer is there from its start and stays the same while the answer is written", async () => {
+    let push: ((type: string, data: Json) => void) | undefined;
+    const w = mount(undefined, {}, (path) => {
+      if (path !== "/v1/runs/run_1/events") return undefined;
+      let seq = 0;
+      const enc = new TextEncoder();
+      const body = new ReadableStream<Uint8Array>({
+        start: (c) =>
+          void (push = (type, data) => c.enqueue(enc.encode(`id: ${++seq}\nevent: ${type}\ndata: ${JSON.stringify({ seq, runId: "run_1", ts: OLD, type, data })}\n\n`))),
+      });
+      return { ok: true, status: 200, headers: new Headers(), body } as unknown as Response;
+    });
+    w.handle.open();
+    await until(() => w.$(".ea-suggestion"));
+    w.$<HTMLButtonElement>(".ea-suggestion")!.click();
+    await until(() => push);
+    push!("message.started", { messageId: "msg_a" });
+    const line = () => w.$(".ea-msg-assistant .ea-content + .ea-meta");
+    await until(line); // before any text
+    const first = line()!.textContent;
+    for (const text of ["L'anagrafe ", "è aperta ", "dalle 9."]) {
+      push!("message.delta", { messageId: "msg_a", text });
+      await until(() => w.$(".ea-msg-assistant .ea-content")!.textContent!.includes(text.trim()));
+      expect(line()!.textContent).toBe(first);
+      expect(w.$$(".ea-msg-assistant .ea-meta")).toHaveLength(1);
+    }
+  });
+
+  it("an answer made of passages only says so after a reload too", async () => {
+    vi.stubGlobal("localStorage", memoryStorage({ "embed-assistant:wgt_1:conversation": "conv_1" }));
+    const w = mount(undefined, {}, stored([message({ id: "msg_u", role: "user", content: "Orari?" }), message({ id: "msg_a", role: "assistant", content: "«Testo.»", mode: "quotes_fallback" })]));
+    w.handle.open();
+    await until(() => w.$(".ea-msg-assistant .ea-note"));
+    expect(w.$(".ea-msg-assistant .ea-note")!.textContent).toBe(IT.quotesOnly);
+  });
+
+  it("a request for a person with no answer text shows its notice only: no empty box, no copy or rating", async () => {
+    const empty = message({ id: "msg_a", role: "assistant", content: "" });
+    const w = mount(undefined, {}, (path) => {
+      if (path === "/v1/runs/run_1/events")
+        return sse([
+          ["message.started", { messageId: "msg_a" }],
+          ["handoff.requested", { message: "Un operatore ti risponderà qui.", url: null }],
+          ["message.completed", { message: empty }],
+          ["run.completed", { usage: null }],
+        ]);
+      if (path === "/v1/conversations/conv_1/events") return conversationEvents([]);
+      return undefined;
+    });
+    w.handle.open();
+    await until(() => w.$(".ea-suggestion"));
+    w.$<HTMLButtonElement>(".ea-suggestion")!.click();
+    await until(() => w.$(".ea-msg-assistant .ea-handoff") && !w.$(".ea-msg-assistant .ea-dots"));
+    const answer = w.$(".ea-msg-assistant")!;
+    expect([...answer.children].map((e) => e.className)).toEqual(["ea-handoff"]);
+    expect(answer.querySelector(".ea-actions, .ea-content, .ea-rate")).toBeNull();
+  });
+});
+
+describe("review fixes", () => {
+  it("with the help center tabs, an answer still being written after a reload shows in the chat with its history", async () => {
+    vi.stubGlobal("localStorage", memoryStorage({ "embed-assistant:wgt_1:conversation": "conv_1" }));
+    const question = { id: "msg_u", conversationId: "conv_1", role: "user", content: "Orari?", citations: [], status: "complete", feedback: null, createdAt: OLD };
+    const writing = { ...question, id: "msg_a", role: "assistant", content: "", status: "streaming", runId: "run_1" };
+    const w = mount(undefined, {}, (path) => {
+      if (path.endsWith("/config")) return helpConfig();
+      if (path === "/v1/conversations/conv_1/messages") return json({ items: [question, writing], nextCursor: null });
+      if (path === "/v1/conversations/conv_1") return json({ id: "conv_1", title: null, createdAt: OLD, updatedAt: OLD, activeRunId: "run_1" });
+      return undefined;
+    });
+    w.handle.open();
+    await until(() => w.$(".ea-msg-assistant .ea-actions"));
+    expect(w.$$(".ea-msg").map((m) => m.className)).toEqual(["ea-msg ea-msg-user", "ea-msg ea-msg-assistant"]);
+    expect(w.$(".ea-msg-assistant .ea-content")!.textContent).toContain("L'anagrafe è aperta");
+    expect(w.$(".ea-footer")!.hidden).toBe(false);
+    expect(w.$("[data-role=back]")!.hidden).toBe(false); // back to Home and its tabs
+  });
+
+  it("the AI tag cannot be renamed or blanked by the page's own texts; other texts can", async () => {
+    const w = mount(undefined, {}, undefined, { strings: { aiTag: "Staff", aiAssistant: "​", newChat: "Ricomincia" } });
+    w.handle.open();
+    await until(() => w.$(".ea-suggestion"));
+    expect(w.$("#ea-ai")!.textContent).toBe(IT.aiAssistant);
+    expect(w.$$(".ea-menu-item span").map((s) => s.textContent)).toContain("Ricomincia");
+  });
+
+  it("signing out after a refused token (open widget) leaves nothing to the next visitor", async () => {
+    const store = memoryStorage();
+    vi.stubGlobal("localStorage", store);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const key = (k: string) => `embed-assistant:wgt_1:${k}`;
+    const w = mount(undefined, {}, (path, _m, body) =>
+      path === "/v1/sessions" && (body as { userToken?: string }).userToken ? json({ error: { code: "unauthorized", message: "invalid user token" } }, 401) : undefined,
+    );
+    w.handle.identify(() => "bad-token");
+    await ask(w);
+    const anon = store.getItem(key("anon"));
+    expect(store.getItem(key("conversation"))).toBe("conv_1");
+    w.handle.identify(null);
+    expect(store.getItem(key("conversation"))).toBeNull();
+    expect(store.getItem(key("session"))).toBeNull();
+    expect(store.getItem(key("anon"))).not.toBe(anon);
+    expect(w.$(".ea-msg")).toBeNull();
+    warn.mockRestore();
+  });
+});
+
+describe("one browser, several people, and requests kept for the next pages", () => {
+  const key = (k: string) => `embed-assistant:wgt_1:${k}`;
+  const question = { id: "msg_u", conversationId: "conv_1", role: "user", content: "Orari?", citations: [], status: "complete", feedback: null, createdAt: OLD };
+  const session = (body: unknown) => {
+    const b = body as { userToken?: string; anonymousId?: string };
+    const subject = b.userToken ? { id: `user:${b.userToken}`, kind: "user", name: "Maria" } : { id: `anon:${b.anonymousId}`, kind: "anonymous", name: null };
+    return json({ token: "tok", expiresAt: new Date(Date.now() + 3600_000).toISOString(), subject });
+  };
+  /** A stream that stays open after `text` (the position, events). */
+  const open = (text: string) =>
+    ({ ok: true, status: 200, headers: new Headers(), body: new ReadableStream<Uint8Array>({ start: (c) => c.enqueue(new TextEncoder().encode(text)) }) }) as unknown as Response;
+  const events = (w: ReturnType<typeof mount>) => w.sent.filter((r) => r.path === "/v1/conversations/conv_1/events");
+  /** Where a conversation's stream starts (no event yet), as the server sends it first. */
+  const POSITION = ": ready\nid: 4\n\n";
+
+  it("the next visitor, on a page that identifies nobody, gets nothing of a signed-in user who left without signing out; their question asked meanwhile goes", async () => {
+    const store = memoryStorage();
+    vi.stubGlobal("localStorage", store);
+    let created = 0;
+    const people: Route = (path, method, body) => {
+      if (path === "/v1/sessions" && method === "POST") return session(body);
+      if (path === "/v1/conversations/conv_1/messages") return json({ items: [question], nextCursor: null });
+      if (path === "/v1/conversations/conv_1") return json({ id: "conv_1", title: null, createdAt: OLD, updatedAt: OLD });
+      if (path === "/v1/conversations" && method === "POST" && created++) return json({ id: "conv_2", title: null, createdAt: OLD, updatedAt: OLD });
+      if (path === "/v1/conversations/conv_2/runs")
+        return json({ run: { id: "run_1", conversationId: "conv_2", status: "running", createdAt: OLD }, userMessage: { ...question, conversationId: "conv_2", content: (body as { content: string }).content } });
+      return undefined;
+    };
+    const first = mount(undefined, {}, people);
+    first.handle.identify(() => "maria");
+    await ask(first);
+    expect(store.getItem(key("conversation"))).toBe("conv_1");
+    // Maria's page is gone (a new page load): her widget sends nothing more.
+    first.handle.destroy();
+    document.body.innerHTML = "";
+    const next = mount(undefined, {}, people);
+    next.handle.open();
+    await until(() => next.$(".ea-input"));
+    await tick(1000);
+    expect(next.sent.some((r) => r.path === "/v1/sessions")).toBe(false); // still waiting for a late identify()
+    const input = next.$<HTMLTextAreaElement>(".ea-input")!;
+    input.value = "Orari?";
+    input.dispatchEvent(new Event("input"));
+    next.$<HTMLButtonElement>(".ea-send")!.click();
+    // No identify() comes: the question goes as an anonymous visitor's, into a new conversation.
+    await until(() => next.$(".ea-msg-assistant .ea-actions"), IDENTIFY_GRACE_MS + 5000);
+    expect(next.sent.filter((r) => r.path.startsWith("/v1/conversations/conv_1")).map((r) => r.path)).toEqual([]);
+    expect(next.root.querySelectorAll(".ea-msg-user").length).toBe(1);
+    expect(store.getItem(key("conversation"))).toBe("conv_2");
+    const started = next.sent.filter((r) => r.path === "/v1/sessions");
+    expect(started).toHaveLength(1);
+    expect(started[0]!.body).toMatchObject({ anonymousId: store.getItem(key("anon")) });
+  }, 15_000);
+
+  it("a page that signs the user in a moment after it loaded shows their conversation, also when it opens at once", async () => {
+    const store = memoryStorage();
+    vi.stubGlobal("localStorage", store);
+    const people: Route = (path, method, body) => {
+      if (path === "/v1/sessions" && method === "POST") return session(body);
+      if (path === "/v1/conversations/conv_1/messages") return json({ items: [question], nextCursor: null });
+      if (path === "/v1/conversations/conv_1") return json({ id: "conv_1", title: null, createdAt: OLD, updatedAt: OLD });
+      return undefined;
+    };
+    const first = mount(undefined, {}, people);
+    first.handle.identify(() => "maria");
+    await ask(first);
+    first.handle.destroy(); // a new page load
+    document.body.innerHTML = "";
+    const next = mount(undefined, {}, people);
+    next.handle.open(); // data-open, inline
+    await tick(300);
+    next.handle.identify(() => "maria");
+    await until(() => next.$(".ea-msg-user"));
+    expect(next.$(".ea-msg-user")!.textContent).toContain("Orari?");
+    expect(next.sent.filter((r) => r.path === "/v1/sessions").map((r) => r.body)).toEqual([expect.objectContaining({ userToken: "maria" })]);
+    expect(store.getItem(key("conversation"))).toBe("conv_1");
+  });
+
+  it("another user signs in on a page with a request kept: no badge from it, ever", async () => {
+    const store = memoryStorage();
+    vi.stubGlobal("localStorage", store);
+    let started = (_: Response) => {};
+    const route: Route = (path, method, body) => {
+      if (path === "/v1/sessions" && method === "POST" && (body as { userToken?: string }).userToken === "luca") return new Promise<Response>((r) => (started = r));
+      if (path === "/v1/sessions" && method === "POST") return session(body);
+      return path === "/v1/conversations/conv_1/events" ? open(POSITION) : undefined;
+    };
+    const first = mount(undefined, {}, route);
+    first.handle.identify(() => "maria");
+    await ask(first);
+    first.handle.destroy(); // a new page load
+    document.body.innerHTML = "";
+    store.setItem(key("handoff"), JSON.stringify({ c: "conv_1", u: 2, t: Date.now() }));
+    const w = mount(undefined, {}, route, { withLauncher: true });
+    w.handle.identify(() => "luca");
+    await until(() => w.sent.some((r) => r.path === "/v1/sessions"));
+    await tick(100);
+    expect(w.$(".ea-launcher .ea-badge")).toBeNull(); // the session does not say whose it is yet
+    started(session({ userToken: "luca" }));
+    await tick(150);
+    expect(w.$(".ea-launcher .ea-badge")).toBeNull();
+    expect(store.getItem(key("handoff"))).toBeNull();
+    expect(events(w)).toEqual([]);
+  });
+
+  it("signed-in users only: a request kept from an earlier page waits for identify(), then its badge and following go on", async () => {
+    const store = memoryStorage();
+    vi.stubGlobal("localStorage", store);
+    const route = (path: string, method: string, body?: unknown) =>
+      path === "/v1/sessions" && method === "POST" && (body as { userToken?: string }).userToken
+        ? session(body)
+        : path === "/v1/conversations/conv_1/events"
+          ? open(POSITION)
+          : signedIn()(path, method, body);
+    // An earlier page of the same user: signed in; a request for a person, one reply not read yet.
+    const earlier = mount(undefined, {}, route);
+    earlier.handle.identify(() => "maria");
+    earlier.handle.open();
+    await until(() => earlier.$(".ea-suggestion"));
+    earlier.handle.destroy(); // a new page load
+    document.body.innerHTML = "";
+    store.setItem(key("conversation"), "conv_1");
+    store.setItem(key("handoff"), JSON.stringify({ c: "conv_1", u: 1, t: Date.now() }));
+    // This page signs the user in a moment after it loaded.
+    const w = mount(undefined, {}, route, { withLauncher: true });
+    await tick(150);
+    expect(events(w)).toEqual([]);
+    expect(store.getItem(key("handoff"))).not.toBeNull();
+    w.handle.identify(() => "maria");
+    await until(() => events(w).length === 1);
+    await until(() => w.$(".ea-launcher .ea-badge"));
+    expect(JSON.parse(store.getItem(key("handoff"))!)).toMatchObject({ c: "conv_1", u: 1 });
+  });
+
+  it("a request kept from an earlier page is forgotten when the server says its conversation is gone or not this visitor's; not for a sign-in", async () => {
+    const refusals: [Response, boolean][] = [
+      [json({ error: { code: "not_found", message: "no" } }, 404), false],
+      [json({ error: { code: "forbidden", message: "no" } }, 403), false],
+      [json({ error: { code: "sign_in_required", message: "sign in" } }, 403), true],
+    ];
+    for (const [refusal, keptAfter] of refusals) {
+      const store = memoryStorage({ [key("conversation")]: "conv_1", [key("handoff")]: JSON.stringify({ c: "conv_1", t: Date.now() }) });
+      vi.stubGlobal("localStorage", store);
+      const w = mount(undefined, {}, (path) => (path === "/v1/conversations/conv_1/events" ? refusal : undefined), { withLauncher: true });
+      await until(() => events(w).length === 1);
+      await tick(50);
+      expect(store.getItem(key("handoff")) !== null, refusal.status + String(keptAfter)).toBe(keptAfter);
+      document.body.innerHTML = "";
+    }
+  });
+
+  it("identify() again for the same user (a new token function, e.g. a refreshed token): the chat and the request for a person stay", async () => {
+    const store = memoryStorage();
+    vi.stubGlobal("localStorage", store);
+    const w = mount(undefined, {}, (path, method, body) => (path === "/v1/sessions" && method === "POST" ? session(body) : undefined));
+    w.handle.identify(() => "maria");
+    await ask(w);
+    store.setItem(key("handoff"), JSON.stringify({ c: "conv_1", t: Date.now() }));
+    w.handle.identify(() => "maria");
+    await until(() => sessions(w).length === 2); // checked at once: the same user
+    await tick(100);
+    expect(store.getItem(key("conversation"))).toBe("conv_1");
+    expect(store.getItem(key("handoff"))).not.toBeNull();
+    expect(w.root.querySelectorAll(".ea-msg").length).toBe(2);
+  });
+
+  it("another user identified with a new token function while an answer is written: nothing of the first one stays", async () => {
+    const store = memoryStorage();
+    vi.stubGlobal("localStorage", store);
+    const started = JSON.stringify({ seq: 1, runId: "run_1", ts: OLD, type: "message.started", data: { messageId: "msg_a" } });
+    const w = mount(undefined, {}, (path, method, body) => {
+      if (path === "/v1/sessions" && method === "POST") return session(body);
+      return path === "/v1/runs/run_1/events" ? open("id: 1\nevent: message.started\ndata: " + started + "\n\n") : undefined;
+    });
+    w.handle.identify(() => "maria");
+    w.handle.open();
+    await until(() => w.$(".ea-suggestion"));
+    w.$<HTMLButtonElement>(".ea-suggestion")!.click();
+    await until(() => w.sent.some((r) => r.path === "/v1/runs/run_1/events"));
+    store.setItem(key("handoff"), JSON.stringify({ c: "conv_1", t: Date.now() }));
+    w.handle.identify(() => "luca");
+    await until(() => !w.$(".ea-msg"));
+    expect(sessions(w).at(-1)!.body).toMatchObject({ userToken: "luca" });
+    expect(store.getItem(key("conversation"))).toBeNull();
+    expect(store.getItem(key("handoff"))).toBeNull();
+  });
+
+  it("another user identified while the first one's question is being sent: it does not go on as theirs", async () => {
+    const store = memoryStorage();
+    vi.stubGlobal("localStorage", store);
+    let created = (_: Response) => {};
+    const w = mount(undefined, {}, (path, method, body) => {
+      if (path === "/v1/sessions" && method === "POST") return session(body);
+      return path === "/v1/conversations/conv_1/runs" ? new Promise<Response>((r) => (created = r)) : undefined;
+    });
+    w.handle.identify(() => "maria");
+    w.handle.open();
+    await until(() => w.$(".ea-suggestion"));
+    w.$<HTMLButtonElement>(".ea-suggestion")!.click();
+    await until(() => w.sent.some((r) => r.path === "/v1/conversations/conv_1/runs"));
+    w.handle.identify(() => "luca");
+    await until(() => !w.$(".ea-msg"));
+    created(json({ run: { id: "run_1", conversationId: "conv_1", status: "running", createdAt: OLD }, userMessage: { ...question, content: "Q" } }));
+    await until(() => w.sent.some((r) => r.path === "/v1/runs/run_1/cancel")); // the first user's run is stopped
+    expect(w.$(".ea-msg")).toBeNull();
+    expect(w.sent.filter((r) => r.path === "/v1/conversations" && r.method === "POST")).toHaveLength(1);
+  });
+
+  it("page views do not keep a request alive: its day counts from the last message or change", async () => {
+    const t = Date.now() - 23 * 3600_000;
+    const store = memoryStorage({ [key("conversation")]: "conv_1", [key("handoff")]: JSON.stringify({ c: "conv_1", e: "3", u: 2, t }) });
+    vi.stubGlobal("localStorage", store);
+    const w = mount(undefined, {}, (path) => (path === "/v1/conversations/conv_1/events" ? open(POSITION) : undefined), { withLauncher: true });
+    await until(() => w.$(".ea-launcher .ea-badge"));
+    await until(() => JSON.parse(store.getItem(key("handoff"))!).e === "4");
+    expect(JSON.parse(store.getItem(key("handoff"))!)).toEqual({ c: "conv_1", e: "4", u: 2, t });
+  });
+
+  it("a request kept from an earlier page: the badge and following go on after a network error at load", async () => {
+    const store = memoryStorage({ [key("conversation")]: "conv_1", [key("handoff")]: JSON.stringify({ c: "conv_1", u: 2, t: Date.now() }) });
+    vi.stubGlobal("localStorage", store);
+    let tries = 0;
+    const w = mount(
+      undefined,
+      {},
+      (path, method) => {
+        if (path === "/v1/sessions" && method === "POST" && !tries++) return Promise.reject(new TypeError("Failed to fetch"));
+        return path === "/v1/conversations/conv_1/events" ? open(POSITION) : undefined;
+      },
+      { withLauncher: true },
+    );
+    await until(() => w.$(".ea-launcher .ea-badge")?.textContent === "2", 5000);
+    expect(events(w)).toHaveLength(1);
+    expect(store.getItem(key("handoff"))).not.toBeNull();
+  });
+
+  it("a request kept from an earlier page stays when the server refuses the page itself (origin), not the conversation", async () => {
+    const store = memoryStorage({ [key("conversation")]: "conv_1", [key("handoff")]: JSON.stringify({ c: "conv_1", u: 1, t: Date.now() }) });
+    vi.stubGlobal("localStorage", store);
+    const w = mount(undefined, {}, (path, method) => (path === "/v1/sessions" && method === "POST" ? json({ error: { code: "origin_not_allowed", message: "no" } }, 403) : undefined), {
+      withLauncher: true,
+    });
+    await until(() => w.sent.some((r) => r.path === "/v1/sessions"));
+    await tick(300);
+    expect(store.getItem(key("handoff"))).not.toBeNull();
+  });
+
+  it("a reply from the team while the panel is closed keeps the request for another day", async () => {
+    const t = Date.now() - 23 * 3600_000;
+    const store = memoryStorage({ [key("conversation")]: "conv_1", [key("handoff")]: JSON.stringify({ c: "conv_1", e: "4", u: 2, t }) });
+    vi.stubGlobal("localStorage", store);
+    const reply = { id: "msg_h", conversationId: "conv_1", role: "assistant", content: "Buongiorno", citations: [], status: "complete", feedback: null, createdAt: OLD, author: { type: "human", name: "Maria" } };
+    const event = `id: 5
+data: ${JSON.stringify({ id: 5, conversationId: "conv_1", ts: OLD, type: "message.created", data: { message: reply } })}
+
+`;
+    const w = mount(undefined, {}, (path) => (path === "/v1/conversations/conv_1/events" ? open(event) : undefined), { withLauncher: true });
+    await until(() => w.$(".ea-launcher .ea-badge")?.textContent === "3");
+    await until(() => JSON.parse(store.getItem(key("handoff"))!).e === "5");
+    expect(JSON.parse(store.getItem(key("handoff"))!).t).toBeGreaterThan(Date.now() - 60_000);
+  });
+});
+
+/**
+ * The font size that wins for `selector` (same specificity: the last rule in the sheet), with the media
+ * queries `active` says apply. A small cascade: the test DOM does not compute styles.
+ */
+function winningFontSize(css: string, selector: string, active: (media: string) => boolean): string | null {
+  let size: string | null = null;
+  const re = /@media([^{]+)\{((?:[^{}]*\{[^{}]*\})*)\s*\}|([^{}@]+)\{([^{}]*)\}/g;
+  const apply = (sel: string, body: string) => {
+    if (!sel.split(",").some((s) => s.trim() === selector)) return;
+    for (const d of body.split(";")) {
+      const [prop, ...rest] = d.split(":");
+      const value = rest.join(":").trim();
+      if (prop?.trim() === "font-size") size = value;
+      else if (prop?.trim() === "font") size = value === "inherit" ? "inherit" : (/(\S+)\//.exec(value)?.[1] ?? value);
+    }
+  };
+  for (const m of css.matchAll(re)) {
+    if (m[3] !== undefined) apply(m[3], m[4]!);
+    else if (active(m[1]!)) for (const r of m[2]!.matchAll(/([^{}]+)\{([^{}]*)\}/g)) apply(r[1]!, r[2]!);
+  }
+  return size;
+}
+
+describe("phones", () => {
+  it("the question box and the help search are at least 16px on touch and small screens (no zoom); desktop keeps the theme size", () => {
+    const phone = (media: string) => /pointer:\s*coarse|max-width:\s*640px/.test(media);
+    for (const field of [".ea-input", ".ea-search-input"]) {
+      expect(winningFontSize(STYLES, field, phone), field).toBe("max(16px,1em)");
+      expect(winningFontSize(STYLES, field, () => false), field).toBe("inherit");
+    }
+    // The bug this guards against: the same rule before the one that resets the font loses.
+    const rule = /@media \(pointer:coarse\)[^{]*\{[^}]*\}\}/.exec(STYLES)![0];
+    expect(winningFontSize(rule + STYLES.replace(rule, ""), ".ea-input", phone)).toBe("inherit");
   });
 });

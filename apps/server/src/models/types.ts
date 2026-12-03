@@ -1,3 +1,5 @@
+import { maskSecrets } from "../lib/secrets.js";
+
 /** Plain text turn (stored conversation history). */
 export interface TextTurn {
   role: "user" | "assistant";
@@ -89,6 +91,17 @@ export interface ChatModel {
   readonly vision?: boolean;
   /** Context window in tokens, when known to be small; long inputs (files) are cut to fit it. */
   readonly contextTokens?: number | undefined;
+  /** API address, when not the provider's default (reports tell local servers from cloud ones). */
+  readonly baseUrl?: string | undefined;
+  /** The operator's say on data privacy: true = may get a private assistant's data, false = counts as outside (models/location.ts). */
+  readonly privateOverride?: boolean | undefined;
+  /** Counts as outside whatever its address (models/location.ts). */
+  readonly outside?: boolean | undefined;
+  /**
+   * The address guard refuses its address, so no call reaches it: `outbound` while private addresses
+   * may not be called, `address` always (a cloud metadata service).
+   */
+  readonly refusedAddress?: "outbound" | "address" | undefined;
   /** False when credentials are missing; the router skips it. */
   available(): boolean;
   stream(req: ChatRequest): AsyncIterable<ChatChunk>;
@@ -97,18 +110,27 @@ export interface ChatModel {
 export interface EmbeddingModel {
   readonly id: string;
   readonly model: string;
+  /** API address (where the texts go). */
+  readonly baseUrl?: string | undefined;
+  /** The operator's say on data privacy: true = may get a private assistant's data, false = counts as outside (models/location.ts). */
+  readonly privateOverride?: boolean | undefined;
   embed(texts: string[], signal?: AbortSignal): Promise<number[][]>;
 }
 
 /** Provider failure. `retryable` errors may fail over to the next deployment if no text was emitted yet. */
 export class ModelError extends Error {
+  /** What the model server answered (shortened, key-like strings hidden): for server logs only, never sent or stored. */
+  readonly detail?: string;
+
   constructor(
     message: string,
     readonly retryable: boolean,
     readonly status?: number,
+    detail?: string,
   ) {
     super(message);
     this.name = "ModelError";
+    if (detail !== undefined) this.detail = maskSecrets(detail);
   }
 }
 

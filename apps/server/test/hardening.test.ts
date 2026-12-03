@@ -180,11 +180,11 @@ describe("circuit breaker", () => {
   });
 
   it("fails fast when every deployment of an alias is paused", async () => {
-    const r = new ModelRegistry({ deployments: [], aliases: { private: [] } }, { circuit: { failures: 1, cooldownMs: 60_000 } });
+    const r = new ModelRegistry({ deployments: [], aliases: { gpu: [] } }, { circuit: { failures: 1, cooldownMs: 60_000 } });
     const flaky = new Flaky("gpu");
-    r.register(flaky, ["private"]);
-    await expect(collect(r.stream("private", req()))).rejects.toThrow(/connection refused/);
-    await expect(collect(r.stream("private", req()))).rejects.toThrow(/paused/);
+    r.register(flaky, ["gpu"]);
+    await expect(collect(r.stream("gpu", req()))).rejects.toThrow(/connection refused/);
+    await expect(collect(r.stream("gpu", req()))).rejects.toThrow(/paused/);
     expect(flaky.calls).toBe(1);
   });
 
@@ -257,12 +257,12 @@ describe("circuit breaker", () => {
     await withRunTimings(t, async () => {
       noteFailover("gw", new ModelError("upstream 503: invalid key sk-secret-123", true, 503));
       noteFailover("local", new ModelError("no first token within 100 ms", true));
-      noteFailover("other", new ModelError("connection failed: sk-secret-123", true));
+      noteFailover("other", new ModelError("connection failed: sk-secret-123", true), "helper");
     });
     expect(t.failovers).toEqual([
-      { deployment: "gw", error: "HTTP 503" },
-      { deployment: "local", error: "timeout" },
-      { deployment: "other", error: "error" },
+      { deployment: "gw", error: "HTTP 503", phase: "answer" },
+      { deployment: "local", error: "timeout", phase: "answer" },
+      { deployment: "other", error: "error", phase: "helper" },
     ]);
   });
 

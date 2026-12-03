@@ -1,8 +1,14 @@
 // ------------------------------------------------------------------ playbooks
 import { allowed } from "../lib/auth.js";
-import { tx } from "../lib/i18n.js";
-import { api, confirmAction, errorText, field, h, modal, notice } from "../lib/ui.js";
+import { plural, tx } from "../lib/i18n.js";
+import { api, busy, busySubmit, confirmAction, errorNotice, errorText, field, fmtDuration, fmtNumber, guardUnsaved, h, headRow, modal, parseJson, showError } from "../lib/ui.js";
 import { route } from "../lib/nav.js";
+
+/** How many non-empty lines the steps have, in words. */
+function lineCount(text) {
+  const n = text.split("\n").filter((l) => l.trim()).length;
+  return plural(n, tx("{0} line", fmtNumber(n)), tx("{0} lines", fmtNumber(n)));
+}
 
 export async function playbooks(main) {
   const { items } = await api("GET", "/playbooks");
@@ -16,8 +22,8 @@ export async function playbooks(main) {
       items.length
         ? h(
             "table",
-            {},
-            h("thead", {}, h("tr", {}, [tx("Playbook"), tx("When to use"), tx("Steps"), ""].map((t) => h("th", { text: t })))),
+            { class: "stacked" },
+            headRow([tx("Playbook"), tx("When to use"), tx("Steps"), ""]),
             h(
               "tbody",
               {},
@@ -25,9 +31,9 @@ export async function playbooks(main) {
                 h(
                   "tr",
                   {},
-                  h("td", {}, h("strong", { text: x.title }), h("div", {}, h("code", { text: x.name })), x.enabled ? null : h("span", { class: "badge", text: tx("disabled") })),
-                  h("td", { class: "small", text: x.description }),
-                  h("td", { class: "small muted", text: tx("{0} lines", x.instructions.split("\n").filter((l) => l.trim()).length) }),
+                  h("td", { "data-label": tx("Playbook") }, h("strong", { dir: "auto", text: x.title }), h("div", {}, h("code", { text: x.name })), x.enabled ? null : h("span", { class: "badge", text: tx("disabled") })),
+                  h("td", { class: "small", "data-label": tx("When to use") }, h("div", { class: "clamp", dir: "auto", title: x.description, text: x.description })),
+                  h("td", { class: "small muted", "data-label": tx("Steps"), text: lineCount(x.instructions) }),
                   h(
                     "td",
                     { class: "row" },
@@ -36,11 +42,16 @@ export async function playbooks(main) {
                       ? h("button", {
                           class: "btn danger",
                           text: tx("Delete"),
-                          onclick: async () => {
-                            if (!(await confirmAction(tx("Delete playbook \"{0}\"? It is removed from every assistant.", x.title), tx("Delete")))) return;
-                            await api("DELETE", `/playbooks/${x.id}`);
-                            route();
-                          },
+                          onclick: (e) =>
+                            busy(e.currentTarget, async () => {
+                              if (!(await confirmAction(tx("Delete playbook \"{0}\"? It is removed from every assistant.", x.title), tx("Delete")))) return;
+                              try {
+                                await api("DELETE", `/playbooks/${x.id}`);
+                                route();
+                              } catch (err) {
+                                showError(errorText(err));
+                              }
+                            }),
                         })
                       : null,
                   ),
@@ -67,21 +78,23 @@ function playbookForm(x) {
     }),
     enabled: h("input", { type: "checkbox", checked: x?.enabled ?? true }),
   };
+  for (const [k, el] of Object.entries(f)) el.name = k;
   const msg = h("div");
   const form = h(
     "form",
     {
-      onsubmit: async (e) => {
-        e.preventDefault();
-        const body = { name: f.name.value.trim(), title: f.title.value.trim(), description: f.description.value.trim(), instructions: f.instructions.value.trim(), enabled: f.enabled.checked };
-        try {
-          await api(x ? "PATCH" : "POST", x ? `/playbooks/${x.id}` : "/playbooks", body);
-          dlg.close();
-          route();
-        } catch (err) {
-          msg.replaceChildren(notice(errorText(err), true));
-        }
-      },
+      onsubmit: (e) =>
+        busySubmit(e, async () => {
+          const body = { name: f.name.value.trim(), title: f.title.value.trim(), description: f.description.value.trim(), instructions: f.instructions.value.trim(), enabled: f.enabled.checked };
+          try {
+            await api(x ? "PATCH" : "POST", x ? `/playbooks/${x.id}` : "/playbooks", body);
+            saved();
+            dlg.close();
+            route();
+          } catch (err) {
+            msg.replaceChildren(errorNotice(err, form));
+          }
+        }),
     },
     h("div", { class: "two" }, field(tx("Name"), f.name, tx("Lowercase, what the model uses to open it.")), field(tx("Title"), f.title)),
     field(tx("When to use"), f.description, tx("The model decides from this alone whether the playbook applies. Be specific.")),
@@ -90,24 +103,25 @@ function playbookForm(x) {
     msg,
     allowed("config:write") ? h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit", text: x ? tx("Save") : tx("Create") })) : "",
   );
+  const saved = guardUnsaved(form);
   const dlg = modal(x ? x.title : tx("New playbook"), form, { wide: true });
 }
 
 export function actionTest(x) {
-  const args = h("textarea", { class: "mono", rows: 5, value: "{}" });
+  const args = h("textarea", { name: "arguments", class: "mono", rows: 5, value: "{}" });
   const out = h("div");
   const form = h(
     "form",
     {
-      onsubmit: async (e) => {
-        e.preventDefault();
-        try {
-          const r = await api("POST", `/actions/${x.id}/test`, { arguments: JSON.parse(args.value || "{}") });
-          out.replaceChildren(h("p", {}, h("span", { class: `badge ${r.isError ? "bad" : "ok"}`, text: `HTTP ${r.status}` }), ` ${r.durationMs} ms`), h("pre", { text: r.output }));
-        } catch (err) {
-          out.replaceChildren(notice(err instanceof SyntaxError ? tx("Invalid JSON: {0}", err.message) : errorText(err), true));
-        }
-      },
+      onsubmit: (e) =>
+        busySubmit(e, async () => {
+          try {
+            const r = await api("POST", `/actions/${x.id}/test`, { arguments: parseJson(args.value || "{}", args) });
+            out.replaceChildren(h("p", {}, h("span", { class: `badge ${r.isError ? "bad" : "ok"}`, text: `HTTP ${r.status}` }), ` ${fmtDuration(r.durationMs)}`), h("pre", { text: r.output }));
+          } catch (err) {
+            out.replaceChildren(errorNotice(err, form));
+          }
+        }),
     },
     field(tx("Arguments (JSON)"), args),
     h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit", text: tx("Call") })),

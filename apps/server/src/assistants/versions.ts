@@ -1,7 +1,7 @@
 /** Assistant version history: every saved configuration, with what changed and who changed it. */
 import { AssistantConfig, type AssistantVersion } from "@embed-assistant/protocol";
 import type { Sql } from "../db/pool.js";
-import type { AssistantRow } from "../db/store.js";
+import { styleOf, type AssistantRow } from "../db/store.js";
 import { iso } from "../lib/time.js";
 
 interface VersionRow {
@@ -63,7 +63,16 @@ export async function getVersion(sql: Sql, tenantId: string, assistantId: string
 }
 
 function withDefaults(c: Record<string, unknown>): Record<string, unknown> {
-  return { guardrails: {}, memory: false, playbookIds: [], style: {}, ...c };
+  const h = c.handoff as Record<string, unknown> | undefined;
+  return {
+    guardrails: {},
+    memory: false,
+    playbookIds: [],
+    ...c,
+    // Read like the live assistant: a time zone no longer accepted becomes null, the rest of the style applies.
+    style: styleOf({ style: (c.style ?? null) as AssistantRow["style"] }),
+    ...(h && typeof h === "object" ? { handoff: { ...h, agentName: h.agentName ?? null } } : {}),
+  };
 }
 
 /** An assistant row as it was at a saved version (for evaluating that version). */

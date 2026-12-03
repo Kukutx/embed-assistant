@@ -12,6 +12,8 @@ import { enqueueJob, type JobRow } from "../knowledge/jobs.js";
 import { newId } from "../lib/ids.js";
 import { iso, isoOrNull } from "../lib/time.js";
 import type { ModelRegistry } from "../models/registry.js";
+import { mostPrivate, type PrivacyClass } from "../models/location.js";
+import { forModel } from "../runs/visitorText.js";
 import { emitWebhook } from "../webhooks/webhooks.js";
 
 /** Distinct questions the model groups (the most frequent); the rest count only in totals. */
@@ -95,13 +97,19 @@ export interface QuestionStat {
   unanswered: number;
   downvoted: number;
   handoffs: number;
+  /** How far it may go: the strictest limit of the aliases it was asked under (ModelRegistry.dataLimit). */
+  privacy: PrivacyClass;
 }
 
 const normalize = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
 
-async function collectQuestions(sql: Sql, r: ReportRow): Promise<QuestionStat[]> {
-  const rows = await sql<{ question: string; conversation_id: string; unanswered: boolean; downvoted: boolean; handoff: boolean }[]>`
-    SELECT q.content AS question, r.conversation_id,
+/**
+ * The questions of the period; masked when their assistant masks personal data, and marked with how
+ * far they may go: by the alias the run used and the assistant's alias now, whichever is stricter.
+ */
+export async function collectQuestions(sql: Sql, r: ReportRow, models: ModelRegistry): Promise<{ questions: QuestionStat[]; aliases: string[] }> {
+  const rows = await sql<{ question: string; conversation_id: string; unanswered: boolean; downvoted: boolean; handoff: boolean; model_alias: string | null; run_alias: string | null; redact_pii: boolean | null }[]>`
+    SELECT q.content AS question, r.conversation_id, a2.model_alias, r.model_alias AS run_alias, a2.redact_pii,
       (r.source_count = 0) AS unanswered,
       coalesce(a.feedback = 'down', false) AS downvoted,
       (cv.handoff_at IS NOT NULL AND r.id = (
@@ -111,23 +119,58 @@ async function collectQuestions(sql: Sql, r: ReportRow): Promise<QuestionStat[]>
     JOIN messages q ON q.id = r.user_message_id
     JOIN conversations cv ON cv.id = r.conversation_id
     LEFT JOIN messages a ON a.id = r.assistant_message_id
+    LEFT JOIN assistants a2 ON a2.id = cv.assistant_id AND a2.tenant_id = cv.tenant_id
     WHERE r.tenant_id = ${r.tenant_id} AND r.created_at >= ${r.period_from} AND r.created_at < ${r.period_to}
       AND r.guardrail IS NULL AND r.status = 'completed'
       ${r.assistant_id ? sql`AND cv.assistant_id = ${r.assistant_id}` : sql``}
     ORDER BY r.created_at DESC LIMIT ${MAX_ROWS}`;
   const byText = new Map<string, QuestionStat>();
+  const limits = new Map<string, PrivacyClass>();
+  // An assistant no longer there counts as private, and as masking (fail closed).
+  const limitOf = (alias: string | null): PrivacyClass => {
+    if (alias === null) return "network";
+    if (!limits.has(alias)) limits.set(alias, models.dataLimit(alias));
+    return limits.get(alias)!;
+  };
   for (const x of rows) {
-    const key = normalize(x.question);
+    const text = forModel({ redact_pii: x.redact_pii ?? true }, x.question).trim();
+    const key = normalize(text);
     if (!key) continue;
+    const privacy = mostPrivate(limitOf(x.model_alias), limitOf(x.run_alias));
     let q = byText.get(key);
-    if (!q) byText.set(key, (q = { text: x.question.trim(), count: 0, conversations: new Set(), unanswered: 0, downvoted: 0, handoffs: 0 }));
+    if (!q) byText.set(key, (q = { text, count: 0, conversations: new Set(), unanswered: 0, downvoted: 0, handoffs: 0, privacy }));
+    q.privacy = mostPrivate(q.privacy, privacy);
     q.count++;
     q.conversations.add(x.conversation_id);
     if (x.unanswered) q.unanswered++;
     if (x.downvoted) q.downvoted++;
     if (x.handoff) q.handoffs++;
   }
-  return [...byText.values()].sort((a, b) => b.count - a.count);
+  const aliases = [...new Set(rows.flatMap((x) => [x.model_alias, x.run_alias]).filter((a): a is string => a !== null))];
+  return { questions: [...byText.values()].sort((a, b) => b.count - a.count), aliases };
+}
+
+/**
+ * The alias that analyses the questions, and the questions it may see: a model never gets a question
+ * beyond its limit (ModelRegistry.canCarry). `fast`, `standard`, then the assistants' own aliases;
+ * the one that may see the most questions wins. The others (`leftOut`) are grouped here by shared
+ * words, with no model. No language model at all: null, and keywords group every question.
+ */
+export function analysisPlan(
+  models: ModelRegistry,
+  questions: QuestionStat[],
+  aliases: string[],
+): { alias: string | null; questions: QuestionStat[]; leftOut: number; others: QuestionStat[] } {
+  let best: { alias: string; questions: QuestionStat[] } | null = null;
+  for (const alias of new Set(["fast", "standard", ...aliases])) {
+    if (!models.hasLanguageModel(alias)) continue;
+    const kept = questions.filter((q) => models.canCarry(alias, q.privacy));
+    if (!best || kept.length > best.questions.length) best = { alias, questions: kept };
+    if (kept.length === questions.length) break;
+  }
+  if (!best) return { alias: null, questions, leftOut: 0, others: [] };
+  const others = questions.filter((q) => !best.questions.includes(q));
+  return { ...best, leftOut: others.length, others };
 }
 
 /** Group by shared words when no language model is available: greedy, most frequent question first. */
@@ -238,6 +281,8 @@ export function topicOf(name: string, members: QuestionStat[]): QuestionTopic {
     examples: [...members].sort((a, b) => b.count - a.count).slice(0, 5).map((m) => m.text.slice(0, 300)),
     relatedDocuments: [],
     suggestion: null,
+    // Any question that stays on your network or with trusted services (QuestionStat.privacy).
+    ...(members.some((m) => m.privacy !== "external") ? { private: true as const } : {}),
   };
 }
 
@@ -317,15 +362,23 @@ export async function analyzeTopicsJob(deps: TopicDeps, job: JobRow): Promise<vo
   // The tenant's console-connected models first, then the server's.
   deps = { ...deps, models: deps.models.forTenant(r.tenant_id) };
   try {
-    const questions = await collectQuestions(sql, r);
-    const aux = deps.models.hasLanguageModel("fast") ? "fast" : "standard";
-    const modelOk = deps.models.hasLanguageModel(aux);
+    const collected = await collectQuestions(sql, r, deps.models);
+    const plan = analysisPlan(deps.models, collected.questions, collected.aliases);
+    const questions = plan.questions;
+    const aux = plan.alias ?? "standard";
+    const modelOk = plan.alias !== null;
+    // Each call keeps within the strictest question it carries, also if the alias changes models meanwhile.
+    const calls = deps.models.callsWithin(questions.reduce<PrivacyClass>((c, q) => mostPrivate(c, q.privacy), "external"));
+    // Search models no less private than the strictest question they may get.
+    const search = deps.models.searchWithin(collected.questions.reduce<PrivacyClass>((c, q) => mostPrivate(c, q.privacy), "external"));
     let method: "model" | "keywords" = "keywords";
-    let groups = modelOk && questions.length >= 2 ? await groupWithModel(deps.models, aux, questions) : null;
+    let groups = modelOk && questions.length >= 2 ? await groupWithModel(calls, aux, questions) : null;
     if (groups) method = "model";
     else groups = groupByKeywords(questions.slice(0, MAX_MODEL_QUESTIONS));
-    const topics = groups
-      .map((g) => topicOf(g.name, g.members))
+    // Questions no model may see are grouped here by shared words; their topics get no model suggestion.
+    const local = groupByKeywords(plan.others.slice(0, MAX_MODEL_QUESTIONS)).map((g) => topicOf(g.name, g.members));
+    const noModel = new Set(local);
+    const topics = [...groups.map((g) => topicOf(g.name, g.members)), ...local]
       // "Other" (greetings, noise) always last.
       .sort((a, b) => Number(isOther(a)) - Number(isOther(b)) || urgency(b) - urgency(a) || b.questions - a.questions)
       .slice(0, MAX_TOPICS);
@@ -343,7 +396,7 @@ export async function analyzeTopicsJob(deps: TopicDeps, job: JobRow): Promise<vo
       const passages: Awaited<ReturnType<typeof retrieve>> = [];
       if (sourceIds.length) {
         for (const example of t.examples.slice(0, 3)) {
-          const found = await retrieve(sql, deps.models, deps.log, { tenantId: r.tenant_id, sourceIds, access, query: example, limit: 3 }).catch((err: unknown) => {
+          const found = await retrieve(sql, search, deps.log, { tenantId: r.tenant_id, sourceIds, access, query: example, limit: 3 }).catch((err: unknown) => {
             deps.log.warn({ err, reportId: r.id }, "topic retrieval failed");
             return [];
           });
@@ -355,14 +408,14 @@ export async function analyzeTopicsJob(deps: TopicDeps, job: JobRow): Promise<vo
         .filter((p) => !seen.has(p.documentId) && !!seen.add(p.documentId))
         .slice(0, 3)
         .map((p) => ({ title: p.title, url: p.url }));
-      if (modelOk && suggested < MAX_SUGGESTIONS && t.problemRate > 0) {
+      if (modelOk && !noModel.has(t) && suggested < MAX_SUGGESTIONS && t.problemRate > 0) {
         suggested++;
-        t.suggestion = await suggest(deps, aux, t, passages.slice(0, 4).map((p) => ({ title: p.heading ? `${p.title} › ${p.heading}` : p.title, content: p.content }))).catch(() => null);
+        t.suggestion = await suggest({ ...deps, models: calls }, aux, t, passages.slice(0, 4).map((p) => ({ title: p.heading ? `${p.title} › ${p.heading}` : p.title, content: p.content }))).catch(() => null);
       }
     }
-    const summary = await summaryOf(sql, r);
+    const summary = { ...(await summaryOf(sql, r)), ...(plan.leftOut ? { leftOutQuestions: plan.leftOut } : {}) };
     const [done] = await sql<ReportRow[]>`
-      UPDATE topic_reports SET status = 'completed', method = ${method}, question_count = ${questions.length},
+      UPDATE topic_reports SET status = 'completed', method = ${method}, question_count = ${collected.questions.length},
         topics = ${sql.json(topics as never)}, summary = ${sql.json(summary as never)}, completed_at = now(), error = NULL
       WHERE id = ${r.id} RETURNING *`;
     if (r.trigger === "schedule" && done) {
@@ -376,18 +429,22 @@ export async function analyzeTopicsJob(deps: TopicDeps, job: JobRow): Promise<vo
   }
 }
 
-/** The `insights.digest` webhook body: compact, readable in a chat tool, with a link to the console. */
+/**
+ * The `insights.digest` webhook body: compact, readable in a chat tool, with a link to the console.
+ * Private topics keep only their counts: their words stay in the console.
+ */
 export function digestPayload(r: ReportRow, publicBaseUrl: string) {
   return {
     reportId: r.id,
     period: { from: iso(r.period_from), to: iso(r.period_to), days: r.days },
     summary: r.summary,
     topics: r.topics.slice(0, 10).map((t) => ({
-      name: t.name,
+      name: t.private ? "" : t.name,
       questions: t.questions,
       problemRate: Math.round(t.problemRate * 100) / 100,
-      examples: t.examples.slice(0, 3),
-      suggestion: t.suggestion,
+      examples: t.private ? [] : t.examples.slice(0, 3),
+      suggestion: t.private ? null : t.suggestion,
+      ...(t.private ? { private: true } : {}),
     })),
     url: `${publicBaseUrl.replace(/\/$/, "")}/admin/#/insights`,
   };

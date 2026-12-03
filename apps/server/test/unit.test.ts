@@ -324,9 +324,32 @@ describe("assistant versions", () => {
   it("does not report fields added by later releases as changes", async () => {
     const { changedFields } = await import("../src/assistants/versions.js");
     const old = { name: "Help", instructions: "", modelAlias: "standard", greeting: "Hi", suggestions: [], placeholder: null, disclaimer: null, sourceIds: [], groundedOnly: true, actionIds: [], mcpServerIds: [], handoff: { enabled: false, message: "x", url: null, label: null }, followUps: true, queryRewrite: true, agenticSearch: true, clientTools: true, redactPii: false };
-    const now = { ...old, guardrails: {}, memory: false, playbookIds: [], style: { tone: "neutral", length: "medium" } };
+    const now = { ...old, guardrails: {}, memory: false, playbookIds: [], style: { tone: "neutral", length: "medium" }, handoff: { ...old.handoff, agentName: null } };
     expect(changedFields(old, now)).toEqual([]);
     expect(changedFields(old, { ...now, memory: true, instructions: "Be brief." })).toEqual(["instructions", "memory"]);
+    expect(changedFields(old, { ...now, handoff: { ...now.handoff, agentName: "Help desk" } })).toEqual(["handoff"]);
+  });
+});
+
+describe("operator names", () => {
+  it("never uses an API key's label or an e-mail address", async () => {
+    const { ownName } = await import("../src/runs/handoff.js");
+    const key = { type: "api_key" as const, name: "seed", email: null };
+    const user = { type: "user" as const, name: "Maria Rossi", email: "maria.rossi@example.com" };
+    expect(ownName(undefined, key)).toBeNull();
+    expect(ownName("  ", key)).toBeNull();
+    expect(ownName(" Giulia ", key)).toBe("Giulia");
+    expect(ownName(undefined, user)).toBe("Maria Rossi");
+    expect(ownName("Maria", user)).toBe("Maria");
+    // No name of their own: the caller falls back to the team name, never to the e-mail address.
+    expect(ownName(null, { ...user, name: null })).toBeNull();
+    expect(ownName(null, { type: "user", name: " ", email: null })).toBeNull();
+  });
+
+  it("has a default team name in every language", () => {
+    expect(["en", "it", "zh", "es", "fr", "de", "ja"].map((l) => messages(l).teamName)).toEqual([
+      "Support team", "Operatore", "人工客服", "Equipo de atención", "Équipe d'assistance", "Support-Team", "Support team",
+    ]);
   });
 });
 

@@ -1,7 +1,8 @@
 // The conversation logic without a DOM (Node environment): a scripted client and a recording view.
 import type { Conversation, ConversationEvent, Message, RunEvent } from "@embed-assistant/protocol";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatController, type ChatDeps, type ChatView } from "../src/chat/controller.js";
+import { HANDOFF_NOTE_MAX_MS } from "../src/chat/human.js";
 import { ApiError, type Client } from "../src/client.js";
 import { stringsFor } from "../src/i18n.js";
 import type { ToolRegistration } from "../src/shared.js";
@@ -25,6 +26,62 @@ const ANSWER = [
   ev("run.completed", { usage: null }),
 ];
 
+/**
+ * Web Locks as browsers give them, shared by the "tabs" of a test: one holder per name until its callback
+ * settles, then the next request in order; callbacks run in a later task. `ifAvailable` gets null when the
+ * lock is held or asked for; an aborted request leaves the queue. `waiting(name)`: the requests still queued;
+ * `drop(name)`: the holder's page is closed (its lock is freed, whatever its callback still does).
+ */
+function fakeLocks() {
+  type Req = { cb: (lock: { name: string } | null) => unknown; done: (v: Promise<unknown>) => void };
+  const queues = new Map<string, Req[]>();
+  const held = new Map<string, object>();
+  const queue = (name: string) => queues.get(name) ?? queues.set(name, []).get(name)!;
+  const later = <T>(f: () => T) => new Promise<T>((r) => setTimeout(() => r(f())));
+  const next = (name: string) => {
+    const r = held.has(name) ? undefined : queue(name).shift();
+    if (!r) return;
+    const holder = {};
+    held.set(name, holder);
+    const p = later(() => r.cb({ name }));
+    r.done(p);
+    void p
+      .catch(() => {})
+      .then(() => {
+        if (held.get(name) !== holder) return;
+        held.delete(name);
+        next(name);
+      });
+  };
+  return {
+    waiting: (name: string) => queue(name).length,
+    drop(name: string) {
+      held.delete(name);
+      next(name);
+    },
+    request(name: string, ...args: unknown[]): Promise<unknown> {
+      const cb = args.pop() as Req["cb"];
+      const o = (args[0] ?? {}) as { ifAvailable?: boolean; signal?: AbortSignal };
+      if (o.ifAvailable && o.signal) return Promise.reject(new DOMException("signal with ifAvailable", "NotSupportedError"));
+      if (o.ifAvailable && (held.has(name) || queue(name).length)) return later(() => cb(null));
+      if (o.signal?.aborted) return Promise.reject(new DOMException("aborted", "AbortError"));
+      return new Promise((done, fail) => {
+        const r = { cb, done };
+        queue(name).push(r);
+        o.signal?.addEventListener("abort", () => {
+          const q = queue(name);
+          if (q.includes(r)) fail(new DOMException("aborted", "AbortError"), q.splice(q.indexOf(r), 1));
+        });
+        next(name);
+      });
+    },
+  };
+}
+const locks = () => navigator.locks as unknown as ReturnType<typeof fakeLocks>;
+/** Installs Web Locks (or none) for the tests; Node's own differ between versions. Fresh for each test. */
+const useLocks = (locks: unknown) => Object.defineProperty(navigator, "locks", { value: locks, configurable: true });
+beforeEach(() => useLocks(fakeLocks()));
+
 function deferred<T>() {
   let resolve!: (v: T) => void;
   const promise = new Promise<T>((r) => (resolve = r));
@@ -38,17 +95,28 @@ interface Setup {
   tools?: ToolRegistration[];
   messageContent?: boolean;
   stored?: string;
+  /** Storage shared with another setup (another tab of the same browser). */
+  shared?: Map<string, string>;
+  /** The tab's own storage (sessionStorage), kept across a reload of that tab. */
+  tab?: Map<string, string>;
+  /** The widget keeps its state in the tab's own storage (storage "session"). */
+  session?: boolean;
 }
 
 function setup(o: Setup = {}) {
-  const store = new Map<string, string>(o.stored ? [["conversation", o.stored]] : []);
+  const store = o.shared ?? new Map<string, string>(o.stored ? [["conversation", o.stored]] : []);
+  const tab = o.tab ?? new Map<string, string>();
+  const at = (w?: string) => (w === "session" || (!w && o.session) ? tab : store);
   const emitted: [string, unknown][] = [];
   const stream = { events: o.events ?? ANSWER, push: (_e: RunEvent) => {}, end: () => {} };
   const conversation = { push: (_e: ConversationEvent) => {} };
   const client = {
-    get: (k: string) => store.get(k) ?? null,
-    set: (k: string, v: string | null) => void (v === null ? store.delete(k) : store.set(k, v)),
+    key: (k: string) => `embed-assistant:wgt_1:${k}`,
+    get: (k: string, w?: string) => at(w).get(k) ?? null,
+    set: (k: string, v: string | null, w?: string) => void (v === null ? at(w).delete(k) : at(w).set(k, v)),
+    sweep: vi.fn(),
     newIdempotencyKey: () => "key_1",
+    canStart: vi.fn(async () => true),
     createConversation: vi.fn(async () => conv()),
     uploadAttachment: vi.fn(async (_c: string, _b: Blob, name: string) => ({ id: `att_${name}`, mediaType: "image/png", name, size: 1 })),
     createRun: vi.fn(async (c: string, content: string, ..._rest: unknown[]) => ({
@@ -92,6 +160,9 @@ function setup(o: Setup = {}) {
     syncHandoff: vi.fn(),
     modeChanged: vi.fn(),
     cleared: vi.fn(),
+    signIn: vi.fn(),
+    unread: vi.fn(),
+    filesBack: vi.fn(),
   } satisfies ChatView;
   const ctx = {
     emit: (e: string, d?: unknown) => void emitted.push([e, d]),
@@ -99,7 +170,7 @@ function setup(o: Setup = {}) {
     tools: new Map((o.tools ?? []).map((t) => [t.name, t])),
   } as unknown as ChatDeps["ctx"];
   const chat = new ChatController({ client: client as unknown as Client, ctx, env: { t: T }, ready: async () => {}, view }, {});
-  return { chat, client, view, emitted, store, stream, conversation };
+  return { chat, client, view, emitted, store, tab, stream, conversation };
 }
 
 const events = (s: ReturnType<typeof setup>, name: string) => s.emitted.filter(([e]) => e === name).map(([, d]) => d);
@@ -166,6 +237,31 @@ describe("asking", () => {
     expect(s.chat.messages[1]).toMatchObject({ status: "failed", error: T.errorBudget, retryText: "Q" });
     expect(events(s, "error")).toEqual([{ code: "model_unavailable", message: T.errorBudget, requestId: "req_1" }]);
     expect(s.chat.running).toBeNull();
+  });
+
+  it("not signed in: the sign-in screen, the question back in the box, no error for the host", async () => {
+    const s = setup();
+    s.client.createConversation.mockRejectedValueOnce(new ApiError(403, "sign_in_required", "sign in"));
+    await s.chat.send("Where is my application?");
+    expect(s.view.signIn).toHaveBeenCalledOnce();
+    expect(s.view.restore).toHaveBeenCalledWith("Where is my application?");
+    expect(s.chat.messages).toEqual([]);
+    expect(s.client.createRun).not.toHaveBeenCalled();
+    expect(events(s, "error")).toEqual([]);
+    expect(s.chat.running).toBeNull();
+
+    // The same refusal while a conversation loads.
+    s.client.listMessages.mockRejectedValueOnce(new ApiError(403, "sign_in_required", "sign in"));
+    await s.chat.load("conv_old");
+    expect(s.view.signIn).toHaveBeenCalledTimes(2);
+    expect(s.view.banner).not.toHaveBeenCalled();
+
+    // And from the answer's stream (the settings changed while it was being written).
+    s.client.streamRun.mockRejectedValueOnce(new ApiError(403, "sign_in_required", "sign in"));
+    await s.chat.send("And on Saturday?");
+    expect(s.view.signIn).toHaveBeenCalledTimes(3);
+    expect(s.view.restore).toHaveBeenLastCalledWith("And on Saturday?");
+    expect(events(s, "error")).toEqual([]);
   });
 
   it("starts a new conversation when the stored one was deleted", async () => {
@@ -270,17 +366,41 @@ describe("after the answer, while the follow-up questions come", () => {
     expect(s.chat.running).toBeNull();
   });
 
-  it("stopping the waiting question cancels only that question", async () => {
+  it("a server that takes the next question at once: it starts without waiting, and late suggestions are dropped", async () => {
     const s = setup({ hold: true, events: ANSWERED });
     const first = s.chat.send("Q1");
     await vi.waitFor(() => expect(s.chat.messages[1]!.status).toBe("complete"));
+    const previous = s.stream.push;
+    s.stream.events = [];
     const second = s.chat.send("Q2");
-    await vi.waitFor(() => expect(s.chat.answering).toBe(true));
+    await vi.waitFor(() => expect(s.client.createRun).toHaveBeenCalledTimes(2));
+    // The first answer's follow-up questions and end arrive after the next question: they leave the new answer alone.
+    previous(ev("message.suggestions", { messageId: "msg_a", suggestions: ["Late?"] }));
+    previous(ev("run.completed", { usage: null }));
+    expect(s.chat.messages[1]!.suggestions).toEqual([]);
+    expect(s.chat.messages[3]).toMatchObject({ status: "streaming", content: "", suggestions: [] });
+    expect(s.chat.answering).toBe(true);
+    for (const e of ANSWER) s.stream.push(e);
+    expect(s.chat.messages[3]).toMatchObject({ status: "complete", content: TEXT, suggestions: ["And on Saturday?"] });
+    s.stream.end();
+    await second;
+    s.chat.disconnect();
+    await first;
+  });
+
+  it("stopping the waiting question cancels only that question", async () => {
+    const s = setup();
+    const open = oneRunAtATime(s);
+    const first = s.chat.send("Q1");
+    await vi.waitFor(() => expect(s.chat.messages[1]!.status).toBe("complete"));
+    const second = s.chat.send("Q2");
+    await vi.waitFor(() => expect(s.chat.messages[3]!.phase).toBe("searching"));
+    await vi.waitFor(() => expect(s.client.createRun).toHaveBeenCalledTimes(2)); // refused: one run at a time
     await s.chat.stop();
     await second;
-    expect(s.client.createRun).toHaveBeenCalledOnce();
+    expect(s.client.streamRun).toHaveBeenCalledOnce();
     expect(s.chat.running?.runId).toBe("run_1"); // still open for its follow-up questions
-    s.stream.end();
+    open[0]!();
     await first;
     expect(s.chat.messages.map((m) => m.status)).toEqual(["complete", "complete", "complete", "cancelled"]);
     expect(s.chat.running).toBeNull();
@@ -330,13 +450,15 @@ describe("after the answer, while the follow-up questions come", () => {
     expect(s.chat.answering).toBe(false);
     const third = s.chat.send("Q3");
     await vi.waitFor(() => expect(s.chat.answering).toBe(true));
-    expect(s.client.createRun).toHaveBeenCalledOnce();
+    expect(s.client.streamRun).toHaveBeenCalledOnce();
     open[0]!();
     await first;
     await vi.waitFor(() => expect(s.chat.messages.at(-1)!.status).toBe("complete"));
     open[1]!();
     await third;
-    expect(s.client.createRun).toHaveBeenCalledTimes(2);
+    expect(s.client.streamRun).toHaveBeenCalledTimes(2);
+    // Asked again with the same key: the server cannot take it twice.
+    expect(new Set(s.client.createRun.mock.calls.map((c) => c[3]))).toEqual(new Set(["key_1"]));
     expect(events(s, "error")).toEqual([]);
     expect(s.chat.running).toBeNull();
   });
@@ -396,6 +518,69 @@ describe("after the answer, while the follow-up questions come", () => {
     expect(s.chat.messages[3]).toMatchObject({ status: "complete", content: TEXT });
     expect(events(s, "error")).toEqual([]);
   });
+
+  /** The page's own pagehide and pageshow (back/forward cache), for the controller made next. */
+  function page() {
+    const p = new EventTarget();
+    vi.stubGlobal("addEventListener", p.addEventListener.bind(p));
+    const fire = (type: string) => p.dispatchEvent(Object.assign(new Event(type), { persisted: true }));
+    return { hide: () => fire("pagehide"), show: () => fire("pageshow") };
+  }
+
+  it("a page put in the back/forward cache while its question is being sent (files, then the question): it goes on once shown again", async () => {
+    const pg = page();
+    try {
+      const s = setup();
+      const uploaded = deferred<void>();
+      const created = deferred<void>();
+      const upload = s.client.uploadAttachment.getMockImplementation()!;
+      const createRun = s.client.createRun.getMockImplementation()!;
+      s.client.uploadAttachment.mockImplementationOnce((c: string, b: Blob, name: string) => uploaded.promise.then(() => upload(c, b, name)));
+      s.client.createRun.mockImplementationOnce((c: string, content: string) => created.promise.then(() => createRun(c, content)));
+      const asked = s.chat.send("Q", false, [{ blob: new Blob(["png"]), name: "photo.png", url: null, image: true }]);
+      await vi.waitFor(() => expect(s.client.uploadAttachment).toHaveBeenCalledOnce());
+      pg.hide(); // the file uploads
+      pg.show();
+      uploaded.resolve();
+      await vi.waitFor(() => expect(s.client.createRun).toHaveBeenCalledOnce());
+      pg.hide(); // the question is sent
+      pg.show();
+      created.resolve();
+      await asked;
+      expect(s.client.cancelRun).not.toHaveBeenCalled();
+      expect(s.client.streamRun).toHaveBeenCalledOnce();
+      expect(s.chat.messages[1]).toMatchObject({ status: "complete", content: TEXT });
+      expect(s.client.listMessages).not.toHaveBeenCalled(); // nothing to follow again: it was not under way yet
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("a page put in the back/forward cache while its question waits for the answer before it: it is asked once that answer ends", async () => {
+    const pg = page();
+    try {
+      const s = setup();
+      const open = oneRunAtATime(s);
+      const first = s.chat.send("Q1");
+      await vi.waitFor(() => expect(s.chat.messages[1]!.status).toBe("complete"));
+      const second = s.chat.send("Q2");
+      await vi.waitFor(() => expect(s.client.createRun).toHaveBeenCalledTimes(2)); // refused: one run at a time
+      pg.hide();
+      pg.show();
+      open[0]!();
+      await first;
+      await vi.waitFor(() => expect(s.client.createRun).toHaveBeenCalledTimes(3));
+      await vi.waitFor(() => expect(s.chat.messages[3]!.status).toBe("complete"));
+      open[1]!();
+      await second;
+      expect(s.client.cancelRun).not.toHaveBeenCalled();
+      expect(s.chat.messages.map((m) => m.status)).toEqual(["complete", "complete", "complete", "complete"]);
+      expect(s.client.listMessages).not.toHaveBeenCalled();
+      expect(s.chat.running).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe("page tools and approvals", () => {
@@ -404,6 +589,7 @@ describe("page tools and approvals", () => {
 
   it("runs the page's tool and sends back what it returned", async () => {
     const s = setup({
+      hold: true, // the run waits for the results
       tools: [cart, broken],
       events: [
         ev("tool.input_required", { callId: "c1", name: "read_cart", title: "read_cart", kind: "client", input: { n: 2 }, timeoutMs: 60000 }),
@@ -411,7 +597,8 @@ describe("page tools and approvals", () => {
         ev("tool.input_required", { callId: "c3", name: "missing", title: "Missing tool", kind: "client", input: {}, timeoutMs: 60000 }),
       ],
     });
-    await s.chat.send("What is in my cart?");
+    const asked = s.chat.send("What is in my cart?");
+    await vi.waitFor(() => expect(s.client.streamRun).toHaveBeenCalledOnce());
     expect(s.client.createRun.mock.calls[0]![4]).toEqual([
       { name: "read_cart", description: "Reads the cart. Use it for orders.", parameters: { type: "object", properties: {} } },
       { name: "broken", description: "Fails", parameters: { type: "object", properties: {} } },
@@ -422,6 +609,8 @@ describe("page tools and approvals", () => {
     expect(sent.c1).toEqual(["run_1", { callId: "c1", output: { items: 2 } }]);
     expect(sent.c2).toEqual(["run_1", { callId: "c2", output: "no cart here", isError: true }]);
     expect(sent.c3).toEqual(["run_1", { callId: "c3", output: 'The tool "missing" is not available on this page.', isError: true }]);
+    s.stream.end();
+    await asked;
   });
 
   it("asks for approval and sends the visitor's decision", async () => {
@@ -491,6 +680,16 @@ describe("loading and leaving a conversation", () => {
     expect(s.chat.human.pending).toBe(true);
     expect(s.client.followConversation.mock.calls[0]![0]).toBe("conv_1");
     expect(s.view.showChat).toHaveBeenCalledOnce();
+  });
+
+  it("restores a request that ended before anyone wrote: closed is no longer waiting, handed back still is; both followed", async () => {
+    for (const handoffEnded of ["resolved", "released"] as const) {
+      const s = setup();
+      s.client.getConversation.mockResolvedValueOnce(conv({ handoffRequestedAt: NOW, mode: "assistant", handoffEnded }));
+      await s.chat.load("conv_1");
+      expect(s.chat.human.pending).toBe(handoffEnded === "released");
+      expect(s.client.followConversation).toHaveBeenCalledOnce();
+    }
   });
 
   it("a new chat while the conversation is created: the question is dropped quietly", async () => {
@@ -631,6 +830,7 @@ describe("a person on the team", () => {
     s.conversation.push(cev("message.created", { message: reply })); // a replay is ignored
     expect(s.chat.messages.filter((m) => m.id === "msg_h")).toHaveLength(1);
     expect(s.chat.messages.at(-1)!.author).toBe("Maria Rossi");
+    expect(s.view.unread).toHaveBeenCalledOnce();
     expect(s.view.announce).toHaveBeenLastCalledWith("Maria Rossi: Good morning, how can I help?");
     expect(events(s, "message").at(-1)).toEqual({ conversationId: "conv_1", messageId: "msg_h", content: reply.content, citations: [], author: { type: "human", name: "Maria Rossi" } });
 
@@ -644,6 +844,72 @@ describe("a person on the team", () => {
     s.conversation.push(cev("conversation.updated", { conversation: conv({ mode: "assistant" }) }));
     expect(s.chat.human.mode).toBe("assistant");
     expect(s.chat.messages.at(-1)).toMatchObject({ role: "notice", content: T.backToAssistant });
+  });
+
+  it("the request is closed before anyone wrote: no longer waiting, and the visitor is told", async () => {
+    const s = setup();
+    await s.chat.human.request();
+    const closed = cev("conversation.updated", { conversation: conv({ mode: "assistant", handoffRequestedAt: NOW, handoffEnded: "resolved" }) });
+    s.conversation.push(closed);
+    expect(s.chat.human).toMatchObject({ mode: "assistant", pending: false });
+    expect(s.chat.messages.at(-1)).toMatchObject({ role: "notice", content: T.handoffClosed });
+    expect(s.view.announce).toHaveBeenLastCalledWith(T.handoffClosed);
+    expect(s.view.modeChanged).toHaveBeenCalled();
+    // The same state again (after a reconnect): nothing new.
+    s.conversation.push(closed);
+    expect(s.chat.messages.filter((m) => m.content === T.handoffClosed)).toHaveLength(1);
+    // Asking again: waiting again.
+    await s.chat.human.request();
+    expect(s.chat.human.pending).toBe(true);
+  });
+
+  it("handed back: the assistant answers again, and the request stays in the queue", async () => {
+    const s = setup();
+    await s.chat.human.request();
+    const released = cev("conversation.updated", { conversation: conv({ mode: "assistant", handoffRequestedAt: NOW, handoffEnded: "released" }) });
+    s.conversation.push(released);
+    expect(s.chat.human.pending).toBe(true);
+    expect(s.chat.messages.at(-1)).toMatchObject({ role: "notice", content: T.handoffReleased });
+    // The same state again (after a reconnect): nothing new.
+    s.conversation.push(released);
+    expect(s.chat.messages.filter((m) => m.content === T.handoffReleased)).toHaveLength(1);
+    await s.chat.send("Q");
+    expect(s.client.createRun).toHaveBeenCalledOnce();
+    // A person can still pick it up.
+    s.conversation.push(cev("conversation.updated", { conversation: conv({ mode: "human", agentName: "Maria" }) }));
+    expect(s.chat.human).toMatchObject({ mode: "human", pending: false });
+  });
+
+  it("after a person handled it and handed it back: the same, with the queue text", async () => {
+    const s = setup();
+    await s.chat.human.request();
+    s.conversation.push(cev("conversation.updated", { conversation: conv({ mode: "human", agentName: "Maria" }) }));
+    s.conversation.push(cev("conversation.updated", { conversation: conv({ mode: "assistant", handoffEnded: "released" }) }));
+    expect(s.chat.human.pending).toBe(true);
+    expect(s.chat.messages.at(-1)).toMatchObject({ role: "notice", content: T.handoffReleased });
+  });
+
+  it("a person answers, then closes the request: the visitor is told it is closed", async () => {
+    const s = setup();
+    await s.chat.human.request();
+    s.conversation.push(cev("conversation.updated", { conversation: conv({ mode: "human", agentName: "Maria Rossi" }) }));
+    s.conversation.push(cev("conversation.updated", { conversation: conv({ mode: "assistant", handoffEnded: "resolved" }) }));
+    expect(s.chat.messages.at(-1)).toMatchObject({ role: "notice", content: T.handoffClosed });
+  });
+
+  it("must sign in: the conversation stream and messages to the person show the sign-in screen", async () => {
+    const s = setup();
+    s.client.followConversation.mockRejectedValueOnce(new ApiError(403, "sign_in_required", "sign in"));
+    await s.chat.human.request();
+    await vi.waitFor(() => expect(s.view.signIn).toHaveBeenCalledOnce());
+    expect(s.chat.human.note()).toMatchObject({ c: "conv_1" }); // kept for after the sign-in
+
+    s.chat.human.setMode("human", "Maria", false);
+    s.client.sendMessage.mockRejectedValueOnce(new ApiError(403, "sign_in_required", "sign in"));
+    await s.chat.send("Hello?");
+    expect(s.view.signIn).toHaveBeenCalledTimes(2);
+    expect(s.view.putBack).toHaveBeenCalledWith("Hello?");
+    expect(s.view.banner).not.toHaveBeenCalled();
   });
 
   it("a message the person did not get goes back to the input box; after a hand-back it goes to the assistant", async () => {
@@ -673,5 +939,1073 @@ describe("a person on the team", () => {
     expect(s.chat.human.mode).toBe("human");
     expect(s.client.followConversation).toHaveBeenCalledOnce();
     await vi.waitFor(() => expect(s.chat.messages.map((m) => [m.role, m.id])).toEqual([["notice", null], ["user", "msg_p"]]));
+  });
+});
+
+describe("an answer still being written when the conversation loads (e.g. after a reload)", () => {
+  const question = msg({ id: "msg_u", role: "user", content: "Q1" });
+  const writing = (extra: Record<string, unknown> = {}) => ({ ...msg({ id: "msg_a", role: "assistant", content: "The off", status: "streaming" }), ...extra }) as Message;
+  const written = msg({ id: "msg_a", role: "assistant", content: TEXT, citations: CITATIONS });
+
+  it("follows its run again when the server names it: the text is written again from the first event", async () => {
+    const s = setup({ hold: true });
+    s.client.listMessages.mockResolvedValueOnce({ items: [question, writing({ runId: "run_9" })], nextCursor: null });
+    await s.chat.load("conv_1");
+    expect(s.client.streamRun.mock.calls[0]![0]).toBe("run_9");
+    await vi.waitFor(() => expect(s.chat.messages[1]).toMatchObject({ content: TEXT, status: "complete", suggestions: ["And on Saturday?"] }));
+    expect(s.view.announce).toHaveBeenCalledWith(`${T.answerReady}. The office is open Monday to Friday.`);
+    s.stream.end();
+    await vi.waitFor(() => expect(s.chat.running).toBeNull());
+  });
+
+  it("an answer not started yet (still queued): the conversation's active run is followed from its first event", async () => {
+    const s = setup({ hold: true });
+    s.client.listMessages.mockResolvedValueOnce({ items: [question], nextCursor: null });
+    s.client.getConversation.mockResolvedValueOnce(conv({ activeRunId: "run_7" }));
+    await s.chat.load("conv_1");
+    expect(s.client.streamRun.mock.calls[0]![0]).toBe("run_7");
+    await vi.waitFor(() => expect(s.chat.messages[1]).toMatchObject({ id: "msg_a", content: TEXT, status: "complete" }));
+    s.stream.end();
+    await vi.waitFor(() => expect(s.chat.running).toBeNull());
+  });
+
+  it("an answer being written whose message does not name its run: the conversation's active run", async () => {
+    const s = setup({ hold: true });
+    s.client.listMessages.mockResolvedValueOnce({ items: [question, writing()], nextCursor: null });
+    s.client.getConversation.mockResolvedValueOnce(conv({ activeRunId: "run_8" }));
+    await s.chat.load("conv_1");
+    expect(s.client.streamRun.mock.calls[0]![0]).toBe("run_8");
+    s.chat.disconnect();
+  });
+
+  it("a complete answer whose run still sends its follow-up questions: nothing to follow", async () => {
+    const s = setup();
+    s.client.listMessages.mockResolvedValueOnce({ items: [question, written], nextCursor: null });
+    s.client.getConversation.mockResolvedValueOnce(conv({ activeRunId: "run_1" }));
+    await s.chat.load("conv_1");
+    expect(s.client.streamRun).not.toHaveBeenCalled();
+    expect(s.chat.messages).toHaveLength(2);
+    expect(s.chat.running).toBeNull();
+  });
+
+  it("an answer made of passages only is still marked after a reload", async () => {
+    const s = setup();
+    s.client.listMessages.mockResolvedValueOnce({ items: [question, { ...written, mode: "quotes_fallback" } as Message], nextCursor: null });
+    await s.chat.load("conv_1");
+    expect(s.chat.messages[1]!.quotes).toBe(true);
+  });
+
+  it("never an empty answer: a run that cannot be followed is checked like one written elsewhere", async () => {
+    const s = setup();
+    s.client.listMessages.mockResolvedValueOnce({ items: [question, writing({ runId: "run_9", content: "" })], nextCursor: null });
+    s.client.streamRun.mockRejectedValueOnce(new ApiError(404, "not_found", "no such run"));
+    await s.chat.load("conv_1");
+    await vi.waitFor(() => expect(s.chat.messages[1]).toMatchObject({ status: "streaming", phase: "elsewhere" }));
+    expect(s.chat.answering).toBe(false);
+    s.chat.disconnect();
+  });
+
+  it("without the run (older servers): 'still being written', checked now and then, shown once written", async () => {
+    vi.useFakeTimers();
+    try {
+      const s = setup();
+      s.client.listMessages.mockResolvedValueOnce({ items: [question, writing()], nextCursor: null });
+      await s.chat.load("conv_1");
+      expect(s.chat.messages[1]).toMatchObject({ status: "streaming", phase: "elsewhere", content: "The off" });
+      expect(s.chat.answering).toBe(false); // nothing to stop from this page
+      expect(s.client.streamRun).not.toHaveBeenCalled();
+      s.client.listMessages.mockResolvedValueOnce({ items: [question, writing()], nextCursor: null });
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(s.chat.messages[1]!.status).toBe("streaming");
+      s.client.listMessages.mockResolvedValueOnce({ items: [question, written], nextCursor: null });
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(s.chat.messages[1]).toMatchObject({ status: "complete", content: TEXT, phase: null, citations: CITATIONS });
+      expect(s.view.announce).toHaveBeenCalledWith(`${T.answerReady}. The office is open Monday to Friday.`);
+      expect(s.chat.running).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a question asked meanwhile waits for it in the queue, then goes: no conflict error", async () => {
+    vi.useFakeTimers();
+    try {
+      const s = setup();
+      let done = false;
+      s.client.listMessages.mockImplementation(async () => ({ items: [question, done ? written : writing()], nextCursor: null }));
+      s.client.createRun.mockRejectedValueOnce(new ApiError(409, "conflict", "an answer is already being generated in this conversation"));
+      await s.chat.load("conv_1");
+      const asking = s.chat.send("Q2");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(s.chat.messages.at(-1)).toMatchObject({ role: "assistant", status: "streaming", phase: "queued" });
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(s.client.createRun).toHaveBeenCalledOnce();
+      done = true;
+      await vi.advanceTimersByTimeAsync(3000);
+      await asking;
+      expect(s.client.createRun).toHaveBeenCalledTimes(2);
+      expect(s.chat.messages.map((m) => [m.content, m.status])).toEqual([
+        ["Q1", "complete"],
+        [TEXT, "complete"],
+        ["Q2", "complete"],
+        [TEXT, "complete"],
+      ]);
+      expect(events(s, "error")).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+/** What a browser kept of run_9: the last event handled (`s`), page tool calls started (`r`) or answered (`a`). */
+function marks(store: Map<string, string>, seen: { s: number; r?: string[]; a?: string[] }) {
+  store.set("mark:run_9", `${seen.s},${Date.now()}`);
+  for (const k of ["r", "a"] as const) for (const c of seen[k] ?? []) store.set(`mark:run_9:${c}`, `${k},${Date.now()}`);
+}
+
+describe("an answer followed again after a reload: what this browser already handled", () => {
+  const question = msg({ id: "msg_u", role: "user", content: "Q1" });
+  const writing = { ...msg({ id: "msg_a", role: "assistant", content: "", status: "streaming" }), runId: "run_9" } as Message;
+  const numbered = (list: RunEvent[]) => list.map((e, i) => ({ ...e, runId: "run_9", seq: i + 1 }) as RunEvent);
+  const openPage = vi.fn(async () => "opened");
+  const tools: ToolRegistration[] = [{ name: "open_page", description: "Opens a page.", handler: openPage }];
+  const pageTool = ev("tool.input_required", { callId: "c1", name: "open_page", title: "open_page", kind: "client", input: {}, timeoutMs: 60000 });
+  async function reload(seen: { s: number; r?: string[]; a?: string[] } | null, events: RunEvent[]) {
+    openPage.mockClear();
+    const s = setup({ hold: true, tools });
+    if (seen) marks(s.store, seen);
+    s.stream.events = numbered(events);
+    s.client.listMessages.mockResolvedValueOnce({ items: [question, writing], nextCursor: null });
+    s.client.getConversation.mockResolvedValueOnce(conv({ handoffRequestedAt: NOW, handoffEnded: null }));
+    await s.chat.load("conv_1");
+    return s;
+  }
+
+  it("rebuild the answer only: no host events, read-outs or second request for a person; newer events act", async () => {
+    const s = await reload({ s: 4 }, [
+      ev("tool.started", { callId: "c1", name: "search_knowledge", title: "Search" }),
+      ev("tool.completed", { callId: "c1", name: "search_knowledge", isError: false }),
+      ev("handoff.requested", { message: "A person will answer here.", url: null }),
+      ev("tool.input_required", { callId: "c2", name: "send_mail", title: "Send the email", kind: "confirmation", input: {}, timeoutMs: 60000 }),
+      ev("tool.started", { callId: "c3", name: "search_knowledge", title: "Search" }),
+    ]);
+    await vi.waitFor(() => expect(s.chat.messages[1]!.tools).toHaveLength(3));
+    const vm = s.chat.messages[1]!;
+    expect(vm.handoff).toEqual({ message: "A person will answer here.", url: null });
+    expect(vm.confirm).toMatchObject({ callId: "c2" }); // still to approve: shown again
+    expect(events(s, "handoff")).toEqual([]);
+    expect(events(s, "tool")).toEqual([{ name: "search_knowledge", title: "Search", state: "started" }]); // only the new one
+    expect(s.view.announce).not.toHaveBeenCalled();
+    expect(s.client.followConversation).toHaveBeenCalledOnce(); // by the loaded conversation, not again
+    expect(parseInt(s.store.get("mark:run_9")!)).toBe(5);
+    expect(parseInt(s.tab.get("mark:run_9")!)).toBe(5);
+    s.chat.disconnect();
+  });
+
+  it("a lower record written late by a slower tab does not count for this tab: nothing it handled is handled again", async () => {
+    const s = setup({ hold: true, tools, tab: new Map([["mark:run_9", `3,${Date.now()}`]]) });
+    marks(s.store, { s: 1 }); // the browser's record, written last by a tab behind this one
+    const [started, completed, handoff] = numbered([
+      ev("tool.started", { callId: "c1", name: "search_knowledge", title: "Search" }),
+      ev("tool.completed", { callId: "c1", name: "search_knowledge", isError: false }),
+      ev("handoff.requested", { message: "A person will answer here.", url: null }),
+    ]);
+    s.stream.events = [started!, completed!];
+    s.client.listMessages.mockResolvedValueOnce({ items: [question, writing], nextCursor: null });
+    s.client.getConversation.mockResolvedValueOnce(conv({ handoffRequestedAt: NOW, handoffEnded: null }));
+    await s.chat.load("conv_1");
+    await vi.waitFor(() => expect(s.chat.messages[1]!.tools).toHaveLength(1));
+    expect(parseInt(s.tab.get("mark:run_9")!)).toBe(3); // events read again never lower it (a second reload now)
+    s.stream.push(handoff!);
+    await vi.waitFor(() => expect(s.chat.messages[1]!.handoff).toBeTruthy());
+    expect(events(s, "handoff")).toEqual([]);
+    expect(events(s, "tool")).toEqual([]);
+    expect(parseInt(s.store.get("mark:run_9")!)).toBe(3); // raised again by this tab
+    s.chat.disconnect();
+  });
+
+  it("a page tool started before the reload is never run again; the run is told its outcome is unknown", async () => {
+    const s = await reload({ s: 1, r: ["c1"] }, [pageTool]);
+    await vi.waitFor(() => expect(s.client.toolResult).toHaveBeenCalledOnce());
+    expect(openPage).not.toHaveBeenCalled();
+    expect(s.client.toolResult.mock.calls[0]).toEqual(["run_9", { callId: "c1", output: expect.stringContaining("unknown"), isError: true }]);
+    s.chat.disconnect();
+  });
+
+  it("a new page tool call after the reload is run here (e.g. a link clicked while the answer was written)", async () => {
+    const call = (callId: string) => ({ ...pageTool, data: { ...pageTool.data, callId } }) as RunEvent;
+    // c2 comes with the events replayed, while c1 is still to be told "unknown"; c3 later.
+    const s = await reload({ s: 1, r: ["c1"] }, [pageTool, call("c2")]);
+    await vi.waitFor(() => expect(s.client.toolResult).toHaveBeenCalledTimes(2));
+    s.stream.push({ ...call("c3"), runId: "run_9", seq: 3 } as RunEvent);
+    await vi.waitFor(() => expect(s.client.toolResult).toHaveBeenCalledTimes(3));
+    expect(openPage).toHaveBeenCalledTimes(2);
+    expect(s.client.toolResult.mock.calls).toEqual([
+      ["run_9", { callId: "c1", output: expect.stringContaining("unknown"), isError: true }],
+      ["run_9", { callId: "c2", output: "opened" }],
+      ["run_9", { callId: "c3", output: "opened" }],
+    ]);
+    s.chat.disconnect();
+  });
+
+  it("a call this browser received but no page started (none could run it then) is run after the reload", async () => {
+    const s = await reload({ s: 1 }, [pageTool]);
+    await vi.waitFor(() => expect(s.client.toolResult).toHaveBeenCalledOnce());
+    expect(openPage).toHaveBeenCalledOnce();
+    expect(s.client.toolResult.mock.calls[0]).toEqual(["run_9", { callId: "c1", output: "opened" }]);
+    s.chat.disconnect();
+  });
+
+  it("a page tool whose result was sent before the reload: nothing run, nothing sent", async () => {
+    const s = await reload({ s: 1, a: ["c1"] }, [pageTool]);
+    await vi.waitFor(() => expect(s.chat.messages[1]!.tools).toHaveLength(1));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(openPage).not.toHaveBeenCalled();
+    expect(s.client.toolResult).not.toHaveBeenCalled();
+    s.chat.disconnect();
+  });
+
+});
+
+describe("page tools belong to the page that asked (other tabs, reloads)", () => {
+  const question = msg({ id: "msg_u", role: "user", content: "Q" });
+  const writing = { ...msg({ id: "msg_a", role: "assistant", content: "", status: "streaming" }), runId: "run_1" } as Message;
+  const at = (seq: number, e: RunEvent) => ({ ...e, seq }) as RunEvent;
+  const asked = at(1, ev("tool.input_required", { callId: "c1", name: "open_page", title: "open_page", kind: "client", input: {}, timeoutMs: 120000 }));
+  const finished = [at(2, ev("tool.completed", { callId: "c1", name: "open_page", isError: false })), at(3, ev("run.completed", { usage: null }))];
+  const tab = (handler: () => unknown, shared?: Map<string, string>, o: Setup = {}) =>
+    setup({ hold: true, shared, tools: [{ name: "open_page", description: "Opens a page.", handler: vi.fn(handler) }], ...o });
+  const handler = (s: ReturnType<typeof tab>) => s.chat["d"].ctx.tools.get("open_page")!.handler as ReturnType<typeof vi.fn>;
+  /** The tab that asks: its run is open, nothing streamed yet. */
+  async function asking(run: () => unknown, o: Setup = {}) {
+    const a = tab(run, undefined, o);
+    a.stream.events = [];
+    void a.chat.send("Q");
+    await vi.waitFor(() => expect(a.client.streamRun).toHaveBeenCalled());
+    return a;
+  }
+  /** Another tab of the same browser that opens the conversation while the answer is written. */
+  async function follower(store: Map<string, string>, events: RunEvent[] = [], o: Setup = {}) {
+    const b = tab(() => "B", store, o);
+    b.stream.events = events;
+    b.client.listMessages.mockResolvedValueOnce({ items: [question, writing], nextCursor: null });
+    await b.chat.load("conv_1");
+    await vi.waitFor(() => expect(b.client.streamRun).toHaveBeenCalled());
+    return b;
+  }
+  const settle = () => new Promise((r) => setTimeout(r, 20));
+
+  it("two tabs follow the run: the tool runs once, in the page that asked", async () => {
+    const a = await asking(() => "A");
+    const b = await follower(a.store);
+    a.stream.push(asked);
+    b.stream.push(asked);
+    await vi.waitFor(() => expect(a.client.toolResult).toHaveBeenCalledOnce());
+    expect(a.client.toolResult.mock.calls[0]).toEqual(["run_1", { callId: "c1", output: "A" }]);
+    for (const e of finished) [a, b].forEach((t) => t.stream.push(e));
+    a.stream.end();
+    b.stream.end();
+    await settle();
+    expect(handler(b)).not.toHaveBeenCalled();
+    expect(b.client.toolResult).not.toHaveBeenCalled(); // its turn came after the run: answered, nothing to say
+  });
+
+  it("a tab opened while the tool runs waits for that page: the real result is the one sent", async () => {
+    const result = deferred<string>();
+    const a = await asking(() => result.promise);
+    a.stream.push(asked);
+    const b = await follower(a.store, [asked]); // replayed: the tool is already running in the first tab
+    await settle();
+    expect(b.client.toolResult).not.toHaveBeenCalled();
+    result.resolve("A");
+    await vi.waitFor(() => expect(a.client.toolResult).toHaveBeenCalledOnce());
+    for (const e of finished) [a, b].forEach((t) => t.stream.push(e));
+    a.stream.end();
+    b.stream.end();
+    await settle();
+    expect(handler(b)).not.toHaveBeenCalled();
+    expect(b.client.toolResult).not.toHaveBeenCalled();
+  });
+
+  it("the page that asked is gone (closed, or left the conversation): one of the other tabs runs the new calls, once", async () => {
+    const a = await asking(() => "A");
+    const b = await follower(a.store);
+    const c = await follower(a.store);
+    a.chat.disconnect(); // the page that asked goes away: its lock is free
+    await settle();
+    for (const t of [b, c]) t.stream.push(asked);
+    await vi.waitFor(() => expect(b.client.toolResult.mock.calls.length + c.client.toolResult.mock.calls.length).toBe(1));
+    await settle();
+    const [call] = [...b.client.toolResult.mock.calls, ...c.client.toolResult.mock.calls];
+    expect(call).toEqual(["run_1", { callId: "c1", output: "B" }]);
+    expect(b.client.toolResult.mock.calls.length + c.client.toolResult.mock.calls.length).toBe(1);
+    expect(handler(b).mock.calls.length + handler(c).mock.calls.length).toBe(1); // the lock decides: one owner
+    b.chat.disconnect();
+    c.chat.disconnect();
+  });
+
+  const LOCK = "embed-assistant:wgt_1:run:run_1";
+  const second = at(2, ev("tool.input_required", { callId: "c2", name: "open_page", title: "open_page", kind: "client", input: {}, timeoutMs: 120000 }));
+  const results = (...tabs: ReturnType<typeof tab>[]) => tabs.flatMap((t) => t.client.toolResult.mock.calls);
+
+  it("the page that asked is closed while its tool runs: another tab tells the run the outcome is unknown, once; the next call runs there", async () => {
+    const a = await asking(() => new Promise(() => {}));
+    const b = await follower(a.store);
+    const c = await follower(a.store);
+    for (const t of [a, b, c]) t.stream.push(asked);
+    await vi.waitFor(() => expect(handler(a)).toHaveBeenCalledOnce());
+    await settle();
+    expect(results(b, c)).toEqual([]);
+    a.chat.disconnect();
+    locks().drop(LOCK); // the browser frees a closed page's lock, its tool unfinished
+    await vi.waitFor(() => expect(results(b, c)).toHaveLength(1));
+    expect(results(b, c)[0]).toEqual(["run_1", { callId: "c1", output: expect.stringContaining("unknown"), isError: true }]);
+    for (const t of [b, c]) t.stream.push(second);
+    await vi.waitFor(() => expect(results(b, c)).toHaveLength(2));
+    await settle();
+    expect(results(b, c)[1]).toEqual(["run_1", { callId: "c2", output: "B" }]);
+    expect(handler(b).mock.calls.length + handler(c).mock.calls.length).toBe(1);
+    expect(results(b, c)).toHaveLength(2);
+    b.chat.disconnect();
+    c.chat.disconnect();
+  });
+
+  it("the page that asked ran the tool but could not send its result, then left: another tab does not run it again", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const a = await asking(() => "A");
+    const b = await follower(a.store);
+    a.client.toolResult.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    a.stream.push(asked);
+    await vi.waitFor(() => expect(a.client.toolResult).toHaveBeenCalledOnce());
+    a.chat.disconnect();
+    await settle();
+    b.stream.push(asked); // late, e.g. a slow connection
+    await vi.waitFor(() => expect(b.client.toolResult).toHaveBeenCalledOnce());
+    await settle();
+    expect(handler(b)).not.toHaveBeenCalled();
+    expect(b.client.toolResult.mock.calls[0]).toEqual(["run_1", { callId: "c1", output: expect.stringContaining("unknown"), isError: true }]);
+    b.chat.disconnect();
+  });
+
+  it("a call that comes with its answer (the server answered for a page gone): nothing runs, nothing is sent", async () => {
+    const a = await asking(() => "A");
+    a.chat.disconnect();
+    await settle();
+    const b = await follower(a.store);
+    b.stream.push(asked);
+    b.stream.push(at(2, ev("tool.completed", { callId: "c1", name: "open_page", isError: true })));
+    await settle();
+    await settle();
+    expect(handler(b)).not.toHaveBeenCalled();
+    expect(b.client.toolResult).not.toHaveBeenCalled();
+    b.chat.disconnect();
+  });
+
+  it("a call that came after the page running the tools left, and that no page started, is run by the next one", async () => {
+    const a = await asking(() => "A");
+    a.chat.disconnect();
+    await settle();
+    const b = await follower(a.store);
+    const c = await follower(a.store);
+    b.stream.push(asked);
+    c.stream.push(asked);
+    await vi.waitFor(() => expect(b.client.toolResult).toHaveBeenCalledOnce()); // b asked for the lock first
+    b.chat.disconnect();
+    c.stream.push(second); // only c still follows; it waits for b's lock
+    await vi.waitFor(() => expect(c.client.toolResult).toHaveBeenCalledOnce());
+    await settle();
+    expect(c.client.toolResult.mock.calls[0]).toEqual(["run_1", { callId: "c2", output: "B" }]);
+    expect(handler(c)).toHaveBeenCalledOnce();
+    expect(results(b, c)).toHaveLength(2);
+    c.chat.disconnect();
+  });
+
+  it("a page put in the back/forward cache lets another tab take over its tools; shown again, it follows like after a reload", async () => {
+    const pageA = new EventTarget();
+    vi.stubGlobal("addEventListener", pageA.addEventListener.bind(pageA));
+    try {
+      const a = await asking(() => new Promise(() => {}));
+      const pageB = new EventTarget();
+      vi.stubGlobal("addEventListener", pageB.addEventListener.bind(pageB));
+      const b = await follower(a.store);
+      for (const t of [a, b]) t.stream.push(asked);
+      await vi.waitFor(() => expect(handler(a)).toHaveBeenCalledOnce());
+      await settle();
+      expect(locks().waiting(LOCK)).toBe(1);
+      pageA.dispatchEvent(new Event("pagehide"));
+      await vi.waitFor(() => expect(b.client.toolResult).toHaveBeenCalledOnce());
+      expect(b.client.toolResult.mock.calls[0]).toEqual(["run_1", { callId: "c1", output: expect.stringContaining("unknown"), isError: true }]);
+      a.client.listMessages.mockResolvedValueOnce({ items: [question, writing], nextCursor: null });
+      a.stream.events = [asked];
+      pageA.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
+      await vi.waitFor(() => expect(a.client.streamRun).toHaveBeenCalledTimes(2));
+      for (const t of [a, b]) t.stream.push(second);
+      await vi.waitFor(() => expect(b.client.toolResult).toHaveBeenCalledTimes(2));
+      await settle();
+      expect(b.client.toolResult.mock.calls[1]).toEqual(["run_1", { callId: "c2", output: "B" }]);
+      expect(handler(a)).toHaveBeenCalledOnce();
+      expect(a.client.toolResult).not.toHaveBeenCalled();
+      a.chat.disconnect();
+      b.chat.disconnect();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("a page closed or put away stops following the answer at once (closing, it may still get events): only the tab with the lock runs new calls", async () => {
+    const pageA = new EventTarget();
+    vi.stubGlobal("addEventListener", pageA.addEventListener.bind(pageA));
+    try {
+      const a = await asking(() => "A");
+      vi.unstubAllGlobals();
+      const b = await follower(a.store);
+      pageA.dispatchEvent(new Event("pagehide"));
+      expect((a.client.streamRun.mock.calls[0]![2] as AbortSignal).aborted).toBe(true); // nothing more reaches it
+      b.stream.push(asked);
+      await vi.waitFor(() => expect(b.client.toolResult).toHaveBeenCalledOnce());
+      expect(b.client.toolResult.mock.calls[0]).toEqual(["run_1", { callId: "c1", output: "B" }]);
+      expect(handler(a)).not.toHaveBeenCalled();
+      b.chat.disconnect();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("the page that asked, shown again after another tab took over while its question was sent, waits for that tab: each call runs once", async () => {
+    const pageA = new EventTarget();
+    vi.stubGlobal("addEventListener", pageA.addEventListener.bind(pageA));
+    try {
+      const a = tab(() => "A");
+      vi.unstubAllGlobals();
+      const sent = deferred<void>();
+      const createRun = a.client.createRun.getMockImplementation()!;
+      a.client.createRun.mockImplementationOnce((c: string, content: string) => sent.promise.then(() => createRun(c, content)));
+      a.stream.events = [asked]; // what the run has sent once this page follows it
+      void a.chat.send("Q");
+      await vi.waitFor(() => expect(a.client.createRun).toHaveBeenCalledOnce());
+      pageA.dispatchEvent(Object.assign(new Event("pagehide"), { persisted: true })); // put away while the question is sent
+      // Meanwhile another tab follows the run, takes its free lock and runs the first call.
+      const result = deferred<string>();
+      const b = tab(() => result.promise, a.store);
+      b.client.listMessages.mockResolvedValueOnce({ items: [question, writing], nextCursor: null });
+      await b.chat.load("conv_1");
+      await vi.waitFor(() => expect(b.client.streamRun).toHaveBeenCalled());
+      b.stream.push(asked);
+      await vi.waitFor(() => expect(handler(b)).toHaveBeenCalledOnce());
+      pageA.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
+      sent.resolve();
+      await vi.waitFor(() => expect(a.client.streamRun).toHaveBeenCalledOnce());
+      await settle();
+      expect(locks().waiting(LOCK)).toBe(1); // the page that asked waits for that tab's lock
+      expect(a.client.toolResult).not.toHaveBeenCalled(); // no "unknown" while the other tab runs it
+      result.resolve("B");
+      await vi.waitFor(() => expect(b.client.toolResult).toHaveBeenCalledOnce());
+      const c2 = at(3, ev("tool.input_required", { callId: "c2", name: "open_page", title: "open_page", kind: "client", input: {}, timeoutMs: 120000 }));
+      for (const t of [a, b]) [at(2, ev("tool.completed", { callId: "c1", name: "open_page", isError: false })), c2].forEach((e) => t.stream.push(e));
+      await vi.waitFor(() => expect(b.client.toolResult).toHaveBeenCalledTimes(2));
+      for (const t of [a, b]) [at(4, ev("tool.completed", { callId: "c2", name: "open_page", isError: false })), at(5, ev("run.completed", { usage: null }))].forEach((e) => t.stream.push(e));
+      a.stream.end();
+      b.stream.end();
+      await settle();
+      await settle();
+      expect(b.client.toolResult.mock.calls).toEqual([
+        ["run_1", { callId: "c1", output: "B" }],
+        ["run_1", { callId: "c2", output: "B" }],
+      ]);
+      expect(handler(a)).not.toHaveBeenCalled();
+      expect(a.client.toolResult).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("the page that asked starts a new chat and goes back: it runs the run's new calls again", async () => {
+    const a = await asking(() => "A");
+    a.stream.push(asked);
+    await vi.waitFor(() => expect(a.client.toolResult).toHaveBeenCalledOnce());
+    a.chat.reset();
+    await settle();
+    a.stream.events = [asked];
+    a.client.listMessages.mockResolvedValueOnce({ items: [question, writing], nextCursor: null });
+    await a.chat.load("conv_1");
+    await vi.waitFor(() => expect(a.client.streamRun).toHaveBeenCalledTimes(2));
+    a.stream.push(at(2, ev("tool.input_required", { callId: "c2", name: "open_page", title: "open_page", kind: "client", input: {}, timeoutMs: 120000 })));
+    await vi.waitFor(() => expect(a.client.toolResult).toHaveBeenCalledTimes(2));
+    await settle();
+    expect(a.client.toolResult.mock.calls.map((c) => c[1])).toEqual([
+      { callId: "c1", output: "A" },
+      { callId: "c2", output: "A" },
+    ]);
+    expect(handler(a)).toHaveBeenCalledTimes(2);
+    a.chat.disconnect();
+  });
+
+  /** A tab with its own storage (session storage): it cannot see what the page that asked sent. */
+  async function waiting(result: Promise<string>) {
+    const a = await asking(() => result);
+    const b = await follower(new Map());
+    a.stream.push(asked);
+    b.stream.push(asked);
+    await settle();
+    expect(locks().waiting("embed-assistant:wgt_1:run:run_1")).toBe(1);
+    return { a, b };
+  }
+  /** The page that asked sends its result and leaves: its lock frees. */
+  async function leaves(a: ReturnType<typeof tab>, result: { resolve: (v: string) => void }) {
+    result.resolve("A");
+    await vi.waitFor(() => expect(a.client.toolResult).toHaveBeenCalledOnce());
+    for (const e of finished) a.stream.push(e);
+    a.stream.end();
+    await settle();
+  }
+
+  it("a tab whose answer has ended says nothing when the lock frees", async () => {
+    const result = deferred<string>();
+    const { a, b } = await waiting(result.promise);
+    b.stream.push(at(2, ev("run.cancelled", {})));
+    b.stream.end();
+    await leaves(a, result);
+    expect(b.client.toolResult).not.toHaveBeenCalled();
+    expect(handler(b)).not.toHaveBeenCalled();
+  });
+
+  it("a tab that saw the call answered says nothing when the lock frees", async () => {
+    const result = deferred<string>();
+    const { a, b } = await waiting(result.promise);
+    b.stream.push(at(2, ev("tool.completed", { callId: "c1", name: "open_page", isError: true })));
+    await leaves(a, result);
+    expect(b.client.toolResult).not.toHaveBeenCalled();
+    b.chat.disconnect();
+  });
+
+  it("a tab that leaves the conversation stops waiting for the lock", async () => {
+    const { b } = await waiting(new Promise(() => {}));
+    b.chat.disconnect();
+    await settle();
+    expect(locks().waiting("embed-assistant:wgt_1:run:run_1")).toBe(0);
+  });
+
+  it("the page that asked leaves the conversation while its tool runs: the other tabs wait for that tool", async () => {
+    const result = deferred<string>();
+    const a = await asking(() => result.promise);
+    const b = await follower(a.store);
+    a.stream.push(asked);
+    b.stream.push(asked);
+    a.chat.reset(); // a new chat in that tab: its run is left, its tool still runs
+    await settle();
+    expect(b.client.toolResult).not.toHaveBeenCalled();
+    result.resolve("A");
+    await vi.waitFor(() => expect(a.client.toolResult).toHaveBeenCalledOnce());
+    await settle();
+    expect(a.client.toolResult.mock.calls[0]).toEqual(["run_1", { callId: "c1", output: "A" }]);
+    expect(b.client.toolResult).not.toHaveBeenCalled();
+    b.chat.disconnect();
+  });
+
+  it("tabs writing at once never undo the mark of a call started (one record each): it is not run again", async () => {
+    const result = deferred<string>();
+    const a = await asking(() => result.promise);
+    const b = await follower(a.store);
+    // Tab b sees the browser's storage as it was before a's writes reached it (each tab has its copy; the last write wins).
+    const before = new Map(a.store);
+    const read = b.client.get;
+    b.client.get = (k: string, w?: string) => (w === "session" ? b.tab : before).get(k) ?? null;
+    a.stream.push(asked);
+    await vi.waitFor(() => expect(handler(a)).toHaveBeenCalledOnce());
+    b.stream.push(asked);
+    b.stream.push(at(2, ev("tool.started", { callId: "x1", name: "search_knowledge", title: "Search" })));
+    await settle();
+    b.client.get = read;
+    a.chat.disconnect();
+    locks().drop(LOCK); // closed while its tool runs
+    await vi.waitFor(() => expect(b.client.toolResult).toHaveBeenCalledOnce());
+    expect(handler(b)).not.toHaveBeenCalled();
+    expect(b.client.toolResult.mock.calls[0]).toEqual(["run_1", { callId: "c1", output: expect.stringContaining("unknown"), isError: true }]);
+    b.chat.disconnect();
+  });
+
+  it("what a run's events and calls leave in the browser expires (swept at the next load)", () => {
+    expect(tab(() => "A").client.sweep).toHaveBeenCalledWith("mark:", 3600_000);
+  });
+
+  it("storage \"session\": a duplicated tab (a copy of the first one's storage) does not run a call the first one started", async () => {
+    const result = deferred<string>();
+    const a = await asking(() => result.promise, { session: true });
+    const copy = new Map(a.tab); // duplicated before the call came
+    const b = await follower(a.store, [], { session: true, tab: copy });
+    a.stream.push(asked);
+    b.stream.push(asked);
+    await vi.waitFor(() => expect(handler(a)).toHaveBeenCalledOnce());
+    a.chat.disconnect();
+    locks().drop(LOCK);
+    await vi.waitFor(() => expect(b.client.toolResult).toHaveBeenCalledOnce());
+    expect(handler(b)).not.toHaveBeenCalled();
+    expect(a.store.get("mark:run_1:c1")).toMatch(/^a,/); // in local storage (opaque ids that expire), answered by b
+    b.chat.disconnect();
+  });
+
+  it("a page shown again from the back/forward cache while its own tool runs waits for it: one result, the real one", async () => {
+    const pageA = new EventTarget();
+    vi.stubGlobal("addEventListener", pageA.addEventListener.bind(pageA));
+    try {
+      const result = deferred<string>();
+      const a = await asking(() => result.promise);
+      a.stream.push(asked);
+      await vi.waitFor(() => expect(handler(a)).toHaveBeenCalledOnce());
+      pageA.dispatchEvent(new Event("pagehide"));
+      await settle();
+      a.client.listMessages.mockResolvedValueOnce({ items: [question, writing], nextCursor: null });
+      a.stream.events = [asked];
+      pageA.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
+      await vi.waitFor(() => expect(a.client.streamRun).toHaveBeenCalledTimes(2));
+      await settle();
+      expect(a.client.toolResult).not.toHaveBeenCalled();
+      result.resolve("A");
+      await vi.waitFor(() => expect(a.client.toolResult).toHaveBeenCalledOnce());
+      await settle();
+      expect(a.client.toolResult.mock.calls).toEqual([["run_1", { callId: "c1", output: "A" }]]);
+      expect(handler(a)).toHaveBeenCalledOnce();
+      a.chat.disconnect();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("a page whose tool result did not reach the server, shown again from the back/forward cache: the run is told the outcome is unknown", async () => {
+    const pageA = new EventTarget();
+    vi.stubGlobal("addEventListener", pageA.addEventListener.bind(pageA));
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const a = await asking(() => "A");
+      a.client.toolResult.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+      a.stream.push(asked);
+      await vi.waitFor(() => expect(a.client.toolResult).toHaveBeenCalledOnce());
+      await settle();
+      pageA.dispatchEvent(new Event("pagehide"));
+      await settle();
+      a.client.listMessages.mockResolvedValueOnce({ items: [question, writing], nextCursor: null });
+      a.stream.events = [asked];
+      pageA.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
+      await vi.waitFor(() => expect(a.client.toolResult).toHaveBeenCalledTimes(2));
+      expect(a.client.toolResult.mock.calls[1]).toEqual(["run_1", { callId: "c1", output: expect.stringContaining("unknown"), isError: true }]);
+      expect(handler(a)).toHaveBeenCalledOnce();
+      a.chat.disconnect();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("a page put in the back/forward cache while it waits for the run's lock leaves the queue: the next tab is not held up", async () => {
+    const a = await asking(() => new Promise(() => {}));
+    const pageB = new EventTarget();
+    vi.stubGlobal("addEventListener", pageB.addEventListener.bind(pageB));
+    try {
+      const b = await follower(a.store);
+      vi.unstubAllGlobals();
+      const c = await follower(a.store);
+      for (const t of [a, b, c]) t.stream.push(asked);
+      await vi.waitFor(() => expect(locks().waiting(LOCK)).toBe(2));
+      pageB.dispatchEvent(new Event("pagehide"));
+      await vi.waitFor(() => expect(locks().waiting(LOCK)).toBe(1));
+      a.chat.disconnect();
+      locks().drop(LOCK);
+      await vi.waitFor(() => expect(c.client.toolResult).toHaveBeenCalledOnce());
+      expect(b.client.toolResult).not.toHaveBeenCalled();
+      c.chat.disconnect();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("a page put away while its next question waits for the answer it followed leaves the lock queue too; the question goes on", async () => {
+    const result = deferred<string>();
+    const a = await asking(() => result.promise);
+    const pageB = new EventTarget();
+    vi.stubGlobal("addEventListener", pageB.addEventListener.bind(pageB));
+    try {
+      const b = await follower(a.store);
+      vi.unstubAllGlobals();
+      for (const t of [a, b]) t.stream.push(asked);
+      await vi.waitFor(() => expect(locks().waiting(LOCK)).toBe(1)); // b waits behind the page that asked
+      result.resolve("A");
+      await vi.waitFor(() => expect(a.client.toolResult).toHaveBeenCalledOnce());
+      const answered = [
+        at(2, ev("tool.completed", { callId: "c1", name: "open_page", isError: false })),
+        at(3, ev("message.started", { messageId: "msg_a" })),
+        at(4, ev("message.completed", { message: msg({ id: "msg_a", role: "assistant", content: TEXT }) })),
+      ];
+      for (const e of answered) [a, b].forEach((t) => t.stream.push(e));
+      // b asks next while the run still sends its follow-up questions: refused until it ends.
+      b.client.createRun.mockRejectedValueOnce(new ApiError(409, "conflict", "an answer is already being generated in this conversation"));
+      b.client.createRun.mockResolvedValueOnce({ run: { id: "run_2", conversationId: "conv_1", status: "running", createdAt: NOW }, userMessage: msg({ id: "msg_u2", role: "user", content: "Q2" }) });
+      void b.chat.send("Q2");
+      await vi.waitFor(() => expect(b.client.createRun).toHaveBeenCalledOnce());
+      expect(locks().waiting(LOCK)).toBe(1);
+      pageB.dispatchEvent(Object.assign(new Event("pagehide"), { persisted: true }));
+      await vi.waitFor(() => expect(locks().waiting(LOCK)).toBe(0));
+      pageB.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
+      for (const t of [a, b]) t.stream.push(at(5, ev("run.completed", { usage: null })));
+      b.stream.end();
+      await vi.waitFor(() => expect(b.client.createRun).toHaveBeenCalledTimes(2));
+      expect(b.client.cancelRun).not.toHaveBeenCalled();
+      expect(b.chat.running?.runId).toBe("run_2");
+      a.chat.disconnect();
+      b.chat.disconnect();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("a widget removed stops listening to the page (back/forward cache)", () => {
+    let listening = 0;
+    vi.stubGlobal("addEventListener", (_t: string, _f: unknown, o?: { signal?: AbortSignal }) => {
+      listening++;
+      o?.signal?.addEventListener("abort", () => listening--);
+    });
+    try {
+      const s = tab(() => "A");
+      expect(listening).toBe(2);
+      s.chat.destroy();
+      expect(listening).toBe(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("without Web Locks the other tabs never answer for that page (the server does, after its wait)", async () => {
+    useLocks(undefined);
+    try {
+      const a = await asking(() => new Promise(() => {}));
+      const b = await follower(a.store);
+      a.stream.push(asked);
+      b.stream.push(asked);
+      a.chat.disconnect();
+      await settle();
+      expect(handler(a)).toHaveBeenCalledOnce();
+      expect(handler(b)).not.toHaveBeenCalled();
+      expect(b.client.toolResult).not.toHaveBeenCalled();
+      b.chat.disconnect();
+    } finally {
+      useLocks(fakeLocks());
+    }
+  });
+
+  it("a browser that refuses the lock (site data blocked): the page that asked runs its tools, once each; the other tabs never answer", async () => {
+    const refuse: (() => void)[] = [];
+    useLocks({ request: () => new Promise((_, reject) => refuse.push(() => reject(new DOMException("The operation is insecure.", "SecurityError")))) });
+    try {
+      const a = await asking(() => "A");
+      const b = await follower(a.store);
+      for (const t of [a, b]) t.stream.push(asked);
+      await settle();
+      expect(a.client.toolResult).not.toHaveBeenCalled(); // waits for the answer about the lock
+      refuse.forEach((r) => r());
+      await vi.waitFor(() => expect(a.client.toolResult).toHaveBeenCalledOnce());
+      for (const t of [a, b]) t.stream.push(second);
+      await vi.waitFor(() => expect(a.client.toolResult).toHaveBeenCalledTimes(2));
+      await settle();
+      expect(a.client.toolResult.mock.calls).toEqual([
+        ["run_1", { callId: "c1", output: "A" }],
+        ["run_1", { callId: "c2", output: "A" }],
+      ]);
+      expect(handler(a)).toHaveBeenCalledTimes(2);
+      expect(handler(b)).not.toHaveBeenCalled();
+      expect(b.client.toolResult).not.toHaveBeenCalled();
+      a.chat.disconnect();
+      b.chat.disconnect();
+    } finally {
+      useLocks(fakeLocks());
+    }
+  });
+
+  it("the page that asked stops following while it waits for another tab's lock (put away, or left): it runs nothing", async () => {
+    const pageA = new EventTarget();
+    vi.stubGlobal("addEventListener", pageA.addEventListener.bind(pageA));
+    try {
+      const a = tab(() => "A");
+      vi.unstubAllGlobals();
+      const b = tab(() => new Promise(() => {}), a.store);
+      b.client.listMessages.mockResolvedValueOnce({ items: [question, writing], nextCursor: null });
+      await b.chat.load("conv_1");
+      await vi.waitFor(() => expect(b.client.streamRun).toHaveBeenCalled());
+      b.stream.push(asked);
+      await vi.waitFor(() => expect(handler(b)).toHaveBeenCalledOnce()); // the other tab holds the run's lock
+      a.stream.events = [asked];
+      void a.chat.send("Q");
+      await vi.waitFor(() => expect(locks().waiting(LOCK)).toBe(1));
+      pageA.dispatchEvent(Object.assign(new Event("pagehide"), { persisted: true }));
+      await vi.waitFor(() => expect(locks().waiting(LOCK)).toBe(0));
+      await settle();
+      expect(handler(a)).not.toHaveBeenCalled();
+      expect(a.client.toolResult).not.toHaveBeenCalled();
+      b.chat.disconnect();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("files the server does not take", () => {
+  const png = () => ({ blob: new Blob(["png"], { type: "image/png" }), name: "a.png", url: "blob:a", image: true });
+
+  it("the files go back to the tray with the reason; nothing is asked", async () => {
+    for (const [err, code, text] of [
+      [new ApiError(400, "file_empty", "empty"), "file_empty", T.fileEmpty],
+      [new ApiError(507, "storage_full", "full", 60), "storage_full", T.storageFull],
+      // Servers before 1.0.42 say it only in English.
+      [new ApiError(400, "bad_request", "the file could not be read (it may be damaged or password-protected)"), "file_unreadable", T.fileUnreadable],
+      [new ApiError(429, "rate_limited", "attachment storage for this site is full; try again later"), "storage_full", T.storageFull],
+      [new ApiError(400, "bad_request", "file larger than 10 MiB"), "file_too_large", T.fileTooLarge],
+    ] as const) {
+      const s = setup();
+      s.client.uploadAttachment.mockRejectedValueOnce(err);
+      const files = [png()];
+      await s.chat.send("Look", false, files);
+      expect(s.client.createRun).not.toHaveBeenCalled();
+      expect(s.chat.messages).toEqual([]);
+      expect(files[0]).toMatchObject({ error: text });
+      expect(s.view.filesBack).toHaveBeenCalledWith(files, "Look", false);
+      expect(events(s, "error")).toEqual([{ code, message: text }]);
+    }
+  });
+
+  it("a chat that takes no files says so (the attach button goes)", async () => {
+    const s = setup();
+    s.client.uploadAttachment.mockRejectedValueOnce(new ApiError(400, "files_unavailable", "no files"));
+    const files = [png()];
+    await s.chat.send("Look", false, files);
+    expect(s.view.filesBack).toHaveBeenCalledWith(files, "Look", true);
+  });
+
+  it("Retry after a failed answer asks again with the same files (uploaded once)", async () => {
+    const s = setup();
+    s.client.createRun.mockRejectedValueOnce(new ApiError(0, "network", "network error"));
+    await s.chat.send("Look", false, [png()]);
+    const failed = s.chat.messages[1]!;
+    expect(failed).toMatchObject({ status: "failed", retryText: "Look" });
+    s.chat.retry(failed);
+    await vi.waitFor(() => expect(s.chat.messages[1]!.status).toBe("complete"));
+    expect(s.client.uploadAttachment).toHaveBeenCalledOnce();
+    expect(s.client.createRun.mock.calls[1]![5]).toEqual(["att_a.png"]);
+    expect(s.chat.messages.filter((m) => m.role === "user")).toHaveLength(1);
+  });
+});
+
+describe("while an answer streams", () => {
+  it("a lost connection says so, and the line goes once it is back", async () => {
+    const s = setup();
+    s.client.streamRun.mockImplementationOnce(async (_id, onEvent, _signal, onConnection?: (lost: boolean) => void) => {
+      onEvent(ev("message.started", { messageId: "msg_a" }));
+      onConnection!(true);
+      expect(s.chat.messages[1]!.offline).toBe(true);
+      onConnection!(false);
+      for (const e of ANSWER.slice(2)) onEvent(e);
+    });
+    await s.chat.send("Q");
+    expect(s.view.announce).toHaveBeenCalledWith(T.reconnecting);
+    expect(s.chat.messages[1]).toMatchObject({ offline: false, status: "complete" });
+  });
+
+  it("an answer made of passages only (no summary) is marked", async () => {
+    for (const mode of ["quotes_budget", "quotes_fallback", "something_new"]) {
+      const done = { ...msg({ id: "msg_a", role: "assistant", content: TEXT }), mode } as Message;
+      const s = setup({ events: [ev("message.started", { messageId: "msg_a" }), ev("message.completed", { message: done }), ev("run.completed", { usage: null })] });
+      await s.chat.send("Q");
+      expect(s.chat.messages[1]!.quotes).toBe(mode !== "something_new");
+    }
+  });
+
+  it("a request for a person with no answer text: its notice only, no 'answer ready' read out", async () => {
+    const empty = msg({ id: "msg_a", role: "assistant", content: "" });
+    const s = setup({
+      events: [ev("message.started", { messageId: "msg_a" }), ev("handoff.requested", { message: "A person will answer here.", url: null }), ev("message.completed", { message: empty }), ev("run.completed", { usage: null })],
+    });
+    await s.chat.send("I want to talk to a person");
+    expect(s.chat.messages[1]).toMatchObject({ content: "", status: "complete", handoff: { message: "A person will answer here.", url: null } });
+    expect(s.view.announce).not.toHaveBeenCalledWith(expect.stringContaining(T.answerReady));
+    expect(s.chat.answering).toBe(false);
+  });
+
+  it("sends the language asked for when the page sets none", async () => {
+    const s = setup();
+    const chat = new ChatController({ client: s.client as unknown as Client, ctx: { emit: () => {}, options: { pageContext: false }, tools: new Map() } as unknown as ChatDeps["ctx"], env: { t: T }, ready: async () => {}, view: s.view, locale: () => "it-IT" }, {});
+    await chat.send("Q");
+    expect(s.client.createRun.mock.calls[0]![2]).toMatchObject({ locale: "it-IT" });
+  });
+
+  it("a question asked before the visitor is known goes into a new conversation when the kept one is someone else's", async () => {
+    const s = setup({ stored: "conv_1" });
+    s.client.createConversation.mockResolvedValueOnce(conv({ id: "conv_2" }));
+    // The session finds the kept state is another visitor's (see Client.own): the page forgets it.
+    s.client.canStart.mockImplementationOnce(async () => (s.chat.forget(), true));
+    await s.chat.send("Q");
+    expect(s.client.createRun.mock.calls.map((c) => c[0])).toEqual(["conv_2"]);
+  });
+});
+
+describe("a request for a person, across pages and reloads", () => {
+  it("is kept for the next pages while open, and forgotten once closed", async () => {
+    const s = setup();
+    await s.chat.human.request();
+    expect(JSON.parse(s.store.get("handoff")!)).toEqual({ c: "conv_1", t: expect.any(Number) });
+    s.conversation.push(cev("conversation.updated", { conversation: conv({ mode: "assistant", handoffRequestedAt: NOW, handoffEnded: "resolved" }) }));
+    expect(s.store.has("handoff")).toBe(false);
+  });
+
+  it("its notices come back after a reload, in place", async () => {
+    const s = setup();
+    await s.chat.send("Q1");
+    await s.chat.human.request();
+    s.conversation.push(cev("conversation.updated", { conversation: conv({ mode: "human", agentName: "Maria" }) }));
+    const again = setup();
+    for (const [k, v] of s.store) again.store.set(k, v);
+    again.client.listMessages.mockResolvedValueOnce({
+      items: [msg({ id: "msg_u", role: "user", content: "Q1" }), msg({ id: "msg_a", role: "assistant", content: TEXT }), msg({ id: "msg_h", role: "assistant", content: "Hi", author: { type: "human", name: "Maria" } })],
+      nextCursor: null,
+    });
+    again.client.getConversation.mockResolvedValueOnce(conv({ mode: "human", agentName: "Maria", handoffRequestedAt: NOW }));
+    await again.chat.load("conv_1");
+    expect(again.chat.messages.map((m) => [m.role, m.id, m.content, m.handoff?.message ?? null])).toEqual([
+      ["user", "msg_u", "Q1", null],
+      ["assistant", "msg_a", TEXT, null],
+      ["notice", null, "", "A person will answer here."],
+      ["notice", null, T.agentJoined.replace("{name}", "Maria"), null],
+      ["assistant", "msg_h", "Hi", null],
+    ]);
+  });
+
+  it("an assistant's own request keeps its box on the answer after a reload", async () => {
+    const answer = msg({ id: "msg_a", role: "assistant", content: TEXT });
+    const s = setup({
+      events: [ev("message.started", { messageId: "msg_a" }), ev("handoff.requested", { message: "Call us", url: "https://example.org/contact" }), ev("message.completed", { message: answer }), ev("run.completed", { usage: null })],
+    });
+    await s.chat.send("Q1");
+    expect(s.chat.human.pending).toBe(true);
+    const again = setup();
+    for (const [k, v] of s.store) again.store.set(k, v);
+    again.client.listMessages.mockResolvedValueOnce({ items: [msg({ id: "msg_u", role: "user", content: "Q1" }), answer], nextCursor: null });
+    await again.chat.load("conv_1");
+    expect(again.chat.messages[1]!.handoff).toEqual({ message: "Call us", url: "https://example.org/contact" });
+  });
+
+  it("is forgotten after a day without activity, or when its conversation cannot be followed (404, 403)", async () => {
+    const s = setup();
+    s.store.set("handoff", JSON.stringify({ c: "conv_1", t: Date.now() - HANDOFF_NOTE_MAX_MS - 1 }));
+    expect(s.chat.human.note()).toBeNull();
+    expect(s.store.has("handoff")).toBe(false);
+    s.store.set("handoff", JSON.stringify({ c: "conv_1", t: Date.now() - HANDOFF_NOTE_MAX_MS + 60_000 }));
+    expect(s.chat.human.note()).toMatchObject({ c: "conv_1" });
+    for (const [status, code] of [[404, "not_found"], [403, "forbidden"]] as const) {
+      const gone = setup();
+      gone.client.followConversation.mockRejectedValueOnce(new ApiError(status, code, "no"));
+      await gone.chat.human.request();
+      await vi.waitFor(() => expect(gone.store.has("handoff")).toBe(false));
+    }
+    // Not when the server refuses the page itself (its origin).
+    const kept = setup();
+    kept.client.followConversation.mockRejectedValueOnce(new ApiError(403, "origin_not_allowed", "no"));
+    await kept.chat.human.request();
+    await vi.waitFor(() => expect(kept.client.followConversation).toHaveBeenCalledOnce());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(kept.store.has("handoff")).toBe(true);
+  });
+
+  it("two tabs of one conversation keep each notice once; the long-wait line shows in one tab only", async () => {
+    vi.useFakeTimers();
+    try {
+      const items = [msg({ id: "msg_u", role: "user", content: "Q1" }), msg({ id: "msg_a", role: "assistant", content: TEXT })];
+      const a = setup();
+      await a.chat.send("Q1");
+      await a.chat.human.request();
+      const b = setup({ shared: a.store });
+      b.client.listMessages.mockResolvedValueOnce({ items, nextCursor: null });
+      b.client.getConversation.mockResolvedValueOnce(conv({ handoffRequestedAt: new Date().toISOString(), handoffEnded: null }));
+      await b.chat.load("conv_1");
+      await vi.advanceTimersByTimeAsync(121_000);
+      const waitLines = (s: ReturnType<typeof setup>) => s.chat.messages.filter((m) => m.content === T.handoffWaitLong).length;
+      expect(waitLines(a) + waitLines(b)).toBe(1);
+      for (const s of [a, b]) s.conversation.push(cev("conversation.updated", { conversation: conv({ mode: "human", agentName: "Maria" }) }));
+      // A reload in either tab: each notice once.
+      const c = setup({ shared: a.store });
+      c.client.listMessages.mockResolvedValueOnce({ items, nextCursor: null });
+      c.client.getConversation.mockResolvedValueOnce(conv({ mode: "human", agentName: "Maria", handoffRequestedAt: NOW }));
+      await c.chat.load("conv_1");
+      expect(c.chat.messages.filter((m) => m.role === "notice").map((m) => m.handoff?.message ?? m.content)).toEqual([
+        "A person will answer here.",
+        T.handoffWaitLong,
+        T.agentJoined.replace("{name}", "Maria"),
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("repeats are kept: asking twice, a person joining again after handing back; in their order after a reload", async () => {
+    const s = setup();
+    await s.chat.send("Q1");
+    await s.chat.human.request();
+    await s.chat.human.request();
+    const update = (id: number, c: Partial<Conversation>) => ({ ...cev("conversation.updated", { conversation: conv(c) }), id });
+    s.conversation.push(update(1, { mode: "human", agentName: "Maria" }));
+    s.conversation.push(update(2, { mode: "assistant", handoffRequestedAt: NOW, handoffEnded: "released" }));
+    s.conversation.push(update(3, { mode: "human", agentName: "Maria" }));
+    const again = setup({ shared: s.store });
+    again.client.listMessages.mockResolvedValueOnce({ items: [msg({ id: "msg_u", role: "user", content: "Q1" }), msg({ id: "msg_a", role: "assistant", content: TEXT })], nextCursor: null });
+    again.client.getConversation.mockResolvedValueOnce(conv({ mode: "human", agentName: "Maria", handoffRequestedAt: NOW }));
+    await again.chat.load("conv_1");
+    const joined = T.agentJoined.replace("{name}", "Maria");
+    expect(again.chat.messages.filter((m) => m.role === "notice").map((m) => m.handoff?.message ?? m.content)).toEqual([
+      "A person will answer here.",
+      "A person will answer here.",
+      joined,
+      T.handoffReleased,
+      joined,
+    ]);
+  });
+
+  it("a day without activity counts from the last message or change, not from bookkeeping", async () => {
+    vi.useFakeTimers();
+    try {
+      const s = setup();
+      await s.chat.send("Q1");
+      await s.chat.human.request();
+      const t = () => (JSON.parse(s.store.get("handoff")!) as { t: number }).t;
+      const asked = t();
+      await vi.advanceTimersByTimeAsync(HANDOFF_NOTE_MAX_MS - 60_000);
+      // Each page view saves the unread count and where the conversation's stream starts; the long-wait line was noted.
+      s.chat.human.keep({ u: 1 });
+      s.chat.human.keep({ e: "9" });
+      expect(t()).toBe(asked);
+      // A reply from the person: activity.
+      s.conversation.push(cev("message.created", { message: msg({ id: "msg_h", role: "assistant", content: "Hi", author: { type: "human", name: "Maria" } }) }));
+      expect(t()).toBe(Date.now());
+      await vi.advanceTimersByTimeAsync(HANDOFF_NOTE_MAX_MS - 1000);
+      s.chat.human.keep({ u: 2 });
+      expect(s.chat.human.note()).not.toBeNull();
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(s.chat.human.note()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("after a long wait, a line says the assistant can still help; once per request", async () => {
+    vi.useFakeTimers();
+    try {
+      const s = setup();
+      await s.chat.human.request();
+      await vi.advanceTimersByTimeAsync(119_000);
+      expect(s.chat.messages.some((m) => m.content === T.handoffWaitLong)).toBe(false);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(s.chat.messages.at(-1)).toMatchObject({ role: "notice", content: T.handoffWaitLong });
+      s.conversation.push(cev("conversation.updated", { conversation: conv({ mode: "assistant", handoffRequestedAt: NOW }) }));
+      await vi.advanceTimersByTimeAsync(300_000);
+      expect(s.chat.messages.filter((m) => m.content === T.handoffWaitLong)).toHaveLength(1);
+      // A person joins: no more waiting.
+      s.conversation.push(cev("conversation.updated", { conversation: conv({ mode: "human", agentName: "Maria" }) }));
+      expect(s.chat.human.pending).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

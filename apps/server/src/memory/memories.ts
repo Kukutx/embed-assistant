@@ -11,6 +11,7 @@ import { redactPii } from "../lib/pii.js";
 import { iso } from "../lib/time.js";
 import type { ToolDef } from "../models/types.js";
 import type { RunTool } from "../runs/tools.js";
+import { forModel, type ModelText } from "../runs/visitorText.js";
 
 /** Kept per user; the least recently confirmed are dropped beyond this. */
 export const MAX_MEMORIES = 50;
@@ -114,7 +115,7 @@ const forgetDef: ToolDef = {
 export function memorySession(
   sql: Sql,
   p: { tenantId: string; subjectId: string; conversationId: string; redact: boolean; rows: MemoryRow[] },
-): { facts: string[]; tools: RunTool[] } {
+): { facts: ModelText[]; tools: RunTool[] } {
   // The model refers to facts by number; ids stay server-side.
   const numbered = new Map<number, string>(p.rows.map((r, i) => [i + 1, r.id]));
   let next = p.rows.length + 1;
@@ -146,5 +147,6 @@ export function memorySession(
       return { content: "Deleted.", isError: false };
     },
   };
-  return { facts: p.rows.map((r) => r.content), tools: [remember, forget] };
+  // Masked here too: a fact may have been saved by an assistant that does not mask (memory is per user, not per assistant).
+  return { facts: p.rows.map((r) => forModel({ redact_pii: p.redact }, r.content)), tools: [remember, forget] };
 }

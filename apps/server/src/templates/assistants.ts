@@ -25,7 +25,7 @@ interface LocalText {
   blockedTopics?: string[];
   /** Shown when a guardrail refuses a question; the console's default when absent. */
   refusalMessage?: string;
-  /** The widget's default UI language, e.g. "it" for an Italian municipality; the visitor's browser when absent. */
+  /** The widget's default UI language, e.g. "it" for an Italian organization; the visitor's browser when absent. */
   widgetLocale?: string;
 }
 
@@ -321,10 +321,10 @@ export const TEMPLATES: TemplateDef[] = [
         teaser: "Looking for a service? Ask me.",
       },
       it: {
-        name: "Comune – servizi al cittadino",
-        description: "Aiuta cittadini e imprese a trovare servizi online, uffici, orari, tributi, segnalazioni ed eventi del Comune.",
-        fitsFor: "Comuni, unioni di comuni, enti locali",
-        greeting: "Sono l'assistente virtuale del Comune. Posso aiutarti a trovare servizi online, uffici, orari, scadenze ed eventi.",
+        name: "Servizi pubblici",
+        description: "Aiuta le persone a trovare servizi, requisiti, scadenze e orari, con un linguaggio semplice.",
+        fitsFor: "Pubbliche amministrazioni, enti, aziende di servizi pubblici, organizzazioni non profit",
+        greeting: "Ciao! Posso aiutarti a trovare servizi online, uffici, orari, scadenze ed eventi.",
         suggestions: [
           "Come rinnovo la carta d'identità elettronica?",
           "Come pago la TARI?",
@@ -333,15 +333,15 @@ export const TEMPLATES: TemplateDef[] = [
           "Quali eventi ci sono questo fine settimana?",
           "Come accedo ai servizi online con SPID o CIE?",
         ],
-        placeholder: "Scrivi la tua domanda, ad esempio «Come pago la TARI?»",
-        teaser: "Cerchi un servizio del Comune? Chiedi pure.",
-        handoffMessage: "Ho inoltrato la tua richiesta all'Ufficio Relazioni con il Pubblico (URP). Ti risponderemo il prima possibile negli orari di apertura.",
-        refusalMessage: "Mi dispiace, su questo argomento non posso aiutarti. Posso darti informazioni sui servizi, gli uffici e le attività del Comune.",
+        placeholder: "Chiedi informazioni su un servizio o una pratica",
+        teaser: "Cerchi un servizio? Chiedi pure.",
+        handoffMessage: "Ho inoltrato la tua richiesta all'ufficio competente. Ti risponderemo il prima possibile negli orari di apertura.",
+        refusalMessage: "Mi dispiace, su questo argomento non posso aiutarti. Posso darti informazioni sui servizi, gli uffici e le attività dell'ente.",
         blockedTopics: ["opinioni politiche o elettorali", "consulenza legale o fiscale personalizzata", "diagnosi o consigli medici"],
         widgetLocale: "it",
-        // In Italian: the municipality's staff edit them.
+        // In Italian: the staff who run it edit them.
         instructions:
-          "Sei l'assistente virtuale del Comune. Aiuti cittadini, imprese e visitatori a trovare informazioni su servizi online, uffici e orari, " +
+          "Sei l'assistente virtuale dell'ente. Aiuti cittadini, imprese e visitatori a trovare informazioni su servizi online, uffici e orari, " +
           "documenti (carta d'identità, certificati, residenza), tributi (IMU, TARI) e pagamenti pagoPA, segnalazioni, appuntamenti, bandi, eventi e notizie. " +
           "Usa un linguaggio semplice e dai del tu. Rispondi direttamente, senza salutare a ogni messaggio: prima la risposta, poi i dettagli utili. " +
           "Per ogni servizio indica, se le fonti lo riportano: a chi è rivolto, cosa serve, come si richiede (online o allo sportello), costi, scadenze " +
@@ -432,6 +432,51 @@ export function templateFor(def: TemplateDef, locale: Locale = "en"): ListedTemp
     },
     widget: { teaser: t.teaser, ...def.widget, ...(t.widgetLocale ? { defaultLocale: t.widgetLocale } : {}) },
   };
+}
+
+const LOCALES: Locale[] = ["en", "it", "zh"];
+
+type TemplateTextKey = "handoff" | "guardrailRefusal";
+
+/** Template texts of earlier releases: assistants may have stored them, so they still count as the template's text. */
+const EARLIER_TEXTS: Partial<Record<string, Partial<Record<TemplateTextKey, string[]>>>> = {
+  // 1.0.28–1.0.40
+  "customer-support": { handoff: ["Ho passato la conversazione al servizio clienti. Ti risponderemo il prima possibile."] },
+  "it-helpdesk": { handoff: ["Ho passato la richiesta al team IT. Ti risponderanno il prima possibile."] },
+  "hr-policies": { handoff: ["Ho passato la richiesta all'ufficio del personale. Ti risponderanno il prima possibile."] },
+  "public-services": {
+    handoff: ["Ho inoltrato la tua richiesta all'Ufficio Relazioni con il Pubblico (URP). Ti risponderemo il prima possibile negli orari di apertura."],
+    guardrailRefusal: ["Mi dispiace, su questo argomento non posso aiutarti. Posso darti informazioni sui servizi, gli uffici e le attività del Comune."],
+  },
+};
+
+export interface TemplateTextGroup {
+  key: TemplateTextKey;
+  /** The template's own text per console language; a missing one is the built-in default. */
+  own: Partial<Record<Locale, string>>;
+  /** Its wordings in earlier releases. */
+  earlier: string[];
+}
+
+/**
+ * The templates' own handoff and refusal texts, each with its versions per console language and its
+ * earlier wordings, so visitors get theirs whatever language was stored. `defaults`: the texts the
+ * templates show when they have none of their own (the built-in default, in other words).
+ */
+export function templateTexts(): { groups: TemplateTextGroup[]; defaults: Record<TemplateTextKey, string[]> } {
+  const groups: TemplateTextGroup[] = [];
+  for (const d of TEMPLATES) {
+    for (const [key, field] of [["handoff", "handoffMessage"], ["guardrailRefusal", "refusalMessage"]] as const) {
+      const own: Partial<Record<Locale, string>> = {};
+      for (const l of LOCALES) {
+        const text = d.text[l][field];
+        if (text) own[l] = text;
+      }
+      const earlier = EARLIER_TEXTS[d.id]?.[key] ?? [];
+      if (Object.keys(own).length || earlier.length) groups.push({ key, own, earlier });
+    }
+  }
+  return { groups, defaults: { handoff: Object.values(HANDOFF), guardrailRefusal: [] } };
 }
 
 export function listTemplates(locale: Locale = "en"): ListedTemplate[] {

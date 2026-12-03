@@ -4,6 +4,10 @@ import { ModelError, isRetryableStatus } from "./types.js";
 export interface Reranker {
   readonly id: string;
   readonly model: string;
+  /** API address (where the texts go). */
+  readonly baseUrl?: string | undefined;
+  /** The operator's say on data privacy: true = may get a private assistant's data, false = counts as outside (models/location.ts). */
+  readonly privateOverride?: boolean | undefined;
   /** Indices of `documents`, most relevant first (at most `topN`). */
   rerank(query: string, documents: string[], topN: number, signal?: AbortSignal): Promise<number[]>;
 }
@@ -16,9 +20,13 @@ export interface Reranker {
 export class HttpReranker implements Reranker {
   readonly id: string;
   readonly model: string;
-  constructor(private readonly o: { id: string; baseUrl: string; model: string; apiKey?: string | undefined }) {
+  readonly baseUrl: string;
+  readonly privateOverride: boolean | undefined;
+  constructor(private readonly o: { id: string; baseUrl: string; model: string; apiKey?: string | undefined; privateOverride?: boolean | undefined }) {
     this.id = o.id;
     this.model = o.model;
+    this.baseUrl = o.baseUrl;
+    this.privateOverride = o.privateOverride;
   }
 
   async rerank(query: string, documents: string[], topN: number, signal?: AbortSignal): Promise<number[]> {

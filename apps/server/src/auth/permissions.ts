@@ -19,7 +19,7 @@ export interface Actor {
 }
 
 const SECURITY = new Set(["keys", "settings", "users", "sso", "audit-log"]);
-const ANALYTICS = new Set(["insights", "usage", "overview"]);
+const ANALYTICS = new Set(["insights", "usage", "overview", "capacity"]);
 const ANY = new Set(["me", "logout"]);
 
 /**
@@ -33,6 +33,8 @@ export function routePermission(method: string, path: string): Permission | null
   const read = method.toUpperCase() === "GET";
   if (ANY.has(first)) return null;
   if (SECURITY.has(first)) return "security:manage";
+  // Starting a topic analysis spends model tokens; it finds articles to write, like knowledge work.
+  if (first === "insights" && segs[1] === "topics" && !read) return "knowledge:write";
   if (ANALYTICS.has(first)) return "analytics:read";
   if (first === "conversations") {
     if (segs[1] === "export") return "conversations:export";

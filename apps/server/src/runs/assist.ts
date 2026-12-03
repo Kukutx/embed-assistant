@@ -4,11 +4,20 @@ import { queryTokens } from "../knowledge/tokenize.js";
 import { languageName, type Language } from "../i18n/messages.js";
 
 /**
- * Alias used for cheap auxiliary calls: `fast` when a language model serves it, otherwise the
- * assistant's own alias (say a tenant connected only a `standard` model in the console).
+ * Alias for a helper call (query rewrite, safety check, follow-ups, summaries, judging): `helper`
+ * when a language model serves it and it keeps data at least as close as the assistant's alias;
+ * otherwise the assistant's own alias. Without a language model there, the helper is skipped.
  */
-export function auxAlias(models: ModelRegistry, fallback: string): string {
-  return models.hasLanguageModel("fast") ? "fast" : fallback;
+export function auxAlias(models: ModelRegistry, alias: string, helper = "fast"): string {
+  return models.hasLanguageModel(helper) && models.atLeastAsPrivate(helper, alias) ? helper : alias;
+}
+
+/**
+ * The models for helper calls on `aux` for `alias`'s assistants: every call keeps within the data limit
+ * of `alias`, also when the models of `aux` change after it was chosen (its own alias keeps its own rule).
+ */
+export function helperModels(models: ModelRegistry, alias: string, aux: string): ModelRegistry {
+  return aux === alias ? models : models.callsWithin(models.dataLimit(alias));
 }
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);

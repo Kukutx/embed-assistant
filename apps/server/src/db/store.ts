@@ -19,6 +19,7 @@ import type {
   WidgetInput,
 } from "@embed-assistant/protocol";
 import { AnswerStyle, DEFAULT_GUARDRAILS, DEFAULT_STYLE, GuardrailConfig } from "@embed-assistant/protocol";
+import { storedText } from "../i18n/messages.js";
 import { iso, isoOrNull } from "../lib/time.js";
 import { newId } from "../lib/ids.js";
 import type { Sql } from "./pool.js";
@@ -60,10 +61,13 @@ export interface AssistantRow {
   updated_at: Date;
 }
 
-/** Guardrail settings with defaults filled in (older rows store `{}`). */
+/** Answer style with defaults filled in (older rows store `{}`; an invalid time zone becomes null). */
 export function styleOf(r: Pick<AssistantRow, "style">): AnswerStyle {
   const parsed = AnswerStyle.safeParse(r.style ?? {});
-  return parsed.success ? parsed.data : { ...DEFAULT_STYLE };
+  if (parsed.success) return parsed.data;
+  // A time zone no longer accepted (a UTC offset saved before 1.0.42): the rest of the style still applies.
+  const rest = AnswerStyle.safeParse({ ...r.style, timeZone: null });
+  return rest.success ? rest.data : { ...DEFAULT_STYLE };
 }
 
 export function guardrailsOf(r: Pick<AssistantRow, "guardrails">): GuardrailConfig {
@@ -82,6 +86,9 @@ export interface WidgetRow {
   features: Omit<Widget["features"], "voice" | "attachments" | "helpCenter"> & { voice?: boolean; attachments?: boolean; helpCenter?: boolean };
   daily_token_budget: number | null;
   identity_secret: string;
+  access: Widget["access"];
+  sign_in_url: string | null;
+  sign_in_message: string | null;
   created_at: Date;
   updated_at: Date;
 }
@@ -97,9 +104,15 @@ export interface ConversationRow {
   handoff_at: Date | null;
   handoff_reason?: string | null;
   handoff_resolved_at?: Date | null;
+  handoff_released_at?: Date | null;
   mode: "assistant" | "human";
   assignee_id: string | null;
+  /** The API key that took it over (1.0.42; null for console users and older take-overs). */
+  assignee_key_id?: string | null;
+  /** assigned_at of the take-over that stored assignee_key_id (see inbox.ts assigneeKeyId). */
+  assignee_key_at?: Date | null;
   assignee_name: string | null;
+  assigned_at?: Date | null;
   created_at: Date;
   updated_at: Date;
 }
@@ -117,8 +130,15 @@ export interface MessageRow {
   tool_calls: { name: string; isError: boolean }[];
   author_name: string | null;
   attachments: Attachment[];
+  /** The run that writes the answer (1.0.42; null on older rows and on replies by a person). */
+  run_id?: string | null;
+  /** Why the answer is made of quotes only (1.0.42); null for a normal answer. */
+  answer_mode?: AnswerMode | null;
   created_at: Date;
 }
+
+/** Why an answer is made of quotes from the sources only. */
+export type AnswerMode = NonNullable<Message["mode"]>;
 
 export interface RunRow {
   id: string;
@@ -172,7 +192,7 @@ export const toAssistant = (r: AssistantRow): Assistant => ({
   groundedOnly: r.grounded_only,
   actionIds: r.action_ids,
   mcpServerIds: r.mcp_server_ids,
-  handoff: r.handoff,
+  handoff: { ...r.handoff, agentName: r.handoff.agentName ?? null },
   followUps: r.follow_ups,
   queryRewrite: r.query_rewrite,
   agenticSearch: r.agentic_search,
@@ -196,14 +216,32 @@ export const toWidget = (r: WidgetRow): Widget => ({
   defaultLocale: r.default_locale,
   features: { ...r.features, voice: r.features.voice ?? false, attachments: r.features.attachments ?? false, helpCenter: r.features.helpCenter ?? false },
   dailyTokenBudget: r.daily_token_budget,
+  access: r.access,
+  signInUrl: r.sign_in_url,
+  signInMessage: r.sign_in_message,
   createdAt: iso(r.created_at),
   updatedAt: iso(r.updated_at),
 });
+
+/** How the latest request for a person ended, while the assistant answers: closed, or handed back by the team. */
+export function handoffEnded(r: Pick<ConversationRow, "mode" | "handoff_at" | "handoff_resolved_at" | "handoff_released_at">): "resolved" | "released" | null {
+  if (r.mode === "human" || !r.handoff_at) return null;
+  if (r.handoff_resolved_at) return "resolved";
+  // Only a hand-back after the request counts (older releases do not clear it on a new request).
+  return r.handoff_released_at && r.handoff_released_at >= r.handoff_at ? "released" : null;
+}
+
+/** Since when a request for a person has waited in the inbox: the last hand-back after it, else the request; null when not waiting. */
+export function waitingSince(r: Pick<ConversationRow, "mode" | "handoff_at" | "handoff_resolved_at" | "handoff_released_at">): Date | null {
+  if (r.mode === "human" || !r.handoff_at || r.handoff_resolved_at) return null;
+  return r.handoff_released_at && r.handoff_released_at >= r.handoff_at ? r.handoff_released_at : r.handoff_at;
+}
 
 export const toConversation = (r: ConversationRow): Conversation => ({
   id: r.id,
   title: r.title,
   handoffRequestedAt: isoOrNull(r.handoff_at),
+  handoffEnded: handoffEnded(r),
   mode: r.mode ?? "assistant",
   agentName: r.mode === "human" ? (r.assignee_name ?? null) : null,
   createdAt: iso(r.created_at),
@@ -220,6 +258,8 @@ export const toMessage = (r: MessageRow): Message => ({
   feedback: r.feedback,
   ...(r.role === "assistant" ? { suggestions: r.suggestions ?? [], author: r.author_name ? { type: "human" as const, name: r.author_name } : null } : {}),
   ...(r.role === "user" && r.attachments?.length ? { attachments: r.attachments } : {}),
+  ...(r.role === "assistant" && r.answer_mode ? { mode: r.answer_mode } : {}),
+  ...(r.role === "assistant" && r.run_id ? { runId: r.run_id } : {}),
   createdAt: iso(r.created_at),
 });
 
@@ -322,7 +362,16 @@ async function recordVersion(sql: Tx, r: AssistantRow, meta: ChangeMeta): Promis
     ON CONFLICT DO NOTHING`;
 }
 
-export async function createAssistant(sql: Tx, tenantId: string, input: AssistantInput, meta: ChangeMeta = {}): Promise<AssistantRow> {
+/** Built-in and template texts are stored in English: each visitor gets theirs (see localizedDefault). */
+const storedHandoff = <H extends { message: string }>(h: H): H => ({ ...h, message: storedText(h.message, "handoff") });
+const storedGuardrails = (g: GuardrailConfig): GuardrailConfig => ({
+  ...g,
+  refusalMessage: storedText(g.refusalMessage, "guardrailRefusal"),
+  supportMessage: storedText(g.supportMessage, "guardrailSupport"),
+});
+
+export async function createAssistant(sql: Tx, tenantId: string, given: AssistantInput, meta: ChangeMeta = {}): Promise<AssistantRow> {
+  const input = { ...given, handoff: storedHandoff(given.handoff), guardrails: storedGuardrails(given.guardrails) };
   const id = newId("ast");
   const rows = await sql<AssistantRow[]>`
     INSERT INTO assistants (id, tenant_id, name, instructions, model_alias, greeting, suggestions,
@@ -362,13 +411,16 @@ export async function updateAssistant(
     groundedOnly: patch.groundedOnly ?? current.grounded_only,
     actionIds: patch.actionIds ?? current.action_ids,
     mcpServerIds: patch.mcpServerIds ?? current.mcp_server_ids,
-    handoff: patch.handoff ?? current.handoff,
+    // A handoff without agentName (older clients) keeps the current one.
+    handoff: patch.handoff
+      ? storedHandoff({ ...patch.handoff, agentName: patch.handoff.agentName !== undefined ? patch.handoff.agentName : (current.handoff.agentName ?? null) })
+      : current.handoff,
     followUps: patch.followUps ?? current.follow_ups,
     queryRewrite: patch.queryRewrite ?? current.query_rewrite,
     agenticSearch: patch.agenticSearch ?? current.agentic_search,
     clientTools: patch.clientTools ?? current.client_tools,
     redactPii: patch.redactPii ?? current.redact_pii,
-    guardrails: patch.guardrails ?? guardrailsOf(current),
+    guardrails: patch.guardrails ? storedGuardrails(patch.guardrails) : guardrailsOf(current),
     memory: patch.memory ?? current.memory,
     playbookIds: patch.playbookIds ?? current.playbook_ids,
     style: patch.style ?? styleOf(current),
@@ -388,6 +440,25 @@ export async function updateAssistant(
     RETURNING *`;
   if (rows[0]) await recordVersion(sql, rows[0], meta);
   return rows[0] ?? null;
+}
+
+/** Run `fn` in a transaction: the caller's, or a new one. */
+export const inTransaction = <T>(sql: Tx, fn: (tx: Tx) => Promise<T>): Promise<T> =>
+  "savepoint" in sql ? fn(sql) : ((sql as Sql).begin((tx) => fn(tx)) as Promise<T>);
+
+/** Assistant fields that list sources, actions, MCP servers or playbooks. */
+export type AssistantLinks = "source_ids" | "action_ids" | "mcp_server_ids" | "playbook_ids";
+
+/**
+ * Take a deleted item off the assistants that use it, each change saved as a new version (who
+ * deleted it, and a note), in the caller's transaction.
+ */
+export async function detachFromAssistants(sql: Tx, tenantId: string, field: AssistantLinks, id: string, meta: ChangeMeta): Promise<void> {
+  const rows = await sql<AssistantRow[]>`
+    UPDATE assistants SET ${sql(field)} = array_remove(${sql(field)}, ${id}), version = version + 1, updated_at = now()
+    WHERE tenant_id = ${tenantId} AND ${id} = ANY(${sql(field)})
+    RETURNING *`;
+  for (const r of rows) await recordVersion(sql, r, meta);
 }
 
 export async function deleteAssistant(sql: Tx, tenantId: string, id: string): Promise<boolean> {
@@ -425,10 +496,10 @@ export async function createWidget(
   const id = newId("wgt");
   const rows = await sql<WidgetRow[]>`
     INSERT INTO widgets (id, tenant_id, assistant_id, name, allowed_origins, theme, default_locale,
-                         features, daily_token_budget, identity_secret)
+                         features, daily_token_budget, identity_secret, access, sign_in_url, sign_in_message)
     VALUES (${id}, ${tenantId}, ${input.assistantId}, ${input.name}, ${input.allowedOrigins},
             ${sql.json(input.theme)}, ${input.defaultLocale}, ${sql.json(input.features)},
-            ${input.dailyTokenBudget}, ${encryptedSecret})
+            ${input.dailyTokenBudget}, ${encryptedSecret}, ${input.access}, ${input.signInUrl}, ${input.signInMessage})
     RETURNING *`;
   return rows[0]!;
 }
@@ -450,6 +521,9 @@ export async function updateWidget(
       default_locale = ${patch.defaultLocale !== undefined ? patch.defaultLocale : c.default_locale},
       features = ${sql.json(patch.features ?? c.features)},
       daily_token_budget = ${patch.dailyTokenBudget !== undefined ? patch.dailyTokenBudget : c.daily_token_budget},
+      access = ${patch.access ?? c.access},
+      sign_in_url = ${patch.signInUrl !== undefined ? patch.signInUrl : c.sign_in_url},
+      sign_in_message = ${patch.signInMessage !== undefined ? patch.signInMessage : c.sign_in_message},
       updated_at = now()
     WHERE tenant_id = ${tenantId} AND id = ${id}
     RETURNING *`;
@@ -549,12 +623,12 @@ export async function getMessage(sql: Tx, tenantId: string, id: string): Promise
 
 export async function insertMessage(
   sql: Tx,
-  m: { tenantId: string; conversationId: string; role: "user" | "assistant"; content: string; status: Message["status"]; authorName?: string | null },
+  m: { tenantId: string; conversationId: string; role: "user" | "assistant"; content: string; status: Message["status"]; authorName?: string | null; runId?: string },
 ): Promise<MessageRow> {
   const id = newId("msg");
   const rows = await sql<MessageRow[]>`
-    INSERT INTO messages (id, tenant_id, conversation_id, role, content, status, author_name)
-    VALUES (${id}, ${m.tenantId}, ${m.conversationId}, ${m.role}, ${m.content}, ${m.status}, ${m.authorName ?? null})
+    INSERT INTO messages (id, tenant_id, conversation_id, role, content, status, author_name, run_id)
+    VALUES (${id}, ${m.tenantId}, ${m.conversationId}, ${m.role}, ${m.content}, ${m.status}, ${m.authorName ?? null}, ${m.runId ?? null})
     RETURNING *`;
   return rows[0]!;
 }
@@ -566,9 +640,10 @@ export async function finishMessage(
   content: string,
   citations: Citation[],
   status: Message["status"],
+  mode: AnswerMode | null = null,
 ): Promise<MessageRow> {
   const rows = await sql<MessageRow[]>`
-    UPDATE messages SET content = ${content}, citations = ${sql.json(citations as never)}, status = ${status}
+    UPDATE messages SET content = ${content}, citations = ${sql.json(citations as never)}, status = ${status}, answer_mode = ${mode}
     WHERE tenant_id = ${tenantId} AND id = ${id}
     RETURNING *`;
   return rows[0]!;
@@ -606,6 +681,8 @@ export const toAdminConversation = (r: ConversationRow & { message_count?: strin
   handoffRequestedAt: isoOrNull(r.handoff_at),
   handoffReason: r.handoff_reason ?? null,
   handoffResolvedAt: isoOrNull(r.handoff_resolved_at ?? null),
+  handoffReleasedAt: isoOrNull(r.handoff_released_at ?? null),
+  waitingSince: isoOrNull(waitingSince(r)),
   mode: r.mode,
   assignee: r.mode === "human" ? { id: r.assignee_id, name: r.assignee_name ?? "" } : null,
   createdAt: iso(r.created_at),
@@ -617,20 +694,27 @@ export async function adminListConversations(
   tenantId: string,
   limit: number,
   before: string | null,
-  filter: { handoff?: "waiting" | "active" | "resolved" | "any" | undefined; assigneeId?: string | undefined } = {},
+  filter: { handoff?: "waiting" | "active" | "resolved" | "any" | undefined; assigneeId?: string | undefined; sort?: "recent" | "waiting_oldest" | undefined } = {},
 ): Promise<AdminConversation[]> {
   const h = filter.handoff;
+  // Longest waiting first: from the last hand-back after the request, else the request (see waitingSince).
+  const waitingOldest = filter.sort === "waiting_oldest";
+  const page = !before
+    ? sql``
+    : waitingOldest
+      ? sql`AND (GREATEST(c.handoff_at, c.handoff_released_at), c.id) > (SELECT GREATEST(handoff_at, handoff_released_at), id FROM conversations WHERE tenant_id = ${tenantId} AND id = ${before})`
+      : sql`AND (c.updated_at, c.id) < (SELECT updated_at, id FROM conversations WHERE id = ${before})`;
   const rows = await sql<(ConversationRow & { message_count: string })[]>`
     SELECT c.*, (SELECT count(*) FROM messages m WHERE m.conversation_id = c.id) AS message_count
     FROM conversations c
     WHERE c.tenant_id = ${tenantId}
-      ${before ? sql`AND (c.updated_at, c.id) < (SELECT updated_at, id FROM conversations WHERE id = ${before})` : sql``}
+      ${page}
       ${h === "any" ? sql`AND c.handoff_at IS NOT NULL` : sql``}
       ${h === "waiting" ? sql`AND c.handoff_at IS NOT NULL AND c.handoff_resolved_at IS NULL AND c.mode = 'assistant'` : sql``}
       ${h === "active" ? sql`AND c.mode = 'human'` : sql``}
       ${h === "resolved" ? sql`AND c.handoff_resolved_at IS NOT NULL AND c.mode = 'assistant'` : sql``}
-      ${filter.assigneeId ? sql`AND c.assignee_id = ${filter.assigneeId}` : sql``}
-    ORDER BY c.updated_at DESC, c.id DESC
+      ${filter.assigneeId ? sql`AND (c.assignee_id = ${filter.assigneeId} OR (c.assignee_key_id = ${filter.assigneeId} AND c.assignee_key_at = c.assigned_at))` : sql``}
+    ${waitingOldest ? sql`ORDER BY GREATEST(c.handoff_at, c.handoff_released_at), c.id` : sql`ORDER BY c.updated_at DESC, c.id DESC`}
     LIMIT ${limit}`;
   return rows.map(toAdminConversation);
 }
@@ -746,9 +830,13 @@ export async function dueSources(sql: Sql, limit = 50): Promise<{ id: string; te
     LIMIT ${limit}`;
 }
 
-export async function deleteSource(sql: Tx, tenantId: string, id: string): Promise<boolean> {
-  const rows = await sql`DELETE FROM knowledge_sources WHERE tenant_id = ${tenantId} AND id = ${id} RETURNING id`;
-  return rows.length > 0;
+/** Deletes it and takes it off the assistants that use it (a new version of each, by `by`). */
+export async function deleteSource(sql: Tx, tenantId: string, id: string, by: string | null = null): Promise<boolean> {
+  return inTransaction(sql, async (tx) => {
+    const [gone] = await tx<{ name: string }[]>`DELETE FROM knowledge_sources WHERE tenant_id = ${tenantId} AND id = ${id} RETURNING name`;
+    if (gone) await detachFromAssistants(tx, tenantId, "source_ids", id, { by, note: `Removed with the deleted source "${gone.name}"` });
+    return !!gone;
+  });
 }
 
 export async function setSourceStatus(

@@ -30,7 +30,7 @@ the setting. All embed attributes: [README](../README.md#embed-it).
 | Preset | Look |
 |---|---|
 | `default` | Neutral, rounded cards, the panel radius set in the console. |
-| `institutional` | Public administration (Bootstrap Italia): header in the brand colour, 4px radii, suggestions as list rows, answers in a box with a coloured rule, feedback as text buttons, author and time over messages, headings on the start screen, Titillium Web when the site loads it. Reads the brand colour from the site unless an accent is given, and darkens it if white text on it would not reach 4.5:1. z-index 1035. |
+| `institutional` | Public administration (Bootstrap Italia): header in the brand colour, 4px radii, suggestions as list rows, answers in a box with a coloured rule, feedback as text buttons, author and time under the visitor's messages ("You · 11:39"), headings on the start screen, Titillium Web when the site loads it, else the system font. Reads the brand colour from the site unless an accent is given, and darkens it if white text on it would not reach 4.5:1. z-index 1035. |
 | `minimal` | Small radii, light shadows, lighter type. |
 | `rounded` | Large radii, soft shadow, the visitor's messages in the brand colour. |
 
@@ -73,8 +73,10 @@ Order of precedence:
 3. the colour saved in the console;
 4. the default blue.
 
-Text on the accent is black or white, whichever has the higher contrast. With `accessibleAccent` (institutional) an
-accent on which neither reaches 4.5:1, such as `#3a8a3f`, is darkened just enough. Links use the accent, darkened
+Text on the accent is near-black or white, whichever has the higher contrast; on the mid tones where neither reaches
+4.5:1, such as `#3a8a3f`, it is pure black, which always does. With `accessibleAccent` (institutional) such an accent
+is darkened just enough for white text instead. The console's widget form warns when white text on the accent stays
+below 4.5:1, or when the accent has less than 3:1 against the dark theme's background (outlines, highlights). Links use the accent, darkened
 or lightened until they reach 4.5:1 on every background they are drawn on (the panel and the box of answers, in
 light and dark mode).
 
@@ -99,7 +101,7 @@ console settings:
 | Group | Tokens |
 |---|---|
 | Colour | `--ea-accent`, `--ea-accent-text`, `--ea-accent-link`, `--ea-focus`, `--ea-focus-halo`, `--ea-composer-focus` (border of the text box while it has focus; default `--ea-focus`), `--ea-bg`, `--ea-fg`, `--ea-muted`, `--ea-faint`, `--ea-border`, `--ea-surface`, `--ea-surface-2`, `--ea-code-bg`, `--ea-danger`, `--ea-shadow` |
-| Type | `--ea-font`, `--ea-font-mono`, `--ea-font-size`, `--ea-line-height`, `--ea-title-size`, `--ea-title-weight`, `--ea-heading-size`, `--ea-heading-weight`, `--ea-heading-color`, `--ea-label-color`, `--ea-label-weight` |
+| Type | `--ea-font`, `--ea-font-mono`, `--ea-font-size` (on touch screens and phones the text fields use at least 16px, so the page does not zoom in), `--ea-line-height`, `--ea-title-size`, `--ea-title-weight`, `--ea-heading-size`, `--ea-heading-weight`, `--ea-heading-color`, `--ea-label-color`, `--ea-label-weight` |
 | Shape | `--ea-radius` (all other radii derive from it: `--ea-radius-sm`, `--ea-radius-md`, `--ea-radius-bubble`, `--ea-radius-input`), `--ea-radius-control`, `--ea-radius-pill`, `--ea-avatar-radius` (header icon on the solid header; round by default) |
 | Layout | `--ea-width`, `--ea-max-height`, `--ea-offset-x`, `--ea-offset-y`, `--ea-z-index`, `--ea-launcher-size`, `--ea-gap` |
 | Header | `--ea-header-bg`, `--ea-header-fg`, `--ea-header-border`, `--ea-header-button`, `--ea-header-button-hover` |
@@ -125,7 +127,7 @@ style them with its own CSS selectors, e.g. `[data-embed-assistant][data-ea-head
 | `data-ea-suggestions` | `cards` (default), `list` (rows with a divider) | |
 | `data-ea-messages` | `bubble` (default), `boxed` (answers in a box with a coloured rule) | |
 | `data-ea-feedback` | `icons` (default), `text` (text buttons) | `feedbackStyle` |
-| `data-ea-meta` | `none` (default), `name-time` (author and time over each message) | `messageMeta` |
+| `data-ea-meta` | `none` (default: the time under the visitor's messages), `name-time` ("You · 11:39"). In both, every message has a muted line under it: "Name · AI · 11:39" under the assistant's answers, "● Marco · 11:39" under replies by people on the team | `messageMeta` |
 | `data-ea-sections` | `false` (default), `true` (headings on the start screen) | `sections` |
 
 The host element also carries `lang` (the language of the button and the hint) and `data-embed-assistant`.
@@ -141,6 +143,7 @@ Saved per widget (console, or `theme` in the admin API). Empty or absent means t
 | `subtitle` | A line under the title in the header (up to 80 characters). |
 | `intro` | A paragraph under the greeting (up to 300 characters). |
 | `suggestionsTitle`, `linksTitle` | Headings over the suggested questions and the links, instead of the built-in "Domande frequenti" / "Servizi online" (up to 60 characters). |
+| `icon`, `iconUrl` | Icon of the button and the header: `chat` (default), `help`, `support`, `sparkle`, or `brand` for the organization's logo from the console look, served by the assistant server ([api.md](api.md#widget-icon)); `iconUrl`, a square image at an `https://` address. An image that cannot be loaded shows the built-in icon. |
 | `links[].icon` | Icon of a link: `link` (default), `doc`, `calendar`, `user`, `alert`, `phone`, `mail`, `pin`. |
 | `privacyUrl` | The privacy notice, linked in the footer. Not the same as `notice` / `noticeUrl`, which is an announcement. |
 | `feedbackStyle`, `messageMeta`, `sections` | Layout variants (above). |
@@ -150,7 +153,7 @@ Saved per widget (console, or `theme` in the admin API). Empty or absent means t
 
 The widget never downloads fonts (no third-party requests, no GDPR question). `--ea-font` lists the families
 to use; a family is used when the site has loaded it (for example Titillium Web on Italian PA sites), otherwise
-the next one applies.
+the next one applies. Every preset ends with the system font (`system-ui`, then each platform's own and CJK fonts).
 
 ## Stylesheets
 

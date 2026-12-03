@@ -43,6 +43,12 @@ const EnvSchema = z.object({
   ANTHROPIC_FAST_MODEL: z.string().default("claude-haiku-5-5"),
   /** Claude effort level for chat answers: low keeps latency down for support chat. */
   ANTHROPIC_EFFORT: z.enum(["low", "medium", "high", "xhigh", "max"]).default("low"),
+  /**
+   * *_PRIVATE: whether a provider may get the data of `private` assistants. true = yes, also for a
+   * service outside this network (a contracted provider your data-protection officer accepted);
+   * false = no, it counts as outside even on a local address. Unset: by its address (models/location.ts).
+   */
+  ANTHROPIC_PRIVATE: bool.optional(),
   OPENAI_API_KEY: z.string().optional(),
   OPENAI_BASE_URL: z.string().url().default("https://api.openai.com/v1"),
   OPENAI_MODEL: z.string().default("gpt-5-mini"),
@@ -50,6 +56,7 @@ const EnvSchema = z.object({
   OPENAI_VISION: bool.default(true),
   /** Longest time one streamed answer may take (ms). */
   OPENAI_TIMEOUT_MS: z.coerce.number().int().min(5_000).max(300_000).default(120_000),
+  OPENAI_PRIVATE: bool.optional(),
   OLLAMA_BASE_URL: z.string().url().optional(),
   OLLAMA_MODEL: z.string().default("llama3.2"),
   /** Set when OLLAMA_MODEL is a vision model (e.g. llama3.2-vision, qwen2.5vl). */
@@ -58,6 +65,7 @@ const EnvSchema = z.object({
   OLLAMA_CONTEXT_TOKENS: z.coerce.number().int().min(1024).default(8192),
   /** Longest time one streamed answer may take (ms); raise it for slow CPU-only servers. */
   OLLAMA_TIMEOUT_MS: z.coerce.number().int().min(5_000).max(300_000).default(120_000),
+  OLLAMA_PRIVATE: bool.optional(),
   /** Longest time one streamed Claude answer may take (ms). */
   ANTHROPIC_TIMEOUT_MS: z.coerce.number().int().min(5_000).max(300_000).default(120_000),
   /**
@@ -65,6 +73,11 @@ const EnvSchema = z.object({
    * Unset: 60000, and OLLAMA_TIMEOUT_MS for the Ollama deployment.
    */
   MODEL_FIRST_TOKEN_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(300_000).optional(),
+  /**
+   * Longest pause between two tokens once a model answers (ms). A stalled stream is stopped:
+   * before any text the next deployment answers, after it the partial answer is kept.
+   */
+  MODEL_STALL_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(300_000).default(25_000),
   /** Failures in a row before a deployment is skipped for a while (0 = never skip). */
   MODEL_CIRCUIT_FAILURES: z.coerce.number().int().min(0).max(100).default(3),
   /** How long a failing deployment is skipped (ms). */
@@ -80,10 +93,12 @@ const EnvSchema = z.object({
   EMBEDDINGS_MODEL: z.string().optional(),
   /** Texts per embeddings request (default 64; lower it for a small CPU-only server). */
   EMBEDDINGS_BATCH_SIZE: z.coerce.number().int().min(1).max(2048).optional(),
+  EMBEDDINGS_PRIVATE: bool.optional(),
   /** Optional reranker with a `POST {base}/rerank` endpoint (Cohere, Jina, vLLM, Infinity...). */
   RERANK_BASE_URL: z.string().url().optional(),
   RERANK_API_KEY: z.string().optional(),
   RERANK_MODEL: z.string().optional(),
+  RERANK_PRIVATE: bool.optional(),
   /** Per-session and per-IP limits for creating runs. */
   RATE_LIMIT_RUNS_PER_MINUTE: z.coerce.number().int().min(1).default(10),
   RATE_LIMIT_RUNS_PER_HOUR_IP: z.coerce.number().int().min(1).default(600),
@@ -108,6 +123,14 @@ const EnvSchema = z.object({
   UPLOAD_BYTES_PER_DAY_SUBJECT: z.coerce.number().int().min(1).default(50 * 1024 * 1024),
   /** 0 = no cap. */
   UPLOAD_STORAGE_PER_TENANT: z.coerce.number().int().min(0).default(0),
+  /** Alerts of the capacity report (console overview); see docs/configuration.md. */
+  CAPACITY_ALERT_MIN_ANSWERS: z.coerce.number().int().min(1).max(1_000_000).default(10),
+  CAPACITY_ALERT_FALLBACK_PERCENT: z.coerce.number().min(1).max(100).default(10),
+  CAPACITY_ALERT_FAILED_PERCENT: z.coerce.number().min(1).max(100).default(5),
+  CAPACITY_ALERT_FIRST_TOKEN_MS: z.coerce.number().int().min(100).max(600_000).default(10_000),
+  CAPACITY_ALERT_BUDGET_PERCENT: z.coerce.number().min(1).max(100).default(80),
+  CAPACITY_ALERT_BUDGET_DAYS: z.coerce.number().int().min(1).max(365).default(7),
+  CAPACITY_ALERT_STORAGE_PERCENT: z.coerce.number().min(1).max(100).default(80),
   /**
    * A run whose executor stopped renewing it for this long is ended (ms); checked every RUN_REAPER_INTERVAL_MS.
    * At least a few heartbeats (every 2 s), so a slow one does not end a healthy run.
@@ -190,11 +213,11 @@ export const evalLimits = (env: NodeJS.ProcessEnv = process.env) => {
 
 /** Provider settings that MODELS_CONFIG replaces (the timeouts and circuit settings still apply). */
 const MODEL_ENV_VARS = [
-  "ANTHROPIC_API_KEY", "ANTHROPIC_MODEL", "ANTHROPIC_FAST_MODEL", "ANTHROPIC_EFFORT",
-  "OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_MODEL", "OPENAI_VISION", "OPENAI_TIMEOUT_MS",
-  "OLLAMA_BASE_URL", "OLLAMA_MODEL", "OLLAMA_VISION", "OLLAMA_CONTEXT_TOKENS", "OLLAMA_TIMEOUT_MS",
-  "EMBEDDINGS_BASE_URL", "EMBEDDINGS_API_KEY", "EMBEDDINGS_MODEL", "EMBEDDINGS_BATCH_SIZE",
-  "RERANK_BASE_URL", "RERANK_API_KEY", "RERANK_MODEL",
+  "ANTHROPIC_API_KEY", "ANTHROPIC_MODEL", "ANTHROPIC_FAST_MODEL", "ANTHROPIC_EFFORT", "ANTHROPIC_PRIVATE",
+  "OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_MODEL", "OPENAI_VISION", "OPENAI_TIMEOUT_MS", "OPENAI_PRIVATE",
+  "OLLAMA_BASE_URL", "OLLAMA_MODEL", "OLLAMA_VISION", "OLLAMA_CONTEXT_TOKENS", "OLLAMA_TIMEOUT_MS", "OLLAMA_PRIVATE",
+  "EMBEDDINGS_BASE_URL", "EMBEDDINGS_API_KEY", "EMBEDDINGS_MODEL", "EMBEDDINGS_BATCH_SIZE", "EMBEDDINGS_PRIVATE",
+  "RERANK_BASE_URL", "RERANK_API_KEY", "RERANK_MODEL", "RERANK_PRIVATE",
 ] as const;
 
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "0.0.0.0", "[::]"]);
