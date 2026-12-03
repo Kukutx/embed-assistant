@@ -158,6 +158,20 @@ describe("api source mapping", () => {
     });
     const t = await renderItem(item, templated, base);
     expect(t.doc!.content).toBe("Bin collection (North)\nTags: waste, streets\n\n## When\n\nEvery Monday.");
+    // `|url`: a link wrapped in list markup and entities (as some CMSs send it) comes out as one full address,
+    // in HTML and text templates and in the URL template; other schemes and unknown options give nothing.
+    const booking = { t: "Home care", b: "<p>Help at home.</p>", link: '/booking?id_office=<div class="item-list"><ul><li>41</li></ul></div>&amp;section=1091', bad: "javascript:alert(1)" };
+    const want = `${base}/booking?id_office=41&section=1091`;
+    const templates = {
+      text: "{{t}}\n\nBook: {{ link | url }}\nBad: {{bad|url}}\nOther: {{t|upper}}.",
+      html: "<p>{{t}}</p><p>Book: {{ link | url }}</p><p>Bad: {{bad|url}}</p><p>Other: {{t|upper}}.</p>",
+    };
+    for (const [bodyFormat, template] of Object.entries(templates)) {
+      const linked = cfg({ fields: { title: "t", body: "b" }, bodyFormat, template });
+      expect((await renderItem(booking, linked, `${base}/api/services`)).doc!.content.split(/\n+/)).toEqual(["Home care", `Book: ${want}`, "Bad:", "Other: ."]);
+    }
+    const linkUrl = cfg({ fields: { title: "t", body: "b" }, urlTemplate: "{{link|url}}" });
+    expect((await renderItem(booking, linkUrl, `${base}/api/services`)).doc!.url).toBe(want);
     // A relative url field resolves against the API; other schemes are dropped.
     const own = cfg({ fields: { title: "t", body: "b", url: "u" } });
     expect((await renderItem({ t: "T", b: "B", u: "/x/1" }, own, `${base}/api/v1/news`)).doc!.url).toBe(`${base}/x/1`);

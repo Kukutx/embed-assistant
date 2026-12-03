@@ -695,7 +695,7 @@
 "Test sets of real questions with what a good answer must contain. Run them after changing instructions, models, knowledge or guardrails to measure quality and see what got worse before visitors do.": "由真实问题组成的测试集，并写明好的回答必须包含什么。修改指令、模型、来源或防护规则后运行，用来衡量质量，并在访客发现之前找出变差的地方。",
 "Test {0}": "测试 {0}",
 "The address of a JSON API (GET). Each item of the list it returns becomes a document; items removed from the API are removed here at the next sync.": "JSON API 的地址（GET）。返回列表中的每一项都会成为一个文档；从 API 中删除的项会在下次同步时从这里删除。",
-"The document text, with {{field}} placeholders (dotted paths allowed). Empty: the title, then the content fields.": "文档正文，可使用 {{字段}} 占位符（支持点分路径）。留空时：先标题，再内容字段。",
+"The document text, with {{field}} placeholders (dotted paths allowed); {{field|url}} reads a field as a link, without HTML. Empty: the title, then the content fields.": "文档正文，可使用 {{字段}} 占位符（支持点分路径）；{{字段|url}} 把字段读作链接，去掉其中的 HTML。留空时：先标题，再内容字段。",
 "The first analysis is running…": "首次分析进行中…",
 "The model decides from this alone whether the playbook applies. Be specific.": "模型只根据这段话判断是否适用这个手册，请写具体。",
 "The passages an assistant would read for a question (public knowledge plus the access groups you enter). Your website's developers can run the same search through the API.": "助手回答一个问题时会读到的段落（公开内容加上你填写的访问组的内容）。网站开发人员也可以通过 API 进行同样的搜索。",

@@ -4,6 +4,10 @@ All notable changes are documented here. The project follows [Semantic Versionin
 
 ## 1.0.43 (Unreleased)
 
+### New
+
+- **API sources: links cleaned in templates.** In a document template or URL template, `{{field|url}}` reads a field as a link: HTML tags, spaces and entities are removed and a relative address is resolved against the API. Some CMSs wrap a value in list markup (e.g. `/booking?office=<div class="item-list"><ul><li>41</li></ul></div>&amp;service=7`), so the answer can now give the booking link as a working address. Templates without `|url` read as before.
+
 ### Dependencies
 
 - Server: `@anthropic-ai/sdk` 1.14, `hono` 4.13, `@hono/node-server` 2.1.11, `jose` 6.2, `undici` 8.13, `unpdf` 2.2.3, `tldts` 7.6. Tests: `vitest` 5, `happy-dom` 21. CI: `pnpm/action-setup` 6, `actions/upload-artifact` 7, `docker/setup-buildx-action` 4, `docker/setup-qemu-action` 4, `azure/setup-helm` 5. No change in behaviour.

@@ -133,17 +133,32 @@ async function fieldText(v: unknown, format: ApiReadConfig["bodyFormat"], name: 
 
 const oneLine = (s: string) => decodeEntities(s.replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
 
-/** `{{dotted.path}}` placeholders replaced with the item's values; no other logic. */
-async function fillTemplate(template: string, item: unknown, value: (v: unknown) => string | Promise<string>): Promise<string> {
+/**
+ * `{{dotted.path}}` placeholders replaced with the item's values; `{{dotted.path|url}}` reads the value as a link
+ * (see `linkText`). An unknown option gives an empty value, like a missing field. No other logic.
+ */
+async function fillTemplate(template: string, item: unknown, value: (v: unknown, asLink: boolean) => string | Promise<string>): Promise<string> {
   const parts: (string | Promise<string>)[] = [];
   let last = 0;
-  for (const m of template.matchAll(/\{\{\s*([^{}\s]*)\s*\}\}/g)) {
-    parts.push(template.slice(last, m.index), value(valueAt(item, m[1]!)));
+  for (const m of template.matchAll(/\{\{\s*([^{}\s|]*)\s*(?:\|\s*([^{}\s]*)\s*)?\}\}/g)) {
+    const option = m[2];
+    parts.push(template.slice(last, m.index), option === undefined || option === "url" ? value(valueAt(item, m[1]!), option === "url") : "");
     last = m.index! + m[0].length;
   }
   parts.push(template.slice(last));
   return (await Promise.all(parts)).join("");
 }
+
+/**
+ * A field read as a link: tags, spaces and entities removed (some CMSs wrap a value in list markup, e.g.
+ * `?id=<ul><li>41</li></ul>&amp;x=1`), then resolved against the API. Only http and https; anything else is empty.
+ */
+function linkText(v: unknown, apiUrl: string): string {
+  const raw = decodeEntities(asText(v).replace(/<[^>]*>/g, "")).replace(/\s+/g, "");
+  return raw ? (httpUrl(raw, apiUrl) ?? "") : "";
+}
+
+const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 /** A date the item declares: ISO 8601, dd/mm/yyyy, or a Unix time in seconds or milliseconds. */
 export function itemDate(v: unknown): string | null {
@@ -228,7 +243,8 @@ export async function renderItem(item: unknown, cfg: ApiReadConfig, apiUrl: stri
 
   let content: string;
   if (cfg.template?.trim()) {
-    content = await fillTemplate(cfg.template, item, (v) => fieldText(v, fmt, label));
+    // A link goes in as text: escaped in HTML, so the page reader gives it back unchanged.
+    content = await fillTemplate(cfg.template, item, (v, asLink) => (asLink ? (fmt === "html" ? escapeHtml(linkText(v, apiUrl)) : linkText(v, apiUrl)) : fieldText(v, fmt, label)));
     if (fmt === "html") content = await htmlToText(content, label);
   } else {
     content = title ? `# ${title}\n\n${body}` : body;
@@ -241,7 +257,7 @@ export async function renderItem(item: unknown, cfg: ApiReadConfig, apiUrl: stri
   const ownUrl = f.url ? oneLine(asText(valueAt(item, f.url))) : "";
   if (ownUrl) url = httpUrl(ownUrl, apiUrl);
   if (!url && cfg.urlTemplate?.trim()) {
-    url = httpUrl(await fillTemplate(cfg.urlTemplate.trim(), item, (v) => encodeURIComponent(oneLine(asText(v)))), apiUrl);
+    url = httpUrl(await fillTemplate(cfg.urlTemplate.trim(), item, (v, asLink) => (asLink ? linkText(v, apiUrl) : encodeURIComponent(oneLine(asText(v))))), apiUrl);
   }
   return {
     externalId,
