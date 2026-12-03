@@ -8,7 +8,7 @@ import type { Sql } from "../db/pool.js";
 import { styleOf, type AssistantRow, type ConversationRow } from "../db/store.js";
 import { retrieve } from "../knowledge/retrieve.js";
 import type { ModelRegistry } from "../models/registry.js";
-import { answerLanguage, messages as texts } from "../i18n/messages.js";
+import { latestLanguage, messages as texts } from "../i18n/messages.js";
 import { visitorTurns } from "./visitorText.js";
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
@@ -71,7 +71,7 @@ export async function draftReply(
       w.default_locale
     FROM conversations c LEFT JOIN widgets w ON w.id = c.widget_id
     WHERE c.tenant_id = ${p.conversation.tenant_id} AND c.id = ${p.conversation.id}`;
-  const language = answerLanguage(visitor.slice(-3).map((m) => m.content).join("\n"), where?.locale, where?.default_locale);
+  const language = latestLanguage(visitor.slice(-3).map((m) => m.content).reverse(), where?.locale, where?.default_locale);
 
   // Search with the visitor's last two messages, as the visitor would see it: a signed-in user
   // also reads `users` knowledge; their other groups are not kept with the conversation.
