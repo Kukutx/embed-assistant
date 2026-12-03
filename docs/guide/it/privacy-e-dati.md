@@ -79,7 +79,7 @@ Solo se l'assistenza tecnica li ha configurati:
 
 | Destinatario | Che cosa riceve |
 | --- | --- |
-| Servizio per la ricerca «per significato» (embeddings) o per il riordino dei risultati (reranker), se distinto dal precedente | Estratti delle fonti, domande e ricerche. Può funzionare anche in locale. La vostra conoscenza va al servizio di embeddings a ogni sincronizzazione delle fonti, anche per gli assistenti che tengono i dati in casa: questi proteggono le domande dei visitatori, non la conoscenza. Se nemmeno la conoscenza deve uscire, fate funzionare questo servizio sui vostri server |
+| Servizio per la ricerca «per significato» (embeddings) o per il riordino dei risultati (reranker), se distinto dal precedente | Estratti delle fonti, domande e ricerche. Può funzionare anche in locale. I vostri contenuti vanno al servizio di embeddings a ogni aggiornamento delle fonti, anche per gli assistenti che tengono i dati nella vostra rete: questi proteggono le domande dei visitatori, non i contenuti. Se nemmeno i contenuti devono uscire, fate funzionare questo servizio sui vostri server |
 | Webhook (ad esempio il vostro helpdesk) | Gli eventi scelti; le richieste di un operatore includono la conversazione |
 | Azioni e server MCP (altri vostri sistemi) | I dati che l'assistente compila per interrogarli (ad esempio un numero di pratica o d'ordine) |
 | Sistema di single sign-on | Gli accessi del personale alla console |

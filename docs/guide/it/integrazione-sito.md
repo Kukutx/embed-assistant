@@ -11,10 +11,10 @@ Dall'amministratore della console ti servono:
 1. **Il codice**, che trovi in **Pubblicazione → Widget → Incorpora**. Ha questo aspetto, con l'indirizzo del vostro server e l'identificativo del widget:
 
    ```html
-   <script src="https://assistente.example.it/widget/loader.js" data-widget-id="wgt_…" async></script>
+   <script src="https://assistente.example.com/widget/loader.js" data-widget-id="wgt_…" async></script>
    ```
 
-2. **L'indirizzo del sito tra i Siti autorizzati del widget** (**Widget → Modifica**). Va scritto con solo protocollo e dominio, ad esempio `https://www.example.it`, senza il percorso di una pagina. Inserisci tutti gli indirizzi in cui la chat deve comparire: con e senza `www` se il sito risponde a entrambi, e il sito di prova o di collaudo. Se l'indirizzo manca, la chat semplicemente non compare.
+2. **L'indirizzo del sito tra i Siti autorizzati del widget** (**Widget → Modifica**). Va scritto con solo protocollo e dominio, ad esempio `https://www.example.com`, senza il percorso di una pagina. Inserisci tutti gli indirizzi in cui la chat deve comparire: con e senza `www` se il sito risponde a entrambi, e il sito di prova o di collaudo. Se l'indirizzo manca, la chat semplicemente non compare.
 
 3. Solo se la chat è riservata agli utenti autenticati: il **segreto di identità** del widget e uno sviluppatore (vedi [Utenti autenticati](#utenti-autenticati)).
 
@@ -24,12 +24,12 @@ Incolla il codice subito prima di `</body>` in ogni pagina in cui deve comparire
 
 ```html
     …
-    <script src="https://assistente.example.it/widget/loader.js" data-widget-id="wgt_…" async></script>
+    <script src="https://assistente.example.com/widget/loader.js" data-widget-id="wgt_…" async></script>
   </body>
 </html>
 ```
 
-Non serve altro. Il pulsante compare in basso a destra; la finestra della chat si carica solo la prima volta che il visitatore la apre, quindi la pagina non rallenta. La chat vive in un'area separata della pagina: gli stili del sito non la modificano e lei non modifica il sito.
+Non serve altro. Il pulsante compare in basso a destra; la finestra della chat si carica solo la prima volta che il visitatore la apre, quindi la pagina non rallenta. La chat vive in un'area separata della pagina: gli stili del sito non la modificano e la chat non modifica il sito.
 
 Aspetto, schermata iniziale, lingua e funzioni si impostano dalla console, non nel codice: gli amministratori possono cambiarli senza toccare il sito.
 
@@ -46,7 +46,7 @@ Per i siti realizzati in PHP, il file `embed_assistant.php` in [examples/php](..
         'offsetY'  => 96,        // tiene il pulsante sopra il pulsante «Torna su»
         'storage'  => 'session', // computer condivisi: dimentica la conversazione alla chiusura della scheda
     ],
-    'https://assistente.example.it/widget/loader.js',
+    'https://assistente.example.com/widget/loader.js',
     $cspNonce ?? null            // il nonce CSP della pagina, se il sito lo usa
 ); ?>
 ```
@@ -71,7 +71,7 @@ Puoi aggiungere attributi al tag `script`. Un attributo nella pagina prevale sul
 | `data-target` | Mostra la chat dentro un elemento della pagina invece che in una finestra fluttuante | `data-target="#assistenza"` |
 | `data-page-context="false"` | Non invia indirizzo e titolo della pagina insieme alle domande | |
 
-L'elenco completo, per gli sviluppatori, è nel [README](../../../README.md#embed-it) principale e in [theming](../../theming.md) (in inglese).
+L'elenco completo, per gli sviluppatori, è nel [README](../../../README.it.md#inserire-il-widget-nel-sito) principale e, in inglese, in [theming](../../theming.md).
 
 Un vostro pulsante che apre la chat o fa direttamente una domanda:
 
@@ -157,12 +157,12 @@ Che cosa vedono i visitatori con **Solo chi ha effettuato l'accesso**:
 Se il sito invia un'intestazione Content Security Policy, autorizza il server dell'assistente (sostituisci l'indirizzo con il vostro):
 
 ```text
-script-src  'self' https://assistente.example.it
-connect-src 'self' https://assistente.example.it
+script-src  'self' https://assistente.example.com
+connect-src 'self' https://assistente.example.com
 img-src     'self' blob:
 ```
 
-- Se l'icona del widget è il **Logo dell'organizzazione**, aggiungi a `img-src` il server dell'assistente (`img-src 'self' blob: https://assistente.example.it`): il logo arriva da lì. Se l'amministratore ha scelto un'**Immagine da un indirizzo web**, aggiungi invece il dominio di quell'immagine. Se la policy blocca l'immagine, la chat mostra la sua icona predefinita.
+- Se l'icona del widget è il **Logo dell'organizzazione**, aggiungi a `img-src` il server dell'assistente (`img-src 'self' blob: https://assistente.example.com`): il logo arriva da lì. Se l'amministratore ha scelto un'**Immagine da un indirizzo web**, aggiungi invece il dominio di quell'immagine. Se la policy blocca l'immagine, la chat mostra la sua icona predefinita.
 - Con i browser attuali non serve nulla in `style-src` per la chat, né `'unsafe-inline'`.
 - Se la policy usa i nonce, metti il nonce sul tag `script` (`nonce="…"`): la chat lo usa per ciò che carica. I browser molto vecchi, privi dei «constructed stylesheets», richiedono quel nonce anche in `style-src`.
 

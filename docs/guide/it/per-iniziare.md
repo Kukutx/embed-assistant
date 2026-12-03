@@ -53,7 +53,7 @@ Per avere account personali serve il **single sign-on** con il sistema di autent
 
 ## Accesso alla console
 
-1. Apri nel browser l'indirizzo della console, ad esempio `https://assistente.example.it/admin/` (l'indirizzo esatto te lo comunica l'assistenza tecnica).
+1. Apri nel browser l'indirizzo della console, ad esempio `https://assistente.example.com/admin/` (l'indirizzo esatto te lo comunica l'assistenza tecnica).
 2. Se la tua organizzazione usa il single sign-on, premi **Accedi con single sign-on** ed entra con il tuo solito account di lavoro.
 3. Altrimenti incolla la chiave nel campo **Chiave di amministrazione** e premi **Accedi con la chiave**. La chiave resta salvata solo in quella scheda del browser: chiudendo la scheda esci dalla console.
 4. Per cambiare la lingua della console o passare dal tema chiaro a quello scuro, apri il menu con il tuo nome in basso a sinistra: **Lingua**, **Tema**. Nello stesso menu trovi **Esci**.
@@ -72,7 +72,7 @@ Segui quest'ordine. Il riquadro **Primi passi** della pagina **Panoramica** segn
 6. **Controlla i testi dell'assistente.** In **Configurazione → Assistenti → Modifica** verifica il **Nome** (i visitatori lo vedono come titolo della chat), il **Messaggio di benvenuto**, le **Domande suggerite**, l'**Avvertenza** (la riga che informa che le risposte sono generate dall'IA) e l'**Inoltro a un operatore**.
 7. **Sistema gli aspetti di privacy prima della pubblicazione.** Stabilisci per quanto tempo conservare le conversazioni (**Impostazioni → Elimina le conversazioni dopo (giorni)**), aggiungi il link all'informativa (**Widget → Modifica → Informativa privacy**) e leggi la [guida su privacy e dati](privacy-e-dati.md) con il tuo responsabile della protezione dei dati (RPD/DPO).
 8. **Invita i colleghi.** **Amministrazione → Utenti e accesso**, dopo aver configurato il single sign-on. Assegna a ciascuno il ruolo minimo necessario.
-9. **Prepara un test di qualità.** **Configurazione → Test di qualità → Nuova serie di test**, con 20-30 domande reali. Eseguilo dopo ogni modifica.
+9. **Prepara un test di qualità.** **Configurazione → Test di qualità → Nuova serie di test**, con 10-20 domande reali. Eseguilo dopo ogni modifica.
 10. **Inserisci la chat nel sito.** Consegna al gruppo web il codice e la guida all'[integrazione nel sito](integrazione-sito.md). Parti da un sito di prova.
 11. **Prendi un'abitudine.** Una volta alla settimana controlla **Panoramica** e **Analisi** e correggi ciò che segnalano (vedi la [routine settimanale](guida-amministratori.md#una-routine-settimanale)).
 

@@ -42,13 +42,13 @@ Nella scheda **In attesa** apri la prima: è quella che aspetta da più tempo. *
 
 ### 2. Controlla il tuo nome
 
-Il campo **Il tuo nome per i visitatori**, sopra il campo di risposta, contiene il nome che il visitatore leggerà («Ti risponde …»). All'inizio riporta il nome del tuo account e viene ricordato in questo browser. Puoi scrivere solo il nome di battesimo oppure il nome del tuo ufficio. Se lo lasci vuoto, il visitatore vede il nome del tuo account. Se il tuo account non ha un nome, o rispondi senza un account personale, il visitatore vede il nome del team impostato dall'amministratore, oppure «Operatore». Il tuo indirizzo e-mail non viene mai mostrato.
+Il campo **Il tuo nome per i visitatori**, sopra il campo di risposta, contiene il nome che il visitatore leggerà («Ti risponde …»). All'inizio riporta il nome del tuo account e viene ricordato in questo browser. Puoi scrivere solo il nome, senza cognome, oppure il nome del tuo ufficio. Se lo lasci vuoto, il visitatore vede il nome del tuo account. Se il tuo account non ha un nome, o rispondi senza un account personale, il visitatore vede il nome del team impostato dall'amministratore, oppure «Operatore». Il tuo indirizzo e-mail non viene mai mostrato.
 
 ### 3. Prendi in carico
 
 Premi **Prendi in carico**. Puoi anche inviare direttamente una risposta: rispondendo prendi in carico la conversazione al posto dell'assistente. Da quel momento l'assistente smette di rispondere a quel visitatore (una risposta che stava ancora scrivendo viene interrotta) e la conversazione passa in **In corso** e in **Assegnate a me**.
 
-Se l'etichetta verde riporta già il nome di un collega, lascia a lui la conversazione. Se un collega l'ha presa in carico un attimo prima di te, quando premi **Prendi in carico** o invii una risposta la console ti dice chi è e ti chiede se vuoi prenderla in carico comunque: scegli **Annulla**, a meno che tu non sia d'accordo con lui (la tua risposta resta nel campo). **Prendi in carico comunque** prende la conversazione e invia la tua risposta.
+Se l'etichetta verde riporta già il nome di un collega, lascia la conversazione a chi la segue. Se un collega l'ha presa in carico un attimo prima di te, quando premi **Prendi in carico** o invii una risposta la console ti dice chi è e ti chiede se vuoi prenderla in carico comunque: scegli **Annulla**, a meno che non vi siate accordati (la tua risposta resta nel campo). **Prendi in carico comunque** prende la conversazione e invia la tua risposta.
 
 ### 4. Rispondi
 
@@ -94,13 +94,13 @@ Se il visitatore ha chiuso la pagina, potrebbe vedere la tua risposta la volta s
 - **Presentati** e fai capire che hai letto la conversazione: «Buongiorno, sono [nome] dell'[ufficio]. Ho letto le domande che ha fatto all'assistente: …»
 - **Usa la lingua del visitatore** e lo stesso tono dell'assistente (formale o cordiale). Frasi brevi, parole semplici, niente sigle interne.
 - **Rispondi a quello che ha chiesto** e, quando c'è, collega la pagina o il modulo ufficiale.
-- **Chiedi solo i dati personali davvero necessari.** Non chiedere mai in chat password, numeri completi di carte di pagamento o informazioni sulla salute. Se la richiesta richiede di identificare la persona, indicale il canale giusto (un servizio online con accesso, un modulo, uno sportello).
+- **Chiedi solo i dati personali davvero necessari.** Non chiedere mai in chat password, numeri completi di carte di pagamento o informazioni sulla salute. Se per la richiesta occorre identificare la persona, indicale il canale giusto (un servizio online con accesso, un modulo, uno sportello).
 - **Non promettere** ciò che non puoi garantire (date, esiti, rimborsi).
 - **Verifica i dati** prima di inviare, soprattutto nelle bozze dell'IA.
 - **Se l'assistente ha sbagliato**, dillo con chiarezza e fornisci l'informazione corretta. Poi avvisa un redattore, o usa **Correggi questa risposta** se il tuo ruolo lo prevede, perché non si ripeta.
-- **Chiudi bene**: un breve riepilogo, i passi successivi e «Posso esserle utile in altro?». Poi **Segna come risolta**.
+- **Chiudi bene**: un breve riepilogo, i passi successivi e «Posso esserle utile in altro modo?». Poi **Segna come risolta**.
 - **Una persona per conversazione.** Non scrivere in una conversazione gestita da un collega.
-- **A fine turno** non lasciare nulla in **Assegnate a me**: segna come risolto, oppure restituisci all'assistente ciò che un collega deve proseguire.
+- **A fine turno** non lasciare nulla in **Assegnate a me**: segna come risolte le richieste concluse e restituisci all'assistente quelle che un collega deve proseguire.
 
 Sul registro: molte amministrazioni e aziende usano il «Lei» con il pubblico; segui la scelta della tua organizzazione e mantienila per tutta la conversazione.
 
@@ -114,7 +114,7 @@ Sul registro: molte amministrazioni e aziende usano il «Lei» con il pubblico; 
 
 ## Domande frequenti
 
-**Vedo le richieste, ma mancano il pulsante «Prendi in carico» e la casella di risposta.** Il tuo ruolo (**Redattore** o **Analista**) consente di leggere le richieste ma non di rispondere. Chiedi a un amministratore il ruolo **Operatore**.
+**Vedo le richieste, ma mancano il pulsante «Prendi in carico» e il campo di risposta.** Il tuo ruolo (**Redattore** o **Analista**) consente di leggere le richieste ma non di rispondere. Chiedi a un amministratore il ruolo **Operatore**.
 
 **Il visitatore non risponde.** Forse ha lasciato la pagina. Scrivi un messaggio di chiusura con le indicazioni per proseguire, aspetta qualche minuto e poi premi **Segna come risolta**.
 

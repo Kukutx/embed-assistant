@@ -1,5 +1,7 @@
 # embed-assistant
 
+**English** · [Italiano](README.it.md)
+
 A self-hostable AI assistant you can add to **any** website or web app with one script tag: help center, product guide, onboarding helper, internal tool, or anything else you point it at.
 
 It is built to be generic and boring to operate:
@@ -8,7 +10,7 @@ It is built to be generic and boring to operate:
 - **Any model.** Claude via the official Anthropic SDK, any OpenAI-compatible endpoint (OpenAI, Azure OpenAI, vLLM, LiteLLM, LM Studio, Ollama…), and a built-in offline mode that answers by quoting your docs. Assistants use *aliases* with automatic failover, so you can switch vendors without touching anything else.
 - **Grounded answers with citations.** Crawl a website or sitemap, or push documents from any system over HTTP. Hybrid search (multilingual keyword search, plus vectors when you configure embeddings, plus an optional reranker). **Verified answers** written by your team take precedence, and a wrong answer can be corrected from the conversation it appeared in.
 - **Knows who is asking, safely.** Your backend signs a short JWT; the assistant only searches knowledge that user may read. Filtering happens in SQL before the model sees anything.
-- **One dependency.** Node.js and Postgres (with pgvector). No Redis, no queue service. Multi-instance safe.
+- **One dependency.** Besides the Node.js server, only Postgres (with pgvector). No Redis, no queue service. Multi-instance safe.
 - **Takes actions, not just answers.** Call your HTTP APIs as tools (signed requests, optional visitor confirmation), run functions in the visitor's page (`EmbedAssistant.registerTool`), and hand the conversation to a person with a summary. Write **playbooks** (procedures in plain language) that it follows step by step, and pick its tone and answer length. See [docs/tools.md](docs/tools.md).
 - **People can step in live.** Handed-off chats wait in the console inbox; an agent takes over (with an AI-drafted reply to edit if they want one) and the visitor sees their replies instantly, then hands back to the AI. Helpdesks can do the same through the API and webhooks.
 - **Speaks MCP both ways.** Other AI tools (IDE agents, desktop assistants) can search your knowledge and get grounded answers through `/mcp`; assistants can use the tools of any remote MCP server. See [docs/mcp.md](docs/mcp.md).
@@ -22,7 +24,7 @@ It is built to be generic and boring to operate:
 - **Help center tabs.** Optionally, the panel gets Home, Messages and Help tabs: Home leads to a new or ongoing conversation, Messages lists past ones, and Help lets visitors browse, search and read your knowledge as articles. The default stays a single chat.
 - **Voice input.** An optional microphone button dictates questions with the browser's speech recognition.
 - **Search without chat.** `POST /v1/search` (or `EmbedAssistant.search()`) returns the best passages for a query with the same access rules, for your own search box.
-- **Privacy built in.** Optional masking of e-mails, phone, card and IBAN numbers before storage, retention policies, and per-visitor erasure.
+- **Privacy built in.** Optional masking of e-mails, phone numbers, Italian tax codes and VAT numbers, card numbers and IBANs before storage, retention policies, and per-visitor erasure.
 - **Open protocol.** Versioned HTTP + Server-Sent Events API with an OpenAPI document. Build your own UI, bot or integration in any language.
 
 ## Use cases
@@ -39,7 +41,7 @@ The same server, widget and API serve very different sites; what changes is the 
 | Public services | public bodies, utilities, transport, nonprofits | opening hours, how to apply, fees, deadlines |
 | Education | universities, schools, online courses | enrolment, exams, deadlines, campus services |
 
-Templates only fill in instructions, texts, answer style, handoff and blocked topics; you can change everything afterwards, or start blank for any other use.
+Templates only fill in instructions, texts, answer style, handoff, blocked topics and, where the use calls for it, masking of personal data and prompt-injection protection; you can change everything afterwards, or start blank for any other use.
 
 **Try them all:** `pnpm seed --demo-gallery` (the quick start runs it for you) adds seven fictional sites, one per template, each with its own knowledge, assistant, widget theme and evaluation questions, and prints one link to `/demo` where you switch between them. Run their evaluation suites in the console to see how each use case scores with your model.
 
@@ -73,12 +75,12 @@ Running it day to day? The [product manuals](docs/guide/README.md), in English a
 <script src="https://assistant.example.com/widget/loader.js" data-widget-id="wgt_…" async></script>
 ```
 
-Add your site's origin (for example `https://www.example.com`) to the widget's *allowed websites* in the console. The widget's settings in the console also hold the start screen: an optional notice at the top (an outage, holiday opening hours) and up to six links (help center, status page, contact form) under the suggested questions. The loader is about 7 KB gzipped; the chat UI (about 46 KB gzipped) loads on first use.
+Add your site's origin (for example `https://www.example.com`) to the widget's *allowed websites* in the console. The widget's settings in the console also hold the start screen: an optional notice at the top (an outage, holiday opening hours) and up to six links (help center, status page, contact form) under the suggested questions. The loader is about 7.5 KB gzipped; the chat UI (about 57 KB gzipped) loads on first use.
 
 | Attribute | Meaning |
 |---|---|
 | `data-widget-id` | Required. |
-| `data-locale` | UI language (`en`, `zh`, `it`, `es`, `fr`, `de`, `ja`, `pt` built in; any other with your own `strings`, below). Defaults to the visitor's browser. Answers always follow the user's language. Right-to-left languages (Arabic, Hebrew, Persian, Urdu...) mirror the panel. |
+| `data-locale` | UI language (`en`, `zh`, `it`, `es`, `fr`, `de`, `ja`, `pt` built in; any other with your own `strings`, below). Defaults to the widget's default language, then the page's `<html lang>`, then the visitor's browser. Answers always follow the user's language. Right-to-left languages (Arabic, Hebrew, Persian, Urdu...) mirror the panel. |
 | `data-position` | `bottom-right` or `bottom-left`. |
 | `data-accent-color` | Hex color, e.g. `#0f766e`, or `auto` to use the site's own brand colour (`--ea-brand`, `--bs-primary`, `--primary`, a `.btn-primary` button, `<meta name="theme-color">`). |
 | `data-accent-probe` | Element read for the brand colour, as `tag.class.class` (default `.btn.btn-primary`; empty = none). |
@@ -126,7 +128,7 @@ EmbedAssistant.registerTool({
 
 Single-page apps (React, Vue, Svelte, Angular…) can set `window.EmbedAssistantConfig = { widgetId: "wgt_…" }` and inject the script once. See [examples/](examples/).
 
-`EmbedAssistantConfig.strings` replaces any of the widget's own texts, for a language it does not ship or for your own wording, e.g. `{ locale: "ar", strings: { askQuestion: "اطرح سؤالاً", searchHelp: "ابحث في المساعدة" } }`. The keys are those of the built-in English texts ([packages/widget/src/i18n.ts](packages/widget/src/i18n.ts)); missing ones fall back to the closest built-in language. Greeting, suggestions, placeholder and disclaimer are set per assistant in the console.
+`EmbedAssistantConfig.strings` replaces any of the widget's own texts, for a language it does not ship or for your own wording, e.g. `{ locale: "ar", strings: { askQuestion: "اطرح سؤالاً", searchHelp: "ابحث في المساعدة" } }`. The keys are those of the built-in English texts ([packages/widget/src/i18n.ts](packages/widget/src/i18n.ts)); missing ones come from the next built-in language in that order (`data-locale`, the widget's default, the page, the browser), else English. The AI tag under each answer cannot be changed. Greeting, suggestions, placeholder and disclaimer are set per assistant in the console.
 
 ## Signed-in users
 
@@ -154,8 +156,7 @@ Each widget also decides **who can use the assistant**: everyone (the default) o
 - **HTTP actions**: describe an endpoint once (method, URL template, JSON Schema for its arguments, secret headers) and attach it to assistants. Requests are signed with HMAC so your API can verify them; signed-in users are forwarded; risky actions ask the visitor first.
 - **Page tools**: functions registered by the host page that run in the visitor's browser.
 - **Agentic search**: the model can search the knowledge base again with better queries before answering.
-- **Human handoff**: a "talk to a person" button and a model tool. Sends the transcript and a summary to your help desk via webhook and/or opens your own support URL.
-
+- **Human handoff**: a "talk to a person" button and a model tool. The conversation waits in the console inbox for a person to take over; a webhook can send the transcript and a summary to your help desk, and the widget can show a link to your own support page.
 - **MCP servers**: connect remote MCP servers and pick which tools an assistant may use.
 
 Full guide with verification code: [docs/tools.md](docs/tools.md). MCP: [docs/mcp.md](docs/mcp.md).
@@ -174,7 +175,7 @@ With environment variables only, aliases are built for you (`standard`, `fast`, 
 ## Architecture
 
 ```
-host page ── loader.js (~7 KB gzipped) ──lazy──> chat UI (Shadow DOM)
+host page ── loader.js (~7.5 KB gzipped) ──lazy──> chat UI (Shadow DOM)
                 │ HTTPS + SSE (/v1, versioned)
                 ▼
           Node.js server (Hono)
@@ -188,7 +189,7 @@ Every run writes its events to Postgres and announces them with `NOTIFY`, so any
 
 ## Development
 
-Requirements: Node.js 22.19+ (tested on 22 and 26), pnpm 10 (`npm install -g pnpm`, or `corepack enable` on Node.js 24 and older), Docker (for Postgres).
+Requirements: Node.js 22.19+ (tested on 22 and 26), pnpm 10 (`npm install -g pnpm@10`, or `corepack enable` on Node.js 24 and older), Docker (for Postgres).
 
 ```bash
 ./scripts/dev.sh          # Postgres in Docker, build, seed, server with auto-reload on :8787

@@ -8,7 +8,7 @@ Pick **one** job, usually questions about one product's help pages or documentat
 
 - the pages it should know (the help section's start page, a sitemap URL, an `llms.txt`, or files to upload);
 - where a visitor goes when the assistant cannot help (support email, ticket form, chat URL);
-- 20 to 30 real questions visitors ask today, with the page that answers each. They become the evaluation set.
+- 10 to 20 real questions visitors ask today, with the page that answers each. They become the first test set.
 
 ## 2. Run the server
 
@@ -34,14 +34,14 @@ Run `docker compose up -d` again after changing `.env`. On a single VM (for exam
 
 In the console (`/admin`):
 
-1. **Knowledge → Add knowledge**: a **Website** source with the start page of the section to cover (links are followed on the same site, under that folder, respecting `robots.txt`), or the site's sitemap or `llms.txt`, with a re-sync schedule (daily is typical). Upload files for content that is not public.
+1. **Knowledge → Add knowledge**: a **Website (follow links)** source with the start page of the section to cover (links are followed on the same site, under that folder, respecting `robots.txt`), or the site's sitemap or `llms.txt`, with a re-sync schedule (daily is typical). Upload files for content that is not public.
 2. **Knowledge → Test search**: try five of your questions. If the right page is not in the results, the assistant cannot answer it; fix the source (missing pages, pages behind a login, content rendered only by JavaScript) before going on.
 
 ## 4. Configure the assistant and the widget
 
 1. **Assistants → New assistant**: under **Start from**, pick the template closest to the job (customer support, online store, developer docs, IT helpdesk, HR, public services, education) or start blank; attach the source, keep answering only from sources on (`groundedOnly`, the default), write a greeting and up to three suggested questions, set tone and length, and set the handoff target from step 1.
-2. **Widgets → New widget**: add the site's exact origin (for example `https://www.example.com`) to the allowed origins and keep a daily token budget so a spike cannot run up the bill.
-3. **Evaluations**: add the questions from step 1 and run them. Aim for the expected page cited in at least 80% of cases; read every failure and fix the source or the instructions, then run again.
+2. **Widgets → New widget**: add the site's exact origin (for example `https://www.example.com`) to **Allowed websites** and keep a daily token budget so a spike cannot run up the bill.
+3. **Quality tests**: add the questions from step 1 and run them. Aim for the expected page cited in at least 80% of cases; read every failure and fix the source or the instructions, then run again.
 
 ## 5. Add it to the site
 

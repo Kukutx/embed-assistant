@@ -110,12 +110,10 @@ A news API at `https://www.example.com/api/v1/news` returns the list itself, wit
 [
   {
     "title": "Offices closed on Friday",
-    "body": "All offices will be closed on Friday 16 January for the local holiday.
-",
+    "body": "All offices will be closed on Friday 16 January for the local holiday.\n",
     "date": "2026-01-15",
     "links": "",
-    "more_info": "<p>Please book an appointment through the online service.</p>
-"
+    "more_info": "<p>Please book an appointment through the online service.</p>\n"
   }
 ]
 ```

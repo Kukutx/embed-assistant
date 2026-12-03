@@ -172,7 +172,7 @@ Details for developers: [security](../../security.md#host-pages-and-content-secu
 
 - **Cookies.** The chat sets no cookies. It keeps, in the browser's local storage, a random visitor id, a short-lived session token and the id of the open conversation, so the visitor finds their conversation again. Most sites list these as strictly necessary items in their cookie policy rather than asking for consent: decide it with your data protection officer (see [privacy](privacy-and-data.md#in-the-visitors-browser)). With `data-storage="session"` they are deleted when the tab closes.
 - **The cookie banner must stay on top.** If the chat button covers the banner, or a menu covers the chat, set a stacking order: **Widgets → Edit → Stacking order (z-index)**, or `data-z-index` on the page, lower than the banner's and higher than your fixed header. The `institutional` style uses 1035, which sits above typical sticky headers and below menus, modals and cookie banners of Bootstrap-based sites. Without a value, the chat is above everything.
-- **Other floating buttons.** If the chat button overlaps a "back to top" button, a chatbot of another service or an accessibility tool, move it with **Distance from the side / from the bottom** (or `data-offset-x` / `data-offset-y`), for example 96 pixels from the bottom.
+- **Other floating buttons.** If the chat button overlaps a "back to top" button, a chatbot of another service or an accessibility tool, move it with **Distance from the side** and **Distance from the bottom** (or `data-offset-x` / `data-offset-y`), for example 96 pixels from the bottom.
 - **Printing.** The chat is hidden when a page is printed.
 
 ## Test before going live

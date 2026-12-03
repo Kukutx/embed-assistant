@@ -15,7 +15,7 @@ At start (and in the CLI tools) the server checks settings that parse but cannot
 |---|---|---|
 | `SECRET_KEY` | (required) | At least 32 characters. Session tokens and the encryption key for stored secrets (widget identity secrets, action and MCP headers, webhook and SSO secrets) are derived from it. Back it up with the database. To change it, follow [key rotation](operations.md#rotating-secret_key). |
 | `SECRET_KEY_PREVIOUS` | | Former `SECRET_KEY` values (space-separated) during a rotation: secrets they encrypted still decrypt and sessions they signed stay valid. |
-| `DATABASE_URL` | `postgres://postgres:postgres@localhost:5432/embed_assistant` | Postgres 14+ with the `vector` extension available. |
+| `DATABASE_URL` | `postgres://postgres:postgres@localhost:5432/embed_assistant` | Postgres 15+ with the `vector` extension available. |
 | `DATABASE_POOL_MAX` | `10` | Connections per instance. Each instance also keeps one for live events and opens one while a maintenance task runs; see [scaling](operations.md#scaling). |
 | `PUBLIC_BASE_URL` | `http://localhost:8787` | Used in embed snippets and the OpenAPI document. |
 | `HOST` / `PORT` | `0.0.0.0` / `8787` | Where the server listens. Docker Compose sets both inside the container (`0.0.0.0`, `8787`); `PORT` still sets the host side there when `PUBLISH_PORT` is not set. |

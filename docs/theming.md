@@ -142,7 +142,7 @@ Saved per widget (console, or `theme` in the admin API). Empty or absent means t
 |---|---|
 | `subtitle` | A line under the title in the header (up to 80 characters). |
 | `intro` | A paragraph under the greeting (up to 300 characters). |
-| `suggestionsTitle`, `linksTitle` | Headings over the suggested questions and the links, instead of the built-in "Domande frequenti" / "Servizi online" (up to 60 characters). |
+| `suggestionsTitle`, `linksTitle` | Headings over the suggested questions and the links, instead of the built-in "Frequently asked questions" / "Online services" in the visitor's language (up to 60 characters). |
 | `icon`, `iconUrl` | Icon of the button and the header: `chat` (default), `help`, `support`, `sparkle`, or `brand` for the organization's logo from the console look, served by the assistant server ([api.md](api.md#widget-icon)); `iconUrl`, a square image at an `https://` address. An image that cannot be loaded shows the built-in icon. |
 | `links[].icon` | Icon of a link: `link` (default), `doc`, `calendar`, `user`, `alert`, `phone`, `mail`, `pin`. |
 | `privacyUrl` | The privacy notice, linked in the footer. Not the same as `notice` / `noticeUrl`, which is an announcement. |

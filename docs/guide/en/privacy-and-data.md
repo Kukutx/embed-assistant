@@ -112,7 +112,7 @@ Expired data is deleted permanently by a job that runs every hour; it is not hid
 | **Access, portability** (GDPR Art. 15, 20) | Technical support exports the person's conversations in a machine-readable file through the admin interface (`GET /v1/admin/conversations/export?subjectId=…`) and what the assistant remembers (`GET /v1/admin/subjects/{id}/memories`). The console offers only an export of all conversations of the last 30 days. Signed-in users can see their memory in the chat themselves |
 | **Erasure** (Art. 17) | **Settings → Erase a visitor's data**: deletes all the person's conversations, attachments and memory in one step. Visitors can also delete a conversation themselves in the chat, and signed-in users can erase their memory |
 | **Rectification** (Art. 16) | Users correct a remembered fact by telling the assistant, or delete it. The conversation history is a record and is not edited |
-| **Objection, restriction** | Erase the data; for signed-in users, the site can stop identifying them |
+| **Objection, restriction** (Art. 21, 18) | Erase the data; for signed-in users, the site can stop identifying them |
 
 **Finding the person.** A signed-in user is `user:` followed by the id your site uses for them. An anonymous visitor is `anon:` followed by a random code that only their browser knows: ask for the date and time of the conversation and a few words of it, then look in **Conversations**. Copies sent elsewhere (help desk, exports, e-mails) must be handled there too. Every export and erasure is recorded in the audit log.
 

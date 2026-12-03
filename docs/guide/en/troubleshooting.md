@@ -128,7 +128,7 @@ If the chat opens but says "The assistant is not available on this page.", the a
 
 ### The chat covers the cookie banner, or a menu covers the chat
 
-**Widgets → Edit → Stacking order (z-index)**: a value lower than the cookie banner's and higher than the site's fixed header. If the button overlaps other floating buttons, use **Distance from the side** and **from the bottom**.
+**Widgets → Edit → Stacking order (z-index)**: a value lower than the cookie banner's and higher than the site's fixed header. If the button overlaps other floating buttons, use **Distance from the side** and **Distance from the bottom**.
 
 ## Quality tests
 

@@ -46,20 +46,20 @@ Prima compaiono gli **avvisi**. Ognuno spiega che cosa è successo, che cosa sig
 | «… usa in media il …% del suo limite giornaliero di token» / «… usa ogni giorno più token» | Negli ultimi 7 giorni il consumo è vicino al limite o cresce verso di esso | Prevedi per tempo un limite più alto, oppure verifica perché le domande aumentano |
 | «Lo spazio per gli allegati è occupato al …%» | I file allegati dai visitatori stanno riempiendo lo spazio disponibile | Chiedi all'assistenza tecnica di alzare il limite, oppure riduci il periodo di conservazione |
 | «Non è stato possibile aggiornare la fonte …» | Le risposte continuano a usare l'ultima copia letta | **Base di conoscenza** → **Aggiorna ora**; se non riesce di nuovo, verifica che il sito o l'API siano raggiungibili |
-| «Gli assistenti con l'alias … non hanno un modello che tenga i dati in casa» | Rispondono solo con citazioni dai vostri contenuti, così nulla esce dalla vostra rete | In **Modelli di IA** collega un modello nella tua rete per questo alias, oppure chiedi all'assistenza tecnica di configurarne uno |
-| «Nessun modello serve l'alias …» | Gli assistenti con questo alias (l'avviso li nomina) rispondono con i modelli dell'alias `standard`: nessun modello lo serve, oppure nessuno dei suoi modelli può essere chiamato | Collega un modello per questo alias (se un suo modello è «non chiamabile», vedi quell'avviso), oppure assegna a quegli assistenti un altro alias. Solo `private` tiene i dati nella vostra rete |
+| «Gli assistenti con l'alias … non hanno un modello che tenga i dati nella tua rete» | Rispondono solo con citazioni dai tuoi contenuti, così nulla esce dalla tua rete | In **Modelli di IA** collega un modello nella tua rete per questo alias, oppure chiedi all'assistenza tecnica di configurarne uno |
+| «Nessun modello serve l'alias …» | Gli assistenti con questo alias (l'avviso li nomina) rispondono con i modelli dell'alias `standard`: nessun modello lo serve, oppure nessuno dei suoi modelli può essere chiamato | Collega un modello per questo alias (se un suo modello è «non chiamabile», vedi quell'avviso), oppure assegna a quegli assistenti un altro alias. Solo `private` tiene i dati nella tua rete |
 | «Nessun modello della tua rete può più rispondere per l'alias …» | Le domande di questo alias vanno ai servizi esterni autorizzati ai dati riservati | Collega un modello nella tua rete per questo alias, oppure controlla il suo ordine in **Modelli di IA**. L'avviso resta finché un modello della tua rete risponde a una domanda: **Prova** non lo toglie, salvare il modello con un altro indirizzo, modello o chiave sì |
 | «Un modello esterno alla tua rete risponde per primo per l'alias …» | Con l'ordine salvato, le sue domande vanno prima a un servizio esterno autorizzato ai dati riservati | In **Modelli di IA** metti per primo un modello della tua rete, salvo che il responsabile della protezione dei dati voglia far rispondere prima il servizio autorizzato |
 | «Il modello … non viene usato per l'alias …» | Il modello è fuori dalla tua rete e non è indicato come autorizzato ai dati riservati, quindi non riceve mai le domande di questo alias | Togli l'alias dal modello oppure, se il responsabile della protezione dei dati ha approvato il fornitore, spunta **Autorizzato ai dati riservati**. Se il modello viene dalla configurazione del server, chiedilo all'assistenza tecnica |
 | «Il modello … non può essere chiamato da questo server» | Questo server rifiuta il suo indirizzo, quindi non risponde mai, per qualsiasi alias (compresi i compiti di supporto); in **Modelli di IA** è indicato come «non chiamabile» | Se l'indirizzo è nella tua rete, chiedi all'assistenza tecnica di impostare `OUTBOUND_ALLOW_PRIVATE_NETWORKS=true`; se l'avviso dice che questo server non lo chiama mai (ad esempio un servizio di metadati cloud), assegna al modello un altro indirizzo. Oppure **Scollega** il modello |
 | «L'ordine salvato dell'alias … non viene usato» | Con quell'ordine nessun modello può rispondere adesso (ad esempio uno ha perso la chiave), quindi vale l'ordine predefinito | In **Modelli di IA** controlla l'ordine dell'alias, oppure premi **Torna all'ordine predefinito** |
-| «… consente …, che non fa entrare nessun sito» | Un `*` su una terminazione condivisa come `.co.uk` o `.github.io` coprirebbe i siti di chiunque, quindi viene ignorato | In **Widget** sostituiscilo con il tuo dominio, ad esempio `https://*.example.co.uk` |
+| «… autorizza …, che non abilita nessun sito» | Un `*` su una terminazione condivisa come `.co.uk` o `.github.io` coprirebbe i siti di chiunque, quindi viene ignorato | In **Widget** sostituiscilo con il tuo dominio, ad esempio `https://*.example.co.uk` |
 
 Seguono i **valori** del periodo:
 
 - **Risposte**, con quante non sono riuscite;
 - **Chi ha risposto**: **Modello cloud**, **Modello locale**, **Solo citazioni** (e **Non più configurato** per i modelli rimossi nel frattempo);
-- **Risposte di riserva**: risposte in cui un modello è andato in errore ed è subentrato il successivo, e risposte con sole citazioni perché nessun modello poteva rispondere o il limite era esaurito; anche le attività di supporto (come i suggerimenti di domande o il riepilogo per l'operatore) passate a un modello di riserva, che non toccano le risposte;
+- **Risposte di riserva**: risposte in cui un modello è andato in errore ed è subentrato il successivo, e risposte con sole citazioni perché nessun modello poteva rispondere o il limite era esaurito; anche le attività di supporto (come i suggerimenti di domande o il riepilogo per l'operatore) passate a un modello di riserva, senza effetti sulle risposte;
 - **Attesa delle prime parole**: l'attesa tipica e quella del 5% più lento;
 - **Limite giornaliero di token**: il consumo di oggi del widget più vicino al suo limite, quando si esaurirà di questo passo e la media degli ultimi 7 giorni;
 - **Allegati archiviati**, con il numero di fonti, documenti ed estratti;
@@ -130,7 +130,7 @@ Accanto al modulo, il riquadro **Prova** risponde con le impostazioni presenti n
 
 1. Premi **Nuovo widget** (serve almeno un assistente).
 2. **Nome** e **Assistente**.
-3. **Siti autorizzati**: un indirizzo per riga, solo protocollo e dominio, ad esempio `https://www.example.it`, senza percorso di pagina. Inserisci l'indirizzo con e senza `www` se il sito risponde a entrambi, e aggiungi il sito di prova. L'indirizzo della console è già presente perché il pulsante **Prova** funzioni: lascialo. Usa `*` solo per una prova veloce, mai su un widget pubblicato.
+3. **Siti autorizzati**: un indirizzo per riga, solo protocollo e dominio, ad esempio `https://www.example.com`, senza percorso di pagina. Inserisci l'indirizzo con e senza `www` se il sito risponde a entrambi, e aggiungi il sito di prova. L'indirizzo della console è già presente perché il pulsante **Prova** funzioni: lascialo. Usa `*` solo per una prova veloce, mai su un widget pubblicato.
 4. **Chi può usare l'assistente**: vedi sotto.
 5. Imposta l'aspetto e la schermata iniziale (più avanti), poi premi **Crea**.
 6. La finestra **Widget creato** mostra il **Codice di incorporamento** e il **Segreto di identità (mostrato una sola volta)**. Copia il codice per il gruppo web. Consegna il segreto, con un canale sicuro, solo agli sviluppatori che collegheranno l'accesso al sito: non verrà più mostrato.
@@ -138,7 +138,7 @@ Accanto al modulo, il riquadro **Prova** risponde con le impostazioni presenti n
 ### Chi può usare l'assistente
 
 - **Tutti i visitatori** (impostazione predefinita): chiunque si trovi su un sito autorizzato può usare la chat.
-- **Solo chi ha effettuato l'accesso**: l'assistente risponde solo ai visitatori che il sito ha riconosciuto. Gli altri vedono un breve messaggio («Per usare l'assistente accedi al sito.») e, se compili **Indirizzo della pagina di accesso**, un pulsante **Accedi** che porta alla pagina di login; non possono scrivere domande. Puoi sostituire il testo con **Messaggio per chi non ha effettuato l'accesso**. Le chat già avviate da visitatori anonimi si interrompono entro pochi secondi: alla domanda successiva compare lo stesso messaggio.
+- **Solo chi ha effettuato l'accesso**: l'assistente risponde solo ai visitatori che il sito ha riconosciuto. Gli altri vedono un breve messaggio («Per usare l'assistente accedi al sito.») e, se compili **Indirizzo della pagina di accesso**, un pulsante **Accedi** che porta alla pagina di accesso del sito; non possono scrivere domande. Puoi sostituire il testo con **Messaggio per chi non ha effettuato l'accesso**. Le chat già avviate da visitatori anonimi si interrompono entro pochi secondi: alla domanda successiva compare lo stesso messaggio.
 
 Scegli la seconda opzione per gli assistenti che trattano dati personali o servizi riservati, oppure per contenere traffico e costi. Funziona solo dopo che il gruppo web ha collegato l'accesso del sito alla chat (vedi [integrazione nel sito](integrazione-sito.md#utenti-autenticati)). Di norma, le informazioni pubblicate per tutti dovrebbero restare accessibili a ogni visitatore.
 
@@ -171,7 +171,7 @@ Scegli la seconda opzione per gli assistenti che trattano dati personali o servi
 
 **Errori frequenti.**
 
-- Un indirizzo con il protocollo sbagliato (`http` invece di `https`): la chat non compare nel sito. Il percorso (`/servizi` in `https://www.example.it/servizi`) invece viene tolto da solo al salvataggio, e `https://` viene aggiunto se manca.
+- Un indirizzo con il protocollo sbagliato (`http` invece di `https`): la chat non compare nel sito. Il percorso (`/servizi` in `https://www.example.com/servizi`) invece viene tolto da solo al salvataggio, e `https://` viene aggiunto se manca.
 - Dimenticare il sito di prova o la versione dell'indirizzo senza `www`.
 - Scegliere **Solo chi ha effettuato l'accesso** prima che il gruppo web abbia collegato l'accesso: tutti i visitatori vedono il messaggio di accesso.
 - Un limite giornaliero così basso che nel pomeriggio le risposte diventano citazioni.
@@ -201,7 +201,7 @@ L'elenco mostra **Fonte**, **Accesso** (i tag di accesso), **Stato** (**pronta**
 
 1. Premi **Aggiungi una fonte**.
 2. **Nome** (ad esempio «Pagine dei servizi») e **Tipo**: **Sito web (segue i link)**.
-3. **URL**: la pagina di partenza della sezione da coprire, ad esempio `https://www.example.it/servizi/`. Vengono lette solo le pagine contenute in quella cartella.
+3. **URL**: la pagina di partenza della sezione da coprire, ad esempio `https://www.example.com/servizi/`. Vengono lette solo le pagine contenute in quella cartella.
 4. **Tag di accesso**: lascia `public` per i contenuti che chiunque può leggere.
 5. **Numero massimo di pagine** (200 per impostazione predefinita) e **Aggiornamento automatico**: **Solo manualmente**, **Ogni 6 ore**, **Ogni giorno** oppure **Ogni settimana**. **Ogni giorno**, già selezionato, va bene per la maggior parte dei siti.
 6. Premi **Aggiungi**. La lettura avviene in background; la pagina si aggiorna da sola finché lo stato non diventa **aggiornata**.
@@ -287,11 +287,11 @@ La pagina ha due tabelle:
 
 Per un **modello locale**, l'indirizzo deve essere raggiungibile dal server dell'assistente, non dal tuo computer: `localhost` indica il server dell'assistente stesso. I server della rete interna vanno inoltre autorizzati nella configurazione del server: rivolgiti all'assistenza tecnica. Fino ad allora il modello è indicato come «non chiamabile».
 
-**L'alias `private`** tiene i dati in casa: rispondono solo i modelli indicati come **nella tua rete**. Un servizio esterno (ad esempio un fornitore approvato per contratto dal responsabile della protezione dei dati) può rispondere solo se spunti **Autorizzato ai dati riservati**; finché non lo fai, `private` non si può spuntare. Se nessun modello può rispondere per `private`, i suoi assistenti rispondono con **Solo citazioni** e la Panoramica lo segnala. Rispondono per primi i modelli della tua rete, un servizio esterno autorizzato solo quando loro non possono (intanto la Panoramica lo segnala). Se nel suo ordine metti per primo un servizio autorizzato, la Panoramica segnala anche questo. Solo `private` dà questa garanzia: un altro alias, anche se servito da un modello locale, può comunque usare servizi esterni per i compiti di supporto e per la ricerca.
+**L'alias `private`** tiene i dati nella tua rete: rispondono solo i modelli indicati come **nella tua rete**. Un servizio esterno (ad esempio un fornitore approvato per contratto dal responsabile della protezione dei dati) può rispondere solo se spunti **Autorizzato ai dati riservati**; finché non lo fai, `private` non si può spuntare. Se nessun modello può rispondere per `private`, i suoi assistenti rispondono con **Solo citazioni** e la Panoramica lo segnala. Rispondono per primi i modelli della tua rete, un servizio esterno autorizzato solo quando loro non possono (intanto la Panoramica lo segnala). Se nel suo ordine metti per primo un servizio autorizzato, la Panoramica segnala anche questo. Solo `private` dà questa garanzia: un altro alias, anche se servito da un modello locale, può comunque usare servizi esterni per i compiti di supporto e per la ricerca.
 
 Il server dell'assistente giudica un modello solo dal suo indirizzo. Un gateway, proxy o relay nella tua rete che inoltra le domande a un servizio esterno conta come **nella tua rete**: non assegnargli `private` se il responsabile della protezione dei dati non ha approvato il servizio a cui inoltra. Claude conta sempre come esterno, anche attraverso un relay di questo tipo.
 
-Alla sincronizzazione delle fonti, la tua conoscenza (pagine, documenti) va al modello di ricerca (embedding) impostato nella configurazione del server, anche se è un servizio esterno: `private` protegge le domande dei visitatori, non la tua conoscenza. Se nemmeno la conoscenza deve uscire, chiedi all'assistenza tecnica un modello di ricerca nella tua rete.
+A ogni aggiornamento delle fonti, i tuoi contenuti (pagine, documenti) vanno al modello di ricerca (embedding) impostato nella configurazione del server, anche se è un servizio esterno: `private` protegge le domande dei visitatori, non i contenuti. Se nemmeno i contenuti devono uscire, chiedi all'assistenza tecnica un modello di ricerca nella tua rete.
 
 ### Sostituire una chiave, provare un modello
 
@@ -441,11 +441,11 @@ Premi **Salva**. I dati scaduti vengono eliminati definitivamente da un'attivit�
 
 Serve a dare alla console l'aspetto di uno strumento della tua organizzazione. Lo vede chiunque acceda, con qualsiasi ruolo; possono modificarlo solo **Proprietario** e **Amministratore**.
 
-- **Nome**: sostituisce "embed-assistant" nel menu, nella pagina di accesso e nella scheda del browser ("Impostazioni · *il tuo nome*"). Al massimo 60 caratteri.
+- **Nome**: sostituisce «embed-assistant» nel menu, nella pagina di accesso e nella scheda del browser («Impostazioni · *il tuo nome*»). Al massimo 60 caratteri.
 - **Sottotitolo**: la riga sotto il nome. Se resta vuoto, compare «Console di amministrazione» nella lingua di ciascuno.
 - **Logo o icona**: **Scegli un'immagine…** (PNG, JPEG o WebP, fino a 200 KB; i file SVG non sono accettati). Compare accanto al nome e come icona della scheda del browser. È preferibile un'immagine quadrata; le altre forme vengono adattate su un riquadro bianco. **Rimuovi il logo** ripristina l'icona predefinita. Anche i widget possono mostrare questo logo sul pulsante e nell'intestazione (**Widget → Modifica → Icona del pulsante e dell'intestazione → Logo dell'organizzazione**).
 - **Colore principale**: pulsanti, link ed evidenziazioni. Il colore del testo sui pulsanti e una tonalità più chiara per il tema scuro vengono calcolati automaticamente. Se il colore è troppo chiaro per essere letto su fondo bianco, compare un avviso: scegli una tonalità più scura. **Predefinito** ripristina il blu standard.
-- **Contatto per l'assistenza**: a chi rivolgersi in caso di dubbi, ad esempio "Assistenza informatica, int. 1234". Compare nel menu dell'account e nella pagina di accesso come «Serve aiuto? …». Un indirizzo e-mail o un indirizzo `https://` diventa un link.
+- **Contatto per l'assistenza**: a chi rivolgersi in caso di dubbi, ad esempio «Assistenza informatica, int. 1234». Compare nel menu dell'account e nella pagina di accesso come «Serve aiuto? …». Un indirizzo e-mail o un indirizzo `https://` diventa un link.
 
 L'**Anteprima** mostra la parte alta del menu mentre scrivi. Premi **Salva**: la console cambia subito, senza ricaricare la pagina. **Ripristina l'aspetto predefinito** elimina tutto ciò che è stato impostato qui. Ogni modifica viene registrata nel **Registro delle attività**.
 
