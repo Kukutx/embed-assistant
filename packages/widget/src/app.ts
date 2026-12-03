@@ -160,6 +160,7 @@ class App {
       this.composer?.recognition?.abort();
       this.chat.human.unfollow();
       window.removeEventListener("popstate", this.onPopState);
+      document.removeEventListener("visibilitychange", this.onVisibility);
       this.panel?.remove();
     },
     isOpen: () => this.opened,
@@ -286,6 +287,7 @@ class App {
     // Desktop opens from the visitor take focus into the view (see focusView).
     const desktop = !this.ctx.options.inline && !auto && !this.mediaFull?.matches && !this.mediaCoarse?.matches;
     this.opened = true;
+    chat.human.look(!document.hidden);
     // The host page may have changed its colours since the last time.
     this.applyTheme();
     this.panel.classList.add("ea-open");
@@ -342,6 +344,7 @@ class App {
   private close() {
     if (!this.opened || this.ctx.options.inline) return;
     this.opened = false;
+    this.chat.human.look(false);
     this.composer.recognition?.abort();
     this.closeMenu(false);
     this.panel.classList.remove("ea-open");
@@ -377,6 +380,9 @@ class App {
     this.historyMark = null;
     if (mark && (history.state as Record<string, unknown> | null)?.[HISTORY_KEY] === mark) history.back();
   }
+
+  /** A hidden page does not look at the chat (see Human.look). */
+  private readonly onVisibility = () => this.opened && this.chat.human.look(!document.hidden);
 
   private readonly onPopState = () => {
     if (!this.historyMark || (history.state as Record<string, unknown> | null)?.[HISTORY_KEY] === this.historyMark) return;
@@ -579,6 +585,7 @@ class App {
     ctx.root.addEventListener("pointerdown", () => (this.pointerInput = true), true);
     ctx.root.addEventListener("keydown", () => (this.pointerInput = false), true);
     window.addEventListener("popstate", this.onPopState);
+    document.addEventListener("visibilitychange", this.onVisibility);
     closeBtn.addEventListener("click", () => this.close());
     this.newBtn.addEventListener("click", () => {
       this.closeMenu(false);

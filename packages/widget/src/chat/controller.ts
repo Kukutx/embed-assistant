@@ -294,6 +294,8 @@ export class ChatController {
     }
     this.conversationId = id;
     this.d.client.set("conversation", id);
+    // Loaded or created here: followed while the visitor looks at it.
+    if (id && this.human.looking) this.human.follow(id);
   }
 
   /**

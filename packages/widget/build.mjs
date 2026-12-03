@@ -160,7 +160,9 @@ console.log(`widget ${pkg.version}: loader.js ${kb(loader.outputFiles[0].content
 // 192.2 KB (2026-12-03, 1.0.43; measured 196,812 B, 738 B more): a source number never starts a line (the end of the word
 // before it, the numbers after it and their punctuation kept together), names cut with "…" shown whole on hover, and the
 // AI notice marked with the language of its texts.
-const BUDGET = { loader: 18.3 * 1024, loaderGzip: 7.6 * 1024, app: 192.2 * 1024 };
+// 192.8 KB (2026-12-03, 1.0.43; measured 197,385 B, 573 B more): a person taking over shows at once while the chat is
+// open, also without a request (the conversation followed while the visitor looks at it, picked up where it stopped).
+const BUDGET = { loader: 18.3 * 1024, loaderGzip: 7.6 * 1024, app: 192.8 * 1024 };
 const loaderGzip = gzipSync(loader.outputFiles[0].contents).length;
 if (loader.outputFiles[0].contents.length > BUDGET.loader || loaderGzip > BUDGET.loaderGzip || appCode.length > BUDGET.app) {
   const limit = (n) => `${(n / 1024).toFixed(1)} KB`;

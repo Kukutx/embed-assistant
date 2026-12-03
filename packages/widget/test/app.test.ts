@@ -51,7 +51,7 @@ function sse(events: [string, Json][]): Response {
 const ANSWER = "### Orari\n\nL'anagrafe è aperta dal lunedì al venerdì [1].";
 
 /** A test's own answer to a request (undefined: the default route). */
-type Route = (path: string, method: string, body?: unknown) => Response | Promise<Response> | undefined;
+type Route = (path: string, method: string, body?: unknown, init?: RequestInit) => Response | Promise<Response> | undefined;
 
 /** Routes the widget's requests; records the bodies it sent. A request already stopped is not sent (as in browsers). */
 function api(theme: Json = {}, route?: Route) {
@@ -62,7 +62,7 @@ function api(theme: Json = {}, route?: Route) {
     const method = init?.method ?? "GET";
     const body: unknown = init?.body ? JSON.parse(String(init.body)) : undefined;
     sent.push({ method, path, body });
-    const own = route?.(path, method, body);
+    const own = route?.(path, method, body, init);
     if (own) return own;
     if (path.endsWith("/config")) return json(config(theme));
     if (path === "/v1/sessions") return json({ token: "tok", expiresAt: new Date(Date.now() + 3600_000).toISOString(), subject: { id: "s", kind: "anonymous", name: null } });
@@ -736,6 +736,110 @@ describe("stored attachments that cannot be fetched", () => {
     w.$<HTMLButtonElement>(".ea-file")!.click();
     await until(() => w.$(".ea-banner"));
     expect(w.$(".ea-banner-text")!.textContent).toBe(IT.fileUnavailable);
+  });
+});
+
+describe("a person taking over a conversation nobody asked a person for", () => {
+  /** One frame of a conversation's event stream. */
+  const frame = (id: number, type: string, data: Json) => `id: ${id}\ndata: ${JSON.stringify({ id, conversationId: "conv_1", ts: OLD, type, data })}\n\n`;
+  const takeover = (id: number) =>
+    frame(id, "conversation.updated", { conversation: { id: "conv_1", title: null, createdAt: OLD, updatedAt: OLD, handoffRequestedAt: OLD, handoffEnded: null, mode: "human", agentName: "Maria Rossi" } });
+  const reply = { id: "msg_h", conversationId: "conv_1", role: "assistant", content: "Buongiorno, sono Maria.", citations: [], status: "complete", feedback: null, createdAt: OLD, author: { type: "human", name: "Maria Rossi" } };
+  const joined = IT.handoffWith.replace("{name}", "Maria Rossi");
+
+  /**
+   * A stored conversation without a request for a person. Each follow of its events gets a stream that starts at
+   * event 7 (plus what `replay` gives that follow) and stays open until the widget stops following it.
+   */
+  function unasked(replay: (n: number) => string = () => "") {
+    vi.stubGlobal("localStorage", memoryStorage({ "embed-assistant:wgt_1:conversation": "conv_1" }));
+    const follows: { from: string | undefined; signal: AbortSignal; push(frames: string): void }[] = [];
+    const route: Route = (path, _method, _body, init) => {
+      if (path === "/v1/conversations/conv_1/events") {
+        const enc = new TextEncoder();
+        let push!: (frames: string) => void;
+        const body = new ReadableStream<Uint8Array>({
+          start(c) {
+            push = (frames) => c.enqueue(enc.encode(frames));
+            push(`: ready\nid: ${(init!.headers as Record<string, string>)["last-event-id"] ?? 7}\n\n${replay(follows.length)}`);
+            // As fetch does: the body ends when the request is aborted.
+            init!.signal!.addEventListener("abort", () => c.error(new DOMException("aborted", "AbortError")));
+          },
+        });
+        follows.push({ from: (init!.headers as Record<string, string>)["last-event-id"], signal: init!.signal!, push });
+        return { ok: true, status: 200, headers: new Headers(), body } as unknown as Response;
+      }
+      if (path === "/v1/conversations/conv_1/messages")
+        return json({ items: [{ id: "msg_u", conversationId: "conv_1", role: "user", content: "Orari?", citations: [], status: "complete", feedback: null, createdAt: OLD }], nextCursor: null });
+      if (path === "/v1/conversations/conv_1") return json({ id: "conv_1", title: null, createdAt: OLD, updatedAt: OLD, handoffRequestedAt: null, mode: "assistant", agentName: null });
+      return undefined;
+    };
+    return { follows, route };
+  }
+  const tick = () => new Promise((r) => setTimeout(r, 30));
+
+  it("shows at once while the chat is open: the header, the notice and the person's reply", async () => {
+    const { follows, route } = unasked();
+    const w = mount(undefined, {}, route);
+    await tick();
+    expect(follows).toHaveLength(0); // the chat never opened: nothing followed
+    w.handle.open();
+    await until(() => w.$(".ea-msg-user") && follows.length === 1);
+    expect(follows[0]!.from).toBeUndefined(); // new events only
+    expect(w.$(".ea-subtitle")!.hidden).toBe(true);
+    // The team takes it over in the inbox and writes.
+    follows[0]!.push(takeover(8) + frame(9, "message.created", { message: reply }));
+    await until(() => w.$(".ea-subtitle")!.textContent === joined);
+    await until(() => w.$$(".ea-msg-assistant").some((m) => m.textContent!.includes("Buongiorno, sono Maria.")));
+    expect(w.$$(".ea-system").map((n) => n.textContent)).toContain(IT.agentJoined.replace("{name}", "Maria Rossi"));
+    expect(w.$<HTMLTextAreaElement>(".ea-input")!.placeholder).toBe(personPlaceholder(IT, "Maria Rossi"));
+  });
+
+  it("closing the chat stops following; opening it again picks up what came meanwhile", async () => {
+    // The second follow: the take-over made while the chat was closed.
+    const { follows, route } = unasked((n) => (n === 1 ? takeover(8) : ""));
+    const w = mount(undefined, {}, route);
+    w.handle.open();
+    await until(() => w.$(".ea-msg-user") && follows.length === 1);
+    await tick();
+    w.handle.close();
+    expect(follows[0]!.signal.aborted).toBe(true);
+    w.handle.open();
+    await until(() => follows.length === 2);
+    expect(follows[1]!.from).toBe("7");
+    await until(() => w.$(".ea-subtitle")!.textContent === joined);
+    // A person answers now: followed with the chat closed too (the badge for their replies).
+    w.handle.close();
+    expect(follows[1]!.signal.aborted).toBe(false);
+  });
+
+  it("a hidden page stops following; shown again, it picks up where it stopped", async () => {
+    const { follows, route } = unasked((n) => (n === 1 ? takeover(8) : ""));
+    const w = mount(undefined, {}, route);
+    w.handle.open();
+    await until(() => w.$(".ea-msg-user") && follows.length === 1);
+    await tick();
+    const hidden = (on: boolean) => {
+      Object.defineProperty(document, "hidden", { value: on, configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    };
+    try {
+      hidden(true);
+      expect(follows[0]!.signal.aborted).toBe(true);
+      hidden(false);
+      await until(() => follows.length === 2);
+      expect(follows[1]!.from).toBe("7");
+      await until(() => w.$(".ea-subtitle")!.textContent === joined);
+    } finally {
+      delete (document as { hidden?: boolean }).hidden;
+    }
+  });
+
+  it("a conversation started in the open chat is followed from its first question", async () => {
+    let follows = 0;
+    const w = mount(undefined, {}, (path) => (path === "/v1/conversations/conv_1/events" ? (follows++, new Promise<Response>(() => {})) : undefined));
+    await ask(w);
+    await until(() => follows === 1);
   });
 });
 
