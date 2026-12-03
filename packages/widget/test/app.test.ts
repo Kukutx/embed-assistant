@@ -977,6 +977,8 @@ describe("one browser, several people, and requests kept for the next pages", ()
     first.handle.identify(() => "maria");
     await ask(first);
     expect(store.getItem(key("conversation"))).toBe("conv_1");
+    // Maria's page is gone (a new page load): her widget sends nothing more.
+    first.handle.destroy();
     document.body.innerHTML = "";
     const next = mount(undefined, {}, people);
     next.handle.open();
@@ -1009,6 +1011,7 @@ describe("one browser, several people, and requests kept for the next pages", ()
     const first = mount(undefined, {}, people);
     first.handle.identify(() => "maria");
     await ask(first);
+    first.handle.destroy(); // a new page load
     document.body.innerHTML = "";
     const next = mount(undefined, {}, people);
     next.handle.open(); // data-open, inline
@@ -1032,6 +1035,7 @@ describe("one browser, several people, and requests kept for the next pages", ()
     const first = mount(undefined, {}, route);
     first.handle.identify(() => "maria");
     await ask(first);
+    first.handle.destroy(); // a new page load
     document.body.innerHTML = "";
     store.setItem(key("handoff"), JSON.stringify({ c: "conv_1", u: 2, t: Date.now() }));
     const w = mount(undefined, {}, route, { withLauncher: true });
@@ -1060,6 +1064,7 @@ describe("one browser, several people, and requests kept for the next pages", ()
     earlier.handle.identify(() => "maria");
     earlier.handle.open();
     await until(() => earlier.$(".ea-suggestion"));
+    earlier.handle.destroy(); // a new page load
     document.body.innerHTML = "";
     store.setItem(key("conversation"), "conv_1");
     store.setItem(key("handoff"), JSON.stringify({ c: "conv_1", u: 1, t: Date.now() }));
