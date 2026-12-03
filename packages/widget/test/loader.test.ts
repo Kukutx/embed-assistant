@@ -84,13 +84,13 @@ describe("loader on hostile pages", () => {
   it("uses only own, plain values of EmbedAssistantConfig", async () => {
     (Object.prototype as Record<string, unknown>).apiBase = "https://evil.example";
     try {
-      g.EmbedAssistantConfig = { widgetId: "wgt_cfg", zIndex: 7, launcherLabel: { toString: () => "x" }, strings: { send: "Invia" } };
+      g.EmbedAssistantConfig = { widgetId: "wgt_cfg", zIndex: 7, zIndexOpen: 8, launcherLabel: { toString: () => "x" }, strings: { send: "Invia" } };
       const app = fakeApp();
       await load({ "data-widget-id": "wgt_tag", "data-launcher-label": "Serve aiuto?" });
       expect(fetchMock.mock.calls[0]![0]).toBe("https://assistant.example.com/v1/widgets/wgt_cfg/config");
       api().open();
       await vi.waitFor(() => expect(app.ctx()).toBeDefined());
-      expect(app.ctx().options).toMatchObject({ widgetId: "wgt_cfg", zIndex: 7, launcherLabel: "Serve aiuto?", strings: { send: "Invia" } });
+      expect(app.ctx().options).toMatchObject({ widgetId: "wgt_cfg", zIndex: 7, zIndexOpen: 8, launcherLabel: "Serve aiuto?", strings: { send: "Invia" } });
     } finally {
       delete (Object.prototype as Record<string, unknown>).apiBase;
     }
@@ -155,6 +155,34 @@ describe("loader options", () => {
     await load({ "data-widget-id": "wgt_1" });
     expect(baseTheme()).toMatch(/--ea-z-index: ?1035/);
     expect(baseTheme()).toMatch(/--ea-offset-y: ?96px/);
+  });
+
+  it("open panel z-index: the tag, then the saved theme, then the default above the button's", async () => {
+    const open = () => /--ea-z-index-open: ?(\d+)/.exec(baseTheme())?.[1];
+    config = { ...config, theme: { ...(config.theme as object), preset: "institutional" } };
+    await load({ "data-widget-id": "wgt_1" });
+    expect(open()).toBe("2147483646");
+    expect(baseTheme()).toMatch(/--ea-z-index: ?1035/);
+    window.EmbedAssistant!.destroy();
+    document.head.innerHTML = "";
+    config = { ...config, theme: { ...(config.theme as object), zIndexOpen: 1500 } };
+    await load({ "data-widget-id": "wgt_1" });
+    expect(open()).toBe("1500");
+    window.EmbedAssistant!.destroy();
+    document.head.innerHTML = "";
+    await load({ "data-widget-id": "wgt_1", "data-z-index-open": "0" });
+    expect(open()).toBe("0");
+  });
+
+  it("the button and the hint stack at the button's z-index; the panel's own rule is in the chat UI styles", async () => {
+    await load({ "data-widget-id": "wgt_1" });
+    const launcherCss = [...host().shadowRoot!.adoptedStyleSheets]
+      .filter((s) => (s as CSSStyleSheet & { eaName?: string }).eaName === "launcher")
+      .flatMap((s) => [...s.cssRules].map((r) => r.cssText))
+      .join("");
+    expect(launcherCss).toMatch(/\.ea-launcher \{[^}]*z-index: ?var\(--ea-z-index, ?2147483000\)/);
+    expect(launcherCss).toMatch(/\.ea-teaser \{[^}]*z-index: ?var\(--ea-z-index, ?2147483000\)/);
+    expect(launcherCss).not.toMatch(/\.ea-panel[^{]*\{[^}]*z-index/);
   });
 
   it("offsets, storage and nonce from the tag; the saved storage when the tag has none", async () => {

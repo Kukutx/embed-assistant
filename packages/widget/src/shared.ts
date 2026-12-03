@@ -68,10 +68,12 @@ export interface WidgetOptions {
   /** false leaves the answer text out of the "message" event (data-message-content="false"). */
   messageContent: boolean;
   /**
-   * z-index of the floating UI as given (data-z-index / EmbedAssistantConfig.zIndex). Absent = saved theme, then
-   * preset: the value in use is ThemeState.zIndex, also the token --ea-z-index.
+   * z-index of the button and the hint as given (data-z-index / EmbedAssistantConfig.zIndex). Absent = saved theme,
+   * then preset: the value in use is ThemeState.zIndex, also the token --ea-z-index.
    */
   zIndex?: number | undefined;
+  /** z-index of the open panel (data-z-index-open), in the same order: ThemeState.zIndexOpen, token --ea-z-index-open. */
+  zIndexOpen?: number | undefined;
   /** Distance (px) of the button and the panel from the side and the bottom of the window (data-offset-x/-y). */
   offsetX?: number | undefined;
   offsetY?: number | undefined;

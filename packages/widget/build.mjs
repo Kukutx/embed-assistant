@@ -97,8 +97,10 @@ ${PUBLIC.map(pick).join("\n").replace(/^(?=.)/gm, "  ")}
     pageContext?: boolean;
     /** false leaves the answer text out of the "message" event. */
     messageContent?: boolean;
-    /** Stacking order of the button and panel (0 to 2147483647); default: the widget setting, then the preset. */
+    /** Stacking order of the button (0 to 2147483647); default: the widget setting, then the preset. */
     zIndex?: number;
+    /** Stacking order of the open panel (0 to 2147483647); default: the widget setting, then above accessibility and cookie widgets. */
+    zIndexOpen?: number;
     /** Distance in px (0 to 400) of the button and panel from the side and the bottom of the window. */
     offsetX?: number;
     offsetY?: number;
@@ -141,6 +143,9 @@ console.log(`widget ${pkg.version}: loader.js ${kb(loader.outputFiles[0].content
 // 18.3 / 7.6 KB in 1.0.42 (measured 18,714 / 7,708 B): one language order shared with the chat UI, the warning for a second
 // tag, and starting the chat UI on the next page while a request for a person is open (its unread badge). The system
 // font stack (one constant for every preset) is paid for by shipping the launcher CSS compact as well.
+// 18.5 / 7.7 KB (2026-12-03, 1.0.43; measured 18,851 / 7,790 B with zlib, 137 / 22 B more): the open panel's own stacking
+// level (data-z-index-open, saved setting, preset, default), resolved with the button's. The loader's copy of the panel
+// z-index rule is gone: styles.ts sets it.
 // App 189.2 KB (was 164; measured 159.9 before and 189.1 after the 1.0.42 fixes): lazy-loaded on hover or open. The 1.0.42
 // fixes add following an answer again after a reload, the queue for a question asked meanwhile, upload reasons, the
 // unread badge, handoff notices kept across reloads, the fixed AI tag, and 17 texts in 8 languages (non-ASCII is written
@@ -166,7 +171,8 @@ console.log(`widget ${pkg.version}: loader.js ${kb(loader.outputFiles[0].content
 // removed, a conversation whose load failed followed once used, and the word kept with a source number made of letters,
 // digits and punctuation only, cut only between characters (never inside an emoji, a flag or a joined letter), with four
 // numbers at most together.
-const BUDGET = { loader: 18.3 * 1024, loaderGzip: 7.6 * 1024, app: 193.2 * 1024 };
+// 193.4 KB (2026-12-03, 1.0.43; measured 197,969 B, 195 B more): the open panel's own stacking level, with its token.
+const BUDGET = { loader: 18.5 * 1024, loaderGzip: 7.7 * 1024, app: 193.4 * 1024 };
 const loaderGzip = gzipSync(loader.outputFiles[0].contents).length;
 if (loader.outputFiles[0].contents.length > BUDGET.loader || loaderGzip > BUDGET.loaderGzip || appCode.length > BUDGET.app) {
   const limit = (n) => `${(n / 1024).toFixed(1)} KB`;

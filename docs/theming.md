@@ -18,11 +18,12 @@ the assistant can match any site: a public administration portal, a shop, a SaaS
 | `data-accent-color` | `#rrggbb`, or `auto` to read the site's brand colour |
 | `data-accent-probe` | Element read for the brand colour, as `tag.class.class` (default `.btn.btn-primary`; empty = none) |
 | `data-mode` | `light`, `dark`, `auto` |
-| `data-z-index` | Stacking order of the button and the panel, `0` to `2147483647` |
+| `data-z-index` | Stacking order of the button and the hint, `0` to `2147483647` |
+| `data-z-index-open` | Stacking order of the open panel, `0` to `2147483647` (default 2147483646, above accessibility and cookie widgets) |
 | `data-offset-x`, `data-offset-y` | Distance in px (`0` to `400`) from the side and the bottom of the window |
 
 The same options exist in `window.EmbedAssistantConfig` (`preset`, `accentColor`, `accentProbe`, `mode`, `zIndex`,
-`offsetX`, `offsetY`) and, except the probe, in the widget's settings (`theme`). An option on the page wins over
+`zIndexOpen`, `offsetX`, `offsetY`) and, except the probe, in the widget's settings (`theme`). An option on the page wins over
 the setting. All embed attributes: [README](../README.md#embed-it).
 
 ## Presets
@@ -40,20 +41,34 @@ A preset is data only (`packages/widget/src/presets.ts`): tokens, layout variant
 |---|---|
 | `tokens`, `dark` | Token values in light and dark mode. |
 | `header`, `suggestions`, `messages`, `feedback`, `meta`, `sections` | Layout variants (below). |
-| `zIndex` | Stacking order when the generic default (2147483000, above everything) is wrong for the sites it targets. |
+| `zIndex` | Stacking order of the button when the generic default (2147483000, above everything) is wrong for the sites it targets. |
+| `zIndexOpen` | Stacking order of the open panel. No built-in preset sets it: the default (2147483646) suits every site. |
 | `accentFromHost` | Without an explicit accent, read the brand colour from the site. |
 | `accessibleAccent` | Darken the accent in small steps until white text on it reaches 4.5:1. |
 
 To add a preset, add an entry to `PRESETS` in `presets-full.ts`; the parts the loader needs before the chat UI
-exists (launcher tokens, `zIndex`, the two flags) go in `PRESET_BASE` in `presets.ts`. Then add the name to the
+exists (launcher tokens, `zIndex`, `zIndexOpen`, the two flags) go in `PRESET_BASE` in `presets.ts`. Then add the name to the
 protocol (`WidgetPreset`) and the console.
 
 ### Why 1035 for `institutional`
 
 Measured on a Bootstrap Italia portal: above the sticky header (1020) and fixed bars (1030), below offcanvas menus
-(1040/1045), modals (1050/1055) and cookie banners, which must cover the assistant. The generic default stays very
+(1040/1045), modals (1050/1055) and cookie banners, which must cover the button. The generic default stays very
 high for sites that never set a z-index. Order: `data-z-index` > saved `zIndex` > preset > 2147483000; `0` is a
 valid value.
+
+### The open panel
+
+The open panel has its own level, in the same order: `data-z-index-open` > saved `zIndexOpen` > preset >
+2147483646. Accessibility and cookie widgets often sit very high (up to 2147483645): they can cover the button, for
+a few seconds after each page load (a tooltip) or for good on phones (their buttons and badges). A visitor who
+opened the chat wants to see it, so the panel stacks above them in every preset. 2147483646 leaves the maximum
+(2147483647) to anything a site must keep above the chat; on a tie, the element later in the page is on top, and
+such widgets are usually added after the chat, so a full-page colour filter one adds at 2147483646 still covers
+it. The panel's menus and dialogs are inside it and stay above it. On a phone the open panel fills the screen and
+the button is hidden; the panel's close button and the phone's Back button close it. An inline chat
+(`data-target`) is part of the page and keeps the button's level. To keep a cookie banner or the site's
+modals above the open chat, as before 1.0.43, set `zIndexOpen` to the button's level (1035 with `institutional`).
 
 ## Accent colour
 
@@ -110,13 +125,13 @@ of the screen. Keep it for wide screens with a media query in the site's stylesh
 | Colour | `--ea-accent`, `--ea-accent-text`, `--ea-accent-link`, `--ea-focus`, `--ea-focus-halo`, `--ea-composer-focus` (border of the text box while it has focus; default `--ea-focus`), `--ea-bg`, `--ea-fg`, `--ea-muted`, `--ea-faint`, `--ea-border`, `--ea-surface`, `--ea-surface-2`, `--ea-code-bg`, `--ea-danger`, `--ea-shadow` |
 | Type | `--ea-font`, `--ea-font-mono`, `--ea-font-size` (on touch screens and phones the text fields use at least 16px, so the page does not zoom in), `--ea-line-height`, `--ea-title-size`, `--ea-title-weight`, `--ea-heading-size`, `--ea-heading-weight`, `--ea-heading-color`, `--ea-label-color`, `--ea-label-weight` |
 | Shape | `--ea-radius` (all other radii derive from it: `--ea-radius-sm`, `--ea-radius-md`, `--ea-radius-bubble`, `--ea-radius-input`), `--ea-radius-control`, `--ea-radius-pill`, `--ea-avatar-radius` (header icon on the solid header; round by default) |
-| Layout | `--ea-width`, `--ea-max-height`, `--ea-offset-x`, `--ea-offset-y`, `--ea-z-index`, `--ea-launcher-size`, `--ea-gap` |
+| Layout | `--ea-width`, `--ea-max-height`, `--ea-offset-x`, `--ea-offset-y`, `--ea-z-index` (button and hint), `--ea-z-index-open` (open panel), `--ea-launcher-size`, `--ea-gap` |
 | Header | `--ea-header-bg`, `--ea-header-fg`, `--ea-header-border`, `--ea-header-button`, `--ea-header-button-hover` |
 | Messages | `--ea-user-bg`, `--ea-user-fg`, `--ea-disclaimer-align` |
 | Launcher | `--ea-launcher-bg`, `--ea-launcher-fg`, `--ea-launcher-radius`, `--ea-launcher-pill-radius`, `--ea-launcher-border`, `--ea-launcher-shadow` |
 
-`--ea-z-index`, `--ea-offset-x`/`-y`, `--ea-accent`, `--ea-accent-text` and `--ea-focus-halo` are written from the
-settings above; a site rule on `[data-embed-assistant]` still wins. `--ea-focus-halo` is the second tone of the
+`--ea-z-index`, `--ea-z-index-open`, `--ea-offset-x`/`-y`, `--ea-accent`, `--ea-accent-text` and `--ea-focus-halo` are
+written from the settings above; a site rule on `[data-embed-assistant]` still wins. `--ea-focus-halo` is the second tone of the
 focus ring (white or near-black, whichever stands out from `--ea-focus`): the ring stays visible on any
 background, a coloured footer included. If you change `--ea-focus`, set `--ea-focus-halo` too.
 
@@ -154,7 +169,7 @@ Saved per widget (console, or `theme` in the admin API). Empty or absent means t
 | `links[].icon` | Icon of a link: `link` (default), `doc`, `calendar`, `user`, `alert`, `phone`, `mail`, `pin`. |
 | `privacyUrl` | The privacy notice, linked in the footer. Not the same as `notice` / `noticeUrl`, which is an announcement. |
 | `feedbackStyle`, `messageMeta`, `sections` | Layout variants (above). |
-| `zIndex`, `offsetX`, `offsetY` | Stacking and position (above); an embed option wins. |
+| `zIndex`, `zIndexOpen`, `offsetX`, `offsetY` | Stacking and position (above); an embed option wins. |
 
 ## Fonts
 

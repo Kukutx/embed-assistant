@@ -345,8 +345,10 @@ function isWebUrl(value: string): boolean {
  * Absent or null = the preset's default.
  */
 const ThemeExtras = {
-  /** Stacking order of the button and the panel. */
+  /** Stacking order of the button. */
   zIndex: z.number().int().min(0).max(2147483647).nullable().optional(),
+  /** Stacking order of the open panel; absent = above accessibility and cookie widgets. Added in 1.0.43. */
+  zIndexOpen: z.number().int().min(0).max(2147483647).nullable().optional(),
   /** Distance in px of the button and the panel from the side and the bottom of the window. */
   offsetX: z.number().int().min(0).max(400).nullable().optional(),
   offsetY: z.number().int().min(0).max(400).nullable().optional(),

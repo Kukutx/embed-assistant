@@ -8,7 +8,7 @@
  * data-ea-messages (bubble|boxed), data-ea-feedback (icons|text), data-ea-meta (none|name-time),
  * data-ea-sections, data-ea-scheme (light|dark). Docs: docs/theming.md.
  */
-import { SYSTEM_FONT } from "./presets.js";
+import { DEFAULT_Z_INDEX_OPEN, SYSTEM_FONT } from "./presets.js";
 
 export const STYLES = /* css */ `
 :host{all:initial;
@@ -27,7 +27,7 @@ export const STYLES = /* css */ `
   --ea-radius-bubble:min(18px,var(--ea-radius));--ea-radius-input:min(22px,calc(var(--ea-radius) * 1.4));
   --ea-radius-control:50%;--ea-radius-pill:999px;--ea-avatar-radius:50%;--ea-composer-focus:var(--ea-focus);
   /* layout */
-  --ea-width:400px;--ea-max-height:680px;--ea-offset-x:20px;--ea-offset-y:20px;--ea-launcher-size:56px;--ea-gap:12px;--ea-z-index:2147483000;
+  --ea-width:400px;--ea-max-height:680px;--ea-offset-x:20px;--ea-offset-y:20px;--ea-launcher-size:56px;--ea-gap:12px;--ea-z-index:2147483000;--ea-z-index-open:${DEFAULT_Z_INDEX_OPEN};
   --ea-panel-bottom:calc(var(--ea-offset-y) + var(--ea-launcher-size) + var(--ea-gap));
   /* components */
   --ea-header-bg:transparent;--ea-header-fg:inherit;--ea-header-border:var(--ea-border);--ea-header-button:var(--ea-muted);
@@ -38,7 +38,8 @@ export const STYLES = /* css */ `
   --ea-surface-2:#1e2024;--ea-code-bg:#222429;--ea-shadow:0 12px 48px rgba(0,0,0,.5);--ea-danger:#f97066;
   --ea-scroll:rgba(255,255,255,.2);--ea-scroll-hover:rgba(255,255,255,.34)}
 *,*::before,*::after{box-sizing:border-box}
-.ea-panel{color-scheme:light;z-index:var(--ea-z-index);
+/* The open panel stacks above the button: over accessibility and cookie widgets, which may cover the button. */
+.ea-panel{color-scheme:light;z-index:var(--ea-z-index-open);
   position:fixed;bottom:var(--ea-panel-bottom);right:var(--ea-offset-x);width:var(--ea-width);
   height:min(var(--ea-max-height),calc(100vh - var(--ea-panel-bottom) - var(--ea-offset-y)));
   height:min(var(--ea-max-height),calc(100dvh - var(--ea-panel-bottom) - var(--ea-offset-y)));
@@ -66,7 +67,7 @@ export const STYLES = /* css */ `
   .ea-expand{display:none!important}
 }
 /* inline mode: fills the host element, sits in the page flow */
-.ea-panel.ea-inline,.ea-panel.ea-inline.ea-open{position:relative;inset:auto;width:100%;height:100%;min-height:360px;
+.ea-panel.ea-inline,.ea-panel.ea-inline.ea-open{position:relative;inset:auto;z-index:var(--ea-z-index);width:100%;height:100%;min-height:360px;
   border-radius:var(--ea-radius);border:1px solid var(--ea-border);box-shadow:none;transform:none;transition:none}
 @media (prefers-reduced-motion:reduce){.ea-panel{transition:none}}
 .ea-panel [hidden]{display:none!important}

@@ -68,3 +68,23 @@ export async function expectAccessible(page, { include } = {}) {
     .map((v) => `${v.id} (${v.impact}): ${v.help} — ${v.nodes.slice(0, 3).map((n) => n.target.join(" ") + " " + (n.any[0]?.message ?? "")).join(", ")}`);
   expect(serious, "accessibility violations").toEqual([]);
 }
+
+/**
+ * Adds fixed boxes after the widget, as accessibility and cookie widgets do (on a tie, the later one is on top).
+ * Returns the centre of each box.
+ */
+export async function addOverlays(page, boxes) {
+  return page.evaluate((list) => {
+    return list.map(({ z, ...pos }) => {
+      const el = document.createElement("div");
+      el.className = "test-overlay";
+      Object.assign(el.style, { position: "fixed", zIndex: String(z), background: "rgba(200,0,0,.4)", ...pos });
+      document.body.appendChild(el);
+      const r = el.getBoundingClientRect();
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+    });
+  }, boxes);
+}
+
+/** Whether the widget is the topmost element at that point (its Shadow DOM shows as the host). */
+export const widgetOnTop = (page, { x, y }) => page.evaluate(([px, py]) => document.elementFromPoint(px, py)?.hasAttribute("data-embed-assistant") ?? false, [x, y]);

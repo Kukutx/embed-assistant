@@ -2,13 +2,13 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { accessibleAccent, contrast, contrastText, readableOn, toHex } from "../src/color.js";
 import { PRESETS } from "../src/presets-full.js";
-import { DEFAULT_Z_INDEX, PRESET_BASE, SYSTEM_FONT, presetName, type PresetName } from "../src/presets.js";
+import { DEFAULT_Z_INDEX, DEFAULT_Z_INDEX_OPEN, PRESET_BASE, SYSTEM_FONT, presetName, type PresetName } from "../src/presets.js";
 import { renderLauncher, resolveLook, safeImageUrl, shortLabel } from "../src/shared.js";
 import { STYLES } from "../src/styles.js";
 import { applyBaseTheme, hostAccent, resolveTheme, setStyle, setStyleNonce, stateTokens, type ThemeState } from "../src/theme-base.js";
 import { applyTheme, resolveVariants, themeCss } from "../src/theme.js";
 
-const state = (s: Partial<ThemeState>): ThemeState => ({ preset: "default", accent: "#2563eb", dark: false, zIndex: DEFAULT_Z_INDEX, ...s });
+const state = (s: Partial<ThemeState>): ThemeState => ({ preset: "default", accent: "#2563eb", dark: false, zIndex: DEFAULT_Z_INDEX, zIndexOpen: DEFAULT_Z_INDEX_OPEN, ...s });
 const shadow = () => document.createElement("div").attachShadow({ mode: "open" });
 /** The CSS of the root's stylesheets, by name, in cascade order. */
 const sheets = (root: ShadowRoot) =>
@@ -205,6 +205,42 @@ describe("theme resolution", () => {
     expect(resolveTheme({ preset: "institutional", zIndex: 99 }, undefined, false, "#2563eb").zIndex).toBe(99);
     expect(resolveTheme({}, undefined, false, "#2563eb").zIndex).toBe(DEFAULT_Z_INDEX);
     expect(resolveTheme({ zIndex: -5 }, { zIndex: 1.5 }, false, "#2563eb").zIndex).toBe(DEFAULT_Z_INDEX);
+  });
+
+  it("open panel z-index: embed option > saved > preset > default, apart from the button's", () => {
+    const open = (o: Parameters<typeof resolveTheme>[0], saved?: Parameters<typeof resolveTheme>[1]) => resolveTheme(o, saved, false, "#2563eb").zIndexOpen;
+    expect(open({ zIndexOpen: 0 }, { zIndexOpen: 500 })).toBe(0);
+    expect(open({}, { zIndexOpen: 500 })).toBe(500);
+    expect(open({}, { zIndexOpen: null })).toBe(DEFAULT_Z_INDEX_OPEN);
+    expect(open({ zIndexOpen: -5 }, { zIndexOpen: 1.5 })).toBe(DEFAULT_Z_INDEX_OPEN);
+    expect(open({ zIndexOpen: 2147483648 })).toBe(DEFAULT_Z_INDEX_OPEN);
+    // Every built-in preset opens above accessibility and cookie widgets, also those that keep the button low.
+    for (const preset of Object.keys(PRESET_BASE)) expect(open({ preset }), preset).toBe(DEFAULT_Z_INDEX_OPEN);
+    const pa = resolveTheme({ preset: "institutional", zIndex: 10 }, { zIndex: 20 }, false, "#2563eb");
+    expect([pa.zIndex, pa.zIndexOpen]).toEqual([10, DEFAULT_Z_INDEX_OPEN]);
+    // The default sits above the 2147483645 that such widgets use, within the CSS maximum.
+    expect(DEFAULT_Z_INDEX_OPEN).toBeGreaterThan(2147483645);
+    expect(DEFAULT_Z_INDEX_OPEN).toBeLessThanOrEqual(2147483647);
+    // A preset value comes after the embed option and the saved one.
+    const base = PRESET_BASE.minimal;
+    base.zIndexOpen = 3000;
+    try {
+      expect(open({ preset: "minimal" })).toBe(3000);
+      expect(open({ preset: "minimal" }, { zIndexOpen: 400 })).toBe(400);
+      expect(open({ preset: "minimal", zIndexOpen: 7 }, { zIndexOpen: 400 })).toBe(7);
+    } finally {
+      delete base.zIndexOpen;
+    }
+  });
+
+  it("the open panel stacks with its own token; the button, the hint and an inline chat keep the button's", () => {
+    const s = resolveTheme({ zIndex: 1035, zIndexOpen: 5000 }, undefined, false, "#2563eb");
+    expect(stateTokens(s)).toMatchObject({ "--ea-z-index": "1035", "--ea-z-index-open": "5000" });
+    // The declarations of the rule that starts with the selector (a line or a "}" before it).
+    const rule = (selector: string) => new RegExp(`(?:^|[}\\n])${selector.replace(/\./g, "\\.")}(?:,[^{]*)?\\{([^}]*)`).exec(STYLES)?.[1] ?? "";
+    expect(rule(".ea-panel")).toContain("z-index:var(--ea-z-index-open)");
+    expect(rule(".ea-panel.ea-inline")).toContain("z-index:var(--ea-z-index)");
+    expect(token(STYLES, "--ea-z-index-open")).toBe(String(DEFAULT_Z_INDEX_OPEN));
   });
 
   it("offsets: embed option > saved, written as tokens only when set", () => {

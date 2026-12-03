@@ -63,7 +63,8 @@ You can add attributes to the script tag. An attribute on the page wins over the
 | `data-position` | Side of the button | `data-position="bottom-left"` |
 | `data-preset` | Style: `default`, `institutional`, `minimal`, `rounded` | `data-preset="institutional"` |
 | `data-accent-color` | Main color, or `auto` to take your site's brand color | `data-accent-color="#0f766e"` |
-| `data-z-index` | Stacking order (see [below](#cookie-banner-stacking-and-position)) | `data-z-index="1000"` |
+| `data-z-index` | Stacking order of the button (see [below](#cookie-banner-stacking-and-position)) | `data-z-index="1000"` |
+| `data-z-index-open` | Stacking order of the open chat (see [below](#cookie-banner-stacking-and-position)) | `data-z-index-open="2000"` |
 | `data-offset-x`, `data-offset-y` | Distance in pixels from the side and the bottom (0 to 400) | `data-offset-y="96"` |
 | `data-storage` | `session`: forget the conversation when the tab closes (shared computers) | `data-storage="session"` |
 | `data-open` | Open the chat when the page loads (for a help page) | `data-open` |
@@ -172,6 +173,7 @@ Details for developers: [security](../../security.md#host-pages-and-content-secu
 
 - **Cookies.** The chat sets no cookies. It keeps, in the browser's local storage, a random visitor id, a short-lived session token and the id of the open conversation, so the visitor finds their conversation again. Most sites list these as strictly necessary items in their cookie policy rather than asking for consent: decide it with your data protection officer (see [privacy](privacy-and-data.md#in-the-visitors-browser)). With `data-storage="session"` they are deleted when the tab closes.
 - **The cookie banner must stay on top.** If the chat button covers the banner, or a menu covers the chat, set a stacking order: **Widgets → Edit → Stacking order (z-index)**, or `data-z-index` on the page, lower than the banner's and higher than your fixed header. The `institutional` style uses 1035, which sits above typical sticky headers and below menus, modals and cookie banners of Bootstrap-based sites. Without a value, the chat is above everything.
+- **The open chat stays on top.** Once a visitor opens it, the chat is above accessibility tools and cookie banners, whatever the button's stacking order, so their buttons and tooltips do not cover it. If something on your site must stay above the open chat, set **Widgets → Edit → Stacking order of the open chat (z-index)**, or `data-z-index-open`, lower than that element's.
 - **Other floating buttons.** If the chat button overlaps a "back to top" button, a chatbot of another service or an accessibility tool, move it with **Distance from the side** and **Distance from the bottom** (or `data-offset-x` / `data-offset-y`), for example 96 pixels from the bottom. A distance from the side applies on phones too, where it moves the button towards the middle of the screen: to keep it for wide screens only, set it in your stylesheet instead: `@media (min-width: 768px) { [data-embed-assistant] { --ea-offset-x: 96px } }`.
 - **Printing.** The chat is hidden when a page is printed.
 

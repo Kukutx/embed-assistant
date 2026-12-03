@@ -12,7 +12,7 @@
  *   data-ea-sections      true | false           headings on the start screen
  * Variants come from the saved theme when it sets them (feedbackStyle, messageMeta, sections), else from the
  * preset: resolveVariants. Tokens are :host rules in two stylesheets written with setStyle: "base-theme" (loader,
- * theme-base.ts) and "theme" (here, written last); --ea-z-index and --ea-offset-x/-y come from the state, and
+ * theme-base.ts) and "theme" (here, written last); --ea-z-index, --ea-z-index-open and --ea-offset-x/-y come from the state, and
  * --ea-focus-halo from the colour the focus ring uses. Host page rules on [data-embed-assistant] override any token.
  */
 import { contrastText, readableOn, toHex } from "./color.js";
