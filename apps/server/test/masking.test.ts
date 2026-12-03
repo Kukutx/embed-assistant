@@ -503,49 +503,57 @@ describe("text from the page, memory, files and the team", () => {
 
   it("masks long or crafted text in linear time", () => {
     const N = 200_000;
-    const inputs: Record<string, string> = {
-      letters: "a".repeat(N),
-      digits: "1".repeat(N),
-      "letters and dots": "a.".repeat(N / 2),
-      "@ runs": "a@".repeat(N / 2),
-      "@ and dots": "a@a.".repeat(N / 4),
-      "dashes, @ and dots": "-@-.".repeat(N / 4),
-      "one long e-mail": `${"a".repeat(N)}@example.com`,
-      "digits and spaces": "1 ".repeat(N / 2),
-      "digits and dashes": "1-".repeat(N / 2),
-      "digits and slashes": "1/".repeat(N / 2),
-      "digits and dots": "1.".repeat(N / 2),
-      "digits and line breaks": "1\n".repeat(N / 2),
-      "digits and brackets": "(1".repeat(N / 2),
-      "digits and closing brackets": "1)".repeat(N / 2),
-      "digits in bracket pairs": "( 1 ) ".repeat(N / 6),
-      "digits and plus": "+1".repeat(N / 2),
-      "digits and no-break spaces": "1 ".repeat(N / 2),
-      "digits and en dashes": "1–".repeat(N / 2),
-      "card groups": "4111 ".repeat(N / 5),
-      "mobile prefixes": "333 ".repeat(N / 4),
-      "phone numbers joined": "3331234567-".repeat(N / 11),
-      "amounts joined": "1.000-".repeat(N / 6),
-      "IP addresses": "192.168.1.1 ".repeat(N / 12),
-      "a list after a reference word": `pratiche ${"12345678, ".repeat(N / 10)}`,
-      "full-width digits": "１".repeat(N),
-      "IBAN starts": "IT60 ".repeat(N / 5),
-      "letter and digit groups": "AB12 CDEF ".repeat(N / 10),
-      "tax code starts": "RSSMRA80".repeat(N / 8),
-      "spaced letters": "R S ".repeat(N / 4),
-      brackets: "[".repeat(N),
-      "open brackets": "[a".repeat(N / 2),
-      "placeholders": "[email] ".repeat(N / 8),
-      percent: "%25".repeat(N / 3),
-      "phone words": "tel 1 ".repeat(N / 6),
+    /** Each input built for a given length. */
+    const inputs: Record<string, (n: number) => string> = {
+      letters: (n) => "a".repeat(n),
+      digits: (n) => "1".repeat(n),
+      "letters and dots": (n) => "a.".repeat(n / 2),
+      "@ runs": (n) => "a@".repeat(n / 2),
+      "@ and dots": (n) => "a@a.".repeat(n / 4),
+      "dashes, @ and dots": (n) => "-@-.".repeat(n / 4),
+      "one long e-mail": (n) => `${"a".repeat(n)}@example.com`,
+      "digits and spaces": (n) => "1 ".repeat(n / 2),
+      "digits and dashes": (n) => "1-".repeat(n / 2),
+      "digits and slashes": (n) => "1/".repeat(n / 2),
+      "digits and dots": (n) => "1.".repeat(n / 2),
+      "digits and line breaks": (n) => "1\n".repeat(n / 2),
+      "digits and brackets": (n) => "(1".repeat(n / 2),
+      "digits and closing brackets": (n) => "1)".repeat(n / 2),
+      "digits in bracket pairs": (n) => "( 1 ) ".repeat(n / 6),
+      "digits and plus": (n) => "+1".repeat(n / 2),
+      "digits and no-break spaces": (n) => "1 ".repeat(n / 2),
+      "digits and en dashes": (n) => "1–".repeat(n / 2),
+      "card groups": (n) => "4111 ".repeat(n / 5),
+      "mobile prefixes": (n) => "333 ".repeat(n / 4),
+      "phone numbers joined": (n) => "3331234567-".repeat(n / 11),
+      "amounts joined": (n) => "1.000-".repeat(n / 6),
+      "IP addresses": (n) => "192.168.1.1 ".repeat(n / 12),
+      "a list after a reference word": (n) => `pratiche ${"12345678, ".repeat(n / 10)}`,
+      "full-width digits": (n) => "１".repeat(n),
+      "IBAN starts": (n) => "IT60 ".repeat(n / 5),
+      "letter and digit groups": (n) => "AB12 CDEF ".repeat(n / 10),
+      "tax code starts": (n) => "RSSMRA80".repeat(n / 8),
+      "spaced letters": (n) => "R S ".repeat(n / 4),
+      brackets: (n) => "[".repeat(n),
+      "open brackets": (n) => "[a".repeat(n / 2),
+      "placeholders": (n) => "[email] ".repeat(n / 8),
+      percent: (n) => "%25".repeat(n / 3),
+      "phone words": (n) => "tel 1 ".repeat(n / 6),
     };
-    for (const [name, text] of Object.entries(inputs)) {
+    const time = (text: string) => {
       const t0 = performance.now();
       redactPii(text);
       redactPii(text, { phones: "formatted" });
       piiPlaceholderIn({ text });
       pageForModel(on, { url: `${ORIGIN}/${text}`, title: text });
-      expect(performance.now() - t0, name).toBeLessThan(4_000);
+      return performance.now() - t0;
+    };
+    for (const [name, make] of Object.entries(inputs)) {
+      const full = time(make(N));
+      // A slow or busy machine (e.g. a CI runner) may take longer: only time that grows faster than the text fails.
+      if (full < 4_000) continue;
+      const quarter = time(make(N / 4));
+      expect(full, `${name}: ${Math.round(full)} ms for the whole text, ${Math.round(quarter)} ms for a quarter of it`).toBeLessThan(8 * quarter + 200);
     }
   }, 120_000);
 
