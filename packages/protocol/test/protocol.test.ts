@@ -75,6 +75,7 @@ describe("protocol", () => {
     const theme = (extra: object) => WidgetInput.safeParse({ assistantId: "ast_1", name: "W", theme: extra });
     const all = {
       zIndex: 0,
+      zIndexOpen: 2147483647,
       offsetX: 24,
       offsetY: 96,
       subtitle: " Comune di\nEsempio ",
@@ -91,11 +92,15 @@ describe("protocol", () => {
     expect(ok.success && ok.data.theme).toMatchObject({ ...all, subtitle: "Comune di Esempio", links: [{ label: "Anagrafe", icon: "user", description: null }] });
     // Absent means "the preset's default": nothing is stored for fields the console does not send.
     const plain = WidgetInput.parse({ assistantId: "ast_1", name: "W" });
-    for (const k of ["zIndex", "offsetX", "subtitle", "feedbackStyle", "sections"]) expect(plain.theme).not.toHaveProperty(k);
+    for (const k of ["zIndex", "zIndexOpen", "offsetX", "subtitle", "feedbackStyle", "sections"]) expect(plain.theme).not.toHaveProperty(k);
     expect(plain.features).not.toHaveProperty("storage");
     expect(theme({ zIndex: null, offsetY: null, privacyUrl: null }).success).toBe(true);
     expect(theme({ zIndex: -1 }).success).toBe(false);
     expect(theme({ zIndex: 2147483648 }).success).toBe(false);
+    expect(theme({ zIndexOpen: null }).success).toBe(true);
+    expect(theme({ zIndexOpen: -1 }).success).toBe(false);
+    expect(theme({ zIndexOpen: 2147483648 }).success).toBe(false);
+    expect(theme({ zIndexOpen: 1.5 }).success).toBe(false);
     expect(theme({ offsetX: 401 }).success).toBe(false);
     expect(theme({ offsetY: 1.5 }).success).toBe(false);
     expect(theme({ subtitle: "x".repeat(81) }).success).toBe(false);

@@ -112,6 +112,7 @@ const FONT = `var(--ea-font,${SYSTEM_FONT})`;
     pageContext: flag("pageContext", true),
     messageContent: flag("messageContent", true),
     zIndex: int("zIndex", 2147483647),
+    zIndexOpen: int("zIndexOpen", 2147483647),
     offsetX: int("offsetX", 400),
     offsetY: int("offsetY", 400),
     launcherShape: pick("launcherShape"),
@@ -151,7 +152,6 @@ display:flex;align-items:center;gap:8px;font:600 15px/1 ${FONT};letter-spacing:.
 .ea-launcher-label{overflow:hidden;text-overflow:ellipsis}
 .ea-look-icon{display:grid;place-items:center}
 .ea-look-img{display:block;object-fit:contain;border-radius:6px}
-.ea-panel:not(.ea-inline){${z}}
 .ea-teaser{position:fixed;${side}:var(--ea-offset-x,20px);bottom:calc(var(--ea-offset-y,20px) + var(--ea-launcher-size,56px) + 12px);${z};
 max-width:min(300px,calc(100vw - 40px));display:flex;align-items:flex-start;gap:4px;padding-block:10px;padding-inline:14px 6px;
 border-radius:var(--ea-radius-md,min(12px,var(--ea-radius,16px)));border-inline-start:3px solid var(--ea-accent);

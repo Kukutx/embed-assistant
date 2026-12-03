@@ -96,7 +96,8 @@ Add your site's origin (for example `https://www.example.com`) to the widget's *
 | `data-page-context="false"` | Don't send the page URL and title with questions. Only origin and path are sent anyway, never the query string. |
 | `data-message-content="false"` | Leave the answer text out of the `message` event (analytics without content). |
 | `data-target="#help"` | Inline mode: render the chat inside that element (sized by it, always open, no floating button), e.g. on a help-center page or in an app sidebar. |
-| `data-z-index` | Stacking order of the button and the panel (`0` to `2147483647`). Default: the widget setting, then the preset (`institutional`: 1035, above Bootstrap's sticky and fixed bars, below its modals), then 2147483000. |
+| `data-z-index` | Stacking order of the button (`0` to `2147483647`). Default: the widget setting, then the preset (`institutional`: 1035, above Bootstrap's sticky and fixed bars, below its modals), then 2147483000. |
+| `data-z-index-open` | Stacking order of the open chat (`0` to `2147483647`). Default: the widget setting, then 2147483646, above accessibility and cookie widgets. |
 | `data-offset-x`, `data-offset-y` | Distance in px (`0` to `400`) from the side and the bottom of the window, e.g. `data-offset-y="96"` to clear a "back to top" button. Default: the widget setting, then 20. |
 | `data-launcher-shape` | `circle` or `square` (4px corners) floating button. Default: the widget setting, then the preset (round). |
 | `data-storage` | `session` keeps the visitor's conversation only until the tab is closed (shared computers in libraries and offices); `local` (default) keeps it across visits. Default: the widget setting. |

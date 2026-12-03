@@ -3,7 +3,7 @@
  * The full theme (all preset tokens, readable link colours, variants) is applied by the app: see theme.ts.
  */
 import { accessibleAccent, contrastText, luminance, toHex } from "./color.js";
-import { DEFAULT_Z_INDEX, PRESET_BASE, presetName, type PresetName } from "./presets.js";
+import { DEFAULT_Z_INDEX, DEFAULT_Z_INDEX_OPEN, PRESET_BASE, presetName, type PresetName } from "./presets.js";
 
 export interface ThemeState {
   preset: PresetName;
@@ -12,8 +12,10 @@ export interface ThemeState {
   dark: boolean;
   /** Saved panel radius (px); applies to the default preset only, presets define their own shape. */
   radius?: number | undefined;
-  /** Stacking of the button and the panel: embed option > saved theme > preset > DEFAULT_Z_INDEX. */
+  /** Stacking of the button: embed option > saved theme > preset > DEFAULT_Z_INDEX. */
   zIndex: number;
+  /** Stacking of the open panel: embed option > saved theme > preset > DEFAULT_Z_INDEX_OPEN. */
+  zIndexOpen: number;
   /** Distance (px) from the side and the bottom of the window: embed option > saved theme; absent = token default. */
   offsetX?: number | undefined;
   offsetY?: number | undefined;
@@ -30,6 +32,7 @@ export interface SavedTheme {
   preset?: string;
   radius?: number;
   zIndex?: number | null;
+  zIndexOpen?: number | null;
   offsetX?: number | null;
   offsetY?: number | null;
   feedbackStyle?: string;
@@ -47,6 +50,7 @@ export interface ThemeOptions {
   accentColor?: string | undefined;
   mode?: string | undefined;
   zIndex?: number | undefined;
+  zIndexOpen?: number | undefined;
   offsetX?: number | undefined;
   offsetY?: number | undefined;
   launcherShape?: string | undefined;
@@ -77,6 +81,7 @@ export function resolveTheme(options: ThemeOptions, saved: SavedTheme | undefine
     dark: mode === "dark" || (mode === "auto" && prefersDark),
     radius: saved?.radius,
     zIndex: intIn(options.zIndex, MAX_Z) ?? intIn(saved?.zIndex, MAX_Z) ?? base.zIndex ?? DEFAULT_Z_INDEX,
+    zIndexOpen: intIn(options.zIndexOpen, MAX_Z) ?? intIn(saved?.zIndexOpen, MAX_Z) ?? base.zIndexOpen ?? DEFAULT_Z_INDEX_OPEN,
     offsetX: intIn(options.offsetX, 400) ?? intIn(saved?.offsetX, 400),
     offsetY: intIn(options.offsetY, 400) ?? intIn(saved?.offsetY, 400),
     launcherShape: launcherShape(options.launcherShape) ?? launcherShape(saved?.launcherShape),
@@ -189,6 +194,7 @@ export function stateTokens(state: ThemeState): Record<string, string> {
     "--ea-accent": state.accent,
     "--ea-accent-text": contrastText(state.accent),
     "--ea-z-index": String(state.zIndex),
+    "--ea-z-index-open": String(state.zIndexOpen),
     "--ea-focus-halo": focusHalo(state, false),
   };
   if (state.preset === "default" && Number.isFinite(state.radius)) t["--ea-radius"] = `${state.radius}px`;

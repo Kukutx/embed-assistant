@@ -19,8 +19,10 @@ export interface Preset {
   meta?: "none" | "name-time";
   /** Headings on the start screen. */
   sections?: boolean;
-  /** z-index of the button and panel, when the generic default (very high) is wrong for the sites it targets. */
+  /** z-index of the button, when the generic default (very high) is wrong for the sites it targets. */
   zIndex?: number;
+  /** z-index of the open panel; absent = DEFAULT_Z_INDEX_OPEN. */
+  zIndexOpen?: number;
   /** Without an explicit accent colour, read the brand colour from the host page. */
   accentFromHost?: boolean;
   /** Darken the accent until its text reaches 4.5:1 (WCAG AA), e.g. for a header in the brand colour. */
@@ -29,6 +31,11 @@ export interface Preset {
 
 /** z-index without a preset value: above almost anything a page has. */
 export const DEFAULT_Z_INDEX = 2147483000;
+/**
+ * z-index of the open panel without a set value: above accessibility and cookie widgets (often at 2147483645).
+ * One below the maximum: a full-page filter at this level, added later in the page, still covers the chat.
+ */
+export const DEFAULT_Z_INDEX_OPEN = 2147483646;
 
 /**
  * The part of each preset the loader needs before the chat UI is downloaded: host brand colour, contrast,
@@ -37,7 +44,7 @@ export const DEFAULT_Z_INDEX = 2147483000;
 /** Each platform's own interface font, then CJK fonts: the default font, and the fallback of every preset's font. */
 export const SYSTEM_FONT = 'system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue","Noto Sans","PingFang SC","Hiragino Sans","Microsoft YaHei",sans-serif';
 
-export const PRESET_BASE: Record<PresetName, Pick<Preset, "accentFromHost" | "accessibleAccent" | "zIndex" | "tokens" | "dark">> = {
+export const PRESET_BASE: Record<PresetName, Pick<Preset, "accentFromHost" | "accessibleAccent" | "zIndex" | "zIndexOpen" | "tokens" | "dark">> = {
   default: {},
   institutional: {
     accentFromHost: true,
