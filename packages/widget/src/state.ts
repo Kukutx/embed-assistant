@@ -8,6 +8,8 @@ import type { Variants } from "./theme.js";
 export interface Env {
   t: Strings;
   lang: string;
+  /** Language of the AI notice texts, which the page's own texts never replace (it may differ from lang). */
+  aiLang: string;
   /** The widget's public settings; null until loaded. */
   cfg: PublicWidgetConfig | null;
   /** Layout variants of the theme; set when the panel is built, before anything is drawn. */

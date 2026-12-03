@@ -619,6 +619,22 @@ describe("language and direction", () => {
     expect(sessions(w)).toEqual([]);
   });
 
+  it("the page's own texts for a language the widget does not ship: the AI notice keeps the language of its texts", async () => {
+    const w = mount(undefined, {}, undefined, { locale: "ar", strings: { newChat: "محادثة جديدة" } });
+    await ask(w);
+    expect(w.$(".ea-panel")!.lang).toBe("ar");
+    // Read with the voice of the language they are written in, not as Arabic.
+    expect(w.$("#ea-ai")!.textContent).toBe(IT.aiAssistant);
+    expect(w.$("#ea-ai")!.lang).toBe("it");
+    const tag = w.$(".ea-msg-assistant .ea-meta .ea-ai")!;
+    expect(tag.textContent).toBe(IT.aiTag + IT.aiAssistant);
+    expect(tag.lang).toBe("it");
+    // A shipped language: the same as the panel.
+    const b = mount(undefined, {}, undefined, { locale: "de" });
+    await ask(b);
+    expect([b.$(".ea-panel")!.lang, b.$("#ea-ai")!.lang, b.$(".ea-msg-assistant .ea-ai")!.lang]).toEqual(["de", "de", "de"]);
+  });
+
   it("with no language named anywhere, the page's own direction", async () => {
     document.documentElement.dir = "rtl";
     const w = mount(undefined, {}, undefined, { locale: undefined });

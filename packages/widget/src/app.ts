@@ -35,17 +35,18 @@ const HISTORY_KEY = "embedAssistantChat";
 
 /**
  * The texts for the first language the widget ships, with the host's own wording on top.
- * With your own wording for a language it does not ship, that language is the one used.
+ * With your own wording for a language it does not ship, that language is the one used,
+ * except for the AI notice (aiLang: the language of its texts).
  */
-function texts(o: WidgetOptions, ...candidates: (string | null | undefined)[]): { t: Strings; lang: string } {
+function texts(o: WidgetOptions, ...candidates: (string | null | undefined)[]): { t: Strings; lang: string; aiLang: string } {
   const base = stringsFor(...candidates);
   const own = o.strings;
-  if (!own) return base;
+  if (!own) return { ...base, aiLang: base.lang };
   const t = { ...base.t };
   // The AI notice stays the widget's own (it must not be renamed or blanked).
   for (const [k, v] of Object.entries(own)) if (k in t && k !== "aiTag" && k !== "aiAssistant" && typeof v === "string" && v.trim()) (t as unknown as Record<string, string>)[k] = v.slice(0, 500);
   const asked = o.locale?.toLowerCase().split(/[-_]/)[0];
-  return { t, lang: asked && /^[a-z]{2,3}$/.test(asked) ? asked : base.lang };
+  return { t, lang: asked && /^[a-z]{2,3}$/.test(asked) ? asked : base.lang, aiLang: base.lang };
 }
 
 class App {
@@ -729,6 +730,7 @@ class App {
     const t = env.t;
     this.panel.setAttribute("aria-label", env.cfg?.assistant.name ?? t.poweredBy);
     this.aiDesc.textContent = t.aiAssistant;
+    this.aiDesc.lang = env.aiLang;
     label(this.backBtn, t.back);
     this.historyBtn.lastElementChild!.textContent = t.history;
     this.newBtn.lastElementChild!.textContent = t.newChat;
