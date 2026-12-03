@@ -12,10 +12,11 @@ import { coversPassage, retrieve } from "../knowledge/retrieve.js";
 import { metrics } from "../lib/metrics.js";
 import type { ModelRegistry } from "../models/registry.js";
 import type { ChatTurn, SourcePassage, TextTurn, ToolCall, ToolResult } from "../models/types.js";
-import { auxAlias, contextualQuery } from "./assist.js";
+import { auxAlias, contextualQuery, helperModels } from "./assist.js";
 import { AnswerWatch, checkQuestion, TermMatcher } from "./guardrails.js";
 import { answerTimeZone, buildSystemPrompt, buildUserTurn, extractCitations, sourcesBlock, type PromptClock } from "./prompt.js";
 import { HANDOFF_TOOL, handoffToolDef, SEARCH_TOOL, searchToolDef } from "./tools.js";
+import { placeholdersGiven, visitorText } from "./visitorText.js";
 import { listPlaybooks, openPlaybook, PLAYBOOK_TOOL, playbookToolDef } from "../playbooks/playbooks.js";
 import { answerLanguage, localizedDefault, messages, statedLanguage } from "../i18n/messages.js";
 
@@ -75,7 +76,7 @@ export function knowledgeSearch(sources: SourcePassage[], find: (q: string) => P
     }
     sources.push(...fresh);
     if (!fresh.length) return { text: found.length ? "No new passages (the results were already provided as sources)." : "No matching passages found.", fresh };
-    return { text: buildUserTurn({ question: "", sources: fresh, context: undefined }).replace(/\n\nQuestion: $/, ""), fresh };
+    return { text: sourcesBlock(fresh), fresh };
   };
 }
 
@@ -87,11 +88,14 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
   const a = p.assistant;
   const g = guardrailsOf(a);
   const terms = new TermMatcher(g.blockedTerms);
-  const history = p.history ?? [];
+  // Models see the visitor's text masked when the assistant masks personal data.
+  const visitor = visitorText(a, p.question, p.history ?? []);
+  const { question, history } = visitor;
   const aux = auxAlias(deps.models, a.model_alias);
+  const helpers = helperModels(deps.models, a.model_alias, aux);
   const access = [...new Set(["public", ...p.access])];
   const usage = { inputTokens: 0, outputTokens: 0 };
-  const language = answerLanguage(p.question, p.locale);
+  const language = answerLanguage(question, p.locale);
   const result = (over: Partial<AnswerResult>): AnswerResult => ({
     answer: "",
     citations: [],
@@ -105,13 +109,15 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
     ...over,
   });
 
-  const find = (q: string) => retrieve(deps.sql, deps.models, deps.log, { tenantId: p.tenantId, sourceIds: a.source_ids, access, query: q });
+  // Search models only as private as the assistant's own.
+  const searchModels = deps.models.searchFor(a.model_alias);
+  const find = (q: string) => retrieve(deps.sql, searchModels, deps.log, { tenantId: p.tenantId, sourceIds: a.source_ids, access, query: q });
   const lastUser = [...history].reverse().find((t) => t.role === "user")?.content;
   const [blocked, sources] = await Promise.all([
-    checkQuestion(deps, { alias: aux, question: p.question, previous: lastUser, guardrails: g, terms, signal, language }),
+    checkQuestion({ ...deps, models: helpers }, { alias: aux, question, previous: lastUser, guardrails: g, terms, signal, language }),
     (async () => {
       if (!a.source_ids.length || terms.find(p.question)) return [] as SourcePassage[];
-      const q = await contextualQuery(deps.models, { alias: aux, question: p.question, history, useModel: a.query_rewrite, signal });
+      const q = await contextualQuery(helpers, { alias: aux, question, history, useModel: a.query_rewrite, signal });
       return find(q);
     })(),
   ]);
@@ -134,8 +140,9 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
     tools: tools.length ? { search: tools.includes(searchToolDef), handoff: tools.includes(handoffToolDef), actions: false } : undefined,
     style: styleOf(a),
     playbooks,
+    masked: placeholdersGiven(visitor.masked, { history, memory: undefined, files: undefined, page: undefined }),
   });
-  const transcript: ChatTurn[] = [...history, { role: "user", content: buildUserTurn({ question: p.question, sources, context: undefined, now, answerIn: statedLanguage(p.question) }) }];
+  const transcript: ChatTurn[] = [...history, { role: "user", content: buildUserTurn({ question, sources, context: undefined, now, answerIn: statedLanguage(question, p.locale) }) }];
 
   const watch = new AnswerWatch(terms);
   let text = "";
@@ -151,7 +158,7 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
     for await (const { deploymentId: dep, chunk } of deps.models.stream(a.model_alias, {
       system,
       messages: transcript,
-      question: p.question,
+      question,
       sources,
       maxOutputTokens: p.maxOutputTokens ?? 2048,
       signal,
@@ -180,7 +187,7 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
       if (call.name === SEARCH_TOOL) content = (await search(String(call.input.query ?? ""))).text;
       else if (call.name === HANDOFF_TOOL) {
         handoff = true;
-        content = `The team has been notified. The user will see this message: "${a.handoff.message}". Do not repeat any link.`;
+        content = `The team has been notified. The user will see this message: "${localizedDefault(a.handoff.message, language, "handoff")}". Do not repeat any link.`;
       } else if (call.name === PLAYBOOK_TOOL) content = openPlaybook(playbooks, String(call.input.name ?? "")).content;
       else content = `Unknown tool "${call.name}".`;
       results.push({ callId: call.id, name: call.name, content, isError: false });

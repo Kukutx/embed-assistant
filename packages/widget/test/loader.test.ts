@@ -175,6 +175,20 @@ describe("loader options", () => {
     expect(app.ctx().options.storage).toBe("session");
   });
 
+  it("shows the organization logo from its own server, also on http in development; not other http images", async () => {
+    const server = "http://192.168.1.20:8787";
+    const theme = (iconUrl: string) => ({ ...(config.theme as object), icon: "chat", iconUrl });
+    config = { ...config, theme: theme(`${server}/v1/widgets/wgt_1/logo?v=abc`) };
+    await load({ "data-widget-id": "wgt_1" }, `${server}/widget/loader.js`);
+    expect(host().shadowRoot!.querySelector(".ea-launcher img")!.getAttribute("src")).toBe(`${server}/v1/widgets/wgt_1/logo?v=abc`);
+    api().destroy();
+    document.head.innerHTML = "";
+    config = { ...config, theme: theme("http://cdn.example.org/logo.png") };
+    await load({ "data-widget-id": "wgt_1" }, `${server}/widget/loader.js`);
+    expect(host().shadowRoot!.querySelector(".ea-launcher img")).toBeNull();
+    expect(host().shadowRoot!.querySelector(".ea-launcher .ea-look-icon svg")).not.toBeNull();
+  });
+
   it("names the launcher in the configured or page language and sets lang on the host", async () => {
     document.documentElement.lang = "it-IT";
     await load({ "data-widget-id": "wgt_1" });
@@ -186,5 +200,56 @@ describe("loader options", () => {
     document.head.innerHTML = "";
     await load({ "data-widget-id": "wgt_1", "data-locale": "de" });
     expect(host().shadowRoot!.querySelector(".ea-launcher")!.getAttribute("aria-label")).toBe("Virtueller Assistent");
+  });
+});
+
+describe("loader, 1.0.42", () => {
+  it("one language order: data-locale, the widget's default language, the page's, then the browser's", async () => {
+    const name = () => host().shadowRoot!.querySelector(".ea-launcher")!.getAttribute("aria-label");
+    const again = async (attrs: Record<string, string>) => {
+      api().destroy();
+      document.head.innerHTML = "";
+      await load({ "data-widget-id": "wgt_1", ...attrs });
+    };
+    config = { ...config, defaultLocale: "it" };
+    document.documentElement.lang = "en";
+    await load({ "data-widget-id": "wgt_1" });
+    expect(name()).toBe("Assistente virtuale"); // an English page, a widget written in Italian
+    await again({ "data-locale": "fr" });
+    expect(name()).toBe("Assistant virtuel");
+    config = { ...config, defaultLocale: null };
+    document.documentElement.lang = "de";
+    await again({});
+    expect(name()).toBe("Virtueller Assistent");
+    document.documentElement.removeAttribute("lang");
+    await again({});
+    expect(name()).toBe("Virtual assistant"); // the browser's (English here)
+  });
+
+  it("a second tag for another widget is ignored, and the site's developer is told", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await load({ "data-widget-id": "wgt_1" });
+    const first = api();
+    await load({ "data-widget-id": "wgt_2" });
+    expect(api()).toBe(first);
+    expect(warn.mock.calls.some(([m]) => String(m).includes("wgt_2") && String(m).includes("one widget per page"))).toBe(true);
+    expect(document.querySelectorAll("[data-embed-assistant]")).toHaveLength(1);
+    warn.mockRestore();
+  });
+
+  it("a request for a person still open from an earlier page: the chat UI loads at once (to follow the replies)", async () => {
+    const items = new Map([["embed-assistant:wgt_1:handoff", JSON.stringify({ c: "conv_1" })]]);
+    vi.stubGlobal("localStorage", { getItem: (k: string) => items.get(k) ?? null, setItem() {}, removeItem() {} });
+    const app = fakeApp();
+    await load({ "data-widget-id": "wgt_1" });
+    await vi.waitFor(() => expect(app.ctx()).toBeDefined());
+  });
+
+  it("without one, the chat UI waits for the visitor", async () => {
+    vi.stubGlobal("localStorage", { getItem: () => null, setItem() {}, removeItem() {} });
+    const app = fakeApp();
+    await load({ "data-widget-id": "wgt_1" });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(app.ctx()).toBeUndefined();
   });
 });

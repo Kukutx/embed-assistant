@@ -3,13 +3,13 @@
  * approvals and the page's own tools. No DOM: what the visitor sees goes through ChatView.
  */
 import type { ClientToolDef, PageContext, RunEvent } from "@embed-assistant/protocol";
-import { ApiError, type Client } from "../client.js";
-import { errorText, maskedData } from "../format.js";
+import { ApiError, needsSignIn, pause, type Client } from "../client.js";
+import { errorText, maskedData, uploadCode, uploadErrorText } from "../format.js";
 import type { Strings } from "../i18n.js";
 import { plainText } from "../markdown.js";
-import type { MountContext, PageContextInput } from "../shared.js";
+import { QUESTION_MAX_CHARS, type MountContext, type PageContextInput } from "../shared.js";
 import { Human } from "./human.js";
-import { fromMessage, localMessage, type PendingFile, type ViewMessage } from "./model.js";
+import { fromMessage, localMessage, quotesOnly, type PendingFile, type ViewMessage } from "./model.js";
 
 /** What the conversation asks of the UI. */
 export interface ChatView {
@@ -43,6 +43,15 @@ export interface ChatView {
   modeChanged(): void;
   /** The conversation was left; `focus` puts the visitor in the input box. */
   cleared(focus: boolean): void;
+  /** The assistant is for signed-in users only and the page identifies nobody: the sign-in screen. */
+  signIn(): void;
+  /** A person on the team wrote (an unread badge while the panel is closed). */
+  unread(): void;
+  /**
+   * Files the server did not take: back in the tray with the reason, and the question back in the box.
+   * `off`: files cannot be attached in this chat at all.
+   */
+  filesBack(files: PendingFile[], text: string, off: boolean): void;
 }
 
 export interface ChatDeps {
@@ -54,17 +63,29 @@ export interface ChatDeps {
   /** Resolves once the widget's settings are loaded. */
   ready(): Promise<void>;
   view: ChatView;
+  /** The visitor's language, sent with each question unless the page sets one (default: the browser's). */
+  locale?(): string | undefined;
 }
 
-/** Longest wait for the previous answer's run to end (its follow-up questions time out after 6 s by default, more on slow local models). */
-const PREVIOUS_RUN_WAIT_MS = 30_000;
+/** Longest wait for the answer before a question (one at a time per conversation; a run lasts at most 6 minutes). */
+const PREVIOUS_RUN_WAIT_MS = 7 * 60_000;
+/** How often an answer this page cannot follow is checked. */
+const POLL_MS = 3000;
+/** Notices kept per conversation, and conversations kept. */
+const NOTES_PER_CONVERSATION = 20;
+const NOTES_CONVERSATIONS = 5;
+/** How long the browser keeps what it handled of a run (a run lasts at most a few minutes). */
+const MARK_MS = 3600_000;
+/** Told to the model when the page that asked for a page tool was closed or reloaded before answering (never run twice). */
+const PAGE_TOOL_INTERRUPTED = "The page that asked for this tool was closed or reloaded: whether the tool ran is unknown.";
 
 /** Waits for `p`, at most `ms`, or until `signal` aborts. */
 function settled(p: Promise<void>, ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
   let timer = 0;
   let stop = () => {};
   const limit = new Promise<void>((r) => {
-    timer = setTimeout(r, ms);
+    timer = setTimeout(r, Math.max(0, ms));
     stop = r;
     signal.addEventListener("abort", stop, { once: true });
   });
@@ -84,8 +105,33 @@ interface Running {
   ended: Promise<void>;
   /** False once its stream has ended. */
   open: boolean;
-  /** The previous run, still open, that this question waits for. */
+  /** The previous run, still open, that this question may wait for. */
   waitingFor: Running | null;
+  /** Written where this page cannot follow it (only checked now and then): nothing to stop here. */
+  passive?: boolean;
+  /** This page holds the run's lock (it answers the page tools). */
+  held?: boolean;
+  /** Its page tool calls that wait for the lock. */
+  calls?: (() => void)[];
+}
+
+/** A notice the server does not store (a request for a person, someone joining), kept in the browser. */
+interface Note {
+  /** The message it follows (null: the start). */
+  a: string | null;
+  t?: string;
+  h?: { message: string; url: string | null };
+  /** The handoff belongs to message `a` itself (an assistant's handoff). */
+  m?: 1;
+  /** The event it comes from: kept once, also when two tabs see it. */
+  k?: string;
+}
+
+/** A refused upload: the files go back to the tray. */
+class UploadFailed extends Error {
+  constructor(readonly reason: unknown) {
+    super("upload failed");
+  }
 }
 
 export class ChatController {
@@ -108,6 +154,17 @@ export class ChatController {
   private creating: { resets: number; id: Promise<string> } | null = null;
   /** Object URLs of stored attachments shown in the current conversation, by attachment id. */
   private readonly imageUrls = new Map<string, Promise<string | null>>();
+  /** The page tools this page is running (each ends within its time limit, with a result sent). */
+  private pageTools: Promise<unknown> = Promise.resolve();
+  /** Resolves when the page is put away (back/forward cache): its run locks are released, and its waits for them end. */
+  private gone!: Promise<void>;
+  private away!: () => void;
+  /** An answer was followed when the page was put away. */
+  private following = false;
+  /** The page tool calls this page is running. */
+  private readonly mine = new Set<string>();
+  /** Aborted when the widget is removed: its page listeners go. */
+  private readonly off = new AbortController();
 
   constructor(
     private readonly d: ChatDeps,
@@ -116,6 +173,47 @@ export class ChatController {
     this.context = { ...context };
     this.conversationId = d.client.get("conversation");
     this.human = new Human(this, d);
+    this.back();
+    d.client.sweep("mark:", MARK_MS);
+    // Put away in the back/forward cache (or closed: it may still get events for a moment): the other tabs may take
+    // over its page tools, so it stops following an answer under way and waits for no lock (see claim). Shown again,
+    // it follows that answer as after a reload. A question still being sent, or waiting for the answer before it, goes on.
+    const on = { signal: this.off.signal };
+    globalThis.addEventListener?.(
+      "pagehide",
+      () => {
+        this.following = !!this.running?.runId;
+        if (this.following) this.disconnect();
+        this.away();
+      },
+      on,
+    );
+    globalThis.addEventListener?.(
+      "pageshow",
+      (e) => {
+        if (!(e as PageTransitionEvent).persisted) return;
+        this.back();
+        const id = this.following && this.conversationId;
+        this.following = false;
+        if (id) void this.load(id);
+      },
+      on,
+    );
+  }
+
+  /** The widget is removed: nothing more is followed or listened to. */
+  destroy() {
+    this.off.abort();
+    this.disconnect();
+  }
+
+  private back() {
+    this.gone = new Promise((r) => (this.away = r));
+  }
+
+  /** How long this page holds a run's lock: while it follows the run and a tool it started runs, unless put away. */
+  private hold(run: Running) {
+    return Promise.race([run.ended.then(() => this.pageTools), this.gone]);
   }
 
   /**
@@ -123,7 +221,8 @@ export class ChatController {
    * open a few seconds for the follow-up questions; the visitor can already ask the next one.
    */
   get answering(): boolean {
-    return this.running?.vm.status === "streaming";
+    const r = this.running;
+    return !!r && !r.passive && r.vm.status === "streaming";
   }
 
   /** The widget's storage setting applies once the config is loaded: the stored conversation is read again. */
@@ -131,8 +230,9 @@ export class ChatController {
     if (!this.running && !this.messages.length) this.conversationId = this.d.client.get("conversation");
   }
 
-  /** Another visitor: the stored conversation is not theirs. */
+  /** Another visitor: the stored conversation is not theirs (a load of it under way is dropped). */
   forget() {
+    this.loadSeq++;
     this.setConversation(null); // also releases its attachments' object URLs
   }
 
@@ -154,19 +254,36 @@ export class ChatController {
     const { client, view } = this.d;
     const seq = ++this.loadSeq;
     try {
+      // The session first: it may find the conversation kept is someone else's (then it is forgotten).
+      await client.canStart();
+      if (seq !== this.loadSeq) return;
       const [page, conv] = await Promise.all([client.listMessages(id), client.getConversation(id)]);
       if (seq !== this.loadSeq || this.answering) return; // superseded by a newer load or a new question
+      // An answer only checked now and then belongs to the list being replaced.
+      if (this.running?.passive) this.disconnect();
       this.setConversation(id);
-      this.messages = page.items.map(fromMessage);
+      this.messages = this.withNotes(id, page.items.map(fromMessage));
       this.human.resume(id, conv);
-      // An answer still streaming elsewhere (e.g. after a reload) shows as interrupted; refresh to see the final text.
+      // The latest answer still being written (e.g. the page was reloaded meanwhile): followed again.
+      const last = this.messages.filter((m) => m.role !== "notice").at(-1);
+      const active = conv.activeRunId ?? null;
+      if (last?.role === "assistant" && last.status === "streaming") {
+        last.runId ??= active;
+        this.resume(last);
+      } else if (last?.role === "user" && active) {
+        // The question's answer has not started yet (still queued): followed from its first event.
+        const vm = localMessage("assistant", "", { status: "streaming", phase: "searching", runId: active });
+        this.messages.push(vm);
+        this.resume(vm);
+      }
       if (typeof show === "function" ? show() : show) view.showChat();
     } catch (err) {
       if (seq !== this.loadSeq) return;
       if (err instanceof ApiError && err.status === 404) {
         this.reset(false);
         view.refreshHistory();
-      } else view.banner(errorText(this.d.env.t, err));
+      } else if (needsSignIn(err)) view.signIn();
+      else view.banner(errorText(this.d.env.t, err));
     }
   }
 
@@ -183,8 +300,10 @@ export class ChatController {
    * The current conversation's id, created when there is none yet. A question and a handoff asked
    * at the same time get the same one; a failed creation is not kept, so the next try starts again.
    */
-  ensureConversation(): Promise<string> {
-    if (this.conversationId) return Promise.resolve(this.conversationId);
+  async ensureConversation(): Promise<string> {
+    // The session first: it may find the conversation kept is someone else's (then it is forgotten).
+    await this.d.client.canStart();
+    if (this.conversationId) return this.conversationId;
     const resets = this.resets;
     if (this.creating?.resets !== resets) {
       const id = this.d.client.createConversation().then((c) => {
@@ -201,7 +320,7 @@ export class ChatController {
     return this.creating.id;
   }
 
-  /** A stored attachment of this conversation as an object URL (fetched once, with the session token). */
+  /** A stored attachment of this conversation as an object URL (fetched with the session token; a failure is tried again next time). */
   attachmentUrl(id: string): Promise<string | null> | null {
     if (!this.conversationId) return null;
     let p = this.imageUrls.get(id);
@@ -209,7 +328,10 @@ export class ChatController {
       p = this.d.client
         .attachmentBlob(this.conversationId, id)
         .then((b) => URL.createObjectURL(b))
-        .catch(() => null);
+        .catch(() => {
+          this.imageUrls.delete(id);
+          return null;
+        });
       this.imageUrls.set(id, p);
     }
     return p;
@@ -235,9 +357,10 @@ export class ChatController {
     this.running = null;
   }
 
-  /** A message at the end (the one before it loses its follow-up questions). */
-  append(vm: ViewMessage) {
+  /** A message at the end (the one before it loses its follow-up questions). Notices are kept in the browser (`key`: see Note.k). */
+  append(vm: ViewMessage, key?: string) {
     const prev = this.messages.at(-1);
+    if (vm.role === "notice") this.keepNote({ a: this.anchor(), t: vm.content || undefined, h: vm.handoff ?? undefined, k: key });
     this.messages.push(vm);
     if (prev?.suggestions.length) this.d.view.changed(prev);
     this.d.view.added(vm);
@@ -248,18 +371,18 @@ export class ChatController {
     this.d.view.removed(vm);
   }
 
-  /** Asks again after a failed answer: the failed one goes away. */
+  /** Asks again after a failed answer: the failed one goes away; its question's files go again too. */
   retry(vm: ViewMessage) {
     if (this.answering || this.sendWaiting) return; // one question at a time
     const text = vm.retryText!;
     this.remove(vm);
-    void this.send(text, true);
+    void this.send(text, true, vm.retryFiles ?? []);
   }
 
   /** Asks a question (or, while a person handles the conversation, sends them a message). */
-  async send(text: string, isRetry = false, images: PendingFile[] = []): Promise<void> {
+  async send(text: string, isRetry = false, files: PendingFile[] = []): Promise<void> {
     if (this.answering || this.sendWaiting) return;
-    const { client, ctx, view } = this.d;
+    const { client, ctx, env, view } = this.d;
     // A question asked while the conversation is still loading waits for it, so it shows after
     // the history it continues; anything loading after that is then out of date.
     if (this.pendingLoad) {
@@ -272,9 +395,10 @@ export class ChatController {
         this.sendWaiting = false;
       }
       if (this.answering) return;
-      if (this.resets !== resets || this.conversationId !== conversation) {
-        // The visitor left that conversation meanwhile (a new chat, another one, another identity):
-        // the question goes nowhere else; it is put back in the box to send again.
+      if (this.resets !== resets || (this.conversationId !== conversation && this.conversationId)) {
+        // The visitor left that conversation meanwhile (a new chat, another one, another identity from the
+        // page): the question goes nowhere else; it is put back in the box to send again. A conversation found
+        // to be someone else's (see forget) is left for a new one, with the question.
         if (!isRetry) view.restore(text);
         return;
       }
@@ -282,13 +406,13 @@ export class ChatController {
     }
     this.loadSeq++;
     if (!view.inChat()) view.showChat();
-    const content = text.slice(0, 4000);
+    const content = text.slice(0, QUESTION_MAX_CHARS);
     if (this.human.mode === "human" && this.conversationId) return this.human.sendToPerson(content);
     const user = localMessage(
       "user",
       content,
-      images.length
-        ? { images: images.map((p) => (p.image ? { url: p.url ?? undefined, name: p.name } : { blob: p.blob, name: p.name, file: true, size: p.blob.size })) }
+      files.length
+        ? { images: files.map((p) => (p.image ? { url: p.url ?? undefined, name: p.name } : { blob: p.blob, name: p.name, file: true, size: p.blob.size })) }
         : undefined,
     );
     if (!isRetry || this.messages.at(-1)?.content !== content) this.append(user);
@@ -311,28 +435,51 @@ export class ChatController {
     try {
       await this.d.ready();
       if (left()) return;
-      // One run at a time per conversation: the server takes the next question once the previous run has ended.
-      if (waitingFor) await settled(waitingFor.ended, PREVIOUS_RUN_WAIT_MS, abort.signal);
-      if (left()) return;
-      if (abort.signal.aborted) {
-        vm.status = "cancelled";
-        vm.phase = null;
-        return;
-      }
       let conversationId = await this.ensureConversation();
       if (left()) return;
       const key = client.newIdempotencyKey();
-      let attachmentIds: string[] = [];
-      const upload = async (conv: string) => {
-        attachmentIds = [];
-        for (const p of images) attachmentIds.push((await client.uploadAttachment(conv, p.blob, p.name)).id);
+      /** Uploads what is not on the server yet; a refusal keeps the files for the tray. */
+      const upload = async (conv: string): Promise<string[]> => {
+        const ids: string[] = [];
+        for (const p of files) {
+          if (p.uploaded?.conversationId !== conv) {
+            try {
+              p.uploaded = { conversationId: conv, id: (await client.uploadAttachment(conv, p.blob, p.name)).id };
+              p.error = undefined;
+            } catch (err) {
+              // The conversation is gone or the visitor must sign in: handled like any other request.
+              if (needsSignIn(err) || (err instanceof ApiError && err.status === 404)) throw err;
+              p.error = uploadErrorText(env.t, err);
+              throw new UploadFailed(err);
+            }
+          }
+          ids.push(p.uploaded.id);
+        }
+        return ids;
+      };
+      /**
+       * Asks; while another answer is being written in this conversation (one at a time on the server), waits
+       * for it and asks again. Its follow-up questions do not hold the question back where the server allows.
+       */
+      const ask = async (conv: string, attachmentIds: string[]) => {
+        const until = Date.now() + PREVIOUS_RUN_WAIT_MS;
+        for (let previous = waitingFor; ; previous = null) {
+          try {
+            return await client.createRun(conv, content, this.pageContext(), key, this.toolDefs(), attachmentIds);
+          } catch (err) {
+            if (!(err instanceof ApiError && err.status === 409 && (err.details as { mode?: string } | null)?.mode !== "human") || Date.now() > until) throw err;
+            await this.answerWritten(conv, previous, vm, abort.signal, until);
+            if (left() || abort.signal.aborted) return null;
+            vm.phase = "searching";
+            view.changed(vm);
+          }
+        }
       };
       let created;
       try {
-        await upload(conversationId);
-        created = await client.createRun(conversationId, content, this.pageContext(), key, this.toolDefs(), attachmentIds);
+        created = await ask(conversationId, await upload(conversationId));
       } catch (err) {
-        if (left()) return;
+        if (left() || err instanceof UploadFailed) throw err;
         if (err instanceof ApiError && err.status === 409 && (err.details as { mode?: string } | null)?.mode === "human") {
           // A person took over in the meantime: deliver the message to them instead.
           const conv = await client.getConversation(conversationId);
@@ -350,14 +497,20 @@ export class ChatController {
         conversationId = (await client.createConversation()).id;
         if (left()) return;
         this.setConversation(conversationId);
-        await upload(conversationId);
-        created = await client.createRun(conversationId, content, this.pageContext(), key, this.toolDefs(), attachmentIds);
+        created = await ask(conversationId, await upload(conversationId));
+      }
+      if (!created) {
+        // Stopped while waiting for the answer before it.
+        if (!left()) Object.assign(vm, { status: "cancelled", phase: null });
+        return;
       }
       if (left()) {
         // A run for the conversation that was left: stopped, best effort.
         void client.cancelRun(created.run.id).catch(() => {});
         return;
       }
+      // Sent with the question: a retry uploads them again.
+      for (const p of files) p.uploaded = undefined;
       if (created.userMessage.content !== user.content) {
         // The server masked personal data: show what was actually stored.
         user.content = created.userMessage.content;
@@ -372,15 +525,38 @@ export class ChatController {
         vm.phase = null;
         return;
       }
-      await client.streamRun(created.run.id, (e) => this.onEvent(vm, e), abort.signal);
+      // This page asked: it runs the run's page tools once it holds the run's lock (at once, unless another tab took
+      // over while this page was put away), and holds it while it follows the run and while a tool it started still
+      // runs (also after the visitor left the conversation). Without Web Locks (or refused) it runs them at once.
+      run.held = !navigator.locks;
+      this.claim(run, run.runId, true);
+      await client.streamRun(created.run.id, (e) => this.onEvent(vm, e, false, run), abort.signal, (lost) => this.connection(vm, lost));
       if (abort.signal.aborted && vm.status === "streaming") vm.status = "cancelled";
     } catch (err) {
       if (left()) return; // nothing to report for a question left behind
       if (vm.status === "complete") return; // the answer arrived: a later error only costs the follow-up questions
+      if (needsSignIn(err)) {
+        // Nothing was asked: the question waits in the box, behind the sign-in screen.
+        this.remove(user);
+        this.remove(vm);
+        view.restore(content);
+        view.signIn();
+        return;
+      }
+      if (err instanceof UploadFailed) {
+        // Nothing was asked: the files go back to the tray with the reason, the question back to the box.
+        const code = uploadCode(err.reason);
+        this.remove(user);
+        this.remove(vm);
+        view.filesBack(files, content, code === "files_unavailable");
+        ctx.emit("error", { code: code ?? "unknown", message: files.find((p) => p.error)?.error ?? env.t.errorGeneric });
+        return;
+      }
       vm.status = "failed";
       vm.phase = null;
-      vm.error = errorText(this.d.env.t, err);
+      vm.error = errorText(env.t, err);
       vm.retryText = content;
+      if (files.length) vm.retryFiles = files;
       ctx.emit("error", {
         code: err instanceof ApiError ? err.code : "unknown",
         message: vm.error,
@@ -393,14 +569,147 @@ export class ChatController {
       if (this.running === run) this.running = handBack();
       if (!left()) {
         if (vm.status === "streaming") vm.status = "failed";
+        vm.offline = false;
         view.changed(vm);
         view.busy();
       }
     }
   }
 
-  private onEvent(vm: ViewMessage, e: RunEvent) {
+  /**
+   * Waits until the answer being written in the conversation has ended: this page's previous run when
+   * it is the one, else by checking the conversation now and then (another tab, or before a reload).
+   */
+  private async answerWritten(conv: string, previous: Running | null, vm: ViewMessage, signal: AbortSignal, until: number) {
+    // This page's previous answer, still sending its follow-up questions: a few seconds.
+    if (previous?.open && !previous.passive) return settled(previous.ended, until - Date.now(), signal);
+    vm.phase = "queued";
+    this.d.view.changed(vm);
+    while (!signal.aborted && Date.now() < until) {
+      // An answer this page only checks now and then ends on its own; else the conversation is checked.
+      if (previous?.open) await settled(previous.ended, until - Date.now(), signal);
+      else await pause(POLL_MS, signal);
+      if (signal.aborted) return;
+      try {
+        if (!(await this.d.client.listMessages(conv)).items.some((m) => m.status === "streaming")) return;
+      } catch (err) {
+        if (needsSignIn(err) || (err instanceof ApiError && err.status === 404)) throw err;
+      }
+    }
+  }
+
+  /**
+   * Follows again an answer that was still being written when the conversation loaded (e.g. after a reload):
+   * its stream when the server says which run writes it, else by checking the conversation until it ends.
+   * Meanwhile a new question waits for it.
+   */
+  private resume(vm: ViewMessage) {
+    const { client, view } = this.d;
+    const abort = new AbortController();
+    let end!: () => void;
+    const run: Running = { runId: vm.runId ?? null, abort, vm, ended: new Promise<void>((r) => (end = r)), open: true, waitingFor: null, passive: !vm.runId };
+    this.running = run;
+    const conv = this.conversationId!;
+    const gen = this.resets;
+    const left = () => this.resets !== gen || this.conversationId !== conv;
+    vm.phase = run.passive ? "elsewhere" : vm.content ? null : "searching";
+    void (async () => {
+      try {
+        if (run.runId) {
+          // The stream starts again from the first event: the text is written again from the start.
+          // Events this browser already handled only rebuild the answer (no host events or read-outs).
+          const seen = this.seen(run.runId);
+          let first = true;
+          try {
+            await client.streamRun(
+              run.runId,
+              (e) => {
+                if (first) Object.assign(vm, { content: "", tools: [] });
+                first = false;
+                this.onEvent(vm, e, e.seq <= seen, run);
+              },
+              abort.signal,
+              (lost) => this.connection(vm, lost),
+            );
+            return;
+          } catch (err) {
+            // A run this session cannot follow: checked like an answer written elsewhere.
+            if (!(err instanceof ApiError && err.status >= 400 && err.status < 500) || needsSignIn(err) || left()) throw err;
+            run.passive = true;
+            vm.phase = "elsewhere";
+            view.changed(vm);
+            view.busy();
+          }
+        }
+        await this.poll(vm, conv, abort.signal);
+      } catch (err) {
+        if (left() || abort.signal.aborted || vm.status === "complete") return;
+        if (needsSignIn(err)) return view.signIn();
+        vm.status = "failed";
+        vm.phase = null;
+        vm.error = errorText(this.d.env.t, err);
+        vm.retryText = this.precedingUserText(vm);
+      } finally {
+        run.open = false;
+        end();
+        if (this.running === run) this.running = null;
+        if (!left()) {
+          if (vm.status === "streaming" && !abort.signal.aborted) vm.status = "failed";
+          vm.offline = false;
+          view.changed(vm);
+          view.busy();
+        }
+      }
+    })();
+    view.busy();
+  }
+
+  /** Checks an answer this page cannot follow until it is written (or fails), then shows it. */
+  private async poll(vm: ViewMessage, conv: string, signal: AbortSignal) {
+    const until = Date.now() + PREVIOUS_RUN_WAIT_MS;
+    // An answer not started yet has no id: the first answer after its question.
+    const asked = this.messages[this.messages.indexOf(vm) - 1]?.id;
+    while (Date.now() < until) {
+      await pause(POLL_MS, signal);
+      if (signal.aborted) return;
+      let m;
+      try {
+        const items = (await this.d.client.listMessages(conv)).items;
+        const after = items.findIndex((x) => x.id === asked);
+        m = vm.id ? items.find((x) => x.id === vm.id) : after >= 0 ? items.slice(after + 1).find((x) => x.role === "assistant") : undefined;
+      } catch (err) {
+        if (needsSignIn(err) || (err instanceof ApiError && err.status === 404)) throw err;
+        continue; // offline for a moment: checked again later
+      }
+      if (!m) {
+        if (vm.id) throw new ApiError(404, "not_found", "answer gone");
+        continue;
+      }
+      if (m.status === "streaming") continue;
+      vm.id = m.id;
+      Object.assign(vm, { content: m.content, citations: m.citations, status: m.status, phase: null, suggestions: m.suggestions ?? [], quotes: quotesOnly(m) });
+      if (m.status === "complete") this.answered(vm);
+      return;
+    }
+    throw new ApiError(0, "timeout", "the answer did not end");
+  }
+
+  /** The answer's stream is down (`lost`) or back. */
+  private connection(vm: ViewMessage, lost: boolean) {
+    vm.offline = lost;
+    if (lost) this.d.view.announce(this.d.env.t.reconnecting);
+    this.d.view.changed(vm);
+  }
+
+  /**
+   * `replay`: an event this browser already handled (before a reload): it rebuilds the answer only, so host
+   * events, read-outs and a new request for a person do not happen twice. `run`: the run followed (asked here or
+   * by another page); its page tools are run by the page holding the run's lock.
+   */
+  private onEvent(vm: ViewMessage, e: RunEvent, replay: boolean, run: Running) {
     const { ctx, view } = this.d;
+    if (e.type !== "message.delta") this.markSeen(e.runId, e.seq);
+    const emit: typeof ctx.emit = (...a) => replay || ctx.emit(...a);
     switch (e.type) {
       case "retrieval.completed":
         vm.phase = "thinking";
@@ -414,14 +723,15 @@ export class ChatController {
         break;
       case "message.completed": {
         const m = e.data.message;
-        Object.assign(vm, { id: m.id, content: m.content, citations: m.citations, status: m.status, phase: null, createdAt: m.createdAt });
-        if (vm.status === "complete") this.answered(vm);
+        Object.assign(vm, { id: m.id, content: m.content, citations: m.citations, status: m.status, phase: null, createdAt: m.createdAt, quotes: quotesOnly(m) });
+        if (vm.status === "complete") this.answered(vm, replay);
+        if (vm.handoff && vm.id) this.keepNote({ a: vm.id, h: vm.handoff, m: 1 });
         break;
       }
       case "run.completed":
         if (vm.status === "streaming") {
           vm.status = "complete";
-          this.answered(vm);
+          this.answered(vm, replay);
         }
         break;
       case "run.failed":
@@ -439,34 +749,60 @@ export class ChatController {
         break;
       case "tool.started":
         vm.tools.push({ callId: e.data.callId, title: this.stepTitle(e.data.name, e.data.title), state: "running" });
-        ctx.emit("tool", { name: e.data.name, title: e.data.title, state: "started" });
+        emit("tool", { name: e.data.name, title: e.data.title, state: "started" });
         break;
       case "tool.completed": {
         const chip = vm.tools.find((x) => x.callId === e.data.callId);
         if (chip && chip.state !== "declined") chip.state = e.data.isError ? "error" : "done";
+        // Answered (also before a reload): nothing left to approve.
+        if (vm.confirm?.callId === e.data.callId) vm.confirm = null;
         vm.phase = "thinking";
-        ctx.emit("tool", { name: e.data.name, state: e.data.isError ? "failed" : "completed" });
+        emit("tool", { name: e.data.name, state: e.data.isError ? "failed" : "completed" });
         break;
       }
       case "tool.input_required":
         if (vm.tools.some((x) => x.callId === e.data.callId)) break; // replayed after a reconnect
         if (e.data.kind === "client") {
           vm.tools.push({ callId: e.data.callId, title: ctx.tools.get(e.data.name)?.description.split(/[.\n]/)[0]?.slice(0, 60) || e.data.title, state: "running" });
-          void this.runPageTool(e.runId, e.data.callId, e.data.name, e.data.input);
+          const { runId } = e;
+          const { callId, name, input } = e.data;
+          // The page holding the run's lock runs its tools: the page that asked or, once it is gone, a page
+          // following the run. A call that some page of this browser started is never run again: the model is
+          // told "unknown", once. Without Web Locks the server answers for a page gone after its 2-minute wait.
+          const answer = () => {
+            const mark = this.called(runId, callId);
+            // Answered already, the answer has ended, or this page runs it (shown again from the back/forward cache).
+            if (vm.tools.find((x) => x.callId === callId)?.state !== "running" || mark === "a" || !run.open || this.mine.has(callId)) return;
+            if (mark) void this.sendToolResult(runId, { callId, output: PAGE_TOOL_INTERRUPTED, isError: true });
+            else {
+              this.markCall(runId, callId, "r");
+              this.pageTools = Promise.all([this.pageTools, this.runPageTool(runId, callId, name, input)]);
+            }
+          };
+          if (run.held) answer();
+          else {
+            if (!run.calls) this.claim(run, runId);
+            run.calls!.push(answer);
+          }
         } else {
           vm.tools.push({ callId: e.data.callId, title: e.data.title, state: "waiting" });
           vm.confirm = { runId: e.runId, callId: e.data.callId, title: e.data.title, input: e.data.input, busy: false };
-          view.announce(`${this.d.env.t.approvalNeeded} ${e.data.title}`);
+          if (!replay) view.announce(`${this.d.env.t.approvalNeeded} ${e.data.title}`);
         }
         break;
       case "message.suggestions":
+        // Late, after the next question was asked: dropped.
+        if (this.messages.at(-1) !== vm) break;
         vm.suggestions = e.data.suggestions.slice(0, 4);
         break;
       case "handoff.requested": {
         const { human } = this;
         vm.handoff = { message: e.data.message, url: e.data.url };
-        ctx.emit("handoff", { conversationId: this.conversationId, trigger: "assistant", ...vm.handoff });
-        if (human.mode !== "human") human.pending = true;
+        if (vm.id) this.keepNote({ a: vm.id, h: vm.handoff, m: 1 });
+        // Already asked before the reload: the loaded conversation says so (wait clock, following).
+        if (replay) break;
+        emit("handoff", { conversationId: this.conversationId, trigger: "assistant", ...vm.handoff });
+        human.asked();
         view.syncHandoff();
         if (this.conversationId) human.follow(this.conversationId);
         break;
@@ -476,10 +812,68 @@ export class ChatController {
   }
 
   /** The answer's text is final: read out, the host is told, and the visitor can ask the next question. */
-  private answered(vm: ViewMessage) {
-    this.d.view.announce(`${this.d.env.t.answerReady}. ${plainText(maskedData(this.d.env.t, vm.content))}`);
-    this.emitMessage({ conversationId: this.conversationId, messageId: vm.id, content: vm.content, citations: vm.citations });
+  private answered(vm: ViewMessage, replay = false) {
+    if (!replay) {
+      // No text (e.g. only a request for a person): its notice is read out on its own.
+      if (vm.content) this.d.view.announce(`${this.d.env.t.answerReady}. ${plainText(maskedData(this.d.env.t, vm.content))}`);
+      this.emitMessage({ conversationId: this.conversationId, messageId: vm.id, content: vm.content, citations: vm.citations });
+    }
     this.d.view.busy();
+  }
+
+  // ---------------------------------------------------------------- runs handled before a reload
+  // One record per run and per page tool call, each written whole and only forward ("<value>,<time>"), so tabs
+  // writing at once never undo each other's (the last write wins). Gone after MARK_MS (see Client.sweep).
+
+  /** The last event of a run this tab handled (also before a reload), or a tab opened meanwhile: this browser. */
+  private seen(runId: string): number {
+    return Math.max(...[undefined, "session" as const].map((w) => parseInt(this.d.client.get(`mark:${runId}`, w) ?? "") || 0));
+  }
+
+  /** Notes an event handled, here and for this tab (only ever higher). */
+  private markSeen(runId: string, seq: number) {
+    for (const w of [undefined, "session"] as const)
+      if (seq > (parseInt(this.d.client.get(`mark:${runId}`, w) ?? "") || 0)) this.d.client.set(`mark:${runId}`, `${seq},${Date.now()}`, w);
+  }
+
+  /** A page tool call a page of this browser started ("r") or answered ("a"); kept in local storage whatever the setting. */
+  private called(runId: string, callId: string): string | undefined {
+    return this.d.client.get(`mark:${runId}:${callId}`, "local")?.[0];
+  }
+
+  private markCall(runId: string, callId: string, mark: "r" | "a") {
+    this.d.client.set(`mark:${runId}:${callId}`, `${mark},${Date.now()}`, "local");
+  }
+
+  /**
+   * This page takes a run's lock (at once if free, else once the page holding it is gone), then answers its calls.
+   * It stops waiting once it stops following the run or is put away, so no tab waits behind a frozen page.
+   * A browser that refuses the lock (e.g. site data blocked) counts as one without Web Locks: only the page that
+   * `asked` runs them.
+   */
+  private claim(f: Running, runId: string, asked?: boolean) {
+    f.calls = [];
+    const wait = new AbortController();
+    const stop = () => wait.abort();
+    const take = () => {
+      f.held = true;
+      f.calls!.forEach((c) => c());
+    };
+    f.abort.signal.addEventListener("abort", stop);
+    void this.gone.then(stop);
+    void navigator.locks
+      ?.request(this.runLock(runId), { signal: wait.signal }, () => {
+        take();
+        return this.hold(f);
+      })
+      .catch(() => {
+        if (asked && !wait.signal.aborted) take();
+      });
+  }
+
+  /** The lock of a run: its holder runs the page tools (the page that asked, while it follows the run). */
+  private runLock(runId: string): string {
+    return this.d.client.key(`run:${runId}`);
   }
 
   /** The visitor approves or declines a step that asked for it. */
@@ -521,6 +915,54 @@ export class ChatController {
     ctx.emit("message", ctx.options.messageContent === false ? { ...detail, content: undefined } : detail);
   }
 
+  // ---------------------------------------------------------------- notices kept in the browser
+  /** The last message with an id: where a new notice goes on a reload. */
+  private anchor(): string | null {
+    for (let i = this.messages.length - 1; i >= 0; i--) if (this.messages[i]!.id) return this.messages[i]!.id;
+    return null;
+  }
+
+  private notes(): Record<string, Note[]> {
+    try {
+      const v: unknown = JSON.parse(this.d.client.get("notices") ?? "{}");
+      return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, Note[]>) : {};
+    } catch {
+      return {};
+    }
+  }
+
+  /** Keeps a notice of the current conversation (the latest few conversations only). */
+  private keepNote(note: Note) {
+    const id = this.conversationId;
+    if (!id) return;
+    const { [id]: own = [], ...others } = this.notes();
+    // Kept once per event (or per message, for an assistant's handoff), also when another tab keeps it too.
+    const key = (n: Note) => (n.m ? `m${n.a}` : n.k);
+    if (key(note) && own.some((n) => key(n) === key(note))) return;
+    const all = { ...others, [id]: [...own, note].slice(-NOTES_PER_CONVERSATION) };
+    const ids = Object.keys(all);
+    for (const k of ids.slice(0, Math.max(0, ids.length - NOTES_CONVERSATIONS))) delete all[k];
+    this.d.client.set("notices", JSON.stringify(all));
+  }
+
+  /** The stored messages with the notices kept for them put back in place. */
+  private withNotes(id: string, list: ViewMessage[]): ViewMessage[] {
+    const own = this.notes()[id];
+    if (!Array.isArray(own)) return list;
+    for (const n of own) {
+      const at = n.a === null ? -1 : list.findIndex((m) => m.id === n.a);
+      if (n.a !== null && at < 0) continue; // its message is not on this page of the history
+      if (n.m) {
+        if (at >= 0 && n.h) list[at]!.handoff = n.h;
+        continue;
+      }
+      let i = at + 1;
+      while (i < list.length && list[i]!.role === "notice") i++;
+      list.splice(i, 0, localMessage("notice", typeof n.t === "string" ? n.t : "", n.h ? { handoff: n.h } : undefined));
+    }
+    return list;
+  }
+
   private precedingUserText(vm: ViewMessage): string | undefined {
     const i = this.messages.indexOf(vm);
     for (let j = i - 1; j >= 0; j--) if (this.messages[j]!.role === "user") return this.messages[j]!.content;
@@ -537,7 +979,7 @@ export class ChatController {
   private pageContext(): PageContext | undefined {
     // Without the query string: on many portals it carries ids and tokens.
     const auto: PageContextInput = this.d.ctx.options.pageContext ? { url: location.origin + location.pathname, title: document.title } : {};
-    const merged: PageContextInput = { ...auto, ...this.context, locale: this.context.locale ?? navigator.language };
+    const merged: PageContextInput = { ...auto, ...this.context, locale: this.context.locale ?? this.d.locale?.() ?? navigator.language };
     const clip = (s: string | undefined, n: number) => (s ? s.slice(0, n) : undefined);
     const ctx: PageContext = {};
     if (merged.url) ctx.url = clip(merged.url, 2048);
@@ -573,6 +1015,7 @@ export class ChatController {
   private async runPageTool(runId: string, callId: string, name: string, input: Record<string, unknown>) {
     const tool = this.d.ctx.tools.get(name);
     let body: { callId: string; output: unknown; isError?: boolean };
+    this.mine.add(callId);
     if (!tool) body = { callId, output: `The tool "${name}" is not available on this page.`, isError: true };
     else {
       try {
@@ -586,10 +1029,18 @@ export class ChatController {
         body = { callId, output: err instanceof Error ? err.message : String(err), isError: true };
       }
     }
+    await this.sendToolResult(runId, body);
+    this.mine.delete(callId);
+  }
+
+  /** Sends a page tool's result; once sent, a reload does not send another. */
+  private async sendToolResult(runId: string, body: { callId: string; output: unknown; isError?: boolean }) {
     try {
       await this.d.client.toolResult(runId, body);
+      this.markCall(runId, body.callId, "a");
     } catch (err) {
-      console.warn("[embed-assistant] could not send tool result", err);
+      // 409: answered already, or the run no longer waits for it.
+      if (!(err instanceof ApiError && err.status === 409)) console.warn("[embed-assistant] could not send tool result", err);
     }
   }
 }

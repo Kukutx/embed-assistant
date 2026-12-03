@@ -168,8 +168,20 @@ export interface AppHandle {
 
 export const DEFAULT_ACCENT = "#2563eb";
 
-/** Readable text colour (near-black/white) on top of a background: see color.ts. */
-export { contrastText } from "./color.js";
+/**
+ * The languages asked for, in this order everywhere (button, chat, dictation, session, questions): the embed
+ * option (data-locale), the widget's default language (the console's texts are written in it), the page's
+ * <html lang>, the browser's.
+ */
+export const languages = (locale: string | null | undefined, widgetDefault?: string | null): (string | null | undefined)[] => [
+  locale,
+  widgetDefault,
+  document.documentElement.lang,
+  navigator.language,
+];
+
+/** Readable text colour on a background, and the accent darkened for white text (Institutional style): see color.ts. */
+export { accessibleAccent, contrastText } from "./color.js";
 
 /** Built-in icons for the launcher and the chat header. */
 export type IconName = "chat" | "help" | "support" | "sparkle";
@@ -197,27 +209,35 @@ export function iconSvg(name: string | null | undefined, size = 26): string {
 export const CLOSE_ICON =
   '<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
 
-/** How the launcher and the header avatar look: a built-in icon or the site's own image, and an optional text label. */
+/** How the launcher and the header avatar look: a built-in icon or an image, and an optional text label. */
 export interface Look {
   icon?: string | null | undefined;
   iconUrl?: string | null | undefined;
   launcherLabel?: string | null | undefined;
+  /** The widget's server (apiBase): its own images, such as the organization logo, are trusted like its code. */
+  apiBase?: string | undefined;
 }
 
-/** Only https: (or same-origin relative) images; anything else falls back to the built-in icon. */
-export function safeImageUrl(url: string | null | undefined): string | null {
+/**
+ * An image address the widget may show: https:, or http: on localhost or from the widget's own server
+ * (a development server). Anything else falls back to the built-in icon.
+ */
+export function safeImageUrl(url: string | null | undefined, apiBase?: string): string | null {
   if (!url) return null;
   try {
     const u = new URL(url, location.href);
-    return u.protocol === "https:" || (u.protocol === "http:" && u.hostname === "localhost") ? u.href : null;
+    return u.protocol === "https:" || (u.protocol === "http:" && (u.hostname === "localhost" || (!!apiBase && u.href.startsWith(`${apiBase}/`)))) ? u.href : null;
   } catch {
     return null;
   }
 }
 
-/** The icon element for a look: the site's image when set, else a built-in icon. */
-export function lookIcon(look: Look, size: number): HTMLElement {
-  const url = safeImageUrl(look.iconUrl);
+/**
+ * The icon element for a look: the image when set, else a built-in icon. An image that cannot be loaded (blocked by
+ * the page's Content-Security-Policy, removed on the server) calls `onFail`: by default, the built-in icon takes its place.
+ */
+export function lookIcon(look: Look, size: number, onFail = (img: HTMLElement) => img.replaceWith(lookIcon({ icon: look.icon }, size))): HTMLElement {
+  const url = safeImageUrl(look.iconUrl, look.apiBase);
   if (url) {
     const img = document.createElement("img");
     img.src = url;
@@ -227,6 +247,7 @@ export function lookIcon(look: Look, size: number): HTMLElement {
     img.decoding = "async";
     img.referrerPolicy = "no-referrer";
     img.className = "ea-look-img";
+    img.onerror = () => onFail(img);
     return img;
   }
   const span = document.createElement("span");
@@ -236,11 +257,12 @@ export function lookIcon(look: Look, size: number): HTMLElement {
 }
 
 /** The look from the script tag (wins) and the widget's saved theme. */
-export function resolveLook(o: Pick<WidgetOptions, "icon" | "iconUrl" | "launcherLabel">, theme: Look | undefined): Look {
+export function resolveLook(o: Pick<WidgetOptions, "icon" | "iconUrl" | "launcherLabel" | "apiBase">, theme: Look | undefined): Look {
   return {
     icon: o.icon ?? theme?.icon ?? null,
     iconUrl: o.iconUrl ?? theme?.iconUrl ?? null,
     launcherLabel: o.launcherLabel ?? theme?.launcherLabel ?? null,
+    apiBase: o.apiBase,
   };
 }
 
@@ -289,6 +311,9 @@ export const ATTACHMENT_FILE_TYPES: string[] = [
 ];
 /** File extensions for the file picker (browsers often report no type for .md or .csv). */
 export const ATTACHMENT_FILE_EXTENSIONS = [".pdf", ".docx", ".txt", ".md", ".markdown", ".csv"];
-export const ATTACHMENT_MAX_BYTES = 3 * 1024 * 1024 + 768 * 1024;
-export const ATTACHMENT_FILE_MAX_BYTES = 10 * 1024 * 1024;
+// Plain numbers (3.75 MiB, 10 MiB), so the loader bundle can drop them.
+export const ATTACHMENT_MAX_BYTES = 3_932_160;
+export const ATTACHMENT_FILE_MAX_BYTES = 10_485_760;
 export const ATTACHMENTS_PER_MESSAGE = 4;
+/** Longest question (characters), as on the server. */
+export const QUESTION_MAX_CHARS = 4000;

@@ -37,7 +37,7 @@ import {
   type SuiteRow,
 } from "../../evals/evals.js";
 import { enqueueJob } from "../../knowledge/jobs.js";
-import { badRequest, conflict, notFound } from "../../lib/errors.js";
+import { badRequest, conflictBecause, notFound } from "../../lib/errors.js";
 import { param, route } from "../define.js";
 import type { AppEnv, Services } from "../env.js";
 
@@ -133,7 +133,7 @@ export function evalRoutes(app: Hono<AppEnv>, s: Services): void {
       const suite = await suiteOr404(c);
       if (!Number(suite.case_count)) throw badRequest("the suite has no cases");
       const active = await sql`SELECT 1 FROM eval_runs WHERE suite_id = ${suite.id} AND status IN ('queued', 'running') LIMIT 1`;
-      if (active.length) throw conflict("a run of this suite is already in progress");
+      if (active.length) throw conflictBecause("a run of this suite is already in progress", "already_running");
       const a = await assistantOr400(c, body.assistantId ?? suite.assistant_id);
       if (body.version !== undefined) {
         const saved = await getVersion(sql, a.tenant_id, a.id, body.version);

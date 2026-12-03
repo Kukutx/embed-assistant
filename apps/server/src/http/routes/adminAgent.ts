@@ -10,12 +10,16 @@ import {
   ActionTestResult,
   ApiKey,
   ApiKeyInput,
+  ApiKeyPatch,
+  CapacityReport,
   CreatedApiKey,
   CreatedWebhook,
   ErrorCode,
   Insights,
+  isTimeZone,
   Overview,
   TenantSettings,
+  TIME_ZONE_HINT,
   TenantSettingsPatch,
   TopicReport,
   TopicReportRequest,
@@ -30,13 +34,16 @@ import { callAction, createAction, deleteAction, getAction, listActions, toActio
 import { generateAdminKey } from "../../auth/adminKey.js";
 import { getAssistant, insertAdminKey, type KeyRow } from "../../db/store.js";
 import { decrypt } from "../../lib/crypto.js";
-import { ApiError, badRequest, notFound } from "../../lib/errors.js";
+import { canManageRole } from "../../auth/permissions.js";
+import { ApiError, badRequest, conflictBecause, forbidden, notFound } from "../../lib/errors.js";
 import { isSupportedSchema } from "../../lib/jsonSchema.js";
 import { iso, isoOrNull } from "../../lib/time.js";
 import { safeFetch } from "../../knowledge/safeFetch.js";
+import { httpProblem, outboundProblem } from "../../lib/outbound.js";
 import { HANDOFF_TOOL, SEARCH_TOOL } from "../../runs/tools.js";
 import { createTopicReport, getTopicReport, listTopicReports, toTopicReport } from "../../insights/topics.js";
-import { overview } from "../../insights/overview.js";
+import { databaseTimeZone, overview } from "../../insights/overview.js";
+import { capacity } from "../../insights/capacity.js";
 import {
   createWebhook,
   deleteWebhook,
@@ -50,12 +57,16 @@ import {
 import { fewAtATime, REPORT_QUERY_WIDTH } from "../../insights/fewAtATime.js";
 import { newId } from "../../lib/ids.js";
 import { listAudit, toAuditEvent } from "../../lib/audit.js";
-import { param, route } from "../define.js";
+import { forgetLogo, mergeBrand, readBrand, toBrand, writeBrand } from "../../lib/brand.js";
+import { actorName, param, route } from "../define.js";
 import type { AppEnv, Services } from "../env.js";
 
 const tid = (c: Context<AppEnv>) => c.get("tenantId");
 const Days = z.object({ days: z.coerce.number().int().min(1).max(365).default(30) });
-const OverviewQuery = z.object({ days: z.coerce.number().int().min(1).max(365).default(7), tz: z.string().max(64).default("UTC") });
+const OverviewQuery = z.object({
+  days: z.coerce.number().int().min(1).max(365).default(7),
+  tz: z.string().max(64).refine(isTimeZone, { message: TIME_ZONE_HINT, params: { reason: "time_zone" } }).default("UTC"),
+});
 const ExportQuery = Days.extend({
   /** One visitor or user (right of access): all their conversations, whatever their age. */
   subjectId: z.string().min(1).max(300).optional(),
@@ -101,7 +112,7 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
       try {
         return c.json(toAction(await createAction(sql, s.secretsKey, tid(c), body)), 201);
       } catch (err) {
-        if (isUniqueViolation(err)) throw new ApiError(ErrorCode.Conflict, `an action named "${body.name}" already exists`);
+        if (isUniqueViolation(err)) throw conflictBecause(`an action named "${body.name}" already exists`, "name_taken");
         throw err;
       }
     });
@@ -121,15 +132,14 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
         if (!a) throw notFound("action");
         return c.json(toAction(a));
       } catch (err) {
-        if (isUniqueViolation(err)) throw new ApiError(ErrorCode.Conflict, "an action with that name already exists");
+        if (isUniqueViolation(err)) throw conflictBecause("an action with that name already exists", "name_taken");
         throw err;
       }
     });
 
   route(app, { method: "delete", path: "/v1/admin/actions/{id}", tag: A, summary: "Delete an action", auth: "admin", response: { status: 204 } },
     async (c) => {
-      if (!(await deleteAction(sql, tid(c), param(c, "id")))) throw notFound("action");
-      await sql`UPDATE assistants SET action_ids = array_remove(action_ids, ${param(c, "id")}) WHERE tenant_id = ${tid(c)}`;
+      if (!(await deleteAction(sql, tid(c), param(c, "id"), actorName(c)))) throw notFound("action");
       return c.body(null, 204);
     });
 
@@ -184,7 +194,16 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
       return c.body(null, 204);
     });
 
-  route(app, { method: "post", path: "/v1/admin/webhooks/{id}/test", tag: A, summary: "Send a test event now", auth: "admin", response: { status: 200, schema: z.object({ ok: z.boolean(), status: z.number().int(), error: z.string().nullable() }) } },
+  const WebhookTestResult = z.object({
+    ok: z.boolean(),
+    /** The endpoint's HTTP status; 0 when it could not be called. */
+    status: z.number().int(),
+    /** A short message for people (the endpoint's own answer goes to the server logs). */
+    error: z.string().nullable(),
+    /** Why it failed (1.0.42); null when it worked. */
+    code: z.enum(["unreachable", "timeout", "http_error", "tls", "blocked_address", "bad_response"]).nullable(),
+  });
+  route(app, { method: "post", path: "/v1/admin/webhooks/{id}/test", tag: A, summary: "Send a test event now", auth: "admin", response: { status: 200, schema: WebhookTestResult } },
     async (c) => {
       const w = await getWebhook(sql, tid(c), param(c, "id"));
       if (!w) throw notFound("webhook");
@@ -208,9 +227,13 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
           },
         });
         const ok = res.status >= 200 && res.status < 300;
-        return c.json({ ok, status: res.status, error: ok ? null : res.body.slice(0, 300) });
+        if (ok) return c.json({ ok, status: res.status, error: null, code: null });
+        s.log.warn({ webhook: w.id, status: res.status, body: res.body.slice(0, 300) }, "webhook test failed");
+        return c.json({ ok, status: res.status, error: httpProblem(res.status).message, code: "http_error" as const });
       } catch (err) {
-        return c.json({ ok: false, status: 0, error: (err as Error).message });
+        const p = outboundProblem(err, s.cfg.OUTBOUND_ALLOW_PRIVATE_NETWORKS);
+        s.log.warn({ webhook: w.id, code: p.code, err: (err as Error).message }, "webhook test failed");
+        return c.json({ ok: false, status: 0, error: p.message, code: p.code });
       }
     });
 
@@ -232,17 +255,49 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
       return c.json(rows.map(toKey));
     });
 
-  route(app, { method: "post", path: "/v1/admin/keys", tag: A, summary: "Create an API key", description: "The key is returned once. Use scope `mcp` for MCP clients (read-only knowledge access).", auth: "admin", body: ApiKeyInput, response: { status: 201, schema: CreatedApiKey } },
+  /**
+   * An `admin` key holds every permission, like an owner: only those who may manage owners create,
+   * rename or revoke one (the same ceiling as for console users).
+   */
+  const keyCeiling = (c: Context<AppEnv>, scopes: readonly string[]) => {
+    const role = c.get("actor").role;
+    if (scopes.includes("admin") && !canManageRole(role, "owner")) {
+      throw forbidden("only owners can manage API keys with the admin scope (they hold every permission)", { role, reason: "owner_only" });
+    }
+  };
+  const keyScopes = async (c: Context<AppEnv>): Promise<string[]> => {
+    const [k] = await sql<{ scopes: string[] }[]>`SELECT scopes FROM admin_keys WHERE tenant_id = ${tid(c)} AND id = ${param(c, "id")} AND revoked_at IS NULL`;
+    if (!k) throw notFound("key");
+    return k.scopes;
+  };
+
+  route(app, {
+      method: "post", path: "/v1/admin/keys", tag: A, summary: "Create an API key",
+      description: "The key is returned once. Use scope `mcp` for MCP clients (read-only knowledge access). Keys with the `admin` scope hold every permission: only owners manage them.",
+      auth: "admin", body: ApiKeyInput, response: { status: 201, schema: CreatedApiKey },
+    },
     async (c, { body }) => {
+      keyCeiling(c, body.scopes);
       const k = generateAdminKey(body.scopes);
       const id = await insertAdminKey(sql, tid(c), body.name, k.hash, k.prefix, body.scopes, body.access);
       const rows = await sql<KeyRow[]>`SELECT id, tenant_id, name, prefix, scopes, access, created_at, last_used_at FROM admin_keys WHERE id = ${id}`;
       return c.json({ apiKey: toKey(rows[0]!), key: k.key }, 201);
     });
 
+  route(app, { method: "patch", path: "/v1/admin/keys/{id}", tag: A, summary: "Rename an API key", description: "Only the name changes; the key itself keeps working.", auth: "admin", body: ApiKeyPatch, response: { status: 200, schema: ApiKey } },
+    async (c, { body }) => {
+      keyCeiling(c, await keyScopes(c));
+      const rows = await sql<KeyRow[]>`
+        UPDATE admin_keys SET name = ${body.name} WHERE tenant_id = ${tid(c)} AND id = ${param(c, "id")} AND revoked_at IS NULL
+        RETURNING id, tenant_id, name, prefix, scopes, access, created_at, last_used_at`;
+      if (!rows.length) throw notFound("key");
+      return c.json(toKey(rows[0]!));
+    });
+
   route(app, { method: "delete", path: "/v1/admin/keys/{id}", tag: A, summary: "Revoke an API key", auth: "admin", response: { status: 204 } },
     async (c) => {
       if (param(c, "id") === c.get("actor").id) throw badRequest("you cannot revoke the key you are using");
+      keyCeiling(c, await keyScopes(c));
       const rows = await sql`UPDATE admin_keys SET revoked_at = now() WHERE tenant_id = ${tid(c)} AND id = ${param(c, "id")} AND revoked_at IS NULL RETURNING id`;
       if (!rows.length) throw notFound("key");
       return c.body(null, 204);
@@ -250,21 +305,37 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
 
   // ------------------------------------------------------------------ settings
   const readSettings = async (tenantId: string): Promise<TenantSettings> => {
-    const [t] = await sql<{ retention_days: number | null; daily_token_budget: number | null; weekly_digest: boolean }[]>`
-      SELECT retention_days, daily_token_budget, weekly_digest FROM tenants WHERE id = ${tenantId}`;
-    return { retentionDays: t?.retention_days ?? null, dailyTokenBudget: t?.daily_token_budget ?? null, weeklyDigest: t?.weekly_digest ?? false };
+    const [t] = await sql<{ retention_days: number | null; daily_token_budget: number | null; weekly_digest: boolean; console_brand: unknown }[]>`
+      SELECT retention_days, daily_token_budget, weekly_digest, console_brand FROM tenants WHERE id = ${tenantId}`;
+    return {
+      retentionDays: t?.retention_days ?? null,
+      dailyTokenBudget: t?.daily_token_budget ?? null,
+      weeklyDigest: t?.weekly_digest ?? false,
+      // What applies when a value is null; 0 in the configuration means none.
+      serverDefaults: { retentionDays: s.cfg.DEFAULT_RETENTION_DAYS || null, dailyTokenBudget: s.cfg.DEFAULT_DAILY_TOKEN_BUDGET || null },
+      brand: toBrand(t?.console_brand),
+    };
   };
   route(app, { method: "get", path: "/v1/admin/settings", tag: A, summary: "Tenant settings", auth: "admin", response: { status: 200, schema: TenantSettings } },
     async (c) => c.json(await readSettings(tid(c))));
 
   route(app, { method: "patch", path: "/v1/admin/settings", tag: A, summary: "Update tenant settings", auth: "admin", body: TenantSettingsPatch, response: { status: 200, schema: TenantSettings } },
     async (c, { body }) => {
-      const cur = await readSettings(tid(c));
-      await sql`UPDATE tenants SET
-        retention_days = ${body.retentionDays !== undefined ? body.retentionDays : cur.retentionDays},
-        daily_token_budget = ${body.dailyTokenBudget !== undefined ? body.dailyTokenBudget : cur.dailyTokenBudget},
-        weekly_digest = ${body.weeklyDigest ?? cur.weeklyDigest}
-        WHERE id = ${tid(c)}`;
+      // Only the fields sent change, in one transaction: parallel saves of different fields all stay.
+      const set: Record<string, unknown> = {};
+      if (body.retentionDays !== undefined) set.retention_days = body.retentionDays;
+      if (body.dailyTokenBudget !== undefined) set.daily_token_budget = body.dailyTokenBudget;
+      if (body.weeklyDigest !== undefined) set.weekly_digest = body.weeklyDigest;
+      const brand = body.brand;
+      await sql.begin(async (tx) => {
+        if (Object.keys(set).length) await tx`UPDATE tenants SET ${tx(set)} WHERE id = ${tid(c)}`;
+        if (brand) {
+          // The brand is merged field by field, under the row lock taken above or here.
+          await tx`SELECT 1 FROM tenants WHERE id = ${tid(c)} FOR UPDATE`;
+          await writeBrand(tx, tid(c), mergeBrand(await readBrand(tx, tid(c)), brand));
+        }
+      });
+      if (brand) forgetLogo(tid(c));
       return c.json(await readSettings(tid(c)));
     });
 
@@ -331,13 +402,17 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
               ORDER BY updated_at DESC`.cursor(50);
             for await (const batch of cursor) {
               const ids = batch.map((b) => b.id);
-              const msgs = await sql<{ conversation_id: string; id: string; role: string; content: string; citations: unknown; feedback: string | null; feedback_comment: string | null; tool_calls: unknown; status: string; created_at: Date }[]>`
-                SELECT conversation_id, id, role, content, citations, feedback, feedback_comment, tool_calls, status, created_at
+              const msgs = await sql<{ conversation_id: string; id: string; role: string; content: string; citations: unknown; feedback: string | null; feedback_comment: string | null; tool_calls: unknown; status: string; author_name: string | null; created_at: Date }[]>`
+                SELECT conversation_id, id, role, content, citations, feedback, feedback_comment, tool_calls, status, author_name, created_at
                 FROM messages WHERE tenant_id = ${tenantId} AND conversation_id = ANY(${ids}) ORDER BY created_at, id`;
               const byConv = new Map<string, unknown[]>();
               for (const m of msgs) {
                 const list = byConv.get(m.conversation_id) ?? [];
-                list.push({ id: m.id, role: m.role, content: m.content, citations: m.citations, feedback: m.feedback, feedbackComment: m.feedback_comment, tools: m.tool_calls, status: m.status, createdAt: iso(m.created_at) });
+                // author: the person who wrote a reply from the inbox; null for the assistant's answers and the visitor's messages.
+                list.push({
+                  id: m.id, role: m.role, content: m.content, citations: m.citations, feedback: m.feedback, feedbackComment: m.feedback_comment, tools: m.tool_calls, status: m.status,
+                  author: m.author_name ? { type: "human", name: m.author_name } : null, createdAt: iso(m.created_at),
+                });
                 byConv.set(m.conversation_id, list);
               }
               for (const b of batch) {
@@ -374,7 +449,7 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
       const tenantId = tid(c);
       if (body.assistantId && !(await getAssistant(sql, tenantId, body.assistantId))) throw notFound("assistant");
       const busy = await sql`SELECT 1 FROM topic_reports WHERE tenant_id = ${tenantId} AND status IN ('queued', 'running') AND created_at > now() - interval '1 hour' LIMIT 1`;
-      if (busy.length) throw new ApiError(ErrorCode.Conflict, "an analysis is already running; try again when it has finished");
+      if (busy.length) throw conflictBecause("an analysis is already running; try again when it has finished", "already_running");
       const actor = c.get("actor");
       const r = await createTopicReport(sql, { tenantId, assistantId: body.assistantId ?? null, days: body.days, trigger: "manual", createdBy: actor?.name ?? actor?.id ?? null });
       return c.json(toTopicReport(r), 202);
@@ -391,14 +466,31 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
     });
 
   // ------------------------------------------------------------------ overview
+  /** A zone the runtime knows but the database does not (e.g. US/Pacific-New) is a 400, not a failed query. */
+  const checkedTimeZone = async (tz: string): Promise<string> => {
+    if (await databaseTimeZone(sql, tz)) return tz;
+    throw badRequest("invalid query", [{ path: "tz", message: TIME_ZONE_HINT, code: "custom", reason: "time_zone" }]);
+  };
+
   route(app, {
       method: "get", path: "/v1/admin/overview", tag: A, summary: "Outcomes against the previous period",
       description:
         "Conversations, resolved by the assistant, handoffs, unanswered questions and ratings for the last `days` calendar days " +
-        "(today included) in time zone `tz`, the same counts for the period before, a daily series and what needs a person.",
+        "(today included) in time zone `tz` (an IANA name such as Europe/Rome; default UTC; 400 for a UTC offset), the same counts for the period before, " +
+        "a daily series and what needs a person.",
       auth: "admin", query: OverviewQuery, response: { status: 200, schema: Overview },
     },
-    async (c, { query }) => c.json(await overview(sql, tid(c), query.days, query.tz)));
+    async (c, { query }) => c.json(await overview(sql, tid(c), query.days, await checkedTimeZone(query.tz))));
+
+  route(app, {
+      method: "get", path: "/v1/admin/capacity", tag: A, summary: "Health and forecast",
+      description:
+        "For the last `days` calendar days in time zone `tz` and the period before: answers, failures, tokens, which models answered " +
+        "(cloud, local or quotes-only) and how often one failed over, time to the first word, each widget's daily token budget with a " +
+        "projection, storage, an estimated cost when connected models have prices, and alerts as stable codes with parameters.",
+      auth: "admin", query: OverviewQuery, response: { status: 200, schema: CapacityReport },
+    },
+    async (c, { query }) => c.json(await capacity({ sql, models: s.models, cfg: s.cfg }, tid(c), query.days, await checkedTimeZone(query.tz))));
 
   // ------------------------------------------------------------------ insights
   route(app, {

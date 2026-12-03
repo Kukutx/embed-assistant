@@ -18,8 +18,16 @@ export interface AnthropicOptions {
   timeoutMs?: number | undefined;
   /** Longest wait for the first token (ms). */
   firstTokenTimeoutMs?: number | undefined;
+  /** Longest pause between two tokens once the answer started (ms). */
+  stallTimeoutMs?: number | undefined;
   /** Replaces the global fetch (address checks for servers an admin entered in the console). */
   fetch?: typeof fetch;
+  /** true = may get a private assistant's data, false = counts as outside (models/location.ts). */
+  privateOverride?: boolean | undefined;
+  /** Counts as outside whatever its address (models/location.ts). */
+  outside?: boolean | undefined;
+  /** The address guard refuses its address (ChatModel.refusedAddress). */
+  refusedAddress?: "outbound" | "address" | undefined;
 }
 
 /** Models that accept the server-side `fallbacks: "default"` parameter. */
@@ -31,11 +39,19 @@ export class AnthropicChat implements ChatModel {
   readonly vision = true;
   readonly id: string;
   readonly model: string;
+  readonly baseUrl: string | undefined;
+  readonly privateOverride: boolean | undefined;
+  readonly outside: boolean | undefined;
+  readonly refusedAddress: "outbound" | "address" | undefined;
   private client: Anthropic | null = null;
 
   constructor(private readonly o: AnthropicOptions) {
     this.id = o.id;
     this.model = o.model;
+    this.baseUrl = o.baseUrl;
+    this.privateOverride = o.privateOverride;
+    this.outside = o.outside;
+    this.refusedAddress = o.refusedAddress;
   }
 
   available(): boolean {
@@ -55,7 +71,7 @@ export class AnthropicChat implements ChatModel {
   }
 
   async *stream(req: ChatRequest): AsyncIterable<ChatChunk> {
-    const deadline = callDeadline(req.signal, this.o.timeoutMs ?? DEFAULT_TIMEOUT_MS, this.o.firstTokenTimeoutMs ?? DEFAULT_FIRST_TOKEN_TIMEOUT_MS);
+    const deadline = callDeadline(req.signal, this.o.timeoutMs ?? DEFAULT_TIMEOUT_MS, this.o.firstTokenTimeoutMs ?? DEFAULT_FIRST_TOKEN_TIMEOUT_MS, this.o.stallTimeoutMs);
     try {
       yield* this.read(req, deadline);
     } finally {
@@ -115,6 +131,8 @@ export class AnthropicChat implements ChatModel {
             break;
         }
       }
+      // Read in full: no stall while the caller handles the tool calls below.
+      deadline.done();
       if (stopReason === "tool_use") {
         // Tool calls come from the assembled message, so inputs are complete JSON.
         const final = await stream.finalMessage();
@@ -171,9 +189,9 @@ function toModelError(err: unknown, emitted: boolean, deadline: CallDeadline): M
   if (err instanceof ModelError) return err;
   const expired = deadline.expired(emitted);
   if (expired) return expired;
-  if (err instanceof Anthropic.APIConnectionError) return new ModelError(`anthropic connection: ${err.message}`, !emitted);
+  if (err instanceof Anthropic.APIConnectionError) return Object.assign(new ModelError(`anthropic connection: ${err.message}`, !emitted), { cause: err });
   if (err instanceof Anthropic.APIError && err.status) {
-    return new ModelError(`anthropic ${err.status}: ${err.message}`, !emitted && failsOver(err.status, err.message), err.status);
+    return new ModelError(`anthropic ${err.status}`, !emitted && failsOver(err.status, err.message), err.status, err.message.slice(0, 300));
   }
   return new ModelError(`anthropic: ${(err as Error)?.message ?? String(err)}`, !emitted);
 }

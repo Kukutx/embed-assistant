@@ -11,7 +11,8 @@
  */
 import { z } from "zod";
 import { ToolName, ToolParameters } from "./tools.js";
-import { WidgetStorage, WidgetThemeFields } from "./admin.js";
+import { WidgetAccess, WidgetIcon, WidgetStorage, WidgetThemeFields } from "./admin.js";
+import { Text } from "./text.js";
 
 export const PROTOCOL_VERSION = "1";
 
@@ -44,8 +45,26 @@ export const ErrorCode = {
   Busy: "busy",
   BudgetExceeded: "budget_exceeded",
   OriginNotAllowed: "origin_not_allowed",
+  /** The widget is for signed-in users only: start the session with a user token. */
+  SignInRequired: "sign_in_required",
   ModelUnavailable: "model_unavailable",
   Internal: "internal_error",
+  /** Uploads (1.0.42): the file is empty. */
+  FileEmpty: "file_empty",
+  /** Uploads: the file could not be read (damaged, password-protected, or no text in it). */
+  FileUnreadable: "file_unreadable",
+  /** Uploads: a type that is not allowed, or content that does not match the name. */
+  FileType: "file_type",
+  /** Uploads: larger than allowed (413; `details.limit` in bytes). */
+  FileTooLarge: "file_too_large",
+  /** Uploads: the organization's storage for attachments is full (507, Retry-After). */
+  StorageFull: "storage_full",
+  /** Uploads: attachments are off for this widget, or no model can read this kind of file. */
+  FilesUnavailable: "files_unavailable",
+  /** Console sign-in with an API key: the key is wrong or revoked (401). */
+  InvalidKey: "invalid_key",
+  /** An imported file is not text (NUL or other control characters): 400. */
+  FileBinary: "file_binary",
 } as const;
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
 
@@ -71,6 +90,8 @@ export const Position = z.enum(["bottom-right", "bottom-left"]);
 /** The saved theme (fields shared with the admin Widget: admin.ts WidgetThemeFields), with defaults for older widgets. */
 export const WidgetTheme = z.object({
   ...WidgetThemeFields,
+  /** A built-in icon; the organization's logo (`brand` in the settings) arrives as `iconUrl`. */
+  icon: WidgetIcon.optional(),
   accentColor: z
     .string()
     .regex(/^#[0-9a-fA-F]{6}$/)
@@ -108,6 +129,15 @@ export const PublicWidgetConfig = z.object({
     /** Where the conversation and the session are kept: absent or `local` = localStorage, `session` = sessionStorage. Absent before 1.0.41. */
     storage: WidgetStorage.optional(),
   }),
+  /**
+   * `signed-in`: only users the site signs in may use the assistant (anonymous sessions get 403
+   * `sign_in_required`); the widget shows a sign-in message until the page calls identify(). Absent before 1.0.42 = everyone.
+   */
+  access: WidgetAccess.optional(),
+  /** The site's sign-in page, linked from that message. */
+  signInUrl: z.string().nullable().optional(),
+  /** Text of that message; null = the widget's own. */
+  signInMessage: z.string().nullable().optional(),
   /** The assistant remembers signed-in users across conversations (they can review and erase it). */
   memory: z.boolean().optional(),
   /** Human handoff ("talk to a person"). Absent on servers older than 1.0.1. */
@@ -228,6 +258,17 @@ export const Message = z.object({
   author: z.object({ type: z.literal("human"), name: z.string() }).nullable().optional(),
   /** Images and files the visitor attached to this question (user messages only). */
   attachments: z.array(Attachment).optional(),
+  /**
+   * Only on an answer made of quotes from the sources, without a language model (1.0.42): `quotes_budget`
+   * when the daily token budget is used up, `quotes_fallback` when no language model could answer.
+   * Absent: a normal answer.
+   */
+  mode: z.enum(["quotes_budget", "quotes_fallback"]).optional(),
+  /**
+   * The run that writes (or wrote) this assistant answer (1.0.42; absent on replies by a person and on
+   * older answers). While `status` is `streaming`, follow it with GET /v1/runs/{runId}/events.
+   */
+  runId: Id.optional(),
   createdAt: Timestamp,
 });
 export type Message = z.infer<typeof Message>;
@@ -238,19 +279,31 @@ export const Conversation = z.object({
   /** Set once a human handoff was requested in this conversation. */
   handoffRequestedAt: Timestamp.nullable().optional(),
   /**
+   * How the latest request for a person ended, while the assistant answers: `resolved` (the team closed it)
+   * or `released` (handed back to the assistant; the team may still pick it up). null: no request, still
+   * waiting, or a person is answering. Absent before 1.0.42.
+   */
+  handoffEnded: z.enum(["resolved", "released"]).nullable().optional(),
+  /**
    * `assistant`: questions go to POST /runs. `human`: a person on the team is handling the
    * conversation; send messages with POST /messages and follow GET /events for replies.
    */
   mode: z.enum(["assistant", "human"]).optional(),
   /** Display name of the person handling the conversation in `human` mode. */
   agentName: z.string().nullable().optional(),
+  /**
+   * The answer being written now (a queued or running run), or null (1.0.42; only from
+   * GET /v1/conversations/{id}). Follow it with GET /v1/runs/{id}/events: from the start, or
+   * after the last event seen with `Last-Event-ID`.
+   */
+  activeRunId: Id.nullable().optional(),
   createdAt: Timestamp,
   updatedAt: Timestamp,
 });
 export type Conversation = z.infer<typeof Conversation>;
 
 export const CreateConversationRequest = z.object({
-  title: z.string().max(200).optional(),
+  title: Text().max(200).optional(),
 });
 
 export const ConversationList = z.object({
@@ -268,13 +321,13 @@ export type MessageList = z.infer<typeof MessageList>;
 /** Context the host page passes along (current page, product area...). */
 export const PageContext = z
   .object({
-    url: z.string().max(2048).optional(),
-    title: z.string().max(300).optional(),
-    locale: z.string().max(35).optional(),
+    url: Text().max(2048).optional(),
+    title: Text().max(300).optional(),
+    locale: Text().max(35).optional(),
     /** The visitor's IANA time zone (from the browser), so "today" means the visitor's today. */
-    timeZone: z.string().max(64).optional(),
+    timeZone: Text().max(64).optional(),
     /** Free-form string key/values. Never trusted for authorization. */
-    attributes: z.record(z.string().max(64), z.string().max(500)).optional(),
+    attributes: z.record(Text().max(64), Text().max(500)).optional(),
   })
   .refine((v) => Object.keys(v.attributes ?? {}).length <= 20, {
     message: "at most 20 attributes",
@@ -294,7 +347,7 @@ export const ClientToolDef = z.object({
 export type ClientToolDef = z.infer<typeof ClientToolDef>;
 
 export const CreateRunRequest = z.object({
-  content: z.string().trim().min(1).max(4000),
+  content: Text().trim().min(1).max(4000),
   context: PageContext.optional(),
   /** Tools the host page offers for this question (ignored unless the assistant allows page tools). */
   clientTools: z.array(ClientToolDef).max(20).optional(),
@@ -310,7 +363,7 @@ export type CreateRunRequest = z.infer<typeof CreateRunRequest>;
 
 /** Search the assistant's knowledge without generating an answer (e.g. a help-center search box). */
 export const SearchRequest = z.object({
-  query: z.string().trim().min(1).max(500),
+  query: Text().trim().min(1).max(500),
   limit: z.number().int().min(1).max(10).default(5),
 });
 export type SearchRequest = z.input<typeof SearchRequest>;
@@ -393,13 +446,13 @@ export type ToolResultRequest = z.infer<typeof ToolResultRequest>;
 
 export const HandoffRequest = z.object({
   /** Why the visitor wants a person (optional, free text). */
-  reason: z.string().max(1000).optional(),
+  reason: Text().max(1000).optional(),
 });
 export type HandoffRequest = z.infer<typeof HandoffRequest>;
 
 /** A visitor message while a person handles the conversation (no AI answer is generated). */
 export const PostMessageRequest = z.object({
-  content: z.string().trim().min(1).max(4000),
+  content: Text().trim().min(1).max(4000),
 });
 export type PostMessageRequest = z.infer<typeof PostMessageRequest>;
 
@@ -426,7 +479,7 @@ export type HandoffResult = z.infer<typeof HandoffResult>;
 
 export const FeedbackRequest = z.object({
   rating: Feedback,
-  comment: z.string().max(2000).optional(),
+  comment: Text().max(2000).optional(),
 });
 export type FeedbackRequest = z.infer<typeof FeedbackRequest>;
 
@@ -554,6 +607,7 @@ export const ACCESS_USERS = "users";
 
 export * from "./admin.js";
 export * from "./tools.js";
+export * from "./text.js";
 
 // ---------------------------------------------------------------------------
 // Long-term memory (signed-in users)

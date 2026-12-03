@@ -34,6 +34,9 @@ export const DEFAULT_Z_INDEX = 2147483000;
  * The part of each preset the loader needs before the chat UI is downloaded: host brand colour, contrast,
  * stacking and the tokens of the button and the hint. Kept separate so the loader does not ship the full presets.
  */
+/** Each platform's own interface font, then CJK fonts: the default font, and the fallback of every preset's font. */
+export const SYSTEM_FONT = 'system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue","Noto Sans","PingFang SC","Hiragino Sans","Microsoft YaHei",sans-serif';
+
 export const PRESET_BASE: Record<PresetName, Pick<Preset, "accentFromHost" | "accessibleAccent" | "zIndex" | "tokens" | "dark">> = {
   default: {},
   institutional: {
@@ -42,7 +45,8 @@ export const PRESET_BASE: Record<PresetName, Pick<Preset, "accentFromHost" | "ac
     // Bootstrap Italia: above sticky (1020) and fixed (1030) bars, below offcanvas (1040), modals (1050) and cookie banners.
     zIndex: 1035,
     tokens: {
-      "--ea-font": '"Titillium Web",Geneva,Tahoma,sans-serif',
+      // Titillium Web where the site loads it (Bootstrap Italia), else the system font (Tahoma looked oversized).
+      "--ea-font": `"Titillium Web",${SYSTEM_FONT}`,
       "--ea-radius": "4px",
       "--ea-fg": "#1a1a1a",
       "--ea-focus": "#c46a00",

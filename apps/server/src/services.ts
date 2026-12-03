@@ -10,11 +10,13 @@ import { createLogger, type Logger } from "./lib/log.js";
 import { metrics } from "./lib/metrics.js";
 import { RateLimiter } from "./lib/rateLimit.js";
 import { ConnectionSync } from "./models/connections.js";
+import { ModelError } from "./models/types.js";
 import { loadModelsFile, ModelRegistry } from "./models/registry.js";
 import { RunEventBus } from "./runs/events.js";
 import { RunExecutor } from "./runs/executor.js";
-import { noteFailover } from "./runs/timings.js";
+import { noteFailover, noteHelperUsage } from "./runs/timings.js";
 import { vectorSupport } from "./knowledge/retrieve.js";
+import { maskSecrets } from "./lib/secrets.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -36,10 +38,15 @@ export function createServices(cfg: Config, overrides: { sql?: Sql; log?: Logger
   const models =
     overrides.models ??
     new ModelRegistry(loadModelsFile(cfg), {
-      onFailover: (from, err) => {
+      onFailover: (from, err, helper) => {
         metrics.failovers.inc({ from });
-        log.warn({ deployment: from, err: err.message }, "model failover");
-        noteFailover(from, err);
+        log.warn({ deployment: from, err: maskSecrets(err.message), detail: err instanceof ModelError ? err.detail : undefined, helper }, "model failover");
+        noteFailover(from, err, helper ? "helper" : "answer");
+      },
+      onHelperUsage: (deployment, inputTokens, outputTokens) => {
+        metrics.tokens.inc({ direction: "input", deployment }, inputTokens);
+        metrics.tokens.inc({ direction: "output", deployment }, outputTokens);
+        noteHelperUsage(deployment, inputTokens, outputTokens);
       },
       onCircuitOpen: (deployment, failures) => {
         metrics.circuitOpen.inc({ deployment });
@@ -67,7 +74,7 @@ export function createServices(cfg: Config, overrides: { sql?: Sql; log?: Logger
     sql,
     log,
     models,
-    connections: new ConnectionSync({ sql, key: secretsKey, allowPrivate: cfg.OUTBOUND_ALLOW_PRIVATE_NETWORKS, firstTokenTimeoutMs: cfg.MODEL_FIRST_TOKEN_TIMEOUT_MS }, models, log),
+    connections: new ConnectionSync({ sql, key: secretsKey, allowPrivate: cfg.OUTBOUND_ALLOW_PRIVATE_NETWORKS, firstTokenTimeoutMs: cfg.MODEL_FIRST_TOKEN_TIMEOUT_MS, stallTimeoutMs: cfg.MODEL_STALL_TIMEOUT_MS }, models, log),
     bus,
     executor: new RunExecutor(sql, bus, models, log, {
       secretsKey,

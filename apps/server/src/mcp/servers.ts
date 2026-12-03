@@ -1,11 +1,14 @@
 import type { McpRemoteTool, McpServer, McpServerInput } from "@embed-assistant/protocol";
 import type { Sql } from "../db/pool.js";
+import { detachFromAssistants, inTransaction } from "../db/store.js";
 import { decrypt, encrypt } from "../lib/crypto.js";
 import { newId } from "../lib/ids.js";
 import { iso } from "../lib/time.js";
 import type { RunTool } from "../runs/tools.js";
-import { McpClient, modelToolName, toRemoteTool } from "./client.js";
+import { McpClient, McpRpcError, modelToolName, toRemoteTool } from "./client.js";
+import { httpProblem, outboundProblem, type OutboundProblem } from "../lib/outbound.js";
 import { toolResultText } from "./protocol.js";
+import { maskSecrets } from "../lib/secrets.js";
 
 type Tx = Sql | import("postgres").TransactionSql<{}>;
 
@@ -25,6 +28,8 @@ export interface McpServerRow {
   protocol_version: string | null;
   server_name: string | null;
   last_error: string | null;
+  /** Stable code of last_error (1.0.42); older releases leave it as it was. */
+  last_error_code?: string | null;
   refreshed_at: Date | null;
   created_at: Date;
   updated_at: Date;
@@ -44,6 +49,7 @@ export const toMcpServer = (r: McpServerRow): McpServer => ({
   protocolVersion: r.protocol_version,
   serverName: r.server_name,
   lastError: r.last_error,
+  lastErrorCode: r.last_error ? ((r.last_error_code ?? null) as McpServer["lastErrorCode"]) : null,
   refreshedAt: r.refreshed_at ? iso(r.refreshed_at) : null,
   createdAt: iso(r.created_at),
   updatedAt: iso(r.updated_at),
@@ -89,10 +95,13 @@ export async function updateMcpServer(sql: Tx, key: Buffer, tenantId: string, id
   return rows[0] ?? null;
 }
 
-export async function deleteMcpServer(sql: Tx, tenantId: string, id: string): Promise<boolean> {
-  const rows = await sql`DELETE FROM mcp_servers WHERE tenant_id = ${tenantId} AND id = ${id} RETURNING id`;
-  if (rows.length) await sql`UPDATE assistants SET mcp_server_ids = array_remove(mcp_server_ids, ${id}) WHERE tenant_id = ${tenantId}`;
-  return rows.length > 0;
+/** Deletes it and takes it off the assistants that use it (a new version of each, by `by`). */
+export async function deleteMcpServer(sql: Tx, tenantId: string, id: string, by: string | null = null): Promise<boolean> {
+  return inTransaction(sql, async (tx) => {
+    const [gone] = await tx<{ name: string }[]>`DELETE FROM mcp_servers WHERE tenant_id = ${tenantId} AND id = ${id} RETURNING name`;
+    if (gone) await detachFromAssistants(tx, tenantId, "mcp_server_ids", id, { by, note: `Removed with the deleted MCP server "${gone.name}"` });
+    return !!gone;
+  });
 }
 
 export interface McpDeps {
@@ -100,6 +109,8 @@ export interface McpDeps {
   key: Buffer;
   allowPrivate: boolean;
   version: string;
+  /** For what the server answered when a refresh fails (only logged). */
+  log?: { warn: (o: object, m: string) => void };
 }
 
 /**
@@ -131,16 +142,31 @@ export async function refreshMcpServer(d: McpDeps, row: McpServerRow, signal?: A
     const tools = (await client.listTools(signal ?? AbortSignal.timeout(30_000))).map(toRemoteTool);
     const rows = await d.sql<McpServerRow[]>`
       UPDATE mcp_servers SET tools = ${d.sql.json(tools as never)}, protocol_version = ${client.protocolVersion},
-        server_name = ${client.serverName}, last_error = NULL, refreshed_at = now()
+        server_name = ${client.serverName}, last_error = NULL, last_error_code = NULL, refreshed_at = now()
       WHERE id = ${row.id} RETURNING *`;
     return rows[0] ?? row;
   } catch (err) {
     clients.delete(`${row.id}:${row.updated_at.getTime()}`);
+    const p = mcpProblem(err, d.allowPrivate);
+    d.log?.warn({ server: row.id, code: p.code, err: maskSecrets(describeError(err)).slice(0, 500) }, "MCP refresh failed");
     const rows = await d.sql<McpServerRow[]>`
-      UPDATE mcp_servers SET last_error = ${describeError(err).slice(0, 500)}, refreshed_at = now()
+      UPDATE mcp_servers SET last_error = ${p.message.slice(0, 500)}, last_error_code = ${p.code}, refreshed_at = now()
       WHERE id = ${row.id} RETURNING *`;
     return rows[0] ?? row;
   }
+}
+
+/**
+ * Why a call to an MCP server failed, as a stable code and a message for people. What the server
+ * answered stays out of it (it may echo credentials): callers log it.
+ */
+export function mcpProblem(err: unknown, allowPrivate: boolean): OutboundProblem {
+  if (err instanceof McpRpcError) {
+    if (err.httpStatus && (err.httpStatus < 200 || err.httpStatus >= 300)) return httpProblem(err.httpStatus);
+    return { code: "bad_response", message: `The server answered with an MCP error (code ${err.code}).` };
+  }
+  if (err instanceof Error && /unsupported protocol version/.test(err.message)) return { code: "bad_response", message: "The server wants an MCP protocol version this server does not support." };
+  return outboundProblem(err, allowPrivate);
 }
 
 /** undici reports "fetch failed" and hides the reason in `cause`. */

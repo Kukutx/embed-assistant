@@ -3,6 +3,7 @@
  * Supported: HTML, Markdown, plain text (and CSV/JSON as text), PDF, DOCX.
  * Parsers load lazily so the server starts fast and only pays for what it uses.
  */
+import { toStorableText } from "@embed-assistant/protocol";
 import { bomEncoding, decodeText } from "./decode.js";
 import { extractPage, normalizeDate } from "./html.js";
 import { KNOWLEDGE_LIMITS, type ParseLimits, ParseError, parseInWorker } from "./parse.js";
@@ -28,6 +29,9 @@ export type DocumentKind = "html" | "markdown" | "text" | "pdf" | "docx";
 /** Not a kind of file that can be read (an image, an archive...): skipped, never a failure. */
 export class UnsupportedDocumentError extends Error {}
 
+/** A supported file with no text in it (a scanned PDF, an empty document). */
+export class DocumentWithoutTextError extends UnsupportedDocumentError {}
+
 /**
  * A supported file (PDF, Word) that could not be read this time: damaged, too long, too
  * slow. A failure, so a crawl keeps the copy it stored before instead of pruning it.
@@ -40,6 +44,12 @@ export class DocumentReadError extends Error {
   ) {
     super(message);
   }
+}
+
+/** The upload code of a document error: an unsupported type, or a file that cannot be read. */
+export function documentProblem(err: unknown): "file_type" | "file_unreadable" | null {
+  if (err instanceof DocumentWithoutTextError || err instanceof DocumentReadError) return "file_unreadable";
+  return err instanceof UnsupportedDocumentError ? "file_type" : null;
 }
 
 /** Decide how to read a resource from its content type, file name and first bytes. */
@@ -86,7 +96,16 @@ function frontMatter(md: string): { title: string | null; body: string; publishe
   return { title: field("title"), body: md.slice(m[0].length), published: date("date|published|pubDate"), modified: date("updated|lastmod|modified|last_modified") };
 }
 
+/** The document's text and title without what no database stores (NUL, unpaired surrogates). */
 export async function extractDocument(
+  bytes: Buffer,
+  o: { contentType: string; name: string; baseUrl?: string; limits?: ParseLimits; signal?: AbortSignal },
+): Promise<ExtractedDocument> {
+  const doc = await extractAny(bytes, o);
+  return { ...doc, title: toStorableText(doc.title), text: toStorableText(doc.text) };
+}
+
+async function extractAny(
   bytes: Buffer,
   o: { contentType: string; name: string; baseUrl?: string; limits?: ParseLimits; signal?: AbortSignal },
 ): Promise<ExtractedDocument> {
@@ -130,7 +149,7 @@ async function extractPdf(bytes: Buffer, name: string, limits: ParseLimits, sign
     // Knowledge stored in part would look complete and replace a complete earlier copy.
     throw new DocumentReadError(`the PDF has ${r.totalPages} pages, more than the ${limits.maxPages} that can be read: split it into smaller files`);
   }
-  if (!pages.some(Boolean)) throw new UnsupportedDocumentError("the PDF has no extractable text (scanned images need OCR first)");
+  if (!pages.some(Boolean)) throw new DocumentWithoutTextError("the PDF has no extractable text (scanned images need OCR first)");
   const title = r.title?.trim() ? r.title.trim().slice(0, 500) : titleOf("", name);
   // Page markers become headings, so citations can point people to the right page.
   const numbered = pages.map((p, i) => ({ p, n: i + 1 })).filter((x) => x.p);
@@ -142,7 +161,7 @@ async function extractDocx(bytes: Buffer, name: string, limits: ParseLimits, sig
   const r = await parsed(parseInWorker("docx", bytes, limits, signal));
   if (r.kind !== "docx") throw new Error("unexpected parse result");
   const page = extractPage(`<main>${r.html}</main>`, "https://invalid.local/");
-  if (!page.text.trim()) throw new UnsupportedDocumentError("the document has no text");
+  if (!page.text.trim()) throw new DocumentWithoutTextError("the document has no text");
   return { title: titleOf(page.text, name), text: page.text };
 }
 

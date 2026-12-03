@@ -18,8 +18,16 @@ export interface OpenAICompatibleOptions {
   timeoutMs?: number;
   /** Longest wait for the first token (ms). */
   firstTokenTimeoutMs?: number | undefined;
+  /** Longest pause between two tokens once the answer started (ms). */
+  stallTimeoutMs?: number | undefined;
   /** Replaces the global fetch (address checks for servers an admin entered in the console). */
   fetch?: typeof fetch;
+  /** true = may get a private assistant's data, false = counts as outside (models/location.ts). */
+  privateOverride?: boolean | undefined;
+  /** Counts as outside whatever its address (models/location.ts). */
+  outside?: boolean | undefined;
+  /** The address guard refuses its address (ChatModel.refusedAddress). */
+  refusedAddress?: "outbound" | "address" | undefined;
 }
 
 /**
@@ -32,11 +40,19 @@ export class OpenAICompatibleChat implements ChatModel {
   readonly model: string;
   readonly vision: boolean;
   readonly contextTokens: number | undefined;
+  readonly baseUrl: string;
+  readonly privateOverride: boolean | undefined;
+  readonly outside: boolean | undefined;
+  readonly refusedAddress: "outbound" | "address" | undefined;
   constructor(private readonly o: OpenAICompatibleOptions) {
     this.id = o.id;
     this.model = o.model;
     this.vision = o.vision ?? false;
     this.contextTokens = o.contextTokens;
+    this.baseUrl = o.baseUrl;
+    this.privateOverride = o.privateOverride;
+    this.outside = o.outside;
+    this.refusedAddress = o.refusedAddress;
   }
 
   available(): boolean {
@@ -44,7 +60,7 @@ export class OpenAICompatibleChat implements ChatModel {
   }
 
   async *stream(req: ChatRequest): AsyncIterable<ChatChunk> {
-    const deadline = callDeadline(req.signal, this.o.timeoutMs ?? DEFAULT_TIMEOUT_MS, this.o.firstTokenTimeoutMs ?? DEFAULT_FIRST_TOKEN_TIMEOUT_MS);
+    const deadline = callDeadline(req.signal, this.o.timeoutMs ?? DEFAULT_TIMEOUT_MS, this.o.firstTokenTimeoutMs ?? DEFAULT_FIRST_TOKEN_TIMEOUT_MS, this.o.stallTimeoutMs);
     try {
       yield* this.read(req, deadline);
     } finally {
@@ -80,11 +96,11 @@ export class OpenAICompatibleChat implements ChatModel {
       if (expired) throw expired;
       // "fetch failed" alone says nothing: add the cause (refused, DNS, blocked address…).
       const cause = (err as Error).cause instanceof Error ? `: ${((err as Error).cause as Error).message}` : "";
-      throw new ModelError(`connection failed: ${(err as Error).message}${cause}`, true);
+      throw Object.assign(new ModelError(`connection failed: ${(err as Error).message}${cause}`, true), { cause: err });
     }
     if (!res.ok || !res.body) {
       const text = await res.text().catch(() => "");
-      throw new ModelError(`upstream ${res.status}: ${text.slice(0, 300)}`, failsOver(res.status, text), res.status);
+      throw new ModelError(`upstream ${res.status}`, failsOver(res.status, text), res.status, text.slice(0, 300));
     }
     const calls = new Map<number, { id: string; name: string; args: string }>();
     let emitted = false;
@@ -116,7 +132,7 @@ export class OpenAICompatibleChat implements ChatModel {
         }
         if (parsed.error) {
           const message = typeof parsed.error === "string" ? parsed.error : parsed.error.message;
-          throw new ModelError(`stream error: ${String(message ?? "unknown").slice(0, 300)}`, !emitted);
+          throw new ModelError("stream error", !emitted, undefined, String(message ?? "unknown").slice(0, 300));
         }
         const choice = parsed.choices?.[0];
         if (choice?.finish_reason) finished = true;
@@ -146,6 +162,8 @@ export class OpenAICompatibleChat implements ChatModel {
         }
       }
       if (!finished) throw new ModelError("stream ended before the answer was finished", !emitted);
+      // Read in full: no stall while the caller handles the tool calls below.
+      deadline.done();
     } catch (err) {
       if (req.signal.aborted) throw err;
       throw streamError(err, emitted, deadline);
@@ -193,9 +211,13 @@ export function toOpenAIMessages(turns: ChatTurn[]): Record<string, unknown>[] {
 export class OpenAICompatibleEmbeddings implements EmbeddingModel {
   readonly id: string;
   readonly model: string;
+  readonly baseUrl: string;
+  readonly privateOverride: boolean | undefined;
   constructor(private readonly o: Omit<OpenAICompatibleOptions, "requiresKey" | "vision"> & { batchSize?: number | undefined }) {
     this.id = o.id;
     this.model = o.model;
+    this.baseUrl = o.baseUrl;
+    this.privateOverride = o.privateOverride;
   }
 
   async embed(texts: string[], signal?: AbortSignal): Promise<number[][]> {

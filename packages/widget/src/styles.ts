@@ -8,15 +8,17 @@
  * data-ea-messages (bubble|boxed), data-ea-feedback (icons|text), data-ea-meta (none|name-time),
  * data-ea-sections, data-ea-scheme (light|dark). Docs: docs/theming.md.
  */
+import { SYSTEM_FONT } from "./presets.js";
+
 export const STYLES = /* css */ `
 :host{all:initial;
   /* colour */
-  --ea-accent:#2563eb;--ea-accent-text:#fff;--ea-accent-link:#1d4ed8;--ea-focus:var(--ea-accent);
+  --ea-accent:#2563eb;--ea-accent-text:#fff;--ea-accent-link:#1d4ed8;--ea-focus:var(--ea-accent-link);
   --ea-bg:#ffffff;--ea-fg:#16181d;--ea-muted:#5f6672;--ea-faint:#6b7280;--ea-border:#e4e6ea;--ea-surface:#f3f4f6;
   --ea-surface-2:#f8f9fa;--ea-code-bg:#f3f4f6;--ea-danger:#b42318;--ea-scroll:rgba(16,24,40,.22);--ea-scroll-hover:rgba(16,24,40,.38);
   --ea-shadow:0 12px 48px rgba(16,24,40,.18),0 2px 8px rgba(16,24,40,.08);
   /* type */
-  --ea-font:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue","Noto Sans","PingFang SC","Hiragino Sans","Microsoft YaHei",sans-serif;
+  --ea-font:${SYSTEM_FONT};
   --ea-font-mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;--ea-font-size:14.5px;--ea-line-height:1.55;
   --ea-font-size-sm:calc(var(--ea-font-size) * .875);--ea-font-size-xs:calc(var(--ea-font-size) * .8);
   --ea-title-size:15px;--ea-title-weight:600;--ea-heading-size:22px;--ea-heading-weight:650;--ea-heading-color:inherit;
@@ -76,8 +78,13 @@ export const STYLES = /* css */ `
 .ea-title-text{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
 .ea-title h2{margin:0;font:inherit;font-weight:var(--ea-title-weight);font-size:var(--ea-title-size);line-height:1.25;letter-spacing:normal;
   overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
-.ea-title-text.ea-has-sub h2{-webkit-line-clamp:1}
-.ea-subtitle{margin:0;font-size:var(--ea-font-size-xs);line-height:1.3;color:var(--ea-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* Under the name, in one quiet style: the subtitle (cut if long). */
+.ea-title-sub{display:flex;gap:6px;font-size:var(--ea-font-size-xs);line-height:1.3;color:var(--ea-muted)}
+/* "Name · IA · 11:39" under answers: plain text, no box. */
+.ea-meta b+.ea-ai>[title]::before{content:"·";margin-inline-end:6px}
+.ea-ai>[title]{cursor:help}
+/* A long subtitle or name in a meta line is cut, never wrapped. */
+.ea-subtitle,.ea-meta b{margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ea-avatar{width:30px;height:30px;border-radius:var(--ea-radius-sm);background:var(--ea-accent);color:var(--ea-accent-text);display:grid;place-items:center;flex:none;overflow:hidden}
 .ea-avatar.ea-avatar-img{background:transparent;border-radius:var(--ea-radius-sm)}
 .ea-look-icon{display:grid;place-items:center}
@@ -131,8 +138,8 @@ a.ea-notice:hover{border-color:var(--ea-faint)}
 
 .ea-msg{margin:0 0 18px;display:flex;flex-direction:column}
 .ea-msg-user{align-items:flex-end}
-.ea-meta{display:flex;align-items:baseline;gap:6px;margin-bottom:4px;font-size:var(--ea-font-size-xs);line-height:1.3;color:var(--ea-muted)}
-.ea-meta b{font-weight:600}
+.ea-meta{display:flex;align-items:baseline;gap:6px;margin-top:4px;font-size:var(--ea-font-size-xs);line-height:1.3;color:var(--ea-muted);white-space:nowrap}
+.ea-meta b{font-weight:400}
 .ea-bubble{max-width:85%;background:var(--ea-user-bg);color:var(--ea-user-fg);padding:9px 14px;border-radius:var(--ea-radius-bubble);white-space:pre-wrap;overflow-wrap:anywhere}
 .ea-msg-assistant .ea-content{overflow-wrap:anywhere;min-height:1.5em}
 .ea-content>:first-child{margin-top:0}.ea-content>:last-child{margin-bottom:0}
@@ -210,6 +217,11 @@ button.ea-source{font:inherit;font-size:var(--ea-font-size-sm);width:100%;text-a
 .ea-history-open span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ea-history-open small{display:block;color:var(--ea-faint);font-size:var(--ea-font-size-xs)}
 .ea-empty{color:var(--ea-muted);text-align:center;padding:32px 0}
+/* sign-in screen (widgets for signed-in users only) */
+.ea-signin{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;min-height:100%;padding:24px 12px;text-align:center}
+.ea-signin-icon{display:grid;place-items:center;width:44px;height:44px;border-radius:50%;background:var(--ea-surface);color:var(--ea-accent-link)}
+.ea-signin-text{margin:0;max-width:30em;overflow-wrap:anywhere}
+a.ea-signin-btn{padding:10px 22px;font-size:var(--ea-font-size);font-weight:600;text-decoration:none}
 
 /* error and status banner, above the composer */
 .ea-banner{display:flex;align-items:flex-start;gap:6px;flex:none;margin:6px 12px 0;padding:7px 6px 7px 12px;background:var(--ea-surface);color:var(--ea-fg);
@@ -220,7 +232,6 @@ button.ea-source{font:inherit;font-size:var(--ea-font-size-sm);width:100%;text-a
 
 /* composer */
 .ea-footer{padding:8px 12px calc(10px + env(safe-area-inset-bottom,0px));flex:none}
-@media (max-width:640px){.ea-input,.ea-search-input{font-size:16px}}
 .ea-composer{display:flex;align-items:flex-end;gap:6px;border:1px solid var(--ea-border);border-radius:var(--ea-radius-input);padding:6px 6px 6px 14px;background:var(--ea-bg);transition:border-color .12s}
 .ea-composer:focus-within{border-color:var(--ea-composer-focus);box-shadow:0 0 0 1px var(--ea-composer-focus)}
 .ea-input{flex:1;min-width:0;border:0;outline:0;resize:none;background:transparent;color:var(--ea-fg);font:inherit;line-height:1.5;max-height:150px;padding:5px 0;margin:0}
@@ -240,6 +251,10 @@ button.ea-source{font:inherit;font-size:var(--ea-font-size-sm);width:100%;text-a
 .ea-tray-item img{width:100%;height:100%;object-fit:cover;display:block}
 .ea-tray-x{position:absolute;top:2px;inset-inline-end:2px;width:20px;height:20px;border-radius:50%;border:0;padding:0;display:grid;place-items:center;cursor:pointer;background:rgba(0,0,0,.6);color:#fff}
 .ea-tray-x:focus-visible{outline:2px solid var(--ea-accent);outline-offset:1px}
+.ea-tray-bad{border:2px solid var(--ea-danger)}
+.ea-tray-error{flex-basis:100%;color:var(--ea-danger);font-size:var(--ea-font-size-xs);line-height:1.4}
+.ea-tray-error p{margin:0}
+.ea-count{margin:4px 4px 0;font-size:var(--ea-font-size-xs);color:var(--ea-muted);text-align:end;font-variant-numeric:tabular-nums}
 .ea-images{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px;max-width:85%;margin-bottom:4px}
 .ea-image{display:block;width:120px;height:90px;border-radius:var(--ea-radius-md);overflow:hidden;border:1px solid var(--ea-border);background:var(--ea-surface)}
 .ea-image img{width:100%;height:100%;object-fit:cover;display:block}
@@ -280,8 +295,7 @@ button.ea-source{font:inherit;font-size:var(--ea-font-size-sm);width:100%;text-a
 .ea-handoff a{color:var(--ea-accent-link)}
 .ea-handoff a svg{display:inline-block;width:.9em;height:.9em;margin-inline-start:3px;vertical-align:-.1em}
 .ea-system{text-align:center;color:var(--ea-muted);font-size:var(--ea-font-size-xs);margin:4px 0}
-.ea-author{display:flex;align-items:center;gap:6px;font-size:var(--ea-font-size-xs);font-weight:600;color:var(--ea-muted);margin-bottom:2px}
-.ea-author-dot{width:8px;height:8px;border-radius:50%;background:var(--ea-accent)}
+.ea-author-dot{flex:none;align-self:center;width:8px;height:8px;border-radius:50%;background:var(--ea-accent)}
 .ea-followups{display:flex;flex-direction:column;gap:6px;margin-top:10px}
 .ea-followups-label{font-size:var(--ea-font-size-xs);font-weight:var(--ea-label-weight);color:var(--ea-label-color);text-transform:uppercase;letter-spacing:.04em}
 .ea-followup{align-self:flex-start;max-width:100%;text-align:start;font:inherit;font-size:var(--ea-font-size-sm);color:var(--ea-fg);background:var(--ea-bg);border:1px solid var(--ea-border);border-radius:var(--ea-radius-md);padding:6px 12px;cursor:pointer}
@@ -307,6 +321,8 @@ button.ea-source{font:inherit;font-size:var(--ea-font-size-sm);width:100%;text-a
 .ea-search-input{flex:1;min-width:0;border:0;outline:0;background:transparent;color:var(--ea-fg);font:inherit;padding:0;margin:0;height:100%}
 .ea-search-input::placeholder{color:var(--ea-faint)}
 .ea-search-input:focus-visible{outline:none}
+/* Phones zoom into fields under 16px: at least 16px on touch and small screens. After the rules above, which reset the font. */
+@media (pointer:coarse),(max-width:640px){.ea-input,.ea-search-input{font-size:max(16px,1em)}}
 .ea-help{display:flex;flex-direction:column;gap:10px}
 .ea-help-list{display:flex;flex-direction:column}
 .ea-help-row{display:flex;align-items:center;gap:10px;width:100%;text-align:start;font:inherit;color:var(--ea-fg);background:none;border:0;
@@ -344,7 +360,7 @@ button.ea-source{font:inherit;font-size:var(--ea-font-size-sm);width:100%;text-a
 :host([data-ea-header=solid]){--ea-header-bg:var(--ea-accent);--ea-header-fg:var(--ea-accent-text);--ea-header-border:transparent;
   --ea-header-button:var(--ea-accent-text);--ea-header-button-hover:color-mix(in srgb,var(--ea-accent-text) 16%,transparent)}
 :host([data-ea-header=solid]) .ea-header{min-height:64px}
-:host([data-ea-header=solid]) .ea-subtitle{color:inherit}
+:host([data-ea-header=solid]) .ea-title-sub{color:inherit}
 /* On the brand colour the focus ring takes the header's text colour, which contrasts with it by design. */
 :host([data-ea-header=solid]) :is(.ea-header,.ea-menu-wrap)>button:focus-visible{outline-color:var(--ea-header-fg)}
 :host([data-ea-header=solid]) .ea-avatar{width:36px;height:36px;border-radius:var(--ea-avatar-radius);background:transparent;color:inherit;box-shadow:inset 0 0 0 2px currentColor}
@@ -369,8 +385,16 @@ button.ea-source{font:inherit;font-size:var(--ea-font-size-sm);width:100%;text-a
   .ea-disclaimer:not(.ea-notes-open){display:none}
 }
 /* Windows high-contrast and other forced-colour modes: keep shapes and focus visible. */
-@media (forced-colors: active){.ea-panel,.ea-composer,.ea-suggestion,.ea-followup,.ea-notice,.ea-link-card,.ea-ask,.ea-search,.ea-file,.ea-menu,.ea-msg-user .ea-bubble{border:1px solid CanvasText}
+@media (forced-colors: active){.ea-panel,.ea-composer,.ea-suggestion,.ea-followup,.ea-notice,.ea-link-card,.ea-ask,.ea-search,.ea-file,.ea-menu,.ea-msg-user .ea-bubble,.ea-signin-btn{border:1px solid CanvasText}
   .ea-tab[aria-current=page],.ea-actions [aria-pressed=true],.ea-rate-btn[aria-pressed=true]{outline:2px solid Highlight;outline-offset:1px}
   .ea-tab[aria-current=page]::before{background:Highlight}
   .ea-send{border:1px solid ButtonText;forced-color-adjust:none;background:ButtonText;color:ButtonFace}.ea-composer:focus-within{outline:2px solid Highlight}}
+`;
+
+/** The launcher badge for replies from a person, written before the panel (and its styles) exist. */
+export const UNREAD_STYLES = /* css */ `
+.ea-badge{position:absolute;top:-4px;inset-inline-end:-4px;min-width:20px;height:20px;padding:0 5px;box-sizing:border-box;border-radius:10px;
+background:#b42318;color:#fff;font:700 12px/20px system-ui,sans-serif;text-align:center;box-shadow:0 0 0 2px var(--ea-bg,#fff);pointer-events:none}
+.ea-unread-sr{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+@media (forced-colors:active){.ea-badge{border:1px solid CanvasText}}
 `;

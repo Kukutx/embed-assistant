@@ -20,6 +20,9 @@ export function tx(text, ...args) {
   const out = CATALOG[text] ?? text;
   return args.length ? out.replace(/\{(\d+)\}/g, (_, i) => String(args[Number(i)] ?? "")) : out;
 }
+const PLURALS = new Intl.PluralRules(LANG);
+/** The singular or the plural text for a count, by the plural rules of the console language. */
+export const plural = (count, one, other) => (PLURALS.select(Number(count)) === "one" ? one : other);
 export function setLang(lang) {
   try { localStorage.setItem(LANG_KEY, lang); } catch {}
   location.reload();

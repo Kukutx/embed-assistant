@@ -219,7 +219,10 @@ describe.skipIf(!DB)("hardening (postgres)", () => {
     const t2 = await session("upload-visitor-two-abcdefgh");
     const c2 = await conversation(t2);
     await json(upload(t2, c2), 201);
-    expect((await json(upload(t2, c2), 429)).error.message).toMatch(/storage/);
+    // Storage full is the site's limit, not the visitor's: 507 storage_full with a time to try again.
+    const full = await upload(t2, c2);
+    expect(full.headers.get("retry-after")).toBe("3600");
+    expect((await json(full, 507)).error).toMatchObject({ code: "storage_full", message: expect.stringMatching(/storage/) });
 
     cfg().UPLOAD_STORAGE_PER_TENANT = 1024 * 1024 * 1024;
     cfg().UPLOADS_PER_HOUR_IP = 1;
@@ -238,7 +241,7 @@ describe.skipIf(!DB)("hardening (postgres)", () => {
     try {
       const statuses = (await Promise.all(visitors.map((v) => upload(v.token, v.conv)))).map((r) => r.status);
       expect(statuses.filter((s) => s === 201)).toHaveLength(1);
-      expect(statuses.filter((s) => s === 429)).toHaveLength(2);
+      expect(statuses.filter((s) => s === 507)).toHaveLength(2);
     } finally {
       cfg().UPLOAD_STORAGE_PER_TENANT = 0;
     }
@@ -254,10 +257,10 @@ describe.skipIf(!DB)("hardening (postgres)", () => {
       // Refused for the tenant's storage, and a file that cannot be read: neither counts.
       const [{ used }] = await sql<{ used: string }[]>`SELECT coalesce(sum(size), 0)::bigint AS used FROM attachments`;
       cfg().UPLOAD_STORAGE_PER_TENANT = Number(used);
-      expect((await json(upload(token, conv), 429)).error.message).toMatch(/storage/);
+      expect((await json(upload(token, conv), 507)).error.code).toBe("storage_full");
       // 0 turns the cap off.
       cfg().UPLOAD_STORAGE_PER_TENANT = 0;
-      await json(upload(token, conv, "programma.exe", Uint8Array.from([0, 1, 2, 3, 250, 251, 252, 253])), 400);
+      expect((await json(upload(token, conv, "programma.exe", Uint8Array.from([0, 1, 2, 3, 250, 251, 252, 253])), 400)).error.code).toBe("file_type");
       await json(upload(token, conv), 201);
       await json(upload(token, conv), 201);
       expect((await json(upload(token, conv), 429)).error.message).toMatch(/daily/);

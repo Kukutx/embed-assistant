@@ -6,6 +6,7 @@ import { getAssistant } from "../../db/store.js";
 import { retrieve } from "../../knowledge/retrieve.js";
 import { notFound } from "../../lib/errors.js";
 import { redactPii } from "../../lib/pii.js";
+import { forModel } from "../../runs/visitorText.js";
 import { toCitation } from "../../runs/prompt.js";
 import { param, route } from "../define.js";
 import type { AppEnv, Services } from "../env.js";
@@ -35,11 +36,13 @@ export function searchRoutes(app: Hono<AppEnv>, s: Services): void {
       await s.limiter.hit(`search:ip:${c.get("clientIp")}`, 600, 3600);
       const assistant = await getAssistant(sql, widget.tenant_id, widget.assistant_id);
       if (!assistant) throw notFound("assistant");
-      const passages = await retrieve(sql, s.models, s.log, {
+      // Search models only as private as the assistant's own; they get the masked text.
+      const passages = await retrieve(sql, s.models.forTenant(widget.tenant_id).searchFor(assistant.model_alias), s.log, {
         tenantId: widget.tenant_id,
         sourceIds: assistant.source_ids,
         access: sess.access,
         query: body.query,
+        modelQuery: forModel(assistant, body.query),
         limit: body.limit,
       });
       const query = assistant.redact_pii ? redactPii(body.query) : body.query;
@@ -60,11 +63,12 @@ export function searchRoutes(app: Hono<AppEnv>, s: Services): void {
       const assistant = await getAssistant(sql, c.get("tenantId"), param(c, "id"));
       if (!assistant) throw notFound("assistant");
       const groups = (query.access ?? "").split(",").map((x) => x.trim()).filter(Boolean);
-      const passages = await retrieve(sql, s.models, s.log, {
+      const passages = await retrieve(sql, s.models.forTenant(assistant.tenant_id).searchFor(assistant.model_alias), s.log, {
         tenantId: assistant.tenant_id,
         sourceIds: assistant.source_ids,
         access: ["public", ...groups],
         query: query.q,
+        modelQuery: forModel(assistant, query.q),
         limit: query.limit,
       });
       return c.json({ results: passages.slice(0, query.limit).map(toCitation) });

@@ -22,6 +22,8 @@ export interface MessageDeps {
   client: Client;
   ctx: Pick<MountContext, "emit">;
   announce(text: string): void;
+  /** An error above the composer. */
+  banner(text: string): void;
   /** A source with no web page, opened in the help reader. */
   openArticle(documentId: string): void;
   /** The start screen, shown while there are no messages. */
@@ -73,6 +75,9 @@ export class MessageView {
 
   remove(vm: ViewMessage) {
     this.els.get(vm)?.remove();
+    this.els.delete(vm);
+    // Nothing left (e.g. a question taken back after a refused upload): the start screen again.
+    if (!this.d.chat.messages.length && this.d.nav.view === "chat") this.render();
   }
 
   /** Draws one message again, batched per animation frame (streaming deltas arrive fast). */
@@ -133,28 +138,39 @@ function speaker(env: Env, vm: ViewMessage): string {
   return vm.author || env.cfg?.assistant.name || env.t.poweredBy;
 }
 
-/** The speaker of a message: a visible "Name · 11:39" line, or a label for screen readers only. */
-function metaLine(env: Env, vm: ViewMessage, visible: boolean): HTMLElement {
-  const name = speaker(env, vm);
-  if (!visible) return h("span", { class: "ea-sr", text: `${name}:` });
+/** The fixed AI tag: the short tag shown (its meaning on hover), the meaning read out. */
+export const aiTagParts = (t: Strings) => [h("span", { "aria-hidden": "true", title: t.aiAssistant, text: t.aiTag }), h("span", { class: "ea-sr", text: t.aiAssistant })];
+
+/** Who wrote a message, read out before it (the line under it shows the name to the eye only). */
+const speakerLabel = (env: Env, vm: ViewMessage) => h("span", { class: "ea-sr", text: `${speaker(env, vm)}:` });
+
+/**
+ * The line under a message, the same in every preset: the visitor's time ("You · 11:39" when the theme shows names),
+ * "● Marco · 11:39" for a person on the team, "Name · AI · 11:39" for the assistant.
+ */
+function metaLine(env: Env, vm: ViewMessage): HTMLElement {
   const time = clock(env.lang, vm.createdAt);
+  const named = vm.role !== "user" || env.vars!.meta === "name-time";
   return h(
     "div",
     { class: "ea-meta" },
-    h("b", { text: name }),
-    time ? h("span", { "aria-hidden": "true", text: "·" }) : null,
-    time ? h("time", { datetime: vm.createdAt, text: time }) : null,
+    vm.author && h("span", { class: "ea-author-dot" }),
+    named && h("b", { text: speaker(env, vm), "aria-hidden": "true" }),
+    // The assistant, not a person: the fixed AI tag (EU AI Act, art. 50).
+    vm.role === "assistant" && !vm.author && h("span", { class: "ea-ai" }, ...aiTagParts(env.t)),
+    named && time && h("span", { "aria-hidden": "true", text: "·" }),
+    time && h("time", { datetime: vm.createdAt, text: time }),
   );
 }
 
 function fillMessage(d: MessageDeps, wrap: HTMLElement, vm: ViewMessage) {
   const { env, chat } = d;
   wrap.replaceChildren();
-  const meta = env.vars!.meta === "name-time";
   if (vm.role === "user") {
-    wrap.appendChild(metaLine(env, vm, meta));
+    wrap.appendChild(speakerLabel(env, vm));
     if (vm.images?.length) wrap.appendChild(imageRow(d, vm.images));
     wrap.appendChild(h("div", { class: "ea-bubble", dir: "auto", text: maskedData(env.t, vm.content) }));
+    wrap.appendChild(metaLine(env, vm));
     return;
   }
   if (vm.role === "notice") {
@@ -162,9 +178,14 @@ function fillMessage(d: MessageDeps, wrap: HTMLElement, vm: ViewMessage) {
     else if (vm.content) wrap.appendChild(h("div", { class: "ea-system", text: vm.content }));
     return;
   }
-  // A person on the team: their name is shown (it also tells screen readers who wrote).
-  if (vm.author && !meta) wrap.appendChild(h("div", { class: "ea-author" }, h("span", { class: "ea-author-dot" }), h("span", { text: vm.author })));
-  else wrap.appendChild(metaLine(env, vm, meta));
+  // Nothing to read (e.g. only a request for a person): its notice alone, else nothing at all.
+  const blank = !vm.content && vm.status !== "streaming" && vm.status !== "cancelled" && !vm.tools.length && !vm.confirm && !vm.error;
+  wrap.hidden = blank && !vm.handoff;
+  if (blank) {
+    if (vm.handoff) wrap.appendChild(handoffBox(env.t, vm.handoff));
+    return;
+  }
+  wrap.appendChild(speakerLabel(env, vm));
   const t = env.t;
   const streaming = vm.status === "streaming";
   if (vm.tools.length) {
@@ -179,20 +200,24 @@ function fillMessage(d: MessageDeps, wrap: HTMLElement, vm: ViewMessage) {
   }
   if (vm.confirm) wrap.appendChild(confirmCard(d, vm));
   const busyTool = vm.tools.some((x) => x.state === "running" || x.state === "waiting");
-  const content = h("div", { class: `ea-content${streaming && vm.content && !vm.phase && !busyTool ? " ea-caret" : ""}`, dir: "auto" });
+  const content = h("div", { class: `ea-content${streaming && vm.content && !vm.phase && !vm.offline && !busyTool ? " ea-caret" : ""}`, dir: "auto" });
   const byIndex = new Map(vm.citations.map((c) => [c.index, c]));
   const shown = citationNumbers(vm.content, streaming ? undefined : new Set(byIndex.keys()));
   if (vm.content) {
     content.appendChild(renderMarkdown(maskedData(t, vm.content), markdownOptions(t, { citation: (n) => citationChip(d, shown.get(n) ?? n, byIndex.get(n), wrap) })));
   }
-  if (streaming && vm.phase && !busyTool) {
-    content.appendChild(
-      h("div", { class: "ea-status" }, h("span", { class: "ea-dots", html: DOTS }), h("span", { text: vm.phase === "searching" ? t.searching : t.thinking })),
-    );
+  // Never an empty box while the answer is on its way.
+  if (streaming && !busyTool && (vm.phase || !vm.content)) {
+    const phase = { searching: t.searching, thinking: t.thinking, elsewhere: t.stillWriting, queued: t.waitingPrevious };
+    content.appendChild(h("div", { class: "ea-status" }, h("span", { class: "ea-dots", html: DOTS }), h("span", { text: vm.phase ? phase[vm.phase] : t.thinking })));
   }
+  if (streaming && vm.offline) content.appendChild(h("div", { class: "ea-status ea-offline", text: t.reconnecting }));
   // A failed answer with no text shows only the error (no empty box).
   if (vm.content || streaming) wrap.appendChild(content);
+  // Under the answer or reply, from its start, so it does not jump in.
+  wrap.appendChild(metaLine(env, vm));
 
+  if (vm.status === "complete" && vm.quotes) wrap.appendChild(h("div", { class: "ea-note", text: t.quotesOnly }));
   if (vm.status === "cancelled") wrap.appendChild(h("div", { class: "ea-note", text: t.stopped }));
   if (vm.error) {
     const err = h("div", { class: "ea-error", role: "alert" }, h("span", { text: vm.error }));
@@ -368,7 +393,7 @@ function imageRow(d: MessageDeps, images: NonNullable<ViewMessage["images"]>): H
       const card = h("button", { class: "ea-file", type: "button", title: im.name ?? "" }, fileLabel(im.name, im.size ?? im.blob?.size));
       card.addEventListener("click", async () => {
         const url = im.blob ? URL.createObjectURL(im.blob) : im.attachmentId ? await d.chat.attachmentUrl(im.attachmentId) : null;
-        if (!url) return;
+        if (!url) return d.banner(t.fileUnavailable);
         const a = h("a", { href: url, download: im.name || "file" });
         a.click();
         if (im.blob) setTimeout(() => URL.revokeObjectURL(url), 10_000);
@@ -378,13 +403,16 @@ function imageRow(d: MessageDeps, images: NonNullable<ViewMessage["images"]>): H
     }
     const img = h("img", { alt: im.name || t.attachedImage, loading: "lazy" });
     const thumb = h("a", { class: "ea-image", target: "_blank", rel: "noopener" }, img, h("span", { class: "ea-sr", text: ` ${t.newTab}` }));
+    const missing = () => thumb.replaceWith(h("span", { class: "ea-image ea-image-missing", text: t.imageUnavailable }));
     const show = (url: string | null) => {
-      if (!url) return thumb.replaceWith(h("span", { class: "ea-image ea-image-missing", text: t.attachedImage }));
+      if (!url) return missing();
+      img.onerror = missing;
       img.src = url;
       thumb.setAttribute("href", url);
     };
     if (im.url) show(im.url);
-    else if (im.attachmentId) void d.chat.attachmentUrl(im.attachmentId)?.then(show);
+    else if (im.attachmentId) void (d.chat.attachmentUrl(im.attachmentId) ?? Promise.resolve(null)).then(show);
+    else show(null);
     row.appendChild(thumb);
   }
   return row;

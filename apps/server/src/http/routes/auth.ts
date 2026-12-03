@@ -12,7 +12,7 @@ import type { Context, Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { jwtVerify, SignJWT } from "jose";
 import { z } from "zod";
-import { ConsoleLogin, ConsoleUser, ConsoleUserInput, ConsoleUserPatch, Me, SsoConfig, SsoConfigInput } from "@embed-assistant/protocol";
+import { ConsoleLogin, ConsoleUser, ConsoleUserInput, ConsoleUserPatch, Me, SignInBrand, SsoConfig, SsoConfigInput } from "@embed-assistant/protocol";
 import {
   createLoginCode,
   createUser,
@@ -34,11 +34,13 @@ import {
 import { authorizationUrl, completeLogin, discover, newAuthRequest, OidcError, type AuthRequest } from "../../auth/oidc.js";
 import { canManageRole, permissionsOf } from "../../auth/permissions.js";
 import { recordAudit } from "../../lib/audit.js";
+import { brandEtag, DEFAULT_BRAND, logoHeaders, logoImage, readBrand, signInLogoUrl, signInTenant } from "../../lib/brand.js";
 import { deriveKey } from "../../lib/crypto.js";
-import { badRequest, conflict, forbidden, notFound, unauthorized } from "../../lib/errors.js";
+import { badRequest, conflictBecause, forbidden, notFound, unauthorized } from "../../lib/errors.js";
 import { activeTraceIds } from "../../lib/telemetry.js";
 import { param, route } from "../define.js";
 import type { AppEnv, Services } from "../env.js";
+import { matchesEtag } from "../middleware.js";
 
 const STATE_COOKIE = "ea_oidc";
 const STATE_PATH = "/auth/oidc";
@@ -85,6 +87,38 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
     async (c) => {
       const t = await enabledSsoTenants(sql);
       return c.json({ enabled: t.length > 0, tenantRequired: t.length > 1 });
+    });
+
+  route(app, {
+      method: "get", path: "/auth/brand", tag: "Console sign-in", summary: "How the sign-in page looks",
+      description:
+        "Name, subtitle, logo address (`logoUrl`), accent colour and support contact for the console's sign-in page: the organization's own when " +
+        "the installation has exactly one active organization, otherwise the product default (all null). Nothing else is returned. Supports If-None-Match.",
+      auth: "none", response: { status: 200, schema: SignInBrand },
+    },
+    async (c) => {
+      const brand = (await signInTenant(sql))?.brand ?? { ...DEFAULT_BRAND };
+      const logo = logoImage(brand.logo);
+      // `logo` (inline) stays for consoles that do not read logoUrl yet.
+      const body: SignInBrand = { ...brand, logoUrl: logo ? signInLogoUrl(logo) : null };
+      const etag = brandEtag(body);
+      c.header("Cache-Control", "public, max-age=60");
+      c.header("ETag", etag);
+      if (matchesEtag(c.req.header("if-none-match"), etag)) return c.body(null, 304);
+      return c.json(body);
+    });
+
+  route(app, {
+      method: "get", path: "/auth/brand/logo", tag: "Console sign-in", summary: "The sign-in page's logo",
+      description: "The image `logoUrl` of GET /auth/brand points to; 404 without one. Cacheable for 5 minutes; answers If-None-Match with 304.",
+      auth: "none", response: { status: 200, description: "The logo (PNG, JPEG or WebP)", contentType: "image/*" },
+    },
+    async (c) => {
+      const logo = logoImage((await signInTenant(sql))?.brand.logo);
+      if (!logo) throw notFound("logo");
+      const headers = logoHeaders(logo, false);
+      if (matchesEtag(c.req.header("if-none-match"), headers.etag!)) return c.body(null, 304, headers);
+      return c.body(new Uint8Array(logo.bytes), 200, { ...headers, "content-length": String(logo.bytes.byteLength) });
     });
 
   app.get("/auth/oidc/start", async (c) => {
@@ -162,10 +196,11 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
 
   // ------------------------------------------------------------------ who am I
   const A = "Admin: team";
-  route(app, { method: "get", path: "/v1/admin/me", tag: A, summary: "The caller: API key or console user, role and permissions", auth: "admin", response: { status: 200, schema: Me } },
+  route(app, { method: "get", path: "/v1/admin/me", tag: A, summary: "The caller: API key or console user, role, permissions and the console brand", auth: "admin", response: { status: 200, schema: Me } },
     async (c) => {
       const a = c.get("actor");
-      return c.json({ type: a.type, id: a.id, name: a.name, email: a.email, role: a.role, permissions: permissionsOf(a.role), tenantId: a.tenantId });
+      const brand = await readBrand(sql, a.tenantId);
+      return c.json({ type: a.type, id: a.id, name: a.name, email: a.email, role: a.role, permissions: permissionsOf(a.role), tenantId: a.tenantId, brand });
     });
 
   route(app, { method: "post", path: "/v1/admin/logout", tag: A, summary: "End the console session", auth: "admin", response: { status: 204 } },
@@ -187,7 +222,7 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
     async (c, { body }) => {
       if (!canManageRole(c.get("actor").role, body.role)) throw forbidden("only owners can add owners");
       const u = await createUser(sql, c.get("tenantId"), body);
-      if (!u) throw conflict("a user with this e-mail already exists");
+      if (!u) throw conflictBecause("a user with this e-mail already exists", "user_exists");
       return c.json(toConsoleUser(u), 201);
     });
 

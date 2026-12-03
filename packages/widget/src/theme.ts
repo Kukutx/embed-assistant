@@ -12,12 +12,12 @@
  *   data-ea-sections      true | false           headings on the start screen
  * Variants come from the saved theme when it sets them (feedbackStyle, messageMeta, sections), else from the
  * preset: resolveVariants. Tokens are :host rules in two stylesheets written with setStyle: "base-theme" (loader,
- * theme-base.ts) and "theme" (here, written last); --ea-z-index, --ea-offset-x/-y and --ea-focus-halo come from
- * the state. Host page rules on [data-embed-assistant] override any token.
+ * theme-base.ts) and "theme" (here, written last); --ea-z-index and --ea-offset-x/-y come from the state, and
+ * --ea-focus-halo from the colour the focus ring uses. Host page rules on [data-embed-assistant] override any token.
  */
-import { readableOn, toHex } from "./color.js";
+import { contrastText, readableOn, toHex } from "./color.js";
 import { PRESETS } from "./presets-full.js";
-import { cssBlock, focusHalo, setStyle, stateTokens, type ThemeState } from "./theme-base.js";
+import { cssBlock, setStyle, stateTokens, type ThemeState } from "./theme-base.js";
 
 export { hostAccent, resolveTheme, setStyle, type SavedTheme, type ThemeState } from "./theme-base.js";
 
@@ -54,15 +54,21 @@ function linkColor(accent: string, tokens: Record<string, string> | undefined, d
   return backgrounds.reduce((color, bg) => (toHex(bg) ? readableOn(color, bg) : color), accent);
 }
 
+/** Colour around the focus ring: against the preset's focus colour, else the link colour the ring takes in styles.ts. */
+const ringHalo = (focus: string | undefined, link: string) => contrastText(toHex(focus) ?? link);
+
 /** The theme as CSS: :host rules that override the defaults in styles.ts. */
 export function themeCss(state: ThemeState): string {
   const preset = PRESETS[state.preset];
+  const focus = preset.tokens?.["--ea-focus"];
+  const light = linkColor(state.accent, preset.tokens, LIGHT);
+  const dark = linkColor(state.accent, preset.dark, DARK);
   return (
-    cssBlock(":host", { ...preset.tokens, ...stateTokens(state), "--ea-accent-link": linkColor(state.accent, preset.tokens, LIGHT) }) +
+    cssBlock(":host", { ...preset.tokens, ...stateTokens(state), "--ea-accent-link": light, "--ea-focus-halo": ringHalo(focus, light) }) +
     cssBlock(":host([data-ea-scheme=dark])", {
       ...preset.dark,
-      "--ea-focus-halo": focusHalo(state, true),
-      "--ea-accent-link": linkColor(state.accent, preset.dark, DARK),
+      "--ea-focus-halo": ringHalo(preset.dark?.["--ea-focus"] ?? focus, dark),
+      "--ea-accent-link": dark,
     })
   );
 }

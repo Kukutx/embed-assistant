@@ -5,7 +5,7 @@ import { hashAdminKey, ADMIN_KEY_PREFIX } from "../auth/adminKey.js";
 import { CONSOLE_SESSION_PREFIX, findSessionUser } from "../auth/console.js";
 import { isOriginAllowed } from "../auth/origin.js";
 import { findAdminKey, getWidgetById, type WidgetRow } from "../db/store.js";
-import { ApiError, forbidden, unauthorized } from "../lib/errors.js";
+import { ApiError, badRequest, forbidden, signInRequired, unauthorized } from "../lib/errors.js";
 import { ulid } from "../lib/ids.js";
 import { metrics } from "../lib/metrics.js";
 import type { Sql } from "../db/pool.js";
@@ -159,20 +159,42 @@ function clientIp(c: Context, trustedHops: number): string {
 export function publicCors(): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     const origin = c.req.header("origin");
-    if (origin) {
-      c.header("Access-Control-Allow-Origin", origin);
-      c.header("Vary", "Origin", { append: true });
-      c.header("Access-Control-Expose-Headers", "x-request-id, retry-after");
-    }
     if (c.req.method === "OPTIONS") {
+      c.header("Vary", "Origin");
+      if (origin) c.header("Access-Control-Allow-Origin", origin);
       c.header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
       c.header("Access-Control-Allow-Headers", "authorization, content-type, last-event-id, x-request-id");
       c.header("Access-Control-Max-Age", "600");
       return c.body(null, 204);
     }
     await next();
+    // On the final response, whatever the handler returned (a raw Response too) or an error.
+    try {
+      corsHeaders(c.res.headers, origin);
+    } catch {
+      // Headers of a response that cannot change: copy it.
+      c.res = new Response(c.res.body, c.res);
+      corsHeaders(c.res.headers, origin);
+    }
   };
 }
+
+/** CORS headers for an origin; `Vary: Origin` always, since answers (and caches of them) depend on it. */
+function corsHeaders(h: Headers, origin: string | undefined): void {
+  const vary = h.get("vary");
+  if (!vary) h.set("vary", "Origin");
+  else if (!/(^|,)\s*(origin|\*)\s*(,|$)/i.test(vary)) h.set("vary", `${vary}, Origin`);
+  if (!origin) return;
+  h.set("access-control-allow-origin", origin);
+  h.set("access-control-expose-headers", "x-request-id, retry-after");
+}
+
+/** Whether an If-None-Match header names this validator (a list, weak or not, or *). */
+export const matchesEtag = (header: string | undefined, etag: string): boolean => {
+  if (!header) return false;
+  const bare = (v: string) => v.trim().replace(/^W\//, "");
+  return header.trim() === "*" || header.split(",").some((v) => bare(v) === bare(etag));
+};
 
 /** Widgets are read on every chat request; a short cache keeps that off the database. */
 export class WidgetCache {
@@ -202,7 +224,7 @@ export function assertOrigin(c: Context, widget: WidgetRow): void {
   }
 }
 
-/** Chat endpoints: verify the session token, re-check the widget still exists and the origin. */
+/** Chat endpoints: verify the session token, re-check the widget still exists, the origin and who may use it. */
 export function sessionAuth(s: Services, widgets: WidgetCache): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     const token = bearer(c);
@@ -211,6 +233,8 @@ export function sessionAuth(s: Services, widgets: WidgetCache): MiddlewareHandle
     const widget = await widgets.get(claims.widgetId);
     if (!widget || widget.tenant_id !== claims.tenantId) throw unauthorized("session is no longer valid");
     assertOrigin(c, widget);
+    // Also ends anonymous sessions started before the widget was limited to signed-in users.
+    if (widget.access === "signed-in" && claims.subjectKind === "anonymous") throw signInRequired();
     c.set("session", claims);
     c.set("widget", widget);
     await next();
@@ -228,9 +252,14 @@ export function adminAuth(s: Services): MiddlewareHandler<AppEnv> {
       c.set("consoleToken", token);
       return next();
     }
-    if (!token || !token.startsWith(ADMIN_KEY_PREFIX)) throw unauthorized("missing admin key");
-    const row = await findAdminKey(s.sql, hashAdminKey(token));
-    if (!row) throw unauthorized("invalid admin key");
+    if (!token) {
+      // "Bearer" with nothing after it: a sign-in form sent an empty key.
+      if (/^bearer\s*$/i.test(c.req.header("authorization")?.trim() ?? "")) throw badRequest("the key is empty");
+      throw unauthorized("missing admin key");
+    }
+    // Wrong, revoked or not a key at all: one generic answer, so it says nothing about which.
+    const row = token.startsWith(ADMIN_KEY_PREFIX) ? await findAdminKey(s.sql, hashAdminKey(token)) : null;
+    if (!row) throw new ApiError(ErrorCode.InvalidKey, "this key is not valid: check it, or ask for a new one");
     if (row.tenant_status === "suspended") throw forbidden("this workspace is suspended");
     if (!row.scopes.includes("admin")) throw forbidden("this key has no admin scope");
     c.set("tenantId", row.tenant_id);

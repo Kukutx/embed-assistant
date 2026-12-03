@@ -4,13 +4,13 @@
  * normal hybrid search finds it; retrieval marks those passages as verified and the prompt tells
  * the model to follow them over other sources.
  */
-import type { VerifiedAnswer, VerifiedAnswerImportResult } from "@embed-assistant/protocol";
+import { VERIFIED_ANSWER_MAX, VERIFIED_QUESTION_MAX, type VerifiedAnswer, type VerifiedAnswerImportError } from "@embed-assistant/protocol";
 import { deleteDocument, type SourceRow } from "../db/store.js";
-import { badRequest } from "../lib/errors.js";
+import { badRequest, notFound } from "../lib/errors.js";
 import { newId } from "../lib/ids.js";
 import { iso } from "../lib/time.js";
 import { indexedText, questionLines } from "./answerText.js";
-import { ensureVectorIndex, upsertDocument, type IngestDeps } from "./ingest.js";
+import { currentDocumentHashes, documentHash, ensureVectorIndex, prepareDocument, upsertDocument, type IngestDeps, type PreparedDocument } from "./ingest.js";
 
 type Tx = import("postgres").TransactionSql<{}>;
 
@@ -58,49 +58,89 @@ export async function saveAnswer(
 ): Promise<{ answer: VerifiedAnswer; changed: boolean } | null> {
   const lines = questionLines(input.question);
   if (!lines.length) throw badRequest("the question is empty");
-  const question = lines.join("\n");
-  const answer = input.answer.trim();
   const id = input.id ?? newId("ans");
-  const externalId = `answer:${id}`;
+  const answer = input.answer.trim();
+  const [prepared] = await prepareAnswers(deps, source, [{ lines, answer }]);
   const saved = await deps.sql.begin(async (tx) => {
     await lockAnswer(tx, id);
-    // Read the source's access in this transaction (FOR SHARE waits for a concurrent access change),
-    // so the chunks get the groups that hold when they commit.
-    const [current] = await tx<{ access: string[] }[]>`
-      SELECT access FROM knowledge_sources WHERE tenant_id = ${source.tenant_id} AND id = ${source.id} FOR SHARE`;
-    if (!current) return null;
+    const access = await sourceAccess(tx, source);
+    if (!access) return null;
     const [existing] = await tx<AnswerRow[]>`
       SELECT * FROM verified_answers WHERE tenant_id = ${source.tenant_id} AND source_id = ${source.id} AND id = ${id}`;
     if (input.id && !existing) return null;
-    const changed = !existing || existing.question !== question || existing.answer !== answer;
-    const updatedAt = changed ? new Date() : existing.updated_at;
-    const doc = await upsertDocument(
-      deps,
-      { ...source, access: current.access },
-      {
-        externalId,
-        title: lines[0]!,
-        url: null,
-        content: indexedText(lines, answer),
-        // The date tells the model how current the answer is, like a page's last-updated date.
-        modified: updatedAt.toISOString(),
-      },
-      undefined,
-      tx,
-    );
-    const [row] = await tx<AnswerRow[]>`
-      INSERT INTO verified_answers (id, tenant_id, source_id, document_id, question, answer, updated_by, updated_at)
-      VALUES (${id}, ${source.tenant_id}, ${source.id}, ${doc.id}, ${question}, ${answer}, ${actor}, ${updatedAt})
-      ON CONFLICT (id) DO UPDATE SET document_id = EXCLUDED.document_id, question = EXCLUDED.question, answer = EXCLUDED.answer,
-        updated_by = CASE WHEN ${changed} THEN EXCLUDED.updated_by ELSE verified_answers.updated_by END,
-        updated_at = EXCLUDED.updated_at
-      RETURNING *`;
-    return { answer: toAnswer(row!), changed, vectorDim: doc.vectorDim };
+    return writeAnswer(deps, tx, { ...source, access }, id, existing, lines, answer, actor, prepared);
   });
   if (!saved) return null;
   // The answer is committed and searchable either way; without the index, vector search is only slower.
   await ensureVectorIndex(deps.sql, saved.vectorDim, { log: deps.log }).catch((err) => deps.log.warn({ err }, "creating the vector index failed"));
-  return { answer: saved.answer, changed: saved.changed };
+  return { answer: toAnswer(saved.row), changed: saved.changed };
+}
+
+/**
+ * The source's access groups, read in the transaction (FOR SHARE waits for a concurrent access
+ * change), so the chunks get the groups that hold when they commit. Null when the source is gone.
+ */
+async function sourceAccess(tx: Tx, source: Pick<SourceRow, "id" | "tenant_id">): Promise<string[] | null> {
+  const [current] = await tx<{ access: string[] }[]>`
+    SELECT access FROM knowledge_sources WHERE tenant_id = ${source.tenant_id} AND id = ${source.id} FOR SHARE`;
+  return current?.access ?? null;
+}
+
+/** The document an answer is indexed as. */
+const answerDocument = (lines: string[], answer: string) => ({ title: lines[0]!, url: null, content: indexedText(lines, answer) });
+
+/**
+ * Chunks and vectors of answers whose indexed text is new, computed before the write transaction:
+ * embedding calls take time, and the transaction holds locks. Undefined for text already indexed.
+ */
+async function prepareAnswers(
+  deps: IngestDeps,
+  source: Pick<SourceRow, "id" | "tenant_id">,
+  rows: { lines: string[]; answer: string }[],
+): Promise<(PreparedDocument | undefined)[]> {
+  const docs = rows.map((r) => ({ externalId: "answer", ...answerDocument(r.lines, r.answer) }));
+  const indexed = await currentDocumentHashes(deps, source, docs.map(documentHash));
+  const out: (PreparedDocument | undefined)[] = [];
+  for (const d of docs) out.push(indexed.has(documentHash(d)) ? undefined : await prepareDocument(deps, d));
+  return out;
+}
+
+/** Write one answer and its indexed document (the caller holds the answer's lock). */
+async function writeAnswer(
+  deps: IngestDeps,
+  tx: Tx,
+  source: Pick<SourceRow, "id" | "tenant_id" | "access">,
+  id: string,
+  existing: AnswerRow | undefined,
+  lines: string[],
+  answer: string,
+  actor: string | null,
+  prepared?: PreparedDocument,
+): Promise<{ row: AnswerRow; changed: boolean; vectorDim: number | null }> {
+  const question = lines.join("\n");
+  const changed = !existing || existing.question !== question || existing.answer !== answer;
+  const updatedAt = changed ? new Date() : existing.updated_at;
+  const doc = await upsertDocument(
+    deps,
+    source,
+    {
+      externalId: `answer:${id}`,
+      ...answerDocument(lines, answer),
+      // The date tells the model how current the answer is, like a page's last-updated date.
+      modified: updatedAt.toISOString(),
+    },
+    undefined,
+    tx,
+    prepared,
+  );
+  const [row] = await tx<AnswerRow[]>`
+    INSERT INTO verified_answers (id, tenant_id, source_id, document_id, question, answer, updated_by, updated_at)
+    VALUES (${id}, ${source.tenant_id}, ${source.id}, ${doc.id}, ${question}, ${answer}, ${actor}, ${updatedAt})
+    ON CONFLICT (id) DO UPDATE SET document_id = EXCLUDED.document_id, question = EXCLUDED.question, answer = EXCLUDED.answer,
+      updated_by = CASE WHEN ${changed} THEN EXCLUDED.updated_by ELSE verified_answers.updated_by END,
+      updated_at = EXCLUDED.updated_at
+    RETURNING *`;
+  return { row: row!, changed, vectorDim: doc.vectorDim ?? null };
 }
 
 const lockAnswer = (tx: Tx, id: string) => tx`SELECT pg_advisory_xact_lock(hashtext(${`answer:${id}`}))`;
@@ -116,23 +156,73 @@ export async function deleteAnswer(deps: Pick<IngestDeps, "sql">, tenantId: stri
   });
 }
 
-/** Add or replace many answers; a row whose first question line matches an existing answer replaces it. */
+/** An imported row left out, and why. */
+export type ImportError = VerifiedAnswerImportError;
+
+/**
+ * The rows that can be saved, and the errors of the others (with their place: the index in the
+ * batch, and the line in the file when the client gave it).
+ */
+export function checkImportRows(
+  items: { question: string; answer: string; line?: number | undefined }[],
+  firstLine?: number,
+): { rows: { index: number; lines: string[]; answer: string }[]; errors: ImportError[] } {
+  const rows: { index: number; lines: string[]; answer: string }[] = [];
+  const errors: ImportError[] = [];
+  items.forEach((item, index) => {
+    const line = item.line ?? (firstLine !== undefined ? firstLine + index : null);
+    const problem = (code: ImportError["code"], message: string) => errors.push({ index, line, code, message });
+    const question = item.question.trim();
+    const answer = item.answer.trim();
+    const lines = questionLines(question);
+    if (!lines.length) return problem("question_missing", "no question");
+    if (!answer) return problem("answer_missing", "no answer");
+    if (question.length > VERIFIED_QUESTION_MAX) return problem("question_too_long", `the question is longer than ${VERIFIED_QUESTION_MAX} characters`);
+    if (answer.length > VERIFIED_ANSWER_MAX) return problem("answer_too_long", `the answer is longer than ${VERIFIED_ANSWER_MAX} characters`);
+    rows.push({ index, lines, answer });
+  });
+  return { rows, errors };
+}
+
+/**
+ * Add or replace many answers in one transaction: all are saved, or none. A row whose first
+ * question line matches an existing answer (or an earlier row) replaces it. Vectors are computed
+ * before it, so the transaction stays short.
+ */
 export async function importAnswers(
   deps: IngestDeps,
   source: Pick<SourceRow, "id" | "tenant_id" | "access">,
-  items: { question: string; answer: string }[],
+  rows: { lines: string[]; answer: string }[],
   actor: string | null,
-): Promise<VerifiedAnswerImportResult> {
-  const byKey = new Map((await listAnswers(deps, source.tenant_id, source.id)).map((a) => [key(a.question), a.id]));
-  const out = { created: 0, updated: 0, unchanged: 0 };
-  for (const item of items) {
-    const id = byKey.get(key(item.question));
-    const r = await saveAnswer(deps, source, { id, question: item.question, answer: item.answer }, actor);
-    if (!r) continue;
-    byKey.set(key(item.question), r.answer.id);
-    if (!id) out.created++;
-    else if (r.changed) out.updated++;
-    else out.unchanged++;
-  }
-  return out;
+): Promise<{ created: number; updated: number; unchanged: number }> {
+  const prepared = await prepareAnswers(deps, source, rows);
+  const done = await deps.sql.begin(async (tx) => {
+    // One import at a time per source, so two never add the same question twice.
+    await tx`SELECT pg_advisory_xact_lock(hashtext(${`answers-import:${source.id}`}))`;
+    const access = await sourceAccess(tx, source);
+    if (!access) throw notFound("source");
+    const known = await tx<AnswerRow[]>`SELECT * FROM verified_answers WHERE tenant_id = ${source.tenant_id} AND source_id = ${source.id}`;
+    const byKey = new Map(known.map((a) => [key(a.question), a.id]));
+    const out = { created: 0, updated: 0, unchanged: 0 };
+    let vectorDim: number | null = null;
+    for (const [i, r] of rows.entries()) {
+      const k = key(r.lines.join("\n"));
+      const id = byKey.get(k);
+      let existing: AnswerRow | undefined;
+      if (id) {
+        // A single save or delete of this answer waits for the import, and the other way round.
+        await lockAnswer(tx, id);
+        [existing] = await tx<AnswerRow[]>`SELECT * FROM verified_answers WHERE tenant_id = ${source.tenant_id} AND source_id = ${source.id} AND id = ${id}`;
+      }
+      const w = await writeAnswer(deps, tx, { ...source, access }, existing?.id ?? newId("ans"), existing, r.lines, r.answer, actor, prepared[i]);
+      vectorDim ??= w.vectorDim;
+      byKey.set(k, w.row.id);
+      if (!existing) out.created++;
+      else if (w.changed) out.updated++;
+      else out.unchanged++;
+    }
+    return { out, vectorDim };
+  });
+  await ensureVectorIndex(deps.sql, done.vectorDim, { log: deps.log }).catch((err) => deps.log.warn({ err }, "creating the vector index failed"));
+  return done.out;
 }

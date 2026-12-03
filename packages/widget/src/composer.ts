@@ -2,6 +2,7 @@
 import type { ChatController } from "./chat/controller.js";
 import type { PendingFile } from "./chat/model.js";
 import { I, fileLabel, h, label, link } from "./dom.js";
+import type { Strings } from "./i18n.js";
 import { webUrl } from "./links.js";
 import {
   ATTACHMENT_FILE_EXTENSIONS,
@@ -10,6 +11,7 @@ import {
   ATTACHMENT_IMAGE_TYPES,
   ATTACHMENT_MAX_BYTES,
   ATTACHMENTS_PER_MESSAGE,
+  QUESTION_MAX_CHARS,
 } from "./shared.js";
 import type { Env, Nav } from "./state.js";
 
@@ -75,12 +77,21 @@ const isReadableFile = (f: Blob) =>
   ATTACHMENT_FILE_TYPES.includes(f.type) || ATTACHMENT_FILE_EXTENSIONS.some((x) => ((f as File).name ?? "").toLowerCase().endsWith(x));
 
 // ------------------------------------------------------------------ composer
+/** Longest name the placeholder shows in full; longer ones (often an office or team) would be cut or wrap. */
+const PLACEHOLDER_NAME_MAX = 20;
+
+/** "Message Maria Rossi…" for a short name, else a generic "Write to the support team…". */
+export function personPlaceholder(t: Strings, name: string): string {
+  const n = name.trim().replace(/\s+/g, " ");
+  return [...n].length <= PLACEHOLDER_NAME_MAX ? t.messagePerson.replace("{name}", n) : t.messageTeam;
+}
+
 export interface ComposerDeps {
   env: Env;
   nav: Nav;
   chat: ChatController;
-  /** Language for dictation: the page's choice, else the browser's. */
-  locale: string | undefined;
+  /** Language for dictation (the language asked for, see `languages`). */
+  locale(): string | undefined;
   banner(text: string): void;
   clearBanner(): void;
   /** The panel's labels (dictation changes some of them). */
@@ -103,10 +114,15 @@ export class Composer {
   private readonly fileInput: HTMLInputElement;
   private readonly tray: HTMLDivElement;
   private readonly disclaimer: HTMLParagraphElement;
+  /** "3,650 / 4,000" near the longest question. */
+  private readonly count: HTMLParagraphElement;
+  /** The server takes no files in this chat (it said so): the attach button stays hidden. */
+  filesOff = false;
 
   constructor(private readonly d: ComposerDeps) {
     const { chat } = d;
-    const input = (this.input = h("textarea", { class: "ea-input", rows: "1", maxlength: "4000", dir: "auto" }));
+    const input = (this.input = h("textarea", { class: "ea-input", rows: "1", maxlength: String(QUESTION_MAX_CHARS), dir: "auto" }));
+    this.count = h("p", { class: "ea-count", hidden: true });
     this.sendBtn = h("button", { class: "ea-send", type: "button", html: I.send, disabled: true });
     this.disclaimer = h("p", { class: "ea-disclaimer", id: "ea-notes" });
     this.notesBtn = h("button", { class: "ea-icon-btn ea-notes-btn", type: "button", html: I.info, hidden: true, "aria-expanded": "false", "aria-controls": "ea-notes" });
@@ -121,6 +137,7 @@ export class Composer {
       this.tray,
       this.attachHint,
       h("div", { class: "ea-composer" }, this.attachBtn, this.fileInput, input, this.micBtn, this.notesBtn, this.sendBtn),
+      this.count,
       this.disclaimer,
     );
 
@@ -141,7 +158,11 @@ export class Composer {
       if (files.length && this.canAttach()) {
         e.preventDefault();
         void this.addFiles(files);
+        return;
       }
+      // Longer than the box takes (the browser cuts it without a word): the visitor is told.
+      const room = QUESTION_MAX_CHARS - input.value.length + (input.selectionEnd - input.selectionStart);
+      if ((e.clipboardData?.getData("text") ?? "").length > room) this.cutNotice();
     });
     input.addEventListener("input", () => this.onInput());
     input.addEventListener("keydown", (e) => {
@@ -190,7 +211,8 @@ export class Composer {
   /** The footer notice, and the privacy link next to it. */
   private renderDisclaimer() {
     const { cfg, t } = this.d.env;
-    const text = cfg?.assistant.disclaimer ?? "";
+    // Not set in the console: the widget's own notice, in the visitor's language.
+    const text = cfg?.assistant.disclaimer?.trim() || (cfg ? t.disclaimerDefault : "");
     const privacy = webUrl(cfg?.theme?.privacyUrl);
     this.disclaimer.replaceChildren();
     if (text) this.disclaimer.append(text);
@@ -206,18 +228,40 @@ export class Composer {
   syncPlaceholder() {
     const { cfg, t } = this.d.env;
     const { human } = this.d.chat;
-    // Only the first name: a long placeholder would be cut or wrap.
-    const person = human.mode === "human" && human.agentName ? human.agentName.trim().split(/\s+/)[0] : null;
-    this.input.placeholder = this.recognition ? t.listening : person ? t.messagePerson.replace("{name}", person) : cfg?.assistant.placeholder || t.placeholder;
+    const person = human.mode === "human" && human.agentName?.trim() ? personPlaceholder(t, human.agentName) : null;
+    this.input.placeholder = this.recognition ? t.listening : person || cfg?.assistant.placeholder || t.placeholder;
     this.input.setAttribute("aria-label", this.input.placeholder);
     this.onInput();
   }
 
   /** Grows the input with its text; an empty input stays one line whatever the placeholder. */
   private onInput() {
-    this.input.style.height = "auto";
-    this.input.style.height = this.input.value ? `${Math.min(this.input.scrollHeight, 150)}px` : "";
+    const { input } = this;
+    // Text set by dictation is not held to the box's limit.
+    if (input.value.length > QUESTION_MAX_CHARS) {
+      input.value = input.value.slice(0, QUESTION_MAX_CHARS);
+      this.cutNotice();
+    }
+    input.style.height = "auto";
+    input.style.height = input.value ? `${Math.min(input.scrollHeight, 150)}px` : "";
+    // Near the limit: how much is left.
+    const n = input.value.length;
+    this.count.hidden = n < QUESTION_MAX_CHARS * 0.9;
+    if (!this.count.hidden) this.count.textContent = `${this.number(n)} / ${this.number(QUESTION_MAX_CHARS)}`;
     this.syncSendButton();
+  }
+
+  private number(n: number): string {
+    try {
+      return new Intl.NumberFormat(this.d.env.lang).format(n);
+    } catch {
+      return String(n);
+    }
+  }
+
+  /** The text was longer than a question can be: only the start of it was kept. */
+  private cutNotice() {
+    this.d.banner(this.d.env.t.textCut.replace("{n}", this.number(QUESTION_MAX_CHARS)));
   }
 
   syncSendButton() {
@@ -253,7 +297,7 @@ export class Composer {
     const Ctor = speechRecognition();
     if (!Ctor) return;
     const rec = new Ctor();
-    rec.lang = this.d.locale ?? navigator.language;
+    rec.lang = this.d.locale() ?? navigator.language;
     rec.interimResults = true;
     rec.continuous = false;
     const before = this.input.value.trim();
@@ -305,7 +349,28 @@ export class Composer {
   // ---------------------------------------------------------------- images and files
   private canAttach(): boolean {
     const f = this.d.env.cfg?.features;
-    return !!(f?.attachments || f?.files) && this.d.chat.human.mode === "assistant" && this.d.nav.view === "chat";
+    return !!(f?.attachments || f?.files) && !this.filesOff && this.d.chat.human.mode === "assistant" && this.d.nav.view === "chat";
+  }
+
+  /**
+   * Files the server did not take: back in the tray, each with its reason, and the question back in the box
+   * (unless it was the default one sent with files alone). `off`: this chat takes no files at all.
+   */
+  filesBack(files: PendingFile[], text: string, off: boolean) {
+    const t = this.d.env.t;
+    if (text !== t.fileQuestion && text !== t.imageQuestion) this.restore(text);
+    if (off) {
+      this.filesOff = true;
+      for (const p of files) if (p.url) URL.revokeObjectURL(p.url);
+      this.d.banner(t.filesUnavailable);
+    } else {
+      const back = [...files, ...this.pending];
+      for (const p of back.slice(ATTACHMENTS_PER_MESSAGE)) if (p.url) URL.revokeObjectURL(p.url);
+      this.pending = back.slice(0, ATTACHMENTS_PER_MESSAGE);
+    }
+    this.renderTray();
+    this.syncAttach();
+    this.syncSendButton();
   }
 
   syncAttach() {
@@ -382,10 +447,14 @@ export class Composer {
           this.syncSendButton();
           this.input.focus();
         });
-        if (p.image) return h("div", { class: "ea-tray-item" }, h("img", { src: p.url!, alt: p.name }), remove);
-        return h("div", { class: "ea-tray-item ea-tray-file" }, fileLabel(p.name, p.blob.size), remove);
+        const bad = p.error ? " ea-tray-bad" : "";
+        if (p.image) return h("div", { class: `ea-tray-item${bad}`, title: p.error }, h("img", { src: p.url!, alt: p.name }), remove);
+        return h("div", { class: `ea-tray-item ea-tray-file${bad}`, title: p.error }, fileLabel(p.name, p.blob.size), remove);
       }),
     );
+    // Why the server did not take a file, under the tray.
+    const errors = this.pending.filter((p) => p.error);
+    if (errors.length) this.tray.appendChild(h("div", { class: "ea-tray-error", role: "alert" }, ...errors.map((p) => h("p", { text: `${p.name}: ${p.error}` }))));
     this.tray.hidden = !this.pending.length;
     this.attachHint.hidden = !this.pending.length || !this.attachHint.textContent;
   }

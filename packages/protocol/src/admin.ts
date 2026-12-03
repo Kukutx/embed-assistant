@@ -4,6 +4,7 @@
  */
 import { z } from "zod";
 import { ToolName, ToolParameters } from "./tools.js";
+import { because, isStorableText, OneLine, STORABLE_TEXT_HINT, VisibleLine } from "./text.js";
 
 const Id = z.string().min(1).max(64);
 const Timestamp = z.string();
@@ -17,7 +18,10 @@ export const HttpUrl = z
   .regex(/^https?:\/\/[^\s]+$/i, "must be an http(s) URL");
 
 export const DEFAULT_HANDOFF_MESSAGE =
-  "I've passed this conversation to our team. Someone will get back to you as soon as possible.";
+  "I've passed your request to a member of staff. We'll get back to you as soon as possible.";
+
+/** Validation message for a time zone (see isTimeZone). */
+export const TIME_ZONE_HINT = "must be an IANA time zone such as Europe/Rome, or UTC (not an offset such as +02:00)";
 
 /** "Talk to a person". The handoff itself is delivered through the `handoff.requested` webhook. */
 /** How answers sound. Applied as rules in the system prompt, on top of the instructions. */
@@ -32,15 +36,20 @@ export const AnswerStyle = z.object({
   timeZone: z
     .string()
     .max(64)
-    .refine((tz) => isTimeZone(tz), "an IANA time zone such as Europe/Rome")
+    .refine((tz) => isTimeZone(tz), because(TIME_ZONE_HINT, "time_zone"))
     .nullable()
     .default(null),
 });
 export type AnswerStyle = z.infer<typeof AnswerStyle>;
 export const DEFAULT_STYLE: AnswerStyle = { tone: "neutral", length: "medium", timeZone: null };
 
-/** True for a time zone name the runtime knows (IANA, e.g. Europe/Rome, or UTC). */
+/**
+ * True for a time zone name the runtime knows (IANA, e.g. Europe/Rome, or UTC). UTC offsets such as
+ * "+02:00" are refused: the database reads them with the opposite sign, so days would not match.
+ */
 export function isTimeZone(tz: string): boolean {
+  // Also the minus sign U+2212, which the runtime reads as an offset as well.
+  if (/^[+\-\u2212]/.test(tz.trim())) return false;
   try {
     new Intl.DateTimeFormat("en", { timeZone: tz });
     return true;
@@ -57,6 +66,11 @@ export const HandoffConfig = z.object({
   url: HttpUrl.nullable(),
   /** Label of the handoff button in the widget (default: localized "Talk to a person"). */
   label: z.string().max(60).nullable(),
+  /**
+   * Name visitors see when the person answering has no name of their own (e.g. an API key).
+   * null: a localized "Support team". Omitted on update: unchanged.
+   */
+  agentName: VisibleLine().min(1).max(80).nullable().optional(),
 });
 export type HandoffConfig = z.infer<typeof HandoffConfig>;
 
@@ -238,17 +252,74 @@ export const AssistantVersionList = z.object({ items: z.array(AssistantVersion) 
 export const AssistantVersionDetail = AssistantVersion.extend({ config: AssistantConfig });
 export const RestoreVersionInput = z.object({ note: z.string().trim().max(300).optional() });
 
+/**
+ * A site address as browsers send it in the Origin header: scheme and host in lower case, without
+ * a default port or trailing slash (IDN hosts in punycode). Anything else is returned unchanged.
+ */
+export function normalizeOrigin(value: string): string {
+  const v = value.trim();
+  const m = /^(https?:\/\/[^/\s?#]+)\/?$/i.exec(v);
+  if (!m) return v;
+  try {
+    const origin = new WhatwgUrl(m[1]!).origin;
+    return origin && origin !== "null" ? origin : v;
+  } catch {
+    return v;
+  }
+}
+
+/** A DNS label: letters, digits and inner hyphens, 1 to 63 characters. */
+const LABEL = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
+
+/** A normalized wildcard entry: scheme, one leading `*.`, two or more labels (the last not a number), optional port. */
+const WILDCARD_ORIGIN = new RegExp(`^(https?://)\\*\\.((?:${LABEL}\\.)+(?=[a-z0-9-]*[a-z])${LABEL})(:[1-9][0-9]{0,4})?$`);
+
+/** A port at the end of an origin, if any, is 1 to 65535 without leading zeros. */
+const portOk = (v: string) => {
+  const m = /:(\d+)$/.exec(v);
+  return !m || (/^[1-9]\d{0,4}$/.test(m[1]!) && Number(m[1]) <= 65_535);
+};
+
+/**
+ * The parts of a wildcard entry such as https://*.example.com (normalized), or null when the
+ * entry is not one. It stands for every subdomain at any depth, not example.com itself. Whether
+ * the suffix is a public one (co.uk, github.io) is checked by the server.
+ */
+export function wildcardOrigin(entry: string): { scheme: string; suffix: string; port: string } | null {
+  const m = WILDCARD_ORIGIN.exec(entry);
+  return m && portOk(entry) ? { scheme: m[1]!, suffix: m[2]!, port: m[3] ?? "" } : null;
+}
+
+/**
+ * An allowed site: an origin (normalized on save), `*` for any site, or (1.0.42) a wildcard host
+ * such as https://*.example.com for its subdomains; other uses of `*` are refused.
+ */
 export const Origin = z
   .string()
-  .regex(/^(https?:\/\/[^/\s]+|\*)$/, "an origin like https://example.com, or *");
+  .overwrite(normalizeOrigin)
+  .refine((v) => v.includes("*") || (/^https?:\/\/[^/\s]+$/.test(v) && portOk(v)), because("an origin like https://example.com, or *", "origin_format"))
+  .refine(
+    (v) => v === "*" || !v.includes("*") || wildcardOrigin(v) !== null,
+    because("a wildcard must look like https://*.example.com: the scheme, then *. and at least two labels", "origin_wildcard"),
+  );
 
+/** Built-in icons of the button and header. */
 export const WidgetIcon = z.enum(["chat", "help", "support", "sparkle"]);
+/**
+ * The saved icon: a built-in icon, or `brand` (1.0.42) for the organization's logo from the console look, served by
+ * GET /v1/widgets/{widgetId}/logo. The public config never sends `brand`: it sends that address as `iconUrl`.
+ */
+export const WidgetIconChoice = z.enum([...WidgetIcon.options, "brand"]);
+/** The icon a widget shows when `brand` is chosen and the organization has no logo. */
+export const BRAND_ICON_FALLBACK = "chat";
 /** Widget design: default; institutional (public administration, Bootstrap Italia look, the site's brand colour); minimal; rounded. */
 export const WidgetPreset = z.enum(["default", "institutional", "minimal", "rounded"]);
 /** Icon of a start-screen link. */
 export const LinkIcon = z.enum(["link", "doc", "calendar", "user", "alert", "phone", "mail", "pin"]);
 /** Where the widget keeps the visitor's conversation and session: `session` forgets them when the tab closes (shared PCs). */
 export const WidgetStorage = z.enum(["local", "session"]);
+/** Who may use the assistant: every visitor, or only users the site signed in (identity token). */
+export const WidgetAccess = z.enum(["everyone", "signed-in"]);
 
 /** An http(s) link a visitor can open. */
 const WebUrl = z
@@ -259,7 +330,7 @@ const WebUrl = z
   .refine(isWebUrl, "an http:// or https:// URL with a host name");
 
 /** The WHATWG URL parser, global in every runtime this package targets (browsers, Node); typed here since the package uses neither lib. */
-const WhatwgUrl = (globalThis as unknown as { URL: new (input: string) => { protocol: string; hostname: string } }).URL;
+const WhatwgUrl = (globalThis as unknown as { URL: new (input: string) => { protocol: string; hostname: string; origin: string } }).URL;
 
 function isWebUrl(value: string): boolean {
   try {
@@ -269,13 +340,6 @@ function isWebUrl(value: string): boolean {
     return false;
   }
 }
-/** Text shown on one line (labels, hints, notices): runs of spaces and line breaks become one space. */
-const OneLine = () =>
-  z
-    .string()
-    .overwrite((v) => v.replace(/\s+/g, " "))
-    .trim();
-
 /**
  * Theme fields added in 1.0.41, written once for the theme input and both responses.
  * Absent or null = the preset's default.
@@ -316,8 +380,8 @@ export const WidgetThemeFields = {
   radius: z.number().int(),
   /** Absent on widgets saved before 1.0.41 (= default). */
   preset: WidgetPreset.optional(),
-  /** Built-in icon of the button and header. Absent before 1.0.22 (= chat). */
-  icon: WidgetIcon.optional(),
+  /** Icon of the button and header: built-in, or `brand` for the organization's logo. Absent before 1.0.22 (= chat). */
+  icon: WidgetIconChoice.optional(),
   /** The site's own icon or logo (https), used instead of the built-in icon. */
   iconUrl: z.string().nullable().optional(),
   /** Text shown next to the icon on the floating button. */
@@ -360,6 +424,12 @@ export const Widget = z.object({
   }),
   /** Daily cap of model tokens for this widget; null = tenant default. */
   dailyTokenBudget: z.number().int().positive().nullable(),
+  /** `signed-in`: anonymous sessions are refused; visitors see a sign-in message instead of the chat. */
+  access: WidgetAccess,
+  /** The site's sign-in page, linked from that message. */
+  signInUrl: z.string().nullable(),
+  /** Text of that message; null = the widget's own, in the visitor's language. */
+  signInMessage: z.string().nullable(),
   createdAt: Timestamp,
   updatedAt: Timestamp,
 });
@@ -384,8 +454,8 @@ const ThemeInput = z.object({
   mode: z.enum(["light", "dark", "auto"]).default("auto"),
   position: z.enum(["bottom-right", "bottom-left"]).default("bottom-right"),
   radius: z.number().int().min(0).max(24).default(16),
-  /** Built-in icon of the floating button and the chat header. */
-  icon: WidgetIcon.default("chat"),
+  /** Icon of the floating button and the chat header: built-in, or `brand` for the organization's logo (console look). */
+  icon: WidgetIconChoice.default("chat"),
   /** Your own square icon or logo (https URL) instead of the built-in icon. */
   iconUrl: z
     .string()
@@ -426,6 +496,12 @@ const WidgetFields = {
   defaultLocale: z.string().max(35).nullable(),
   features: FeaturesInput,
   dailyTokenBudget: z.number().int().positive().nullable(),
+  /** Who may use the assistant. `signed-in` refuses anonymous sessions (see docs/identity.md). */
+  access: WidgetAccess,
+  /** The site's sign-in page, offered to visitors who are not signed in. */
+  signInUrl: WebUrl.nullable(),
+  /** What those visitors read instead of the chat; null = the widget's own text. */
+  signInMessage: VisibleLine().max(200).nullable(),
 };
 
 export const WidgetInput = z.object({
@@ -436,6 +512,9 @@ export const WidgetInput = z.object({
   defaultLocale: WidgetFields.defaultLocale.default(null),
   features: FeaturesInput.default({ feedback: true, sources: true, history: true, voice: false, attachments: false, helpCenter: false }),
   dailyTokenBudget: WidgetFields.dailyTokenBudget.default(null),
+  access: WidgetFields.access.default("everyone"),
+  signInUrl: WidgetFields.signInUrl.default(null),
+  signInMessage: WidgetFields.signInMessage.default(null),
 });
 export type WidgetInput = z.infer<typeof WidgetInput>;
 /** PATCH body. `theme` and `features` are replaced as a whole (missing keys take their defaults). */
@@ -616,6 +695,13 @@ export const ApiSourceTestResult = z.object({
 });
 export type ApiSourceTestResult = z.infer<typeof ApiSourceTestResult>;
 
+/** Largest file uploaded to a knowledge source. */
+export const KNOWLEDGE_FILE_MAX_BYTES = 20 * 1024 * 1024;
+
+/** Why a file was not added (1.0.42): stable codes for clients. */
+export const FileUploadCode = z.enum(["file_type", "file_empty", "file_unreadable", "file_too_large"]);
+export type FileUploadCode = z.infer<typeof FileUploadCode>;
+
 /** Result of uploading files to a source (one entry per file). */
 export const FileUploadResult = z.object({
   results: z.array(
@@ -624,10 +710,16 @@ export const FileUploadResult = z.object({
       documentId: z.string().nullable(),
       title: z.string().nullable(),
       changed: z.boolean(),
+      /** A message for people, when the file was not added. */
       error: z.string().nullable(),
+      /** Why the file was not added; null when it was. */
+      code: FileUploadCode.nullable().optional(),
+      /** For `file_too_large`: the largest size accepted, in bytes. */
+      limit: z.number().int().optional(),
     }),
   ),
 });
+export type FileUploadResult = z.infer<typeof FileUploadResult>;
 
 const IsoDate = z
   .string()
@@ -663,24 +755,56 @@ export const VerifiedAnswer = z.object({
 });
 export type VerifiedAnswer = z.infer<typeof VerifiedAnswer>;
 
+export const VERIFIED_QUESTION_MAX = 2000;
+export const VERIFIED_ANSWER_MAX = 20_000;
+
 export const VerifiedAnswerInput = z.object({
   /** Omit to add a new answer; set to replace an existing one. */
   id: Id.optional(),
-  question: z.string().trim().min(1).max(2000),
-  answer: z.string().trim().min(1).max(20_000),
+  question: z.string().trim().min(1).max(VERIFIED_QUESTION_MAX),
+  answer: z.string().trim().min(1).max(VERIFIED_ANSWER_MAX),
 });
 export type VerifiedAnswerInput = z.infer<typeof VerifiedAnswerInput>;
 
-/** Bulk import (e.g. from a spreadsheet). A row whose first question line matches an existing answer replaces it. */
+/**
+ * Bulk import (e.g. from a spreadsheet), saved whole or not at all. A row whose first question line
+ * matches an existing answer (or an earlier row) replaces it. Rows that cannot be saved (no question,
+ * no answer, too long) are left out and listed in `errors`; text with NUL or other control
+ * characters (a binary file) refuses the whole request with 400 `file_binary`.
+ */
 export const VerifiedAnswerImport = z.object({
-  items: z.array(VerifiedAnswerInput.omit({ id: true })).min(1).max(1000),
+  items: z
+    .array(
+      z.object({
+        question: z.string(),
+        answer: z.string(),
+        /** The row's line in the imported file, given back in `errors` (1.0.42). */
+        line: z.number().int().min(1).optional(),
+      }),
+    )
+    .min(1)
+    .max(1000),
+  /** The file line of items[0] when each row is one line (1.0.42): a row without `line` is then at firstLine + its index. */
+  firstLine: z.number().int().min(1).optional(),
 });
 export type VerifiedAnswerImport = z.infer<typeof VerifiedAnswerImport>;
+
+/** A row left out of an import: its index in `items`, its line in the file (when known), a stable code and a message. */
+export const VerifiedAnswerImportError = z.object({
+  index: z.number().int(),
+  line: z.number().int().nullable(),
+  code: z.enum(["question_missing", "answer_missing", "question_too_long", "answer_too_long"]),
+  message: z.string(),
+});
+export type VerifiedAnswerImportError = z.infer<typeof VerifiedAnswerImportError>;
 
 export const VerifiedAnswerImportResult = z.object({
   created: z.number().int(),
   updated: z.number().int(),
   unchanged: z.number().int(),
+  /** Rows left out (1.0.42), each listed in `errors`. */
+  skipped: z.number().int().optional(),
+  errors: z.array(VerifiedAnswerImportError).optional(),
 });
 export type VerifiedAnswerImportResult = z.infer<typeof VerifiedAnswerImportResult>;
 
@@ -696,21 +820,90 @@ export const KnowledgeDocument = z.object({
 });
 export type KnowledgeDocument = z.infer<typeof KnowledgeDocument>;
 
+/** Where a model sends the data: `network` = a server on the operator's own network (or no model at all), `external` = an outside service. */
+export const DataLocation = z.enum(["network", "external"]);
+export type DataLocation = z.infer<typeof DataLocation>;
+
+export const ModelDeploymentInfo = z.object({
+  id: z.string(),
+  provider: z.string(),
+  model: z.string(),
+  available: z.boolean(),
+  vision: z.boolean().optional(),
+  /** Connected in the console (a model connection id); otherwise from the server's configuration. */
+  connected: z.boolean().optional(),
+  /** Judged from its address (a strict allowlist, docs/configuration.md), unless the operator says otherwise. */
+  location: DataLocation.optional(),
+  /** An outside service the operator trusts with the data of `private` assistants (a setting, not the address). */
+  trustedPrivate: z.boolean().optional(),
+});
+export type ModelDeploymentInfo = z.infer<typeof ModelDeploymentInfo>;
+
+/**
+ * Something about an alias the console shows. `private_alias_missing`: no model of `private` can
+ * answer (none is defined, or only the quotes-only mode), so its assistants answer with quotes only.
+ * `private_model_dropped`: an outside model not trusted for private data is listed for `private` and
+ * not used (`deployment`). `model_order_ignored`: the saved order leaves no model that can answer now,
+ * so the usual order is used. `private_outside_only`: only trusted outside models answer `private` now.
+ * `private_outside_first`: the saved order puts a trusted outside model before those on this network.
+ * `alias_missing`: assistants use an alias nobody defines, or none of whose models can be called, so
+ * the `standard` models answer them. `model_unreachable`: a console connection whose address this
+ * server refuses (`deployment`), so it never answers; `fix` says what helps.
+ */
+export const ModelAliasProblem = z.object({
+  code: z.enum(["private_alias_missing", "private_model_dropped", "model_order_ignored", "private_outside_only", "alias_missing", "private_outside_first", "model_unreachable"]),
+  deployment: z.string().optional(),
+  /** `model_unreachable` only. `outbound`: an address OUTBOUND_ALLOW_PRIVATE_NETWORKS=true would allow; `address`: one never called (a cloud metadata service), to change. */
+  fix: z.enum(["outbound", "address"]).optional(),
+});
+export type ModelAliasProblem = z.infer<typeof ModelAliasProblem>;
+
+/** A search model (embeddings or reranker) as one alias uses it. */
+export const SearchModelInfo = z.object({
+  id: z.string(),
+  model: z.string(),
+  location: DataLocation,
+  trustedPrivate: z.boolean().optional(),
+  /** False when it would send the text further than the alias's models do: search goes without it (keywords only, or no reranking). */
+  used: z.boolean(),
+});
+export type SearchModelInfo = z.infer<typeof SearchModelInfo>;
+
 export const ModelAliasInfo = z.object({
   alias: z.string(),
-  deployments: z.array(
-    z.object({
-      id: z.string(),
-      provider: z.string(),
-      model: z.string(),
-      available: z.boolean(),
-      vision: z.boolean().optional(),
-      /** Connected in the console (a model connection id); otherwise from the server's configuration. */
-      connected: z.boolean().optional(),
-    }),
-  ),
+  /** In the order they are tried. */
+  deployments: z.array(ModelDeploymentInfo),
+  /** The server's deployments this tenant left out of the alias (model order). */
+  unused: z.array(ModelDeploymentInfo).optional(),
+  /** True when this tenant saved an order for the alias. */
+  ordered: z.boolean().optional(),
+  /** Models listed for `private` that are not used: outside this network and not trusted for private data. */
+  dropped: z.array(ModelDeploymentInfo).optional(),
+  problems: z.array(ModelAliasProblem).optional(),
+  /** The search models of this server and whether this alias uses them. */
+  search: z.object({ embeddings: SearchModelInfo.nullable(), reranker: SearchModelInfo.nullable() }).optional(),
 });
 export type ModelAliasInfo = z.infer<typeof ModelAliasInfo>;
+
+/**
+ * Which model answers an alias first, for one tenant. `order`: deployment ids to try first, in
+ * this order; the others follow in their usual order, and the quotes-only mode stays last.
+ * `unused`: server deployments left out of the alias (models connected in the console choose
+ * their aliases themselves). Unknown ids are ignored.
+ */
+export const ModelOrderInput = z.object({
+  order: z.array(z.string().min(1).max(200)).max(100),
+  unused: z.array(z.string().min(1).max(200)).max(100).default([]),
+});
+export type ModelOrderInput = z.infer<typeof ModelOrderInput>;
+
+export const ModelOrder = z.object({
+  alias: z.string(),
+  order: z.array(z.string()),
+  unused: z.array(z.string()),
+  updatedAt: Timestamp,
+});
+export type ModelOrder = z.infer<typeof ModelOrder>;
 
 // ---------------------------------------------------------------------------
 // Model connections: AI models a tenant's admins connect in the console
@@ -737,10 +930,26 @@ export const ModelConnection = z.object({
   vision: z.boolean(),
   contextTokens: z.number().int().nullable(),
   enabled: z.boolean(),
+  /**
+   * An outside service trusted with the data of `private` assistants: a contracted provider your
+   * data-protection officer accepted. Without it, a model outside this network cannot serve `private`.
+   */
+  trustedPrivate: z.boolean(),
+  /**
+   * Where it sends the data: by its address (docs/configuration.md); always `external` for Claude,
+   * and for every connection while this server may not call private addresses.
+   */
+  location: DataLocation.optional(),
+  /** Price per million input tokens, to estimate costs (any currency); null = not set. */
+  inputPricePerMillion: z.number().nullable().optional(),
+  /** Price per million output tokens, to estimate costs; null = not set. */
+  outputPricePerMillion: z.number().nullable().optional(),
   createdAt: Timestamp,
   updatedAt: Timestamp,
 });
 export type ModelConnection = z.infer<typeof ModelConnection>;
+
+const PricePerMillion = z.number().min(0).max(1_000_000).nullable();
 
 const ModelConnectionFields = {
   name: z.string().min(1).max(100),
@@ -754,6 +963,11 @@ const ModelConnectionFields = {
   /** Context window in tokens, for small (local) models: long files are cut to fit. */
   contextTokens: z.number().int().min(1024).max(10_000_000).nullable(),
   enabled: z.boolean(),
+  /** Trusted with private data although outside this network (see ModelConnection). */
+  trustedPrivate: z.boolean(),
+  /** Optional; used only to estimate costs. */
+  inputPricePerMillion: PricePerMillion,
+  outputPricePerMillion: PricePerMillion,
 };
 export const ModelConnectionInput = z.object({
   name: ModelConnectionFields.name,
@@ -765,6 +979,9 @@ export const ModelConnectionInput = z.object({
   vision: ModelConnectionFields.vision.default(false),
   contextTokens: ModelConnectionFields.contextTokens.default(null),
   enabled: ModelConnectionFields.enabled.default(true),
+  trustedPrivate: ModelConnectionFields.trustedPrivate.default(false),
+  inputPricePerMillion: ModelConnectionFields.inputPricePerMillion.default(null),
+  outputPricePerMillion: ModelConnectionFields.outputPricePerMillion.default(null),
 });
 export type ModelConnectionInput = z.infer<typeof ModelConnectionInput>;
 export const ModelConnectionPatch = z.object(ModelConnectionFields).partial();
@@ -779,11 +996,26 @@ export const ModelConnectionProbe = z.object({
   connectionId: Id.optional(),
 });
 export type ModelConnectionProbe = z.infer<typeof ModelConnectionProbe>;
+
+/** Where a connection with these details would send the data, by the server's own rule (for forms). */
+export const ModelLocationQuery = z.object({
+  provider: ModelProvider,
+  /** Any text: an address that is not a valid http(s) URL is outside. */
+  baseUrl: z.string().max(2048).optional(),
+});
+export type ModelLocationQuery = z.infer<typeof ModelLocationQuery>;
+export const ModelLocation = z.object({ location: DataLocation });
+export type ModelLocation = z.infer<typeof ModelLocation>;
 export const ModelConnectionTestResult = z.object({
   ok: z.boolean(),
   /** The start of the model's reply to a one-line test prompt. */
   reply: z.string(),
+  /** A short message for people (never the model server's own answer, which goes to the server logs). */
   error: z.string().nullable(),
+  /** Why it failed (1.0.42): a stable code for clients; null when it worked. */
+  code: z.enum(["auth_failed", "no_credit", "model_not_found", "rate_limited", "unreachable", "timeout", "bad_response", "upstream_error"]).nullable().optional(),
+  /** The model server's HTTP status, when it answered with an error. */
+  status: z.number().int().nullable().optional(),
   durationMs: z.number().int(),
 });
 export const ModelList = z.object({ models: z.array(z.string()) });
@@ -799,6 +1031,10 @@ export const AdminConversation = z.object({
   handoffRequestedAt: Timestamp.nullable().optional(),
   handoffReason: z.string().nullable().optional(),
   handoffResolvedAt: Timestamp.nullable().optional(),
+  /** When a person last handed the conversation back to the assistant without closing it (1.0.42); a new request or a take-over clears it. */
+  handoffReleasedAt: Timestamp.nullable().optional(),
+  /** Since when the request has been waiting for a person (1.0.42): the last hand-back after it, else the request; null when not waiting. */
+  waitingSince: Timestamp.nullable().optional(),
   mode: z.enum(["assistant", "human"]).optional(),
   /** The person handling the conversation in `human` mode. */
   assignee: z.object({ id: Id.nullable(), name: z.string() }).nullable().optional(),
@@ -809,9 +1045,14 @@ export type AdminConversation = z.infer<typeof AdminConversation>;
 
 /** Inbox filter: `waiting` = handoff requested, nobody has joined; `active` = a person is handling it; `resolved`. */
 export const HandoffState = z.enum(["waiting", "active", "resolved", "any"]);
+/** Conversation list order (1.0.42): `recent` = most recently active first; `waiting_oldest` = longest waiting first (with `handoff=waiting` only). */
+export const ConversationSort = z.enum(["recent", "waiting_oldest"]);
 export const AssignRequest = z.object({
-  /** Name shown to the visitor; defaults to the person's name (or the API key's name). */
-  displayName: z.string().trim().min(1).max(80).optional(),
+  /**
+   * Name shown to the visitor. Default: a console user's own name, else the assistant's
+   * `handoff.agentName`, else a localized "Support team". An API key's label is never shown.
+   */
+  displayName: VisibleLine().min(1).max(80).optional(),
   /** Take over from another person. */
   force: z.boolean().default(false),
 });
@@ -820,12 +1061,19 @@ export const AgentDraft = z.object({
   draft: z.string(),
   /** The documents the draft was written from. */
   sources: z.array(z.object({ title: z.string(), url: z.string().nullable() })),
+  /** Parts in square brackets the person still has to fill in or remove: "[check: …]" notes, masked data such as "[email]". */
+  toFill: z.array(z.string()),
 });
 export type AgentDraft = z.infer<typeof AgentDraft>;
+export const DraftQuery = z.object({
+  /** `true`: draft even though the team wrote last (a follow-up); otherwise that is a 409 `no_new_visitor_message`. */
+  followUp: z.enum(["true", "false"]).optional(),
+});
 
 export const AgentReplyRequest = z.object({
-  content: z.string().trim().min(1).max(8000),
-  displayName: z.string().trim().min(1).max(80).optional(),
+  content: z.string().trim().min(1).max(8000).refine(isStorableText, because(STORABLE_TEXT_HINT, "text_unstorable")),
+  /** As in AssignRequest; in a conversation an API key took over, the name it took over with. */
+  displayName: VisibleLine().min(1).max(80).optional(),
 });
 export const ReleaseRequest = z.object({
   /** Mark the handoff as resolved (default) or put it back in the waiting queue. */
@@ -950,6 +1198,8 @@ export const McpServer = z.object({
   protocolVersion: z.string().nullable(),
   serverName: z.string().nullable(),
   lastError: z.string().nullable(),
+  /** Why the last connection failed (1.0.42), with `lastError`; null when it worked. */
+  lastErrorCode: z.enum(["unreachable", "timeout", "http_error", "tls", "blocked_address", "bad_response"]).nullable().optional(),
   refreshedAt: Timestamp.nullable(),
   createdAt: Timestamp,
   updatedAt: Timestamp,
@@ -1056,26 +1306,83 @@ export const ApiKey = z.object({
 });
 export type ApiKey = z.infer<typeof ApiKey>;
 export const ApiKeyInput = z.object({
-  name: z.string().min(1).max(100),
+  name: VisibleLine().min(1).max(100),
   scopes: z.array(ApiKeyScope).min(1).default(["admin"]),
   access: z.array(AccessTag).min(1).max(50).default(["public"]),
 });
 export const CreatedApiKey = z.object({ apiKey: ApiKey, key: z.string() });
+/** Rename a key; its secret, scope and access stay the same. */
+export const ApiKeyPatch = z.object({ name: VisibleLine().min(1).max(100) });
 
 // ---------------------------------------------------------------------------
 // Tenant settings and insights
 // ---------------------------------------------------------------------------
 
+/** Largest console logo, after decoding. */
+export const BRAND_LOGO_MAX_BYTES = 200 * 1024;
+/** One line of visible text (see VisibleLine). */
+const BrandText = (max: number) => VisibleLine().min(1).max(max);
+
+/**
+ * A contact that looks like a link must be safe to open: https:// or mailto: (or a bare e-mail address).
+ * Any other text (an office, a phone extension) is kept as plain text.
+ */
+export function isSafeContact(value: string): boolean {
+  if (/\s/.test(value)) return true;
+  if (/^mailto:/i.test(value)) return /^mailto:[^\s@/?#]+@[^\s@/?#]+\.[^\s@/?#]+$/i.test(value);
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(value) && !/^(javascript|vbscript|data|file|blob):/i.test(value)) return true;
+  return /^https:\/\//i.test(value) && isWebUrl(value);
+}
+
+/**
+ * How the admin console looks for one organization (tenant). null = the product default.
+ * The logo is a PNG, JPEG or WebP data URL (no SVG, which can carry scripts); the server also checks its bytes.
+ */
+export const ConsoleBrand = z.object({
+  /** Replaces the product name in the menu, the sign-in page and the browser tab. */
+  name: BrandText(60).nullable(),
+  /** Line under the name. null = a localized "Admin console". */
+  subtitle: BrandText(60).nullable(),
+  /** Logo or icon, also used as the browser tab icon. */
+  logo: z
+    .string()
+    .max(Math.ceil(BRAND_LOGO_MAX_BYTES / 3) * 4 + 32)
+    .refine((v) => /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(v), because("must be a PNG, JPEG or WebP image as a base64 data URL", "logo_type"))
+    .nullable(),
+  /** Accent colour of buttons, links and highlights; dark-mode and text colours are derived from it. */
+  accentColor: z
+    .string()
+    .overwrite((v) => v.trim().toLowerCase())
+    .regex(/^#[0-9a-f]{6}$/, "must be a colour like #1a5fb4")
+    .nullable(),
+  /** Whom to ask for help, e.g. "IT help desk, ext. 1234", an e-mail address or an https:// page. */
+  supportContact: BrandText(120).refine(isSafeContact, because("a link must be an https:// address or an e-mail address", "contact_scheme")).nullable(),
+});
+export type ConsoleBrand = z.infer<typeof ConsoleBrand>;
+/** Fields left out stay as they are; null resets one to the default. */
+export const ConsoleBrandPatch = ConsoleBrand.partial();
+/**
+ * The sign-in page's brand (GET /auth/brand): `logoUrl` is the logo's address (GET /auth/brand/logo, with a
+ * version that changes with the image), null without a logo. `logo` repeats the image inline for consoles
+ * that do not read `logoUrl` yet; it will be removed.
+ */
+export const SignInBrand = ConsoleBrand.extend({ logoUrl: z.string().nullable() });
+export type SignInBrand = z.infer<typeof SignInBrand>;
+
 export const TenantSettings = z.object({
   /** Conversations untouched for this many days are deleted permanently. null = keep forever. */
   retentionDays: z.number().int().min(1).max(3650).nullable(),
-  /** Daily model-token budget shared by widgets without their own budget. null = server default. */
+  /** Daily model-token budget of each widget without its own budget (each widget counts separately). null = server default. */
   dailyTokenBudget: z.number().int().positive().nullable(),
   /** Analyse the last 7 days every week and send the `insights.digest` webhook. */
   weeklyDigest: z.boolean(),
+  /** Read-only: the server's defaults, used when the values above are null. null = none (keep forever, no daily limit). */
+  serverDefaults: z.object({ retentionDays: z.number().int().nullable(), dailyTokenBudget: z.number().int().nullable() }).optional(),
+  /** How the admin console looks: name, logo, accent colour, support contact. */
+  brand: ConsoleBrand,
 });
 export type TenantSettings = z.infer<typeof TenantSettings>;
-export const TenantSettingsPatch = TenantSettings.partial();
+export const TenantSettingsPatch = TenantSettings.omit({ serverDefaults: true }).extend({ brand: ConsoleBrandPatch }).partial();
 
 const CountedQuestion = z.object({ question: z.string(), count: z.number().int(), lastAskedAt: Timestamp });
 
@@ -1171,6 +1478,171 @@ export const Overview = z.object({
 });
 export type Overview = z.infer<typeof Overview>;
 
+// ---------------------------------------------------------------------------
+// Capacity and forecast: whether the service is healthy, and what needs attention soon
+// ---------------------------------------------------------------------------
+
+/** Who wrote an answer: a cloud model, a model server on a private network, the built-in quotes-only mode, or a deployment no longer configured. */
+export const ModelKind = z.enum(["cloud", "local", "extractive", "other"]);
+export type ModelKind = z.infer<typeof ModelKind>;
+
+/** Stable alert codes; the console turns code and params into plain words. Parameters per code: docs/operations.md. */
+export const CapacityAlertCode = z.enum([
+  "model_fallbacks",
+  "failed_answers",
+  "slow_first_token",
+  "budget_used_up",
+  "budget_runs_out_today",
+  "budget_average_high",
+  "budget_trend",
+  "storage_high",
+  "source_sync_failed",
+  "search_keyword_only",
+  "private_alias_missing",
+  "private_model_dropped",
+  "model_order_ignored",
+  "origin_public_suffix",
+  "alias_missing",
+  "private_outside_only",
+  "private_outside_first",
+  "model_unreachable",
+]);
+export type CapacityAlertCode = z.infer<typeof CapacityAlertCode>;
+
+export const CapacityAlert = z.object({
+  code: CapacityAlertCode,
+  /** `critical`: visitors are affected now; `warning`: it will need attention soon. */
+  severity: z.enum(["critical", "warning"]),
+  /** Values for the message (numbers, names, ISO times); which ones depends on the code. */
+  params: z.record(z.string(), z.union([z.string(), z.number(), z.null()])),
+  /** What the alert is about, when it is one thing. */
+  target: z.object({ type: z.enum(["widget", "source", "deployment", "alias"]), id: z.string(), name: z.string() }).nullable(),
+});
+export type CapacityAlert = z.infer<typeof CapacityAlert>;
+
+const Count = z.number().int();
+
+export const CapacityPeriod = z.object({
+  from: Timestamp,
+  to: Timestamp,
+  /** Questions the assistant answered or tried to. */
+  answers: Count,
+  failed: Count,
+  inputTokens: Count,
+  outputTokens: Count,
+  /** Answers where a model failed before its first word and the next one took over. */
+  failovers: Count,
+  /**
+   * Failovers of helper calls (search query rewrite, safety check, follow-up suggestions, handoff summary):
+   * the answer itself was not affected. Not counted in `failovers`.
+   */
+  helperFailovers: Count,
+  /** Answers in the quotes-only mode because no language model could answer. */
+  extractiveNoModel: Count,
+  /** Answers in the quotes-only mode because the daily token budget was used up. */
+  extractiveBudget: Count,
+  /** Answers by the kind of model that wrote them. */
+  byKind: z.object({ cloud: Count, local: Count, extractive: Count, other: Count }),
+  p50FirstTokenMs: z.number().nullable(),
+  p95FirstTokenMs: z.number().nullable(),
+  /** Estimated model cost; null when no connected model has a price. */
+  cost: z.number().nullable(),
+});
+export type CapacityPeriod = z.infer<typeof CapacityPeriod>;
+
+export const CapacityDeployment = z.object({
+  /** A console connection's id or a deployment id from the server's configuration. */
+  id: z.string(),
+  /** The connection's name, else the deployment id. */
+  name: z.string(),
+  model: z.string().nullable(),
+  kind: ModelKind,
+  /** Connected in the console (else from the server's configuration). */
+  connected: z.boolean(),
+  answers: Count,
+  failed: Count,
+  /** Times it failed before its first word of an answer and another deployment took over. */
+  failedOver: Count,
+  /** The same for helper calls (see CapacityPeriod.helperFailovers). */
+  helperFailedOver: Count,
+  /** Tokens of the answers it wrote and of the helper calls it served. */
+  inputTokens: Count,
+  outputTokens: Count,
+  p95FirstTokenMs: z.number().nullable(),
+  cost: z.number().nullable(),
+});
+export type CapacityDeployment = z.infer<typeof CapacityDeployment>;
+
+/** One widget's daily token budget (counted per UTC day) and where it is heading. */
+export const CapacityBudget = z.object({
+  widgetId: Id,
+  widgetName: z.string(),
+  /** Tokens per UTC day; null = unlimited. */
+  budget: Count.nullable(),
+  budgetFrom: z.enum(["widget", "tenant", "server"]),
+  usedToday: Count,
+  usedUp: z.boolean(),
+  /** Next midnight UTC, when the budget starts again. */
+  resetsAt: Timestamp,
+  /** At today's pace, when the budget runs out; null when it lasts until `resetsAt`, is used up or is unlimited. */
+  runsOutAt: Timestamp.nullable(),
+  /** Average tokens per day over the 7 complete UTC days before today. */
+  averageDaily: z.number(),
+  /** `averageDaily` / `budget`; null when unlimited. */
+  averageShare: z.number().nullable(),
+  /** When daily use is growing: in how many days, on that trend, one day's use reaches the budget; null otherwise. */
+  daysToBudget: Count.nullable(),
+});
+export type CapacityBudget = z.infer<typeof CapacityBudget>;
+
+/** Health and forecast for the console's overview: what answered, how fast, budgets, storage, cost and alerts. */
+export const CapacityReport = z.object({
+  current: CapacityPeriod,
+  /** The period of the same length just before `current`. */
+  previous: CapacityPeriod,
+  /** One entry per calendar day of `current` (in the requested time zone), oldest first. */
+  daily: z.array(
+    z.object({
+      date: z.string(),
+      answers: Count,
+      failed: Count,
+      inputTokens: Count,
+      outputTokens: Count,
+      failovers: Count,
+      /** Answers in the quotes-only mode, for any reason. */
+      extractive: Count,
+      cost: z.number().nullable(),
+    }),
+  ),
+  /** Deployments that answered, failed over or served helper calls in `current`, most answers first. */
+  deployments: z.array(CapacityDeployment),
+  budgets: z.array(CapacityBudget),
+  storage: z.object({
+    attachmentBytes: Count,
+    /** UPLOAD_STORAGE_PER_TENANT; null when there is no cap. */
+    attachmentCap: Count.nullable(),
+    sources: Count,
+    documents: Count,
+    chunks: Count,
+  }),
+  /** Estimate from the prices of connected models; null when none has a price. */
+  cost: z
+    .object({
+      period: z.number(),
+      previousPeriod: z.number(),
+      /** Average per day over `current`. */
+      dailyAverage: z.number(),
+      /** `dailyAverage` × 30. */
+      next30Days: z.number(),
+      /** Some answers came from cloud models without a price, so the estimate is too low. */
+      partial: z.boolean(),
+    })
+    .nullable(),
+  /** Most urgent first. */
+  alerts: z.array(CapacityAlert),
+});
+export type CapacityReport = z.infer<typeof CapacityReport>;
+
 /** A group of similar visitor questions, with how well the assistant handled them. */
 export const QuestionTopic = z.object({
   name: z.string(),
@@ -1197,6 +1669,8 @@ export const QuestionTopic = z.object({
       outline: z.array(z.string()),
     })
     .nullable(),
+  /** Has questions asked under `private`: the digest webhook gives only its counts (no name, examples or suggestion). */
+  private: z.literal(true).optional(),
 });
 export type QuestionTopic = z.infer<typeof QuestionTopic>;
 
@@ -1222,6 +1696,11 @@ export const TopicReport = z.object({
       resolutionRate: z.number().nullable(),
       satisfaction: z.number().nullable(),
       handoffs: z.number().int(),
+      /**
+       * Distinct questions no model may see (from `private` assistants, beyond every model that could
+       * group them): grouped by shared words here, with no suggestion. Absent = none.
+       */
+      leftOutQuestions: z.number().int().optional(),
     })
     .nullable(),
   error: z.string().nullable(),
@@ -1328,6 +1807,8 @@ export const Me = z.object({
   role: Role,
   permissions: z.array(Permission),
   tenantId: Id,
+  /** How the console looks for the caller's organization (every role sees it). */
+  brand: ConsoleBrand,
 });
 export type Me = z.infer<typeof Me>;
 
@@ -1448,7 +1929,16 @@ export const EvalCheck = z.object({
   passed: z.boolean(),
   /** 0..1 */
   score: z.number(),
+  /** The result in English words (kept for older clients). */
   detail: z.string().nullable(),
+  /**
+   * The result as a stable code with its values (1.0.42; absent in older results), so clients can
+   * word it themselves: `missing_terms` {terms}, `forbidden_terms` {terms}, `sources_not_cited`
+   * {sources}, `wrong_outcome` {expected, got}, `judge_score` {score (1-5), reason?},
+   * `lexical_match` {percent}. null when a check passed with nothing to add.
+   */
+  code: z.enum(["missing_terms", "forbidden_terms", "sources_not_cited", "wrong_outcome", "judge_score", "lexical_match"]).nullable().optional(),
+  params: z.record(z.string(), z.unknown()).optional(),
 });
 export const EvalResult = z.object({
   caseId: Id,
@@ -1556,7 +2046,16 @@ export const RunTrace = z.object({
       firstTokenMs: z.number().nullable(),
       totalMs: z.number().nullable(),
       /** Deployments that failed before their first token; the next one took over. */
-      failovers: z.array(z.object({ deployment: z.string(), error: z.string() })),
+      failovers: z.array(
+        z.object({
+          deployment: z.string(),
+          error: z.string(),
+          /** `helper`: a helper call (query rewrite, safety check, suggestions, handoff summary), not the answer. Absent before 1.0.42 = answer. */
+          phase: z.enum(["answer", "helper"]).optional(),
+        }),
+      ),
+      /** Tokens of the helper calls per deployment (1.0.42); they are included in `usage`. */
+      helpers: z.array(z.object({ deployment: z.string(), inputTokens: z.number().int(), outputTokens: z.number().int() })).optional(),
       /** Why the extractive mode answered, if it did. */
       extractive: z.enum(["budget", "model", "none"]),
     })

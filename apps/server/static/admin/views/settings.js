@@ -1,118 +1,250 @@
 // ------------------------------------------------------------------ settings
-import { tx } from "../lib/i18n.js";
-import { api, confirmAction, csv, errorText, field, fmtDate, h, notice, showError } from "../lib/ui.js";
-import { route } from "../lib/nav.js";
+import { plural, tx } from "../lib/i18n.js";
+import { accessLabel, announce, api, busySubmit, confirmAction, csv, errorNotice, field, fmtDate, fmtNumber, guardUnsaved, h, headRow, MAX_TOKEN_BUDGET, modal, notice, safely } from "../lib/ui.js";
+import { render } from "../lib/nav.js";
+import { me } from "../lib/auth.js";
 import { secretBox } from "./widgets.js";
+import { brandCard } from "./brandSettings.js";
+
+/** What a key may do, by its scope; the first is the form's default, so the narrower one. */
+const SCOPES = () => ({ mcp: tx("Knowledge for AI tools (MCP)"), admin: tx("Full admin access") });
+/** Keys with full admin access hold every permission: only an Owner creates, renames or revokes them. */
+const ownerOnly = (scopes) => scopes.includes("admin") && me?.role !== "owner";
 
 export async function settings(main) {
   const [st, keys] = await Promise.all([api("GET", "/settings"), api("GET", "/keys")]);
-  const retention = h("input", { type: "number", min: 1, max: 3650, value: st.retentionDays ?? "", placeholder: tx("Keep forever") });
+  // Empty fields use the server's defaults: show them, so an empty field is never a guess.
+  const defaults = st.serverDefaults ?? {};
+  const days = (n) => plural(n, tx("{0} day", n), tx("{0} days", n));
+  const retention = h("input", { type: "number", name: "retentionDays", min: 1, max: 3650, step: 1, value: st.retentionDays ?? "", placeholder: defaults.retentionDays ? tx("Server default: {0}", days(defaults.retentionDays)) : tx("Keep forever") });
   // Shown while nothing is ever deleted: personal data should not be kept longer than needed.
   const retentionWarning = h("p", { id: "retention-warning", class: "notice warn small", style: "margin:0", text: tx("Conversations are never deleted. Personal data should not be kept longer than needed (GDPR): set a retention period.") });
   const checkRetention = () => {
-    const forever = !(Number(retention.value) > 0);
+    const forever = !(Number(retention.value) > 0) && !defaults.retentionDays;
     retentionWarning.hidden = !forever;
     if (forever) retention.setAttribute("aria-describedby", retentionWarning.id);
     else retention.removeAttribute("aria-describedby");
   };
   retention.addEventListener("input", checkRetention);
   checkRetention();
-  const budget = h("input", { type: "number", min: 1, value: st.dailyTokenBudget ?? "", placeholder: tx("Server default") });
+  const budget = h("input", {
+    type: "number",
+    name: "dailyTokenBudget",
+    min: 1,
+    max: MAX_TOKEN_BUDGET,
+    step: 1,
+    value: st.dailyTokenBudget ?? "",
+    placeholder: defaults.dailyTokenBudget ? tx("Server default: {0}", fmtNumber(defaults.dailyTokenBudget)) : tx("No daily limit."),
+  });
   const digest = h("input", { type: "checkbox", checked: !!st.weeklyDigest });
   const msg = h("div");
-  const keyRows = h("tbody");
-  for (const k of keys) {
-    keyRows.append(
-      h(
-        "tr",
-        {},
-        h("td", {}, h("strong", { text: k.name }), h("div", { class: "small mono muted", text: `${k.prefix}…` })),
-        h("td", {}, k.scopes.map((x) => h("span", { class: "badge", text: x })), k.scopes.includes("mcp") ? h("div", { class: "small muted", text: tx("access: {0}", k.access.join(", ")) }) : null),
-        h("td", { class: "small", text: k.lastUsedAt ? fmtDate(k.lastUsedAt) : tx("never") }),
-        h("td", {}, h("button", { class: "btn danger", text: tx("Revoke"), onclick: async () => { if (!(await confirmAction(tx("Revoke \"{0}\"?", k.name), tx("Revoke")))) return; try { await api("DELETE", `/keys/${k.id}`); route(); } catch (err) { showError(errorText(err)); } } })),
+  const dataForm = h(
+    "form",
+    {
+      onsubmit: (e) =>
+        busySubmit(e, async () => {
+          try {
+            await api("PATCH", "/settings", { retentionDays: retention.value ? Number(retention.value) : null, dailyTokenBudget: budget.value ? Number(budget.value) : null, weeklyDigest: digest.checked });
+            saved();
+            msg.replaceChildren(notice(tx("Saved.")));
+          } catch (err) {
+            msg.replaceChildren(errorNotice(err, dataForm));
+          }
+        }),
+    },
+    h(
+      "div",
+      { class: "two" },
+      field(
+        tx("Delete conversations after (days)"),
+        retention,
+        defaults.retentionDays
+          ? tx("90–180 days is recommended. Empty: the server's default ({0}). Deletion is permanent.", days(defaults.retentionDays))
+          : tx("90–180 days is recommended. Empty keeps them forever. Deletion is permanent."),
       ),
-    );
-  }
-  const newName = h("input", { placeholder: tx("Key name"), required: true });
-  const newScope = h("select", {}, h("option", { value: "admin", text: tx("admin: full admin API") }), h("option", { value: "mcp", text: tx("mcp: MCP endpoint only (read knowledge, ask)") }));
-  const newAccess = h("input", { value: "public", placeholder: tx("e.g. public, users, staff") });
-  const keyMsg = h("div");
+      field(
+        tx("Daily token budget per widget"),
+        budget,
+        tx("For each widget without its own budget; every widget counts separately. A widget that uses up its budget answers only with quotes and links from your knowledge until midnight UTC."),
+      ),
+    ),
+    retentionWarning,
+    h("label", { class: "check" }, digest, tx("Weekly insights digest")),
+    h("p", { class: "muted small", text: tx("Every 7 days, analyze the week's questions into topics with suggested articles (Insights) and send them to webhooks subscribed to insights.digest, e.g. to post in your team chat.") }),
+    msg,
+    h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit", text: tx("Save") })),
+  );
+  const saved = guardUnsaved(dataForm);
+
   main.append(
-    h(
-      "div",
-      { class: "card" },
-      h("h2", { text: tx("Data and usage") }),
-      h(
-        "form",
-        {
-          onsubmit: async (e) => {
-            e.preventDefault();
-            try {
-              await api("PATCH", "/settings", { retentionDays: retention.value ? Number(retention.value) : null, dailyTokenBudget: budget.value ? Number(budget.value) : null, weeklyDigest: digest.checked });
-              msg.replaceChildren(notice(tx("Saved.")));
-            } catch (err) {
-              msg.replaceChildren(notice(errorText(err), true));
-            }
-          },
-        },
-        h("div", { class: "two" }, field(tx("Delete conversations after (days)"), retention, tx("90–180 days is recommended. Empty keeps them forever. Deletion is permanent.")), field(tx("Daily model-token budget"), budget, tx("Shared by widgets without their own budget."))),
-        retentionWarning,
-        h("label", { class: "check" }, digest, tx("Weekly insights digest")),
-        h("p", { class: "muted small", text: tx("Every 7 days, analyse the week's questions into topics with suggested articles (Insights) and send them to webhooks subscribed to insights.digest, e.g. to post in your team chat.") }),
-        msg,
-        h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit", text: tx("Save") })),
-      ),
-    ),
-    h(
-      "div",
-      { class: "card" },
-      h("h2", { text: tx("API keys") }),
-      h("table", {}, h("thead", {}, h("tr", {}, [tx("Name"), tx("Scope"), tx("Last used"), ""].map((t) => h("th", { text: t })))), keyRows),
-      h(
-        "form",
-        {
-          style: "margin-top:12px",
-          onsubmit: async (e) => {
-            e.preventDefault();
-            try {
-              const r = await api("POST", "/keys", { name: newName.value.trim(), scopes: [newScope.value], access: csv(newAccess.value) });
-              keyMsg.replaceChildren(h("p", { text: tx("Key created. It is shown only once:") }), secretBox(r.key), h("button", { class: "btn", type: "button", text: tx("Done"), onclick: () => route() }));
-            } catch (err) {
-              keyMsg.replaceChildren(notice(errorText(err), true));
-            }
-          },
-        },
-        h("div", { class: "two" }, field(tx("Name"), newName), field(tx("Scope"), newScope)),
-        field(tx("Knowledge access (mcp keys)"), newAccess, tx("Comma-separated access tags the key may read.")),
-        keyMsg,
-        h("div", { class: "row" }, h("button", { class: "btn", type: "submit", text: tx("Create key") })),
-      ),
-    ),
-    h(
-      "div",
-      { class: "card" },
-      h("h2", { text: tx("Erase a visitor's data") }),
-      (() => {
-        const subject = h("input", { placeholder: tx("user:123 or anon:…") });
-        const out = h("div");
-        return h(
-          "form",
-          {
-            onsubmit: async (e) => {
-              e.preventDefault();
-              // Erase exactly the visitor named in the question, even if the field changes meanwhile.
-              const who = subject.value.trim();
-              if (!who || !(await confirmAction(tx("Delete every conversation of {0}?", who), tx("Delete")))) return;
-              const r = await api("DELETE", `/subjects/${encodeURIComponent(who)}`);
-              out.replaceChildren(notice(tx("Deleted {0} conversation(s).", r.deletedConversations)));
-            },
-          },
-          field(tx("Subject id"), subject, tx("Shown in Conversations. Signed-in users are user:<sub> from your token.")),
-          out,
-          h("div", { class: "row" }, h("button", { class: "btn danger", type: "submit", text: tx("Erase") })),
-        );
-      })(),
-    ),
+    h("div", { class: "card" }, h("h2", { text: tx("Data and usage") }), dataForm),
+    brandCard(st.brand),
+    keysCard(keys),
+    eraseCard(),
   );
 }
 
+/** API keys: the list, renaming and revoking, and new keys (each new secret stays on screen until the page changes). */
+function keysCard(keys) {
+  const rows = h("tbody");
+  const draw = (list) => rows.replaceChildren(...list.map(keyRow));
+  const reload = async () => draw(await api("GET", "/keys"));
+  const keyRow = (k) =>
+    h(
+      "tr",
+      {},
+      h("td", {}, h("strong", { dir: "auto", text: k.name }), h("div", { class: "small mono muted", text: `${k.prefix}…` })),
+      h(
+        "td",
+        {},
+        k.scopes.map((x) => h("span", { class: "badge", text: SCOPES()[x] ?? x })),
+        k.scopes.includes("mcp") ? h("div", { class: "small muted", text: tx("access: {0}", k.access.map(accessLabel).join(", ")) }) : null,
+      ),
+      h("td", { class: "small", text: k.lastUsedAt ? fmtDate(k.lastUsedAt) : tx("never") }),
+      ownerOnly(k.scopes)
+        ? h("td", { class: "small muted", text: tx("Only an Owner can change this key.") })
+        : h(
+            "td",
+            { class: "row" },
+            renameKey(k, reload),
+            // The server does not revoke the key in use: sign in another way to revoke it.
+            me?.type === "api_key" && me.id === k.id
+              ? h("span", { class: "small muted", text: tx("This is the key you are signed in with.") })
+              : h("button", {
+                  class: "btn danger",
+                  type: "button",
+                  text: tx("Revoke"),
+                  onclick: safely(async () => {
+                    if (!(await confirmAction(tx("Revoke \"{0}\"?", k.name), tx("Revoke")))) return;
+                    await api("DELETE", `/keys/${k.id}`);
+                    await reload();
+                    announce(tx("Key revoked."));
+                  }),
+                }),
+          ),
+    );
+  draw(keys);
+
+  const name = h("input", { name: "name", placeholder: tx("Key name"), required: true, maxlength: 100 });
+  const scope = h("select", { name: "scopes" }, Object.entries(SCOPES()).filter(([v]) => !ownerOnly([v])).map(([v, t]) => h("option", { value: v, text: t })));
+  const access = h("input", { name: "access", value: "public", placeholder: tx("e.g. public, users, staff") });
+  const accessField = field(tx("Knowledge the key may read"), access, tx("Comma-separated access tags: public is everyone's knowledge; add your groups for restricted knowledge."));
+  const showAccess = () => (accessField.hidden = scope.value !== "mcp");
+  scope.addEventListener("change", showAccess);
+  showAccess();
+  const msg = h("div");
+  // The secrets of the keys made on this visit, newest first: making another one does not hide them.
+  const created = h("div");
+  const form = h(
+    "form",
+    {
+      style: "margin-top:12px",
+      onsubmit: (e) =>
+        busySubmit(e, async () => {
+          try {
+            const r = await api("POST", "/keys", { name: name.value.trim(), scopes: [scope.value], access: scope.value === "mcp" ? csv(access.value) : ["public"] });
+            msg.replaceChildren();
+            const mcp = scope.value === "mcp";
+            created.prepend(
+              h(
+                "div",
+                {},
+                h("p", { text: tx("Key \"{0}\" created.", r.apiKey?.name ?? name.value.trim()) }),
+                secretBox(r.key, {
+                  title: tx("API key (shown once)"),
+                  text: mcp
+                    ? tx("Copy it now into the MCP settings of your AI tool. Whoever has it can read the knowledge this key may read.")
+                    : tx("Copy it now and keep it somewhere safe, such as a password manager. Whoever has it can change everything in this console."),
+                }),
+              ),
+            );
+            name.value = "";
+            saved();
+            await reload();
+            announce(tx("Key created. Copy it now: it is shown only once."));
+          } catch (err) {
+            msg.replaceChildren(errorNotice(err, form));
+          }
+        }),
+    },
+    h("div", { class: "two" }, field(tx("Name"), name), field(tx("Scope"), scope)),
+    accessField,
+    msg,
+    h("div", { class: "row" }, h("button", { class: "btn", type: "submit", text: tx("Create key") })),
+  );
+  const saved = guardUnsaved(form);
+  return h("div", { class: "card" }, h("h2", { text: tx("API keys") }), h("table", {}, headRow(tx("Name"), tx("Scope"), tx("Last used"), ""), rows), created, form);
+}
+
+/** Erase a visitor's data (right to erasure), with what was found. */
+function eraseCard() {
+  const subject = h("input", { name: "subjectId", required: true, maxlength: 200, placeholder: tx("user:123 or anon:…") });
+  const out = h("div", { "aria-live": "polite" });
+  const form = h(
+    "form",
+    {
+      onsubmit: (e) =>
+        busySubmit(e, async () => {
+          // Erase exactly the visitor named in the question, even if the field changes meanwhile.
+          const who = subject.value.trim();
+          if (!who || !(await confirmAction(tx("Erase every conversation of {0}?", who), tx("Erase")))) return;
+          out.replaceChildren();
+          try {
+            const r = await api("DELETE", `/subjects/${encodeURIComponent(who)}`);
+            const conversations = r.deletedConversations ?? 0;
+            const memories = r.deletedMemories ?? 0;
+            const lines = [];
+            if (conversations) lines.push(plural(conversations, tx("{0} conversation deleted.", conversations), tx("{0} conversations deleted.", conversations)));
+            else lines.push(tx("No conversation matched \"{0}\". Check the ID in Conversations, in the Visitor column (for example user:123 or anon:…).", who));
+            if (memories) lines.push(tx("What the assistants remembered about this visitor was deleted too."));
+            out.replaceChildren(h("div", { class: `notice${conversations || memories ? "" : " warn"} pre`, text: lines.join("\n") }));
+          } catch (err) {
+            out.replaceChildren(errorNotice(err, form));
+          }
+        }),
+    },
+    field(tx("Subject id"), subject, tx("The visitor's ID, as shown in Conversations in the Visitor column.")),
+    out,
+    h("div", { class: "row" }, h("button", { class: "btn danger", type: "submit", text: tx("Erase") })),
+  );
+  return h("div", { class: "card" }, h("h2", { text: tx("Erase a visitor's data") }), form);
+}
+
+/** Rename button of an API key; the name shows at the bottom of the menu while signed in with that key. */
+function renameKey(k, reload) {
+  return h("button", {
+    class: "btn",
+    type: "button",
+    text: tx("Rename"),
+    onclick: () => {
+      const input = h("input", { name: "name", value: k.name, maxlength: 100, required: true });
+      const err = h("div");
+      const form = h(
+        "form",
+        {
+          onsubmit: (e) =>
+            busySubmit(e, async () => {
+              try {
+                const r = await api("PATCH", `/keys/${k.id}`, { name: input.value.trim() });
+                dlg.close();
+                // The key in use: the menu shows its name, so draw the console again.
+                if (me?.type === "api_key" && me.id === k.id) {
+                  me.name = r.name;
+                  render();
+                } else await reload();
+              } catch (error) {
+                err.replaceChildren(errorNotice(error, form));
+              }
+            }),
+        },
+        field(tx("Name"), input, tx("Shown in this list and, while signed in with this key, at the bottom of the menu.")),
+        err,
+        h("div", { class: "row end" }, h("button", { class: "btn primary", type: "submit", text: tx("Save") })),
+      );
+      guardUnsaved(form);
+      const dlg = modal(tx("Rename \"{0}\"", k.name), form);
+      dlg.classList.add("narrow");
+      input.select();
+    },
+  });
+}

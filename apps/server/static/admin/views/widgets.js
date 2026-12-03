@@ -1,12 +1,21 @@
-import { tx } from "../lib/i18n.js";
-import { api, confirmAction, copyButton, errorText, field, h, lines, modal, notice, THEMES } from "../lib/ui.js";
+import { allowed } from "../lib/auth.js";
+import { contrast, currentBrand } from "../lib/brand.js";
+import { LANG, tx } from "../lib/i18n.js";
+import { api, busySubmit, confirmAction, copyButton, errorNotice, field, guardUnsaved, h, headRow, lines, markField, MAX_TOKEN_BUDGET, modal, readOnly, safely, THEMES } from "../lib/ui.js";
 import { route } from "../lib/nav.js";
+import { siteOrigin } from "../lib/addresses.js";
 
 export async function widgets(main) {
-  const [list, assistantsList] = await Promise.all([api("GET", "/widgets"), api("GET", "/assistants")]);
-  const edit = (w) => widgetForm(w, assistantsList, () => route());
+  const canWrite = allowed("config:write");
+  const [list, assistantsList, settings] = await Promise.all([
+    api("GET", "/widgets"),
+    api("GET", "/assistants"),
+    // The budget that applies to widgets without their own; only roles that manage Settings may read it.
+    allowed("security:manage") ? api("GET", "/settings").catch(() => null) : null,
+  ]);
+  const edit = (w) => widgetForm(w, assistantsList, () => route(), settings);
   main.append(
-    h("div", { class: "row", style: "margin-bottom:12px" }, h("button", { class: "btn primary", disabled: !assistantsList.length, onclick: () => edit(null), text: tx("New widget") })),
+    canWrite ? h("div", { class: "row", style: "margin-bottom:12px" }, h("button", { class: "btn primary", disabled: !assistantsList.length, onclick: () => edit(null), text: tx("New widget") })) : "",
     h(
       "div",
       { class: "card" },
@@ -14,7 +23,7 @@ export async function widgets(main) {
         ? h(
             "table",
             {},
-            h("thead", {}, h("tr", {}, [tx("Name"), tx("Assistant"), tx("Allowed websites"), ""].map((t) => h("th", { text: t })))),
+            headRow(tx("Name"), tx("Assistant"), tx("Allowed websites"), ""),
             h(
               "tbody",
               {},
@@ -22,33 +31,40 @@ export async function widgets(main) {
                 h(
                   "tr",
                   {},
-                  h("td", {}, h("strong", { text: w.name }), h("div", { class: "muted small mono", text: w.id })),
-                  h("td", { text: assistantsList.find((a) => a.id === w.assistantId)?.name ?? w.assistantId }),
+                  h("td", {}, h("strong", { dir: "auto", text: w.name }), h("div", { class: "muted small mono", text: w.id })),
+                  h("td", { dir: "auto", text: assistantsList.find((a) => a.id === w.assistantId)?.name ?? w.assistantId }),
                   h("td", { class: "small" }, w.allowedOrigins.length ? w.allowedOrigins.join(", ") : h("span", { class: "badge bad", text: tx("none (blocked everywhere)") })),
                   h(
                     "td",
                     { class: "row" },
-                    h("button", { class: "btn", onclick: () => showSnippet(w), text: tx("Embed") }),
-                    h("a", { class: "btn", href: `/demo?widget=${encodeURIComponent(w.id)}`, target: "_blank", rel: "noopener", text: tx("Try") }),
-                    h("button", { class: "btn", onclick: () => edit(w), text: tx("Edit") }),
-                    h("button", {
-                      class: "btn",
-                      text: tx("Rotate secret"),
-                      onclick: async () => {
-                        if (!(await confirmAction(tx("Rotate the identity secret? User tokens signed with the old secret stop working immediately."), tx("Rotate secret")))) return;
-                        const r = await api("POST", `/widgets/${w.id}/rotate-secret`);
-                        modal(tx("New identity secret"), secretBox(r.identitySecret));
-                      },
-                    }),
-                    h("button", {
-                      class: "btn danger",
-                      text: tx("Delete"),
-                      onclick: async () => {
-                        if (!(await confirmAction(tx("Delete widget \"{0}\"? Its conversations are deleted too.", w.name), tx("Delete")))) return;
-                        await api("DELETE", `/widgets/${w.id}`);
-                        route();
-                      },
-                    }),
+                    h("button", { class: "btn", type: "button", onclick: safely(() => showSnippet(w)), text: tx("Embed") }),
+                    // In the widget's language, else the console's: the test page itself is in English.
+                    h("a", { class: "btn", href: `/demo?widget=${encodeURIComponent(w.id)}&locale=${encodeURIComponent(w.defaultLocale ?? LANG)}`, target: "_blank", rel: "noopener", text: tx("Try") }),
+                    h("button", { class: "btn", type: "button", onclick: () => edit(w), text: canWrite ? tx("Edit") : tx("View") }),
+                    canWrite
+                      ? h("button", {
+                          class: "btn danger",
+                          type: "button",
+                          text: tx("Rotate secret"),
+                          onclick: safely(async () => {
+                            if (!(await confirmAction(tx("Rotate the identity secret? User tokens signed with the old secret stop working immediately."), tx("Rotate secret")))) return;
+                            const r = await api("POST", `/widgets/${w.id}/rotate-secret`);
+                            modal(tx("New identity secret"), secretBox(r.identitySecret));
+                          }),
+                        })
+                      : null,
+                    canWrite
+                      ? h("button", {
+                          class: "btn danger",
+                          type: "button",
+                          text: tx("Delete"),
+                          onclick: safely(async () => {
+                            if (!(await confirmAction(tx("Delete widget \"{0}\"? Its conversations are deleted too.", w.name), tx("Delete")))) return;
+                            await api("DELETE", `/widgets/${w.id}`);
+                            route();
+                          }),
+                        })
+                      : null,
                   ),
                 ),
               ),
@@ -59,15 +75,12 @@ export async function widgets(main) {
   );
 }
 
-export function secretBox(secret) {
-  return h(
-    "div",
-    { class: "secret" },
-    h("strong", { text: tx("Identity secret (shown once)") }),
-    h("p", { class: "small muted", text: tx("Store it in your backend only. It signs the user tokens that tell the assistant who is signed in. Never put it in browser code.") }),
-    h("pre", { text: secret }),
-    copyButton(secret),
-  );
+/**
+ * A secret shown once, with what it is for and a Copy button. By default a widget's identity secret;
+ * other secrets (API keys, webhook signing secrets) pass their own title and text.
+ */
+export function secretBox(secret, { title = tx("Identity secret (shown once)"), text = tx("Store it in your backend only. It signs the user tokens that tell the assistant who is signed in. Never put it in browser code.") } = {}) {
+  return h("div", { class: "secret" }, h("strong", { text: title }), h("p", { class: "small muted", text }), h("pre", { text: secret }), copyButton(secret));
 }
 
 async function showSnippet(w) {
@@ -80,7 +93,12 @@ async function showSnippet(w) {
       h("p", { text: tx("Paste before </body> on any page of an allowed website:") }),
       h("pre", { text: html }),
       copyButton(html),
-      h("p", { class: "small muted", text: tx("Optional attributes: data-locale, data-position, data-preset (default, institutional, minimal, rounded), data-accent-color (a colour, or \"auto\" for the site's brand colour), data-mode, data-z-index, data-offset-x and data-offset-y (distance in px from the side and the bottom), data-storage (local, or session to forget the conversation when the tab is closed), data-nonce (CSP nonce for the widget's styles; default: the script's own), data-icon, data-icon-url, data-launcher-label, data-teaser, data-teaser-delay, data-open, data-launcher=\"false\". An attribute on the page wins over the settings saved here. JavaScript API: window.EmbedAssistant (open, close, toggle, ask, setContext, identify, on).") }),
+      h(
+        "details",
+        { class: "fold box", style: "margin-top:14px" },
+        h("summary", {}, h("strong", { text: tx("For developers") })),
+        h("p", { class: "small muted", text: tx("Optional attributes: data-locale, data-position, data-preset (default, institutional, minimal, rounded), data-accent-color (a color, or \"auto\" for the site's brand color), data-mode, data-z-index, data-offset-x and data-offset-y (distance in px from the side and the bottom), data-storage (local, or session to forget the conversation when the tab is closed), data-nonce (CSP nonce for the widget's styles; default: the script's own), data-icon, data-icon-url, data-launcher-label, data-teaser, data-teaser-delay, data-open, data-launcher=\"false\". An attribute on the page wins over the settings saved here. JavaScript API: window.EmbedAssistant (open, close, toggle, ask, setContext, identify, on).") }),
+      ),
     ),
   );
 }
@@ -90,7 +108,7 @@ const MAX_START_LINKS = 6;
 /** Design presets of the widget (theme.preset). */
 const PRESETS = () => [
   ["default", tx("Default")],
-  ["institutional", tx("Institutional – public administration, Bootstrap Italia look, uses the site's brand colour")],
+  ["institutional", tx("Institutional – public administration, Bootstrap Italia look, uses the site's brand color")],
   ["minimal", tx("Minimal")],
   ["rounded", tx("Rounded")],
 ];
@@ -183,6 +201,8 @@ function linksEditor(initial) {
         "aria-label": tx("Remove link"),
         onclick: () => {
           el.remove();
+          // A removed link is an unsaved change (the row itself is gone, so the list reports it).
+          rows.dispatchEvent(new Event("change", { bubbles: true }));
           sync();
         },
       }),
@@ -207,29 +227,166 @@ function linksEditor(initial) {
       h("div", { class: "row" }, add),
       h("span", { class: "hint", text: tx("Up to 6, e.g. your help center, status page or contact form. Empty rows are ignored.") }),
     ),
-    /** Rows with neither a label nor an address are dropped; half-filled rows reach the API and fail validation there. */
-    value: () => [...rows.children].map((r) => r.linkValue()).filter((l) => l.label || l.url),
+    /**
+     * Rows with neither a label nor an address are dropped; half-filled rows reach the API and fail
+     * validation there. Each kept row's fields are named after their place in the list (theme.links.N.…), so errors land on them.
+     */
+    value: () => {
+      const kept = [...rows.children].filter((r) => {
+        const l = r.linkValue();
+        return l.label || l.url;
+      });
+      kept.forEach((r, i) => r.querySelectorAll("input, select").forEach((el, j) => (el.name = `theme.links.${i}.${["label", "url", "description", "icon"][j]}`)));
+      return kept.map((r) => r.linkValue());
+    },
   };
 }
 
 /** First choice of the layout variants: nothing saved, the style decides. */
 const AS_STYLE = () => ["", tx("As in the style")];
 
-function widgetForm(w, assistantsList, done) {
+/** Built-in icons of the button and the header (WidgetIcon). */
+const BUILT_IN_ICONS = () => [
+  ["chat", tx("Chat bubble")],
+  ["help", tx("Question mark")],
+  ["support", tx("Headset")],
+  ["sparkle", tx("Sparkle")],
+];
+/** Panel backgrounds of the widget (packages/widget/src/styles.ts), light and dark theme. */
+const WIDGET_BG = { light: "#ffffff", dark: "#17181b" };
+/** A picture frame, for an image at an address: the console loads only its own images (CSP). */
+const IMAGE_GLYPH =
+  '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="9" cy="10" r="1.8"/><path d="M4 18l5-5 3 3 3-3 5 5"/></svg>';
+
+// The widget's built-in icons and text colours (built with the widget), loaded once; null when the bundle is missing.
+let lookModule;
+const loadLook = () => (lookModule ??= import("/widget/look.js").catch(() => null));
+
+/** The icon choice of a saved theme: the organization logo, an image at an address, or a built-in icon. */
+const iconChoice = (t) => (t.icon === "brand" ? "brand" : t.iconUrl ? "url" : (t.icon ?? "chat"));
+
+/**
+ * Icon choice, contrast warnings for the accent colour and a preview of the button and the header,
+ * kept in step with the form. `value()` gives the theme's icon and iconUrl to save.
+ */
+function widgetLook(f, t, assistantsList) {
+  const logo = currentBrand().logo;
+  const ratio = (n) => new Intl.NumberFormat(LANG, { maximumFractionDigits: 1 }).format(n);
+  const id = () => `widget-hint-${++hintIds}`;
+  const textWarn = h("p", { class: "notice warn small", id: id() });
+  const darkWarn = h("p", { class: "notice warn small", id: id() });
+  const brandNote = h("p", { id: id() });
+  const urlField = field(tx("Image address"), f.iconUrl, tx("A square image at an https:// address. If it cannot be loaded (for example, the website blocks images from other addresses), the widget shows the built-in icon."));
+  const stage = h("div", { class: "wl", "aria-hidden": "true" });
+  const caption = h("p", { class: "small muted", text: tx("The image at the address is not shown in this preview.") });
+  let look = null;
+
+  function update() {
+    const choice = f.icon.value;
+    const accent = f.accent.value;
+    const preset = f.preset.value;
+    const mode = f.mode.value;
+    // The colours the widget will use: the Institutional style darkens the accent for white text.
+    const used = preset === "institutional" && look ? look.accessibleAccent(accent) : accent;
+    const text = look ? look.contrastText(used) : contrast(used, "#ffffff") >= 4.5 ? "#ffffff" : "#000000";
+
+    // White text on the accent is the same ratio as the accent on the white panel.
+    const onWhite = contrast(accent, WIDGET_BG.light);
+    textWarn.hidden = preset === "institutional" || onWhite >= 4.5;
+    textWarn.textContent = tx("White text on this color has a contrast of only {0}:1; at least 4.5:1 is recommended. The widget stays readable by itself: it writes dark text on buttons in this color and uses a darker shade for links. For white text, choose a darker color.", ratio(onWhite));
+    // Dark theme: text in the accent is made lighter by the widget; outlines and highlights need 3:1 (WCAG non-text contrast).
+    const onDark = contrast(used, WIDGET_BG.dark);
+    darkWarn.hidden = mode === "light" || onDark >= 3;
+    darkWarn.textContent = tx("On the dark theme this color has a contrast of only {0}:1 with the background, so outlines and highlights in this color are hard to see; at least 3:1 is needed. Choose a lighter color, or set the theme to Light.", ratio(onDark));
+    const warned = [textWarn, darkWarn].filter((p) => !p.hidden).map((p) => p.id).join(" ");
+    if (warned) f.accent.setAttribute("aria-describedby", warned);
+    else f.accent.removeAttribute("aria-describedby");
+
+    urlField.hidden = choice !== "url";
+    f.iconUrl.required = choice === "url";
+    caption.hidden = choice !== "url";
+    brandNote.hidden = choice !== "brand";
+    brandNote.className = logo ? "small muted" : "notice warn small";
+    brandNote.textContent = logo
+      ? tx("The logo set in Settings → Console look. This server provides it to the widget, so there is nothing to publish elsewhere. A new logo reaches the widget within a few minutes.")
+      : tx("No logo is set in Settings → Console look yet, so the widget shows the chat bubble. Add a logo there and the widget uses it.");
+    if (choice === "brand") f.icon.setAttribute("aria-describedby", brandNote.id);
+    else f.icon.removeAttribute("aria-describedby");
+
+    // Preview: the header avatar and the floating button, drawn as the widget draws them.
+    const image = (choice === "brand" && logo) || choice === "url";
+    const picture = (size) => {
+      if (choice === "brand" && logo) return h("img", { src: logo, alt: "", width: size, height: size });
+      const span = h("span", { class: "wl-icon" });
+      // Unknown names (and "brand" without a logo) are the chat bubble in the widget too.
+      span.innerHTML = choice === "url" ? IMAGE_GLYPH : (look?.iconSvg(choice, size) ?? "");
+      return span;
+    };
+    const label = look ? look.shortLabel(f.launcherLabel.value) : f.launcherLabel.value.trim();
+    const name = assistantsList.find((a) => a.id === f.assistantId.value)?.name || tx("Assistant");
+    stage.style.cssText = `--wl-accent:${used};--wl-text:${text}`;
+    stage.replaceChildren(
+      h(
+        "div",
+        { class: `wl-head${mode === "dark" ? " dark" : ""}${preset === "institutional" ? " solid" : ""}` },
+        h("span", { class: `wl-avatar${image ? " img" : ""}` }, picture(image ? 28 : 18)),
+        h("span", { class: "wl-name", text: name }),
+      ),
+      h("div", { class: `wl-launcher${label ? " pill" : ""}${f.launcherShape.value === "square" ? " square" : ""}` }, picture(label ? 22 : 30), label ? h("span", { text: label }) : null),
+    );
+  }
+  for (const el of [f.icon, f.preset, f.mode, f.launcherShape, f.assistantId]) el.addEventListener("change", update);
+  for (const el of [f.accent, f.iconUrl, f.launcherLabel]) el.addEventListener("input", update);
+  update();
+  loadLook().then((m) => {
+    look = m;
+    update();
+  });
+
+  return {
+    warnings: [textWarn, darkWarn],
+    box: h(
+      "fieldset",
+      { class: "box" },
+      h("legend", { text: tx("Icon of the button and the header") }),
+      h(
+        "div",
+        { class: "two" },
+        h("div", { class: "wl-col" }, field(tx("Icon"), f.icon), brandNote, urlField),
+        h("div", { class: "wl-col" }, h("p", { class: "small muted", text: tx("Preview") }), stage, caption),
+      ),
+      h("div", { class: "two" }, field(tx("Button text"), f.launcherLabel, tx("Shown next to the icon, e.g. \"Ask us\". Makes the button easier to notice.")), field(tx("Button shape"), f.launcherShape)),
+    ),
+    /** An image at an address keeps the saved built-in icon, shown when the image cannot be loaded. */
+    value: () => {
+      const choice = f.icon.value;
+      if (choice !== "url") return { icon: choice, iconUrl: null };
+      return { icon: t.icon && t.icon !== "brand" ? t.icon : "chat", iconUrl: textOrNull(f.iconUrl) };
+    },
+  };
+}
+
+function widgetForm(w, assistantsList, done, settings = null) {
+  const canWrite = allowed("config:write");
   const t = w?.theme ?? {};
+  // What an empty budget means: the Settings value, else the server's default (null = no limit).
+  const shared = settings ? (settings.dailyTokenBudget ?? settings.serverDefaults?.dailyTokenBudget ?? null) : undefined;
   const f = {
-    name: h("input", { value: w?.name ?? "", required: true }),
+    name: h("input", { value: w?.name ?? "", required: true, maxlength: 100 }),
     assistantId: h("select", {}, assistantsList.map((a) => h("option", { value: a.id, text: a.name }))),
     origins: h("textarea", { value: (w?.allowedOrigins ?? [location.origin]).join("\n"), rows: 3 }),
+    access: choice([["everyone", tx("All visitors")], ["signed-in", tx("Only people signed in to the site")]], w?.access ?? "everyone"),
+    signInUrl: h("input", { type: "url", value: w?.signInUrl ?? "", placeholder: "https://…" }),
+    signInMessage: h("input", { value: w?.signInMessage ?? "", maxlength: 200, placeholder: tx("To use the assistant, sign in to the site.") }),
     preset: choice(PRESETS(), t.preset ?? "default"),
     accent: h("input", { type: "color", value: t.accentColor ?? "#2563eb" }),
     mode: choice(Object.entries(THEMES()), t.mode ?? "auto"),
     position: choice([["bottom-right", tx("Bottom right")], ["bottom-left", tx("Bottom left")]], t.position ?? "bottom-right"),
     radius: h("input", { type: "number", min: 0, max: 24, value: String(t.radius ?? 16) }),
     feedbackStyle: choice([AS_STYLE(), ["icons", tx("Icons")], ["text", tx("Text (\"Was this answer helpful? Yes / No\")")]], t.feedbackStyle ?? ""),
-    messageMeta: choice([AS_STYLE(), ["none", tx("No header")], ["name-time", tx("Name and time")]], t.messageMeta ?? ""),
+    messageMeta: choice([AS_STYLE(), ["none", tx("Time only")], ["name-time", tx("Name and time")]], t.messageMeta ?? ""),
     sections: choice([AS_STYLE(), ["true", tx("Yes")], ["false", tx("No")]], typeof t.sections === "boolean" ? String(t.sections) : ""),
-    icon: choice([["chat", tx("Chat bubble")], ["help", tx("Question mark")], ["support", tx("Headset")], ["sparkle", tx("Sparkle")]], t.icon ?? "chat"),
+    icon: choice([...BUILT_IN_ICONS(), ["brand", tx("Organization logo (from Console look)")], ["url", tx("Image at an address")]], iconChoice(t)),
     launcherShape: choice([AS_STYLE(), ["circle", tx("Round")], ["square", tx("Square")]], t.launcherShape ?? ""),
     iconUrl: h("input", { type: "url", value: t.iconUrl ?? "", placeholder: "https://…/logo.svg" }),
     launcherLabel: h("input", { value: t.launcherLabel ?? "", maxlength: 40, placeholder: tx("none (icon only)") }),
@@ -247,7 +404,14 @@ function widgetForm(w, assistantsList, done) {
     privacyUrl: h("input", { type: "url", value: t.privacyUrl ?? "", placeholder: "https://…" }),
     links: linksEditor(t.links ?? []),
     locale: localeSelect(w?.defaultLocale ?? null),
-    budget: h("input", { type: "number", min: 1, value: w?.dailyTokenBudget ?? "", placeholder: tx("server default") }),
+    budget: h("input", {
+      type: "number",
+      min: 1,
+      max: MAX_TOKEN_BUDGET,
+      step: 1,
+      value: w?.dailyTokenBudget ?? "",
+      placeholder: shared === undefined ? tx("As in Settings") : shared === null ? tx("No daily limit.") : tx("As in Settings: {0}", shared.toLocaleString(LANG)),
+    }),
     feedback: h("input", { type: "checkbox", checked: w ? w.features.feedback : true }),
     sources: h("input", { type: "checkbox", checked: w ? w.features.sources : true }),
     history: h("input", { type: "checkbox", checked: w ? w.features.history : true }),
@@ -257,16 +421,36 @@ function widgetForm(w, assistantsList, done) {
     helpCenter: h("input", { type: "checkbox", checked: w ? w.features.helpCenter : false }),
   };
   f.assistantId.value = w?.assistantId ?? assistantsList[0]?.id;
+  const look = widgetLook(f, t, assistantsList);
+  // The sign-in page and message matter only when the assistant is for signed-in people.
+  const signIn = h(
+    "div",
+    { class: "two" },
+    field(tx("Sign-in page address"), f.signInUrl, tx("Where visitors who are not signed in can sign in. Empty: the message has no button.")),
+    field(tx("Message for visitors who are not signed in"), f.signInMessage, tx("Empty: the built-in text, in the visitor's language.")),
+  );
+  const syncAccess = () => (signIn.hidden = f.access.value !== "signed-in");
+  f.access.addEventListener("change", syncAccess);
+  syncAccess();
+  // Each control is named after its place in the API, so a refused value is marked where it is.
+  const PATHS = { origins: "allowedOrigins", locale: "defaultLocale", budget: "dailyTokenBudget", accent: "theme.accentColor", storage: "features.storage" };
+  const FEATURES = ["feedback", "sources", "history", "voice", "attachments", "helpCenter"];
+  const TOP = ["name", "assistantId", "access", "signInUrl", "signInMessage"];
+  for (const [k, el] of Object.entries(f)) {
+    if (el instanceof HTMLElement) el.name = PATHS[k] ?? (TOP.includes(k) ? k : FEATURES.includes(k) ? `features.${k}` : `theme.${k}`);
+  }
   const msg = h("div");
   const form = h(
     "form",
     {
-      onsubmit: async (e) => {
-        e.preventDefault();
+      onsubmit: (e) => busySubmit(e, async () => {
+        msg.replaceChildren();
+        const origins = allowedSites(f.origins);
+        if (!origins) return;
         const body = {
           name: f.name.value.trim(),
           assistantId: f.assistantId.value,
-          allowedOrigins: lines(f.origins.value).map((o) => (o === "*" ? o : o.replace(/\/+$/, ""))),
+          allowedOrigins: origins,
           // PATCH replaces theme and features as a whole: start from the saved ones, so fields this form
           // does not show are sent back unchanged. An undefined value is left out (the style decides).
           theme: {
@@ -279,9 +463,8 @@ function widgetForm(w, assistantsList, done) {
             feedbackStyle: f.feedbackStyle.value || undefined,
             messageMeta: f.messageMeta.value || undefined,
             sections: f.sections.value ? f.sections.value === "true" : undefined,
-            icon: f.icon.value,
+            ...look.value(),
             launcherShape: f.launcherShape.value || undefined,
-            iconUrl: textOrNull(f.iconUrl),
             launcherLabel: textOrNull(f.launcherLabel),
             teaser: textOrNull(f.teaser),
             teaserDelay: Number(f.teaserDelay.value) || 0,
@@ -299,6 +482,9 @@ function widgetForm(w, assistantsList, done) {
           },
           defaultLocale: f.locale.value || null,
           dailyTokenBudget: f.budget.value ? Number(f.budget.value) : null,
+          access: f.access.value,
+          signInUrl: textOrNull(f.signInUrl),
+          signInMessage: textOrNull(f.signInMessage),
           features: {
             ...w?.features,
             feedback: f.feedback.checked,
@@ -316,33 +502,38 @@ function widgetForm(w, assistantsList, done) {
           done();
           if (!w) modal(tx("Widget created"), h("div", {}, h("p", { text: tx("Embed snippet:") }), h("pre", { text: r.embedSnippet }), copyButton(r.embedSnippet), secretBox(r.identitySecret)));
         } catch (err) {
-          msg.replaceChildren(notice(errorText(err), true));
+          msg.replaceChildren(errorNotice(err, form));
         }
-      },
+      }),
     },
     h("div", { class: "two" }, field(tx("Name"), f.name), field(tx("Assistant"), f.assistantId)),
-    field(tx("Allowed websites"), f.origins, tx("One origin per line, e.g. https://www.example.com. Use * only for testing.")),
+    field(tx("Allowed websites"), f.origins, tx("One website per line, e.g. https://www.example.com (https:// is added when missing); https://*.example.com covers its subdomains. Use * alone only for testing.")),
+    field(
+      tx("Who can use the assistant"),
+      f.access,
+      tx("Only people signed in to the site: the assistant answers only visitors your site has identified (EmbedAssistant.identify); the others see a short message with a button to your sign-in page and cannot ask questions. This limits traffic and model costs. Information meant for the public should normally stay open to all visitors."),
+    ),
+    signIn,
     field(tx("Style"), f.preset, tx("Fonts, shapes and layout of the chat. The settings below apply on top of it; corner radius applies to the Default style only.")),
     h(
       "div",
       { class: "two" },
-      field(tx("Accent color"), f.accent, tx("The Institutional style takes the colour from the site when the site declares one, and uses this one otherwise. The other styles always use this colour, unless the embed code has data-accent-color=\"auto\".")),
+      h(
+        "div",
+        { class: "wl-col" },
+        field(tx("Accent color"), f.accent, tx("The Institutional style takes the color from the site when the site declares one, and uses this one otherwise. The other styles always use this color, unless the embed code has data-accent-color=\"auto\".")),
+        look.warnings,
+      ),
       field(tx("Theme"), f.mode),
     ),
     h("div", { class: "two" }, field(tx("Corner radius"), f.radius), field(tx("Answer rating"), f.feedbackStyle, tx("Used when Feedback buttons is checked below."))),
     h(
       "div",
       { class: "two" },
-      field(tx("Message header"), f.messageMeta, tx("Who wrote each message and when, shown above it.")),
+      field(tx("Line under messages"), f.messageMeta, tx("The line under the visitor's messages. Answers and replies always show who wrote them.")),
       field(tx("Start screen headings"), f.sections, tx("Headings over the suggested questions and over the links.")),
     ),
-    h("div", { class: "two" }, field(tx("Icon"), f.icon), field(tx("Button text"), f.launcherLabel, tx("Shown next to the icon, e.g. \"Ask us\". Makes the button easier to notice."))),
-    h(
-      "div",
-      { class: "two" },
-      field(tx("Button shape"), f.launcherShape),
-      field(tx("Your own icon (optional)"), f.iconUrl, tx("A square image at an https:// address, such as your logo. Replaces the built-in icon.")),
-    ),
+    look.box,
     h("div", { class: "two" }, field(tx("Hint message"), f.teaser, tx("Appears next to the button once per visit, e.g. \"Questions about your bill? Ask me.\" Closing it or opening the chat hides it.")), field(tx("Show hint after (seconds)"), f.teaserDelay)),
     h(
       "fieldset",
@@ -361,7 +552,7 @@ function widgetForm(w, assistantsList, done) {
       "fieldset",
       { class: "box" },
       h("legend", { text: tx("Start screen and header") }),
-      field(tx("Subtitle"), f.subtitle, tx("A line under the chat title, e.g. the name of your organisation.")),
+      field(tx("Subtitle"), f.subtitle, tx("A line under the chat title, e.g. the name of your organization.")),
       field(tx("Introduction"), f.intro, tx("A paragraph under the greeting, e.g. what the assistant can help with.")),
       h("div", { class: "two" }, field(tx("Heading of the suggested questions"), f.suggestionsTitle), field(tx("Heading of the links"), f.linksTitle)),
       rowHint(tx("Shown only with start screen headings (Institutional style, or Start screen headings: Yes). Empty: the built-in heading, in the visitor's language."), f.suggestionsTitle, f.linksTitle),
@@ -369,14 +560,42 @@ function widgetForm(w, assistantsList, done) {
       field(tx("Privacy notice (optional)"), f.privacyUrl, tx("The address of your privacy notice. The chat links it at the bottom as \"Privacy notice\".")),
     ),
     f.links.el,
-    h("div", { class: "two" }, field(tx("Default UI language"), f.locale), field(tx("Daily token budget"), f.budget)),
+    h(
+      "div",
+      { class: "two" },
+      field(tx("Default UI language"), f.locale),
+      field(
+        tx("Daily token budget"),
+        f.budget,
+        tx("Tokens this widget may use per day, counted for this widget only. Empty: the budget in Settings. When it runs out, the widget answers only with quotes and links from your knowledge until midnight UTC."),
+      ),
+    ),
     h("div", { class: "row" }, h("label", { class: "check" }, f.feedback, tx("Feedback buttons")), h("label", { class: "check" }, f.sources, tx("Show sources")), h("label", { class: "check" }, f.history, tx("Conversation history"))),
     field(tx("Where the conversation is kept"), f.storage, tx("Only in the open tab: the conversation is forgotten when the visitor closes the tab, so on shared computers, as in libraries and at public counters, the next person does not see it.")),
     checkWithHint(f.voice, tx("Voice input"), tx("Voice input uses the browser's speech recognition; Chrome and Edge send the audio to their vendor's speech service, Safari may process it on the device.")),
-    checkWithHint(f.attachments, tx("Attachments"), tx("Visitors can attach files (PDF, Word, text) and screenshots. Files work with any language model; images need a model that can see them (see Models).")),
+    checkWithHint(f.attachments, tx("Attachments"), tx("Visitors can attach files (PDF, Word, text) and screenshots. Files work with any language model; images need a model that can see them (see AI models).")),
     checkWithHint(f.helpCenter, tx("Help center tabs"), tx("Home, Messages and Help tabs at the bottom of the panel. Help lists the knowledge as articles visitors can browse, search and read.")),
     msg,
-    h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit", text: w ? tx("Save") : tx("Create") })),
+    canWrite ? h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit", text: w ? tx("Save") : tx("Create") })) : null,
   );
-  const dlg = modal(w ? tx("Edit {0}", w.name) : tx("New widget"), form, { wide: true });
+  // Read-only roles see the settings without being able to change them.
+  if (canWrite) guardUnsaved(form);
+  else readOnly(form);
+  const dlg = modal(w ? (canWrite ? tx("Edit {0}", w.name) : w.name) : tx("New widget"), form, { wide: true });
+}
+
+/**
+ * The allowed websites of the field, one per line, as origins (lib/addresses.js; the field shows what
+ * is saved). null, with the line marked, when one is listed twice.
+ */
+function allowedSites(input) {
+  const origins = lines(input.value).map(siteOrigin);
+  input.value = origins.join("\n");
+  const twice = origins.find((o, i) => origins.indexOf(o) !== i);
+  if (twice) {
+    markField(input, tx("{0} is listed twice: keep it once.", twice));
+    input.focus();
+    return null;
+  }
+  return origins;
 }

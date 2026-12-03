@@ -1,5 +1,6 @@
 import type { ClientToolDef } from "@embed-assistant/protocol";
 import { callAction, type ActionCaller, type ActionRow } from "../actions/actions.js";
+import { piiPlaceholderIn } from "../lib/pii.js";
 import type { ToolDef } from "../models/types.js";
 
 /** Result content handed back to the model. */
@@ -17,6 +18,25 @@ export interface RunTool {
   confirm: boolean;
   /** Server-side implementation (absent for client tools). */
   run?: (input: Record<string, unknown>, signal: AbortSignal) => Promise<ToolOutput>;
+}
+
+/**
+ * An action, MCP or page tool called with a masked detail ([email], [phone]...) in its arguments:
+ * the real value is not known here, so the call must not run. The result tells the model why.
+ * Only when text given to the model may hold placeholders (`placeholders`: masking ran, or text
+ * masked earlier is in the conversation); otherwise such text is ordinary data.
+ */
+export function maskedArgumentRefusal(tool: Pick<RunTool, "kind">, input: Record<string, unknown>, placeholders: boolean): ToolOutput | null {
+  if (!placeholders || tool.kind === "builtin") return null;
+  const placeholder = piiPlaceholderIn(input ?? {});
+  if (!placeholder) return null;
+  return {
+    content:
+      `Not done: the arguments contain ${placeholder}, a placeholder for a personal detail that was hidden for privacy, so its real value is not known here. ` +
+      "Do not call a tool with it again, and do not ask the user to type the detail in this chat. Tell the user that, for privacy, this cannot be " +
+      "completed from the chat, and point them to the official form or contact channel for it (from the sources, when they name one).",
+    isError: true,
+  };
 }
 
 export const SEARCH_TOOL = "search_knowledge";
@@ -39,8 +59,8 @@ export const searchToolDef: ToolDef = {
 export const handoffToolDef: ToolDef = {
   name: HANDOFF_TOOL,
   description:
-    "Hand the conversation over to a human from the team. Use it when the user explicitly asks for a person, " +
-    "or when you cannot solve their problem with the available information and tools and a person could. " +
+    "Hand the conversation over to a human from the team. Use it right away when the user explicitly asks for a person. " +
+    "When they ask for an office, or you cannot solve their problem and a person could, offer it first and use it only if they accept. " +
     "The team receives the transcript. Afterwards, tell the user briefly that the team has been notified.",
   parameters: {
     type: "object",

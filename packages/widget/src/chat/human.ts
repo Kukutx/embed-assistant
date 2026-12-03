@@ -3,18 +3,43 @@
  * answer, and sending them the visitor's messages. No DOM.
  */
 import type { Conversation, ConversationEvent } from "@embed-assistant/protocol";
-import { ApiError } from "../client.js";
+import { ApiError, needsSignIn, notTheirs } from "../client.js";
 import { errorText } from "../format.js";
 import { plainText } from "../markdown.js";
 import type { ChatController, ChatDeps } from "./controller.js";
 import { fromMessage, localMessage } from "./model.js";
 
+/** After this long without a person, a line says the visitor can keep asking the assistant meanwhile. */
+const HANDOFF_WAIT_MS = 120_000;
+
+/** An open request kept this long after its last activity (the request, a message, a change) is forgotten; page views do not count. */
+export const HANDOFF_NOTE_MAX_MS = 24 * 3600_000;
+
+/**
+ * An open request for a person, kept in the browser for the next pages: the loader then starts the chat
+ * UI, which follows the conversation for the unread badge. `e`: the last event seen; `u`: unread replies;
+ * `w`: the long-wait line was shown; `t`: the last activity (ms), not updated by this bookkeeping.
+ */
+export interface HandoffNote {
+  c: string;
+  e?: string;
+  u?: number;
+  w?: 1;
+  t?: number;
+}
+
 export class Human {
   /** `human` while a person on the team handles the conversation. */
   mode: "assistant" | "human" = "assistant";
   agentName: string | null = null;
-  /** The visitor asked for a person and nobody has joined yet. */
-  pending = false;
+  private waiting = false;
+  /** How the latest request ended, as last seen (so a repeated update adds no second notice). */
+  private lastEnded: Conversation["handoffEnded"] = null;
+  /** When the wait started (ms). */
+  private since = 0;
+  private waitTimer = 0;
+  /** The long-wait line was shown for this request. */
+  private longShown = false;
   private following: { id: string; abort: AbortController } | null = null;
 
   constructor(
@@ -22,13 +47,40 @@ export class Human {
     private readonly d: ChatDeps,
   ) {}
 
+  /** A person was asked for and nobody has joined yet (also after a hand back: the request stays in the queue). */
+  get pending(): boolean {
+    return this.waiting;
+  }
+
+  /** A new request for a person, by the visitor or the assistant. */
+  asked() {
+    if (this.mode === "human") return;
+    this.waiting = true;
+    this.lastEnded = null;
+    this.since = Date.now();
+    this.longShown = false;
+    const id = this.chat.conversationId;
+    const n = this.note();
+    if (id) this.saveNote({ ...(n?.c === id ? n : {}), c: id, w: undefined });
+    this.sync();
+  }
+
   /** Listen for a person joining and their replies (after a handoff). */
   follow(id: string) {
     if (this.following?.id === id) return;
     this.following?.abort.abort();
     const abort = new AbortController();
     this.following = { id, abort };
-    void this.d.client.followConversation(id, (e) => this.onEvent(id, e), abort.signal);
+    this.d.client
+      .followConversation(id, (e) => this.onEvent(id, e), abort.signal, null, (e) => this.note()?.c === id && this.keep({ e }))
+      .catch((err: unknown) => {
+        if (this.following?.abort !== abort) return;
+        this.following = null;
+        // The server says it is gone or not this visitor's: nothing to follow on the next pages either.
+        if (notTheirs(err) && this.note()?.c === id) this.clearNote();
+        // The assistant is now for signed-in users only: the sign-in screen instead of retrying.
+        if (needsSignIn(err)) this.d.view.signIn();
+      });
   }
 
   unfollow() {
@@ -39,8 +91,12 @@ export class Human {
   private onEvent(id: string, e: ConversationEvent) {
     const { chat } = this;
     if (id !== chat.conversationId) return;
+    // A message or a change: the open request is active (kept for another day).
+    if (this.note()?.c === id) this.keep({}, true);
     if (e.type === "conversation.updated") {
-      this.setMode(e.data.conversation.mode ?? "assistant", e.data.conversation.agentName ?? null, true);
+      const conv = e.data.conversation;
+      // Its notice is kept once per event, also when two tabs follow the conversation.
+      this.setMode(conv.mode ?? "assistant", conv.agentName ?? null, true, conv.handoffEnded, `e${e.id}`);
       return;
     }
     const m = e.data.message;
@@ -55,29 +111,56 @@ export class Human {
     if (m.role === "assistant") {
       this.d.view.announce(m.author ? `${m.author.name}: ${plainText(m.content)}` : plainText(m.content));
       chat.emitMessage({ conversationId: id, messageId: m.id, content: m.content, citations: m.citations, ...(m.author ? { author: m.author } : {}) });
+      if (m.author) this.d.view.unread();
     }
   }
 
-  setMode(mode: "assistant" | "human", agentName: string | null, notify: boolean) {
-    const changed = mode !== this.mode || (mode === "human" && agentName !== this.agentName);
-    // A person joined, or handed the conversation back: no longer waiting either way.
-    if (mode === "human" || (this.mode === "human" && mode === "assistant")) this.pending = false;
+  /**
+   * Who answers now; `ended`: how the request for a person ended, if it did (closed, or handed back).
+   * `notify` adds a notice when this changes something for the visitor; `key`: the event it comes from.
+   */
+  setMode(mode: "assistant" | "human", agentName: string | null, notify: boolean, ended: Conversation["handoffEnded"] = null, key?: string) {
+    const joined = mode === "human" && (mode !== this.mode || agentName !== this.agentName);
+    // Back to the assistant: a person handed it back, or the request ended while the visitor was waiting.
+    const back = mode === "assistant" && (this.mode === "human" || (this.waiting && !!ended && ended !== this.lastEnded));
+    if (mode === "human") this.lastEnded = null;
+    else if (ended) this.lastEnded = ended;
+    // Handed back ("released"): the request stays in the queue, a person can still reply. Else no longer waiting.
+    if (mode === "human" || back) this.waiting = back && ended === "released";
     this.mode = mode;
     this.agentName = agentName;
+    this.sync();
     this.d.view.modeChanged();
-    if (changed && notify) {
+    if ((joined || back) && notify) {
       const t = this.d.env.t;
-      const text = mode === "human" ? t.agentJoined.replace("{name}", agentName ?? "") : t.backToAssistant;
-      this.chat.append(localMessage("notice", text));
+      const text = joined
+        ? t.agentJoined.replace("{name}", agentName ?? "")
+        : ended === "resolved"
+          ? t.handoffClosed
+          : ended === "released"
+            ? t.handoffReleased
+            : t.backToAssistant;
+      this.chat.append(localMessage("notice", text), key);
       this.d.view.announce(text);
     }
   }
 
-  /** A loaded conversation: its mode, and whether a person was asked for and has not written yet. */
+  /** A loaded conversation: its mode, and whether a person was asked for and has not joined yet. */
   resume(id: string, conv: Conversation) {
-    this.setMode(conv.mode ?? "assistant", conv.agentName ?? null, false);
-    // Asked for a person, and nobody has written yet: still waiting.
-    this.pending = !!conv.handoffRequestedAt && conv.mode !== "human" && !this.chat.messages.some((m) => m.author);
+    const ended = conv.handoffEnded;
+    this.mode = conv.mode ?? "assistant";
+    this.agentName = conv.agentName ?? null;
+    this.lastEnded = ended ?? null;
+    // Servers before 1.0.42 do not say how a request ended: still waiting while nobody has written.
+    this.waiting =
+      !!conv.handoffRequestedAt &&
+      this.mode !== "human" &&
+      (ended === undefined ? !this.chat.messages.some((m) => m.author) : ended !== "resolved");
+    this.since = Date.parse(conv.handoffRequestedAt ?? "") || Date.now();
+    const n = this.note();
+    this.longShown = n?.c === id && !!n.w;
+    this.sync();
+    this.d.view.modeChanged();
     this.d.view.syncHandoff();
     if (conv.handoffRequestedAt || conv.mode === "human") this.follow(id);
   }
@@ -85,8 +168,60 @@ export class Human {
   /** A new conversation: the assistant answers, nobody asked for. */
   reset() {
     this.unfollow();
-    this.pending = false;
+    this.waiting = false;
+    this.lastEnded = null;
     this.setMode("assistant", null, false);
+  }
+
+  // ---------------------------------------------------------------- the open request, kept in the browser
+  /** The open request kept in the browser (any conversation of this widget); one idle too long is forgotten. */
+  note(): HandoffNote | null {
+    let n: HandoffNote | null = null;
+    try {
+      n = JSON.parse(this.d.client.get("handoff") ?? "null") as HandoffNote | null;
+    } catch {
+      /* unreadable: forgotten below */
+    }
+    if (n && typeof n.c === "string" && Date.now() - (n.t ?? 0) < HANDOFF_NOTE_MAX_MS) return n;
+    if (this.d.client.get("handoff") !== null) this.clearNote();
+    return null;
+  }
+
+  /** Updates the kept request, if any; `active`: a message or a change (not bookkeeping), so it is kept longer. */
+  keep(patch: Partial<HandoffNote>, active = false) {
+    const n = this.note();
+    if (n) this.saveNote({ ...n, ...patch }, active);
+  }
+
+  clearNote() {
+    this.saveNote(null);
+  }
+
+  private saveNote(n: HandoffNote | null, active = true) {
+    this.d.client.set("handoff", n ? JSON.stringify({ ...n, t: active || !n.t ? Date.now() : n.t }) : null);
+  }
+
+  /** Keeps the request for the next pages while it is open, and plans the long-wait line. */
+  private sync() {
+    const id = this.chat.conversationId;
+    const n = this.note();
+    if (id && (this.waiting || this.mode === "human")) {
+      if (n?.c !== id) this.saveNote({ c: id });
+    } else if (n) this.clearNote();
+    clearTimeout(this.waitTimer);
+    if (this.waiting && this.mode !== "human" && this.lastEnded !== "released" && !this.longShown) {
+      this.waitTimer = setTimeout(() => this.waitedLong(), Math.max(0, this.since + HANDOFF_WAIT_MS - Date.now()));
+    }
+  }
+
+  /** Nobody joined for a while: the visitor can keep asking the assistant; a reply will appear here. */
+  private waitedLong() {
+    if (!this.waiting || this.mode === "human" || !this.chat.conversationId || this.longShown) return;
+    this.longShown = true;
+    // Shown already for this request, e.g. in another tab.
+    if (this.note()?.w) return;
+    this.keep({ w: 1 });
+    this.chat.append(localMessage("notice", this.d.env.t.handoffWaitLong));
   }
 
   /** In human mode messages go to the person; no AI answer is generated. */
@@ -107,6 +242,10 @@ export class Human {
       }
     } catch (err) {
       chat.remove(user);
+      if (needsSignIn(err)) {
+        view.putBack(content);
+        return view.signIn();
+      }
       if (err instanceof ApiError && err.status === 409) {
         // The person handed the conversation back in the meantime.
         this.setMode("assistant", null, true);
@@ -131,7 +270,7 @@ export class Human {
     chat.append(localMessage("notice", "", { handoff: { message: r.message, url: r.url } }));
     view.announce(r.message);
     ctx.emit("handoff", { conversationId, trigger: "visitor", message: r.message, url: r.url });
-    if (this.mode !== "human") this.pending = true;
+    this.asked();
     this.follow(conversationId);
   }
 }

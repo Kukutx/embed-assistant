@@ -174,7 +174,10 @@ export function setStyle(root: ShadowRoot, name: string, css: string, first = fa
   else root.appendChild(style);
 }
 
-/** Colour around the focus ring (--ea-focus-halo): white or near-black, whichever stands out from the ring. */
+/**
+ * Colour around the focus ring (--ea-focus-halo): white or near-black, whichever stands out from the ring.
+ * Here the ring is the preset's focus colour or the accent; the full theme (theme.ts) redoes it for the chat UI's ring.
+ */
 export function focusHalo(state: ThemeState, dark: boolean): string {
   const base = PRESET_BASE[state.preset];
   return contrastText(toHex((dark && base.dark?.["--ea-focus"]) || base.tokens?.["--ea-focus"]) ?? state.accent);

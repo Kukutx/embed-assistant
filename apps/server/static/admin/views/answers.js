@@ -1,9 +1,15 @@
 // ------------------------------------------------------------------ verified answers
 import { allowed } from "../lib/auth.js";
-import { tx } from "../lib/i18n.js";
-import { api, confirmAction, errorText, field, fmtDate, h, modal, notice, showError } from "../lib/ui.js";
+import { LANG, plural, tx } from "../lib/i18n.js";
+import { api, busy, busySubmit, confirmAction, errorNotice, errorText, field, fmtDate, fmtNumber, guardUnsaved, h, headRow, modal, notice, present, safely, showError } from "../lib/ui.js";
 import { route } from "../lib/nav.js";
 import { saveFile } from "./evals.js";
+
+/** The server's limits for one verified answer. */
+const MAX_QUESTION = 2000;
+const MAX_ANSWER = 20000;
+/** Rows sent per import request (the API takes up to 1000). */
+const IMPORT_BATCH = 1000;
 
 const firstLine = (text) => text.split("\n")[0].trim();
 /** One question line as the server stores it (a leading "#" would make it a heading), and the key two wordings match on. */
@@ -16,14 +22,16 @@ export const withoutCitations = (text) => text.replace(/ ?\[\d{1,2}\]/g, "").tri
 export async function answersDialog(s) {
   const body = h("div", {}, h("p", { class: "muted", text: tx("Loading…") }));
   const dlg = modal(tx("{0} · verified answers", s.name), body, { wide: true });
+  // Read-only roles see the answers and can export them, nothing more.
+  const write = allowed("knowledge:write");
   dlg.addEventListener("close", () => route());
   let items = [];
   let editing = null;
   // Counts the drafts opened in the editor, so a save that ends late only touches the draft it saved.
   let session = 0;
   const f = {
-    question: h("textarea", { required: true, rows: 2, maxlength: 2000, placeholder: tx("How do I reset my password?") }),
-    answer: h("textarea", { required: true, rows: 6, maxlength: 20000, placeholder: tx("The answer, as the assistant should give it. Markdown is fine.") }),
+    question: h("textarea", { name: "question", required: true, rows: 2, maxlength: MAX_QUESTION, dir: "auto", placeholder: tx("How do I reset my password?") }),
+    answer: h("textarea", { name: "answer", required: true, rows: 6, maxlength: MAX_ANSWER, dir: "auto", placeholder: tx("The answer, as the assistant should give it. Markdown is fine.") }),
   };
   const msg = h("div");
   const save = h("button", { class: "btn primary", type: "submit", text: tx("Save answer") });
@@ -37,6 +45,7 @@ export async function answersDialog(s) {
     formTitle.textContent = a ? tx("Edit answer") : tx("Add an answer");
     cancel.hidden = !a;
     msg.replaceChildren();
+    clean();
     if (a) f.question.focus();
   };
   const filter = h("input", { type: "search", placeholder: tx("Filter"), "aria-label": tx("Filter"), oninput: () => draw() });
@@ -45,7 +54,7 @@ export async function answersDialog(s) {
   const draw = () => {
     const q = filter.value.trim().toLowerCase();
     const shown = items.filter((a) => !q || `${a.question}\n${a.answer}`.toLowerCase().includes(q));
-    count.textContent = tx("{0} answers", items.length);
+    count.textContent = plural(items.length, tx("{0} answer", items.length), tx("{0} answers", items.length));
     tbody.replaceChildren(
       ...shown.map((a) => {
         const [main, ...more] = a.question.split("\n");
@@ -54,31 +63,32 @@ export async function answersDialog(s) {
           {},
           h(
             "td",
-            {},
-            h("strong", { text: main }),
-            more.length ? h("div", { class: "small muted", text: tx("Also asked as: {0}", more.join(" · ")) }) : null,
-            h("div", { class: "small clamp", text: a.answer }),
+            { "data-label": tx("Question and answer") },
+            h("strong", { class: "clamp", dir: "auto", title: main, text: main }),
+            more.length ? h("div", { class: "small muted", dir: "auto", text: tx("Also asked as: {0}", more.join(" · ")) }) : null,
+            h("div", { class: "small clamp", dir: "auto", title: a.answer.slice(0, 1000), text: a.answer }),
           ),
-          h("td", { class: "small muted", text: `${fmtDate(a.updatedAt)}${a.updatedBy ? ` · ${a.updatedBy}` : ""}` }),
+          h("td", { class: "small muted", "data-label": tx("Updated"), text: `${fmtDate(a.updatedAt)}${a.updatedBy ? ` · ${a.updatedBy}` : ""}` }),
           h(
             "td",
             { class: "row" },
-            h("button", { class: "btn", type: "button", text: tx("Edit"), onclick: () => edit(a) }),
-            h("button", {
+            write ? h("button", { class: "btn", type: "button", text: tx("Edit"), onclick: () => edit(a) }) : null,
+            write ? h("button", {
               class: "btn danger",
               type: "button",
               text: tx("Delete"),
-              onclick: async () => {
-                if (!(await confirmAction(tx("Delete the answer to \"{0}\"?", main), tx("Delete")))) return;
-                try {
-                  await api("DELETE", `/sources/${s.id}/answers/${a.id}`);
-                  if (editing?.id === a.id) edit(null);
-                  await load();
-                } catch (err) {
-                  showError(errorText(err));
-                }
-              },
-            }),
+              onclick: (e) =>
+                busy(e.currentTarget, async () => {
+                  if (!(await confirmAction(tx("Delete the answer to \"{0}\"?", main), tx("Delete")))) return;
+                  try {
+                    await api("DELETE", `/sources/${s.id}/answers/${a.id}`);
+                    if (editing?.id === a.id) edit(null);
+                    await load();
+                  } catch (err) {
+                    showError(errorText(err));
+                  }
+                }),
+            }) : null,
           ),
         );
       }),
@@ -91,59 +101,85 @@ export async function answersDialog(s) {
   };
   const fileInput = h("input", { type: "file", accept: ".csv,.tsv,.txt,text/csv", hidden: true });
   const csvHint = h("p", { id: `csv-hint-${s.id}`, class: "muted small", style: "margin:0 0 8px", text: tx("Two columns: question and answer. More ways to ask a question go on extra lines of its cell. A row with a question that already exists replaces its answer.") });
-  const importOut = h("div");
-  fileInput.addEventListener("change", async () => {
+  const importOut = h("div", { "aria-live": "polite" });
+  const importButton = h("button", { class: "btn", type: "button", text: tx("Import CSV"), "aria-describedby": csvHint.id, onclick: () => fileInput.click() });
+  fileInput.addEventListener("change", () => {
     const file = fileInput.files[0];
     fileInput.value = "";
-    if (!file) return;
+    if (file) busy(importButton, () => importFile(file));
+  });
+  /** Reads the file, sends the good rows and lists the rows left out, with their place in the file. */
+  const importFile = async (file) => {
+    let rows;
+    try {
+      rows = answerRows(parseDelimited(await readTextFile(file)));
+    } catch (err) {
+      importOut.replaceChildren(notice(err.message, true));
+      return;
+    }
+    const { ok, skipped } = rows;
+    if (!ok.length) {
+      importOut.replaceChildren(...present(notice(tx("No rows with a question and an answer were found."), true), skippedList(skipped)));
+      return;
+    }
+    importOut.replaceChildren(notice(plural(ok.length, tx("Importing {0} answer…", fmtNumber(ok.length)), tx("Importing {0} answers…", fmtNumber(ok.length)))));
+    const total = { created: 0, updated: 0, unchanged: 0 };
+    const refused = [];
+    let serverSkipped = 0;
     let saved = 0;
     try {
-      const pairs = answerRows(parseDelimited(await file.text()));
-      if (!pairs.length) throw new Error(tx("No rows with a question and an answer were found."));
-      importOut.replaceChildren(notice(tx("Importing {0} answers…", pairs.length)));
-      const total = { created: 0, updated: 0, unchanged: 0 };
-      for (let i = 0; i < pairs.length; i += 1000) {
-        const r = await api("POST", `/sources/${s.id}/answers/import`, { items: pairs.slice(i, i + 1000) });
-        for (const k of Object.keys(total)) total[k] += r[k];
-        saved = i + 1000;
+      for (let i = 0; i < ok.length; i += IMPORT_BATCH) {
+        const batch = ok.slice(i, i + IMPORT_BATCH);
+        const r = await api("POST", `/sources/${s.id}/answers/import`, { items: batch.map(({ question, answer, line }) => ({ question, answer, line })) }).catch((err) => {
+          throw rowsError(err, batch);
+        });
+        for (const k of Object.keys(total)) total[k] += r[k] ?? 0;
+        // Rows the server left out, by their place in the batch.
+        const problems = r.errors ?? [];
+        for (const p of problems) refused.push({ ...(batch[p.index] ?? { row: null, line: p.line ?? null }), why: ROW_PROBLEMS[p.code]?.() ?? p.message ?? "" });
+        serverSkipped += Math.max(0, (r.skipped ?? 0) - problems.length);
+        saved = i + batch.length;
       }
-      importOut.replaceChildren(notice(tx("Imported: {0} new, {1} updated, {2} unchanged.", total.created, total.updated, total.unchanged)));
-      await load();
     } catch (err) {
-      // Batches before the failed one are saved: say so, and show them.
-      importOut.replaceChildren(notice(saved ? `${errorText(err)} ${tx("The first {0} rows were saved before the error.", saved)}` : errorText(err), true));
+      // Each request is saved whole or not at all: say how many rows the requests before the failed one saved.
+      const savedText = saved ? ` ${plural(saved, tx("The first row was saved before the error."), tx("The first {0} rows were saved before the error.", fmtNumber(saved)))}` : "";
+      const text =
+        err.code === "file_binary"
+          ? NOT_TEXT()
+          : err.rows
+            ? saved
+              ? tx("The import stopped at rows that are not valid.")
+              : tx("Nothing was imported: some rows are not valid. Correct them and import the file again.")
+            : errorText(err);
+      importOut.replaceChildren(...present(notice(`${text}${savedText}`, true), skippedList([...(err.rows ?? []), ...skipped])));
       await load().catch(() => {});
+      return;
     }
-  });
+    const left = [...refused, ...skipped].sort((a, b) => (a.row ?? Infinity) - (b.row ?? Infinity));
+    const leftOut = left.length + serverSkipped;
+    // Only the counts that are not zero (the new answers always, so the sentence is never empty).
+    const parts = [
+      [true, plural(total.created, tx("{0} new answer", fmtNumber(total.created)), tx("{0} new answers", fmtNumber(total.created)))],
+      [total.updated, plural(total.updated, tx("{0} answer updated", fmtNumber(total.updated)), tx("{0} answers updated", fmtNumber(total.updated)))],
+      [total.unchanged, plural(total.unchanged, tx("{0} answer unchanged", fmtNumber(total.unchanged)), tx("{0} answers unchanged", fmtNumber(total.unchanged)))],
+      [leftOut, plural(leftOut, tx("{0} row skipped", fmtNumber(leftOut)), tx("{0} rows skipped", fmtNumber(leftOut)))],
+    ]
+      .filter(([shown]) => shown)
+      .map(([, text]) => text);
+    importOut.replaceChildren(...present(notice(tx("Import finished: {0}.", new Intl.ListFormat(LANG, { type: "conjunction" }).format(parts))), skippedList(left)));
+    await load().catch((err) => importOut.append(notice(errorText(err), true)));
+  };
   const exportCsv = () =>
     saveFile(
       `${s.name.replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "") || "answers"}.csv`,
-      // The byte order mark makes spreadsheet apps read the file as UTF-8.
-      `\uFEFF${toCsv([["question", "answer"], ...items.map((a) => [a.question, a.answer])])}`,
-      "text/csv",
+      csvFile([[tx("question"), tx("answer")], ...items.map((a) => [a.question, a.answer])]),
+      "text/csv;charset=utf-8",
     );
-  body.replaceChildren(
-    h("p", { class: "muted small", text: tx("Questions with the answer your team checked. When a visitor's question matches one of them, assistants that read this source answer from it and follow it over other sources. Add other ways people ask as extra lines of the question; with an embedding model, differently worded questions match too.") }),
-    h(
-      "div",
-      { class: "row", style: "margin-bottom:8px" },
-      filter,
-      count,
-      h("span", { style: "flex:1" }),
-      fileInput,
-      h("button", { class: "btn", type: "button", text: tx("Import CSV"), "aria-describedby": csvHint.id, onclick: () => fileInput.click() }),
-      h("button", { class: "btn", type: "button", text: tx("Export CSV"), onclick: exportCsv }),
-    ),
-    csvHint,
-    importOut,
-    h("table", {}, h("thead", {}, h("tr", {}, [tx("Question and answer"), tx("Updated"), ""].map((t) => h("th", { text: t })))), tbody),
-    formTitle,
-    h(
-      "form",
-      {
-        onsubmit: async (e) => {
-          e.preventDefault();
-          save.disabled = true;
+  const editor = !write ? null : h(
+    "form",
+    {
+      onsubmit: (e) =>
+        busySubmit(e, async () => {
           const target = editing;
           const opened = session;
           const sent = { question: f.question.value, answer: f.answer.value };
@@ -160,17 +196,34 @@ export async function answersDialog(s) {
             await load();
             msg.replaceChildren(notice(tx("Saved.")));
           } catch (err) {
-            msg.replaceChildren(notice(errorText(err), true));
-          } finally {
-            save.disabled = false;
+            msg.replaceChildren(errorNotice(err, editor));
           }
-        },
-      },
-      field(tx("Question"), f.question, tx("One question per line: the first is shown, the others are more ways visitors ask it.")),
-      field(tx("Answer"), f.answer),
-      msg,
-      h("div", { class: "row" }, save, cancel),
+        }),
+    },
+    field(tx("Question"), f.question, tx("One question per line: the first is shown, the others are more ways visitors ask it.")),
+    field(tx("Answer"), f.answer),
+    msg,
+    h("div", { class: "row" }, save, cancel),
+  );
+  // Closing the dialog with an answer typed but not saved asks first.
+  const clean = editor ? guardUnsaved(editor) : () => {};
+  body.replaceChildren(
+    h("p", { class: "muted small", text: tx("Questions with the answer your team checked. When a visitor's question matches one of them, assistants that read this source answer from it and follow it over other sources. Add other ways people ask as extra lines of the question; with an embedding model, differently worded questions match too.") }),
+    h(
+      "div",
+      { class: "row toolbar", style: "margin-bottom:8px" },
+      filter,
+      count,
+      h("span", { style: "flex:1" }),
+      write ? fileInput : null,
+      write ? importButton : null,
+      h("button", { class: "btn", type: "button", text: tx("Export CSV"), onclick: exportCsv }),
     ),
+    write ? csvHint : null,
+    importOut,
+    h("table", { class: "stacked" }, headRow([tx("Question and answer"), tx("Updated"), ""]), tbody),
+    write ? formTitle : null,
+    editor,
   );
   await load().catch((err) => body.replaceChildren(notice(errorText(err), true)));
 }
@@ -193,8 +246,8 @@ export async function verifyAnswerDialog({ question, answer = "", assistantId = 
     h("option", { value: "", text: tx("New: {0}", tx("Verified answers")) }),
   );
   const f = {
-    question: h("textarea", { value: question, rows: 2, required: true, maxlength: 2000 }),
-    answer: h("textarea", { value: answer, rows: 8, required: true, maxlength: 20000, placeholder: tx("The answer, as the assistant should give it. Markdown is fine.") }),
+    question: h("textarea", { name: "question", value: question, rows: 2, required: true, maxlength: MAX_QUESTION, dir: "auto" }),
+    answer: h("textarea", { name: "answer", value: answer, rows: 8, required: true, maxlength: MAX_ANSWER, dir: "auto", placeholder: tx("The answer, as the assistant should give it. Markdown is fine.") }),
   };
   // Assistants that should use the answer: the ones already reading the source, plus this
   // conversation's assistant (or every assistant, for a new source with no conversation behind it).
@@ -219,8 +272,7 @@ export async function verifyAnswerDialog({ question, answer = "", assistantId = 
     h(
       "form",
       {
-        onsubmit: async (e) => {
-          e.preventDefault();
+        onsubmit: (e) => busySubmit(e, async () => {
           // What was submitted, even if the fields change while the requests below run.
           const question = f.question.value;
           const answer = f.answer.value;
@@ -253,11 +305,12 @@ export async function verifyAnswerDialog({ question, answer = "", assistantId = 
               // The visitor's wording as the question; the saved answer's document as the source to cite.
               await api("POST", `/evals/${evalPick.value}/cases`, { cases: [{ question: firstLine(question), expectedAnswer: answer.trim(), expectedSources: [saved.documentId] }] });
             }
+            savedForm?.();
             dlg.close();
           } catch (err) {
-            msg.replaceChildren(notice(errorText(err), true));
+            msg.replaceChildren(errorNotice(err, dlg.querySelector("form")));
           }
-        },
+        }),
       },
       field(tx("Save in"), pick),
       field(tx("Question"), f.question, tx("One question per line: the first is shown, the others are more ways visitors ask it.")),
@@ -265,12 +318,13 @@ export async function verifyAnswerDialog({ question, answer = "", assistantId = 
       useIn.length
         ? h("fieldset", { class: "box" }, h("legend", { text: tx("Used by") }), useIn.map(({ a, box }) => h("label", { class: "check" }, box, a.name)))
         : null,
-      evalPick ? field(tx("Also add to evaluation suite"), evalPick, tx("Checks on every run that the assistant still gives this answer.")) : null,
+      evalPick ? field(tx("Also add to a test set"), evalPick, tx("Checks on every run that the assistant still gives this answer.")) : null,
       msg,
       h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit", text: tx("Save") })),
     ),
     { wide: true },
   );
+  const savedForm = guardUnsaved(dlg.querySelector("form"));
 }
 
 /** Question lines of both texts, each once (ignoring case), in order. */
@@ -294,15 +348,51 @@ export function correctButton(msgs, i, assistantId) {
     text: tx("Correct this answer"),
     title: tx("Save the right answer as a verified answer: assistants will follow it next time."),
     // A reply that found no knowledge is no starting point for the right answer.
-    onclick: () => verifyAnswerDialog({ question, answer: m.citations.length ? withoutCitations(m.content) : "", assistantId }),
+    onclick: safely(() => verifyAnswerDialog({ question, answer: m.citations.length ? withoutCitations(m.content) : "", assistantId })),
   });
+}
+
+// ------------------------------------------------------------------ CSV files
+const NOT_TEXT = () => tx("This is not a text file. Save the spreadsheet as \"CSV UTF-8\" and import that file.");
+
+/**
+ * The text of a file picked for import. Spreadsheet and other binary files are refused with a message
+ * that says what to do; UTF-16 files (Excel's "Unicode text") and Windows-1252 files (older "CSV" saves) are read too.
+ */
+async function readTextFile(file) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (!bytes.length) throw new Error(tx("The file is empty."));
+  const starts = (...sig) => sig.every((b, i) => bytes[i] === b);
+  // .xlsx and .ods files are ZIP archives; old .xls files are OLE documents.
+  if (starts(0x50, 0x4b, 0x03, 0x04) || starts(0xd0, 0xcf, 0x11, 0xe0)) {
+    throw new Error(tx("This looks like an Excel file, not a CSV file. Save it as \"CSV UTF-8\" (in Excel: File \u2192 Save as) and import that file."));
+  }
+  let text;
+  if (starts(0xff, 0xfe)) text = new TextDecoder("utf-16le").decode(bytes);
+  else if (starts(0xfe, 0xff)) text = new TextDecoder("utf-16be").decode(bytes);
+  else {
+    if (bytes.includes(0)) throw new Error(NOT_TEXT());
+    try {
+      text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    } catch {
+      text = new TextDecoder("windows-1252").decode(bytes);
+    }
+  }
+  // Text has few control characters; a file that is mostly made of them is something else.
+  const sample = text.slice(0, 20000);
+  let odd = 0;
+  for (let i = 0; i < sample.length; i++) {
+    const c = sample.charCodeAt(i);
+    if ((c < 32 && c !== 9 && c !== 10 && c !== 13) || c === 127 || c === 0xfffd) odd++;
+  }
+  if (odd > sample.length * 0.02) throw new Error(NOT_TEXT());
+  return text.replace(/^\uFEFF/, "");
 }
 
 /** Rows of a CSV or TSV file; quoted cells may hold separators, quotes and line breaks. The separator is guessed from the first line. */
 function parseDelimited(text) {
-  text = text.replace(/^\uFEFF/, "");
   // Count candidate separators in the first record, outside quoted cells (which may hold any of them).
-  const counts = { "\t": 0, ";": 0, ",": 0 };
+  const counts = { "\t": 0, ";": 0, ",": 0, "|": 0 };
   for (let i = 0, quoted = false; i < text.length; i++) {
     const ch = text[i];
     if (ch === '"') quoted = !quoted;
@@ -313,45 +403,153 @@ function parseDelimited(text) {
   return parseRows(text, most ? sep : ",");
 }
 
+/**
+ * Records with their place in the file: `row` as a spreadsheet numbers it (the first row is 1) and `line`,
+ * the line of the file it starts on (later than the row when cells above hold line breaks). Empty rows are left out.
+ */
 function parseRows(text, sep) {
   const rows = [];
-  let row = [];
+  let cells = [];
   let cell = "";
   let quoted = false;
+  let line = 1;
+  let start = 1;
+  const end = () => {
+    cells.push(cell);
+    rows.push({ cells, row: rows.length + 1, line: start });
+    cells = [];
+    cell = "";
+  };
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
     if (quoted) {
-      if (ch !== '"') cell += ch;
-      else if (text[i + 1] === '"') {
+      if (ch !== '"') {
+        cell += ch;
+        if (ch === "\n" || (ch === "\r" && text[i + 1] !== "\n")) line++;
+      } else if (text[i + 1] === '"') {
         cell += '"';
         i++;
       } else quoted = false;
     } else if (ch === '"' && cell === "") quoted = true;
     else if (ch === sep) {
-      row.push(cell);
+      cells.push(cell);
       cell = "";
     } else if (ch === "\n" || ch === "\r") {
       if (ch === "\r" && text[i + 1] === "\n") i++;
-      row.push(cell);
-      rows.push(row);
-      row = [];
-      cell = "";
+      end();
+      start = ++line;
     } else cell += ch;
   }
-  if (cell || row.length) rows.push([...row, cell]);
-  return rows.filter((r) => r.some((c) => c.trim()));
+  if (cell || cells.length) end();
+  // A quote that is never closed swallows the rest of the file into one cell.
+  if (quoted && rows.length) rows.at(-1).unclosed = true;
+  return rows.filter((r) => r.cells.some((c) => c.trim()));
 }
 
-/** Question and answer pairs from spreadsheet rows; a first row naming the columns is skipped. */
-function answerRows(rows) {
-  const header = /^(questions?|domand[ae]|preguntas?|fragen?|perguntas?|问题|問題)$/i;
-  return rows
-    .filter((r, i) => !(i === 0 && header.test((r[0] ?? "").trim())))
-    .map((r) => ({ question: (r[0] ?? "").trim(), answer: (r[1] ?? "").trim() }))
-    .filter((p) => p.question && p.answer);
+/** Words of a first row that names the columns (any case, any language of the console and a few more). */
+const HEADER_QUESTION = /^(q|d|questions?|domand[ae]|quesit[oi]|preguntas?|fragen?|perguntas?|问题|問題|提问)$/;
+const HEADER_ANSWER = /^(a|r|answers?|rispost[ae]|respuestas?|antworten?|respostas?|答案|回答|答复)$/;
+const headerWord = (c) => (c ?? "").trim().toLowerCase().replace(/^["'*#\s]+|["'*:\s]+$/g, "");
+/** "Question;Answer", "Domanda,Risposta", "Q;A"… A single letter counts only with its pair. */
+function isHeader(cells) {
+  const q = headerWord(cells[0]);
+  const a = headerWord(cells[1]);
+  return HEADER_QUESTION.test(q) && (HEADER_ANSWER.test(a) || q.length > 1);
 }
 
-function toCsv(rows) {
-  return rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\r\n") + "\r\n";
+/** A cell as written by csvFile: the apostrophe that kept a formula-like text as text is removed. */
+const cellText = (c) => {
+  const s = (c ?? "").replace(/\r\n?/g, "\n").trim();
+  return /^'[=+\-@\t\r]/.test(s) ? s.slice(1).trim() : s;
+};
+
+/**
+ * Question and answer pairs from spreadsheet rows (a first row naming the columns is skipped), and the rows
+ * that cannot be imported, each with the reason in words.
+ */
+function answerRows(records) {
+  const ok = [];
+  const skipped = [];
+  records.forEach((r, i) => {
+    if (i === 0 && isHeader(r.cells)) return;
+    const question = cellText(r.cells[0]);
+    const answer = cellText(r.cells[1]);
+    const why = r.unclosed
+      ? tx("a quotation mark is not closed, so the rest of the file was read as one cell")
+      : !question
+        ? tx("no question")
+        : !answer
+          ? tx("no answer")
+          : question.length > MAX_QUESTION
+            ? tx("the question is too long ({0} of {1} characters)", fmtNumber(question.length), fmtNumber(MAX_QUESTION))
+            : answer.length > MAX_ANSWER
+              ? tx("the answer is too long ({0} of {1} characters)", fmtNumber(answer.length), fmtNumber(MAX_ANSWER))
+              : null;
+    if (why) skipped.push({ row: r.row, line: r.line, why });
+    else ok.push({ question, answer, row: r.row, line: r.line });
+  });
+  return { ok, skipped };
+}
+
+/** Why the server left a row out of an import (`errors[].code`). */
+const ROW_PROBLEMS = {
+  question_missing: () => tx("no question"),
+  answer_missing: () => tx("no answer"),
+  question_too_long: () => tx("the question is too long"),
+  answer_too_long: () => tx("the answer is too long"),
+};
+
+/** A failed import request whose errors name rows of the batch ("items.3.answer", or `details.index`): the rows, in words. */
+function rowsError(err, batch) {
+  const rowAt = (i) => (i !== undefined && i !== null && batch[Number(i)] ? batch[Number(i)] : null);
+  const indexIn = (d) => /^items\.(\d+)/.exec(d?.path ?? "")?.[1];
+  let rows = [];
+  if (err.code === "file_binary") {
+    // The first row with characters that are not text.
+    const row = rowAt(Array.isArray(err.details) ? indexIn(err.details[0]) : err.details?.index);
+    if (row) rows = [{ ...row, why: tx("it holds characters that are not text") }];
+  } else if (Array.isArray(err.details)) {
+    rows = err.details.flatMap((d) => {
+      const row = rowAt(indexIn(d));
+      return row ? [{ ...row, why: d.message ?? "" }] : [];
+    });
+  }
+  if (rows.length) err.rows = rows;
+  return err;
+}
+
+/** Where a row is: its spreadsheet row, and the line of the file when that differs. */
+const rowPlace = (r) => (r.row === null ? (r.line ? tx("Line {0} of the file", fmtNumber(r.line)) : tx("A row")) : r.row === r.line ? tx("Row {0}", fmtNumber(r.row)) : tx("Row {0} (line {1} of the file)", fmtNumber(r.row), fmtNumber(r.line)));
+
+/** The rows left out of an import, with the reason; the first 50 are listed. */
+function skippedList(rows) {
+  if (!rows.length) return null;
+  const shown = rows.slice(0, 50);
+  return h(
+    "div",
+    { class: "notice warn skipped" },
+    h("p", { text: plural(rows.length, tx("{0} row was not imported:", fmtNumber(rows.length)), tx("{0} rows were not imported:", fmtNumber(rows.length))) }),
+    h("ul", {}, shown.map((r) => h("li", { text: `${rowPlace(r)}: ${r.why}` }))),
+    rows.length > shown.length ? h("p", { text: tx("…and {0} more.", fmtNumber(rows.length - shown.length)) }) : null,
+  );
+}
+
+/** The list separator spreadsheet apps expect in the console's language: ";" where the decimal mark is a comma (Italian Excel), "," elsewhere. */
+export function csvSeparator() {
+  const decimal = new Intl.NumberFormat(LANG).formatToParts(1.5).find((p) => p.type === "decimal")?.value;
+  return decimal === "," ? ";" : ",";
+}
+
+/**
+ * A CSV file for spreadsheet apps: a byte order mark (read as UTF-8), the language's separator, every cell
+ * quoted, and cells that start like a formula (= + - @, tab, carriage return) kept as text with a leading apostrophe.
+ */
+export function csvFile(rows) {
+  const sep = csvSeparator();
+  const cell = (c) => {
+    const s = String(c ?? "");
+    return `"${(/^[=+\-@\t\r]/.test(s) ? `'${s}` : s).replace(/"/g, '""')}"`;
+  };
+  return `\uFEFF${rows.map((r) => r.map(cell).join(sep)).join("\r\n")}\r\n`;
 }
 

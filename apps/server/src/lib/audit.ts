@@ -39,6 +39,11 @@ const NAMED: Record<string, string | [string, string]> = {
   "POST /assistants/:id/versions/:version/restore": ["assistants.restore-version", "id"],
   "DELETE /subjects/:subjectId/memories": ["memories.erase", "subjectId"],
   "POST /assistants/preview": "assistants.preview",
+  // Checks and imports under a collection, not new resources (else "test.create", "import.create").
+  "POST /model-connections/test": "model-connections.test",
+  "POST /model-connections/models": "model-connections.list-models",
+  "POST /sources/test-api": "sources.test",
+  "POST /sources/:id/answers/import": ["answers.import", "id"],
 };
 
 /**

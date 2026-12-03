@@ -1,6 +1,7 @@
-// Shared building blocks: DOM helper, API client, dialogs, form fields, icons, theme and language pickers.
+// Shared building blocks: DOM helper, numbers, API client and its errors, dialogs, unsaved-changes guard,
+// form fields, icons, theme and language pickers.
 import { LANG, LANGS, setLang, tx } from "./i18n.js";
-import { render } from "./nav.js";
+import { contactHref, currentBrand, PRODUCT_NAME, useBrand } from "./brand.js";
 
 export const KEY = "embed-assistant-admin-key";
 export const app = document.getElementById("app");
@@ -27,46 +28,465 @@ export const hashParam = (name) => new URLSearchParams(location.hash.split("?")[
 export const fmtDate = (s) => (s ? new Date(s).toLocaleString(LANG) : "—");
 export const getKey = () => sessionStorage.getItem(KEY);
 
-class ApiError extends Error {
+/** The server's markers for masked personal data, by type, in the console's language. */
+const MASKED = () => ({
+  email: tx("[e-mail hidden]"),
+  "tax id": tx("[tax ID hidden]"),
+  iban: tx("[IBAN hidden]"),
+  vat: tx("[VAT number hidden]"),
+  card: tx("[card number hidden]"),
+  phone: tx("[phone number hidden]"),
+});
+/** A stored text with its masked-data markers ("[email]", "[tax id]"…) in words. */
+export function maskedText(text) {
+  const words = MASKED();
+  return String(text ?? "").replace(/\[(email|tax id|iban|vat|card|phone)\]/g, (_, kind) => words[kind]);
+}
+
+// ------------------------------------------------------------------ numbers
+/** A number in the console's language (1,234 / 1.234). */
+export const fmtNumber = (n) => Number(n ?? 0).toLocaleString(LANG);
+const unit = (u, n, digits = 1) => new Intl.NumberFormat(LANG, { style: "unit", unit: u, unitDisplay: "short", maximumFractionDigits: digits }).format(n);
+/** A duration: milliseconds under a second, seconds above, with the unit in the console's language. */
+export const fmtDuration = (ms) => (Math.abs(ms) < 1000 ? unit("millisecond", Math.round(ms), 0) : unit("second", ms / 1000));
+/** Time that has passed, rounded down: "12 min", "3 h 5 min", "2 days" (at least 1 minute). */
+export function fmtElapsed(ms) {
+  const minutes = Math.max(1, Math.floor(ms / 60_000));
+  if (minutes < 60) return unit("minute", minutes, 0);
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return [unit("hour", hours, 0), minutes % 60 ? unit("minute", minutes % 60, 0) : ""].filter(Boolean).join(" ");
+  return unit("day", Math.floor(hours / 24), 0);
+}
+/** A size in bytes, in the largest unit that keeps it at 1 or more (B, kB, MB…). */
+export function fmtBytes(n) {
+  const units = ["kilobyte", "megabyte", "gigabyte", "terabyte"];
+  let v = Number(n) || 0;
+  if (v < 1024) return `${fmtNumber(v)} B`;
+  let i = -1;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return unit(units[i], v);
+}
+
+/** The largest daily token budget the server can store (a 32-bit integer). */
+export const MAX_TOKEN_BUDGET = 2147483647;
+
+/** An access tag in words: public and users have a meaning of their own; other tags are the organization's groups. */
+export const accessLabel = (tag) => ({ public: tx("public (everyone)"), users: tx("users (anyone signed in)") })[tag] ?? tag;
+
+// ------------------------------------------------------------------ screen readers
+const HIDDEN_STYLE = "position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap";
+/** Text only screen readers read, such as the name of a column of buttons. */
+export const srOnly = (text) => h("span", { style: HIDDEN_STYLE, text });
+/** A table's header row; an empty label is the column of a row's buttons, named for screen readers. */
+export const headRow = (...labels) =>
+  h("thead", {}, h("tr", {}, labels.flat().map((t) => (t ? h("th", { scope: "col", text: t }) : h("th", { scope: "col" }, srOnly(tx("Row actions")))))));
+
+let live = null;
+/**
+ * Says a short text to screen readers without moving the focus ("Saved", "3 results"). The region
+ * sits in the open dialog when there is one: a modal dialog hides the page behind it from them.
+ */
+export function announce(text) {
+  const host = [...document.querySelectorAll("dialog[open]")].at(-1) ?? document.body;
+  live ??= h("div", { role: "status", "aria-live": "polite", "aria-atomic": "true", style: HIDDEN_STYLE });
+  if (live.parentNode !== host) host.append(live);
+  // Emptied first, so the same text said twice is read twice.
+  live.textContent = "";
+  setTimeout(() => (live.textContent = text), 100);
+}
+
+/** A link, shown only when it has the keyboard focus, that jumps over the menu to the page. */
+export function skipLink(target) {
+  const shown = "position:fixed;top:8px;left:8px;z-index:1000;padding:8px 14px;background:var(--panel);color:var(--fg);border:2px solid var(--accent-ink);border-radius:8px";
+  return h("a", {
+    href: "#",
+    style: HIDDEN_STYLE,
+    text: tx("Skip to main content"),
+    onfocus: (e) => (e.target.style.cssText = shown),
+    onblur: (e) => (e.target.style.cssText = HIDDEN_STYLE),
+    onclick: (e) => {
+      e.preventDefault();
+      target()?.focus();
+    },
+  });
+}
+
+// ------------------------------------------------------------------ API
+export class ApiError extends Error {
   constructor(status, body) {
     super(body?.error?.message ?? `HTTP ${status}`);
     this.status = status;
+    this.code = body?.error?.code;
     this.details = body?.error?.details;
+    this.requestId = body?.error?.requestId;
   }
 }
 
+let sessionEnded = () => false;
+/**
+ * What happens when the server no longer accepts the key of a signed-in session (401); auth.js sets
+ * it. It returns true when it took over: the page stays as it is, so nothing typed is lost.
+ */
+export const onSessionEnd = (handler) => (sessionEnded = handler);
+
 export async function api(method, path, body) {
   const form = body instanceof FormData;
+  const key = getKey();
   const res = await fetch(`/v1/admin${path}`, {
     method,
-    headers: { authorization: `Bearer ${getKey()}`, ...(body !== undefined && !form ? { "content-type": "application/json" } : {}) },
+    headers: { authorization: `Bearer ${key}`, ...(body !== undefined && !form ? { "content-type": "application/json" } : {}) },
     body: body === undefined ? undefined : form ? body : JSON.stringify(body),
+  }).catch(() => {
+    // No answer at all: the network or the server is down.
+    throw new ApiError(0, { error: { code: "unreachable", message: "network error" } });
   });
-  if (res.status === 401) {
-    sessionStorage.removeItem(KEY);
-    render();
-    throw new ApiError(401, { error: { message: tx("Signed out") } });
-  }
   const data = res.status === 204 ? null : await res.json().catch(() => null);
+  if (res.status === 401 && sessionEnded(key)) throw new ApiError(401, { error: { code: "session_ended", message: data?.error?.message ?? "session ended" } });
   if (!res.ok) throw new ApiError(res.status, data);
   return data;
 }
 
-export function errorText(err) {
+// ------------------------------------------------------------------ errors
+export const roleName = (role) => ({ owner: tx("Owner"), admin: tx("Admin"), editor: tx("Editor"), analyst: tx("Analyst"), agent: tx("Agent") })[role] ?? role;
+
+/** Plain texts for the API's error codes (stable), in the console's language. */
+const ERROR_TEXTS = () => ({
+  bad_request: tx("Some values are not valid."),
+  unauthorized: tx("Your session ended or the key was revoked: sign in again."),
+  session_ended: tx("Your session ended or the key was revoked: sign in again, then try again."),
+  invalid_key: tx("This key is wrong or has been revoked. Check it, or ask your administrator for a new one."),
+  forbidden: tx("Your role does not allow this. Ask an administrator."),
+  not_found: tx("Not found: it may have been deleted in the meantime. Reload the page."),
+  conflict: tx("This clashes with something that already exists or is in progress."),
+  rate_limited: tx("Too many requests. Wait a moment and try again."),
+  busy: tx("The server is busy. Try again in a moment."),
+  budget_exceeded: tx("The daily token budget is used up."),
+  model_unavailable: tx("No AI model can answer right now. Try again in a moment, or check AI models."),
+  internal_error: tx("Something went wrong on the server. Try again; if it keeps happening, tell whoever runs the server."),
+  unreachable: tx("The server cannot be reached. Check the connection and try again."),
+  file_empty: tx("The file is empty."),
+  file_unreadable: tx("The file could not be read: it may be damaged or protected by a password, or have no text in it."),
+  file_type: tx("This kind of file is not accepted, or its content does not match its name."),
+  file_too_large: tx("The file is too large."),
+  storage_full: tx("The storage for files is full. Ask whoever manages the server to raise the limit."),
+  files_unavailable: tx("Files cannot be added here."),
+});
+/** Why something clashed (409 `details.reason`). */
+const CONFLICTS = () => ({
+  user_exists: tx("A person with this e-mail address is already in the team."),
+  name_taken: tx("This name is already in use: choose another one."),
+  already_handled: tx("Someone else has already handled this. Reload the page to see the current state."),
+});
+/** What the console calls a value, by its API path, when the form does not say it. */
+const FIELD_LABELS = () => ({
+  name: tx("Name"),
+  title: tx("Label"),
+  description: tx("Description"),
+  url: tx("URL"),
+  email: tx("E-mail"),
+  greeting: tx("Greeting"),
+  suggestions: tx("Suggested questions"),
+  allowedOrigins: tx("Allowed websites"),
+  dailyTokenBudget: tx("Daily token budget"),
+  retentionDays: tx("Delete conversations after (days)"),
+  supportContact: tx("Support contact"),
+  "brand.supportContact": tx("Support contact"),
+  "style.timeZone": tx("Time zone"),
+  inputPricePerMillion: tx("Price per million input tokens"),
+  outputPricePerMillion: tx("Price per million output tokens"),
+  contextTokens: tx("Context window (tokens)"),
+  model: tx("Model"),
+  aliases: tx("Answers for these aliases"),
+  question: tx("Question"),
+  signInUrl: tx("Sign-in page address"),
+  signInMessage: tx("Message for visitors who are not signed in"),
+  "theme.links": tx("Links on the start screen"),
+});
+/** Refinements with a stable reason (`details[].reason`). */
+const REASONS = {
+  origin_format: (f) => tx("{0}: write each website as an address such as https://www.example.com.", f),
+  origin_wildcard: (f) => tx("{0}: an address with * must look like https://*.example.com.", f),
+  origin_public_suffix: (f) => tx("{0}: * cannot cover a shared ending such as .co.uk or .github.io, where anyone can have a site: use your own domain, such as https://*.example.co.uk.", f),
+  private_external: () => tx("A model outside your network can answer the private alias only when it is marked as trusted with private data."),
+  no_model_left: () => tx("At least one model that can answer now must stay in this alias."),
+  time_zone: (f) => tx("{0}: not a known time zone (for example Europe/Rome).", f),
+  contact_scheme: (f) => tx("{0}: a link must be an https:// address or an e-mail address.", f),
+  logo_type: (f) => tx("{0}: the image must be PNG, JPEG or WebP.", f),
+  logo_size: (f) => tx("{0}: the image is too large.", f),
+  logo_invalid: (f) => tx("{0}: the image is damaged or incomplete.", f),
+  sort_needs_waiting: () => tx("The oldest-first order is only for requests that are waiting."),
+  text_unstorable: (f) => tx("{0}: contains characters that cannot be saved.", f),
+  text_not_visible: (f) => tx("{0}: contains invisible characters, or nothing visible.", f),
+};
+
+/** The form control for an API path ("theme.links.2.url"), by its name; the nearest named parent otherwise. */
+function findField(form, path) {
+  if (!form || !path) return null;
+  const named = [...form.querySelectorAll("[name]")];
+  for (let p = path; p; p = p.includes(".") ? p.slice(0, p.lastIndexOf(".")) : "") {
+    const el = named.find((x) => x.getAttribute("name") === p);
+    if (el) return el;
+  }
+  return null;
+}
+
+/** The label of the value at `path`: the form's own label, a known one, or "<list>, line N". */
+function pathLabel(path, form) {
+  const el = findField(form, path);
+  if (el && el.getAttribute("name") === path && el.dataset.label) return el.dataset.label;
+  const known = FIELD_LABELS()[path];
+  if (known) return known;
+  const link = /^theme\.links\.(\d+)(?:\.(\w+))?$/.exec(path);
+  if (link) {
+    const n = Number(link[1]) + 1;
+    return link[2] === "url" ? tx("Start screen link {0}: address", n) : link[2] === "label" ? tx("Start screen link {0}: label", n) : tx("Start screen link {0}", n);
+  }
+  const item = /^(.+)\.(\d+)$/.exec(path);
+  if (item) {
+    const base = pathLabel(item[1], form);
+    if (base) return tx("{0}, line {1}", base, Number(item[2]) + 1);
+  }
+  return el?.dataset.label ?? null;
+}
+
+/** One validation problem in words, or null when its kind is unknown. */
+function issueText(d, label) {
+  const f = label ?? tx("A value");
+  const kind = d.origin;
+  const number = kind === "number" || kind === "int" || kind === "bigint";
+  const list = kind === "array" || kind === "set";
+  switch (d.code) {
+    case "too_big":
+      if (kind === "string") return tx("{0}: too long (at most {1} characters).", f, fmtNumber(d.maximum));
+      if (list) return tx("{0}: too many (at most {1}).", f, fmtNumber(d.maximum));
+      if (number) return d.inclusive === false ? tx("{0}: must be less than {1}.", f, fmtNumber(d.maximum)) : tx("{0}: must be at most {1}.", f, fmtNumber(d.maximum));
+      return null;
+    case "too_small":
+      if (kind === "string") return Number(d.minimum) <= 1 ? tx("{0}: required.", f) : tx("{0}: too short (at least {1} characters).", f, fmtNumber(d.minimum));
+      if (list) return Number(d.minimum) <= 1 ? tx("{0}: add at least one.", f) : tx("{0}: too few (at least {1}).", f, fmtNumber(d.minimum));
+      if (number) return d.inclusive === false ? tx("{0}: must be more than {1}.", f, fmtNumber(d.minimum)) : tx("{0}: must be at least {1}.", f, fmtNumber(d.minimum));
+      return null;
+    case "invalid_type":
+      return tx("{0}: missing or not valid.", f);
+    case "invalid_format":
+    case "invalid_string":
+      if (d.format === "url") return tx("{0}: not a valid web address.", f);
+      if (d.format === "email") return tx("{0}: not a valid e-mail address.", f);
+      return tx("{0}: not in the expected format.", f);
+    case "invalid_value":
+    case "invalid_enum_value":
+      return tx("{0}: not one of the allowed choices.", f);
+    default:
+      return REASONS[d.reason]?.(f) ?? null;
+  }
+}
+
+/**
+ * An error in words for the person: the sentence to show, the fields at fault, and the server's own
+ * text (English, technical) when the sentence had to be a generic one.
+ */
+function errorParts(err, form) {
+  if (!(err instanceof ApiError)) return { text: err?.message ?? String(err), fields: [], technical: null };
+  const texts = ERROR_TEXTS();
   const d = err.details;
-  if (Array.isArray(d)) return `${err.message}: ${d.map((x) => `${x.path || "body"} ${x.message}`).join("; ")}`;
-  if (d && typeof d === "object") return `${err.message}: ${JSON.stringify(d)}`;
-  return err.message;
+  const raw = [err.message, d && typeof d === "object" ? JSON.stringify(d) : d].filter(Boolean).join("\n");
+  if (err.code === "bad_request" && Array.isArray(d) && d.length) {
+    const fields = [];
+    const unknown = [];
+    for (const x of d) {
+      const path = x.path ?? "";
+      // The caller may name the value itself (x.label), such as one item of a list it sent.
+      const label = x.label ?? pathLabel(path, form);
+      const known = x.code ? issueText(x, label) : null;
+      if (!known) unknown.push(`${x.path || "body"}: ${x.message}`);
+      // One message per field: the first one this console can say in words.
+      const same = fields.find((f) => f.path === path);
+      if (same) {
+        if (known && same.generic) Object.assign(same, { text: known, generic: false });
+        continue;
+      }
+      fields.push({ path, text: known ?? tx("{0}: this value is not valid.", label ?? tx("A value")), generic: !known });
+    }
+    return { text: [...new Set(fields.map((x) => x.text))].join("\n"), fields, technical: unknown.join("\n") || null };
+  }
+  if (err.code === "forbidden" && d?.reason === "owner_only") return { text: tx("Only an Owner can manage keys with full admin access."), fields: [], technical: null };
+  if (err.code === "forbidden" && d?.role) return { text: tx("Your role ({0}) does not allow this. Ask an administrator.", roleName(d.role)), fields: [], technical: null };
+  if (err.code === "conflict" && CONFLICTS()[d?.reason]) return { text: CONFLICTS()[d.reason], fields: [], technical: null };
+  if (err.code === "file_too_large" && d?.limit) return { text: tx("The file is too large (at most {0}).", fmtBytes(d.limit)), fields: [], technical: null };
+  if (err.code === "session_ended" || err.code === "unreachable") return { text: texts[err.code], fields: [], technical: null };
+  if (texts[err.code]) return { text: texts[err.code], fields: [], technical: err.code === "internal_error" ? (err.requestId ? `request id: ${err.requestId}` : null) : raw };
+  // A code this console does not know (an older or newer server, a proxy): a plain sentence, the rest folded away.
+  return {
+    text: err.status ? tx("The server could not do this (error {0}). Try again; if it keeps happening, tell whoever runs the server.", err.status) : texts.unreachable,
+    fields: [],
+    technical: [err.code, raw].filter(Boolean).join("\n") || null,
+  };
+}
+
+/** An error as one plain sentence (or a few lines) in the console's language. */
+export const errorText = (err) => errorParts(err).text;
+
+/** The server's own words, folded away under "Technical details" (for whoever runs the server). */
+export const technicalDetails = (text) =>
+  text ? h("details", { class: "small", style: "margin-top:6px" }, h("summary", { text: tx("Technical details") }), h("code", { style: "display:block;white-space:pre-wrap;overflow-wrap:anywhere", text })) : null;
+
+/**
+ * An error notice: the plain sentence, and the technical details when there are any. With `form`,
+ * the fields at fault are marked (aria-invalid) with their message next to them, and the first gets the focus.
+ */
+export function errorNotice(err, form) {
+  const p = errorParts(err, form);
+  if (form) markFields(form, p.fields);
+  // A mistake found in the browser (such as JSON that does not parse) stays marked on its control.
+  if (form && err?.field instanceof HTMLElement && form.contains(err.field)) {
+    markField(err.field, err.message);
+    err.field.focus();
+  }
+  return h("div", { class: "notice error pre", role: "alert" }, p.text, technicalDetails(p.technical));
+}
+
+let fieldMessages = 0;
+/** Marks one control as wrong, with the reason next to it; typing in it clears the mark. */
+export function markField(el, text) {
+  unmarkField(el);
+  const id = `field-error-${++fieldMessages}`;
+  const msg = h("span", { class: "hint bad", id, "data-field-error": "", text });
+  el.after(msg);
+  el.setAttribute("aria-invalid", "true");
+  el.dataset.errorId = id;
+  el.setAttribute("aria-describedby", [el.getAttribute("aria-describedby"), id].filter(Boolean).join(" "));
+  el.addEventListener("input", () => unmarkField(el), { once: true });
+  el.addEventListener("change", () => unmarkField(el), { once: true });
+}
+function unmarkField(el) {
+  const id = el.dataset.errorId;
+  if (!id) return;
+  document.getElementById(id)?.remove();
+  el.removeAttribute("aria-invalid");
+  delete el.dataset.errorId;
+  const rest = (el.getAttribute("aria-describedby") ?? "").split(" ").filter((x) => x && x !== id).join(" ");
+  if (rest) el.setAttribute("aria-describedby", rest);
+  else el.removeAttribute("aria-describedby");
+}
+function markFields(form, fields) {
+  for (const el of form.querySelectorAll("[data-error-id]")) unmarkField(el);
+  let first = null;
+  for (const { path, text } of fields) {
+    const el = findField(form, path);
+    if (!el || el.dataset.errorId) continue;
+    markField(el, text);
+    first ??= el;
+  }
+  first?.focus();
+}
+
+/** JSON.parse with a plain message that says where the mistake is; `input`, when given, is marked with it. */
+export function parseJson(text, input) {
+  try {
+    return JSON.parse(text);
+  } catch (err) {
+    let at = /line (\d+) column (\d+)/.exec(err.message)?.slice(1);
+    if (!at) {
+      const pos = /position (\d+)/.exec(err.message)?.[1] ?? (/end of (JSON )?(data|input)|unterminated/i.test(err.message) ? text.length : null);
+      if (pos !== null) {
+        const before = text.slice(0, Number(pos)).split("\n");
+        at = [before.length, before.at(-1).length + 1];
+      }
+    }
+    const message = at ? tx("This is not valid JSON (line {0}, column {1}).", at[0], at[1]) : tx("This is not valid JSON.");
+    if (input) {
+      markField(input, message);
+      input.focus();
+    }
+    // The control goes with the error, so errorNotice keeps it marked.
+    throw Object.assign(new Error(message, { cause: err }), { field: input ?? null });
+  }
+}
+
+/** The browser's own message for a value that does not match `pattern`, in the console's words. */
+export function explainPattern(input, text) {
+  input.title = text;
+  input.addEventListener("invalid", () => input.setCustomValidity(input.validity.patternMismatch ? text : ""));
+  input.addEventListener("input", () => input.setCustomValidity(""));
+  return input;
 }
 
 export function notice(text, error = false) {
   return h("div", { class: `notice${error ? " error" : ""}`, role: error ? "alert" : "status", text });
 }
 
+// ------------------------------------------------------------------ unsaved changes
+const guarded = new Set();
+/**
+ * Asks before unsaved changes in `form` are lost: Escape or Close on its dialog, Back, the menu, the
+ * language, signing out, closing the tab. Returns a function to call once the form is saved.
+ */
+export function guardUnsaved(form) {
+  const dirty = () => (form.dataset.dirty = "1");
+  form.addEventListener("input", dirty);
+  form.addEventListener("change", dirty);
+  guarded.add(form);
+  return () => delete form.dataset.dirty;
+}
+function dirtyForms(within = document) {
+  for (const f of guarded) if (!f.isConnected) guarded.delete(f);
+  return [...guarded].filter((f) => f.dataset.dirty && within.contains(f));
+}
+/** Whether a guarded form in `within` (default: anywhere) has changes not saved yet. */
+export const hasUnsaved = (within) => dirtyForms(within).length > 0;
+/** Resolves true when nothing unsaved would be lost, or the person agrees to lose it. */
+export async function mayLeave(within = document) {
+  const dirty = dirtyForms(within);
+  if (!dirty.length) return true;
+  const ok = await confirmAction(tx("You have changes that are not saved. Leave without saving them?"), tx("Leave without saving"));
+  if (ok) for (const f of dirty) delete f.dataset.dirty;
+  return ok;
+}
+window.addEventListener("beforeunload", (e) => {
+  if (!hasUnsaved()) return;
+  e.preventDefault();
+  e.returnValue = "";
+});
+
+/** Shows a form that may not be changed: texts stay readable and copyable, other controls are off. */
+export function readOnly(form) {
+  for (const el of form.querySelectorAll("input, textarea, select, button")) {
+    if (el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && /^(text|url|email|number|search|tel|)$/.test(el.type))) el.readOnly = true;
+    else el.disabled = true;
+  }
+  return form;
+}
+
+// ------------------------------------------------------------------ dialogs
 export function modal(title, content, { wide = false } = {}) {
-  const dlg = h("dialog", { "aria-label": title }, h("div", { class: "top" }, h("h2", { text: title }), h("button", { class: "btn", type: "button", onclick: () => dlg.close(), text: tx("Close") })), content);
+  // Asks first when a form in it has unsaved changes (see guardUnsaved).
+  const close = async () => {
+    if (await mayLeave(dlg)) dlg.close();
+  };
+  // Only the body scrolls: the title and Close stay in view in long dialogs.
+  const dlg = h(
+    "dialog",
+    { "aria-label": title },
+    h("div", { class: "top" }, h("h2", { text: title }), h("button", { class: "btn", type: "button", onclick: close, text: tx("Close") })),
+    h("div", { class: "dlg-body" }, content),
+  );
   if (wide) dlg.style.width = "min(900px, calc(100vw - 32px))";
-  dlg.addEventListener("close", () => dlg.remove());
+  dlg.addEventListener("cancel", (e) => {
+    if (!hasUnsaved(dlg)) return;
+    e.preventDefault();
+    close();
+  });
+  // A dialog belongs to its page: leaving it (Back, a link) closes it. With unsaved changes the shell
+  // asks first (admin.js) and closes it if the person leaves.
+  const leave = () => hasUnsaved(dlg) || dlg.close();
+  window.addEventListener("hashchange", leave);
+  dlg.addEventListener("close", () => {
+    window.removeEventListener("hashchange", leave);
+    dlg.remove();
+  });
   document.body.append(dlg);
   dlg.showModal();
   return dlg;
@@ -90,40 +510,109 @@ export function confirmAction(message, actionLabel, { danger = true } = {}) {
     // Screen readers read the message with the dialog's name when focus lands on Cancel.
     dlg.setAttribute("aria-describedby", id);
     dlg.classList.add("narrow");
-    // Consent belongs to the page it was asked on: leaving that page (Back, a link) cancels.
-    const leave = () => dlg.close();
-    window.addEventListener("hashchange", leave);
-    dlg.addEventListener("close", () => {
-      window.removeEventListener("hashchange", leave);
-      resolve(ok);
-    });
+    // Leaving the page closes the dialog (see modal), which cancels.
+    dlg.addEventListener("close", () => resolve(ok));
     cancel.focus();
   });
 }
 
-/** Shows an error that has no form to appear in (a failed row action, a failed download). */
-export function showError(text) {
+/** Shows an error that has no form to appear in (a failed row action, a failed download): a text, or the error itself. */
+export function showError(what) {
   const id = `dlg-msg-${++dialogMessages}`;
-  const dlg = modal(tx("Something went wrong"), h("div", {}, h("p", { id, class: "notice error pre", text }), h("div", { class: "row end" }, h("button", { class: "btn", type: "button", text: tx("Close"), onclick: () => dlg.close() }))));
+  const body = what instanceof Error ? errorNotice(what) : h("p", { class: "notice error pre", text: what });
+  body.id = id;
+  const dlg = modal(tx("Something went wrong"), h("div", {}, body, h("div", { class: "row end" }, h("button", { class: "btn", type: "button", text: tx("Close"), onclick: () => dlg.close() }))));
   dlg.setAttribute("aria-describedby", id);
   dlg.classList.add("narrow");
 }
 
+/**
+ * Runs an async action started by a button. The button stays disabled (and aria-busy) until the action
+ * ends, so a double click runs it once. Returns the action's result, or undefined when already running.
+ */
+export async function busy(button, action) {
+  if (!button || button.disabled) return button ? undefined : action();
+  button.disabled = true;
+  button.setAttribute("aria-busy", "true");
+  try {
+    return await action();
+  } finally {
+    button.disabled = false;
+    button.removeAttribute("aria-busy");
+  }
+}
+
+/** The same for a form's submit event: the button that submitted it (or the first submit button) is busy. */
+export function busySubmit(event, action) {
+  event.preventDefault();
+  const form = event.currentTarget ?? event.target;
+  return busy(event.submitter ?? form?.querySelector?.('[type="submit"]'), action);
+}
+
+/**
+ * Wraps an async click handler: the clicked button is busy while it runs (see busy), and a failure
+ * is shown to the person instead of being lost.
+ */
+export const safely = (handler) => async (event) => {
+  const button = event?.currentTarget instanceof HTMLButtonElement ? event.currentTarget : null;
+  try {
+    await busy(button, () => handler(event));
+  } catch (err) {
+    showError(err);
+  }
+};
+
+// ------------------------------------------------------------------ form fields
+/** A labelled control with an optional hint; the control remembers its label for error messages. */
 export function field(label, input, hint) {
+  if (input instanceof HTMLElement && typeof label === "string" && !input.dataset.label) input.dataset.label = label;
   return h("label", {}, label, input, hint ? h("span", { class: "hint", text: hint }) : null);
 }
 export const lines = (v) => v.split("\n").map((s) => s.trim()).filter(Boolean);
 export const csv = (v) => v.split(",").map((s) => s.trim()).filter(Boolean);
 
+/**
+ * Copies a text. Where the browser refuses (an http:// address, a permission), the text is selected
+ * instead, with a line saying to press Ctrl+C.
+ */
 export function copyButton(text) {
   const b = h("button", { class: "btn", type: "button", text: tx("Copy") });
-  b.onclick = async () => {
-    await navigator.clipboard.writeText(text);
+  const done = () => {
     b.textContent = tx("Copied");
+    announce(tx("Copied"));
     setTimeout(() => (b.textContent = tx("Copy")), 1200);
+  };
+  b.onclick = async () => {
+    b.parentElement?.querySelector("[data-copy-help]")?.remove();
+    try {
+      await navigator.clipboard.writeText(text);
+      return done();
+    } catch {
+      // Below: select the text where it is shown (or in a box made for it), then try the old way.
+    }
+    let shown = [...(b.parentElement?.querySelectorAll("pre, code, textarea, input") ?? [])].find((el) => (el.value ?? el.textContent).trim() === text.trim());
+    if (!shown) {
+      shown = h("textarea", { readonly: true, rows: 3, class: "mono", "aria-label": tx("Text to copy"), value: text });
+      b.after(shown);
+    }
+    if (shown.select) shown.select();
+    else {
+      const range = document.createRange();
+      range.selectNodeContents(shown);
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+    }
+    let copied = false;
+    try {
+      copied = document.execCommand("copy");
+    } catch {}
+    if (copied) return done();
+    const help = h("p", { class: "small notice warn", "data-copy-help": "", role: "status", text: tx("This browser does not let the page copy: the text is selected, press Ctrl+C (⌘C on a Mac) to copy it.") });
+    b.after(help);
   };
   return b;
 }
+
 
 // Line icons (24×24, drawn with the current text color).
 const ICONS = {
@@ -160,8 +649,33 @@ export function icon(name) {
   svg.append(path);
   return svg;
 }
-export function brand(subtitle) {
-  return h("div", { class: "brand" }, h("span", { class: "mark" }, icon("logo")), h("span", {}, "embed-assistant", subtitle ? h("small", { text: subtitle }) : null));
+/**
+ * The organization's name and logo (Settings), or the product's. `subtitle` is the default line under
+ * the name (none in the mobile bar); `b` draws another brand, for a preview.
+ */
+export function brand(subtitle, b = currentBrand()) {
+  const mark = b.logo ? h("span", { class: "mark logo" }, h("img", { src: b.logo, alt: "" })) : h("span", { class: "mark" }, icon("logo"));
+  const sub = subtitle ? b.subtitle || subtitle : null;
+  return h("div", { class: "brand", "data-subtitle": subtitle ?? "" }, mark, h("span", { class: "brand-text" }, b.name || PRODUCT_NAME, sub ? h("small", { text: sub }) : null));
+}
+
+/** "Need help? …" with the support contact set in Settings; empty and hidden without one. */
+export function supportLine(b = currentBrand()) {
+  const text = b.supportContact;
+  const href = contactHref(text);
+  const label = href?.startsWith("mailto:") ? href.slice(7) : text;
+  return h(
+    "p",
+    { class: "support small muted", "data-support": "", hidden: !text },
+    text ? [tx("Need help?"), " ", href ? h("a", { href, ...(href.startsWith("https:") ? { target: "_blank", rel: "noopener noreferrer" } : {}), text: label }) : h("span", { text })] : null,
+  );
+}
+
+/** Uses a brand (from the server or the cache) and draws it again wherever the console shows it. */
+export function setBrand(b, slot) {
+  useBrand(b, slot);
+  for (const el of document.querySelectorAll(".side .brand, .mobilebar .brand, .login .brand")) el.replaceWith(brand(el.dataset.subtitle || undefined));
+  for (const el of document.querySelectorAll(".account-menu [data-support], .login [data-support]")) el.replaceWith(supportLine());
 }
 
 // Light, dark, or the system's choice; theme.js applies the saved one before the page paints.
@@ -185,7 +699,14 @@ export function themeSelect() {
   );
 }
 
+/** The console language; changing it reloads the page, so unsaved changes are asked about first. */
 export function langSelect() {
-  return h("select", { "aria-label": tx("Language"), onchange: (e) => setLang(e.target.value) },
-    Object.entries(LANGS).map(([v, name]) => h("option", { value: v, text: name, selected: v === LANG })));
+  return h("select", {
+    "aria-label": tx("Language"),
+    onchange: async (e) => {
+      const next = e.target.value;
+      if (await mayLeave()) setLang(next);
+      else e.target.value = LANG;
+    },
+  }, Object.entries(LANGS).map(([v, name]) => h("option", { value: v, text: name, selected: v === LANG })));
 }

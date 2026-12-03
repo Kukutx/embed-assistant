@@ -74,6 +74,9 @@ try {
         defaultLocale: null,
         features: { feedback: true, sources: true, history: true, voice: false, attachments: false, helpCenter: false },
         dailyTokenBudget: null,
+        access: "everyone",
+        signInUrl: null,
+        signInMessage: null,
       },
       encrypt(deriveKey(cfg.SECRET_KEY, "widget-secret-encryption"), secret),
     );

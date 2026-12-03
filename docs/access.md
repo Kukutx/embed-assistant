@@ -10,12 +10,14 @@ Two kinds of callers use the admin API and console:
 | Role | Can |
 |---|---|
 | `owner` | Everything, including adding, changing and removing other owners. |
-| `admin` | Everything except managing owners. |
+| `admin` | Everything except managing owners and API keys with the `admin` scope (they hold every permission, like an owner). |
 | `editor` | Maintain knowledge (sources, documents, uploads, syncs). Read configuration, conversations and insights. |
 | `analyst` | Read configuration, conversations and insights; export conversations. |
 | `agent` | Read conversations and answer handed-off chats. |
 
 Permissions behind the roles: `config:read`, `config:write`, `knowledge:write`, `conversations:read`, `conversations:export`, `conversations:reply`, `conversations:delete`, `analytics:read`, `security:manage` (API keys, settings, people, single sign-on, audit log). Every admin endpoint lists the permission it needs in the OpenAPI document (`x-permission`). Endpoints added in future versions need `config:write` unless they say otherwise, so read-only roles never gain access by accident.
+
+A refused request answers `403` with `details: { permission, role }`, so a client can say what is missing. Starting a topic analysis needs `knowledge:write`.
 
 People cannot change or remove themselves, so nobody locks themselves out by mistake. Changing someone's role or disabling them ends their sessions immediately.
 

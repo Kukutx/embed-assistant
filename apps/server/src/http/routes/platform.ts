@@ -9,7 +9,7 @@ import { z } from "zod";
 import { CreatedApiKey, ErrorCode, CreatedTenant, PlatformKeyInput, Tenant, TenantInput, TenantList, TenantPatch, TenantStatus } from "@embed-assistant/protocol";
 import { recordAudit } from "../../lib/audit.js";
 import { safeEqual, sha256 } from "../../lib/crypto.js";
-import { ApiError, conflict, notFound, unauthorized } from "../../lib/errors.js";
+import { ApiError, conflictBecause, notFound, unauthorized } from "../../lib/errors.js";
 import { activeTraceIds } from "../../lib/telemetry.js";
 import { createTenantWithKey, deleteTenant, getTenant, issueAdminKey, listTenants, toTenant, updateTenant } from "../../platform/tenants.js";
 import { param, route } from "../define.js";
@@ -77,7 +77,7 @@ export function platformRoutes(app: Hono<AppEnv>, s: Services): void {
     async (c, { body }) => {
       if (body.externalId) {
         const [dup] = await sql`SELECT id FROM tenants WHERE external_id = ${body.externalId}`;
-        if (dup) throw conflict(`a tenant with externalId ${body.externalId} already exists (${dup.id})`);
+        if (dup) throw conflictBecause(`a tenant with externalId ${body.externalId} already exists (${dup.id})`, "external_id_taken");
       }
       const { tenant, key } = await createTenantWithKey(sql, body);
       await audit(c, tenant.id, "tenant.create", 201, { name: body.name, externalId: body.externalId, adminKeyName: body.adminKeyName });
@@ -100,7 +100,7 @@ export function platformRoutes(app: Hono<AppEnv>, s: Services): void {
     async (c, { body }) => {
       if (body.externalId) {
         const [dup] = await sql`SELECT id FROM tenants WHERE external_id = ${body.externalId} AND id <> ${param(c, "id")}`;
-        if (dup) throw conflict(`a tenant with externalId ${body.externalId} already exists (${dup.id})`);
+        if (dup) throw conflictBecause(`a tenant with externalId ${body.externalId} already exists (${dup.id})`, "external_id_taken");
       }
       const before = await getTenant(sql, param(c, "id"));
       if (!before) throw notFound("tenant");
@@ -119,7 +119,7 @@ export function platformRoutes(app: Hono<AppEnv>, s: Services): void {
     async (c) => {
       const r = await deleteTenant(sql, param(c, "id"));
       if (r === "not_found") throw notFound("tenant");
-      if (r === "active") throw conflict("suspend the tenant before deleting it");
+      if (r === "active") throw conflictBecause("suspend the tenant before deleting it", "tenant_active");
       s.log.warn({ tenant: param(c, "id") }, "platform: tenant deleted");
       return c.body(null, 204);
     });

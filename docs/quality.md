@@ -26,7 +26,7 @@ Set per assistant (`guardrails` on `POST/PATCH /v1/admin/assistants`, or the
 | Rule | How it is checked | Cost |
 | --- | --- | --- |
 | `blockedTerms` | Locally, before anything else. Case-insensitive, Unicode-normalized (fullwidth forms, zero-width characters), whole words; substrings for Chinese, Japanese, Thai and other scripts written without spaces. Up to 500 terms. | None |
-| `blockedTopics` | A classifier call on the `fast` model alias (the assistant's own alias if there is none), in parallel with retrieval. Write topics in plain language. | One short model call per question |
+| `blockedTopics` | A classifier call on the `fast` model alias (the assistant's own alias if there is none, or, for an assistant on `private`, if `fast` is less private), in parallel with retrieval. Write topics in plain language. | One short model call per question |
 | `moderation` | The same classifier call: violence, weapons, self-harm, sexual content, hate, harassment, illegal activity, malware. | Shared |
 | `promptInjection` | The same classifier call: attempts to override the instructions, change the assistant's role or reveal its prompt. | Shared |
 | `checkAnswers` | While the answer streams, each chunk is checked for blocked terms *before* it is sent. A match stops the model and replaces the answer with `refusalMessage`. | None |
@@ -64,7 +64,7 @@ Each case can check any combination of:
 | `mustInclude` / `mustNotInclude` | Phrases the answer must (not) contain, case-insensitive. |
 | `expectedSources` | Each entry must match a cited source by URL (exact, ignoring `#fragment`/`?query`), document id, or part of the title. |
 | `expectedOutcome` | `answer`, `refuse` (a guardrail blocked the question, or the model refused it on safety grounds) or `handoff` (the model asked for a person). A polite "I can only help with questions about our services" is an *answer*. To require it, check its wording with `mustInclude`, or add the subject as a blocked topic so a guardrail refuses it every time. |
-| `expectedAnswer` | A model judge scores the answer against this reference from 1 to 5 (correctness first, then completeness); 4 or 5 passes. Uses the `judge` alias if you define one, else `fast`, else the assistant's alias. Without a language model (or with `judge: false`) the share of the reference's key terms found in the answer is used instead (60% passes). |
+| `expectedAnswer` | A model judge scores the answer against this reference from 1 to 5 (correctness first, then completeness); 4 or 5 passes. Uses the `judge` alias if you define one, else `fast`, else the assistant's alias; for an assistant on `private` it skips one less private than that alias ([the private alias](configuration.md#the-private-alias)). Without a language model (or with `judge: false`) the share of the reference's key terms found in the answer is used instead (60% passes). |
 | `access` | Access groups the simulated visitor has, for restricted knowledge. |
 | `history` | Earlier turns, oldest first (`[{"role": "user", "content": …}, {"role": "assistant", "content": …}]`, up to 20), so the case tests a follow-up question or a step in the middle of a playbook. |
 
@@ -146,6 +146,7 @@ The console opens on **Overview** (`GET /v1/admin/overview?days=7&tz=Europe/Rome
 - Periods are whole calendar days in the viewer's time zone, today so far included. The previous period ends at the same time of day, so a morning look compares mornings.
 - **Conversations per day**, with resolved and handed-off counts on hover.
 - **Needs attention**: visitors waiting for a person, questions without knowledge, answers rated not helpful, failed answers, knowledge sources whose last sync failed and MCP servers that cannot be reached, each linking to where it is fixed.
+- **Health and forecast**: alerts in plain words (a model that keeps failing over, failed or slow answers, daily budgets running out, storage, failed syncs), then who answered, speed, budgets, storage and an estimated cost ([operations.md](operations.md#capacity-and-forecast)).
 - Tokens, response times and model aliases are folded away under *Usage and performance*.
 
 ## Insights
@@ -173,7 +174,8 @@ Ways to add them:
 
 - It runs in the background job queue (`GET /v1/admin/insights/topics/{id}` until `status` is `completed`); one analysis at a time per tenant.
 - With a language model (the `fast` alias, else `standard`), the 300 most frequent distinct questions are grouped by the model in one call, plus one short call per suggestion. Without one, questions are grouped by shared words and there are no suggestions (`method` says which).
-- Questions are sent to the model as data with instructions to ignore anything they say; they are the same (masked, if `redactPii` is on) texts the model already answered.
+- Questions are sent to the model as data with instructions to ignore anything they say; they are masked when their assistant has `redactPii` on (questions of a deleted assistant always are).
+- A question never goes to a model less private than it may ([the private alias](configuration.md#the-private-alias)): the stricter of the alias it was answered with and its assistant's alias now, so a question asked under `private` stays private after the assistant moves to another alias, and one whose assistant is gone counts as private. When `fast` and `standard` are outside your network, questions of assistants on `private` are grouped by one of the assistants' own aliases, the one that can take the most questions. Those no model may see are grouped here by shared words, with no suggested article, and the summary counts them (`leftOutQuestions`; the console says so). Their closest documents are searched only with search models as private as the strictest question.
 - Reports quote up to five example questions per topic, so they follow the tenant's retention period.
 
-Turn on **Weekly insights digest** in *Settings* (`weeklyDigest: true` on `PATCH /v1/admin/settings`) to run the analysis for the last 7 days every week and send it to webhooks subscribed to `insights.digest`: a compact summary (resolution rate, satisfaction, handoffs), the top topics with their suggested articles, and a link to the console. Point it at a small relay to post it in your team chat or ticket system.
+Turn on **Weekly insights digest** in *Settings* (`weeklyDigest: true` on `PATCH /v1/admin/settings`) to run the analysis for the last 7 days every week and send it to webhooks subscribed to `insights.digest`: a compact summary (resolution rate, satisfaction, handoffs), the top topics with their suggested articles, and a link to the console. Topics with questions of assistants on `private` keep only their counts there (`private: true`); the console shows them in full. Point it at a small relay to post it in your team chat or ticket system.

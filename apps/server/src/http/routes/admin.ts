@@ -2,6 +2,9 @@ import type { Context, Hono } from "hono";
 import { z } from "zod";
 import {
   AdminConversation,
+  ErrorCode,
+  KNOWLEDGE_FILE_MAX_BYTES,
+  type FileUploadCode,
   ApiSourceTestInput,
   ApiSourceTestResult,
   Assistant,
@@ -18,6 +21,7 @@ import {
   KnowledgeSourceInput,
   KnowledgeSourcePatch,
   FileUploadResult,
+  ConversationSort,
   HandoffState,
   MessageList,
   ModelAliasInfo,
@@ -37,7 +41,6 @@ import {
 import { getVersion, listVersions, rowAtVersion } from "../../assistants/versions.js";
 import { answerOnce } from "../../runs/answer.js";
 import { metrics } from "../../lib/metrics.js";
-import { redactPii } from "../../lib/pii.js";
 import { listTemplates } from "../../templates/assistants.js";
 import { getAttachmentData, attachmentResponse } from "../../attachments/attachments.js";
 import { conversationTraces } from "../../runs/trace.js";
@@ -77,18 +80,32 @@ import {
 import { can } from "../../auth/permissions.js";
 import { enqueueJob } from "../../knowledge/jobs.js";
 import { upsertDocument } from "../../knowledge/ingest.js";
-import { deleteAnswer, importAnswers, listAnswers, saveAnswer } from "../../knowledge/answers.js";
-import { DocumentReadError, extractDocument, UnsupportedDocumentError } from "../../knowledge/extract.js";
+import { checkImportRows, deleteAnswer, importAnswers, listAnswers, saveAnswer } from "../../knowledge/answers.js";
+import { documentProblem, DocumentWithoutTextError, extractDocument } from "../../knowledge/extract.js";
 import { normalizeDate } from "../../knowledge/html.js";
 import { encrypt } from "../../lib/crypto.js";
-import { openHeaders, previewApi, sealHeaders, storedSettings } from "../../knowledge/connectors/jsonApi.js";
-import { badRequest, forbidden, notFound } from "../../lib/errors.js";
+import { ApiPageError, ApiThrottled, openHeaders, previewApi, sealHeaders, storedSettings } from "../../knowledge/connectors/jsonApi.js";
+import { ApiError, badRequest, forbidden, notFound } from "../../lib/errors.js";
 import { randomToken } from "../../lib/ids.js";
-import { param, route } from "../define.js";
+import { actorName, param, route } from "../define.js";
 import type { AppEnv, Services } from "../env.js";
 import type { WidgetCache } from "../middleware.js";
+import { publicSuffixWildcard } from "../../auth/origin.js";
+
+/** Control characters no text file has (tabs and line breaks are fine): a binary file read as text. */
+const BINARY = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 
 const tid = (c: Context<AppEnv>) => c.get("tenantId");
+
+/** A wildcard on a public suffix (https://*.co.uk) would let anyone's site in: refused, line by line. */
+function refusePublicSuffix(origins: string[] | undefined): void {
+  const bad = (origins ?? []).flatMap((o, i) => (publicSuffixWildcard(o) ? [i] : []));
+  if (!bad.length) return;
+  throw badRequest(
+    "a wildcard cannot cover a public suffix such as *.co.uk or *.github.io",
+    bad.map((i) => ({ path: `allowedOrigins.${i}`, message: "a wildcard on a public suffix lets in every site under it", code: "custom", reason: "origin_public_suffix" })),
+  );
+}
 
 /**
  * api sources store credentials (request headers) and make the server call an API with them, like
@@ -195,10 +212,8 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       await validateAssistantRefs(tid(c), draft);
       const assistant = rowAtVersion(base, { ...assistantConfig(base), ...draft }, base.version);
       const signal = AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(120_000)]);
-      // As in the widget, visitors' text reaches the model masked when the assistant masks personal data.
-      const mask = (t: string) => (assistant.redact_pii ? redactPii(t) : t);
-      const history = body.history.map((t) => (t.role === "user" ? { ...t, content: mask(t.content) } : t));
-      const r = await answerOnce({ sql, models: s.models, log: s.log }, { tenantId: tid(c), assistant, question: mask(body.question), history, access: body.access, signal });
+      // As in the widget, answerOnce masks the visitor's text when the assistant masks personal data.
+      const r = await answerOnce({ sql, models: s.models, log: s.log }, { tenantId: tid(c), assistant, question: body.question, history: body.history, access: body.access, signal });
       if (r.deploymentId) {
         metrics.tokens.inc({ direction: "input", deployment: r.deploymentId }, r.usage.inputTokens);
         metrics.tokens.inc({ direction: "output", deployment: r.deploymentId }, r.usage.outputTokens);
@@ -318,6 +333,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
     },
     async (c, { body }) => {
       if (!(await getAssistant(sql, tid(c), body.assistantId))) throw badRequest("unknown assistantId");
+      refusePublicSuffix(body.allowedOrigins);
       const secret = newSecret();
       const w = await createWidget(sql, tid(c), body, encrypt(s.secretsKey, secret));
       return c.json({ widget: toWidget(w), identitySecret: secret, embedSnippet: snippet(w.id) }, 201);
@@ -340,6 +356,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
   route(app, { method: "patch", path: "/v1/admin/widgets/{id}", tag: A, summary: "Update a widget", auth: "admin", body: WidgetPatch, response: { status: 200, schema: Widget } },
     async (c, { body }) => {
       if (body.assistantId && !(await getAssistant(sql, tid(c), body.assistantId))) throw badRequest("unknown assistantId");
+      refusePublicSuffix(body.allowedOrigins);
       const w = await updateWidget(sql, tid(c), param(c, "id"), stripUndefined(body));
       if (!w) throw notFound("widget");
       widgets.invalidate(w.id);
@@ -447,7 +464,10 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
         const r = await previewApi(body.url, body.config, { allowPrivate: s.ingest.allowPrivate, headers: headers ?? {} });
         return c.json({ itemCount: r.itemCount, documents: r.documents.map((d) => ({ externalId: d.externalId, title: d.title, url: d.url, published: d.published, modified: d.modified, content: d.content })) });
       } catch (err) {
-        throw badRequest(`could not read the API: ${(err as Error).message}`);
+        // A stable `details.reason` (and `details.status` for http_error) when the cause is known.
+        const reason = err instanceof ApiPageError ? err.reason : err instanceof ApiThrottled ? "http_error" : undefined;
+        const status = err instanceof ApiPageError || err instanceof ApiThrottled ? err.status : undefined;
+        throw new ApiError(ErrorCode.BadRequest, `could not read the API: ${(err as Error).message}`, reason ? { reason, ...(status ? { status } : {}) } : undefined);
       }
     });
 
@@ -471,19 +491,28 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       const files = ([] as (string | File)[]).concat(form.file ?? form["file[]"] ?? []).filter((f): f is File => typeof f !== "string");
       if (!files.length) throw badRequest("no files: send them as multipart/form-data fields named \"file\"");
       if (files.length > 25) throw badRequest("at most 25 files per request");
-      const results = [];
+      const results: FileUploadResult["results"] = [];
+      const failed = (name: string, code: FileUploadCode, error: string, limit?: number) =>
+        results.push({ name, documentId: null, title: null, changed: false, error, code, ...(limit ? { limit } : {}) });
       for (const f of files) {
         const name = (f.name || "upload").replace(/[\\/]+/g, "_").slice(0, 200);
+        if (!f.size) {
+          failed(name, "file_empty", "the file is empty");
+          continue;
+        }
+        if (f.size > KNOWLEDGE_FILE_MAX_BYTES) {
+          failed(name, "file_too_large", "file larger than 20 MB", KNOWLEDGE_FILE_MAX_BYTES);
+          continue;
+        }
         try {
-          if (f.size > 20 * 1024 * 1024) throw new UnsupportedDocumentError("file larger than 20 MB");
           const doc = await extractDocument(Buffer.from(await f.arrayBuffer()), { contentType: f.type, name });
-          if (!doc.text.trim()) throw new UnsupportedDocumentError("no text found");
+          if (!doc.text.trim()) throw new DocumentWithoutTextError("no text found");
           const r = await upsertDocument(s.ingest, src, { externalId: `file:${name}`, title: doc.title, url: null, content: doc.text, published: doc.published, modified: doc.modified });
-          results.push({ name, documentId: r.id, title: doc.title, changed: r.changed, error: null });
+          results.push({ name, documentId: r.id, title: doc.title, changed: r.changed, error: null, code: null });
         } catch (err) {
-          const known = err instanceof UnsupportedDocumentError || err instanceof DocumentReadError;
-          if (!known) s.log.warn({ err, file: name }, "file ingest failed");
-          results.push({ name, documentId: null, title: null, changed: false, error: known ? err.message : "could not read this file" });
+          const code = documentProblem(err);
+          if (!code) s.log.warn({ err, file: name }, "file ingest failed");
+          failed(name, code ?? "file_unreadable", code ? (err as Error).message : "could not read this file");
         }
       }
       if (results.some((x) => x.documentId)) await setSourceStatus(sql, tid(c), src.id, "succeeded");
@@ -492,8 +521,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
 
   route(app, { method: "delete", path: "/v1/admin/sources/{id}", tag: A, summary: "Delete a source and all its documents", auth: "admin", response: { status: 204 } },
     async (c) => {
-      if (!(await deleteSource(sql, tid(c), param(c, "id")))) throw notFound("source");
-      await sql`UPDATE assistants SET source_ids = array_remove(source_ids, ${param(c, "id")}) WHERE tenant_id = ${tid(c)}`;
+      if (!(await deleteSource(sql, tid(c), param(c, "id"), actorName(c)))) throw notFound("source");
       return c.body(null, 204);
     });
 
@@ -572,14 +600,23 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
 
   route(app, {
       method: "post", path: "/v1/admin/sources/{id}/answers/import", tag: A, summary: "Import verified answers",
-      description: "Up to 1000 question and answer pairs, e.g. from a spreadsheet. A pair whose first question line matches an existing answer replaces it.",
-      auth: "admin", body: VerifiedAnswerImport, response: { status: 200, schema: VerifiedAnswerImportResult },
+      description:
+        "Up to 1000 question and answer pairs, e.g. from a spreadsheet, saved whole or not at all. A pair whose first question line matches an existing answer replaces it. " +
+        "Rows that cannot be saved are left out and listed in `errors` (`index` in `items`, `line` from `items[].line` or `firstLine`, and a `code`). " +
+        "Text with NUL or other control characters (a binary file) refuses the request with 400 `file_binary`.",
+      auth: "admin", body: VerifiedAnswerImport, response: { status: 200, schema: VerifiedAnswerImportResult }, unstorableCode: ErrorCode.FileBinary,
     },
     async (c, { body }) => {
       const src = await answersSource(c);
-      const r = await importAnswers(s.ingest, src, body.items, actorName(c));
-      await setSourceStatus(sql, tid(c), src.id, "succeeded");
-      return c.json(r);
+      const binary = body.items.findIndex((x) => BINARY.test(x.question) || BINARY.test(x.answer));
+      if (binary >= 0) {
+        const line = body.items[binary]!.line ?? (body.firstLine !== undefined ? body.firstLine + binary : null);
+        throw new ApiError(ErrorCode.FileBinary, "the file is not text: save it as CSV and import it again", { index: binary, line });
+      }
+      const { rows, errors } = checkImportRows(body.items, body.firstLine);
+      const r = rows.length ? await importAnswers(s.ingest, src, rows, actorName(c)) : { created: 0, updated: 0, unchanged: 0 };
+      if (rows.length) await setSourceStatus(sql, tid(c), src.id, "succeeded");
+      return c.json({ ...r, skipped: errors.length, errors });
     });
 
   route(app, { method: "delete", path: "/v1/admin/sources/{id}/answers/{answerId}", tag: A, summary: "Delete a verified answer", auth: "admin", response: { status: 204 } },
@@ -593,15 +630,22 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
     handoff: HandoffState.optional(),
     /** `me`, or a console user id. */
     assignee: z.string().max(64).optional(),
+    sort: ConversationSort.default("recent"),
+  }).refine((q) => q.sort !== "waiting_oldest" || q.handoff === "waiting", {
+    message: "sort=waiting_oldest needs handoff=waiting",
+    path: ["sort"],
+    params: { reason: "sort_needs_waiting" },
   });
   route(app, {
       method: "get", path: "/v1/admin/conversations", tag: A, summary: "Browse conversations",
-      description: "Most recently active first. `handoff` filters the human inbox: `waiting` (handoff requested, nobody joined), `active` (a person is handling it), `resolved`, `any`.",
+      description:
+        "Most recently active first. `handoff` filters the human inbox: `waiting` (handoff requested, nobody joined), `active` (a person is handling it), `resolved`, `any`. " +
+        "With `handoff=waiting`, `sort=waiting_oldest` lists the longest waiting first (by `waitingSince`), across pages.",
       auth: "admin", query: ConversationQuery, response: { status: 200, schema: z.object({ items: z.array(AdminConversation), nextCursor: z.string().nullable() }) },
     },
     async (c, { query }) => {
       const assigneeId = query.assignee === "me" ? c.get("actor").id : query.assignee;
-      const rows = await adminListConversations(sql, tid(c), query.limit + 1, query.cursor ?? null, { handoff: query.handoff, assigneeId });
+      const rows = await adminListConversations(sql, tid(c), query.limit + 1, query.cursor ?? null, { handoff: query.handoff, assigneeId, sort: query.sort });
       const items = rows.slice(0, query.limit);
       return c.json({ items, nextCursor: rows.length > query.limit ? (items.at(-1)?.id ?? null) : null });
     });
@@ -669,11 +713,6 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       };
       return c.json(body);
     });
-}
-
-function actorName(c: Context<AppEnv>): string | null {
-  const a = c.get("actor");
-  return a ? (a.name ?? a.email ?? a.id) : null;
 }
 
 function stripUndefined<T extends object>(o: T): Partial<T> {

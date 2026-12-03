@@ -42,7 +42,9 @@ class AgentModel implements ChatModel {
     } else {
       const q = req.question;
       const call = (name: string, input: Record<string, unknown>) => ({ type: "tool_call" as const, call: { id: `tu_${name}_${this.requests.length}`, name, input } });
-      if (/status of order/.test(q) && has("get_order_status")) yield call("get_order_status", { orderId: "A-42" });
+      const lookUp = /order of (\S+)/.exec(q);
+      if (lookUp && has("get_order_status")) yield call("get_order_status", { orderId: lookUp[1]! });
+      else if (/status of order/.test(q) && has("get_order_status")) yield call("get_order_status", { orderId: "A-42" });
       else if (/broken args/.test(q) && has("get_order_status")) yield call("get_order_status", {});
       else if (/cancel order/.test(q) && has("cancel_order")) {
         yield { type: "text", text: "Let me cancel it." };
@@ -292,6 +294,20 @@ describe.skipIf(!DB)("agent features (postgres)", () => {
     expect(hits).toHaveLength(0);
   });
 
+  it("never sends a masked detail to an action", async () => {
+    // Another visitor: the runs of this file stay under the per-visitor limit.
+    const token = (await json(req("POST", "/v1/sessions", { body: { widgetId, anonymousId: "masked-detail-abcdefghijklm" } }), 201)).token as string;
+    const conv = await newConv(token);
+    hits.length = 0;
+    // The assistant masks personal data: the model only sees [email], and copies it into the call.
+    const run = await ask(token, conv, "Look up the order of mario.rossi@example.com please");
+    const evs = await allEvents(run.run.id);
+    expect(model.requests.at(-2)!.question).toContain("[email]");
+    expect(evs.some((e) => e.type === "tool.started")).toBe(false);
+    expect(evs.find((e) => e.type === "message.completed")!.data.message.content).toMatch(/ERR Not done: the arguments contain \[email\].*hidden for privacy.*official form/s);
+    expect(hits).toHaveLength(0);
+  });
+
   it("asks the visitor before running a confirm action, and respects a refusal", async () => {
     const token = await session();
     const conv = await newConv(token);
@@ -409,7 +425,7 @@ describe.skipIf(!DB)("agent features (postgres)", () => {
     const ins = await json(admin("GET", "/insights?days=7"), 200);
     expect(ins.questions).toBeGreaterThan(5);
     expect(ins.handoffs).toBe(2);
-    expect(ins.tools).toEqual(expect.arrayContaining([expect.objectContaining({ name: "get_order_status", calls: 2, errors: 1 })]));
+    expect(ins.tools).toEqual(expect.arrayContaining([expect.objectContaining({ name: "get_order_status", calls: 3, errors: 2 })]));
     expect(ins.topQuestions.length).toBeGreaterThan(0);
     // Handed-off conversations are not counted as resolved by the assistant.
     const r = ins.resolution;
@@ -440,13 +456,18 @@ describe.skipIf(!DB)("agent features (postgres)", () => {
       SELECT id, created_at FROM conversations WHERE assistant_id = ${assistantId} ORDER BY created_at LIMIT 1`;
     await sql`UPDATE conversations SET created_at = now() - interval '8 days' WHERE id = ${moved!.id}`;
     try {
-      const after = await json(admin("GET", "/overview?days=7&tz=not/a-zone"), 200);
+      const after = await json(admin("GET", "/overview?days=7&tz=UTC"), 200);
       expect(after.previous.conversations).toBe(1);
       expect(after.current.conversations).toBe(ov.current.conversations - 1);
     } finally {
       await sql`UPDATE conversations SET created_at = ${moved!.created_at} WHERE id = ${moved!.id}`;
     }
     expect((await admin("GET", "/overview?days=0")).status).toBe(400);
+    // Only IANA names: the database reads UTC offsets with the opposite sign, unknown zones are refused.
+    for (const tz of ["%2B02:00", "-05:00", "not/a-zone"]) {
+      const refused = await json(admin("GET", `/overview?days=7&tz=${tz}`), 400);
+      expect(JSON.stringify(refused.error)).toContain("IANA time zone such as Europe/Rome, or UTC");
+    }
   });
 
   it("answers with an unsaved configuration in the preview", async () => {
@@ -499,6 +520,10 @@ describe.skipIf(!DB)("agent features (postgres)", () => {
     expect(await purgeExpired(sql, 0)).toBe(0);
     await json(admin("PATCH", "/settings", { retentionDays: 30 }), 200);
     expect(await purgeExpired(sql, 0)).toBe(1);
+    // The server's own defaults come with the settings, read-only (0 means none).
+    expect((await json(admin("GET", "/settings"), 200)).serverDefaults).toEqual({ retentionDays: null, dailyTokenBudget: 2_000_000 });
+    await json(admin("PATCH", "/settings", { serverDefaults: { retentionDays: 1 } }), 200);
+    expect((await json(admin("GET", "/settings"), 200)).serverDefaults.retentionDays).toBeNull();
 
     const exported = await (await admin("GET", "/conversations/export?days=7")).text();
     const lines = exported.trim().split("\n").map((l) => JSON.parse(l));

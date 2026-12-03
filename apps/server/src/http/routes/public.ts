@@ -2,26 +2,36 @@ import type { Hono } from "hono";
 import {
   ACCESS_PUBLIC,
   ACCESS_USERS,
+  BRAND_ICON_FALLBACK,
   CreateSessionRequest,
   ErrorCode,
   PROTOCOL_VERSION,
   PublicWidgetConfig,
   Session,
 } from "@embed-assistant/protocol";
-import { verifyUserToken } from "../../auth/userToken.js";
-import { getAssistant } from "../../db/store.js";
+import { UserTokenError, verifyUserToken } from "../../auth/userToken.js";
+import { getAssistant, type WidgetRow } from "../../db/store.js";
+import { cachedLogo, logoHeaders, widgetLogoUrl } from "../../lib/brand.js";
 import { decrypt } from "../../lib/crypto.js";
-import { ApiError, notFound } from "../../lib/errors.js";
+import { ApiError, notFound, signInRequired } from "../../lib/errors.js";
 import { metrics } from "../../lib/metrics.js";
 import { anonymousWithoutOrigin } from "../../config.js";
 import { randomToken } from "../../lib/ids.js";
 import { param, route } from "../define.js";
 import type { AppEnv, Services } from "../env.js";
-import { assertOrigin, type WidgetCache } from "../middleware.js";
+import { assertOrigin, matchesEtag, type WidgetCache } from "../middleware.js";
 
 const USER_SESSION_MAX_SECONDS = 3600;
 
 export function publicRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache): void {
+  /** The saved theme for visitors: `brand` becomes the address of the organization's logo, or the fallback icon without one. */
+  async function publicTheme(widget: WidgetRow): Promise<PublicWidgetConfig["theme"]> {
+    const t = widget.theme;
+    if (t.icon !== "brand") return { ...t, icon: t.icon };
+    const logo = await cachedLogo(s.sql, widget.tenant_id);
+    return { ...t, icon: BRAND_ICON_FALLBACK, iconUrl: logo ? widgetLogoUrl(s.cfg.PUBLIC_BASE_URL, widget.id, logo) : null };
+  }
+
   route(
     app,
     {
@@ -49,7 +59,7 @@ export function publicRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCach
           placeholder: assistant.placeholder,
           disclaimer: assistant.disclaimer,
         },
-        theme: widget.theme,
+        theme: await publicTheme(widget),
         defaultLocale: widget.default_locale,
         features: {
           ...widget.features,
@@ -58,6 +68,9 @@ export function publicRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCach
           files: widget.features.attachments === true && models.hasLanguageModel(assistant.model_alias),
           helpCenter: widget.features.helpCenter === true,
         },
+        access: widget.access,
+        signInUrl: widget.sign_in_url,
+        signInMessage: widget.sign_in_message || null,
         memory: assistant.memory && models.hasLanguageModel(assistant.model_alias),
         handoff: { enabled: assistant.handoff.enabled, url: assistant.handoff.url, label: assistant.handoff.label },
         protocolVersion: PROTOCOL_VERSION,
@@ -70,13 +83,42 @@ export function publicRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCach
   route(
     app,
     {
+      method: "get",
+      path: "/v1/widgets/{widgetId}/logo",
+      tag: "Widget",
+      summary: "Organization logo of a widget",
+      description:
+        "The organization's logo (console look) for the widget's button and header, only while the widget is set to show it " +
+        "(theme `icon: brand`; the public config links it as `theme.iconUrl`). 404 otherwise. Cacheable for 5 minutes; answers If-None-Match with 304.",
+      auth: "none",
+      response: { status: 200, description: "The logo (PNG, JPEG or WebP)", contentType: "image/*" },
+    },
+    async (c) => {
+      const widget = await widgets.get(param(c, "widgetId"));
+      if (!widget) throw notFound("widget");
+      assertOrigin(c, widget);
+      // Only for widgets that show it: the endpoint must not serve images for anything else.
+      const logo = widget.theme.icon === "brand" ? await cachedLogo(s.sql, widget.tenant_id) : null;
+      if (!logo) throw notFound("logo");
+      // Loadable from the sites that embed the widget.
+      const headers = logoHeaders(logo, true);
+      // c.body keeps the CORS headers set before the handler.
+      if (matchesEtag(c.req.header("if-none-match"), headers.etag!)) return c.body(null, 304, headers);
+      return c.body(new Uint8Array(logo.bytes), 200, { ...headers, "content-length": String(logo.bytes.byteLength) });
+    },
+  );
+
+  route(
+    app,
+    {
       method: "post",
       path: "/v1/sessions",
       tag: "Widget",
       summary: "Start a chat session",
       description:
         "Exchanges an optional host-signed user token (HS256 JWT signed with the widget identity secret) for a " +
-        "short-lived session token. Without a user token the visitor is anonymous and can only read `public` knowledge.",
+        "short-lived session token. Without a user token the visitor is anonymous and can only read `public` knowledge; " +
+        "a widget for signed-in users only (`access: signed-in`) refuses that with 403 `sign_in_required`.",
       auth: "none",
       body: CreateSessionRequest,
       response: { status: 201, schema: Session },
@@ -86,6 +128,7 @@ export function publicRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCach
       const widget = await widgets.get(body.widgetId);
       if (!widget) throw notFound("widget");
       assertOrigin(c, widget);
+      if (!body.userToken && widget.access === "signed-in") throw signInRequired();
       // Each anonymous session is a new visitor with its own limits: scripts must not mint them freely.
       if (!body.userToken && !c.req.header("origin") && !anonymousWithoutOrigin(s.cfg)) {
         metrics.rejected.inc({ reason: "anonymous_without_origin" });
@@ -99,7 +142,12 @@ export function publicRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCach
       let access: string[];
       let maxExp: number | undefined;
       if (body.userToken) {
-        const claims = await verifyUserToken(body.userToken, decrypt(s.secretsKey, widget.identity_secret));
+        const claims = await verifyUserToken(body.userToken, decrypt(s.secretsKey, widget.identity_secret)).catch((err: unknown) => {
+          if (!(err instanceof UserTokenError)) throw err;
+          // A widget for signed-in users only: the visitor must sign in again; otherwise a plain 401. Both say why.
+          if (widget.access === "signed-in") throw new ApiError(ErrorCode.SignInRequired, `sign in again: ${err.message}`, { reason: err.reason });
+          throw new ApiError(ErrorCode.Unauthorized, err.message, { reason: err.reason });
+        });
         subjectId = `user:${claims.sub}`;
         subjectKind = "user";
         subjectName = claims.name ?? null;

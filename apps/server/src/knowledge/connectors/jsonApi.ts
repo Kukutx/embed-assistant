@@ -9,6 +9,7 @@ import { decrypt, encrypt, sha256Hex } from "../../lib/crypto.js";
 import { extractDocument } from "../extract.js";
 import { normalizeDate } from "../html.js";
 import { conditionalHeaders, safeFetch } from "../safeFetch.js";
+import { outboundProblem } from "../../lib/outbound.js";
 import type { DocumentPayload } from "../ingest.js";
 
 /** What reading an API needs from its settings. */
@@ -24,8 +25,20 @@ const PREVIEW_CHARS = 1500;
 /** Items of the first page a preview reads to check the body fields. */
 const PREVIEW_SAMPLE = 50;
 
+/** Stable codes of a page that could not be read (shown by the API settings test). */
+export type ApiProblemCode = "http_error" | "not_json" | "unreachable" | "timeout" | "blocked_address" | "items_not_found";
+
 /** A page of the API could not be read (HTTP error, not JSON, no list where the items should be). */
-export class ApiPageError extends Error {}
+export class ApiPageError extends Error {
+  constructor(
+    message: string,
+    readonly reason?: ApiProblemCode,
+    /** The HTTP status, for `http_error`. */
+    readonly status?: number,
+  ) {
+    super(message);
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Settings and headers
@@ -258,7 +271,24 @@ const MAX_RETRY_WAIT_MS = 60_000;
 export const API_READER_VERSION = 2;
 
 /** The API kept answering 429 or 503: the sync fails and stored documents stay as they are. */
-export class ApiThrottled extends Error {}
+export class ApiThrottled extends Error {
+  constructor(
+    message: string,
+    readonly status?: number,
+  ) {
+    super(message);
+  }
+}
+
+/** A failed page as ApiPageError (ApiThrottled stays itself), with the reason kept and `why` as its text. */
+function pageError(err: unknown, why: (message: string) => string, allowPrivate: boolean): Error {
+  if (err instanceof ApiThrottled) return new ApiThrottled(why(err.message), err.status);
+  if (err instanceof ApiPageError) return new ApiPageError(why(err.message), err.reason, err.status);
+  // The request itself failed: say why in plain words (the network error's text says little).
+  const p = outboundProblem(err, allowPrivate);
+  const reason = p.code === "timeout" || p.code === "blocked_address" ? p.code : p.code === "bad_response" ? undefined : "unreachable";
+  return new ApiPageError(why(reason ? p.message : (err as Error).message), reason);
+}
 
 /** Whether JSON text nests objects and arrays deeper than `max` (strings are skipped). */
 export function jsonTooDeep(text: string, max = MAX_JSON_DEPTH): boolean {
@@ -382,7 +412,7 @@ async function fetchPage(url: string, cfg: ApiReadConfig, o: ApiReadOptions, ori
     if (res.status === 429 || res.status === 503) {
       const wait = retryAfterMs(res.headers["retry-after"]) ?? 1000 * 2 ** attempt;
       if (attempt >= MAX_RETRIES || wait > MAX_RETRY_WAIT_MS) {
-        throw new ApiThrottled(`HTTP ${res.status} (the API asks to slow down${wait > MAX_RETRY_WAIT_MS ? ` for ${Math.ceil(wait / 1000)} s` : ""})`);
+        throw new ApiThrottled(`HTTP ${res.status} (the API asks to slow down${wait > MAX_RETRY_WAIT_MS ? ` for ${Math.ceil(wait / 1000)} s` : ""})`, res.status);
       }
       o.check?.();
       await sleep(wait);
@@ -395,18 +425,18 @@ async function fetchPage(url: string, cfg: ApiReadConfig, o: ApiReadOptions, ori
       validators = undefined;
       continue;
     }
-    if (res.status >= 400) throw new ApiPageError(`HTTP ${res.status}`);
+    if (res.status >= 400) throw new ApiPageError(`HTTP ${res.status}`, "http_error", res.status);
     const body = res.body.replace(/^﻿/, "");
     if (jsonTooDeep(body)) throw new ApiPageError(`the response is nested more than ${MAX_JSON_DEPTH} levels deep`);
     let data: unknown;
     try {
       data = JSON.parse(body);
     } catch {
-      throw new ApiPageError("the response is not JSON");
+      throw new ApiPageError("the response is not JSON", "not_json");
     }
     const items = valueAt(data, cfg.itemsPath);
     if (!Array.isArray(items)) {
-      throw new ApiPageError(cfg.itemsPath ? `no list of items at "${cfg.itemsPath}"` : "the response is not a list: set where the items are (items path)");
+      throw new ApiPageError(cfg.itemsPath ? `no list of items at "${cfg.itemsPath}"` : "the response is not a list: set where the items are (items path)", "items_not_found");
     }
     return { notModified: false, data, items, headers: res.headers, url: res.url, bytes: res.bytes.length };
   }
@@ -461,8 +491,7 @@ export async function* readApiPages(apiUrl: string, cfg: ApiReadConfig, o: ApiRe
     try {
       page = await fetchPage(url, cfg, o, origin, before);
     } catch (err) {
-      const why = n === 1 ? (err as Error).message : `page ${n}: ${(err as Error).message}`;
-      throw err instanceof ApiThrottled ? new ApiThrottled(why) : new ApiPageError(why);
+      throw pageError(err, (m) => (n === 1 ? m : `page ${n}: ${m}`), o.allowPrivate);
     }
     const total = page.notModified ? before!.total : page.items.length;
     const fingerprint = page.notModified ? before!.fingerprint : sha256Hex(JSON.stringify(page.items));
@@ -570,7 +599,7 @@ async function fillUnchanged(
     try {
       fresh = await fetchPage(page.record.url, cfg, o, origin, undefined);
     } catch (err) {
-      if (err instanceof ApiThrottled) throw new ApiThrottled(`page ${i + 1}: ${err.message}`);
+      if (err instanceof ApiThrottled) throw new ApiThrottled(`page ${i + 1}: ${err.message}`, err.status);
       return partial((err as Error).message);
     }
     if (fresh.notModified || sha256Hex(JSON.stringify(fresh.items)) !== page.record.fingerprint) return null;

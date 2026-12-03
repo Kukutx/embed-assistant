@@ -1,6 +1,7 @@
 import { createHmac } from "node:crypto";
 import type { Action, ActionInput } from "@embed-assistant/protocol";
 import type { Sql } from "../db/pool.js";
+import { detachFromAssistants, inTransaction } from "../db/store.js";
 import { decrypt, encrypt } from "../lib/crypto.js";
 import { newId } from "../lib/ids.js";
 import { iso } from "../lib/time.js";
@@ -85,8 +86,13 @@ export async function updateAction(sql: Tx, key: Buffer, tenantId: string, id: s
   return rows[0] ?? null;
 }
 
-export async function deleteAction(sql: Tx, tenantId: string, id: string): Promise<boolean> {
-  return (await sql`DELETE FROM actions WHERE tenant_id = ${tenantId} AND id = ${id} RETURNING id`).length > 0;
+/** Deletes it and takes it off the assistants that use it (a new version of each, by `by`). */
+export async function deleteAction(sql: Tx, tenantId: string, id: string, by: string | null = null): Promise<boolean> {
+  return inTransaction(sql, async (tx) => {
+    const [gone] = await tx<{ name: string }[]>`DELETE FROM actions WHERE tenant_id = ${tenantId} AND id = ${id} RETURNING name`;
+    if (gone) await detachFromAssistants(tx, tenantId, "action_ids", id, { by, note: `Removed with the deleted action "${gone.name}"` });
+    return !!gone;
+  });
 }
 
 export interface ActionCaller {

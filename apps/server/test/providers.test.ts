@@ -102,7 +102,9 @@ describe("OpenAI-compatible streams that break", () => {
 
   it("an error sent inside the stream is an error", async () => {
     const r = await read(sse([{ error: { message: "model crashed" } }], false));
-    expect(r.err?.message).toContain("model crashed");
+    // The server's own text stays in the detail (for logs), not in the message.
+    expect(r.err?.message).toBe("stream error");
+    expect((r.err as ModelError | undefined)?.detail).toContain("model crashed");
     expect(r.err?.retryable).toBe(true);
   });
 

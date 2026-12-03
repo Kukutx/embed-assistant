@@ -12,19 +12,22 @@ import { metrics } from "../lib/metrics.js";
 import type { ModelRegistry } from "../models/registry.js";
 import { ModelError, type ChatTurn, type SourcePassage, type ToolCall, type ToolResult } from "../models/types.js";
 import { emitWebhook } from "../webhooks/webhooks.js";
-import { auxAlias, contextualQuery, suggestFollowUps } from "./assist.js";
+import { auxAlias, contextualQuery, helperModels, suggestFollowUps } from "./assist.js";
+import { filesForModel, forModel, pageForModel, placeholdersGiven, visitorText, type ModelText } from "./visitorText.js";
 import { knowledgeSearch } from "./answer.js";
 import { AnswerWatch, checkQuestion, TermMatcher, type GuardrailVerdict } from "./guardrails.js";
 import { listMemories, memorySession, touchMemories } from "../memory/memories.js";
 import { isImage, loadFileTexts, loadImages } from "../attachments/attachments.js";
 import { listPlaybooks, openPlaybook, PLAYBOOK_TOOL, playbookToolDef } from "../playbooks/playbooks.js";
 import { requestHandoff } from "./handoff.js";
+import { asksForPerson } from "./personRequest.js";
 import { answerTimeZone, buildSystemPrompt, buildUserTurn, extractCitations, filesCharBudget, toCitation, trimHistory } from "./prompt.js";
 import {
   actionTool,
   clientTool,
   handoffToolDef,
   HANDOFF_TOOL,
+  maskedArgumentRefusal,
   SEARCH_TOOL,
   searchToolDef,
   stringifyOutput,
@@ -33,7 +36,8 @@ import {
 import type { RunEventBus, SendRunEvent } from "./events.js";
 import { listMcpServers, mcpRunTools } from "../mcp/servers.js";
 import { answerLanguage, localizedDefault, messages, statedLanguage, type FailureCode } from "../i18n/messages.js";
-import { newTimings, timedReranker, timeInto, withRunTimings, type RunTimings } from "./timings.js";
+import { helperTotals, newTimings, timedReranker, timeInto, withRunTimings, type RunTimings } from "./timings.js";
+import { maskSecrets } from "../lib/secrets.js";
 
 export interface RunSubject {
   id: string;
@@ -101,6 +105,22 @@ export class RunTakenOver extends Error {
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Why the built-in extractive mode answered: the token budget is used up, no language model could, or it did not. */
+function extractiveReason(job: RunJob, models: ModelRegistry, deploymentId: string | null): RunTimings["extractive"] {
+  if (job.extractiveOnly) return "budget";
+  return deploymentId !== null && isBuiltin(models, deploymentId) ? "model" : "none";
+}
+
+/** The deployment is the built-in extractive mode (no language model). */
+const isBuiltin = (models: ModelRegistry, deploymentId: string) =>
+  models.describe().some((x) => x.deployments.some((d) => d.id === deploymentId && d.provider === "builtin"));
+
+/** The answer's tokens plus those of the run's helper calls. */
+const withHelpers = (usage: { inputTokens: number; outputTokens: number }, t: RunTimings) => {
+  const h = helperTotals(t);
+  return { inputTokens: usage.inputTokens + h.inputTokens, outputTokens: usage.outputTokens + h.outputTokens };
+};
 
 /** Text is sent at once for the first piece, then every FLUSH_MS or FLUSH_CHARS, whichever comes first. */
 const FLUSH_MS = 150;
@@ -411,6 +431,8 @@ export class RunExecutor {
     };
 
     let assistantMsg: MessageRow | null = null;
+    /** The answer is stored as complete. */
+    let answered = false;
     let text = "";
     let deploymentId: string | null = null;
     const usage = { inputTokens: 0, outputTokens: 0 };
@@ -441,22 +463,30 @@ export class RunExecutor {
       signal.throwIfAborted();
       await send("run.started", { modelAlias: a.model_alias });
 
-      const historyRows = await sql<{ role: "user" | "assistant"; content: string; attachments: { mediaType: string; name: string | null }[] }[]>`
+      const historyRows = await sql<{ role: "user" | "assistant"; content: string; author_name: string | null; attachments: { mediaType: string; name: string | null }[] }[]>`
         SELECT role, CASE WHEN author_name IS NOT NULL THEN '[' || author_name || ', a person on the support team, wrote:] ' || content ELSE content END AS content,
-          attachments
+          author_name, attachments
         FROM messages
         WHERE conversation_id = ${job.conversationId} AND id <> ${job.userMessage.id} AND status = 'complete'
         ORDER BY created_at DESC, id DESC LIMIT 40`;
-      const history = trimHistory(historyRows.reverse().map((r) => ({ role: r.role, content: r.content + attachedNote(r.attachments ?? []) })));
+      // What the models see of what people wrote (the visitor, the team): masked when the assistant masks personal data.
+      const visitor = visitorText(
+        a,
+        job.userMessage.content,
+        historyRows.reverse().map((r) => ({ role: r.role, content: r.content + attachedNote(r.attachments ?? []), author_name: r.author_name })),
+      );
+      // Masked turn by turn, before an answer and a team reply that follow each other are merged.
+      const history = trimHistory(visitor.history.map(({ role, content }) => ({ role, content })));
       const aux = auxAlias(models, a.model_alias);
+      const helpers = helperModels(models, a.model_alias, aux);
 
       // Guardrails: the term list is checked locally; the classifier runs in parallel with retrieval.
       const g = guardrailsOf(a);
       const terms = new TermMatcher(g.blockedTerms);
       const termHit = terms.find(job.userMessage.content) !== null;
       const guard = checkQuestion(
-        { models, log: this.log },
-        { alias: aux, question: job.userMessage.content, previous: [...history].reverse().find((t) => t.role === "user")?.content, guardrails: g, terms, signal, language },
+        { models: helpers, log: this.log },
+        { alias: aux, question: visitor.question, previous: [...history].reverse().find((t) => t.role === "user")?.content, guardrails: g, terms, signal, language },
       );
 
       // Playbooks the model may open, loaded while retrieval runs.
@@ -488,12 +518,12 @@ export class RunExecutor {
           : null;
 
       const query = a.source_ids.length && !termHit
-        ? await timeInto(timings, "rewriteMs", () => contextualQuery(models, { alias: aux, question: job.userMessage.content, history, useModel: a.query_rewrite, signal }))
-        : job.userMessage.content;
+        ? await timeInto(timings, "rewriteMs", () => contextualQuery(helpers, { alias: aux, question: visitor.question, history, useModel: a.query_rewrite, signal }))
+        : visitor.question;
       const retrieveFor = (q: string) =>
         timeInto(timings, "retrievalMs", () =>
           withSpan("retrieval", { attributes: { "embed_assistant.source_count": a.source_ids.length } }, async (span) => {
-            const r = await retrieve(sql, searchModels, this.log, { tenantId: job.tenantId, sourceIds: a.source_ids, access: job.access, query: q });
+            const r = await retrieve(sql, searchModels.searchFor(a.model_alias), this.log, { tenantId: job.tenantId, sourceIds: a.source_ids, access: job.access, query: q });
             span.setAttribute("embed_assistant.passages", r.length);
             return r;
           }),
@@ -541,7 +571,7 @@ export class RunExecutor {
           run: async (input) => openPlaybook(playbooks, String(input.name ?? "")),
         });
       }
-      let memory: string[] | undefined;
+      let memory: ModelText[] | undefined;
       if (memoryRows && !blocked) {
         const mem = memorySession(sql, { tenantId: job.tenantId, subjectId: job.subject.id, conversationId: job.conversationId, redact: a.redact_pii, rows: await memoryRows });
         memory = mem.facts;
@@ -556,6 +586,7 @@ export class RunExecutor {
           role: "assistant",
           content: "",
           status: "streaming",
+          runId: job.runId,
         });
         const [linked] = await tx`UPDATE runs SET assistant_message_id = ${m.id} WHERE id = ${job.runId} AND finished_at IS NULL RETURNING id`;
         if (!linked) throw new RunTakenOver("finished");
@@ -563,6 +594,12 @@ export class RunExecutor {
       });
       await send("message.started", { messageId: assistantMsg.id });
 
+      const page = pageForModel(a, job.context);
+      const filesBudget = filesCharBudget(models.contextTokens(a.model_alias));
+      const files = blocked ? undefined : filesForModel(a, await filesLoad, filesBudget);
+      // Also with masking off now, text masked earlier (stored messages, memory, files) can hold placeholders:
+      // the model is told what they are and tool arguments are checked for them.
+      const placeholders = placeholdersGiven(visitor.masked, { history, memory, files, page });
       const system = buildSystemPrompt({
         assistantName: a.name,
         instructions: a.instructions,
@@ -573,21 +610,22 @@ export class RunExecutor {
         memory: memory !== undefined,
         style: styleOf(a),
         playbooks,
+        masked: placeholders,
       });
       const transcript: ChatTurn[] = [
         ...history,
         {
           role: "user",
           content: buildUserTurn({
-            question: job.userMessage.content,
+            question: visitor.question,
             sources,
-            context: job.context,
+            context: page,
             memory,
             images: attached.length,
-            files: blocked ? undefined : await filesLoad,
-            filesBudget: filesCharBudget(models.contextTokens(a.model_alias)),
+            files,
+            filesBudget,
             now,
-            answerIn: statedLanguage(job.userMessage.content),
+            answerIn: statedLanguage(visitor.question, job.context?.locale, job.locale),
           }),
           ...(imagesLoad && !blocked ? { images: await imagesLoad } : {}),
         },
@@ -616,6 +654,10 @@ export class RunExecutor {
       };
 
       let refused = false;
+      // The extractive mode (no language model, budget used up, or a fallback) cannot call the handoff tool:
+      // a visitor who asks for a person gets one.
+      const wantsPerson = !blocked && a.handoff.enabled && asksForPerson(job.userMessage.content);
+      let quotedHandoff = false;
       const watch = new AnswerWatch(terms);
       let answerTerm: string | null = null;
       /** Where the text after the last tool call starts: what the model wrote before calling a tool is not the answer. */
@@ -630,7 +672,7 @@ export class RunExecutor {
         for await (const { deploymentId: dep, chunk } of models.stream(a.model_alias, {
           system,
           messages: transcript,
-          question: job.userMessage.content,
+          question: visitor.question,
           sources,
           maxOutputTokens: 4096,
           signal,
@@ -638,6 +680,10 @@ export class RunExecutor {
           ...(tools.size && !lastStep ? { tools: [...tools.values()].map((t) => t.def) } : {}),
         })) {
           deploymentId = dep;
+          if (wantsPerson && isBuiltin(models, dep)) {
+            quotedHandoff = true;
+            break;
+          }
           if (chunk.type === "text") {
             const piece = (!sepSent && sep ? sep : "") + chunk.text;
             // Check before sending, so a blocked term in this chunk never reaches the visitor.
@@ -661,7 +707,7 @@ export class RunExecutor {
         transcript.push({ role: "assistant", content: stepText, toolCalls: calls, ...(raw ? { raw } : {}) });
         const results: ToolResult[] = [];
         for (const call of calls) {
-          const r = await this.runTool(job, tools, call, signal, send);
+          const r = await this.runTool(job, tools, call, signal, send, placeholders);
           toolLog.push({ name: call.name, isError: r.isError });
           results.push({ callId: call.id, name: call.name, content: r.content, isError: r.isError });
         }
@@ -671,6 +717,7 @@ export class RunExecutor {
       // "Let me look that up." before a search reads oddly in the saved answer; keep it only
       // when nothing followed the tool call (e.g. a handoff after the answer).
       if (answerStart && !answerTerm && text.slice(answerStart).trim()) text = text.slice(answerStart).replace(/^\s+/, "");
+      if (quotedHandoff) await onHandoff(visitor.question.slice(0, 500));
       if (blocked) await push(blocked.message);
       else if (answerTerm) {
         // Text already streamed is replaced: message.completed carries the final content.
@@ -686,11 +733,17 @@ export class RunExecutor {
       // Refusals cite nothing, even when the model numbered sources in them.
       const citations = refused || guardrail ? [] : extractCitations(text, sources);
       if (toolLog.length) await sql`UPDATE messages SET tool_calls = ${sql.json(toolLog)} WHERE id = ${assistantMsg.id}`;
-      const finished = await finishMessage(sql, job.tenantId, assistantMsg.id, text, citations, "complete");
-      await send("message.completed", { message: toMessage(finished) });
+      // Stored with the answer: it only quotes the sources, and why.
+      const why = quotedHandoff ? "none" : extractiveReason(job, models, deploymentId);
+      const mode = why === "none" ? null : why === "budget" ? "quotes_budget" : "quotes_fallback";
+      const finished = await finishMessage(sql, job.tenantId, assistantMsg.id, text, citations, "complete", mode);
+      // From here the conversation takes new questions (see the run_active check); this run only adds suggestions.
+      answered = true;
+      const answer = toMessage(finished);
+      await send("message.completed", { message: answer });
 
       if (a.follow_ups && !refused && !handedOff && !guardrail) {
-        const suggestions = await suggestFollowUps(models, { alias: aux, question: job.userMessage.content, answer: text, sources, signal });
+        const suggestions = await suggestFollowUps(helpers, { alias: aux, question: visitor.question, answer: text, sources, signal });
         if (suggestions.length) {
           await sql`UPDATE messages SET suggestions = ${sql.json(suggestions)} WHERE id = ${assistantMsg.id}`;
           await send("message.suggestions", { messageId: assistantMsg.id, suggestions });
@@ -699,20 +752,22 @@ export class RunExecutor {
 
       stopHeartbeat();
       this.finishTimings(job, timings, models, deploymentId, firstTokenMs, started);
+      // Every model call of the run counts: the answer and its helper calls (budget, usage, cost).
+      const total = withHelpers(usage, timings);
       // Unless another instance already ended the run (then it wrote the final event).
       const [done] = await sql`
         UPDATE runs SET status = 'completed', finished_at = now(), deployment_id = ${deploymentId},
-          input_tokens = ${usage.inputTokens}, output_tokens = ${usage.outputTokens}, first_token_ms = ${firstTokenMs},
+          input_tokens = ${total.inputTokens}, output_tokens = ${total.outputTokens}, first_token_ms = ${firstTokenMs},
           timings = ${sql.json(timings as never)}
         WHERE id = ${job.runId} AND finished_at IS NULL RETURNING id`;
       if (!done) throw new RunTakenOver("finished");
       // The run is stored as completed: its final event must follow, so a failed append is tried once more.
       try {
-        await send("run.completed", { usage });
+        await send("run.completed", { usage: total });
       } catch (err) {
         this.log.warn({ err, run: job.runId }, "run.completed append failed; retrying");
         try {
-          await bus.appendNext(job.runId, "run.completed", { usage });
+          await bus.appendNext(job.runId, "run.completed", { usage: total });
         } catch (again) {
           // The run's streams still end it (they see the run ended without a final event).
           this.log.error({ err: again, run: job.runId }, "failed to record run.completed");
@@ -726,11 +781,11 @@ export class RunExecutor {
         runId: job.runId,
         subject: job.subject,
         question: { id: job.userMessage.id, content: job.userMessage.content },
-        answer: toMessage(finished),
+        answer,
         tools: toolLog,
         sourceCount: sources.length,
         deploymentId,
-        usage,
+        usage: total,
         guardrail,
       }).catch((err) => this.log.warn({ err }, "webhook enqueue failed"));
       if (guardrail) {
@@ -763,15 +818,17 @@ export class RunExecutor {
         const code = cancelled ? "cancelled" : failure;
         try {
           // Only while no other instance ended the run (e.g. marked it lost after a database stall).
+          const total = withHelpers(usage, timings);
           const [ended] = await sql`
             UPDATE runs SET status = ${status}, finished_at = now(), error_code = ${code},
               error_message = ${(err as Error).message?.slice(0, 1000) ?? null}, deployment_id = ${deploymentId},
-              input_tokens = ${usage.inputTokens}, output_tokens = ${usage.outputTokens}, first_token_ms = ${firstTokenMs},
+              input_tokens = ${total.inputTokens}, output_tokens = ${total.outputTokens}, first_token_ms = ${firstTokenMs},
               timings = ${sql.json(timings as never)}
             WHERE id = ${job.runId} AND finished_at IS NULL RETURNING id`;
           if (ended) {
-            this.logEnd(job, status, code, deploymentId, timings, cancelled ? undefined : (err as Error).message);
-            if (assistantMsg) await finishMessage(sql, job.tenantId, assistantMsg.id, text, [], cancelled ? "cancelled" : "failed");
+            this.logEnd(job, status, code, deploymentId, timings, cancelled ? undefined : err);
+            // A complete answer stays as it is (the run ended while adding suggestions).
+            if (assistantMsg && !answered) await finishMessage(sql, job.tenantId, assistantMsg.id, text, [], cancelled ? "cancelled" : "failed");
             // After the run's real last event, whatever failed before.
             await appending;
             if (cancelled) await bus.appendNext(job.runId, "run.cancelled", {});
@@ -780,12 +837,12 @@ export class RunExecutor {
             takenOver = new RunTakenOver("finished");
           }
         } catch (inner) {
-          this.logEnd(job, status, code, deploymentId, timings, (err as Error).message);
+          this.logEnd(job, status, code, deploymentId, timings, err);
           this.log.error({ err: inner, run: job.runId }, "failed to record run failure");
         }
       }
       // Another instance ended this run and wrote its last event: nothing more is written.
-      if (takenOver) this.logEnd(job, "failed", "taken_over", deploymentId, timings, (err as Error).message);
+      if (takenOver) this.logEnd(job, "failed", "taken_over", deploymentId, timings, err);
       metrics.runs.inc({ status, deployment: deploymentId ?? "none" });
     } finally {
       if (slot) this.releaseSlot();
@@ -800,12 +857,13 @@ export class RunExecutor {
   private finishTimings(job: RunJob, timings: RunTimings, models: ModelRegistry, deploymentId: string | null, firstTokenMs: number | null, started: number): void {
     timings.firstTokenMs = firstTokenMs;
     timings.totalMs = Date.now() - started;
-    const builtin = deploymentId !== null && models.describe().some((x) => x.deployments.some((d) => d.id === deploymentId && d.provider === "builtin"));
-    timings.extractive = job.extractiveOnly ? "budget" : builtin ? "model" : "none";
+    timings.extractive = extractiveReason(job, models, deploymentId);
   }
 
   /** One line per run when it ends: how it ended, with which model, and where the time went. */
-  private logEnd(job: RunJob, status: string, code: string | null, deploymentId: string | null, timings: RunTimings, error?: string): void {
+  private logEnd(job: RunJob, status: string, code: string | null, deploymentId: string | null, timings: RunTimings, err?: unknown): void {
+    const error = err === undefined ? undefined : maskSecrets((err as Error)?.message ?? String(err));
+    const detail = err instanceof ModelError ? err.detail : undefined;
     const line = {
       requestId: job.requestId ?? null,
       tenantId: job.tenantId,
@@ -816,6 +874,7 @@ export class RunExecutor {
       model: deploymentId,
       timings,
       ...(error ? { error } : {}),
+      ...(detail ? { detail } : {}),
     };
     if (status === "failed") this.log.warn(line, "run ended");
     else this.log.info(line, "run ended");
@@ -828,11 +887,19 @@ export class RunExecutor {
     call: ToolCall,
     signal: AbortSignal,
     send: SendRunEvent,
+    /** Text given to the model may hold placeholders (see placeholdersGiven): tool arguments are checked for them. */
+    placeholders: boolean,
   ): Promise<{ content: string; isError: boolean }> {
     const tool = tools.get(call.name);
     if (!tool) return { content: `Unknown tool "${call.name}".`, isError: true };
     const invalid = validateArguments(tool.def.parameters, call.input);
     if (invalid) return { content: `Invalid arguments: ${invalid}`, isError: true };
+    // With masking on, a masked detail never reaches an action, MCP server or the page.
+    const refusal = maskedArgumentRefusal(tool, call.input, placeholders);
+    if (refusal) {
+      metrics.tools.inc({ tool: tool.kind === "action" || tool.kind === "mcp" ? tool.kind : call.name, status: "error" });
+      return refusal;
+    }
     // Tool-call ids come from the model provider; namespace them for the public API.
     const callId = `call_${call.id.replace(/[^A-Za-z0-9_-]/g, "").slice(-40) || newId("call")}`;
 
@@ -857,7 +924,8 @@ export class RunExecutor {
       if (kind === "client") {
         const isError = answer.isError === true;
         await send("tool.completed", { callId, name: call.name, isError });
-        return { content: stringifyOutput(answer.output) || (isError ? "error" : "(no content)"), isError };
+        // The page runs in the visitor's browser: what it returns (a form they filled in, say) is masked like their messages.
+        return { content: forModel(job.assistant, stringifyOutput(answer.output)) || (isError ? "error" : "(no content)"), isError };
       }
       if (answer.approved !== true) {
         await send("tool.completed", { callId, name: call.name, isError: false });

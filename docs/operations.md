@@ -164,6 +164,79 @@ OLLAMA_BASE_URL=http://localhost:9912 DEFAULT_DAILY_TOKEN_BUDGET=0 \
 BASE=http://localhost:8787 WIDGET=wgt_... VUS=400 QUESTIONS=3 node scripts/loadtest/run.mjs
 ```
 
+## Capacity and forecast
+
+The console's *Overview* has a **Health and forecast** section for whoever
+looks after the assistant, technical or not: alerts in plain words first
+(what happened, what it means, what to do), then a few figures. It answers
+"is everything working?" and "what will need attention soon?", so you can
+warn colleagues before visitors notice. The same data is
+`GET /v1/admin/capacity?days=7&tz=Europe/Rome` (permission
+`analytics:read`), for the last `days` calendar days and the period before,
+like the rest of the overview.
+
+- **Who answered**: answers by cloud model, local model or quotes-only mode,
+  and per deployment (the console connection's name, or the deployment id
+  from the server's configuration), with failures and how often each one
+  failed and handed over to the next. A model counts as *local* when its
+  address is on your network, by the rule of
+  [the private alias](configuration.md#the-private-alias) (`localhost`, a
+  private or loopback IP, a name without a dot such as a Docker service, or
+  a name ending in `.local`), and the server's configuration does not say
+  otherwise (`*_PRIVATE=false`). Everything else is *cloud*: Claude always,
+  and every console connection while `OUTBOUND_ALLOW_PRIVATE_NETWORKS` is
+  off.
+- **Backups**: answers where a model failed before its first word and the
+  next one took over (`runs.timings.failovers`), and quotes-only answers
+  because no model could answer or because the daily budget was used up
+  (`runs.timings.extractive`).
+- **Speed**: time to the first words, typical (p50) and slowest 5% (p95).
+- **Daily token budget**, per widget, counted per UTC day as it is enforced:
+  today's use, when it runs out at today's pace (measured over at least an
+  hour), the average of the last 7 complete days against the budget and,
+  when use is growing, in how many days the trend reaches it.
+- **Storage**: attachment bytes against `UPLOAD_STORAGE_PER_TENANT` when set,
+  knowledge sources, documents and passages.
+- **Estimated cost**, only when at least one model connected in the console
+  has prices: answers' tokens times the current prices, per day and per
+  deployment, the daily average and 30 days at that rate. Server-configured
+  deployments have no price; when cloud answers come from a model without
+  one, the estimate is marked partial. Helper calls (rewriting, safety checks,
+  follow-up suggestions, summaries) count since 1.0.42, in the run's tokens and
+  budget and on the deployment that served them; their failovers are
+  `helperFailovers` (per deployment `helperFailedOver`), apart from the
+  answers' backups. It is an estimate, not a bill.
+
+Alerts have a stable `code`, a `severity` (`critical`: visitors are affected
+now; `warning`: it needs attention soon), `params` for the message and the
+`target` they are about. Thresholds are in [configuration](configuration.md#capacity-alerts).
+
+| Code | When | Params |
+| --- | --- | --- |
+| `budget_used_up` (critical) | A widget used up today's budget: quotes only until midnight UTC | `widget`, `budget`, `used`, `resetsAt` |
+| `storage_high` (critical when full) | Attachments reached `CAPACITY_ALERT_STORAGE_PERCENT` of the cap | `percent`, `used`, `cap` |
+| `model_fallbacks` | `CAPACITY_ALERT_FALLBACK_PERCENT` of answers needed a backup; often a key, credit or quota problem of the main model | `percent`, `count`, `total`, `deployment` (the one that failed most), `cause` (`key`, `credit`, `rate_limit`, `not_found`, `timeout`, `server`, `other`) |
+| `search_keyword_only` | In the last hour the knowledge search could not use the embeddings model (down, or too slow) and used keyword matches only, so answers may miss passages worded differently. Counted by each server process since it started; target: the embeddings model | `failures` (in the last hour), `lastAt` |
+| `failed_answers` | `CAPACITY_ALERT_FAILED_PERCENT` of answers failed | `percent`, `count`, `total`, `previousPercent` |
+| `budget_runs_out_today` | At today's pace a widget's budget runs out before midnight UTC | `widget`, `budget`, `used`, `runsOutAt`, `resetsAt` |
+| `source_sync_failed` | A knowledge source's last sync failed | `source`, `error` |
+| `slow_first_token` | The slowest 5% wait more than `CAPACITY_ALERT_FIRST_TOKEN_MS` for the first words | `p95Ms`, `thresholdMs` |
+| `budget_average_high` | A widget's 7-day average reached `CAPACITY_ALERT_BUDGET_PERCENT` of its budget | `widget`, `budget`, `used`, `average`, `percent` |
+| `budget_trend` | On a growing trend, a widget's daily use reaches its budget within `CAPACITY_ALERT_BUDGET_DAYS` days | `widget`, `budget`, `used`, `average`, `days` |
+| `private_alias_missing` (critical) | An assistant uses `private` but no model can answer it (no alias of that name, only the quotes-only mode, models without their key, or console connections this server may not call): it answers with quotes only ([the private alias](configuration.md#the-private-alias)) | `alias` |
+| `alias_missing` (critical) | Assistants use an alias no model serves (for example after its connection was removed) or whose models this server cannot call: they answer with the `standard` models, which may send the data outside. Only `private` keeps it on your network | `alias`, `assistants` (up to five names), `count` |
+| `private_model_dropped` | A model listed under `private` is outside your network and not trusted with private data, so it is not used there; target: that model | `alias`, `deployment`, `source` (`console`: a console connection; `server`: the server's configuration, to fix there) |
+| `private_outside_only` | No model on your network is left to answer `private` (failing, from the failure that pauses it, or the first one when `MODEL_CIRCUIT_FAILURES=0`, until one of its calls succeeds; or none), so its questions go to the outside services trusted with private data | `alias` |
+| `private_outside_first` | A saved order puts a trusted outside model first for `private`, so its questions go there before the models on your network | `alias` |
+| `model_unreachable` | A console connection whose address this server refuses, so it never answers: one on your network or another private or reserved range (Tailscale's `100.64.0.0/10` included), or a name that resolves to one, while `OUTBOUND_ALLOW_PRIVATE_NETWORKS` is off; a cloud metadata address always. One alert per connection, whichever aliases list it (`fast` and `judge` included); target: that connection | `alias`, `deployment` (its name), `fix` (`outbound`: set `OUTBOUND_ALLOW_PRIVATE_NETWORKS=true`; `address`: give it another address) |
+| `model_order_ignored` | A saved order of an alias the assistants use leaves no model that can answer now, so the usual order answers | `alias` |
+| `origin_public_suffix` | A widget's allowed websites hold a wildcard on a public suffix (`https://*.co.uk`, `https://*.github.io`), saved before 1.0.42: it lets no site in | `widget`, `entry` |
+
+The alerts on backups, failures and speed need `CAPACITY_ALERT_MIN_ANSWERS`
+answers in the period. They describe the chosen period (7, 30 or 90 days),
+except `search_keyword_only`, which is always about the last hour;
+for alerts within minutes, use the metrics under [monitoring](#monitoring).
+
 ## Backups and restore
 
 What to keep:
@@ -212,7 +285,8 @@ indexes). The usual procedure:
 All pending migrations run in one transaction, and every table lock they take
 is held until the last one commits. A migration that alters a busy table (or
 builds an index on a large one) makes old instances wait on that table for the
-whole batch. The changelog says when a release does this; then create its
+whole batch. The changelog says when a release does this (1.0.41: migrations
+022 to 026; 1.0.42: 029, an index on `conversations`); then create its
 indexes by hand first with `CREATE INDEX CONCURRENTLY`, or upgrade in a short
 maintenance window.
 
@@ -314,7 +388,8 @@ deployment that answered) and `timings`:
 | `rewriteMs` | Rewriting a follow-up question for the search |
 | `retrievalMs` / `rerankMs` | Knowledge searches (all of the answer's), and the reranker's part of them |
 | `firstTokenMs` / `totalMs` | From the start of the run, the queue included |
-| `failovers` | Deployments that failed before their first token, and why |
+| `failovers` | Deployments that failed before their first token, and why; `phase`: `answer` or `helper` (1.0.42; none before) |
+| `helpers` | Tokens of the helper calls per deployment (1.0.42); the run's token counts include them |
 | `extractive` | `budget` (daily token budget used up), `model` (no language model could answer) or `none` |
 
 The same `timings` are stored on the run and returned for each answer by

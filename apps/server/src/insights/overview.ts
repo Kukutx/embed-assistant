@@ -4,19 +4,33 @@
  * (today so far included); the previous period ends at the same time of day, so a morning look
  * compares mornings.
  */
-import type { Overview, OverviewPeriod } from "@embed-assistant/protocol";
+import { isTimeZone, type Overview, type OverviewPeriod } from "@embed-assistant/protocol";
 import type { Sql } from "../db/pool.js";
 import { iso } from "../lib/time.js";
 import { fewAtATime, REPORT_QUERY_WIDTH } from "./fewAtATime.js";
 
-/** True when both Node and the database know the IANA zone; otherwise the caller falls back to UTC. */
-export function validTimeZone(tz: string): boolean {
-  try {
-    new Intl.DateTimeFormat("en", { timeZone: tz });
-    return true;
-  } catch {
-    return false;
-  }
+/**
+ * True for an IANA zone name (or UTC); otherwise the caller falls back to UTC. UTC offsets are refused:
+ * the database reads "+02:00" with the opposite sign of JavaScript, so days would be split differently.
+ */
+export const validTimeZone = (tz: string): boolean => isTimeZone(tz);
+
+/** Zone names the database knows, lower case (loaded once: they only change with a database upgrade). */
+let databaseZones: Promise<Set<string>> | null = null;
+
+/**
+ * True when the database also knows the zone: the runtime's list can differ from the database's
+ * (US/Pacific-New, for instance, is known to the runtime only).
+ */
+export async function databaseTimeZone(sql: Sql, tz: string): Promise<boolean> {
+  if (!validTimeZone(tz)) return false;
+  databaseZones ??= sql<{ name: string }[]>`SELECT name FROM pg_timezone_names`
+    .then((rows) => new Set(rows.map((r) => r.name.toLowerCase())))
+    .catch((err: unknown) => {
+      databaseZones = null;
+      throw err;
+    });
+  return (await databaseZones).has(tz.trim().toLowerCase());
 }
 
 /** Per-conversation outcome flags, with the same "resolved" rule as Insights. */
@@ -59,15 +73,20 @@ async function period(sql: Sql, tenantId: string, from: Date, to: Date): Promise
   };
 }
 
-export async function overview(sql: Sql, tenantId: string, days: number, timeZone: string): Promise<Overview> {
-  const tz = validTimeZone(timeZone) ? timeZone : "UTC";
+/** The last `days` calendar days in `tz` (today so far included) and the period before, ending at the same time of day. */
+export async function periodBounds(sql: Sql, days: number, tz: string): Promise<{ from: Date; to: Date; prevFrom: Date; prevTo: Date }> {
   // Local midnight `days - 1` days ago, as an instant; the previous period is shifted by `days` days.
   const [b] = await sql<{ from: Date; to: Date; prev_from: Date; prev_to: Date }[]>`
     SELECT (date_trunc('day', now() AT TIME ZONE ${tz}) - make_interval(days => ${days - 1})) AT TIME ZONE ${tz} AS from,
       now() AS to,
       (date_trunc('day', now() AT TIME ZONE ${tz}) - make_interval(days => ${2 * days - 1})) AT TIME ZONE ${tz} AS prev_from,
       ((now() AT TIME ZONE ${tz}) - make_interval(days => ${days})) AT TIME ZONE ${tz} AS prev_to`;
-  const { from, to, prev_from: prevFrom, prev_to: prevTo } = b!;
+  return { from: b!.from, to: b!.to, prevFrom: b!.prev_from, prevTo: b!.prev_to };
+}
+
+export async function overview(sql: Sql, tenantId: string, days: number, timeZone: string): Promise<Overview> {
+  const tz = validTimeZone(timeZone) ? timeZone : "UTC";
+  const { from, to, prevFrom, prevTo } = await periodBounds(sql, days, tz);
   const [current, previous, daily, [attention], failedSources, failedMcpServers] = await fewAtATime(REPORT_QUERY_WIDTH, [
     () => period(sql, tenantId, from, to),
     () => period(sql, tenantId, prevFrom, prevTo),

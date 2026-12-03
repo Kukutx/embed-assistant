@@ -376,7 +376,7 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
         { question: "Can I pay by bank transfer?", answer: "Yes, from the billing page." },
       ],
     }, 200);
-    expect(imported).toEqual({ created: 1, updated: 1, unchanged: 0 });
+    expect(imported).toEqual({ created: 1, updated: 1, unchanged: 0, skipped: 0, errors: [] });
     const list = await admin("GET", `/sources/${src.id}/answers`, undefined, 200);
     expect(list.map((a: { answer: string }) => a.answer).sort()).toEqual(["On the second working day.", "Yes, from the billing page."]);
 

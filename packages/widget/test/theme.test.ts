@@ -2,8 +2,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { accessibleAccent, contrast, contrastText, readableOn, toHex } from "../src/color.js";
 import { PRESETS } from "../src/presets-full.js";
-import { DEFAULT_Z_INDEX, PRESET_BASE, presetName } from "../src/presets.js";
-import { renderLauncher, shortLabel } from "../src/shared.js";
+import { DEFAULT_Z_INDEX, PRESET_BASE, SYSTEM_FONT, presetName, type PresetName } from "../src/presets.js";
+import { renderLauncher, resolveLook, safeImageUrl, shortLabel } from "../src/shared.js";
 import { STYLES } from "../src/styles.js";
 import { applyBaseTheme, hostAccent, resolveTheme, setStyle, setStyleNonce, stateTokens, type ThemeState } from "../src/theme-base.js";
 import { applyTheme, resolveVariants, themeCss } from "../src/theme.js";
@@ -15,6 +15,20 @@ const sheets = (root: ShadowRoot) =>
   root.adoptedStyleSheets.map((s) => [(s as CSSStyleSheet & { eaName?: string }).eaName, [...s.cssRules].map((r) => r.cssText).join("")]);
 /** Reads a token from the CSS text of a :host block. */
 const token = (css: string, name: string, block = ":host{") => new RegExp(`${name}:([^;}]+)`).exec(css.slice(css.indexOf(block)))?.[1];
+const HOST_BLOCKS = /:host(\(\[data-ea-scheme="?dark"?\]\))?\s*\{([^}]*)\}/g;
+/** Custom properties after the cascade of the sheets' :host and dark :host rules, with var() resolved. */
+function cascade(sheets: string[], dark: boolean): (name: string) => string {
+  const vars: Record<string, string> = {};
+  for (const css of sheets)
+    for (const [, scheme, body] of css.matchAll(HOST_BLOCKS))
+      if (!scheme || dark)
+        for (const d of body!.split(";")) {
+          const i = d.indexOf(":");
+          if (d.trim().startsWith("--")) vars[d.slice(0, i).trim()] = d.slice(i + 1).trim();
+        }
+  const get = (v: string): string => v.replace(/var\((--[\w-]+)\)/g, (_, n: string) => get(vars[n] ?? ""));
+  return (name) => get(vars[name] ?? "");
+}
 
 describe("colour helpers", () => {
   it("parses hex, short hex and opaque rgb", () => {
@@ -47,6 +61,18 @@ describe("colour helpers", () => {
     expect(contrast(fixed, contrastText(fixed))).toBeGreaterThanOrEqual(4.5);
     expect(contrast(fixed, "#3a8a3f")).toBeLessThan(1.2); // a small step, same hue
     for (const ok of ["#305631", "#ffcc00", "#0066cc"]) expect(accessibleAccent(ok)).toBe(ok);
+  });
+
+  it("always finds text that reaches 4.5:1: pure black on the mid tones", () => {
+    expect(contrastText("#3a8a3f")).toBe("#000000");
+    expect(accessibleAccent("#3a8a3f")).not.toBe("#3a8a3f"); // the Institutional style still darkens it for white text
+    const steps = [0, 51, 102, 119, 136, 153, 204, 255];
+    for (const r of steps)
+      for (const g of steps)
+        for (const b of steps) {
+          const c = `#${[r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+          expect(contrast(c, contrastText(c)), c).toBeGreaterThanOrEqual(4.5);
+        }
   });
 });
 
@@ -91,6 +117,41 @@ describe("styles", () => {
     const used = new Set([...STYLES.matchAll(/var\((--ea-[a-z0-9-]+)/g)].map((m) => m[1]));
     const missing = [...used].filter((t) => !declared.has(t));
     expect(missing).toEqual([]);
+  });
+
+  it("institutional font: Titillium Web where the site has it, else the system font of the default (no Tahoma or Geneva)", () => {
+    const font = PRESET_BASE.institutional.tokens!["--ea-font"]!;
+    expect(font).not.toMatch(/Tahoma|Geneva/);
+    expect(font).toBe(`"Titillium Web",${SYSTEM_FONT}`);
+    expect(PRESETS.institutional.tokens!["--ea-font"]).toBe(font);
+    expect(SYSTEM_FONT).toMatch(/^system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue","Noto Sans",.*"Microsoft YaHei",sans-serif$/);
+    expect(STYLES).toContain(`--ea-font:${SYSTEM_FONT};`); // the default font
+  });
+
+  it("the AI tag on answers looks like the text around it: no box, same size and colour, a dot before it", () => {
+    const rules = [...STYLES.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ sel: m[1]!.trim(), body: m[2]! }));
+    // No box.
+    expect(rules.filter((r) => r.sel.includes(".ea-ai") && /border|background|padding/.test(r.body)).map((r) => r.sel)).toEqual([]);
+    // Size and colour set once for the whole line (.ea-meta likewise), never for the tag or the subtitle.
+    const line = rules.find((r) => r.sel === ".ea-title-sub")!.body;
+    expect(line).toContain("font-size:var(--ea-font-size-xs)");
+    expect(line).toContain("color:var(--ea-muted)");
+    // On a header in the brand colour, the header's text colour.
+    expect(rules.find((r) => r.sel === ":host([data-ea-header=solid]) .ea-title-sub")?.body).toBe("color:inherit");
+    // A long subtitle or name in a meta line is cut on one line, never wrapped.
+    const cut = rules.find((r) => r.sel.split(",").includes(".ea-meta b") && r.body.includes("text-overflow:ellipsis"));
+    expect(cut?.sel.split(",")).toContain(".ea-subtitle");
+    expect(cut?.body).toContain("white-space:nowrap");
+    expect(cut?.body).toContain("overflow:hidden");
+    expect(rules.find((r) => r.sel === ".ea-meta")?.body).toContain("white-space:nowrap");
+    // Names in meta lines in the line's own weight; a person's dot never squeezed by a long name.
+    expect(rules.find((r) => r.sel === ".ea-meta b")?.body).toBe("font-weight:400");
+    expect(rules.find((r) => r.sel === ".ea-author-dot")?.body).toContain("flex:none");
+    const own = rules.filter((r) => /\.ea-(subtitle|ai)\b/.test(r.sel) && /(^|;)\s*(color|font-size|font-weight):/.test(r.body));
+    expect(own.map((r) => r.sel)).toEqual([]);
+    const dot = rules.find((r) => r.sel.endsWith("+.ea-ai>[title]::before"));
+    expect(dot?.sel).toBe(".ea-meta b+.ea-ai>[title]::before"); // "Assistente · IA · 11:39"
+    expect(dot?.body).toContain('content:"·"');
   });
 });
 
@@ -199,10 +260,25 @@ describe("theme resolution", () => {
     expect(themeCss(state({ preset: "institutional", radius: 0 }))).not.toContain("--ea-radius:0px");
   });
 
-  it("focus halo contrasts with the focus colour, in light and dark", () => {
-    const css = themeCss(state({ preset: "institutional", accent: "#305631" }));
-    expect(contrast(token(css, "--ea-focus-halo")!, "#c46a00")).toBeGreaterThanOrEqual(3);
-    expect(contrast(token(css, "--ea-focus-halo", ":host([data-ea-scheme=dark]){")!, "#ffb24d")).toBeGreaterThanOrEqual(3);
+  it("focus halo stands out from the ring it surrounds: any accent, light and dark, before and after the chat loads", () => {
+    const styles = [...STYLES.matchAll(HOST_BLOCKS)].map((m) => m[0]).join("");
+    const hex = (n: number) => n.toString(16).padStart(2, "0");
+    const steps = [0, 0x33, 0x66, 0x99, 0xcc, 0xff];
+    const grid = steps.flatMap((r) => steps.flatMap((g) => steps.map((b) => `#${hex(r)}${hex(g)}${hex(b)}`)));
+    for (const preset of Object.keys(PRESETS) as PresetName[])
+      for (const accent of ["#ffe600", "#a3e635", "#00ffff", "#ffffff", "#111111", ...grid])
+        for (const dark of [false, true]) {
+          const s = state({ preset, accent, dark });
+          // Chat loaded: styles.ts, then the theme. The ring is --ea-focus.
+          const app = cascade([styles, themeCss(s)], dark);
+          // Button only: the loader's ring is var(--ea-focus, var(--ea-accent)).
+          const root = shadow();
+          applyBaseTheme(root, s);
+          const btn = cascade(sheets(root).map(([, css]) => css!), dark);
+          const pairs = [[app("--ea-focus"), app("--ea-focus-halo")], [btn("--ea-focus") || btn("--ea-accent"), btn("--ea-focus-halo")]];
+          // 3:1 is the floor for a focus indicator; the halo is picked like text, so it reaches 4.5:1.
+          for (const [ring, halo] of pairs) expect(contrast(toHex(ring)!, toHex(halo)!), `${preset} ${accent} ${dark ? "dark" : "light"}`).toBeGreaterThanOrEqual(4.5);
+        }
   });
 });
 
@@ -237,6 +313,32 @@ describe("stylesheets without inline <style> (CSP)", () => {
     } finally {
       Object.defineProperty(ShadowRoot.prototype, "adoptedStyleSheets", desc);
     }
+  });
+});
+
+describe("image icon", () => {
+  const server = "http://192.168.1.20:8787";
+  const logo = `${server}/v1/widgets/wgt_1/logo?v=abc`;
+
+  it("accepts https, http on localhost and the widget's own server; nothing else", () => {
+    expect(safeImageUrl("https://cdn.example.org/logo.png")).toBe("https://cdn.example.org/logo.png");
+    expect(safeImageUrl("http://localhost:8787/v1/widgets/wgt_1/logo")).toBe("http://localhost:8787/v1/widgets/wgt_1/logo");
+    expect(safeImageUrl(logo, server)).toBe(logo);
+    // Third-party http stays refused, also when the widget's own server is on http.
+    for (const bad of ["http://cdn.example.org/logo.png", "http://192.168.1.20:8787.evil.example/logo.png", "http://192.168.1.20:8788/logo.png", "javascript:alert(1)", "data:image/png;base64,AAAA", ""])
+      expect(safeImageUrl(bad, server), bad).toBeNull();
+    expect(safeImageUrl(logo)).toBeNull();
+  });
+
+  it("shows the organization logo from the config, and the built-in icon when it cannot be loaded", () => {
+    const b = document.createElement("button");
+    renderLauncher(b, resolveLook({ apiBase: server }, { icon: "help", iconUrl: logo }), false);
+    const img = b.querySelector("img")!;
+    expect(img.getAttribute("src")).toBe(logo);
+    expect(img.getAttribute("alt")).toBe(""); // the button has its own name
+    img.dispatchEvent(new Event("error"));
+    expect(b.querySelector("img")).toBeNull();
+    expect(b.querySelector(".ea-look-icon svg")).not.toBeNull();
   });
 });
 

@@ -7,6 +7,7 @@
  * It distrusts the page it runs on: see "Host pages" in docs/security.md.
  */
 import {
+  languages,
   renderLauncher,
   resolveLook,
   type Look,
@@ -20,7 +21,7 @@ import {
   type UserTokenProvider,
   type WidgetOptions,
 } from "./shared.js";
-import { presetName } from "./presets.js";
+import { SYSTEM_FONT, presetName } from "./presets.js";
 import { applyBaseTheme, intIn, resolveTheme, setStyle, setStyleNonce, type SavedTheme } from "./theme-base.js";
 
 /** Button name and hint close label, before the chat UI (and its texts) is loaded. */
@@ -34,7 +35,7 @@ const TEXTS: Record<string, [string, string]> = {
   ja: ["バーチャルアシスタント", "閉じる"],
   pt: ["Assistente virtual", "Fechar"],
 };
-const FONT = 'var(--ea-font,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif)';
+const FONT = `var(--ea-font,${SYSTEM_FONT})`;
 
 (() => {
   const w = window as unknown as Record<string, unknown>;
@@ -45,7 +46,13 @@ const FONT = 'var(--ea-font,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif
   const existing = w.EmbedAssistant;
   try {
     // Loaded twice. An element with id="EmbedAssistant" or a frame named so is not an installed API.
-    if (typeof own(existing, "open") === "function" && typeof own(existing, "version") === "string") return;
+    if (typeof own(existing, "open") === "function" && typeof own(existing, "version") === "string") {
+      // One widget per page: a second tag for another widget is ignored, and the site's developer is told.
+      const tag = (document.currentScript ?? [...document.querySelectorAll("script[data-widget-id]")].pop()) as HTMLScriptElement | undefined;
+      const id = tag?.dataset?.widgetId;
+      if (id && id !== document.querySelector("[data-embed-assistant]")?.getAttribute("data-embed-assistant")) console.warn(`[embed-assistant] ${id} ignored: one widget per page`);
+      return;
+    }
   } catch {
     /* a cross-origin frame named EmbedAssistant */
   }
@@ -118,7 +125,7 @@ const FONT = 'var(--ea-font,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif
 
   // ---------------------------------------------------------------- host + launcher
   const host = document.createElement("div");
-  host.setAttribute("data-embed-assistant", "");
+  host.setAttribute("data-embed-assistant", widgetId);
   // !important beats page rules such as [data-embed-assistant]{letter-spacing:2px!important}. `all` leaves
   // custom properties alone, so the documented token overrides ([data-embed-assistant]{--ea-…}) still apply.
   host.style.cssText = "all:initial!important";
@@ -133,7 +140,7 @@ const FONT = 'var(--ea-font,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif
     setStyle(
       root,
       "launcher",
-      `.ea-launcher{position:fixed;${side}:var(--ea-offset-x,20px);bottom:var(--ea-offset-y,20px);${z};
+      /* css */ `.ea-launcher{position:fixed;${side}:var(--ea-offset-x,20px);bottom:var(--ea-offset-y,20px);${z};
 width:var(--ea-launcher-size,56px);height:var(--ea-launcher-size,56px);border-radius:var(--ea-launcher-radius,50%);
 border:var(--ea-launcher-border,none);cursor:pointer;background:var(--ea-launcher-bg,var(--ea-accent));
 color:var(--ea-launcher-fg,var(--ea-accent-text));display:grid;place-items:center;
@@ -173,16 +180,15 @@ box-shadow:0 0 0 2px var(--ea-focus-halo,#fff),0 0 0 7px var(--ea-focus-halo,#ff
   applyBaseTheme(root, themeFor());
 
   let launcher: HTMLButtonElement | null = null;
-  // Texts of the button and the hint in the configured language, else the page's, else the browser's.
+  // Texts of the button and the hint in the first language asked for that they exist in (the chat's order: shared.ts).
   let dismiss = TEXTS.en![1];
-  const setLanguage = (...locales: (string | null | undefined)[]) => {
-    const lang = locales.map((l) => l?.toLowerCase().split(/[-_]/)[0]).find((l) => l && own(TEXTS, l)) ?? "en";
+  const setLanguage = (widgetDefault?: string | null) => {
+    const lang = languages(options.locale, widgetDefault).map((l) => l?.toLowerCase().split(/[-_]/)[0]).find((l) => l && own(TEXTS, l)) ?? "en";
     const [name, close] = TEXTS[lang]!;
     host.lang = lang;
     dismiss = close;
     launcher?.setAttribute("data-ea-name", name);
   };
-  const pageLang = document.documentElement.lang;
   // Inline mode: render inside a page element instead of floating.
   let container: Element | null = null;
   if (options.target) {
@@ -206,7 +212,7 @@ box-shadow:0 0 0 2px var(--ea-focus-halo,#fff),0 0 0 7px var(--ea-focus-halo,#ff
     launcher.addEventListener("pointerenter", () => void loadApp(), { once: true });
     root.appendChild(launcher);
   }
-  setLanguage(options.locale, pageLang, navigator.language);
+  setLanguage();
   if (launcher) renderLauncher(launcher, resolveLook(options, undefined), false);
 
   // ---------------------------------------------------------------- events + queue
@@ -391,7 +397,7 @@ box-shadow:0 0 0 2px var(--ea-focus-halo,#fff),0 0 0 7px var(--ea-focus-halo,#ff
         };
         // The chat UI reads the storage from the options when it starts (the page's choice wins).
         if (cfg.features?.storage === "session") options.storage ??= "session";
-        setLanguage(options.locale, cfg.defaultLocale, pageLang, navigator.language);
+        setLanguage(cfg.defaultLocale);
         setLauncherStyle(options.position ?? cfg.theme.position);
         applyBaseTheme(root, themeFor(cfg.theme));
         if (launcher && !app?.isOpen()) renderLauncher(launcher, resolveLook(options, cfg.theme), false);
@@ -399,6 +405,12 @@ box-shadow:0 0 0 2px var(--ea-focus-halo,#fff),0 0 0 7px var(--ea-focus-halo,#ff
         emit("ready");
         if (options.open || options.inline) api.open();
         else scheduleTeaser(options.teaser ?? cfg.theme.teaser ?? "", options.teaserDelay ?? cfg.theme.teaserDelay ?? 8);
+        // A request for a person still open (set by the chat UI): it loads now to follow the replies (unread badge).
+        try {
+          if ((options.storage === "session" ? sessionStorage : localStorage).getItem(`embed-assistant:${widgetId}:handoff`)) void loadApp();
+        } catch {
+          /* storage blocked */
+        }
       })
       .catch((err: Error) => {
         console.warn("[embed-assistant] widget unavailable on this site:", err.message);
