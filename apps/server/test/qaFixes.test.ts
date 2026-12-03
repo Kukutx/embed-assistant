@@ -447,7 +447,8 @@ describe("small fixes", () => {
   it("serves a folder given with a trailing slash", async () => {
     const dir = mkdtempSync(join(tmpdir(), "ea-static-"));
     writeFileSync(join(dir, "loader.js"), "void 0;");
-    for (const root of [dir, `${dir}/`, `${dir}${"\\"}`]) {
+    // A trailing backslash is a separator only on Windows; elsewhere it is part of the name.
+    for (const root of [dir, `${dir}/`, ...(process.platform === "win32" ? [`${dir}${"\\"}`] : [])]) {
       const serve = serveDir({ root, cacheControl: () => "no-cache" });
       const app = new Hono().get("/w/*", async (c) => (await serve(c, c.req.path.slice(3))) ?? c.notFound());
       expect((await app.request("/w/loader.js")).status, root).toBe(200);
