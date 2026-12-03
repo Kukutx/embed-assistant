@@ -1449,5 +1449,10 @@
 "cannot be called": "无法调用",
 "This server never calls the address of a model marked \"cannot be called\" (for example a cloud metadata service): give it another address.": "此服务器从不调用标记为“无法调用”的模型的地址（例如云元数据服务）：请为它换一个地址。",
 "This server never calls this address (for example a cloud metadata service): give the model another address in AI models.": "此服务器从不调用这个地址（例如云元数据服务）：请在“AI 模型”中为该模型换一个地址。",
-"This server refuses its address, so it never answers, whatever alias it serves.": "此服务器拒绝它的地址，因此无论用于哪个别名都不会回答。"
+"This server refuses its address, so it never answers, whatever alias it serves.": "此服务器拒绝它的地址，因此无论用于哪个别名都不会回答。",
+"Date order": "日期顺序",
+"Day first (31/12/2026)": "日在前（31/12/2026）",
+"Month first (12/31/2026)": "月在前（12/31/2026）",
+"How a date with the year last is read, e.g. 05/01/2026. ISO dates (2026-01-05) and Unix times are read either way. A date inside other text (Thu, 01/15/2026 - 11:40) is read when it is the only one there.": "年份在末尾的日期（例如 05/01/2026）如何读取。ISO 日期（2026-01-05）和 Unix 时间戳不受此设置影响。夹在其他文字中的日期（如 Thu, 01/15/2026 - 11:40）只有在仅此一个时才会读取。",
+"{0} of the reference answer's key words (the AI model gave no score)": "参考答案关键词的 {0}（AI 模型未给出评分）"
 }

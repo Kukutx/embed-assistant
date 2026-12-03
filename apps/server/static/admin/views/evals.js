@@ -520,7 +520,12 @@ function checkProblem(c) {
     }
     case "judge": {
       const lexical = p.lexical ?? /^lexical match (\d+)%/.exec(d)?.[1];
-      if (c.code === "lexical_match" || lexical !== undefined) return tx("{0} of the reference answer's key words (no AI model compared them)", pctOf(c.score));
+      if (c.code === "lexical_match" || lexical !== undefined) {
+        // `judge`: there was a judge model, but it gave no score (call failed, out of time, or no score in its reply).
+        return p.judge
+          ? tx("{0} of the reference answer's key words (the AI model gave no score)", pctOf(c.score))
+          : tx("{0} of the reference answer's key words (no AI model compared them)", pctOf(c.score));
+      }
       const score = p.score ?? /^score (\d)\/5$/.exec(d)?.[1] ?? Math.round(c.score * 4) + 1;
       return tx("Score {0} of 5", score);
     }

@@ -1449,5 +1449,10 @@
 "cannot be called": "non chiamabile",
 "This server never calls the address of a model marked \"cannot be called\" (for example a cloud metadata service): give it another address.": "Questo server non chiama mai l'indirizzo di un modello indicato come «non chiamabile» (ad esempio un servizio di metadati cloud): assegnagli un altro indirizzo.",
 "This server never calls this address (for example a cloud metadata service): give the model another address in AI models.": "Questo server non chiama mai questo indirizzo (ad esempio un servizio di metadati cloud): assegna al modello un altro indirizzo in Modelli di IA.",
-"This server refuses its address, so it never answers, whatever alias it serves.": "Questo server rifiuta il suo indirizzo, quindi non risponde mai, per qualsiasi alias."
+"This server refuses its address, so it never answers, whatever alias it serves.": "Questo server rifiuta il suo indirizzo, quindi non risponde mai, per qualsiasi alias.",
+"Date order": "Ordine delle date",
+"Day first (31/12/2026)": "Prima il giorno (31/12/2026)",
+"Month first (12/31/2026)": "Prima il mese (12/31/2026)",
+"How a date with the year last is read, e.g. 05/01/2026. ISO dates (2026-01-05) and Unix times are read either way. A date inside other text (Thu, 01/15/2026 - 11:40) is read when it is the only one there.": "Come vengono lette le date con l'anno in fondo, ad esempio 05/01/2026. Le date in formato ISO (2026-01-05) e i timestamp Unix vengono letti comunque. Una data all'interno di un testo (Gio, 01/15/2026 - 11:40) viene letta solo se è l'unica presente.",
+"{0} of the reference answer's key words (the AI model gave no score)": "{0} delle parole chiave della risposta di riferimento (il modello di IA non ha assegnato un punteggio)"
 }
