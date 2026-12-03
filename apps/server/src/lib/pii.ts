@@ -179,6 +179,8 @@ export function piiPlaceholderIn(value: unknown): string | null {
  * - technical: the same for serial, part, lot, asset, model and version numbers, also when written in
  *   groups or with dots ("S/N 1234-5678-9012", "versione 10.0.26300.1234"). A card number is masked
  *   also right after one.
+ * - one: a reference word that names one number: only the first number after it is a reference
+ *   ("matricola 12345678 87654321": the second one is a number of its own).
  * - glued: short words a phone number is often glued to ("al3331234567").
  * - label: names glued to the detail they name ("cfRSSMRA80A01H501U", "IBANIT60…").
  */
@@ -190,7 +192,7 @@ const NUMBER_WORDS = {
   ],
   reference: [
     ...["n", "n.", "n°", "nº", "nr", "nr.", "num", "num.", "numero", "numeri", "prot", "prot.", "protocollo", "protocolli", "pratica", "pratiche", "verbale", "verbali"],
-    ...["ordine", "ordini", "fattura", "fatture", "ricevuta", "ricevute", "codice", "codici", "cod", "cod.", "cig", "cup", "pdr", "pod", "iuv", "matricola", "matricole"],
+    ...["ordine", "ordini", "fattura", "fatture", "ricevuta", "ricevute", "codice", "codici", "cod", "cod.", "cig", "cup", "pdr", "pod", "iuv", "matricole"],
     ...["determina", "determine", "delibera", "delibere", "atto", "atti", "ticket", "tickets", "id", "order", "orders", "invoice", "invoices", "reference", "ref", "ref."],
     ...["case", "cases", "aktenzeichen", "bestellnummer", "rechnung", "dossier", "commande", "facture", "expediente", "pedido", "factura"],
   ],
@@ -199,13 +201,14 @@ const NUMBER_WORDS = {
     ...["inventario", "inventory", "inventar", "inventaire", "firmware", "fw", "build", "versione", "version", "release", "revisione", "revision", "rev", "rev."],
     ...["modello", "model", "modell", "modele", "modelo", "incident", "incidente", "issue"],
   ],
+  one: ["matricola"],
   glued: ["al", "allo", "alla", "n", "nr", "num", "wa"],
   label: { taxId: ["cf", "c.f.", "codfisc", "codicefiscale"], iban: ["iban"], vat: ["piva", "p.iva", "vat", "partitaiva"] },
 };
 /** "number": a plain "numero" or "n.", a reference word that also comes before international phone numbers. */
-type Context = "phone" | "reference" | "number" | "technical" | null;
+type Context = "phone" | "reference" | "number" | "technical" | "one" | null;
 const WORD_CONTEXT = new Map<string, Context>();
-for (const k of ["technical", "reference", "phone"] as const) for (const w of NUMBER_WORDS[k]) WORD_CONTEXT.set(w, k);
+for (const k of ["technical", "reference", "one", "phone"] as const) for (const w of NUMBER_WORDS[k]) WORD_CONTEXT.set(w, k);
 for (const w of ["n", "n.", "n°", "nº", "nr", "nr.", "num", "num.", "numero", "numeri"]) WORD_CONTEXT.set(w, "number");
 /** Shapes of phone numbers (Italian mobile and landline numbers, maybe after 39 or 0039): phone numbers also after a reference word. */
 const PHONE_SHAPES = [/^(?:0039|39)?3\d{8,9}$/, /^(?:0039|39)?0[1-9]\d{5,9}$/];
@@ -398,12 +401,42 @@ const phoneShaped = (c: string) => /^\(?\+/.test(c) || phoneGroups(c.match(/\d+/
 const GLUED = new RegExp(`(?<![A-Za-z0-9])(?:${NUMBER_WORDS.glued.join("|")})$`, "i");
 /** An international number after "00" ("0041791234567"). */
 const INTERNATIONAL = /^00[1-9]\d{8,13}$/;
-/** Where a phone number starts at a number in `c` (split at spaces and "-") and runs to its end, or -1. */
-function phoneTail(c: string): number {
-  for (const t of c.matchAll(/\(?\+?\d[^\s-]*/g)) {
-    if (t.index > 0 && phoneShaped(c.slice(t.index))) return t.index;
+/** The numbers of a candidate: split at spaces, "-", "/" and ".". */
+const NUMBER_TOKEN = /\(?\+?\d[^\s/.-]*/g;
+/**
+ * Numbers in `c` written like a phone number (8 to 15 digits): [start, end] of the first such run, the
+ * longest from there, never all of `c`; with `atStart`, a run from its first number (all of it too).
+ */
+function phoneRun(c: string, atStart = false): Span | null {
+  const tokens: { s: number; e: number; groups: string[] }[] = [];
+  for (const t of c.matchAll(NUMBER_TOKEN)) {
+    tokens.push({ s: t.index, e: t.index + t[0].length, groups: t[0].match(/\d+/g)! });
+    if (atStart && tokens.length > 15) break;
   }
-  return -1;
+  for (let i = 0; i < (atStart ? Math.min(1, tokens.length) : tokens.length); i++) {
+    const plus = /^\(?\+/.test(c.slice(tokens[i]!.s, tokens[i]!.s + 2));
+    const groups: string[] = [];
+    let best = -1;
+    for (let j = i, d = 0; j < tokens.length; j++) {
+      for (const g of tokens[j]!.groups) d += g.length;
+      if (d > 15) break;
+      groups.push(...tokens[j]!.groups);
+      if (d >= 8 && (plus || phoneGroups(groups)) && (atStart || i > 0 || j < tokens.length - 1)) best = j;
+    }
+    if (best >= 0) return [tokens[i]!.s, tokens[best]!.e];
+  }
+  return null;
+}
+/**
+ * The first number of view[s, e) (a phone number at its start, else its first digits) and what follows
+ * it, when that has 8 or more digits: a code or a matricola is the first number only. Null otherwise.
+ */
+function firstAndRest(view: string, s: number, e: number): [first: Span, rest: Span] | null {
+  const c = view.slice(s, e);
+  const first = phoneRun(c, true)?.[1] ?? /^\d*/.exec(c)![0].length;
+  const head = first > 0 ? trimmed(view, s, s + first) : null;
+  const rest = head ? trimmed(view, s + first, e) : null;
+  return head && rest && digitCount(view.slice(rest[0], rest[1])) >= 8 ? [head, rest] : null;
 }
 
 const PLACEHOLDER_AT_END = new RegExp(`(?:${PLACEHOLDER_LIST.map(esc).join("|")})$`);
@@ -440,7 +473,8 @@ function numberContext(view: string, at: number): Context {
     const cut = w.search(/[\d\]][^\d\]]*$/);
     const gap = w.slice(cut + 1);
     const found = wordsContext(foldedWords(gap));
-    if (found || cut < 0 || !LIST_GAP.test(gap)) return found;
+    // A word that names one number does not count for a list after it.
+    if (found || cut < 0 || !LIST_GAP.test(gap)) return found === "one" && hop > 0 ? null : found;
     // Back over the previous number (or a placeholder in its place) to the words before it.
     const end = at - gap.length;
     let p = end;
@@ -578,11 +612,12 @@ function phoneSpans(view: string, s: number, e: number, ctx: Context, mode: Mode
   if (digits.length < 8) return [];
   if (ctx === "phone") return [[s, e]];
   // After a reference word a bare number stays, after a technical word any number, unless written like a
-  // phone number; a phone number after a short one is masked alone ("modello 730 3479876543").
+  // phone number; a phone number among short ones is masked alone ("modello 730/3479876543", "versione 2 3479876543 3").
   if (ctx === "technical" || ctx === "reference" || ctx === "number") {
     if (!phoneShaped(c) && !(ctx === "number" && INTERNATIONAL.test(digits))) {
-      const tail = phoneTail(c);
-      if (tail > 0) return withRest(view, s, e, phoneSpans(view, s + tail, e, ctx, mode), ctx, mode);
+      const run = phoneRun(c);
+      const masked = run ? phoneSpans(view, s + run[0], s + run[1], ctx, mode) : [];
+      if (masked.length) return withRest(view, s, e, masked, ctx, mode);
       if (ctx === "technical" || /^\d+$/.test(c)) return [];
     }
   }
@@ -668,6 +703,33 @@ function longRunSpans(view: string, s: number, e: number, ctx: Context, mode: Mo
   const masked = found.flatMap(spansOf);
   if (!masked.length) return ctx === "phone" || /^\(?\+/.test(view.slice(s, e)) ? [[s, e]] : [];
   return withRest(view, s, e, masked, ctx, mode);
+}
+
+/** The parts in `a` or `b`, in order; overlapping ones are joined. */
+function union(a: Span[], b: Span[]): Span[] {
+  const out: Span[] = [];
+  for (const [x, y] of [...a, ...b].sort((p, q) => p[0] - q[0])) {
+    const last = out.at(-1);
+    if (last && x < last[1]) last[1] = Math.max(last[1], y);
+    else out.push([x, y]);
+  }
+  return out;
+}
+
+/**
+ * After a word that names one number ("matricola"): the first number is a reference, what follows it a
+ * number of its own. What is masked when all of it is read as after a reference word stays masked too.
+ * With the first number kept, it and what is left before the first masked part are looked at again, as a
+ * second masking would see them.
+ */
+function oneNumberSpans(view: string, s: number, e: number, mode: Mode): Span[] {
+  const whole = phoneSpans(view, s, e, "reference", mode);
+  const split = firstAndRest(view, s, e);
+  if (!split) return whole;
+  const head = phoneSpans(view, ...split[0], "reference", mode);
+  const rest = phoneSpans(view, ...split[1], null, mode);
+  const before = !head.length && rest.length ? trimmed(view, s, rest[0]![0]) : null;
+  return union(whole, [...(before ? oneNumberSpans(view, before[0], before[1], mode) : head), ...rest]);
 }
 
 interface Masking {
@@ -806,14 +868,21 @@ export function redactPii(text: string, opts: { phones?: Mode } = {}): string {
     t,
     PHONE,
     (m) => {
-      const ctx = numberContext(t.view, m.index);
-      // Glued to a short word ("al3331234567"): after a phone word, or alone and written like a phone number.
-      const glued = GLUED.exec(t.view.slice(Math.max(0, m.index - 8), m.index));
+      const s = m.index;
+      const e = s + m[0].length;
+      const found = (spans: Span[]): Found => spans.map(([a, b]): Found[number] => [a, b, P.phone]);
+      const ctx = numberContext(t.view, s);
+      // Glued to a short word ("al3331234567"): after a phone word, or alone when it starts like a phone number
+      // ("al3331234567/2024"). Else it is a code ("nr12345678"), and a number after it is looked at on its own.
+      const glued = GLUED.exec(t.view.slice(Math.max(0, s - 8), s));
       if (glued && !/^\(?\+/.test(m[0])) {
-        const before = numberContext(t.view, m.index - glued[0].length);
-        if (before !== "phone" && (before || !phoneShaped(m[0]))) return [];
+        const before = numberContext(t.view, s - glued[0].length);
+        if (before !== "phone" && (before || !phoneRun(m[0], true))) {
+          const split = firstAndRest(t.view, s, e);
+          return split ? found(phoneSpans(t.view, ...split[1], before === "one" ? null : before, mode)) : [];
+        }
       }
-      return phoneSpans(t.view, m.index, m.index + m[0].length, ctx, mode).map(([s, e]): Found[number] => [s, e, P.phone]);
+      return found(ctx === "one" ? oneNumberSpans(t.view, s, e, mode) : phoneSpans(t.view, s, e, ctx, mode));
     },
     true,
   );

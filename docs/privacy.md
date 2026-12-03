@@ -35,8 +35,10 @@ comment, search or memory is stored, and in the text of a file attached while
 masking is on. A detail also counts when joined to other text by `_`, `-`, `.`
 or `/` (`RSSMRA80A01H501U_doc.pdf`), glued to its label (`tel3331234567`,
 `IBANIT60…`) or, if shaped like a phone number, to `al`, `allo`, `alla`, `n`,
-`nr`, `num` or `WA` (`al3331234567`, unless a reference or technical word comes
-before; an IBAN to any word: `contoIT60…`), written with no-break or thin spaces, Unicode dashes or full-width characters, spaced or
+`nr`, `num` or `WA` (`al3331234567`, also with a year or another number after
+it: `al3331234567/2024`; unless a reference or technical word comes before;
+a code glued to one stays, and a number after it counts on its own:
+`nr12345678 3331234567`; an IBAN to any word: `contoIT60…`), written with no-break or thin spaces, Unicode dashes or full-width characters, spaced or
 boxed (`R S S M R A…`, `R|S|S|…`), or split by one line break (a card number
 too); the text around it is kept as it was.
 A run of more than 15 digits is split at spaces, `/` and `-` into numbers
@@ -50,14 +52,21 @@ word, unless a phone word (`tel`, `cellulare`, `WhatsApp`…) is nearer to it:
 the nearest word decides, and the words before the first number of a list
 count for the whole list (`pratiche 12345678, 87654321`). A number shaped like
 an Italian mobile or landline (`333…`, `06…`) is a phone number there too
-(`S/N 3331234567`), also after a short number (`modello 730 3479876543`
-becomes `modello 730 [phone]`). After a plain `numero` or `n.`, an
+(`S/N 3331234567`), also among short numbers split by spaces, `-`, `/` or `.`
+(`modello 730 3479876543`, `modello 730/3479876543` and
+`versione 2 3479876543 3` become `modello 730 [phone]`, `modello 730/[phone]`
+and `versione 2 [phone] 3`). After a plain `numero` or `n.`, an
 international number with `00` is one too (`n. 0041791234567`); `mio numero`
-and `al numero` are phone words. Codes with letters glued to digits stay
+and `al numero` are phone words. After `matricola` only the first number is
+the matricola: a number after it counts on its own
+(`matricola 12345678 87654321` becomes `matricola 12345678 [phone]`; a
+matricola shaped like a phone number, or in groups with the number after it,
+is still masked; `matricole` names a list).
+Codes with letters glued to digits stay
 (`CIG ZA03123456`, `AB0612345678`). The full lists are in `src/lib/pii.ts`:
 
 - references: `pratica n. 12345678`, `protocollo`, `fattura`, `ordine`, `CIG`,
-  `ticket`, `case`, `order`, `Aktenzeichen`… (plurals too);
+  `ticket`, `case`, `order`, `Aktenzeichen`, `matricola`… (plurals too);
 - technical identifiers, for IT and industry: serial numbers (`seriale`,
   `numero di serie`, `serial`, `S/N`, `SN`, `Seriennummer`), part numbers
   (`P/N`, `part number`, `codice articolo`, `SKU`), lots (`lotto`, `lot`,
@@ -80,20 +89,20 @@ phone number), ISBN or EAN codes and image names such as `logo@2x.png`.
 It is pattern based: a safety net, not a guarantee. Images are not changed.
 Known gaps: a phone number in groups of three with dots (`347.123.456`), after
 a year and `/` (`2024/3331234567`), inside 16 or more digits with no separator
-(`0612345678901234`), glued to any other word (`Mario3331234567`) or to a short
-number after a technical word (`modello 730/3479876543`,
-`modello 730.3479876543`), glued to a short word and followed by `/` and a
-year (`al3331234567/2024`), between two short numbers after one
-(`versione 2 3479876543 3`), or foreign without `+` after a
-reference or technical word (also with `00`, except after `numero` or `n.`)
-stays, and so does an e-mail with spaces around `@` (`mario @ comune.it`).
+(`0612345678901234`), glued to any other word (`Mario3331234567`), or foreign
+without `+` right after a reference or technical word (also with `00`, except
+after `numero` or `n.`) stays, and so does an e-mail with spaces around `@`
+(`mario @ comune.it`).
 Some other numbers are masked: of 8 to 15 digits as phone numbers (account
 numbers, PINs, dates written as `01011980`, an 11-digit number that is no
 valid partita IVA, a reference after a phone word such as `al n. 12345678 del…`
 or `il mio numero cliente 12345678`, a reference padded with zeros to 11 or
 more digits after `n.`: `n. 00123456789`, a matricola shaped like a phone
-number: `matricola INPS 0612345678`), and serial or part numbers that pass the
-card check as card numbers, also after their word.
+number: `matricola INPS 0612345678`, a second number after a matricola:
+`matricola 12345678 87654321`), the digit after a landline or a `+` number
+among short numbers (`versione 2 06 12345678 3` becomes `versione 2 [phone]`),
+and serial or part numbers that pass the card check as card numbers, also
+after their word.
 
 Every prompt is masked the same way when the assistant masks: answers in the
 widget, previews in the console, evaluations, the MCP `ask` tool, query
