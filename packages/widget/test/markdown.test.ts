@@ -107,6 +107,44 @@ describe("links", () => {
     expect(a[0]!.getAttribute("href")).toBe("https://evil.example/x");
   });
 
+  it("shows a bare address without scheme, www, parameters or a long path, and links the whole address", () => {
+    const d = html(
+      `Prenota: https://www.portal.example.it/prenotazione-appuntamento?id_office=41&service=1091. Scheda: https://example.org/servizi/salute-benessere-e-assistenza/richiesta-servizio-assistenza-domiciliare-sad e https://example.org/ o https://e.it/${"x".repeat(60)}`,
+    );
+    const a = [...d.querySelectorAll("a")];
+    expect(a.map((x) => x.textContent)).toEqual([
+      "portal.example.it/prenotazione-appuntamento",
+      "example.org/…/richiesta-servizio-assistenza-domiciliare-sad",
+      "example.org",
+      `e.it/…/${"x".repeat(47)}…`,
+    ]);
+    expect(a[0]!.getAttribute("href")).toBe("https://www.portal.example.it/prenotazione-appuntamento?id_office=41&service=1091");
+  });
+
+  it("shows a link alone in its paragraph as a button, not one in a sentence, a list or a bare address", () => {
+    const cite = (n: number) => Object.assign(document.createElement("a"), { textContent: String(n) });
+    const d = html(
+      [
+        "Per il SAD:",
+        "[Prenota l'appuntamento](https://e.it/p?id=1) [1]",
+        "**[Paga online](https://e.it/pay)**",
+        "Oppure [scrivi all'ufficio](mailto:u@e.it).",
+        "- [Modulo](https://e.it/m)",
+        "https://e.it/x",
+        "[a](javascript:x) [2]",
+        "[Uno](https://e.it/1)\n[Due](https://e.it/2)",
+      ].join("\n\n"),
+      cite,
+    );
+    expect([...d.querySelectorAll("a.ea-link-action")].map((a) => a.textContent)).toEqual(["Prenota l'appuntamento", "Paga online"]);
+  });
+
+  it("reads a bare address without its parameters, and copies it whole", () => {
+    const md = "Prenota qui: https://www.e.it/prenota?id=4&s=9 [1].";
+    expect(plainText(md)).toBe("Prenota qui: e.it/prenota.");
+    expect(plainText(md, { urls: true })).toBe("Prenota qui: https://www.e.it/prenota?id=4&s=9.");
+  });
+
   it("renders a link with a malformed percent escape instead of throwing", () => {
     const d = html("Scrivi a [support%ops@example.com](mailto:support%ops@example.com) oppure [x%zz.it](https://x.it/%zz).");
     const a = [...d.querySelectorAll("a")];

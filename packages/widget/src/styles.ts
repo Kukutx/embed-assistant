@@ -150,6 +150,10 @@ a.ea-notice:hover{border-color:var(--ea-faint)}
 .ea-content li{margin:3px 0}
 .ea-content a{color:var(--ea-accent-link);text-decoration:underline;text-underline-offset:2px}
 .ea-content a svg{display:inline-block;width:.85em;height:.85em;margin-inline-start:2px;vertical-align:-.05em}
+/* A link alone in its paragraph is the answer's action (book, apply, pay): a button in the site's link colour. */
+.ea-content a.ea-link-action{display:inline-flex;align-items:center;gap:4px;max-width:100%;padding:7px 14px;border:1px solid var(--ea-accent-link);border-radius:var(--ea-radius-sm);
+  background:var(--ea-bg);color:var(--ea-accent-link);font-weight:600;text-decoration:none}
+.ea-content a.ea-link-action:hover{background:var(--ea-accent-link);color:var(--ea-bg)}
 .ea-content code{font:.875em/1.5 var(--ea-font-mono);background:var(--ea-code-bg);padding:1px 5px;border-radius:var(--ea-radius-sm)}
 .ea-content pre{background:var(--ea-code-bg);padding:10px 12px;border-radius:var(--ea-radius-md);overflow-x:auto;margin:0 0 10px}
 .ea-content pre code{background:none;padding:0;white-space:pre}

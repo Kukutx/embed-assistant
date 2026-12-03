@@ -6,6 +6,7 @@ All notable changes are documented here. The project follows [Semantic Versionin
 
 ### New
 
+- **Links that read well in answers.** The assistant writes each link with short text that says where it leads, in the visitor's language ("Book an appointment"), never a bare address or "click here" (a screen reader lists links out of context). A link alone in its paragraph, the answer's main action, shows as a button in the site's link colour, in every style and in the dark theme. A bare address that still comes through shows only its site and page (`example.org/booking`, without `https://`, `www.` and parameters), also when read aloud; the link and the copied text keep the full address. Site owners choose the text of a link in **Instructions**. The widget bundle budget is 191.5 KB (958 bytes more).
 - **API sources: links cleaned in templates.** In a document template or URL template, `{{field|url}}` reads a field as a link: HTML tags, spaces and entities are removed and a relative address is resolved against the API. Some CMSs wrap a value in list markup (e.g. `/booking?office=<div class="item-list"><ul><li>41</li></ul></div>&amp;service=7`), so the answer can now give the booking link as a working address. Templates without `|url` read as before.
 
 ### Dependencies

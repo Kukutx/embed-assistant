@@ -244,6 +244,12 @@ describe("base answering rules", () => {
     expect(buildSystemPrompt(base)).not.toContain("handoff_to_human");
   });
 
+  it("asks for links with descriptive text, the main action alone on its line (shown as a button)", () => {
+    const system = buildSystemPrompt(base);
+    expect(system).toMatch(/link as Markdown with short text, in the language of your answer.*never a bare address and never text like "click here"/);
+    expect(system).toMatch(/one main action.*alone on a line of its own/);
+  });
+
   it("gives the hand-off tool the same rule as the prompt: offer first unless a person was asked for", () => {
     expect(handoffToolDef.description).toMatch(/right away when the user explicitly asks for a person/);
     expect(handoffToolDef.description).toMatch(/offer it first and use it only if they accept/);

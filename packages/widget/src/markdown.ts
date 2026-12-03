@@ -39,6 +39,10 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string): HTMLEl
 // Links and images: the address may hold one level of parentheses ("…/Foo_(bar)").
 const INLINE =
   /\*\*([\s\S]+?)\*\*|\*([^*\s](?:[\s\S]*?[^*\s])?)\*|(!?)\[([^\]\n]*)\]\(((?:[^()\s\uE000]|\([^()\s\uE000]*\))+)(?:\s+"[^"]*")?\)|\[(\d{1,2})\]|(https?:\/\/[^\s<>()\uE000]*[^\s<>().,;:!?'"*\uE000])/g;
+/** A whole paragraph that is one link with text, maybe bold, maybe followed by its citations. */
+const ACTION_LINK = /^(\*\*)?\[[^\]\n]+\]\((?:[^()\s]|\([^()\s]*\))+(?:\s+"[^"]*")?\)\1(?:\s*\[\d{1,2}\])*\.?$/;
+/** A bare web address, as INLINE finds it. */
+const BARE_URL = /https?:\/\/[^\s<>()]*[^\s<>().,;:!?'"*]/g;
 /** Placeholder of a code span:  index . */
 const CODE_MARK = /\uE000(\d+)\uE001/g;
 
@@ -124,6 +128,25 @@ function honestLabel(label: string, href: string): boolean {
   return host === claimed || host.endsWith(`.${claimed}`);
 }
 
+/** Longest path a link's text shows in full; a longer one keeps only its last part. */
+const SHORT_PATH = 48;
+
+/**
+ * A readable address for a link's text: host and path, without scheme, "www.", query or fragment
+ * ("https://www.example.org/prenota?id=4" → "example.org/prenota"). The link keeps the full address.
+ */
+export function shortUrl(href: string): string {
+  const u = new URL(href);
+  if (u.protocol === "mailto:") return href.slice(7).split("?")[0]!;
+  const host = u.host.replace(/^www\./, "");
+  const parts = u.pathname.split("/").filter(Boolean);
+  const path = parts.join("/");
+  if (!path) return host;
+  if (path.length <= SHORT_PATH) return `${host}/${path}`;
+  const last = parts.at(-1)!;
+  return `${host}/…/${last.length > SHORT_PATH ? `${last.slice(0, SHORT_PATH - 1)}…` : last}`;
+}
+
 function finishLink(a: HTMLAnchorElement, opts: RenderOptions): void {
   if (opts.link) return opts.link(a);
   a.target = "_blank";
@@ -159,7 +182,7 @@ function inline(text: string, parent: Node, opts: RenderOptions, codes: string[]
         const label = text.replace(CODE_MARK, (_, n: string) => codes[Number(n)] ?? "");
         // Text that names another address (or no text) shows the real one instead.
         if (label && honestLabel(label, href)) inline(text, a, opts, codes);
-        else a.textContent = href.replace(/^(https?:\/\/|mailto:)/, "").replace(/\/$/, "");
+        else a.textContent = shortUrl(href);
         finishLink(a, opts);
         parent.appendChild(a);
       } else {
@@ -182,7 +205,8 @@ function inline(text: string, parent: Node, opts: RenderOptions, codes: string[]
       if (href) {
         const a = el("a");
         a.href = href;
-        a.textContent = m[7];
+        // A bare address shows its readable part, not its parameters.
+        a.textContent = shortUrl(href);
         finishLink(a, opts);
         parent.appendChild(a);
       } else parent.appendChild(document.createTextNode(m[7]));
@@ -364,6 +388,12 @@ function blocks(lines: string[], opts: RenderOptions, level: (marks: number) => 
       if (idx > 0) p.appendChild(el("br"));
       renderInline(l.trim(), p, opts);
     });
+    // A paragraph that is only a link with text (an action: book, apply, pay) shows it as a button.
+    if (para.length === 1 && ACTION_LINK.test(para[0]!.trim())) {
+      const first = p.firstChild;
+      const a = first?.nodeName === "A" ? first : first?.nodeName === "STRONG" && first.firstChild?.nodeName === "A" ? first.firstChild : null;
+      (a as HTMLAnchorElement | null)?.classList.add("ea-link-action");
+    }
     frag.appendChild(p);
   }
   return frag;
@@ -379,6 +409,11 @@ export function plainText(md: string, { urls = false }: { urls?: boolean } = {})
     .replace(/!?\[([^\]\n]*)\]\(((?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"]*")?\)/g, (_, text: string, url: string) =>
       urls && safeUrl(url) && text.trim() !== url ? `${text.trim() ? `${text} ` : ""}(${url.replace(/^mailto:/, "")})` : text,
     )
+    // Without `urls`, a bare address reads as it shows, without its parameters.
+    .replace(BARE_URL, (u) => {
+      const href = urls ? null : safeUrl(u);
+      return href ? shortUrl(href) : u;
+    })
     .replace(/^\s*(```|~~~).*$/gm, "")
     .replace(/`+/g, "")
     .replace(/^\s{0,3}#{1,6}\s+/gm, "")
