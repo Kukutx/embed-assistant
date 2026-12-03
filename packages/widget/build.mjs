@@ -155,7 +155,9 @@ console.log(`widget ${pkg.version}: loader.js ${kb(loader.outputFiles[0].content
 // the back/forward cache wait for their own tools and stop waiting for a run's lock (a question being sent goes on),
 // and a refused lock counts as none (the page that asked runs its tools). The AI tag as plain text, in the line under every
 // answer, fits in the same room.
-const BUDGET = { loader: 18.3 * 1024, loaderGzip: 7.6 * 1024, app: 190.5 * 1024 };
+// 191.5 KB (measured 196,027 B, 958 B more): readable links. A bare address shows its host and path, without its
+// parameters (also when read aloud), and a link alone in its paragraph shows as a button.
+const BUDGET = { loader: 18.3 * 1024, loaderGzip: 7.6 * 1024, app: 191.5 * 1024 };
 const loaderGzip = gzipSync(loader.outputFiles[0].contents).length;
 if (loader.outputFiles[0].contents.length > BUDGET.loader || loaderGzip > BUDGET.loaderGzip || appCode.length > BUDGET.app) {
   const limit = (n) => `${(n / 1024).toFixed(1)} KB`;
