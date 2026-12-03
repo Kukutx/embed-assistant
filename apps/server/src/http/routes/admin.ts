@@ -2,6 +2,8 @@ import type { Context, Hono } from "hono";
 import { z } from "zod";
 import {
   AdminConversation,
+  ApiSourceTestInput,
+  ApiSourceTestResult,
   Assistant,
   AssistantInput,
   AssistantPatch,
@@ -47,6 +49,7 @@ import {
   createWidget,
   deleteAssistant,
   deleteDocument,
+  deleteDocumentByExternalId,
   deleteSource,
   deleteWidget,
   assistantConfig,
@@ -69,20 +72,32 @@ import {
   updateAssistant,
   updateWidget,
   updateSource,
+  originOf,
 } from "../../db/store.js";
+import { can } from "../../auth/permissions.js";
 import { enqueueJob } from "../../knowledge/jobs.js";
 import { upsertDocument } from "../../knowledge/ingest.js";
 import { deleteAnswer, importAnswers, listAnswers, saveAnswer } from "../../knowledge/answers.js";
 import { DocumentReadError, extractDocument, UnsupportedDocumentError } from "../../knowledge/extract.js";
 import { normalizeDate } from "../../knowledge/html.js";
 import { encrypt } from "../../lib/crypto.js";
-import { badRequest, notFound } from "../../lib/errors.js";
+import { openHeaders, previewApi, sealHeaders, storedSettings } from "../../knowledge/connectors/jsonApi.js";
+import { badRequest, forbidden, notFound } from "../../lib/errors.js";
 import { randomToken } from "../../lib/ids.js";
 import { param, route } from "../define.js";
 import type { AppEnv, Services } from "../env.js";
 import type { WidgetCache } from "../middleware.js";
 
 const tid = (c: Context<AppEnv>) => c.get("tenantId");
+
+/**
+ * api sources store credentials (request headers) and make the server call an API with them, like
+ * actions, MCP servers and webhooks: creating, changing and testing them needs config:write.
+ */
+function assertApiSourceWrite(c: Context<AppEnv>): void {
+  const role = c.get("actor").role;
+  if (!can(role, "config:write")) throw forbidden(`your role (${role}) does not allow this (api sources need config:write)`);
+}
 
 const AttachSource = z.object({ sourceId: z.string().min(1).max(64), changeNote: z.string().trim().max(300).optional() });
 const CreatedWidget = z.object({ widget: Widget, identitySecret: z.string(), embedSnippet: z.string() });
@@ -95,7 +110,10 @@ const AdminPage = z.object({
 const DocPage = z.object({
   limit: z.coerce.number().int().min(1).max(500).default(100),
   offset: z.coerce.number().int().min(0).default(0),
+  /** Only the document with this externalId (at most one). */
+  externalId: z.string().min(1).max(512).optional(),
 });
+const DocByExternalId = z.object({ externalId: z.string().min(1).max(512) });
 
 export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache): void {
   const { sql } = s;
@@ -351,11 +369,15 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       method: "post", path: "/v1/admin/sources", tag: A, summary: "Create a knowledge source",
       description:
         "url and sitemap sources are crawled in the background right away (a sitemap URL ending in /llms.txt is read as an llms.txt index). " +
-        "manual sources are filled with PUT .../documents or by uploading files; answers sources with PUT .../answers.",
+        "manual sources are filled with PUT .../documents or by uploading files; answers sources with PUT .../answers. " +
+        "api sources read the JSON API at url with `config` (items path, field mapping, pagination); request headers are stored encrypted and never returned.",
       auth: "admin", body: KnowledgeSourceInput, response: { status: 201, schema: KnowledgeSource },
     },
     async (c, { body }) => {
-      const src = await createSource(sql, tid(c), body);
+      if (body.type === "api") assertApiSourceWrite(c);
+      const { config, ...input } = body;
+      const api = body.type === "api" && config ? { config: storedSettings(config, Object.keys(config.headers ?? {})), secretHeadersEnc: sealHeaders(s.secretsKey, config.headers ?? {}) } : {};
+      const src = await createSource(sql, tid(c), { ...input, ...api });
       if (!isPushedSource(src.type)) {
         await setSourceStatus(sql, tid(c), src.id, "queued");
         await enqueueJob(sql, tid(c), "ingest_source", { sourceId: src.id });
@@ -386,9 +408,47 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
 
   route(app, { method: "patch", path: "/v1/admin/sources/{id}", tag: A, summary: "Update a knowledge source", auth: "admin", body: KnowledgeSourcePatch, response: { status: 200, schema: KnowledgeSource } },
     async (c, { body }) => {
-      const src = await updateSource(sql, tid(c), param(c, "id"), Object.fromEntries(Object.entries(body).filter(([, v]) => v !== undefined)));
+      const { config, ...rest } = body;
+      const before = await getSource(sql, tid(c), param(c, "id"));
+      if (!before) throw notFound("source");
+      if (before.type === "api") assertApiSourceWrite(c);
+      const patch: Parameters<typeof updateSource>[3] = Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined));
+      if (config) {
+        // Without headers in the new settings, the stored ones (and their names) stay.
+        const current = config.headers === undefined ? before : null;
+        patch.config = storedSettings(config, config.headers !== undefined ? Object.keys(config.headers) : (current?.config?.headerNames ?? []));
+        if (config.headers !== undefined) patch.secretHeadersEnc = sealHeaders(s.secretsKey, config.headers);
+      }
+      const src = await updateSource(sql, tid(c), param(c, "id"), patch);
       if (!src) throw notFound("source");
       return c.json(toSource(src));
+    });
+
+  route(app, {
+      method: "post", path: "/v1/admin/sources/test-api", tag: A, summary: "Try the settings of an api source",
+      description:
+        "Reads the first page of the API with these settings and returns the first 3 documents it would store (content cut for preview). Nothing is saved. " +
+        "Without config.headers, the headers stored for sourceId are used.",
+      auth: "admin", body: ApiSourceTestInput, response: { status: 200, schema: ApiSourceTestResult },
+    },
+    async (c, { body }) => {
+      let headers = body.config.headers;
+      if (headers === undefined && body.sourceId) {
+        const src = await getSource(sql, tid(c), body.sourceId);
+        if (!src) throw notFound("source");
+        // Stored headers (API keys) only ever go to the origin of the source they were saved for.
+        const origin = src.url ? originOf(src.url) : null;
+        if (src.secret_headers_enc && (!origin || originOf(body.url) !== origin)) {
+          throw badRequest(`the stored headers of this source are only sent to ${origin ?? "its own address"}; send the headers again to test another address`);
+        }
+        headers = openHeaders(s.secretsKey, src.secret_headers_enc);
+      }
+      try {
+        const r = await previewApi(body.url, body.config, { allowPrivate: s.ingest.allowPrivate, headers: headers ?? {} });
+        return c.json({ itemCount: r.itemCount, documents: r.documents.map((d) => ({ externalId: d.externalId, title: d.title, url: d.url, published: d.published, modified: d.modified, content: d.content })) });
+      } catch (err) {
+        throw badRequest(`could not read the API: ${(err as Error).message}`);
+      }
     });
 
   route(app, {
@@ -440,18 +500,21 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
   route(app, { method: "get", path: "/v1/admin/sources/{id}/documents", tag: A, summary: "List documents of a source", auth: "admin", query: DocPage, response: { status: 200, schema: z.array(KnowledgeDocument) } },
     async (c, { query }) => {
       if (!(await getSource(sql, tid(c), param(c, "id")))) throw notFound("source");
-      return c.json(await listDocuments(sql, tid(c), param(c, "id"), query.limit, query.offset));
+      return c.json(await listDocuments(sql, tid(c), param(c, "id"), query.limit, query.offset, query.externalId));
     });
 
   route(app, {
       method: "put", path: "/v1/admin/sources/{id}/documents", tag: A, summary: "Upsert a document",
-      description: "Push content from any system (CMS, ticketing, docs build). Same externalId replaces; unchanged content is a no-op.",
+      description:
+        "Push content from any system (CMS, ticketing, docs build) into a manual source. Same externalId replaces; unchanged content is a no-op. " +
+        "Crawled sources are rejected (the next sync would remove the document).",
       auth: "admin", body: DocumentInput, response: { status: 200, schema: z.object({ id: z.string(), changed: z.boolean() }) },
     },
     async (c, { body }) => {
       const src = await getSource(sql, tid(c), param(c, "id"));
       if (!src) throw notFound("source");
       if (src.type === "answers") throw badRequest("answers sources are updated with PUT /answers");
+      if (src.type !== "manual") throw badRequest("documents can only be pushed to manual sources (crawled sources would remove them on the next sync)");
       const result = await upsertDocument(s.ingest, src, {
         externalId: body.externalId ?? body.url ?? body.title,
         title: body.title,
@@ -460,8 +523,19 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
         published: body.publishedAt ? normalizeDate(body.publishedAt) : null,
         modified: body.modifiedAt ? normalizeDate(body.modifiedAt) : null,
       });
-      if (src.type === "manual") await setSourceStatus(sql, tid(c), src.id, "succeeded");
+      await setSourceStatus(sql, tid(c), src.id, "succeeded");
       return c.json(result);
+    });
+
+  route(app, {
+      method: "delete", path: "/v1/admin/sources/{id}/documents", tag: A, summary: "Delete a document by externalId",
+      description: "Lets the system that pushed a document remove it with its own id, without looking up the document id first.",
+      auth: "admin", query: DocByExternalId, response: { status: 204 },
+    },
+    async (c, { query }) => {
+      if (!(await getSource(sql, tid(c), param(c, "id")))) throw notFound("source");
+      if (!(await deleteDocumentByExternalId(sql, tid(c), param(c, "id"), query.externalId))) throw notFound("document");
+      return c.body(null, 204);
     });
 
   route(app, { method: "delete", path: "/v1/admin/sources/{id}/documents/{docId}", tag: A, summary: "Delete a document", auth: "admin", response: { status: 204 } },

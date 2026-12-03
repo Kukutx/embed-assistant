@@ -30,10 +30,15 @@ services:
       SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .env (run ./scripts/quickstart.sh to generate one)}
     ports:
       - "${PORT:-8787}:8787"
+    # Lets the server reach models running on the host (e.g. OLLAMA_BASE_URL=http://host.docker.internal:11434) on Linux too.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       db:
         condition: service_healthy
     restart: unless-stopped
+    # Answers in progress get SHUTDOWN_GRACE_MS (25 s) to finish on stop; keep this longer.
+    stop_grace_period: 60s
 
   # Optional local models: `docker compose --profile ollama up -d`, then set OLLAMA_BASE_URL=http://ollama:11434 in .env
   ollama:

@@ -101,6 +101,8 @@ async function create(t, s, name, made) {
   made.sourceIds ??= s ? [(await api("POST", "/sources", { name: s.host.slice(0, 100), type: "website", url: s.url, maxPages: 200, syncIntervalHours: 168 })).id] : [];
   const sourceIds = made.sourceIds;
   const x = t.assistant;
+  // Visitor-facing texts default to the console's language, as in the assistant form (the API's defaults are English).
+  const refusalMessage = x?.refusalMessage || tx("Sorry, I can't help with that. Is there something else I can help you with?");
   made.assistant ??= await api("POST", "/assistants", {
     name,
     sourceIds,
@@ -113,9 +115,19 @@ async function create(t, s, name, made) {
           disclaimer: x.disclaimer,
           handoff: x.handoff,
           style: x.style,
-          guardrails: { blockedTopics: x.blockedTopics },
+          // Optional template settings; the API defaults apply when a template leaves them out.
+          ...(x.redactPii !== undefined ? { redactPii: x.redactPii } : {}),
+          guardrails: {
+            blockedTopics: x.blockedTopics,
+            ...(x.promptInjection !== undefined ? { promptInjection: x.promptInjection } : {}),
+            refusalMessage,
+          },
         }
-      : {}),
+      : {
+          greeting: tx("Hi! How can I help you today?"),
+          handoff: { enabled: false, message: tx("I've passed this conversation to our team. Someone will get back to you as soon as possible."), url: null, label: null },
+          guardrails: { refusalMessage },
+        }),
   });
   const assistant = made.assistant;
   // The console's own address too, so the demo page can show the chat before the site has the code.
@@ -124,7 +136,13 @@ async function create(t, s, name, made) {
     assistantId: assistant.id,
     name: (s ? s.host : name).slice(0, 100),
     allowedOrigins: origins,
-    ...(t.widget ? { theme: { teaser: t.widget.teaser }, features: { helpCenter: t.widget.helpCenter, attachments: t.widget.attachments } } : {}),
+    ...(t.widget
+      ? {
+          theme: { teaser: t.widget.teaser, ...(t.widget.preset ? { preset: t.widget.preset } : {}) },
+          features: { helpCenter: t.widget.helpCenter, attachments: t.widget.attachments },
+          ...(t.widget.defaultLocale ? { defaultLocale: t.widget.defaultLocale } : {}),
+        }
+      : {}),
   });
   return { assistant, widget: widget.widget, snippet: widget.embedSnippet, sourceIds };
 }

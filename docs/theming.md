@@ -1,0 +1,172 @@
+# Theming
+
+The widget's look is built from **design tokens** (CSS custom properties), **presets** (named bundles of tokens
+and layout variants) and an **accent colour**. Everything can be changed without touching the widget's code, so
+the assistant can match any site: a public administration portal, a shop, a SaaS product, an intranet.
+
+## Quick start
+
+```html
+<!-- A preset, and the site's own brand colour -->
+<script src="https://assistant.example.com/widget/loader.js" data-widget-id="wgt_…"
+        data-preset="institutional" data-accent-color="auto" async></script>
+```
+
+| Attribute | Values |
+|---|---|
+| `data-preset` | `default`, `institutional`, `minimal`, `rounded` |
+| `data-accent-color` | `#rrggbb`, or `auto` to read the site's brand colour |
+| `data-accent-probe` | Element read for the brand colour, as `tag.class.class` (default `.btn.btn-primary`; empty = none) |
+| `data-mode` | `light`, `dark`, `auto` |
+| `data-z-index` | Stacking order of the button and the panel, `0` to `2147483647` |
+| `data-offset-x`, `data-offset-y` | Distance in px (`0` to `400`) from the side and the bottom of the window |
+
+The same options exist in `window.EmbedAssistantConfig` (`preset`, `accentColor`, `accentProbe`, `mode`, `zIndex`,
+`offsetX`, `offsetY`) and, except the probe, in the widget's settings (`theme`). An option on the page wins over
+the setting. All embed attributes: [README](../README.md#embed-it).
+
+## Presets
+
+| Preset | Look |
+|---|---|
+| `default` | Neutral, rounded cards, the panel radius set in the console. |
+| `institutional` | Public administration (Bootstrap Italia): header in the brand colour, 4px radii, suggestions as list rows, answers in a box with a coloured rule, feedback as text buttons, author and time over messages, headings on the start screen, Titillium Web when the site loads it. Reads the brand colour from the site unless an accent is given, and darkens it if white text on it would not reach 4.5:1. z-index 1035. |
+| `minimal` | Small radii, light shadows, lighter type. |
+| `rounded` | Large radii, soft shadow, the visitor's messages in the brand colour. |
+
+A preset is data only (`packages/widget/src/presets.ts`): tokens, layout variants and a few flags.
+
+| Field | Meaning |
+|---|---|
+| `tokens`, `dark` | Token values in light and dark mode. |
+| `header`, `suggestions`, `messages`, `feedback`, `meta`, `sections` | Layout variants (below). |
+| `zIndex` | Stacking order when the generic default (2147483000, above everything) is wrong for the sites it targets. |
+| `accentFromHost` | Without an explicit accent, read the brand colour from the site. |
+| `accessibleAccent` | Darken the accent in small steps until white text on it reaches 4.5:1. |
+
+To add a preset, add an entry to `PRESETS` in `presets-full.ts`; the parts the loader needs before the chat UI
+exists (launcher tokens, `zIndex`, the two flags) go in `PRESET_BASE` in `presets.ts`. Then add the name to the
+protocol (`WidgetPreset`) and the console.
+
+### Why 1035 for `institutional`
+
+Measured on a Bootstrap Italia portal: above the sticky header (1020) and fixed bars (1030), below offcanvas menus
+(1040/1045), modals (1050/1055) and cookie banners, which must cover the assistant. The generic default stays very
+high for sites that never set a z-index. Order: `data-z-index` > saved `zIndex` > preset > 2147483000; `0` is a
+valid value.
+
+## Accent colour
+
+Order of precedence:
+
+1. `data-accent-color="#…"` (or `accentColor` in `EmbedAssistantConfig`);
+2. the site's brand colour, with `data-accent-color="auto"` or a preset that asks for it (`institutional`), the
+   first found of:
+   1. `--ea-brand` on the page's root element (`:root { --ea-brand: #0b5d1e }`): set it to choose explicitly;
+   2. `--bs-primary`, `--primary`, `--color-primary`, `--theme-primary`;
+   3. the background of a hidden `.btn.btn-primary` element, created once and removed at once (sites that compile
+      their colour into Bootstrap's buttons, as Bootstrap Italia themes do). `data-accent-probe` changes the
+      selector;
+   4. `<meta name="theme-color">`.
+
+   Bootstrap's stock blue `#0d6efd` ("not customised") and near-white colours (a white `theme-color`) are skipped;
+3. the colour saved in the console;
+4. the default blue.
+
+Text on the accent is black or white, whichever has the higher contrast. With `accessibleAccent` (institutional) an
+accent on which neither reaches 4.5:1, such as `#3a8a3f`, is darkened just enough. Links use the accent, darkened
+or lightened until they reach 4.5:1 on every background they are drawn on (the panel and the box of answers, in
+light and dark mode).
+
+Reading the site's colour is cheap, so the chat UI reads it again when the panel opens: a site that changes its
+theme while the page is open (contrast mode, dark mode) is followed.
+
+## Design tokens
+
+Set any token on the widget's host element from the site's own stylesheet. These rules win over presets and
+console settings:
+
+```css
+[data-embed-assistant] {
+  --ea-font: "Inter", system-ui, sans-serif;
+  --ea-radius: 10px;
+  --ea-header-bg: #0b3d91;
+  --ea-header-fg: #ffffff;
+  --ea-offset-x: 80px; /* leave room for another floating button */
+}
+```
+
+| Group | Tokens |
+|---|---|
+| Colour | `--ea-accent`, `--ea-accent-text`, `--ea-accent-link`, `--ea-focus`, `--ea-focus-halo`, `--ea-composer-focus` (border of the text box while it has focus; default `--ea-focus`), `--ea-bg`, `--ea-fg`, `--ea-muted`, `--ea-faint`, `--ea-border`, `--ea-surface`, `--ea-surface-2`, `--ea-code-bg`, `--ea-danger`, `--ea-shadow` |
+| Type | `--ea-font`, `--ea-font-mono`, `--ea-font-size`, `--ea-line-height`, `--ea-title-size`, `--ea-title-weight`, `--ea-heading-size`, `--ea-heading-weight`, `--ea-heading-color`, `--ea-label-color`, `--ea-label-weight` |
+| Shape | `--ea-radius` (all other radii derive from it: `--ea-radius-sm`, `--ea-radius-md`, `--ea-radius-bubble`, `--ea-radius-input`), `--ea-radius-control`, `--ea-radius-pill`, `--ea-avatar-radius` (header icon on the solid header; round by default) |
+| Layout | `--ea-width`, `--ea-max-height`, `--ea-offset-x`, `--ea-offset-y`, `--ea-z-index`, `--ea-launcher-size`, `--ea-gap` |
+| Header | `--ea-header-bg`, `--ea-header-fg`, `--ea-header-border`, `--ea-header-button`, `--ea-header-button-hover` |
+| Messages | `--ea-user-bg`, `--ea-user-fg`, `--ea-disclaimer-align` |
+| Launcher | `--ea-launcher-bg`, `--ea-launcher-fg`, `--ea-launcher-radius`, `--ea-launcher-pill-radius`, `--ea-launcher-border`, `--ea-launcher-shadow` |
+
+`--ea-z-index`, `--ea-offset-x`/`-y`, `--ea-accent`, `--ea-accent-text` and `--ea-focus-halo` are written from the
+settings above; a site rule on `[data-embed-assistant]` still wins. `--ea-focus-halo` is the second tone of the
+focus ring (white or near-black, whichever stands out from `--ea-focus`): the ring stays visible on any
+background, a coloured footer included. If you change `--ea-focus`, set `--ea-focus-halo` too.
+
+Dark mode has its own values for the colour tokens: target `[data-embed-assistant][data-ea-scheme=dark]`.
+
+## Layout variants
+
+Attributes on the host element, set from the saved theme when it has a value, else from the preset. A site can
+style them with its own CSS selectors, e.g. `[data-embed-assistant][data-ea-header=solid]`.
+
+| Attribute | Values | Saved theme field |
+|---|---|---|
+| `data-ea-scheme` | `light`, `dark` | `mode` |
+| `data-ea-header` | `plain` (default), `solid` (header in the brand colour) | |
+| `data-ea-suggestions` | `cards` (default), `list` (rows with a divider) | |
+| `data-ea-messages` | `bubble` (default), `boxed` (answers in a box with a coloured rule) | |
+| `data-ea-feedback` | `icons` (default), `text` (text buttons) | `feedbackStyle` |
+| `data-ea-meta` | `none` (default), `name-time` (author and time over each message) | `messageMeta` |
+| `data-ea-sections` | `false` (default), `true` (headings on the start screen) | `sections` |
+
+The host element also carries `lang` (the language of the button and the hint) and `data-embed-assistant`.
+In code: `resolveVariants(state)` in `theme.ts` returns the same values; the comment at the top of that file is the
+reference.
+
+## Start screen and header
+
+Saved per widget (console, or `theme` in the admin API). Empty or absent means the preset's default.
+
+| Field | Meaning |
+|---|---|
+| `subtitle` | A line under the title in the header (up to 80 characters). |
+| `intro` | A paragraph under the greeting (up to 300 characters). |
+| `suggestionsTitle`, `linksTitle` | Headings over the suggested questions and the links, instead of the built-in "Domande frequenti" / "Servizi online" (up to 60 characters). |
+| `links[].icon` | Icon of a link: `link` (default), `doc`, `calendar`, `user`, `alert`, `phone`, `mail`, `pin`. |
+| `privacyUrl` | The privacy notice, linked in the footer. Not the same as `notice` / `noticeUrl`, which is an announcement. |
+| `feedbackStyle`, `messageMeta`, `sections` | Layout variants (above). |
+| `zIndex`, `offsetX`, `offsetY` | Stacking and position (above); an embed option wins. |
+
+## Fonts
+
+The widget never downloads fonts (no third-party requests, no GDPR question). `--ea-font` lists the families
+to use; a family is used when the site has loaded it (for example Titillium Web on Italian PA sites), otherwise
+the next one applies.
+
+## Stylesheets
+
+All widget CSS lives in its Shadow DOM, written as constructed stylesheets (`adoptedStyleSheets`), so a strict
+Content Security Policy does not block it; older browsers get `<style>` elements with the page's nonce. Code that
+adds CSS uses `setStyle(root, name, css, first?)` from `theme-base.ts`: one sheet per name, replaced in place;
+the sheet written last wins, `first` puts base styles before everything else. Sheets in use: `base` (chat UI
+styles, first), `launcher` and `base-theme` (loader), `theme` (full theme, last). Details:
+[security.md](security.md#host-pages-and-content-security-policy).
+
+## Development notes
+
+- `packages/widget/test/theme.test.ts` checks that every token used has a default, that presets only set
+  declared tokens, the colour and contrast rules, the accent and z-index precedence, the variants and the
+  stylesheet helper; `loader.test.ts` the embed options and hostile pages; `client.test.ts` the storage.
+- In DevTools, select the `[data-embed-assistant]` element: its attributes show the variants, and
+  `$0.shadowRoot.adoptedStyleSheets` the stylesheets by name (`eaName`).
+- The server keeps the widget files in memory: after `pnpm --filter @embed-assistant/widget build`, restart the
+  server (`docker compose restart server`) to serve the new build.

@@ -1,8 +1,8 @@
 # Contributing
 
 1. `npm install -g pnpm@10` (or `corepack enable` on Node.js 24 and older), then `pnpm install`
-2. `./scripts/dev.sh` (or start Postgres yourself and run `pnpm -r build && pnpm seed && pnpm --filter @embed-assistant/server dev`)
-3. `pnpm -r typecheck && pnpm lint && pnpm test` (and `pnpm test:db` with a Postgres + pgvector database)
+2. `./scripts/dev.sh` (or start Postgres yourself and run `pnpm -r build && pnpm seed && pnpm --filter @embed-assistant/server dev`; `dev`, `seed` and `migrate` read the root `.env` if there is one, without overriding variables already set)
+3. `pnpm -r typecheck && pnpm lint && pnpm test` (and `pnpm test:db` with a Postgres + pgvector database: `TEST_DATABASE_URL`, default `postgres://postgres:postgres@localhost:5432/embed_assistant_test`, whose schema is dropped and recreated)
 4. Browser tests of the admin console: `pnpm -r build`, `npx playwright install chromium` once, then `pnpm e2e`. They need the same Postgres (`E2E_DATABASE_URL`, default `postgres://postgres:postgres@localhost:5432/embed_assistant_e2e`; the database is dropped and recreated on each run) and use port 8788 (`E2E_PORT`). With a Chromium already installed, set `PLAYWRIGHT_CHROMIUM_PATH` instead of installing one.
 
 Guidelines:

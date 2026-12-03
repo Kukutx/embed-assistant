@@ -1,6 +1,13 @@
 # Configuration
 
-All settings are environment variables (a `.env` file works with Docker Compose and `scripts/dev.sh`). Empty values count as unset.
+All settings are environment variables (a `.env` file works with Docker Compose and `scripts/dev.sh`). Empty values count as unset. Many of them are defaults that a tenant, an assistant, a widget or the page can change: see [where each setting lives](#where-each-setting-lives).
+
+## Startup check
+
+At start (and in the CLI tools) the server checks settings that parse but cannot work as meant, and names the variable, file and field at fault:
+
+- **It refuses to start** when embeddings or the reranker are set by halves (`EMBEDDINGS_BASE_URL` without `EMBEDDINGS_MODEL` or the reverse; the same for `RERANK_BASE_URL` and `RERANK_MODEL`), and when `MODELS_CONFIG` cannot be read, is not valid JSON, or has a wrong field (for example `deployments[1].baseUrl: "vllm:8000" is not an http(s) address`, a duplicate deployment id, an alias naming a deployment that does not exist, or a `${VAR}` that is not set outside an `apiKey`).
+- **It warns** when a `${VAR}` in an `apiKey` is not set (that model is skipped), when provider variables are set that `MODELS_CONFIG` replaces (unless the file reads them with `${VAR}`), when `EMBEDDINGS_API_KEY` or `RERANK_API_KEY` is set without its address, when `TRUST_PROXY_HOPS` is set without `TRUST_PROXY`, and in production when `PUBLIC_BASE_URL` points at `localhost` or uses plain `http`.
 
 ## Core
 
@@ -9,11 +16,12 @@ All settings are environment variables (a `.env` file works with Docker Compose 
 | `SECRET_KEY` | (required) | At least 32 characters. Session tokens and the encryption key for stored secrets (widget identity secrets, action and MCP headers, webhook and SSO secrets) are derived from it. Back it up with the database. To change it, follow [key rotation](operations.md#rotating-secret_key). |
 | `SECRET_KEY_PREVIOUS` | | Former `SECRET_KEY` values (space-separated) during a rotation: secrets they encrypted still decrypt and sessions they signed stay valid. |
 | `DATABASE_URL` | `postgres://postgres:postgres@localhost:5432/embed_assistant` | Postgres 14+ with the `vector` extension available. |
-| `DATABASE_POOL_MAX` | `10` | Connections per instance. |
+| `DATABASE_POOL_MAX` | `10` | Connections per instance. Each instance also keeps one for live events and opens one while a maintenance task runs; see [scaling](operations.md#scaling). |
 | `PUBLIC_BASE_URL` | `http://localhost:8787` | Used in embed snippets and the OpenAPI document. |
 | `HOST` / `PORT` | `0.0.0.0` / `8787` | |
 | `LOG_LEVEL` | `info` | JSON logs on stdout. |
-| `TRUST_PROXY` | `false` | Use `X-Forwarded-For` for client IPs. Enable only behind your own proxy. |
+| `TRUST_PROXY` | `false` | Use `X-Forwarded-For` for client IPs. Enable only behind your own proxy. Behind a proxy without it, every visitor has the proxy's address and the per-IP limits apply to the whole site at once: in production, while requests come from a private or loopback address and `TRUST_PROXY` is off, a warning is logged every 10 minutes and `ea_private_peer_requests_total` counts them (health checks on `/healthz`, `/readyz` and `/metrics` aside). A server that visitors reach directly on a private network can ignore it. |
+| `TRUST_PROXY_HOPS` | `1` | With `TRUST_PROXY`, how many proxies you control sit in front of the server (e.g. `2` for a CDN plus a load balancer). The client IP is read that many entries from the right of `X-Forwarded-For`; entries further left are set by the client and are ignored, so rate limits cannot be dodged by sending a fake header. |
 
 ## Models
 
@@ -26,11 +34,17 @@ All settings are environment variables (a `.env` file works with Docker Compose 
 | `OPENAI_VISION` | `true`: the model accepts images (set `false` for a text-only model behind `OPENAI_BASE_URL`) |
 | `OLLAMA_BASE_URL`, `OLLAMA_MODEL` | `llama3.2` |
 | `OLLAMA_VISION` | `false`: set `true` when `OLLAMA_MODEL` is a vision model (e.g. `llama3.2-vision`, `qwen2.5vl`) |
+| `OPENAI_TIMEOUT_MS` / `OLLAMA_TIMEOUT_MS` / `ANTHROPIC_TIMEOUT_MS` | `120000`: the longest one streamed answer may take, in milliseconds (at most `300000`). Raise `OLLAMA_TIMEOUT_MS` for a slow CPU-only server. In `MODELS_CONFIG`, the same per deployment is `timeoutMs` |
+| `MODEL_FIRST_TOKEN_TIMEOUT_MS` | `60000`, and `OLLAMA_TIMEOUT_MS` for the Ollama deployment: the longest wait for a model's first token (or first reasoning step). A server that accepts the request and then stalls fails over to the next deployment after this, instead of after the whole answer's time limit. Ollama on a CPU queues parallel requests, so a question can wait most of the answer's time before its first token: unless you set this variable, the Ollama deployment waits as long as `OLLAMA_TIMEOUT_MS`. Set, it applies to every deployment, Ollama included. A GPU server or hosted API answers in a few seconds, so `15000` to `30000` fails over sooner. Per deployment in `MODELS_CONFIG`: `firstTokenTimeoutMs` |
+| `MODEL_CIRCUIT_FAILURES` / `MODEL_CIRCUIT_COOLDOWN_MS` | `3` / `30000`: after this many failures in a row before the first token (connection refused, server errors, timeouts), a deployment is skipped for the cool-down, then one call tries it again. Visitors get the next deployment (usually the extractive mode) at once instead of each waiting for the time limit while a model server is down. Requests the provider rejects (other 4xx) and calls the caller gave up on do not count. `0` turns it off |
 | `OLLAMA_CONTEXT_TOKENS` | `8192`: how much context this server assumes Ollama gives the model, to cut text from visitors' files to fit. It does not change Ollama: set it to the context length Ollama really uses (`OLLAMA_CONTEXT_LENGTH` on the Ollama server, or the model's `num_ctx`) |
 | `EMBEDDINGS_BASE_URL`, `EMBEDDINGS_API_KEY`, `EMBEDDINGS_MODEL` | (optional, any OpenAI-compatible `/embeddings`). Stored passages without a vector from this model are embedded in the background |
 | `EMBEDDINGS_BATCH_SIZE` | `64`: texts per embeddings request; lower it (e.g. `8`) for a model on a small CPU-only server |
 | `RERANK_BASE_URL`, `RERANK_API_KEY`, `RERANK_MODEL` | (optional, any `POST /rerank` endpoint in the Cohere shape: Cohere, Jina, vLLM, Infinity...) |
-| `MODELS_CONFIG` | Path to a JSON file that replaces all of the above. |
+| `RETRIEVAL_MIN_SIMILARITY` | `0` (off): with embeddings, passages less similar to the question than this (cosine, 0 to 1) are dropped, and keyword matches must cover a third of the question's words, so an off-topic question finds no sources instead of the nearest unrelated ones. The right value depends on the embeddings model: try your evaluation set and a few off-topic questions (often between `0.3` and `0.5`) |
+| `RETRIEVAL_HNSW_EF_SEARCH` | `100`: how many nearest passages the vector index collects per search (pgvector `hnsw.ef_search`) |
+| `RETRIEVAL_HNSW_ITERATIVE_SCAN` | `relaxed_order` (or `strict_order`, `off`): the vector index is shared by every tenant and filtered by tenant, source and access after the search, so one tenant among many could get few or no vector results. With pgvector 0.8 or later the search keeps scanning until enough passages pass the filters. Older pgvector cannot: the server logs a warning at start; update the extension |
+| `MODELS_CONFIG` | Path to a JSON file that replaces the provider settings above (`ANTHROPIC_*`, `OPENAI_*`, `OLLAMA_*`, `EMBEDDINGS_*`, `RERANK_*`). `ANTHROPIC_TIMEOUT_MS` and `MODEL_FIRST_TOKEN_TIMEOUT_MS` (as defaults for deployments that do not set them), `MODEL_CIRCUIT_*` and `RETRIEVAL_*` still apply. The file can read variables with `${VAR}`. |
 
 Without `MODELS_CONFIG`, these aliases are generated from whatever is configured, in this order:
 
@@ -53,9 +67,17 @@ Without `MODELS_CONFIG`, these aliases are generated from whatever is configured
 }
 ```
 
-- Providers: `anthropic` (official SDK; `effort`, `baseUrl` optional), `openai-compatible` (`/chat/completions` streaming; `vision: true` when the model accepts images; `contextTokens` for a model with a small context window, so file text sent with questions is cut to about a third of it), `builtin-extractive` (no model, quotes sources).
+- Providers: `anthropic` (official SDK; `effort`, `baseUrl` optional), `openai-compatible` (`/chat/completions` streaming; `vision: true` when the model accepts images; `timeoutMs` for the longest answer, default 120000; `contextTokens` for a model with a small context window, so file text sent with questions is cut to about a third of it), `builtin-extractive` (no model, quotes sources).
+- Text the server writes itself (the extractive mode's introduction, the refusal when a model declines, the `run.failed` message) follows the language of each run: the question's own language when it is clearly English, Italian, Chinese, Spanish, French or German, otherwise the page's `locale` (page context), the `locale` the widget sent when the session started, the widget's default locale, and finally English. Messages you write on an assistant (guardrail refusal and support message, handoff) are used as written; while an assistant keeps the built-in English default of one of them, visitors get it in the run's language instead. The handoff summary for the team is written in the conversation's language, and reply drafts in the inbox follow the visitor's language (their `[check: …]` placeholders too, e.g. `[da verificare: …]`), with errors in the language the console sends (`Accept-Language`).
 - With widget `features.attachments`, files (PDF, Word, text) are offered whenever the assistant uses a language model (not the built-in extractive mode), since the model gets their text. Images are offered only when the alias's first available deployment can see images. Claude models always can. If a failover lands on a text-only deployment, the images are replaced by a note so the model asks the visitor to describe them instead of guessing.
-- A deployment without credentials is skipped. A failure *before the first token* moves to the next deployment; after text has streamed the run fails rather than mixing two answers.
+- A deployment without credentials is skipped. A failure *before the first token* (connection error, a 408, 409, 429 or 5xx answer, no first token in time, a stream that breaks) moves to the next deployment; after text has streamed the run fails rather than mixing two answers. A request the provider rejects (another 4xx, such as a wrong key) fails the run without failing over.
+- `maxConcurrent` (per `anthropic` or `openai-compatible` deployment in `models.json`) caps the calls in progress on it, in this process; more go to the next deployment of the alias (for example the extractive mode) rather than queueing on a small server. Unset: no cap.
+- **A model on your own hardware**: describe it in `models.json` with `maxConcurrent` and time limits that fit it. Ollama answers a few requests at a time (`OLLAMA_NUM_PARALLEL`, often 1 on a CPU) and queues the rest, so without a cap every visitor waits behind the others, the queued calls run out of time together and the circuit breaker then pauses the model. Set `maxConcurrent` to the requests the server really handles at once (1 or 2 on a CPU), `firstTokenTimeoutMs` equal to `timeoutMs`, and keep the extractive mode after it in the alias:
+
+  ```json
+  { "id": "ollama", "provider": "openai-compatible", "model": "qwen2.5:7b", "baseUrl": "http://ollama:11434/v1", "requiresKey": false,
+    "contextTokens": 8192, "timeoutMs": 240000, "firstTokenTimeoutMs": 240000, "maxConcurrent": 1 }
+  ```
 - A reranker is optional. When set, the best 20 fused search results are reordered by it before the top ones go to the model (`{model, query, documents, top_n}` in, `{results: [{index, relevance_score}]}` out). If it fails or takes more than 3 seconds, the fused order is used. It helps most with many similar documents; measure it with an evaluation before and after.
 - Prompt caching: with Claude, the instructions and the conversation so far are marked cacheable, so each new question mostly pays for its own sources. OpenAI-compatible servers that cache prompt prefixes benefit from the same stable order.
 - Changing the embeddings model is safe: chunks remember their model and dimension, and a vector index per dimension is created automatically. Re-sync sources to re-embed.
@@ -72,22 +94,44 @@ Admins can also connect chat models themselves, without a restart, under *Build 
 
 ## Limits
 
+Per-IP limits count an IPv6 client by its /64 network (one subscriber gets a whole /64, and could otherwise use a new address per request) and an IPv4-mapped address (`::ffff:192.0.2.1`) as the IPv4 address it is. Logs and the audit log keep the full address.
+
+**Per process, not per installation.** The circuit breaker, `maxConcurrent`, `MAX_CONCURRENT_RUNS`, `RUN_QUEUE_MAX`, `MAX_ACTIVE_RUNS_PER_IP` and `MAX_STREAMS_PER_SUBJECT` / `MAX_STREAMS_PER_IP` are counted in each server process (each replica). With N replicas behind a load balancer the real totals are N times these values: divide them by N, and give each replica its share of a local model server (with 2 replicas and an Ollama that handles 2 requests at once, `maxConcurrent: 1` on each). Each replica also finds out on its own that a model is down. The `RATE_LIMIT_*`, `UPLOADS_PER_HOUR_IP`, `UPLOAD_BYTES_PER_DAY_SUBJECT` and `UPLOAD_STORAGE_PER_TENANT` limits and the daily token budgets are kept in Postgres and shared by all replicas.
+
 | Variable | Default | |
 |---|---|---|
 | `RATE_LIMIT_RUNS_PER_MINUTE` | `10` | Per visitor (session subject). |
 | `RATE_LIMIT_RUNS_PER_HOUR_IP` | `600` | Per client IP (generous: offices and mobile carriers share IPs). |
 | `RATE_LIMIT_SESSIONS_PER_HOUR_IP` | `300` | Per client IP. Anonymous sessions are reused across page loads. |
-| `DEFAULT_DAILY_TOKEN_BUDGET` | `2000000` | Per widget per UTC day; `0` = unlimited. Override per widget or per tenant. |
+| `DEFAULT_DAILY_TOKEN_BUDGET` | `2000000` | Per widget per UTC day; `0` = unlimited. Override per widget or per tenant. Once a widget used it up, its questions are answered in the extractive mode (quotes from the sources, no tokens) until the next UTC day, logged and counted in `ea_budget_extractive_runs_total`. |
 | `SESSION_TTL_SECONDS` | `43200` | Anonymous sessions. User sessions last at most 1 hour. |
+| `ANONYMOUS_SESSIONS_WITHOUT_ORIGIN` | unset | Anonymous sessions need an `Origin` header (a web page) unless this is `true`: each anonymous session is a new visitor with its own limits, so scripts should not mint them freely. Unset, they are allowed outside production (`NODE_ENV` other than `production`; the Docker image sets `production`). Sessions with a user token never need it. |
+| `MAX_CONCURRENT_RUNS` / `RUN_QUEUE_MAX` | `100` / `100` | Answers generated at once in this process, and how many more wait their turn. Past both, a question gets 429 `busy` with `Retry-After` (the widget asks the visitor to try again shortly). |
+| `MAX_ACTIVE_RUNS_PER_IP` | `10` | Answers in progress per client IP in this process (offices share an IP: keep it generous). |
+| `MAX_STREAMS_PER_SUBJECT` / `MAX_STREAMS_PER_IP` | `8` / `200` | Open event streams (answers and conversation updates) per visitor and per client IP in this process; each one checks the database every few seconds. |
+| `UPLOADS_PER_HOUR_IP` | `60` | Attachment uploads per client IP per hour (besides 30 per visitor per hour). |
+| `UPLOAD_BYTES_PER_DAY_SUBJECT` | `52428800` (50 MiB) | Attachment bytes per visitor per UTC day, across conversations. |
+| `UPLOAD_STORAGE_PER_TENANT` | `0` (no cap) | Attachment bytes stored per tenant, e.g. `2147483648` for 2 GiB; past it, uploads get 429 and a warning is logged. |
+| `GUARDRAIL_TIMEOUT_MS` | `5000` | Time limit of the guardrail classifier. When it runs out the question is allowed (fail open) and `ea_guardrail_checks_total{result="error"}` counts it. |
+| `QUERY_REWRITE_TIMEOUT_MS` | `4000` | Time limit of the query rewrite for follow-up questions; then the question is searched as written, with the previous question's words. |
+| `SUGGESTIONS_TIMEOUT_MS` | `6000` | Time limit of the follow-up suggestions; then none are shown. |
+| `HANDOFF_SUMMARY_TIMEOUT_MS` | `8000` | Time limit of the summary sent with a handoff; then it is sent without one. |
+| `EVAL_CONCURRENCY` | `4` | Evaluation cases answered at once in a run. On a CPU-only local model use `1`: cases answered together slow each other down and run out of time. |
+| `EVAL_CASE_TIMEOUT_MS` | `90000` | Time limit of one evaluation case. A case that runs out of it fails with an error that names this limit. |
+
+The four helper time limits fail silently by design: on a slow local model raise them (for example to 20000-30000), or the guardrail classifier, query rewriting, suggestions and handoff summaries simply stop working.
 
 ## Processes
 
 | Variable | Default | |
 |---|---|---|
 | `RUN_WORKER` | `true` | Run background jobs (crawling, webhook delivery, evaluations) in this process. Safe on every instance; with several you can dedicate some to it. |
+| `RUN_REAPER_STALE_MS` / `RUN_REAPER_INTERVAL_MS` | `12000` / `5000` | An answer whose process stopped sending its heartbeat for `RUN_REAPER_STALE_MS` (the process crashed or was killed) is ended as failed, so the visitor is not left waiting; every instance checks every `RUN_REAPER_INTERVAL_MS`. `RUN_REAPER_STALE_MS` must be at least `6000` (three heartbeats). |
 | `SERVE_WIDGET` / `WIDGET_DIST_DIR` | `true` | Serve `/widget/*`. Disable when you host the files on a CDN. |
 | `SERVE_CONSOLE` | `true` | Serve `/admin/` and `/demo`. |
-| `METRICS_TOKEN` | | Require a bearer token for `/metrics`. |
+| `METRICS_TOKEN` | | Require a bearer token for `/metrics`. Without it `/metrics` is public (a warning is logged at start in production): set it, or block the path at the proxy. |
+| `SHUTDOWN_GRACE_MS` | `25000` | On SIGTERM, answers in progress get this long to finish; then they stop with `run.failed` `executor_lost` ("the answer was interrupted", in the visitor's language). Keep it about 10 seconds below the orchestrator's limit, see [operations](operations.md#stopping-and-restarting). |
+| `API_SOURCE_PAGE_DELAY_MS` | `250` | Pause between the requests of one `api` source sync. |
 | `PLATFORM_ADMIN_TOKEN` | | At least 32 characters. Enables the [platform API](operations.md#tenants) to create, suspend and delete tenants. Unset: that API does not exist. |
 | `INGEST_ALLOW_PRIVATE_NETWORKS` | `false` | Allow crawling private/loopback addresses (local development only). |
 | `OUTBOUND_ALLOW_PRIVATE_NETWORKS` | `false` | Allow actions, webhooks, MCP servers, single sign-on and models connected in the console to call private/loopback addresses (for services on your internal network; keep off on shared hosts). |
@@ -99,6 +143,30 @@ Admins can also connect chat models themselves, without a restart, under *Build 
 | `DEFAULT_RETENTION_DAYS` | `0` | Delete conversations older than this many days (checked hourly); `0` keeps them. Each tenant can override it in the console under *Settings*. |
 | `CONSOLE_SESSION_HOURS` | `12` | How long a single sign-on console session lasts. See [access.md](access.md). |
 | `AUDIT_RETENTION_DAYS` | `400` | Delete audit log entries older than this many days; `0` keeps them forever. |
+
+## Where each setting lives
+
+Settings come from five layers, from the broadest to the narrowest: the server (environment variables and `models.json`), the tenant (*Settings* in the console), the assistant, the widget, and the page that embeds it (`data-*` attributes on the script tag or `window.EmbedAssistantConfig`, which wins over the attribute) together with the site's CSS. As a rule the narrowest layer that sets a value wins. The exceptions are marked **Note**.
+
+| Setting | Where it can be set | Which wins |
+| --- | --- | --- |
+| Chat models | Server (provider variables, or `models.json` instead); tenant (models connected in the console); assistant (`modelAlias`, default `standard`) | The assistant picks the alias. For that alias the tenant's connected models come first, then the server's deployments as failover. An alias nobody defines falls back to `standard`. |
+| Embeddings, reranker, model time limits, circuit breaker, search settings | Server only | Changing embeddings re-indexes the knowledge, so tenants cannot. |
+| Conversation retention | Server `DEFAULT_RETENTION_DAYS`; tenant `retentionDays` | Tenant; empty means the server default. **Note:** the tenant value is at least 1 day, so a tenant cannot keep conversations forever when the server default is above 0, and the console's empty field reads "keep forever" although it means the server default. |
+| Daily token budget | Server `DEFAULT_DAILY_TOKEN_BUDGET`; tenant; widget | Widget, then tenant, then server. **Note:** it is always counted per widget: the tenant value is a default for each widget, not a pool they share. Only the server value `0` means unlimited. |
+| Weekly insights digest | Tenant only | |
+| Instructions, sources, greeting, suggested questions, placeholder, disclaimer, handoff, guardrails, memory, playbooks, tone and length | Assistant only | Time zone: the assistant's, else the visitor's. |
+| Allowed websites, features, start screen (`intro`, `subtitle`, `notice`, `links`, `privacyUrl`), default language | Widget only | **Note:** `features.attachments` works only when the assistant's model can use it: files need a language model, images a model that sees images. Saving a widget's `theme` or `features` replaces the whole object: send every key. |
+| Preset (`default`, `institutional`, `minimal`, `rounded`) | Widget `theme.preset`; page `data-preset` | Page. An unknown name falls back to `default`. |
+| Header, suggestions and message layout | Preset only | **Note:** no widget or page setting changes them; only the site's CSS can (below). |
+| Feedback style, message meta, start-screen sections | Widget (`feedbackStyle`, `messageMeta`, `sections`); preset default | Widget, then preset. **Note:** unlike the layout above they can be saved per widget, but not set from the page. The feedback style matters only with `features.feedback`; the section titles (`suggestionsTitle`, `linksTitle`) show only when sections are on. |
+| Corner radius | Widget `theme.radius` | **Note:** applied only with the `default` preset; the other presets keep their own. |
+| Accent colour | Widget; page `data-accent-color` (or `auto`); the site's own brand colour | An explicit page colour, then the site colour (with `auto`, or with the `institutional` preset when one is found), then the widget's, then `#2563eb`. **Note:** with `institutional` the site's brand colour wins over the saved one, and only that preset darkens the accent for contrast. |
+| Light or dark mode, z-index, offsets, position, launcher icon and label, teaser, storage | Widget; page | Page. The z-index falls back to the preset's (1035 for `institutional`), then 2147483000. |
+| Interface language | Page `data-locale`; widget default language; browser | Page, then widget, then browser. |
+| Language of text the server writes (extractive introduction, refusals, errors) | Question; page context (`setContext` locale, else the browser's language); session (`data-locale`, else the browser's); widget default language | In that order. **Note:** with the stock widget the browser's language comes before `data-locale` here, and the widget's default language is rarely reached. |
+| Interface texts | Page `EmbedAssistantConfig.strings` (no `data-*` attribute) | Page. **Note:** the assistant's placeholder and handoff label, and the widget's section titles, win over `strings.placeholder`, `strings.talkToHuman`, `strings.faqTitle` and `strings.servicesTitle`. |
+| Colours, spacing, fonts | Site CSS: `--ea-*` custom properties on `[data-embed-assistant]` | Site CSS, over the preset and the saved settings. Everything else is inside the Shadow DOM and cannot be styled from the site. See [theming](theming.md). |
 
 ## Tracing (OpenTelemetry)
 

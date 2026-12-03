@@ -7,6 +7,16 @@ import { secretBox } from "./widgets.js";
 export async function settings(main) {
   const [st, keys] = await Promise.all([api("GET", "/settings"), api("GET", "/keys")]);
   const retention = h("input", { type: "number", min: 1, max: 3650, value: st.retentionDays ?? "", placeholder: tx("Keep forever") });
+  // Shown while nothing is ever deleted: personal data should not be kept longer than needed.
+  const retentionWarning = h("p", { id: "retention-warning", class: "notice warn small", style: "margin:0", text: tx("Conversations are never deleted. Personal data should not be kept longer than needed (GDPR): set a retention period.") });
+  const checkRetention = () => {
+    const forever = !(Number(retention.value) > 0);
+    retentionWarning.hidden = !forever;
+    if (forever) retention.setAttribute("aria-describedby", retentionWarning.id);
+    else retention.removeAttribute("aria-describedby");
+  };
+  retention.addEventListener("input", checkRetention);
+  checkRetention();
   const budget = h("input", { type: "number", min: 1, value: st.dailyTokenBudget ?? "", placeholder: tx("Server default") });
   const digest = h("input", { type: "checkbox", checked: !!st.weeklyDigest });
   const msg = h("div");
@@ -25,7 +35,7 @@ export async function settings(main) {
   }
   const newName = h("input", { placeholder: tx("Key name"), required: true });
   const newScope = h("select", {}, h("option", { value: "admin", text: tx("admin: full admin API") }), h("option", { value: "mcp", text: tx("mcp: MCP endpoint only (read knowledge, ask)") }));
-  const newAccess = h("input", { value: "public", placeholder: tx("public, users, staff") });
+  const newAccess = h("input", { value: "public", placeholder: tx("e.g. public, users, staff") });
   const keyMsg = h("div");
   main.append(
     h(
@@ -45,7 +55,8 @@ export async function settings(main) {
             }
           },
         },
-        h("div", { class: "two" }, field(tx("Delete conversations after (days)"), retention, tx("Empty keeps them forever. Deletion is permanent.")), field(tx("Daily model-token budget"), budget, tx("Shared by widgets without their own budget."))),
+        h("div", { class: "two" }, field(tx("Delete conversations after (days)"), retention, tx("90–180 days is recommended. Empty keeps them forever. Deletion is permanent.")), field(tx("Daily model-token budget"), budget, tx("Shared by widgets without their own budget."))),
+        retentionWarning,
         h("label", { class: "check" }, digest, tx("Weekly insights digest")),
         h("p", { class: "muted small", text: tx("Every 7 days, analyse the week's questions into topics with suggested articles (Insights) and send them to webhooks subscribed to insights.digest, e.g. to post in your team chat.") }),
         msg,

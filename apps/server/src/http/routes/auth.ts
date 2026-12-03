@@ -68,7 +68,7 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
       target_type: "users",
       target_id: actor.id,
       status: 200,
-      ip: c.get("clientIp") ?? null,
+      ip: c.get("clientAddress") ?? null,
       user_agent: c.req.header("user-agent")?.slice(0, 300) ?? null,
       request_id: c.get("requestId") ?? null,
       trace_id: "trace_id" in ids ? ids.trace_id : null,
@@ -155,7 +155,7 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
       auth: "none", body: z.object({ code: z.string().min(10).max(200) }), response: { status: 200, schema: ConsoleLogin },
     },
     async (c, { body }) => {
-      const r = await redeemLoginCode(sql, body.code, cfg.CONSOLE_SESSION_HOURS, { ip: c.get("clientIp") ?? null, userAgent: c.req.header("user-agent") ?? null });
+      const r = await redeemLoginCode(sql, body.code, cfg.CONSOLE_SESSION_HOURS, { ip: c.get("clientAddress") ?? null, userAgent: c.req.header("user-agent") ?? null });
       if (!r) throw unauthorized("this sign-in link has expired; sign in again");
       return c.json({ token: r.token, expiresAt: r.expiresAt.toISOString(), user: toConsoleUser(r.user) });
     });

@@ -6,8 +6,11 @@ for (const colorScheme of ["light", "dark"]) {
   test(`answers a visitor's question with sources (${colorScheme} theme)`, async ({ page }) => {
     await page.emulateMedia({ colorScheme });
     await page.goto(`/demo?widget=${seed().widgetId}`);
-    const launcher = page.getByRole("button", { name: "Open chat" });
+    // The launcher is a toggle: one name, its state in aria-expanded.
+    const launcher = page.getByRole("button", { name: "Virtual assistant" });
+    await expect(launcher).toHaveAttribute("aria-expanded", "false");
     await launcher.click();
+    await expect(launcher).toHaveAttribute("aria-expanded", "true");
     const input = page.getByRole("textbox").last();
     await expect(input).toBeVisible();
     await input.fill("How do I add the assistant to my website?");
@@ -19,7 +22,7 @@ for (const colorScheme of ["light", "dark"]) {
     await expectAccessible(page);
     // Closing keeps the conversation for the next open.
     await page.getByRole("button", { name: "Close chat" }).first().click();
-    await page.getByRole("button", { name: "Open chat" }).click();
+    await page.getByRole("button", { name: "Virtual assistant" }).click();
     await expect(page.locator(".ea-msg-assistant").last()).toContainText(/script/i);
   });
 }

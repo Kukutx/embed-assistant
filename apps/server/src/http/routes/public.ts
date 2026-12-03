@@ -3,6 +3,7 @@ import {
   ACCESS_PUBLIC,
   ACCESS_USERS,
   CreateSessionRequest,
+  ErrorCode,
   PROTOCOL_VERSION,
   PublicWidgetConfig,
   Session,
@@ -10,7 +11,9 @@ import {
 import { verifyUserToken } from "../../auth/userToken.js";
 import { getAssistant } from "../../db/store.js";
 import { decrypt } from "../../lib/crypto.js";
-import { notFound } from "../../lib/errors.js";
+import { ApiError, notFound } from "../../lib/errors.js";
+import { metrics } from "../../lib/metrics.js";
+import { anonymousWithoutOrigin } from "../../config.js";
 import { randomToken } from "../../lib/ids.js";
 import { param, route } from "../define.js";
 import type { AppEnv, Services } from "../env.js";
@@ -83,6 +86,11 @@ export function publicRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCach
       const widget = await widgets.get(body.widgetId);
       if (!widget) throw notFound("widget");
       assertOrigin(c, widget);
+      // Each anonymous session is a new visitor with its own limits: scripts must not mint them freely.
+      if (!body.userToken && !c.req.header("origin") && !anonymousWithoutOrigin(s.cfg)) {
+        metrics.rejected.inc({ reason: "anonymous_without_origin" });
+        throw new ApiError(ErrorCode.OriginNotAllowed, "anonymous sessions are only started from a web page (Origin header); sign the user in with a user token instead");
+      }
 
       let subjectId: string;
       let subjectKind: "anonymous" | "user";
@@ -115,6 +123,7 @@ export function publicRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCach
           subjectName,
           subjectEmail,
           access,
+          locale: body.locale ?? null,
         },
         maxExp,
       );

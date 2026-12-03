@@ -1,8 +1,15 @@
 import { z } from "zod";
+import { readModelsFile } from "./models/registry.js";
 
 const bool = z
   .enum(["true", "false", "1", "0", "yes", "no"])
   .transform((v) => v === "true" || v === "1" || v === "yes");
+
+/** Evaluation limits, also read on their own by the evaluation runner. */
+const EvalEnv = z.object({
+  EVAL_CONCURRENCY: z.coerce.number().int().min(1).max(64).default(4),
+  EVAL_CASE_TIMEOUT_MS: z.coerce.number().int().min(5_000).max(1_800_000).default(90_000),
+});
 
 const EnvSchema = z.object({
   NODE_ENV: z.enum(["development", "production", "test"]).default("development"),
@@ -27,6 +34,8 @@ const EnvSchema = z.object({
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
   /** Trust X-Forwarded-For (only behind a reverse proxy you control). */
   TRUST_PROXY: bool.default(false),
+  /** Proxies you control in front of the server; the client IP is that many entries from the right of X-Forwarded-For. */
+  TRUST_PROXY_HOPS: z.coerce.number().int().min(1).max(10).default(1),
   /** Path to a models JSON config. Defaults are derived from provider env vars. */
   MODELS_CONFIG: z.string().optional(),
   ANTHROPIC_API_KEY: z.string().optional(),
@@ -39,12 +48,32 @@ const EnvSchema = z.object({
   OPENAI_MODEL: z.string().default("gpt-5-mini"),
   /** The OpenAI(-compatible) model accepts images (visitor screenshots). */
   OPENAI_VISION: bool.default(true),
+  /** Longest time one streamed answer may take (ms). */
+  OPENAI_TIMEOUT_MS: z.coerce.number().int().min(5_000).max(300_000).default(120_000),
   OLLAMA_BASE_URL: z.string().url().optional(),
   OLLAMA_MODEL: z.string().default("llama3.2"),
   /** Set when OLLAMA_MODEL is a vision model (e.g. llama3.2-vision, qwen2.5vl). */
   OLLAMA_VISION: bool.default(false),
   /** The context length the Ollama server runs the model with (its num_ctx), so long files are cut to fit. */
   OLLAMA_CONTEXT_TOKENS: z.coerce.number().int().min(1024).default(8192),
+  /** Longest time one streamed answer may take (ms); raise it for slow CPU-only servers. */
+  OLLAMA_TIMEOUT_MS: z.coerce.number().int().min(5_000).max(300_000).default(120_000),
+  /** Longest time one streamed Claude answer may take (ms). */
+  ANTHROPIC_TIMEOUT_MS: z.coerce.number().int().min(5_000).max(300_000).default(120_000),
+  /**
+   * Longest wait for a model's first token (ms); then the next deployment answers.
+   * Unset: 60000, and OLLAMA_TIMEOUT_MS for the Ollama deployment.
+   */
+  MODEL_FIRST_TOKEN_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(300_000).optional(),
+  /** Failures in a row before a deployment is skipped for a while (0 = never skip). */
+  MODEL_CIRCUIT_FAILURES: z.coerce.number().int().min(0).max(100).default(3),
+  /** How long a failing deployment is skipped (ms). */
+  MODEL_CIRCUIT_COOLDOWN_MS: z.coerce.number().int().min(1_000).max(3_600_000).default(30_000),
+  /** Time limits of the short helper calls (ms): guardrail classifier, query rewrite, follow-up suggestions, handoff summary. */
+  GUARDRAIL_TIMEOUT_MS: z.coerce.number().int().min(500).max(120_000).default(5_000),
+  QUERY_REWRITE_TIMEOUT_MS: z.coerce.number().int().min(500).max(120_000).default(4_000),
+  SUGGESTIONS_TIMEOUT_MS: z.coerce.number().int().min(500).max(120_000).default(6_000),
+  HANDOFF_SUMMARY_TIMEOUT_MS: z.coerce.number().int().min(500).max(120_000).default(8_000),
   /** OpenAI-compatible embeddings endpoint (OpenAI, Ollama, vLLM...). Optional. */
   EMBEDDINGS_BASE_URL: z.string().url().optional(),
   EMBEDDINGS_API_KEY: z.string().optional(),
@@ -61,6 +90,43 @@ const EnvSchema = z.object({
   RATE_LIMIT_SESSIONS_PER_HOUR_IP: z.coerce.number().int().min(1).default(300),
   /** Default daily model-token budget per widget (0 = unlimited). */
   DEFAULT_DAILY_TOKEN_BUDGET: z.coerce.number().int().min(0).default(2_000_000),
+  /** Answers generated at once in this process; more wait in a queue of RUN_QUEUE_MAX, then get 429. */
+  MAX_CONCURRENT_RUNS: z.coerce.number().int().min(1).max(10_000).default(100),
+  RUN_QUEUE_MAX: z.coerce.number().int().min(0).max(100_000).default(100),
+  /** Answers in progress per client IP in this process. */
+  MAX_ACTIVE_RUNS_PER_IP: z.coerce.number().int().min(1).max(10_000).default(10),
+  /** Open event streams per visitor and per client IP in this process. */
+  MAX_STREAMS_PER_SUBJECT: z.coerce.number().int().min(1).max(1_000).default(8),
+  MAX_STREAMS_PER_IP: z.coerce.number().int().min(1).max(100_000).default(200),
+  /**
+   * Anonymous sessions without an Origin header (scripts, server-to-server). Unset: allowed
+   * only outside production. Sessions with a user token are always allowed.
+   */
+  ANONYMOUS_SESSIONS_WITHOUT_ORIGIN: bool.optional(),
+  /** Visitor uploads: per client IP per hour, bytes per visitor per day, bytes stored per tenant. */
+  UPLOADS_PER_HOUR_IP: z.coerce.number().int().min(1).default(60),
+  UPLOAD_BYTES_PER_DAY_SUBJECT: z.coerce.number().int().min(1).default(50 * 1024 * 1024),
+  /** 0 = no cap. */
+  UPLOAD_STORAGE_PER_TENANT: z.coerce.number().int().min(0).default(0),
+  /**
+   * A run whose executor stopped renewing it for this long is ended (ms); checked every RUN_REAPER_INTERVAL_MS.
+   * At least a few heartbeats (every 2 s), so a slow one does not end a healthy run.
+   */
+  RUN_REAPER_STALE_MS: z.coerce.number().int().min(6_000).max(600_000).default(12_000),
+  RUN_REAPER_INTERVAL_MS: z.coerce.number().int().min(500).max(600_000).default(5_000),
+  /** Vector search: drop passages less similar than this (cosine, 0-1; 0 = off). */
+  RETRIEVAL_MIN_SIMILARITY: z.coerce.number().min(0).max(1).default(0),
+  /** Vector search: HNSW candidate list size (pgvector hnsw.ef_search). */
+  RETRIEVAL_HNSW_EF_SEARCH: z.coerce.number().int().min(10).max(1_000).default(100),
+  /** Vector search: keep scanning the index until enough rows pass the filters (pgvector 0.8+). */
+  RETRIEVAL_HNSW_ITERATIVE_SCAN: z.enum(["relaxed_order", "strict_order", "off"]).default("relaxed_order"),
+  /** Evaluations: cases answered at once, and the time limit of one case (ms). */
+  EVAL_CONCURRENCY: EvalEnv.shape.EVAL_CONCURRENCY,
+  EVAL_CASE_TIMEOUT_MS: EvalEnv.shape.EVAL_CASE_TIMEOUT_MS,
+  /** Pause between the requests of one api source sync (ms). */
+  API_SOURCE_PAGE_DELAY_MS: z.coerce.number().int().min(0).max(60_000).default(250),
+  /** On SIGTERM, answers in progress get this long to finish before they are stopped (ms). */
+  SHUTDOWN_GRACE_MS: z.coerce.number().int().min(0).max(600_000).default(25_000),
   SESSION_TTL_SECONDS: z.coerce.number().int().min(300).max(7 * 86400).default(12 * 3600),
   /** Console sign-in (single sign-on) lasts this many hours. */
   CONSOLE_SESSION_HOURS: z.coerce.number().int().min(1).max(24 * 30).default(12),
@@ -91,13 +157,92 @@ const EnvSchema = z.object({
 
 export type Config = z.infer<typeof EnvSchema>;
 
+/** Whether anonymous sessions may start without an Origin header. */
+export const anonymousWithoutOrigin = (cfg: Pick<Config, "ANONYMOUS_SESSIONS_WITHOUT_ORIGIN" | "NODE_ENV">): boolean =>
+  cfg.ANONYMOUS_SESSIONS_WITHOUT_ORIGIN ?? cfg.NODE_ENV !== "production";
+
+/** Empty variables (e.g. `OPENAI_API_KEY=` in .env) count as unset. */
+const setVars = (env: NodeJS.ProcessEnv) => Object.fromEntries(Object.entries(env).filter(([, v]) => v !== undefined && v.trim() !== ""));
+
+const warningsOf = new WeakMap<Config, string[]>();
+
+/** Parse and check the configuration; clear mistakes throw, suspicious settings become configWarnings(). */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
-  // Treat empty variables (e.g. `OPENAI_API_KEY=` in .env) as unset.
-  const cleaned = Object.fromEntries(Object.entries(env).filter(([, v]) => v !== undefined && v.trim() !== ""));
-  const parsed = EnvSchema.safeParse(cleaned);
+  const parsed = EnvSchema.safeParse(setVars(env));
   if (!parsed.success) {
     const issues = parsed.error.issues.map((i) => `  ${i.path.join(".")}: ${i.message}`).join("\n");
     throw new Error(`Invalid configuration:\n${issues}`);
   }
+  const { errors, warnings } = checkConfig(parsed.data, env);
+  if (errors.length) throw new Error(`Invalid configuration:\n${errors.map((e) => `  ${e}`).join("\n")}`);
+  warningsOf.set(parsed.data, warnings);
   return parsed.data;
+}
+
+/** Warnings found when the configuration was loaded, to log at startup. */
+export const configWarnings = (cfg: Config): string[] => warningsOf.get(cfg) ?? [];
+
+/** Evaluation limits from the environment (for callers without the whole configuration). */
+export const evalLimits = (env: NodeJS.ProcessEnv = process.env) => {
+  const r = EvalEnv.safeParse(setVars(env));
+  return r.success ? r.data : EvalEnv.parse({});
+};
+
+/** Provider settings that MODELS_CONFIG replaces (the timeouts and circuit settings still apply). */
+const MODEL_ENV_VARS = [
+  "ANTHROPIC_API_KEY", "ANTHROPIC_MODEL", "ANTHROPIC_FAST_MODEL", "ANTHROPIC_EFFORT",
+  "OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_MODEL", "OPENAI_VISION", "OPENAI_TIMEOUT_MS",
+  "OLLAMA_BASE_URL", "OLLAMA_MODEL", "OLLAMA_VISION", "OLLAMA_CONTEXT_TOKENS", "OLLAMA_TIMEOUT_MS",
+  "EMBEDDINGS_BASE_URL", "EMBEDDINGS_API_KEY", "EMBEDDINGS_MODEL", "EMBEDDINGS_BATCH_SIZE",
+  "RERANK_BASE_URL", "RERANK_API_KEY", "RERANK_MODEL",
+] as const;
+
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "0.0.0.0", "[::]"]);
+
+/**
+ * Startup check of settings that parse but cannot work as meant. Errors: the server would run
+ * without something the operator asked for. Warnings: likely mistakes (some only in production).
+ */
+export function checkConfig(cfg: Config, env: NodeJS.ProcessEnv = process.env): { errors: string[]; warnings: string[] } {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const set = setVars(env);
+  const production = cfg.NODE_ENV === "production";
+
+  if (cfg.MODELS_CONFIG) {
+    let referenced = new Set<string>();
+    try {
+      const r = readModelsFile(cfg.MODELS_CONFIG, env);
+      warnings.push(...r.warnings);
+      referenced = r.variables;
+    } catch (err) {
+      errors.push((err as Error).message);
+    }
+    // Variables the file uses through ${VAR} are not ignored.
+    const ignored = MODEL_ENV_VARS.filter((v) => set[v] !== undefined && !referenced.has(v));
+    if (ignored.length) {
+      warnings.push(`MODELS_CONFIG is set, so ${ignored.join(", ")} ${ignored.length === 1 ? "is" : "are"} ignored: configure models in ${cfg.MODELS_CONFIG} (values can be read with "\${VAR}")`);
+    }
+  } else {
+    for (const [name, base, model] of [["embeddings", "EMBEDDINGS_BASE_URL", "EMBEDDINGS_MODEL"], ["reranking", "RERANK_BASE_URL", "RERANK_MODEL"]] as const) {
+      if (set[base] && !set[model]) errors.push(`${base} is set but ${model} is not: set both to turn on ${name}, or neither`);
+      if (!set[base] && set[model]) errors.push(`${model} is set but ${base} is not: set both to turn on ${name}, or neither`);
+    }
+    for (const v of ["EMBEDDINGS_API_KEY", "EMBEDDINGS_BATCH_SIZE"] as const) {
+      if (set[v] && !set.EMBEDDINGS_BASE_URL) warnings.push(`${v} is set without EMBEDDINGS_BASE_URL and is ignored`);
+    }
+    if (set.RERANK_API_KEY && !set.RERANK_BASE_URL) warnings.push("RERANK_API_KEY is set without RERANK_BASE_URL and is ignored");
+  }
+
+  if (set.TRUST_PROXY_HOPS && !cfg.TRUST_PROXY) warnings.push("TRUST_PROXY_HOPS is set but TRUST_PROXY is off, so X-Forwarded-For is not read");
+
+  if (production) {
+    const url = new URL(cfg.PUBLIC_BASE_URL);
+    if (LOCAL_HOSTS.has(url.hostname) || url.hostname.endsWith(".localhost")) {
+      warnings.push(`PUBLIC_BASE_URL is ${cfg.PUBLIC_BASE_URL} in production: embed snippets, links and the OpenAPI document will point at this machine; set it to the address visitors use`);
+    } else if (url.protocol === "http:") {
+      warnings.push(`PUBLIC_BASE_URL uses http in production (${cfg.PUBLIC_BASE_URL}): use the https address visitors reach`);
+    }
+  }
+  return { errors, warnings };
 }

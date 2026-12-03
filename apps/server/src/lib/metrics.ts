@@ -53,7 +53,8 @@ export const metrics = {
   runs: new Counter("ea_runs_total", "Runs by final status and deployment"),
   failovers: new Counter("ea_model_failovers_total", "Failovers from one deployment to the next"),
   tokens: new Counter("ea_model_tokens_total", "Model tokens by direction and deployment"),
-  ttft: new Histogram("ea_time_to_first_token_ms", "Time from run start to first text token", [100, 250, 500, 1000, 2000, 4000, 8000, 16000]),
+  // Up to 2 minutes: local CPU models can take that long before the first word.
+  ttft: new Histogram("ea_time_to_first_token_ms", "Time from run start to first text token", [100, 250, 500, 1000, 2000, 4000, 8000, 16000, 30000, 60000, 120000]),
   duration: new Histogram("ea_run_duration_ms", "Run duration", [500, 1000, 2000, 5000, 10000, 30000, 60000, 120000]),
   http: new Counter("ea_http_requests_total", "HTTP requests by route and status"),
   tools: new Counter("ea_tool_calls_total", "Server-side tool calls by tool and status"),
@@ -61,7 +62,15 @@ export const metrics = {
   mcp: new Counter("ea_mcp_tool_calls_total", "MCP server tool calls by tool and status"),
   guardrails: new Counter("ea_guardrail_checks_total", "Guardrail outcomes by rule (blocked) or classifier errors"),
   evals: new Counter("ea_eval_cases_total", "Evaluation cases by result"),
+  circuitOpen: new Counter("ea_model_circuit_open_total", "Deployments paused after failing several times in a row"),
+  budgetFallbacks: new Counter("ea_budget_extractive_runs_total", "Runs answered in extractive mode because the daily token budget was used up"),
+  rejected: new Counter("ea_rejected_total", "Requests refused by a capacity limit, by reason"),
+  privatePeer: new Counter("ea_private_peer_requests_total", "Requests from a private or loopback address while TRUST_PROXY is off (production)"),
   render(): string {
-    return [this.runs, this.failovers, this.tokens, this.ttft, this.duration, this.http, this.tools, this.webhooks, this.mcp, this.guardrails, this.evals].map((m) => m.render()).join("\n\n") + "\n";
+    return (
+      [this.runs, this.failovers, this.tokens, this.ttft, this.duration, this.http, this.tools, this.webhooks, this.mcp, this.guardrails, this.evals, this.circuitOpen, this.budgetFallbacks, this.rejected, this.privatePeer]
+        .map((m) => m.render())
+        .join("\n\n") + "\n"
+    );
   },
 };

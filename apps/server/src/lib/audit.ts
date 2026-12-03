@@ -243,7 +243,7 @@ export function auditTrail(s: Services): MiddlewareHandler<AppEnv> {
         target_type: a.targetType,
         target_id: targetId ?? null,
         status,
-        ip: c.get("clientIp") ?? null,
+        ip: c.get("clientAddress") ?? null,
         user_agent: c.req.header("user-agent")?.slice(0, 300) ?? null,
         request_id: c.get("requestId") ?? null,
         trace_id: "trace_id" in ids ? ids.trace_id : null,

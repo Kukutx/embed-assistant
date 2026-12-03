@@ -1,6 +1,7 @@
 import type { ModelRegistry } from "../models/registry.js";
 import type { SourcePassage, TextTurn } from "../models/types.js";
 import { queryTokens } from "../knowledge/tokenize.js";
+import { languageName, type Language } from "../i18n/messages.js";
 
 /**
  * Alias used for cheap auxiliary calls: `fast` when a language model serves it, otherwise the
@@ -35,7 +36,7 @@ export async function contextualQuery(
         "If the message is already standalone, return it unchanged. Output only the query, no quotes or explanation.",
       prompt: `<conversation>\n${transcript}\n</conversation>\n\nLatest message: ${p.question}`,
       maxOutputTokens: 120,
-      timeoutMs: 4000,
+      timeoutMs: models.helperTimeouts.rewriteMs,
       ...(p.signal ? { signal: p.signal } : {}),
     });
     const line = out?.split("\n").map((l) => l.trim()).find(Boolean);
@@ -59,7 +60,7 @@ export async function suggestFollowUps(
       "Output 2 or 3 questions, one per line, with no numbering or extra text. Output nothing if no useful follow-up exists.",
     prompt: `Visitor question: ${clip(p.question, 600)}\n\nAnswer given: ${clip(p.answer, 2000)}\n\nDocumentation topics: ${titles || "(none)"}`,
     maxOutputTokens: 200,
-    timeoutMs: 6000,
+    timeoutMs: models.helperTimeouts.suggestionsMs,
     ...(p.signal ? { signal: p.signal } : {}),
   });
   if (!out) return [];
@@ -70,10 +71,10 @@ export async function suggestFollowUps(
     .slice(0, 3);
 }
 
-/** A short summary of a conversation for human agents (handoff). */
+/** A short summary of a conversation for human agents (handoff), in the conversation's language. */
 export async function summarizeForHandoff(
   models: ModelRegistry,
-  p: { alias: string; transcript: { role: string; content: string }[]; reason: string | null },
+  p: { alias: string; transcript: { role: string; content: string }[]; reason: string | null; language: Language },
 ): Promise<string | null> {
   if (!p.transcript.length) return null;
   const text = p.transcript
@@ -82,10 +83,10 @@ export async function summarizeForHandoff(
     .join("\n");
   return models.complete(p.alias, {
     system:
-      "Summarize a support conversation for the human agent taking over. In English, at most 5 short bullet points: " +
+      `Summarize a support conversation for the human agent taking over. Write in ${languageName(p.language)}, at most 5 short bullet points: ` +
       "what the visitor wants, relevant details they gave, what the assistant already tried or answered, and what is still open.",
     prompt: `${p.reason ? `Handoff reason: ${p.reason}\n\n` : ""}${text}`,
     maxOutputTokens: 300,
-    timeoutMs: 8000,
+    timeoutMs: models.helperTimeouts.handoffSummaryMs,
   });
 }

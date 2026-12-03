@@ -7,6 +7,7 @@ import { GROUPS, VIEWS } from "./lib/pages.js";
 import { KEY, app, brand, errorText, field, getKey, h, icon, langSelect, notice, themeSelect } from "./lib/ui.js";
 
 // ------------------------------------------------------------------ shell + router
+const ROLE_NAMES = { owner: tx("Owner"), admin: tx("Admin"), editor: tx("Editor"), analyst: tx("Analyst"), agent: tx("Agent") };
 let routeSeq = 0;
 let shownView = null;
 
@@ -138,7 +139,7 @@ function render(error) {
             "summary",
             { class: "who", title: who },
             h("span", { class: "avatar", text: who.trim().charAt(0) || "?" }),
-            h("span", { class: "who-text" }, h("span", { class: "name", text: who }), h("span", { class: "role", text: me.role })),
+            h("span", { class: "who-text" }, h("span", { class: "name", text: who }), h("span", { class: "role", text: ROLE_NAMES[me.role] ?? me.role })),
             icon("chevron"),
           ),
           h(

@@ -130,7 +130,7 @@ dialog::backdrop{background:rgba(10,12,16,.45)}
 fieldset.box{border:1px solid var(--border);border-radius:10px;padding:12px;display:grid;gap:10px}
 fieldset.box legend{font-weight:600;font-size:13px;padding:0 4px}
 .link-rows{display:grid;gap:8px}.link-rows:empty{display:none}
-.link-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr) minmax(0,1.4fr) auto;gap:8px;align-items:center}
+.link-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr) minmax(0,1.4fr) minmax(0,.9fr) auto;gap:8px;align-items:center}
 .clamp{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 td.bad,.bad{color:var(--danger)}
 td.row{display:table-cell;white-space:nowrap;text-align:right}td.row>*{margin:0 0 4px 6px}
@@ -215,6 +215,9 @@ details.fold>summary h2{display:inline;margin:0}
 details.fold>summary::before{content:"▸";display:inline-block;width:16px;color:var(--muted)}
 details.fold[open]>summary::before{content:"▾"}
 details.fold[open]>summary{margin-bottom:12px}
+details.fold.box{border:1px solid var(--border);border-radius:10px;padding:12px}
+.stack{display:grid;gap:14px}
+.notice.warn{color:var(--warn);background:color-mix(in srgb,var(--warn) 14%,var(--panel))}
 
 /* ---------------------------------------------------------------- narrow screens: the menu becomes a drawer */
 @media (max-width:1100px){main{padding:24px 24px 48px}.page.pending{inset:24px 24px auto 24px}}
@@ -239,7 +242,7 @@ details.fold[open]>summary{margin-bottom:12px}
   td.row{white-space:normal}
   .link-row{grid-template-columns:minmax(0,1fr) auto;padding-bottom:8px;border-bottom:1px solid var(--border)}
   .link-row:last-child{padding-bottom:0;border-bottom:0}
-  .link-row>input{grid-column:1}.link-row>button{grid-column:2;grid-row:1}
+  .link-row>input,.link-row>select{grid-column:1}.link-row>button{grid-column:2;grid-row:1}
 }
 @media (prefers-reduced-motion:reduce){.side{transition:none}}
 /* Confirmation and error dialogs */

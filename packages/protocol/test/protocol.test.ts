@@ -36,6 +36,45 @@ describe("protocol", () => {
     expect(theme({ links: Array.from({ length: 7 }, (_, i) => ({ label: `L${i}`, url: "https://x.example" })) }).success).toBe(false);
   });
 
+  it("accepts the layout and start-screen fields, absent by default", () => {
+    const theme = (extra: object) => WidgetInput.safeParse({ assistantId: "ast_1", name: "W", theme: extra });
+    const all = {
+      zIndex: 0,
+      offsetX: 24,
+      offsetY: 96,
+      subtitle: " Comune di\nEsempio ",
+      intro: "Rispondo sui servizi online.",
+      suggestionsTitle: "Domande frequenti",
+      linksTitle: "Servizi online",
+      privacyUrl: "https://www.comune.example.it/privacy",
+      feedbackStyle: "text",
+      messageMeta: "name-time",
+      sections: true,
+      links: [{ label: "Anagrafe", url: "https://www.comune.example.it/anagrafe", icon: "user" }],
+    };
+    const ok = theme(all);
+    expect(ok.success && ok.data.theme).toMatchObject({ ...all, subtitle: "Comune di Esempio", links: [{ label: "Anagrafe", icon: "user", description: null }] });
+    // Absent means "the preset's default": nothing is stored for fields the console does not send.
+    const plain = WidgetInput.parse({ assistantId: "ast_1", name: "W" });
+    for (const k of ["zIndex", "offsetX", "subtitle", "feedbackStyle", "sections"]) expect(plain.theme).not.toHaveProperty(k);
+    expect(plain.features).not.toHaveProperty("storage");
+    expect(theme({ zIndex: null, offsetY: null, privacyUrl: null }).success).toBe(true);
+    expect(theme({ zIndex: -1 }).success).toBe(false);
+    expect(theme({ zIndex: 2147483648 }).success).toBe(false);
+    expect(theme({ offsetX: 401 }).success).toBe(false);
+    expect(theme({ offsetY: 1.5 }).success).toBe(false);
+    expect(theme({ subtitle: "x".repeat(81) }).success).toBe(false);
+    expect(theme({ intro: "x".repeat(301) }).success).toBe(false);
+    expect(theme({ suggestionsTitle: "x".repeat(61) }).success).toBe(false);
+    expect(theme({ privacyUrl: "javascript:alert(1)" }).success).toBe(false);
+    expect(theme({ feedbackStyle: "emoji" }).success).toBe(false);
+    expect(theme({ messageMeta: "time" }).success).toBe(false);
+    expect(theme({ links: [{ label: "x", url: "https://x.example", icon: "rocket" }] }).success).toBe(false);
+    const features = (storage: unknown) => WidgetInput.safeParse({ assistantId: "ast_1", name: "W", features: { storage } });
+    expect(features("session").success && features("session").data?.features.storage).toBe("session");
+    expect(features("cookie").success).toBe(false);
+  });
+
   it("parses events and knows terminal types", () => {
     const e = RunEvent.parse({ seq: 1, runId: "run_1", ts: "2026-01-01T00:00:00Z", type: "message.delta", data: { messageId: "msg_1", text: "hi" } });
     expect(e.type).toBe("message.delta");

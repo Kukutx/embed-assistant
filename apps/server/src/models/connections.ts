@@ -43,6 +43,8 @@ export interface ConnectionDeps {
   key: Buffer;
   /** OUTBOUND_ALLOW_PRIVATE_NETWORKS: whether console-entered addresses may be on a private network. */
   allowPrivate: boolean;
+  /** MODEL_FIRST_TOKEN_TIMEOUT_MS for the models built here. */
+  firstTokenTimeoutMs?: number;
 }
 
 export const toModelConnection = (r: ModelConnectionRow): ModelConnection => ({
@@ -126,10 +128,10 @@ export function targetProblem(t: Pick<ConnectionTarget, "provider" | "baseUrl" |
   return null;
 }
 
-export function buildChatModel(t: ConnectionTarget, allowPrivate: boolean): ChatModel {
+export function buildChatModel(t: ConnectionTarget, allowPrivate: boolean, firstTokenTimeoutMs?: number): ChatModel {
   const fetch = guardedFetch(allowPrivate);
   if (t.provider === "anthropic") {
-    return new AnthropicChat({ id: t.id, model: t.model, apiKey: t.apiKey ?? undefined, baseUrl: t.baseUrl ?? undefined, fetch });
+    return new AnthropicChat({ id: t.id, model: t.model, apiKey: t.apiKey ?? undefined, baseUrl: t.baseUrl ?? undefined, fetch, firstTokenTimeoutMs });
   }
   return new OpenAICompatibleChat({
     id: t.id,
@@ -139,6 +141,7 @@ export function buildChatModel(t: ConnectionTarget, allowPrivate: boolean): Chat
     requiresKey: false,
     vision: t.vision ?? false,
     contextTokens: t.contextTokens ?? undefined,
+    firstTokenTimeoutMs,
     fetch,
   });
 }
@@ -275,6 +278,7 @@ export class ConnectionSync {
           model: buildChatModel(
             { id: r.id, provider: r.provider, baseUrl: r.base_url, model: r.model, apiKey, vision: r.vision, contextTokens: r.context_tokens },
             this.d.allowPrivate,
+            this.d.firstTokenTimeoutMs,
           ),
         };
       }

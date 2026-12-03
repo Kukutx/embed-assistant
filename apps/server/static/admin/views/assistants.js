@@ -2,6 +2,7 @@ import { allowed } from "../lib/auth.js";
 import { LANG, tx } from "../lib/i18n.js";
 import { api, confirmAction, errorText, field, fmtDate, h, lines, modal, notice, showError } from "../lib/ui.js";
 import { route } from "../lib/nav.js";
+import { GUARDRAIL_LABELS } from "./insights.js";
 import { quickStart } from "./quickstart.js";
 
 export async function assistants(main) {
@@ -28,7 +29,7 @@ export async function assistants(main) {
         ? h(
             "table",
             {},
-            h("thead", {}, h("tr", {}, [tx("Name"), tx("Model"), tx("Knowledge"), tx("Mode"), tx("Updated"), ""].map((t) => h("th", { text: t })))),
+            h("thead", {}, h("tr", {}, [tx("Name"), tx("Model"), tx("Knowledge sources"), tx("Mode"), tx("Updated"), ""].map((t) => h("th", { text: t })))),
             h(
               "tbody",
               {},
@@ -83,7 +84,7 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
     memory: h("input", { type: "checkbox", checked: a ? a.memory : false }),
     handoffEnabled: h("input", { type: "checkbox", checked: a?.handoff?.enabled ?? false }),
     handoffMessage: h("input", { value: a?.handoff?.message ?? tx("I've passed this conversation to our team. Someone will get back to you as soon as possible.") }),
-    handoffUrl: h("input", { value: a?.handoff?.url ?? "", placeholder: "https://example.com/contact (optional)" }),
+    handoffUrl: h("input", { value: a?.handoff?.url ?? "", placeholder: "https://example.com/contact" }),
     handoffLabel: h("input", { value: a?.handoff?.label ?? "", placeholder: tx("Talk to a person") }),
     blockedTerms: h("textarea", { value: (a?.guardrails?.blockedTerms ?? []).join("\n"), rows: 3, placeholder: tx("One word or phrase per line") }),
     blockedTopics: h("textarea", { value: (a?.guardrails?.blockedTopics ?? []).join("\n"), rows: 3, placeholder: tx("e.g. medical diagnosis\ncompetitor products") }),
@@ -107,6 +108,7 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
       name: f.name.value, instructions: f.instructions.value, greeting: f.greeting.value, suggestions: f.suggestions.value,
       placeholder: f.placeholder.value, disclaimer: f.disclaimer.value, handoffEnabled: f.handoffEnabled.checked,
       handoffMessage: f.handoffMessage.value, tone: f.tone.value, length: f.length.value, blockedTopics: f.blockedTopics.value,
+      refusalMessage: f.refusalMessage.value, redactPii: f.redactPii.checked, promptInjection: f.promptInjection.checked,
       hint: templateHint.textContent,
     };
     api("GET", `/assistant-templates?locale=${LANG}`)
@@ -115,8 +117,8 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
         templatePick.onchange = () => {
           const t = list.find((x) => x.id === templatePick.value);
           if (!t) {
-            for (const k of ["instructions", "greeting", "suggestions", "placeholder", "disclaimer", "handoffMessage", "tone", "length", "blockedTopics"]) f[k].value = blank[k];
-            f.handoffEnabled.checked = blank.handoffEnabled;
+            for (const k of ["instructions", "greeting", "suggestions", "placeholder", "disclaimer", "handoffMessage", "tone", "length", "blockedTopics", "refusalMessage"]) f[k].value = blank[k];
+            for (const k of ["handoffEnabled", "redactPii", "promptInjection"]) f[k].checked = blank[k];
             if (list.some((o) => o.name === f.name.value)) f.name.value = blank.name;
             templateHint.textContent = blank.hint;
             return;
@@ -133,6 +135,10 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
           f.tone.value = x.style.tone;
           f.length.value = x.style.length;
           f.blockedTopics.value = x.blockedTopics.join("\n");
+          // Optional template settings; a template without them leaves the form's defaults.
+          f.refusalMessage.value = x.refusalMessage ?? blank.refusalMessage;
+          f.redactPii.checked = x.redactPii ?? blank.redactPii;
+          f.promptInjection.checked = x.promptInjection ?? blank.promptInjection;
           templateHint.textContent = `${t.description} ${tx("Fits: {0}.", t.fitsFor)}`;
         };
       })
@@ -216,8 +222,6 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
     h("div", { class: "two" }, field(tx("Input placeholder"), f.placeholder), field(tx("Disclaimer"), f.disclaimer)),
     h("fieldset", { class: "box" }, h("legend", { text: tx("Knowledge sources") }), sourceChecks.length ? sourceChecks : h("span", { class: "muted", text: tx("No sources yet.") })),
     h("label", { class: "check" }, f.groundedOnly, tx("Answer only from knowledge sources (recommended for support)")),
-    h("fieldset", { class: "box" }, h("legend", { text: tx("Actions (tools)") }), actionChecks.length ? actionChecks : h("span", { class: "muted", text: tx("No actions yet. Create them under Actions.") })),
-    h("fieldset", { class: "box" }, h("legend", { text: tx("MCP servers") }), mcpChecks.length ? mcpChecks : h("span", { class: "muted", text: tx("None connected. Add them under MCP servers.") })),
     h("fieldset", { class: "box" }, h("legend", { text: tx("Playbooks") }), playbookChecks.length ? playbookChecks : h("span", { class: "muted", text: tx("No playbooks yet. Write them under Playbooks.") })),
     h("div", { class: "two" }, field(tx("Tone"), f.tone), field(tx("Answer length"), f.length)),
     field(tx("Time zone"), f.timeZone, tx("Where \"today\" is for the assistant, e.g. Europe/Rome. Empty: the visitor's own time zone.")),
@@ -226,9 +230,9 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
       "fieldset",
       { class: "box" },
       h("legend", { text: tx("Human handoff") }),
-      h("label", { class: "check" }, f.handoffEnabled, tx("Offer “talk to a person” (delivered through the handoff.requested webhook)")),
+      h("label", { class: "check" }, f.handoffEnabled, tx("Offer “Talk to a person”: requests appear in the Inbox, and reach the handoff.requested webhook if you use one")),
       field(tx("Message shown to the visitor"), f.handoffMessage),
-      h("div", { class: "two" }, field(tx("Contact link"), f.handoffUrl), field(tx("Button label"), f.handoffLabel)),
+      h("div", { class: "two" }, field(tx("Contact link (optional)"), f.handoffUrl), field(tx("Button label"), f.handoffLabel)),
     ),
     h(
       "fieldset",
@@ -245,11 +249,28 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
       { class: "box" },
       h("legend", { text: tx("Behaviour") }),
       h("label", { class: "check" }, f.followUps, tx("Suggest follow-up questions after answers")),
-      h("label", { class: "check" }, f.queryRewrite, tx("Understand follow-up questions in context (query rewriting)")),
-      h("label", { class: "check" }, f.agenticSearch, tx("Let the model run extra knowledge searches")),
-      h("label", { class: "check" }, f.clientTools, tx("Accept tools registered by the host page")),
       h("label", { class: "check" }, f.redactPii, tx("Mask e-mails, phone numbers, card numbers and IBANs")),
       h("label", { class: "check" }, f.memory, tx("Remember signed-in users across conversations (they can see and erase it in the widget)")),
+    ),
+    // Search tuning and tools: folded away, open when the assistant already uses actions or MCP servers.
+    h(
+      "details",
+      { class: "fold box", open: !!(a?.actionIds?.length || a?.mcpServerIds?.length) },
+      h("summary", {}, h("strong", { text: tx("Advanced settings") })),
+      h(
+        "div",
+        { class: "stack" },
+        h(
+          "fieldset",
+          { class: "box" },
+          h("legend", { text: tx("Knowledge search") }),
+          h("label", { class: "check" }, f.queryRewrite, tx("Understand follow-up questions in context (query rewriting)")),
+          h("label", { class: "check" }, f.agenticSearch, tx("Let the model run extra knowledge searches")),
+        ),
+        h("fieldset", { class: "box" }, h("legend", { text: tx("Actions (tools)") }), actionChecks.length ? actionChecks : h("span", { class: "muted", text: tx("No actions yet. Create them under Actions.") })),
+        h("fieldset", { class: "box" }, h("legend", { text: tx("MCP servers") }), mcpChecks.length ? mcpChecks : h("span", { class: "muted", text: tx("None connected. Add them under MCP servers.") })),
+        h("fieldset", { class: "box" }, h("legend", { text: tx("Page tools") }), h("label", { class: "check" }, f.clientTools, tx("Accept tools registered by the host page"))),
+      ),
     ),
     field(tx("Change note"), f.changeNote, tx("Kept in the version history. Every save is a new version you can compare, evaluate and restore.")),
     msg,
@@ -314,7 +335,7 @@ function previewPane(config) {
       // Checked after every wait: a reset during either drops this answer.
       if (started !== generation) return;
       const notes = [];
-      if (r.guardrail) notes.push(h("span", { class: "badge warn", text: tx("Refused by a guardrail: {0}", r.guardrail.kind) }));
+      if (r.guardrail) notes.push(h("span", { class: "badge warn", text: tx("Refused by a guardrail: {0}", GUARDRAIL_LABELS[r.guardrail.kind] ?? r.guardrail.kind) }));
       else if (r.refused) notes.push(h("span", { class: "badge warn", text: tx("Refused") }));
       if (r.handoff) notes.push(h("span", { class: "badge", text: tx("Asked for a person") }));
       const used = r.usage.inputTokens + r.usage.outputTokens;
@@ -371,7 +392,7 @@ function configText(key, value, refs) {
   const named = { sourceIds: refs.sources, actionIds: refs.actionList, mcpServerIds: refs.mcpList, playbookIds: refs.playbookList ?? [] }[key];
   if (named) return value.length ? value.map((id) => { const x = named.find((n) => n.id === id); return x ? x.title ?? x.name : tx("{0} (deleted)", id); }).join("\n") : "—";
   if (value === null || value === "") return "—";
-  if (typeof value === "boolean") return value ? "on" : "off";
+  if (typeof value === "boolean") return value ? tx("Yes") : tx("No");
   if (Array.isArray(value)) return value.length ? value.join("\n") : "—";
   if (typeof value === "object") return JSON.stringify(value, null, 2);
   return String(value);
@@ -396,7 +417,7 @@ async function versionHistory(a, refs) {
           h(
             "tr",
             {},
-            h("td", {}, h("strong", { text: `v${v.version}` }), v.version === current ? h("span", { class: "badge ok", text: " live" }) : null),
+            h("td", {}, h("strong", { text: `v${v.version}` }), v.version === current ? [" ", h("span", { class: "badge ok", text: tx("Live") })] : null),
             h("td", { class: "small" }, fmtDate(v.createdAt), h("div", { class: "muted", text: v.createdBy ?? "" })),
             h(
               "td",

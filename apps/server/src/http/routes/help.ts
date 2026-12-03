@@ -27,9 +27,10 @@ const ArticleQuery = z.object({
 
 const SNIPPET = 180;
 
-/** Plain text for a one-line preview (no markdown markup). */
+/** Plain text for a one-line preview (no markdown or HTML markup). */
 export function previewText(md: string, max = SNIPPET): string {
   const plain = md
+    .replace(/<\/?[a-z][a-z0-9]*\b[^>]*>/gi, " ")
     .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+[.)])\s+/gm, "")

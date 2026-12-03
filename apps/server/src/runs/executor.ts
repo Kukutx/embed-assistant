@@ -30,8 +30,10 @@ import {
   stringifyOutput,
   type RunTool,
 } from "./tools.js";
-import type { RunEventBus } from "./events.js";
+import type { RunEventBus, SendRunEvent } from "./events.js";
 import { listMcpServers, mcpRunTools } from "../mcp/servers.js";
+import { answerLanguage, localizedDefault, messages, statedLanguage, type FailureCode } from "../i18n/messages.js";
+import { newTimings, timedReranker, timeInto, withRunTimings, type RunTimings } from "./timings.js";
 
 export interface RunSubject {
   id: string;
@@ -51,6 +53,12 @@ export interface RunJob {
   subject: RunSubject;
   context?: PageContext | undefined;
   clientTools?: ClientToolDef[] | undefined;
+  /** The session's locale, else the widget's default: the answer language when the question does not show one. */
+  locale?: string | null | undefined;
+  /** Answer with the built-in extractive mode only (no language model), e.g. once the daily token budget is used up. */
+  extractiveOnly?: boolean | undefined;
+  /** The request that asked the question, for the log line written when the run ends. */
+  requestId?: string | undefined;
 }
 
 export interface ExecutorOptions {
@@ -59,21 +67,57 @@ export interface ExecutorOptions {
   allowPrivateNetworks: boolean;
   /** Server version, sent as the MCP client version. */
   version?: string;
+  /** Runs executing at once; more wait in a queue of `queueMax`. Unset = no limit. */
+  maxConcurrent?: number;
+  queueMax?: number;
+  /** Runs (executing or waiting) per client IP. */
+  perIpMax?: number;
 }
 
-const FLUSH_MS = 50;
-const FLUSH_CHARS = 160;
+/** A place for one run, taken before the run is stored and released when it ends. */
+export interface RunTicket {
+  readonly ip: string;
+  release(): void;
+}
+
+/** Why a run could not get a place: the queue is full, the client IP has too many, or the server is stopping. */
+export type RefusedRun = "busy" | "ip" | "draining";
+
+/** The reason runs are stopped with when the server shuts down: they end as interrupted (executor_lost). */
+export class RunInterrupted extends Error {
+  constructor() {
+    super("server shutting down");
+  }
+}
+
+/**
+ * The run was ended elsewhere while this executor still ran it (marked lost by another instance
+ * after a database stall, or deleted): it stops without writing anything more.
+ */
+export class RunTakenOver extends Error {
+  constructor(readonly status: string) {
+    super(`run ended elsewhere (${status})`);
+  }
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Text is sent at once for the first piece, then every FLUSH_MS or FLUSH_CHARS, whichever comes first. */
+const FLUSH_MS = 150;
+const FLUSH_CHARS = 400;
 const HEARTBEAT_MS = 2000;
+/** Default of RUN_REAPER_STALE_MS: a run without a heartbeat for this long lost its executor. */
+const LOST_AFTER_MS = 12_000;
 const MAX_RUN_MS = 6 * 60_000;
 const MAX_TOOL_STEPS = 6;
 const INPUT_TIMEOUT_MS = 120_000;
 const INPUT_POLL_MS = 400;
-const REFUSAL_TEXT = "Sorry, I can't help with that request.";
 
-/**
- * Executes runs in-process. Each run has exactly one writer (this executor),
- * so event sequence numbers are assigned locally without contention.
- */
+/** The run.failed text for a run whose executor was lost, in the run's language. */
+export function lostRunMessage(question: string | null, locale: string | null | undefined, defaultLocale: string | null | undefined): string {
+  return messages(answerLanguage(question ?? "", locale, defaultLocale)).failed.executor_lost;
+}
+
 /** What a past question carried, for the history: images are not sent again; files are in <user_files>. */
 function attachedNote(atts: { mediaType: string; name: string | null }[]): string {
   const images = atts.filter((a) => isImage(a.mediaType)).length;
@@ -84,8 +128,18 @@ function attachedNote(atts: { mediaType: string; name: string | null }[]): strin
   );
 }
 
+/**
+ * Executes runs in-process. Each run has exactly one writer (this executor),
+ * so event sequence numbers are assigned locally without contention.
+ */
 export class RunExecutor {
   private readonly active = new Map<string, AbortController>();
+  /** Tickets alive (runs waiting or executing), runs executing, and runs waiting for a slot. */
+  private admitted = 0;
+  private running = 0;
+  private readonly waiting: (() => void)[] = [];
+  private readonly perIp = new Map<string, number>();
+  private draining = false;
 
   constructor(
     private readonly sql: Sql,
@@ -99,8 +153,70 @@ export class RunExecutor {
     return this.active.size;
   }
 
-  /** Fire and forget; errors are recorded on the run. */
-  start(job: RunJob): void {
+  /** Runs waiting for a free slot. */
+  get queuedCount(): number {
+    return this.waiting.length;
+  }
+
+  /** False once the server is shutting down: no new runs. */
+  get accepting(): boolean {
+    return !this.draining;
+  }
+
+  /** Take a place for a new run from this client IP, or say why there is none. Release it if the run is not started. */
+  reserve(ip: string): RunTicket | RefusedRun {
+    if (this.draining) return "draining";
+    if (this.admitted >= (this.opts.maxConcurrent ?? Infinity) + (this.opts.queueMax ?? Infinity)) return "busy";
+    if ((this.perIp.get(ip) ?? 0) >= (this.opts.perIpMax ?? Infinity)) return "ip";
+    return this.ticket(ip);
+  }
+
+  private ticket(ip: string): RunTicket {
+    this.admitted++;
+    this.perIp.set(ip, (this.perIp.get(ip) ?? 0) + 1);
+    let released = false;
+    return {
+      ip,
+      release: () => {
+        if (released) return;
+        released = true;
+        this.admitted--;
+        const n = (this.perIp.get(ip) ?? 1) - 1;
+        if (n > 0) this.perIp.set(ip, n);
+        else this.perIp.delete(ip);
+      },
+    };
+  }
+
+  /** Wait for an execution slot (first come, first served). */
+  private acquire(signal: AbortSignal): Promise<void> {
+    if (this.running < (this.opts.maxConcurrent ?? Infinity)) {
+      this.running++;
+      return Promise.resolve();
+    }
+    return new Promise((resolve, reject) => {
+      const go = () => {
+        signal.removeEventListener("abort", stop);
+        this.running++;
+        resolve();
+      };
+      const stop = () => {
+        const i = this.waiting.indexOf(go);
+        if (i >= 0) this.waiting.splice(i, 1);
+        reject(signal.reason ?? new Error("cancelled"));
+      };
+      signal.addEventListener("abort", stop, { once: true });
+      this.waiting.push(go);
+    });
+  }
+
+  private releaseSlot(): void {
+    this.running--;
+    this.waiting.shift()?.();
+  }
+
+  /** Fire and forget; errors are recorded on the run. Without a ticket the run takes a place regardless of limits. */
+  start(job: RunJob, ticket: RunTicket = this.ticket("internal")): void {
     const controller = new AbortController();
     this.active.set(job.runId, controller);
     void withSpan(
@@ -115,10 +231,16 @@ export class RunExecutor {
           "embed_assistant.tenant_id": job.tenantId,
         },
       },
-      () => this.execute(job, controller),
+      () => {
+        const timings = newTimings();
+        return withRunTimings(timings, () => this.execute(job, controller, timings));
+      },
     )
       .catch((err) => this.log.error({ err, run: job.runId }, "run crashed"))
-      .finally(() => this.active.delete(job.runId));
+      .finally(() => {
+        this.active.delete(job.runId);
+        ticket.release();
+      });
   }
 
   /** Cancel locally if running here; other instances notice via the heartbeat poll. */
@@ -129,29 +251,54 @@ export class RunExecutor {
     return true;
   }
 
-  async shutdown(timeoutMs = 10_000): Promise<void> {
-    const deadline = Date.now() + timeoutMs;
-    while (this.active.size && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
-    for (const c of this.active.values()) c.abort(new Error("server shutting down"));
+  /** Stop taking new runs (readiness fails and new questions get 503); runs in progress go on. */
+  drain(): void {
+    this.draining = true;
   }
 
-  /** Mark runs whose executor died (no heartbeat) as failed. */
-  async reapStale(): Promise<number> {
-    const rows = await this.sql<{ id: string; assistant_message_id: string | null }[]>`
-      UPDATE runs SET status = 'failed', error_code = 'executor_lost', error_message = 'run interrupted', finished_at = now()
-      WHERE status IN ('queued', 'running') AND coalesce(heartbeat_at, created_at) < now() - interval '30 seconds'
-      RETURNING id, assistant_message_id`;
+  /**
+   * Stop taking new runs, let those in progress finish for up to `graceMs`, then stop the rest:
+   * they end with run.failed `executor_lost` ("the answer was interrupted") in their own language.
+   */
+  async shutdown(graceMs = 10_000): Promise<void> {
+    this.draining = true;
+    const deadline = Date.now() + graceMs;
+    while (this.active.size && Date.now() < deadline) await sleep(100);
+    for (const c of this.active.values()) c.abort(new RunInterrupted());
+    // A moment for the stopped runs to record how they ended.
+    const recorded = Date.now() + 5000;
+    while (this.active.size && Date.now() < recorded) await sleep(50);
+  }
+
+  /**
+   * End runs whose executor died (no heartbeat for `staleMs`): runs in progress are marked failed
+   * (executor_lost); runs cancelled from another instance whose executor never confirmed it are
+   * closed as cancelled. Safe on every instance: each run is updated by one of them only.
+   */
+  async reapStale(staleMs = LOST_AFTER_MS): Promise<number> {
+    const rows = await this.sql<{ id: string; status: string; assistant_message_id: string | null; question: string | null; locale: string | null; default_locale: string | null }[]>`
+      UPDATE runs SET
+        status = CASE WHEN status = 'cancelled' THEN 'cancelled' ELSE 'failed' END,
+        error_code = CASE WHEN status = 'cancelled' THEN 'cancelled' ELSE 'executor_lost' END,
+        error_message = CASE WHEN status = 'cancelled' THEN error_message ELSE 'run interrupted' END,
+        finished_at = now()
+      WHERE finished_at IS NULL AND status IN ('queued', 'running', 'cancelled')
+        AND coalesce(heartbeat_at, created_at) < now() - make_interval(secs => ${staleMs / 1000})
+      RETURNING id, status, assistant_message_id, context->>'locale' AS locale,
+        (SELECT content FROM messages WHERE id = user_message_id) AS question,
+        (SELECT default_locale FROM widgets WHERE id = widget_id) AS default_locale`;
+    // One run at a time, each on its own: a failure leaves the others unaffected. A run left without
+    // its final event is still ended for the visitor by its stream (status already set above).
     for (const r of rows) {
-      const seq = await this.nextSeq(r.id);
-      await this.bus.append(r.id, seq, "run.failed", { code: "executor_lost", message: "The answer was interrupted. Please try again." });
-      if (r.assistant_message_id) await this.sql`UPDATE messages SET status = 'failed' WHERE id = ${r.assistant_message_id} AND status = 'streaming'`;
+      try {
+        if (r.assistant_message_id) await this.sql`UPDATE messages SET status = ${r.status === "cancelled" ? "cancelled" : "failed"} WHERE id = ${r.assistant_message_id} AND status = 'streaming'`;
+        if (r.status === "cancelled") await this.bus.appendNext(r.id, "run.cancelled", {});
+        else await this.bus.appendNext(r.id, "run.failed", { code: "executor_lost", message: lostRunMessage(r.question, r.locale, r.default_locale) });
+      } catch (err) {
+        this.log.error({ err, run: r.id }, "failed to record a lost run's end");
+      }
     }
     return rows.length;
-  }
-
-  private async nextSeq(runId: string): Promise<number> {
-    const rows = await this.sql<{ max: number | null }[]>`SELECT max(seq) AS max FROM run_events WHERE run_id = ${runId}`;
-    return (rows[0]?.max ?? 0) + 1;
   }
 
   /** Wait for the widget's answer to a tool.input_required event. */
@@ -167,10 +314,15 @@ export class RunExecutor {
     return null;
   }
 
-  private async buildTools(job: RunJob, onSearch: (q: string) => Promise<string>, onHandoff: (reason: string) => Promise<string>): Promise<Map<string, RunTool>> {
+  private async buildTools(
+    job: RunJob,
+    models: ModelRegistry,
+    onSearch: (q: string) => Promise<string>,
+    onHandoff: (reason: string) => Promise<string>,
+  ): Promise<Map<string, RunTool>> {
     const a = job.assistant;
     const tools = new Map<string, RunTool>();
-    if (!this.models.forTenant(job.tenantId).hasLanguageModel(a.model_alias)) return tools;
+    if (!models.hasLanguageModel(a.model_alias)) return tools;
     if (a.agentic_search && a.source_ids.length) {
       tools.set(SEARCH_TOOL, {
         def: searchToolDef,
@@ -219,22 +371,44 @@ export class RunExecutor {
     return tools;
   }
 
-  private async execute(job: RunJob, controller: AbortController): Promise<void> {
+  private async execute(job: RunJob, controller: AbortController, timings: RunTimings): Promise<void> {
     const { sql, bus } = this;
     const started = Date.now();
     let seq = 0;
-    const emit = bus.append.bind(bus);
+    // One append at a time, in call order: streams rely on a run's events committing in sequence.
+    // After a failed append (its number may be taken by another writer) nothing more is appended.
+    let appending: Promise<unknown> = Promise.resolve();
+    let appendFailed: unknown = null;
+    const send: SendRunEvent = (type, data) => {
+      const n = ++seq;
+      const p = appending.then(() => {
+        if (appendFailed) throw appendFailed;
+        return bus.append(job.runId, n, type, data as never);
+      });
+      appending = p.catch((err: unknown) => {
+        appendFailed ??= err;
+      });
+      return p;
+    };
     const timeout = setTimeout(() => controller.abort(new Error("run timed out")), MAX_RUN_MS);
     const signal = controller.signal;
 
-    // Heartbeat + cross-instance cancellation check.
+    // Heartbeat; it also notices a cancel from another instance, and a run ended elsewhere.
+    let beating = true;
     const heartbeat = setInterval(() => {
-      void sql<{ status: string }[]>`UPDATE runs SET heartbeat_at = now() WHERE id = ${job.runId} RETURNING status`
-        .then((rows) => {
-          if (rows[0]?.status === "cancelled") controller.abort(new Error("cancelled"));
+      void sql<{ status: string; finished: boolean }[]>`
+        UPDATE runs SET heartbeat_at = now() WHERE id = ${job.runId} RETURNING status, finished_at IS NOT NULL AS finished`
+        .then(([r]) => {
+          if (!beating) return;
+          if (r && !r.finished && r.status === "cancelled") controller.abort(new Error("cancelled"));
+          else if (!r || r.finished || (r.status !== "queued" && r.status !== "running")) controller.abort(new RunTakenOver(r?.status ?? "deleted"));
         })
         .catch(() => {});
     }, HEARTBEAT_MS);
+    const stopHeartbeat = () => {
+      beating = false;
+      clearInterval(heartbeat);
+    };
 
     let assistantMsg: MessageRow | null = null;
     let text = "";
@@ -243,12 +417,29 @@ export class RunExecutor {
     let firstTokenMs: number | null = null;
     const toolLog: { name: string; isError: boolean }[] = [];
     const a = job.assistant;
-    // The tenant's console-connected models first, then the server's.
-    const models = this.models.forTenant(job.tenantId);
+    // The tenant's console-connected models first, then the server's; only the extractive mode when asked.
+    const tenantModels = this.models.forTenant(job.tenantId);
+    const models = job.extractiveOnly ? tenantModels.extractiveOnly() : tenantModels;
+    const language = answerLanguage(job.userMessage.content, job.context?.locale, job.locale);
+    const t = messages(language);
+    let slot = false;
+    let flushTimer: ReturnType<typeof setTimeout> | null = null;
+    // Knowledge search with the reranker's time counted.
+    const searchModels = models.reranker ? (Object.create(models, { reranker: { value: timedReranker(models.reranker, timings) } }) as ModelRegistry) : models;
 
     try {
-      await sql`UPDATE runs SET status = 'running', started_at = now(), heartbeat_at = now() WHERE id = ${job.runId}`;
-      await emit(job.runId, ++seq, "run.started", { modelAlias: a.model_alias });
+      // Waiting for a slot keeps the run queued (the heartbeat above keeps it alive).
+      const queued = Date.now();
+      await this.acquire(signal);
+      slot = true;
+      timings.queueMs = Date.now() - queued;
+      const [run] = await sql<{ status: string }[]>`
+        UPDATE runs SET status = CASE WHEN status = 'queued' THEN 'running' ELSE status END, started_at = now(), heartbeat_at = now()
+        WHERE id = ${job.runId} RETURNING status`;
+      if (run?.status === "cancelled") controller.abort(new Error("cancelled"));
+      else if (run?.status !== "running") controller.abort(new RunTakenOver(run?.status ?? "deleted"));
+      signal.throwIfAborted();
+      await send("run.started", { modelAlias: a.model_alias });
 
       const historyRows = await sql<{ role: "user" | "assistant"; content: string; attachments: { mediaType: string; name: string | null }[] }[]>`
         SELECT role, CASE WHEN author_name IS NOT NULL THEN '[' || author_name || ', a person on the support team, wrote:] ' || content ELSE content END AS content,
@@ -265,7 +456,7 @@ export class RunExecutor {
       const termHit = terms.find(job.userMessage.content) !== null;
       const guard = checkQuestion(
         { models, log: this.log },
-        { alias: aux, question: job.userMessage.content, previous: [...history].reverse().find((t) => t.role === "user")?.content, guardrails: g, terms, signal },
+        { alias: aux, question: job.userMessage.content, previous: [...history].reverse().find((t) => t.role === "user")?.content, guardrails: g, terms, signal, language },
       );
 
       // Playbooks the model may open, loaded while retrieval runs.
@@ -297,14 +488,16 @@ export class RunExecutor {
           : null;
 
       const query = a.source_ids.length && !termHit
-        ? await contextualQuery(models, { alias: aux, question: job.userMessage.content, history, useModel: a.query_rewrite, signal })
+        ? await timeInto(timings, "rewriteMs", () => contextualQuery(models, { alias: aux, question: job.userMessage.content, history, useModel: a.query_rewrite, signal }))
         : job.userMessage.content;
       const retrieveFor = (q: string) =>
-        withSpan("retrieval", { attributes: { "embed_assistant.source_count": a.source_ids.length } }, async (span) => {
-          const r = await retrieve(sql, models, this.log, { tenantId: job.tenantId, sourceIds: a.source_ids, access: job.access, query: q });
-          span.setAttribute("embed_assistant.passages", r.length);
-          return r;
-        });
+        timeInto(timings, "retrievalMs", () =>
+          withSpan("retrieval", { attributes: { "embed_assistant.source_count": a.source_ids.length } }, async (span) => {
+            const r = await retrieve(sql, searchModels, this.log, { tenantId: job.tenantId, sourceIds: a.source_ids, access: job.access, query: q });
+            span.setAttribute("embed_assistant.passages", r.length);
+            return r;
+          }),
+        );
       const sources: SourcePassage[] = a.source_ids.length && !termHit ? await retrieveFor(query) : [];
       const blocked: GuardrailVerdict | null = await guard;
       if (blocked) {
@@ -312,14 +505,15 @@ export class RunExecutor {
         await sql`UPDATE runs SET retrieval_query = ${query}, source_count = 0, guardrail = ${blocked.kind}, guardrail_detail = ${blocked.detail} WHERE id = ${job.runId}`;
       } else {
         await sql`UPDATE runs SET retrieval_query = ${query}, source_count = ${sources.length} WHERE id = ${job.runId}`;
-        await emit(job.runId, ++seq, "retrieval.completed", { sources: sources.map(toCitation) });
+        await send("retrieval.completed", { sources: sources.map(toCitation) });
       }
 
-      const search = knowledgeSearch(sources, retrieveFor);
+      const now = { date: new Date(), timeZone: answerTimeZone(styleOf(a).timeZone, job.context?.timeZone) };
+      const search = knowledgeSearch(sources, retrieveFor, { now });
       const onSearch = async (q: string): Promise<string> => {
         const { text: found, fresh } = await search(q);
         if (fresh.length) {
-          await emit(job.runId, ++seq, "retrieval.completed", { sources: sources.map(toCitation) });
+          await send("retrieval.completed", { sources: sources.map(toCitation) });
           await sql`UPDATE runs SET source_count = ${sources.length} WHERE id = ${job.runId}`;
         }
         return found;
@@ -328,15 +522,15 @@ export class RunExecutor {
       const onHandoff = async (reason: string): Promise<string> => {
         const r = await requestHandoff(
           { sql, models, log: this.log },
-          { tenantId: job.tenantId, conversationId: job.conversationId, assistant: a, reason: reason || null, trigger: "assistant", subject: job.subject, context: job.context ?? null },
+          { tenantId: job.tenantId, conversationId: job.conversationId, assistant: a, reason: reason || null, trigger: "assistant", subject: job.subject, context: job.context ?? null, language },
         );
         if (!handedOff) {
           handedOff = true;
-          await emit(job.runId, ++seq, "handoff.requested", { message: r.message, url: r.url });
+          await send("handoff.requested", { message: r.message, url: r.url });
         }
         return `The team has been notified. The user will see this message: "${r.message}"${r.url ? ` and a link to ${r.url}` : ""}. Do not repeat the link.`;
       };
-      const tools = blocked ? new Map<string, RunTool>() : await this.buildTools(job, onSearch, onHandoff);
+      const tools = blocked ? new Map<string, RunTool>() : await this.buildTools(job, models, onSearch, onHandoff);
       const playbooks = playbooksLoad && !blocked ? await playbooksLoad : [];
       if (playbooks.length && !tools.has(PLAYBOOK_TOOL)) {
         tools.set(PLAYBOOK_TOOL, {
@@ -354,15 +548,20 @@ export class RunExecutor {
         for (const t of mem.tools) if (!tools.has(t.def.name)) tools.set(t.def.name, t);
       }
 
-      assistantMsg = await insertMessage(sql, {
-        tenantId: job.tenantId,
-        conversationId: job.conversationId,
-        role: "assistant",
-        content: "",
-        status: "streaming",
+      // Created and linked together, only while the run is not ended: the reaper then sees the message, or none exists.
+      assistantMsg = await sql.begin(async (tx) => {
+        const m = await insertMessage(tx, {
+          tenantId: job.tenantId,
+          conversationId: job.conversationId,
+          role: "assistant",
+          content: "",
+          status: "streaming",
+        });
+        const [linked] = await tx`UPDATE runs SET assistant_message_id = ${m.id} WHERE id = ${job.runId} AND finished_at IS NULL RETURNING id`;
+        if (!linked) throw new RunTakenOver("finished");
+        return m;
       });
-      await sql`UPDATE runs SET assistant_message_id = ${assistantMsg.id} WHERE id = ${job.runId}`;
-      await emit(job.runId, ++seq, "message.started", { messageId: assistantMsg.id });
+      await send("message.started", { messageId: assistantMsg.id });
 
       const system = buildSystemPrompt({
         assistantName: a.name,
@@ -387,26 +586,33 @@ export class RunExecutor {
             images: attached.length,
             files: blocked ? undefined : await filesLoad,
             filesBudget: filesCharBudget(models.contextTokens(a.model_alias)),
-            now: { date: new Date(), timeZone: answerTimeZone(styleOf(a).timeZone, job.context?.timeZone) },
+            now,
+            answerIn: statedLanguage(job.userMessage.content),
           }),
           ...(imagesLoad && !blocked ? { images: await imagesLoad } : {}),
         },
       ];
 
       let pending = "";
-      let lastFlush = Date.now();
+      let lastFlush = 0;
+      const messageId = assistantMsg.id;
       const flush = async () => {
+        if (flushTimer) clearTimeout(flushTimer);
+        flushTimer = null;
         if (!pending) return;
         const chunk = pending;
         pending = "";
         lastFlush = Date.now();
-        await emit(job.runId, ++seq, "message.delta", { messageId: assistantMsg!.id, text: chunk });
+        await send("message.delta", { messageId, text: chunk });
       };
       const push = async (t: string) => {
         firstTokenMs ??= Date.now() - started;
         text += t;
         pending += t;
-        if (pending.length >= FLUSH_CHARS || Date.now() - lastFlush >= FLUSH_MS) await flush();
+        // The first piece goes out at once (lastFlush = 0); text that waits is sent by a timer if no more comes.
+        const waited = Date.now() - lastFlush;
+        if (pending.length >= FLUSH_CHARS || waited >= FLUSH_MS) await flush();
+        else flushTimer ??= setTimeout(() => void flush().catch(() => {}), FLUSH_MS - waited);
       };
 
       let refused = false;
@@ -428,6 +634,7 @@ export class RunExecutor {
           sources,
           maxOutputTokens: 4096,
           signal,
+          language,
           ...(tools.size && !lastStep ? { tools: [...tools.values()].map((t) => t.def) } : {}),
         })) {
           deploymentId = dep;
@@ -454,7 +661,7 @@ export class RunExecutor {
         transcript.push({ role: "assistant", content: stepText, toolCalls: calls, ...(raw ? { raw } : {}) });
         const results: ToolResult[] = [];
         for (const call of calls) {
-          const r = await this.runTool(job, tools, call, signal, () => ++seq);
+          const r = await this.runTool(job, tools, call, signal, send);
           toolLog.push({ name: call.name, isError: r.isError });
           results.push({ callId: call.id, name: call.name, content: r.content, isError: r.isError });
         }
@@ -468,32 +675,50 @@ export class RunExecutor {
       else if (answerTerm) {
         // Text already streamed is replaced: message.completed carries the final content.
         pending = "";
-        text = g.refusalMessage;
+        text = localizedDefault(g.refusalMessage, language, "guardrailRefusal");
         sources.length = 0;
         await sql`UPDATE runs SET guardrail = 'answer_term', guardrail_detail = ${answerTerm} WHERE id = ${job.runId}`;
         metrics.guardrails.inc({ result: "blocked", rule: "answer_term" });
-      } else if (refused && !text.trim()) await push(REFUSAL_TEXT);
+      } else if (refused && !text.trim()) await push(t.refusal);
       await flush();
       const guardrail = blocked ? { kind: blocked.kind, detail: blocked.detail } : answerTerm ? { kind: "answer_term" as const, detail: answerTerm } : null;
 
-      const citations = extractCitations(text, sources);
+      // Refusals cite nothing, even when the model numbered sources in them.
+      const citations = refused || guardrail ? [] : extractCitations(text, sources);
       if (toolLog.length) await sql`UPDATE messages SET tool_calls = ${sql.json(toolLog)} WHERE id = ${assistantMsg.id}`;
       const finished = await finishMessage(sql, job.tenantId, assistantMsg.id, text, citations, "complete");
-      await emit(job.runId, ++seq, "message.completed", { message: toMessage(finished) });
+      await send("message.completed", { message: toMessage(finished) });
 
       if (a.follow_ups && !refused && !handedOff && !guardrail) {
         const suggestions = await suggestFollowUps(models, { alias: aux, question: job.userMessage.content, answer: text, sources, signal });
         if (suggestions.length) {
           await sql`UPDATE messages SET suggestions = ${sql.json(suggestions)} WHERE id = ${assistantMsg.id}`;
-          await emit(job.runId, ++seq, "message.suggestions", { messageId: assistantMsg.id, suggestions });
+          await send("message.suggestions", { messageId: assistantMsg.id, suggestions });
         }
       }
 
-      await sql`
+      stopHeartbeat();
+      this.finishTimings(job, timings, models, deploymentId, firstTokenMs, started);
+      // Unless another instance already ended the run (then it wrote the final event).
+      const [done] = await sql`
         UPDATE runs SET status = 'completed', finished_at = now(), deployment_id = ${deploymentId},
-          input_tokens = ${usage.inputTokens}, output_tokens = ${usage.outputTokens}, first_token_ms = ${firstTokenMs}
-        WHERE id = ${job.runId}`;
-      await emit(job.runId, ++seq, "run.completed", { usage });
+          input_tokens = ${usage.inputTokens}, output_tokens = ${usage.outputTokens}, first_token_ms = ${firstTokenMs},
+          timings = ${sql.json(timings as never)}
+        WHERE id = ${job.runId} AND finished_at IS NULL RETURNING id`;
+      if (!done) throw new RunTakenOver("finished");
+      // The run is stored as completed: its final event must follow, so a failed append is tried once more.
+      try {
+        await send("run.completed", { usage });
+      } catch (err) {
+        this.log.warn({ err, run: job.runId }, "run.completed append failed; retrying");
+        try {
+          await bus.appendNext(job.runId, "run.completed", { usage });
+        } catch (again) {
+          // The run's streams still end it (they see the run ended without a final event).
+          this.log.error({ err: again, run: job.runId }, "failed to record run.completed");
+        }
+      }
+      this.logEnd(job, "completed", null, deploymentId, timings);
       void emitWebhook(sql, job.tenantId, "message.completed", {
         conversationId: job.conversationId,
         widgetId: job.widgetId,
@@ -525,37 +750,75 @@ export class RunExecutor {
       metrics.tokens.inc({ direction: "output", deployment: deploymentId ?? "none" }, usage.outputTokens);
       if (firstTokenMs !== null) metrics.ttft.observe(firstTokenMs, { deployment: deploymentId ?? "none" });
     } catch (err) {
-      const cancelled = signal.aborted && String(signal.reason?.message) === "cancelled";
+      stopHeartbeat();
+      if (flushTimer) clearTimeout(flushTimer);
+      this.finishTimings(job, timings, models, deploymentId, firstTokenMs, started);
+      let takenOver = err instanceof RunTakenOver ? err : signal.aborted && signal.reason instanceof RunTakenOver ? signal.reason : null;
+      const cancelled = !takenOver && signal.aborted && String(signal.reason?.message) === "cancelled";
       const status = cancelled ? "cancelled" : "failed";
-      const code = cancelled ? "cancelled" : err instanceof ModelError ? "model_error" : "internal_error";
-      const publicMessage = cancelled
-        ? "Cancelled."
-        : err instanceof ModelError
-          ? "The AI service is temporarily unavailable. Please try again in a moment."
-          : signal.aborted
-            ? "The answer took too long. Please try again."
-            : "Something went wrong while answering. Please try again.";
-      if (!cancelled) this.log.warn({ run: job.runId, err: (err as Error).message }, "run failed");
-      try {
-        if (assistantMsg) {
-          await finishMessage(sql, job.tenantId, assistantMsg.id, text, [], cancelled ? "cancelled" : "failed");
+      if (!takenOver) {
+        // Stable codes for clients that show their own text; the message is in the run's language.
+        const interrupted = signal.aborted && signal.reason instanceof RunInterrupted;
+        const failure: FailureCode = interrupted ? "executor_lost" : err instanceof ModelError ? "model_error" : signal.aborted ? "timeout" : "internal_error";
+        const code = cancelled ? "cancelled" : failure;
+        try {
+          // Only while no other instance ended the run (e.g. marked it lost after a database stall).
+          const [ended] = await sql`
+            UPDATE runs SET status = ${status}, finished_at = now(), error_code = ${code},
+              error_message = ${(err as Error).message?.slice(0, 1000) ?? null}, deployment_id = ${deploymentId},
+              input_tokens = ${usage.inputTokens}, output_tokens = ${usage.outputTokens}, first_token_ms = ${firstTokenMs},
+              timings = ${sql.json(timings as never)}
+            WHERE id = ${job.runId} AND finished_at IS NULL RETURNING id`;
+          if (ended) {
+            this.logEnd(job, status, code, deploymentId, timings, cancelled ? undefined : (err as Error).message);
+            if (assistantMsg) await finishMessage(sql, job.tenantId, assistantMsg.id, text, [], cancelled ? "cancelled" : "failed");
+            // After the run's real last event, whatever failed before.
+            await appending;
+            if (cancelled) await bus.appendNext(job.runId, "run.cancelled", {});
+            else await bus.appendNext(job.runId, "run.failed", { code, message: t.failed[failure] });
+          } else {
+            takenOver = new RunTakenOver("finished");
+          }
+        } catch (inner) {
+          this.logEnd(job, status, code, deploymentId, timings, (err as Error).message);
+          this.log.error({ err: inner, run: job.runId }, "failed to record run failure");
         }
-        await sql`
-          UPDATE runs SET status = ${status}, finished_at = now(), error_code = ${code},
-            error_message = ${(err as Error).message?.slice(0, 1000) ?? null}, deployment_id = ${deploymentId},
-            input_tokens = ${usage.inputTokens}, output_tokens = ${usage.outputTokens}, first_token_ms = ${firstTokenMs}
-          WHERE id = ${job.runId}`;
-        if (cancelled) await emit(job.runId, ++seq, "run.cancelled", {});
-        else await emit(job.runId, ++seq, "run.failed", { code, message: publicMessage });
-      } catch (inner) {
-        this.log.error({ err: inner, run: job.runId }, "failed to record run failure");
       }
+      // Another instance ended this run and wrote its last event: nothing more is written.
+      if (takenOver) this.logEnd(job, "failed", "taken_over", deploymentId, timings, (err as Error).message);
       metrics.runs.inc({ status, deployment: deploymentId ?? "none" });
     } finally {
-      clearInterval(heartbeat);
+      if (slot) this.releaseSlot();
+      stopHeartbeat();
+      if (flushTimer) clearTimeout(flushTimer);
       clearTimeout(timeout);
       metrics.duration.observe(Date.now() - started);
     }
+  }
+
+  /** Fill in what is known when the run ends: first token, total, and why the extractive mode answered. */
+  private finishTimings(job: RunJob, timings: RunTimings, models: ModelRegistry, deploymentId: string | null, firstTokenMs: number | null, started: number): void {
+    timings.firstTokenMs = firstTokenMs;
+    timings.totalMs = Date.now() - started;
+    const builtin = deploymentId !== null && models.describe().some((x) => x.deployments.some((d) => d.id === deploymentId && d.provider === "builtin"));
+    timings.extractive = job.extractiveOnly ? "budget" : builtin ? "model" : "none";
+  }
+
+  /** One line per run when it ends: how it ended, with which model, and where the time went. */
+  private logEnd(job: RunJob, status: string, code: string | null, deploymentId: string | null, timings: RunTimings, error?: string): void {
+    const line = {
+      requestId: job.requestId ?? null,
+      tenantId: job.tenantId,
+      runId: job.runId,
+      status,
+      code,
+      modelAlias: job.assistant.model_alias,
+      model: deploymentId,
+      timings,
+      ...(error ? { error } : {}),
+    };
+    if (status === "failed") this.log.warn(line, "run ended");
+    else this.log.info(line, "run ended");
   }
 
   /** Validate, confirm or delegate, run, and report one tool call. */
@@ -564,9 +827,8 @@ export class RunExecutor {
     tools: Map<string, RunTool>,
     call: ToolCall,
     signal: AbortSignal,
-    nextSeq: () => number,
+    send: SendRunEvent,
   ): Promise<{ content: string; isError: boolean }> {
-    const emit = this.bus.append.bind(this.bus);
     const tool = tools.get(call.name);
     if (!tool) return { content: `Unknown tool "${call.name}".`, isError: true };
     const invalid = validateArguments(tool.def.parameters, call.input);
@@ -576,7 +838,7 @@ export class RunExecutor {
 
     if (tool.kind === "client" || tool.confirm) {
       const kind = tool.kind === "client" ? "client" : "confirmation";
-      await emit(job.runId, nextSeq(), "tool.input_required", {
+      await send("tool.input_required", {
         callId,
         name: call.name,
         title: tool.title,
@@ -586,7 +848,7 @@ export class RunExecutor {
       });
       const answer = await this.waitForInput(job.runId, callId, signal);
       if (!answer) {
-        await emit(job.runId, nextSeq(), "tool.completed", { callId, name: call.name, isError: true });
+        await send("tool.completed", { callId, name: call.name, isError: true });
         return {
           content: kind === "client" ? "The page did not respond (the visitor may have left)." : "The user did not confirm the action in time; it was not performed.",
           isError: true,
@@ -594,15 +856,15 @@ export class RunExecutor {
       }
       if (kind === "client") {
         const isError = answer.isError === true;
-        await emit(job.runId, nextSeq(), "tool.completed", { callId, name: call.name, isError });
+        await send("tool.completed", { callId, name: call.name, isError });
         return { content: stringifyOutput(answer.output) || (isError ? "error" : "(no content)"), isError };
       }
       if (answer.approved !== true) {
-        await emit(job.runId, nextSeq(), "tool.completed", { callId, name: call.name, isError: false });
+        await send("tool.completed", { callId, name: call.name, isError: false });
         return { content: "The user declined this action. It was not performed. Ask how else you can help.", isError: false };
       }
     } else {
-      await emit(job.runId, nextSeq(), "tool.started", { callId, name: call.name, title: tool.title });
+      await send("tool.started", { callId, name: call.name, title: tool.title });
     }
     let out: { content: string; isError: boolean };
     try {
@@ -620,7 +882,7 @@ export class RunExecutor {
       out = { content: `Tool failed: ${(err as Error).message}`, isError: true };
     }
     metrics.tools.inc({ tool: tool.kind === "action" || tool.kind === "mcp" ? tool.kind : call.name, status: out.isError ? "error" : "ok" });
-    await emit(job.runId, nextSeq(), "tool.completed", { callId, name: call.name, isError: out.isError });
+    await send("tool.completed", { callId, name: call.name, isError: out.isError });
     return out;
   }
 }

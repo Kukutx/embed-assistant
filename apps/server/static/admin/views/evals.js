@@ -3,12 +3,18 @@ import { allowed } from "../lib/auth.js";
 import { tx } from "../lib/i18n.js";
 import { api, confirmAction, csv, errorText, field, fmtDate, h, lines, modal, notice } from "../lib/ui.js";
 import { refreshLater, route } from "../lib/nav.js";
+import { GUARDRAIL_LABELS } from "./insights.js";
 
 const pctOf = (x) => (x === null || x === undefined ? "—" : `${Math.round(x * 100)}%`);
+const RUN_STATUS = { queued: tx("queued"), failed: tx("failed"), cancelled: tx("cancelled") };
 const runBadge = (r) =>
   r.status === "completed"
     ? h("span", { class: `badge ${r.passed === r.total ? "ok" : "warn"}`, text: tx("{0}/{1} passed", r.passed, r.total) })
-    : h("span", { class: `badge${r.status === "failed" ? " bad" : ""}`, text: r.status === "running" ? tx("running {0}/{1}", r.completed, r.total) : r.status });
+    : h("span", { class: `badge${r.status === "failed" ? " bad" : ""}`, text: r.status === "running" ? tx("running {0}/{1}", r.completed, r.total) : (RUN_STATUS[r.status] ?? r.status) });
+/** Expected behaviour of a case, as the API names it. */
+const OUTCOMES = { answer: tx("Answer"), refuse: tx("Refuse"), handoff: tx("Hand off") };
+/** Checks of a result, named like the expectations of a case. */
+const CHECKS = { must_include: tx("Must include"), must_not_include: tx("Must not include"), sources: tx("Must cite"), outcome: tx("Expected behaviour"), judge: tx("Reference answer") };
 
 export async function evals(main) {
   const id = location.hash.split(/[/?]/)[2];
@@ -37,7 +43,7 @@ export async function evals(main) {
                   h("td", {}, h("strong", { text: x.name }), x.description ? h("div", { class: "small muted", text: x.description }) : null),
                   h("td", { class: "small", text: names.get(x.assistantId) ?? x.assistantId }),
                   h("td", { text: String(x.caseCount) }),
-                  h("td", {}, x.lastRun ? runBadge(x.lastRun) : h("span", { class: "muted small", text: "never" }), x.lastRun ? h("div", { class: "small muted", text: fmtDate(x.lastRun.createdAt) }) : null),
+                  h("td", {}, x.lastRun ? runBadge(x.lastRun) : h("span", { class: "muted small", text: tx("never") }), x.lastRun ? h("div", { class: "small muted", text: fmtDate(x.lastRun.createdAt) }) : null),
                   h("td", { text: pctOf(x.lastRun?.score) }),
                   h("td", { class: "row" }, h("button", { class: "btn", text: tx("Open"), onclick: () => (location.hash = `#/evals/${x.id}`) })),
                 ),
@@ -91,7 +97,7 @@ function caseForm(suiteId, c, done) {
     mustInclude: h("textarea", { value: (c?.mustInclude ?? []).join("\n"), rows: 2, placeholder: tx("One phrase per line") }),
     mustNotInclude: h("textarea", { value: (c?.mustNotInclude ?? []).join("\n"), rows: 2, placeholder: tx("One phrase per line") }),
     expectedSources: h("textarea", { value: (c?.expectedSources ?? []).join("\n"), rows: 2, placeholder: tx("URL, document id or part of a title, one per line") }),
-    expectedOutcome: h("select", {}, h("option", { value: "", text: tx("Not checked") }), ["answer", "refuse", "handoff"].map((x) => h("option", { value: x, text: x }))),
+    expectedOutcome: h("select", {}, h("option", { value: "", text: tx("Not checked") }), Object.entries(OUTCOMES).map(([v, t]) => h("option", { value: v, text: t }))),
     access: h("input", { value: (c?.access ?? []).join(", "), placeholder: tx("e.g. customers, staff") }),
     tags: h("input", { value: (c?.tags ?? []).join(", ") }),
     history: h("textarea", {
@@ -134,7 +140,7 @@ function caseForm(suiteId, c, done) {
       field(tx("Question"), f.question),
       field(tx("Reference answer"), f.expectedAnswer),
       h("div", { class: "two" }, field(tx("Must include"), f.mustInclude), field(tx("Must not include"), f.mustNotInclude)),
-      h("div", { class: "two" }, field(tx("Must cite"), f.expectedSources), field(tx("Expected behaviour"), f.expectedOutcome, tx("refuse = blocked by a guardrail or refused by the model (a polite “I can only help with…” is an answer); handoff = passed to a person."))),
+      h("div", { class: "two" }, field(tx("Must cite"), f.expectedSources), field(tx("Expected behaviour"), f.expectedOutcome, tx("Refuse: blocked by a guardrail or refused by the model (a polite “I can only help with…” counts as an answer). Hand off: passed to a person."))),
       h("div", { class: "two" }, field(tx("Visitor access groups"), f.access, tx("Besides public; for restricted knowledge.")), field(tx("Tags"), f.tags)),
       msg,
       h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit", text: c ? tx("Save") : tx("Add") })),
@@ -275,7 +281,7 @@ async function evalSuite(main, id) {
     ...c.mustInclude.map((p) => h("span", { class: "badge ok", text: `+ ${p}` })),
     ...c.mustNotInclude.map((p) => h("span", { class: "badge bad", text: `− ${p}` })),
     ...c.expectedSources.map((p) => h("span", { class: "badge", text: tx("cites {0}", p) })),
-    c.expectedOutcome ? h("span", { class: "badge warn", text: c.expectedOutcome }) : null,
+    c.expectedOutcome ? h("span", { class: "badge warn", text: OUTCOMES[c.expectedOutcome] ?? c.expectedOutcome }) : null,
     ...c.tags.map((t) => h("span", { class: "badge", text: `#${t}` })),
     c.history?.length ? h("span", { class: "badge", text: tx("follow-up ({0} earlier turns)", c.history.length) }) : null,
   ];
@@ -427,13 +433,13 @@ async function evalRunDialog(runId) {
               h(
                 "td",
                 {},
-                h("div", { class: "row" }, h("span", { class: `badge ${r.passed ? "ok" : "bad"}`, text: r.passed ? "pass" : "fail" }), h("strong", { text: r.question }), change(r)),
+                h("div", { class: "row" }, h("span", { class: `badge ${r.passed ? "ok" : "bad"}`, text: r.passed ? tx("pass") : tx("fail") }), h("strong", { text: r.question }), change(r)),
                 h("div", { class: "small clamp", style: "margin-top:4px", text: r.error ? tx("Error: {0}", r.error) : r.answer }),
                 h(
                   "div",
                   { class: "row small", style: "margin-top:4px" },
-                  r.checks.map((c) => h("span", { class: `badge ${c.passed ? "ok" : "bad"}`, title: c.detail ?? "", text: `${c.name.replace(/_/g, " ")} ${Math.round(c.score * 100)}%${c.detail && !c.passed ? `: ${c.detail}` : ""}` })),
-                  r.guardrail ? h("span", { class: "badge warn", text: tx("guardrail: {0}", r.guardrail) }) : null,
+                  r.checks.map((c) => h("span", { class: `badge ${c.passed ? "ok" : "bad"}`, title: c.detail ?? "", text: `${CHECKS[c.name] ?? c.name.replace(/_/g, " ")} ${Math.round(c.score * 100)}%${c.detail && !c.passed ? `: ${c.detail}` : ""}` })),
+                  r.guardrail ? h("span", { class: "badge warn", text: tx("guardrail: {0}", GUARDRAIL_LABELS[r.guardrail] ?? r.guardrail) }) : null,
                   r.citations.length ? h("span", { class: "muted", text: tx("cites {0}", r.citations.map((c) => c.title).join(", ")) }) : null,
                 ),
               ),

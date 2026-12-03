@@ -32,7 +32,10 @@ export interface Services {
 export interface AppEnv {
   Variables: {
     requestId: string;
+    /** Per-IP limit key: the client's IPv4 address, or its IPv6 /64. */
     clientIp: string;
+    /** The client's full address, for logs and the audit log. */
+    clientAddress: string;
     session: SessionClaims;
     widget: WidgetRow;
     tenantId: string;

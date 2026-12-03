@@ -1,6 +1,6 @@
 {
   "name": "@embed-assistant/server",
-  "version": "1.0.40",
+  "version": "1.0.41",
   "private": true,
   "description": "embed-assistant API server: sessions, conversations, streaming runs, knowledge, model routing.",
   "license": "Apache-2.0",
@@ -8,10 +8,10 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "dev": "tsx watch src/main.ts",
+    "dev": "tsx watch --env-file-if-exists=../../.env src/main.ts",
     "start": "node dist/main.js",
-    "migrate": "tsx src/cli/migrate.ts",
-    "seed": "tsx src/cli/seed.ts",
+    "migrate": "tsx --env-file-if-exists=../../.env src/cli/migrate.ts",
+    "seed": "tsx --env-file-if-exists=../../.env src/cli/seed.ts",
     "openapi": "tsx src/cli/openapi.ts",
     "test": "vitest run",
     "rotate-secrets": "tsx src/cli/rotateSecrets.ts"

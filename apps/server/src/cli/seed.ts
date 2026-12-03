@@ -70,7 +70,7 @@ try {
         assistantId: assistant.id,
         name: "Demo widget",
         allowedOrigins: [...new Set([origin, ...devOrigins])],
-        theme: { accentColor: "#2563eb", mode: "auto", position: "bottom-right", radius: 16, icon: "chat", iconUrl: null, launcherLabel: null, teaser: null, teaserDelay: 8, notice: null, noticeUrl: null, links: [] },
+        theme: { preset: "default", accentColor: "#2563eb", mode: "auto", position: "bottom-right", radius: 16, icon: "chat", iconUrl: null, launcherLabel: null, teaser: null, teaserDelay: 8, notice: null, noticeUrl: null, links: [] },
         defaultLocale: null,
         features: { feedback: true, sources: true, history: true, voice: false, attachments: false, helpCenter: false },
         dailyTokenBudget: null,

@@ -3,6 +3,7 @@
  * so a bug in a route cannot read across tenants by forgetting a WHERE clause.
  */
 import type {
+  ApiSourceSettings,
   Attachment,
   AdminConversation,
   Assistant,
@@ -136,11 +137,17 @@ export interface SourceRow {
   id: string;
   tenant_id: string;
   name: string;
-  type: "url" | "sitemap" | "website" | "manual" | "answers";
+  type: "url" | "sitemap" | "website" | "manual" | "answers" | "api";
   url: string | null;
   access: string[];
   max_pages: number;
   sync_interval_hours: number | null;
+  /** api sources: how the API is read (header values are in secret_headers_enc). */
+  config: ApiSourceSettings | null;
+  /** api sources: request headers, encrypted (never returned). */
+  secret_headers_enc: string | null;
+  /** api sources: validators of the last complete read (see ingest.ts). */
+  sync_state?: unknown;
   status: KnowledgeSource["status"];
   last_error: string | null;
   last_ingested_at: Date | null;
@@ -227,6 +234,7 @@ export const toSource = (r: SourceRow): KnowledgeSource => ({
   documentCount: Number(r.document_count ?? 0),
   maxPages: r.max_pages,
   syncIntervalHours: r.sync_interval_hours,
+  config: r.type === "api" ? r.config : null,
   lastIngestedAt: isoOrNull(r.last_ingested_at),
   createdAt: iso(r.created_at),
 });
@@ -655,13 +663,25 @@ export const isPushedSource = (type: SourceRow["type"]): boolean => type === "ma
 export async function createSource(
   sql: Tx,
   tenantId: string,
-  input: { name: string; type: SourceRow["type"]; url: string | null; access: string[]; maxPages: number; syncIntervalHours?: number | null },
+  input: {
+    name: string;
+    type: SourceRow["type"];
+    url: string | null;
+    access: string[];
+    maxPages: number;
+    syncIntervalHours?: number | null;
+    /** api sources: settings to store, and the headers already encrypted. */
+    config?: ApiSourceSettings | null;
+    secretHeadersEnc?: string | null;
+  },
 ): Promise<SourceRow> {
   const id = newId("src");
+  const api = input.type === "api";
   const rows = await sql<SourceRow[]>`
-    INSERT INTO knowledge_sources (id, tenant_id, name, type, url, access, max_pages, sync_interval_hours)
+    INSERT INTO knowledge_sources (id, tenant_id, name, type, url, access, max_pages, sync_interval_hours, config, secret_headers_enc)
     VALUES (${id}, ${tenantId}, ${input.name}, ${input.type}, ${input.url}, ${input.access}, ${input.maxPages},
-            ${isPushedSource(input.type) ? null : (input.syncIntervalHours ?? null)})
+            ${isPushedSource(input.type) ? null : (input.syncIntervalHours ?? null)},
+            ${api && input.config ? sql.json(input.config as never) : null}, ${api ? (input.secretHeadersEnc ?? null) : null})
     RETURNING *, 0 AS document_count`;
   return rows[0]!;
 }
@@ -670,21 +690,48 @@ export async function updateSource(
   sql: Sql,
   tenantId: string,
   id: string,
-  p: { name?: string; url?: string; access?: string[]; maxPages?: number; syncIntervalHours?: number | null },
+  p: {
+    name?: string;
+    url?: string;
+    access?: string[];
+    maxPages?: number;
+    syncIntervalHours?: number | null;
+    /** api sources: new settings; `secretHeadersEnc` undefined keeps the stored headers. */
+    config?: ApiSourceSettings;
+    secretHeadersEnc?: string | null;
+  },
 ): Promise<SourceRow | null> {
   return sql.begin(async (tx) => {
+    // Lock the row first: what is read below is written back (a secret rotation may be rewriting it).
+    await tx`SELECT 1 FROM knowledge_sources WHERE tenant_id = ${tenantId} AND id = ${id} FOR UPDATE`;
     const c = await getSource(tx, tenantId, id);
     if (!c) return null;
     const access = p.access ?? c.access;
+    const api = c.type === "api";
+    // Stored headers (API keys) never follow the source to another origin: a new origin needs new headers.
+    const movesAway = api && p.url !== undefined && p.secretHeadersEnc === undefined && !!c.url && originOf(p.url) !== originOf(c.url);
+    const kept = api ? (p.config ?? c.config) : null;
+    const config = kept && movesAway ? { ...kept, headerNames: [] } : kept;
+    const secretHeaders = api ? (p.secretHeadersEnc !== undefined ? p.secretHeadersEnc : movesAway ? null : c.secret_headers_enc) : null;
     await tx`
       UPDATE knowledge_sources SET name = ${p.name ?? c.name}, url = ${isPushedSource(c.type) ? null : (p.url ?? c.url)},
         access = ${access}, max_pages = ${p.maxPages ?? c.max_pages},
         sync_interval_hours = ${isPushedSource(c.type) ? null : p.syncIntervalHours !== undefined ? p.syncIntervalHours : c.sync_interval_hours},
+        config = ${config ? tx.json(config as never) : null}, secret_headers_enc = ${secretHeaders},
         updated_at = now()
       WHERE tenant_id = ${tenantId} AND id = ${id}`;
     if (p.access) await tx`UPDATE chunks SET access = ${access} WHERE tenant_id = ${tenantId} AND source_id = ${id}`;
     return getSource(tx, tenantId, id);
   });
+}
+
+/** scheme://host:port of a URL, or null. */
+export function originOf(url: string): string | null {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return null;
+  }
 }
 
 /** Crawled sources whose sync interval has elapsed and that are not already queued. */
@@ -723,17 +770,20 @@ export async function listDocuments(
   sourceId: string,
   limit: number,
   offset: number,
+  externalId?: string,
 ): Promise<KnowledgeDocument[]> {
   const rows = await sql<
-    { id: string; source_id: string; title: string; url: string | null; chunk_count: string; updated_at: Date }[]
+    { id: string; source_id: string; external_id: string; title: string; url: string | null; chunk_count: string; updated_at: Date }[]
   >`
-    SELECT d.id, d.source_id, d.title, d.url, d.updated_at,
+    SELECT d.id, d.source_id, d.external_id, d.title, d.url, d.updated_at,
            (SELECT count(*) FROM chunks c WHERE c.document_id = d.id) AS chunk_count
     FROM documents d WHERE d.tenant_id = ${tenantId} AND d.source_id = ${sourceId}
+      ${externalId !== undefined ? sql`AND d.external_id = ${externalId}` : sql``}
     ORDER BY d.title LIMIT ${limit} OFFSET ${offset}`;
   return rows.map((r) => ({
     id: r.id,
     sourceId: r.source_id,
+    externalId: r.external_id,
     title: r.title,
     url: r.url,
     chunkCount: Number(r.chunk_count),
@@ -743,5 +793,11 @@ export async function listDocuments(
 
 export async function deleteDocument(sql: Tx, tenantId: string, sourceId: string, id: string): Promise<boolean> {
   const rows = await sql`DELETE FROM documents WHERE tenant_id = ${tenantId} AND source_id = ${sourceId} AND id = ${id} RETURNING id`;
+  return rows.length > 0;
+}
+
+export async function deleteDocumentByExternalId(sql: Tx, tenantId: string, sourceId: string, externalId: string): Promise<boolean> {
+  const rows = await sql`
+    DELETE FROM documents WHERE tenant_id = ${tenantId} AND source_id = ${sourceId} AND external_id = ${externalId} RETURNING id`;
   return rows.length > 0;
 }

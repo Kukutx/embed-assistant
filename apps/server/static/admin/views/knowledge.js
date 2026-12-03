@@ -1,3 +1,4 @@
+import { allowed } from "../lib/auth.js";
 import { tx } from "../lib/i18n.js";
 import { api, confirmAction, csv, errorText, field, fmtDate, h, modal, notice, present, showError } from "../lib/ui.js";
 import { refreshLater, route } from "../lib/nav.js";
@@ -5,7 +6,7 @@ import { answersDialog } from "./answers.js";
 
 export async function knowledge(main) {
   const list = await api("GET", "/sources");
-  const badge = (s) => h("span", { class: `badge ${s === "succeeded" ? "ok" : s === "failed" ? "bad" : s === "idle" ? "" : "warn"}`, text: s });
+  const badge = (s) => h("span", { class: `badge ${s === "succeeded" ? "ok" : s === "failed" ? "bad" : s === "idle" ? "" : "warn"}`, text: SOURCE_STATUS[s] ?? s });
   main.append(...present(
     h("div", { class: "row", style: "margin-bottom:12px" }, h("button", { class: "btn primary", onclick: () => sourceForm(() => route()), text: tx("Add knowledge") })),
     h(
@@ -29,6 +30,7 @@ export async function knowledge(main) {
                     h("strong", { text: s.name }),
                     h("div", { class: "muted small", text: s.url ? `${SOURCE_TYPES[s.type] ?? s.type}: ${s.url}` : (SOURCE_TYPES[s.type] ?? s.type) }),
                     s.syncIntervalHours ? h("div", { class: "muted small", text: tx("Re-syncs every {0} h", s.syncIntervalHours) }) : null,
+                    s.type === "api" && !canEditApi() ? h("div", { class: "muted small", text: tx("Only the Owner and Admin roles can change it.") }) : null,
                   ),
                   h("td", {}, s.access.map((a) => h("span", { class: "badge", text: a }))),
                   h("td", {}, badge(s.status), s.lastError ? h("div", { class: "small muted", text: s.lastError }) : null),
@@ -41,7 +43,7 @@ export async function knowledge(main) {
                       ? h("button", { class: "btn", onclick: () => answersDialog(s), text: tx("Answers") })
                       : h("button", { class: "btn", onclick: () => documentsDialog(s), text: tx("Documents") }),
                     s.type === "manual" ? h("button", { class: "btn", onclick: () => uploadDialog(s), text: tx("Upload files") }) : null,
-                    h("button", { class: "btn", onclick: () => sourceEdit(s), text: tx("Edit") }),
+                    s.type === "api" && !canEditApi() ? null : h("button", { class: "btn", onclick: () => sourceEdit(s), text: tx("Edit") }),
                     !isPushed(s)
                       ? h("button", {
                           class: "btn",
@@ -207,10 +209,14 @@ async function searchTester() {
 
 /** Sources filled from the console or the API, never crawled. */
 const isPushed = (s) => s.type === "manual" || s.type === "answers";
+/** API sources keep credentials and the server calls them: adding, changing and testing one needs config:write (sync and delete do not). */
+const canEditApi = () => allowed("config:write");
+const SOURCE_STATUS = { idle: tx("ready"), queued: tx("queued"), running: tx("updating"), succeeded: tx("up to date"), failed: tx("update failed") };
 const SOURCE_TYPES = {
   website: tx("Website (follow links)"),
   sitemap: tx("Sitemap or llms.txt"),
   url: tx("Single page"),
+  api: tx("API (JSON)"),
   manual: tx("Manual / API push"),
   answers: tx("Verified answers"),
 };
@@ -218,7 +224,7 @@ const SOURCE_TYPES = {
 function sourceForm(done) {
   const f = {
     name: h("input", { required: true, placeholder: tx("Help center") }),
-    type: h("select", {}, Object.entries(SOURCE_TYPES).map(([value, text]) => h("option", { value, text }))),
+    type: h("select", {}, Object.entries(SOURCE_TYPES).map(([value, text]) => h("option", { value, text, disabled: value === "api" && !canEditApi() }))),
     url: h("input", { type: "url", placeholder: "https://example.com/help/" }),
     access: h("input", { value: "public" }),
     maxPages: h("input", { type: "number", min: 1, max: 5000, value: "200" }),
@@ -229,17 +235,27 @@ function sourceForm(done) {
   const pagesField = field(tx("Max pages"), f.maxPages);
   const syncField = field(tx("Keep in sync"), f.sync);
   const typeHint = h("p", { class: "muted small" });
+  // Why the API type is unavailable, read with the type list.
+  const apiNote = canEditApi() ? null : h("p", { id: "source-api-note", class: "muted small", style: "margin:0", text: tx("API (JSON) sources keep the credentials of another service, which the server then calls: only the Owner and Admin roles can add, change or test them.") });
+  if (apiNote) f.type.setAttribute("aria-describedby", apiNote.id);
+  const apiBox = apiSettings(null, () => f.url.value.trim());
   const PUSHED_HINTS = {
     manual: tx("Upload files or push documents through the API after adding the source."),
     answers: tx("Questions with the answer your team checked. Assistants follow them over other sources."),
+    api: tx("The address of a JSON API (GET). Each item of the list it returns becomes a document; items removed from the API are removed here at the next sync."),
   };
   // Crawl settings only for crawled sources.
   const showType = () => {
     const pushed = isPushed({ type: f.type.value });
+    const api = f.type.value === "api";
     for (const el of [urlField, pagesField, syncField]) el.hidden = pushed;
     f.url.required = !pushed;
+    f.url.placeholder = api ? "https://example.com/api/v1/news" : "https://example.com/help/";
+    urlField.querySelector(".hint").hidden = api;
+    pagesField.firstChild.textContent = api ? tx("Max items") : tx("Max pages");
+    apiBox.show(api);
     typeHint.textContent = PUSHED_HINTS[f.type.value] ?? "";
-    typeHint.hidden = !pushed;
+    typeHint.hidden = !pushed && !api;
   };
   f.type.addEventListener("change", showType);
   showType();
@@ -257,6 +273,7 @@ function sourceForm(done) {
             access: csv(f.access.value),
             maxPages: Number(f.maxPages.value),
             syncIntervalHours: pushed ? null : Number(f.sync.value) || null,
+            ...(f.type.value === "api" ? { config: apiBox.value() } : {}),
           });
           dlg.close();
           // A new answers source opens straight on its (empty) list of answers.
@@ -268,8 +285,10 @@ function sourceForm(done) {
       },
     },
     h("div", { class: "two" }, field(tx("Name"), f.name), field(tx("Type"), f.type)),
+    apiNote,
     typeHint,
     urlField,
+    apiBox.el,
     h("div", { class: "two" }, field(tx("Access tags"), f.access, tx("public = everyone; users = any signed-in user; other tags = users whose token lists them in groups.")), pagesField),
     syncField,
     msg,
@@ -296,6 +315,8 @@ function sourceEdit(s) {
   };
   const msg = h("div");
   const crawled = !isPushed(s);
+  const apiBox = s.type === "api" ? apiSettings(s, () => f.url.value.trim()) : null;
+  apiBox?.show(true);
   const form = h(
     "form",
     {
@@ -304,6 +325,7 @@ function sourceEdit(s) {
         try {
           const body = { name: f.name.value.trim(), access: csv(f.access.value) };
           if (crawled) Object.assign(body, { url: f.url.value.trim(), maxPages: Number(f.maxPages.value), syncIntervalHours: Number(f.sync.value) || null });
+          if (apiBox) body.config = apiBox.value();
           await api("PATCH", `/sources/${s.id}`, body);
           dlg.close();
           route();
@@ -314,12 +336,164 @@ function sourceEdit(s) {
     },
     field(tx("Name"), f.name),
     crawled ? field(tx("URL"), f.url) : null,
+    apiBox?.el,
     field(tx("Access tags"), f.access, tx("Changing tags applies to all stored documents immediately.")),
-    crawled ? h("div", { class: "two" }, field(tx("Max pages"), f.maxPages), field(tx("Keep in sync"), f.sync)) : null,
+    crawled ? h("div", { class: "two" }, field(apiBox ? tx("Max items") : tx("Max pages"), f.maxPages), field(tx("Keep in sync"), f.sync)) : null,
     msg,
     h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit", text: tx("Save") })),
   );
-  const dlg = modal(tx("Edit {0}", s.name), form);
+  const dlg = modal(tx("Edit {0}", s.name), form, apiBox ? { wide: true } : undefined);
+}
+
+const BODY_FORMATS = [["text", tx("Plain text")], ["markdown", tx("Markdown")], ["html", tx("HTML")]];
+const PAGINATION = [
+  ["none", tx("None (one request)")],
+  ["page", tx("Page number")],
+  ["offset", tx("Offset")],
+  ["cursor", tx("Cursor")],
+  ["nextUrl", tx("Next page URL")],
+];
+
+/**
+ * Settings of an API source: headers (write-only), where the items are, field mapping, body format,
+ * templates and pagination, with a test that shows the first documents without saving.
+ */
+function apiSettings(s, currentUrl) {
+  const c = s?.config ?? {};
+  const fields = c.fields ?? {};
+  const p = c.pagination ?? { type: "none" };
+  const select = (options, value) => {
+    const el = h("select", {}, options.map(([v, t]) => h("option", { value: v, text: t })));
+    el.value = value;
+    return el;
+  };
+  const f = {
+    headers: h("textarea", { class: "mono", rows: 2, value: "", placeholder: c.headerNames?.length ? tx("Configured: {0}. Leave empty to keep.", c.headerNames.join(", ")) : '{ "Authorization": "Bearer …" }' }),
+    itemsPath: h("input", { class: "mono", value: c.itemsPath ?? "", placeholder: tx("empty = the response is the list") }),
+    title: h("input", { class: "mono", value: fields.title ?? "", placeholder: "title" }),
+    body: h("input", { class: "mono", value: Array.isArray(fields.body) ? fields.body.join(", ") : (fields.body ?? ""), placeholder: "body, summary" }),
+    id: h("input", { class: "mono", value: fields.id ?? "", placeholder: "id" }),
+    url: h("input", { class: "mono", value: fields.url ?? "", placeholder: "link" }),
+    published: h("input", { class: "mono", value: fields.published ?? "", placeholder: "date" }),
+    modified: h("input", { class: "mono", value: fields.modified ?? "", placeholder: "updated_at" }),
+    bodyFormat: select(BODY_FORMATS, c.bodyFormat ?? "text"),
+    template: h("textarea", { class: "mono", rows: 3, value: c.template ?? "", placeholder: "# {{title}}\n\n{{body}}" }),
+    urlTemplate: h("input", { class: "mono", value: c.urlTemplate ?? "", placeholder: "https://example.com/news/{{id}}" }),
+    pagination: select(PAGINATION, p.type),
+    param: h("input", { class: "mono", value: p.param ?? "" }),
+    sizeParam: h("input", { class: "mono", value: p.sizeParam ?? "", placeholder: "per_page" }),
+    size: h("input", { type: "number", min: 1, max: 1000, value: p.size ?? "" }),
+    cursorPath: h("input", { class: "mono", value: p.cursorPath ?? "", placeholder: "meta.next_cursor" }),
+    nextPath: h("input", { class: "mono", value: p.nextPath ?? "", placeholder: "links.next" }),
+  };
+  const paramField = field(tx("Query parameter"), f.param);
+  const sizeFields = h("div", { class: "two" }, field(tx("Page size parameter (optional)"), f.sizeParam), field(tx("Page size (optional)"), f.size, tx("A shorter page is the last one.")));
+  const cursorField = field(tx("Cursor in the response"), f.cursorPath, tx("Dotted path of the next cursor, e.g. meta.next_cursor."));
+  const nextField = field(tx("Next page URL in the response"), f.nextPath, tx("Dotted path of the next page's address, e.g. links.next."));
+  const showPagination = () => {
+    const t = f.pagination.value;
+    paramField.hidden = !["page", "offset", "cursor"].includes(t);
+    f.param.placeholder = { page: "page", offset: "offset", cursor: "cursor" }[t] ?? "";
+    sizeFields.hidden = !["page", "offset", "cursor"].includes(t);
+    cursorField.hidden = t !== "cursor";
+    f.cursorPath.required = t === "cursor";
+    nextField.hidden = t !== "nextUrl";
+    f.nextPath.required = t === "nextUrl";
+  };
+  f.pagination.addEventListener("change", showPagination);
+  showPagination();
+
+  const value = () => {
+    const opt = (k, el) => (el.value.trim() ? { [k]: el.value.trim() } : {});
+    const body = csv(f.body.value);
+    const t = f.pagination.value;
+    const config = {
+      itemsPath: f.itemsPath.value.trim(),
+      fields: { title: f.title.value.trim(), body: body.length === 1 ? body[0] : body, ...opt("id", f.id), ...opt("url", f.url), ...opt("published", f.published), ...opt("modified", f.modified) },
+      bodyFormat: f.bodyFormat.value,
+      ...opt("template", f.template),
+      ...opt("urlTemplate", f.urlTemplate),
+      pagination: {
+        type: t,
+        ...(["page", "offset", "cursor"].includes(t) ? { ...opt("param", f.param), ...opt("sizeParam", f.sizeParam), ...(f.size.value ? { size: Number(f.size.value) } : {}) } : {}),
+        ...(t === "cursor" ? opt("cursorPath", f.cursorPath) : {}),
+        ...(t === "nextUrl" ? opt("nextPath", f.nextPath) : {}),
+      },
+    };
+    if (f.headers.value.trim()) {
+      try {
+        config.headers = JSON.parse(f.headers.value);
+      } catch {
+        throw new Error(tx("Headers must be a JSON object, e.g. {\"Authorization\": \"Bearer …\"}."));
+      }
+    }
+    return config;
+  };
+
+  const out = h("div");
+  const testBtn = h("button", {
+    class: "btn",
+    type: "button",
+    text: tx("Test"),
+    onclick: async () => {
+      testBtn.disabled = true;
+      out.replaceChildren(h("p", { class: "muted", text: tx("Reading the API…") }));
+      try {
+        const r = await api("POST", "/sources/test-api", { url: currentUrl(), config: value(), ...(s ? { sourceId: s.id } : {}) });
+        out.replaceChildren(
+          h("p", { class: "small", text: tx("{0} items in the first page. The first documents, as they will be stored:", r.itemCount) }),
+          ...(r.documents.length
+            ? r.documents.map((d) =>
+                h(
+                  "div",
+                  { class: "card", style: "margin-top:8px" },
+                  h("strong", { text: d.title }),
+                  h("div", { class: "small muted", text: [d.url, d.published && tx("published {0}", d.published), `id: ${d.externalId}`].filter(Boolean).join(" · ") }),
+                  h("pre", { style: "white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto", text: d.content }),
+                ),
+              )
+            : [h("p", { class: "muted", text: tx("No item yields a document: check the title and content fields.") })]),
+        );
+      } catch (err) {
+        out.replaceChildren(notice(errorText(err), true));
+      } finally {
+        testBtn.disabled = false;
+      }
+    },
+  });
+
+  const el = h(
+    "fieldset",
+    { class: "box" },
+    h("legend", { text: tx("API settings") }),
+    h("p", { class: "muted small", style: "margin:0", text: tx("Only GET requests are supported. Put the authentication (API key, bearer token) in the headers.") }),
+    field(tx("Headers (JSON, stored encrypted)"), f.headers, tx("For example an API key or bearer token. Never shown again after saving.")),
+    field(tx("Items path"), f.itemsPath, tx("Where the list is in the response, as a dotted path (e.g. data.items). Leave empty when the response is the list itself.")),
+    h("div", { class: "two" }, field(tx("Title field (required)"), f.title), field(tx("Content fields (required)"), f.body, tx("One or more, comma-separated, joined in this order."))),
+    h("div", { class: "two" }, field(tx("ID field (optional)"), f.id, tx("A stable key of each item. Without it, title and date identify the item.")), field(tx("URL field (optional)"), f.url)),
+    h("div", { class: "two" }, field(tx("Publication date field (optional)"), f.published), field(tx("Last update field (optional)"), f.modified)),
+    h("div", { class: "two" }, field(tx("Content format"), f.bodyFormat), field(tx("URL template (optional)"), f.urlTemplate, tx("For items without their own address, e.g. https://example.com/news/{{id}}."))),
+    field(tx("Document template (optional)"), f.template, tx("The document text, with {{field}} placeholders (dotted paths allowed). Empty: the title, then the content fields.")),
+    field(tx("Pagination"), f.pagination),
+    paramField,
+    sizeFields,
+    cursorField,
+    nextField,
+    h("div", { class: "row" }, testBtn),
+    out,
+  );
+  return {
+    el,
+    value,
+    /** Shown (and its required fields enforced) only for API sources. */
+    show(on) {
+      el.hidden = !on;
+      f.title.required = on;
+      f.body.required = on;
+      f.cursorPath.required = on && f.pagination.value === "cursor";
+      f.nextPath.required = on && f.pagination.value === "nextUrl";
+    },
+  };
 }
 
 function uploadDialog(s) {
@@ -343,7 +517,7 @@ function uploadDialog(s) {
               "table",
               {},
               h("tbody", {}, results.map((r) =>
-                h("tr", {}, h("td", { text: r.name }), h("td", {}, r.error ? h("span", { class: "bad", text: r.error }) : h("span", { class: "badge ok", text: r.changed ? "added" : "unchanged" })), h("td", { class: "small muted", text: r.title ?? "" })),
+                h("tr", {}, h("td", { text: r.name }), h("td", {}, r.error ? h("span", { class: "bad", text: r.error }) : h("span", { class: "badge ok", text: r.changed ? tx("saved") : tx("unchanged") })), h("td", { class: "small muted", text: r.title ?? "" })),
               )),
             ),
           );
@@ -373,6 +547,28 @@ async function documentsDialog(s) {
       content: h("textarea", { required: true, rows: 8, placeholder: tx("Markdown or plain text") }),
     };
     const msg = h("div");
+    // Only manual sources accept pushed documents: crawled and API sources are kept in sync by the server.
+    const pushForm = s.type !== "manual" ? [] : [
+      h("h2", { style: "margin-top:20px", text: tx("Add or replace a document") }),
+      h(
+        "form",
+        {
+          onsubmit: async (e) => {
+            e.preventDefault();
+            try {
+              await api("PUT", `/sources/${s.id}/documents`, { title: f.title.value.trim(), url: f.url.value.trim() || null, content: f.content.value });
+              load();
+            } catch (err) {
+              msg.replaceChildren(notice(errorText(err), true));
+            }
+          },
+        },
+        h("div", { class: "two" }, field(tx("Title"), f.title), field(tx("URL"), f.url)),
+        field(tx("Content"), f.content),
+        msg,
+        h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit", text: tx("Save document") })),
+      ),
+    ];
     body.replaceChildren(
       docs.length
         ? h(
@@ -402,25 +598,7 @@ async function documentsDialog(s) {
             ),
           )
         : h("p", { class: "muted", text: tx("No documents.") }),
-      h("h2", { style: "margin-top:20px", text: tx("Add or replace a document") }),
-      h(
-        "form",
-        {
-          onsubmit: async (e) => {
-            e.preventDefault();
-            try {
-              await api("PUT", `/sources/${s.id}/documents`, { title: f.title.value.trim(), url: f.url.value.trim() || null, content: f.content.value });
-              load();
-            } catch (err) {
-              msg.replaceChildren(notice(errorText(err), true));
-            }
-          },
-        },
-        h("div", { class: "two" }, field(tx("Title"), f.title), field(tx("URL"), f.url)),
-        field(tx("Content"), f.content),
-        msg,
-        h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit", text: tx("Save document") })),
-      ),
+      ...pushForm,
     );
   };
   load().catch((err) => body.replaceChildren(notice(errorText(err), true)));

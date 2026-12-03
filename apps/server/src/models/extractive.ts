@@ -1,10 +1,11 @@
+import { messages } from "../i18n/messages.js";
 import { answerPart } from "../knowledge/answerText.js";
 import type { ChatChunk, ChatModel, ChatRequest } from "./types.js";
 
 /**
  * Built-in, offline "model": answers by quoting the best matching passages.
  * It never invents text, needs no API key and keeps the product usable when
- * every LLM provider is down or not configured yet. Replies in English.
+ * every LLM provider is down or not configured yet. Replies in the run's language.
  */
 export class ExtractiveChat implements ChatModel {
   readonly provider = "builtin";
@@ -19,19 +20,18 @@ export class ExtractiveChat implements ChatModel {
     const best = req.sources[0];
     // A verified answer ranked first is the team's own answer to this question: quote only that.
     const top = best?.verified ? [best] : req.sources.slice(0, 3);
+    const t = messages(req.language);
     let text: string;
     if (best?.verified) {
       text = `${answerPart(best)} [${best.index}]`;
     } else if (top.length === 0) {
-      text =
-        "I couldn't find anything about that in the documentation I have access to. " +
-        "Try rephrasing your question, or contact the support team.";
+      text = t.extractiveNothing;
     } else {
       const parts = top.map((s) => {
         const excerpt = summarize(s.content, 420);
         return `**${s.heading ?? s.title}** [${s.index}]\n\n${excerpt}`;
       });
-      text = `Here is what I found in the documentation:\n\n${parts.join("\n\n")}`;
+      text = `${t.extractiveIntro}\n\n${parts.join("\n\n")}`;
     }
     // Stream in small pieces so the client experience matches real models.
     const tokens = text.match(/\S+\s*|\s+/g) ?? [text];

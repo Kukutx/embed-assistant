@@ -11,9 +11,9 @@
  */
 import { z } from "zod";
 import { ToolName, ToolParameters } from "./tools.js";
+import { WidgetStorage, WidgetThemeFields } from "./admin.js";
 
 export const PROTOCOL_VERSION = "1";
-export const API_PREFIX = "/v1";
 
 // ---------------------------------------------------------------------------
 // Primitives
@@ -40,12 +40,26 @@ export const ErrorCode = {
   NotFound: "not_found",
   Conflict: "conflict",
   RateLimited: "rate_limited",
+  /** The server is at capacity (answers in progress); not the visitor's fault. Retry after Retry-After. */
+  Busy: "busy",
   BudgetExceeded: "budget_exceeded",
   OriginNotAllowed: "origin_not_allowed",
   ModelUnavailable: "model_unavailable",
   Internal: "internal_error",
 } as const;
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
+
+/**
+ * `code` of a run.failed event. Stable, so clients can show their own text; `message` is the
+ * server's text in the answer's language. Other codes may be added.
+ */
+export const RunFailureCode = {
+  ModelError: "model_error",
+  Timeout: "timeout",
+  Internal: "internal_error",
+  ExecutorLost: "executor_lost",
+} as const;
+export type RunFailureCode = (typeof RunFailureCode)[keyof typeof RunFailureCode];
 
 // ---------------------------------------------------------------------------
 // Widget bootstrap
@@ -54,7 +68,9 @@ export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
 export const ThemeMode = z.enum(["light", "dark", "auto"]);
 export const Position = z.enum(["bottom-right", "bottom-left"]);
 
+/** The saved theme (fields shared with the admin Widget: admin.ts WidgetThemeFields), with defaults for older widgets. */
 export const WidgetTheme = z.object({
+  ...WidgetThemeFields,
   accentColor: z
     .string()
     .regex(/^#[0-9a-fA-F]{6}$/)
@@ -62,20 +78,6 @@ export const WidgetTheme = z.object({
   mode: ThemeMode.default("auto"),
   position: Position.default("bottom-right"),
   radius: z.number().int().min(0).max(24).default(16),
-  /** Built-in icon of the button and header. Absent before 1.0.22 (= chat). */
-  icon: z.enum(["chat", "help", "support", "sparkle"]).optional(),
-  /** The site's own icon or logo (https), used instead of the built-in icon. */
-  iconUrl: z.string().nullable().optional(),
-  /** Text shown next to the icon on the floating button. */
-  launcherLabel: z.string().nullable().optional(),
-  /** Short message shown next to the button after `teaserDelay` seconds. Absent before 1.0.24. */
-  teaser: z.string().nullable().optional(),
-  teaserDelay: z.number().int().optional(),
-  /** Announcement at the top of the start screen. Absent before 1.0.27. */
-  notice: z.string().nullable().optional(),
-  noticeUrl: z.string().nullable().optional(),
-  /** Links on the start screen. Absent before 1.0.27. */
-  links: z.array(z.object({ label: z.string(), url: z.string(), description: z.string().nullable() })).optional(),
 });
 export type WidgetTheme = z.infer<typeof WidgetTheme>;
 
@@ -103,6 +105,8 @@ export const PublicWidgetConfig = z.object({
     files: z.boolean().optional(),
     /** Home, Messages and Help tabs; the Help tab browses the knowledge as articles. Absent before 1.0.29. */
     helpCenter: z.boolean().optional(),
+    /** Where the conversation and the session are kept: absent or `local` = localStorage, `session` = sessionStorage. Absent before 1.0.41. */
+    storage: WidgetStorage.optional(),
   }),
   /** The assistant remembers signed-in users across conversations (they can review and erase it). */
   memory: z.boolean().optional(),
@@ -518,7 +522,6 @@ export const RunEvent = z.discriminatedUnion("type", [
 ]);
 export type RunEvent = z.infer<typeof RunEvent>;
 export type RunEventType = RunEvent["type"];
-export type RunEventOf<T extends RunEventType> = Extract<RunEvent, { type: T }>;
 
 export const TERMINAL_EVENTS: ReadonlySet<RunEventType> = new Set([
   "run.completed",

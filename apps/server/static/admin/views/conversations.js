@@ -3,6 +3,10 @@ import { api, confirmAction, fmtDate, getKey, h, modal, notice, showError } from
 import { correctButton } from "./answers.js";
 import { GUARDRAIL_LABELS } from "./insights.js";
 
+/** Visitor kinds and answer states as the API names them. */
+const SUBJECT_KINDS = { user: tx("signed in"), anonymous: tx("anonymous") };
+const MESSAGE_STATUS = { streaming: tx("in progress"), failed: tx("error"), cancelled: tx("stopped") };
+
 export async function conversations(main) {
   const table = h("tbody");
   const more = h("button", { class: "btn", text: tx("Load more"), hidden: true });
@@ -14,8 +18,8 @@ export async function conversations(main) {
         h(
           "tr",
           {},
-          h("td", {}, h("button", { class: "btn", onclick: () => transcript(c), text: c.title || tx("(untitled)") }), c.handoffRequestedAt ? h("span", { class: "badge warn", text: " handoff" }) : null),
-          h("td", {}, h("span", { class: "badge", text: c.subjectKind }), " ", h("span", { class: "small mono muted", text: c.subjectId.slice(0, 40) })),
+          h("td", {}, h("button", { class: "btn", onclick: () => transcript(c), text: c.title || tx("(untitled)") }), c.handoffRequestedAt ? [" ", h("span", { class: "badge warn", text: tx("Handoff requested") })] : null),
+          h("td", {}, h("span", { class: "badge", text: SUBJECT_KINDS[c.subjectKind] ?? c.subjectKind }), " ", h("span", { class: "small mono muted", text: c.subjectId.slice(0, 40) })),
           h("td", { text: String(c.messageCount) }),
           h("td", { class: "small", text: fmtDate(c.updatedAt) }),
           h(
@@ -43,7 +47,7 @@ export async function conversations(main) {
     h("div", { class: "card" }, h("table", {}, h("thead", {}, h("tr", {}, [tx("Conversation"), tx("Visitor"), tx("Messages"), tx("Last activity"), ""].map((t) => h("th", { text: t })))), table), more),
   );
   await load();
-  if (!table.children.length) table.append(h("tr", {}, h("td", { colspan: 4, class: "muted", text: tx("No conversations yet.") })));
+  if (!table.children.length) table.append(h("tr", {}, h("td", { colspan: 5, class: "muted", text: tx("No conversations yet.") })));
 }
 
 async function transcript(c) {
@@ -58,9 +62,9 @@ async function transcript(c) {
         h(
           "div",
           { class: "who" },
-          m.role,
-          m.feedback ? h("span", { class: `badge ${m.feedback === "up" ? "ok" : "bad"}`, text: m.feedback === "up" ? " helpful" : " not helpful" }) : null,
-          m.status !== "complete" ? h("span", { class: "badge warn", text: m.status }) : null,
+          m.role === "user" ? tx("Visitor") : m.author ? m.author.name : tx("Assistant"),
+          m.feedback ? [" ", h("span", { class: `badge ${m.feedback === "up" ? "ok" : "bad"}`, text: m.feedback === "up" ? tx("helpful") : tx("not helpful") })] : null,
+          m.status !== "complete" ? [" ", h("span", { class: "badge warn", text: MESSAGE_STATUS[m.status] ?? m.status })] : null,
           traceButton(traces.get(m.id)),
           correctButton(page.items, i, c.assistantId),
         ),
@@ -171,7 +175,7 @@ function traceDialog(t) {
                     h("td", { class: "small", text: { server: tx("ran on the server"), confirmation: tx("asked the visitor"), client: tx("ran in the page") }[x.kind] }),
                     h("td", { class: "small", text: `+${ms(x.startedMs)}` }),
                     h("td", { class: "small", text: ms(x.durationMs) }),
-                    h("td", {}, x.isError === null ? h("span", { class: "badge warn", text: tx("no result") }) : h("span", { class: `badge ${x.isError ? "bad" : "ok"}`, text: x.isError ? "error" : "ok" })),
+                    h("td", {}, x.isError === null ? h("span", { class: "badge warn", text: tx("no result") }) : h("span", { class: `badge ${x.isError ? "bad" : "ok"}`, text: x.isError ? tx("failed") : tx("ok") })),
                   ),
                 ),
               ),

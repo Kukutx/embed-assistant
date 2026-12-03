@@ -26,9 +26,9 @@
 1. The widget posts the question. The server checks the session, origin, rate limits and daily budget, then, in one transaction guarded by a per-conversation advisory lock, stores the user message and a `queued` run.
 2. The run executor (in the same process) retrieves passages: full-text search (language-neutral tokens; CJK as bigrams; word-form folding with prefix matching) and, when configured, vector search, fused with Reciprocal Rank Fusion, then reordered by a reranker when one is configured. The access-tag filter is part of both SQL queries.
 3. The prompt keeps the system instructions stable (cache-friendly) and puts sources and page context in delimited blocks marked as untrusted data.
-4. The model router streams from the first available deployment of the assistant's alias. Text is flushed as `message.delta` events every 50 ms or 160 characters.
-5. Every event is written to `run_events` and announced via an in-process emitter plus `pg_notify`. SSE handlers read rows after their last sequence number, so streams resume after disconnects and work across instances.
-6. A heartbeat updates the run every 2 s and notices cancellation requested on another instance. Runs without a heartbeat for 30 s are marked failed by a reaper.
+4. The model router streams from the first available deployment of the assistant's alias (a deployment with no first token in time fails over to the next). The first words are flushed at once, then text goes out as `message.delta` events every 150 ms or 400 characters.
+5. Every event is stored in `run_events` and announced in the same statement with `pg_notify`, carrying the event itself when it fits (7,500 bytes). Other instances deliver it from the notification; an instance ignores its own echo. SSE handlers read the table only to start or resume (`Last-Event-ID`), after a sequence gap, or for an oversized event, so streams survive disconnects and work across instances.
+6. A heartbeat updates the run every 2 s, notices cancellation requested on another instance, and stops a run that is no longer active. Runs without a heartbeat for `RUN_REAPER_STALE_MS` (12 s) are ended as `executor_lost` by any instance; a stream whose run ended without a final event sends one itself. An hour after a run ends, its text deltas are deleted (their count is kept for the inspector), and `runs.timings` records where its time went.
 
 ## Packages
 

@@ -35,10 +35,92 @@ const MIN_KEYWORD_COVERAGE = 0.34;
 const RERANK_CANDIDATES = 20;
 const RERANK_TIMEOUT_MS = 3000;
 
+/** HNSW search settings, applied to each vector query (SET LOCAL). */
+export interface VectorSearchOptions {
+  /** Candidate list size (hnsw.ef_search). */
+  efSearch: number;
+  /** Keep scanning until enough rows pass the tenant, source and access filters (pgvector 0.8+). */
+  iterativeScan: "relaxed_order" | "strict_order" | "off";
+}
+
+export const DEFAULT_VECTOR_SEARCH: VectorSearchOptions = { efSearch: 100, iterativeScan: "relaxed_order" };
+
 /** The search models: embeddings for vector search, an optional reranker for the final order. */
 export interface SearchModels {
   embeddings: EmbeddingModel | null;
   reranker?: Reranker | null;
+  /** Vector hits less similar than this (cosine, 0-1) are dropped; with it, weak keyword hits are dropped too. 0 = off. */
+  minSimilarity?: number;
+  vectorSearch?: VectorSearchOptions | undefined;
+}
+
+/** The pgvector installed in the database, and whether it can scan the HNSW index iteratively. */
+export interface VectorSupport {
+  version: string | null;
+  iterativeScan: boolean;
+}
+
+const vectorSupportOf = new WeakMap<Sql, Promise<VectorSupport>>();
+
+/** Whether a pgvector version string is at least major.minor. */
+export function versionAtLeast(version: string | null, major: number, minor: number): boolean {
+  const m = /^(\d+)\.(\d+)/.exec(version ?? "");
+  return !!m && (Number(m[1]) > major || (Number(m[1]) === major && Number(m[2]) >= minor));
+}
+
+/**
+ * The pgvector version, read once per pool (at startup and before the first vector search).
+ * Below 0.8 the HNSW index is filtered after the search, so a tenant with few chunks among many
+ * may get fewer vector hits than it has: warn. A missing extension is read again next time (the
+ * startup check can run before the migrations create it).
+ */
+export function vectorSupport(sql: Sql, log?: Logger): Promise<VectorSupport> {
+  let p = vectorSupportOf.get(sql);
+  if (!p) {
+    p = (async () => {
+      const [row] = await sql<{ version: string }[]>`SELECT extversion AS version FROM pg_extension WHERE extname = 'vector'`;
+      const version = row?.version ?? null;
+      const iterativeScan = versionAtLeast(version, 0, 8);
+      if (version && !iterativeScan) {
+        log?.warn(
+          { pgvector: version },
+          `pgvector ${version} is older than 0.8: filtered vector search may miss results when the database holds many tenants or sources; update the extension (ALTER EXTENSION vector UPDATE, after installing pgvector 0.8 or later)`,
+        );
+      }
+      if (!version) vectorSupportOf.delete(sql);
+      return { version, iterativeScan };
+    })();
+    // A failed read is tried again next time.
+    p.catch(() => vectorSupportOf.delete(sql));
+    vectorSupportOf.set(sql, p);
+  }
+  return p;
+}
+
+/** How many of the most recently published documents a question about "the latest" adds. */
+const RECENT_DOCUMENTS = 6;
+
+/** Words asking for the newest items, per supported language (matched as whole words, CJK as text). */
+const RECENCY_WORDS = [
+  // Italian
+  "ultime", "ultimi", "recenti", "recente", "recentemente", "novità", "nuove", "nuovi",
+  // English
+  "latest", "recent", "recently", "newest",
+  // German
+  "neueste", "neuesten", "neuste", "neusten", "aktuelle", "aktuellen", "neuigkeiten",
+  // Spanish
+  "últimas", "últimos", "recientes", "reciente", "novedades",
+  // French
+  "dernières", "derniers", "récentes", "récents", "récent", "nouveautés",
+];
+const RECENCY_RE = new RegExp(`(?<![\\p{L}\\p{N}])(?:${RECENCY_WORDS.join("|")})(?![\\p{L}\\p{N}])|what['’]?s new|最新|最近`, "u");
+
+/** Dates (ISO text) before the day after tomorrow: items dated in the future (events) are not "latest". */
+const recentBefore = (now = Date.now()) => new Date(now + 2 * 86_400_000).toISOString().slice(0, 10);
+
+/** The question asks for the most recent items ("ultime notizie", "latest news", "最新消息"). */
+export function recencyIntent(query: string): boolean {
+  return RECENCY_RE.test(query.normalize("NFC").toLowerCase());
 }
 
 /**
@@ -56,6 +138,7 @@ export async function retrieve(
   if (p.sourceIds.length === 0 || p.access.length === 0) return [];
   const limit = p.limit ?? 6;
   const { embeddings, reranker } = models;
+  const minSimilarity = models.minSimilarity ?? 0;
   const tokens = queryTokens(p.query);
   const tsq = toTsQuery(tokens);
 
@@ -74,23 +157,54 @@ export async function retrieve(
     try {
       const [vec] = await embeddings.embed([p.query], AbortSignal.timeout(10_000));
       if (!vec?.length) return [];
-      const dim = vec.length;
+      const support = await vectorSupport(sql, log);
+      if (!support.version) return [];
+      const vs = models.vectorSearch ?? DEFAULT_VECTOR_SEARCH;
       const literal = `[${vec.join(",")}]`;
-      return await sql<Candidate[]>`
-        SELECT c.id, c.document_id, d.title, d.url, c.heading, c.content, d.published_at, d.modified_at, EXISTS (SELECT 1 FROM verified_answers va WHERE va.document_id = d.id) AS verified
-        FROM chunks c JOIN documents d ON d.id = c.document_id
-        WHERE c.tenant_id = ${p.tenantId} AND c.source_id = ANY(${p.sourceIds})
-          AND c.access && ${p.access}
-          AND c.embedding_dim = ${dim} AND c.embedding_model = ${embeddings.model}
-        ORDER BY c.embedding::vector(${sql.unsafe(String(dim))}) <=> ${literal}::vector(${sql.unsafe(String(dim))})
-        LIMIT ${PER_SOURCE_LIMIT}`;
+      return (await sql.begin(async (tx) => {
+        // Inlined so the planner can match the partial index of this dimension.
+        const dim = tx.unsafe(String(vec.length));
+        // The HNSW index is filtered by tenant, source and access after the search: look further.
+        await tx`SELECT set_config('hnsw.ef_search', ${String(vs.efSearch)}, true)`;
+        if (support.iterativeScan && vs.iterativeScan !== "off") await tx`SELECT set_config('hnsw.iterative_scan', ${vs.iterativeScan}, true)`;
+        // relaxed_order may return rows slightly out of order: sort the materialized result again.
+        return tx<Candidate[]>`
+          WITH nearest AS MATERIALIZED (
+            SELECT c.id, c.document_id, d.title, d.url, c.heading, c.content, d.published_at, d.modified_at,
+              EXISTS (SELECT 1 FROM verified_answers va WHERE va.document_id = d.id) AS verified,
+              c.embedding::vector(${dim}) <=> ${literal}::vector(${dim}) AS distance
+            FROM chunks c JOIN documents d ON d.id = c.document_id
+            WHERE c.tenant_id = ${p.tenantId} AND c.source_id = ANY(${p.sourceIds})
+              AND c.access && ${p.access}
+              AND c.embedding_dim = ${dim} AND c.embedding_model = ${embeddings.model}
+              AND (${minSimilarity}::float8 = 0 OR (c.embedding::vector(${dim}) <=> ${literal}::vector(${dim})) <= 1 - ${minSimilarity}::float8)
+            ORDER BY c.embedding::vector(${dim}) <=> ${literal}::vector(${dim})
+            LIMIT ${PER_SOURCE_LIMIT})
+          SELECT id, document_id, title, url, heading, content, published_at, modified_at, verified FROM nearest ORDER BY distance`;
+      })) as Candidate[];
     } catch (err) {
       log.warn({ err: (err as Error).message }, "vector search failed; using keyword results only");
       return [];
     }
   })();
 
-  const [keyword, vector] = await Promise.all([keywordP, vectorP]);
+  // "The latest news": neither search knows which items are newest, so the newest published ones join in.
+  const recentP: Promise<Candidate[]> = recencyIntent(p.query)
+    ? sql<Candidate[]>`
+        SELECT c.id, d.id AS document_id, d.title, d.url, c.heading, c.content, d.published_at, d.modified_at, EXISTS (SELECT 1 FROM verified_answers va WHERE va.document_id = d.id) AS verified
+        FROM documents d
+        CROSS JOIN LATERAL (
+          SELECT c.id, c.heading, c.content FROM chunks c WHERE c.document_id = d.id AND c.access && ${p.access} ORDER BY c.ord LIMIT 1) c
+        WHERE d.tenant_id = ${p.tenantId} AND d.source_id = ANY(${p.sourceIds})
+          AND d.published_at IS NOT NULL AND d.published_at < ${recentBefore()}
+        ORDER BY d.published_at DESC
+        LIMIT ${RECENT_DOCUMENTS}`.catch((err: unknown) => {
+        log.warn({ err: (err as Error).message }, "recent documents search failed");
+        return [] as Candidate[];
+      })
+    : Promise.resolve([]);
+
+  const [keyword, vector, recent] = await Promise.all([keywordP, vectorP, recentP]);
 
   const queryTokenSet = new Set(tokens);
   const scores = new Map<string, { c: Candidate; score: number }>();
@@ -102,7 +216,8 @@ export async function retrieve(
     });
   add(vector, () => true);
   add(keyword, (c) => {
-    if (vector.length) return true;
+    // With a similarity threshold, keyword hits must cover the question too, so an off-topic question finds nothing.
+    if (vector.length && !minSimilarity) return true;
     // Without vectors, drop weak keyword matches (e.g. a single common word).
     if (queryTokenSet.size === 0) return false;
     const chunkTokens = new Set(searchTokens(`${c.title} ${c.heading ?? ""} ${c.content}`));
@@ -113,6 +228,8 @@ export async function retrieve(
 
   let ranked = [...scores.values()].sort((a, b) => b.score - a.score).map((x) => x.c);
   if (reranker && ranked.length > 1) ranked = await rerankCandidates(reranker, log, p.query, ranked);
+  // The newest documents take every other slot: matching the words, older items would crowd them out.
+  if (recent.length) ranked = alternate(ranked, recent);
   // A verified answer can be longer than one chunk: its passages carry the whole question and answer,
   // so the model gets it whole and pages copying any part of it are found as copies below.
   const verifiedIds = [...new Set(ranked.filter((c) => c.verified).map((c) => c.document_id))];
@@ -322,6 +439,21 @@ function onlyLabelsAdded(have: Pick<Candidate, "title" | "content">, next: Pick<
     if (++run > CARD_EXTRA_RUN) return false;
   }
   return run === 0;
+}
+
+/** `a` and `b` taken in turn (from `a` first), each candidate once. */
+export function alternate<T extends { id: string }>(a: T[], b: T[]): T[] {
+  const out: T[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    for (const c of [a[i], b[i]]) {
+      if (c && !seen.has(c.id)) {
+        seen.add(c.id);
+        out.push(c);
+      }
+    }
+  }
+  return out;
 }
 
 /** Reorder the best fused candidates with the reranker; on any failure keep the fused order. */

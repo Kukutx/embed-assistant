@@ -13,6 +13,7 @@ import type { Context, Hono } from "hono";
 import { AdminConversation, AgentDraft, AgentReplyRequest, AssignRequest, ErrorCode, Message, ReleaseRequest } from "@embed-assistant/protocol";
 import { adminGetConversation, getAssistant, insertMessage, toAdminConversation, toConversation, toMessage, type ConversationRow } from "../../db/store.js";
 import { draftReply, DraftUnavailable } from "../../runs/draft.js";
+import { preferredLanguage } from "../../i18n/messages.js";
 import { ApiError, notFound } from "../../lib/errors.js";
 import { param, route } from "../define.js";
 import type { AppEnv, Services } from "../env.js";
@@ -112,7 +113,8 @@ export function inboxRoutes(app: Hono<AppEnv>, s: Services): void {
       const assistant = await getAssistant(sql, conv.tenant_id, conv.assistant_id);
       if (!assistant) throw notFound("assistant");
       try {
-        return c.json(await draftReply({ sql, models: s.models, log: s.log }, { conversation: conv, assistant, signal: c.req.raw.signal }));
+        const operatorLocale = preferredLanguage(c.req.header("accept-language"));
+        return c.json(await draftReply({ sql, models: s.models, log: s.log }, { conversation: conv, assistant, signal: c.req.raw.signal, operatorLocale }));
       } catch (err) {
         if (err instanceof DraftUnavailable) throw new ApiError(err.modelFailed ? ErrorCode.ModelUnavailable : ErrorCode.Conflict, err.message);
         throw err;

@@ -21,6 +21,8 @@ import {
   Run,
   ToolResultRequest,
   isTerminalEvent,
+  type PageContext,
+  type RunEvent,
 } from "@embed-assistant/protocol";
 import {
   createConversation,
@@ -41,14 +43,18 @@ import {
 } from "../../db/store.js";
 import { ApiError, badRequest, notFound } from "../../lib/errors.js";
 import { newId } from "../../lib/ids.js";
-import { redactPii } from "../../lib/pii.js";
+import { metrics } from "../../lib/metrics.js";
+import { pageUrlOnly, redactPii } from "../../lib/pii.js";
 import { tokensUsedToday } from "../../lib/rateLimit.js";
+import { lostRunMessage, type RefusedRun } from "../../runs/executor.js";
+import { RunEventInbox } from "../../runs/events.js";
 import { requestHandoff } from "../../runs/handoff.js";
 import {
   claimAttachments,
   cleanName,
   readFileText,
   createAttachment,
+  StorageFullError,
   deleteUnsentAttachment,
   getAttachmentData,
   attachmentResponse,
@@ -74,11 +80,32 @@ const UploadQuery = z.object({ name: z.string().max(500).optional() });
 const SSE_KEEPALIVE_MS = 15_000;
 const SSE_POLL_MS = 2_000;
 const SSE_MAX_MS = 5 * 60_000;
+/** A run that ended this long ago without a final event lost its executor: the stream ends it itself. */
+const RUN_ENDED_MS = 10_000;
 
 const owner = (c: Context<AppEnv>): Owner => {
   const s = c.get("session");
   return { tenantId: s.tenantId, widgetId: s.widgetId, subjectId: s.subjectId };
 };
+
+/** The page context as stored and sent to the model: the page address without query string or fragment. */
+export function cleanContext(ctx: PageContext | undefined): PageContext | undefined {
+  if (!ctx?.url) return ctx;
+  const { url, ...rest } = ctx;
+  const clean = pageUrlOnly(url);
+  return clean ? { ...rest, url: clean } : rest;
+}
+
+/**
+ * Why a new run was refused: 503 while the server restarts, else 429 `busy` (the server is at
+ * capacity, not the visitor's fault: they may have sent a single message).
+ */
+function refusedRun(reason: RefusedRun): ApiError {
+  metrics.rejected.inc({ reason: `run_${reason}` });
+  if (reason === "draining") return new ApiError(ErrorCode.ModelUnavailable, "the server is restarting; try again in a moment", undefined, 2);
+  if (reason === "ip") return new ApiError(ErrorCode.Busy, "too many answers in progress from this network; try again shortly", undefined, 10);
+  return new ApiError(ErrorCode.Busy, "the assistant is busy; try again shortly", undefined, 10);
+}
 
 const toRun = (r: Pick<RunRow, "id" | "conversation_id" | "status" | "created_at">): Run => ({
   id: r.id,
@@ -89,6 +116,64 @@ const toRun = (r: Pick<RunRow, "id" | "conversation_id" | "status" | "created_at
 
 export function chatRoutes(app: Hono<AppEnv>, s: Services): void {
   const { sql } = s;
+
+  /** Open event streams per visitor and per client IP in this process (each one polls the database). */
+  const openStreams = new Map<string, number>();
+  function openStream(c: Context<AppEnv>): () => void {
+    const sess = c.get("session");
+    const keys: [string, number][] = [
+      [`sub:${sess.widgetId}:${sess.subjectId}`, s.cfg.MAX_STREAMS_PER_SUBJECT],
+      [`ip:${c.get("clientIp")}`, s.cfg.MAX_STREAMS_PER_IP],
+    ];
+    if (keys.some(([k, max]) => (openStreams.get(k) ?? 0) >= max)) {
+      metrics.rejected.inc({ reason: "streams" });
+      throw new ApiError(ErrorCode.RateLimited, "too many open event streams; close another tab or try again shortly", undefined, 5);
+    }
+    for (const [k] of keys) openStreams.set(k, (openStreams.get(k) ?? 0) + 1);
+    let closed = false;
+    return () => {
+      if (closed) return;
+      closed = true;
+      for (const [k] of keys) {
+        const n = (openStreams.get(k) ?? 1) - 1;
+        if (n > 0) openStreams.set(k, n);
+        else openStreams.delete(k);
+      }
+    };
+  }
+
+  function storageFull(tenantId: string): ApiError {
+    metrics.rejected.inc({ reason: "upload_storage" });
+    s.log.warn({ tenantId }, "attachment storage quota reached (UPLOAD_STORAGE_PER_TENANT)");
+    return new ApiError(ErrorCode.RateLimited, "attachment storage for this site is full; try again later", undefined, 3600);
+  }
+
+  /**
+   * The tenant's attachment storage, when capped (UPLOAD_STORAGE_PER_TENANT; 0 = no cap). An early
+   * check that saves reading a file; createAttachment checks again under a lock when it stores.
+   */
+  async function storageQuota(tenantId: string, bytes: number): Promise<void> {
+    const cap = s.cfg.UPLOAD_STORAGE_PER_TENANT;
+    if (!cap) return;
+    const [row] = await sql<{ used: string }[]>`SELECT coalesce(sum(size), 0)::bigint AS used FROM attachments WHERE tenant_id = ${tenantId}`;
+    if (Number(row?.used ?? 0) + bytes > cap) throw storageFull(tenantId);
+  }
+
+  /** Stores an upload; the tenant's storage cap is checked again in the same transaction. */
+  async function storeAttachment(input: Parameters<typeof createAttachment>[1]) {
+    try {
+      return await createAttachment(sql, input, s.cfg.UPLOAD_STORAGE_PER_TENANT);
+    } catch (err) {
+      if (err instanceof StorageFullError) throw storageFull(input.tenantId);
+      throw err;
+    }
+  }
+
+  /** A visitor's bytes per day, counted once the upload passed every other check. */
+  async function dailyUploadBytes(c: Context<AppEnv>, bytes: number): Promise<void> {
+    const sess = c.get("session");
+    await s.limiter.consume(`attbytes:sub:${sess.widgetId}:${sess.subjectId}`, bytes, s.cfg.UPLOAD_BYTES_PER_DAY_SUBJECT, 86_400, "daily upload limit reached");
+  }
 
   async function ownedConversationOr404(c: Context<AppEnv>, id: string) {
     const conv = await getOwnedConversation(sql, owner(c), id);
@@ -179,10 +264,12 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services): void {
       response: { status: 204, description: "Deleted" },
     },
     async (c) => {
-      const id = param(c, "id");
-      const active = await sql<{ id: string }[]>`SELECT id FROM runs WHERE conversation_id = ${id} AND status IN ('queued', 'running')`;
+      // Ownership first: someone else's conversation id must not even stop its answer.
+      const conv = await ownedConversationOr404(c, param(c, "id"));
+      const active = await sql<{ id: string }[]>`
+        SELECT id FROM runs WHERE tenant_id = ${conv.tenant_id} AND conversation_id = ${conv.id} AND status IN ('queued', 'running')`;
       for (const r of active) s.executor.cancelLocal(r.id);
-      if (!(await deleteOwnedConversation(sql, owner(c), id))) throw notFound("conversation");
+      if (!(await deleteOwnedConversation(sql, owner(c), conv.id))) throw notFound("conversation");
       return c.body(null, 204);
     },
   );
@@ -242,6 +329,7 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services): void {
       const assistant = await getAssistant(sql, conv.tenant_id, conv.assistant_id);
       if (!assistant || widget.features.attachments !== true) throw badRequest("attachments are not enabled for this assistant");
       await s.limiter.hit(`att:sub:${sess.widgetId}:${sess.subjectId}`, 30, 3600);
+      await s.limiter.hit(`att:ip:${c.get("clientIp")}`, s.cfg.UPLOADS_PER_HOUR_IP, 3600);
       const data = new Uint8Array(await c.req.arrayBuffer());
       if (!data.byteLength) throw badRequest("empty body: send the file bytes as the request body");
       const name = cleanName(query.name);
@@ -249,14 +337,19 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services): void {
       if (image) {
         if (!imagesOn(widget, assistant.model_alias)) throw badRequest("this assistant cannot read images");
         if (data.byteLength > ATTACHMENT_MAX_BYTES) throw badRequest("image larger than 3.75 MiB");
-        const att = await createAttachment(sql, { tenantId: conv.tenant_id, conversationId: conv.id, mediaType: image, name, data });
+        await storageQuota(conv.tenant_id, data.byteLength);
+        await dailyUploadBytes(c, data.byteLength);
+        const att = await storeAttachment({ tenantId: conv.tenant_id, conversationId: conv.id, mediaType: image, name, data });
         return c.json(att, 201);
       }
       if (!filesOn(widget, assistant.model_alias)) throw badRequest("this assistant cannot read files: attach an image (PNG, JPEG, GIF or WebP)");
       if (data.byteLength > ATTACHMENT_FILE_MAX_BYTES) throw badRequest("file larger than 10 MiB");
+      await storageQuota(conv.tenant_id, data.byteLength);
       // A visitor who leaves (closes the page, cancels the upload) frees their place in the reading queue.
       const file = await readFileText(data, { name, contentType: c.req.header("content-type") ?? "", signal: c.req.raw.signal });
-      const att = await createAttachment(sql, { tenantId: conv.tenant_id, conversationId: conv.id, mediaType: file.mediaType, name: name ?? "file", data, text: file.text, truncated: file.truncated });
+      // Only a file that could be read counts towards the visitor's daily bytes.
+      await dailyUploadBytes(c, data.byteLength);
+      const att = await storeAttachment({ tenantId: conv.tenant_id, conversationId: conv.id, mediaType: file.mediaType, name: name ?? "file", data, text: file.text, truncated: file.truncated });
       return c.json(att, 201);
     },
   );
@@ -322,73 +415,90 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services): void {
       if (conv.mode === "human") {
         throw new ApiError(ErrorCode.Conflict, "a person is handling this conversation; send messages with POST /v1/conversations/{id}/messages", { mode: "human" });
       }
+      if (!s.executor.accepting) throw refusedRun("draining");
 
       await s.limiter.hit(`run:sub:${sess.widgetId}:${sess.subjectId}`, s.cfg.RATE_LIMIT_RUNS_PER_MINUTE, 60);
       await s.limiter.hit(`run:ip:${c.get("clientIp")}`, s.cfg.RATE_LIMIT_RUNS_PER_HOUR_IP, 3600);
-      await enforceBudget(widget.tenant_id, widget.id, widget.daily_token_budget);
+      // Past the daily token budget, answers come from the extractive mode, which uses no tokens.
+      const extractiveOnly = await budgetUsedUp(widget.tenant_id, widget.id, widget.daily_token_budget);
 
       const assistant = await getAssistant(sql, widget.tenant_id, widget.assistant_id);
       if (!assistant) throw notFound("assistant");
       if (body.attachmentIds?.length && widget.features.attachments !== true) {
         throw badRequest("attachments are not enabled for this assistant");
       }
+      const context = cleanContext(body.context);
 
-      const created = await sql.begin(async (tx) => {
-        // Serialise run creation per conversation (one active run at a time).
-        await tx`SELECT pg_advisory_xact_lock(hashtextextended(${conv.id}, 0))`;
-        if (body.idempotencyKey) {
-          const again = await tx<RunRow[]>`SELECT * FROM runs WHERE conversation_id = ${conv.id} AND idempotency_key = ${body.idempotencyKey}`;
-          if (again[0]) return { replay: again[0] };
-        }
-        const [mode] = await tx<{ mode: string }[]>`SELECT mode FROM conversations WHERE id = ${conv.id}`;
-        if (mode?.mode === "human") throw new ApiError(ErrorCode.Conflict, "a person is handling this conversation", { mode: "human" });
-        const active = await tx`
-          SELECT 1 FROM runs WHERE conversation_id = ${conv.id} AND status IN ('queued', 'running') LIMIT 1`;
-        if (active.length) {
-          throw new ApiError(ErrorCode.Conflict, "an answer is already being generated in this conversation");
-        }
-        const userMessage = await insertMessage(tx, {
-          tenantId: conv.tenant_id,
-          conversationId: conv.id,
-          role: "user",
-          content: assistant.redact_pii ? redactPii(body.content) : body.content,
-          status: "complete",
-        });
-        if (body.attachmentIds?.length) {
-          userMessage.attachments = await claimAttachments(tx, { tenantId: conv.tenant_id, conversationId: conv.id, messageId: userMessage.id, ids: body.attachmentIds });
-          // The model may have changed since the upload: never send images it cannot see.
-          if (userMessage.attachments.some((a) => a.mediaType.startsWith("image/")) && !imagesOn(widget, assistant.model_alias)) {
-            throw badRequest("this assistant cannot read images");
+      const ticket = s.executor.reserve(c.get("clientIp"));
+      if (typeof ticket === "string") throw refusedRun(ticket);
+      const created = await sql
+        .begin(async (tx) => {
+          // Serialise run creation per conversation (one active run at a time).
+          await tx`SELECT pg_advisory_xact_lock(hashtextextended(${conv.id}, 0))`;
+          if (body.idempotencyKey) {
+            const again = await tx<RunRow[]>`SELECT * FROM runs WHERE conversation_id = ${conv.id} AND idempotency_key = ${body.idempotencyKey}`;
+            if (again[0]) return { replay: again[0] };
           }
-        }
-        const runRows = await tx<RunRow[]>`
-          INSERT INTO runs (id, tenant_id, conversation_id, widget_id, user_message_id, status, model_alias,
-                            assistant_version, idempotency_key, context)
-          VALUES (${newId("run")}, ${conv.tenant_id}, ${conv.id}, ${widget.id}, ${userMessage.id}, 'queued',
-                  ${assistant.model_alias}, ${assistant.version}, ${body.idempotencyKey ?? null},
-                  ${body.context ? tx.json(body.context as never) : null})
-          RETURNING *`;
-        await touchConversation(tx, conv.tenant_id, conv.id, titleFrom(userMessage.content));
-        return { run: runRows[0]!, userMessage };
-      });
+          const [mode] = await tx<{ mode: string }[]>`SELECT mode FROM conversations WHERE id = ${conv.id}`;
+          if (mode?.mode === "human") throw new ApiError(ErrorCode.Conflict, "a person is handling this conversation", { mode: "human" });
+          const active = await tx`
+            SELECT 1 FROM runs WHERE conversation_id = ${conv.id} AND status IN ('queued', 'running') LIMIT 1`;
+          if (active.length) {
+            throw new ApiError(ErrorCode.Conflict, "an answer is already being generated in this conversation");
+          }
+          const userMessage = await insertMessage(tx, {
+            tenantId: conv.tenant_id,
+            conversationId: conv.id,
+            role: "user",
+            content: assistant.redact_pii ? redactPii(body.content) : body.content,
+            status: "complete",
+          });
+          if (body.attachmentIds?.length) {
+            userMessage.attachments = await claimAttachments(tx, { tenantId: conv.tenant_id, conversationId: conv.id, messageId: userMessage.id, ids: body.attachmentIds });
+            // The model may have changed since the upload: never send images it cannot see.
+            if (userMessage.attachments.some((a) => a.mediaType.startsWith("image/")) && !imagesOn(widget, assistant.model_alias)) {
+              throw badRequest("this assistant cannot read images");
+            }
+          }
+          const runRows = await tx<RunRow[]>`
+            INSERT INTO runs (id, tenant_id, conversation_id, widget_id, user_message_id, status, model_alias,
+                              assistant_version, idempotency_key, context)
+            VALUES (${newId("run")}, ${conv.tenant_id}, ${conv.id}, ${widget.id}, ${userMessage.id}, 'queued',
+                    ${assistant.model_alias}, ${assistant.version}, ${body.idempotencyKey ?? null},
+                    ${context ? tx.json(context as never) : null})
+            RETURNING *`;
+          await touchConversation(tx, conv.tenant_id, conv.id, titleFrom(userMessage.content));
+          return { run: runRows[0]!, userMessage };
+        })
+        .catch((err: unknown) => {
+          ticket.release();
+          throw err;
+        });
 
       if ("replay" in created) {
+        ticket.release();
         const replay = await runResponse(created.replay!);
         return c.json(replay, 202);
       }
 
-      s.executor.start({
-        runId: created.run.id,
-        tenantId: conv.tenant_id,
-        widgetId: widget.id,
-        conversationId: conv.id,
-        userMessage: created.userMessage,
-        assistant,
-        access: sess.access,
-        subject: { id: sess.subjectId, kind: sess.subjectKind, name: sess.subjectName, email: sess.subjectEmail ?? null },
-        context: body.context,
-        clientTools: body.clientTools,
-      });
+      s.executor.start(
+        {
+          runId: created.run.id,
+          tenantId: conv.tenant_id,
+          widgetId: widget.id,
+          conversationId: conv.id,
+          userMessage: created.userMessage,
+          assistant,
+          access: sess.access,
+          subject: { id: sess.subjectId, kind: sess.subjectKind, name: sess.subjectName, email: sess.subjectEmail ?? null },
+          context,
+          clientTools: body.clientTools,
+          locale: sess.locale ?? widget.default_locale,
+          extractiveOnly,
+          requestId: c.get("requestId"),
+        },
+        ticket,
+      );
       const res: CreateRunResponse = { run: toRun(created.run), userMessage: toMessage(created.userMessage) };
       return c.json(res, 202);
     },
@@ -404,24 +514,27 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services): void {
     return { run: toRun(run), userMessage: toMessage(msg) };
   }
 
-  async function enforceBudget(tenantId: string, widgetId: string, widgetBudget: number | null): Promise<void> {
+  /** Widgets already reported today as answering in the extractive mode (UTC day), so the warning is logged once a day. */
+  const budgetWarned = new Map<string, string>();
+
+  /** Whether the widget used up its daily token budget (then the run answers in extractive mode). */
+  async function budgetUsedUp(tenantId: string, widgetId: string, widgetBudget: number | null): Promise<boolean> {
     let budget = widgetBudget;
     if (budget === null) {
       const t = await sql<{ daily_token_budget: number | null }[]>`SELECT daily_token_budget FROM tenants WHERE id = ${tenantId}`;
       budget = t[0]?.daily_token_budget ?? s.cfg.DEFAULT_DAILY_TOKEN_BUDGET;
     }
-    if (!budget) return;
+    if (!budget) return false;
     const used = await tokensUsedToday(sql, tenantId, widgetId);
-    if (used >= budget) {
-      const now = new Date();
-      const tomorrow = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
-      throw new ApiError(
-        ErrorCode.BudgetExceeded,
-        "this assistant has reached its daily usage limit, please try again later",
-        undefined,
-        Math.ceil((tomorrow - now.getTime()) / 1000),
-      );
+    if (used < budget) return false;
+    metrics.budgetFallbacks.inc();
+    const day = new Date().toISOString().slice(0, 10);
+    if (budgetWarned.get(widgetId) !== day) {
+      for (const [w, d] of budgetWarned) if (d !== day) budgetWarned.delete(w);
+      budgetWarned.set(widgetId, day);
+      s.log.warn({ tenantId, widgetId, used, budget }, "daily token budget used up; answering in extractive mode until the next UTC day");
     }
+    return true;
   }
 
   route(
@@ -477,16 +590,18 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services): void {
     async (c, { query }) => {
       const run = await ownedRunOr404(c, param(c, "id"));
       const header = Number.parseInt(c.req.header("last-event-id") ?? "", 10);
-      let last = Number.isFinite(header) && header >= 0 ? header : (query.after ?? 0);
+      const after = Number.isFinite(header) && header >= 0 ? header : (query.after ?? 0);
+      const close = openStream(c);
       c.header("Cache-Control", "no-store");
       c.header("X-Accel-Buffering", "no");
 
       return streamSSE(c, async (stream) => {
+        // Events arrive with their content (from this instance or in the notification); the
+        // table is read to catch up at the start, after a gap or for an event too large to deliver.
+        const inbox = new RunEventInbox(after);
         let wake: (() => void) | null = null;
-        // `dirty` closes the gap between reading events and starting to wait (no lost wake-ups).
-        let dirty = false;
-        const unsubscribe = s.bus.onAnnounce(run.id, () => {
-          dirty = true;
+        const unsubscribe = s.bus.subscribe(run.id, (a) => {
+          inbox.add(a);
           wake?.();
         });
         let closed = false;
@@ -496,37 +611,71 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services): void {
         });
         const started = Date.now();
         let lastWrite = Date.now();
+        /** Write events in order; true after the final one. */
+        const write = async (events: RunEvent[]): Promise<boolean> => {
+          for (const e of events) {
+            await stream.writeSSE({ id: String(e.seq), event: e.type, data: JSON.stringify(e) });
+            inbox.sent(e.seq);
+            lastWrite = Date.now();
+            if (isTerminalEvent(e.type)) return true;
+          }
+          return false;
+        };
         try {
+          // A new stream or a resume (Last-Event-ID) starts from the table.
+          inbox.add({ runId: run.id, seq: null, event: null });
           while (!closed && Date.now() - started < SSE_MAX_MS) {
-            dirty = false;
-            const events = await s.bus.since(run.id, last);
-            for (const e of events) {
-              await stream.writeSSE({ id: String(e.seq), event: e.type, data: JSON.stringify(e) });
-              last = e.seq;
-              lastWrite = Date.now();
-              if (isTerminalEvent(e.type)) return;
+            if (await write(inbox.take())) return;
+            if (inbox.needsRead) {
+              if (await write(await s.bus.since(run.id, inbox.reading()))) return;
+              continue;
             }
             if (Date.now() - lastWrite >= SSE_KEEPALIVE_MS) {
               await stream.write(": keepalive\n\n");
               lastWrite = Date.now();
             }
-            // Wait for an announcement, with a poll fallback in case a NOTIFY was missed.
-            if (dirty) continue;
-            await new Promise<void>((resolve) => {
-              const t = setTimeout(resolve, SSE_POLL_MS);
+            const woke = await new Promise<boolean>((resolve) => {
+              const t = setTimeout(() => resolve(false), SSE_POLL_MS);
               wake = () => {
                 clearTimeout(t);
-                resolve();
+                resolve(true);
               };
             });
             wake = null;
+            if (woke || closed) continue;
+            // Nothing for a while: a notification may have been lost, or the run's executor stopped
+            // after the run ended but before its final event, which the widget would wait for forever.
+            const state = await s.bus.lastEvent(run.id, RUN_ENDED_MS);
+            if (!state) return;
+            if (state.seq > inbox.last) inbox.add({ runId: run.id, seq: state.seq, event: null });
+            // Resumed after the final event: nothing more will come.
+            else if (state.final) return;
+            else if (state.abandoned) {
+              await write([await endedWithoutFinalEvent(run.id, inbox.last + 1, state.status)]);
+              return;
+            }
           }
         } finally {
           unsubscribe();
+          close();
         }
       });
     },
   );
+
+  /** The final event of a run that ended without one (its executor stopped first); sent, not stored. */
+  async function endedWithoutFinalEvent(runId: string, seq: number, status: string): Promise<RunEvent> {
+    const ts = new Date().toISOString();
+    if (status === "cancelled") return { seq, runId, type: "run.cancelled", data: {}, ts } as RunEvent;
+    // The answer was stored as complete before its final event was lost: it did complete.
+    if (status === "completed") return { seq, runId, type: "run.completed", data: { usage: null }, ts } as RunEvent;
+    const [r] = await sql<{ question: string | null; locale: string | null; default_locale: string | null }[]>`
+      SELECT (SELECT content FROM messages WHERE id = r.user_message_id) AS question, r.context->>'locale' AS locale,
+        (SELECT default_locale FROM widgets WHERE id = r.widget_id) AS default_locale
+      FROM runs r WHERE r.id = ${runId}`;
+    s.log.warn({ runId, status }, "run ended without a final event; the stream ends it as executor_lost");
+    return { seq, runId, type: "run.failed", data: { code: "executor_lost", message: lostRunMessage(r?.question ?? null, r?.locale, r?.default_locale) }, ts } as RunEvent;
+  }
 
   route(
     app,
@@ -620,6 +769,7 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services): void {
           reason: body.reason ? (assistant.redact_pii ? redactPii(body.reason) : body.reason) : null,
           trigger: "visitor",
           subject: { id: sess.subjectId, kind: sess.subjectKind, name: sess.subjectName, email: sess.subjectEmail ?? null },
+          locales: [sess.locale, widget.default_locale],
         },
       );
       return c.json(result);
@@ -688,6 +838,7 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services): void {
       const conv = await ownedConversationOr404(c, param(c, "id"));
       const header = Number.parseInt(c.req.header("last-event-id") ?? "", 10);
       let last = Number.isFinite(header) && header >= 0 ? header : (query.after ?? (await s.bus.lastConversationEventId(conv.id)));
+      const close = openStream(c);
       c.header("Cache-Control", "no-store");
       c.header("X-Accel-Buffering", "no");
       return streamSSE(c, async (stream) => {
@@ -730,6 +881,7 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services): void {
           }
         } finally {
           unsubscribe();
+          close();
         }
       });
     },

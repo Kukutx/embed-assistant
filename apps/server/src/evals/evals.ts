@@ -21,11 +21,10 @@ import { iso, isoOrNull } from "../lib/time.js";
 import type { ModelRegistry } from "../models/registry.js";
 import { getVersion, rowAtVersion } from "../assistants/versions.js";
 import { auxAlias } from "../runs/assist.js";
-import { answerOnce, type AnswerResult } from "../runs/answer.js";
+import { answerOnce, type AnswerInput, type AnswerResult } from "../runs/answer.js";
+import { evalLimits } from "../config.js";
 
 export const MAX_CASES_PER_SUITE = 500;
-const CONCURRENCY = 4;
-const CASE_TIMEOUT_MS = 90_000;
 /** A judged answer passes at 4 of 5. */
 const JUDGE_PASS = 0.75;
 const LEXICAL_PASS = 0.6;
@@ -430,6 +429,16 @@ export interface EvalDeps {
   sql: Sql;
   models: ModelRegistry;
   log: Logger;
+  /** Cases answered at once and the time limit of one (EVAL_CONCURRENCY, EVAL_CASE_TIMEOUT_MS by default). */
+  limits?: { concurrency?: number; caseTimeoutMs?: number };
+}
+
+/** The message stored for a case that ran out of time. */
+export function timeoutError(ms: number, partial: string): string {
+  const s = Math.round(ms / 1000);
+  return partial.trim()
+    ? `timed out after ${s} s (EVAL_CASE_TIMEOUT_MS) while answering; the answer so far is kept`
+    : `timed out after ${s} s (EVAL_CASE_TIMEOUT_MS) before the model answered; a slow model may need a higher limit or a lower EVAL_CONCURRENCY`;
 }
 
 export async function runEvalJob(deps: EvalDeps, job: JobRow): Promise<void> {
@@ -452,6 +461,9 @@ export async function runEvalJob(deps: EvalDeps, job: JobRow): Promise<void> {
         AND id NOT IN (SELECT case_id FROM eval_results WHERE run_id = ${runId})
       ORDER BY created_at, id`;
     const models = deps.models.forTenant(run.tenant_id);
+    const env = evalLimits();
+    const concurrency = deps.limits?.concurrency ?? env.EVAL_CONCURRENCY;
+    const caseTimeoutMs = deps.limits?.caseTimeoutMs ?? env.EVAL_CASE_TIMEOUT_MS;
     const judgeAlias = models.hasAlias("judge") ? "judge" : auxAlias(models, assistant.model_alias);
     let next = 0;
     let stopped = false;
@@ -470,11 +482,22 @@ export async function runEvalJob(deps: EvalDeps, job: JobRow): Promise<void> {
         const started = Date.now();
         let r: AnswerResult | null = null;
         let error: string | null = null;
-        const signal = AbortSignal.timeout(CASE_TIMEOUT_MS);
+        /** Text streamed so far, kept when the case runs out of time (when answerOnce reports it). */
+        let partial = "";
+        const signal = AbortSignal.timeout(caseTimeoutMs);
+        const input: AnswerInput & { onText?: (piece: string) => void } = {
+          tenantId: run.tenant_id,
+          assistant,
+          question: c.question,
+          access: c.access,
+          history: c.history ?? [],
+          signal,
+          onText: (piece) => (partial += piece),
+        };
         try {
-          r = await answerOnce(deps, { tenantId: run.tenant_id, assistant, question: c.question, access: c.access, history: c.history ?? [], signal });
+          r = await answerOnce(deps, input);
         } catch (err) {
-          error = signal.aborted ? "timed out" : ((err as Error).message ?? String(err)).slice(0, 500);
+          error = signal.aborted ? timeoutError(caseTimeoutMs, partial) : ((err as Error).message ?? String(err)).slice(0, 500);
         }
         const checks = r ? deterministicChecks(c, r) : [];
         if (r && c.expected_answer) {
@@ -493,14 +516,14 @@ export async function runEvalJob(deps: EvalDeps, job: JobRow): Promise<void> {
         await sql`
           INSERT INTO eval_results (run_id, case_id, question, answer, citations, outcome, guardrail, passed, score, checks,
                                     latency_ms, input_tokens, output_tokens, error)
-          VALUES (${runId}, ${c.id}, ${c.question}, ${r?.answer ?? ""}, ${sql.json(citations)}, ${r ? outcomeOf(r) : "answer"},
+          VALUES (${runId}, ${c.id}, ${c.question}, ${r?.answer ?? partial.trim()}, ${sql.json(citations)}, ${r ? outcomeOf(r) : "answer"},
                   ${r?.guardrail?.kind ?? null}, ${passed}, ${score}, ${sql.json(checks as never)}, ${Date.now() - started},
                   ${r?.usage.inputTokens ?? 0}, ${r?.usage.outputTokens ?? 0}, ${error})
           ON CONFLICT DO NOTHING`;
         await beat();
       }
     };
-    await Promise.all(Array.from({ length: Math.min(CONCURRENCY, cases.length) }, worker));
+    await Promise.all(Array.from({ length: Math.min(concurrency, cases.length) }, worker));
     await sql`UPDATE eval_runs SET status = 'completed', finished_at = now() WHERE id = ${runId} AND status = 'running'`;
   } catch (err) {
     log.warn({ run: runId, err: (err as Error).message }, "evaluation failed");

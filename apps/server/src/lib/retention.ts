@@ -41,3 +41,30 @@ export async function purgeExpired(sql: Sql, defaultDays: number): Promise<numbe
   await sql`DELETE FROM conversation_events WHERE created_at < now() - interval '7 days'`;
   return total;
 }
+
+const COMPACT_BATCH = 500;
+
+/**
+ * Delete the text deltas of runs that ended more than an hour ago: they only serve streams
+ * and resumes, and the message keeps the full text. Their count stays on the run (delta_count,
+ * for the run inspector); the run's other events stay with the conversation. Returns how many
+ * rows were deleted.
+ */
+export async function compactRunEvents(sql: Sql): Promise<number> {
+  let total = 0;
+  for (let i = 0; i < 20; i++) {
+    const rows = await sql<{ n: number }[]>`
+      WITH due AS (
+        SELECT id FROM runs WHERE delta_count IS NULL AND finished_at < now() - interval '1 hour'
+        ORDER BY finished_at LIMIT ${COMPACT_BATCH} FOR UPDATE SKIP LOCKED),
+      gone AS (
+        DELETE FROM run_events e USING due WHERE e.run_id = due.id AND e.type = 'message.delta' RETURNING e.run_id),
+      counted AS (
+        SELECT due.id, count(gone.run_id)::int AS n FROM due LEFT JOIN gone ON gone.run_id = due.id GROUP BY due.id)
+      UPDATE runs r SET delta_count = counted.n FROM counted WHERE r.id = counted.id
+      RETURNING counted.n`;
+    total += rows.reduce((sum, r) => sum + r.n, 0);
+    if (rows.length < COMPACT_BATCH) break;
+  }
+  return total;
+}

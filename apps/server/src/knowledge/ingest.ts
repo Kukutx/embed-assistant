@@ -10,8 +10,9 @@ import type { EmbeddingModel } from "../models/types.js";
 import { chunkText } from "./chunk.js";
 import { extractDocument, parseLlmsTxt, UnsupportedDocumentError } from "./extract.js";
 import { crawl, crawlScope, fetchRobots, inScope, normalizeUrl, robotsAllows } from "./crawl.js";
+import { API_READER_VERSION, bodyFieldsLabel, openHeaders, syncApi, type ApiPageRecord } from "./connectors/jsonApi.js";
 import { parseSitemap } from "./html.js";
-import { safeFetch } from "./safeFetch.js";
+import { conditionalHeaders, safeFetch } from "./safeFetch.js";
 import { toSearchText } from "./tokenize.js";
 
 export interface IngestDeps {
@@ -19,6 +20,10 @@ export interface IngestDeps {
   log: Logger;
   embeddings: EmbeddingModel | null;
   allowPrivate: boolean;
+  /** Decrypts the request headers of api sources. */
+  secretsKey?: Buffer;
+  /** Pause between the requests of an api source sync (ms). */
+  apiPageDelayMs?: number;
 }
 
 export interface DocumentPayload {
@@ -96,14 +101,19 @@ export async function upsertDocument(
       deps.log.warn({ err, doc: doc.externalId }, "embedding failed; storing chunks without vectors");
     }
   }
-  // The vector index is created once per dimension and process, on a connection of its own. A
-  // caller's transaction already holds one pool connection, so with `within` the caller creates it
-  // after commit (vectorDim): waiting here for a second connection could exhaust the pool.
+  // The vector index is built in the background, on a connection of its own. A caller's transaction
+  // already holds one pool connection, so with `within` the caller starts it after commit (vectorDim):
+  // taking a second connection here could exhaust the pool.
   const vectorDim = vectors?.[0]?.length ?? null;
-  if (!within) await ensureVectorIndex(deps.sql, vectorDim);
+  if (!within) await ensureVectorIndex(deps.sql, vectorDim, { log: deps.log });
 
   return inTx(async (tx) => {
     await fence?.(tx);
+    // The source's current access: it may have changed since the caller read the source.
+    // FOR SHARE makes a concurrent access change wait for this write, then update these chunks too.
+    const [current] = await tx<{ access: string[] }[]>`
+      SELECT access FROM knowledge_sources WHERE tenant_id = ${source.tenant_id} AND id = ${source.id} FOR SHARE`;
+    const access = current?.access ?? source.access;
     let id = existing[0]?.id;
     if (id) {
       await tx`UPDATE documents SET title = ${doc.title}, url = ${doc.url}, published_at = ${published}, modified_at = ${modified},
@@ -126,20 +136,61 @@ export async function upsertDocument(
         INSERT INTO chunks (id, tenant_id, source_id, document_id, ord, heading, content, search_text, access,
                             embedding, embedding_model, embedding_dim)
         VALUES (${newId("chk")}, ${source.tenant_id}, ${source.id}, ${docId}, ${i}, ${c.heading}, ${c.content},
-                ${toSearchText(`${doc.title} ${c.heading ?? ""} ${c.content}`)}, ${source.access},
+                ${toSearchText(`${doc.title} ${c.heading ?? ""} ${c.content}`)}, ${access},
                 ${vec ? `[${vec.join(",")}]` : null}::vector, ${vec ? deps.embeddings!.model : null}, ${vec ? vec.length : null})`;
     }
     return { id: docId, changed: true, hash, vectorDim };
   });
 }
 
-/** One partial HNSW index per embedding dimension (models can change without a migration). */
-export async function ensureVectorIndex(sql: Sql, dim: number | null | undefined): Promise<void> {
-  if (!dim || dim > MAX_HNSW_DIM || indexedDims.has(dim)) return;
-  await sql.unsafe(
-    `CREATE INDEX IF NOT EXISTS chunks_embedding_${dim} ON chunks USING hnsw ((embedding::vector(${dim})) vector_cosine_ops) WHERE embedding_dim = ${dim}`,
-  );
-  indexedDims.add(dim);
+/** Builds in progress in this process, by dimension. */
+const indexBuilds = new Map<number, Promise<void>>();
+/** Advisory lock key (with the dimension as second key): one build per dimension across processes. */
+const VECTOR_INDEX_LOCK = 7243002;
+
+/**
+ * One partial HNSW index per embedding dimension (models can change without a migration). Built
+ * in the background with CREATE INDEX CONCURRENTLY, so writes to chunks go on meanwhile; search
+ * works without it, only slower. With `wait`, resolves when the build ends (tests, the CLI).
+ */
+export function ensureVectorIndex(sql: Sql, dim: number | null | undefined, opts: { log?: Logger; wait?: boolean } = {}): Promise<void> {
+  if (!dim || dim > MAX_HNSW_DIM || indexedDims.has(dim)) return Promise.resolve();
+  let build = indexBuilds.get(dim);
+  if (!build) {
+    build = buildVectorIndex(sql, dim)
+      .then((done) => {
+        if (done) indexedDims.add(dim);
+      })
+      .catch((err: unknown) => opts.log?.warn({ dim, err: (err as Error).message }, "creating the vector index failed; will try again"))
+      .finally(() => indexBuilds.delete(dim));
+    indexBuilds.set(dim, build);
+  }
+  return opts.wait ? build : Promise.resolve();
+}
+
+/** Returns false when another process is building it (this one tries again later). */
+async function buildVectorIndex(sql: Sql, dim: number): Promise<boolean> {
+  const name = `chunks_embedding_${dim}`;
+  // CONCURRENTLY cannot run in a transaction: a connection of its own, outside one.
+  const conn = await sql.reserve();
+  try {
+    const [lock] = await conn<{ ok: boolean }[]>`SELECT pg_try_advisory_lock(${VECTOR_INDEX_LOCK}::int, ${dim}::int) AS ok`;
+    if (!lock?.ok) return false;
+    try {
+      const [idx] = await conn<{ valid: boolean }[]>`SELECT indisvalid AS valid FROM pg_index WHERE indexrelid = to_regclass(${name})`;
+      if (idx?.valid) return true;
+      // An interrupted build leaves an INVALID index that is never used: drop it and build again.
+      if (idx) await conn.unsafe(`DROP INDEX CONCURRENTLY IF EXISTS ${name}`);
+      await conn.unsafe(
+        `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${name} ON chunks USING hnsw ((embedding::vector(${dim})) vector_cosine_ops) WHERE embedding_dim = ${dim}`,
+      );
+      return true;
+    } finally {
+      await conn`SELECT pg_advisory_unlock(${VECTOR_INDEX_LOCK}::int, ${dim}::int)`.catch(() => {});
+    }
+  } finally {
+    conn.release();
+  }
 }
 
 /**
@@ -168,7 +219,7 @@ export async function embedStaleChunks(deps: Pick<IngestDeps, "sql" | "log" | "e
       deps.log.warn({ err, embedded: done }, "embedding backfill paused");
       break;
     }
-    await ensureVectorIndex(sql, vectors[0]?.length ?? null);
+    await ensureVectorIndex(sql, vectors[0]?.length ?? null, { log: deps.log });
     for (let i = 0; i < rows.length; i++) {
       const vec = vectors[i];
       if (!vec) continue;
@@ -287,6 +338,15 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
     /** Links found by a website crawl that are gone or need a sign-in: skipped, not failures. */
     let skipped = 0;
     const startUrl = source.type === "website" ? normalizeUrl(source.url!) : null;
+    /** api sources: the settings the read used, and its requests when it was complete. */
+    let apiKey: string | null = null;
+    let apiPages: ApiPageRecord[] | null = null;
+    let apiState: ApiSyncState | null = null;
+    let apiItems = 0;
+    /** api sources: the item count this sync was measured against. */
+    let apiMeasure: { goodItems: number; scope: string } | null = null;
+    /** api sources: what the operator should know about this sync (the source's lastError). */
+    const notes: string[] = [];
     /** Fetch, extract and store one page; returns its links (for website crawls). */
     const visit = async (url: string): Promise<string[]> => {
       lease.check(); // outside the per-page catch: a lost lease ends the run, it is not a page failure
@@ -351,7 +411,78 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
       }
     };
 
-    if (source.type === "website") {
+    if (source.type === "api") {
+      if (!source.config) throw new Error("the api source has no settings");
+      apiKey = apiStateKey(source);
+      // Validators are used only while the stored documents are still the ones that read produced.
+      const state = source.sync_state as ApiSyncState | null;
+      apiState = state;
+      const known = state?.key === apiKey && state.pages && state.documents === (await documentsDigest(deps.sql, sourceId)) ? state.pages : undefined;
+      let storeFailures = 0;
+      const result = await syncApi(source.url!, source.config, {
+        allowPrivate: deps.allowPrivate,
+        headers: openHeaders(deps.secretsKey, source.secret_headers_enc),
+        maxItems: source.max_pages,
+        known,
+        pageDelayMs: deps.apiPageDelayMs ?? 250,
+        check: lease.check,
+        warn: (msg, err) => deps.log.warn({ sourceId, err: (err as Error).message }, `ingest: ${msg}`),
+        store: async (doc) => {
+          lease.check();
+          try {
+            await upsertDocument(deps, source, doc, lease.fence);
+            seen.add(doc.externalId);
+          } catch (err) {
+            if (err instanceof SyncLeaseLost) throw err;
+            failures++;
+            storeFailures++;
+            kept.add(doc.externalId);
+            deps.log.warn({ sourceId, item: doc.externalId, err: (err as Error).message }, "ingest: api item failed");
+          }
+        },
+      });
+      if (result.unchanged) {
+        lease.check();
+        await lease.write((tx) => setSourceStatus(tx, tenantId, sourceId, "succeeded"));
+        deps.log.info({ sourceId, requests: result.pages?.length }, "ingest: api source unchanged (304 Not Modified)");
+        await emitWebhook(deps.sql, tenantId, "source.synced", { sourceId, status: "succeeded", unchanged: true, failures: 0, skipped: 0 }).catch(() => {});
+        return;
+      }
+      apiPages = result.pages;
+      apiItems = result.items;
+      attempted += result.items;
+      failures += result.failed.length + result.noBody.length;
+      for (const id of [...result.failed, ...result.noBody]) kept.add(id);
+      if (result.failed.length + storeFailures) notes.push(`${result.failed.length + storeFailures} item(s) failed`);
+      if (result.noBody.length) {
+        // Items without text keep their stored copy rather than becoming a bare title.
+        const note = `${result.noBody.length} item(s) have no text in ${bodyFieldsLabel(source.config)} and kept their stored copy`;
+        notes.push(note);
+        deps.log.warn({ sourceId, items: result.noBody.length, sample: result.noBody.slice(0, 5) }, `ingest: ${note}`);
+      }
+      if (result.pageError) {
+        // Items on the pages not read are unknown: prune nothing this time.
+        failures++;
+        keepAll = true;
+        notes.push(`could not read ${result.pageError}, so nothing was removed`);
+        deps.log.warn({ sourceId, err: result.pageError }, "ingest: api page failed");
+      }
+      if (result.items === 0) throw new Error("the API returned no items");
+      // A much shorter list than last time (an API answering 200 with a partial list) removes nothing.
+      // The measure is the last good sync with the same settings; for a source synced before this
+      // guard existed, the documents it holds.
+      const scope = apiScopeKey(source);
+      const stored = Number(source.document_count ?? 0);
+      apiMeasure =
+        state?.goodItems !== undefined ? (state.scope === scope ? { goodItems: state.goodItems, scope } : null) : stored ? { goodItems: stored, scope } : null;
+      const baseline = apiMeasure?.goodItems;
+      if (!result.pageError && baseline && result.items < baseline * SHRINK_LIMIT) {
+        keepAll = true;
+        const note = `the API returned ${result.items} items, less than half of the ${baseline} of the last complete sync, so nothing was removed (if the API really has fewer items now, change the source's settings to accept it)`;
+        notes.push(note);
+        deps.log.warn({ sourceId, items: result.items, baseline }, `ingest: ${note}`);
+      }
+    } else if (source.type === "website") {
       const scope = crawlScope(source.url!);
       const robots = await fetchRobots(scope.origin, fetchOpts);
       const allowed = (u: string) => inScope(u, scope) && robotsAllows(robots, new URL(u).pathname + new URL(u).search);
@@ -394,7 +525,15 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
         await tx`DELETE FROM documents WHERE source_id = ${sourceId} AND NOT (external_id = ANY(${keep}))`;
         await tx`DELETE FROM page_validators WHERE source_id = ${sourceId} AND NOT (external_id = ANY(${keep}))`;
       }
-      await setSourceStatus(tx, tenantId, sourceId, "succeeded", failures ? `${failures} page(s) failed` : null);
+      if (source.type === "api") {
+        // The item count of a sync that removed what was gone is the next syncs' measure.
+        const previous = apiState?.goodItems !== undefined ? { goodItems: apiState.goodItems, scope: apiState.scope } : null;
+        const good = prune ? { goodItems: apiItems, scope: apiScopeKey(source) } : (apiMeasure ?? previous);
+        // Validators for the next sync only after a complete, clean read whose documents are all stored.
+        await saveApiState(tx, sourceId, apiKey && apiPages && prune && !failures ? { key: apiKey, pages: apiPages } : null, good);
+      }
+      const note = source.type === "api" ? notes.join("; ").slice(0, 1000) || null : failures ? `${failures} page(s) failed` : null;
+      await setSourceStatus(tx, tenantId, sourceId, "succeeded", note);
     });
     await emitWebhook(deps.sql, tenantId, "source.synced", { sourceId, status: "succeeded", pages: seen.size, failures, skipped }).catch(() => {});
   } catch (err) {
@@ -420,6 +559,53 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
 export const PAGE_READER_VERSION = 3;
 /** Pages with more links than this are always fetched in full, so a 304 never replays a cut list. */
 const MAX_REPLAY_LINKS = 2000;
+
+/** A sync that reads fewer than this share of the items of the last complete one removes nothing. */
+const SHRINK_LIMIT = 0.5;
+
+/** What an api source remembers between syncs (knowledge_sources.sync_state). */
+interface ApiSyncState {
+  /** Validators of the last complete, clean read, when the API sent some: hash of the settings, limits and readers it used. */
+  key?: string;
+  pages?: ApiPageRecord[];
+  /** Digest of the documents that read left (external id and content hash). */
+  documents?: string;
+  /** Items read by the last sync that removed what was gone, and the settings it read with. */
+  goodItems?: number;
+  scope?: string;
+}
+
+/** Validators stay valid while the url, settings, item limit, headers and readers are the same. */
+function apiStateKey(source: SourceRow): string {
+  return sha256Hex(JSON.stringify([API_READER_VERSION, PAGE_READER_VERSION, source.url, source.config, source.max_pages, source.secret_headers_enc ?? ""]));
+}
+
+/** The item count of the last good sync is compared only while the address, settings and item limit stay the same. */
+function apiScopeKey(source: SourceRow): string {
+  return sha256Hex(JSON.stringify([source.url, source.config, source.max_pages]));
+}
+
+async function documentsDigest(sql: Tx, sourceId: string): Promise<string> {
+  const [row] = await sql<{ digest: string }[]>`
+    SELECT md5(coalesce(string_agg(external_id || ':' || content_hash, E'\\n' ORDER BY external_id), '')) AS digest
+    FROM documents WHERE source_id = ${sourceId}`;
+  return row?.digest ?? "";
+}
+
+async function saveApiState(
+  tx: Tx,
+  sourceId: string,
+  validators: { key: string; pages: ApiPageRecord[] } | null,
+  good: { goodItems: number; scope: string | undefined } | null,
+): Promise<void> {
+  // Without validators from the API there is nothing to ask next time.
+  const useful = validators?.pages.some((p) => p.etag || p.lastModified);
+  const saved: ApiSyncState = {
+    ...(validators && useful ? { ...validators, documents: await documentsDigest(tx, sourceId) } : {}),
+    ...(good ? { goodItems: good.goodItems, ...(good.scope ? { scope: good.scope } : {}) } : {}),
+  };
+  await tx`UPDATE knowledge_sources SET sync_state = ${Object.keys(saved).length ? tx.json(saved as never) : null} WHERE id = ${sourceId}`;
+}
 
 interface KnownPage {
   etag: string | null;
@@ -463,12 +649,7 @@ async function knownPage(sql: Sql, sourceId: string, url: string): Promise<Known
   return row ?? null;
 }
 
-export function conditionalHeaders(known: Pick<KnownPage, "etag" | "last_modified"> | null): Record<string, string> {
-  const h: Record<string, string> = {};
-  if (known?.etag) h["if-none-match"] = known.etag;
-  if (known?.last_modified) h["if-modified-since"] = known.last_modified;
-  return h;
-}
+
 
 /**
  * Remember which document a url stored, and (when `replayable`) its validators for the next sync,

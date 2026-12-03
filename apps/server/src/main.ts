@@ -5,7 +5,8 @@ import { createApp } from "./http/app.js";
 import { embedStaleChunks, ingestSource, scheduleDueSyncs } from "./knowledge/ingest.js";
 import { JobWorker } from "./knowledge/jobs.js";
 import { metrics } from "./lib/metrics.js";
-import { purgeExpired } from "./lib/retention.js";
+import { compactRunEvents, purgeExpired } from "./lib/retention.js";
+import { withMaintenanceLock } from "./lib/maintenance.js";
 import { purgeAudit } from "./lib/audit.js";
 import { purgeSessions } from "./auth/console.js";
 import { createServices, serverVersion } from "./services.js";
@@ -38,40 +39,52 @@ const worker = cfg.RUN_WORKER
             throw err;
           },
         ),
-      run_eval: (job) => runEvalJob({ sql, models: s.models, log }, job),
+      run_eval: (job) => runEvalJob({ sql, models: s.models, log, limits: { concurrency: cfg.EVAL_CONCURRENCY, caseTimeoutMs: cfg.EVAL_CASE_TIMEOUT_MS } }, job),
       analyze_topics: (job) => analyzeTopicsJob({ sql, models: s.models, log, publicBaseUrl: cfg.PUBLIC_BASE_URL }, job),
     })
   : null;
 worker?.start();
+/**
+ * A periodic task that runs on one instance at a time: with several replicas, the one that
+ * takes the task's advisory lock runs it and the others skip that round.
+ */
+const maintenance = (task: string, ms: number, fn: () => Promise<unknown>) =>
+  setInterval(() => void withMaintenanceLock(sql, task, fn).catch((err) => log.warn({ err, task }, "maintenance task failed")), ms);
+
 /** Documents stored before embeddings were turned on (or with another model) get vectors in the background. */
 let backfilling = false;
 const backfill = () => {
   if (!worker || backfilling) return;
   backfilling = true;
-  void embedStaleChunks(s.ingest)
+  // One instance at a time: every worker would otherwise read and embed the same chunks.
+  void withMaintenanceLock(sql, "embedding-backfill", () => embedStaleChunks(s.ingest))
     .catch((err) => log.warn({ err }, "embedding backfill failed"))
     .finally(() => (backfilling = false));
 };
 backfill();
 
 const timers = [
-  setInterval(() => void s.executor.reapStale().catch((err) => log.warn({ err }, "reaper failed")), 15_000),
-  setInterval(() => void s.limiter.sweep().catch(() => {}), 3600_000),
+  // Every instance looks for lost runs: each run is ended by one UPDATE, so they never clash.
+  setInterval(() => void s.executor.reapStale(cfg.RUN_REAPER_STALE_MS).catch((err) => log.warn({ err }, "reaper failed")), cfg.RUN_REAPER_INTERVAL_MS),
+  maintenance("rate-limit-sweep", 3600_000, () => s.limiter.sweep()),
   // Scheduled re-crawls (sources with syncIntervalHours).
-  setInterval(() => void scheduleDueSyncs(sql).catch((err) => log.warn({ err }, "sync scheduler failed")), 5 * 60_000),
+  maintenance("sync-scheduler", 5 * 60_000, () => scheduleDueSyncs(sql)),
   setInterval(backfill, 5 * 60_000),
-  setInterval(
-    () =>
-      void purgeExpired(sql, cfg.DEFAULT_RETENTION_DAYS)
-        .then((n) => n && log.info({ deleted: n }, "retention: conversations deleted"))
-        .catch((err) => log.warn({ err }, "retention purge failed")),
-    3600_000,
-  ),
-  setInterval(() => void purgeAudit(sql, cfg.AUDIT_RETENTION_DAYS).catch((err) => log.warn({ err }, "audit purge failed")), 6 * 3600_000),
-  // Weekly insights digests (tenants with weeklyDigest).
+  maintenance("retention", 3600_000, async () => {
+    const n = await purgeExpired(sql, cfg.DEFAULT_RETENTION_DAYS);
+    if (n) log.info({ deleted: n }, "retention: conversations deleted");
+  }),
+  // Streamed text pieces of answers that ended over an hour ago (the messages keep the text).
+  maintenance("run-event-compaction", 3600_000, () => compactRunEvents(sql)),
+  maintenance("audit-purge", 6 * 3600_000, () => purgeAudit(sql, cfg.AUDIT_RETENTION_DAYS)),
+  // Weekly insights digests (tenants with weeklyDigest); it takes its own lock.
   setInterval(() => void scheduleDigests(sql).catch((err) => log.warn({ err }, "digest scheduler failed")), 15 * 60_000),
-  setInterval(() => void purgeSessions(sql).catch((err) => log.warn({ err }, "session purge failed")), 3600_000),
+  maintenance("session-purge", 3600_000, () => purgeSessions(sql)),
 ];
+
+if (!cfg.METRICS_TOKEN && cfg.NODE_ENV === "production") {
+  log.warn("/metrics is public: set METRICS_TOKEN, or block /metrics at the proxy");
+}
 
 const app = createApp(s);
 const server = serve({ fetch: app.fetch, hostname: cfg.HOST, port: cfg.PORT }, (info) => {
@@ -80,14 +93,20 @@ const server = serve({ fetch: app.fetch, hostname: cfg.HOST, port: cfg.PORT }, (
 });
 
 let stopping = false;
+/**
+ * New questions are refused (503) and /readyz fails at once; answers in progress get
+ * SHUTDOWN_GRACE_MS to finish, then end as interrupted. Keep it below the orchestrator's
+ * grace period (Kubernetes terminationGracePeriodSeconds, Compose stop_grace_period).
+ */
 async function shutdown(signal: string) {
   if (stopping) return;
   stopping = true;
-  log.info({ signal }, "shutting down");
+  s.executor.drain();
+  log.info({ signal, activeRuns: s.executor.activeCount, graceMs: cfg.SHUTDOWN_GRACE_MS }, "shutting down");
   timers.forEach(clearInterval);
   s.connections.stop();
   server.close();
-  await Promise.allSettled([worker?.stop(), s.executor.shutdown(10_000)]);
+  await Promise.allSettled([worker?.stop(), s.executor.shutdown(cfg.SHUTDOWN_GRACE_MS)]);
   await sql.end({ timeout: 5 });
   await telemetry?.shutdown().catch(() => {});
   process.exit(0);

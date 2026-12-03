@@ -9,6 +9,10 @@ import { ApiError, forbidden, unauthorized } from "../lib/errors.js";
 import { ulid } from "../lib/ids.js";
 import { metrics } from "../lib/metrics.js";
 import type { Sql } from "../db/pool.js";
+import { isIP } from "node:net";
+import { isPrivateAddress } from "../knowledge/safeFetch.js";
+
+const isLoopback = (ip: string) => /^(127\.|::1$)/.test(ip);
 import type { AppEnv, Services } from "./env.js";
 import { recordError, SpanKind, SpanStatusCode, tracer, withIncomingContext } from "../lib/telemetry.js";
 
@@ -19,13 +23,35 @@ export function bearer(c: Context): string | null {
   return m?.[1]?.trim() || null;
 }
 
+/** Health checks and scrapes come from the orchestrator's own address, not from visitors. */
+const PROBE_PATHS = new Set(["/healthz", "/readyz", "/metrics"]);
+/** How often the TRUST_PROXY warning repeats while requests keep coming from private addresses. */
+export const PRIVATE_PEER_WARN_MS = 10 * 60_000;
+
 /** Request id, client ip, access log, metrics. */
 export function requestContext(s: Services): MiddlewareHandler<AppEnv> {
+  let warnedAt = -Infinity;
   return async (c, next) => {
     const incoming = c.req.header("x-request-id");
     const requestId = incoming && /^[\w.-]{1,64}$/.test(incoming) ? incoming : ulid();
     c.set("requestId", requestId);
-    c.set("clientIp", clientIp(c, s.cfg.TRUST_PROXY));
+    const address = clientAddress(clientIp(c, s.cfg.TRUST_PROXY ? s.cfg.TRUST_PROXY_HOPS : 0));
+    c.set("clientAddress", address);
+    // Per-IP limits use the address's group: one IPv6 subscriber holds a whole /64.
+    c.set("clientIp", ipLimitKey(address));
+    if (!s.cfg.TRUST_PROXY && s.cfg.NODE_ENV === "production" && !PROBE_PATHS.has(c.req.path) && isIP(address) && (isPrivateAddress(address) || isLoopback(address))) {
+      // Behind a proxy without TRUST_PROXY, every visitor shares the proxy's address, so the
+      // per-IP limits apply to the whole site at once.
+      metrics.privatePeer.inc();
+      const now = Date.now();
+      if (now - warnedAt >= PRIVATE_PEER_WARN_MS) {
+        warnedAt = now;
+        s.log.warn(
+          { ip: address },
+          "requests come from a private or loopback address and TRUST_PROXY is off: if a reverse proxy or load balancer is in front, set TRUST_PROXY=true (and TRUST_PROXY_HOPS), or every visitor shares that address and the per-IP limits apply to the whole site. Ignore this only if visitors reach the server directly on a private network",
+        );
+      }
+    }
     const started = performance.now();
     const headers = { traceparent: c.req.header("traceparent"), tracestate: c.req.header("tracestate") };
     await withIncomingContext(headers, () =>
@@ -61,12 +87,63 @@ export function requestContext(s: Services): MiddlewareHandler<AppEnv> {
   };
 }
 
-function clientIp(c: Context, trustProxy: boolean): string {
-  if (trustProxy) {
-    const xff = c.req.header("x-forwarded-for");
-    const first = xff?.split(",")[0]?.trim();
-    if (first) return first;
+/**
+ * The client address from X-Forwarded-For behind `hops` trusted proxies. Each proxy appends the
+ * address it received from, so only the rightmost entries are trustworthy: the leftmost ones are
+ * whatever the client chose to send.
+ */
+export function forwardedClientIp(xff: string | undefined, hops: number): string | undefined {
+  const list = (xff ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+  if (!list.length || hops < 1) return undefined;
+  return list[Math.max(0, list.length - hops)];
+}
+
+/** The eight 16-bit groups of a valid IPv6 address (an embedded IPv4 tail included). */
+function ipv6Groups(ip: string): number[] | null {
+  let s = ip.toLowerCase();
+  const v4 = /^(.*:)(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(s);
+  if (v4) {
+    const [a, b, c, d] = v4.slice(2).map(Number) as [number, number, number, number];
+    s = `${v4[1]}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
   }
+  const halves = s.split("::");
+  if (halves.length > 2) return null;
+  const parse = (x: string | undefined) => (x ? x.split(":").map((h) => parseInt(h, 16)) : []);
+  const head = parse(halves[0]);
+  const tail = parse(halves[1]);
+  const groups = halves.length === 2 ? [...head, ...new Array<number>(8 - head.length - tail.length).fill(0), ...tail] : head;
+  return groups.length === 8 && groups.every((g) => Number.isInteger(g) && g >= 0 && g <= 0xffff) ? groups : null;
+}
+
+/**
+ * The client address as logged: brackets, a port and an IPv6 zone removed, and an IPv4-mapped
+ * IPv6 address (`::ffff:192.0.2.1`, from a dual-stack socket) as the IPv4 address it is.
+ */
+export function clientAddress(raw: string): string {
+  let ip = raw.trim();
+  const bracketed = /^\[([^\]]+)\](?::\d+)?$/.exec(ip);
+  if (bracketed) ip = bracketed[1]!;
+  else if (/^\d{1,3}(?:\.\d{1,3}){3}:\d+$/.test(ip)) ip = ip.slice(0, ip.lastIndexOf(":"));
+  ip = ip.replace(/%.*$/, "");
+  if (isIP(ip) !== 6) return isIP(ip) === 4 ? ip : raw;
+  const g = ipv6Groups(ip);
+  if (g && g.slice(0, 5).every((x) => x === 0) && g[5] === 0xffff) return [g[6]! >> 8, g[6]! & 255, g[7]! >> 8, g[7]! & 255].join(".");
+  return ip.toLowerCase();
+}
+
+/**
+ * The key per-IP limits count under: an IPv4 address as is, an IPv6 address by its /64 (one
+ * subscriber gets a whole /64 and could otherwise use a fresh address per request).
+ */
+export function ipLimitKey(address: string): string {
+  if (isIP(address) !== 6) return address;
+  const g = ipv6Groups(address);
+  return g ? `${g.slice(0, 4).map((x) => x.toString(16)).join(":")}::/64` : address;
+}
+
+function clientIp(c: Context, trustedHops: number): string {
+  const forwarded = forwardedClientIp(c.req.header("x-forwarded-for"), trustedHops);
+  if (forwarded) return forwarded;
   try {
     return getConnInfo(c).remote.address ?? "unknown";
   } catch {

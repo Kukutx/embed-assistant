@@ -47,6 +47,7 @@ import {
   toWebhook,
   updateWebhook,
 } from "../../webhooks/webhooks.js";
+import { fewAtATime, REPORT_QUERY_WIDTH } from "../../insights/fewAtATime.js";
 import { newId } from "../../lib/ids.js";
 import { listAudit, toAuditEvent } from "../../lib/audit.js";
 import { param, route } from "../define.js";
@@ -411,8 +412,9 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
       const from = new Date(to.getTime() - query.days * 86400_000);
       const norm = sql`lower(regexp_replace(btrim(m.content), '\\s+', ' ', 'g'))`;
       const searchNorm = sql`lower(regexp_replace(btrim(x.query), '\s+', ' ', 'g'))`;
-      const [counts, top, gaps, down, tools, guards, resolution, searchCounts, searchGaps] = await Promise.all([
-        sql<{ conversations: string; questions: string; unanswered: string; handoffs: string; up: string; down: string }[]>`
+      // A few at a time: the console shares the connection pool with visitors.
+      const [counts, top, gaps, down, tools, guards, resolution, searchCounts, searchGaps] = await fewAtATime(REPORT_QUERY_WIDTH, [
+        () => sql<{ conversations: string; questions: string; unanswered: string; handoffs: string; up: string; down: string }[]>`
           SELECT
             (SELECT count(*) FROM conversations WHERE tenant_id = ${tenantId} AND created_at >= ${from}) AS conversations,
             (SELECT count(*) FROM runs WHERE tenant_id = ${tenantId} AND created_at >= ${from}) AS questions,
@@ -420,31 +422,31 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
             (SELECT count(*) FROM conversations WHERE tenant_id = ${tenantId} AND handoff_at >= ${from}) AS handoffs,
             (SELECT count(*) FROM messages WHERE tenant_id = ${tenantId} AND created_at >= ${from} AND feedback = 'up') AS up,
             (SELECT count(*) FROM messages WHERE tenant_id = ${tenantId} AND created_at >= ${from} AND feedback = 'down') AS down`,
-        sql<{ question: string; count: string; last: Date }[]>`
+        () => sql<{ question: string; count: string; last: Date }[]>`
           SELECT min(m.content) AS question, count(*) AS count, max(m.created_at) AS last
           FROM messages m WHERE m.tenant_id = ${tenantId} AND m.role = 'user' AND m.created_at >= ${from}
           GROUP BY ${norm} ORDER BY count(*) DESC, max(m.created_at) DESC LIMIT 20`,
-        sql<{ question: string; count: string; last: Date }[]>`
+        () => sql<{ question: string; count: string; last: Date }[]>`
           SELECT min(m.content) AS question, count(*) AS count, max(m.created_at) AS last
           FROM runs r JOIN messages m ON m.id = r.user_message_id
           WHERE r.tenant_id = ${tenantId} AND r.created_at >= ${from} AND r.source_count = 0 AND r.guardrail IS NULL
           GROUP BY ${norm} ORDER BY count(*) DESC, max(m.created_at) DESC LIMIT 20`,
-        sql<{ conversation_id: string; id: string; answer: string; comment: string | null; created_at: Date; question: string | null }[]>`
+        () => sql<{ conversation_id: string; id: string; answer: string; comment: string | null; created_at: Date; question: string | null }[]>`
           SELECT a.conversation_id, a.id, a.content AS answer, a.feedback_comment AS comment, a.created_at,
             (SELECT q.content FROM messages q WHERE q.conversation_id = a.conversation_id AND q.role = 'user'
                AND (q.created_at, q.id) < (a.created_at, a.id) ORDER BY q.created_at DESC, q.id DESC LIMIT 1) AS question
           FROM messages a WHERE a.tenant_id = ${tenantId} AND a.feedback = 'down' AND a.created_at >= ${from}
           ORDER BY a.created_at DESC LIMIT 20`,
-        sql<{ name: string; calls: string; errors: string }[]>`
+        () => sql<{ name: string; calls: string; errors: string }[]>`
           SELECT t->>'name' AS name, count(*) AS calls, count(*) FILTER (WHERE (t->>'isError')::boolean) AS errors
           FROM messages m, jsonb_array_elements(m.tool_calls) t
           WHERE m.tenant_id = ${tenantId} AND m.created_at >= ${from} AND jsonb_array_length(m.tool_calls) > 0
           GROUP BY 1 ORDER BY 2 DESC LIMIT 50`,
-        sql<{ kind: GuardrailKind; count: string }[]>`
+        () => sql<{ kind: GuardrailKind; count: string }[]>`
           SELECT guardrail AS kind, count(*) AS count FROM runs
           WHERE tenant_id = ${tenantId} AND created_at >= ${from} AND guardrail IS NOT NULL
           GROUP BY 1 ORDER BY 2 DESC`,
-        sql<{ engaged: number; resolved: number; handed_off: number; downvoted: number; no_knowledge: number }[]>`
+        () => sql<{ engaged: number; resolved: number; handed_off: number; downvoted: number; no_knowledge: number }[]>`
           WITH c AS (
             SELECT cv.handoff_at IS NOT NULL AS handed,
               EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = cv.id AND m.feedback = 'down') AS down,
@@ -459,10 +461,10 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
             count(*) FILTER (WHERE down)::int AS downvoted,
             count(*) FILTER (WHERE gap)::int AS no_knowledge
           FROM c`,
-        sql<{ count: number; empty: number }[]>`
+        () => sql<{ count: number; empty: number }[]>`
           SELECT count(*)::int AS count, count(*) FILTER (WHERE result_count = 0)::int AS empty
           FROM searches WHERE tenant_id = ${tenantId} AND created_at >= ${from}`,
-        sql<{ question: string; count: string; last: Date }[]>`
+        () => sql<{ question: string; count: string; last: Date }[]>`
           SELECT min(x.query) AS question, count(*) AS count, max(x.created_at) AS last
           FROM searches x WHERE x.tenant_id = ${tenantId} AND x.created_at >= ${from} AND x.result_count = 0
           GROUP BY ${searchNorm} ORDER BY count(*) DESC, max(x.created_at) DESC LIMIT 20`,

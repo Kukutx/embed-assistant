@@ -18,7 +18,7 @@ export interface PageContextInput {
 
 export type UserTokenProvider = () => string | null | undefined | Promise<string | null | undefined>;
 
-export type EventName = "ready" | "open" | "close" | "message" | "error" | "handoff" | "tool";
+export type EventName = "ready" | "open" | "close" | "message" | "error" | "handoff" | "tool" | "feedback" | "reset";
 
 /**
  * A tool the assistant may call in the visitor's browser, e.g. read the cart,
@@ -54,14 +54,35 @@ export interface WidgetOptions {
   teaser?: string | undefined;
   teaserDelay?: number | undefined;
   mode?: "light" | "dark" | "auto" | undefined;
+  /**
+   * Design preset (presets.ts): "default", "institutional" (public administration, Bootstrap Italia style),
+   * "minimal" or "rounded". Overrides the preset saved in the widget settings.
+   */
+  preset?: string | undefined;
   /** false hides the floating button; open the chat from your own UI. */
   launcher: boolean;
   /** Open on load. */
   open: boolean;
   /** Send the current page URL and title with each question. */
   pageContext: boolean;
-  /** z-index of the floating UI. */
-  zIndex: number;
+  /** false leaves the answer text out of the "message" event (data-message-content="false"). */
+  messageContent: boolean;
+  /**
+   * z-index of the floating UI as given (data-z-index / EmbedAssistantConfig.zIndex). Absent = saved theme, then
+   * preset: the value in use is ThemeState.zIndex, also the token --ea-z-index.
+   */
+  zIndex?: number | undefined;
+  /** Distance (px) of the button and the panel from the side and the bottom of the window (data-offset-x/-y). */
+  offsetX?: number | undefined;
+  offsetY?: number | undefined;
+  /** Floating button shape, "circle" or "square" (data-launcher-shape); absent = the saved setting, then the preset. */
+  launcherShape?: string | undefined;
+  /** Element probed for the host brand colour, "tag.class.class" (data-accent-probe; default ".btn.btn-primary"). */
+  accentProbe?: string | undefined;
+  /** Where the conversation and session are kept (data-storage); absent = the widget setting, else local. */
+  storage?: "local" | "session" | undefined;
+  /** Nonce for <style> elements on pages whose CSP needs one (data-nonce, else the loader script's nonce). */
+  nonce?: string | undefined;
   /**
    * CSS selector of an element to render the chat inside (inline mode: no
    * floating button, always open, sized by the element).
@@ -113,6 +134,11 @@ export interface EmbedAssistantApi {
   unregisterTool(name: string): void;
   /** Remove the widget from the page. */
   destroy(): void;
+  /**
+   * Run commands written as arrays, e.g. `push(["open"], ["on", "ready", fn])`. A page can queue them in
+   * `window.EmbedAssistant = window.EmbedAssistant || []` whether or not the loader has run yet.
+   */
+  push(...commands: unknown[][]): void;
 }
 
 export interface MountContext {
@@ -140,21 +166,10 @@ export interface AppHandle {
   isOpen(): boolean;
 }
 
-export const CSS_PREFIX = "ea";
 export const DEFAULT_ACCENT = "#2563eb";
 
-/** Readable text color (black/white) on top of a hex background. */
-export function contrastText(hex: string): string {
-  const m = /^#?([0-9a-f]{6})$/i.exec(hex);
-  if (!m) return "#ffffff";
-  const n = parseInt(m[1]!, 16);
-  const lin = (v: number) => {
-    const c = v / 255;
-    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-  };
-  const L = 0.2126 * lin((n >> 16) & 255) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255);
-  return L > 0.4 ? "#111111" : "#ffffff";
-}
+/** Readable text colour (near-black/white) on top of a background: see color.ts. */
+export { contrastText } from "./color.js";
 
 /** Built-in icons for the launcher and the chat header. */
 export type IconName = "chat" | "help" | "support" | "sparkle";
@@ -229,18 +244,33 @@ export function resolveLook(o: Pick<WidgetOptions, "icon" | "iconUrl" | "launche
   };
 }
 
-/** Fill the floating button: icon (+ label when set) while closed, a close cross while open. */
+/** Text cut to `max` characters at a word boundary, with "…" when cut. */
+export function shortLabel(value: string | null | undefined, max = 40): string {
+  const text = (value ?? "").trim().replace(/\s+/g, " ");
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max - 1);
+  const space = cut.lastIndexOf(" ");
+  return `${(space > max / 2 ? cut.slice(0, space) : cut).trimEnd()}…`;
+}
+
+/**
+ * Fill the floating button, a toggle for the panel: icon (+ label when set) while closed, a close cross while open.
+ * Its name never changes (the open state is aria-expanded): the visible label, else data-ea-name (set by the loader).
+ */
 export function renderLauncher(el: HTMLButtonElement, look: Look, opened: boolean): void {
-  const label = opened ? "" : (look.launcherLabel ?? "").trim().slice(0, 40);
+  const full = shortLabel(look.launcherLabel);
+  const label = opened ? "" : full;
   el.classList.toggle("ea-pill", Boolean(label));
+  el.setAttribute("aria-expanded", String(opened));
+  // A visible label must be part of the name (WCAG "label in name").
+  const name = full || el.getAttribute("data-ea-name");
+  if (name) el.setAttribute("aria-label", name);
   if (opened) {
     el.innerHTML = CLOSE_ICON;
     return;
   }
   el.replaceChildren(lookIcon(look, label ? 22 : 30));
   if (label) {
-    // The visible text must be the button's accessible name (WCAG "label in name"), so it replaces the generic one.
-    el.setAttribute("aria-label", label);
     const text = document.createElement("span");
     text.className = "ea-launcher-label";
     text.textContent = label;

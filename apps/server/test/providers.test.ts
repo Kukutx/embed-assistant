@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { toAnthropicMessages, withCacheMarkers } from "../src/models/anthropic.js";
 import { OpenAICompatibleChat, toOpenAIMessages } from "../src/models/openaiCompatible.js";
-import type { ChatChunk, ChatTurn } from "../src/models/types.js";
+import { ModelError, failsOver, type ChatChunk, type ChatTurn } from "../src/models/types.js";
 import { redactPii } from "../src/lib/pii.js";
 import { validateArguments } from "../src/lib/jsonSchema.js";
 import { buildActionRequest } from "../src/actions/actions.js";
@@ -73,6 +73,69 @@ describe("OpenAI-compatible streaming tool calls", () => {
       { type: "tool_call", call: { id: "call_10", name: "noop", input: {} } },
     ]);
     expect(chunks).toContainEqual({ type: "usage", inputTokens: 7, outputTokens: 3 });
+  });
+});
+
+describe("OpenAI-compatible streams that break", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const sse = (frames: unknown[], done: boolean) => frames.map((f) => `data: ${JSON.stringify(f)}\n\n`).join("") + (done ? "data: [DONE]\n\n" : "");
+  async function read(body: string) {
+    vi.stubGlobal("fetch", async () => new Response(body, { headers: { "content-type": "text/event-stream" } }));
+    const m = new OpenAICompatibleChat({ id: "o", baseUrl: "https://api.example/v1", model: "m", requiresKey: false });
+    const chunks: ChatChunk[] = [];
+    try {
+      for await (const c of m.stream({ system: "s", messages: [{ role: "user", content: "q" }], question: "q", sources: [], maxOutputTokens: 100, signal: new AbortController().signal })) chunks.push(c);
+    } catch (err) {
+      return { chunks, err: err as ModelError };
+    }
+    return { chunks, err: null };
+  }
+
+  it("a stream cut off before its end is an error, retryable while nothing was written", async () => {
+    const empty = await read("");
+    expect(empty.err).toBeInstanceOf(ModelError);
+    expect(empty.err?.retryable).toBe(true);
+    const partial = await read(sse([{ choices: [{ delta: { content: "Buon" } }] }], false));
+    expect(partial.chunks).toEqual([{ type: "text", text: "Buon" }]);
+    expect(partial.err?.retryable).toBe(false);
+  });
+
+  it("an error sent inside the stream is an error", async () => {
+    const r = await read(sse([{ error: { message: "model crashed" } }], false));
+    expect(r.err?.message).toContain("model crashed");
+    expect(r.err?.retryable).toBe(true);
+  });
+
+  it("a model the server has not loaded can fail over; an ordinary bad request cannot", async () => {
+    const reply = async (status: number, message: string) => {
+      vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ error: { message } }), { status }));
+      const m = new OpenAICompatibleChat({ id: "o", baseUrl: "https://api.example/v1", model: "m", requiresKey: false });
+      try {
+        for await (const _ of m.stream({ system: "s", messages: [{ role: "user", content: "q" }], question: "q", sources: [], maxOutputTokens: 100, signal: new AbortController().signal })) void _;
+      } catch (err) {
+        return (err as ModelError).retryable;
+      }
+      return null;
+    };
+    expect(await reply(400, "No models loaded. Please load a model in the developer page or use the 'lms load' command.")).toBe(true);
+    expect(await reply(404, "model 'gemma' not found")).toBe(true);
+    expect(await reply(400, "max_tokens must be positive")).toBe(false);
+  });
+
+  it("fails over on account and server problems, not on a bad request", () => {
+    expect(failsOver(401, "invalid x-api-key")).toBe(true);
+    expect(failsOver(403, "permission denied")).toBe(true);
+    expect(failsOver(400, "Your credit balance is too low to access the Anthropic API.")).toBe(true);
+    expect(failsOver(429)).toBe(true);
+    expect(failsOver(529, "overloaded")).toBe(true);
+    expect(failsOver(400, "messages: at least one message is required")).toBe(false);
+    expect(failsOver(422, "invalid schema")).toBe(false);
+  });
+
+  it("a finish reason without [DONE] is a complete answer", async () => {
+    const r = await read(sse([{ choices: [{ delta: { content: "Sì." } }] }, { choices: [{ delta: {}, finish_reason: "stop" }] }], false));
+    expect(r.err).toBeNull();
+    expect(r.chunks).toEqual([{ type: "text", text: "Sì." }]);
   });
 });
 

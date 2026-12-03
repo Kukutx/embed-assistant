@@ -7,7 +7,11 @@ const here = dirname(fileURLToPath(import.meta.url));
 /** migrations/ lives next to src/ and dist/ */
 export const MIGRATIONS_DIR = join(here, "..", "..", "migrations");
 
-/** Apply pending *.sql migrations in order, each in its own transaction, under an advisory lock. */
+/**
+ * Apply pending *.sql migrations in order, all in one transaction under an advisory lock: if one
+ * fails, none of this run's migrations stay applied. Statements that cannot run in a transaction
+ * (CREATE INDEX CONCURRENTLY) do not belong in a migration.
+ */
 export async function migrate(sql: Sql, dir = MIGRATIONS_DIR): Promise<string[]> {
   const files = (await readdir(dir)).filter((f) => f.endsWith(".sql")).sort();
   const applied: string[] = [];

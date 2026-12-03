@@ -109,11 +109,22 @@ const toAttachment = (r: Pick<AttachmentRow, "id" | "media_type" | "name" | "siz
   size: r.size,
 });
 
+/** The tenant's attachment storage cap would be exceeded. */
+export class StorageFullError extends Error {}
+
 export async function createAttachment(
   sql: Sql,
   a: { tenantId: string; conversationId: string; mediaType: MediaType; name: string | null; data: Uint8Array; text?: string | null; truncated?: boolean },
+  /** The tenant's storage cap in bytes (0 = none), checked with the insert. */
+  storageCap = 0,
 ): Promise<Attachment> {
   return sql.begin(async (tx) => {
+    if (storageCap) {
+      // Serialise per tenant so concurrent uploads cannot pass the cap together (on any instance).
+      await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`att-tenant:${a.tenantId}`}, 0))`;
+      const [row] = await tx<{ used: string }[]>`SELECT coalesce(sum(size), 0)::bigint AS used FROM attachments WHERE tenant_id = ${a.tenantId}`;
+      if (Number(row?.used ?? 0) + a.data.byteLength > storageCap) throw new StorageFullError();
+    }
     // Serialise per conversation so the pending cap holds under concurrent uploads.
     await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`att:${a.conversationId}`}, 0))`;
     const [pending] = await tx<{ n: number }[]>`

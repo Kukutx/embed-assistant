@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Config } from "./config.js";
+import { configWarnings, type Config } from "./config.js";
 import { SessionSigner } from "./auth/session.js";
 import { createSql, type Sql } from "./db/pool.js";
 import type { Services } from "./http/env.js";
@@ -13,6 +13,8 @@ import { ConnectionSync } from "./models/connections.js";
 import { loadModelsFile, ModelRegistry } from "./models/registry.js";
 import { RunEventBus } from "./runs/events.js";
 import { RunExecutor } from "./runs/executor.js";
+import { noteFailover } from "./runs/timings.js";
+import { vectorSupport } from "./knowledge/retrieve.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -28,11 +30,30 @@ export function serverVersion(): string {
 export function createServices(cfg: Config, overrides: { sql?: Sql; log?: Logger; models?: ModelRegistry } = {}): Services {
   const log = overrides.log ?? createLogger(cfg.LOG_LEVEL);
   const sql = overrides.sql ?? createSql(cfg.DATABASE_URL, cfg.DATABASE_POOL_MAX);
+  for (const w of configWarnings(cfg)) log.warn(w);
+  // Startup check of the vector extension (warns when filtered vector search may miss results).
+  if (!overrides.sql) void vectorSupport(sql, log).catch((err: unknown) => log.warn({ err }, "could not read the pgvector version"));
   const models =
     overrides.models ??
-    new ModelRegistry(loadModelsFile(cfg), (from, err) => {
-      metrics.failovers.inc({ from });
-      log.warn({ deployment: from, err: err.message }, "model failover");
+    new ModelRegistry(loadModelsFile(cfg), {
+      onFailover: (from, err) => {
+        metrics.failovers.inc({ from });
+        log.warn({ deployment: from, err: err.message }, "model failover");
+        noteFailover(from, err);
+      },
+      onCircuitOpen: (deployment, failures) => {
+        metrics.circuitOpen.inc({ deployment });
+        log.warn({ deployment, failures, cooldownMs: cfg.MODEL_CIRCUIT_COOLDOWN_MS }, "model deployment paused after repeated failures");
+      },
+      circuit: { failures: cfg.MODEL_CIRCUIT_FAILURES, cooldownMs: cfg.MODEL_CIRCUIT_COOLDOWN_MS },
+      minSimilarity: cfg.RETRIEVAL_MIN_SIMILARITY,
+      vectorSearch: { efSearch: cfg.RETRIEVAL_HNSW_EF_SEARCH, iterativeScan: cfg.RETRIEVAL_HNSW_ITERATIVE_SCAN },
+      helperTimeouts: {
+        guardrailMs: cfg.GUARDRAIL_TIMEOUT_MS,
+        rewriteMs: cfg.QUERY_REWRITE_TIMEOUT_MS,
+        suggestionsMs: cfg.SUGGESTIONS_TIMEOUT_MS,
+        handoffSummaryMs: cfg.HANDOFF_SUMMARY_TIMEOUT_MS,
+      },
     });
   const bus = new RunEventBus(sql);
   // SECRET_KEY rotation: older keys still decrypt stored secrets and verify session tokens.
@@ -46,20 +67,23 @@ export function createServices(cfg: Config, overrides: { sql?: Sql; log?: Logger
     sql,
     log,
     models,
-    connections: new ConnectionSync({ sql, key: secretsKey, allowPrivate: cfg.OUTBOUND_ALLOW_PRIVATE_NETWORKS }, models, log),
+    connections: new ConnectionSync({ sql, key: secretsKey, allowPrivate: cfg.OUTBOUND_ALLOW_PRIVATE_NETWORKS, firstTokenTimeoutMs: cfg.MODEL_FIRST_TOKEN_TIMEOUT_MS }, models, log),
     bus,
     executor: new RunExecutor(sql, bus, models, log, {
       secretsKey,
       allowPrivateNetworks: cfg.OUTBOUND_ALLOW_PRIVATE_NETWORKS,
       version: serverVersion(),
+      maxConcurrent: cfg.MAX_CONCURRENT_RUNS,
+      queueMax: cfg.RUN_QUEUE_MAX,
+      perIpMax: cfg.MAX_ACTIVE_RUNS_PER_IP,
     }),
-    limiter: new RateLimiter(sql),
+    limiter: new RateLimiter(sql, deriveKey(cfg.SECRET_KEY, "rate-limit-keys")),
     sessions: new SessionSigner(
       deriveKey(cfg.SECRET_KEY, "session-token"),
       cfg.SESSION_TTL_SECONDS,
       cfg.SECRET_KEY_PREVIOUS.map((k) => deriveKey(k, "session-token")),
     ),
     secretsKey,
-    ingest: { sql, log, embeddings: models.embeddings, allowPrivate: cfg.INGEST_ALLOW_PRIVATE_NETWORKS },
+    ingest: { sql, log, embeddings: models.embeddings, allowPrivate: cfg.INGEST_ALLOW_PRIVATE_NETWORKS, secretsKey, apiPageDelayMs: cfg.API_SOURCE_PAGE_DELAY_MS },
   };
 }

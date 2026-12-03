@@ -243,10 +243,13 @@ describe.skipIf(!DB)("API (postgres)", () => {
     expect(fe.at(-1)!.data.usage).toEqual({ inputTokens: 100, outputTokens: 50 });
 
     await json(admin("PATCH", `/widgets/${widgetId}`, { dailyTokenBudget: 100 }), 200);
-    const over = await req("POST", `/v1/conversations/${conv.id}/runs`, { token, body: { content: "one more" } });
-    expect(over.status).toBe(429);
-    expect((await over.json()).error.code).toBe("budget_exceeded");
-    expect(over.headers.get("retry-after")).toBeTruthy();
+    // Past the budget, the extractive mode answers (no tokens) instead of an error.
+    const over = await json(req("POST", `/v1/conversations/${conv.id}/runs`, { token, body: { content: "one more" } }), 202);
+    const oe = await events(token, over.run.id);
+    expect(oe.at(-1)!.type).toBe("run.completed");
+    expect(oe.at(-1)!.data.usage).toEqual({ inputTokens: 0, outputTokens: 0 });
+    const [overRun] = await sql<{ deployment_id: string }[]>`SELECT deployment_id FROM runs WHERE id = ${over.run.id}`;
+    expect(overRun!.deployment_id).toBe("extractive");
     await json(admin("PATCH", `/widgets/${widgetId}`, { dailyTokenBudget: null }), 200);
     await json(admin("PATCH", `/assistants/${assistantId}`, { modelAlias: "standard" }), 200);
   });

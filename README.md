@@ -71,14 +71,16 @@ Adding it to a site that is already live? Follow the step-by-step [rollout guide
 <script src="https://assistant.example.com/widget/loader.js" data-widget-id="wgt_…" async></script>
 ```
 
-Add your site's origin (for example `https://www.example.com`) to the widget's *allowed websites* in the console. The widget's settings in the console also hold the start screen: an optional notice at the top (an outage, holiday opening hours) and up to six links (help center, status page, contact form) under the suggested questions. The loader is about 5 KB gzipped; the chat UI (about 27 KB gzipped) loads on first use.
+Add your site's origin (for example `https://www.example.com`) to the widget's *allowed websites* in the console. The widget's settings in the console also hold the start screen: an optional notice at the top (an outage, holiday opening hours) and up to six links (help center, status page, contact form) under the suggested questions. The loader is about 7 KB gzipped; the chat UI (about 46 KB gzipped) loads on first use.
 
 | Attribute | Meaning |
 |---|---|
 | `data-widget-id` | Required. |
 | `data-locale` | UI language (`en`, `zh`, `it`, `es`, `fr`, `de`, `ja`, `pt` built in; any other with your own `strings`, below). Defaults to the visitor's browser. Answers always follow the user's language. Right-to-left languages (Arabic, Hebrew, Persian, Urdu...) mirror the panel. |
 | `data-position` | `bottom-right` or `bottom-left`. |
-| `data-accent-color` | Hex color, e.g. `#0f766e`. |
+| `data-accent-color` | Hex color, e.g. `#0f766e`, or `auto` to use the site's own brand colour (`--ea-brand`, `--bs-primary`, `--primary`, a `.btn-primary` button, `<meta name="theme-color">`). |
+| `data-accent-probe` | Element read for the brand colour, as `tag.class.class` (default `.btn.btn-primary`; empty = none). |
+| `data-preset` | Design preset: `default`, `institutional` (public administration, Bootstrap Italia look), `minimal` or `rounded`. Every detail can be tuned with CSS variables: see [docs/theming.md](docs/theming.md). |
 | `data-mode` | `light`, `dark` or `auto`. |
 | `data-icon` | Icon of the button and the chat header: `chat` (default), `help`, `support` or `sparkle`. |
 | `data-icon-url` | Your own square icon or logo (https URL) instead of a built-in icon. |
@@ -87,10 +89,17 @@ Add your site's origin (for example `https://www.example.com`) to the widget's *
 | `data-teaser-delay` | Seconds before the teaser appears (default 8). |
 | `data-launcher="false"` | Hide the floating button and open the chat from your own UI. |
 | `data-open` | Open on page load. |
-| `data-page-context="false"` | Don't send the page URL and title with questions. |
+| `data-page-context="false"` | Don't send the page URL and title with questions. Only origin and path are sent anyway, never the query string. |
+| `data-message-content="false"` | Leave the answer text out of the `message` event (analytics without content). |
 | `data-target="#help"` | Inline mode: render the chat inside that element (sized by it, always open, no floating button), e.g. on a help-center page or in an app sidebar. |
+| `data-z-index` | Stacking order of the button and the panel (`0` to `2147483647`). Default: the widget setting, then the preset (`institutional`: 1035, above Bootstrap's sticky and fixed bars, below its modals), then 2147483000. |
+| `data-offset-x`, `data-offset-y` | Distance in px (`0` to `400`) from the side and the bottom of the window, e.g. `data-offset-y="96"` to clear a "back to top" button. Default: the widget setting, then 20. |
+| `data-launcher-shape` | `circle` or `square` (4px corners) floating button. Default: the widget setting, then the preset (round). |
+| `data-storage` | `session` keeps the visitor's conversation only until the tab is closed (shared computers in libraries and offices); `local` (default) keeps it across visits. Default: the widget setting. |
+| `data-nonce` | Nonce for the widget's `<style>` elements in browsers without constructed stylesheets, on pages whose CSP needs one. Default: the loader script's own `nonce`. See [docs/security.md](docs/security.md#host-pages-and-content-security-policy). |
+| `data-api-base` | API origin, when it differs from the server that serves `loader.js`. |
 
-JavaScript API, available as soon as the loader runs (calls are queued until the UI loads):
+JavaScript API, available as soon as the loader runs (calls are queued until the UI loads). Code that may run before the loader can queue calls in an array, replayed once it is installed: `window.EmbedAssistant = window.EmbedAssistant || []; EmbedAssistant.push(["on", "ready", fn], ["open"]);` (`push` keeps working afterwards).
 
 ```js
 EmbedAssistant.open();                       // also: close(), toggle()
@@ -101,6 +110,7 @@ EmbedAssistant.setContext({ attributes: { plan: "pro", page: "billing" } });
 EmbedAssistant.identify(async () => (await fetch("/api/assistant-token")).text());
 EmbedAssistant.on("message", (m) => analytics.track("assistant_answer", m));
 EmbedAssistant.on("handoff", ({ conversationId }) => openSupportChat(conversationId));
+EmbedAssistant.on("feedback", (f) => analytics.track("assistant_feedback", f)); // also: "reset" (new conversation)
 
 // Let the assistant use something only the page knows or can do.
 EmbedAssistant.registerTool({
@@ -130,7 +140,8 @@ Anonymous visitors only see knowledge tagged `public`. To recognise a user, your
 
 - **Website, sitemap or [llms.txt](https://llmstxt.org)**: crawled in the background with an SSRF-safe fetcher (private networks are blocked), on demand or on a schedule (every 6 hours, daily, weekly…). A website source follows links from a start page on the same site and under its folder, and respects `robots.txt` and `noindex`/`nofollow`. HTML, Markdown, text, PDF and Word pages are read; pages that disappear are removed, while a page that fails only this time (a timeout, a server error) keeps what it had. Re-syncs send the page's `ETag`/`Last-Modified` back, so pages the site reports as unchanged (304) are not downloaded or read again.
 - **Files**: upload PDF, Word (.docx), Markdown, HTML or text files in the console or with `POST /v1/admin/sources/{id}/files` (multipart). Uploading the same file name again replaces it.
-- **Push**: `PUT /v1/admin/sources/{id}/documents` with `{ title, content, url?, externalId? }` from a CMS, ticketing system, docs build or script. Unchanged content is a no-op.
+- **JSON APIs**: an `api` source reads a REST API on a schedule (news, events, services, products…) and stores each item as a document. Its settings say where the list is, which fields make the title, text, address and dates, and how pages follow each other (page number, offset, cursor or next-page URL); request headers such as an API key are stored encrypted. Items removed from the API are removed after a sync that read every page. See [docs/knowledge.md](docs/knowledge.md#api-sources-json).
+- **Push**: `PUT /v1/admin/sources/{id}/documents` on a manual source with `{ title, content, url?, externalId? }` from a CMS, ticketing system, docs build or script. Unchanged content is a no-op; `DELETE /v1/admin/sources/{id}/documents?externalId=...` removes a document by your own id.
 - **Verified answers**: questions with the answer your team checked (an FAQ, a policy figure, the right wording for a sensitive topic). When search matches a visitor's question to one of them, the assistant answers from it, follows it over other sources and the widget marks the source as verified. Write them in the console, import and export them as CSV, save a better answer straight from a conversation (*Correct this answer*) or from a knowledge gap on the Insights page, or use `PUT /v1/admin/sources/{id}/answers`. Matching is by search: add the other ways people ask as extra question lines; with an embedding model, differently worded questions match too.
 - **Access tags** on each source decide who can get answers from it. Changing them re-tags everything already stored.
 
@@ -159,7 +170,7 @@ With environment variables only, aliases are built for you (`standard`, `fast`, 
 ## Architecture
 
 ```
-host page ── loader.js (5 KB gzipped) ──lazy──> chat UI (Shadow DOM)
+host page ── loader.js (~7 KB gzipped) ──lazy──> chat UI (Shadow DOM)
                 │ HTTPS + SSE (/v1, versioned)
                 ▼
           Node.js server (Hono)
@@ -178,7 +189,7 @@ Requirements: Node.js 22.19+ (tested on 22 and 26), pnpm 10 (`npm install -g pnp
 ```bash
 ./scripts/dev.sh          # Postgres in Docker, build, seed, server with auto-reload on :8787
 pnpm test                 # unit tests
-pnpm test:db              # + API tests against Postgres (TEST_DATABASE_URL)
+pnpm test:db              # + API tests against Postgres (TEST_DATABASE_URL, default .../embed_assistant_test; any OS)
 pnpm openapi > openapi.json
 ```
 

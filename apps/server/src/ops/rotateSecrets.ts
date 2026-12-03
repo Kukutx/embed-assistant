@@ -14,6 +14,7 @@ export const ENCRYPTED_COLUMNS = [
   { table: "mcp_servers", id: "id", column: "headers" },
   { table: "sso_configs", id: "tenant_id", column: "client_secret_enc" },
   { table: "model_connections", id: "id", column: "api_key_enc" },
+  { table: "knowledge_sources", id: "id", column: "secret_headers_enc" },
 ] as const;
 
 export interface RotationReport {

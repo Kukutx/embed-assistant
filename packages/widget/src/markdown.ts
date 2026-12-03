@@ -9,6 +9,12 @@
 export interface RenderOptions {
   /** Build the element for a citation marker [n]; return null to render it as text. */
   citation?: (n: number) => Node | null;
+  /** Finish a link (target, icons...). Default: opens in a new tab. */
+  link?: (a: HTMLAnchorElement) => void;
+  /** Accessible names of the scrollable table and code regions. */
+  labels?: { table?: string; code?: string };
+  /** Heading level of the answer's top heading (default 3: under the panel's h2). */
+  headingLevel?: number;
 }
 
 const SAFE_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
@@ -29,56 +35,148 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string): HTMLEl
   return e;
 }
 
+// Code spans are cut out first (see protectCode), so this pattern never sees backticks as syntax.
 const INLINE =
-  /(`+)([\s\S]*?[^`])\1(?!`)|\*\*([\s\S]+?)\*\*|\*([^*\s](?:[\s\S]*?[^*\s])?)\*|\[([^\]\n]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|\[(\d{1,2})\]|(https?:\/\/[^\s<>()]*[^\s<>().,;:!?'"*])/g;
+  /\*\*([\s\S]+?)\*\*|\*([^*\s](?:[\s\S]*?[^*\s])?)\*|\[([^\]\n]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|\[(\d{1,2})\]|(https?:\/\/[^\s<>()]*[^\s<>().,;:!?'"*])/g;
+/** Placeholder of a code span:  index . */
+const CODE_MARK = /(\d+)/g;
+
+/**
+ * Replaces code spans with placeholders in one linear pass. A regex for code spans takes
+ * cubic time on long runs of backticks, and the answer is rendered again on every delta.
+ */
+function protectCode(text: string, codes: string[]): string {
+  const runs: { at: number; len: number }[] = [];
+  for (let i = text.indexOf("`"); i >= 0; i = text.indexOf("`", i)) {
+    let j = i;
+    while (text[j] === "`") j++;
+    runs.push({ at: i, len: j - i });
+    i = j;
+  }
+  if (!runs.length) return text;
+  // next[k]: the next run with the same length as run k.
+  const next = new Array<number>(runs.length).fill(-1);
+  const seen = new Map<number, number>();
+  for (let k = runs.length - 1; k >= 0; k--) {
+    next[k] = seen.get(runs[k]!.len) ?? -1;
+    seen.set(runs[k]!.len, k);
+  }
+  let out = "";
+  let last = 0;
+  for (let k = 0; k < runs.length; k++) {
+    const close = next[k]!;
+    if (close < 0) continue;
+    const open = runs[k]!;
+    const end = runs[close]!;
+    const code = text.slice(open.at + open.len, end.at);
+    out += `${text.slice(last, open.at)}${codes.length}`;
+    codes.push(code.replace(/^ ([\s\S]*) $/, "$1"));
+    last = end.at + end.len;
+    k = close;
+  }
+  return out + text.slice(last);
+}
+
+/** Text with code placeholders turned back into <code> elements. */
+function appendText(text: string, parent: Node, codes: string[]): void {
+  let last = 0;
+  for (const m of text.matchAll(CODE_MARK)) {
+    if (m.index > last) parent.appendChild(document.createTextNode(text.slice(last, m.index)));
+    const code = el("code");
+    code.textContent = codes[Number(m[1])] ?? "";
+    parent.appendChild(code);
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) parent.appendChild(document.createTextNode(text.slice(last)));
+}
+
+const COMMON_TLDS = /\.(it|eu|com|org|net|gov|edu|info|io|uk|de|fr|es|ch)$/i;
+
+/** The host a link's visible text names ("www.comune.it/pagamenti" → comune.it), or null. */
+function claimedHost(label: string): string | null {
+  const text = label.replace(/[*_`]/g, "").trim();
+  if (/^[^\s@/]+@[^\s@/]+\.[a-z]{2,}$/i.test(text)) return `mailto:${text.toLowerCase()}`;
+  const m = /^(?:https?:\/\/)?((?:[a-z0-9-]+\.)+[a-z]{2,})(?::\d+)?(?:[/?#]\S*)?$/i.exec(text);
+  if (!m) return null;
+  const host = m[1]!.toLowerCase();
+  // A bare "name.ext" is a domain only with a scheme, "www." or a common top-level domain ("modulo.pdf" is not).
+  return /^(https?:\/\/|www\.)/i.test(text) || COMMON_TLDS.test(host) ? host.replace(/^www\./, "") : null;
+}
+
+/** Percent-decoded text; null when an escape is malformed. */
+function decoded(s: string): string | null {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return null;
+  }
+}
+
+/** False when the text looks like an address (a URL, a domain, an e-mail) other than the real one. */
+function honestLabel(label: string, href: string): boolean {
+  const claimed = claimedHost(label);
+  if (!claimed) return true;
+  const u = new URL(href);
+  if (claimed.startsWith("mailto:")) return u.protocol === "mailto:" && decoded(u.pathname)?.toLowerCase() === claimed.slice(7);
+  if (u.protocol === "mailto:") return false;
+  const host = u.hostname.toLowerCase().replace(/^www\./, "");
+  return host === claimed || host.endsWith(`.${claimed}`);
+}
+
+function finishLink(a: HTMLAnchorElement, opts: RenderOptions): void {
+  if (opts.link) return opts.link(a);
+  a.target = "_blank";
+  a.rel = "noopener noreferrer nofollow";
+}
 
 export function renderInline(text: string, parent: Node, opts: RenderOptions): void {
+  const codes: string[] = [];
+  inline(protectCode(text.replace(/[]/g, ""), codes), parent, opts, codes);
+}
+
+function inline(text: string, parent: Node, opts: RenderOptions, codes: string[]): void {
   let last = 0;
-  INLINE.lastIndex = 0;
   const re = new RegExp(INLINE.source, "g");
   for (let m = re.exec(text); m; m = re.exec(text)) {
-    if (m.index > last) parent.appendChild(document.createTextNode(text.slice(last, m.index)));
+    if (m.index > last) appendText(text.slice(last, m.index), parent, codes);
     last = m.index + m[0].length;
-    if (m[2] !== undefined) {
-      const code = el("code");
-      code.textContent = m[2].replace(/^ (.*) $/, "$1");
-      parent.appendChild(code);
-    } else if (m[3] !== undefined) {
+    if (m[1] !== undefined) {
       const b = el("strong");
-      renderInline(m[3], b, opts);
+      inline(m[1], b, opts, codes);
       parent.appendChild(b);
-    } else if (m[4] !== undefined) {
+    } else if (m[2] !== undefined) {
       const i = el("em");
-      renderInline(m[4], i, opts);
+      inline(m[2], i, opts, codes);
       parent.appendChild(i);
-    } else if (m[5] !== undefined && m[6] !== undefined) {
+    } else if (m[3] !== undefined && m[4] !== undefined) {
+      const href = safeUrl(m[4]);
+      if (href) {
+        const a = el("a");
+        a.href = href;
+        const label = m[3].replace(CODE_MARK, (_, n: string) => codes[Number(n)] ?? "");
+        // Text that names another address shows the real one instead.
+        if (honestLabel(label, href)) inline(m[3], a, opts, codes);
+        else a.textContent = href.replace(/^(https?:\/\/|mailto:)/, "").replace(/\/$/, "");
+        finishLink(a, opts);
+        parent.appendChild(a);
+      } else {
+        inline(m[3], parent, opts, codes);
+      }
+    } else if (m[5] !== undefined) {
+      const node = opts.citation?.(Number(m[5]));
+      parent.appendChild(node ?? document.createTextNode(m[0]));
+    } else if (m[6] !== undefined) {
       const href = safeUrl(m[6]);
       if (href) {
         const a = el("a");
         a.href = href;
-        a.target = "_blank";
-        a.rel = "noopener noreferrer nofollow";
-        renderInline(m[5], a, opts);
+        a.textContent = m[6];
+        finishLink(a, opts);
         parent.appendChild(a);
-      } else {
-        renderInline(m[5], parent, opts);
-      }
-    } else if (m[7] !== undefined) {
-      const node = opts.citation?.(Number(m[7]));
-      parent.appendChild(node ?? document.createTextNode(m[0]));
-    } else if (m[8] !== undefined) {
-      const href = safeUrl(m[8]);
-      if (href) {
-        const a = el("a");
-        a.href = href;
-        a.target = "_blank";
-        a.rel = "noopener noreferrer nofollow";
-        a.textContent = m[8];
-        parent.appendChild(a);
-      } else parent.appendChild(document.createTextNode(m[8]));
+      } else parent.appendChild(document.createTextNode(m[6]));
     }
   }
-  if (last < text.length) parent.appendChild(document.createTextNode(text.slice(last)));
+  if (last < text.length) appendText(text.slice(last), parent, codes);
 }
 
 const isFence = (l: string) => /^\s*(```|~~~)/.test(l);
@@ -95,10 +193,31 @@ const splitRow = (l: string) =>
     .replace(/\|$/, "")
     .split("|")
     .map((c) => c.trim());
+const headingMarks = (l: string) => /^\s*(#+)/.exec(l)![1]!.length;
+
+/** A focusable, named region that can scroll sideways (tables, code). */
+function region<T extends HTMLElement>(e: T, label: string): T {
+  e.tabIndex = 0;
+  e.setAttribute("role", "region");
+  e.setAttribute("aria-label", label);
+  return e;
+}
 
 export function renderMarkdown(src: string, opts: RenderOptions = {}): DocumentFragment {
-  const frag = document.createDocumentFragment();
   const lines = src.replace(/\r\n?/g, "\n").split("\n");
+  // The answer's biggest heading gets `headingLevel`, the others follow, so levels never skip.
+  let top = 6;
+  let fenced = false;
+  for (const l of lines) {
+    if (isFence(l)) fenced = !fenced;
+    else if (!fenced && isHeading(l)) top = Math.min(top, headingMarks(l));
+  }
+  const base = Math.min(6, Math.max(1, opts.headingLevel ?? 3));
+  return blocks(lines, opts, (n) => Math.min(6, base + n - top));
+}
+
+function blocks(lines: string[], opts: RenderOptions, level: (marks: number) => number): DocumentFragment {
+  const frag = document.createDocumentFragment();
   let i = 0;
   while (i < lines.length) {
     const line = lines[i]!;
@@ -113,7 +232,7 @@ export function renderMarkdown(src: string, opts: RenderOptions = {}): DocumentF
       i++;
       while (i < lines.length && !lines[i]!.trim().startsWith(fence)) body.push(lines[i++]!);
       i++; // closing fence (or end of streaming input)
-      const pre = el("pre");
+      const pre = region(el("pre"), opts.labels?.code ?? "Code");
       const code = el("code");
       if (lang) code.dataset.lang = lang.replace(/[^\w+-]/g, "");
       code.textContent = body.join("\n");
@@ -122,8 +241,7 @@ export function renderMarkdown(src: string, opts: RenderOptions = {}): DocumentF
       continue;
     }
     if (isHeading(line)) {
-      const level = /^\s*(#+)/.exec(line)![1]!.length;
-      const h = el(level <= 2 ? "h3" : "h4");
+      const h = el(`h${level(headingMarks(line))}` as "h3");
       renderInline(line.replace(/^\s*#+\s+/, "").replace(/\s+#+\s*$/, ""), h, opts);
       frag.appendChild(h);
       i++;
@@ -138,7 +256,7 @@ export function renderMarkdown(src: string, opts: RenderOptions = {}): DocumentF
       const body: string[] = [];
       while (i < lines.length && isQuote(lines[i]!)) body.push(lines[i++]!.replace(/^\s*>\s?/, ""));
       const q = el("blockquote");
-      q.appendChild(renderMarkdown(body.join("\n"), opts));
+      q.appendChild(blocks(body, opts, level));
       frag.appendChild(q);
       continue;
     }
@@ -148,6 +266,7 @@ export function renderMarkdown(src: string, opts: RenderOptions = {}): DocumentF
       const tr = el("tr");
       for (const cell of splitRow(line)) {
         const th = el("th");
+        th.scope = "col";
         renderInline(cell, th, opts);
         tr.appendChild(th);
       }
@@ -166,7 +285,7 @@ export function renderMarkdown(src: string, opts: RenderOptions = {}): DocumentF
         i++;
       }
       table.appendChild(tbody);
-      const wrap = el("div", "ea-table");
+      const wrap = region(el("div", "ea-table"), opts.labels?.table ?? "Table");
       wrap.appendChild(table);
       frag.appendChild(wrap);
       continue;
@@ -185,7 +304,7 @@ export function renderMarkdown(src: string, opts: RenderOptions = {}): DocumentF
         if (!item) return;
         const content = itemLines.join("\n");
         // Tight items render inline; items with nested blocks render as blocks.
-        if (/\n\s*([-*+]|\d{1,3}[.)])\s+|\n\s*```/.test(content)) item.appendChild(renderMarkdown(content, opts));
+        if (/\n\s*([-*+]|\d{1,3}[.)])\s+|\n\s*```/.test(content)) item.appendChild(blocks(content.split("\n"), opts, level));
         else renderInline(content.replace(/\n\s*/g, " "), item, opts);
         list.appendChild(item);
       };
@@ -238,9 +357,24 @@ export function renderMarkdown(src: string, opts: RenderOptions = {}): DocumentF
   return frag;
 }
 
-/** Plain text for copy-to-clipboard: drop citation markers. */
-export function plainText(md: string): string {
-  return md.replace(/\s?\[(\d{1,2})\](?!\()/g, "").trim();
+/**
+ * Plain text of an answer, for screen readers and copy: no citation markers, links reduced to
+ * their text (`urls`: "text (address)"), no code, emphasis or heading marks.
+ */
+export function plainText(md: string, { urls = false }: { urls?: boolean } = {}): string {
+  return md
+    .replace(/\s?\[(\d{1,2})\](?!\()/g, "")
+    .replace(/\[([^\]\n]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g, (_, text: string, url: string) =>
+      urls && text.trim() !== url ? `${text} (${url.replace(/^mailto:/, "")})` : text,
+    )
+    .replace(/^\s*(```|~~~).*$/gm, "")
+    .replace(/`+/g, "")
+    .replace(/^\s{0,3}#{1,6}\s+/gm, "")
+    .replace(/^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/gm, "")
+    .replace(/(\*\*|__)(?=\S)([^\n]*?\S)\1/g, "$2")
+    .replace(/(^|[^\w*])[*_](?=[^\s*_])([^*_\n]*?[^\s*_])[*_](?![\w*])/g, "$1$2")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
 }
 
 /**
