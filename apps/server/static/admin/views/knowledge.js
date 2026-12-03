@@ -517,7 +517,7 @@ function apiSettings(s, currentUrl) {
     h("div", { class: "two" }, field(tx("ID field (optional)"), f.id, tx("A stable key of each item. Without it, title and date identify the item.")), field(tx("URL field (optional)"), f.url)),
     h("div", { class: "two" }, field(tx("Publication date field (optional)"), f.published), field(tx("Last update field (optional)"), f.modified)),
     h("div", { class: "two" }, field(tx("Content format"), f.bodyFormat), field(tx("URL template (optional)"), f.urlTemplate, tx("For items without their own address, e.g. https://example.com/news/{{id}}."))),
-    field(tx("Document template (optional)"), f.template, tx("The document text, with {{field}} placeholders (dotted paths allowed). Empty: the title, then the content fields.")),
+    field(tx("Document template (optional)"), f.template, tx("The document text, with {{field}} placeholders (dotted paths allowed); {{field|url}} reads a field as a link, without HTML. Empty: the title, then the content fields.")),
     field(tx("Pagination"), f.pagination),
     paramField,
     sizeFields,
