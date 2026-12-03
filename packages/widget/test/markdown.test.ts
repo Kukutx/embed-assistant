@@ -8,6 +8,10 @@ const html = (md: string, citation?: (n: number) => Node | null) => {
   return div;
 };
 
+const sup = (n: number) => Object.assign(document.createElement("sup"), { textContent: String(n) });
+/** The text of each group kept on one line (a citation marker with what goes with it). */
+const groups = (md: string) => [...html(md, sup).querySelectorAll("span")].filter((s) => s.style.whiteSpace === "nowrap").map((s) => s.textContent);
+
 describe("renderMarkdown", () => {
   it("never interprets HTML", () => {
     const d = html('<img src=x onerror="alert(1)"> <script>alert(2)</script> **bold**');
@@ -60,16 +64,77 @@ describe("renderMarkdown", () => {
     expect(d.querySelector("a")?.textContent).toBe("docs");
   });
 
-  it("keeps the punctuation right after a citation marker on its line", () => {
-    const sup = (n: number) => Object.assign(document.createElement("sup"), { textContent: String(n) });
+  it("keeps the word before a citation marker and the punctuation after it on the marker's line", () => {
     const d = html("Open until 17 [1]. Also [2]), and [3] here.", sup);
     const [one, two, three] = [...d.querySelectorAll("sup")];
     expect(one!.parentElement!.style.whiteSpace).toBe("nowrap");
-    expect(one!.parentElement!.textContent).toBe("1.");
-    expect(two!.parentElement!.textContent).toBe("2),");
-    expect(three!.parentElement!.tagName).toBe("P"); // nothing to keep with it
+    expect(one!.parentElement!.textContent).toBe("17 1.");
+    expect(two!.parentElement!.textContent).toBe("Also 2),");
+    expect(three!.parentElement!.textContent).toBe("and 3");
     expect(d.textContent).toBe("Open until 17 1. Also 2), and 3 here.");
   });
+
+  it("a number never starts a line: the word, every marker after it and the punctuation in one group", () => {
+    expect(groups("Aperto dal lunedì al venerdì [1][2].")).toEqual(["venerdì 12."]);
+    expect(groups("Vedi gli orari [1] [2], poi (anagrafe[3]).")).toEqual(["orari 1 2,", "(anagrafe3)."]);
+    expect(groups("Si paga con PagoPA [2], [3]; o allo sportello [1].")).toEqual(["PagoPA 2, 3;", "sportello 1."]);
+    expect(groups("Aperto [1], e chiuso [2].")).toEqual(["Aperto 1,", "chiuso 2."]);
+    // Chinese, Japanese and Korean break between any two characters: the last two, and full-width punctuation.
+    expect(groups("办理时间为周一至周五[1]。")).toEqual(["周五1。"]);
+    expect(groups("窓口は平日に開いています[2]、ご確認ください")).toEqual(["ます2、"]);
+    expect(groups("민원실은 평일에 엽니다[3].")).toEqual(["니다3."]);
+    // Inside emphasis, the word in the same element.
+    expect(groups("**Orari [1]**")).toEqual(["Orari 1"]);
+    expect(html("**Orari [1]**", sup).querySelector("strong > span > sup")).not.toBeNull();
+    // A marker that is a link's text is not a citation.
+    expect(groups("Vedi [1][2](https://e.it/x).")).toEqual(["Vedi 1"]);
+  });
+
+  it("leaves the marker alone after code, a link or emphasis (not plain text), as before", () => {
+    expect(groups("Il codice `URP-12` [1].")).toEqual(["1."]);
+    expect(groups("Vedi [la pagina](https://e.it/x) [1].")).toEqual(["1."]);
+    expect(groups("Vedi [la pagina](https://e.it/x)[1].")).toEqual(["1."]);
+    expect(groups("Gli **orari** [1].")).toEqual(["1."]);
+    expect(groups("[1] all'inizio")).toEqual(["1"]);
+  });
+
+  it("keeps only the end of a long word, never between a letter and its accent or inside an emoji", () => {
+    expect(groups(`${"x".repeat(40)} [1].`)).toEqual([`${"x".repeat(12)} 1.`]);
+    const accent = `aaaaa${"é"}${"b".repeat(11)} [1]`; // the 12th character back is the accent
+    expect(groups(accent)).toEqual([`${"b".repeat(11)} 1`]);
+    const emoji = `${"😀".repeat(8)}a [1]`; // the 12th character back is the second half of an emoji
+    const [g] = groups(emoji);
+    expect(g).toBe(`${"😀".repeat(5)}a 1`);
+    expect(html(emoji, sup).textContent).toBe(`${"😀".repeat(8)}a 1`);
+  });
+
+  it("while streaming, a marker not yet closed stays text until it is", () => {
+    expect(groups("Aperto il venerdì [1")).toEqual([]);
+    expect(html("Aperto il venerdì [1", sup).textContent).toBe("Aperto il venerdì [1");
+    expect(groups("Aperto il venerdì [1]")).toEqual(["venerdì 1"]);
+  });
+
+  it("renders many citations and long words in linear time", () => {
+    const inputs: Record<string, (n: number) => string> = {
+      "many markers": (n) => "parola [1]. ".repeat(n / 12),
+      "markers in a row": (n) => `x ${"[1]".repeat(n / 3)}.`,
+      "long words": (n) => `${"x".repeat(n / 2)} ${"y".repeat(n / 2)} [1]`,
+      "a long word, then a short one": (n) => `${"x".repeat(n)} y [1]`,
+      "long spaces": (n) => `a${" ".repeat(n)}[1]${" ".repeat(n)}[2]`,
+    };
+    const time = (src: string) => {
+      const t0 = performance.now();
+      html(src, sup);
+      return performance.now() - t0;
+    };
+    for (const [name, make] of Object.entries(inputs)) {
+      const full = time(make(48_000));
+      // A slow machine may take longer: only time that grows faster than the text fails.
+      if (full < 400) continue;
+      const quarter = time(make(12_000));
+      expect(full, `${name}: ${Math.round(full)} ms, ${Math.round(quarter)} ms for a quarter`).toBeLessThan(8 * quarter + 200);
+    }
+  }, 60_000);
 
   it("a marker with nothing to show stays text, its punctuation too", () => {
     expect(html("Unknown [9]. Next", () => null).textContent).toBe("Unknown [9]. Next");

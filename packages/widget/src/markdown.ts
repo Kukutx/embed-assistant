@@ -43,6 +43,14 @@ const INLINE =
 const ACTION_LINK = /^(\*\*)?\[[^\]\n]+\]\((?:[^()\s]|\([^()\s]*\))+(?:\s+"[^"]*")?\)\1(?:\s*\[\d{1,2}\])*\.?$/;
 /** A bare web address, as INLINE finds it. */
 const BARE_URL = /https?:\/\/[^\s<>()]*[^\s<>().,;:!?'"*]/g;
+/** Another citation marker right after one, maybe after a comma (not a link's text). Sticky: read from where the last one ended. */
+const NEXT_CITE = /([,;\s]*)\[(\d{1,2})\](?!\()/y;
+/** Punctuation kept on the line of the markers before it. Sticky. */
+const CITE_TAIL = /[.,;:!?)\]\xbb\u201d\u2019\u3001\u3002\uff01\uff09\uff0c\uff1a\uff1b\uff1f]+/y;
+/** Most characters of the word before a marker kept on its line (a whole long word could overflow a phone screen). */
+const CITE_WORD = 12;
+/** Scripts written without spaces, which break between any two characters: two of them are enough. */
+const NO_SPACES = /[\u3040-\u9fff\uac00-\ud7af\uff00-\uffef]/;
 /** Placeholder of a code span:  index . */
 const CODE_MARK = /\uE000(\d+)\uE001/g;
 
@@ -191,15 +199,21 @@ function inline(text: string, parent: Node, opts: RenderOptions, codes: string[]
       }
     } else if (m[6] !== undefined) {
       const node = opts.citation?.(Number(m[6]));
-      // The punctuation right after a marker stays on its line ("17 [1]." never leaves "." alone).
-      const tail = node && /^[.,;:!?)\]\xbb\u201d\u2019]+/.exec(text.slice(last))?.[0];
-      if (tail) {
-        const s = el("span");
-        s.style.whiteSpace = "nowrap";
-        s.append(node, tail);
+      if (node) {
+        const s = citeGroup(parent.lastChild, node);
+        // The markers right after it, then the punctuation after them ("17 [1][2]." never leaves "." alone).
+        for (let r; (NEXT_CITE.lastIndex = last), (r = NEXT_CITE.exec(text)); ) {
+          const more = opts.citation!(Number(r[2]));
+          if (!more) break;
+          s.append(r[1]!, more);
+          last = r.index + r[0].length;
+        }
+        CITE_TAIL.lastIndex = last;
+        const tail = CITE_TAIL.exec(text)?.[0] ?? "";
+        s.append(tail);
         parent.appendChild(s);
         re.lastIndex = last += tail.length;
-      } else parent.appendChild(node ?? document.createTextNode(m[0]));
+      } else parent.appendChild(document.createTextNode(m[0]));
     } else if (m[7] !== undefined) {
       const href = safeUrl(m[7]);
       if (href) {
@@ -213,6 +227,28 @@ function inline(text: string, parent: Node, opts: RenderOptions, codes: string[]
     }
   }
   if (last < text.length) appendText(text.slice(last), parent, codes);
+}
+
+/**
+ * One line for a citation marker and the end of the word before it, when that is plain text (not code or a link),
+ * so a number never starts a line. Reads only a few characters back: rendering stays linear on every delta.
+ */
+function citeGroup(prev: ChildNode | null, node: Node): HTMLSpanElement {
+  const s = el("span");
+  s.style.whiteSpace = "nowrap";
+  if (prev instanceof Text) {
+    const d = prev.data;
+    let i = d.length;
+    while (i && /\s/.test(d[i - 1]!)) i--;
+    let j = i;
+    const most = NO_SPACES.test(d[i - 1] ?? "") ? 2 : CITE_WORD;
+    while (j && i - j < most && !/\s/.test(d[j - 1]!)) j--;
+    // Never between a letter and its accent, or inside an emoji.
+    while (j < i && /[\p{M}\u200d\udc00-\udfff]/u.test(d[j]!)) j++;
+    if (j < i) s.append(prev.splitText(j));
+  }
+  s.append(node);
+  return s;
 }
 
 const isFence = (l: string) => /^\s*(```|~~~)/.test(l);
