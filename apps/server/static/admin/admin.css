@@ -356,6 +356,8 @@ dialog.narrow{width:min(460px,calc(100vw - 32px))}
 .btn.danger-solid:hover{background:color-mix(in srgb,var(--danger) 85%,#000)}
 /* AI models */
 .chain{margin:0;padding-left:18px}.chain li{margin:2px 0}
+/* Model and its badges on the left, its controls in a column on the right (they wrap below on a narrow screen). */
+.chain-row{display:flex;flex-wrap:wrap;align-items:center;gap:2px 12px}.chain-name{flex:1 1 auto;min-width:0}.chain-tools{display:inline-flex;align-items:center;gap:12px;margin-left:auto}.chain-move{display:inline-flex;justify-content:flex-end;min-width:4.5rem}
 fieldset.aliases{border:1px solid var(--border);border-radius:10px;padding:8px 12px;margin:12px 0 4px;display:flex;flex-wrap:wrap;gap:4px 18px}
 fieldset.aliases .other-alias input{width:11em;margin:0}
 fieldset.aliases legend{font-size:13px;font-weight:600;padding:0 4px}

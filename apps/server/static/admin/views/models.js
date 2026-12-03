@@ -207,24 +207,23 @@ function aliasChain(m, write) {
         "data-focus": `${d.id}:${text}`,
         onclick: safely(() => save(swap(i, to), unused.map((u) => u.id), `${d.id}:${text}`)),
       });
+    // Each row: the model on the left, its controls in a column on the right, so they line up whatever the name's length.
+    const row = (d, tools) => h("div", { class: "chain-row" }, h("span", { class: "chain-name" }, label(d)), write && tools ? h("span", { class: "chain-tools" }, tools) : null);
+    // The arrows keep their place (empty when the model cannot move), so the boxes before them line up too.
+    const moves = (d, i) =>
+      h("span", { class: "chain-move" }, i !== null && used.length > 1 ? [arrow(d, i, i - 1, "↑", tx("Move {0} up", name(d))), arrow(d, i, i + 1, "↓", tx("Move {0} down", name(d)))] : null);
     cell.replaceChildren(
       ...present(
         h(
           "ol",
           { class: "chain" },
           used.map((d, i) =>
-            h(
-              "li",
-              {},
-              label(d),
-              write && used.length > 1 ? [" ", arrow(d, i, i - 1, "↑", tx("Move {0} up", name(d))), arrow(d, i, i + 1, "↓", tx("Move {0} down", name(d)))] : null,
-              write && !d.connected ? [" ", useBox(d, true)] : null,
-            ),
+            h("li", {}, row(d, [d.connected ? null : useBox(d, true), moves(d, i)])),
           ),
           last.map((d) => h("li", {}, label(d))),
         ),
         unused.length
-          ? h("div", { class: "small" }, h("span", { class: "muted", text: tx("Not used for this alias") }), h("ul", { class: "chain" }, unused.map((d) => h("li", {}, label(d), write ? [" ", useBox(d, false)] : null))))
+          ? h("div", { class: "small" }, h("span", { class: "muted", text: tx("Not used for this alias") }), h("ul", { class: "chain" }, unused.map((d) => h("li", {}, row(d, [useBox(d, false), moves(d, null)])))))
           : null,
         info.dropped?.length
           ? h("div", { class: "small" }, h("span", { class: "muted", text: tx("Not used: outside your network and not trusted with private data") }), h("ul", { class: "chain" }, info.dropped.map((d) => h("li", {}, label(d)))))
