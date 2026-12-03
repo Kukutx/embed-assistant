@@ -357,6 +357,7 @@ describe.skipIf(!DB)("streaming (postgres)", () => {
     expect(evs.at(-1)).toMatchObject({ type: "run.failed", data: { code: "executor_lost" } });
     const [run] = await A.sql<{ status: string; error_code: string }[]>`SELECT status, error_code FROM runs WHERE id = ${r.run.id}`;
     expect(run).toEqual({ status: "failed", error_code: "executor_lost" });
+    await ended(r.run.id);
     expect(A.logs.find((l) => l.msg === "run ended" && l.runId === r.run.id)).toMatchObject({ status: "failed", code: "taken_over" });
   });
 
@@ -490,6 +491,8 @@ describe.skipIf(!DB)("streaming (postgres)", () => {
     expect(timings).toMatchObject({ failovers: [{ deployment: "down", error: "error" }], extractive: "none", rerankMs: null });
     for (const k of ["queueMs", "rewriteMs", "retrievalMs", "firstTokenMs", "totalMs"]) expect(timings[k]).toBeGreaterThanOrEqual(0);
     expect(timings.totalMs).toBeGreaterThanOrEqual(timings.firstTokenMs);
+    // The line is written just after the run is stored as completed: wait for it.
+    await ended(r.run.id);
     const line = A.logs.find((l) => l.msg === "run ended" && l.runId === r.run.id);
     expect(line).toMatchObject({ level: 30, requestId, tenantId, status: "completed", code: null, modelAlias: "flaky", model: "stream", timings });
 
@@ -497,6 +500,7 @@ describe.skipIf(!DB)("streaming (postgres)", () => {
     await useModel("broken");
     const failed = await ask(A, token, conv, "Ancora?");
     expect((await settle(A, token, failed.run.id)).status).toBe("failed");
+    await ended(failed.run.id);
     expect(A.logs.find((l) => l.msg === "run ended" && l.runId === failed.run.id)).toMatchObject({ level: 40, status: "failed", code: "model_error", error: "HTTP 400 bad request" });
 
     // The extractive mode, because no language model could answer.
