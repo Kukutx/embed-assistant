@@ -4,6 +4,10 @@ All notable changes are documented here. The project follows [Semantic Versionin
 
 ## 1.0.43 (Unreleased)
 
+### Dependencies
+
+- Server: `@anthropic-ai/sdk` 1.14, `hono` 4.13, `@hono/node-server` 2.1.11, `jose` 6.2, `undici` 8.13, `unpdf` 2.2.3, `tldts` 7.6. Tests: `vitest` 5, `happy-dom` 21. CI: `pnpm/action-setup` 6, `actions/upload-artifact` 7, `docker/setup-buildx-action` 4, `docker/setup-qemu-action` 4, `azure/setup-helm` 5. No change in behaviour.
+
 ### Fixes
 
 - **Docker Compose: `PUBLISH_PORT` for the host side.** In 1.0.42 `.env.example` suggested `PORT=127.0.0.1:8787`, which a source run (`pnpm dev`, seed, migrate) reading the same `.env` refuses (`PORT` must be a number). `PUBLISH_PORT` (e.g. `127.0.0.1:8787`) now sets where Compose publishes the server; `PORT` still does when it is unset, so existing `.env` files keep working. Both compose files (also `deploy/single-server`) now set `HOST=0.0.0.0` and `PORT=8787` in the container: `HOST=127.0.0.1` in `.env` made the server unreachable from outside the container while its health check still passed.
