@@ -927,6 +927,11 @@ describe("review fixes", () => {
     await until(() => w.$(".ea-suggestion"));
     expect(w.$("#ea-ai")!.textContent).toBe(IT.aiAssistant);
     expect(w.$$(".ea-menu-item span").map((s) => s.textContent)).toContain("Ricomincia");
+    // The tag under an answer too.
+    w.$<HTMLButtonElement>(".ea-suggestion")!.click();
+    await until(() => w.$(".ea-msg-assistant .ea-actions"));
+    expect(w.$(".ea-msg-assistant .ea-meta .ea-ai [aria-hidden]")!.textContent).toBe(IT.aiTag);
+    expect(w.$(".ea-msg-assistant .ea-meta .ea-ai .ea-sr")!.textContent).toBe(IT.aiAssistant);
   });
 
   it("signing out after a refused token (open widget) leaves nothing to the next visitor", async () => {

@@ -24,6 +24,9 @@ services:
       DATABASE_URL: ${DATABASE_URL:-postgres://postgres:${POSTGRES_PASSWORD}@db:5432/embed_assistant}
       PUBLIC_BASE_URL: https://${DOMAIN:?set in .env}
       TRUST_PROXY: "true"
+      # Caddy reaches the server here, whatever HOST and PORT say in .env.
+      HOST: "0.0.0.0"
+      PORT: "8787"
     depends_on:
       db:
         condition: service_healthy
