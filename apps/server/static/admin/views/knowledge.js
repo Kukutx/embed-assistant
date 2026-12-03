@@ -16,7 +16,7 @@ export async function knowledge(main) {
       list.length
         ? h(
             "table",
-            {},
+            { class: "stacked" },
             headRow(tx("Source"), tx("Access"), tx("Status"), tx("Documents"), tx("Last update"), ""),
             h(
               "tbody",
@@ -27,16 +27,16 @@ export async function knowledge(main) {
                   {},
                   h(
                     "td",
-                    {},
+                    { "data-label": tx("Source") },
                     h("strong", { dir: "auto", text: s.name }),
                     h("div", { class: "muted small", text: s.url ? `${SOURCE_TYPES[s.type] ?? s.type}: ${s.url}` : (SOURCE_TYPES[s.type] ?? s.type) }),
                     s.syncIntervalHours ? h("div", { class: "muted small", text: plural(s.syncIntervalHours, tx("Re-syncs every hour"), tx("Re-syncs every {0} hours", s.syncIntervalHours)) }) : null,
                     s.type === "api" && !canEditApi() ? h("div", { class: "muted small", text: tx("Only the Owner and Admin roles can change it.") }) : null,
                   ),
-                  h("td", {}, s.access.map((a) => h("span", { class: "badge", text: accessLabel(a) }))),
-                  h("td", {}, badge(s.status), s.lastError ? h("div", { class: "small muted" }, technicalDetails(s.lastError)) : null),
-                  h("td", { text: fmtNumber(s.documentCount) }),
-                  h("td", { class: "small", text: fmtDate(s.lastIngestedAt) }),
+                  h("td", { "data-label": tx("Access") }, s.access.map((a) => h("span", { class: "badge", text: accessLabel(a) }))),
+                  h("td", { "data-label": tx("Status") }, badge(s.status), s.lastError ? h("div", { class: "small muted" }, technicalDetails(s.lastError)) : null),
+                  h("td", { "data-label": tx("Documents"), text: fmtNumber(s.documentCount) }),
+                  h("td", { class: "small", "data-label": tx("Last update"), text: fmtDate(s.lastIngestedAt) }),
                   h(
                     "td",
                     { class: "row" },

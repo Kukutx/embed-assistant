@@ -22,7 +22,7 @@ export async function widgets(main) {
       list.length
         ? h(
             "table",
-            {},
+            { class: "stacked" },
             headRow(tx("Name"), tx("Assistant"), tx("Allowed websites"), ""),
             h(
               "tbody",
@@ -31,9 +31,9 @@ export async function widgets(main) {
                 h(
                   "tr",
                   {},
-                  h("td", {}, h("strong", { dir: "auto", text: w.name }), h("div", { class: "muted small mono", text: w.id })),
-                  h("td", { dir: "auto", text: assistantsList.find((a) => a.id === w.assistantId)?.name ?? w.assistantId }),
-                  h("td", { class: "small" }, w.allowedOrigins.length ? w.allowedOrigins.join(", ") : h("span", { class: "badge bad", text: tx("none (blocked everywhere)") })),
+                  h("td", { "data-label": tx("Name") }, h("strong", { dir: "auto", text: w.name }), h("div", { class: "muted small mono", text: w.id })),
+                  h("td", { dir: "auto", "data-label": tx("Assistant"), text: assistantsList.find((a) => a.id === w.assistantId)?.name ?? w.assistantId }),
+                  h("td", { class: "small", "data-label": tx("Allowed websites") }, w.allowedOrigins.length ? w.allowedOrigins.join(", ") : h("span", { class: "badge bad", text: tx("none (blocked everywhere)") })),
                   h(
                     "td",
                     { class: "row" },
@@ -163,7 +163,7 @@ let hintIds = 0;
 function checkWithHint(input, label, hint) {
   const id = `widget-hint-${++hintIds}`;
   input.setAttribute("aria-describedby", id);
-  return h("div", {}, h("label", { class: "check" }, input, label), h("p", { id, class: "muted small", style: "margin:2px 0 0 24px", text: hint }));
+  return h("div", {}, h("label", { class: "check" }, input, label), h("p", { id, class: "muted small check-hint", text: hint }));
 }
 
 /** One explanation for a row of fields, visible under it and read with each of them. */

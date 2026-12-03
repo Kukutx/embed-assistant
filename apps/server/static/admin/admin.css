@@ -66,7 +66,8 @@ svg.icon{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-w
 .account[open] .who .icon{transform:rotate(180deg)}
 .avatar{width:32px;height:32px;border-radius:50%;background:var(--active);color:var(--active-fg);display:grid;place-items:center;font-weight:650;flex:none;text-transform:uppercase}
 .who-text{display:grid;min-width:0;line-height:1.3}
-.who .name{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* A long account name wraps to a second line; the whole name is in the title. */
+.who .name{font-weight:600;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
 .who .role{font-size:12px;color:var(--muted)}
 .account-menu{position:absolute;left:10px;right:10px;bottom:calc(100% + 4px);display:grid;grid-template-columns:minmax(0,1fr);gap:10px;padding:12px;background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow-lg)}
 .account-menu label{font-size:12px;color:var(--muted)}
@@ -87,7 +88,8 @@ main{min-width:0;position:relative;padding:28px 40px 56px}
 
 /* ---------------------------------------------------------------- building blocks */
 .top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px;flex-wrap:wrap}
-.card{background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);padding:18px 20px;margin-bottom:16px;overflow-x:auto;box-shadow:var(--shadow)}
+/* Relative: hidden screen-reader text in a wide table stays inside the card, so it cannot widen the page. */
+.card{position:relative;background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);padding:18px 20px;margin-bottom:16px;overflow-x:auto;box-shadow:var(--shadow)}
 .card>h2:first-child,.card>.top:first-child h2{margin-top:0}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:16px}
 .grid>.card{margin:0}
@@ -145,6 +147,11 @@ dialog>.top h2{margin:0}
 .dlg-body{flex:1 1 auto;min-height:0;overflow:auto;padding:16px 22px 20px}
 fieldset.box{border:1px solid var(--border);border-radius:10px;padding:12px;display:grid;gap:10px}
 fieldset.box legend{font-weight:600;font-size:13px;padding:0 4px}
+/* Several controls under one name, shown like a single field: name on top, no box, so it lines up with the fields beside it. */
+fieldset.field{border:0;padding:0;margin:0;min-width:0;display:grid;gap:5px;align-content:start}
+fieldset.field>legend{padding:0;margin-bottom:5px;font-weight:550;font-size:13px}
+/* The hint of a checkbox, under its text. */
+.check-hint{margin:2px 0 0 24px}
 .link-rows{display:grid;gap:8px}.link-rows:empty{display:none}
 .link-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr) minmax(0,1.4fr) minmax(0,.9fr) auto;gap:8px;align-items:center}
 .clamp{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
@@ -179,15 +186,18 @@ input[aria-invalid="true"],textarea[aria-invalid="true"],select[aria-invalid="tr
 .login-lang select{width:auto;font-size:12.5px;padding:4px 8px}
 .login-lang .support{margin-bottom:10px}
 /* Settings: console look */
-.logo-field{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.logo-field{display:flex;align-items:flex-start;gap:14px;flex-wrap:wrap}
 .brand-form .hint{font-weight:400;color:var(--muted);font-size:12px;margin:0}
-.brand-form .box .notice{margin:0}
+.brand-form fieldset .notice{margin:0}
+.logo-field>div{flex:1 1 220px;min-width:0}
 .logo-field .hint{margin-top:6px}
 .logo-box{width:64px;height:64px;border:1px solid var(--border);border-radius:10px;background:#fff;display:grid;place-items:center;padding:4px;flex:none;text-align:center;line-height:1.2}
 .logo-box img{width:100%;height:100%;object-fit:contain}
 .logo-box .muted{color:#5d6470;font-size:11px}
 input.color-code{width:12ch}
 input[type=color]{width:44px;height:34px;padding:2px;cursor:pointer}
+/* Beside a text box, as tall as it. */
+.row>input[type=color]{height:auto;align-self:stretch}
 .brand-preview{display:grid;grid-template-columns:minmax(0,248px) minmax(0,1fr);border:1px solid var(--border);border-radius:10px;overflow:hidden;margin-top:4px}
 .brand-preview-side{background:var(--side);border-right:1px solid var(--border);padding-bottom:12px}
 .brand-preview-side .nav-item{margin:0 10px;width:calc(100% - 20px);cursor:default}
@@ -356,6 +366,9 @@ dialog.narrow{width:min(460px,calc(100vw - 32px))}
 .btn.danger-solid:hover{background:color-mix(in srgb,var(--danger) 85%,#000)}
 /* AI models */
 .chain{margin:0;padding-left:18px}.chain li{margin:2px 0}
+/* Model and its badges on the left, its controls in a column on the right (they wrap below on a narrow screen). */
+.chain-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:2px 12px}.chain-name{min-width:0}.chain-tools{display:inline-flex;align-items:center;gap:12px;justify-self:end}.chain-move{display:inline-flex;justify-content:flex-end;min-width:4.5rem}
+@media (max-width:600px){.chain-row{grid-template-columns:minmax(0,1fr)}}
 fieldset.aliases{border:1px solid var(--border);border-radius:10px;padding:8px 12px;margin:12px 0 4px;display:flex;flex-wrap:wrap;gap:4px 18px}
 fieldset.aliases .other-alias input{width:11em;margin:0}
 fieldset.aliases legend{font-size:13px;font-weight:600;padding:0 4px}

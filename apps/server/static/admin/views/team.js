@@ -46,10 +46,10 @@ export async function team(main) {
       h(
         "tr",
         {},
-        h("td", {}, h("strong", { dir: "auto", text: who }), h("div", { class: "small muted", text: u.email }), self ? h("span", { class: "badge", text: tx("you") }) : null),
-        h("td", {}, role),
-        h("td", {}, u.disabled ? h("span", { class: "badge bad", text: tx("disabled") }) : u.lastLoginAt ? h("span", { class: "badge ok", text: tx("active") }) : h("span", { class: "badge warn", text: tx("invited") })),
-        h("td", { class: "small", text: u.lastLoginAt ? fmtDate(u.lastLoginAt) : tx("never") }),
+        h("td", { "data-label": tx("Person") }, h("strong", { dir: "auto", text: who }), h("div", { class: "small muted", text: u.email }), self ? h("span", { class: "badge", text: tx("you") }) : null),
+        h("td", { "data-label": tx("Role") }, role),
+        h("td", { "data-label": tx("Status") }, u.disabled ? h("span", { class: "badge bad", text: tx("disabled") }) : u.lastLoginAt ? h("span", { class: "badge ok", text: tx("active") }) : h("span", { class: "badge warn", text: tx("invited") })),
+        h("td", { class: "small", "data-label": tx("Last sign-in"), text: u.lastLoginAt ? fmtDate(u.lastLoginAt) : tx("never") }),
         h(
           "td",
           { class: "row" },
@@ -83,7 +83,7 @@ export async function team(main) {
   if (!users.length) rows.append(h("tr", {}, h("td", { colspan: 5, class: "muted", text: tx("No console users yet. Invite people below; they sign in with single sign-on.") })));
 
   main.append(
-    h("div", { class: "card" }, h("h2", { text: tx("People") }), h("table", {}, headRow(tx("Person"), tx("Role"), tx("Status"), tx("Last sign-in"), ""), rows)),
+    h("div", { class: "card" }, h("h2", { text: tx("People") }), h("table", { class: "stacked" }, headRow(tx("Person"), tx("Role"), tx("Status"), tx("Last sign-in"), ""), rows)),
     h("div", { class: "card" }, h("h2", { text: tx("Invite") }), inviteForm()),
     ssoCard(sso),
   );
