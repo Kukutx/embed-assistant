@@ -134,7 +134,17 @@ describe("api source mapping", () => {
     expect(itemDate('<time datetime="2026-01-15T10:40:00Z">Gio, 01/15/2026 - 11:40</time>')).toBe("2026-01-15T10:40:00Z");
     expect(itemDate('<span content="2026-01-14">Gio, 01/15/2026 - 11:40</span>', "mdy")).toBe("2026-01-15T11:40:00");
     // Unsure: null rather than a guess.
-    expect(itemDate("Gio, 01/15/2026 - 11:40")).toBeNull(); // no month 15: this source writes the month first
+    // Without a set order, a date inside text is read only when it reads one way only.
+    expect(itemDate("Gio, 01/15/2026 - 11:40")).toBe("2026-01-15T11:40:00");
+    expect(itemDate("Thu, 01/08/2026 - 11:40")).toBeNull();
+    expect(itemDate("Thu, 01/08/2026 - 11:40", "mdy")).toBe("2026-01-08T11:40:00");
+    expect(itemDate("Thu, 01/08/2026 - 11:40", "dmy")).toBe("2026-08-01T11:40:00");
+    expect(itemDate("Gio, 05/05/2026")).toBe("2026-05-05");
+    expect(itemDate("<span>01/08/2026</span>")).toBe("2026-08-01");
+    // A value full of "<" is read in linear time.
+    const t0 = Date.now();
+    expect(itemDate("<".repeat(100_000))).toBeNull();
+    expect(Date.now() - t0).toBeLessThan(1000);
     expect(itemDate("31/02/2026")).toBeNull();
     expect(itemDate("02/31/2026", "mdy")).toBeNull();
     expect(itemDate("Dal 15/01/2026 al 20/01/2026")).toBeNull();
@@ -148,7 +158,8 @@ describe("api source mapping", () => {
     expect((await renderItem(item, mdy, base)).doc).toMatchObject({ published: "2026-01-15T11:40:00", modified: "2026-02-01" });
     expect(storedSettings(mdy, [])).toMatchObject({ dateOrder: "mdy" });
     const { dateOrder: _, ...older } = storedSettings(mdy, []);
-    expect((await renderItem(item, older, base)).doc).toMatchObject({ published: null, modified: "2026-01-02" });
+    expect((await renderItem(item, older, base)).doc).toMatchObject({ published: "2026-01-15T11:40:00", modified: "2026-01-02" });
+    expect((await renderItem({ ...item, p: "Gio, 01/08/2026 - 11:40" }, older, base)).doc).toMatchObject({ published: null });
     expect(storedSettings(ApiSourceConfig.parse({ fields: { title: "t", body: "b" } }), [])).not.toHaveProperty("dateOrder");
     expect(ApiSourceConfig.safeParse({ fields: { title: "t", body: "b" }, dateOrder: "ymd" }).success).toBe(false);
   });

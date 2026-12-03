@@ -547,7 +547,8 @@ async function evalRunDialog(runId) {
   /** One check: its name with pass or fail, then what it found; the judge's own words stay as written. */
   const check = (c) => {
     const name = CHECKS[c.check ?? c.name] ?? (c.check ?? c.name).replace(/_/g, " ");
-    const problem = c.passed ? null : checkProblem(c);
+    // A judge that gave no score is said also when the key words were enough to pass.
+    const problem = c.passed && !c.params?.judge ? null : checkProblem(c);
     const reason = (c.check ?? c.name) === "judge" && c.detail && !/^(score \d\/5|lexical match)/.test(c.detail) ? c.detail : null;
     return h(
       "span",

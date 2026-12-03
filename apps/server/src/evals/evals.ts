@@ -410,7 +410,7 @@ export function judgeAlias(models: ModelRegistry, alias: string): string {
 }
 
 /** The score line, also in Markdown or out of 5: `SCORE: 4`, `**Score:** 4`, `Score = 4/5`. */
-const SCORE = /\bscore[\s*_:=#]{0,8}([1-5])(?:\s*\/\s*5)?(?![\d/])/i;
+const SCORE = /\bscore[\s*_:=#]{0,8}([1-5])(?:\s*\/\s*5(?!\d))?(?!\d|\s*\/)/i;
 const REASON = /\breason\W*?[:=][\s*_]*(.+)/i;
 
 /** Why a judge model gave no score: its call failed or ran out of time, or its reply had none. */

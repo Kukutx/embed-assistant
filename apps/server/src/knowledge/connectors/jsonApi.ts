@@ -132,7 +132,7 @@ async function fieldText(v: unknown, format: ApiReadConfig["bodyFormat"], name: 
   return decodeEntities(raw).replace(/ /g, " ");
 }
 
-const oneLine = (s: string) => decodeEntities(s.replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
+const oneLine = (s: string) => decodeEntities(s.replace(/<[^<>]*>/g, " ")).replace(/\s+/g, " ").trim();
 
 /**
  * `{{dotted.path}}` placeholders replaced with the item's values; `{{dotted.path|url}}` reads the value as a link
@@ -155,7 +155,7 @@ async function fillTemplate(template: string, item: unknown, value: (v: unknown,
  * `?id=<ul><li>41</li></ul>&amp;x=1`), then resolved against the API. Only http and https; anything else is empty.
  */
 function linkText(v: unknown, apiUrl: string): string {
-  const raw = decodeEntities(asText(v).replace(/<[^>]*>/g, "")).replace(/\s+/g, "");
+  const raw = decodeEntities(asText(v).replace(/<[^<>]*>/g, "")).replace(/\s+/g, "");
   return raw ? (httpUrl(raw, apiUrl) ?? "") : "";
 }
 
@@ -169,9 +169,11 @@ const TIME_AFTER = /^\s*(?:[,@T\u2013\u2014-]\s*)?([01]?\d|2[0-3]):([0-5]\d)(?::
 /**
  * A date the item declares: ISO 8601, a Unix time in seconds or milliseconds, or the one date in a text
  * (`Thu, 01/15/2026 - 11:40`), with a time right after it if any. With the year last, `order` says whether
- * the day or the month comes first. No date, or more than one: null.
+ * the day or the month comes first. Without it, a value that is only the date is read day first (as before
+ * `order` existed), and a date inside other text only when it reads one way only (01/15/2026, not 01/08/2026).
+ * No date, more than one, or unsure: null.
  */
-export function itemDate(v: unknown, order: ApiDateOrder = "dmy"): string | null {
+export function itemDate(v: unknown, order?: ApiDateOrder): string | null {
   if (typeof v === "number" && Number.isFinite(v) && v > 0) {
     const d = new Date(v < 1e11 ? v * 1000 : v);
     return Number.isNaN(d.getTime()) ? null : normalizeDate(d.toISOString().replace(/\.\d+Z$/, "Z"));
@@ -181,15 +183,22 @@ export function itemDate(v: unknown, order: ApiDateOrder = "dmy"): string | null
   const iso = normalizeDate(s);
   if (iso) return iso;
   // HTML: the one `<time datetime>` (machine-readable) first, else the text.
-  const attrs = [...s.matchAll(/<time\b[^>]*\sdatetime\s*=\s*["']([^"']+)["']/gi)];
+  const attrs = [...s.matchAll(/<time\b[^<>]*\sdatetime\s*=\s*["']([^"']+)["']/gi)];
   const exact = attrs.length === 1 ? normalizeDate(attrs[0]![1]!) : null;
   if (exact) return exact;
-  const text = s.replace(/<[^>]*>/g, " ");
+  const text = s.replace(/<[^<>]*>/g, " ");
   const found = [...text.matchAll(NUMERIC_DATE)];
   if (found.length !== 1) return null;
   const m = found[0]!;
-  const [y, mo, d] = m[1] ? [m[1], m[2]!, m[3]!] : order === "mdy" ? [m[6]!, m[4]!, m[5]!] : [m[6]!, m[5]!, m[4]!];
-  const day = normalizeDate(`${y}-${mo.padStart(2, "0")}-${d.padStart(2, "0")}`);
+  const ymd = (y: string, mo: string, d: string) => normalizeDate(`${y}-${mo.padStart(2, "0")}-${d.padStart(2, "0")}`);
+  let day: string | null;
+  if (m[1]) day = ymd(m[1], m[2]!, m[3]!);
+  else {
+    const dmy = ymd(m[6]!, m[5]!, m[4]!);
+    const mdy = ymd(m[6]!, m[4]!, m[5]!);
+    const whole = m[0].length === text.trim().length;
+    day = order === "mdy" ? mdy : order === "dmy" || whole ? dmy : dmy && mdy && dmy !== mdy ? null : (dmy ?? mdy);
+  }
   const t = day && TIME_AFTER.exec(text.slice(m.index! + m[0].length));
   return (t && normalizeDate(`${day}T${t[1]!.padStart(2, "0")}:${t[2]}:${t[3] ?? "00"}`)) || day;
 }

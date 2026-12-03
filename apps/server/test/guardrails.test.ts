@@ -130,6 +130,12 @@ describe("evaluation scoring", () => {
     ]);
     expect(JSON.stringify(warned)).not.toMatch(/30 days|returns/i);
 
+    // Out of 10 is refused with spaces too; out of 5 is read with them.
+    for (const r of ["Score: 4 / 10", "Score: 4 /10", "SCORE: 3 / 10", "Score: 4/50"]) {
+      expect(await judged(r)).toMatchObject({ code: "lexical_match", params: { judge: "no_score" } });
+    }
+    expect(await judged("Score: 4 / 5")).toMatchObject({ code: "judge_score", params: { score: 4 } });
+
     // No judge model at all: as before, and nothing to warn about.
     warned.length = 0;
     const none = new ModelRegistry({ deployments: [], aliases: { judge: [] } });
