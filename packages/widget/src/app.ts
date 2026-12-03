@@ -489,8 +489,6 @@ class App {
     setStyle(ctx.root, "base", STYLES, true);
 
     const title = (this.titleText = h("h2", { text: "" }));
-    // A name cut at two lines is shown whole on hover.
-    title.addEventListener("pointerenter", () => (title.title = title.scrollHeight > title.clientHeight ? title.textContent! : ""));
     this.subtitle = h("p", { class: "ea-subtitle", hidden: true });
     // Read out when the chat opens: an AI assistant. Not shown in the header, where a person may be answering;
     // every AI answer carries the visible tag (EU AI Act, art. 50).
@@ -544,6 +542,11 @@ class App {
       this.tabBar,
       this.live,
     );
+    // A name cut by CSS (title, subtitle, the name under a message) is shown whole on hover; nothing more is read out.
+    this.panel.addEventListener("pointerover", (ev) => {
+      const e = ev.target as HTMLElement;
+      if (e.matches("h2,.ea-subtitle,.ea-meta b")) e.title = e.scrollWidth > e.clientWidth || e.scrollHeight > e.clientHeight ? e.textContent! : "";
+    });
     ctx.root.appendChild(this.panel);
     if (ctx.options.inline) {
       // Part of the page: no dialog semantics, no close or expand.

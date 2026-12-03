@@ -550,6 +550,8 @@ function conversationEvents(events: [string, Json][]): Response {
 }
 
 const IT = stringsFor("it").t;
+/** The pointer moving onto an element (the event bubbles, as in browsers). */
+const hover = (e: Element) => e.dispatchEvent(new Event("pointerover", { bubbles: true }));
 const itNumber = (n: number) => new Intl.NumberFormat("it").format(n);
 
 describe("language and direction", () => {
@@ -796,11 +798,35 @@ describe("the AI notice", () => {
     expect(w.$(".ea-title-sub")!.hidden).toBe(false);
     const lines = (scroll: number) => Object.defineProperties(title, { scrollHeight: { value: scroll, configurable: true }, clientHeight: { value: 40, configurable: true } });
     lines(60); // a third line cut off
-    title.dispatchEvent(new Event("pointerenter"));
+    hover(title);
     expect(title.title).toBe(name);
     lines(40);
-    title.dispatchEvent(new Event("pointerenter"));
+    hover(title);
     expect(title.title).toBe("");
+  });
+
+  it("a name cut with an ellipsis (the subtitle, the name under a message) is shown whole on hover, only then", async () => {
+    vi.stubGlobal("localStorage", memoryStorage({ "embed-assistant:wgt_1:conversation": "conv_1" }));
+    const team = "Ufficio Relazioni con il Pubblico";
+    const w = mount(
+      undefined,
+      { subtitle: team },
+      stored([message({ id: "msg_u", role: "user", content: "Orari?" }), message({ id: "msg_p", role: "assistant", content: "Confermo.", author: { type: "human", name: team } })]),
+    );
+    w.handle.open();
+    await until(() => w.$(".ea-msg-assistant .ea-meta b"));
+    for (const e of [w.$(".ea-subtitle")!, w.$(".ea-msg-assistant .ea-meta b")!]) {
+      expect(e.textContent).toBe(team);
+      const width = (scroll: number) => Object.defineProperties(e, { scrollWidth: { value: scroll, configurable: true }, clientWidth: { value: 120, configurable: true } });
+      width(120); // it fits: no tooltip
+      hover(e);
+      expect(e.title).toBe("");
+      width(260); // cut with "…"
+      hover(e);
+      expect(e.title).toBe(team);
+    }
+    // The name under a message is not read out there (it is read before the message), so neither is its tooltip.
+    expect(w.$(".ea-msg-assistant .ea-meta b")!.getAttribute("aria-hidden")).toBe("true");
   });
 
   it.each([undefined, "institutional", "minimal", "rounded"])("under every message (%s preset): the assistant's name, tag and time, its meaning read out; a person's dot, name and time, never the tag", async (preset) => {
