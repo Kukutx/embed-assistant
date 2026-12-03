@@ -6,13 +6,13 @@ import { loadConfig } from "../src/config.js";
 import { createSql, type Sql } from "../src/db/pool.js";
 import { migrate } from "../src/db/migrate.js";
 import { createTenant, insertAdminKey } from "../src/db/store.js";
-import { deterministicChecks, lexicalRecall, runEvalJob, summarize } from "../src/evals/evals.js";
+import { deterministicChecks, judgeAnswer, lexicalRecall, runEvalJob, summarize } from "../src/evals/evals.js";
 import { createApp } from "../src/http/app.js";
 import type { Services } from "../src/http/env.js";
 import { JobWorker } from "../src/knowledge/jobs.js";
 import { createLogger } from "../src/lib/log.js";
 import { ModelRegistry } from "../src/models/registry.js";
-import type { ChatChunk, ChatModel, ChatRequest } from "../src/models/types.js";
+import { ModelError, type ChatChunk, type ChatModel, type ChatRequest } from "../src/models/types.js";
 import { AnswerWatch, parseVerdict, TermMatcher } from "../src/runs/guardrails.js";
 import { createServices } from "../src/services.js";
 
@@ -92,6 +92,72 @@ describe("evaluation scoring", () => {
   it("falls back to key-term recall without a judge model", () => {
     expect(lexicalRecall("Returns are accepted within 30 days of delivery.", "You can return items within 30 days.")).toBeGreaterThan(0.5);
     expect(lexicalRecall("We do not ship abroad.", "Returns are accepted within 30 days.")).toBeLessThan(0.3);
+  });
+
+  it("reads the judge's score in Markdown too, and says why when the judge gave none", async () => {
+    let reply: string | Error = "";
+    const judgeModel: ChatModel = {
+      id: "judge-model",
+      provider: "test",
+      model: "judge",
+      available: () => true,
+      async *stream() {
+        if (reply instanceof Error) throw reply;
+        if (reply) yield { type: "text", text: reply };
+      },
+    };
+    const models = new ModelRegistry({ deployments: [], aliases: { judge: [] } });
+    models.register(judgeModel, ["judge"]);
+    const warned: unknown[] = [];
+    const log = { warn: (o: unknown) => void warned.push(o) };
+    const p = { alias: "judge", question: "How long do returns take?", reference: "Returns take 30 days.", answer: "Returns take 30 days.", log };
+    const judged = async (r: string | Error) => ((reply = r), judgeAnswer(models, p));
+
+    for (const r of ["SCORE: 4\nREASON: minor omission", "**SCORE:** 4\n**REASON:** minor omission", "Score: 4/5\nReason: minor omission", "## Score = **4**\n- Reason: minor omission"]) {
+      expect(await judged(r), r).toMatchObject({ code: "judge_score", params: { score: 4, reason: "minor omission" }, passed: true, score: 0.75 });
+    }
+    expect(await judged("SCORE: 2")).toMatchObject({ code: "judge_score", params: { score: 2 }, passed: false, detail: "score 2/5" });
+    expect(warned).toEqual([]);
+
+    // A judge model that gave no score: key terms, with the reason kept and logged (never the texts).
+    expect(await judged("Score: 3/10")).toMatchObject({ code: "lexical_match", params: { percent: 100, judge: "no_score" }, detail: "lexical match 100% (judge did not answer)" });
+    expect(await judged("")).toMatchObject({ code: "lexical_match", params: { judge: "no_score" } });
+    expect(await judged(new ModelError("HTTP 500: upstream said Returns take 30 days.", false, 500))).toMatchObject({ code: "lexical_match", params: { judge: "failed" } });
+    expect(warned).toEqual([
+      { alias: "judge", reason: "no_score" },
+      { alias: "judge", reason: "no_score" },
+      { alias: "judge", reason: "failed", status: 500 },
+    ]);
+    expect(JSON.stringify(warned)).not.toMatch(/30 days|returns/i);
+
+    // No judge model at all: as before, and nothing to warn about.
+    warned.length = 0;
+    const none = new ModelRegistry({ deployments: [], aliases: { judge: [] } });
+    expect(await judgeAnswer(none, p)).toEqual({ name: "judge", passed: true, score: 1, detail: "lexical match 100% (no judge model)", code: "lexical_match", params: { percent: 100 } });
+    expect(warned).toEqual([]);
+  });
+
+  it("tells why a helper call gave no text, and complete() still gives null", async () => {
+    const hang: ChatModel = {
+      id: "slow",
+      provider: "test",
+      model: "slow",
+      available: () => true,
+      async *stream(req: ChatRequest) {
+        await new Promise((_, fail) => req.signal.addEventListener("abort", () => fail(req.signal.reason), { once: true }));
+        yield { type: "text", text: "late" } as ChatChunk;
+      },
+    };
+    const silent: ChatModel = { id: "silent", provider: "test", model: "silent", available: () => true, async *stream() {} };
+    const models = new ModelRegistry({ deployments: [], aliases: { slow: [], silent: [] } });
+    models.register(hang, ["slow"]);
+    models.register(silent, ["silent"]);
+    const call = { system: "s", prompt: "p", timeoutMs: 20 };
+    expect(await models.completeWithReason("slow", call)).toEqual({ text: null, reason: "timeout" });
+    expect(await models.complete("slow", call)).toBeNull();
+    expect(await models.completeWithReason("silent", call)).toEqual({ text: null, reason: "empty" });
+    expect(await models.complete("silent", call)).toBeNull();
+    expect(await models.completeWithReason("other", call)).toEqual({ text: null, reason: "no_model" });
   });
 });
 

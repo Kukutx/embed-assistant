@@ -1943,7 +1943,9 @@ export const EvalCheck = z.object({
    * The result as a stable code with its values (1.0.42; absent in older results), so clients can
    * word it themselves: `missing_terms` {terms}, `forbidden_terms` {terms}, `sources_not_cited`
    * {sources}, `wrong_outcome` {expected, got}, `judge_score` {score (1-5), reason?},
-   * `lexical_match` {percent}. null when a check passed with nothing to add.
+   * `lexical_match` {percent, judge?}: key terms compared without a model; `judge` (1.0.43) when a judge
+   * model exists but gave no score, why: `failed`, `timeout` or `no_score` (its reply had none).
+   * null when a check passed with nothing to add.
    */
   code: z.enum(["missing_terms", "forbidden_terms", "sources_not_cited", "wrong_outcome", "judge_score", "lexical_match"]).nullable().optional(),
   params: z.record(z.string(), z.unknown()).optional(),
