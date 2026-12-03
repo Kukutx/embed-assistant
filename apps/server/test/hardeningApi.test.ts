@@ -103,6 +103,7 @@ describe.skipIf(!DB)("hardening (postgres)", () => {
       SERVE_CONSOLE: "false",
       MAX_ACTIVE_RUNS_PER_IP: "2",
       MAX_STREAMS_PER_SUBJECT: "2",
+      MAX_FOLLOW_STREAMS_PER_SUBJECT: "3",
     });
     const models = new ModelRegistry({ deployments: [{ id: "extractive", provider: "builtin-extractive" }], aliases: { standard: ["extractive"] } });
     models.register(new SlowModel(), ["slow"]);
@@ -167,7 +168,7 @@ describe.skipIf(!DB)("hardening (postgres)", () => {
     await json(req("DELETE", `/v1/conversations/${conv}`, { token: a }), 204);
   });
 
-  it("limits answers in progress per client IP and open event streams per visitor", async () => {
+  it("limits answers in progress per client IP and open event streams per visitor, answers apart from followed chats", async () => {
     await sleep(100); // the places of earlier runs are freed just after they end
     const t1 = await session("busy-visitor-one-abcdefghij");
     const t2 = await session("busy-visitor-two-abcdefghij");
@@ -182,18 +183,27 @@ describe.skipIf(!DB)("hardening (postgres)", () => {
     const third = await json(thirdRes, 429);
     expect(third.error.code).toBe("busy");
 
-    // Two streams per visitor here (MAX_STREAMS_PER_SUBJECT=2): the third is refused.
-    const open = [await req("GET", `/v1/runs/${r1.run.id}/events`, { token: t1 }), await req("GET", `/v1/conversations/${c1}/events`, { token: t1 })];
+    // Three followed chats per visitor here (MAX_FOLLOW_STREAMS_PER_SUBJECT=3): the fourth is refused...
+    const follows = [];
+    for (let k = 0; k < 3; k++) follows.push(await req("GET", `/v1/conversations/${c1}/events`, { token: t1 }));
+    expect(follows.map((x) => x.status)).toEqual([200, 200, 200]);
+    expect((await req("GET", `/v1/conversations/${c1}/events`, { token: t1 })).status).toBe(429);
+    // ...and answers keep places of their own (MAX_STREAMS_PER_SUBJECT=2): chats left open never take them.
+    const open = [await req("GET", `/v1/runs/${r1.run.id}/events`, { token: t1 }), await req("GET", `/v1/runs/${r1.run.id}/events`, { token: t1 })];
     expect(open.map((x) => x.status)).toEqual([200, 200]);
     expect((await req("GET", `/v1/runs/${r1.run.id}/events`, { token: t1 })).status).toBe(429);
-    await open[1]!.body?.cancel();
+    for (const f of follows) await f.body?.cancel();
 
     for (const [t, r] of [[t1, r1], [t2, r2]] as const) {
       await json(req("POST", `/v1/runs/${r.run.id}/cancel`, { token: t }), 202);
       await settle(t, r.run.id);
     }
-    await open[0]!.text(); // ends with run.cancelled
+    for (const o of open) await o.text(); // ends with run.cancelled
     await sleep(50);
+    // Their places are freed when they close.
+    const followAgain = await req("GET", `/v1/conversations/${c1}/events`, { token: t1 });
+    expect(followAgain.status).toBe(200);
+    await followAgain.body?.cancel();
     expect((await req("GET", `/v1/runs/${r1.run.id}/events`, { token: t1 })).status).toBe(200);
     // Places are freed when runs end.
     const again = await json(ask(t2, c3, "Terza domanda"), 202);

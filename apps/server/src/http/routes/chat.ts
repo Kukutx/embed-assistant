@@ -140,16 +140,20 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
     };
   }
 
-  /** Open event streams per visitor and per client IP in this process (each one polls the database). */
+  /**
+   * Open event streams per visitor and per client IP in this process (each one polls the database). Answers and
+   * followed conversations are counted apart, so chats left open never take the place of an answer.
+   */
   const openStreams = new Map<string, number>();
-  function openStream(c: Context<AppEnv>): () => void {
+  function openStream(c: Context<AppEnv>, pool: "run" | "follow"): () => void {
     const sess = c.get("session");
+    const run = pool === "run";
     const keys: [string, number][] = [
-      [`sub:${sess.widgetId}:${sess.subjectId}`, s.cfg.MAX_STREAMS_PER_SUBJECT],
-      [`ip:${c.get("clientIp")}`, s.cfg.MAX_STREAMS_PER_IP],
+      [`${pool}:sub:${sess.widgetId}:${sess.subjectId}`, run ? s.cfg.MAX_STREAMS_PER_SUBJECT : s.cfg.MAX_FOLLOW_STREAMS_PER_SUBJECT],
+      [`${pool}:ip:${c.get("clientIp")}`, run ? s.cfg.MAX_STREAMS_PER_IP : s.cfg.MAX_FOLLOW_STREAMS_PER_IP],
     ];
     if (keys.some(([k, max]) => (openStreams.get(k) ?? 0) >= max)) {
-      metrics.rejected.inc({ reason: "streams" });
+      metrics.rejected.inc({ reason: run ? "streams" : "follow_streams" });
       throw new ApiError(ErrorCode.RateLimited, "too many open event streams; close another tab or try again shortly", undefined, 5);
     }
     for (const [k] of keys) openStreams.set(k, (openStreams.get(k) ?? 0) + 1);
@@ -631,7 +635,7 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
       const run = await ownedRunOr404(c, param(c, "id"));
       const header = Number.parseInt(c.req.header("last-event-id") ?? "", 10);
       const after = Number.isFinite(header) && header >= 0 ? header : (query.after ?? 0);
-      const close = openStream(c);
+      const close = openStream(c, "run");
       c.header("Cache-Control", "no-store");
       c.header("X-Accel-Buffering", "no");
 
@@ -884,7 +888,7 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
       const conv = await ownedConversationOr404(c, param(c, "id"));
       const header = Number.parseInt(c.req.header("last-event-id") ?? "", 10);
       let last = Number.isFinite(header) && header >= 0 ? header : (query.after ?? (await s.bus.lastConversationEventId(conv.id)));
-      const close = openStream(c);
+      const close = openStream(c, "follow");
       c.header("Cache-Control", "no-store");
       c.header("X-Accel-Buffering", "no");
       return streamSSE(c, async (stream) => {
