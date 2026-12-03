@@ -539,6 +539,14 @@ describe("text from the page, memory, files and the team", () => {
       "placeholders": (n) => "[email] ".repeat(n / 8),
       percent: (n) => "%25".repeat(n / 3),
       "phone words": (n) => "tel 1 ".repeat(n / 6),
+      "numbers after a word that names one": (n) => `matricola ${"12345678 ".repeat(n / 9)}`,
+      "digits and slashes after a word that names one": (n) => `matricola ${"1/".repeat(n / 2)}`,
+      "groups and phone numbers after a word that names one": (n) => `matricola ${"1234 5678 393331234567 2.000 0004 0039 ".repeat(n / 39)}`,
+      "digits and slashes glued to a short word": (n) => `al${"1/".repeat(n / 2)}`,
+      "phone numbers glued to a short word and a year": (n) => "al3331234567/2024 ".repeat(n / 18),
+      "phone numbers between short numbers": (n) => `versione ${"2 3479876543 3 ".repeat(n / 15)}`,
+      "short numbers joined by slashes": (n) => `modello ${"730/".repeat(n / 4)}`,
+      "short numbers joined by dots": (n) => `versione ${"2.".repeat(n / 2)}`,
     };
     const time = (text: string) => {
       const t0 = performance.now();
@@ -811,6 +819,147 @@ describe("numbers in runs, lists and technical text", () => {
     ]);
   });
 
+  it("takes only the first number after 'matricola' for the matricola, and looks at the next one on its own", () => {
+    const kept = [
+      "matricola 12345678",
+      "matricola 1234567890",
+      "matricola 12345678 del 01/08/2026",
+      "matricola 12345678 12/2024",
+      "matricola al3331234567",
+      // A plural names a list.
+      "matricole 12345678, 87654321",
+    ];
+    for (const text of kept) expect(redactPii(text), text).toBe(text);
+    check([
+      ["matricola 12345678 87654321", "matricola 12345678 [phone]"],
+      ["matricola 12345678, 87654321", "matricola 12345678, [phone]"],
+      ["matricola 12345678 e 87654321", "matricola 12345678 e [phone]"],
+      ["Matricola INPS 1234567890 87654321", "Matricola INPS 1234567890 [phone]"],
+      ["matricola 12345678 0041791234567", "matricola 12345678 [phone]"],
+      ["matricola 12345678 333 1234567", "matricola 12345678 [phone]"],
+      ["matricola 12345678 333.123.4567", "matricola 12345678 [phone]"],
+      ["matricola 12345678 +39 333 1234567", "matricola 12345678 [phone]"],
+      ["matricola 12345678 06 12345678", "matricola 12345678 [phone]"],
+      ["matricola 12345678 87654321 0612345678", "matricola 12345678 [phone] [phone]"],
+      // A matricola shaped like a phone number stays masked.
+      ["matricola 0612345678 87654321", "matricola [phone] [phone]"],
+      ["matricola 3331234567 3479876543", "matricola [phone] [phone]"],
+      // What 1.0.42 masked after a matricola stays masked: here the matricola with the "0039" after it.
+      ["matricola 12345678 0039 333 1234567", "matricola [phone]"],
+      ["matricola.+39.3331234567.12.0612345678.00184.12345678", "matricola.[phone]"],
+    ]);
+  });
+
+  it("masks twice the same as once after 'matricola', when the first number stays and a later one is masked", () => {
+    const cases: [string, "formatted"?][] = [
+      ["matricola/00184/00184/0041791234567"],
+      ["matricola 00184 0039 87654321 2024 12"],
+      ["matricola/01/08/2026/1234567/0041791234567/2024"],
+      ["matricola/87654321/0039/0041791234567/333/modello/3"],
+      ["matricola 12 3331234567 2024 0041791234567 codice", "formatted"],
+      ["€ € 123 matricola 3 87654321 0041791234567", "formatted"],
+    ];
+    for (const [text, phones] of cases) {
+      const once = redactPii(text, { phones });
+      expect(once, text).toContain("[phone]");
+      expect(redactPii(once, { phones }), text).toBe(once);
+    }
+  });
+
+  it("masks phone numbers written in groups next to short numbers in page addresses and titles too", () => {
+    check(
+      [
+        ["matricola 12345678 333 1234567", "matricola 12345678 [phone]"],
+        ["matricola 3479876543 12 06 12345678", "matricola [phone]"],
+        ["tel.matricola.2.3331234567", "tel.matricola.[phone]"],
+        [", ticket 333 3331234567 06", ", ticket [phone]"],
+        ["versione 2 347 9876543 3", "versione 2 [phone] 3"],
+        ["modello 730/347 9876543", "modello 730/[phone]"],
+        ["al333 1234567/2024", "al[phone]/2024"],
+        // A bare number there is an id.
+        ["modello 730/3479876543", "modello 730/3479876543"],
+      ],
+      "formatted",
+    );
+  });
+
+  it("masks a phone number glued to a short word also when a year or another number follows", () => {
+    for (const text of ["al12345678/2024", "pratica al3331234567/2024"]) expect(redactPii(text), text).toBe(text);
+    check([
+      ["al3331234567/2024", "al[phone]/2024"],
+      ["al333 1234567/2024", "al[phone]/2024"],
+      ["al333.123.4567/2024", "al[phone]/2024"],
+      ["al3331234567 2024", "al[phone] 2024"],
+      ["al+39 3331234567/2024", "al[phone]/2024"],
+      ["al00393331234567/2024", "al[phone]/2024"],
+      ["al06 12345678/2024", "al[phone]/2024"],
+      ["alla0612345678/2024", "alla[phone]/2024"],
+      ["al3331234567 12345678", "al[phone] [phone]"],
+      // A code glued to a short word stays; a number after it is looked at on its own.
+      ["nr12345678 3331234567", "nr12345678 [phone]"],
+    ]);
+  });
+
+  it("masks a phone number between short numbers after a technical or reference word", () => {
+    for (const text of ["versione 2 12345678 3", "versione 2 3 4", "versione 2.3.4"]) expect(redactPii(text), text).toBe(text);
+    check([
+      ["versione 2 3479876543 3", "versione 2 [phone] 3"],
+      ["versione 2 347 9876543 3", "versione 2 [phone] 3"],
+      ["versione 2 347.987.6543 3", "versione 2 [phone] 3"],
+      ["versione 2 0039 3479876543 3", "versione 2 [phone] 3"],
+      ["versione 3479876543 3", "versione [phone] 3"],
+      ["release 1 2 3479876543 3 4", "release 1 2 [phone] 3 4"],
+      ["seriale 1234 3479876543 12", "seriale 1234 [phone] 12"],
+      ["pratica 12 3479876543 3", "pratica 12 [phone] 3"],
+      // After "+" a number runs to the end, and a landline can have 6 to 11 digits: the last digit goes with it.
+      ["versione 2 +39 3479876543 3", "versione 2 [phone]"],
+      ["versione 2 06 12345678 3", "versione 2 [phone]"],
+    ]);
+  });
+
+  it("masks a phone number after a short number and '/' or '.' that follows a technical or reference word", () => {
+    for (const text of ["modello 730/2024", "modello 730/12345678", "modello 730.12345678"]) expect(redactPii(text), text).toBe(text);
+    check([
+      ["modello 730/3479876543", "modello 730/[phone]"],
+      ["modello 730.3479876543", "modello 730.[phone]"],
+      ["modello 730/347 9876543", "modello 730/[phone]"],
+      ["modello 730/347.987.6543", "modello 730/[phone]"],
+      ["modello 730/+39 3479876543", "modello 730/[phone]"],
+      ["modello 730/0039 3479876543", "modello 730/[phone]"],
+      ["modello 730/06 12345678", "modello 730/[phone]"],
+      ["modello 730/0612345678", "modello 730/[phone]"],
+      ["pratica 730/3479876543", "pratica 730/[phone]"],
+    ]);
+  });
+
+  it("keeps references, dates, years, amounts, addresses and versions that are not phone numbers", () => {
+    const kept = [
+      "prot. n. 12345/2024",
+      "01/08/2026",
+      "2026-01-15",
+      "2023-2024",
+      "€ 1.234,56",
+      "CAP 00184",
+      "Via Roma 123, 00184 Roma",
+      "Via Garibaldi 25/A, 20121 Milano",
+      "Piazza Duomo 1 - 20121 Milano",
+      "modello 730/2024",
+      "versione 2.3.4",
+      "pratica 12345678",
+      "pratica n. 12345678 87654321",
+      "ticket 87654321",
+      "ticket #12345678",
+      "ordine 405-1234567-1234567",
+    ];
+    for (const text of kept) expect(redactPii(text), text).toBe(text);
+    // An IBAN is masked as an IBAN, never as a phone number.
+    check([
+      ["IBAN IT60 X054 2811 1010 0000 0123 456", "IBAN [iban]"],
+      ["IT60X0542811101000000123456", "[iban]"],
+      ["modello 730 IT60X0542811101000000123456", "modello 730 [iban]"],
+    ]);
+  });
+
   it("keeps check-digit codes their own way", () => {
     check([
       ["ISBN 0–306–40615–2", "ISBN 0–306–40615–2"],
@@ -842,7 +991,7 @@ describe("masking: reviewed corpus and properties", () => {
     ...["12345678", "87654321", "3331234567", "0612345678", "393331234567", "2024", "05/11/2024", "08.30", "1.000", "2.000", "12.345.678", "192.168.1.1", "10.0.26300.1234"],
     ...["4111 1111 1111 1111", "4111111111111111", "5500 0000 0000", "0004", "3782 822463 10005", "333", "1234567", "06", "1234", "5678", "12", "1"],
     ...["0039", "+39", "(", ")", "-", "/", " ", "\n", "\t", ".", "IT60", "X054", "2811", "IT-12345678903", "RSSMRA80A01H501U", "mario.rossi@example.com"],
-    ...["logo@2x.png", "[phone]", "[card]", "[email]", "978-88-04-12345-6", "0–306–40615–2"],
+    ...["logo@2x.png", "[phone]", "[card]", "[email]", "978-88-04-12345-6", "0–306–40615–2", "matricola", "modello", "730", "3479876543", "al", "nr"],
   ];
   const TEXT = ["a", "è", "é", "😀", "\r\n", "\n", " ", " ", " ", "ﬁ", "①", "²", "ｶ", "Ａ", "—", "​", "­", ",", ";", "!", "«", "»", "'", "ß", "x", "–", "."];
   const DETAILS = [
