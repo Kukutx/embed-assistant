@@ -373,6 +373,8 @@ function sourceEdit(s) {
 }
 
 const BODY_FORMATS = [["text", tx("Plain text")], ["markdown", tx("Markdown")], ["html", tx("HTML")]];
+/** How a date with the year last (05/01/2026) is read. */
+const DATE_ORDERS = [["dmy", tx("Day first (31/12/2026)")], ["mdy", tx("Month first (12/31/2026)")]];
 const PAGINATION = [
   ["none", tx("None (one request)")],
   ["page", tx("Page number")],
@@ -426,6 +428,7 @@ function apiSettings(s, currentUrl) {
     published: h("input", { name: "config.fields.published", class: "mono", value: fields.published ?? "", placeholder: "date" }),
     modified: h("input", { name: "config.fields.modified", class: "mono", value: fields.modified ?? "", placeholder: "updated_at" }),
     bodyFormat: select(BODY_FORMATS, c.bodyFormat ?? "text", "config.bodyFormat"),
+    dateOrder: select(DATE_ORDERS, c.dateOrder ?? "dmy", "config.dateOrder"),
     template: h("textarea", { name: "config.template", class: "mono", rows: 3, value: c.template ?? "", placeholder: "# {{title}}\n\n{{body}}" }),
     urlTemplate: h("input", { name: "config.urlTemplate", class: "mono", value: c.urlTemplate ?? "", placeholder: "https://example.com/news/{{id}}" }),
     pagination: select(PAGINATION, p.type, "config.pagination.type"),
@@ -460,6 +463,7 @@ function apiSettings(s, currentUrl) {
       itemsPath: f.itemsPath.value.trim(),
       fields: { title: f.title.value.trim(), body: body.length === 1 ? body[0] : body, ...opt("id", f.id), ...opt("url", f.url), ...opt("published", f.published), ...opt("modified", f.modified) },
       bodyFormat: f.bodyFormat.value,
+      dateOrder: f.dateOrder.value,
       ...opt("template", f.template),
       ...opt("urlTemplate", f.urlTemplate),
       pagination: {
@@ -516,6 +520,11 @@ function apiSettings(s, currentUrl) {
     h("div", { class: "two" }, field(tx("Title field (required)"), f.title), field(tx("Content fields (required)"), f.body, tx("One or more, comma-separated, joined in this order."))),
     h("div", { class: "two" }, field(tx("ID field (optional)"), f.id, tx("A stable key of each item. Without it, title and date identify the item.")), field(tx("URL field (optional)"), f.url)),
     h("div", { class: "two" }, field(tx("Publication date field (optional)"), f.published), field(tx("Last update field (optional)"), f.modified)),
+    field(
+      tx("Date order"),
+      f.dateOrder,
+      tx("How a date with the year last is read, e.g. 05/01/2026. ISO dates (2026-01-05) and Unix times are read either way. A date inside other text (Thu, 01/15/2026 - 11:40) is read when it is the only one there."),
+    ),
     h("div", { class: "two" }, field(tx("Content format"), f.bodyFormat), field(tx("URL template (optional)"), f.urlTemplate, tx("For items without their own address, e.g. https://example.com/news/{{id}}."))),
     field(tx("Document template (optional)"), f.template, tx("The document text, with {{field}} placeholders (dotted paths allowed); {{field|url}} reads a field as a link, without HTML. Empty: the title, then the content fields.")),
     field(tx("Pagination"), f.pagination),

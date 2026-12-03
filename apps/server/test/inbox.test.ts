@@ -8,6 +8,7 @@ import { migrate } from "../src/db/migrate.js";
 import { createTenant, insertAdminKey, insertMessage } from "../src/db/store.js";
 import { createApp } from "../src/http/app.js";
 import type { Services } from "../src/http/env.js";
+import { messages } from "../src/i18n/messages.js";
 import { createLogger } from "../src/lib/log.js";
 import { ModelRegistry } from "../src/models/registry.js";
 import type { ChatChunk, ChatModel, ChatRequest } from "../src/models/types.js";
@@ -221,6 +222,14 @@ describe.skipIf(!DB)("agent inbox (postgres)", () => {
     return id;
   };
   const handoff = (extra: object = {}) => ({ handoff: { enabled: true, message: "A person will join.", url: null, label: null, ...extra } });
+
+  it("drafts in the visitor's newest language, although they wrote more in another", async () => {
+    const c = await fresh("Buongiorno, vorrei sapere quando arriva il pacco che ho ordinato la settimana scorsa.");
+    await insertMessage(sql, { tenantId, conversationId: c, role: "assistant", content: "Ecco cosa so.", status: "complete" });
+    await insertMessage(sql, { tenantId, conversationId: c, role: "user", content: "我看不懂意大利语，可以用中文回答吗？", status: "complete" });
+    await json(req("POST", `/v1/admin/conversations/${c}/draft`, { token: adminKey }), 200);
+    expect(model.requests.at(-1)!.system).toContain(messages("zh").draftPlaceholder);
+  });
 
   it("lists the parts of a draft still to fill in, and after the team's reply drafts only a follow-up", async () => {
     // The test model writes back its prompt, so the draft holds what the visitor wrote.

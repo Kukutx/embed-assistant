@@ -13,7 +13,7 @@ import { migrate } from "../src/db/migrate.js";
 import { createTenant, insertAdminKey } from "../src/db/store.js";
 import { createApp } from "../src/http/app.js";
 import type { Services } from "../src/http/env.js";
-import { ApiNoText, decodeEntities, itemDate, previewApi, readApiPages, renderItem, syncApi, valueAt, type ApiReadConfig } from "../src/knowledge/connectors/jsonApi.js";
+import { ApiNoText, decodeEntities, itemDate, previewApi, readApiPages, renderItem, storedSettings, syncApi, valueAt, type ApiReadConfig } from "../src/knowledge/connectors/jsonApi.js";
 import { ingestSource } from "../src/knowledge/ingest.js";
 import { createLogger } from "../src/lib/log.js";
 import { ModelRegistry } from "../src/models/registry.js";
@@ -113,6 +113,55 @@ describe("api source mapping", () => {
     expect(itemDate("13/01/2026")).toBe("2026-01-13");
     expect(itemDate(1768435200)).toBe("2026-01-15T00:00:00Z");
     expect(itemDate("yesterday")).toBeNull();
+  });
+
+  it("reads dates day or month first, also the one date inside a text", async () => {
+    // Day first unless the source says month first; year first, ISO and Unix times either way.
+    expect(itemDate("05/01/2026")).toBe("2026-01-05");
+    expect(itemDate("05/01/2026", "mdy")).toBe("2026-05-01");
+    expect(itemDate("5.1.2026")).toBe("2026-01-05");
+    expect(itemDate("01-15-2026", "mdy")).toBe("2026-01-15");
+    expect(itemDate("2026/1/5", "mdy")).toBe("2026-01-05");
+    expect(itemDate("2026-01-15T11:40:00+01:00", "mdy")).toBe("2026-01-15T11:40:00+01:00");
+    expect(itemDate(1768435200, "mdy")).toBe("2026-01-15T00:00:00Z");
+    // A CMS's localized date: weekday, time and a range end around it; a 24-hour time right after it is kept.
+    expect(itemDate("Gio, 01/15/2026 - 11:40", "mdy")).toBe("2026-01-15T11:40:00");
+    expect(itemDate("Thu, 15/01/2026 - 9:05 - 12:30")).toBe("2026-01-15T09:05:00");
+    expect(itemDate("Pubblicato il 15.01.2026, alle 11")).toBe("2026-01-15");
+    expect(itemDate("01/15/2026 11:40 pm", "mdy")).toBe("2026-01-15");
+    expect(itemDate("15/01/2026 11:40+01:00")).toBe("2026-01-15");
+    // HTML: the one machine-readable date, else the text.
+    expect(itemDate('<time datetime="2026-01-15T10:40:00Z">Gio, 01/15/2026 - 11:40</time>')).toBe("2026-01-15T10:40:00Z");
+    expect(itemDate('<span content="2026-01-14">Gio, 01/15/2026 - 11:40</span>', "mdy")).toBe("2026-01-15T11:40:00");
+    // Unsure: null rather than a guess.
+    // Without a set order, a date inside text is read only when it reads one way only.
+    expect(itemDate("Gio, 01/15/2026 - 11:40")).toBe("2026-01-15T11:40:00");
+    expect(itemDate("Thu, 01/08/2026 - 11:40")).toBeNull();
+    expect(itemDate("Thu, 01/08/2026 - 11:40", "mdy")).toBe("2026-01-08T11:40:00");
+    expect(itemDate("Thu, 01/08/2026 - 11:40", "dmy")).toBe("2026-08-01T11:40:00");
+    expect(itemDate("Gio, 05/05/2026")).toBe("2026-05-05");
+    expect(itemDate("<span>01/08/2026</span>")).toBe("2026-08-01");
+    // A value full of "<" is read in linear time.
+    const t0 = Date.now();
+    expect(itemDate("<".repeat(100_000))).toBeNull();
+    expect(Date.now() - t0).toBeLessThan(1000);
+    expect(itemDate("31/02/2026")).toBeNull();
+    expect(itemDate("02/31/2026", "mdy")).toBeNull();
+    expect(itemDate("Dal 15/01/2026 al 20/01/2026")).toBeNull();
+    expect(itemDate("15/01/2026-20/01/2026")).toBeNull();
+    expect(itemDate("Gio, 15/01 - 11:40")).toBeNull();
+    expect(itemDate("Ref. 115/01/20261")).toBeNull();
+
+    // The source's setting reaches its items; settings saved without it (before 1.0.43) read day first.
+    const item = { t: "T", b: "Body", p: "Gio, 01/15/2026 - 11:40", m: "02/01/2026" };
+    const mdy = ApiSourceConfig.parse({ fields: { title: "t", body: "b", published: "p", modified: "m" }, dateOrder: "mdy" });
+    expect((await renderItem(item, mdy, base)).doc).toMatchObject({ published: "2026-01-15T11:40:00", modified: "2026-02-01" });
+    expect(storedSettings(mdy, [])).toMatchObject({ dateOrder: "mdy" });
+    const { dateOrder: _, ...older } = storedSettings(mdy, []);
+    expect((await renderItem(item, older, base)).doc).toMatchObject({ published: "2026-01-15T11:40:00", modified: "2026-01-02" });
+    expect((await renderItem({ ...item, p: "Gio, 01/08/2026 - 11:40" }, older, base)).doc).toMatchObject({ published: null });
+    expect(storedSettings(ApiSourceConfig.parse({ fields: { title: "t", body: "b" } }), [])).not.toHaveProperty("dateOrder");
+    expect(ApiSourceConfig.safeParse({ fields: { title: "t", body: "b" }, dateOrder: "ymd" }).success).toBe(false);
   });
 
   it("maps fields to documents, without id or url (a typical news API)", async () => {
@@ -343,8 +392,10 @@ describe.skipIf(!DB)("api sources (postgres)", () => {
 
   it("keeps stored headers when settings change without them, and removes them with {}", async () => {
     const src = (await admin("GET", "/sources", undefined, 200)).find((x: { name: string }) => x.name === "Catalog");
-    const patched = await admin("PATCH", `/sources/${src.id}`, { config: { ...config, fields: { ...config.fields, title: "text" } } }, 200);
-    expect(patched.config).toMatchObject({ headerNames: ["X-Api-Key"], fields: { title: "text" } });
+    expect(src.config).not.toHaveProperty("dateOrder");
+    const patched = await admin("PATCH", `/sources/${src.id}`, { config: { ...config, fields: { ...config.fields, title: "text" }, dateOrder: "mdy" } }, 200);
+    expect(patched.config).toMatchObject({ headerNames: ["X-Api-Key"], fields: { title: "text" }, dateOrder: "mdy" });
+    expect((await admin("GET", `/sources/${src.id}`, undefined, 200)).config.dateOrder).toBe("mdy");
     catalog = ITEMS.map((x) => ({ ...x }));
     authHeaders.length = 0;
     await ingestSource(s.ingest, tenantId, src.id);

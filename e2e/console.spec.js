@@ -164,6 +164,25 @@ test("creates a knowledge source and finds it in the list", async ({ page }) => 
   await expect(page.locator("main")).toContainText(name);
 });
 
+test("saves an API source's date order and shows it again when editing", async ({ page }) => {
+  await signIn(page);
+  await openPage(page, "knowledge");
+  const name = `News API ${Date.now()}`;
+  await page.getByRole("button", { name: "Add knowledge" }).click();
+  const dialog = page.locator("dialog[open]");
+  await dialog.getByLabel("Name").fill(name);
+  await dialog.getByLabel("Type").selectOption("api");
+  await dialog.getByRole("textbox", { name: "URL", exact: true }).fill("https://example.com/api/news");
+  await dialog.getByLabel("Title field (required)").fill("title");
+  await dialog.getByLabel("Content fields (required)").fill("body");
+  await expect(dialog.getByLabel("Date order")).toHaveValue("dmy");
+  await dialog.getByLabel("Date order").selectOption("mdy");
+  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
+  await page.locator("tr", { hasText: name }).getByRole("button", { name: "Edit" }).click();
+  await expect(page.locator("dialog[open]").getByLabel("Date order")).toHaveValue("mdy");
+});
+
 test("switches the console language and keeps it after a reload", async ({ page }) => {
   await signIn(page);
   await page.locator("summary.who").click();

@@ -520,7 +520,12 @@ function checkProblem(c) {
     }
     case "judge": {
       const lexical = p.lexical ?? /^lexical match (\d+)%/.exec(d)?.[1];
-      if (c.code === "lexical_match" || lexical !== undefined) return tx("{0} of the reference answer's key words (no AI model compared them)", pctOf(c.score));
+      if (c.code === "lexical_match" || lexical !== undefined) {
+        // `judge`: there was a judge model, but it gave no score (call failed, out of time, or no score in its reply).
+        return p.judge
+          ? tx("{0} of the reference answer's key words (the AI model gave no score)", pctOf(c.score))
+          : tx("{0} of the reference answer's key words (no AI model compared them)", pctOf(c.score));
+      }
       const score = p.score ?? /^score (\d)\/5$/.exec(d)?.[1] ?? Math.round(c.score * 4) + 1;
       return tx("Score {0} of 5", score);
     }
@@ -542,7 +547,8 @@ async function evalRunDialog(runId) {
   /** One check: its name with pass or fail, then what it found; the judge's own words stay as written. */
   const check = (c) => {
     const name = CHECKS[c.check ?? c.name] ?? (c.check ?? c.name).replace(/_/g, " ");
-    const problem = c.passed ? null : checkProblem(c);
+    // A judge that gave no score is said also when the key words were enough to pass.
+    const problem = c.passed && !c.params?.judge ? null : checkProblem(c);
     const reason = (c.check ?? c.name) === "judge" && c.detail && !/^(score \d\/5|lexical match)/.test(c.detail) ? c.detail : null;
     return h(
       "span",

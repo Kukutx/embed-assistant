@@ -4,7 +4,7 @@
  */
 import { DEFAULT_HANDOFF_MESSAGE } from "@embed-assistant/protocol";
 import { describe, expect, it } from "vitest";
-import { LANGUAGES, answerLanguage, localizedDefault, messages, statedLanguage, storedText, textLanguage } from "../src/i18n/messages.js";
+import { LANGUAGES, answerLanguage, latestLanguage, localizedDefault, messages, statedLanguage, storedText, textLanguage } from "../src/i18n/messages.js";
 import { buildSystemPrompt } from "../src/runs/prompt.js";
 import { handoffToolDef } from "../src/runs/tools.js";
 import { templateTexts } from "../src/templates/assistants.js";
@@ -66,6 +66,17 @@ describe("language of the question", () => {
     // Server texts: the question's language when the server has texts for it, else the page's.
     expect(answerLanguage("Mi hijo necesita transporte escolar", "it-IT")).toBe("es");
     expect(answerLanguage("Copilul meu merge la scoala", "it-IT")).toBe("it");
+  });
+
+  it("takes a conversation's language from the newest visitor message that shows one", () => {
+    const zh = "我看不懂意大利语，可以和工作人员说话吗？";
+    // Newest first: a visitor who switched to Chinese gets Chinese, although most of what they wrote is Italian.
+    expect(latestLanguage([zh, "Vorrei parlare con un operatore", "Quali sono gli orari dell'anagrafe?"], "it")).toBe("zh");
+    // A short reply shows no language: the message before it decides.
+    expect(latestLanguage(["ok", "Hola, quiero hablar con alguien"], "it")).toBe("es");
+    // None shows one: all of them together, else the locale.
+    expect(latestLanguage(["ok", "grazie"], "it-IT")).toBe("it");
+    expect(latestLanguage([], "de")).toBe("de");
   });
 
   it("says nothing when a text is too short or shared to tell, and never lets the page decide", () => {

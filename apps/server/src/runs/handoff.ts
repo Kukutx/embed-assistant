@@ -7,7 +7,7 @@ import type { ModelRegistry } from "../models/registry.js";
 import { emitWebhook } from "../webhooks/webhooks.js";
 import { auxAlias, helperModels, summarizeForHandoff } from "./assist.js";
 import { forModel, visitorTurns } from "./visitorText.js";
-import { answerLanguage, localizedDefault, messages as texts, type Language } from "../i18n/messages.js";
+import { latestLanguage, localizedDefault, messages as texts, type Language } from "../i18n/messages.js";
 
 type Tx = Sql | import("postgres").TransactionSql<{}>;
 
@@ -120,12 +120,12 @@ export async function requestHandoff(deps: { sql: Sql; models: ModelRegistry; lo
   return result(open.handoff_at);
 }
 
-/** The language of the visitor's latest messages, else of these locales (page, session, widget). */
+/** The language of the visitor's latest messages (the newest that shows one), else of these locales (page, session, widget). */
 async function conversationLanguage(sql: Tx, tenantId: string, conversationId: string, locales: (string | null | undefined)[]): Promise<Language> {
   const rows = await sql<{ content: string }[]>`
     SELECT content FROM messages WHERE tenant_id = ${tenantId} AND conversation_id = ${conversationId} AND role = 'user'
     ORDER BY created_at DESC, id DESC LIMIT 3`;
-  return answerLanguage(rows.map((r) => r.content).join("\n"), ...locales);
+  return latestLanguage(rows.map((r) => r.content), ...locales);
 }
 
 /** A stored conversation's language: the visitor's latest messages, else the page of its latest answer, else the widget's default. */

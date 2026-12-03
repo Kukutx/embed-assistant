@@ -409,21 +409,28 @@ export function judgeAlias(models: ModelRegistry, alias: string): string {
   return models.hasAlias("judge") && models.atLeastAsPrivate("judge", alias) ? "judge" : auxAlias(models, alias);
 }
 
+/** The score line, also in Markdown or out of 5: `SCORE: 4`, `**Score:** 4`, `Score = 4/5`. */
+const SCORE = /\bscore[\s*_:=#]{0,8}([1-5])(?:\s*\/\s*5(?!\d))?(?!\d|\s*\/)/i;
+const REASON = /\breason\W*?[:=][\s*_]*(.+)/i;
+
+/** Why a judge model gave no score: its call failed or ran out of time, or its reply had none. */
+export type JudgeMiss = "failed" | "timeout" | "no_score";
+
 export async function judgeAnswer(
   models: ModelRegistry,
-  p: { alias: string; question: string; reference: string; answer: string; signal?: AbortSignal },
+  p: { alias: string; question: string; reference: string; answer: string; signal?: AbortSignal; log?: Pick<Logger, "warn"> },
 ): Promise<Check> {
-  const out = await models.complete(p.alias, {
+  const out = await models.completeWithReason(p.alias, {
     system: JUDGE_SYSTEM,
     prompt: `<question>\n${p.question}\n</question>\n\n<reference>\n${p.reference}\n</reference>\n\n<answer>\n${p.answer.slice(0, 8000)}\n</answer>`,
     maxOutputTokens: 120,
     timeoutMs: 20_000,
     ...(p.signal ? { signal: p.signal } : {}),
   });
-  const m = out ? /score\s*[:=]\s*([1-5])/i.exec(out) : null;
+  const m = out.text ? SCORE.exec(out.text) : null;
   if (m) {
     const score = (Number(m[1]) - 1) / 4;
-    const reason = /reason\s*[:=]\s*(.+)/i.exec(out!)?.[1]?.trim() ?? null;
+    const reason = REASON.exec(out.text!)?.[1]?.replace(/[\s*_]+$/, "").trim() || null;
     return {
       name: "judge",
       passed: score >= JUDGE_PASS,
@@ -433,15 +440,26 @@ export async function judgeAnswer(
       params: { score: Number(m[1]), ...(reason ? { reason: reason.slice(0, 300) } : {}) },
     };
   }
-  // No judge model (or an unusable reply): compare key terms instead.
-  return lexicalCheck(p.answer, p.reference, " (no judge model)");
+  if (out.text === null && out.reason === "no_model") return lexicalCheck(p.answer, p.reference, " (no judge model)");
+  // A judge model exists but gave no score: say why (never with the texts) and compare key terms instead.
+  const miss: JudgeMiss = out.text === null && (out.reason === "failed" || out.reason === "timeout") ? out.reason : "no_score";
+  const status = out.text === null ? out.status : undefined;
+  p.log?.warn({ alias: p.alias, reason: miss, ...(status ? { status } : {}) }, "quality test: the judge model gave no score, key terms compared instead");
+  return lexicalCheck(p.answer, p.reference, " (judge did not answer)", miss);
 }
 
-/** The judge check by key terms only (no judge model). */
-export function lexicalCheck(answer: string, reference: string, note = ""): Check {
+/** The judge check by key terms only: without a judge model, or `judge` says why the judge model gave no score. */
+export function lexicalCheck(answer: string, reference: string, note = "", judge?: JudgeMiss): Check {
   const recall = lexicalRecall(answer, reference);
   const percent = Math.round(recall * 100);
-  return { name: "judge", passed: recall >= LEXICAL_PASS, score: recall, detail: `lexical match ${percent}%${note}`, code: "lexical_match", params: { percent } };
+  return {
+    name: "judge",
+    passed: recall >= LEXICAL_PASS,
+    score: recall,
+    detail: `lexical match ${percent}%${note}`,
+    code: "lexical_match",
+    params: { percent, ...(judge ? { judge } : {}) },
+  };
 }
 
 export function summarize(checks: Check[], error: string | null, answer: string): { passed: boolean; score: number } {
@@ -533,7 +551,13 @@ export async function runEvalJob(deps: EvalDeps, job: JobRow): Promise<void> {
         if (r && c.expected_answer) {
           checks.push(
             run.judge
-              ? await judgeAnswer(judgeModels, { alias: judge, question: forModel(assistant, c.question), reference: c.expected_answer, answer: r.answer })
+              ? await judgeAnswer(judgeModels, {
+                  alias: judge,
+                  question: forModel(assistant, c.question),
+                  reference: c.expected_answer,
+                  answer: r.answer,
+                  log: log.child({ run: runId, case: c.id }),
+                })
               : lexicalCheck(r.answer, c.expected_answer),
           );
         }

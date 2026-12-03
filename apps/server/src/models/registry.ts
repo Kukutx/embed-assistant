@@ -325,6 +325,21 @@ export interface HelperTimeouts {
 
 export const DEFAULT_HELPER_TIMEOUTS: HelperTimeouts = { guardrailMs: 5000, rewriteMs: 4000, suggestionsMs: 6000, handoffSummaryMs: 8000 };
 
+/** A helper call (complete()): one prompt, a short text back. */
+export interface HelperCall {
+  system: string;
+  prompt: string;
+  maxOutputTokens?: number;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}
+
+/**
+ * A helper call's text, or why there is none: no language model serves the alias, the call ran
+ * out of time or failed (`status`: the provider's HTTP status, when it gave one), or the reply was empty.
+ */
+export type HelperResult = { text: string } | { text: null; reason: "no_model" | "timeout" | "failed" | "empty"; status?: number };
+
 export interface RegistryOptions {
   /** `helper`: the call was a helper (complete()), not an answer. */
   onFailover?: (from: string, err: ModelError, helper: boolean) => void;
@@ -823,12 +838,15 @@ export class ModelRegistry {
    * Small non-streaming helper for auxiliary tasks (query rewriting, suggestions,
    * summaries). Returns null when no language model serves the alias or the call fails.
    */
-  async complete(
-    alias: string,
-    p: { system: string; prompt: string; maxOutputTokens?: number; timeoutMs?: number; signal?: AbortSignal },
-  ): Promise<string | null> {
-    if (!this.hasLanguageModel(alias)) return null;
-    const signal = AbortSignal.any([AbortSignal.timeout(p.timeoutMs ?? DEFAULT_HELPER_TIMEOUTS.handoffSummaryMs), ...(p.signal ? [p.signal] : [])]);
+  async complete(alias: string, p: HelperCall): Promise<string | null> {
+    return (await this.completeWithReason(alias, p)).text;
+  }
+
+  /** complete(), with the reason when there is no text (for callers that report it). */
+  async completeWithReason(alias: string, p: HelperCall): Promise<HelperResult> {
+    if (!this.hasLanguageModel(alias)) return { text: null, reason: "no_model" };
+    const timeout = AbortSignal.timeout(p.timeoutMs ?? DEFAULT_HELPER_TIMEOUTS.handoffSummaryMs);
+    const signal = AbortSignal.any([timeout, ...(p.signal ? [p.signal] : [])]);
     let text = "";
     try {
       for await (const { deploymentId, chunk } of this.stream(alias, {
@@ -842,9 +860,10 @@ export class ModelRegistry {
         if (chunk.type === "text") text += chunk.text;
         else if (chunk.type === "usage") this.opts.onHelperUsage?.(deploymentId, chunk.inputTokens, chunk.outputTokens);
       }
-      return text.trim() || null;
-    } catch {
-      return null;
+      return text.trim() ? { text: text.trim() } : { text: null, reason: "empty" };
+    } catch (err) {
+      const status = err instanceof ModelError ? err.status : undefined;
+      return { text: null, reason: timeout.aborted ? "timeout" : "failed", ...(status ? { status } : {}) };
     }
   }
 

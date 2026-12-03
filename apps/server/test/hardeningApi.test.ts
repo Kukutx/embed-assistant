@@ -286,6 +286,10 @@ describe.skipIf(!DB)("hardening (postgres)", () => {
     expect(done.data.message.citations).toEqual([]);
     const handoff = await json(req("POST", `/v1/conversations/${conv}/handoff`, { token, body: { reason: "voglio parlare con una persona" } }), 200);
     expect(handoff.message).toBe(messages("it").handoff);
+    // A visitor who switches language gets it in their newest one, although they wrote more in the first.
+    const next = await json(ask(token, conv, "我看不懂意大利语，可以和工作人员说话吗？"), 202);
+    await events(token, next.run.id);
+    expect((await json(req("POST", `/v1/conversations/${conv}/handoff`, { token, body: {} }), 200)).message).toBe(messages("zh").handoff);
     await admin("PATCH", `/assistants/${assistantId}`, { guardrails: { blockedTerms: [] } }, 200);
   });
 

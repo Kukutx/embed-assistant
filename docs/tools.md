@@ -149,7 +149,7 @@ Turn on *handoff* in an assistant to give visitors a "talk to a person" button i
 A handoff:
 
 1. marks the conversation (visible in the console and the API as `handoffRequestedAt`),
-2. shows the message and link in the widget and fires the `handoff` event on the page:
+2. shows the message and link in the widget (when the assistant's answer already says the message, as models often do, it is shown once: the box keeps only the link, and an answer that says nothing else has no copy or rating buttons) and fires the `handoff` event on the page:
    ```js
    EmbedAssistant.on("handoff", ({ conversationId, url }) => liveChat.open({ ref: conversationId }));
    ```

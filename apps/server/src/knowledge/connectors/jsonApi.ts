@@ -3,7 +3,7 @@
  * Generic: where the items are, which fields make the document and how pages follow
  * each other all come from the source's settings (ApiSourceConfig).
  */
-import type { ApiSourceConfig, ApiSourceSettings } from "@embed-assistant/protocol";
+import type { ApiDateOrder, ApiSourceConfig, ApiSourceSettings } from "@embed-assistant/protocol";
 import { parse } from "node-html-parser";
 import { decrypt, encrypt, sha256Hex } from "../../lib/crypto.js";
 import { extractDocument } from "../extract.js";
@@ -13,7 +13,7 @@ import { outboundProblem } from "../../lib/outbound.js";
 import type { DocumentPayload } from "../ingest.js";
 
 /** What reading an API needs from its settings. */
-export type ApiReadConfig = Pick<ApiSourceSettings, "itemsPath" | "fields" | "bodyFormat" | "template" | "urlTemplate" | "pagination">;
+export type ApiReadConfig = Pick<ApiSourceSettings, "itemsPath" | "fields" | "bodyFormat" | "template" | "urlTemplate" | "pagination" | "dateOrder">;
 
 const ACCEPT = "application/json,text/json;q=0.9,*/*;q=0.5";
 const MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
@@ -65,6 +65,7 @@ export function storedSettings(cfg: ApiSourceConfig, headerNames: string[]): Api
     ...(cfg.template?.trim() ? { template: cfg.template } : {}),
     ...(cfg.urlTemplate?.trim() ? { urlTemplate: cfg.urlTemplate.trim() } : {}),
     pagination: cfg.pagination,
+    ...(cfg.dateOrder ? { dateOrder: cfg.dateOrder } : {}),
     headerNames,
   };
 }
@@ -131,7 +132,7 @@ async function fieldText(v: unknown, format: ApiReadConfig["bodyFormat"], name: 
   return decodeEntities(raw).replace(/ /g, " ");
 }
 
-const oneLine = (s: string) => decodeEntities(s.replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
+const oneLine = (s: string) => decodeEntities(s.replace(/<[^<>]*>/g, " ")).replace(/\s+/g, " ").trim();
 
 /**
  * `{{dotted.path}}` placeholders replaced with the item's values; `{{dotted.path|url}}` reads the value as a link
@@ -154,14 +155,25 @@ async function fillTemplate(template: string, item: unknown, value: (v: unknown,
  * `?id=<ul><li>41</li></ul>&amp;x=1`), then resolved against the API. Only http and https; anything else is empty.
  */
 function linkText(v: unknown, apiUrl: string): string {
-  const raw = decodeEntities(asText(v).replace(/<[^>]*>/g, "")).replace(/\s+/g, "");
+  const raw = decodeEntities(asText(v).replace(/<[^<>]*>/g, "")).replace(/\s+/g, "");
   return raw ? (httpUrl(raw, apiUrl) ?? "") : "";
 }
 
 const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-/** A date the item declares: ISO 8601, dd/mm/yyyy, or a Unix time in seconds or milliseconds. */
-export function itemDate(v: unknown): string | null {
+/** A date in numbers: year first (`2026-01-15`, `2026/1/15`) or last (`15/01/2026`, `01.15.2026`). */
+const NUMERIC_DATE = /(?<![\p{L}\p{N}/.-])(?:(\d{4})[/.-](\d{1,2})[/.-](\d{1,2})|(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}))(?!\p{N}|[/.-]\p{N})/gu;
+/** A 24-hour time right after a date (`- 11:40`); not read when a time zone or am/pm follows. */
+const TIME_AFTER = /^\s*(?:[,@T\u2013\u2014-]\s*)?([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?(?![\d:]|\s*(?:[ap]\.?\s?m\b|[+-]\d|z\b|utc|gmt))/iu;
+
+/**
+ * A date the item declares: ISO 8601, a Unix time in seconds or milliseconds, or the one date in a text
+ * (`Thu, 01/15/2026 - 11:40`), with a time right after it if any. With the year last, `order` says whether
+ * the day or the month comes first. Without it, a value that is only the date is read day first (as before
+ * `order` existed), and a date inside other text only when it reads one way only (01/15/2026, not 01/08/2026).
+ * No date, more than one, or unsure: null.
+ */
+export function itemDate(v: unknown, order?: ApiDateOrder): string | null {
   if (typeof v === "number" && Number.isFinite(v) && v > 0) {
     const d = new Date(v < 1e11 ? v * 1000 : v);
     return Number.isNaN(d.getTime()) ? null : normalizeDate(d.toISOString().replace(/\.\d+Z$/, "Z"));
@@ -170,9 +182,25 @@ export function itemDate(v: unknown): string | null {
   const s = v.trim();
   const iso = normalizeDate(s);
   if (iso) return iso;
-  const eu = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/.exec(s);
-  if (eu) return normalizeDate(`${eu[3]}-${eu[2]!.padStart(2, "0")}-${eu[1]!.padStart(2, "0")}`);
-  return null;
+  // HTML: the one `<time datetime>` (machine-readable) first, else the text.
+  const attrs = [...s.matchAll(/<time\b[^<>]*\sdatetime\s*=\s*["']([^"']+)["']/gi)];
+  const exact = attrs.length === 1 ? normalizeDate(attrs[0]![1]!) : null;
+  if (exact) return exact;
+  const text = s.replace(/<[^<>]*>/g, " ");
+  const found = [...text.matchAll(NUMERIC_DATE)];
+  if (found.length !== 1) return null;
+  const m = found[0]!;
+  const ymd = (y: string, mo: string, d: string) => normalizeDate(`${y}-${mo.padStart(2, "0")}-${d.padStart(2, "0")}`);
+  let day: string | null;
+  if (m[1]) day = ymd(m[1], m[2]!, m[3]!);
+  else {
+    const dmy = ymd(m[6]!, m[5]!, m[4]!);
+    const mdy = ymd(m[6]!, m[4]!, m[5]!);
+    const whole = m[0].length === text.trim().length;
+    day = order === "mdy" ? mdy : order === "dmy" || whole ? dmy : dmy && mdy && dmy !== mdy ? null : (dmy ?? mdy);
+  }
+  const t = day && TIME_AFTER.exec(text.slice(m.index! + m[0].length));
+  return (t && normalizeDate(`${day}T${t[1]!.padStart(2, "0")}:${t[2]}:${t[3] ?? "00"}`)) || day;
 }
 
 function httpUrl(raw: string, base: string): string | null {
@@ -268,8 +296,8 @@ export async function renderItem(item: unknown, cfg: ApiReadConfig, apiUrl: stri
       title,
       url,
       content,
-      published: f.published ? itemDate(valueAt(item, f.published)) : null,
-      modified: f.modified ? itemDate(valueAt(item, f.modified)) : null,
+      published: f.published ? itemDate(valueAt(item, f.published), cfg.dateOrder) : null,
+      modified: f.modified ? itemDate(valueAt(item, f.modified), cfg.dateOrder) : null,
     },
   };
 }
@@ -284,7 +312,7 @@ const MAX_JSON_DEPTH = 64;
 const MAX_RETRIES = 3;
 const MAX_RETRY_WAIT_MS = 60_000;
 /** Version of the item reader: bump it when a change alters the documents items yield (validators are then ignored once). */
-export const API_READER_VERSION = 2;
+export const API_READER_VERSION = 3;
 
 /** The API kept answering 429 or 503: the sync fails and stored documents stay as they are. */
 export class ApiThrottled extends Error {

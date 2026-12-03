@@ -900,6 +900,55 @@ describe("the AI notice", () => {
     expect([...answer.children].map((e) => e.className)).toEqual(["ea-handoff"]);
     expect(answer.querySelector(".ea-actions, .ea-content, .ea-rate")).toBeNull();
   });
+
+  it("an answer that repeats the handoff message shows it once, with nothing to rate when that is all it says", async () => {
+    const said = "Ho inoltrato la tua richiesta a un operatore. Ti risponderemo il prima possibile.";
+    const answerTo = async (content: string, url: string | null) => {
+      const w = mount(undefined, {}, (path) => {
+        if (path === "/v1/runs/run_1/events")
+          return sse([
+            ["message.started", { messageId: "msg_a" }],
+            ["tool.started", { callId: "c1", name: "handoff_to_human", title: "Contacting the team" }],
+            ["tool.completed", { callId: "c1", name: "handoff_to_human", isError: false }],
+            ["handoff.requested", { message: said, url }],
+            ["message.delta", { messageId: "msg_a", text: content }],
+            ["message.completed", { message: message({ id: "msg_a", role: "assistant", content }) }],
+            ["run.completed", { usage: null }],
+          ]);
+        if (path === "/v1/conversations/conv_1/events") return conversationEvents([]);
+        return undefined;
+      });
+      w.handle.open();
+      await until(() => w.$(".ea-suggestion"));
+      w.$<HTMLButtonElement>(".ea-suggestion")!.click();
+      await until(() => w.$(".ea-msg-assistant .ea-meta") && !w.$(".ea-msg-assistant .ea-dots"));
+      const answer = w.$(".ea-msg-assistant")!;
+      w.handle.destroy();
+      return answer;
+    };
+    const text = (e: Element) => e.textContent!.replace(/\s+/g, " ");
+    const times = (e: Element, s: string) => text(e).split(s).length - 1;
+
+    // Only the message, in other punctuation and case: once, in the answer; no box, no rating.
+    let answer = await answerTo("ho inoltrato la tua richiesta a un operatore: ti risponderemo il prima possibile!", null);
+    expect(times(answer, "inoltrato")).toBe(1);
+    expect(answer.querySelector(".ea-handoff, .ea-actions")).toBeNull();
+    // With a link: the box keeps the link only.
+    answer = await answerTo(said, "https://example.com/contact");
+    expect(times(answer, "inoltrato")).toBe(1);
+    expect(answer.querySelector(".ea-handoff a")!.getAttribute("href")).toBe("https://example.com/contact");
+    expect([...answer.querySelector(".ea-handoff")!.children].map((e) => e.tagName)).toEqual(["A"]);
+    expect(answer.querySelector(".ea-actions")).toBeNull();
+    // More than the message: shown once, and the answer can be rated.
+    answer = await answerTo(`Certo. ${said} Nel frattempo puoi scrivere a info@example.com.`, null);
+    expect(times(answer, "inoltrato")).toBe(1);
+    expect(answer.querySelector(".ea-handoff")).toBeNull();
+    expect(answer.querySelector(".ea-actions")).not.toBeNull();
+    // Another text: the box shows the message, as before.
+    answer = await answerTo("Va bene, ti metto in contatto con una persona.", null);
+    expect(answer.querySelector(".ea-handoff")!.textContent).toBe(said);
+    expect(answer.querySelector(".ea-actions")).not.toBeNull();
+  });
 });
 
 describe("review fixes", () => {

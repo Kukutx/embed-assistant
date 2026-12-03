@@ -227,7 +227,7 @@ The list shows **Source**, **Access** (its access tags), **Status** (**ready**, 
 For lists your systems already publish (news, events, services, opening hours). Only **Owner** and **Admin** can add, change or test them, because they hold the credentials of another system; editors can sync and delete them. You will usually set one up with technical support and the documentation of the API.
 
 1. **Add knowledge**, type **API (JSON)**, **URL** of the API.
-2. Under **API settings**: **Headers (JSON, stored encrypted)** for the key, if the API needs one (never shown again after saving); **Items path** (where the list is in the response; empty if the response is the list); **Title field (required)** and **Content fields (required)**; optional **ID field**, **URL field**, **Publication date field**, **Last update field**; **Content format**; optional **URL template** and **Document template**; **Pagination**.
+2. Under **API settings**: **Headers (JSON, stored encrypted)** for the key, if the API needs one (never shown again after saving); **Items path** (where the list is in the response; empty if the response is the list); **Title field (required)** and **Content fields (required)**; optional **ID field**, **URL field**, **Publication date field**, **Last update field**; **Date order** (**Day first (31/12/2026)** or **Month first (12/31/2026)**, as the API writes dates with the year last); **Content format**; optional **URL template** and **Document template**; **Pagination**.
 3. Press **Test**: you see how many items the first page has and the first documents as they will be stored, without saving anything.
 4. **Add**.
 
