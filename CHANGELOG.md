@@ -26,6 +26,10 @@ All notable changes are documented here. The project follows [Semantic Versionin
 - Docs: a side offset for wide screens only. `data-offset-x` (or `--ea-offset-x`, **Distance from the side**) applies on phones too, where 96px put the chat button near the middle of the screen; theming and the integration guides show the media query to use instead (`@media (min-width: 768px) { [data-embed-assistant] { --ea-offset-x: 96px } }`).
 - Texts and docs: the README in Italian too (`README.it.md`), and corrected (bundle sizes, language order, masking list, the console inbox for handoffs); Italian console texts and manuals reworded where they were unnatural or unclear (e.g. «Accedi», «nella tua rete», «Ottenuto»), their examples on `example.com`; English docs quote the console's labels exactly, the knowledge JSON example is valid, a first test set is 10–20 questions and Postgres 15+ everywhere.
 
+### Rolling back to 1.0.42
+
+- **Copy `PUBLISH_PORT` into `PORT` first** (e.g. `PORT=127.0.0.1:8787`) before going back to 1.0.42's `docker-compose.yml`: 1.0.42 ignores `PUBLISH_PORT`, so with `PORT` unset it would publish the server on every interface of the machine. Do it before `docker compose up`; a source run then needs `PORT` back as a number.
+
 ## 1.0.42
 
 ### Before you upgrade
