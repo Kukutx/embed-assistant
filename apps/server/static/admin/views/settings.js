@@ -36,7 +36,7 @@ export async function settings(main) {
     value: st.dailyTokenBudget ?? "",
     placeholder: defaults.dailyTokenBudget ? tx("Server default: {0}", fmtNumber(defaults.dailyTokenBudget)) : tx("No daily limit."),
   });
-  const digest = h("input", { type: "checkbox", checked: !!st.weeklyDigest });
+  const digest = h("input", { type: "checkbox", checked: !!st.weeklyDigest, "aria-describedby": "digest-hint" });
   const msg = h("div");
   const dataForm = h(
     "form",
@@ -69,8 +69,7 @@ export async function settings(main) {
       ),
     ),
     retentionWarning,
-    h("label", { class: "check" }, digest, tx("Weekly insights digest")),
-    h("p", { class: "muted small", text: tx("Every 7 days, analyze the week's questions into topics with suggested articles (Insights) and send them to webhooks subscribed to insights.digest, e.g. to post in your team chat.") }),
+    h("div", {}, h("label", { class: "check" }, digest, tx("Weekly insights digest")), h("p", { id: "digest-hint", class: "muted small check-hint", text: tx("Every 7 days, analyze the week's questions into topics with suggested articles (Insights) and send them to webhooks subscribed to insights.digest, e.g. to post in your team chat.") })),
     msg,
     h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit", text: tx("Save") })),
   );

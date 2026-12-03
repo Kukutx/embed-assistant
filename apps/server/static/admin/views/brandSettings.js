@@ -41,7 +41,7 @@ export function brandCard(saved) {
   const logoBox = h("span", { class: "logo-box" });
   const file = h("input", { type: "file", accept: LOGO_TYPES.join(","), hidden: true });
   const choose = h("button", { class: "btn", type: "button", text: tx("Choose an image…"), onclick: () => file.click() });
-  const removeLogo = h("button", { class: "btn ghost", type: "button", text: tx("Remove logo"), onclick: (e) => { logo = null; logoChanged = true; update(); changed(e); choose.focus(); } });
+  const removeLogo = h("button", { class: "btn", type: "button", text: tx("Remove logo"), onclick: (e) => { logo = null; logoChanged = true; update(); changed(e); choose.focus(); } });
   file.addEventListener("change", () => {
     const f = file.files?.[0];
     file.value = "";
@@ -62,7 +62,7 @@ export function brandCard(saved) {
   // Accent colour: a picker and the same colour as text, kept in step.
   const picker = h("input", { type: "color", value: accent ?? DEFAULT_ACCENT, "aria-label": tx("Pick a color") });
   const code = h("input", { name: "brand.accentColor", value: accent ?? "", maxlength: 7, placeholder: DEFAULT_ACCENT, spellcheck: "false", "aria-label": tx("Color code"), class: "mono color-code" });
-  const resetAccent = h("button", { class: "btn ghost", type: "button", text: tx("Default"), onclick: (e) => { accent = null; code.value = ""; picker.value = DEFAULT_ACCENT; update(); changed(e); } });
+  const resetAccent = h("button", { class: "btn", type: "button", text: tx("Default"), onclick: (e) => { accent = null; code.value = ""; picker.value = DEFAULT_ACCENT; update(); changed(e); } });
   picker.addEventListener("input", () => { accent = picker.value; code.value = accent; update(); });
   code.addEventListener("input", () => {
     const hex = code.value.trim() ? parseHex(code.value) : null;
@@ -153,27 +153,28 @@ export function brandCard(saved) {
         field(tx("Name"), name, tx("Shown in the menu, on the sign-in page and in the browser tab. Empty: {0}.", PRODUCT_NAME)),
         field(tx("Subtitle"), subtitle, tx("The line under the name. Empty: \"Admin console\" in each person's language.")),
       ),
-      h(
-        "fieldset",
-        { class: "box" },
-        h("legend", { text: tx("Logo or icon") }),
-        h("div", { class: "logo-field" }, logoBox, h("div", {}, h("div", { class: "row" }, choose, removeLogo, file), h("p", { class: "hint", text: tx("PNG, JPEG or WebP, up to {0} KB. A square image works best. Also used as the icon of the browser tab.", fmtNumber(LOGO_MAX_BYTES / 1024)) }))),
-        logoMsg,
-      ),
+      // Logo and colour are groups of controls, shown unboxed like the fields beside them.
       h(
         "div",
         { class: "two" },
         h(
           "fieldset",
-          { class: "box" },
+          { class: "field" },
+          h("legend", { text: tx("Logo or icon") }),
+          h("div", { class: "logo-field" }, logoBox, h("div", {}, h("div", { class: "row" }, choose, removeLogo, file), h("p", { class: "hint", text: tx("PNG, JPEG or WebP, up to {0} KB. A square image works best. Also used as the icon of the browser tab.", fmtNumber(LOGO_MAX_BYTES / 1024)) }))),
+          logoMsg,
+        ),
+        h(
+          "fieldset",
+          { class: "field" },
           h("legend", { text: tx("Accent color") }),
           h("div", { class: "row" }, picker, code, resetAccent),
           h("p", { class: "hint", text: tx("Buttons, links and highlights. The text color on buttons and the shade for the dark theme are worked out automatically.") }),
           pageWarn,
           textWarn,
         ),
-        field(tx("Support contact"), contact, tx("Shown in the account menu and on the sign-in page as \"Need help? …\". An e-mail address or an https:// address becomes a link.")),
       ),
+      h("div", { class: "two" }, field(tx("Support contact"), contact, tx("Shown in the account menu and on the sign-in page as \"Need help? …\". An e-mail address or an https:// address becomes a link."))),
       h("div", { class: "brand-preview-wrap" }, h("p", { class: "small muted", text: tx("Preview") }), preview),
       msg,
       h(
