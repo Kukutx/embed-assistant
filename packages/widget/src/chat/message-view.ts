@@ -138,8 +138,9 @@ function speaker(env: Env, vm: ViewMessage): string {
   return vm.author || env.cfg?.assistant.name || env.t.poweredBy;
 }
 
-/** The fixed AI tag: the short tag shown (its meaning on hover), the meaning read out. */
-const aiTagParts = (t: Strings) => [h("span", { "aria-hidden": "true", title: t.aiAssistant, text: t.aiTag }), h("span", { class: "ea-sr", text: t.aiAssistant })];
+/** The fixed AI tag: the short tag shown (its meaning on hover), the meaning read out, in the language of its texts. */
+const aiTag = ({ t, aiLang }: Env) =>
+  h("span", { class: "ea-ai", lang: aiLang }, h("span", { "aria-hidden": "true", title: t.aiAssistant, text: t.aiTag }), h("span", { class: "ea-sr", text: t.aiAssistant }));
 
 /** Who wrote a message, read out before it (the line under it shows the name to the eye only). */
 const speakerLabel = (env: Env, vm: ViewMessage) => h("span", { class: "ea-sr", text: `${speaker(env, vm)}:` });
@@ -157,7 +158,7 @@ function metaLine(env: Env, vm: ViewMessage): HTMLElement {
     vm.author && h("span", { class: "ea-author-dot" }),
     named && h("b", { text: speaker(env, vm), "aria-hidden": "true" }),
     // The assistant, not a person: the fixed AI tag (EU AI Act, art. 50).
-    vm.role === "assistant" && !vm.author && h("span", { class: "ea-ai" }, ...aiTagParts(env.t)),
+    vm.role === "assistant" && !vm.author && aiTag(env),
     named && time && h("span", { "aria-hidden": "true", text: "·" }),
     time && h("time", { datetime: vm.createdAt, text: time }),
   );

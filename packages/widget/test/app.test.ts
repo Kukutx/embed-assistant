@@ -51,7 +51,7 @@ function sse(events: [string, Json][]): Response {
 const ANSWER = "### Orari\n\nL'anagrafe è aperta dal lunedì al venerdì [1].";
 
 /** A test's own answer to a request (undefined: the default route). */
-type Route = (path: string, method: string, body?: unknown) => Response | Promise<Response> | undefined;
+type Route = (path: string, method: string, body?: unknown, init?: RequestInit) => Response | Promise<Response> | undefined;
 
 /** Routes the widget's requests; records the bodies it sent. A request already stopped is not sent (as in browsers). */
 function api(theme: Json = {}, route?: Route) {
@@ -62,7 +62,7 @@ function api(theme: Json = {}, route?: Route) {
     const method = init?.method ?? "GET";
     const body: unknown = init?.body ? JSON.parse(String(init.body)) : undefined;
     sent.push({ method, path, body });
-    const own = route?.(path, method, body);
+    const own = route?.(path, method, body, init);
     if (own) return own;
     if (path.endsWith("/config")) return json(config(theme));
     if (path === "/v1/sessions") return json({ token: "tok", expiresAt: new Date(Date.now() + 3600_000).toISOString(), subject: { id: "s", kind: "anonymous", name: null } });
@@ -550,6 +550,8 @@ function conversationEvents(events: [string, Json][]): Response {
 }
 
 const IT = stringsFor("it").t;
+/** The pointer moving onto an element (the event bubbles, as in browsers). */
+const hover = (e: Element) => e.dispatchEvent(new Event("pointerover", { bubbles: true }));
 const itNumber = (n: number) => new Intl.NumberFormat("it").format(n);
 
 describe("language and direction", () => {
@@ -615,6 +617,22 @@ describe("language and direction", () => {
     await until(() => w.$(".ea-suggestion"));
     expect(w.$(".ea-panel")!.dir).toBe("rtl");
     expect(sessions(w)).toEqual([]);
+  });
+
+  it("the page's own texts for a language the widget does not ship: the AI notice keeps the language of its texts", async () => {
+    const w = mount(undefined, {}, undefined, { locale: "ar", strings: { newChat: "محادثة جديدة" } });
+    await ask(w);
+    expect(w.$(".ea-panel")!.lang).toBe("ar");
+    // Read with the voice of the language they are written in, not as Arabic.
+    expect(w.$("#ea-ai")!.textContent).toBe(IT.aiAssistant);
+    expect(w.$("#ea-ai")!.lang).toBe("it");
+    const tag = w.$(".ea-msg-assistant .ea-meta .ea-ai")!;
+    expect(tag.textContent).toBe(IT.aiTag + IT.aiAssistant);
+    expect(tag.lang).toBe("it");
+    // A shipped language: the same as the panel.
+    const b = mount(undefined, {}, undefined, { locale: "de" });
+    await ask(b);
+    expect([b.$(".ea-panel")!.lang, b.$("#ea-ai")!.lang, b.$(".ea-msg-assistant .ea-ai")!.lang]).toEqual(["de", "de", "de"]);
   });
 
   it("with no language named anywhere, the page's own direction", async () => {
@@ -721,6 +739,155 @@ describe("stored attachments that cannot be fetched", () => {
   });
 });
 
+describe("a person taking over a conversation nobody asked a person for", () => {
+  /** One frame of a conversation's event stream. */
+  const frame = (id: number, type: string, data: Json) => `id: ${id}\ndata: ${JSON.stringify({ id, conversationId: "conv_1", ts: OLD, type, data })}\n\n`;
+  const takeover = (id: number) =>
+    frame(id, "conversation.updated", { conversation: { id: "conv_1", title: null, createdAt: OLD, updatedAt: OLD, handoffRequestedAt: OLD, handoffEnded: null, mode: "human", agentName: "Maria Rossi" } });
+  const reply = { id: "msg_h", conversationId: "conv_1", role: "assistant", content: "Buongiorno, sono Maria.", citations: [], status: "complete", feedback: null, createdAt: OLD, author: { type: "human", name: "Maria Rossi" } };
+  const joined = IT.handoffWith.replace("{name}", "Maria Rossi");
+
+  /**
+   * A stored conversation without a request for a person. Each follow of its events gets a stream that starts at
+   * event 7 (plus what `replay` gives that follow) and stays open until the widget stops following it.
+   */
+  function unasked(replay: (n: number) => string = () => "") {
+    vi.stubGlobal("localStorage", memoryStorage({ "embed-assistant:wgt_1:conversation": "conv_1" }));
+    const follows: { from: string | undefined; signal: AbortSignal; push(frames: string): void }[] = [];
+    const route: Route = (path, _method, _body, init) => {
+      if (path === "/v1/conversations/conv_1/events") {
+        const enc = new TextEncoder();
+        let push!: (frames: string) => void;
+        const body = new ReadableStream<Uint8Array>({
+          start(c) {
+            push = (frames) => c.enqueue(enc.encode(frames));
+            push(`: ready\nid: ${(init!.headers as Record<string, string>)["last-event-id"] ?? 7}\n\n${replay(follows.length)}`);
+            // As fetch does: the body ends when the request is aborted.
+            init!.signal!.addEventListener("abort", () => c.error(new DOMException("aborted", "AbortError")));
+          },
+        });
+        follows.push({ from: (init!.headers as Record<string, string>)["last-event-id"], signal: init!.signal!, push });
+        return { ok: true, status: 200, headers: new Headers(), body } as unknown as Response;
+      }
+      if (path === "/v1/conversations/conv_1/messages")
+        return json({ items: [{ id: "msg_u", conversationId: "conv_1", role: "user", content: "Orari?", citations: [], status: "complete", feedback: null, createdAt: OLD }], nextCursor: null });
+      if (path === "/v1/conversations/conv_1") return json({ id: "conv_1", title: null, createdAt: OLD, updatedAt: OLD, handoffRequestedAt: null, mode: "assistant", agentName: null });
+      return undefined;
+    };
+    return { follows, route };
+  }
+  const tick = () => new Promise((r) => setTimeout(r, 30));
+
+  it("shows at once while the chat is open: the header, the notice and the person's reply", async () => {
+    const { follows, route } = unasked();
+    const w = mount(undefined, {}, route);
+    await tick();
+    expect(follows).toHaveLength(0); // the chat never opened: nothing followed
+    w.handle.open();
+    await until(() => w.$(".ea-msg-user") && follows.length === 1);
+    expect(follows[0]!.from).toBeUndefined(); // new events only
+    expect(w.$(".ea-subtitle")!.hidden).toBe(true);
+    // The team takes it over in the inbox and writes.
+    follows[0]!.push(takeover(8) + frame(9, "message.created", { message: reply }));
+    await until(() => w.$(".ea-subtitle")!.textContent === joined);
+    await until(() => w.$$(".ea-msg-assistant").some((m) => m.textContent!.includes("Buongiorno, sono Maria.")));
+    expect(w.$$(".ea-system").map((n) => n.textContent)).toContain(IT.agentJoined.replace("{name}", "Maria Rossi"));
+    expect(w.$<HTMLTextAreaElement>(".ea-input")!.placeholder).toBe(personPlaceholder(IT, "Maria Rossi"));
+  });
+
+  it("closing the chat stops following; opening it again picks up what came meanwhile", async () => {
+    // The second follow: the take-over made while the chat was closed.
+    const { follows, route } = unasked((n) => (n === 1 ? takeover(8) : ""));
+    const w = mount(undefined, {}, route);
+    w.handle.open();
+    await until(() => w.$(".ea-msg-user") && follows.length === 1);
+    await tick();
+    w.handle.close();
+    expect(follows[0]!.signal.aborted).toBe(true);
+    w.handle.open();
+    await until(() => follows.length === 2);
+    expect(follows[1]!.from).toBe("7");
+    await until(() => w.$(".ea-subtitle")!.textContent === joined);
+    // A person answers now: followed with the chat closed too (the badge for their replies).
+    w.handle.close();
+    expect(follows[1]!.signal.aborted).toBe(false);
+  });
+
+  it("a hidden page stops following; shown again, it picks up where it stopped", async () => {
+    const { follows, route } = unasked((n) => (n === 1 ? takeover(8) : ""));
+    const w = mount(undefined, {}, route);
+    w.handle.open();
+    await until(() => w.$(".ea-msg-user") && follows.length === 1);
+    await tick();
+    const hidden = (on: boolean) => {
+      Object.defineProperty(document, "hidden", { value: on, configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    };
+    try {
+      hidden(true);
+      expect(follows[0]!.signal.aborted).toBe(true);
+      hidden(false);
+      await until(() => follows.length === 2);
+      expect(follows[1]!.from).toBe("7");
+      await until(() => w.$(".ea-subtitle")!.textContent === joined);
+    } finally {
+      delete (document as { hidden?: boolean }).hidden;
+    }
+  });
+
+  it("a conversation started in the open chat is followed from its first question", async () => {
+    let follows = 0;
+    const w = mount(undefined, {}, (path) => (path === "/v1/conversations/conv_1/events" ? (follows++, new Promise<Response>(() => {})) : undefined));
+    await ask(w);
+    await until(() => follows === 1);
+  });
+
+  it("a conversation whose load failed is followed once the visitor asks in it", async () => {
+    const { follows, route } = unasked();
+    const w = mount(undefined, {}, (path, method, body, init) =>
+      path === "/v1/conversations/conv_1/messages" ? json({ error: { code: "internal_error", message: "x" } }, 500) : route(path, method, body, init),
+    );
+    w.handle.open();
+    await until(() => w.$(".ea-banner"));
+    expect(follows).toHaveLength(0);
+    const input = w.$<HTMLTextAreaElement>(".ea-input")!;
+    input.value = "Orari?";
+    input.dispatchEvent(new Event("input"));
+    w.$<HTMLButtonElement>(".ea-send")!.click();
+    await until(() => follows.length === 1);
+  });
+
+  /** Whether the widget, removed while `path` was under way, follows the conversation once it is answered. */
+  async function removedDuring(stored: boolean, path: string, method: string, act: (w: ReturnType<typeof mount>) => Promise<void>) {
+    const { route } = unasked();
+    if (!stored) vi.stubGlobal("localStorage", memoryStorage());
+    let answer: (() => void) | undefined;
+    const w = mount(undefined, {}, (p, m, body, init) =>
+      p === path && m === method ? new Promise<Response>((r) => (answer = () => r((route(p, m, body, init) ?? json({ id: "conv_1", title: null, createdAt: OLD, updatedAt: OLD })) as Response))) : route(p, m, body, init),
+    );
+    await act(w);
+    await until(() => answer);
+    w.handle.destroy();
+    answer!();
+    await tick();
+    await tick();
+    return w.sent.some((r) => r.path === "/v1/conversations/conv_1/events");
+  }
+
+  it("removed while the conversation loads: never followed", async () => {
+    expect(await removedDuring(true, "/v1/conversations/conv_1/messages", "GET", async (w) => w.handle.open())).toBe(false);
+  });
+
+  it("removed while the conversation is created: never followed", async () => {
+    const followed = await removedDuring(false, "/v1/conversations", "POST", async (w) => {
+      w.handle.open();
+      await until(() => w.$(".ea-suggestion"));
+      w.$<HTMLButtonElement>(".ea-suggestion")!.click();
+    });
+    expect(followed).toBe(false);
+  });
+});
+
 describe("replies from a person while the panel is closed", () => {
   it("a badge on the launcher, read out and kept for the next pages; gone once the chat opens", async () => {
     const store = memoryStorage({ "embed-assistant:wgt_1:conversation": "conv_1", "embed-assistant:wgt_1:handoff": JSON.stringify({ c: "conv_1", e: "4", t: Date.now() }) });
@@ -796,11 +963,35 @@ describe("the AI notice", () => {
     expect(w.$(".ea-title-sub")!.hidden).toBe(false);
     const lines = (scroll: number) => Object.defineProperties(title, { scrollHeight: { value: scroll, configurable: true }, clientHeight: { value: 40, configurable: true } });
     lines(60); // a third line cut off
-    title.dispatchEvent(new Event("pointerenter"));
+    hover(title);
     expect(title.title).toBe(name);
     lines(40);
-    title.dispatchEvent(new Event("pointerenter"));
+    hover(title);
     expect(title.title).toBe("");
+  });
+
+  it("a name cut with an ellipsis (the subtitle, the name under a message) is shown whole on hover, only then", async () => {
+    vi.stubGlobal("localStorage", memoryStorage({ "embed-assistant:wgt_1:conversation": "conv_1" }));
+    const team = "Ufficio Relazioni con il Pubblico";
+    const w = mount(
+      undefined,
+      { subtitle: team },
+      stored([message({ id: "msg_u", role: "user", content: "Orari?" }), message({ id: "msg_p", role: "assistant", content: "Confermo.", author: { type: "human", name: team } })]),
+    );
+    w.handle.open();
+    await until(() => w.$(".ea-msg-assistant .ea-meta b"));
+    for (const e of [w.$(".ea-subtitle")!, w.$(".ea-msg-assistant .ea-meta b")!]) {
+      expect(e.textContent).toBe(team);
+      const width = (scroll: number) => Object.defineProperties(e, { scrollWidth: { value: scroll, configurable: true }, clientWidth: { value: 120, configurable: true } });
+      width(120); // it fits: no tooltip
+      hover(e);
+      expect(e.title).toBe("");
+      width(260); // cut with "…"
+      hover(e);
+      expect(e.title).toBe(team);
+    }
+    // The name under a message is not read out there (it is read before the message), so neither is its tooltip.
+    expect(w.$(".ea-msg-assistant .ea-meta b")!.getAttribute("aria-hidden")).toBe("true");
   });
 
   it.each([undefined, "institutional", "minimal", "rounded"])("under every message (%s preset): the assistant's name, tag and time, its meaning read out; a person's dot, name and time, never the tag", async (preset) => {

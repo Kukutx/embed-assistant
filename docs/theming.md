@@ -98,6 +98,13 @@ console settings:
 }
 ```
 
+A side offset (`--ea-offset-x`, `data-offset-x`) applies on phones too, where 96px puts the button near the middle
+of the screen. Keep it for wide screens with a media query in the site's stylesheet, instead of `data-offset-x`:
+
+```css
+@media (min-width: 768px) { [data-embed-assistant] { --ea-offset-x: 96px } }
+```
+
 | Group | Tokens |
 |---|---|
 | Colour | `--ea-accent`, `--ea-accent-text`, `--ea-accent-link`, `--ea-focus`, `--ea-focus-halo`, `--ea-composer-focus` (border of the text box while it has focus; default `--ea-focus`), `--ea-bg`, `--ea-fg`, `--ea-muted`, `--ea-faint`, `--ea-border`, `--ea-surface`, `--ea-surface-2`, `--ea-code-bg`, `--ea-danger`, `--ea-shadow` |

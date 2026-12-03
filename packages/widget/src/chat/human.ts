@@ -41,6 +41,10 @@ export class Human {
   /** The long-wait line was shown for this request. */
   private longShown = false;
   private following: { id: string; abort: AbortController } | null = null;
+  /** Where the conversation's events were last read: following it again picks up from there. */
+  private at: { c: string; e: string } | null = null;
+  /** The visitor looks at the chat (open, page shown). */
+  looking = false;
 
   constructor(
     private readonly chat: ChatController,
@@ -65,14 +69,19 @@ export class Human {
     this.sync();
   }
 
-  /** Listen for a person joining and their replies (after a handoff). */
+  /** Listen for a person joining and their replies (after a handoff, or while the visitor looks at the chat). */
   follow(id: string) {
-    if (this.following?.id === id) return;
+    // Never after the widget is removed (a load or a request still under way then): nothing could stop it.
+    if (this.following?.id === id || this.chat.destroyed) return;
     this.following?.abort.abort();
     const abort = new AbortController();
     this.following = { id, abort };
+    const from = this.at?.c === id ? this.at.e : null;
     this.d.client
-      .followConversation(id, (e) => this.onEvent(id, e), abort.signal, null, (e) => this.note()?.c === id && this.keep({ e }))
+      .followConversation(id, (e) => this.onEvent(id, e), abort.signal, from, (e) => {
+        this.at = { c: id, e };
+        if (this.note()?.c === id) this.keep({ e });
+      })
       .catch((err: unknown) => {
         if (this.following?.abort !== abort) return;
         this.following = null;
@@ -86,6 +95,18 @@ export class Human {
   unfollow() {
     this.following?.abort.abort();
     this.following = null;
+  }
+
+  /**
+   * While the visitor looks at the chat, its conversation is followed, so a person taking it over shows at once,
+   * also when nobody asked for one. Otherwise it is followed only while a person is asked for or answering;
+   * looking again picks up what came meanwhile.
+   */
+  look(on: boolean) {
+    this.looking = on;
+    const id = this.chat.conversationId;
+    if (on && id && this.chat.messages.length) this.follow(id);
+    else if (!on && !this.waiting && this.mode !== "human") this.unfollow();
   }
 
   private onEvent(id: string, e: ConversationEvent) {

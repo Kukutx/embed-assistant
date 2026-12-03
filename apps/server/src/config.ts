@@ -110,9 +110,12 @@ const EnvSchema = z.object({
   RUN_QUEUE_MAX: z.coerce.number().int().min(0).max(100_000).default(100),
   /** Answers in progress per client IP in this process. */
   MAX_ACTIVE_RUNS_PER_IP: z.coerce.number().int().min(1).max(10_000).default(10),
-  /** Open event streams per visitor and per client IP in this process. */
+  /** Open answer streams per visitor and per client IP in this process. */
   MAX_STREAMS_PER_SUBJECT: z.coerce.number().int().min(1).max(1_000).default(8),
   MAX_STREAMS_PER_IP: z.coerce.number().int().min(1).max(100_000).default(200),
+  /** Open conversation streams (a chat followed for a person's replies), counted apart from answer streams. */
+  MAX_FOLLOW_STREAMS_PER_SUBJECT: z.coerce.number().int().min(1).max(1_000).default(8),
+  MAX_FOLLOW_STREAMS_PER_IP: z.coerce.number().int().min(1).max(100_000).default(500),
   /**
    * Anonymous sessions without an Origin header (scripts, server-to-server). Unset: allowed
    * only outside production. Sessions with a user token are always allowed.

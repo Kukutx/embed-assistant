@@ -35,17 +35,18 @@ const HISTORY_KEY = "embedAssistantChat";
 
 /**
  * The texts for the first language the widget ships, with the host's own wording on top.
- * With your own wording for a language it does not ship, that language is the one used.
+ * With your own wording for a language it does not ship, that language is the one used,
+ * except for the AI notice (aiLang: the language of its texts).
  */
-function texts(o: WidgetOptions, ...candidates: (string | null | undefined)[]): { t: Strings; lang: string } {
+function texts(o: WidgetOptions, ...candidates: (string | null | undefined)[]): { t: Strings; lang: string; aiLang: string } {
   const base = stringsFor(...candidates);
   const own = o.strings;
-  if (!own) return base;
+  if (!own) return { ...base, aiLang: base.lang };
   const t = { ...base.t };
   // The AI notice stays the widget's own (it must not be renamed or blanked).
   for (const [k, v] of Object.entries(own)) if (k in t && k !== "aiTag" && k !== "aiAssistant" && typeof v === "string" && v.trim()) (t as unknown as Record<string, string>)[k] = v.slice(0, 500);
   const asked = o.locale?.toLowerCase().split(/[-_]/)[0];
-  return { t, lang: asked && /^[a-z]{2,3}$/.test(asked) ? asked : base.lang };
+  return { t, lang: asked && /^[a-z]{2,3}$/.test(asked) ? asked : base.lang, aiLang: base.lang };
 }
 
 class App {
@@ -157,8 +158,10 @@ class App {
       this.stopWatching();
       this.chat.destroy();
       this.composer?.recognition?.abort();
+      this.chat.human.look(false);
       this.chat.human.unfollow();
       window.removeEventListener("popstate", this.onPopState);
+      document.removeEventListener("visibilitychange", this.onVisibility);
       this.panel?.remove();
     },
     isOpen: () => this.opened,
@@ -285,6 +288,7 @@ class App {
     // Desktop opens from the visitor take focus into the view (see focusView).
     const desktop = !this.ctx.options.inline && !auto && !this.mediaFull?.matches && !this.mediaCoarse?.matches;
     this.opened = true;
+    chat.human.look(!document.hidden);
     // The host page may have changed its colours since the last time.
     this.applyTheme();
     this.panel.classList.add("ea-open");
@@ -341,6 +345,7 @@ class App {
   private close() {
     if (!this.opened || this.ctx.options.inline) return;
     this.opened = false;
+    this.chat.human.look(false);
     this.composer.recognition?.abort();
     this.closeMenu(false);
     this.panel.classList.remove("ea-open");
@@ -376,6 +381,9 @@ class App {
     this.historyMark = null;
     if (mark && (history.state as Record<string, unknown> | null)?.[HISTORY_KEY] === mark) history.back();
   }
+
+  /** A hidden page does not look at the chat (see Human.look). */
+  private readonly onVisibility = () => this.opened && this.chat.human.look(!document.hidden);
 
   private readonly onPopState = () => {
     if (!this.historyMark || (history.state as Record<string, unknown> | null)?.[HISTORY_KEY] === this.historyMark) return;
@@ -489,8 +497,6 @@ class App {
     setStyle(ctx.root, "base", STYLES, true);
 
     const title = (this.titleText = h("h2", { text: "" }));
-    // A name cut at two lines is shown whole on hover.
-    title.addEventListener("pointerenter", () => (title.title = title.scrollHeight > title.clientHeight ? title.textContent! : ""));
     this.subtitle = h("p", { class: "ea-subtitle", hidden: true });
     // Read out when the chat opens: an AI assistant. Not shown in the header, where a person may be answering;
     // every AI answer carries the visible tag (EU AI Act, art. 50).
@@ -544,6 +550,11 @@ class App {
       this.tabBar,
       this.live,
     );
+    // A name cut by CSS (title, subtitle, the name under a message) is shown whole on hover; nothing more is read out.
+    this.panel.addEventListener("pointerover", (ev) => {
+      const e = ev.target as HTMLElement;
+      if (e.matches("h2,.ea-subtitle,.ea-meta b")) e.title = e.scrollWidth > e.clientWidth || e.scrollHeight > e.clientHeight ? e.textContent! : "";
+    });
     ctx.root.appendChild(this.panel);
     if (ctx.options.inline) {
       // Part of the page: no dialog semantics, no close or expand.
@@ -575,6 +586,7 @@ class App {
     ctx.root.addEventListener("pointerdown", () => (this.pointerInput = true), true);
     ctx.root.addEventListener("keydown", () => (this.pointerInput = false), true);
     window.addEventListener("popstate", this.onPopState);
+    document.addEventListener("visibilitychange", this.onVisibility);
     closeBtn.addEventListener("click", () => this.close());
     this.newBtn.addEventListener("click", () => {
       this.closeMenu(false);
@@ -726,6 +738,7 @@ class App {
     const t = env.t;
     this.panel.setAttribute("aria-label", env.cfg?.assistant.name ?? t.poweredBy);
     this.aiDesc.textContent = t.aiAssistant;
+    this.aiDesc.lang = env.aiLang;
     label(this.backBtn, t.back);
     this.historyBtn.lastElementChild!.textContent = t.history;
     this.newBtn.lastElementChild!.textContent = t.newChat;

@@ -201,6 +201,11 @@ export class ChatController {
     );
   }
 
+  /** The widget was removed. */
+  get destroyed(): boolean {
+    return this.off.signal.aborted;
+  }
+
   /** The widget is removed: nothing more is followed or listened to. */
   destroy() {
     this.off.abort();
@@ -294,6 +299,8 @@ export class ChatController {
     }
     this.conversationId = id;
     this.d.client.set("conversation", id);
+    // Loaded or created here: followed while the visitor looks at it.
+    if (id && this.human.looking) this.human.follow(id);
   }
 
   /**
@@ -303,7 +310,11 @@ export class ChatController {
   async ensureConversation(): Promise<string> {
     // The session first: it may find the conversation kept is someone else's (then it is forgotten).
     await this.d.client.canStart();
-    if (this.conversationId) return this.conversationId;
+    if (this.conversationId) {
+      // Also one whose load failed: followed while the visitor looks at it.
+      if (this.human.looking) this.human.follow(this.conversationId);
+      return this.conversationId;
+    }
     const resets = this.resets;
     if (this.creating?.resets !== resets) {
       const id = this.d.client.createConversation().then((c) => {

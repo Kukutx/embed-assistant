@@ -770,6 +770,18 @@ describe("a person on the team", () => {
     expect(s.client.followConversation).toHaveBeenCalledOnce();
   });
 
+  it("removed while asking for a person: nothing followed afterwards", async () => {
+    const s = setup();
+    const answer = deferred<{ message: string; url: null; requestedAt: string }>();
+    s.client.handoff.mockReturnValueOnce(answer.promise);
+    const asked = s.chat.human.request();
+    await vi.waitFor(() => expect(s.client.handoff).toHaveBeenCalled());
+    s.chat.destroy();
+    answer.resolve({ message: "A person will answer here.", url: null, requestedAt: NOW });
+    await asked;
+    expect(s.client.followConversation).not.toHaveBeenCalled();
+  });
+
   it("the visitor asks for a person", async () => {
     const s = setup();
     await s.chat.human.request();
