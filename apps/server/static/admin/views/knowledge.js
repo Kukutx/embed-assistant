@@ -131,7 +131,7 @@ function topicsTable(r) {
         })
       : null,
     r.quotesWithheld && r.topics.some((t) => !t.name)
-      ? h("p", { class: "small muted", text: tx("Groups made from shared words are named after a visitor's question, so their names are not shown.") })
+      ? h("p", { class: "small muted", text: tx("Names that may quote a visitor's question are not shown, nor the articles suggested from them.") })
       : null,
     r.topics.length
       ? h(

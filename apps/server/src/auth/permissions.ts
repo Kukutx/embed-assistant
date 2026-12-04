@@ -63,6 +63,7 @@ const OWNER_ONLY_TEXT: Record<OwnerAction, string> = {
   "assistants.delete": "only owners can delete an assistant (it deletes its widgets and their conversations)",
   "widgets.delete": "only owners can delete a widget (it deletes its conversations)",
   "keys.admin": "only owners can manage API keys with the admin scope (they hold every permission)",
+  "sso.issuer": "only owners can change or remove the single sign-on provider (it decides who signs in as whom)",
 };
 
 /** Refuses an owner-only action to any other role: 403 with `reason: "owner_only"` and the action. */

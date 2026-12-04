@@ -254,7 +254,8 @@ export function parseJsonObject(text: string | null): unknown {
   }
 }
 
-export function topicOf(name: string, members: QuestionStat[]): QuestionTopic {
+/** `namedBy`: a model gave the name, or it is the group's most frequent question (groupByKeywords). */
+export function topicOf(name: string, members: QuestionStat[], namedBy: "model" | "question" = "question"): QuestionTopic {
   const conversations = new Set<string>();
   let questions = 0;
   let unanswered = 0;
@@ -283,6 +284,7 @@ export function topicOf(name: string, members: QuestionStat[]): QuestionTopic {
     suggestion: null,
     // Any question that stays on your network or with trusted services (QuestionStat.privacy).
     ...(members.some((m) => m.privacy !== "external") ? { private: true as const } : {}),
+    namedBy,
   };
 }
 
@@ -376,9 +378,9 @@ export async function analyzeTopicsJob(deps: TopicDeps, job: JobRow): Promise<vo
     if (groups) method = "model";
     else groups = groupByKeywords(questions.slice(0, MAX_MODEL_QUESTIONS));
     // Questions no model may see are grouped here by shared words; their topics get no model suggestion.
-    const local = groupByKeywords(plan.others.slice(0, MAX_MODEL_QUESTIONS)).map((g) => topicOf(g.name, g.members));
+    const local = groupByKeywords(plan.others.slice(0, MAX_MODEL_QUESTIONS)).map((g) => topicOf(g.name, g.members, "question"));
     const noModel = new Set(local);
-    const topics = [...groups.map((g) => topicOf(g.name, g.members)), ...local]
+    const topics = [...groups.map((g) => topicOf(g.name, g.members, method === "model" ? "model" : "question")), ...local]
       // "Other" (greetings, noise) always last.
       .sort((a, b) => Number(isOther(a)) - Number(isOther(b)) || urgency(b) - urgency(a) || b.questions - a.questions)
       .slice(0, MAX_TOPICS);

@@ -38,6 +38,7 @@ import {
 } from "../../evals/evals.js";
 import { enqueueJob } from "../../knowledge/jobs.js";
 import { badRequest, conflictBecause, notFound } from "../../lib/errors.js";
+import { redactPii } from "../../lib/pii.js";
 import { param, route } from "../define.js";
 import type { AppEnv, Services } from "../env.js";
 
@@ -103,7 +104,9 @@ export function evalRoutes(app: Hono<AppEnv>, s: Services): void {
     },
     async (c, { body }) => {
       const suite = await suiteOr404(c);
-      return c.json({ items: (await addCases(sql, suite, body.cases)).map(toEvalCase) }, 201);
+      // Questions copied from visitors are masked: roles that only read configuration see the cases.
+      const cases = body.cases.map(({ fromVisitor, ...k }) => (fromVisitor ? { ...k, question: redactPii(k.question) } : k));
+      return c.json({ items: (await addCases(sql, suite, cases)).map(toEvalCase) }, 201);
     });
 
   route(app, { method: "patch", path: "/v1/admin/evals/{id}/cases/{caseId}", tag: T, summary: "Update a case", auth: "admin", body: EvalCasePatch, response: { status: 200, schema: EvalCase } },

@@ -468,21 +468,21 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
 
   /**
    * A report as the caller may see it: without visitors' questions for roles that cannot read conversations.
-   * Groups made by shared words are named after their most frequent question (groupByKeywords): every topic
-   * of a `keywords` report, and the `private` ones of a `model` report. Their names go too.
+   * A name no model gave is the group's most frequent question (`namedBy: "question"`, or unknown in
+   * older reports): it goes, with the suggestion written from those questions. Errors may quote them too.
    */
   const topicReportFor = (c: Context<AppEnv>, r: Parameters<typeof toTopicReport>[0]): TopicReport => {
     const report = toTopicReport(r);
     if (canReadQuotes(c.get("actor").role)) return report;
-    const namedByQuestion = (t: TopicReport["topics"][number]) => report.method !== "model" || t.private === true;
-    return { ...report, topics: report.topics.map((t) => ({ ...t, examples: [], ...(namedByQuestion(t) ? { name: "" } : {}) })), quotesWithheld: true };
+    const topics = report.topics.map((t) => ({ ...t, examples: [], ...(t.namedBy === "model" ? {} : { name: "", suggestion: null }) }));
+    return { ...report, topics, error: null, quotesWithheld: true };
   };
 
   route(app, {
       method: "get", path: "/v1/admin/insights/topics", tag: A, summary: "Recent topic analyses (newest first)",
       description:
-        "Without `conversations:read`, each topic's `examples` is empty, so is the `name` of a topic named after a visitor's question " +
-        "(grouped by shared words), and `quotesWithheld` is true.",
+        "Without `conversations:read`, each topic's `examples` is empty, a topic no model named (its name is a visitor's question) " +
+        "has no `name` and no `suggestion`, `error` is null, and `quotesWithheld` is true.",
       auth: "admin", response: { status: 200, schema: z.object({ items: z.array(TopicReport) }) },
     },
     async (c) => c.json({ items: (await listTopicReports(sql, tid(c))).map((r) => topicReportFor(c, r)) }));

@@ -87,6 +87,7 @@ import { encrypt } from "../../lib/crypto.js";
 import { ApiPageError, ApiThrottled, openHeaders, previewApi, sealHeaders, storedSettings } from "../../knowledge/connectors/jsonApi.js";
 import { ApiError, badRequest, forbidden, notFound } from "../../lib/errors.js";
 import { randomToken } from "../../lib/ids.js";
+import { redactPii } from "../../lib/pii.js";
 import { actorName, param, route } from "../define.js";
 import type { AppEnv, Services } from "../env.js";
 import type { WidgetCache } from "../middleware.js";
@@ -595,7 +596,9 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
     },
     async (c, { body }) => {
       const src = await answersSource(c);
-      const r = await saveAnswer(s.ingest, src, body, actorName(c));
+      // A question copied from a visitor is masked: roles that only read configuration see answers.
+      const { fromVisitor, ...input } = body;
+      const r = await saveAnswer(s.ingest, src, fromVisitor ? { ...input, question: redactPii(input.question) } : input, actorName(c));
       if (!r) throw notFound("answer");
       await setSourceStatus(sql, tid(c), src.id, "succeeded");
       return c.json(r.answer);

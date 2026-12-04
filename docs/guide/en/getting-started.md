@@ -41,8 +41,8 @@ Everyone who uses the console has one role. You see only the pages your role all
 
 | Role in the console | Typically | Can |
 | --- | --- | --- |
-| **Owner** | Whoever is responsible for the service | Everything, including managing other owners, changing the retention period and deleting an assistant or a widget (with their conversations) |
-| **Admin** | Functional administrator | Everything except what is reserved to owners: managing owners and API keys with full admin access, the retention period, deleting assistants and widgets |
+| **Owner** | Whoever is responsible for the service | Everything, including managing other owners, single sign-on, changing the retention period and deleting an assistant or a widget (with their conversations) |
+| **Admin** | Functional administrator | Everything except what is reserved to owners: managing owners and API keys with full admin access, the single sign-on provider, the retention period, deleting assistants and widgets |
 | **Editor** | Content editor | Maintain knowledge (sources, files, verified answers); view assistants, widgets, conversations and insights. Cannot answer visitors |
 | **Analyst** | Reporting, quality | View assistants, widgets, conversations and insights; export conversations |
 | **Agent** | Operator at the front desk | Answer visitors in the **Inbox**; view conversations, assistants and widgets |

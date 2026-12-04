@@ -91,8 +91,9 @@ function quoteLists(ins, { list, question, act }) {
           h(
             "td",
             { class: "row" },
-            allowed("knowledge:write") ? act(tx("Write the answer"), () => verifyAnswerDialog({ question: q.question })) : null,
-            allowed("config:write") ? act(tx("Add to a test set"), () => addToSuite(q.question)) : null,
+            // Copies of a visitor's words: shown masked as on screen, and masked again by the server when saved.
+            allowed("knowledge:write") ? act(tx("Write the answer"), () => verifyAnswerDialog({ question: maskedText(q.question), fromVisitor: true })) : null,
+            allowed("config:write") ? act(tx("Add to a test set"), () => addToSuite(maskedText(q.question), { fromVisitor: true })) : null,
           ),
         ),
       ),
@@ -122,7 +123,7 @@ function quoteLists(ins, { list, question, act }) {
           ),
           h("td", { class: "small muted", text: fmtDate(d.createdAt) }),
           d.question && allowed("knowledge:write")
-            ? h("td", { class: "row" }, act(tx("Correct this answer"), () => verifyAnswerDialog({ question: d.question, answer: withoutCitations(d.answer ?? ""), assistantId: d.assistantId ?? null })))
+            ? h("td", { class: "row" }, act(tx("Correct this answer"), () => verifyAnswerDialog({ question: maskedText(d.question), answer: withoutCitations(d.answer ?? ""), assistantId: d.assistantId ?? null, fromVisitor: true })))
             : null,
         ),
       ),

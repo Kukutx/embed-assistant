@@ -41,8 +41,8 @@ Ogni persona che usa la console ha un ruolo e vede solo le pagine che quel ruolo
 
 | Ruolo nella console | Di solito | Può |
 | --- | --- | --- |
-| **Proprietario** | Il responsabile del servizio | Fare tutto, compresi la gestione degli altri proprietari, il periodo di conservazione e l'eliminazione di un assistente o di un widget (con le loro conversazioni) |
-| **Amministratore** | L'amministratore funzionale | Fare tutto, tranne ciò che è riservato ai proprietari: gestire i proprietari e le chiavi API con accesso completo di amministrazione, il periodo di conservazione, eliminare assistenti e widget |
+| **Proprietario** | Il responsabile del servizio | Fare tutto, compresi la gestione degli altri proprietari, il single sign-on, il periodo di conservazione e l'eliminazione di un assistente o di un widget (con le loro conversazioni) |
+| **Amministratore** | L'amministratore funzionale | Fare tutto, tranne ciò che è riservato ai proprietari: gestire i proprietari e le chiavi API con accesso completo di amministrazione, il provider del single sign-on, il periodo di conservazione, eliminare assistenti e widget |
 | **Redattore** | Chi cura i contenuti | Gestire la base di conoscenza (fonti, file, risposte verificate); consultare assistenti, widget, conversazioni e analisi. Non può rispondere ai visitatori |
 | **Analista** | Chi si occupa di statistiche e qualità | Consultare assistenti, widget, conversazioni e analisi; esportare le conversazioni |
 | **Operatore** | Il personale di front office | Rispondere ai visitatori in **Richieste all'operatore**; consultare conversazioni, assistenti e widget |

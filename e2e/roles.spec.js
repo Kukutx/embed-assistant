@@ -1,4 +1,4 @@
-import { expect, expectAccessible, menuViews, openPage, signIn, signInAs, test, title } from "./helpers.js";
+import { expect, expectAccessible, menuViews, openPage, seed, signIn, signInAs, test, title } from "./helpers.js";
 
 /** Fails on any refused or failed admin API call the pages make. */
 function watchApi(page) {
@@ -53,6 +53,9 @@ test("an admin is not offered the owner-only controls, and an owner is", async (
   await openPage(page, "team");
   await expect(page.locator("form select[name=role] option")).toContainText(["Viewer: statistics only, no conversations"]);
   await expect(page.locator("form select[name=role] option", { hasText: /^Owner/ })).toHaveCount(0);
+  // Whoever controls the sign-on provider can sign in as anyone invited: setting it up is for an owner.
+  await expect(page.locator(".owner-note")).toHaveText("Only an Owner can set up single sign-on.");
+  await expect(page.locator('input[name="issuer"]')).toHaveCount(0);
   expect(failed).toEqual([]);
 
   // The admin key acts as an owner: the same controls are there.
@@ -64,4 +67,31 @@ test("an admin is not offered the owner-only controls, and an owner is", async (
   await openPage(owner, "settings");
   await expect(owner.locator('input[name="retentionDays"]')).not.toHaveAttribute("readonly", "");
   await owner.close();
+});
+
+test("saves a visitor's question copied from Insights with personal data masked", async ({ page, baseURL }) => {
+  // A visitor question with an e-mail address that the knowledge does not cover (the demo assistant does not mask).
+  const visitor = { origin: baseURL };
+  const post = async (path, data, token) => (await page.request.post(path, { headers: { ...visitor, ...(token ? { authorization: `Bearer ${token}` } : {}) }, data })).json();
+  const session = (await post("/v1/sessions", { widgetId: seed().widgetId, anonymousId: `e2e-mask-${Date.now()}-abcdefghij` })).token;
+  const conv = (await post("/v1/conversations", {}, session)).id;
+  const run = (await post(`/v1/conversations/${conv}/runs`, { content: "Scrivo da mario.rossi@esempio.it: quando apre lo sportello di zona?" }, session)).run.id;
+  await expect.poll(async () => (await (await page.request.get(`/v1/runs/${run}`, { headers: { ...visitor, authorization: `Bearer ${session}` } })).json()).status).toBe("completed");
+
+  await signIn(page);
+  await openPage(page, "insights");
+  const row = page.locator("tr", { hasText: "mario.rossi@esempio.it" }).first();
+  await row.getByRole("button", { name: "Write the answer" }).click();
+  const dialog = page.locator("dialog[open]");
+  await dialog.locator('textarea[name="answer"]').fill("Lo sportello apre dal lunedì al venerdì.");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toHaveCount(0);
+  const saved = await page.evaluate(async () => {
+    const auth = { authorization: `Bearer ${sessionStorage.getItem("embed-assistant-admin-key")}` };
+    const sources = await (await fetch("/v1/admin/sources", { headers: auth })).json();
+    const answers = await Promise.all(sources.filter((s) => s.type === "answers").map(async (s) => (await fetch(`/v1/admin/sources/${s.id}/answers`, { headers: auth })).json()));
+    return answers.flat().map((a) => a.question);
+  });
+  expect(saved).toContain("Scrivo da [email]: quando apre lo sportello di zona?");
+  expect(saved.join("\n")).not.toContain("mario.rossi");
 });

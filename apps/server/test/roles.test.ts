@@ -14,6 +14,8 @@ import { createSql, type Sql } from "../src/db/pool.js";
 import { migrate } from "../src/db/migrate.js";
 import { createTenant, insertAdminKey } from "../src/db/store.js";
 import { createApp, registerRoutes } from "../src/http/app.js";
+import { analyzeTopicsJob } from "../src/insights/topics.js";
+import type { JobRow } from "../src/knowledge/jobs.js";
 import { openApiDocument } from "../src/http/define.js";
 import type { AppEnv, Services } from "../src/http/env.js";
 import { createLogger } from "../src/lib/log.js";
@@ -101,7 +103,7 @@ describe("roles", () => {
 
   it("marks the owner-only routes in the OpenAPI document", () => {
     const owner = adminRoutes().filter((r) => r.ownerOnly).map((r) => `${r.method} ${r.path}`).sort();
-    expect(owner).toEqual(["DELETE /v1/admin/assistants/{id}", "DELETE /v1/admin/widgets/{id}"]);
+    expect(owner).toEqual(["DELETE /v1/admin/assistants/{id}", "DELETE /v1/admin/sso", "DELETE /v1/admin/widgets/{id}"]);
     expect(routePermission("DELETE", "/v1/admin/assistants/{id}")).toBe("config:write");
   });
 });
@@ -211,14 +213,20 @@ describe.skipIf(!DB)("owner-only actions and the viewer role (postgres)", () => 
     }
     await sql`UPDATE messages SET feedback = 'down', feedback_comment = 'Non mi ha aiutato per niente' WHERE conversation_id = ${conv} AND role = 'assistant'`;
     await visitor("POST", "/v1/search", session, { query: "zzzz parcheggio inesistente" });
-    // Topics a model named, and groups by shared words, which take the name of their most frequent question.
-    const topic = (name: string, extra: object = {}) => ({ name, questions: 3, conversations: 2, unanswered: 2, downvoted: 1, handoffs: 0, problemRate: 0.66, examples: ["Quanto costa il parcheggio vicino al municipio?"], relatedDocuments: [], suggestion: null, ...extra });
-    const report = async (id: string, method: string, topics: object[], at: string) =>
-      sql`INSERT INTO topic_reports (id, tenant_id, days, period_from, period_to, status, trigger, method, question_count, topics, summary, created_at, completed_at)
+    // Topics a model named (also private ones, by a model on the network), and groups by shared words, which
+    // take the name of their most frequent question; the oldest report predates `namedBy`.
+    const suggestion = { action: "write", title: "Tariffe della sosta", outline: ["Orari e tariffe della sosta in centro"] };
+    const topic = (name: string, extra: object = {}) => ({ name, questions: 3, conversations: 2, unanswered: 2, downvoted: 1, handoffs: 0, problemRate: 0.66, examples: ["Quanto costa il parcheggio vicino al municipio?"], relatedDocuments: [{ title: "Tributi", url: null }], suggestion, ...extra });
+    const report = async (id: string, method: string, topics: object[], at: string, error: string | null = null) =>
+      sql`INSERT INTO topic_reports (id, tenant_id, days, period_from, period_to, status, trigger, method, question_count, topics, summary, error, created_at, completed_at)
           VALUES (${id}, ${tenantId}, 30, now() - interval '30 days', now(), 'completed', 'manual', ${method}, 3, ${sql.json(topics as never)},
-                  ${sql.json({ conversations: 2, questions: 3, resolutionRate: 0, satisfaction: 0, handoffs: 0 })}, ${at}::timestamptz, now())`;
-    await report("tpr_words", "keywords", [topic("Dove si paga il parcheggio residenti?")], "2026-01-01T00:00:00Z");
-    await report("tpr_roles", "model", [topic("Parcheggi"), topic("Quanto costa il parcheggio vicino al municipio?", { private: true })], "2026-01-02T00:00:00Z");
+                  ${sql.json({ conversations: 2, questions: 3, resolutionRate: 0, satisfaction: 0, handoffs: 0 })}, ${error}, ${at}::timestamptz, now())`;
+    await report("tpr_words", "model", [topic("Dove si paga il parcheggio residenti?")], "2026-01-01T00:00:00Z", "model reply not JSON: Dove si paga il parcheggio residenti?");
+    await report("tpr_roles", "model", [
+      topic("Parcheggi", { namedBy: "model" }),
+      topic("Quanto costa il parcheggio vicino al municipio?", { private: true, namedBy: "question" }),
+      topic("Anagrafe", { private: true, namedBy: "model" }),
+    ], "2026-01-02T00:00:00Z");
     ids.topic = "tpr_roles";
     // The search is recorded without waiting for it.
     for (let i = 0; i < 100 && !(await sql`SELECT 1 FROM searches WHERE tenant_id = ${tenantId}`).length; i++) await sleep(20);
@@ -278,6 +286,19 @@ describe.skipIf(!DB)("owner-only actions and the viewer role (postgres)", () => 
       const erased = await as("admin")("DELETE", `/subjects/${encodeURIComponent("anon:visitor-erase-abcdefghijklm")}`);
       expect(erased.status).toBe(200);
       expect(erased.body.deletedConversations).toBe(1);
+    });
+
+    it("masks personal data in questions copied from visitors, not in what staff write", async () => {
+      const copied = await as("admin")("PUT", `/sources/${ids.answersSource}/answers`, { question: "Scrivo da mario.rossi@example.com: come rinnovo la carta?", answer: "All'anagrafe, su appuntamento.", fromVisitor: true });
+      expect(copied.status).toBe(200);
+      expect(copied.body.question).toBe("Scrivo da [email]: come rinnovo la carta?");
+      const written = await as("admin")("PUT", `/sources/${ids.answersSource}/answers`, { question: "Si scrive a anagrafe@comune.example?", answer: "Sì." });
+      expect(written.body.question).toBe("Si scrive a anagrafe@comune.example?");
+      const cases = await as("admin")("POST", `/evals/${ids.eval}/cases`, { cases: [{ question: "Il mio codice fiscale è RSSMRA80A01H501U, posso votare?", fromVisitor: true }] });
+      expect(cases.status).toBe(201);
+      expect(cases.body.items[0].question).toBe("Il mio codice fiscale è [tax id], posso votare?");
+      const read = JSON.stringify([(await as("viewer")("GET", `/sources/${ids.answersSource}/answers`)).body, (await as("viewer")("GET", `/evals/${ids.eval}/cases`)).body]);
+      expect(read).not.toMatch(/mario\.rossi|RSSMRA/);
     });
 
     it("names the action when an admin manages a full-access key", async () => {
@@ -340,13 +361,30 @@ describe.skipIf(!DB)("owner-only actions and the viewer role (postgres)", () => 
       expect(list.map((r: { id: string }) => r.id)).toEqual(["tpr_roles", "tpr_words"]);
       for (const r of [list[0], one]) {
         expect(r.quotesWithheld).toBe(true);
-        expect(r.topics[0]).toMatchObject({ name: "Parcheggi", questions: 3, unanswered: 2, examples: [] });
-        // A private group was named by shared words, after a visitor's question.
-        expect(r.topics[1]).toMatchObject({ name: "", questions: 3, private: true, examples: [] });
+        // A model's name and suggestion stay, also on a private topic (a model on the network named it).
+        expect(r.topics[0]).toMatchObject({ name: "Parcheggi", questions: 3, unanswered: 2, examples: [], suggestion: { title: "Tariffe della sosta" } });
+        expect(r.topics[2]).toMatchObject({ name: "Anagrafe", private: true, examples: [], suggestion: { title: "Tariffe della sosta" } });
+        // A group named after a visitor's question loses the name and the suggestion written from it.
+        expect(r.topics[1]).toMatchObject({ name: "", questions: 3, private: true, examples: [], suggestion: null, relatedDocuments: [{ title: "Tributi", url: null }] });
       }
-      // Every group of a report without a model is named after a question.
-      expect(list[1].topics[0]).toMatchObject({ name: "", questions: 3, examples: [] });
+      // A report from before `namedBy`: names withheld, and the error, which may quote a question.
+      expect(list[1]).toMatchObject({ status: "completed", error: null });
+      expect(list[1].topics[0]).toMatchObject({ name: "", questions: 3, examples: [], suggestion: null });
       expect(JSON.stringify(list)).not.toMatch(/parcheggio/i);
+    });
+
+    it("does not get the names a new analysis took from visitors' questions", async () => {
+      // No language model here: the analysis groups by shared words and names each group after its top question.
+      const started = (await as("admin")("POST", "/insights/topics", { days: 30 })).body;
+      const [job] = await sql<JobRow[]>`SELECT id, tenant_id, type, payload, attempts FROM jobs WHERE type = 'analyze_topics' AND payload->>'reportId' = ${started.id}`;
+      await analyzeTopicsJob({ sql, models: s.models, log: s.log, publicBaseUrl: "https://assist.example" }, job!);
+      const full = (await as("admin")("GET", `/insights/topics/${started.id}`)).body;
+      expect(full).toMatchObject({ status: "completed", method: "keywords" });
+      const asked = full.topics.find((t: { name: string }) => t.name === "Quanto costa il parcheggio vicino al municipio?");
+      expect(asked).toMatchObject({ namedBy: "question" });
+      const seen = (await viewer("GET", `/insights/topics/${started.id}`)).body;
+      expect(seen.topics.every((t: { name: string; namedBy: string }) => t.name === "" && t.namedBy === "question")).toBe(true);
+      expect(JSON.stringify(seen)).not.toMatch(/parcheggio/i);
     });
 
     it("is offered wherever roles are assigned", async () => {
@@ -370,12 +408,40 @@ describe.skipIf(!DB)("owner-only actions and the viewer role (postgres)", () => 
         expect(ins.knowledgeGaps.length).toBeGreaterThan(0);
         expect(ins.downvoted[0].comment).toBe("Non mi ha aiutato per niente");
         expect(ins.searches.gaps[0].question).toBe("zzzz parcheggio inesistente");
-        const topics = (await as(role)("GET", "/insights/topics")).body.items;
-        expect(topics[0].quotesWithheld).toBeUndefined();
+        const all = (await as(role)("GET", "/insights/topics")).body.items;
+        const topics = ["tpr_roles", "tpr_words"].map((id) => all.find((r: { id: string }) => r.id === id));
+        expect(all.some((r: { quotesWithheld?: boolean }) => r.quotesWithheld)).toBe(false);
         expect(topics[0].topics[0].examples).toEqual(["Quanto costa il parcheggio vicino al municipio?"]);
-        expect(topics[0].topics[1].name).toBe("Quanto costa il parcheggio vicino al municipio?");
+        expect(topics[0].topics[1]).toMatchObject({ name: "Quanto costa il parcheggio vicino al municipio?", suggestion: { title: "Tariffe della sosta" } });
+        expect(topics[1]).toMatchObject({ error: "model reply not JSON: Dove si paga il parcheggio residenti?" });
         expect(topics[1].topics[0].name).toBe("Dove si paga il parcheggio residenti?");
       }
+    });
+  });
+
+  // Last: removing single sign-on ends every console session.
+  describe("single sign-on provider", () => {
+    it("lets only owners change or remove the single sign-on provider", async () => {
+      const issuer = async () => (await sql<{ issuer: string }[]>`SELECT issuer FROM sso_configs WHERE tenant_id = ${tenantId}`)[0]?.issuer ?? null;
+      await sql`INSERT INTO sso_configs (tenant_id, enabled, issuer, client_id) VALUES (${tenantId}, true, 'https://login.example.com', 'console')`;
+      const sso = (role: string, url: string) => as(role)("PUT", "/sso", { issuer: url, clientId: "console" });
+      // Another provider would let whoever runs it sign in as any invited person, an owner included.
+      const refused = await sso("admin", "https://idp.example.net");
+      expect(refused.status).toBe(403);
+      expect(refused.body.error.details).toEqual({ role: "admin", reason: "owner_only", action: "sso.issuer" });
+      expect(await issuer()).toBe("https://login.example.com");
+      // The saved provider, with the other settings: past the check (the test provider cannot be reached, hence 400).
+      expect((await sso("admin", "https://login.example.com/")).status).toBe(400);
+      expect((await sso("owner", "https://idp.example.net")).status).toBe(400);
+      const removed = await as("admin")("DELETE", "/sso");
+      expect(removed.body.error.details).toEqual({ role: "admin", reason: "owner_only", action: "sso.issuer" });
+      expect(await issuer()).toBe("https://login.example.com");
+      expect((await as("owner")("DELETE", "/sso")).status).toBe(204);
+      // That ended every console session: the admin signs in again. Setting one up where there is none is a change too.
+      const [admin] = await sql<{ id: string }[]>`SELECT id FROM console_users WHERE tenant_id = ${tenantId} AND role = 'admin'`;
+      tokens.admin = (await redeemLoginCode(sql, await createLoginCode(sql, admin!.id), 1, { ip: null, userAgent: null }))!.token;
+      expect((await sso("admin", "https://login.example.com")).status).toBe(403);
+      expect(await issuer()).toBeNull();
     });
   });
 });

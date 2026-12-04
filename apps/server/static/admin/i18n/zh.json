@@ -1500,7 +1500,7 @@
 "e.g. Offices: opening hours, addresses, phone numbers and e-mail addresses": "例如：办公室：开放时间、地址、电话号码和电子邮件地址",
 "Viewer": "查看者",
 "Viewer: statistics only, no conversations": "查看者：仅统计数据，不含对话",
-"Reserved to owners: managing owners and full-access API keys, the retention period, deleting an assistant or a widget (with their conversations).": "仅限所有者：管理所有者和具有完整管理权限的 API 密钥、设置保留期、删除助手或聊天组件（连同其对话）。",
+"Reserved to owners: managing owners and full-access API keys, the single sign-on provider, the retention period, deleting an assistant or a widget (with their conversations).": "仅限所有者：管理所有者和具有完整管理权限的 API 密钥、单点登录提供方、设置保留期、删除助手或聊天组件（连同其对话）。",
 "Only an Owner can change how long conversations are kept.": "只有所有者才能更改对话的保留期。",
 "Only an Owner can delete an assistant.": "只有所有者才能删除助手。",
 "Only an Owner can delete a widget.": "只有所有者才能删除聊天组件。",
@@ -1512,7 +1512,10 @@
 "Knowledge gaps, top questions and rated answers quote what visitors wrote, so they are shown only to roles that can read conversations. The figures on this page include them.": "知识库缺口、热门问题和被评价的回答会引用访客的原话，因此只对可以查看对话的角色显示。本页的数字已包含这些内容。",
 "Searches without results: {0} of {1}.": "无结果的搜索：{1} 次中有 {0} 次。",
 "Group {0}": "第 {0} 组",
-"Groups made from shared words are named after a visitor's question, so their names are not shown.": "按共同词语分组的组以某位访客的问题命名，因此不显示名称。",
+"Names that may quote a visitor's question are not shown, nor the articles suggested from them.": "可能引用访客问题的名称不会显示，据此建议的文章也不会显示。",
 "questions found no knowledge": "个问题没找到相关内容",
-"answers rated not helpful": "条回答被评为没帮助"
+"answers rated not helpful": "条回答被评为没帮助",
+"Only an Owner can change or remove the single sign-on provider.": "只有所有者才能更改或移除单点登录提供方。",
+"Only an Owner can change the provider: whoever controls it can sign in as any invited person.": "只有所有者才能更改提供方：控制提供方的人可以冒用任何受邀成员的身份登录。",
+"Only an Owner can set up single sign-on.": "只有所有者才能设置单点登录。"
 }

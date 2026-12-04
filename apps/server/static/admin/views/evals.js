@@ -268,7 +268,8 @@ function importCases(suiteId, done, existing = []) {
 }
 
 /** Ask which suite to add a question to (from Insights). */
-export async function addToSuite(question) {
+/** A question as a test case; `fromVisitor`: copied from what a visitor wrote, masked by the server. */
+export async function addToSuite(question, { fromVisitor = false } = {}) {
   const suites = (await api("GET", "/evals")).items;
   if (!suites.length) {
     location.hash = "#/evals";
@@ -284,7 +285,7 @@ export async function addToSuite(question) {
       onsubmit: (e) =>
         busySubmit(e, async () => {
           try {
-            await api("POST", `/evals/${select.value}/cases`, { cases: [{ question: q.value.trim(), mustInclude: lines(must.value) }] });
+            await api("POST", `/evals/${select.value}/cases`, { cases: [{ question: q.value.trim(), mustInclude: lines(must.value), ...(fromVisitor ? { fromVisitor } : {}) }] });
             dlg.close();
           } catch (err) {
             if (Array.isArray(err.details)) for (const d of err.details) d.path = String(d.path ?? "").replace(/^cases\.0\./, "");

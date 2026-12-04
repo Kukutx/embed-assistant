@@ -401,7 +401,7 @@ Click its title. You see who wrote each message (**Visitor**, **Assistant** or t
 - **Answers rated not helpful**, with the visitor's comment, and **Correct this answer**.
 - **Top questions**, **Tools** used, **Guardrails** (refused questions and replaced answers).
 
-The **Viewer** role (statistics only) sees the figures, the topics and the tools, but not what visitors wrote: instead of knowledge gaps, searches without results, rated answers and top questions it sees one box, **What visitors wrote**, that says why. Its figures still count everything. Topics grouped by shared words (when no AI model could group them) are named after a visitor's question, so the viewer sees them as **Group 1**, **Group 2**…
+The **Viewer** role (statistics only) sees the figures, the topics and the tools, but not what visitors wrote: instead of knowledge gaps, searches without results, rated answers and top questions it sees one box, **What visitors wrote**, that says why. Its figures still count everything. Topics grouped by shared words (when no AI model could group them) are named after a visitor's question, so the viewer sees them as **Group 1**, **Group 2**…, without a suggested article; so are all topics of analyses made before this version. A viewer does read verified answers and test questions: questions copied there from a visitor are saved with e-mail addresses, tax codes, IBAN, VAT, card and phone numbers masked.
 
 **Common mistakes.** Reading **Resolved by the assistant** as satisfaction: a visitor who leaves without rating counts as resolved. Read it together with **Satisfaction** and **Handoffs to people**.
 
@@ -414,6 +414,8 @@ The **Viewer** role (statistics only) sees the figures, the topics and the tools
 Without single sign-on, nobody can sign in with a personal account: only admin keys work, and they have every right. Setting it up is the first step to giving each person the right role.
 
 ### Set up single sign-on (with your IT)
+
+An **Owner** does this (also changing the provider or removing it).
 
 1. Your IT creates a web application in the identity provider with the redirect address shown on this page (**Copy**).
 2. Fill in **Issuer URL**, **Client id** and **Client secret** given by IT.
@@ -429,7 +431,7 @@ Without single sign-on, nobody can sign in with a personal account: only admin k
 
 **Common mistakes.** Inviting an e-mail different from the one in the identity provider. Making everyone an admin. Giving operators the **Editor** role: editors cannot answer visitors. Giving a manager who only needs numbers the **Analyst** role: analysts read and export conversations; **Viewer** shows the statistics only.
 
-**What not to do.** **Remove single sign-on**: everyone is signed out of the console at once (admin keys keep working). You cannot change or remove yourself, so nobody locks themselves out by mistake: leave at least two owners. Only an **Owner** changes the retention period and deletes an assistant or a widget.
+**What not to do.** **Remove single sign-on**: everyone is signed out of the console at once (admin keys keep working). You cannot change or remove yourself, so nobody locks themselves out by mistake: leave at least two owners. Only an **Owner** changes the retention period, deletes an assistant or a widget, and sets up, changes or removes single sign-on: whoever controls the identity provider can sign in as any invited person. An **Admin** sees the provider read-only and can change the other single sign-on settings.
 
 ## Settings
 
