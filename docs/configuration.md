@@ -184,7 +184,7 @@ A used-up budget, a budget that at today's pace runs out before midnight UTC, an
 | `SHUTDOWN_GRACE_MS` | `25000` | On SIGTERM, answers in progress get this long to finish; then they stop with `run.failed` `executor_lost` ("the answer was interrupted", in the visitor's language). Keep it about 10 seconds below the orchestrator's limit, see [operations](operations.md#stopping-and-restarting). |
 | `API_SOURCE_PAGE_DELAY_MS` | `250` | Pause between the requests of one `api` source sync. |
 | `PLATFORM_ADMIN_TOKEN` | | At least 32 characters. Enables the [platform API](operations.md#tenants) to create, suspend and delete tenants. Unset: that API does not exist. |
-| `INGEST_ALLOW_PRIVATE_NETWORKS` | `false` | Allow crawling private/loopback addresses (local development only). |
+| `INGEST_ALLOW_PRIVATE_NETWORKS` | `false` | Allow knowledge sources (websites, sitemaps and llms.txt, single pages, API sources) to read private/loopback addresses (for sites and APIs on your internal network; keep off on shared hosts). |
 | `OUTBOUND_ALLOW_PRIVATE_NETWORKS` | `false` | Allow actions, webhooks, MCP servers, single sign-on and models connected in the console to call private/loopback addresses (for services on your internal network; keep off on shared hosts). |
 
 ## Data

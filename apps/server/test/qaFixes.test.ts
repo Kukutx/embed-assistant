@@ -251,6 +251,11 @@ describe("outbound problems", () => {
     expect(outboundProblem(Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }))).toMatchObject({ code: "timeout" });
     expect(outboundProblem(Object.assign(new Error("fetch failed"), { cause: Object.assign(new Error("certificate has expired"), { code: "CERT_HAS_EXPIRED" }) }))).toMatchObject({ code: "tls" });
     expect(outboundProblem(new FetchBlockedError("blocked address: x resolves to a private or reserved network"))).toMatchObject({ code: "blocked_address" });
+    // The setting named is the one of the call's path; a metadata service is refused whatever the setting.
+    const refused = new FetchBlockedError("blocked address: x resolves to a private or reserved network");
+    expect(outboundProblem(refused, false).message).toMatch(/OUTBOUND_ALLOW_PRIVATE_NETWORKS=true/);
+    expect(outboundProblem(refused, false, "INGEST_ALLOW_PRIVATE_NETWORKS").message).toMatch(/INGEST_ALLOW_PRIVATE_NETWORKS=true/);
+    expect(outboundProblem(new FetchBlockedError("blocked address: a private or reserved network", true), false).message).toMatch(/reserved .* never called/);
     expect(outboundProblem(new FetchBlockedError("response exceeds 65536 bytes"))).toMatchObject({ code: "bad_response" });
     expect(outboundProblem(Object.assign(new Error("fetch failed"), { cause: Object.assign(new Error("getaddrinfo ENOTFOUND x"), { code: "ENOTFOUND" }) }))).toMatchObject({ code: "unreachable" });
     expect(mcpProblem(new McpRpcError(-32603, "HTTP 502", 502), false)).toMatchObject({ code: "http_error", status: 502 });

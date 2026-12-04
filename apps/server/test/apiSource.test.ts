@@ -282,11 +282,10 @@ describe("api source pagination", () => {
     await expect(ids(`${base}/page`, cfg({ itemsPath: "data.nothing", fields }))).rejects.toMatchObject({ reason: "items_not_found" });
     await expect(ids(`${base}/missing`, cfg({ fields }))).rejects.toMatchObject({ reason: "http_error", status: 404 });
     await expect(ids("http://127.0.0.1:9/items", cfg({ fields }))).rejects.toMatchObject({ reason: "unreachable", message: expect.stringMatching(/could not be reached/) });
-    // Private addresses need INGEST_ALLOW_PRIVATE_NETWORKS.
-    await expect(previewApi(`${base}/news`, cfg({ fields: { title: "title", body: "body" } }), { allowPrivate: false, headers: {} })).rejects.toMatchObject({
-      reason: "blocked_address",
-      message: expect.stringMatching(/private network/),
-    });
+    // Private addresses need INGEST_ALLOW_PRIVATE_NETWORKS, and the message names it (not OUTBOUND_…).
+    const refused = previewApi(`${base}/news`, cfg({ fields: { title: "title", body: "body" } }), { allowPrivate: false, headers: {} });
+    await expect(refused).rejects.toMatchObject({ reason: "blocked_address", message: expect.stringMatching(/private network.*INGEST_ALLOW_PRIVATE_NETWORKS=true/) });
+    await expect(refused).rejects.not.toMatchObject({ message: expect.stringMatching(/OUTBOUND/) });
   });
 });
 

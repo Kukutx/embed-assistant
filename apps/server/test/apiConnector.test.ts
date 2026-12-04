@@ -123,7 +123,7 @@ describe("api keys and validators", () => {
     const c = cfg({ itemsPath: "items", fields });
     await expect(sync("http://192.0.2.1/items", c, { allowPrivate: false, headers: { "X-Api-Key": "k" } })).rejects.toThrow(/https/i);
     // Without headers, http is fine (here the address is refused for another reason).
-    await expect(sync("http://192.0.2.1/items", c, { allowPrivate: false })).rejects.toMatchObject({ reason: "blocked_address", message: expect.stringMatching(/private network/) });
+    await expect(sync("http://192.0.2.1/items", c, { allowPrivate: false })).rejects.toMatchObject({ reason: "blocked_address", message: expect.stringMatching(/INGEST_ALLOW_PRIVATE_NETWORKS=true/) });
     // Loopback (local tests and tools) may use http with headers.
     expect((await sync(`${base}/current`, c, { headers: { "X-Api-Key": "k" } })).stored).toEqual(["1"]);
   });
