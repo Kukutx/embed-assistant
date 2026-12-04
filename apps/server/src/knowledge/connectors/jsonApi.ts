@@ -313,8 +313,8 @@ const MAX_JSON_DEPTH = 64;
 /** A page answered 429 or 503 is tried again this many times, waiting at most this long each time. */
 const MAX_RETRIES = 3;
 const MAX_RETRY_WAIT_MS = 60_000;
-/** Version of the item reader: bump it when a change alters the documents items yield (validators are then ignored once). */
-export const API_READER_VERSION = 3;
+/** Version of the item reader: bump it when a change alters the documents items yield, or which pages a read reaches (validators are then ignored once). */
+export const API_READER_VERSION = 4;
 
 /** The API kept answering 429 or 503: the sync fails and stored documents stay as they are. */
 export class ApiThrottled extends Error {
@@ -489,6 +489,10 @@ async function fetchPage(url: string, cfg: ApiReadConfig, o: ApiReadOptions, ori
 }
 
 const budgetMessage = (max: number) => `the responses read exceed ${Math.round(max / (1024 * 1024)) || "<1"} MB, the limit per sync`;
+// Messages of reads that stopped with items or pages left (read as "could not read …").
+const itemLimitMessage = (max: number) => `the items after the first ${max} (the API has more than the item limit: raise "Max items" in the source's settings)`;
+const limitCheckMessage = (n: number, max: number, why: string) => `page ${n}, needed to tell whether more items follow the first ${max} (the item limit): ${why}`;
+const emptyRunMessage = (n: number) => `the pages after page ${n} (pages ${n - 1} and ${n} are empty but point to a next page)`;
 
 const validatorsOf = (headers: Record<string, string>, before?: ApiPageRecord) => {
   const etag = headers["etag"] || before?.etag;
@@ -498,11 +502,14 @@ const validatorsOf = (headers: Record<string, string>, before?: ApiPageRecord) =
 
 /**
  * The API's pages, in order. The first page that cannot be read throws ApiPageError (ApiThrottled
- * when the API keeps asking to slow down). Stops at maxItems, at an empty or short page, when the
- * next cursor or URL repeats, and when a page comes back the same as the one before (an API that
- * ignores the page parameter). With `known`, a page that did not change comes back as notModified,
- * and the read goes on the way it went last time. Reaching the request limit or the byte budget
- * with pages left throws ApiPageError: the read is incomplete.
+ * when the API keeps asking to slow down). Stops at an empty or short page (page and offset), when
+ * there is no next cursor or URL or it repeats, and when a page comes back the same as the one
+ * before (an API that ignores the page parameter). A cursor or next URL is followed past an empty
+ * page. With `known`, a page that did not change comes back as notModified, and the read goes on
+ * the way it went last time. Throws ApiPageError when the read is incomplete: maxItems, the request
+ * limit or the byte budget reached with items or pages left, or a second empty page in a row that
+ * still points to a new next page. At maxItems, the next pages are asked for only to tell the end
+ * of the list from more; when one cannot be read (throttling included), the read is incomplete.
  */
 export async function* readApiPages(apiUrl: string, cfg: ApiReadConfig, o: ApiReadOptions): AsyncGenerator<ApiPage> {
   checkTransport(apiUrl, o.headers);
@@ -518,17 +525,24 @@ export async function* readApiPages(apiUrl: string, cfg: ApiReadConfig, o: ApiRe
   let bytes = 0;
   let previous = "";
   const requested = new Set<string>();
-  for (let n = 1; next && count < o.maxItems; n++) {
-    o.check?.();
-    const u = new URL(next);
+  /** The request for a page link, with the pagination parameters. */
+  const requestUrl = (link: string) => {
+    const u = new URL(link);
     if (p.type === "page") u.searchParams.set(p.param ?? "page", String(pageNo));
     if (p.type === "offset") u.searchParams.set(p.param ?? "offset", String(offset));
     if (p.type !== "none" && p.type !== "nextUrl" && p.size && p.sizeParam) u.searchParams.set(p.sizeParam, String(p.size));
-    const url = u.toString();
+    return u.toString();
+  };
+  for (let n = 1; next; n++) {
+    o.check?.();
+    const url = requestUrl(next);
     if (requested.has(url)) break;
+    // At the limit, pages are asked for only to see whether more items follow; when that fails, it stays unknown.
+    const atLimit = count >= o.maxItems;
+    const stop = (why: string) => new ApiPageError(atLimit ? limitCheckMessage(n, o.maxItems, why) : `page ${n}: ${why}`);
     // Pages are left: stopping here is not the end of the list.
-    if (n > MAX_REQUESTS) throw new ApiPageError(`page ${n}: the limit of ${MAX_REQUESTS} requests per sync was reached`);
-    if (bytes > maxBytes) throw new ApiPageError(`page ${n}: ${budgetMessage(maxBytes)}`);
+    if (n > MAX_REQUESTS) throw stop(`the limit of ${MAX_REQUESTS} requests per sync was reached`);
+    if (bytes > maxBytes) throw stop(budgetMessage(maxBytes));
     requested.add(url);
     if (n > 1 && o.pageDelayMs) await sleep(o.pageDelayMs);
 
@@ -537,33 +551,39 @@ export async function* readApiPages(apiUrl: string, cfg: ApiReadConfig, o: ApiRe
     try {
       page = await fetchPage(url, cfg, o, origin, before);
     } catch (err) {
+      // There even throttling keeps the items read: only whether more follow is unknown.
+      if (atLimit) throw stop(pageError(err, (m) => m, o.allowPrivate).message);
       throw pageError(err, (m) => (n === 1 ? m : `page ${n}: ${m}`), o.allowPrivate);
     }
     const total = page.notModified ? before!.total : page.items.length;
     const fingerprint = page.notModified ? before!.fingerprint : sha256Hex(JSON.stringify(page.items));
-    if (n > 1 && total && fingerprint === previous) break;
-    previous = fingerprint;
 
     let following: string | null = null;
-    const short = !!p.size && total < p.size;
-    if (total) {
-      switch (p.type) {
-        case "none":
-          break;
-        case "page":
-          pageNo++;
-          following = short ? null : apiUrl;
-          break;
-        case "offset":
-          offset += total;
-          following = short ? null : apiUrl;
-          break;
-        case "cursor":
-        case "nextUrl":
-          following = page.notModified ? before!.next : linkedNext(p, page.data, page.url, apiUrl);
-          break;
-      }
+    const more = total > 0 && !(p.size && total < p.size);
+    switch (p.type) {
+      case "none":
+        break;
+      case "page":
+        pageNo++;
+        following = more ? apiUrl : null;
+        break;
+      case "offset":
+        offset += total;
+        following = more ? apiUrl : null;
+        break;
+      case "cursor":
+      case "nextUrl":
+        // Followed past an empty page too: some APIs filter items after paging them.
+        following = page.notModified ? before!.next : linkedNext(p, page.data, page.url, apiUrl);
+        break;
     }
+    if (n > 1 && fingerprint === previous) {
+      // Empty again but pointing somewhere new: more may follow, so the read is incomplete.
+      if (!total && following && !requested.has(requestUrl(following))) throw new ApiPageError(emptyRunMessage(n));
+      // The same page again (an API that ignores the page parameter): the end of the list.
+      break;
+    }
+    previous = fingerprint;
     const take = Math.min(total, o.maxItems - count);
     count += take;
     const size = page.notModified ? 0 : page.bytes;
@@ -578,6 +598,8 @@ export async function* readApiPages(apiUrl: string, cfg: ApiReadConfig, o: ApiRe
       record: { url, ...validators, total, fingerprint, next: following },
       bytes: size,
     };
+    // Items past the limit (on this page, or on the one asked for after it): the list goes on.
+    if (take < total) throw new ApiPageError(itemLimitMessage(o.maxItems));
     next = following;
   }
 }
@@ -649,7 +671,8 @@ async function fillUnchanged(
       return partial((err as Error).message);
     }
     if (fresh.notModified || sha256Hex(JSON.stringify(fresh.items)) !== page.record.fingerprint) return null;
-    if ((p.type === "cursor" || p.type === "nextUrl") && page.total && linkedNext(p, fresh.data, fresh.url, apiUrl) !== page.record.next) return null;
+    // An empty page's next link counts too: the read follows it.
+    if ((p.type === "cursor" || p.type === "nextUrl") && linkedNext(p, fresh.data, fresh.url, apiUrl) !== page.record.next) return null;
     bytes += fresh.bytes;
     const { url, total, fingerprint, next } = page.record;
     const validators = fresh.url === url ? validatorsOf(fresh.headers, page.record) : {};
@@ -661,10 +684,11 @@ async function fillUnchanged(
 /**
  * Read every page and hand each document to `store` (which writes it, behind the sync lease).
  * Nothing is stored until the read ends. A failure on the first page, or an API that keeps
- * answering 429/503, throws: nothing changes. A later page failing is reported in `pageError`:
- * the items read are stored and the caller prunes nothing. With `known` validators, a read where
- * every request answers 304 is `unchanged`; when only some changed, the others are read again in
- * full so the caller still sees every item (and may prune).
+ * answering 429/503, throws: nothing changes. A later page failing, or a limit stopping the read
+ * with items left, is reported in `pageError`: the items read are stored and the caller prunes
+ * nothing. With `known` validators, a read where every request answers 304 is `unchanged`; when
+ * only some changed, or the read stopped early, the others are read again in full so the caller
+ * still sees every item read (and may prune after a complete read).
  */
 export async function syncApi(
   apiUrl: string,
@@ -676,17 +700,13 @@ export async function syncApi(
     return { items: 0, empty: 0, failed: [], noBody: [], pageError: null, unchanged: true, pages: read.pages.map((p) => p.record) };
   }
   if (read.pages.some((p) => p.notModified)) {
-    if (read.pageError !== null) {
-      // A partial read prunes nothing, so the unchanged pages simply keep their documents.
-      read = { pages: read.pages.filter((p) => !p.notModified), pageError: read.pageError };
-    } else {
-      // When a page changed between the two reads, the API is read again without validators.
-      const filled = await fillUnchanged(apiUrl, cfg, o, read.pages);
-      if (filled) read = filled;
-      else {
-        read.pages = []; // free the first read before the second one
-        read = await readAll(apiUrl, cfg, { ...o, known: undefined });
-      }
+    // Pages that answered 304 are read again in full, also after a partial read (without them it could
+    // hold no items and fail every sync). When one changed meanwhile, the API is read again without validators.
+    const filled = await fillUnchanged(apiUrl, cfg, o, read.pages);
+    if (filled) read = { pages: filled.pages, pageError: filled.pageError ?? read.pageError };
+    else {
+      read.pages = []; // free the first read before the second one
+      read = await readAll(apiUrl, cfg, { ...o, known: undefined });
     }
   }
   const out: ApiSyncResult = { items: 0, empty: 0, failed: [], noBody: [], pageError: read.pageError, unchanged: false, pages: read.pageError === null ? read.pages.map((p) => p.record) : null };

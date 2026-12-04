@@ -237,9 +237,16 @@ describe("api source pagination", () => {
 
   it("follows page numbers until a short page", async () => {
     expect(await ids(`${base}/page`, cfg({ itemsPath: "data.items", fields, pagination: { type: "page", sizeParam: "per_page", size: 2 } }))).toEqual([1, 2, 3, 4, 5]);
-    // Without a size: until an empty page. And never past maxItems.
+    // Without a size: until an empty page. And never past maxItems, which then says the read is incomplete.
     expect(await ids(`${base}/page?per_page=3`, cfg({ itemsPath: "data.items", fields, pagination: { type: "page" } }))).toEqual([1, 2, 3, 4, 5]);
-    expect(await ids(`${base}/page`, cfg({ itemsPath: "data.items", fields, pagination: { type: "page" } }), 3)).toEqual([1, 2, 3]);
+    const upTo3: unknown[] = [];
+    const limited = (async () => {
+      for await (const page of readApiPages(`${base}/page`, cfg({ itemsPath: "data.items", fields, pagination: { type: "page" } }), { allowPrivate: true, headers: {}, maxItems: 3 })) {
+        upTo3.push(...page.items.map((x) => (x as { id: number }).id));
+      }
+    })();
+    await expect(limited).rejects.toThrow(/after the first 3 .*item limit/);
+    expect(upTo3).toEqual([1, 2, 3]);
     // An API that ignores the parameter is read once, not until the request limit.
     expect(await ids(`${base}/ignores-page`, cfg({ fields, pagination: { type: "page" } }))).toEqual([1, 2]);
   });
@@ -503,6 +510,29 @@ describe.skipIf(!DB)("api sources (postgres)", () => {
       await sync();
       expect(await source()).toMatchObject({ status: "succeeded", lastError: null, documentCount: 1 });
       expect(await state()).toMatchObject({ goodItems: 1 });
+    });
+
+    it("removes nothing when the API has more items than the item limit, and says what to raise", async () => {
+      feed = ITEMS.map((x) => ({ ...x }));
+      const id = (await admin("POST", "/sources", { name: "Limited feed", type: "api", url: `${base}/feed`, config: feedConfig }, 201)).id;
+      const run = () => ingestSource(s.ingest, tenantId, id);
+      await run();
+      expect(await admin("GET", `/sources/${id}`, undefined, 200)).toMatchObject({ status: "succeeded", lastError: null, documentCount: 5 });
+
+      // A limit below the list: the items read are updated, none removed.
+      feed[0] = { ...feed[0], name: "Item 1 renamed" };
+      await admin("PATCH", `/sources/${id}`, { maxPages: 3 }, 200);
+      await run();
+      const limited = await admin("GET", `/sources/${id}`, undefined, 200);
+      expect(limited).toMatchObject({ status: "succeeded", documentCount: 5 });
+      expect(limited.lastError).toBe(`could not read the items after the first 3 (the API has more than the item limit: raise "Max items" in the source's settings), so nothing was removed`);
+      expect((await docs(id)).find((d) => d.external_id === "1")!.title).toBe("Item 1 renamed");
+
+      // A list exactly as long as the limit is complete: the item gone upstream goes here too.
+      feed = feed.slice(0, 4);
+      await admin("PATCH", `/sources/${id}`, { maxPages: 4 }, 200);
+      await run();
+      expect(await admin("GET", `/sources/${id}`, undefined, 200)).toMatchObject({ status: "succeeded", lastError: null, documentCount: 4 });
     });
   });
 });
