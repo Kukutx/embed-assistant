@@ -357,13 +357,16 @@ describe.skipIf(!DB)("agent features (postgres)", () => {
   it("runs extra knowledge searches and keeps citation numbers stable", async () => {
     const token = await session();
     const conv = await newConv(token);
-    const run = await ask(token, conv, "refund window? search harder");
+    const run = await ask(token, conv, "What is the refund window? Please search harder");
     const evs = await allEvents(run.run.id);
     const retrievals = evs.filter((e) => e.type === "retrieval.completed");
     expect(retrievals.length).toBe(2);
     const titles = retrievals.at(-1)!.data.sources.map((x: { title: string }) => x.title);
     expect(titles).toContain("Warranty");
     expect(retrievals.at(-1)!.data.sources.map((x: { index: number }) => x.index)).toEqual(titles.map((_: unknown, i: number) => i + 1));
+    // The question shows its language: the search result ends with it (sources are often in another one).
+    const turn = model.requests.at(-1)!.messages.at(-1)!;
+    expect(turn.role === "tool" && turn.results[0]!.content).toMatch(/\n\n\(Answer in English, the language of the question\.\)$/);
   });
 
   it("rewrites follow-up questions for retrieval and redacts personal data", async () => {

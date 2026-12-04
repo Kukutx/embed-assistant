@@ -96,12 +96,14 @@ describe("evaluation scoring", () => {
 
   it("reads the judge's score in Markdown too, and says why when the judge gave none", async () => {
     let reply: string | Error = "";
+    const asked: ChatRequest[] = [];
     const judgeModel: ChatModel = {
       id: "judge-model",
       provider: "test",
       model: "judge",
       available: () => true,
-      async *stream() {
+      async *stream(req: ChatRequest) {
+        asked.push(req);
         if (reply instanceof Error) throw reply;
         if (reply) yield { type: "text", text: reply };
       },
@@ -129,6 +131,17 @@ describe("evaluation scoring", () => {
       { alias: "judge", reason: "failed", status: 500 },
     ]);
     expect(JSON.stringify(warned)).not.toMatch(/30 days|returns/i);
+
+    // The judge is asked for a fixed score line first, in English, at the start and again at the end.
+    expect(asked.at(-1)!.system).toContain("Reply in English, whatever the language of the texts, with exactly two lines and nothing before them:\nSCORE: N\nREASON:");
+    expect(asked.at(-1)!.question.endsWith("</answer>\n\nReply with the two lines only, the first one being SCORE: N.")).toBe(true);
+    // A reply without a score keeps its start (spaces collapsed, 200 characters) for the console; the log does not.
+    const rambling = `Let me look at the answer.\n\n${"La risposta è corretta. ".repeat(20)}`;
+    const kept = (await judged(rambling)).params as { judge: string; reply: string };
+    expect(kept.judge).toBe("no_score");
+    expect(kept.reply).toBe(rambling.replace(/\s+/g, " ").slice(0, 200));
+    expect(JSON.stringify(warned)).not.toContain("Let me look");
+    expect((await judged("")).params).not.toHaveProperty("reply");
 
     // Out of 10 is refused with spaces too; out of 5 is read with them.
     for (const r of ["Score: 4 / 10", "Score: 4 /10", "SCORE: 3 / 10", "Score: 4/50"]) {

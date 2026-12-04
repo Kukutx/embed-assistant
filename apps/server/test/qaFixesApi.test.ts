@@ -105,6 +105,33 @@ class HandoffModel implements ChatModel {
   }
 }
 
+/**
+ * Says `before` and asks for a person; then, as models often do, repeats the quoted confirmation
+ * from the tool result (`repeat`) or writes nothing. Keeps the tool results it is given.
+ */
+class RepeatingHandoffModel implements ChatModel {
+  readonly id = "repeating";
+  readonly provider = "test";
+  readonly model = "repeating";
+  readonly results: string[] = [];
+  before = "Ti metto in contatto con un operatore.";
+  repeat = true;
+  available() {
+    return true;
+  }
+  async *stream(req: ChatRequest): AsyncIterable<ChatChunk> {
+    const last = req.messages.at(-1)!;
+    if (last.role === "tool") {
+      const result = last.results[0]!.content;
+      this.results.push(result);
+      if (this.repeat) yield { type: "text", text: /"([^"]+)"/.exec(result)![1]! };
+    } else if (req.tools?.some((t) => t.name === HANDOFF_TOOL)) {
+      if (this.before) yield { type: "text", text: this.before };
+      yield { type: "tool_call", call: { id: "call-r", name: HANDOFF_TOOL, input: { reason: "wants a person" } } };
+    } else yield { type: "text", text: "?" };
+  }
+}
+
 type Ev = { id: string | null; event: string; data: unknown };
 
 /** SSE frames of a streaming response until `until` matches, the stream ends or the time runs out. */
@@ -147,6 +174,7 @@ describe.skipIf(!DB)("QA fixes (postgres)", () => {
   let secondKey: string;
   const model = new TextModel();
   const handing = new HandoffModel();
+  const repeating = new RepeatingHandoffModel();
   const cfg = () => s.cfg as Config & Record<string, unknown>;
   /** Console users by role: their session token and name. */
   const users: Record<string, { token: string; name: string }> = {};
@@ -224,6 +252,7 @@ describe.skipIf(!DB)("QA fixes (postgres)", () => {
     models.register(new BrokenModel(), ["shaky"]);
     models.register(new SlowModel(), ["slow"]);
     models.register(handing, ["handing"]);
+    models.register(repeating, ["repeating"]);
     s = createServices(c, { sql, log: createLogger("silent"), models });
     await s.bus.listen();
     app = createApp(s);
@@ -856,6 +885,34 @@ describe.skipIf(!DB)("QA fixes (postgres)", () => {
     expect(done.handoff).toBe(true);
     expect(texts("it").handoff).not.toBe(DEFAULT_HANDOFF_MESSAGE);
     expect(handing.results.join(" ")).toContain(`"${texts("it").handoff}"`);
+  });
+
+  it("tells the model after a handoff that the visitor sees the confirmation, and to go on in the question's language", async () => {
+    const question = "我看不懂意大利语，可以和工作人员说话吗？";
+    const url = "https://www.comune.example/contatti";
+    const a = await admin("POST", "/assistants", { name: "Repeating", modelAlias: "repeating", followUps: false, handoff: { enabled: true, message: DEFAULT_HANDOFF_MESSAGE, url, label: null } }, 201);
+    const w = await admin("POST", "/widgets", { assistantId: a.id, name: "Repeating", allowedOrigins: [ORIGIN], defaultLocale: "it" }, 201);
+    sites.repeating = { assistantId: a.id, widgetId: w.widget.id, secret: w.identitySecret };
+    const token = await session("repeating");
+    repeating.results.length = 0;
+    repeating.repeat = true;
+    const events = await runEvents(token, await ask(token, await conversation(token), question));
+    const confirmation = texts("zh").handoff;
+    expect(events.find((e) => e.type === "handoff.requested")!.data).toEqual({ message: confirmation, url });
+    const [result] = repeating.results;
+    expect(result).toContain(`"${confirmation}", with a link to ${url}`);
+    expect(result).toContain("Do not repeat, paraphrase or translate it");
+    expect(result).toContain("in Chinese, the language of their question");
+    // A model that repeats it anyway: the answer is the confirmation once (the widget then shows only the link),
+    // without the sentence written before the tool call.
+    expect(events.find((e) => e.type === "message.completed")!.data.message.content).toBe(confirmation);
+
+    // One-off answers (preview, quality tests, MCP) have no box: an answer left empty after the handoff is the confirmation.
+    repeating.repeat = false;
+    repeating.before = "";
+    const once = await answerOnce({ sql, models: s.models, log: s.log }, { tenantId, assistant: (await getAssistant(sql, tenantId, a.id))!, question, access: ["public"] });
+    expect(once.handoff).toBe(true);
+    expect(once.answer).toBe(`${confirmation}\n\n${url}`);
   });
 
   it("masks the visitor's text for one-off answers (preview, evaluations, MCP) only when the assistant masks", async () => {

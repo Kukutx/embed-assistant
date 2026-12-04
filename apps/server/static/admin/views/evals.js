@@ -549,7 +549,8 @@ async function evalRunDialog(runId) {
     const name = CHECKS[c.check ?? c.name] ?? (c.check ?? c.name).replace(/_/g, " ");
     // A judge that gave no score is said also when the key words were enough to pass.
     const problem = c.passed && !c.params?.judge ? null : checkProblem(c);
-    const reason = (c.check ?? c.name) === "judge" && c.detail && !/^(score \d\/5|lexical match)/.test(c.detail) ? c.detail : null;
+    // The judge's reason, or the start of its reply when it gave no score (params.reply).
+    const reason = (c.check ?? c.name) !== "judge" ? null : c.detail && !/^(score \d\/5|lexical match)/.test(c.detail) ? c.detail : (c.params?.reply ?? null);
     return h(
       "span",
       { class: "row", style: "gap:4px" },

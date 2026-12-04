@@ -149,11 +149,13 @@ Turn on *handoff* in an assistant to give visitors a "talk to a person" button i
 A handoff:
 
 1. marks the conversation (visible in the console and the API as `handoffRequestedAt`),
-2. shows the message and link in the widget (when the assistant's answer already says the message, as models often do, it is shown once: the box keeps only the link, and an answer that says nothing else has no copy or rating buttons) and fires the `handoff` event on the page:
+2. shows the message and link in the widget (the model is told that the visitor sees them, so it does not repeat them and writes only what else the visitor asked, in the question's language; when its answer still says the message, it is shown once: the box keeps only the link, and an answer that says nothing else has no copy or rating buttons) and fires the `handoff` event on the page:
    ```js
    EmbedAssistant.on("handoff", ({ conversationId, url }) => liveChat.open({ ref: conversationId }));
    ```
 3. sends the `handoff.requested` webhook with the transcript and a short summary, so a help desk can open a ticket with full context.
+
+One-off answers (console preview, quality tests, MCP `ask`) only record the handoff and have no box: there an answer left empty is the message (and the link).
 
 Asking again while the request is still open keeps its time and reason (the visitor keeps their place in the inbox queue) and sends the webhook again at most every 10 minutes after the last one; while a person handles the conversation, nothing changes. After a hand-back, asking again keeps the visitor's place (from the hand-back) and the first reason, and always sends the webhook. After the request was resolved, asking again is a new request: it waits from then, with the new reason, and always sends the webhook. API: `POST /v1/conversations/{id}/handoff` with `{ reason? }`.
 
