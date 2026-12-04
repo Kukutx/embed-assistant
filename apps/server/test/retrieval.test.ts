@@ -1,8 +1,8 @@
 /**
  * Retrieval against Postgres: vector search that still finds a tenant's rows among many
  * tenants (HNSW filtered after the search), questions about the latest items, sources told apart
- * by their descriptions, and the vector index built concurrently (an interrupted, invalid build
- * is replaced).
+ * by their descriptions, passages that match equally in the same order on any plan, and the vector
+ * index built concurrently (an interrupted, invalid build is replaced).
  */
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -11,6 +11,7 @@ import { migrate } from "../src/db/migrate.js";
 import { createSource, createTenant } from "../src/db/store.js";
 import { embedSourceDescriptions, ensureVectorIndex, upsertDocument } from "../src/knowledge/ingest.js";
 import { describedSources, retrieve, vectorSupport, type SearchModels } from "../src/knowledge/retrieve.js";
+import { toSearchText } from "../src/knowledge/tokenize.js";
 import { createLogger } from "../src/lib/log.js";
 import type { EmbeddingModel } from "../src/models/types.js";
 
@@ -303,6 +304,54 @@ describe.skipIf(!DB)("retrieval (postgres)", () => {
         expect(sent).toEqual([20, 22]);
       } finally {
         await sql`DELETE FROM documents WHERE source_id = ${src.services} AND external_id LIKE 'extra%'`;
+      }
+    });
+  });
+
+  describe("passages that match a question equally", () => {
+    let tenantId: string;
+    let source: string;
+    const ids = Array.from({ length: 6 }, (_, i) => `chk_tie_${i}`);
+
+    beforeAll(async () => {
+      tenantId = await createTenant(sql, "Pari merito");
+      source = (await createSource(sql, tenantId, { name: "Uffici", type: "manual", url: null, access: ["public"], maxPages: 100 })).id;
+      // The same text on six pages, stored in the reverse order of their ids: the order they were written in is not the tie-break.
+      const stored = [...ids].reverse();
+      const text = "Lo sportello unico apre il lunedì.";
+      await sql`
+        INSERT INTO documents (id, tenant_id, source_id, external_id, title, url, content_hash)
+        SELECT 'doc' || substr(c, 4), ${tenantId}, ${source}, c, 'Sportello unico', NULL, c FROM unnest(${stored}::text[]) WITH ORDINALITY AS u(c, n) ORDER BY n`;
+      await sql`
+        INSERT INTO chunks (id, tenant_id, source_id, document_id, ord, heading, content, search_text, access, embedding, embedding_model, embedding_dim)
+        SELECT c, ${tenantId}, ${source}, 'doc' || substr(c, 4), 0, NULL, ${text}, ${toSearchText(`Sportello unico ${text}`)}, ${["public"]}, ${`[${query.join(",")}]`}::vector, 'fake-16', ${DIM}
+        FROM unnest(${stored}::text[]) WITH ORDINALITY AS u(c, n) ORDER BY n`;
+    });
+
+    it("lists them by id, whichever plan the database picks", async () => {
+      const ask = async (db: Sql, models: SearchModels) =>
+        (await retrieve(db, models, log, { tenantId, sourceIds: [source], access: ["public"], query: "Quando apre lo sportello?" })).map((p) => p.documentId);
+      const expected = ids.map((id) => `doc${id.slice(3)}`);
+      // Every passage is at the same distance from the question and has the same keyword rank.
+      for (const db of [sql, indexed]) {
+        expect(await ask(db, { embeddings })).toEqual(expected);
+        expect(await ask(db, { embeddings: null })).toEqual(expected);
+      }
+    });
+
+    it("adds the newest documents of the same day by id", async () => {
+      // More items of one day than a question about the latest adds, stored in the reverse order of their ids.
+      const news = Array.from({ length: 8 }, (_, i) => `news_${i}`);
+      const stored = [...news].reverse();
+      await sql`
+        INSERT INTO documents (id, tenant_id, source_id, external_id, title, url, content_hash, published_at)
+        SELECT 'doc_' || d, ${tenantId}, ${source}, d, 'Avviso', NULL, d, '2026-01-15' FROM unnest(${stored}::text[]) WITH ORDINALITY AS u(d, n) ORDER BY n`;
+      await sql`
+        INSERT INTO chunks (id, tenant_id, source_id, document_id, ord, heading, content, search_text, access)
+        SELECT 'chk_' || d, ${tenantId}, ${source}, 'doc_' || d, 0, NULL, 'Avviso.', 'avviso', ${["public"]} FROM unnest(${stored}::text[]) WITH ORDINALITY AS u(d, n) ORDER BY n`;
+      for (const db of [sql, indexed]) {
+        const found = await retrieve(db, { embeddings: null }, log, { tenantId, sourceIds: [source], access: ["public"], query: "Quali sono le ultime notizie?" });
+        expect(found.map((p) => p.documentId)).toEqual(news.slice(0, 6).map((d) => `doc_${d}`));
       }
     });
   });
