@@ -467,6 +467,7 @@ export async function runChecks(opts) {
     const f = findings();
     const c = await http.call(configUrl, { headers: { origin: OTHER_SITE } });
     const s = await http.call(`${base}/v1/sessions`, { method: "POST", headers: { origin: OTHER_SITE, ...json }, body: JSON.stringify({ widgetId: widget }) });
+    // Let in by the server itself, which names the site in its CORS header: "*" in Allowed websites.
     const open = [];
     for (const [what, r, accepted] of [
       ["the configuration", c, 200],
@@ -477,15 +478,19 @@ export async function runChecks(opts) {
       // "Sign in first" means the site itself passed.
       if (r.status === accepted || code === "sign_in_required") {
         const acao = r.headers.get("access-control-allow-origin");
-        if (acao === OTHER_SITE || acao === "*") open.push(what);
+        if (acao === OTHER_SITE) open.push(what);
         else if (!acao) f.fail(`a request from ${OTHER_SITE} got ${what} and no CORS header: the server did not see its Origin`, "The proxy must pass the Origin header to the server, or it cannot tell sites apart");
+        else if (acao === "*") f.fail(`a request from ${OTHER_SITE} got ${what}, with "Access-Control-Allow-Origin: *" from in front of the server (the server names the site): a proxy answers CORS itself and may hide the Origin`, CORS_HINT);
         else f.warn(`a request from ${OTHER_SITE} got an answer meant for ${acao}: a cache ignores Vary: Origin`, "Do not cache /v1/ at the proxy or CDN, or keep its Vary header");
       } else {
         f.warn(`${what} for ${OTHER_SITE} could not be checked: ${answered(r)}`, "Run the check again later");
       }
     }
     if (open.length) {
-      f.fail(`a site not in Allowed websites (${OTHER_SITE}) gets ${open.join(" and ")}: any website can use this widget`, `In the console, Widgets > Edit > Allowed websites: list your sites instead of "*", see ${DOCS.security}`);
+      f.warn(
+        `any website can embed this widget and use its daily token budget ("*" in Allowed websites): ${OTHER_SITE} gets ${open.join(" and ")}`,
+        `If that is not intended: in the console, Widgets > Edit > Allowed websites, list your sites instead of "*" (${DOCS.security})`,
+      );
     }
     return f.result("a site not in Allowed websites is refused (403)");
   });

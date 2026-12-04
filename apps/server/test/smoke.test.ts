@@ -290,12 +290,15 @@ describe.skipIf(!DB)("deployment check (postgres)", () => {
     expect(await conversations()).toBe(0);
   });
 
-  it("fails when any website may use the widget", async () => {
+  it("warns, without failing, when any website may use the widget (\"*\")", async () => {
     const r = await smoke([base, ...site(openWidget), "--json"]);
-    expect(r.code).toBe(1);
+    expect(r.code).toBe(0);
     const c = checks(r);
-    expect(c["other-sites"]).toMatchObject({ status: "FAIL", message: expect.stringMatching(/gets the configuration and a session: any website can use this widget/) });
-    expect(c["other-sites"]!.hint).toMatch(/Allowed websites/);
+    expect(c["other-sites"]).toMatchObject({
+      status: "WARN",
+      message: `any website can embed this widget and use its daily token budget ("*" in Allowed websites): https://not-allowed.invalid gets the configuration and a session`,
+      hint: expect.stringMatching(/^If that is not intended: in the console, Widgets > Edit > Allowed websites/),
+    });
     expect(c.config!.status).toBe("OK");
   });
 
@@ -380,6 +383,15 @@ describe.skipIf(!DB)("deployment check (postgres)", () => {
     expect(c.config).toMatchObject({ status: "FAIL", message: `the configuration for ${SITE} has no Access-Control-Allow-Origin header: browsers block it` });
     expect(c["other-sites"]).toMatchObject({ status: "FAIL", message: expect.stringMatching(/the server did not see its Origin/) });
     expect(c.session).toMatchObject({ status: "FAIL", message: expect.stringMatching(/the session answer has no Access-Control-Allow-Origin header/) });
+
+    // The same proxy answering CORS itself with "*": the site still gets in, and it is not "*" in Allowed websites.
+    const own = await proxy({
+      request: (h) => delete h.origin,
+      response: (path, h) => void (path.startsWith("/v1/") && (h["access-control-allow-origin"] = "*")),
+    });
+    const o = checks(await smoke([own, ...site(widget), "--json"]));
+    expect(o.config!.status).toBe("OK");
+    expect(o["other-sites"]).toMatchObject({ status: "FAIL", message: expect.stringMatching(/"Access-Control-Allow-Origin: \*" from in front of the server/) });
   });
 
   it("fails when a proxy adds CORS headers of its own, or refuses the browser's CORS check", async () => {

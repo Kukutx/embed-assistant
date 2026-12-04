@@ -59,14 +59,17 @@ results for a monitoring job. It checks that:
 
 - the server answers (`/healthz`, `/readyz`), and where its name points (a
   private address cannot serve public sites);
-- HTTPS works, with a `Strict-Transport-Security` header from the proxy;
+- HTTPS works, with a `Strict-Transport-Security` header from the proxy (the
+  [single-server Caddyfile](../deploy/single-server/Caddyfile) has the line);
 - `loader.js` and the chat UI file it loads come as JavaScript that other
   sites may load, and the loader is not cached for long;
 - `PUBLIC_BASE_URL` is the address you checked;
 - the admin and platform APIs refuse requests without a key, and `/metrics`
   is not public;
 - the site gets the widget's configuration with the right CORS headers, and a
-  made-up site (`https://not-allowed.invalid`) gets nothing;
+  made-up site (`https://not-allowed.invalid`) gets nothing (a warning when
+  **Allowed websites** is `*`: any website can then embed the widget and use
+  its daily token budget);
 - a visitor's session starts, and an event stream reaches your computer at
   once, not held back by proxy buffering.
 

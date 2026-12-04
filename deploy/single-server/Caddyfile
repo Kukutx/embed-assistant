@@ -1,5 +1,7 @@
 # HTTPS certificates are obtained and renewed automatically for {$DOMAIN}.
 {$DOMAIN} {
+	# Browsers use HTTPS only for this name for a year (HSTS); this name only, not its subdomains.
+	header Strict-Transport-Security "max-age=31536000"
 	encode zstd gzip
 	reverse_proxy server:8787 {
 		# Stream answers (Server-Sent Events) without buffering.
