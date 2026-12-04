@@ -47,7 +47,7 @@ An `api` source reads a JSON API with `GET`, page by page, and stores each item 
 | Setting | Meaning |
 | --- | --- |
 | `url` | The API address. Query parameters (filters, language) can be part of it |
-| `maxPages` | For an API source: the most items read per sync |
+| `maxPages` | For an API source: the most items read per sync (**Max items** in the console). An API with more is read only in part (see [Pagination](#pagination)) |
 | `config.itemsPath` | Where the list is in the response, as a dotted path (`data.items`, `results`). Empty when the response is the list itself |
 | `config.fields` | Dotted paths into each item (`author.name`, `tags.0`). `title` and `body` are required; `body` can be a list of fields, joined in order (empty ones are skipped). An item whose body fields are all empty has no text, also with a `template` (below). `id`, `url`, `published` and `modified` are optional |
 | `config.bodyFormat` | `text` (default), `markdown` or `html`. HTML is read as the crawler reads pages; a `text` field that contains HTML tags is read the same way. HTML entities (`&agrave;`, `&#39;`) are decoded |
@@ -66,16 +66,18 @@ Lists become text: values one per paragraph (short plain values on one line, com
 | `none` | — | after the first response |
 | `page` | `param` (default `page`) = 2, 3, … | at an empty page, or one shorter than `size` |
 | `offset` | `param` (default `offset`) = items read so far | as `page` |
-| `cursor` | `param` (default `cursor`) = the value at `cursorPath` in the response | when the cursor is missing or repeats |
-| `nextUrl` | the address at `nextPath` in the response (absolute or relative) | when it is missing or repeats |
+| `cursor` | `param` (default `cursor`) = the value at `cursorPath` in the response | when the cursor is missing or repeats, or at the second empty page in a row |
+| `nextUrl` | the address at `nextPath` in the response (absolute or relative) | as `cursor` |
 
-With `sizeParam` and `size`, the page size is sent as a query parameter. Every type also stops at `maxPages` items, after 500 requests, and when a page comes back identical to the one before (an API that ignores the page parameter).
+With `sizeParam` and `size`, the page size is sent as a query parameter. With `cursor` and `nextUrl` an empty page does not end the list when it has a next cursor or address: some APIs filter the items of a page after paging, so a page can be empty with more after it. Every type also stops when a page comes back identical to the one before (an API that ignores the page parameter).
+
+A sync reads at most `maxPages` items and 500 requests. When it stops at that many items, it asks for the next page if there is one, to tell the end of the list from more: an API with more items is read only in part, like one whose later page fails (below), and `lastError` says so: `could not read the items after the first 200 (the API has more than the item limit: raise "Max items" in the source's settings), so nothing was removed`. Raise **Max items** (up to 5000), or narrow the list with filters in the address. The same happens at 500 requests.
 
 ### Items, updates and removals
 
 Each item is stored under its `id` field. Without one, a hash of its title and publication date identifies it, so editing the text of an item updates the same document, while changing its title makes a new one (and the old one is removed).
 
-A re-sync stores only what changed: an item whose text did not change is not split or embedded again. Items no longer returned by the API are removed, but only after a sync that read every page. Nothing is written until the last page has been read. When the first page fails (an HTTP error, a response that is not JSON or nested more than 64 levels deep, no list at `itemsPath`) the sync fails and nothing changes; when a later page fails, the items read are updated and nothing is removed.
+A re-sync stores only what changed: an item whose text did not change is not split or embedded again. Items no longer returned by the API are removed, but only after a sync that read every page. Nothing is written until the last page has been read. When the first page fails (an HTTP error, a response that is not JSON or nested more than 64 levels deep, no list at `itemsPath`) the sync fails and nothing changes; when a later page fails, or a limit stops the read with items left, the items read are updated and nothing is removed.
 
 ### When the API changes under you
 
