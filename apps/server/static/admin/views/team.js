@@ -1,7 +1,7 @@
 // ------------------------------------------------------------------ team and sign-in
 import { me } from "../lib/auth.js";
 import { tx } from "../lib/i18n.js";
-import { announce, api, busySubmit, confirmAction, copyButton, csv, errorNotice, field, fmtDate, guardUnsaved, h, headRow, notice, roleName, safely, showError } from "../lib/ui.js";
+import { address, announce, api, busySubmit, confirmAction, copyButton, csv, errorNotice, field, fmtDate, guardUnsaved, h, headRow, notice, roleName, safely, showError } from "../lib/ui.js";
 import { route } from "../lib/nav.js";
 
 const ROLES = [
@@ -46,7 +46,7 @@ export async function team(main) {
       h(
         "tr",
         {},
-        h("td", { "data-label": tx("Person") }, h("strong", { dir: "auto", text: who }), h("div", { class: "small muted", text: u.email }), self ? h("span", { class: "badge", text: tx("you") }) : null),
+        h("td", { "data-label": tx("Person") }, h("strong", { dir: "auto", text: who }), h("div", { class: "small muted" }, address(u.email)), self ? h("span", { class: "badge", text: tx("you") }) : null),
         h("td", { "data-label": tx("Role") }, role),
         h("td", { "data-label": tx("Status") }, u.disabled ? h("span", { class: "badge bad", text: tx("disabled") }) : u.lastLoginAt ? h("span", { class: "badge ok", text: tx("active") }) : h("span", { class: "badge warn", text: tx("invited") })),
         h("td", { class: "small", "data-label": tx("Last sign-in"), text: u.lastLoginAt ? fmtDate(u.lastLoginAt) : tx("never") }),

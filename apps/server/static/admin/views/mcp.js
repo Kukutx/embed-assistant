@@ -2,7 +2,7 @@
 import { allowed } from "../lib/auth.js";
 import { brandSlug } from "../lib/brand.js";
 import { tx } from "../lib/i18n.js";
-import { api, busySubmit, confirmAction, errorNotice, explainPattern, field, fmtDate, fmtDuration, guardUnsaved, h, headRow, modal, parseJson, readOnly, safely, technicalDetails } from "../lib/ui.js";
+import { address, api, busySubmit, confirmAction, errorNotice, explainPattern, field, fmtDate, fmtDuration, guardUnsaved, h, headRow, modal, parseJson, readOnly, safely, technicalDetails } from "../lib/ui.js";
 import { route } from "../lib/nav.js";
 import { outboundProblem } from "./webhooks.js";
 
@@ -45,7 +45,7 @@ export async function mcpServers(main) {
                 h(
                   "tr",
                   {},
-                  h("td", {}, h("strong", { dir: "auto", text: x.title }), h("div", {}, h("code", { text: x.name })), h("div", { class: "small muted mono", text: x.url })),
+                  h("td", {}, h("strong", { dir: "auto", text: x.title }), h("div", {}, h("code", { text: x.name })), h("div", { class: "small muted mono" }, address(x.url))),
                   h(
                     "td",
                     { class: "small" },

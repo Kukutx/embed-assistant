@@ -172,11 +172,16 @@ td.row .btn{padding:4px 10px;font-size:13px}
 /* The actions of a row stay in view when a wide table scrolls sideways. */
 td.row:last-child{position:sticky;right:0;background:var(--panel)}
 tbody tr:hover td.row:last-child{background:color-mix(in srgb,var(--hover) 60%,var(--panel))}
-/* A narrow card (a narrow window, or the menu beside it; phones have their own layout below): row actions and column names wrap,
-   the other columns keep whole words and the main column at least 10rem. A table still too wide scrolls under its actions,
-   shaded at their edge while something is hidden there. */
+/* Addresses (address() in lib/ui.js): whole, or in a narrow card (below) the copy that breaks after their punctuation. */
+.addr>:last-child{display:none}
+/* A narrow card (a narrow window, or the menu beside it; phones have their own layout below): cells and column names are tighter,
+   row actions and column names wrap, addresses break after their punctuation, the other columns keep whole words and the main
+   column at least 9rem. A table still too wide scrolls under its actions, shaded at their edge while something is hidden there. */
 @media (min-width:601px){
   @container (max-width:64rem){
+    .addr>:first-child{display:none}.addr>:last-child{display:inline}
+    table:has(td.row) :is(th,td){padding-inline:6px}
+    table:has(td.row) th{letter-spacing:0}
     th{white-space:normal;word-break:keep-all}
     td.row{white-space:normal;padding-bottom:4px}
     td.row>*{margin-bottom:6px}
@@ -184,7 +189,7 @@ tbody tr:hover td.row:last-child{background:color-mix(in srgb,var(--hover) 60%,v
     td.row:last-child,table:has(td.row)>thead th:last-child{box-shadow:inset 1px 0 0 var(--border)}
     td.row:last-child::before,table:has(td.row)>thead th:last-child::before{content:"";position:absolute;top:0;bottom:0;right:100%;width:12px;background:linear-gradient(to left,color-mix(in srgb,var(--fg) 14%,transparent),transparent);opacity:0;pointer-events:none;animation:hidden-under linear both;animation-timeline:--card-x}
     table:has(td.row) td{overflow-wrap:break-word}
-    table:has(td.row) td:first-child{min-width:10rem}
+    table:has(td.row) td:first-child{min-width:9rem}
     table:has(td.row) :is(td:first-child,td.mono,td .mono){overflow-wrap:anywhere}
   }
   /* Narrower still: tags wrap too. */
