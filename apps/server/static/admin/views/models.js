@@ -156,8 +156,11 @@ function aliasChain(m, write, connections) {
     const used = info.deployments.filter((d) => d.provider !== "builtin");
     const last = info.deployments.filter((d) => d.provider === "builtin");
     const unused = info.unused ?? [];
-    // Connected here for this alias, but left out: their key was saved with another server key (SECRET_KEY).
-    const keyless = connections.filter((x) => x.enabled && x.apiKeyUnreadable && x.aliases.includes(info.alias));
+    // Connected here with a key saved with another server key (SECRET_KEY): marked where listed (until the
+    // server's next sync), otherwise listed apart, as they do not answer.
+    const unreadable = connections.filter((x) => x.enabled && x.apiKeyUnreadable);
+    const listed = new Set([...info.deployments, ...unused, ...(info.dropped ?? [])].map((d) => d.id));
+    const keyless = unreadable.filter((x) => x.aliases.includes(info.alias) && !listed.has(x.id));
     const ids = used.map((d) => d.id);
     // The list is shown again from the server, also when saving failed (the error is shown too).
     const save = async (order, left, again) => {
@@ -183,6 +186,7 @@ function aliasChain(m, write, connections) {
       d.provider !== "builtin" ? placeBadge(d) : null,
       d.available ? null : h("span", { class: "badge warn", text: tx("not configured") }),
       cut.has(d.id) ? h("span", { class: "badge warn", text: tx("cannot be called") }) : null,
+      unreadable.some((x) => x.id === d.id) ? h("span", { class: "badge warn", text: tx("key not readable") }) : null,
     ];
     // The last model that can answer now (with its key, at an address this server may call) cannot be left out.
     const answering = used.filter((d) => d.available && !cut.has(d.id));
