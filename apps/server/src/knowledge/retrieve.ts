@@ -386,7 +386,20 @@ function namedDocuments(ranked: Candidate[]): Set<string> {
   return named;
 }
 
+/**
+ * Sections of the same name in two documents ("Office A › Opening hours" and "Office B › Opening
+ * hours"): each states something about its own document, even in the same words, so neither is a
+ * copy of the other. A section named like one of the pages (a card naming its article) is not one.
+ */
+export function parallelSections(a: Pick<Candidate, "title" | "heading">, b: Pick<Candidate, "title" | "heading">): boolean {
+  const name = norm(a.heading?.split(" › ").pop() ?? "");
+  const titleA = norm(a.title);
+  const titleB = norm(b.title);
+  return name !== "" && name === norm(b.heading?.split(" › ").pop() ?? "") && titleA !== titleB && name !== titleA && name !== titleB;
+}
+
 function sameText(a: Copy, b: Copy): boolean {
+  if (parallelSections(a.c, b.c)) return false;
   const card = isCardFor(a.c, b.c) || isCardFor(b.c, a.c);
   return nearDuplicate(a.tokens, b.tokens, card ? CARD_CONTAINMENT : DUPLICATE_CONTAINMENT);
 }
@@ -417,6 +430,7 @@ function preferred(next: Copy, kept: Copy[]): boolean {
  * searches from adding a copy of a passage the model already has.
  */
 export function coversPassage(have: Pick<Candidate, "title" | "heading" | "content">, next: Pick<Candidate, "title" | "heading" | "content">): boolean {
+  if (parallelSections(have, next)) return false;
   const n = shingles(next.content);
   if (n.size < DUPLICATE_MIN_RUNS) return false;
   const h = shingles(have.content);

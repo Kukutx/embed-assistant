@@ -14,7 +14,7 @@ import { answerLanguage, detectLanguage, languageOf, messages, statedLanguage } 
 import { ExtractiveChat } from "../src/models/extractive.js";
 import { ModelRegistry } from "../src/models/registry.js";
 import { ModelError, type ChatChunk, type ChatModel, type ChatRequest } from "../src/models/types.js";
-import { coversPassage } from "../src/knowledge/retrieve.js";
+import { coversPassage, parallelSections } from "../src/knowledge/retrieve.js";
 import { knowledgeSearch } from "../src/runs/answer.js";
 import { buildSystemPrompt, buildUserTurn, extractCitations, filesCharBudget, trimHistory, withAnswerLanguage, withoutCitationMarks } from "../src/runs/prompt.js";
 import { handoffResult, handoffToolDef } from "../src/runs/tools.js";
@@ -460,6 +460,19 @@ describe("follow-up knowledge searches", () => {
     const longer = { title: "Status news", heading: null, content: `${notice.content} Scheduled exports run one hour later.` };
     expect(coversPassage(notice, longer)).toBe(false);
     expect(coversPassage(longer, notice)).toBe(true);
+  });
+
+  it("keeps same-named sections of different pages, but not a card naming its page", () => {
+    const hours = "Monday to Friday from 9 to 12, Thursday also from 15 to 17, closed on public holidays.";
+    const billing = { title: "Billing desk", heading: "Billing desk › Opening hours", content: hours };
+    const returns = { title: "Returns desk", heading: "Opening hours", content: hours };
+    expect(parallelSections(billing, returns)).toBe(true);
+    expect(coversPassage(billing, returns)).toBe(false);
+    // The same page twice, a section named like a page, or no section: the usual copy rules.
+    expect(parallelSections(billing, { ...billing })).toBe(false);
+    expect(parallelSections({ title: "Home", heading: "News › Opening hours", content: hours }, { title: "Opening hours", heading: "Opening hours", content: hours })).toBe(false);
+    expect(parallelSections({ ...billing, heading: null }, { ...returns, heading: null })).toBe(false);
+    expect(coversPassage({ ...billing, heading: null }, { ...returns, heading: null })).toBe(true);
   });
 });
 

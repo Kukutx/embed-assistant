@@ -427,6 +427,19 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
     await admin("DELETE", `/sources/${src.id}`, undefined, 204);
   });
 
+  it("keeps same-named sections of different pages that say the same", async () => {
+    const src = await admin("POST", "/sources", { name: "Desks", type: "manual" }, 201);
+    const hours = "Monday to Friday from 9 to 12, Thursday also from 15 to 17, closed on public holidays.";
+    for (const desk of ["Billing desk", "Returns desk"]) {
+      await admin("PUT", `/sources/${src.id}/documents`, { title: desk, content: `# ${desk}\n\n## Opening hours\n\n${hours}\n\n## Contacts\n\nWrite to the ${desk.toLowerCase()} from the contact form.` }, 200);
+    }
+    const out = await retrieve(sql, { embeddings: null }, s.log, { tenantId, sourceIds: [src.id], access: ["public"], query: "opening hours returns desk" });
+    // Each desk's hours, under its own name: one is not a copy of the other.
+    const titles = out.filter((x) => x.content.includes("public holidays")).map((x) => x.title);
+    expect(titles.sort()).toEqual(["Billing desk", "Returns desk"]);
+    await admin("DELETE", `/sources/${src.id}`, undefined, 204);
+  });
+
   it("prefers the article over a listing card that repeats it, even when the card is longer", async () => {
     const src = await admin("POST", "/sources", { name: "News", type: "manual" }, 201);
     const body = "From 1 December live chat support is open Monday to Friday from 8:30 to 18:30 and on Saturday and Sunday mornings.";
