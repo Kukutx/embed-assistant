@@ -1,7 +1,7 @@
 import { allowed } from "../lib/auth.js";
 import { contrast, currentBrand } from "../lib/brand.js";
 import { LANG, tx } from "../lib/i18n.js";
-import { api, busySubmit, confirmAction, copyButton, errorNotice, field, guardUnsaved, h, headRow, lines, markField, MAX_TOKEN_BUDGET, modal, readOnly, safely, THEMES } from "../lib/ui.js";
+import { address, api, busySubmit, confirmAction, copyButton, errorNotice, field, guardUnsaved, h, headRow, lines, markField, MAX_TOKEN_BUDGET, modal, readOnly, safely, THEMES } from "../lib/ui.js";
 import { route } from "../lib/nav.js";
 import { siteOrigin } from "../lib/addresses.js";
 
@@ -33,7 +33,7 @@ export async function widgets(main) {
                   {},
                   h("td", { "data-label": tx("Name") }, h("strong", { dir: "auto", text: w.name }), h("div", { class: "muted small mono", text: w.id })),
                   h("td", { dir: "auto", "data-label": tx("Assistant"), text: assistantsList.find((a) => a.id === w.assistantId)?.name ?? w.assistantId }),
-                  h("td", { class: "small", "data-label": tx("Allowed websites") }, w.allowedOrigins.length ? w.allowedOrigins.join(", ") : h("span", { class: "badge bad", text: tx("none (blocked everywhere)") })),
+                  h("td", { class: "small", "data-label": tx("Allowed websites") }, w.allowedOrigins.length ? address(w.allowedOrigins.join(", ")) : h("span", { class: "badge bad", text: tx("none (blocked everywhere)") })),
                   h(
                     "td",
                     { class: "row" },

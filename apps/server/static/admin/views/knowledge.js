@@ -1,6 +1,6 @@
 import { allowed } from "../lib/auth.js";
 import { plural, tx } from "../lib/i18n.js";
-import { accessLabel, api, busy, busySubmit, confirmAction, csv, errorNotice, field, fmtBytes, fmtDate, fmtNumber, guardUnsaved, h, headRow, modal, notice, parseJson, present, safely, technicalDetails } from "../lib/ui.js";
+import { accessLabel, address, api, busy, busySubmit, confirmAction, csv, errorNotice, field, fmtBytes, fmtDate, fmtNumber, guardUnsaved, h, headRow, modal, notice, parseJson, present, safely, technicalDetails } from "../lib/ui.js";
 import { refreshLater, route } from "../lib/nav.js";
 import { answersDialog } from "./answers.js";
 import { outboundProblem } from "./webhooks.js";
@@ -29,7 +29,7 @@ export async function knowledge(main) {
                     "td",
                     { "data-label": tx("Source") },
                     h("strong", { dir: "auto", text: s.name }),
-                    h("div", { class: "muted small", text: s.url ? `${SOURCE_TYPES[s.type] ?? s.type}: ${s.url}` : (SOURCE_TYPES[s.type] ?? s.type) }),
+                    h("div", { class: "muted small" }, s.url ? address(`${SOURCE_TYPES[s.type] ?? s.type}: ${s.url}`) : (SOURCE_TYPES[s.type] ?? s.type)),
                     s.syncIntervalHours ? h("div", { class: "muted small", text: plural(s.syncIntervalHours, tx("Re-syncs every hour"), tx("Re-syncs every {0} hours", s.syncIntervalHours)) }) : null,
                     s.type === "api" && !canEditApi() ? h("div", { class: "muted small", text: tx("Only the Owner and Admin roles can change it.") }) : null,
                   ),
