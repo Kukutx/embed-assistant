@@ -281,5 +281,29 @@ describe.skipIf(!DB)("retrieval (postgres)", () => {
       const rows = await sql<{ model: string; dim: number }[]>`SELECT embedding_model AS model, embedding_dim AS dim FROM source_description_embeddings WHERE source_id = ANY(${[src.services, src.offices]})`;
       expect(rows).toEqual([{ model: "topics-5b", dim: 5 }, { model: "topics-5b", dim: 5 }]);
     });
+
+    it("widens the reranker's window by the passages it moved up", async () => {
+      // More passages than the reranker gets.
+      const ingest = { sql, log, embeddings: topics, allowPrivate: true };
+      for (let i = 1; i <= 24; i++) {
+        await upsertDocument(ingest, { id: src.services, tenant_id: tenantId, access: ["public"] }, { externalId: `extra${i}`, title: `Servizio ${i}`, url: null, content: `Il servizio numero ${i} si richiede online.` });
+      }
+      const sent: number[] = [];
+      // Reverses what it gets, so a passage past the window would show up twice.
+      const reranker = { id: "r", model: "r", rerank: async (_q: string, docs: string[]) => (sent.push(docs.length), docs.map((_, i) => docs.length - 1 - i)) };
+      const run = async () => {
+        const out = await retrieve(sql, { embeddings: topics, reranker }, log, { tenantId, sourceIds: Object.values(src), access: ["public"], query: HOURS, limit: 40 });
+        expect(new Set(out.map((x) => `${x.documentId} ${x.heading} ${x.content}`)).size).toBe(out.length);
+      };
+      try {
+        await describeSources({});
+        await run();
+        await describeSources({ services: SERVICES, offices: OFFICES });
+        await run();
+        expect(sent).toEqual([20, 22]);
+      } finally {
+        await sql`DELETE FROM documents WHERE source_id = ${src.services} AND external_id LIKE 'extra%'`;
+      }
+    });
   });
 });

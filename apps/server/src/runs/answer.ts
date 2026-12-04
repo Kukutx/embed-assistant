@@ -70,7 +70,7 @@ export function knowledgeSearch(sources: SourcePassage[], find: (q: string) => P
       const k = `${f.documentId}:${f.content.slice(0, 200)}`;
       if (seen.has(k) || sources.length + fresh.length >= max) continue;
       // Another page's copy of text the model already has (a listing repeating an article) adds nothing.
-      if ([...sources, ...fresh].some((x) => x.documentId !== f.documentId && coversPassage(x, f))) continue;
+      if (coversPassage([...sources, ...fresh].filter((x) => x.documentId !== f.documentId), f)) continue;
       seen.add(k);
       fresh.push({ ...f, index: sources.length + fresh.length + 1 });
     }

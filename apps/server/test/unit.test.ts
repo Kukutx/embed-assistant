@@ -14,7 +14,7 @@ import { answerLanguage, detectLanguage, languageOf, messages, statedLanguage } 
 import { ExtractiveChat } from "../src/models/extractive.js";
 import { ModelRegistry } from "../src/models/registry.js";
 import { ModelError, type ChatChunk, type ChatModel, type ChatRequest } from "../src/models/types.js";
-import { coversPassage, leadingSources, liftTopic, parallelSections, topicSources } from "../src/knowledge/retrieve.js";
+import { coversPassage, coversQuestion, leadingSources, liftTopic, namesPage, parallelSections, SECTION_COPIES, topicSources } from "../src/knowledge/retrieve.js";
 import { knowledgeSearch } from "../src/runs/answer.js";
 import { buildSystemPrompt, buildUserTurn, extractCitations, filesCharBudget, trimHistory, withAnswerLanguage, withoutCitationMarks } from "../src/runs/prompt.js";
 import { handoffResult, handoffToolDef } from "../src/runs/tools.js";
@@ -431,8 +431,8 @@ describe("follow-up knowledge searches", () => {
     // Ten three-word runs each, six shared: 0.6 meets the card bar; anything else needs all of them.
     const page = { title: "Store hours", heading: null, content: "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima" };
     const text = "alpha bravo charlie delta echo foxtrot golf hotel more about store hours";
-    expect(coversPassage(page, { title: "Home", heading: "News › Store hours", content: text })).toBe(true);
-    expect(coversPassage(page, { title: "Home", heading: "News › Support hours", content: text })).toBe(false);
+    expect(coversPassage([page], { title: "Home", heading: "News › Store hours", content: text })).toBe(true);
+    expect(coversPassage([page], { title: "Home", heading: "News › Support hours", content: text })).toBe(false);
   });
 
   it("keeps a card for the page that adds a sentence of its own", () => {
@@ -440,36 +440,36 @@ describe("follow-up knowledge searches", () => {
     const heading = "News › Maintenance window";
     const link = { title: "Home", heading, content: `${page.content} Read more about Maintenance window. Status 18/11/2026` };
     const extra = { title: "Home", heading, content: `${page.content} Scheduled exports run one hour later.` };
-    expect(coversPassage(page, link)).toBe(true);
-    expect(coversPassage(page, extra)).toBe(false);
-    expect(coversPassage(page, { ...extra, content: `${page.content} Prices have doubled.` })).toBe(false);
-    expect(coversPassage(page, { ...extra, content: `${page.content} Prices are now 50.` })).toBe(false);
+    expect(coversPassage([page], link)).toBe(true);
+    expect(coversPassage([page], extra)).toBe(false);
+    expect(coversPassage([page], { ...extra, content: `${page.content} Prices have doubled.` })).toBe(false);
+    expect(coversPassage([page], { ...extra, content: `${page.content} Prices are now 50.` })).toBe(false);
   });
 
   it("keeps a card for the page that changes a rule inside the shared text", () => {
     const page = { title: "Exports", heading: null, content: "Members may export reports from the dashboard on weekdays from eight in the morning until six in the evening." };
     const changed = { title: "Home", heading: "News › Exports", content: "Members may not export reports from the dashboard on weekdays from eight in the morning until six in the evening." };
-    expect(coversPassage(page, changed)).toBe(false);
-    expect(coversPassage(page, { ...changed, content: `${page.content} Read more about Exports` })).toBe(true);
+    expect(coversPassage([page], changed)).toBe(false);
+    expect(coversPassage([page], { ...changed, content: `${page.content} Read more about Exports` })).toBe(true);
   });
 
   it("keeps a passage with the same words in a different order", () => {
     const rules = { title: "Exports", heading: null, content: "Members may export reports from the dashboard. Guests may not export reports from the dashboard." };
     const reversed = { title: "Export rules", heading: null, content: "Guests may export reports from the dashboard. Members may not export reports from the dashboard." };
-    expect(coversPassage(rules, reversed)).toBe(false);
-    expect(coversPassage(rules, { ...rules, title: "Copy" })).toBe(true);
+    expect(coversPassage([rules], reversed)).toBe(false);
+    expect(coversPassage([rules], { ...rules, title: "Copy" })).toBe(true);
   });
 
   it("still treats a short notice copied verbatim as a copy", () => {
     const notice = { title: "Live chat", heading: null, content: "Live chat will remain closed until next Monday." };
-    expect(coversPassage(notice, { ...notice, title: "Home" })).toBe(true);
+    expect(coversPassage([notice], { ...notice, title: "Home" })).toBe(true);
   });
 
   it("keeps a passage from another page that adds even a few words", () => {
     const notice = { title: "Notice", heading: null, content: "The dashboard is unavailable on Monday night for maintenance of the database cluster in the main region." };
     const longer = { title: "Status news", heading: null, content: `${notice.content} Scheduled exports run one hour later.` };
-    expect(coversPassage(notice, longer)).toBe(false);
-    expect(coversPassage(longer, notice)).toBe(true);
+    expect(coversPassage([notice], longer)).toBe(false);
+    expect(coversPassage([longer], notice)).toBe(true);
   });
 
   it("keeps same-named sections of different pages, but not a card naming its page", () => {
@@ -477,12 +477,28 @@ describe("follow-up knowledge searches", () => {
     const billing = { title: "Billing desk", heading: "Billing desk › Opening hours", content: hours };
     const returns = { title: "Returns desk", heading: "Opening hours", content: hours };
     expect(parallelSections(billing, returns)).toBe(true);
-    expect(coversPassage(billing, returns)).toBe(false);
+    expect(coversPassage([billing], returns)).toBe(false);
     // The same page twice, a section named like a page, or no section: the usual copy rules.
     expect(parallelSections(billing, { ...billing })).toBe(false);
     expect(parallelSections({ title: "Home", heading: "News › Opening hours", content: hours }, { title: "Opening hours", heading: "Opening hours", content: hours })).toBe(false);
     expect(parallelSections({ ...billing, heading: null }, { ...returns, heading: null })).toBe(false);
-    expect(coversPassage({ ...billing, heading: null }, { ...returns, heading: null })).toBe(true);
+    expect(coversPassage([{ ...billing, heading: null }], { ...returns, heading: null })).toBe(true);
+    // A listing's entry for one of the pages, anywhere in its headings, and another version of a page are copies.
+    const listing = { title: "Desks", heading: "Desks › Billing desk › Opening hours", content: hours };
+    expect(namesPage(listing, billing)).toBe(true);
+    expect(namesPage(billing, listing)).toBe(false);
+    expect(parallelSections(listing, billing)).toBe(false);
+    expect(parallelSections(billing, listing)).toBe(false);
+    expect(parallelSections(listing, returns)).toBe(true);
+    expect(parallelSections({ ...returns, title: "Returns desk 2024" }, returns)).toBe(false);
+    expect(parallelSections(returns, { ...returns, title: "Returns desk 2024" })).toBe(false);
+    // Under its own page's title, a heading naming another page is the page's own section.
+    expect(namesPage({ title: "Billing desk", heading: "Desks › Billing desk › Opening hours", content: hours }, { title: "Desks", heading: null })).toBe(false);
+    // Follow-up searches keep one more copy, no more.
+    const third = { title: "Help desk", heading: "Help desk › Opening hours", content: hours };
+    expect(coversPassage([billing], third)).toBe(false);
+    expect(coversPassage([billing, returns], third)).toBe(true);
+    expect(SECTION_COPIES).toBe(1);
   });
 });
 
@@ -496,11 +512,22 @@ describe("source descriptions", () => {
     expect(topicSources([d("offices", "Offices", 0.8), d("services", "Services", 0.5)], [])).toEqual(["offices"]);
     expect(topicSources([d("offices", "Offices", 0.8)], [])).toEqual([]);
     expect(topicSources([d("a", "A", 0.6), d("b", "B", 0.6), d("c", "C", 0.2)], [])).toEqual(["a", "b"]);
-    // Without a vector for each of them: by the share of the question's words, at least a third.
+    // Without a vector for each of them: by the question's words found, more than a third.
     const words = [d("offices", "Offices: opening hours, addresses and phone numbers", 0.9), d("services", "Online services: certificates and payments")];
     expect(topicSources(words, ["opening", "hours", "tax"])).toEqual(["offices"]);
     expect(topicSources(words, ["phone", "tax", "refund", "permit"])).toEqual([]);
     expect(topicSources(words, [])).toEqual([]);
+    expect(topicSources(words, ["opening", "tax", "refund"])).toEqual([]);
+    expect(topicSources(words, ["opening", "hours", "tax", "refund", "permit", "form"])).toEqual([]);
+    expect(topicSources(words, ["opening", "hours", "phone", "refund", "permit", "form"])).toEqual(["offices"]);
+  });
+
+  it("counts more than a third of the question's words as enough, in whole numbers", () => {
+    expect([1, 2, 3, 4].map((hit) => coversQuestion(hit, 3))).toEqual([false, true, true, true]);
+    expect([33, 34].map((hit) => coversQuestion(hit, 100))).toEqual([false, true]);
+    expect(coversQuestion(17, 51)).toBe(false);
+    expect(coversQuestion(34, 101)).toBe(true);
+    expect(coversQuestion(0, 0)).toBe(false);
   });
 
   it("counts a described source only while its passages lead those of sources without one", () => {

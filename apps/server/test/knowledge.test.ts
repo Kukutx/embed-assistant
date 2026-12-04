@@ -16,7 +16,7 @@ import type { Services } from "../src/http/env.js";
 import { crawlScope, inScope, normalizeUrl, parseRobots, robotsAllows } from "../src/knowledge/crawl.js";
 import { detectKind, DocumentReadError, extractDocument, parseLlmsTxt } from "../src/knowledge/extract.js";
 import { embedSourceDescriptions, embedStale, embedStaleChunks, ingestSource, scheduleDueSyncs, upsertDocument } from "../src/knowledge/ingest.js";
-import { retrieve } from "../src/knowledge/retrieve.js";
+import { retrieve, SECTION_COPIES } from "../src/knowledge/retrieve.js";
 import { ExtractiveChat } from "../src/models/extractive.js";
 import { buildUserTurn, toCitation } from "../src/runs/prompt.js";
 import { extractPage, kickerAfterHeading } from "../src/knowledge/html.js";
@@ -440,6 +440,39 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
     await admin("DELETE", `/sources/${src.id}`, undefined, 204);
   });
 
+  it("drops a keyword match on one word of a three-word question, without vectors", async () => {
+    const src = await admin("POST", "/sources", { name: "Parking", type: "manual" }, 201);
+    await admin("PUT", `/sources/${src.id}/documents`, { title: "Parking", content: "# Parking\n\nResidents park for free in the blue zones." }, 200);
+    const titles = async (query: string) => (await retrieve(sql, { embeddings: null }, s.log, { tenantId, sourceIds: [src.id], access: ["public"], query })).map((x) => x.title);
+    expect(await titles("parking permit renewal")).toEqual([]);
+    expect(await titles("parking zones renewal")).toEqual(["Parking"]);
+    await admin("DELETE", `/sources/${src.id}`, undefined, 204);
+  });
+
+  it("keeps one more copy of a section repeated on many pages, no more", async () => {
+    const src = await admin("POST", "/sources", { name: "Services", type: "manual" }, 201);
+    const contacts = "Tax office phone 0123 456 789, tax office email tax@example.org, tax office desk on the ground floor.";
+    for (const service of ["Waste fee", "Property tax", "Advertising fee", "Parking permits", "School meals", "Street stalls"]) {
+      await admin("PUT", `/sources/${src.id}/documents`, { title: service, content: `# ${service}\n\nHow to apply for ${service.toLowerCase()} online.\n\n## Contacts\n\n${contacts}` }, 200);
+    }
+    await admin("PUT", `/sources/${src.id}/documents`, { title: "Tax office", content: "# Tax office\n\nThe tax office handles local taxes and fees for residents and businesses. Call 0123 456 789 on weekday mornings or write to the phone desk." }, 200);
+    const p = { tenantId, sourceIds: [src.id], access: ["public"], query: "tax office phone", limit: 4 };
+    const out = await retrieve(sql, { embeddings: null }, s.log, p);
+    expect(out.filter((x) => x.content === contacts)).toHaveLength(1 + SECTION_COPIES);
+    expect(out.map((x) => x.title)).toContain("Tax office");
+    await admin("DELETE", `/sources/${src.id}`, undefined, 204);
+  });
+
+  it("drops a listing's copy of a page's section, wherever the page is named in its headings", async () => {
+    const src = await admin("POST", "/sources", { name: "Offices", type: "manual" }, 201);
+    const hours = "Monday to Friday from 9 to 12, Thursday also from 15 to 17, closed on public holidays.";
+    await admin("PUT", `/sources/${src.id}/documents`, { title: "Offices", content: `# Offices\n\n## Registry office\n\n### Opening hours\n\n${hours}\n\n## Tax office\n\n### Opening hours\n\nMonday and Wednesday from 9 to 13.` }, 200);
+    await admin("PUT", `/sources/${src.id}/documents`, { title: "Registry office", content: `# Registry office\n\n## Opening hours\n\n${hours}` }, 200);
+    const out = await retrieve(sql, { embeddings: null }, s.log, { tenantId, sourceIds: [src.id], access: ["public"], query: "registry office opening hours public holidays" });
+    expect(out.filter((x) => x.content.includes("public holidays")).map((x) => x.title)).toEqual(["Registry office"]);
+    await admin("DELETE", `/sources/${src.id}`, undefined, 204);
+  });
+
   it("prefers the article over a listing card that repeats it, even when the card is longer", async () => {
     const src = await admin("POST", "/sources", { name: "News", type: "manual" }, 201);
     const body = "From 1 December live chat support is open Monday to Friday from 8:30 to 18:30 and on Saturday and Sunday mornings.";
@@ -658,11 +691,11 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
   it("embeds descriptions past a deleted source and one the model gives no vector, and backfills passages anyway", async () => {
     // Stands in for what the database does when a source is deleted while its description is embedded.
     await sql.unsafe(`
-      CREATE FUNCTION test_description_insert() RETURNS trigger AS $ BEGIN
+      CREATE FUNCTION test_description_insert() RETURNS trigger AS $$ BEGIN
         IF NEW.description LIKE 'Gone%' THEN RAISE EXCEPTION 'source deleted' USING ERRCODE = 'foreign_key_violation'; END IF;
         IF NEW.description LIKE 'Broken%' THEN RAISE EXCEPTION 'broken'; END IF;
         RETURN NEW;
-      END $ LANGUAGE plpgsql;
+      END $$ LANGUAGE plpgsql;
       CREATE TRIGGER test_description_insert BEFORE INSERT ON source_description_embeddings FOR EACH ROW EXECUTE FUNCTION test_description_insert();`);
     const fake = { id: "fake", model: "race-model", embed: async (texts: string[]) => texts.map((t) => (t.startsWith("Unreadable") ? [] : [0, 0, 1])) };
     const deps = { ...s.ingest, embeddings: fake };
