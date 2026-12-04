@@ -1,15 +1,16 @@
 /**
  * Retrieval against Postgres: vector search that still finds a tenant's rows among many
- * tenants (HNSW filtered after the search), questions about the latest items, and the vector
- * index built concurrently (an interrupted, invalid build is replaced).
+ * tenants (HNSW filtered after the search), questions about the latest items, sources told apart
+ * by their descriptions, and the vector index built concurrently (an interrupted, invalid build
+ * is replaced).
  */
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createSql, type Sql } from "../src/db/pool.js";
 import { migrate } from "../src/db/migrate.js";
 import { createSource, createTenant } from "../src/db/store.js";
-import { ensureVectorIndex, upsertDocument } from "../src/knowledge/ingest.js";
-import { retrieve, vectorSupport, type SearchModels } from "../src/knowledge/retrieve.js";
+import { embedSourceDescriptions, ensureVectorIndex, upsertDocument } from "../src/knowledge/ingest.js";
+import { describedSources, retrieve, vectorSupport, type SearchModels } from "../src/knowledge/retrieve.js";
 import { createLogger } from "../src/lib/log.js";
 import type { EmbeddingModel } from "../src/models/types.js";
 
@@ -166,6 +167,119 @@ describe.skipIf(!DB)("retrieval (postgres)", () => {
     it("uses an index on the publication date", async () => {
       const [idx] = await sql<{ def: string }[]>`SELECT pg_get_indexdef(to_regclass('documents_published')) AS def`;
       expect(idx!.def).toMatch(/\(tenant_id, published_at DESC\) WHERE \(published_at IS NOT NULL\)/);
+    });
+  });
+  describe("source descriptions", () => {
+    let tenantId: string;
+    const src: Record<"services" | "offices" | "news", string> = { services: "", offices: "", news: "" };
+    /** A stand-in for an embeddings model: one dimension per kind of question, counted by words. */
+    const KINDS = [
+      ["orari", "apertura", "aperto", "apre", "chiude", "quando"],
+      ["servizio", "richiedere", "richiede", "pagare", "paga", "pagamento", "certificato", "domanda", "online"],
+      ["notizie", "avviso", "comunicato"],
+      ["ufficio", "tributi"],
+    ];
+    const kinds = (text: string) => {
+      const words = text.toLowerCase().split(/[^\p{L}]+/u);
+      return [...KINDS.map((k) => words.filter((w) => k.includes(w)).length), 0.1];
+    };
+    const topics: EmbeddingModel = { id: "topics", model: "topics-5", embed: async (texts) => texts.map(kinds) };
+    const search = async (query: string, o: { embeddings?: EmbeddingModel | null; limit?: number } = {}) =>
+      (await retrieve(sql, { embeddings: o.embeddings === undefined ? topics : o.embeddings }, log, {
+        tenantId, sourceIds: Object.values(src), access: ["public"], query, limit: o.limit ?? 6,
+      })).map((p) => (p.heading ? `${p.title} › ${p.heading}` : p.title));
+    const describeSources = async (d: Partial<Record<keyof typeof src, string | null>>) => {
+      for (const k of Object.keys(src) as (keyof typeof src)[]) await sql`UPDATE knowledge_sources SET description = ${d[k] ?? null} WHERE id = ${src[k]}`;
+      await embedSourceDescriptions({ sql, log, embeddings: topics });
+    };
+    const SERVICES = "Servizi online: come richiedere certificati, permessi e contributi, e pagare tasse e tributi.";
+    const OFFICES = "Uffici comunali: orari di apertura, indirizzi, telefoni ed e-mail di ogni ufficio.";
+    const HOURS = "Quando è aperto l'ufficio tributi?";
+
+    beforeAll(async () => {
+      tenantId = await createTenant(sql, "Descrizioni");
+      for (const k of Object.keys(src) as (keyof typeof src)[]) {
+        src[k] = (await createSource(sql, tenantId, { name: k, type: "manual", url: null, access: ["public"], maxPages: 100 })).id;
+      }
+      const put = (source: string, key: string, title: string, content: string) =>
+        upsertDocument({ sql, log, embeddings: topics, allowPrivate: true }, { id: source, tenant_id: tenantId, access: ["public"] }, { externalId: key, title, url: null, content });
+      // Many services name the office that runs them: their words match questions about the office.
+      const services: [string, string][] = [
+        ["Pagare la TARI", "Il servizio si richiede online. Per la TARI risponde l'ufficio tributi, aperto per domande sul pagamento."],
+        ["Rimborso dei tributi", "Il rimborso dei tributi si richiede online all'ufficio tributi, aperto anche per la domanda su carta."],
+        ["Rateizzare i tributi", "La rateizzazione dei tributi si richiede online; l'ufficio tributi, quando è aperto, valuta la domanda."],
+        ["Pagare l'IMU", "Il servizio permette di pagare l'IMU online; per domande c'è l'ufficio tributi."],
+        ["Certificato di residenza", "Il certificato si richiede online con SPID; il servizio è gratuito."],
+        ["Contributo affitto", "La domanda per il contributo si presenta online; il pagamento arriva in un mese."],
+      ];
+      for (const [i, [title, content]] of services.entries()) await put(src.services, `s${i}`, title, content);
+      await put(src.offices, "tributi", "Ufficio tributi", "## Orari di apertura\nLunedì e giovedì dalle 9 alle 12.\n\n## Contatti\nTelefono 035 1234567, e-mail info@example.org.");
+      await put(src.offices, "anagrafe", "Ufficio anagrafe", "## Orari di apertura\nDal lunedì al venerdì dalle 8.30 alle 12.30.\n\n## Contatti\nTelefono 035 7654321.");
+      await put(src.news, "n1", "Avviso: nuovo sportello", "Comunicato: da lunedì apre lo sportello per le domande di contributo.");
+      // Searched through the index, as on a real database (the order of an HNSW search can differ from an exact one).
+      await ensureVectorIndex(sql, KINDS.length + 1, { log, wait: true });
+    });
+
+    it("leaves the search as it was until two sources have a description", async () => {
+      await describeSources({});
+      const before = await search(HOURS);
+      const byWords = await search(HOURS, { embeddings: null });
+      // The services that name the office come first: what descriptions are for.
+      expect(before[0]).toBe("Rateizzare i tributi › Rateizzare i tributi");
+      await describeSources({ offices: OFFICES });
+      expect(await search(HOURS)).toEqual(before);
+      expect(await search(HOURS, { embeddings: null })).toEqual(byWords);
+    });
+
+    it("moves up the passages of the source the question is about, and nothing else", async () => {
+      await describeSources({});
+      const found = await search(HOURS, { limit: 24 });
+      const best = (await search(HOURS))[0]!;
+      const pay = (await search("Come si paga l'IMU online?"))[0];
+      await describeSources({ services: SERVICES, offices: OFFICES });
+      const lifted = await search(HOURS);
+      // At most two passages move up: the offices' hours, not their contacts.
+      expect(lifted.slice(0, 2)).toEqual(["Ufficio tributi › Orari di apertura", "Ufficio anagrafe › Orari di apertura"]);
+      expect(lifted.indexOf("Ufficio tributi › Contatti")).toBeGreaterThan(2);
+      // Only passages the search found; its best match stays among the first three.
+      expect(lifted.every((t) => found.includes(t))).toBe(true);
+      expect(lifted.indexOf(best)).toBeGreaterThan(0);
+      expect(lifted.indexOf(best)).toBeLessThanOrEqual(2);
+      // A question about a service keeps its best match.
+      expect((await search("Come si paga l'IMU online?"))[0]).toBe(pay);
+    });
+
+    it("leaves a question alone when a source without a description leads the search", async () => {
+      // Both are closest to the offices' description. The news lead the first search; in the second they
+      // come before the offices in the vector search, though not in the keyword search.
+      const questions = ["Comunicato e avviso: quando apre lo sportello?", "Notizie sui tributi dell'ufficio"];
+      await describeSources({});
+      const before = await Promise.all(questions.map((q) => search(q)));
+      await describeSources({ services: SERVICES, offices: OFFICES });
+      const after = await Promise.all(questions.map((q) => search(q)));
+      expect(after).toEqual(before);
+    });
+
+    it("compares a description's vector only while it holds the description's text, from the search's model", async () => {
+      await describeSources({ services: SERVICES, offices: OFFICES });
+      const p = { tenantId, sourceIds: Object.values(src), access: ["public"], query: HOURS };
+      const similarity = async (model = topics.model) =>
+        Object.fromEntries((await describedSources(sql, log, p, topics.embed([HOURS]).then((v) => v[0]!), model)).map((d) => [d.id, d.similarity]));
+      const fresh = await similarity();
+      expect(Object.keys(fresh).sort()).toEqual([src.services, src.offices].sort());
+      expect(fresh[src.offices]).toBeGreaterThan(fresh[src.services]!);
+      expect(Object.values(await similarity("another-model"))).toEqual([null, null]);
+      // Changed text: no vector until it is embedded again (on save, or by the backfill).
+      await sql`UPDATE knowledge_sources SET description = ${OFFICES + " Al piano terra."} WHERE id = ${src.offices}`;
+      expect((await similarity())[src.offices]).toBeNull();
+      expect(await embedSourceDescriptions({ sql, log, embeddings: topics })).toBe(1);
+      expect((await similarity())[src.offices]).not.toBeNull();
+      // Another embeddings model: every description is embedded again.
+      const other = { ...topics, model: "topics-5b" };
+      expect(await embedSourceDescriptions({ sql, log, embeddings: other })).toBe(2);
+      expect(await embedSourceDescriptions({ sql, log, embeddings: other })).toBe(0);
+      const rows = await sql<{ model: string; dim: number }[]>`SELECT embedding_model AS model, embedding_dim AS dim FROM source_description_embeddings WHERE source_id = ANY(${[src.services, src.offices]})`;
+      expect(rows).toEqual([{ model: "topics-5b", dim: 5 }, { model: "topics-5b", dim: 5 }]);
     });
   });
 });

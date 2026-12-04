@@ -269,6 +269,53 @@ export async function embedStaleChunks(deps: Pick<IngestDeps, "sql" | "log" | "e
   return done;
 }
 
+/**
+ * Embeds the source descriptions that have no vector for their current text from the current model:
+ * just written, or the model changed. Search compares them with questions (retrieve.ts). `only`
+ * limits it to one source (when it is saved). A failure is logged; the next backfill tries again.
+ */
+export async function embedSourceDescriptions(
+  deps: Pick<IngestDeps, "sql" | "log" | "embeddings">,
+  only?: { tenantId: string; sourceId: string },
+  max = 2000,
+): Promise<number> {
+  const { sql, embeddings } = deps;
+  if (!embeddings) return 0;
+  const batch = 32;
+  let done = 0;
+  while (done < max) {
+    const rows = await sql<{ id: string; description: string }[]>`
+      SELECT s.id, s.description FROM knowledge_sources s LEFT JOIN source_description_embeddings e ON e.source_id = s.id
+      WHERE s.description IS NOT NULL ${only ? sql`AND s.tenant_id = ${only.tenantId} AND s.id = ${only.sourceId}` : sql``}
+        AND (e.source_id IS NULL OR e.description IS DISTINCT FROM s.description OR e.embedding_model IS DISTINCT FROM ${embeddings.model})
+      ORDER BY s.id LIMIT ${Math.min(batch, max - done)}`;
+    if (!rows.length) break;
+    let vectors: number[][];
+    try {
+      vectors = await embeddings.embed(rows.map((r) => r.description), AbortSignal.timeout(10_000));
+    } catch (err) {
+      deps.log.warn({ err, embedded: done }, "source descriptions not embedded; search compares their words meanwhile");
+      break;
+    }
+    let stored = 0;
+    for (let i = 0; i < rows.length; i++) {
+      const vec = vectors[i];
+      if (!vec?.length) continue;
+      stored++;
+      // Stored only while the source still has this text (it may have been changed or deleted meanwhile).
+      await sql`
+        INSERT INTO source_description_embeddings (source_id, description, embedding, embedding_model, embedding_dim)
+        SELECT id, description, ${`[${vec.join(",")}]`}::vector, ${embeddings.model}, ${vec.length}
+        FROM knowledge_sources WHERE id = ${rows[i]!.id} AND description = ${rows[i]!.description}
+        ON CONFLICT (source_id) DO UPDATE SET description = EXCLUDED.description, embedding = EXCLUDED.embedding,
+          embedding_model = EXCLUDED.embedding_model, embedding_dim = EXCLUDED.embedding_dim, updated_at = now()`;
+    }
+    done += rows.length;
+    if (only || !stored || rows.length < batch) break;
+  }
+  return done;
+}
+
 /** A linked page that is gone (404, 410) or private (401, 403) is not part of the public site. */
 const SKIPPABLE_STATUS = new Set([401, 403, 404, 410]);
 

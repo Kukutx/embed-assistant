@@ -456,6 +456,38 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
     await admin("DELETE", `/sources/${src.id}`, undefined, 204);
   });
 
+  it("stores a source's description, embeds it when saved and drops the vector of an old one", async () => {
+    const seen: string[] = [];
+    const fake = { id: "fake", model: "description-model", embed: async (texts: string[]) => (seen.push(...texts), texts.map(() => [1, 0, 0])) };
+    const ingest = s.ingest as { embeddings: unknown };
+    ingest.embeddings = fake;
+    try {
+      const vectors = async (id: string) => sql<{ description: string; model: string }[]>`SELECT description, embedding_model AS model FROM source_description_embeddings WHERE source_id = ${id}`;
+      const src = await admin("POST", "/sources", { name: "Desks", type: "manual", description: "  Opening hours and contacts of every desk. " }, 201);
+      expect(src.description).toBe("Opening hours and contacts of every desk.");
+      expect(await vectors(src.id)).toEqual([{ description: "Opening hours and contacts of every desk.", model: "description-model" }]);
+      // Left out: unchanged, and not embedded again.
+      const renamed = await admin("PATCH", `/sources/${src.id}`, { name: "Desks and offices" }, 200);
+      expect(renamed.description).toBe("Opening hours and contacts of every desk.");
+      expect(seen).toHaveLength(1);
+      await admin("PATCH", `/sources/${src.id}`, { description: "Desks: hours, addresses and phone numbers." }, 200);
+      expect((await admin("GET", `/sources/${src.id}`)).description).toBe("Desks: hours, addresses and phone numbers.");
+      expect(await vectors(src.id)).toEqual([{ description: "Desks: hours, addresses and phone numbers.", model: "description-model" }]);
+      // Empty or null removes it, and its vector.
+      expect((await admin("PATCH", `/sources/${src.id}`, { description: "" }, 200)).description).toBeNull();
+      expect(await vectors(src.id)).toEqual([]);
+      await admin("PATCH", `/sources/${src.id}`, { description: "x".repeat(501) }, 400);
+      expect((await admin("GET", "/sources")).find((x: { id: string }) => x.id === src.id).description).toBeNull();
+      // Without an embeddings model (or with one that fails) the description is saved all the same.
+      ingest.embeddings = { ...fake, embed: async () => Promise.reject(new Error("model down")) };
+      expect((await admin("PATCH", `/sources/${src.id}`, { description: "Desks." }, 200)).description).toBe("Desks.");
+      expect(await vectors(src.id)).toEqual([]);
+      await admin("DELETE", `/sources/${src.id}`, undefined, 204);
+    } finally {
+      ingest.embeddings = null;
+    }
+  });
+
   it("re-tags passages when access changes", async () => {
     const [src] = (await admin("GET", "/sources")).filter((x: { name: string }) => x.name === "Policies");
     await admin("PATCH", `/sources/${src.id}`, { access: ["staff"], name: "Policies (internal)" }, 200);

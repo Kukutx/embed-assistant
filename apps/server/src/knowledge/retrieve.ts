@@ -167,6 +167,103 @@ function newestDocuments(sql: Sql, log: Logger, p: RetrieveParams, sourceIds: st
   });
 }
 
+/** A source searched for the question, with the description its admin wrote. */
+export interface DescribedSource {
+  id: string;
+  description: string;
+  /** Cosine similarity of the question to the description; null without a vector from the search's embeddings model. */
+  similarity: number | null;
+}
+
+/** At most this many passages of the source a question is about move up (fewer when fewer passages are asked for). */
+const TOPIC_LIFT = 2;
+/** That source counts only when one of its passages is among this many best matches of the search. */
+const TOPIC_WINDOW = 10;
+
+/**
+ * Described sources with a passage among the first TOPIC_WINDOW matches of a search, ranked there
+ * above every passage of the sources without a description: descriptions tell described sources
+ * apart, and do not take a question away from a source without one that the search ranks higher.
+ */
+export function leadingSources(list: Pick<Candidate, "id" | "source_id">[], described: Set<string>, found: (c: Pick<Candidate, "id">) => boolean): Set<string> {
+  const out = new Set<string>();
+  for (const c of list.filter(found).slice(0, TOPIC_WINDOW)) {
+    if (!described.has(c.source_id)) break;
+    out.add(c.source_id);
+  }
+  return out;
+}
+
+/** The searched sources that have a description, with their similarity to the question's vector when there is one. */
+export async function describedSources(sql: Sql, log: Logger, p: RetrieveParams, queryVector: Promise<number[] | null>, model: string | null): Promise<DescribedSource[]> {
+  // Descriptions are compared with each other: one source has nothing to be told apart from.
+  if (p.sourceIds.length < 2) return [];
+  try {
+    const vec = await queryVector.catch(() => null);
+    if (!vec || !model) {
+      return await sql<DescribedSource[]>`
+        SELECT id, description, NULL::float8 AS similarity FROM knowledge_sources
+        WHERE tenant_id = ${p.tenantId} AND id = ANY(${p.sourceIds}) AND description IS NOT NULL`;
+    }
+    // Inlined like the vector search's dimension; compared only with a vector of this model and
+    // dimension, embedded from the current text.
+    const dim = sql.unsafe(String(vec.length));
+    const literal = `[${vec.join(",")}]`;
+    return await sql<DescribedSource[]>`
+      SELECT s.id, s.description,
+        CASE WHEN e.embedding_model = ${model} AND e.embedding_dim = ${vec.length} AND e.description = s.description
+          THEN 1 - (e.embedding::vector(${dim}) <=> ${literal}::vector(${dim})) END AS similarity
+      FROM knowledge_sources s LEFT JOIN source_description_embeddings e ON e.source_id = s.id
+      WHERE s.tenant_id = ${p.tenantId} AND s.id = ANY(${p.sourceIds}) AND s.description IS NOT NULL`;
+  } catch (err) {
+    log.warn({ err: (err as Error).message }, "source descriptions could not be read; searching without them");
+    return [];
+  }
+}
+
+/**
+ * The sources a question is about, by their descriptions: the ones closest to the question (all of
+ * them on a tie). Close by the embeddings when every description has a vector from the search's
+ * model; otherwise by the share of the question's words found in the description, which must be at
+ * least MIN_KEYWORD_COVERAGE, as for a keyword hit. Descriptions are compared with each other, so
+ * none counts until at least two sources have one.
+ */
+export function topicSources(described: DescribedSource[], tokens: string[]): string[] {
+  if (described.length < 2) return [];
+  let scored: [string, number][];
+  if (described.every((d) => d.similarity !== null)) {
+    scored = described.map((d) => [d.id, Number(d.similarity)]);
+  } else {
+    const question = new Set(tokens);
+    if (!question.size) return [];
+    scored = described
+      .map((d): [string, number] => {
+        const words = new Set(searchTokens(d.description));
+        let hit = 0;
+        for (const t of question) if (termMatches(t, words)) hit++;
+        return [d.id, hit / question.size];
+      })
+      .filter(([, share]) => share >= MIN_KEYWORD_COVERAGE);
+  }
+  if (!scored.length) return [];
+  const top = Math.max(...scored.map(([, x]) => x));
+  return scored.filter(([, x]) => x === top).map(([id]) => id);
+}
+
+/**
+ * Moves up the best passages of the sources a question is about, as one more search ranking them
+ * first would: the first `max` of them (in fused order) gain 1/(RRF_K + 1), 1/(RRF_K + 2)… It reorders
+ * what the searches found and never brings in a passage of its own; any other passage drops at most
+ * `max` places, so with `max` below the number of passages returned the best match stays among them.
+ */
+export function liftTopic<T extends { c: Pick<Candidate, "id" | "source_id">; score: number }>(fused: T[], topic: string[], max: number): T[] {
+  if (!topic.length || max < 1) return fused;
+  const theirs = fused.filter((x) => topic.includes(x.c.source_id));
+  const lift = new Map(theirs.slice(0, max).map((x, i) => [x.c.id, 1 / (RRF_K + i + 1)]));
+  // A stable sort: on a tie, the passage ranked first before keeps its place.
+  return fused.map((x) => (lift.has(x.c.id) ? { ...x, score: x.score + lift.get(x.c.id)! } : x)).sort((a, b) => b.score - a.score);
+}
+
 /**
  * Hybrid retrieval: full-text (always) + vector similarity (when an embedding
  * model is configured), fused with Reciprocal Rank Fusion, then reordered by a
@@ -196,10 +293,15 @@ export async function retrieve(
         LIMIT ${PER_SOURCE_LIMIT}`
     : Promise.resolve([]);
 
+  // The question's vector serves the vector search and the comparison with the sources' descriptions.
+  const queryVector: Promise<number[] | null> = embeddings
+    ? embeddings.embed([p.modelQuery ?? p.query], AbortSignal.timeout(10_000)).then((v) => (v[0]?.length ? v[0] : null))
+    : Promise.resolve(null);
+  const describedP = describedSources(sql, log, p, queryVector, embeddings?.model ?? null);
   const vectorP: Promise<Candidate[]> = (async () => {
     if (!embeddings) return [];
     try {
-      const [vec] = await embeddings.embed([p.modelQuery ?? p.query], AbortSignal.timeout(10_000));
+      const vec = await queryVector;
       if (!vec?.length) return [];
       const support = await vectorSupport(sql, log);
       if (!support.version) return [];
@@ -234,7 +336,7 @@ export async function retrieve(
     }
   })();
 
-  const [keyword, vector] = await Promise.all([keywordP, vectorP]);
+  const [keyword, vector, described] = await Promise.all([keywordP, vectorP, describedP]);
 
   const queryTokenSet = new Set(tokens);
   const scores = new Map<string, { c: Candidate; score: number }>();
@@ -256,7 +358,12 @@ export async function retrieve(
     return hit / queryTokenSet.size >= MIN_KEYWORD_COVERAGE;
   });
 
-  const fused = [...scores.values()].sort((a, b) => b.score - a.score);
+  // The source the question is about, by the descriptions admins wrote, gets its best passages moved up (which
+  // also weighs in on the source of the newest documents below). Its passages must lead the vector search when
+  // there is one: keyword matches on common words favour the largest sources.
+  const leading = leadingSources(vector.length ? vector : keyword, new Set(described.map((d) => d.id)), (c) => scores.has(c.id));
+  const topic = topicSources(described, tokens).filter((id) => leading.has(id));
+  const fused = liftTopic([...scores.values()].sort((a, b) => b.score - a.score), topic, Math.min(TOPIC_LIFT, limit - 1));
   let ranked = fused.map((x) => x.c);
   // "The latest news": neither search knows which items are newest, so the newest published ones of
   // the sources the question is about join in (read while the reranker runs).

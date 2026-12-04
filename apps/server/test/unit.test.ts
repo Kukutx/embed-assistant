@@ -14,7 +14,7 @@ import { answerLanguage, detectLanguage, languageOf, messages, statedLanguage } 
 import { ExtractiveChat } from "../src/models/extractive.js";
 import { ModelRegistry } from "../src/models/registry.js";
 import { ModelError, type ChatChunk, type ChatModel, type ChatRequest } from "../src/models/types.js";
-import { coversPassage, parallelSections } from "../src/knowledge/retrieve.js";
+import { coversPassage, leadingSources, liftTopic, parallelSections, topicSources } from "../src/knowledge/retrieve.js";
 import { knowledgeSearch } from "../src/runs/answer.js";
 import { buildSystemPrompt, buildUserTurn, extractCitations, filesCharBudget, trimHistory, withAnswerLanguage, withoutCitationMarks } from "../src/runs/prompt.js";
 import { handoffResult, handoffToolDef } from "../src/runs/tools.js";
@@ -473,6 +473,51 @@ describe("follow-up knowledge searches", () => {
     expect(parallelSections({ title: "Home", heading: "News › Opening hours", content: hours }, { title: "Opening hours", heading: "Opening hours", content: hours })).toBe(false);
     expect(parallelSections({ ...billing, heading: null }, { ...returns, heading: null })).toBe(false);
     expect(coversPassage({ ...billing, heading: null }, { ...returns, heading: null })).toBe(true);
+  });
+});
+
+describe("source descriptions", () => {
+  const c = (id: string, source_id: string) => ({ c: { id, source_id }, score: 0 });
+  /** Fused scores as RRF gives them for one list: 1/61, 1/62… */
+  const fused = (ids: [string, string][]) => ids.map(([id, source], i) => ({ ...c(id, source), score: 1 / (61 + i) }));
+
+  it("finds the source a question is about by the closest description, once two sources have one", () => {
+    const d = (id: string, description: string, similarity: number | null = null) => ({ id, description, similarity });
+    expect(topicSources([d("offices", "Offices", 0.8), d("services", "Services", 0.5)], [])).toEqual(["offices"]);
+    expect(topicSources([d("offices", "Offices", 0.8)], [])).toEqual([]);
+    expect(topicSources([d("a", "A", 0.6), d("b", "B", 0.6), d("c", "C", 0.2)], [])).toEqual(["a", "b"]);
+    // Without a vector for each of them: by the share of the question's words, at least a third.
+    const words = [d("offices", "Offices: opening hours, addresses and phone numbers", 0.9), d("services", "Online services: certificates and payments")];
+    expect(topicSources(words, ["opening", "hours", "tax"])).toEqual(["offices"]);
+    expect(topicSources(words, ["phone", "tax", "refund", "permit"])).toEqual([]);
+    expect(topicSources(words, [])).toEqual([]);
+  });
+
+  it("counts a described source only while its passages lead those of sources without one", () => {
+    const list = [{ id: "1", source_id: "a" }, { id: "2", source_id: "b" }, { id: "3", source_id: "c" }, { id: "4", source_id: "a" }];
+    const all = () => true;
+    expect([...leadingSources(list, new Set(["a", "b"]), all)]).toEqual(["a", "b"]);
+    expect([...leadingSources(list, new Set(["b", "c"]), all)]).toEqual([]);
+    // Passages the fused list left out do not count.
+    expect([...leadingSources(list, new Set(["b", "c"]), (x) => x.id !== "1")]).toEqual(["b", "c"]);
+    // Only the first ten found count.
+    const long = [...Array.from({ length: 10 }, (_, i) => ({ id: `x${i}`, source_id: "a" })), { id: "y", source_id: "b" }];
+    expect([...leadingSources(long, new Set(["a", "b"]), all)]).toEqual(["a"]);
+  });
+
+  it("moves up a source's best passages as one more ranked list would, and nothing else", () => {
+    const list = fused([["s1", "services"], ["s2", "services"], ["s3", "services"], ["o1", "offices"], ["o2", "offices"], ["o3", "offices"]]);
+    const lifted = liftTopic(list, ["offices"], 2);
+    expect(lifted.map((x) => x.c.id)).toEqual(["o1", "o2", "s1", "s2", "s3", "o3"]);
+    expect(lifted.find((x) => x.c.id === "o1")!.score).toBeCloseTo(1 / 64 + 1 / 61);
+    expect(lifted.find((x) => x.c.id === "o2")!.score).toBeCloseTo(1 / 65 + 1 / 62);
+    // The same passages; any other one drops at most two places.
+    expect(lifted.map((x) => x.c.id).sort()).toEqual(list.map((x) => x.c.id).sort());
+    for (const [i, x] of list.entries()) expect(lifted.indexOf(lifted.find((y) => y.c.id === x.c.id)!)).toBeLessThanOrEqual(i + 2);
+    // No topic, or no room: as it was.
+    expect(liftTopic(list, [], 2)).toEqual(list);
+    expect(liftTopic(list, ["offices"], 0)).toEqual(list);
+    expect(liftTopic(list, ["news"], 2).map((x) => x.c.id)).toEqual(list.map((x) => x.c.id));
   });
 });
 

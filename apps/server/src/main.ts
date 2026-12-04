@@ -2,7 +2,7 @@ import { serve } from "@hono/node-server";
 import { loadConfig } from "./config.js";
 import { migrate } from "./db/migrate.js";
 import { createApp } from "./http/app.js";
-import { embedStaleChunks, ingestSource, scheduleDueSyncs } from "./knowledge/ingest.js";
+import { embedSourceDescriptions, embedStaleChunks, ingestSource, scheduleDueSyncs } from "./knowledge/ingest.js";
 import { JobWorker } from "./knowledge/jobs.js";
 import { metrics } from "./lib/metrics.js";
 import { compactRunEvents, purgeExpired } from "./lib/retention.js";
@@ -51,13 +51,16 @@ worker?.start();
 const maintenance = (task: string, ms: number, fn: () => Promise<unknown>) =>
   setInterval(() => void withMaintenanceLock(sql, task, fn).catch((err) => log.warn({ err, task }, "maintenance task failed")), ms);
 
-/** Documents stored before embeddings were turned on (or with another model) get vectors in the background. */
+/**
+ * Documents and source descriptions stored before embeddings were turned on (or with another model)
+ * get vectors in the background.
+ */
 let backfilling = false;
 const backfill = () => {
   if (!worker || backfilling) return;
   backfilling = true;
   // One instance at a time: every worker would otherwise read and embed the same chunks.
-  void withMaintenanceLock(sql, "embedding-backfill", () => embedStaleChunks(s.ingest))
+  void withMaintenanceLock(sql, "embedding-backfill", () => embedSourceDescriptions(s.ingest).then(() => embedStaleChunks(s.ingest)))
     .catch((err) => log.warn({ err }, "embedding backfill failed"))
     .finally(() => (backfilling = false));
 };

@@ -164,6 +164,31 @@ test("creates a knowledge source and finds it in the list", async ({ page }) => 
   await expect(page.locator("main")).toContainText(name);
 });
 
+test("saves a source's description, shows it again when editing, and removes it", async ({ page }) => {
+  await signIn(page);
+  await openPage(page, "knowledge");
+  const name = `Offices ${Date.now()}`;
+  const description = "Offices: opening hours, addresses and phone numbers.";
+  const edit = async () => {
+    await page.locator("tr", { hasText: name }).getByRole("button", { name: "Edit" }).click();
+    return page.locator("dialog[open]");
+  };
+  await page.getByRole("button", { name: "Add knowledge" }).click();
+  const dialog = page.locator("dialog[open]");
+  await dialog.getByLabel("Name").fill(name);
+  await dialog.getByLabel("Type").selectOption("manual");
+  await dialog.getByLabel("Description").fill(description);
+  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
+  let form = await edit();
+  await expect(form.getByLabel("Description")).toHaveValue(description);
+  await form.getByLabel("Description").fill("");
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
+  form = await edit();
+  await expect(form.getByLabel("Description")).toHaveValue("");
+});
+
 test("saves an API source's date order and shows it again when editing", async ({ page }) => {
   await signIn(page);
   await openPage(page, "knowledge");
