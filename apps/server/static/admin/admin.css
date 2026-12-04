@@ -172,14 +172,14 @@ td.row .btn{padding:4px 10px;font-size:13px}
 /* The actions of a row stay in view when a wide table scrolls sideways. */
 td.row:last-child{position:sticky;right:0;background:var(--panel)}
 tbody tr:hover td.row:last-child{background:color-mix(in srgb,var(--hover) 60%,var(--panel))}
-/* Addresses (address() in lib/ui.js): whole, or in a narrow card (below) the copy that breaks after their punctuation. */
-.addr>:last-child{display:none}
+/* Addresses (address() in lib/ui.js) break after their punctuation only in a narrow card (below); elsewhere they wrap as before. */
+.addr wbr{display:none}
 /* A narrow card (a narrow window, or the menu beside it; phones have their own layout below): cells and column names are tighter,
    row actions and column names wrap, addresses break after their punctuation, the other columns keep whole words and the main
    column at least 9rem. A table still too wide scrolls under its actions, shaded at their edge while something is hidden there. */
 @media (min-width:601px){
   @container (max-width:64rem){
-    .addr>:first-child{display:none}.addr>:last-child{display:inline}
+    .addr wbr{display:inline}
     table:has(td.row) :is(th,td){padding-inline:6px}
     table:has(td.row) th{letter-spacing:0}
     th{white-space:normal;word-break:keep-all}
