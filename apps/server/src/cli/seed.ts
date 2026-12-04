@@ -7,6 +7,11 @@
  *   node dist/cli/seed.js                 # only when the database has no tenant yet
  *   node dist/cli/seed.js --new-admin-key # issue another admin key for the first tenant
  *   node dist/cli/seed.js --demo-gallery  # also add the multi-industry demo sites (safe to repeat)
+ *
+ * The first assistant's texts: --assistant-name, --greeting, --suggestions ("a|b|c"), --disclaimer
+ * ("" for none), or SEED_ASSISTANT_NAME, SEED_GREETING, SEED_SUGGESTIONS, SEED_DISCLAIMER; defaults
+ * in seedSetup.ts. The demo widget allows PUBLIC_BASE_URL's own site, and local development servers
+ * only when PUBLIC_BASE_URL is this computer.
  */
 import { AssistantInput, DEFAULT_HANDOFF_MESSAGE } from "@embed-assistant/protocol";
 import { generateAdminKey } from "../auth/adminKey.js";
@@ -22,20 +27,50 @@ import { loadModelsFile, ModelRegistry } from "../models/registry.js";
 import { installDemoGallery } from "../templates/gallery.js";
 import { commandName } from "./command.js";
 import { DEMO_DOCS } from "./demoDocs.js";
+import { demoOrigins, readSeedOptions, SeedUsageError, type SeedTexts } from "./seedSetup.js";
+
+/** This tool as it was started, for its hints. */
+const seed = commandName("seed");
+const opts = (() => {
+  try {
+    return readSeedOptions(process.argv.slice(2), process.env);
+  } catch (err) {
+    if (!(err instanceof SeedUsageError)) throw err;
+    console.error(`${err.message}\nOptions:--new-admin-key, --demo-gallery, --assistant-name, --greeting, --suggestions "a|b|c", --disclaimer.`);
+    process.exit(2);
+  }
+})();
+/** The first assistant, with the texts asked for. */
+const assistantInput = (t: SeedTexts, sourceIds: string[]) => ({
+  name: t.assistantName,
+  instructions: "",
+  modelAlias: "standard",
+  greeting: t.greeting,
+  suggestions: t.suggestions,
+  placeholder: null,
+  disclaimer: t.disclaimer,
+  sourceIds,
+  groundedOnly: true,
+  handoff: { enabled: true, message: DEFAULT_HANDOFF_MESSAGE, url: null, label: null },
+});
+// Texts that do not fit stop here, before anything is written.
+const checked = AssistantInput.safeParse(assistantInput(opts.texts, []));
+if (!checked.success) {
+  console.error(`The assistant's texts do not fit: ${checked.error.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("; ")}`);
+  process.exit(2);
+}
 
 const cfg = loadConfig();
 const sql = createSql(cfg.DATABASE_URL, 2);
 const log = createLogger("warn");
-const gallery = process.argv.includes("--demo-gallery");
-const devOrigins = ["http://localhost:3000", "http://localhost:5173", "http://localhost:8080"];
-/** This tool as it was started, for its hints. */
-const seed = commandName("seed");
+const gallery = opts.demoGallery;
+const allowedOrigins = demoOrigins(cfg.PUBLIC_BASE_URL);
 
 try {
   await prepareDatabase(sql, cfg.DATABASE_URL, console.warn).catch(exitOnDatabaseProblem);
   const existing = await sql<{ id: string; name: string }[]>`SELECT id, name FROM tenants ORDER BY created_at LIMIT 1`;
 
-  if (process.argv.includes("--new-admin-key")) {
+  if (opts.newAdminKey) {
     const tenant = existing[0];
     if (tenant) {
       const k = generateAdminKey();
@@ -58,19 +93,7 @@ try {
     for (const d of DEMO_DOCS) await upsertDocument(deps, source, { externalId: d.slug, title: d.title, url: null, content: d.content });
     await setSourceStatus(sql, tenantId, source.id, "succeeded");
 
-    const assistant = await createAssistant(sql, tenantId, AssistantInput.parse({
-      name: "Assistant",
-      instructions: "",
-      modelAlias: "standard",
-      greeting: "Hi! Ask me anything about this product.",
-      suggestions: ["How do I embed the assistant?", "How do signed-in users work?", "Which AI models are supported?"],
-      placeholder: null,
-      disclaimer: "AI answers can be wrong. Check important information.",
-      sourceIds: [source.id],
-      groundedOnly: true,
-      handoff: { enabled: true, message: DEFAULT_HANDOFF_MESSAGE, url: null, label: null },
-    }));
-    const origin = new URL(cfg.PUBLIC_BASE_URL).origin;
+    const assistant = await createAssistant(sql, tenantId, AssistantInput.parse(assistantInput(opts.texts, [source.id])));
     const secret = `ea_whs_${randomToken(32)}`;
     const widget = await createWidget(
       sql,
@@ -78,7 +101,7 @@ try {
       {
         assistantId: assistant.id,
         name: "Demo widget",
-        allowedOrigins: [...new Set([origin, ...devOrigins])],
+        allowedOrigins,
         theme: { preset: "default", accentColor: "#2563eb", mode: "auto", position: "bottom-right", radius: 16, icon: "chat", iconUrl: null, launcherLabel: null, teaser: null, teaserDelay: 8, notice: null, noticeUrl: null, links: [] },
         defaultLocale: null,
         features: { feedback: true, sources: true, history: true, voice: false, attachments: false, helpCenter: false },
@@ -108,13 +131,12 @@ embed-assistant is ready.
 `);
   }
 
-  if (gallery && !process.argv.includes("--new-admin-key")) {
+  if (gallery && !opts.newAdminKey) {
     const [tenant] = await sql<{ id: string }[]>`SELECT id FROM tenants ORDER BY created_at LIMIT 1`;
     const models = new ModelRegistry(loadModelsFile(cfg));
     const deps = { sql, log, embeddings: models.embeddings, allowPrivate: cfg.INGEST_ALLOW_PRIVATE_NETWORKS };
-    const origin = new URL(cfg.PUBLIC_BASE_URL).origin;
     const sites = await installDemoGallery(deps, tenant!.id, {
-      allowedOrigins: [...new Set([origin, ...devOrigins])],
+      allowedOrigins,
       secretKey: cfg.SECRET_KEY,
       dailyTokenBudget: 300_000,
     });
