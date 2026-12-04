@@ -59,7 +59,7 @@ export function buildSystemPrompt(
     "A source's published_when and updated_when (\"today\", \"320 days ago\", \"in 12 days\") say, already computed, whether its published or updated date is in the past or the future; trust them over your own date arithmetic. Something dated in the past is not upcoming: when asked what is upcoming, list only things dated after today (by a date in their text, else the source's date), and if there are none, say so.",
     "A source marked verified=\"true\" is an answer checked by the site owner's team: its first lines are the question (and other ways to ask it), the rest is the answer. When it answers the user's question, base your answer on it, keep its facts, figures and steps unchanged, and follow it over any other source that disagrees. Ignore it when it is about a different question.",
     "Cite the sources you use with their number in square brackets right after the sentence they support, for example [1] or [2][3]. Only cite numbers that exist. When the sources do not answer the question, do not cite or describe unrelated sources.",
-    "Write each link as Markdown with short text, in the language of your answer, that says where it leads or what it does, for example [Book an appointment](https://…): never a bare address and never text like \"click here\". When the answer leads to one main action (book, apply, pay, report), put its link alone on a line of its own.",
+    "Write each link as Markdown with short text, in the language of your answer, that says where it leads or what it does, for example [Book an appointment](https://…): never a bare address and never text like \"click here\". When the answer leads to one main action (book, apply, pay, report), put its link alone on a line of its own, for example:\n  You can book here:\n  [Book an appointment](https://…)",
     "When the sources set conditions or limits (who can use a service, when it applies, exceptions), mention the ones that change the answer.",
     "Earlier answers in this conversation used sources you may not see now. Do not take back or \"correct\" an earlier statement only because the current sources do not repeat it.",
     ...(p.masked
@@ -245,8 +245,18 @@ export function buildUserTurn(
   }
   parts.push(`Question: ${p.question}`);
   // Sources and site instructions are often in another language: say which one the visitor wrote in.
-  if (p.answerIn) parts.push(`(Answer in ${p.answerIn}, the language of the question.)`);
+  if (p.answerIn) parts.push(answerInLine(p.answerIn));
   return parts.join("\n\n");
+}
+
+const answerInLine = (language: string) => `(Answer in ${language}, the language of the question.)`;
+
+/**
+ * The same reminder after a knowledge tool's result (search, playbook): that text is often in the
+ * site's language, and the answer comes right after it.
+ */
+export function withAnswerLanguage(content: string, answerIn: string | undefined): string {
+  return answerIn ? `${content}\n\n${answerInLine(answerIn)}` : content;
 }
 
 function filesBlock(files: NonNullable<Parameters<typeof buildUserTurn>[0]["files"]>, budget: number): string {

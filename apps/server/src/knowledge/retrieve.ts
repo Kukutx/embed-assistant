@@ -21,6 +21,7 @@ export interface RetrieveParams {
 interface Candidate {
   id: string;
   document_id: string;
+  source_id: string;
   title: string;
   url: string | null;
   heading: string | null;
@@ -127,6 +128,45 @@ export function recencyIntent(query: string): boolean {
   return RECENCY_RE.test(query.normalize("NFC").toLowerCase());
 }
 
+/** How many of the best matches show which sources a question about "the latest" is about. */
+const RECENCY_SIGNAL = 8;
+
+/**
+ * The sources a question about "the latest" is about, so the newest items of other sources (services,
+ * events) do not crowd out the ones asked about. Of the best RECENCY_SIGNAL matched documents with a
+ * publication date before `before`, the source with the highest summed score (all of them on a tie).
+ * Null without such matches: then every source counts.
+ */
+export function recencySources(fused: { c: Pick<Candidate, "document_id" | "source_id" | "published_at">; score: number }[], before: string): string[] | null {
+  const weight = new Map<string, number>();
+  const seen = new Set<string>();
+  for (const { c, score } of fused) {
+    if (seen.size >= RECENCY_SIGNAL) break;
+    if (!c.published_at || c.published_at >= before || seen.has(c.document_id)) continue;
+    seen.add(c.document_id);
+    weight.set(c.source_id, (weight.get(c.source_id) ?? 0) + score);
+  }
+  if (!weight.size) return null;
+  const top = Math.max(...weight.values());
+  return [...weight].filter(([, w]) => w === top).map(([source]) => source);
+}
+
+/** The newest documents of these sources dated before `before` that the caller may read, one passage each. */
+function newestDocuments(sql: Sql, log: Logger, p: RetrieveParams, sourceIds: string[], before: string): Promise<Candidate[]> {
+  return sql<Candidate[]>`
+    SELECT c.id, d.id AS document_id, d.source_id, d.title, d.url, c.heading, c.content, d.published_at, d.modified_at, EXISTS (SELECT 1 FROM verified_answers va WHERE va.document_id = d.id) AS verified
+    FROM documents d
+    CROSS JOIN LATERAL (
+      SELECT c.id, c.heading, c.content FROM chunks c WHERE c.document_id = d.id AND c.access && ${p.access} ORDER BY c.ord LIMIT 1) c
+    WHERE d.tenant_id = ${p.tenantId} AND d.source_id = ANY(${sourceIds})
+      AND d.published_at IS NOT NULL AND d.published_at < ${before}
+    ORDER BY d.published_at DESC
+    LIMIT ${RECENT_DOCUMENTS}`.catch((err: unknown) => {
+    log.warn({ err: (err as Error).message }, "recent documents search failed");
+    return [] as Candidate[];
+  });
+}
+
 /**
  * Hybrid retrieval: full-text (always) + vector similarity (when an embedding
  * model is configured), fused with Reciprocal Rank Fusion, then reordered by a
@@ -148,7 +188,7 @@ export async function retrieve(
 
   const keywordP: Promise<Candidate[]> = tsq
     ? sql<Candidate[]>`
-        SELECT c.id, c.document_id, d.title, d.url, c.heading, c.content, d.published_at, d.modified_at, EXISTS (SELECT 1 FROM verified_answers va WHERE va.document_id = d.id) AS verified
+        SELECT c.id, c.document_id, c.source_id, d.title, d.url, c.heading, c.content, d.published_at, d.modified_at, EXISTS (SELECT 1 FROM verified_answers va WHERE va.document_id = d.id) AS verified
         FROM chunks c JOIN documents d ON d.id = c.document_id, to_tsquery('simple', ${tsq}) q
         WHERE c.tenant_id = ${p.tenantId} AND c.source_id = ANY(${p.sourceIds})
           AND c.access && ${p.access} AND c.tsv @@ q
@@ -174,7 +214,7 @@ export async function retrieve(
         // relaxed_order may return rows slightly out of order: sort the materialized result again.
         return tx<Candidate[]>`
           WITH nearest AS MATERIALIZED (
-            SELECT c.id, c.document_id, d.title, d.url, c.heading, c.content, d.published_at, d.modified_at,
+            SELECT c.id, c.document_id, c.source_id, d.title, d.url, c.heading, c.content, d.published_at, d.modified_at,
               EXISTS (SELECT 1 FROM verified_answers va WHERE va.document_id = d.id) AS verified,
               c.embedding::vector(${dim}) <=> ${literal}::vector(${dim}) AS distance
             FROM chunks c JOIN documents d ON d.id = c.document_id
@@ -184,7 +224,7 @@ export async function retrieve(
               AND (${minSimilarity}::float8 = 0 OR (c.embedding::vector(${dim}) <=> ${literal}::vector(${dim})) <= 1 - ${minSimilarity}::float8)
             ORDER BY c.embedding::vector(${dim}) <=> ${literal}::vector(${dim})
             LIMIT ${PER_SOURCE_LIMIT})
-          SELECT id, document_id, title, url, heading, content, published_at, modified_at, verified FROM nearest ORDER BY distance`;
+          SELECT id, document_id, source_id, title, url, heading, content, published_at, modified_at, verified FROM nearest ORDER BY distance`;
       })) as Candidate[];
     } catch (err) {
       log.warn({ err: (err as Error).message }, "vector search failed; using keyword results only");
@@ -194,23 +234,7 @@ export async function retrieve(
     }
   })();
 
-  // "The latest news": neither search knows which items are newest, so the newest published ones join in.
-  const recentP: Promise<Candidate[]> = recencyIntent(p.query)
-    ? sql<Candidate[]>`
-        SELECT c.id, d.id AS document_id, d.title, d.url, c.heading, c.content, d.published_at, d.modified_at, EXISTS (SELECT 1 FROM verified_answers va WHERE va.document_id = d.id) AS verified
-        FROM documents d
-        CROSS JOIN LATERAL (
-          SELECT c.id, c.heading, c.content FROM chunks c WHERE c.document_id = d.id AND c.access && ${p.access} ORDER BY c.ord LIMIT 1) c
-        WHERE d.tenant_id = ${p.tenantId} AND d.source_id = ANY(${p.sourceIds})
-          AND d.published_at IS NOT NULL AND d.published_at < ${recentBefore()}
-        ORDER BY d.published_at DESC
-        LIMIT ${RECENT_DOCUMENTS}`.catch((err: unknown) => {
-        log.warn({ err: (err as Error).message }, "recent documents search failed");
-        return [] as Candidate[];
-      })
-    : Promise.resolve([]);
-
-  const [keyword, vector, recent] = await Promise.all([keywordP, vectorP, recentP]);
+  const [keyword, vector] = await Promise.all([keywordP, vectorP]);
 
   const queryTokenSet = new Set(tokens);
   const scores = new Map<string, { c: Candidate; score: number }>();
@@ -232,8 +256,14 @@ export async function retrieve(
     return hit / queryTokenSet.size >= MIN_KEYWORD_COVERAGE;
   });
 
-  let ranked = [...scores.values()].sort((a, b) => b.score - a.score).map((x) => x.c);
+  const fused = [...scores.values()].sort((a, b) => b.score - a.score);
+  let ranked = fused.map((x) => x.c);
+  // "The latest news": neither search knows which items are newest, so the newest published ones of
+  // the sources the question is about join in (read while the reranker runs).
+  const before = recentBefore();
+  const recentP = recencyIntent(p.query) ? newestDocuments(sql, log, p, recencySources(fused, before) ?? p.sourceIds, before) : Promise.resolve([]);
   if (reranker && ranked.length > 1) ranked = await rerankCandidates(reranker, log, p.modelQuery ?? p.query, ranked);
+  const recent = await recentP;
   // The newest documents take every other slot: matching the words, older items would crowd them out.
   if (recent.length) ranked = alternate(ranked, recent);
   // A verified answer can be longer than one chunk: its passages carry the whole question and answer,

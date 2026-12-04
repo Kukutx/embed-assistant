@@ -104,16 +104,27 @@ describe.skipIf(!DB)("retrieval (postgres)", () => {
     let tenantId: string;
     let news: string;
     let staff: string;
+    let services: string;
     const ids: Record<string, string> = {};
     const deps = () => ({ sql, log, embeddings: null, allowPrivate: true });
-    const titles = async (question: string) =>
-      (await retrieve(sql, { embeddings: null }, log, { tenantId, sourceIds: [news, staff], access: ["public"], query: question })).map((p) => p.title);
+    const titles = async (question: string, sourceIds = [news, staff]) =>
+      (await retrieve(sql, { embeddings: null }, log, { tenantId, sourceIds, access: ["public"], query: question })).map((p) => p.title);
+    /** Pages of another source, all newer than the news and about something else. */
+    const SERVICES: [string, string][] = [
+      ["Carta d'identità elettronica", "Per la carta d'identità elettronica serve un appuntamento all'anagrafe."],
+      ["Iscrizione all'asilo nido", "Le domande per l'asilo nido si presentano online entro marzo."],
+      ["Tassa sui rifiuti", "La tassa sui rifiuti si paga in due rate con il modello F24."],
+      ["Permesso di sosta per residenti", "Il permesso di sosta per residenti si chiede alla polizia locale."],
+      ["Contributo per l'affitto", "Il contributo per l'affitto aiuta le famiglie con reddito basso."],
+      ["Certificato di residenza", "Il certificato di residenza si scarica dal portale con SPID."],
+    ];
 
     beforeAll(async () => {
       tenantId = await createTenant(sql, "Comune");
       const src = (name: string, access: string[]) => createSource(sql, tenantId, { name, type: "manual", url: null, access, maxPages: 100 });
       news = (await src("Notizie", ["public"])).id;
       staff = (await src("Interno", ["staff"])).id;
+      services = (await src("Servizi", ["public"])).id;
       const put = async (source: { id: string; access: string[] }, key: string, title: string, published: string, content: string) => {
         ids[key] = (await upsertDocument(deps(), { id: source.id, tenant_id: tenantId, access: source.access }, { externalId: key, title, url: null, content, published })).id;
       };
@@ -124,6 +135,7 @@ describe.skipIf(!DB)("retrieval (postgres)", () => {
       await put(pub, "newest", "Avviso: chiusura uffici", "2026-01-15", "Il 16 gennaio gli uffici comunali sono chiusi per il santo patrono.");
       await put(pub, "event", "Festa di primavera", "2099-04-01", "La festa di primavera si terrà in piazza con musica e stand.");
       await put({ id: staff, access: ["staff"] }, "internal", "Turni del personale", "2026-02-01", "I turni del personale di febbraio sono pubblicati nella intranet.");
+      for (const [i, [title, content]] of SERVICES.entries()) await put({ id: services, access: ["public"] }, `service-${i}`, title, `2026-0${i + 2}-01`, content);
     });
 
     it("adds the most recently published documents when the question asks for the latest", async () => {
@@ -133,6 +145,16 @@ describe.skipIf(!DB)("retrieval (postgres)", () => {
       expect(latest).not.toContain("Festa di primavera");
       expect(latest).not.toContain("Turni del personale");
       expect(await titles("What is the latest news?")).toContain("Avviso: chiusura uffici");
+    });
+
+    it("takes the newest documents from the sources the question is about", async () => {
+      // The news match the question, the newer services do not: the newest news come, not the services.
+      const latest = await titles("Quali sono le ultime notizie del Comune?", [news, services]);
+      expect(latest).toContain("Avviso: chiusura uffici");
+      expect(latest.filter((t) => SERVICES.some(([s]) => s === t))).toEqual([]);
+      expect(latest).not.toContain("Festa di primavera");
+      // Nothing dated matches (an English question on Italian pages): the newest of every source, as before.
+      expect(await titles("What is the latest news?", [news, services])).toContain("Certificato di residenza");
     });
 
     it("leaves other questions as they were", async () => {

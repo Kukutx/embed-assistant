@@ -259,6 +259,8 @@ describe("base answering rules", () => {
     const system = buildSystemPrompt(base);
     expect(system).toMatch(/link as Markdown with short text, in the language of your answer.*never a bare address and never text like "click here"/);
     expect(system).toMatch(/one main action.*alone on a line of its own/);
+    // A short example with the line break: the link on the line after the sentence, inside the same rule.
+    expect(system).toContain("for example:\n  You can book here:\n  [Book an appointment](https://…)\n- ");
   });
 
   it("gives the hand-off tool the same rule as the prompt: offer first unless a person was asked for", () => {

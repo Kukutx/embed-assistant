@@ -16,7 +16,8 @@ import { ModelRegistry } from "../src/models/registry.js";
 import { ModelError, type ChatChunk, type ChatModel, type ChatRequest } from "../src/models/types.js";
 import { coversPassage } from "../src/knowledge/retrieve.js";
 import { knowledgeSearch } from "../src/runs/answer.js";
-import { buildSystemPrompt, buildUserTurn, extractCitations, filesCharBudget, trimHistory } from "../src/runs/prompt.js";
+import { buildSystemPrompt, buildUserTurn, extractCitations, filesCharBudget, trimHistory, withAnswerLanguage } from "../src/runs/prompt.js";
+import { handoffResult, handoffToolDef } from "../src/runs/tools.js";
 
 describe("tokenize", () => {
   it("splits CJK into bigrams and latin into words", () => {
@@ -225,6 +226,26 @@ describe("prompt", () => {
       { role: "user", content: "a\n\nb" },
       { role: "assistant", content: "c" },
     ]);
+  });
+  it("tells the model after a handoff not to repeat the confirmation, and in which language to go on", () => {
+    const zh = "我看不懂意大利语，可以和工作人员说话吗？";
+    const language = statedLanguage(zh, "it");
+    expect(language).toBe("Chinese");
+    const r = handoffResult(messages("zh").handoff, "https://example.com/contatti", language);
+    expect(r).toContain(`"${messages("zh").handoff}", with a link to https://example.com/contatti`);
+    expect(r).toContain("The user already sees this confirmation in the chat");
+    expect(r).toContain("Do not repeat, paraphrase or translate it, and do not repeat the link.");
+    expect(r).toMatch(/If the user asked only for a person, write nothing more\. If they also asked something else, answer only that, in Chinese, the language of their question\.$/);
+    // Unknown language: no guess, the rule only.
+    const plain = handoffResult("We will call you.", null, undefined);
+    expect(plain).not.toContain("link");
+    expect(plain).toMatch(/answer only that, in the language of their question\.$/);
+    // The tool's own description no longer asks to tell the user again.
+    expect(handoffToolDef.description).not.toMatch(/tell the user/i);
+    expect(handoffToolDef.description).toContain("do not repeat or paraphrase it");
+    // Knowledge tool results (often in the site's language) end with the same reminder as the question.
+    expect(withAnswerLanguage("<sources>\nTesto\n</sources>", language)).toBe("<sources>\nTesto\n</sources>\n\n(Answer in Chinese, the language of the question.)");
+    expect(withAnswerLanguage("No matching passages found.", undefined)).toBe("No matching passages found.");
   });
 });
 

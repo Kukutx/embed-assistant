@@ -21,10 +21,11 @@ import { isImage, loadFileTexts, loadImages } from "../attachments/attachments.j
 import { listPlaybooks, openPlaybook, PLAYBOOK_TOOL, playbookToolDef } from "../playbooks/playbooks.js";
 import { requestHandoff } from "./handoff.js";
 import { asksForPerson } from "./personRequest.js";
-import { answerTimeZone, buildSystemPrompt, buildUserTurn, extractCitations, filesCharBudget, toCitation, trimHistory } from "./prompt.js";
+import { answerTimeZone, buildSystemPrompt, buildUserTurn, extractCitations, filesCharBudget, toCitation, trimHistory, withAnswerLanguage } from "./prompt.js";
 import {
   actionTool,
   clientTool,
+  handoffResult,
   handoffToolDef,
   HANDOFF_TOOL,
   maskedArgumentRefusal,
@@ -477,6 +478,8 @@ export class RunExecutor {
       );
       // Masked turn by turn, before an answer and a team reply that follow each other are merged.
       const history = trimHistory(visitor.history.map(({ role, content }) => ({ role, content })));
+      // The question's language for the model, when the question shows one (also repeated after tool results).
+      const answerIn = statedLanguage(visitor.question, job.context?.locale, job.locale);
       const aux = auxAlias(models, a.model_alias);
       const helpers = helperModels(models, a.model_alias, aux);
 
@@ -546,7 +549,7 @@ export class RunExecutor {
           await send("retrieval.completed", { sources: sources.map(toCitation) });
           await sql`UPDATE runs SET source_count = ${sources.length} WHERE id = ${job.runId}`;
         }
-        return found;
+        return withAnswerLanguage(found, answerIn);
       };
       let handedOff = false;
       const onHandoff = async (reason: string): Promise<string> => {
@@ -558,7 +561,7 @@ export class RunExecutor {
           handedOff = true;
           await send("handoff.requested", { message: r.message, url: r.url });
         }
-        return `The team has been notified. The user will see this message: "${r.message}"${r.url ? ` and a link to ${r.url}` : ""}. Do not repeat the link.`;
+        return handoffResult(r.message, r.url, answerIn);
       };
       const tools = blocked ? new Map<string, RunTool>() : await this.buildTools(job, models, onSearch, onHandoff);
       const playbooks = playbooksLoad && !blocked ? await playbooksLoad : [];
@@ -568,7 +571,10 @@ export class RunExecutor {
           title: "Reading the playbook",
           kind: "builtin",
           confirm: false,
-          run: async (input) => openPlaybook(playbooks, String(input.name ?? "")),
+          run: async (input) => {
+            const r = openPlaybook(playbooks, String(input.name ?? ""));
+            return { ...r, content: withAnswerLanguage(r.content, answerIn) };
+          },
         });
       }
       let memory: ModelText[] | undefined;
@@ -625,7 +631,7 @@ export class RunExecutor {
             files,
             filesBudget,
             now,
-            answerIn: statedLanguage(visitor.question, job.context?.locale, job.locale),
+            answerIn,
           }),
           ...(imagesLoad && !blocked ? { images: await imagesLoad } : {}),
         },

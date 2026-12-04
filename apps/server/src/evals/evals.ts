@@ -402,7 +402,15 @@ const JUDGE_SYSTEM =
   "Score how well the answer conveys the reference's facts: correctness first (contradicting the reference is a fail), " +
   "then completeness. Extra correct detail, different wording, language or formatting do not lower the score. " +
   "5 = fully correct and complete; 4 = correct, minor omission; 3 = partly correct or missing key facts; 2 = mostly wrong or unhelpful; 1 = wrong or contradicts the reference.\n" +
-  "Reply with exactly two lines:\nSCORE: <1-5>\nREASON: <one short sentence>";
+  // The score line first and fixed: a reply that reasons first, uses another language or decorates the score may not be read.
+  "Reply in English, whatever the language of the texts, with exactly two lines and nothing before them:\n" +
+  "SCORE: N\nREASON: one short sentence\n" +
+  "where N is one digit from 1 to 5, with nothing around it.";
+
+/** The judge's prompt ends with the reply's form again: models follow what they read last. */
+const JUDGE_REMINDER = "Reply with the two lines only, the first one being SCORE: N.";
+/** How much of a judge reply without a score the check keeps, for the console. */
+const JUDGE_REPLY_CHARS = 200;
 
 /** The alias that grades: `judge`, then `fast`, then the assistant's own; never one less private than the assistant's. */
 export function judgeAlias(models: ModelRegistry, alias: string): string {
@@ -422,7 +430,7 @@ export async function judgeAnswer(
 ): Promise<Check> {
   const out = await models.completeWithReason(p.alias, {
     system: JUDGE_SYSTEM,
-    prompt: `<question>\n${p.question}\n</question>\n\n<reference>\n${p.reference}\n</reference>\n\n<answer>\n${p.answer.slice(0, 8000)}\n</answer>`,
+    prompt: `<question>\n${p.question}\n</question>\n\n<reference>\n${p.reference}\n</reference>\n\n<answer>\n${p.answer.slice(0, 8000)}\n</answer>\n\n${JUDGE_REMINDER}`,
     maxOutputTokens: 120,
     timeoutMs: 20_000,
     ...(p.signal ? { signal: p.signal } : {}),
@@ -441,11 +449,13 @@ export async function judgeAnswer(
     };
   }
   if (out.text === null && out.reason === "no_model") return lexicalCheck(p.answer, p.reference, " (no judge model)");
-  // A judge model exists but gave no score: say why (never with the texts) and compare key terms instead.
+  // A judge model exists but gave no score: say why (the log never with the texts) and compare key terms instead.
   const miss: JudgeMiss = out.text === null && (out.reason === "failed" || out.reason === "timeout") ? out.reason : "no_score";
   const status = out.text === null ? out.status : undefined;
   p.log?.warn({ alias: p.alias, reason: miss, ...(status ? { status } : {}) }, "quality test: the judge model gave no score, key terms compared instead");
-  return lexicalCheck(p.answer, p.reference, " (judge did not answer)", miss);
+  const check = lexicalCheck(p.answer, p.reference, " (judge did not answer)", miss);
+  // The start of a reply without a score, so the console shows why (test content; never logged).
+  return out.text ? { ...check, params: { ...check.params, reply: out.text.replace(/\s+/g, " ").slice(0, JUDGE_REPLY_CHARS) } } : check;
 }
 
 /** The judge check by key terms only: without a judge model, or `judge` says why the judge model gave no score. */

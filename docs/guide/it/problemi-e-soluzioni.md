@@ -142,6 +142,7 @@ Apri **Risultati** dell'esecuzione: le verifiche di ogni domanda mostrano che co
 | **Deve citare** | Il titolo o l'indirizzo della pagina sono cambiati, oppure ha risposto un'altra pagina | Aggiorna **Deve citare**, oppure verifica con **Prova la ricerca** |
 | **Comportamento atteso** | Ha risposto quando doveva rifiutare o passare a un operatore, o viceversa | Controlla gli argomenti bloccati e l'inoltro a un operatore dell'assistente |
 | **Risposta di riferimento** (punteggio basso) | La risposta differisce nella sostanza da quella di riferimento | Confrontale; correggi le fonti o aggiorna la risposta di riferimento |
+| **Risposta di riferimento** «(il modello di IA non ha assegnato un punteggio)» | Il modello che confronta le risposte non ha risposto, o ha risposto senza punteggio | Sono state confrontate le parole chiave. Se ha risposto, l'inizio della sua risposta compare tra virgolette: se succede spesso, chiedi all'assistenza tecnica di usare un altro modello per il confronto |
 | «Questa domanda non è riuscita per un errore.» e nei **Dettagli tecnici** compare «timed out…» | Il modello è troppo lento per il test | Chiedi all'assistenza tecnica di alzare il tempo massimo o di eseguire meno domande alla volta |
 | Molte domande segnate come «peggiorata» dopo una modifica | La modifica ha peggiorato le risposte | **Assistenti → Cronologia → Confronta** e, se serve, **Ripristina** la versione precedente |
 

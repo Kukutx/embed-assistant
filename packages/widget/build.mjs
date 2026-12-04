@@ -172,7 +172,9 @@ console.log(`widget ${pkg.version}: loader.js ${kb(loader.outputFiles[0].content
 // digits and punctuation only, cut only between characters (never inside an emoji, a flag or a joined letter), with four
 // numbers at most together.
 // 193.4 KB (2026-12-03, 1.0.43; measured 197,969 B, 195 B more): the open panel's own stacking level, with its token.
-const BUDGET = { loader: 18.5 * 1024, loaderGzip: 7.7 * 1024, app: 193.4 * 1024 };
+// 193.8 KB (2026-12-04, 1.0.43; measured 198,399 B, 430 B more): one link after a closing colon ("Book here: [Book](…) [1]")
+// shows as a button too, on a line of its own, with its source numbers beside it; no link inside a list item does.
+const BUDGET = { loader: 18.5 * 1024, loaderGzip: 7.7 * 1024, app: 193.8 * 1024 };
 const loaderGzip = gzipSync(loader.outputFiles[0].contents).length;
 if (loader.outputFiles[0].contents.length > BUDGET.loader || loaderGzip > BUDGET.loaderGzip || appCode.length > BUDGET.app) {
   const limit = (n) => `${(n / 1024).toFixed(1)} KB`;
