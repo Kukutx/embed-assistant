@@ -163,7 +163,7 @@ function newestDocuments(sql: Sql, log: Logger, p: RetrieveParams, sourceIds: st
       SELECT c.id, c.heading, c.content FROM chunks c WHERE c.document_id = d.id AND c.access && ${p.access} ORDER BY c.ord LIMIT 1) c
     WHERE d.tenant_id = ${p.tenantId} AND d.source_id = ANY(${sourceIds})
       AND d.published_at IS NOT NULL AND d.published_at < ${before}
-    ORDER BY d.published_at DESC
+    ORDER BY d.published_at DESC, d.id
     LIMIT ${RECENT_DOCUMENTS}`.catch((err: unknown) => {
     log.warn({ err: (err as Error).message }, "recent documents search failed");
     return [] as Candidate[];
@@ -292,7 +292,7 @@ export async function retrieve(
         FROM chunks c JOIN documents d ON d.id = c.document_id, to_tsquery('simple', ${tsq}) q
         WHERE c.tenant_id = ${p.tenantId} AND c.source_id = ANY(${p.sourceIds})
           AND c.access && ${p.access} AND c.tsv @@ q
-        ORDER BY ts_rank_cd(c.tsv, q, 1) DESC
+        ORDER BY ts_rank_cd(c.tsv, q, 1) DESC, c.id
         LIMIT ${PER_SOURCE_LIMIT}`
     : Promise.resolve([]);
 
@@ -316,7 +316,9 @@ export async function retrieve(
         // The HNSW index is filtered by tenant, source and access after the search: look further.
         await tx`SELECT set_config('hnsw.ef_search', ${String(vs.efSearch)}, true)`;
         if (support.iterativeScan && vs.iterativeScan !== "off") await tx`SELECT set_config('hnsw.iterative_scan', ${vs.iterativeScan}, true)`;
-        // relaxed_order may return rows slightly out of order: sort the materialized result again.
+        // relaxed_order may return rows slightly out of order: sort the materialized result again. The index
+        // orders by distance alone, and rows at the same distance come in an order that depends on the plan:
+        // break ties by id here, so a question ranks its passages the same way every time.
         return tx<Candidate[]>`
           WITH nearest AS MATERIALIZED (
             SELECT c.id, c.document_id, c.source_id, d.title, d.url, c.heading, c.content, d.published_at, d.modified_at,
@@ -329,7 +331,7 @@ export async function retrieve(
               AND (${minSimilarity}::float8 = 0 OR (c.embedding::vector(${dim}) <=> ${literal}::vector(${dim})) <= 1 - ${minSimilarity}::float8)
             ORDER BY c.embedding::vector(${dim}) <=> ${literal}::vector(${dim})
             LIMIT ${PER_SOURCE_LIMIT})
-          SELECT id, document_id, source_id, title, url, heading, content, published_at, modified_at, verified FROM nearest ORDER BY distance`;
+          SELECT id, document_id, source_id, title, url, heading, content, published_at, modified_at, verified FROM nearest ORDER BY distance, id`;
       })) as Candidate[];
     } catch (err) {
       log.warn({ err: (err as Error).message }, "vector search failed; using keyword results only");
@@ -367,6 +369,7 @@ export async function retrieve(
   const leading = leadingSources(vector.length ? vector : keyword, new Set(described.map((d) => d.id)), (c) => scores.has(c.id));
   const topic = topicSources(described, tokens).filter((id) => leading.has(id));
   const lift = topic.length ? Math.min(TOPIC_LIFT, limit - 1) : 0;
+  // A stable sort: equal scores keep the vector search's order, then the keyword search's (each breaks its own ties by id).
   const fused = liftTopic([...scores.values()].sort((a, b) => b.score - a.score), topic, lift);
   let ranked = fused.map((x) => x.c);
   // "The latest news": neither search knows which items are newest, so the newest published ones of
