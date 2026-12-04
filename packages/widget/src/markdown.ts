@@ -39,8 +39,14 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string): HTMLEl
 // Links and images: the address may hold one level of parentheses ("…/Foo_(bar)").
 const INLINE =
   /\*\*([\s\S]+?)\*\*|\*([^*\s](?:[\s\S]*?[^*\s])?)\*|(!?)\[([^\]\n]*)\]\(((?:[^()\s\uE000]|\([^()\s\uE000]*\))+)(?:\s+"[^"]*")?\)|\[(\d{1,2})\]|(https?:\/\/[^\s<>()\uE000]*[^\s<>().,;:!?'"*\uE000])/g;
-/** A whole paragraph that is one link with text, maybe bold, maybe followed by its citations. */
-const ACTION_LINK = /^(\*\*)?\[[^\]\n]+\]\((?:[^()\s]|\([^()\s]*\))+(?:\s+"[^"]*")?\)\1(?:\s*\[\d{1,2}\])*\.?$/;
+/** One link with text, maybe bold, maybe followed by its citations and a period. */
+const LINK_ONLY = String.raw`(?<b>\*\*)?\[[^\]\n]+\]\((?:[^()\s]|\([^()\s]*\))+(?:\s+"[^"]*")?\)\k<b>(?:\s*\[\d{1,2}\])*\.?`;
+/** A whole paragraph that is one link: the answer's action. */
+const ACTION_LINK = new RegExp(`^${LINK_ONLY}$`);
+/** A paragraph that ends with a colon, then one link ("Book here: [Book](…) [1]"). */
+const AFTER_COLON = new RegExp(String.raw`[:\uff1a](?:\*\*)?\s*(${LINK_ONLY})$`);
+/** A link or a bare address. */
+const HAS_LINK = /\]\(|https?:\/\//;
 /** A bare web address, as INLINE finds it. */
 const BARE_URL = /https?:\/\/[^\s<>()]*[^\s<>().,;:!?'"*]/g;
 /** Another citation marker right after one, maybe after a comma (not a link's text). Sticky: read from where the last one ended. */
@@ -296,7 +302,8 @@ export function renderMarkdown(src: string, opts: RenderOptions = {}): DocumentF
   return blocks(lines, opts, (n) => Math.min(6, base + n - top));
 }
 
-function blocks(lines: string[], opts: RenderOptions, level: (marks: number) => number): DocumentFragment {
+/** `inList`: inside a list item, where a link never shows as a button. */
+function blocks(lines: string[], opts: RenderOptions, level: (marks: number) => number, inList = false): DocumentFragment {
   const frag = document.createDocumentFragment();
   let i = 0;
   while (i < lines.length) {
@@ -336,7 +343,7 @@ function blocks(lines: string[], opts: RenderOptions, level: (marks: number) => 
       const body: string[] = [];
       while (i < lines.length && isQuote(lines[i]!)) body.push(lines[i++]!.replace(/^\s*>\s?/, ""));
       const q = el("blockquote");
-      q.appendChild(blocks(body, opts, level));
+      q.appendChild(blocks(body, opts, level, inList));
       frag.appendChild(q);
       continue;
     }
@@ -384,7 +391,7 @@ function blocks(lines: string[], opts: RenderOptions, level: (marks: number) => 
         if (!item) return;
         const content = itemLines.join("\n");
         // Tight items render inline; items with nested blocks render as blocks.
-        if (/\n\s*([-*+]|\d{1,3}[.)])\s+|\n\s*```/.test(content)) item.appendChild(blocks(content.split("\n"), opts, level));
+        if (/\n\s*([-*+]|\d{1,3}[.)])\s+|\n\s*```/.test(content)) item.appendChild(blocks(content.split("\n"), opts, level, true));
         else renderInline(content.replace(/\n\s*/g, " "), item, opts);
         list.appendChild(item);
       };
@@ -427,20 +434,33 @@ function blocks(lines: string[], opts: RenderOptions, level: (marks: number) => 
       // Safety valve: a line no block rule consumed.
       para.push(lines[i++]!);
     }
-    const p = el("p");
-    para.forEach((l, idx) => {
-      if (idx > 0) p.appendChild(el("br"));
-      renderInline(l.trim(), p, opts);
-    });
-    // A paragraph that is only a link with text (an action: book, apply, pay) shows it as a button.
-    if (para.length === 1 && ACTION_LINK.test(para[0]!.trim())) {
-      const first = p.firstChild;
-      const a = first?.nodeName === "A" ? first : first?.nodeName === "STRONG" && first.firstChild?.nodeName === "A" ? first.firstChild : null;
-      (a as HTMLAnchorElement | null)?.classList.add("ea-link-action");
-    }
-    frag.appendChild(p);
+    const text = para.map((l) => l.trim()).join("\n");
+    // One link after a closing colon is the action too: the text, then the link on a line of its own.
+    const m = inList ? null : AFTER_COLON.exec(text);
+    if (m && !m[1]!.includes("\n") && !HAS_LINK.test(text.slice(0, m.index))) {
+      frag.append(paragraph(text.slice(0, -m[1]!.length).trimEnd(), opts, false), paragraph(m[1]!, opts, true));
+    } else frag.appendChild(paragraph(text, opts, !inList));
   }
   return frag;
+}
+
+function paragraph(text: string, opts: RenderOptions, action: boolean): HTMLParagraphElement {
+  const p = el("p");
+  text.split("\n").forEach((l, idx) => {
+    if (idx > 0) p.appendChild(el("br"));
+    renderInline(l, p, opts);
+  });
+  // A paragraph that is only a link with text (an action: book, apply, pay) shows it as a button.
+  if (action && !text.includes("\n") && ACTION_LINK.test(text)) {
+    const first = p.firstChild;
+    const a = first?.nodeName === "A" ? first : first?.nodeName === "STRONG" && first.firstChild?.nodeName === "A" ? first.firstChild : null;
+    if (a) {
+      (a as HTMLAnchorElement).classList.add("ea-link-action");
+      // Its source numbers stay beside it.
+      p.className = "ea-action";
+    }
+  }
+  return p;
 }
 
 /**
