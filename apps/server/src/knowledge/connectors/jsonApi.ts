@@ -331,7 +331,7 @@ function pageError(err: unknown, why: (message: string) => string, allowPrivate:
   if (err instanceof ApiThrottled) return new ApiThrottled(why(err.message), err.status);
   if (err instanceof ApiPageError) return new ApiPageError(why(err.message), err.reason, err.status);
   // The request itself failed: say why in plain words (the network error's text says little).
-  const p = outboundProblem(err, allowPrivate);
+  const p = outboundProblem(err, allowPrivate, "INGEST_ALLOW_PRIVATE_NETWORKS");
   const reason = p.code === "timeout" || p.code === "blocked_address" ? p.code : p.code === "bad_response" ? undefined : "unreachable";
   return new ApiPageError(why(reason ? p.message : (err as Error).message), reason);
 }

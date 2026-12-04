@@ -14,8 +14,11 @@ RUN --mount=type=cache,id=pnpm,target=/pnpm/store pnpm install --frozen-lockfile
 COPY tsconfig.base.json ./
 COPY packages packages
 COPY apps apps
+# pnpm also links each workspace package into node_modules/.pnpm/node_modules by its path here;
+# the server's own link points into /src, which the image does not have: drop links that leave /out.
 RUN pnpm -r build \
  && pnpm --filter @embed-assistant/server deploy --prod --legacy /out \
+ && find /out -type l -exec sh -c 'case "$(readlink -f "$1")" in /out/*) ;; *) rm "$1" ;; esac' _ {} \; \
  && cp -r packages/widget/dist /out/widget
 
 FROM node:26-bookworm-slim

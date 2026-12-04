@@ -43,7 +43,7 @@ The same server, widget and API serve very different sites; what changes is the 
 
 Templates only fill in instructions, texts, answer style, handoff, blocked topics and, where the use calls for it, masking of personal data and prompt-injection protection; you can change everything afterwards, or start blank for any other use.
 
-**Try them all:** `pnpm seed --demo-gallery` (the quick start runs it for you) adds seven fictional sites, one per template, each with its own knowledge, assistant, widget theme and evaluation questions, and prints one link to `/demo` where you switch between them. Run their evaluation suites in the console to see how each use case scores with your model.
+**Try them all:** `docker compose exec server node dist/cli/seed.js --demo-gallery` (`pnpm seed --demo-gallery` from source; the quick start runs it for you) adds seven fictional sites, one per template, each with its own knowledge, assistant, widget theme and evaluation questions, and prints one link to `/demo` where you switch between them. Run their evaluation suites in the console to see how each use case scores with your model.
 
 > Status: 1.0. The `/v1` API only ever adds fields. See [CHANGELOG](CHANGELOG.md).
 

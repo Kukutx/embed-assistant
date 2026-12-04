@@ -1,7 +1,7 @@
 // ------------------------------------------------------------------ actions
 import { allowed } from "../lib/auth.js";
 import { tx } from "../lib/i18n.js";
-import { api, busySubmit, confirmAction, errorNotice, explainPattern, field, guardUnsaved, h, headRow, modal, parseJson, readOnly, safely } from "../lib/ui.js";
+import { address, api, busySubmit, confirmAction, errorNotice, explainPattern, field, guardUnsaved, h, headRow, modal, parseJson, readOnly, safely } from "../lib/ui.js";
 import { route } from "../lib/nav.js";
 import { actionTest } from "./playbooks.js";
 
@@ -28,7 +28,7 @@ export async function actions(main) {
                   "tr",
                   {},
                   h("td", {}, h("strong", { dir: "auto", text: x.title }), h("div", {}, h("code", { text: x.name })), h("div", { class: "small muted", dir: "auto", text: x.description })),
-                  h("td", { class: "small mono", text: `${x.method} ${x.url}` }),
+                  h("td", { class: "small mono" }, address(`${x.method} ${x.url}`)),
                   h(
                     "td",
                     {},

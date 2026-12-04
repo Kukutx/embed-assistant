@@ -297,6 +297,75 @@ test("saves an API source's date order and shows it again when editing", async (
   await expect(page.locator("dialog[open]").getByLabel("Date order")).toHaveValue("mdy");
 });
 
+/** The rows of a list (in the browser): words cut over two lines in the name and in addresses, widths, actions in view. */
+function measureList(t) {
+  const card = t.closest(".card");
+  const box = card.getBoundingClientRect();
+  // A word cut over two lines has rects on two lines. Addresses may break only between their pieces (text nodes).
+  const cut = (node) =>
+    [...node.data.matchAll(/\S+/g)]
+      .filter((m) => {
+        const range = document.createRange();
+        range.setStart(node, m.index);
+        range.setEnd(node, m.index + m[0].length);
+        return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size > 1;
+      })
+      .map((m) => m[0]);
+  const texts = (el) => {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    const out = [];
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) out.push(n);
+    return out;
+  };
+  const rows = [...t.tBodies[0].rows].map((row) => {
+    const name = row.cells[0].querySelector("strong").firstChild;
+    const actions = row.querySelector("td.row").getBoundingClientRect();
+    return {
+      name: name.data,
+      width: row.cells[0].getBoundingClientRect().width,
+      cut: [...cut(name), ...[...row.querySelectorAll(".addr")].flatMap(texts).flatMap(cut)],
+      actionsShown: actions.left >= box.left && actions.right <= box.right,
+    };
+  });
+  return { rows, fits: card.scrollWidth <= card.clientWidth };
+}
+
+test("keeps lists readable when the window is not wide (Italian)", async ({ page, request }) => {
+  // A widget allowed on long addresses, removed at the end.
+  const headers = { authorization: `Bearer ${seed().adminKey}` };
+  const [assistant] = await (await request.get("/v1/admin/assistants", { headers })).json();
+  const created = await request.post("/v1/admin/widgets", {
+    headers,
+    data: { name: "Sito istituzionale per i cittadini", assistantId: assistant.id, allowedOrigins: ["https://sportellotelematico.comune.example.org", "https://prenotazioni.comune.example.org"] },
+  });
+  expect(created.status()).toBe(201);
+  const { widget } = await created.json();
+  try {
+    await signIn(page, { lang: "it" });
+    // The same text widths on every machine (Liberation Sans has Arial's), so whether a list fits does not depend on the system font.
+    await page.addStyleTag({ content: "body{font-family:Arial,'Liberation Sans',sans-serif}" });
+    // Narrow windows: the menu beside the page, then the menu as a drawer. The list must fit (no sideways scroll) where it is checked.
+    for (const [view, widths, fitsAt] of [["knowledge", [1280, 1000, 800, 700], [1280, 1000]], ["widgets", [800, 700], [800, 700]]]) {
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await openPage(page, view);
+      for (const width of widths) {
+        await page.setViewportSize({ width, height: 900 });
+        const { rows, fits } = await page.locator("section.page:not(.pending) table").first().evaluate(measureList);
+        expect(rows.length).toBeGreaterThan(0);
+        for (const row of rows) {
+          expect(row.cut, `${row.name} at ${width}px`).toEqual([]);
+          expect(row.width, `${row.name} at ${width}px`).toBeGreaterThanOrEqual(144);
+          expect(row.actionsShown, `actions of ${row.name} at ${width}px`).toBe(true);
+        }
+        // Buttons, column names and addresses wrap instead of widening the list.
+        if (fitsAt.includes(width)) expect(fits, `${view} fits at ${width}px`).toBe(true);
+      }
+    }
+  } finally {
+    await request.delete(`/v1/admin/widgets/${widget.id}`, { headers });
+  }
+});
+
 test("switches the console language and keeps it after a reload", async ({ page }) => {
   await signIn(page);
   await page.locator("summary.who").click();

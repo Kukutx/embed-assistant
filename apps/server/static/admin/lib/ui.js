@@ -75,6 +75,12 @@ export const MAX_TOKEN_BUDGET = 2147483647;
 
 /** An access tag in words: public and users have a meaning of their own; other tags are the organization's groups. */
 export const accessLabel = (tag) => ({ public: tx("public (everyone)"), users: tx("users (anyone signed in)") })[tag] ?? tag;
+/**
+ * A text with addresses (web addresses, sites, e-mails) in a table, with a break point after each run of their punctuation
+ * (`://` as one, `/`, `.`, `?`, `&`, `=`, `-`, `,`), which only a narrow card uses (admin.css .addr).
+ */
+export const address = (text) =>
+  h("span", { class: "addr" }, String(text).split(/(?<=[/.?&=,-])(?=[^\s/.?&=,:-])/).flatMap((part, i) => (i ? [h("wbr"), part] : [part])));
 
 // ------------------------------------------------------------------ screen readers
 const HIDDEN_STYLE = "position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap";

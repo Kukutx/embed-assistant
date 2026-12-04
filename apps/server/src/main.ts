@@ -1,8 +1,9 @@
 import { serve } from "@hono/node-server";
 import { loadConfig } from "./config.js";
-import { migrate } from "./db/migrate.js";
+import { exitOnDatabaseProblem, prepareDatabase } from "./db/startup.js";
 import { createApp } from "./http/app.js";
 import { embedStale, ingestSource, scheduleDueSyncs } from "./knowledge/ingest.js";
+import { vectorSupport } from "./knowledge/retrieve.js";
 import { JobWorker } from "./knowledge/jobs.js";
 import { metrics } from "./lib/metrics.js";
 import { compactRunEvents, purgeExpired } from "./lib/retention.js";
@@ -22,8 +23,11 @@ const telemetry = await initTelemetry(serverVersion());
 const s = createServices(cfg);
 const { log, sql } = s;
 
-const applied = await migrate(sql);
+// A database that cannot be used stops the server with one line saying what to do.
+const applied = await prepareDatabase(sql, cfg.DATABASE_URL, (warning) => log.warn(warning)).catch(exitOnDatabaseProblem);
 if (applied.length) log.info({ applied }, "migrations applied");
+// Check of the vector extension (warns when filtered vector search may miss results).
+void vectorSupport(sql, log).catch((err: unknown) => log.warn({ err }, "could not read the pgvector version"));
 await s.bus.listen();
 // AI models connected in the console; reloaded after each change and every few seconds.
 await s.connections.refresh().catch((err: unknown) => log.warn({ err }, "model connections could not be loaded"));

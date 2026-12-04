@@ -12,7 +12,8 @@ import { extractDocument, parseLlmsTxt, UnsupportedDocumentError } from "./extra
 import { crawl, crawlScope, fetchRobots, inScope, normalizeUrl, robotsAllows } from "./crawl.js";
 import { API_READER_VERSION, bodyFieldsLabel, openHeaders, syncApi, type ApiPageRecord } from "./connectors/jsonApi.js";
 import { parseSitemap } from "./html.js";
-import { conditionalHeaders, safeFetch } from "./safeFetch.js";
+import { blockedBy, conditionalHeaders, safeFetch } from "./safeFetch.js";
+import { privateNetworkMessage } from "../lib/outbound.js";
 import { toSearchText } from "./tokenize.js";
 
 export interface IngestDeps {
@@ -438,6 +439,8 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
     let attempted = 0;
     /** Links found by a website crawl that are gone or need a sign-in: skipped, not failures. */
     let skipped = 0;
+    /** A page was refused for being on a private network (INGEST_ALLOW_PRIVATE_NETWORKS is off). */
+    let privateRefused = false;
     const startUrl = source.type === "website" ? normalizeUrl(source.url!) : null;
     /** api sources: the settings the read used, and its requests when it was complete. */
     let apiKey: string | null = null;
@@ -499,6 +502,7 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
       } catch (err) {
         if (err instanceof SyncLeaseLost) throw err;
         failures++;
+        if (isPrivateRefusal(err)) privateRefused = true;
         deps.log.warn({ url, err: (err as Error).message }, "ingest: page failed");
         // A page that could not be read this time (a timeout, a busy reader, a server error) keeps
         // what it had: only a page that is gone, or now asks for a sign-in, loses its document.
@@ -615,7 +619,7 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
     }
 
     lease.check(); // a lapsed lease ends the run before pruning or reporting
-    if (seen.size === 0) throw new Error(`no pages could be ingested (${failures} failed)`);
+    if (seen.size === 0) throw new Error(`no pages could be ingested (${failures} failed)${privateRefused ? `: ${privateNetworkMessage("INGEST_ALLOW_PRIVATE_NETWORKS")}` : ""}`);
     // Only prune when most pages succeeded, so a flaky crawl doesn't wipe the index.
     // Many sign-in walls at once look like a blocked crawler rather than private pages: keep the index then.
     const prune = !keepAll && failures <= attempted * 0.2 && skipped <= attempted * 0.5;
@@ -641,7 +645,8 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
     // The sync that took over reports the source's status; this one only stops.
     const stop = (e: SyncLeaseLost) => deps.log.warn({ sourceId }, `ingest: ${e.message}`);
     if (err instanceof SyncLeaseLost) return stop(err);
-    const message = (err as Error).message.slice(0, 500);
+    // A sitemap or llms.txt on a private network: name the setting rather than the guard's words.
+    const message = (isPrivateRefusal(err) ? privateNetworkMessage("INGEST_ALLOW_PRIVATE_NETWORKS") : (err as Error).message).slice(0, 500);
     try {
       await lease.write((tx) => setSourceStatus(tx, tenantId, sourceId, "failed", message));
     } catch (fenceErr) {
@@ -651,6 +656,12 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
     await emitWebhook(deps.sql, tenantId, "source.synced", { sourceId, status: "failed", error: message }).catch(() => {});
     throw err;
   }
+}
+
+/** The guard refused a private address, which INGEST_ALLOW_PRIVATE_NETWORKS=true would allow (not a metadata service). */
+function isPrivateRefusal(err: unknown): boolean {
+  const blocked = blockedBy(err);
+  return blocked !== null && !blocked.always && /blocked address/.test(blocked.message);
 }
 
 /**

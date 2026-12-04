@@ -1,7 +1,7 @@
 // ------------------------------------------------------------------ webhooks
 import { allowed } from "../lib/auth.js";
 import { tx } from "../lib/i18n.js";
-import { api, busySubmit, confirmAction, errorNotice, field, fmtDate, guardUnsaved, h, headRow, markField, modal, readOnly, safely, technicalDetails } from "../lib/ui.js";
+import { address, api, busySubmit, confirmAction, errorNotice, field, fmtDate, guardUnsaved, h, headRow, markField, modal, readOnly, safely, technicalDetails } from "../lib/ui.js";
 import { route } from "../lib/nav.js";
 import { secretBox } from "./widgets.js";
 
@@ -68,7 +68,7 @@ export async function webhooks(main) {
                   h(
                     "td",
                     {},
-                    h("div", { class: "mono small", text: w.url }),
+                    h("div", { class: "mono small" }, address(w.url)),
                     w.description ? h("div", { class: "small muted", dir: "auto", text: w.description }) : null,
                     w.enabled ? null : h("span", { class: "badge", text: tx("disabled") }),
                     w.secretUnreadable ? h("div", { class: "small bad", text: tx("Signing secret not readable: rotate it.") }) : null,
