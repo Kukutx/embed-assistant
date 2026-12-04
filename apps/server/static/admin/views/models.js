@@ -2,7 +2,7 @@
 // Models this tenant connects itself (a cloud API key or its own model server), and which model
 // serves each alias. Models from the server's configuration are listed but changed there.
 import { LANG, plural, tx } from "../lib/i18n.js";
-import { api, busy, busySubmit, confirmAction, errorNotice, explainPattern, field, fmtDuration, guardUnsaved, h, headRow, modal, notice, present, safely, technicalDetails } from "../lib/ui.js";
+import { address, api, busy, busySubmit, confirmAction, errorNotice, explainPattern, field, fmtDuration, guardUnsaved, h, headRow, modal, notice, present, safely, technicalDetails } from "../lib/ui.js";
 import { allowed } from "../lib/auth.js";
 import { route } from "../lib/nav.js";
 
@@ -58,7 +58,7 @@ export async function models(main) {
                   "tr",
                   {},
                   h("td", {}, h("strong", { dir: "auto", text: x.name }), h("div", { class: "small muted", text: presetLabel(presetOf(x)) })),
-                  h("td", {}, h("code", { text: x.model }), " ", placeBadge(x), x.baseUrl ? h("div", { class: "small muted mono", text: x.baseUrl }) : null),
+                  h("td", {}, h("code", { text: x.model }), " ", placeBadge(x), x.baseUrl ? h("div", { class: "small muted mono" }, address(x.baseUrl)) : null),
                   h("td", {}, x.aliases.map((a) => h("span", { class: "badge", title: ALIAS_INFO()[a] ?? "", text: a })), " "),
                   h(
                     "td",
