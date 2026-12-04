@@ -17,7 +17,7 @@ Your backend proves who the user is by signing a short JSON Web Token with the w
 | `email` | no | Email, for your own transcript review. |
 | `groups` | no | Access groups (lowercase `a-z0-9_-`, up to 50). |
 
-Algorithm: `HS256`. The server rejects other algorithms, wrong signatures, expired tokens and lifetimes over one hour, with `details.reason`: `token_expired`, `token_lifetime` or `token_invalid` (every other problem, without saying which check failed).
+Algorithm: `HS256`. The server rejects other algorithms, wrong signatures, expired tokens and lifetimes over one hour, with `details.reason`: `token_expired`, `token_lifetime` or `token_invalid` (every other problem, without saying which check failed). After a database was restored on a server with another `SECRET_KEY`, every token is refused with `secret_unreadable` until the widget's identity secret is rotated ([operations](operations.md#restored-under-another-key)).
 
 A signed-in user's session gets the access tags `public`, `users` and each entry of `groups`. Knowledge sources are tagged when you create them; a chunk is searchable only if it shares at least one tag with the session. The filter runs inside the database query, before ranking, so restricted text never reaches the model for the wrong person.
 
