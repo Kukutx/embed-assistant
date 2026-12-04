@@ -71,7 +71,7 @@ function withDefaults(c: Record<string, unknown>): Record<string, unknown> {
     ...c,
     // Read like the live assistant: a time zone no longer accepted becomes null, the rest of the style applies.
     style: styleOf({ style: (c.style ?? null) as AssistantRow["style"] }),
-    ...(h && typeof h === "object" ? { handoff: { ...h, agentName: h.agentName ?? null } } : {}),
+    ...(h && typeof h === "object" ? { handoff: { ...h, agentName: h.agentName ?? null, messages: h.messages ?? {} } } : {}),
   };
 }
 

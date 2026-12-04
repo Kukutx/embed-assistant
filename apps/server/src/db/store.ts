@@ -194,7 +194,7 @@ export const toAssistant = (r: AssistantRow): Assistant => ({
   groundedOnly: r.grounded_only,
   actionIds: r.action_ids,
   mcpServerIds: r.mcp_server_ids,
-  handoff: { ...r.handoff, agentName: r.handoff.agentName ?? null },
+  handoff: { ...r.handoff, agentName: r.handoff.agentName ?? null, messages: r.handoff.messages ?? {} },
   followUps: r.follow_ups,
   queryRewrite: r.query_rewrite,
   agenticSearch: r.agentic_search,
@@ -414,9 +414,13 @@ export async function updateAssistant(
     groundedOnly: patch.groundedOnly ?? current.grounded_only,
     actionIds: patch.actionIds ?? current.action_ids,
     mcpServerIds: patch.mcpServerIds ?? current.mcp_server_ids,
-    // A handoff without agentName (older clients) keeps the current one.
+    // A handoff without agentName or messages (older clients) keeps the current ones.
     handoff: patch.handoff
-      ? storedHandoff({ ...patch.handoff, agentName: patch.handoff.agentName !== undefined ? patch.handoff.agentName : (current.handoff.agentName ?? null) })
+      ? storedHandoff({
+          ...patch.handoff,
+          agentName: patch.handoff.agentName !== undefined ? patch.handoff.agentName : (current.handoff.agentName ?? null),
+          messages: patch.handoff.messages ?? current.handoff.messages ?? {},
+        })
       : current.handoff,
     followUps: patch.followUps ?? current.follow_ups,
     queryRewrite: patch.queryRewrite ?? current.query_rewrite,

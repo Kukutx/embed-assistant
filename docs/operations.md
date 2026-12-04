@@ -41,6 +41,52 @@ Answers stream as Server-Sent Events. Proxies in front of the server must not
 buffer responses and must allow long-lived requests (ingress-nginx:
 `proxy-buffering: "off"`, `proxy-read-timeout: "3600"`).
 
+### Checking a deployment
+
+After installing on a new server and after every upgrade, check the server
+from your own computer, the way a visitor's browser reaches it. It needs
+Node.js 20 or later and the file `scripts/smoke.mjs` of this repository,
+nothing else:
+
+```bash
+node scripts/smoke.mjs https://assistant.example.com --widget wgt_… --origin https://www.example.com
+```
+
+`--widget` is a widget id (**Widgets → Embed**), `--origin` a site in its
+**Allowed websites**. Each check prints one line, `OK`, `WARN` or `FAIL`, and
+what to do; the exit status is 1 when a check failed, and `--json` prints the
+results for a monitoring job. It checks that:
+
+- the server answers (`/healthz`, `/readyz`), and where its name points (a
+  private address cannot serve public sites);
+- HTTPS works, with a `Strict-Transport-Security` header from the proxy (the
+  [single-server Caddyfile](../deploy/single-server/Caddyfile) has the line);
+- `loader.js` and the chat UI file it loads come as JavaScript that other
+  sites may load, and the loader is not cached for long;
+- `PUBLIC_BASE_URL` is the address you checked;
+- the admin and platform APIs refuse requests without a key, and `/metrics`
+  is not public;
+- the site gets the widget's configuration with the right CORS headers, and a
+  made-up site (`https://not-allowed.invalid`) gets nothing (a warning when
+  **Allowed websites** is `*`: any website can then embed the widget and use
+  its daily token budget);
+- a visitor's session starts, and an event stream reaches your computer at
+  once, not held back by proxy buffering.
+
+It creates test conversations and deletes them at once, without calling the
+AI model.
+`--ask "a question"` also asks one real question, which **costs one model
+call**, and reports the time to the first text and to the end, the model
+alias, the sources and the start of the answer. A widget for signed-in users
+only needs `--user-token` with a token signed for a test user
+([identity](identity.md)). The options can also be set as environment
+variables: `SMOKE_URL`, `SMOKE_WIDGET`, `SMOKE_ORIGIN`, `SMOKE_ASK`,
+`SMOKE_USER_TOKEN` (better there than on the command line), `SMOKE_LOADER`
+(where the site loads `loader.js` from, if a CDN serves it), `SMOKE_TIMEOUT`
+(seconds per request, default 10) and `SMOKE_JSON=1`. Node.js does not trust
+a certificate from your organization's own authority: run the check with
+`NODE_EXTRA_CA_CERTS=<authority>.pem`.
+
 ## Scaling
 
 - **Web**: add replicas. Instances coordinate through Postgres only (LISTEN/NOTIFY
@@ -281,6 +327,8 @@ indexes). The usual procedure:
 3. Roll out the new image. The first instance to start applies migrations
    under an advisory lock; the others wait for it. Old instances keep serving
    during the rollout because the schema changes are additive.
+4. Run the [deployment check](#checking-a-deployment) against the public
+   address.
 
 All pending migrations run in one transaction, and every table lock they take
 is held until the last one commits. A migration that alters a busy table (or

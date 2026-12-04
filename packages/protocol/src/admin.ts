@@ -58,10 +58,27 @@ export function isTimeZone(tz: string): boolean {
   }
 }
 
+/** A language alone, lowercase and without a region, as the server tells languages apart: `it`, `en`, `zh`. */
+export const LanguageCode = z.string().regex(/^[a-z]{2,3}$/, "a language code such as it, en or zh, lowercase and without a region");
+
+/** At most this many languages in a text's versions per language. */
+export const MAX_TEXT_LANGUAGES = 30;
+
+/** Versions of a text an admin writes, by language code; a visitor whose language has one reads it. */
+export const TextByLanguage = (max: number) =>
+  z
+    .record(LanguageCode, z.string().trim().min(1).max(max))
+    .refine((m) => Object.keys(m).length <= MAX_TEXT_LANGUAGES, `at most ${MAX_TEXT_LANGUAGES} languages`);
+
 export const HandoffConfig = z.object({
   enabled: z.boolean(),
-  /** Shown to the visitor after a handoff. */
+  /** Shown to the visitor after a handoff (the main text: for visitors whose language has none in `messages`). */
   message: z.string().min(1).max(1000),
+  /**
+   * The message in other languages, by language code (`{ "zh": "…", "en": "…" }`): a visitor whose
+   * language is found in what they write (else their page's language) reads that one. Omitted on update: unchanged.
+   */
+  messages: TextByLanguage(1000).optional(),
   /** Optional contact page, ticket form or chat link offered with the message. */
   url: HttpUrl.nullable(),
   /** Label of the handoff button in the widget (default: localized "Talk to a person"). */

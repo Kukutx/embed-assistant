@@ -79,6 +79,95 @@ test("tries an unsaved assistant change in the preview", async ({ page }) => {
   await expect(dialog.locator(".pv-log .bubble")).toHaveCount(0);
 });
 
+test("writes the handoff message in other languages, each language once, and keeps them", async ({ page }) => {
+  const zh = "我们已把你的请求转给工作人员，会尽快回复你。";
+  const en = "We passed your request to our staff: we will reply soon.";
+  /** The handoff messages per language of the first assistant, as saved. */
+  const saved = () =>
+    page.evaluate(async () => {
+      const r = await fetch("/v1/admin/assistants", { headers: { authorization: `Bearer ${sessionStorage.getItem("embed-assistant-admin-key")}` } });
+      return (await r.json())[0].handoff.messages;
+    });
+  const edit = async () => {
+    await page.getByRole("button", { name: "Edit" }).first().click();
+    return page.locator("dialog[open]").getByRole("group", { name: "Message in other languages" });
+  };
+  const save = async () => {
+    await page.locator("dialog[open]").getByRole("button", { name: "Save" }).click();
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
+  };
+  await signIn(page);
+  await openPage(page, "assistants");
+  expect(await saved()).toEqual({});
+  let group = await edit();
+  // None yet: only the button and the hint, which describes the group.
+  await expect(group.getByRole("combobox")).toHaveCount(0);
+  await expect(group).toHaveAccessibleDescription(/reads the text written for it instead of the message above/);
+  const add = group.getByRole("button", { name: "Add a language" });
+  await add.click();
+  const first = group.getByRole("combobox", { name: "Language" });
+  await expect(first).toBeFocused();
+  await expect(first).toHaveValue("");
+  await first.selectOption("zh");
+  // A language without its text: marked, and nothing is saved.
+  await page.locator("dialog[open]").getByRole("button", { name: "Save" }).click();
+  const zhText = group.getByRole("textbox", { name: "Message in 中文" });
+  await expect(zhText).toBeFocused();
+  await expect(zhText).toHaveAttribute("aria-invalid", "true");
+  await expect(zhText).toHaveAccessibleDescription("Write the message in 中文, or remove the language.");
+  // Another language: the mistake was about the one before.
+  await first.selectOption("ja");
+  await expect(group.getByRole("textbox", { name: "Message in 日本語" })).not.toHaveAttribute("aria-invalid", "true");
+  await expect(group.locator("[data-field-error]")).toHaveCount(0);
+  await first.selectOption("zh");
+  await zhText.fill(zh);
+  await add.click();
+  const second = group.getByRole("combobox", { name: "Language" }).last();
+  // A text without its language: the language is marked.
+  await group.getByRole("textbox", { name: "Message", exact: true }).fill(en);
+  await page.locator("dialog[open]").getByRole("button", { name: "Save" }).click();
+  await expect(second).toBeFocused();
+  await expect(second).toHaveAccessibleDescription("Choose the language of this message.");
+  // A language another row has cannot be chosen again.
+  await expect(second.locator('option[value="zh"]')).toBeDisabled();
+  await second.selectOption("en");
+  await expect(second).not.toHaveAttribute("aria-invalid", "true");
+  await expect(group.getByRole("textbox", { name: "Message in English" })).toHaveValue(en);
+  await expectAccessible(page, { include: "dialog[open]" });
+  // Add stops when the rows can take every language left; rows left empty are not saved.
+  for (let i = 0; i < 6; i++) await add.click();
+  await expect(group.getByRole("combobox", { name: "Language" })).toHaveCount(8);
+  await expect(add).toBeDisabled();
+  await save();
+  expect(await saved()).toEqual({ zh, en });
+  // The version history shows them, by language.
+  await page.getByRole("button", { name: "History" }).first().click();
+  await page.getByRole("dialog", { name: /^History of / }).getByRole("button", { name: "Compare" }).first().click();
+  const change = page.getByRole("dialog", { name: /compared with live/ }).getByRole("row", { name: /Message in other languages/ });
+  await expect(change).toContainText(`English: ${en}`);
+  await expect(change).toContainText(`中文: ${zh}`);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
+
+  // Opened again: in the order of the widget's languages. Removed with the keyboard, the focus stays in the list.
+  group = await edit();
+  await expect(group.getByRole("combobox", { name: "Language" })).toHaveCount(2);
+  await expect(group.getByRole("combobox", { name: "Language" }).first()).toHaveValue("en");
+  await expect(group.getByRole("textbox", { name: "Message in 中文" })).toHaveValue(zh);
+  await group.getByRole("button", { name: "Remove English" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(group.getByRole("combobox", { name: "Language" })).toHaveCount(1);
+  await expect(group.getByRole("combobox", { name: "Language" })).toBeFocused();
+  await save();
+  expect(await saved()).toEqual({ zh });
+  group = await edit();
+  await group.getByRole("button", { name: "Remove 中文" }).click();
+  await expect(group.getByRole("button", { name: "Add a language" })).toBeFocused();
+  await save();
+  expect(await saved()).toEqual({});
+});
+
 test("connects an AI model and explains why a private address is refused", async ({ page }) => {
   await signIn(page);
   await openPage(page, "models");
