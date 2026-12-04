@@ -219,6 +219,16 @@ describe("prompt", () => {
   });
   it("takes the citation markers out of an earlier answer, not its links", () => {
     expect(withoutCitationMarks("Open on Monday [2]. Forms [1][3] and [1](https://example.com/f).")).toBe("Open on Monday. Forms and [1](https://example.com/f).");
+    // Markers in a row go with what joins them; markers in brackets with the brackets.
+    expect(withoutCitationMarks("See [1], [2] and [3]. Also [4]; [5] here.")).toBe("See. Also here.");
+    expect(withoutCitationMarks("Vedi [1], [2] e [3]. Il modulo è online ([1], [2]). 开放时间[1]。")).toBe("Vedi. Il modulo è online. 开放时间。");
+    expect(withoutCitationMarks("Rates [1] and fees [2] apply.")).toBe("Rates and fees apply.");
+    expect(withoutCitationMarks("Fees [1] apply [2].")).toBe("Fees apply.");
+    // Code and link definitions stay as written.
+    const code = "Use `a[1]` or:\n\n```js\nconst b = a[0] + a[1];\n| a[0] |\n```\n\nDone [2].";
+    expect(withoutCitationMarks(code)).toBe(code.replace(" [2]", ""));
+    expect(withoutCitationMarks("Start:\n\n~~~\nx[1]")).toBe("Start:\n\n~~~\nx[1]");
+    expect(withoutCitationMarks("See the form [1].\n\n[1]: https://example.com/form")).toBe("See the form.\n\n[1]: https://example.com/form");
   });
   it("trims history to start with a user turn and merges same-role turns", () => {
     const h = trimHistory([

@@ -339,10 +339,19 @@ export function extractCitations(answer: string, sources: SourcePassage[]): Cita
   return sources.filter((s) => used.has(s.index)).map(toCitation);
 }
 
+/** Left as written: code (fenced blocks, inline spans) and link definitions ("[1]: https://…"). */
+const NOT_MARKS = /```[\s\S]*?(?:```|(?![\s\S]))|~~~[\s\S]*?(?:~~~|(?![\s\S]))|`[^`\n]*`|^ {0,3}\[\d{1,2}\]:.*$/u;
+const MARK = /\[\d{1,2}\](?!\()/u.source;
+/** Between markers in a row: a comma and a short word ("[1], [2] and [3]"). */
+const JOIN = /[ \t]*(?:[,;][ \t]*)?(?:\p{L}{1,4}[ \t]+)?/u.source;
+const MARKS = `${MARK}(?:${JOIN}${MARK})*`;
+const CITATION_MARKS = new RegExp(`(${NOT_MARKS.source})|[ \\t]*\\([ \\t]*${MARKS}[ \\t]*\\)|[ \\t]*${MARKS}`, "gmu");
+
 /**
  * An earlier answer without its citation markers. They name the passages found for that turn; the
  * same numbers name other passages now, so a marker the model copied would cite the wrong one.
+ * Markers in a row go with what joins them and the space before them, so no stray commas are left.
  */
 export function withoutCitationMarks(answer: string): string {
-  return answer.replace(/ ?\[\d{1,2}\](?!\()/g, "");
+  return answer.replace(CITATION_MARKS, (_, kept?: string) => kept ?? "");
 }
