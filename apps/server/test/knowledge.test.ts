@@ -15,7 +15,7 @@ import { createApp } from "../src/http/app.js";
 import type { Services } from "../src/http/env.js";
 import { crawlScope, inScope, normalizeUrl, parseRobots, robotsAllows } from "../src/knowledge/crawl.js";
 import { detectKind, DocumentReadError, extractDocument, parseLlmsTxt } from "../src/knowledge/extract.js";
-import { embedStaleChunks, ingestSource, scheduleDueSyncs, upsertDocument } from "../src/knowledge/ingest.js";
+import { embedSourceDescriptions, embedStale, embedStaleChunks, ingestSource, scheduleDueSyncs, upsertDocument } from "../src/knowledge/ingest.js";
 import { retrieve } from "../src/knowledge/retrieve.js";
 import { ExtractiveChat } from "../src/models/extractive.js";
 import { buildUserTurn, toCitation } from "../src/runs/prompt.js";
@@ -653,6 +653,45 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
     expect(await embedStaleChunks({ ...s.ingest, embeddings: fake })).toBe(0);
     expect(await embedStaleChunks({ ...s.ingest, embeddings: null })).toBe(0);
     await admin("DELETE", `/sources/${src.id}`, undefined, 204);
+  });
+
+  it("embeds descriptions past a deleted source and one the model gives no vector, and backfills passages anyway", async () => {
+    // Stands in for what the database does when a source is deleted while its description is embedded.
+    await sql.unsafe(`
+      CREATE FUNCTION test_description_insert() RETURNS trigger AS $ BEGIN
+        IF NEW.description LIKE 'Gone%' THEN RAISE EXCEPTION 'source deleted' USING ERRCODE = 'foreign_key_violation'; END IF;
+        IF NEW.description LIKE 'Broken%' THEN RAISE EXCEPTION 'broken'; END IF;
+        RETURN NEW;
+      END $ LANGUAGE plpgsql;
+      CREATE TRIGGER test_description_insert BEFORE INSERT ON source_description_embeddings FOR EACH ROW EXECUTE FUNCTION test_description_insert();`);
+    const fake = { id: "fake", model: "race-model", embed: async (texts: string[]) => texts.map((t) => (t.startsWith("Unreadable") ? [] : [0, 0, 1])) };
+    const deps = { ...s.ingest, embeddings: fake };
+    const ingest = s.ingest as { embeddings: unknown };
+    const ids: string[] = [];
+    try {
+      ingest.embeddings = fake;
+      const gone = await admin("POST", "/sources", { name: "Gone", type: "manual", description: "Gone: deleted while embedded." }, 201);
+      ids.push(gone.id);
+      await admin("PATCH", `/sources/${gone.id}`, { description: "Gone again." }, 200);
+      // More descriptions the model gives no vector for than one batch, before one it reads.
+      ingest.embeddings = null;
+      for (let i = 1; i <= 33; i++) ids.push((await admin("POST", "/sources", { name: `Unreadable ${i}`, type: "manual", description: `Unreadable ${i}.` }, 201)).id);
+      const readable = await admin("POST", "/sources", { name: "Readable", type: "manual", description: "Readable: opening hours." }, 201);
+      ids.push(readable.id);
+      await embedSourceDescriptions(deps);
+      const stored = await sql<{ source_id: string }[]>`SELECT source_id FROM source_description_embeddings WHERE embedding_model = 'race-model'`;
+      expect(stored.map((r) => r.source_id)).toEqual([readable.id]);
+      // A failure with the descriptions does not stop the passages' backfill.
+      await admin("PATCH", `/sources/${readable.id}`, { description: "Broken: cannot be stored." }, 200);
+      await upsertDocument({ ...s.ingest, embeddings: null }, { id: readable.id, tenant_id: tenantId, access: ["public"] }, { externalId: "hours", title: "Hours", url: null, content: "Open from 9 to 12 on weekdays." });
+      await expect(embedSourceDescriptions(deps)).rejects.toThrow("broken");
+      expect(await embedStale(deps)).toBeGreaterThan(0);
+      expect(await sql`SELECT 1 FROM chunks WHERE source_id = ${readable.id} AND embedding_model = 'race-model'`).toHaveLength(1);
+    } finally {
+      ingest.embeddings = null;
+      await sql.unsafe("DROP TRIGGER test_description_insert ON source_description_embeddings; DROP FUNCTION test_description_insert();");
+      for (const id of ids) await admin("DELETE", `/sources/${id}`, undefined, 204);
+    }
   });
 
   it("schedules due re-syncs", async () => {

@@ -2,7 +2,7 @@ import { serve } from "@hono/node-server";
 import { loadConfig } from "./config.js";
 import { migrate } from "./db/migrate.js";
 import { createApp } from "./http/app.js";
-import { embedSourceDescriptions, embedStaleChunks, ingestSource, scheduleDueSyncs } from "./knowledge/ingest.js";
+import { embedStale, ingestSource, scheduleDueSyncs } from "./knowledge/ingest.js";
 import { JobWorker } from "./knowledge/jobs.js";
 import { metrics } from "./lib/metrics.js";
 import { compactRunEvents, purgeExpired } from "./lib/retention.js";
@@ -60,7 +60,7 @@ const backfill = () => {
   if (!worker || backfilling) return;
   backfilling = true;
   // One instance at a time: every worker would otherwise read and embed the same chunks.
-  void withMaintenanceLock(sql, "embedding-backfill", () => embedSourceDescriptions(s.ingest).then(() => embedStaleChunks(s.ingest)))
+  void withMaintenanceLock(sql, "embedding-backfill", () => embedStale(s.ingest))
     .catch((err) => log.warn({ err }, "embedding backfill failed"))
     .finally(() => (backfilling = false));
 };
