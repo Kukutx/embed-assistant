@@ -142,6 +142,7 @@ Open **Results** of the run; the checks of each question show what failed.
 | **Must cite** | The page title or address changed, or another page answered | Update **Must cite**, or check with **Test search** |
 | **Expected behavior** | It answered when it should refuse or hand off, or the opposite | Check the assistant's blocked topics and handoff settings |
 | **Reference answer** (low score) | The answer differs in substance from the reference | Compare the two; fix the knowledge or update the reference |
+| **Reference answer** "(the AI model gave no score)" | The model that compares the answers did not answer, or answered without a score | The key words were compared instead. When it answered, the start of its reply is shown in quotes: if this happens often, ask technical support to set another model for the comparison |
 | "This question failed with an error.", and **Technical details** say "timed out…" | The model is too slow for the test | Ask technical support to raise the limit or run fewer questions at once |
 | Many questions "got worse" after a change | The change made things worse | **Assistants → History → Compare**, and **Restore** the previous version if needed |
 
