@@ -1,11 +1,30 @@
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test as base } from "@playwright/test";
 
 /** What e2e/start-server.mjs seeded: the admin key and the demo widget. */
 export const seed = () => JSON.parse(readFileSync(join(import.meta.dirname, ".seed.json"), "utf8"));
 const adminKey = () => seed().adminKey;
+
+/**
+ * Replaces a stored secret with one saved under another SECRET_KEY, as after restoring a backup on a
+ * server with a key of its own. Writes to the test database that e2e/start-server.mjs created.
+ */
+export async function storeUnreadableSecret(table, column, id) {
+  const server = join(import.meta.dirname, "..", "apps", "server");
+  const postgres = (await import(pathToFileURL(createRequire(join(server, "package.json")).resolve("postgres")).href)).default;
+  const { deriveKey, encrypt } = await import(pathToFileURL(join(server, "dist", "lib", "crypto.js")).href);
+  const sql = postgres(process.env.E2E_DATABASE_URL ?? "postgres://postgres:postgres@localhost:5432/embed_assistant_e2e", { max: 1, onnotice: () => {} });
+  try {
+    const sealed = encrypt(deriveKey("another-server-key-only-for-e2e-0123456789", "widget-secret-encryption"), "saved elsewhere");
+    await sql`UPDATE ${sql(table)} SET ${sql(column)} = ${sealed}, updated_at = now() WHERE id = ${id}`;
+  } finally {
+    await sql.end();
+  }
+}
 
 /**
  * A page that fails the test on any uncaught script error or console error, so a broken module

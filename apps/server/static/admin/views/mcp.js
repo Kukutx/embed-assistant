@@ -9,7 +9,10 @@ import { outboundProblem } from "./webhooks.js";
 /** Why connecting failed, in words (the API's code when it gives one); the server's own text folded away. */
 function connectProblem(x) {
   const code = x.lastErrorCode ?? x.lastError?.code;
-  const why = outboundProblem(code, x.lastErrorStatus ?? x.lastError?.status) ?? tx("The server could not be reached, or it did not answer as an MCP server.");
+  const why =
+    code === "secret_unreadable"
+      ? tx("Headers not readable: enter them again.")
+      : (outboundProblem(code, x.lastErrorStatus ?? x.lastError?.status) ?? tx("The server could not be reached, or it did not answer as an MCP server."));
   const raw = typeof x.lastError === "string" ? x.lastError : (x.lastError?.message ?? null);
   return { why, raw };
 }
@@ -59,12 +62,14 @@ export async function mcpServers(main) {
                   h(
                     "td",
                     { class: "small" },
-                    x.lastError
-                      ? (() => {
-                          const p = connectProblem(x);
-                          return h("div", { class: "bad" }, p.why, technicalDetails(p.raw));
-                        })()
-                      : h("span", { class: "badge ok", text: x.protocolVersion ?? tx("connected") }),
+                    x.headersUnreadable
+                      ? h("div", { class: "bad", text: tx("Headers not readable: enter them again.") })
+                      : x.lastError
+                        ? (() => {
+                            const p = connectProblem(x);
+                            return h("div", { class: "bad" }, p.why, technicalDetails(p.raw));
+                          })()
+                        : h("span", { class: "badge ok", text: x.protocolVersion ?? tx("connected") }),
                     x.enabled ? null : h("span", { class: "badge", text: tx("disabled") }),
                     x.confirm ? h("span", { class: "badge warn", text: tx("asks first") }) : null,
                     x.requireUser ? h("span", { class: "badge", text: tx("signed-in only") }) : null,
@@ -162,7 +167,11 @@ function mcpForm(x) {
     },
     h("div", { class: "two" }, field(tx("Name"), f.name, tx("Prefix of its tools (name__tool). {0}", nameRule)), field(tx("Label"), f.title)),
     field(tx("URL (Streamable HTTP endpoint)"), f.url),
-    field(tx("Headers (JSON, stored encrypted)"), f.headers, tx("For example an API key or bearer token for the server.")),
+    field(
+      tx("Headers (JSON, stored encrypted)"),
+      f.headers,
+      x?.headersUnreadable ? h("span", { class: "bad", text: tx("Headers not readable: enter them again.") }) : tx("For example an API key or bearer token for the server."),
+    ),
     field(tx("Allowed tools"), f.allowedTools, tx("Comma-separated tool names. Empty exposes every tool the server lists.")),
     h("label", { class: "check" }, f.confirm, tx("Ask the visitor before each call (tools the server marks read-only run directly)")),
     h("label", { class: "check" }, f.requireUser, tx("Signed-in users only")),
@@ -190,6 +199,8 @@ function mcpTest(x) {
         busySubmit(e, async () => {
           try {
             const r = await api("POST", `/mcp-servers/${x.id}/test`, { tool: tool.value, arguments: parseJson(args.value || "{}", args) });
+            // Not called: its saved headers cannot be read.
+            if (r.code === "secret_unreadable") return out.replaceChildren(h("div", { class: "notice error", role: "alert", text: tx("Headers not readable: enter them again.") }));
             out.replaceChildren(h("p", {}, h("span", { class: `badge ${r.isError ? "bad" : "ok"}`, text: r.isError ? tx("failed") : tx("ok") }), ` ${fmtDuration(r.durationMs)}`), h("pre", { text: r.output }));
           } catch (err) {
             out.replaceChildren(errorNotice(err, form));

@@ -71,6 +71,7 @@ export async function webhooks(main) {
                     h("div", { class: "mono small", text: w.url }),
                     w.description ? h("div", { class: "small muted", dir: "auto", text: w.description }) : null,
                     w.enabled ? null : h("span", { class: "badge", text: tx("disabled") }),
+                    w.secretUnreadable ? h("div", { class: "small bad", text: tx("Signing secret not readable: rotate it.") }) : null,
                     testOut,
                   ),
                   h("td", {}, w.events.map((e) => h("span", { class: "badge", title: e, text: eventLabel(e) }))),
@@ -90,6 +91,20 @@ export async function webhooks(main) {
                         })
                       : null,
                     h("button", { class: "btn", type: "button", onclick: safely(() => deliveries(w)), text: tx("Deliveries") }),
+                    // A signing secret saved with another server key (SECRET_KEY) is replaced with a new one.
+                    write && w.secretUnreadable
+                      ? h("button", {
+                          class: "btn",
+                          type: "button",
+                          text: tx("Rotate secret"),
+                          onclick: safely(async () => {
+                            if (!(await confirmAction(tx("Rotate the signing secret? The receiving side must check deliveries with the new one."), tx("Rotate secret")))) return;
+                            const r = await api("POST", `/webhooks/${w.id}/rotate-secret`);
+                            route();
+                            modal(tx("New signing secret"), signingSecretBox(r.secret));
+                          }),
+                        })
+                      : null,
                     write
                       ? h("button", {
                           class: "btn danger",
@@ -112,10 +127,20 @@ export async function webhooks(main) {
   );
 }
 
+/** A new signing secret, shown once. */
+const signingSecretBox = (secret) =>
+  secretBox(secret, {
+    title: tx("Signing secret (shown once)"),
+    text: tx("Your endpoint uses it to check that each delivery really comes from this server (Standard Webhooks signature). Store it with the endpoint's settings, never in browser code."),
+  });
+
 /** The result of "Send test", in words; the endpoint's own answer only under Technical details. */
 function testResult(r) {
   if (r.ok) return h("span", { class: "badge ok", text: tx("Test delivered ({0})", r.status) });
-  const why = outboundProblem(r.code, r.status) ?? (r.status ? outboundProblem("http_error", r.status) : tx("The test event could not be delivered."));
+  const why =
+    r.code === "secret_unreadable"
+      ? tx("Signing secret not readable: rotate it.")
+      : (outboundProblem(r.code, r.status) ?? (r.status ? outboundProblem("http_error", r.status) : tx("The test event could not be delivered.")));
   return h("div", { class: "bad" }, tx("Test not delivered: {0}", why), technicalDetails(r.error));
 }
 
@@ -143,10 +168,7 @@ function webhookForm(w) {
             if (w) return dlg.close(), route();
             form.replaceChildren(
               h("p", { text: tx("Webhook created.") }),
-              secretBox(r.secret, {
-                title: tx("Signing secret (shown once)"),
-                text: tx("Your endpoint uses it to check that each delivery really comes from this server (Standard Webhooks signature). Store it with the endpoint's settings, never in browser code."),
-              }),
+              signingSecretBox(r.secret),
               h("button", { class: "btn", type: "button", text: tx("Done"), onclick: () => (dlg.close(), route()) }),
             );
           } catch (err) {

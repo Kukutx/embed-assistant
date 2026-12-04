@@ -316,6 +316,8 @@ function errorParts(err, form) {
   if (err.code === "forbidden" && d?.role) return { text: tx("Your role ({0}) does not allow this. Ask an administrator.", roleName(d.role)), fields: [], technical: null };
   if (err.code === "conflict" && CONFLICTS()[d?.reason]) return { text: CONFLICTS()[d.reason], fields: [], technical: null };
   if (err.code === "file_too_large" && d?.limit) return { text: tx("The file is too large (at most {0}).", fmtBytes(d.limit)), fields: [], technical: null };
+  // A key, header or secret saved with another server key (SECRET_KEY): it must be entered again where it is edited.
+  if (d?.reason === "secret_unreadable") return { text: tx("A saved key or secret cannot be read: enter it again."), fields: [], technical: raw };
   if (err.code === "session_ended" || err.code === "unreachable") return { text: texts[err.code], fields: [], technical: null };
   if (texts[err.code]) return { text: texts[err.code], fields: [], technical: err.code === "internal_error" ? (err.requestId ? `request id: ${err.requestId}` : null) : raw };
   // A code this console does not know (an older or newer server, a proxy): a plain sentence, the rest folded away.
@@ -564,10 +566,10 @@ export const safely = (handler) => async (event) => {
 };
 
 // ------------------------------------------------------------------ form fields
-/** A labelled control with an optional hint; the control remembers its label for error messages. */
+/** A labelled control with an optional hint (a text, or an element such as a warning); the control remembers its label for error messages. */
 export function field(label, input, hint) {
   if (input instanceof HTMLElement && typeof label === "string" && !input.dataset.label) input.dataset.label = label;
-  return h("label", {}, label, input, hint ? h("span", { class: "hint", text: hint }) : null);
+  return h("label", {}, label, input, hint ? h("span", { class: "hint" }, hint) : null);
 }
 export const lines = (v) => v.split("\n").map((s) => s.trim()).filter(Boolean);
 export const csv = (v) => v.split(",").map((s) => s.trim()).filter(Boolean);

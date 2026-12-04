@@ -65,7 +65,9 @@ export async function models(main) {
                     { class: "small" },
                     h("span", { class: `badge ${x.enabled ? "ok" : ""}`, text: x.enabled ? tx("On") : tx("Off") }),
                     x.vision ? h("span", { class: "badge", text: tx("sees images") }) : null,
-                    h("div", { class: "muted", text: x.hasApiKey ? tx("API key …{0}", x.apiKeyHint ?? "••••") : tx("No API key") }),
+                    x.apiKeyUnreadable
+                      ? h("div", { class: "bad", text: tx("Key not readable: enter it again.") })
+                      : h("div", { class: "muted", text: x.hasApiKey ? tx("API key …{0}", x.apiKeyHint ?? "••••") : tx("No API key") }),
                     x.inputPricePerMillion != null || x.outputPricePerMillion != null
                       ? h("div", { class: "muted", text: tx("Price per million tokens: {0} in, {1} out", price(x.inputPricePerMillion), price(x.outputPricePerMillion)) })
                       : null,
@@ -294,6 +296,8 @@ function modelProblem(code, status) {
       return tx("The server answered, but not like a model server: check the address (it usually ends in /v1).");
     case "upstream_error":
       return status ? tx("The provider's server returned an error ({0}). Try again later.", status) : tx("The provider's server returned an error. Try again later.");
+    case "secret_unreadable":
+      return tx("Key not readable: enter it again.");
     default:
       return null;
   }
@@ -397,13 +401,18 @@ function modelForm(x, names) {
     }
     options.replaceChildren(...(p.models ?? []).map((m) => h("option", { value: m })));
     modelHint.textContent = tx("The model's name on that server, for example {0}.", p.example);
-    keyHint.textContent = x?.hasApiKey
-      ? tx("A key is saved (…{0}). Leave empty to keep it.", x.apiKeyHint ?? "••••")
-      : p.key === "none"
-        ? tx("Not needed for this server.")
-        : p.key === "required"
-          ? tx("Stored encrypted; it is never shown again.")
-          : tx("Only if the server asks for one. Stored encrypted.");
+    // A key saved with another server key (SECRET_KEY) counts as missing until it is entered again.
+    keyHint.replaceChildren(
+      x?.apiKeyUnreadable
+        ? h("span", { class: "bad", text: tx("Key not readable: enter it again.") })
+        : x?.hasApiKey
+          ? tx("A key is saved (…{0}). Leave empty to keep it.", x.apiKeyHint ?? "••••")
+          : p.key === "none"
+            ? tx("Not needed for this server.")
+            : p.key === "required"
+              ? tx("Stored encrypted; it is never shown again.")
+              : tx("Only if the server asks for one. Stored encrypted."),
+    );
     localNote.textContent = p.local
       ? tx("The address must be reachable from the server, not from your browser. If the server runs in Docker, localhost is the container itself: use the host's address or the service name. Addresses on a private network (such as 192.168.… or localhost) work only if whoever manages the server has allowed them.")
       : "";
