@@ -88,8 +88,16 @@ main{min-width:0;position:relative;padding:28px 40px 56px}
 
 /* ---------------------------------------------------------------- building blocks */
 .top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px;flex-wrap:wrap}
-/* Relative: hidden screen-reader text in a wide table stays inside the card, so it cannot widen the page. */
-.card{position:relative;background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);padding:18px 20px;margin-bottom:16px;overflow-x:auto;box-shadow:var(--shadow)}
+/* Relative: hidden screen-reader text in a wide table stays inside the card, so it cannot widen the page.
+   Content wider than the card scrolls sideways: a shade at the edge that has more shows it.
+   The card's width decides how its tables lay out (see td.row). */
+.card{position:relative;container-type:inline-size;scroll-timeline:--card-x x;border:1px solid var(--border);border-radius:var(--radius);padding:18px 20px;margin-bottom:16px;overflow-x:auto;box-shadow:var(--shadow);
+  background:
+    linear-gradient(to right,var(--panel) 50%,transparent) left center/28px 100% no-repeat local,
+    linear-gradient(to left,var(--panel) 50%,transparent) right center/28px 100% no-repeat local,
+    radial-gradient(farthest-side at 0 50%,color-mix(in srgb,var(--fg) 22%,transparent),transparent) left center/14px 100% no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%,color-mix(in srgb,var(--fg) 22%,transparent),transparent) right center/14px 100% no-repeat scroll,
+    var(--panel)}
 .card>h2:first-child,.card>.top:first-child h2{margin-top:0}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:16px}
 .grid>.card{margin:0}
@@ -164,6 +172,26 @@ td.row .btn{padding:4px 10px;font-size:13px}
 /* The actions of a row stay in view when a wide table scrolls sideways. */
 td.row:last-child{position:sticky;right:0;background:var(--panel)}
 tbody tr:hover td.row:last-child{background:color-mix(in srgb,var(--hover) 60%,var(--panel))}
+/* A narrow card (a narrow window, or the menu beside it; phones have their own layout below): row actions and column names wrap,
+   the other columns keep whole words and the main column at least 10rem. A table still too wide scrolls under its actions,
+   shaded at their edge while something is hidden there. */
+@media (min-width:601px){
+  @container (max-width:64rem){
+    th{white-space:normal;word-break:keep-all}
+    td.row{white-space:normal;padding-bottom:4px}
+    td.row>*{margin-bottom:6px}
+    table:has(td.row)>thead th:last-child{position:sticky;right:0;background:var(--panel)}
+    td.row:last-child,table:has(td.row)>thead th:last-child{box-shadow:inset 1px 0 0 var(--border)}
+    td.row:last-child::before,table:has(td.row)>thead th:last-child::before{content:"";position:absolute;top:0;bottom:0;right:100%;width:12px;background:linear-gradient(to left,color-mix(in srgb,var(--fg) 14%,transparent),transparent);opacity:0;pointer-events:none;animation:hidden-under linear both;animation-timeline:--card-x}
+    table:has(td.row) td{overflow-wrap:break-word}
+    table:has(td.row) td:first-child{min-width:10rem}
+    table:has(td.row) :is(td:first-child,td.mono,td .mono){overflow-wrap:anywhere}
+  }
+  /* Narrower still: tags wrap too. */
+  @container (max-width:48rem){table:has(td.row) td .badge{white-space:normal;word-break:keep-all;border-radius:10px;margin-block:2px}}
+}
+/* Shown at the start of the scroll, gone at its end. */
+@keyframes hidden-under{from{opacity:1}to{opacity:0}}
 /* A button that opens a row (a conversation's title): wraps like text. */
 .btn.cell-btn{display:inline-block;max-width:100%;white-space:normal;text-align:start;overflow-wrap:anywhere}
 /* An id that is only a hint: one line, the whole value in its title. */
@@ -331,13 +359,6 @@ details.fold.box{border:1px solid var(--border);border-radius:10px;padding:12px}
 }
 @media (max-width:760px){
   main{padding:16px 16px 40px}.page.pending{inset:16px 16px auto 16px}
-  /* A card wider than the screen scrolls sideways: a shade at the edge that has more shows it. */
-  .card{background:
-    linear-gradient(to right,var(--panel) 30%,transparent) left center/28px 100% no-repeat local,
-    linear-gradient(to left,var(--panel) 30%,transparent) right center/28px 100% no-repeat local,
-    radial-gradient(farthest-side at 0 50%,color-mix(in srgb,var(--fg) 22%,transparent),transparent) left center/14px 100% no-repeat scroll,
-    radial-gradient(farthest-side at 100% 50%,color-mix(in srgb,var(--fg) 22%,transparent),transparent) right center/14px 100% no-repeat scroll,
-    var(--panel)}
   td.row:last-child{box-shadow:inset 1px 0 0 var(--border)}
   .page-head{margin-bottom:16px}
   h1{font-size:20px}

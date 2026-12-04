@@ -272,6 +272,41 @@ test("saves an API source's date order and shows it again when editing", async (
   await expect(page.locator("dialog[open]").getByLabel("Date order")).toHaveValue("mdy");
 });
 
+test("keeps the names in a list readable when the window is not wide (Italian)", async ({ page }) => {
+  await signIn(page, { lang: "it" });
+  await openPage(page, "knowledge");
+  const table = page.locator("section.page:not(.pending) table").first();
+  // Narrow windows: the menu beside the page, then the menu as a drawer.
+  for (const width of [1280, 1000, 800, 700]) {
+    await page.setViewportSize({ width, height: 900 });
+    const { rows, fits } = await table.evaluate((t) => {
+      const card = t.closest(".card");
+      const box = card.getBoundingClientRect();
+      const rows = [...t.tBodies[0].rows].map((row) => {
+        const text = row.cells[0].querySelector("strong").firstChild;
+        // A word split over two lines has rects on two lines.
+        const split = [...text.data.matchAll(/\S+/g)].filter((m) => {
+          const range = document.createRange();
+          range.setStart(text, m.index);
+          range.setEnd(text, m.index + m[0].length);
+          return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size > 1;
+        });
+        const actions = row.querySelector("td.row").getBoundingClientRect();
+        return { name: text.data, width: row.cells[0].getBoundingClientRect().width, split: split.map((m) => m[0]), actionsShown: actions.left >= box.left && actions.right <= box.right };
+      });
+      return { rows, fits: card.scrollWidth <= card.clientWidth };
+    });
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) {
+      expect(row.split, `${row.name} at ${width}px`).toEqual([]);
+      expect(row.width, `${row.name} at ${width}px`).toBeGreaterThanOrEqual(160);
+      expect(row.actionsShown, `actions of ${row.name} at ${width}px`).toBe(true);
+    }
+    // With the menu beside it, the list still has room for every column: the buttons wrap instead of widening it.
+    if (width === 1280) expect(fits, "the list fits at 1280px").toBe(true);
+  }
+});
+
 test("switches the console language and keeps it after a reload", async ({ page }) => {
   await signIn(page);
   await page.locator("summary.who").click();
