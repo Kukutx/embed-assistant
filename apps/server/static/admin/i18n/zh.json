@@ -1456,5 +1456,13 @@
 "Day first (31/12/2026)": "日在前（31/12/2026）",
 "Month first (12/31/2026)": "月在前（12/31/2026）",
 "How a date with the year last is read, e.g. 05/01/2026. ISO dates (2026-01-05) and Unix times are read either way. A date inside other text (Thu, 01/15/2026 - 11:40) is read when it is the only one there.": "年份在末尾的日期（例如 05/01/2026）如何读取。ISO 日期（2026-01-05）和 Unix 时间戳不受此设置影响。夹在其他文字中的日期（如 Thu, 01/15/2026 - 11:40）只有在仅此一个时才会读取。",
-"{0} of the reference answer's key words (the AI model gave no score)": "参考答案关键词的 {0}（AI 模型未给出评分）"
+"{0} of the reference answer's key words (the AI model gave no score)": "参考答案关键词的 {0}（AI 模型未给出评分）",
+"Message in other languages": "其他语言的消息",
+"Add a language": "添加语言",
+"Choose a language…": "选择语言…",
+"Message in {0}": "消息（{0}）",
+"Remove {0}": "移除{0}",
+"A visitor who uses a language added here reads the text written for it instead of the message above.": "使用这里所添加语言的访客，会看到为该语言填写的文字，而不是上面的消息。",
+"Choose the language of this message.": "请选择这条消息的语言。",
+"Write the message in {0}, or remove the language.": "请填写{0}的消息，或移除该语言。"
 }

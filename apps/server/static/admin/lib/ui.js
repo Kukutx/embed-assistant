@@ -361,7 +361,8 @@ export function markField(el, text) {
   el.addEventListener("input", () => unmarkField(el), { once: true });
   el.addEventListener("change", () => unmarkField(el), { once: true });
 }
-function unmarkField(el) {
+/** Clears markField's mark. */
+export function unmarkField(el) {
   const id = el.dataset.errorId;
   if (!id) return;
   document.getElementById(id)?.remove();

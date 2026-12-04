@@ -2,9 +2,10 @@
  * Texts the server itself writes into a conversation (offline extractive answers, refusals,
  * failures), in the language of the run, and short texts for the team (reply drafts). Texts an
  * admin stored on an assistant (guardrail messages, handoff message...) are used as written,
- * except the built-in defaults and the templates' texts, which each visitor gets in their language.
+ * except the built-in defaults and the templates' texts, which each visitor gets in their language,
+ * and the handoff message the admin wrote in the visitor's language (see handoffMessage).
  */
-import { DEFAULT_HANDOFF_MESSAGE, DEFAULT_REFUSAL_MESSAGE, DEFAULT_SUPPORT_MESSAGE } from "@embed-assistant/protocol";
+import { DEFAULT_HANDOFF_MESSAGE, DEFAULT_REFUSAL_MESSAGE, DEFAULT_SUPPORT_MESSAGE, type HandoffConfig } from "@embed-assistant/protocol";
 import { templateTexts } from "../templates/assistants.js";
 
 export const LANGUAGES = ["en", "it", "zh", "es", "fr", "de"] as const;
@@ -847,6 +848,41 @@ export function answerLanguage(question: string, ...locales: (string | null | un
 export function latestLanguage(newestFirst: string[], ...locales: (string | null | undefined)[]): Language {
   const clear = newestFirst.find((text) => textLanguage(text, ...locales));
   return answerLanguage(clear ?? newestFirst.join("\n"), ...locales);
+}
+
+/** A visitor's language, as two answers: one for the server's own texts, and the one actually found. */
+export interface VisitorLanguage {
+  /** A language the server has texts for (see latestLanguage): a locale's, or English, when nothing else tells. */
+  language: Language;
+  /**
+   * For texts an admin wrote per language: the language their messages show (also one the server has no
+   * texts for, such as `pt`), else a locale's when the messages could be in it or have no words at all, else null.
+   */
+  found: string | null;
+}
+
+/** The language of a visitor's messages, newest first, and of these locales (page, session, widget): see VisitorLanguage. */
+export function visitorLanguage(newestFirst: string[], ...locales: (string | null | undefined)[]): VisitorLanguage {
+  const language = latestLanguage(newestFirst, ...locales);
+  // Read as latestLanguage reads them: the newest message that shows its language, else all of them together.
+  const shown = newestFirst.find((text) => textLanguage(text, ...locales));
+  const text = shown ?? newestFirst.join("\n");
+  const g = guess(text, locales);
+  if (g.language) return { language, found: g.language };
+  // A locale only when the messages could be in it, or have no words at all (none yet, digits, an address).
+  const near = locales.map(baseOf).filter((l): l is string => l !== null && /^[a-z]{2,3}$/.test(l));
+  const words = /\p{L}/u.test(withoutAddresses(text.slice(0, MAX_CHARS)));
+  return { language, found: near.find((l) => g.possible.includes(l)) ?? (words ? null : (near[0] ?? null)) };
+}
+
+/**
+ * The handoff message for a visitor: the one the admin wrote in their language (`messages`), else the
+ * main message as before (a built-in or template text in their language, any other as written).
+ */
+export function handoffMessage(handoff: Pick<HandoffConfig, "message" | "messages">, visitor: VisitorLanguage): string {
+  // Own keys only: a stored object has no others, but a locale is the visitor's to choose.
+  const own = visitor.found && handoff.messages && Object.hasOwn(handoff.messages, visitor.found) ? handoff.messages[visitor.found]?.trim() : "";
+  return own || localizedDefault(handoff.message, visitor.language, "handoff");
 }
 
 /**

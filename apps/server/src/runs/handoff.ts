@@ -7,7 +7,7 @@ import type { ModelRegistry } from "../models/registry.js";
 import { emitWebhook } from "../webhooks/webhooks.js";
 import { auxAlias, helperModels, summarizeForHandoff } from "./assist.js";
 import { forModel, visitorTurns } from "./visitorText.js";
-import { latestLanguage, localizedDefault, messages as texts, type Language } from "../i18n/messages.js";
+import { handoffMessage, messages as texts, visitorLanguage, type Language, type VisitorLanguage } from "../i18n/messages.js";
 
 type Tx = Sql | import("postgres").TransactionSql<{}>;
 
@@ -20,8 +20,8 @@ export interface HandoffParams {
   trigger: "visitor" | "assistant";
   subject: { id: string; kind: "anonymous" | "user"; name: string | null; email?: string | null };
   context?: PageContext | null | undefined;
-  /** The conversation's language when the caller knows it (a run); else read from the visitor's messages and these locales. */
-  language?: Language | undefined;
+  /** The visitor's language when the caller knows it (a run); else read from the visitor's messages and these locales. */
+  language?: VisitorLanguage | undefined;
   locales?: (string | null | undefined)[] | undefined;
 }
 
@@ -77,7 +77,7 @@ export async function requestHandoff(deps: { sql: Sql; models: ModelRegistry; lo
     return { at: (row ?? conv).handoff_at, notify: row ?? null };
   });
   const result = (at: Date | null | undefined): HandoffResult => ({
-    message: localizedDefault(p.assistant.handoff.message, language, "handoff"),
+    message: handoffMessage(p.assistant.handoff, language),
     url: p.assistant.handoff.url,
     requestedAt: (at ?? new Date()).toISOString(),
   });
@@ -103,7 +103,7 @@ export async function requestHandoff(deps: { sql: Sql; models: ModelRegistry; lo
     // The team's replies are masked like the visitor's messages.
     transcript: visitorTurns(p.assistant, messages.map((m) => ({ role: m.role, content: m.content, author_name: m.author_name }))),
     reason: open.handoff_reason && forModel(p.assistant, open.handoff_reason),
-    language,
+    language: language.language,
   }).catch(() => null);
 
   await emitWebhook(sql, p.tenantId, "handoff.requested", {
@@ -121,11 +121,11 @@ export async function requestHandoff(deps: { sql: Sql; models: ModelRegistry; lo
 }
 
 /** The language of the visitor's latest messages (the newest that shows one), else of these locales (page, session, widget). */
-async function conversationLanguage(sql: Tx, tenantId: string, conversationId: string, locales: (string | null | undefined)[]): Promise<Language> {
+async function conversationLanguage(sql: Tx, tenantId: string, conversationId: string, locales: (string | null | undefined)[]): Promise<VisitorLanguage> {
   const rows = await sql<{ content: string }[]>`
     SELECT content FROM messages WHERE tenant_id = ${tenantId} AND conversation_id = ${conversationId} AND role = 'user'
     ORDER BY created_at DESC, id DESC LIMIT 3`;
-  return latestLanguage(rows.map((r) => r.content), ...locales);
+  return visitorLanguage(rows.map((r) => r.content), ...locales);
 }
 
 /** A stored conversation's language: the visitor's latest messages, else the page of its latest answer, else the widget's default. */
@@ -133,7 +133,7 @@ async function storedConversationLanguage(sql: Tx, conv: Pick<ConversationRow, "
   const [where] = await sql<{ locale: string | null; default_locale: string | null }[]>`
     SELECT (SELECT r.context->>'locale' FROM runs r WHERE r.conversation_id = ${conv.id} ORDER BY r.created_at DESC LIMIT 1) AS locale,
       (SELECT default_locale FROM widgets WHERE id = ${conv.widget_id}) AS default_locale`;
-  return conversationLanguage(sql, conv.tenant_id, conv.id, [where?.locale, where?.default_locale]);
+  return (await conversationLanguage(sql, conv.tenant_id, conv.id, [where?.locale, where?.default_locale])).language;
 }
 
 /**

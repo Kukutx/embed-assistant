@@ -120,7 +120,7 @@ form{display:grid;gap:14px}
 label{display:grid;gap:5px;font-weight:550;font-size:13px;align-content:start}
 /* Classes that set display (label, .btn, .row…) would otherwise show hidden elements. */
 [hidden]{display:none!important}
-label .hint{font-weight:400;color:var(--muted);font-size:12px}
+label .hint,fieldset.field .hint{font-weight:400;color:var(--muted);font-size:12px}
 input,textarea,select{font:inherit;color:var(--fg);background:var(--panel);border:1px solid var(--border-strong);border-radius:8px;padding:7px 10px;width:100%;transition:border-color .12s,box-shadow .12s}
 input:focus,textarea:focus,select:focus{outline:none;border-color:var(--accent-ink);box-shadow:0 0 0 3px var(--ring)}
 textarea{min-height:90px;resize:vertical}
@@ -154,6 +154,9 @@ fieldset.field>legend{padding:0;margin-bottom:5px;font-weight:550;font-size:13px
 .check-hint{margin:2px 0 0 24px}
 .link-rows{display:grid;gap:8px}.link-rows:empty{display:none}
 .link-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr) minmax(0,1.4fr) minmax(0,.9fr) auto;gap:8px;align-items:center}
+/* A text per language: language, text, remove; a field's error on its own line under them. */
+.lang-row{display:grid;grid-template-columns:minmax(0,12rem) minmax(0,1fr) auto;grid-auto-flow:row dense;gap:8px;align-items:center}
+.lang-row>.hint{grid-column:1/-1}
 .clamp{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 td.bad,.bad{color:var(--danger)}
 td.row{display:table-cell;white-space:nowrap;text-align:right}td.row>*{margin:0 0 4px 6px}
@@ -355,6 +358,9 @@ details.fold.box{border:1px solid var(--border);border-radius:10px;padding:12px}
   table.stacked>tbody>tr>td[data-label]:not([data-label=""])::before{content:attr(data-label);display:block;font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
   table.stacked td.row:last-child{position:static;text-align:start;white-space:normal;background:none;box-shadow:none}
   table.stacked td.row>*{margin:6px 6px 0 0}
+  .lang-row{grid-template-columns:minmax(0,1fr) auto;padding-bottom:8px;border-bottom:1px solid var(--border)}
+  .lang-row:last-child{padding-bottom:0;border-bottom:0}
+  .lang-row>select,.lang-row>input{grid-column:1}.lang-row>button{grid-column:2;grid-row:1}
 }
 @media (prefers-reduced-motion:reduce){.side{transition:none}}
 /* Confirmation and error dialogs */

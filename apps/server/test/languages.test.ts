@@ -4,7 +4,18 @@
  */
 import { DEFAULT_HANDOFF_MESSAGE } from "@embed-assistant/protocol";
 import { describe, expect, it } from "vitest";
-import { LANGUAGES, answerLanguage, latestLanguage, localizedDefault, messages, statedLanguage, storedText, textLanguage } from "../src/i18n/messages.js";
+import {
+  LANGUAGES,
+  answerLanguage,
+  handoffMessage,
+  latestLanguage,
+  localizedDefault,
+  messages,
+  statedLanguage,
+  storedText,
+  textLanguage,
+  visitorLanguage,
+} from "../src/i18n/messages.js";
 import { buildSystemPrompt } from "../src/runs/prompt.js";
 import { handoffToolDef } from "../src/runs/tools.js";
 import { templateTexts } from "../src/templates/assistants.js";
@@ -227,6 +238,90 @@ describe("built-in texts stored by older servers and consoles", () => {
     for (const text of ["Ho inoltrato la tua richiesta a un operatore. Ti richiameremo domani.", "Un testo scritto dal Comune.", "I've passed this conversation to our team!"]) {
       expect(localizedDefault(text, "zh", "handoff")).toBe(text);
       expect(storedText(text, "handoff")).toBe(text);
+    }
+  });
+});
+
+describe("the handoff message in the visitor's language", () => {
+  const zh = "我看不懂意大利语，可以和工作人员说话吗？";
+  const pt = "Quero falar com uma pessoa, por favor";
+  const own = "Abbiamo inoltrato la richiesta all'Ufficio Relazioni con il Pubblico.";
+  const versions = { zh: "已转给市民服务办公室，我们会尽快回复你。", pt: "Encaminhámos o pedido para o gabinete de atendimento.", en: "We passed your request to the public relations office." };
+  const message = (main: string, messages: Record<string, string> | undefined, newestFirst: string[], ...locales: (string | undefined)[]) =>
+    handoffMessage({ message: main, messages }, visitorLanguage(newestFirst, ...locales));
+
+  it("gives the version in the language the visitor's newest message shows", () => {
+    expect(message(own, versions, [zh, "Vorrei parlare con un operatore"], "it")).toBe(versions.zh);
+    // Also a language the server has no texts of its own for.
+    expect(message(own, versions, [pt], "it-IT")).toBe(versions.pt);
+    expect(message(DEFAULT_HANDOFF_MESSAGE, versions, [pt], "it-IT")).toBe(versions.pt);
+    // A short reply shows none: the message before it decides.
+    expect(message(own, versions, ["ok", zh], "it")).toBe(versions.zh);
+    // The language of all the messages together, when none shows one by itself.
+    expect(visitorLanguage(["ok", "grazie"], "it-IT").found).toBe("it");
+  });
+
+  it("without a version in that language, gives the main message as before", () => {
+    const some = { en: versions.en };
+    // A text the admin wrote: as written; the built-in text: in the visitor's language.
+    expect(message(own, some, [zh], "it")).toBe(own);
+    expect(message(DEFAULT_HANDOFF_MESSAGE, some, [zh], "it")).toBe(messages("zh").handoff);
+    expect(message(own, undefined, [zh], "it")).toBe(own);
+    expect(message(own, {}, [zh], "it")).toBe(own);
+    // A language without server texts and no version: the built-in text in the page's language, as before.
+    expect(message(DEFAULT_HANDOFF_MESSAGE, some, [pt], "it-IT")).toBe(messages("it").handoff);
+    // A blank version (stored outside the API) counts as none.
+    expect(message(own, { zh: "  " }, [zh], "it")).toBe(own);
+  });
+
+  it("takes the page's language only when the messages could be in it or have no words, a region counting as its language", () => {
+    // Nothing written yet (the handoff button), or nothing but digits or an address: the locales, in order.
+    expect(message(own, versions, [], "zh-CN", "it")).toBe(versions.zh);
+    expect(message(own, versions, ["12345"], "pt-BR", "it")).toBe(versions.pt);
+    expect(message(own, versions, ["mario.rossi@example.com"], "zh-Hans-CN")).toBe(versions.zh);
+    // Short words the detection reads as possibly the page's language.
+    expect(message(own, { it: "Testo in italiano." }, ["sì"], "it")).toBe("Testo in italiano.");
+    expect(message(own, versions, ["好的"], "zh-CN", "it")).toBe(versions.zh);
+    // "好的" could be Chinese or Japanese, not Italian: no version, although the page is Italian.
+    expect(message(own, { it: "Testo in italiano." }, ["好的"], "it")).toBe(own);
+  });
+
+  it("never picks a version for a language nothing showed", () => {
+    // Nothing to go by: the server's own texts fall back to English, a version in English is not taken.
+    expect(visitorLanguage([]).found).toBeNull();
+    expect(visitorLanguage([], undefined).language).toBe("en");
+    expect(message(own, versions, [])).toBe(own);
+    // A word that shows no language is not the page's: "ok" on a Portuguese page.
+    expect(message(own, versions, ["ok"], "pt-BR")).toBe(own);
+    // Portuguese on an Italian page: the server's texts are Italian, but an Italian version is not Portuguese.
+    expect(visitorLanguage([pt], "it-IT")).toEqual({ language: "it", found: "pt" });
+    expect(message(own, { it: "Testo in italiano." }, [pt], "it-IT")).toBe(own);
+    // Languages the detection does not tell (Indonesian, Hindi, Amharic): not the page's.
+    const local = { it: "Testo in italiano.", zh: versions.zh };
+    expect(message(own, local, ["Saya mau bicara dengan petugas"], "it")).toBe(own);
+    expect(message(own, local, ["मैं किसी व्यक्ति से बात करना चाहता हूँ"], "it")).toBe(own);
+    expect(message(own, local, ["ሰው ማናገር እፈልጋለሁ"], "zh-CN")).toBe(own);
+    // A locale that is no language code is skipped for the next one.
+    expect(message(own, versions, [], "constructor")).toBe(own);
+    expect(message(own, versions, [], "constructor", "zh-CN")).toBe(versions.zh);
+    // A language that is not one of the stored object's own keys.
+    for (const found of ["constructor", "toString", "__proto__", "hasOwnProperty"]) expect(handoffMessage({ message: own, messages: versions }, { language: "it", found })).toBe(own);
+  });
+
+  it("keeps the server's own texts in the language they had before", () => {
+    const inputs: [string[], (string | undefined)[], string][] = [
+      [[zh, "Vorrei parlare con un operatore"], ["it"], "zh"],
+      [["ok", "Hola, quiero hablar con alguien"], ["it"], "es"],
+      [[pt], ["it-IT"], "it"],
+      [["好的"], ["it"], "it"],
+      [[], ["de"], "de"],
+      [["Pizza"], [], "en"],
+      [["ok"], ["pt-BR", "it"], "it"],
+      [["Saya mau bicara dengan petugas"], ["fr"], "fr"],
+    ];
+    for (const [texts, locales, language] of inputs) {
+      expect(visitorLanguage(texts, ...locales).language, texts.join(" | ")).toBe(language);
+      expect(latestLanguage(texts, ...locales), texts.join(" | ")).toBe(language);
     }
   });
 });
