@@ -747,7 +747,7 @@ describe.skipIf(!DB)("QA fixes (postgres)", () => {
 
     it("says why a webhook test failed", async () => {
       const hook = (await admin("POST", "/webhooks", { url: "http://127.0.0.1:9/hook", events: ["message.completed"] }, 201)).webhook;
-      expect(await admin("POST", `/webhooks/${hook.id}/test`, undefined, 200)).toMatchObject({ ok: false, status: 0, code: "blocked_address" });
+      expect(await admin("POST", `/webhooks/${hook.id}/test`, undefined, 200)).toMatchObject({ ok: false, status: 0, code: "blocked_address", error: expect.stringMatching(/OUTBOUND_ALLOW_PRIVATE_NETWORKS=true/) });
       const server: Server = createServer((_q, res) => {
         res.statusCode = 500;
         res.end("secret upstream detail");

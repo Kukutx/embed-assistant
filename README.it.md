@@ -43,7 +43,7 @@ Lo stesso server, lo stesso widget e la stessa API servono siti molto diversi: c
 
 Un modello di partenza compila solo istruzioni, testi, stile delle risposte, inoltro a un operatore, argomenti bloccati e, dove l'uso lo richiede, l'oscuramento dei dati personali e la protezione dalla manipolazione delle istruzioni; in seguito si può cambiare tutto, oppure si può partire da zero per qualsiasi altro uso.
 
-**Provali tutti:** `pnpm seed --demo-gallery` (l'avvio rapido lo esegue già) aggiunge sette siti fittizi, uno per modello di partenza, ciascuno con contenuti, assistente, tema del widget e domande di prova propri, e stampa un unico link a `/demo` da cui passare dall'uno all'altro. Esegui le loro serie di test nella console per vedere che punteggio ottiene ogni caso d'uso con il tuo modello di IA.
+**Provali tutti:** `docker compose exec server node dist/cli/seed.js --demo-gallery` (`pnpm seed --demo-gallery` dai sorgenti; l'avvio rapido lo esegue già) aggiunge sette siti fittizi, uno per modello di partenza, ciascuno con contenuti, assistente, tema del widget e domande di prova propri, e stampa un unico link a `/demo` da cui passare dall'uno all'altro. Esegui le loro serie di test nella console per vedere che punteggio ottiene ogni caso d'uso con il tuo modello di IA.
 
 > Stato: 1.0. L'API `/v1` si limita ad aggiungere campi, senza mai toglierne. Vedi il [CHANGELOG](CHANGELOG.md).
 

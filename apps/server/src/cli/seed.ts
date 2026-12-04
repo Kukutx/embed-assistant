@@ -1,16 +1,18 @@
 /**
  * First-run setup: creates a tenant, an admin key, a demo knowledge source,
  * an assistant and a widget, then prints everything needed to embed it.
+ * On an installed server `node dist/cli/seed.js` (with Docker Compose
+ * `docker compose exec server node dist/cli/seed.js`), from a source checkout `pnpm seed`:
  *
- *   pnpm seed                 # only when the database has no tenant yet
- *   pnpm seed --new-admin-key # issue another admin key for the first tenant
- *   pnpm seed --demo-gallery  # also add the multi-industry demo sites (safe to repeat)
+ *   node dist/cli/seed.js                 # only when the database has no tenant yet
+ *   node dist/cli/seed.js --new-admin-key # issue another admin key for the first tenant
+ *   node dist/cli/seed.js --demo-gallery  # also add the multi-industry demo sites (safe to repeat)
  */
 import { AssistantInput, DEFAULT_HANDOFF_MESSAGE } from "@embed-assistant/protocol";
 import { generateAdminKey } from "../auth/adminKey.js";
 import { loadConfig } from "../config.js";
 import { createSql } from "../db/pool.js";
-import { migrate } from "../db/migrate.js";
+import { exitOnDatabaseProblem, prepareDatabase } from "../db/startup.js";
 import { createAssistant, createSource, createTenant, createWidget, insertAdminKey, setSourceStatus } from "../db/store.js";
 import { upsertDocument } from "../knowledge/ingest.js";
 import { deriveKey, encrypt } from "../lib/crypto.js";
@@ -18,6 +20,7 @@ import { createLogger } from "../lib/log.js";
 import { randomToken } from "../lib/ids.js";
 import { loadModelsFile, ModelRegistry } from "../models/registry.js";
 import { installDemoGallery } from "../templates/gallery.js";
+import { commandName } from "./command.js";
 import { DEMO_DOCS } from "./demoDocs.js";
 
 const cfg = loadConfig();
@@ -25,19 +28,25 @@ const sql = createSql(cfg.DATABASE_URL, 2);
 const log = createLogger("warn");
 const gallery = process.argv.includes("--demo-gallery");
 const devOrigins = ["http://localhost:3000", "http://localhost:5173", "http://localhost:8080"];
+/** This tool as it was started, for its hints. */
+const seed = commandName("seed");
 
 try {
-  await migrate(sql);
+  await prepareDatabase(sql, cfg.DATABASE_URL, console.warn).catch(exitOnDatabaseProblem);
   const existing = await sql<{ id: string; name: string }[]>`SELECT id, name FROM tenants ORDER BY created_at LIMIT 1`;
 
   if (process.argv.includes("--new-admin-key")) {
     const tenant = existing[0];
-    if (!tenant) throw new Error("no tenant yet; run `pnpm seed` without flags first");
-    const k = generateAdminKey();
-    await insertAdminKey(sql, tenant.id, "cli", k.hash, k.prefix);
-    console.log(`New admin key for tenant ${tenant.name} (${tenant.id}):\n\n  ${k.key}\n`);
+    if (tenant) {
+      const k = generateAdminKey();
+      await insertAdminKey(sql, tenant.id, "cli", k.hash, k.prefix);
+      console.log(`New admin key for tenant ${tenant.name} (${tenant.id}):\n\n  ${k.key}\n`);
+    } else {
+      console.error(`No tenant yet: run \`${seed}\` without flags first.`);
+      process.exitCode = 1;
+    }
   } else if (existing[0]) {
-    if (!gallery) console.log("Already seeded. Use `pnpm seed --new-admin-key` to issue another admin key, or `pnpm seed --demo-gallery` to add the demo sites.");
+    if (!gallery) console.log(`Already seeded. Use \`${seed} --new-admin-key\` to issue another admin key, or \`${seed} --demo-gallery\` to add the demo sites.`);
   } else {
     const tenantId = await createTenant(sql, "Default");
     const k = generateAdminKey();

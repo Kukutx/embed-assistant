@@ -541,6 +541,16 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
     expect(titles).toEqual(["Returns guide", "Setup guide"]);
   });
 
+  it("names INGEST_ALLOW_PRIVATE_NETWORKS when a source's address is on a private network", async () => {
+    const closed = { ...s.ingest, allowPrivate: false };
+    for (const [type, url] of [["url", `${base}/setup.md`], ["website", `${base}/help/`], ["sitemap", `${base}/llms.txt`], ["sitemap", `${base}/sitemap.xml`]] as const) {
+      const src = await admin("POST", "/sources", { name: `private ${type}`, type, url }, 201);
+      await expect(ingestSource(closed, tenantId, src.id)).rejects.toThrow();
+      const after = await admin("GET", `/sources/${src.id}`);
+      expect([url, after.status, after.lastError]).toEqual([url, "failed", expect.stringMatching(/private network.*INGEST_ALLOW_PRIVATE_NETWORKS=true/)]);
+    }
+  });
+
   it("keeps the document of a failed page stored under another address (a redirect, a canonical url)", async () => {
     const src = await admin("POST", "/sources", { name: "moved", type: "sitemap", url: `${base}/moved/llms.txt` }, 201);
     await ingestSource(s.ingest, tenantId, src.id);

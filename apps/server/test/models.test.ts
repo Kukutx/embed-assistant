@@ -95,7 +95,8 @@ describe("model registry per tenant", () => {
   it("explains a blocked private address", async () => {
     const r = await testConnection({ id: "t", provider: "openai-compatible", baseUrl: "http://127.0.0.1:59999/v1", model: "m", apiKey: null }, false);
     expect(r.ok).toBe(false);
-    expect(r.error).toMatch(/OUTBOUND_ALLOW_PRIVATE_NETWORKS/);
+    expect(r.error).toMatch(/OUTBOUND_ALLOW_PRIVATE_NETWORKS=true/);
+    expect(r.error).not.toMatch(/INGEST/);
     const byName = await testConnection({ id: "t", provider: "openai-compatible", baseUrl: "http://localhost:59999/v1", model: "m", apiKey: null }, false);
     expect(byName.error).toMatch(/OUTBOUND_ALLOW_PRIVATE_NETWORKS/);
   });
