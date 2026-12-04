@@ -30,8 +30,7 @@ Usage:
   --timeout <seconds>  limit for each request (default 10)                                (SMOKE_TIMEOUT)
   --json               results as JSON, for monitoring                                    (SMOKE_JSON=1)
 
-Exit status: 0 when no check failed (warnings allowed), 1 when one failed, 2 for a usage error.
-See docs/operations.md, "Checking a deployment".`;
+Exit status: 0 when no check failed (warnings allowed), 1 when one failed, 2 for a usage error.`;
 
 /** A site no widget lists: the reserved .invalid domain belongs to nobody. */
 export const OTHER_SITE = "https://not-allowed.invalid";
@@ -41,14 +40,14 @@ export const STREAM_WAIT_MS = 5000;
 /** How long --ask waits for the whole answer. */
 const ANSWER_WAIT_MS = 180_000;
 
-const DOCS = {
-  check: "docs/operations.md#checking-a-deployment",
-  deploying: "docs/operations.md#deploying",
-  config: "docs/configuration.md",
-  security: "docs/security.md",
-  identity: "docs/identity.md",
-};
-const BUFFER_HINT = `Turn off response buffering for event streams (text/event-stream) at the proxy, see ${DOCS.deploying}`;
+/**
+ * The quotes-only line of --ask (an answer without an AI model) holds this text, which scripts look
+ * for: keep "no AI model answered" and "only quotes" in it.
+ */
+export const QUOTES_ONLY_MARKER = "no AI model answered, only quotes from the sources";
+
+// Hints describe the fix or name the setting: release packages do not ship the docs folder.
+const BUFFER_HINT = "Turn off response buffering for event streams (text/event-stream) at the proxy (nginx: proxy_buffering off, and a long proxy_read_timeout)";
 const CORS_HINT = "The proxy must pass the Origin header and the server's Access-Control-* headers unchanged (no CORS rules of its own)";
 
 const ok = (message, data) => ({ status: "OK", message, data });
@@ -205,11 +204,11 @@ export function httpsFinding(base, origin, hsts) {
   const host = hostOf(base);
   if (u.protocol === "http:") {
     if (isLocalName(host) || (isIP(host) && addressKind(host) === "loopback")) return ok("plain http on this computer (fine for a local test)");
-    const hint = `Put the server behind HTTPS and check its https address, see ${DOCS.deploying}`;
+    const hint = "Put the server behind an HTTPS proxy (Caddy gets and renews the certificate by itself) and check its https address";
     if (origin?.startsWith("https:")) return fail(`the server uses plain http, so browsers block it on ${origin} (mixed content)`, hint);
     return warn("the server uses plain http: messages travel unencrypted", hint);
   }
-  const hint = `Add "Strict-Transport-Security: max-age=31536000" at the proxy, see ${DOCS.check}`;
+  const hint = 'Add the header "Strict-Transport-Security: max-age=31536000" at the proxy and reload it';
   if (!hsts) return warn("HTTPS works, but without a Strict-Transport-Security header (HSTS)", hint);
   if (/max-age=0+(?!\d)/i.test(hsts)) return warn("HTTPS works, but Strict-Transport-Security has max-age=0, which turns it off", hint);
   return ok("HTTPS, with Strict-Transport-Security");
@@ -331,7 +330,7 @@ export async function runChecks(opts) {
     report.version = h.json.version ?? null;
     const r = await http.call(`${base}/readyz`).catch(() => null);
     if (r?.status === 503) {
-      return fail(`version ${report.version} answers but is not ready (/readyz 503): it cannot reach its database, or it is shutting down`, "Check the server log and the database (deploy/single-server: ./status.sh)", { version: report.version });
+      return fail(`version ${report.version} answers but is not ready (/readyz 503): it cannot reach its database, or it is shutting down`, "Check the server log, and that the database runs and the server reaches it", { version: report.version });
     }
     return ok(`version ${report.version} answers${r?.status === 200 ? ", database reachable" : ""}`, { version: report.version });
   });
@@ -359,7 +358,7 @@ export async function runChecks(opts) {
     if (l.status !== 200) {
       return fail(
         `loader.js (${loader}) answered ${answered(l)}`,
-        opts.loader ? "Check the address the site loads loader.js from" : `Check SERVE_WIDGET and WIDGET_DIST_DIR on the server, or pass --loader with the address the site loads loader.js from (${DOCS.config})`,
+        opts.loader ? "Check the address the site loads loader.js from" : "Check the server settings SERVE_WIDGET (true) and WIDGET_DIST_DIR, or pass --loader with the address the site loads loader.js from",
       );
     }
     scriptProblems(f, "loader.js", l, null);
@@ -397,7 +396,7 @@ export async function runChecks(opts) {
     if (pub !== base) {
       return warn(
         `the server's PUBLIC_BASE_URL is ${pub}, but this check reached it at ${base}: the console's embed code and links point to ${pub}`,
-        `Set PUBLIC_BASE_URL to the address visitors use and restart the server (${DOCS.config})`,
+        "Set PUBLIC_BASE_URL in the server settings to the address visitors use, and restart the server",
         { publicBaseUrl: pub },
       );
     }
@@ -412,7 +411,7 @@ export async function runChecks(opts) {
       const r = await http.call(`${base}${path}`);
       seen.push(`${path} ${r.status}`);
       if (r.status >= 200 && r.status < 300) {
-        f.fail(`${path} answers without a key (HTTP ${r.status})`, `Something in front of the server answers for it, or adds a key to every request: fix the proxy at once, see ${DOCS.security}`);
+        f.fail(`${path} answers without a key (HTTP ${r.status})`, "Something in front of the server answers for it, or adds a key to every request: fix the proxy at once");
       } else if (r.status >= 400 && ![401, 403, 404].includes(r.status)) {
         f.warn(`${path} answered ${answered(r)}`, "Check the server log");
       }
@@ -423,7 +422,7 @@ export async function runChecks(opts) {
   await check("metrics", "Metrics", async () => {
     const r = await http.call(`${base}/metrics`);
     if (r.status === 200 && /^# (HELP|TYPE) /m.test(r.text)) {
-      return warn("/metrics is readable by anyone: it shows the server's traffic and internals", `Set METRICS_TOKEN, or block /metrics at the proxy (${DOCS.config})`);
+      return warn("/metrics is readable by anyone: it shows the server's traffic and internals", "Set METRICS_TOKEN in the server settings and restart the server, or block /metrics at the proxy");
     }
     return ok(r.status === 401 ? "/metrics needs METRICS_TOKEN" : `/metrics is not readable from here (HTTP ${r.status})`);
   });
@@ -452,7 +451,7 @@ export async function runChecks(opts) {
     const code = r.json?.error?.code;
     if (code === "origin_not_allowed") {
       state.widget = "origin";
-      return fail(`${origin} is not in the widget's Allowed websites`, `In the console, Widgets > Edit > Allowed websites: add the site exactly as the browser shows it (https, www, port), see ${DOCS.security}`);
+      return fail(`${origin} is not in the widget's Allowed websites`, "In the console, Widgets > Edit > Allowed websites: add the site exactly as the browser shows it (https, www, port)");
     }
     if (r.status === 404 && code === "not_found") {
       state.widget = "missing";
@@ -489,7 +488,7 @@ export async function runChecks(opts) {
     if (open.length) {
       f.warn(
         `any website can embed this widget and use its daily token budget ("*" in Allowed websites): ${OTHER_SITE} gets ${open.join(" and ")}`,
-        `If that is not intended: in the console, Widgets > Edit > Allowed websites, list your sites instead of "*" (${DOCS.security})`,
+        'If that is not intended: in the console, Widgets > Edit > Allowed websites, list your sites instead of "*"',
       );
     }
     return f.result("a site not in Allowed websites is refused (403)");
@@ -523,7 +522,7 @@ export async function runChecks(opts) {
       return f.result("anonymous visitors are refused, as set (signed-in users only); pass --user-token to check a signed-in session");
     }
     if (userToken && (code === "sign_in_required" || code === "unauthorized")) {
-      f.fail(`the user token was refused: ${s.json?.error?.message}`, `Sign a fresh token with the widget's identity secret, see ${DOCS.identity}`);
+      f.fail(`the user token was refused: ${s.json?.error?.message}`, "Sign a fresh token (HS256, with an expiry time) with the widget's current identity secret (Rotate secret in Widgets issues a new one and makes older tokens invalid)");
     } else if (code === "origin_not_allowed") {
       f.fail(`the session was refused: ${s.json?.error?.message}`, "The proxy must pass the Origin header to the server");
     } else if (s.status === 429) {
@@ -673,15 +672,21 @@ async function askQuestion(http, base, auth, id, question) {
     citations: Array.isArray(message?.citations) ? message.citations.length : 0,
     preview,
   };
-  if (end.type === "run.failed") return fail(`the answer failed: ${end.data.code}: ${end.data.message}`, "Check AI models in the console and the server log", data);
+  if (end.type === "run.failed") return fail(`the answer failed: ${end.data.code}: ${end.data.message}`, "Check the model in the console, Build > AI models (Test), and the server log", data);
   if (end.type === "run.cancelled") return fail("the answer was cancelled", "Check the server log", data);
   const f = findings();
   if (burst(events)) {
     const written = Date.parse(end.ts) - Date.parse(events[0].ts);
     f.fail(`the answer arrived in one burst at the end, though written over ${secs(written)}: a proxy buffers it`, BUFFER_HINT);
   }
-  if (data.mode === "quotes_fallback") f.warn("no AI model answered: the answer is only quotes from the sources", "In the console, Build > AI models: check the model and its key");
-  if (data.mode === "quotes_budget") f.warn("the daily token budget is used up: the answer is only quotes from the sources", "Raise the daily token budget of the widget or the organization, or wait for the next day (UTC)");
+  // Quotes only is a supported mode without a model: a warning that says so, with the marker scripts look for.
+  if (data.mode === "quotes_fallback") {
+    f.warn(
+      `quotes-only mode: no AI model connected (or none could answer), so answers are passages from the sources; fine if intended [${QUOTES_ONLY_MARKER}]`,
+      "To get written answers, connect a model in the console, Build > AI models, and use Test on it (a wrong key or no credit shows there); for quotes only, nothing to do",
+    );
+  }
+  if (data.mode === "quotes_budget") f.warn("the daily token budget is used up: the answer is only quotes from the sources", "Raise the daily token budget in the console (Widgets > Edit > Daily token budget, or Settings > Daily token budget per widget), or wait for the next day (UTC)");
   const text = data.firstTextMs === null ? "no text" : `first text after ${secs(data.firstTextMs)}`;
   return f.result(`answered in ${secs(data.doneMs)} (first event after ${secs(data.firstEventMs)}, ${text}), model ${data.modelAlias ?? "?"}, ${data.citations} sources`, data, true);
 }
