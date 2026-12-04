@@ -267,8 +267,11 @@ give your own, as an option or an environment variable (the option wins):
 | `--suggestions "a\|b\|c"` | `SEED_SUGGESTIONS` | three questions about the product; separated by `\|`, empty for none (at most 6) |
 | `--disclaimer` | `SEED_DISCLAIMER` | `AI answers can be wrong. Check important information.`; empty for none |
 
+A value that starts with `-` needs the `=` form: `--greeting="-…"`.
 Texts too long for an assistant (name 100 characters, greeting 500, a
-suggestion 120, disclaimer 300) stop the command before it writes anything.
+suggestion 120, disclaimer 300) stop the first run before it creates
+anything; other runs ignore the texts, and on a server already seeded they
+are not applied (the command says so): change them in the console.
 With Docker Compose, pass options after the command
 (`docker compose exec server node dist/cli/seed.js --greeting "…"`), or
 variables with `-e`. Everything can be changed later in the console.

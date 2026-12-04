@@ -37,6 +37,8 @@ export interface SeedOptions {
   newAdminKey: boolean;
   demoGallery: boolean;
   texts: SeedTexts;
+  /** True when an option or SEED_* variable gave one of the texts. */
+  textsGiven: boolean;
 }
 
 export class SeedUsageError extends Error {}
@@ -65,6 +67,7 @@ export function readSeedOptions(argv: readonly string[], env: Record<string, str
   const disclaimer = given("disclaimer");
   return {
     newAdminKey: values["new-admin-key"] === true,
+    textsGiven: (Object.keys(SEED_TEXT_OPTIONS) as (keyof typeof SEED_TEXT_OPTIONS)[]).some((n) => given(n) !== undefined),
     demoGallery: values["demo-gallery"] === true,
     texts: {
       assistantName: name || SEED_DEFAULTS.assistantName,

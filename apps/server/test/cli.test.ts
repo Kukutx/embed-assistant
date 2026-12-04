@@ -33,12 +33,18 @@ describe("command names in hints", () => {
       newAdminKey: false,
       demoGallery: false,
       texts: { assistantName: SEED_DEFAULTS.assistantName, greeting: SEED_DEFAULTS.greeting, suggestions: SEED_DEFAULTS.suggestions, disclaimer: SEED_DEFAULTS.disclaimer },
+      textsGiven: false,
     });
+    expect(readSeedOptions(["--demo-gallery"], { SEED_OTHER: "x" }).textsGiven).toBe(false);
+    expect(readSeedOptions(["--disclaimer", ""], {}).textsGiven).toBe(true);
+    // A value starting with "-" in the "=" form, as the docs say.
+    expect(readSeedOptions(["--greeting=-Hi"], {}).texts.greeting).toBe("-Hi");
     const env = { SEED_ASSISTANT_NAME: "Sportello", SEED_GREETING: "Buongiorno", SEED_SUGGESTIONS: " Orari | | Certificati ", SEED_DISCLAIMER: "" };
     expect(readSeedOptions(["--new-admin-key"], env)).toEqual({
       newAdminKey: true,
       demoGallery: false,
       texts: { assistantName: "Sportello", greeting: "Buongiorno", suggestions: ["Orari", "Certificati"], disclaimer: null },
+      textsGiven: true,
     });
     // An option wins over its variable; an empty name keeps the default.
     expect(readSeedOptions(["--greeting", "Hello", "--assistant-name", " ", "--suggestions", "", "--demo-gallery"], env)).toMatchObject({
@@ -69,7 +75,12 @@ describe("command names in hints", () => {
       const bad = run(["--greeting", "x".repeat(501)], { PUBLIC_BASE_URL: "https://assistant.example.org" });
       expect(bad.status, bad.stderr).toBe(2);
       expect(bad.stderr).toMatch(/The assistant's texts do not fit: greeting/);
-      expect((await sql`SELECT count(*)::int AS n FROM information_schema.tables WHERE table_name = 'tenants'`)[0]!.n).toBe(0);
+      expect((await sql`SELECT count(*)::int AS n FROM tenants`)[0]!.n).toBe(0);
+      // Texts are checked on the first run only: a long one left in the environment does not stop other runs.
+      const keyless = run(["--new-admin-key"], { PUBLIC_BASE_URL: "https://assistant.example.org", SEED_GREETING: "x".repeat(501) });
+      expect(keyless.status, keyless.stderr).toBe(1);
+      expect(keyless.stderr).toContain("No tenant yet");
+      expect(keyless.stderr).not.toContain("do not fit");
 
       const r = run(["--assistant-name", "Sportello digitale"], { PUBLIC_BASE_URL: "https://assistant.example.org", SEED_GREETING: "Buongiorno, come posso essere utile?", SEED_SUGGESTIONS: "Orari|Certificati" });
       expect(r.status, r.stderr).toBe(0);
@@ -78,6 +89,19 @@ describe("command names in hints", () => {
       expect(w!.allowed_origins).toEqual(["https://assistant.example.org"]);
       const [a] = await sql<{ name: string; greeting: string; suggestions: string[]; disclaimer: string | null }[]>`SELECT name, greeting, suggestions, disclaimer FROM assistants`;
       expect(a).toEqual({ name: "Sportello digitale", greeting: "Buongiorno, come posso essere utile?", suggestions: ["Orari", "Certificati"], disclaimer: SEED_DEFAULTS.disclaimer });
+
+      // Already seeded: a new key works with a long text in the environment, and texts given are reported as not applied.
+      const key = run(["--new-admin-key"], { PUBLIC_BASE_URL: "https://assistant.example.org", SEED_GREETING: "x".repeat(501) });
+      expect(key.status, key.stderr).toBe(0);
+      expect(key.stdout).toMatch(/New admin key for tenant Default .*\n\n {2}ea_admin_\S+/);
+      const again = run(["--greeting", "Hello"], { PUBLIC_BASE_URL: "https://assistant.example.org" });
+      expect(again.status, again.stderr).toBe(0);
+      expect(again.stdout).toContain("Already seeded.");
+      expect(again.stdout).toContain("texts given were not applied: change them in the console");
+      const plain = run([], { PUBLIC_BASE_URL: "https://assistant.example.org" });
+      expect(plain.stdout).toContain("Already seeded.");
+      expect(plain.stdout).not.toContain("not applied");
+      expect((await sql<{ greeting: string }[]>`SELECT greeting FROM assistants`)[0]!.greeting).toBe("Buongiorno, come posso essere utile?");
 
       await sql.unsafe("DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;");
       const local = run([], { PUBLIC_BASE_URL: "http://localhost:8787" });

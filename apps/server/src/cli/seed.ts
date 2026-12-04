@@ -36,7 +36,7 @@ const opts = (() => {
     return readSeedOptions(process.argv.slice(2), process.env);
   } catch (err) {
     if (!(err instanceof SeedUsageError)) throw err;
-    console.error(`${err.message}\nOptions:--new-admin-key, --demo-gallery, --assistant-name, --greeting, --suggestions "a|b|c", --disclaimer.`);
+    console.error(`${err.message}\nOptions: --new-admin-key, --demo-gallery, --assistant-name, --greeting, --suggestions "a|b|c", --disclaimer.`);
     process.exit(2);
   }
 })();
@@ -53,12 +53,11 @@ const assistantInput = (t: SeedTexts, sourceIds: string[]) => ({
   groundedOnly: true,
   handoff: { enabled: true, message: DEFAULT_HANDOFF_MESSAGE, url: null, label: null },
 });
-// Texts that do not fit stop here, before anything is written.
-const checked = AssistantInput.safeParse(assistantInput(opts.texts, []));
-if (!checked.success) {
-  console.error(`The assistant's texts do not fit: ${checked.error.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("; ")}`);
-  process.exit(2);
-}
+/** Why the texts do not fit an assistant, or null. */
+const textProblem = (t: SeedTexts): string | null => {
+  const checked = AssistantInput.safeParse(assistantInput(t, []));
+  return checked.success ? null : checked.error.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("; ");
+};
 
 const cfg = loadConfig();
 const sql = createSql(cfg.DATABASE_URL, 2);
@@ -82,6 +81,11 @@ try {
     }
   } else if (existing[0]) {
     if (!gallery) console.log(`Already seeded. Use \`${seed} --new-admin-key\` to issue another admin key, or \`${seed} --demo-gallery\` to add the demo sites.`);
+    if (opts.textsGiven) console.log("Already seeded, so the assistant texts given were not applied: change them in the console (Assistants).");
+  } else if (textProblem(opts.texts)) {
+    // Checked on the first run only, before anything is written: other runs do not use the texts.
+    console.error(`The assistant's texts do not fit: ${textProblem(opts.texts)}`);
+    process.exitCode = 2;
   } else {
     const tenantId = await createTenant(sql, "Default");
     const k = generateAdminKey();
