@@ -55,6 +55,30 @@ describe("protocol", () => {
     expect(AssistantInput.parse({ name: "A" }).handoff.agentName).toBeUndefined();
   });
 
+  it("takes the handoff message in other languages, by language code, within limits", () => {
+    const handoff = (messages: unknown) => AssistantPatch.safeParse({ handoff: { enabled: true, message: "Un operatore ti risponderà.", url: null, label: null, messages } });
+    const ok = handoff({ zh: "  工作人员会尽快回复你。 ", en: "A person will reply soon." });
+    expect(ok.success && ok.data.handoff?.messages).toEqual({ zh: "工作人员会尽快回复你。", en: "A person will reply soon." });
+    expect(handoff({}).success).toBe(true);
+    // Omitted: an update keeps the saved ones (older clients send none).
+    expect(AssistantPatch.parse({ handoff: { enabled: true, message: "x", url: null, label: null } }).handoff).not.toHaveProperty("messages");
+    expect(AssistantInput.parse({ name: "A" }).handoff.messages).toBeUndefined();
+    // The language alone, lowercase: no region, no names, no upper case.
+    for (const key of ["pt-BR", "ZH", "zh_CN", "chinese", "e", "", " en"]) expect(handoff({ [key]: "Text" }).success, key).toBe(false);
+    for (const key of ["pt", "fil"]) expect(handoff({ [key]: "Text" }).success, key).toBe(true);
+    // A text: not blank, at most 1000 characters, like the main message.
+    expect(handoff({ en: " \n " }).success).toBe(false);
+    expect(handoff({ en: "x".repeat(1001) }).success).toBe(false);
+    expect(handoff({ en: "x".repeat(1000) }).success).toBe(true);
+    expect(handoff({ en: null }).success).toBe(false);
+    expect(handoff(["en", "Text"]).success).toBe(false);
+    // At most 30 languages.
+    const many = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`a${String.fromCharCode(97 + (i % 26))}${i < 26 ? "" : "x"}`, "Text"]));
+    expect(Object.keys(many(31))).toHaveLength(31);
+    expect(handoff(many(30)).success).toBe(true);
+    expect(handoff(many(31)).success).toBe(false);
+  });
+
   it("accepts start-screen links and a notice, only with web addresses", () => {
     const theme = (extra: object) => WidgetInput.safeParse({ assistantId: "ast_1", name: "W", theme: extra });
     const ok = theme({ notice: "Offices closed on 8 December", noticeUrl: "https://example.com/news", links: [{ label: "Help center", url: "https://help.example.com" }] });

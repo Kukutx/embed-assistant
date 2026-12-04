@@ -114,7 +114,7 @@ const PRESETS = () => [
 ];
 
 /** Languages the widget ships (packages/widget/src/i18n.ts), named in their own language. */
-const WIDGET_LOCALES = [
+export const WIDGET_LOCALES = [
   ["it", "Italiano"],
   ["en", "English"],
   ["de", "Deutsch"],
@@ -139,7 +139,7 @@ const LINK_ICONS = () => [
 ];
 
 /** A select of [value, label] pairs; a saved value outside the list is kept as an option, so it is saved back unchanged. */
-function choice(options, current) {
+export function choice(options, current) {
   const known = options.some(([v]) => v === current);
   const sel = h(
     "select",

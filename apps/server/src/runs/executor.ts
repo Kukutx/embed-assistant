@@ -36,7 +36,7 @@ import {
 } from "./tools.js";
 import type { RunEventBus, SendRunEvent } from "./events.js";
 import { listMcpServers, mcpRunTools } from "../mcp/servers.js";
-import { answerLanguage, localizedDefault, messages, statedLanguage, type FailureCode } from "../i18n/messages.js";
+import { answerLanguage, localizedDefault, messages, statedLanguage, visitorLanguage, type FailureCode } from "../i18n/messages.js";
 import { helperTotals, newTimings, timedReranker, timeInto, withRunTimings, type RunTimings } from "./timings.js";
 import { maskSecrets } from "../lib/secrets.js";
 
@@ -470,6 +470,9 @@ export class RunExecutor {
         FROM messages
         WHERE conversation_id = ${job.conversationId} AND id <> ${job.userMessage.id} AND status = 'complete'
         ORDER BY created_at DESC, id DESC LIMIT 40`;
+      // For texts written per language (the handoff message): the language of the visitor's latest messages, as for the handoff button.
+      const latest = [job.userMessage.content, ...historyRows.filter((r) => r.role === "user").slice(0, 2).map((r) => r.content)];
+      const spoken = { language, found: visitorLanguage(latest, job.context?.locale, job.locale).found };
       // What the models see of what people wrote (the visitor, the team): masked when the assistant masks personal data.
       const visitor = visitorText(
         a,
@@ -555,7 +558,7 @@ export class RunExecutor {
       const onHandoff = async (reason: string): Promise<string> => {
         const r = await requestHandoff(
           { sql, models, log: this.log },
-          { tenantId: job.tenantId, conversationId: job.conversationId, assistant: a, reason: reason || null, trigger: "assistant", subject: job.subject, context: job.context ?? null, language },
+          { tenantId: job.tenantId, conversationId: job.conversationId, assistant: a, reason: reason || null, trigger: "assistant", subject: job.subject, context: job.context ?? null, language: spoken },
         );
         if (!handedOff) {
           handedOff = true;
