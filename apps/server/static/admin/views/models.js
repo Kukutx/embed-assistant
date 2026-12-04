@@ -63,7 +63,10 @@ export async function models(main) {
                   h(
                     "td",
                     { class: "small" },
-                    h("span", { class: `badge ${x.enabled ? "ok" : ""}`, text: x.enabled ? tx("On") : tx("Off") }),
+                    // A key saved with another server key (SECRET_KEY): the model does not answer, whatever its switch says.
+                    x.enabled && x.apiKeyUnreadable
+                      ? h("span", { class: "badge bad", text: tx("Key not readable") })
+                      : h("span", { class: `badge ${x.enabled ? "ok" : ""}`, text: x.enabled ? tx("On") : tx("Off") }),
                     x.vision ? h("span", { class: "badge", text: tx("sees images") }) : null,
                     x.apiKeyUnreadable
                       ? h("div", { class: "bad", text: tx("Key not readable: enter it again.") })
@@ -104,7 +107,7 @@ export async function models(main) {
         "p",
         { class: "muted small", text: tx("For each alias, the models are tried from the top; if one fails before answering, the next takes over. Without a saved order, the models connected here come first, oldest first, then those of the server's configuration. Use the arrows to change the order, and leave out a model of the server's configuration where it should not answer. A model connected later goes to the end of a saved order. \"Quotes only\" means no language model: answers are passages quoted from your knowledge; it always stays last.") },
       ),
-      h("table", {}, headRow(tx("Alias"), tx("In order")), h("tbody", {}, aliases.map((m) => h("tr", {}, h("td", {}, aliasName(m.alias)), aliasChain(m, write))))),
+      h("table", {}, headRow(tx("Alias"), tx("In order")), h("tbody", {}, aliases.map((m) => h("tr", {}, h("td", {}, aliasName(m.alias)), aliasChain(m, write, list))))),
     ),
   );
 }
@@ -145,13 +148,16 @@ function searchModels(s) {
 /**
  * The models of one alias in the order they are tried. With config:write, arrows move a model and a
  * box leaves a model of the server's configuration out of the alias; each change is saved at once.
+ * `connections` (those connected here) adds the ones left out because their key cannot be read.
  */
-function aliasChain(m, write) {
+function aliasChain(m, write, connections) {
   const cell = h("td", {});
   const show = (info, focus) => {
     const used = info.deployments.filter((d) => d.provider !== "builtin");
     const last = info.deployments.filter((d) => d.provider === "builtin");
     const unused = info.unused ?? [];
+    // Connected here for this alias, but left out: their key was saved with another server key (SECRET_KEY).
+    const keyless = connections.filter((x) => x.enabled && x.apiKeyUnreadable && x.aliases.includes(info.alias));
     const ids = used.map((d) => d.id);
     // The list is shown again from the server, also when saving failed (the error is shown too).
     const save = async (order, left, again) => {
@@ -229,6 +235,20 @@ function aliasChain(m, write) {
           : null,
         info.dropped?.length
           ? h("div", { class: "small" }, h("span", { class: "muted", text: tx("Not used: outside your network and not trusted with private data") }), h("ul", { class: "chain" }, info.dropped.map((d) => h("li", {}, label(d)))))
+          : null,
+        keyless.length
+          ? h(
+              "div",
+              { class: "small" },
+              h("span", { class: "muted", text: tx("Not used until its key is entered again") }),
+              h(
+                "ul",
+                { class: "chain" },
+                keyless.map((x) =>
+                  h("li", {}, h("span", { class: "muted", text: x.model }), " ", h("span", { class: "badge", text: tx("connected here") }), placeBadge(x), h("span", { class: "badge warn", text: tx("key not readable") })),
+                ),
+              ),
+            )
           : null,
         info.problems?.some((p) => p.code === "model_order_ignored")
           ? h("p", { class: "small notice", role: "status", text: tx("The saved order leaves no model that can answer now, so the usual order is used.") })

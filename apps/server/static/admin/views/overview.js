@@ -192,28 +192,28 @@ const CAUSE = {
 
 /**
  * Stored secrets that cannot be read (saved with another SECRET_KEY), by what holds them: the alert's
- * title with their names, what to do, and the page where it is done (its view and permission).
+ * title with their names, what to do (without its final stop), and the page where it is done (its view and permission).
  */
 const UNREADABLE = {
-  model_connection: (names) => [tx("AI models whose saved key cannot be read (they do not answer): {0}", names), tx("Open AI models and enter each key again."), ["models", tx("AI models"), "config:read"]],
+  model_connection: (names) => [tx("AI models whose saved key cannot be read (they do not answer): {0}", names), tx("Open AI models and enter each key again"), ["models", tx("AI models"), "config:read"]],
   widget: (names) => [
-    tx("Widgets whose identity secret cannot be read (signed-in users are refused): {0}", names),
-    tx("Rotate the identity secret of each in Widgets and give the new one to your site."),
+    tx("Widgets whose identity secret cannot be read (signed-in users are refused, actions are not called): {0}", names),
+    tx("Rotate the identity secret of each in Widgets and give the new one to your site"),
     ["widgets", tx("Widgets"), "config:read"],
   ],
-  action: (names) => [tx("Actions whose saved headers cannot be read (their calls fail): {0}", names), tx("Open Actions and enter the headers of each again."), ["actions", tx("Actions"), "config:read"]],
-  mcp_server: (names) => [tx("MCP servers whose saved headers cannot be read (their tools fail): {0}", names), tx("Open MCP servers and enter the headers of each again."), ["mcp", tx("MCP servers"), "config:read"]],
+  action: (names) => [tx("Actions whose saved headers cannot be read (their calls fail): {0}", names), tx("Open Actions and enter the headers of each again"), ["actions", tx("Actions"), "config:read"]],
+  mcp_server: (names) => [tx("MCP servers whose saved headers cannot be read (their tools fail): {0}", names), tx("Open MCP servers and enter the headers of each again"), ["mcp", tx("MCP servers"), "config:read"]],
   source: (names) => [
     tx("Knowledge sources whose saved headers cannot be read (they are not updated): {0}", names),
-    tx("Open Knowledge and enter the headers of each again."),
+    tx("Open Knowledge and enter the headers of each again"),
     ["knowledge", tx("Knowledge"), "config:read"],
   ],
   webhook: (names) => [
     tx("Webhooks whose signing secret cannot be read (nothing is delivered): {0}", names),
-    tx("Rotate the signing secret of each in Webhooks and give the new one to the receiving side."),
+    tx("Rotate the signing secret of each in Webhooks and give the new one to the receiving side"),
     ["webhooks", tx("Webhooks"), "config:read"],
   ],
-  sso: () => [tx("The client secret of single sign-on cannot be read (nobody can sign in with it)"), tx("Enter the client secret again in Team and sign-in."), ["team", tx("Team and sign-in"), "security:manage"]],
+  sso: () => [tx("The client secret of single sign-on cannot be read (nobody can sign in with it)"), tx("Enter the client secret again in Team and sign-in"), ["team", tx("Team and sign-in"), "security:manage"]],
 };
 
 /** What an alert says: what happened, what it means, what to do, and where to do it. */
@@ -360,11 +360,11 @@ function alertText(a, days) {
       };
     case "secret_unreadable": {
       const names = p.count > 5 ? tx("{0} and {1} more", p.names, num(p.count - 5)) : p.names;
-      const [title, action, [view, page, perm]] = UNREADABLE[p.kind]?.(names) ?? [tx("Saved keys or secrets cannot be read: {0}", names), tx("Enter them again where they are set."), []];
+      const [title, action, [view, page, perm]] = UNREADABLE[p.kind]?.(names) ?? [tx("Saved keys or secrets cannot be read: {0}", names), tx("Enter them again where they are set"), []];
       return {
         title,
-        meaning: tx("They were saved with another server key (SECRET_KEY), for example in a backup restored here. If that key is still available, whoever manages the server can add it as SECRET_KEY_PREVIOUS instead."),
-        action,
+        meaning: tx("Saved with another server key (SECRET_KEY), for example in a restored backup."),
+        action: tx("{0}, or have whoever manages the server add the previous key as SECRET_KEY_PREVIOUS.", action),
         link: view && allowed(perm) ? [`#/${view}`, page] : null,
       };
     }

@@ -333,7 +333,11 @@ test("says which saved key cannot be read and where to enter it again", async ({
 
   // The list and the form say so; the test says so without calling the server.
   const row = main.locator("tr", { hasText: "Restored model" });
+  await expect(row.locator(".badge.bad")).toHaveText("Key not readable");
   await expect(row).toContainText("Key not readable: enter it again.");
+  // It does not answer, so the order of its alias lists it apart.
+  const keyless = main.locator(".chain .badge.warn", { hasText: "key not readable" });
+  await expect(keyless).toHaveCount(1);
   await row.getByRole("button", { name: "Edit" }).click();
   const dialog = page.locator("dialog[open]");
   await expect(dialog.locator(".hint .bad")).toHaveText("Key not readable: enter it again.");
@@ -347,6 +351,7 @@ test("says which saved key cannot be read and where to enter it again", async ({
   await expect(page.locator("dialog[open]")).toHaveCount(0);
   await expect(row).toContainText("API key …6789");
   await expect(row).not.toContainText("Key not readable");
+  await expect(keyless).toHaveCount(0);
   await row.getByRole("button", { name: "Disconnect" }).click();
   await page.locator("dialog[open]").getByRole("button", { name: "Disconnect" }).click();
   await expect(main).not.toContainText("Restored model");
