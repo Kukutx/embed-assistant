@@ -727,6 +727,24 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
     }
   });
 
+  it("leaves out only the description the model gives an invalid vector for, saying so once", async () => {
+    const invalid = await admin("POST", "/sources", { name: "Invalid", type: "manual", description: "Invalid: NaN from the model." }, 201);
+    const valid = await admin("POST", "/sources", { name: "Valid", type: "manual", description: "Valid: opening hours." }, 201);
+    const fake = { id: "fake", model: "nan-model", embed: async (texts: string[]) => texts.map((t) => (t.startsWith("Invalid") ? [Number.NaN, 0, 1] : [0, 1, 0])) };
+    const warned: unknown[] = [];
+    const log = Object.assign(Object.create(s.log), { warn: (...args: unknown[]) => void warned.push(args[0]) }) as typeof s.log;
+    try {
+      for (let run = 1; run <= 2; run++) {
+        await embedSourceDescriptions({ ...s.ingest, log, embeddings: fake });
+        const stored = await sql<{ source_id: string }[]>`SELECT source_id FROM source_description_embeddings WHERE embedding_model = 'nan-model'`;
+        expect(stored.map((r) => r.source_id)).toEqual([valid.id]);
+        expect(warned).toEqual(Array.from({ length: run }, () => ({ sourceId: invalid.id })));
+      }
+    } finally {
+      for (const id of [invalid.id, valid.id]) await admin("DELETE", `/sources/${id}`, undefined, 204);
+    }
+  });
+
   it("schedules due re-syncs", async () => {
     await sql`UPDATE knowledge_sources SET updated_at = now() - interval '2 days' WHERE type <> 'manual'`;
     await sql`DELETE FROM jobs`;

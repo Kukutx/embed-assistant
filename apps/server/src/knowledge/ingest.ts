@@ -305,6 +305,11 @@ export async function embedSourceDescriptions(
     for (let i = 0; i < rows.length; i++) {
       const vec = vectors[i];
       if (!vec?.length) continue;
+      // A vector the database would refuse (NaN, missing numbers) leaves out this description only.
+      if (!vec.every(Number.isFinite)) {
+        deps.log.warn({ sourceId: rows[i]!.id }, "source description not embedded: the model gave an invalid vector");
+        continue;
+      }
       // Stored only while the source still has this text (it may have been changed or deleted meanwhile).
       await sql`
         INSERT INTO source_description_embeddings (source_id, description, embedding, embedding_model, embedding_dim)

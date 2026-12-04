@@ -219,12 +219,26 @@ describe("prompt", () => {
   });
   it("takes the citation markers out of an earlier answer, not its links", () => {
     expect(withoutCitationMarks("Open on Monday [2]. Forms [1][3] and [1](https://example.com/f).")).toBe("Open on Monday. Forms and [1](https://example.com/f).");
-    // Markers in a row go with what joins them; markers in brackets with the brackets.
-    expect(withoutCitationMarks("See [1], [2] and [3]. Also [4]; [5] here.")).toBe("See. Also here.");
-    expect(withoutCitationMarks("Vedi [1], [2] e [3]. Il modulo è online ([1], [2]). 开放时间[1]。")).toBe("Vedi. Il modulo è online. 开放时间。");
-    expect(withoutCitationMarks("Rates [1] and fees [2] apply.")).toBe("Rates and fees apply.");
-    expect(withoutCitationMarks("Fees [1] apply [2].")).toBe("Fees apply.");
+    // Markers in a row go with the commas between them; markers in brackets with the brackets.
+    expect(withoutCitationMarks("See [1], [2] and [3]. Also [4]; [5] here.")).toBe("See and. Also here.");
+    expect(withoutCitationMarks("Vedi [1], [2] e [3]. Il modulo è online ([1], [2]). 开放时间[1]。")).toBe("Vedi e. Il modulo è online. 开放时间。");
+    expect(withoutCitationMarks("详见[1]、[2]。")).toBe("详见。");
+    expect(withoutCitationMarks("Forms are online [1], [2],.")).toBe("Forms are online.");
+    // Never a word, however short: each of these keeps every word.
+    const words = (text: string) => text.replace(/\[\d+\]/g, "").match(/[\p{L}\p{N}']+/gu);
+    for (const [text, plain] of [
+      ["Puoi accedere con SPID [1], CIE [2] o CNS [3].", "Puoi accedere con SPID, CIE o CNS."],
+      ["Si paga la TARI [1], IMU [2] e TASI [3] online.", "Si paga la TARI, IMU e TASI online."],
+      ["Servono l'ISEE [1], IBAN [2] e la domanda [3].", "Servono l'ISEE, IBAN e la domanda."],
+      ["Ufficio aperto lun [1], mar [2] e gio [3].", "Ufficio aperto lun, mar e gio."],
+      ["Rates [1] and fees [2] apply.", "Rates and fees apply."],
+      ["Fees [1] apply [2].", "Fees apply."],
+    ]) {
+      expect(withoutCitationMarks(text!)).toBe(plain);
+      expect(words(withoutCitationMarks(text!))).toEqual(words(text!));
+    }
     // Code and link definitions stay as written.
+    expect(withoutCitationMarks("Use ``a[1]`` here [2].")).toBe("Use ``a[1]`` here.");
     const code = "Use `a[1]` or:\n\n```js\nconst b = a[0] + a[1];\n| a[0] |\n```\n\nDone [2].";
     expect(withoutCitationMarks(code)).toBe(code.replace(" [2]", ""));
     expect(withoutCitationMarks("Start:\n\n~~~\nx[1]")).toBe("Start:\n\n~~~\nx[1]");

@@ -340,17 +340,19 @@ export function extractCitations(answer: string, sources: SourcePassage[]): Cita
 }
 
 /** Left as written: code (fenced blocks, inline spans) and link definitions ("[1]: https://…"). */
-const NOT_MARKS = /```[\s\S]*?(?:```|(?![\s\S]))|~~~[\s\S]*?(?:~~~|(?![\s\S]))|`[^`\n]*`|^ {0,3}\[\d{1,2}\]:.*$/u;
+const NOT_MARKS = /```[\s\S]*?(?:```|(?![\s\S]))|~~~[\s\S]*?(?:~~~|(?![\s\S]))|(?<ticks>`+)[^\n]*?\k<ticks>|^ {0,3}\[\d{1,2}\]:.*$/u;
 const MARK = /\[\d{1,2}\](?!\()/u.source;
-/** Between markers in a row: a comma and a short word ("[1], [2] and [3]"). */
-const JOIN = /[ \t]*(?:[,;][ \t]*)?(?:\p{L}{1,4}[ \t]+)?/u.source;
+/** Between markers in a row ("[1], [2]", "[1]、[2]"): spaces and a list comma, never a word. */
+const JOIN = /[ \t]*[,;、，；]?[ \t]*/u.source;
 const MARKS = `${MARK}(?:${JOIN}${MARK})*`;
-const CITATION_MARKS = new RegExp(`(${NOT_MARKS.source})|[ \\t]*\\([ \\t]*${MARKS}[ \\t]*\\)|[ \\t]*${MARKS}`, "gmu");
+/** A list comma left just before the end of the sentence ("online [1], [2]."). */
+const DANGLING = /(?:[ \t]*[,;、，；](?=[ \t]*[.!?。！？]))?/u.source;
+const CITATION_MARKS = new RegExp(`(${NOT_MARKS.source})|[ \\t]*\\([ \\t]*${MARKS}[ \\t]*\\)|[ \\t]*${MARKS}${DANGLING}`, "gmu");
 
 /**
  * An earlier answer without its citation markers. They name the passages found for that turn; the
  * same numbers name other passages now, so a marker the model copied would cite the wrong one.
- * Markers in a row go with what joins them and the space before them, so no stray commas are left.
+ * Markers in a row go with the space before them and the commas between them; words always stay.
  */
 export function withoutCitationMarks(answer: string): string {
   return answer.replace(CITATION_MARKS, (_, kept?: string) => kept ?? "");
