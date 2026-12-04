@@ -41,11 +41,12 @@ Everyone who uses the console has one role. You see only the pages your role all
 
 | Role in the console | Typically | Can |
 | --- | --- | --- |
-| **Owner** | Whoever is responsible for the service | Everything, including managing other owners |
-| **Admin** | Functional administrator | Everything except managing owners and API keys with full admin access |
+| **Owner** | Whoever is responsible for the service | Everything, including managing other owners, single sign-on, changing the retention period and deleting an assistant or a widget (with their conversations) |
+| **Admin** | Functional administrator | Everything except what is reserved to owners: managing owners and API keys with full admin access, the single sign-on provider, the retention period, deleting assistants and widgets |
 | **Editor** | Content editor | Maintain knowledge (sources, files, verified answers); view assistants, widgets, conversations and insights. Cannot answer visitors |
 | **Analyst** | Reporting, quality | View assistants, widgets, conversations and insights; export conversations |
 | **Agent** | Operator at the front desk | Answer visitors in the **Inbox**; view conversations, assistants and widgets |
+| **Viewer** | Manager who only needs numbers | View **Overview** and **Insights** figures and the configuration; no conversations, and none of the lists that quote visitors |
 
 **Team and sign-in**, **Audit log** and **Settings** are for **Owner** and **Admin** only.
 
@@ -70,7 +71,7 @@ Work through these in order. The **Getting started** card on the **Overview** pa
 4. **Wait for the site to be read.** In **Build → Knowledge** the source moves from "queued" to "updating" to "up to date", with the number of documents read. It takes a few minutes.
 5. **Try it.** **Deploy → Widgets → Try** opens a sample page with your chat. Ask ten questions your visitors really ask and check that the sources are the right pages.
 6. **Check the assistant's texts.** In **Build → Assistants → Edit**: the **Name** (visitors see it as the chat title), the **Greeting**, the **Suggested questions**, the **Disclaimer** (the line that tells visitors answers come from AI) and **Human handoff**.
-7. **Settle privacy before going live.** Set how long conversations are kept (**Settings → Delete conversations after (days)**), add the link to your privacy notice (**Widgets → Edit → Privacy notice**) and go through the [privacy guide](privacy-and-data.md) with your data protection officer.
+7. **Settle privacy before going live.** Set how long conversations are kept (**Settings → Delete conversations after (days)**; an **Owner** sets it), add the link to your privacy notice (**Widgets → Edit → Privacy notice**) and go through the [privacy guide](privacy-and-data.md) with your data protection officer.
 8. **Invite your colleagues.** **Administration → Team and sign-in**, once single sign-on is set up. Give each person the smallest role they need.
 9. **Write a quality test.** **Build → Quality tests → New test set**, with 10 to 20 real questions. Run it after every change.
 10. **Add the chat to the site.** Give your web team the code and the [website integration guide](website-integration.md). Start on a test site.

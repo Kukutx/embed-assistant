@@ -60,6 +60,33 @@ export async function signIn(page, { lang = "en" } = {}) {
   await expect(title(page)).toBeVisible();
 }
 
+/**
+ * Opens the console signed in as a new console user with this role: the user is invited with the admin
+ * key, and a session is opened for them in the test database (as single sign-on would).
+ */
+export async function signInAs(page, role, { lang = "en" } = {}) {
+  const email = `${role}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}@example.com`;
+  const res = await page.request.post("/v1/admin/users", { headers: { authorization: `Bearer ${adminKey()}` }, data: { email, name: `${role[0].toUpperCase()}${role.slice(1)} Example`, role } });
+  expect(res.status(), await res.text()).toBe(201);
+  const { id } = await res.json();
+  const server = join(import.meta.dirname, "..", "apps", "server");
+  const postgres = (await import(pathToFileURL(createRequire(join(server, "package.json")).resolve("postgres")).href)).default;
+  const { createLoginCode, redeemLoginCode } = await import(pathToFileURL(join(server, "dist", "auth", "console.js")).href);
+  const sql = postgres(process.env.E2E_DATABASE_URL ?? "postgres://postgres:postgres@localhost:5432/embed_assistant_e2e", { max: 1, onnotice: () => {} });
+  let token;
+  try {
+    token = (await redeemLoginCode(sql, await createLoginCode(sql, id), 1, { ip: null, userAgent: "e2e" })).token;
+  } finally {
+    await sql.end();
+  }
+  await page.addInitScript(([l, t]) => {
+    if (!localStorage.getItem("embed-assistant-admin-lang")) localStorage.setItem("embed-assistant-admin-lang", l);
+    sessionStorage.setItem("embed-assistant-admin-key", t);
+  }, [lang, token]);
+  await page.goto("/admin/");
+  await expect(title(page)).toBeVisible();
+}
+
 /** The heading of the page on screen (the next page is built off screen while it loads). */
 export const title = (page) => page.locator("section.page:not(.pending) #page-title");
 

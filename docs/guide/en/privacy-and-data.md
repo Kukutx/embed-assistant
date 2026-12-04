@@ -94,7 +94,7 @@ To see which model provider answers: **AI models** in the console, table **Which
 
 | Data | Kept | Where it is set |
 | --- | --- | --- |
-| Conversations, messages, attachments | The number of days you choose, counted from the last message. Empty: kept until deleted (or the server default, if technical support set one) | **Settings → Delete conversations after (days)** |
+| Conversations, messages, attachments | The number of days you choose, counted from the last message. Empty: kept until deleted (or the server default, if technical support set one) | **Settings → Delete conversations after (days)** (an **Owner** changes it) |
 | Long-term memory | The same period, counted from the fact's last use | As above |
 | Searches and topic reports | The same period | As above |
 | Attachments uploaded but never sent | 24 hours | Fixed |
@@ -118,7 +118,7 @@ Expired data is deleted permanently by a job that runs every hour; it is not hid
 
 ## Access control and audit log
 
-- Staff sign in with **personal accounts** through your organization's single sign-on, each with one role (owner, admin, editor, analyst, agent) that gives only what that person needs. Changing a role or disabling someone ends their sessions at once.
+- Staff sign in with **personal accounts** through your organization's single sign-on, each with one role (owner, admin, editor, analyst, agent, viewer) that gives only what that person needs; the viewer sees statistics, never what visitors wrote. Changing a role or disabling someone ends their sessions at once.
 - **Admin keys** (for installation and integrations) have every right; they are shown once and stored only as hashes. Keep them few and revoke unused ones.
 - The **audit log** records every change of configuration, every export and erasure, every sign-in and refused sign-in, with who, when and from which IP address. Entries cannot be changed or deleted; they are kept 400 days by default and can be forwarded to a security monitoring system. Reading a conversation is not recorded.
 
@@ -186,7 +186,7 @@ Visitors must know they are talking to an AI system: the EU AI Act (Regulation (
 | Shared computers | Keep the conversation in the browser, or only in the open tab | **Widgets → Edit** |
 | Talking to a person, and where transcripts go | Console Inbox; help desk via webhooks | **Assistants**, **Webhooks** |
 | Disclaimer and privacy notice link | Text and address | **Assistants**, **Widgets** |
-| Who has which role in the console | Owner, admin, editor, analyst, agent | **Team and sign-in** |
+| Who has which role in the console | Owner, admin, editor, analyst, agent, viewer | **Team and sign-in** |
 | Which knowledge is public and which reserved | Access tags per source | **Knowledge** |
 | Server location, disk encryption, backups, logs | Per hosting | Technical support |
 

@@ -147,8 +147,17 @@ function attentionCard(a, days) {
   const item = (n, text, href, detail) => h("li", {}, h("span", { class: "badge warn", text: String(n) }), " ", href ? h("a", { href, text }) : h("span", { text }), detail ? h("div", { class: "small muted clamp", text: detail }) : null);
   const rows = [
     a.waitingHandoffs && allowed("conversations:read") ? item(a.waitingHandoffs, tx("visitors waiting for a person"), "#/inbox") : null,
-    a.knowledgeGaps ? item(a.knowledgeGaps, tx("questions found no knowledge: write the answers"), `#/insights?days=${days}`) : null,
-    a.downvoted ? item(a.downvoted, tx("answers rated not helpful: correct them"), `#/insights?days=${days}`) : null,
+    // The questions and answers themselves are in Insights only for roles that read conversations: others get the count.
+    a.knowledgeGaps
+      ? allowed("conversations:read")
+        ? item(a.knowledgeGaps, tx("questions found no knowledge: write the answers"), `#/insights?days=${days}`)
+        : item(a.knowledgeGaps, tx("questions found no knowledge"))
+      : null,
+    a.downvoted
+      ? allowed("conversations:read")
+        ? item(a.downvoted, tx("answers rated not helpful: correct them"), `#/insights?days=${days}`)
+        : item(a.downvoted, tx("answers rated not helpful"))
+      : null,
     a.failedAnswers ? item(a.failedAnswers, tx("answers failed with an error"), allowed("conversations:read") ? "#/conversations" : null) : null,
     ...a.failedSources.map((x) => item("!", tx("Knowledge sync failed: {0}", x.name), "#/knowledge", x.error)),
     ...a.failedMcpServers.map((x) => item("!", tx("MCP server not reachable: {0}", x.name), "#/mcp", x.error)),

@@ -1,12 +1,14 @@
-import { allowed } from "../lib/auth.js";
+import { allowed, isOwner } from "../lib/auth.js";
 import { contrast, currentBrand } from "../lib/brand.js";
 import { LANG, tx } from "../lib/i18n.js";
-import { address, api, busySubmit, confirmAction, copyButton, errorNotice, field, guardUnsaved, h, headRow, lines, markField, MAX_TOKEN_BUDGET, modal, readOnly, safely, THEMES } from "../lib/ui.js";
+import { address, api, busySubmit, confirmAction, copyButton, errorNotice, field, guardUnsaved, h, headRow, lines, markField, MAX_TOKEN_BUDGET, modal, ownerNote, readOnly, safely, THEMES } from "../lib/ui.js";
 import { route } from "../lib/nav.js";
 import { siteOrigin } from "../lib/addresses.js";
 
 export async function widgets(main) {
   const canWrite = allowed("config:write");
+  // Deleting a widget deletes its conversations: only an Owner may.
+  const canDelete = canWrite && isOwner();
   const [list, assistantsList, settings] = await Promise.all([
     api("GET", "/widgets"),
     api("GET", "/assistants"),
@@ -60,7 +62,7 @@ export async function widgets(main) {
                           }),
                         })
                       : null,
-                    canWrite
+                    canDelete
                       ? h("button", {
                           class: "btn danger",
                           type: "button",
@@ -78,6 +80,7 @@ export async function widgets(main) {
             ),
           )
         : h("p", { class: "muted", text: assistantsList.length ? tx("No widgets yet.") : tx("Create an assistant first.") }),
+      list.length > 0 && canWrite && !canDelete ? ownerNote(tx("Only an Owner can delete a widget: its conversations are deleted with it.")) : null,
     ),
   );
 }

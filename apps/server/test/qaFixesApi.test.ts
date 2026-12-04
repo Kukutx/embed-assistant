@@ -713,7 +713,7 @@ describe.skipIf(!DB)("QA fixes (postgres)", () => {
       expect(refused.error.details).toEqual({ permission: "knowledge:write", role: "analyst" });
       await admin("POST", "/insights/topics", { days: 7 }, 202, users.editor!.token);
       const key = await admin("POST", "/keys", { name: "Bridge", scopes: ["admin"] }, 403, users.admin!.token);
-      expect(key.error.details).toEqual({ role: "admin", reason: "owner_only" });
+      expect(key.error.details).toEqual({ role: "admin", reason: "owner_only", action: "keys.admin" });
       await admin("POST", "/keys", { name: "Search", scopes: ["mcp"] }, 201, users.admin!.token);
     });
 

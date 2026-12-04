@@ -1,15 +1,16 @@
 // ------------------------------------------------------------------ team and sign-in
-import { me } from "../lib/auth.js";
+import { isOwner, me } from "../lib/auth.js";
 import { tx } from "../lib/i18n.js";
-import { address, announce, api, busySubmit, confirmAction, copyButton, csv, errorNotice, field, fmtDate, guardUnsaved, h, headRow, notice, roleName, safely, showError } from "../lib/ui.js";
+import { address, announce, api, busySubmit, confirmAction, copyButton, csv, errorNotice, field, fmtDate, guardUnsaved, h, headRow, notice, ownerNote, roleName, safely, showError } from "../lib/ui.js";
 import { route } from "../lib/nav.js";
 
 const ROLES = [
   ["owner", tx("Owner: everything, including other owners")],
-  ["admin", tx("Admin: everything except managing owners")],
+  ["admin", tx("Admin: everything except owner-only actions")],
   ["editor", tx("Editor: maintain knowledge")],
   ["analyst", tx("Analyst: conversations, exports and insights")],
   ["agent", tx("Agent: read and answer conversations")],
+  ["viewer", tx("Viewer: statistics only, no conversations")],
 ];
 const roleSelect = (value, { owner = me?.role === "owner", exclude = [] } = {}) =>
   h("select", { name: "role" }, ROLES.filter(([r]) => (owner || r !== "owner") && !exclude.includes(r)).map(([r, label]) => h("option", { value: r, text: label, selected: r === value })));
@@ -109,7 +110,7 @@ function inviteForm() {
         }),
     },
     h("div", { class: "two" }, field(tx("E-mail"), email, tx("They sign in with single sign-on using this address.")), field(tx("Name"), name)),
-    field(tx("Role"), role),
+    field(tx("Role"), role, tx("Reserved to owners: managing owners and full-access API keys, the single sign-on provider, the retention period, deleting an assistant or a widget (with their conversations).")),
     msg,
     h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit", text: tx("Invite") })),
   );
@@ -118,7 +119,9 @@ function inviteForm() {
 }
 
 function ssoCard(sso) {
-  const issuer = h("input", { name: "issuer", value: sso.issuer, required: true, maxlength: 2048, placeholder: "https://login.microsoftonline.com/<tenant-id>/v2.0" });
+  // Whoever controls the provider can sign in as any invited person: only an Owner changes or removes it.
+  const owner = isOwner();
+  const issuer = h("input", { name: "issuer", value: sso.issuer, required: true, readonly: !owner, maxlength: 2048, placeholder: "https://login.microsoftonline.com/<tenant-id>/v2.0" });
   const clientId = h("input", { name: "clientId", value: sso.clientId, required: true });
   const clientSecret = h("input", { name: "clientSecret", type: "password", autocomplete: "off", placeholder: sso.hasClientSecret ? tx("Stored. Leave empty to keep it.") : tx("Client secret") });
   // Saved with another server key (SECRET_KEY): it counts as missing until it is entered again.
@@ -150,7 +153,7 @@ function ssoCard(sso) {
           }
         }),
     },
-    field(tx("Issuer URL"), issuer, tx("Its /.well-known/openid-configuration is checked when you save.")),
+    field(tx("Issuer URL"), issuer, owner ? tx("Its /.well-known/openid-configuration is checked when you save.") : tx("Only an Owner can change the provider: whoever controls it can sign in as any invited person.")),
     h("div", { class: "two" }, field(tx("Client id"), clientId), field(tx("Client secret"), clientSecret, unreadable)),
     field(tx("Allowed e-mail domains"), domains, tx("Comma separated. Empty allows any domain for invited people.")),
     field(tx("Create accounts on first sign-in"), auto, tx("Off is safest: only people you invite can sign in.")),
@@ -160,7 +163,7 @@ function ssoCard(sso) {
       "div",
       { class: "row" },
       h("button", { class: "btn primary", type: "submit", text: tx("Save") }),
-      sso.updatedAt
+      sso.updatedAt && owner
         ? h("button", {
             class: "btn danger",
             type: "button",
@@ -183,6 +186,7 @@ function ssoCard(sso) {
     h("p", { text: tx("Without single sign-on there are no personal accounts: everyone signs in with a shared admin key, which has full rights, and changes cannot be traced to a person.") }),
     h("p", { class: "muted small", text: tx("Works with Microsoft Entra ID, Google Workspace, Okta, Auth0, Keycloak, Authentik, Zitadel and any OpenID Connect provider. Create a web application there with this redirect URI:") }),
     h("div", { class: "row", style: "margin-bottom:12px" }, h("code", { text: sso.redirectUri }), copyButton(sso.redirectUri)),
-    form,
+    // Nothing to keep yet: without a provider the rest of the form is for an Owner.
+    sso.updatedAt || owner ? form : ownerNote(tx("Only an Owner can set up single sign-on.")),
   );
 }

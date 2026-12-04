@@ -81,7 +81,7 @@ Seguono i **valori** del periodo:
 
 **A che cosa serve.** Un assistente è l'insieme di istruzioni che sta dietro una chat: che cosa sa, come si esprime, che cosa rifiuta, quando propone un operatore. Lo stesso assistente può servire più widget, cioè più siti.
 
-L'elenco mostra **Nome** (con il numero di versione), **Modello** (l'alias), **Fonti**, **Modalità** (**Solo fonti** oppure **Fonti e conoscenze generali**) e **Aggiornato**, con i pulsanti **Modifica**, **Cronologia** ed **Elimina**. In alto: **Nuovo assistente** e **Configurazione rapida**.
+L'elenco mostra **Nome** (con il numero di versione), **Modello** (l'alias), **Fonti**, **Modalità** (**Solo fonti** oppure **Fonti e conoscenze generali**) e **Aggiornato**, con i pulsanti **Modifica**, **Cronologia** ed **Elimina** (**Elimina** solo per il **Proprietario**; l'**Amministratore** legge il motivo sotto l'elenco). In alto: **Nuovo assistente** e **Configurazione rapida**.
 
 ### Creare un assistente
 
@@ -119,12 +119,12 @@ Accanto al modulo, il riquadro **Prova** risponde con le impostazioni presenti n
 
 **Che cosa non fare.**
 
-- **Eliminare** un assistente in uso. **Non si può annullare**: vengono eliminati i suoi widget (la chat sparisce da tutti i siti che li usano) e con essi tutte le relative conversazioni, oltre ai test di qualità e alla cronologia delle versioni. Il messaggio di conferma elenca tutto questo. Per sospendere la chat per un periodo, chiedi piuttosto al gruppo web di togliere il codice dal sito.
+- **Eliminare** un assistente in uso. **Non si può annullare**: vengono eliminati i suoi widget (la chat sparisce da tutti i siti che li usano) e con essi tutte le relative conversazioni, oltre ai test di qualità e alla cronologia delle versioni. Il messaggio di conferma elenca tutto questo. Può farlo solo il **Proprietario**. Per sospendere la chat per un periodo, chiedi piuttosto al gruppo web di togliere il codice dal sito.
 - Ripristinare una versione precedente senza averla prima confrontata: viene pubblicata subito.
 
 ## Widget
 
-**A che cosa serve.** Il widget è la chat così come appare su uno o più siti: quale assistente risponde, dove può comparire, chi può usarla, l'aspetto, la schermata iniziale, il limite giornaliero e le funzioni disponibili. L'elenco mostra **Nome** (con l'identificativo `wgt_…`), **Assistente** e **Siti autorizzati** (in rosso «nessuno (bloccato ovunque)» se l'elenco è vuoto), con i pulsanti **Incorpora**, **Prova**, **Modifica**, **Rigenera il segreto** ed **Elimina**.
+**A che cosa serve.** Il widget è la chat così come appare su uno o più siti: quale assistente risponde, dove può comparire, chi può usarla, l'aspetto, la schermata iniziale, il limite giornaliero e le funzioni disponibili. L'elenco mostra **Nome** (con l'identificativo `wgt_…`), **Assistente** e **Siti autorizzati** (in rosso «nessuno (bloccato ovunque)» se l'elenco è vuoto), con i pulsanti **Incorpora**, **Prova**, **Modifica**, **Rigenera il segreto** ed **Elimina** (**Elimina** solo per il **Proprietario**).
 
 ### Creare un widget
 
@@ -178,7 +178,7 @@ Scegli la seconda opzione per gli assistenti che trattano dati personali o servi
 
 **Che cosa non fare.**
 
-- **Eliminare** un widget in uso. **Non si può annullare**: la chat sparisce da ogni sito che usa il suo codice e tutte le sue conversazioni vengono eliminate.
+- **Eliminare** un widget in uso. **Non si può annullare**: la chat sparisce da ogni sito che usa il suo codice e tutte le sue conversazioni vengono eliminate. Può farlo solo il **Proprietario**.
 - **Rigenera il segreto** senza gli sviluppatori. Il vecchio segreto smette subito di funzionare e gli utenti autenticati vengono trattati come non autenticati finché il sito non usa quello nuovo. Fallo solo con un motivo preciso (ad esempio se il segreto è stato divulgato), insieme a loro.
 - Lasciare `*` nei **Siti autorizzati**, o svuotare l'elenco di un widget pubblicato (la chat risulta bloccata ovunque).
 
@@ -401,6 +401,8 @@ Fai clic sul titolo. Vedi chi ha scritto ogni messaggio (**Visitatore**, **Assis
 - **Risposte valutate non utili**, con il commento del visitatore, e **Correggi questa risposta**.
 - **Domande più frequenti**, **Strumenti** usati, **Protezioni** (domande rifiutate e risposte sostituite).
 
+Il ruolo **Visualizzatore** (solo statistiche) vede i valori, gli argomenti e gli strumenti, ma non ciò che hanno scritto i visitatori: al posto di lacune nei contenuti, ricerche senza risultati, risposte valutate e domande più frequenti vede un riquadro, **Che cosa hanno scritto i visitatori**, che ne spiega il motivo. I valori comprendono comunque tutto. Gli argomenti raggruppati in base alle parole in comune (quando nessun modello di IA ha potuto raggrupparli) prendono il nome da una domanda di un visitatore, perciò il visualizzatore li vede come **Gruppo 1**, **Gruppo 2**…, senza articolo suggerito; lo stesso vale per tutti gli argomenti delle analisi fatte prima di questa versione. Il visualizzatore legge invece le risposte verificate e le domande di prova: le domande copiate lì da un visitatore si salvano con indirizzi e-mail, codici fiscali, IBAN, partite IVA, numeri di carta e di telefono mascherati.
+
 **Errori frequenti.** Leggere **Risolte dall'assistente** come soddisfazione: chi se ne va senza valutare viene contato come risolto. Leggilo insieme a **Soddisfazione** e **Passate a un operatore**.
 
 **Che cosa non fare.** Qui nulla elimina dati. L'analisi degli argomenti consuma token del modello.
@@ -412,6 +414,8 @@ Fai clic sul titolo. Vedi chi ha scritto ogni messaggio (**Visitatore**, **Assis
 Senza single sign-on nessuno può accedere con un account personale: funzionano solo le chiavi di amministrazione, che hanno tutti i permessi. Configurarlo è il primo passo per dare a ciascuno il ruolo adatto.
 
 ### Configurare il single sign-on (con il tuo servizio informatico)
+
+Se ne occupa il **Proprietario** (anche per cambiare il provider o rimuoverlo).
 
 1. Il servizio informatico crea un'applicazione web nel sistema di autenticazione, con l'indirizzo di reindirizzamento indicato in questa pagina (**Copia**).
 2. Compila **URL dell'emittente**, **ID client** e **Segreto client** forniti dal servizio informatico.
@@ -425,9 +429,9 @@ Senza single sign-on nessuno può accedere con un account personale: funzionano 
 2. Per cambiare ruolo, sceglilo nella riga della persona: vale subito e chiude le sue sessioni aperte.
 3. **Disattiva** blocca temporaneamente l'accesso (un'assenza lunga); **Attiva** lo ripristina. **Rimuovi** elimina l'account; le risposte già date restano nelle conversazioni.
 
-**Errori frequenti.** Invitare un indirizzo diverso da quello registrato nel sistema di autenticazione. Rendere tutti amministratori. Dare agli operatori il ruolo **Redattore**: i redattori non possono rispondere ai visitatori.
+**Errori frequenti.** Invitare un indirizzo diverso da quello registrato nel sistema di autenticazione. Rendere tutti amministratori. Dare agli operatori il ruolo **Redattore**: i redattori non possono rispondere ai visitatori. Dare il ruolo **Analista** a un responsabile a cui servono solo i numeri: l'analista legge ed esporta le conversazioni; **Visualizzatore** mostra solo le statistiche.
 
-**Che cosa non fare.** **Rimuovi il single sign-on**: tutti escono subito dalla console (le chiavi di amministrazione continuano a funzionare). Nessuno può modificare o rimuovere sé stesso, così non ci si chiude fuori per errore: mantieni almeno due proprietari.
+**Che cosa non fare.** **Rimuovi il single sign-on**: tutti escono subito dalla console (le chiavi di amministrazione continuano a funzionare). Nessuno può modificare o rimuovere sé stesso, così non ci si chiude fuori per errore: mantieni almeno due proprietari. Solo il **Proprietario** cambia il periodo di conservazione, elimina un assistente o un widget e configura, cambia o rimuove il single sign-on: chi controlla il sistema di autenticazione può accedere come qualsiasi persona invitata. L'**Amministratore** vede il provider in sola lettura e può cambiare le altre impostazioni del single sign-on.
 
 ## Impostazioni
 
@@ -435,7 +439,7 @@ La pagina è visibile solo a **Proprietario** e **Amministratore**.
 
 ### Dati e utilizzo
 
-- **Elimina le conversazioni dopo (giorni)**: per quanto tempo si conservano conversazioni, allegati e ciò che l'assistente ricorda, contando dall'ultimo messaggio. Sono consigliati 90-180 giorni; decidi con il tuo RPD/DPO. Se il campo è vuoto le conversazioni si conservano per sempre e compare un avviso; se però l'assistenza tecnica ha impostato un valore predefinito sul server, il campo vuoto lo mostra in grigio e vale quel valore.
+- **Elimina le conversazioni dopo (giorni)**: per quanto tempo si conservano conversazioni, allegati e ciò che l'assistente ricorda, contando dall'ultimo messaggio. Sono consigliati 90-180 giorni; decidi con il tuo RPD/DPO. Se il campo è vuoto le conversazioni si conservano per sempre e compare un avviso; se però l'assistenza tecnica ha impostato un valore predefinito sul server, il campo vuoto lo mostra in grigio e vale quel valore. Può cambiarlo solo il **Proprietario**: per l'**Amministratore** il campo è di sola lettura, con «Solo un Proprietario può cambiare per quanto tempo si conservano le conversazioni.», e **Salva** salva gli altri valori.
 - **Limite giornaliero di token per widget**: il limite di ogni widget che non ne ha uno proprio. Ogni widget conta il proprio consumo: non è una quota condivisa. Se il campo è vuoto, vale il valore predefinito del server, mostrato in grigio.
 - **Riepilogo settimanale delle analisi**: ogni 7 giorni raggruppa per argomento le domande della settimana e invia il riepilogo a un webhook (lo collega l'assistenza tecnica, ad esempio alla chat interna).
 

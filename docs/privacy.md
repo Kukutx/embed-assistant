@@ -198,7 +198,7 @@ they are separate, and the backup storage.
 
 | Data | Kept |
 | --- | --- |
-| Conversations, messages, attachments, live events | The tenant's *retention days* (`PATCH /v1/admin/settings` `retentionDays`, or *Settings* in the console), else `DEFAULT_RETENTION_DAYS`; `0` keeps them. Counted from the last message |
+| Conversations, messages, attachments, live events | The tenant's *retention days* (`PATCH /v1/admin/settings` `retentionDays`, or *Settings* in the console; owners only), else `DEFAULT_RETENTION_DAYS`; `0` keeps them. Counted from the last message |
 | Streamed pieces of an answer's text | 1 hour after the answer ended (the message keeps the full text; only how many pieces there were stays, for the run inspector). The answer's other events follow the conversation |
 | Long-term memory | The same period, counted from the fact's last use |
 | Searches and topic reports | The same period |

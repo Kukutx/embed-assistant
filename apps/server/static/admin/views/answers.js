@@ -1,7 +1,7 @@
 // ------------------------------------------------------------------ verified answers
 import { allowed } from "../lib/auth.js";
 import { LANG, plural, tx } from "../lib/i18n.js";
-import { api, busy, busySubmit, confirmAction, errorNotice, errorText, field, fmtDate, fmtNumber, guardUnsaved, h, headRow, modal, notice, present, safely, showError } from "../lib/ui.js";
+import { api, busy, busySubmit, confirmAction, errorNotice, errorText, field, fmtDate, fmtNumber, guardUnsaved, h, headRow, maskedText, modal, notice, present, safely, showError } from "../lib/ui.js";
 import { route } from "../lib/nav.js";
 import { saveFile } from "./evals.js";
 
@@ -232,7 +232,7 @@ export async function answersDialog(s) {
  * Save a question and its answer as a verified answer: from an assistant reply ("Correct this
  * answer"), a question the knowledge did not cover, or one rated not helpful.
  */
-export async function verifyAnswerDialog({ question, answer = "", assistantId = null }) {
+export async function verifyAnswerDialog({ question, answer = "", assistantId = null, fromVisitor = false }) {
   const [sources, assistantsList, suites] = await Promise.all([
     api("GET", "/sources"),
     allowed("config:write") ? api("GET", "/assistants") : [],
@@ -293,7 +293,8 @@ export async function verifyAnswerDialog({ question, answer = "", assistantId = 
                 : (await api("GET", `/sources/${sourceId}/answers`)).find((x) => x.question.split("\n").some((l) => questionKey(l) === asked));
             const merged = existing ? mergeLines(existing.question, question) : question;
             if (merged.length > 2000) throw new Error(tx("The question lines are too long together ({0} of 2000 characters): remove some.", merged.length));
-            const saved = await api("PUT", `/sources/${sourceId}/answers`, { ...(existing ? { id: existing.id } : {}), question: merged, answer });
+            // A question copied from a visitor is masked by the server: roles that only read configuration see answers.
+            const saved = await api("PUT", `/sources/${sourceId}/answers`, { ...(existing ? { id: existing.id } : {}), question: merged, answer, ...(fromVisitor ? { fromVisitor } : {}) });
             savedAnswer = saved;
             for (const { a, box } of useIn) {
               if (box.checked && !a.sourceIds.includes(sourceId)) {
@@ -303,7 +304,7 @@ export async function verifyAnswerDialog({ question, answer = "", assistantId = 
             }
             if (evalPick?.value) {
               // The visitor's wording as the question; the saved answer's document as the source to cite.
-              await api("POST", `/evals/${evalPick.value}/cases`, { cases: [{ question: firstLine(question), expectedAnswer: answer.trim(), expectedSources: [saved.documentId] }] });
+              await api("POST", `/evals/${evalPick.value}/cases`, { cases: [{ question: firstLine(question), expectedAnswer: answer.trim(), expectedSources: [saved.documentId], ...(fromVisitor ? { fromVisitor } : {}) }] });
             }
             savedForm?.();
             dlg.close();
@@ -348,7 +349,7 @@ export function correctButton(msgs, i, assistantId) {
     text: tx("Correct this answer"),
     title: tx("Save the right answer as a verified answer: assistants will follow it next time."),
     // A reply that found no knowledge is no starting point for the right answer.
-    onclick: safely(() => verifyAnswerDialog({ question, answer: m.citations.length ? withoutCitations(m.content) : "", assistantId })),
+    onclick: safely(() => verifyAnswerDialog({ question: maskedText(question), answer: m.citations.length ? withoutCitations(m.content) : "", assistantId, fromVisitor: true })),
   });
 }
 

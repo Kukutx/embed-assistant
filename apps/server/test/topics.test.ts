@@ -29,6 +29,9 @@ describe("topics (unit)", () => {
     const groups = groupByKeywords([q("How do I get a refund?", 3), q("refund for my order", 2), q("Reset my password"), q("password reset link expired")]);
     expect(groups.map((g) => g.members.length)).toEqual([2, 2]);
     expect(groups[0]!.name).toBe("How do I get a refund?");
+    // Named after its most frequent question unless a model named it.
+    expect(topicOf(groups[0]!.name, groups[0]!.members).namedBy).toBe("question");
+    expect(topicOf("Refunds", groups[0]!.members, "model").namedBy).toBe("model");
   });
 
   it("measures each topic", () => {
@@ -170,6 +173,7 @@ describe.skipIf(!DB)("topics (postgres)", () => {
     expect(login).toMatchObject({ unanswered: 2, problemRate: 1, suggestion: { action: "write", title: "How refunds work" } });
     expect(r.topics[0].name).toBe("Login problems");
     expect(r.topics.at(-1).name).toBe("Other");
+    expect(r.topics.map((t: { namedBy: string }) => t.namedBy)).toEqual(r.topics.map(() => "model"));
     expect(r.summary).toMatchObject({ conversations: 6, questions: 6 });
     // The questions went to the model as data, deduplicated.
     expect(model.prompts[0]!.match(/are refunds possible/gi)).toHaveLength(1);

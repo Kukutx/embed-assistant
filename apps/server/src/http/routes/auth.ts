@@ -32,7 +32,7 @@ import {
   updateUser,
 } from "../../auth/console.js";
 import { authorizationUrl, completeLogin, discover, newAuthRequest, OidcError, type AuthRequest } from "../../auth/oidc.js";
-import { canManageRole, permissionsOf } from "../../auth/permissions.js";
+import { canManageRole, permissionsOf, requireOwner } from "../../auth/permissions.js";
 import { recordAudit } from "../../lib/audit.js";
 import { brandEtag, DEFAULT_BRAND, logoHeaders, logoImage, readBrand, signInLogoUrl, signInTenant } from "../../lib/brand.js";
 import { deriveKey } from "../../lib/crypto.js";
@@ -258,21 +258,34 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
 
   route(app, {
       method: "put", path: "/v1/admin/sso", tag: A, summary: "Configure single sign-on (OpenID Connect)",
-      description: "The issuer's discovery document is checked before saving. Register `redirectUri` with your identity provider.",
+      description:
+        "The issuer's discovery document is checked before saving. Register `redirectUri` with your identity provider. " +
+        "Only owners change the issuer (whoever controls it can sign in as any invited person); another role may send the saved one unchanged.",
       auth: "admin", body: SsoConfigInput, response: { status: 200, schema: SsoConfig },
     },
     async (c, { body }) => {
       const tenantId = c.get("tenantId");
+      const issuer = body.issuer.replace(/\/+$/, "");
+      // Checked before the provider is called, and again under the lock when saving.
+      const issuerChange = async (tx: Parameters<typeof getSso>[0]) => {
+        if ((await getSso(tx, tenantId))?.issuer !== issuer) requireOwner(c.get("actor").role, "sso.issuer");
+      };
+      await issuerChange(sql);
       try {
         await discover(body.issuer, allowPrivate, true);
       } catch (err) {
         throw badRequest(`cannot use this issuer: ${err instanceof OidcError ? err.message : (err as Error).message}`);
       }
-      const row = await putSso(sql, s.secretsKey, tenantId, { ...body, issuer: body.issuer.replace(/\/+$/, "") });
+      const row = await sql.begin(async (tx) => {
+        // The tenant row serializes saves, so an issuer an owner set meanwhile is not written back.
+        await tx`SELECT 1 FROM tenants WHERE id = ${tenantId} FOR UPDATE`;
+        await issuerChange(tx);
+        return putSso(tx, s.secretsKey, tenantId, { ...body, issuer });
+      });
       return c.json(toSsoConfig(row, cfg.PUBLIC_BASE_URL, s.secretsKey));
     });
 
-  route(app, { method: "delete", path: "/v1/admin/sso", tag: A, summary: "Remove single sign-on", description: "Console users can no longer sign in; API keys keep working.", auth: "admin", response: { status: 204 } },
+  route(app, { method: "delete", path: "/v1/admin/sso", tag: A, summary: "Remove single sign-on", description: "Console users can no longer sign in; API keys keep working.", auth: "admin", owner: "sso.issuer", response: { status: 204 } },
     async (c) => {
       await sql`DELETE FROM sso_configs WHERE tenant_id = ${c.get("tenantId")}`;
       await sql`DELETE FROM console_sessions WHERE user_id IN (SELECT id FROM console_users WHERE tenant_id = ${c.get("tenantId")})`;

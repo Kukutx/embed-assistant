@@ -809,6 +809,11 @@ export const VerifiedAnswerInput = z.object({
   id: Id.optional(),
   question: z.string().trim().min(1).max(VERIFIED_QUESTION_MAX),
   answer: z.string().trim().min(1).max(VERIFIED_ANSWER_MAX),
+  /**
+   * The question was copied from what a visitor wrote (Insights, a conversation): personal data in it
+   * (e-mail addresses, tax codes, IBAN, VAT, card and phone numbers) is masked before saving.
+   */
+  fromVisitor: z.boolean().optional(),
 });
 export type VerifiedAnswerInput = z.infer<typeof VerifiedAnswerInput>;
 
@@ -1426,7 +1431,11 @@ export const SignInBrand = ConsoleBrand.extend({ logoUrl: z.string().nullable() 
 export type SignInBrand = z.infer<typeof SignInBrand>;
 
 export const TenantSettings = z.object({
-  /** Conversations untouched for this many days are deleted permanently. null = the server default (`serverDefaults.retentionDays`; kept forever when that is null too). */
+  /**
+   * Conversations untouched for this many days are deleted permanently. null = the server default
+   * (`serverDefaults.retentionDays`; kept forever when that is null too).
+   * Only owners change it: a PATCH by another role that sends a different value is refused (`owner_only`).
+   */
   retentionDays: z.number().int().min(1).max(3650).nullable(),
   /** Daily model-token budget of each widget without its own budget (each widget counts separately). null = server default. */
   dailyTokenBudget: z.number().int().positive().nullable(),
@@ -1488,6 +1497,11 @@ export const Insights = z.object({
       gaps: z.array(CountedQuestion),
     })
     .optional(),
+  /**
+   * The caller may not read conversations: the lists that quote visitors (`topQuestions`, `knowledgeGaps`,
+   * `downvoted`, `searches.gaps`) are empty. Counts are complete. Absent otherwise and before 1.0.43.
+   */
+  quotesWithheld: z.literal(true).optional(),
 });
 export type Insights = z.infer<typeof Insights>;
 
@@ -1728,6 +1742,11 @@ export const QuestionTopic = z.object({
     .nullable(),
   /** Has questions asked under `private`: the digest webhook gives only its counts (no name, examples or suggestion). */
   private: z.literal(true).optional(),
+  /**
+   * How the name was made: by a language model, or as the group's most frequent question (grouped by
+   * shared words). Absent in analyses made before 1.0.43.
+   */
+  namedBy: z.enum(["model", "question"]).optional(),
 });
 export type QuestionTopic = z.infer<typeof QuestionTopic>;
 
@@ -1763,6 +1782,12 @@ export const TopicReport = z.object({
   error: z.string().nullable(),
   createdAt: Timestamp,
   completedAt: Timestamp.nullable(),
+  /**
+   * The caller may not read conversations: each topic's `examples` (visitors' questions) is empty; a topic
+   * not named by a model (`namedBy` other than `model`, or absent) has an empty `name` and no `suggestion`;
+   * `error` is null. Absent otherwise.
+   */
+  quotesWithheld: z.literal(true).optional(),
 });
 export type TopicReport = z.infer<typeof TopicReport>;
 export const TopicReportRequest = z.object({
@@ -1800,13 +1825,16 @@ export type AuditEventList = z.infer<typeof AuditEventList>;
 
 /**
  * Roles, from most to least privileged:
- * - `owner`: everything, including managing other owners.
- * - `admin`: everything except managing owners.
+ * - `owner`: everything, including managing other owners and the owner-only actions
+ *   (changing the retention period, deleting an assistant or a widget, changing or removing the
+ *   single sign-on provider).
+ * - `admin`: everything except managing owners and the owner-only actions.
  * - `editor`: maintain knowledge; read configuration, conversations and analytics.
  * - `analyst`: read configuration, conversations (and export them) and analytics.
  * - `agent`: read conversations and take over handed-off chats.
+ * - `viewer`: statistics only: read configuration and analytics, without the lists that quote visitors.
  */
-export const Role = z.enum(["owner", "admin", "editor", "analyst", "agent"]);
+export const Role = z.enum(["owner", "admin", "editor", "analyst", "agent", "viewer"]);
 export type Role = z.infer<typeof Role>;
 
 export const Permission = z.enum([
@@ -1828,7 +1856,15 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
   editor: ["config:read", "knowledge:write", "conversations:read", "analytics:read"],
   analyst: ["config:read", "conversations:read", "conversations:export", "analytics:read"],
   agent: ["config:read", "conversations:read", "conversations:reply"],
+  viewer: ["config:read", "analytics:read"],
 };
+
+/**
+ * Actions only owners may take, named like audit actions. A refusal is `403 forbidden` with
+ * `details: { role, reason: "owner_only", action }`.
+ */
+export const OwnerAction = z.enum(["settings.retention", "assistants.delete", "widgets.delete", "keys.admin", "sso.issuer"]);
+export type OwnerAction = z.infer<typeof OwnerAction>;
 
 const Email = z.string().trim().toLowerCase().pipe(z.email().max(320));
 
@@ -1890,6 +1926,7 @@ export const SsoConfig = z.object({
 export type SsoConfig = z.infer<typeof SsoConfig>;
 export const SsoConfigInput = z.object({
   enabled: z.boolean().default(true),
+  /** Only owners change it (another role may send the saved one unchanged): who controls it can sign in as any invited person. */
   issuer: HttpUrl,
   clientId: z.string().min(1).max(500),
   /** Omit to keep the stored secret. */
@@ -1938,6 +1975,8 @@ export const EvalCaseInput = z.object({
   access: EvalCaseFields.access.default([]),
   tags: EvalCaseFields.tags.default([]),
   history: EvalCaseFields.history.default([]),
+  /** The question was copied from what a visitor wrote: personal data in it is masked before saving. */
+  fromVisitor: z.boolean().optional(),
 });
 export type EvalCaseInput = z.infer<typeof EvalCaseInput>;
 export const EvalCasePatch = z.object(EvalCaseFields).partial();

@@ -195,6 +195,8 @@ describe.skipIf(!DB)("private assistant (postgres)", () => {
     expect(JSON.stringify(r.topics)).not.toMatch(PII);
     // The console shows them with their names; the flag keeps them out of the digest webhook.
     expect(r.topics.filter((t: { private?: boolean; name: string }) => t.private && t.name).length).toBeGreaterThan(0);
+    // A model on this network named them: roles that cannot read conversations keep the names too.
+    expect(r.topics.every((t: { namedBy?: string }) => t.namedBy === "model")).toBe(true);
   });
 
   it("previews, drafts and searches in the console with models on this network only", async () => {

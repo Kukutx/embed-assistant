@@ -81,7 +81,7 @@ Then **figures** for the period:
 
 **What it is for.** An assistant is the set of instructions behind a chat: what it knows, how it speaks, what it refuses and when it offers a person. One assistant can serve several widgets (several sites).
 
-The list shows **Name** (with the version number), **Model** (the alias), **Knowledge sources**, **Mode** (**Sources only** or **Sources + general**) and **Updated**, with the buttons **Edit**, **History** and **Delete**. Above it: **New assistant** and **Quick setup**.
+The list shows **Name** (with the version number), **Model** (the alias), **Knowledge sources**, **Mode** (**Sources only** or **Sources + general**) and **Updated**, with the buttons **Edit**, **History** and **Delete** (**Delete** for an **Owner** only; an **Admin** reads why under the list). Above it: **New assistant** and **Quick setup**.
 
 ### Create an assistant
 
@@ -119,12 +119,12 @@ Next to the form, the **Try it** panel answers with the settings in the form, sa
 
 **What not to do.**
 
-- **Delete** an assistant in use. **Cannot be undone**: it deletes the assistant's widgets (the chat disappears from every site using them) and, with them, all their conversations, as well as its quality tests and its version history. The confirmation lists all of this. To take a chat offline for a while, ask the web team to remove the code instead.
+- **Delete** an assistant in use. **Cannot be undone**: it deletes the assistant's widgets (the chat disappears from every site using them) and, with them, all their conversations, as well as its quality tests and its version history. The confirmation lists all of this. Only an **Owner** can do it. To take a chat offline for a while, ask the web team to remove the code instead.
 - Restore an old version without comparing it first: it goes live at once.
 
 ## Widgets
 
-**What it is for.** A widget is the chat as it appears on one or more sites: which assistant answers, where it may appear, who may use it, how it looks, its start screen, its daily budget and its features. The list shows **Name** (with the widget id `wgt_…`), **Assistant** and **Allowed websites** ("none (blocked everywhere)" in red when empty), with **Embed**, **Try**, **Edit**, **Rotate secret** and **Delete**.
+**What it is for.** A widget is the chat as it appears on one or more sites: which assistant answers, where it may appear, who may use it, how it looks, its start screen, its daily budget and its features. The list shows **Name** (with the widget id `wgt_…`), **Assistant** and **Allowed websites** ("none (blocked everywhere)" in red when empty), with **Embed**, **Try**, **Edit**, **Rotate secret** and **Delete** (**Delete** for an **Owner** only).
 
 ### Create a widget
 
@@ -178,7 +178,7 @@ Choose the second option for assistants that deal with personal data or reserved
 
 **What not to do.**
 
-- **Delete** a widget in use. **Cannot be undone**: the chat disappears from every site that uses its code, and all its conversations are deleted.
+- **Delete** a widget in use. **Cannot be undone**: the chat disappears from every site that uses its code, and all its conversations are deleted. Only an **Owner** can do it.
 - **Rotate secret** without your developers. The old secret stops working at once, so signed-in visitors are treated as not signed in until the site uses the new one. Do it on purpose (for example if the secret leaked), together with them.
 - Leave `*` in **Allowed websites**, or empty the list of a live widget (the chat is then blocked everywhere).
 
@@ -401,6 +401,8 @@ Click its title. You see who wrote each message (**Visitor**, **Assistant** or t
 - **Answers rated not helpful**, with the visitor's comment, and **Correct this answer**.
 - **Top questions**, **Tools** used, **Guardrails** (refused questions and replaced answers).
 
+The **Viewer** role (statistics only) sees the figures, the topics and the tools, but not what visitors wrote: instead of knowledge gaps, searches without results, rated answers and top questions it sees one box, **What visitors wrote**, that says why. Its figures still count everything. Topics grouped by shared words (when no AI model could group them) are named after a visitor's question, so the viewer sees them as **Group 1**, **Group 2**…, without a suggested article; so are all topics of analyses made before this version. A viewer does read verified answers and test questions: questions copied there from a visitor are saved with e-mail addresses, tax codes, IBAN, VAT, card and phone numbers masked.
+
 **Common mistakes.** Reading **Resolved by the assistant** as satisfaction: a visitor who leaves without rating counts as resolved. Read it together with **Satisfaction** and **Handoffs to people**.
 
 **What not to do.** Nothing here deletes anything. The topic analysis uses model tokens.
@@ -412,6 +414,8 @@ Click its title. You see who wrote each message (**Visitor**, **Assistant** or t
 Without single sign-on, nobody can sign in with a personal account: only admin keys work, and they have every right. Setting it up is the first step to giving each person the right role.
 
 ### Set up single sign-on (with your IT)
+
+An **Owner** does this (also changing the provider or removing it).
 
 1. Your IT creates a web application in the identity provider with the redirect address shown on this page (**Copy**).
 2. Fill in **Issuer URL**, **Client id** and **Client secret** given by IT.
@@ -425,9 +429,9 @@ Without single sign-on, nobody can sign in with a personal account: only admin k
 2. To change a role, pick it in the person's row: it applies at once and ends their open sessions.
 3. **Disable** blocks access for a while (a long absence); **Enable** gives it back. **Remove** deletes the account; their past replies stay in the conversations.
 
-**Common mistakes.** Inviting an e-mail different from the one in the identity provider. Making everyone an admin. Giving operators the **Editor** role: editors cannot answer visitors.
+**Common mistakes.** Inviting an e-mail different from the one in the identity provider. Making everyone an admin. Giving operators the **Editor** role: editors cannot answer visitors. Giving a manager who only needs numbers the **Analyst** role: analysts read and export conversations; **Viewer** shows the statistics only.
 
-**What not to do.** **Remove single sign-on**: everyone is signed out of the console at once (admin keys keep working). You cannot change or remove yourself, so nobody locks themselves out by mistake: leave at least two owners.
+**What not to do.** **Remove single sign-on**: everyone is signed out of the console at once (admin keys keep working). You cannot change or remove yourself, so nobody locks themselves out by mistake: leave at least two owners. Only an **Owner** changes the retention period, deletes an assistant or a widget, and sets up, changes or removes single sign-on: whoever controls the identity provider can sign in as any invited person. An **Admin** sees the provider read-only and can change the other single sign-on settings.
 
 ## Settings
 
@@ -435,7 +439,7 @@ Only **Owner** and **Admin** see this page.
 
 ### Data and usage
 
-- **Delete conversations after (days)**: how long conversations, attachments and what the assistant remembers are kept, counted from the last message. 90 to 180 days is recommended; decide with your DPO. Empty keeps them forever and shows a warning; if technical support has set a default on the server, the empty field shows it in grey and uses it.
+- **Delete conversations after (days)**: how long conversations, attachments and what the assistant remembers are kept, counted from the last message. 90 to 180 days is recommended; decide with your DPO. Empty keeps them forever and shows a warning; if technical support has set a default on the server, the empty field shows it in grey and uses it. Only an **Owner** can change it: for an **Admin** the field is read-only, with "Only an Owner can change how long conversations are kept.", and **Save** keeps the other values.
 - **Daily token budget per widget**: the daily budget of every widget that has none of its own. Each widget counts its own use: it is not a pool they share. Empty uses the server's default, shown in grey in the field.
 - **Weekly insights digest**: every 7 days, analyzes the week's questions into topics and sends the summary to a webhook (technical support connects it, for example to your team chat).
 
