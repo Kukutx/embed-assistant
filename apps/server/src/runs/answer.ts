@@ -14,8 +14,8 @@ import type { ModelRegistry } from "../models/registry.js";
 import type { ChatTurn, SourcePassage, TextTurn, ToolCall, ToolResult } from "../models/types.js";
 import { auxAlias, contextualQuery, helperModels } from "./assist.js";
 import { AnswerWatch, checkQuestion, TermMatcher } from "./guardrails.js";
-import { answerTimeZone, buildSystemPrompt, buildUserTurn, extractCitations, sourcesBlock, type PromptClock } from "./prompt.js";
-import { HANDOFF_TOOL, handoffToolDef, SEARCH_TOOL, searchToolDef } from "./tools.js";
+import { answerTimeZone, buildSystemPrompt, buildUserTurn, extractCitations, sourcesBlock, withAnswerLanguage, type PromptClock } from "./prompt.js";
+import { HANDOFF_TOOL, handoffResult, handoffToolDef, SEARCH_TOOL, searchToolDef } from "./tools.js";
 import { placeholdersGiven, visitorText } from "./visitorText.js";
 import { listPlaybooks, openPlaybook, PLAYBOOK_TOOL, playbookToolDef } from "../playbooks/playbooks.js";
 import { answerLanguage, localizedDefault, messages, statedLanguage } from "../i18n/messages.js";
@@ -142,7 +142,9 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
     playbooks,
     masked: placeholdersGiven(visitor.masked, { history, memory: undefined, files: undefined, page: undefined }),
   });
-  const transcript: ChatTurn[] = [...history, { role: "user", content: buildUserTurn({ question, sources, context: undefined, now, answerIn: statedLanguage(question, p.locale) }) }];
+  const answerIn = statedLanguage(question, p.locale);
+  const transcript: ChatTurn[] = [...history, { role: "user", content: buildUserTurn({ question, sources, context: undefined, now, answerIn }) }];
+  const confirmation = localizedDefault(a.handoff.message, language, "handoff");
 
   const watch = new AnswerWatch(terms);
   let text = "";
@@ -184,11 +186,11 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
     const results: ToolResult[] = [];
     for (const call of calls) {
       let content: string;
-      if (call.name === SEARCH_TOOL) content = (await search(String(call.input.query ?? ""))).text;
+      if (call.name === SEARCH_TOOL) content = withAnswerLanguage((await search(String(call.input.query ?? ""))).text, answerIn);
       else if (call.name === HANDOFF_TOOL) {
         handoff = true;
-        content = `The team has been notified. The user will see this message: "${localizedDefault(a.handoff.message, language, "handoff")}". Do not repeat any link.`;
-      } else if (call.name === PLAYBOOK_TOOL) content = openPlaybook(playbooks, String(call.input.name ?? "")).content;
+        content = handoffResult(confirmation, a.handoff.url, answerIn);
+      } else if (call.name === PLAYBOOK_TOOL) content = withAnswerLanguage(openPlaybook(playbooks, String(call.input.name ?? "")).content, answerIn);
       else content = `Unknown tool "${call.name}".`;
       results.push({ callId: call.id, name: call.name, content, isError: false });
     }
@@ -199,6 +201,8 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
     return result({ answer: localizedDefault(g.refusalMessage, language, "guardrailRefusal"), sources, guardrail: { kind: "answer_term", detail: answerTerm }, refused: true, deploymentId, handoff });
   }
   if (refused && !text.trim()) text = messages(language).refusal;
+  // The widget shows the handoff confirmation on its own; here the answer is all there is.
+  else if (handoff && !text.trim()) text = a.handoff.url ? `${confirmation}\n\n${a.handoff.url}` : confirmation;
   // A refusal cites nothing, even when the model numbered sources in it.
   return result({ answer: text.trim(), citations: refused ? [] : extractCitations(text, sources), sources, handoff, refused, deploymentId });
 }

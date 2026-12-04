@@ -245,8 +245,18 @@ export function buildUserTurn(
   }
   parts.push(`Question: ${p.question}`);
   // Sources and site instructions are often in another language: say which one the visitor wrote in.
-  if (p.answerIn) parts.push(`(Answer in ${p.answerIn}, the language of the question.)`);
+  if (p.answerIn) parts.push(answerInLine(p.answerIn));
   return parts.join("\n\n");
+}
+
+const answerInLine = (language: string) => `(Answer in ${language}, the language of the question.)`;
+
+/**
+ * The same reminder after a knowledge tool's result (search, playbook): that text is often in the
+ * site's language, and the answer comes right after it.
+ */
+export function withAnswerLanguage(content: string, answerIn: string | undefined): string {
+  return answerIn ? `${content}\n\n${answerInLine(answerIn)}` : content;
 }
 
 function filesBlock(files: NonNullable<Parameters<typeof buildUserTurn>[0]["files"]>, budget: number): string {

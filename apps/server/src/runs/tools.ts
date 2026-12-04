@@ -61,7 +61,8 @@ export const handoffToolDef: ToolDef = {
   description:
     "Hand the conversation over to a human from the team. Use it right away when the user explicitly asks for a person. " +
     "When they ask for an office, or you cannot solve their problem and a person could, offer it first and use it only if they accept. " +
-    "The team receives the transcript. Afterwards, tell the user briefly that the team has been notified.",
+    "The team receives the transcript, and the user sees a confirmation in the chat: do not repeat or paraphrase it. " +
+    "Afterwards, answer only what else the user asked, if anything, in the language of their question.",
   parameters: {
     type: "object",
     properties: { reason: { type: "string", maxLength: 500, description: "One sentence: what the user needs help with." } },
@@ -69,6 +70,19 @@ export const handoffToolDef: ToolDef = {
     additionalProperties: false,
   },
 };
+
+/**
+ * The handoff tool's result. The user already sees `message` (and the link) in the chat, so the model
+ * must not say it again; anything else it writes is in the question's language (`answerIn`, when known).
+ */
+export function handoffResult(message: string, url: string | null, answerIn: string | undefined): string {
+  return (
+    `The team has been notified. The user already sees this confirmation in the chat: "${message}"${url ? `, with a link to ${url}` : ""}. ` +
+    `Do not repeat, paraphrase or translate it${url ? ", and do not repeat the link" : ""}. ` +
+    "If the user asked only for a person, write nothing more. If they also asked something else, answer only that, " +
+    (answerIn ? `in ${answerIn}, the language of their question.` : "in the language of their question.")
+  );
+}
 
 /** Server-side HTTP action as a tool. */
 export function actionTool(
