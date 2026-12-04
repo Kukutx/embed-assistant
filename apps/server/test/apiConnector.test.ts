@@ -2,6 +2,7 @@
  * `api` source reads that must not look complete when they are not, and keys and validators
  * that must not mix items or pages up. No database needed.
  */
+import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -14,8 +15,11 @@ const item = (id: number, version = "v1") => ({ id, name: `Item ${id}`, text: `T
 
 /** The chain API: page 1 points to page "b" or "c", and can change that pointer while "b" is served. */
 const chain = { next: "b", version: "v1", onB: null as (() => void) | null };
-/** Items of /list, read by page number or offset. */
+/** Items of /list, read by page number or offset; from page `listFail.from` on (0: never) it answers `listFail.status`. */
 let listSize = 5;
+let listFail = { from: 0, status: 429 };
+/** Items of /tagged, two per page with an ETag each; page `fail` answers 500. */
+const tagged = { size: 4, fail: 0 };
 /** Pages of /gaps (item ids each), linked by cursor and by next-page address. */
 let gaps: number[][] = [];
 /** The gap API: page 1, an empty page "e" with its own validators, then "b" or "c" (changed while "b" is served). */
@@ -34,6 +38,7 @@ beforeAll(async () => {
     hits.set(u.pathname, (hits.get(u.pathname) ?? 0) + 1);
     switch (u.pathname) {
       case "/list": {
+        if (listFail.from && page >= listFail.from) return void rs.writeHead(listFail.status, { "retry-after": "0" }).end();
         const per = Number(u.searchParams.get("per_page") ?? 2);
         const from = u.searchParams.has("offset") ? Number(u.searchParams.get("offset")) : (page - 1) * per;
         return json({ data: Array.from({ length: listSize }, (_, i) => item(i + 1)).slice(from, from + per) });
@@ -43,15 +48,23 @@ beforeAll(async () => {
         const more = at + 1 < gaps.length;
         return json({ data: (gaps[at] ?? []).map((id) => item(id)), cursor: more ? String(at + 1) : null, next: more ? `/gaps?after=${at + 1}` : null });
       }
+      case "/tagged": {
+        if (page === tagged.fail) return void rs.writeHead(500).end();
+        const body = JSON.stringify({ data: Array.from({ length: tagged.size }, (_, i) => item(i + 1)).slice((page - 1) * 2, page * 2) });
+        const etag = `"${createHash("sha256").update(body).digest("hex").slice(0, 16)}"`;
+        if (rq.headers["if-none-match"] === etag) return void rs.writeHead(304, { etag }).end();
+        return void rs.writeHead(200, { "content-type": "application/json", etag }).end(body);
+      }
       case "/holes": {
         // An empty page between two full ones, by page number or offset.
         const at = u.searchParams.has("offset") ? Number(u.searchParams.get("offset")) / 2 : page - 1;
         return json({ data: [[item(1), item(2)], [], [item(3), item(4)]][at] ?? [] });
       }
       case "/empty": {
-        // Empty pages for ever after the first: a new cursor each time, or (with `same`) the same one.
+        // Empty pages for ever after the first: a new cursor each time, the same one (`same`), or back to page 1 from page 2 (`back`).
         const at = Number(u.searchParams.get("after") ?? 0);
-        return json({ data: at ? [] : [item(1)], cursor: u.searchParams.has("same") ? "1" : String(at + 1) });
+        const cursor = u.searchParams.has("same") || (u.searchParams.has("back") && at === 2) ? "1" : String(at + 1);
+        return json({ data: at ? [] : [item(1)], cursor });
       }
       case "/gap": {
         const p = u.searchParams.get("p");
@@ -178,6 +191,50 @@ describe("api reads at the item limit", () => {
     gaps = [[1, 2], [3, 4], []];
     expect((await sync(`${base}/gaps`, cursor, { maxItems: 4 })).result).toMatchObject({ items: 4, pageError: null });
   });
+
+  it("keeps the items read when the request after the limit fails, also when throttled", { timeout: 60_000 }, async () => {
+    listSize = 4;
+    const check = (n: number, max: number) => new RegExp(`^page ${n}, needed to tell whether more items follow the first ${max} \\(the item limit\\): `);
+    try {
+      for (const status of [429, 503, 404]) {
+        listFail = { from: 3, status };
+        const r = await sync(`${base}/list`, paged, { maxItems: 4, sleep: async () => {} });
+        expect(r.stored).toEqual(["1", "2", "3", "4"]);
+        expect(r.result).toMatchObject({ items: 4, pages: null, pageError: expect.stringMatching(check(3, 4)) });
+        expect(r.result.pageError).toContain(`HTTP ${status}`);
+      }
+    } finally {
+      listFail = { from: 0, status: 429 };
+    }
+    // The byte budget, already spent when that request would be made.
+    expect((await sync(`${base}/list`, paged, { maxItems: 2, maxBytes: 10 })).result).toMatchObject({ items: 2, pageError: expect.stringMatching(check(2, 2)) });
+    // The request limit: 500 items, one per page, all read; the 501st request is not made.
+    const many = await sync(`${base}/many`, cfg({ itemsPath: "data", fields, pagination: { type: "page", sizeParam: "per_page", size: 1 } }), { maxItems: 500 });
+    expect(many.result).toMatchObject({ items: 500, pages: null, pageError: expect.stringMatching(check(501, 500)) });
+    expect(many.result.pageError).toMatch(/500 requests per sync/);
+  });
+
+  it("keeps the items of pages that answered 304 when a later page stops the read", async () => {
+    const c = cfg({ itemsPath: "data", fields, pagination: { type: "page", size: 2 } });
+    Object.assign(tagged, { size: 4, fail: 0 });
+    const first = await sync(`${base}/tagged`, c, { maxItems: 4 });
+    expect(first.result).toMatchObject({ items: 4, pageError: null });
+    expect(first.result.pages).toHaveLength(3);
+    // An item added after a list that ended at the limit: pages 1 and 2 answer 304, page 3 goes past the limit.
+    tagged.size = 5;
+    const added = await sync(`${base}/tagged`, c, { maxItems: 4, known: first.result.pages! });
+    expect(added.stored).toEqual(["1", "2", "3", "4"]);
+    expect(added.result).toMatchObject({ items: 4, pages: null, pageError: expect.stringMatching(/^the items after the first 4 /) });
+    // A later page failing after pages that answered 304.
+    tagged.size = 6;
+    const full = await sync(`${base}/tagged`, c);
+    expect(full.result).toMatchObject({ items: 6, pageError: null });
+    tagged.fail = 3;
+    const failed = await sync(`${base}/tagged`, c, { known: full.result.pages! });
+    expect(failed.stored).toEqual(["1", "2", "3", "4"]);
+    expect(failed.result).toMatchObject({ items: 4, pages: null, pageError: "page 3: HTTP 500" });
+    tagged.fail = 0;
+  });
 });
 
 describe("api pages without items", () => {
@@ -192,22 +249,34 @@ describe("api pages without items", () => {
       expect(result).toMatchObject({ items: 4, pageError: null });
       expect(result.pages).toHaveLength(3);
     }
-    // Two empty pages in a row end the list.
+    // Two empty pages in a row that still point further: what follows is unknown, so nothing may be removed.
     gaps = [[1, 2], [], [], [3, 4]];
-    expect((await sync(`${base}/gaps`, cursor)).stored).toEqual(["1", "2"]);
+    const run = await sync(`${base}/gaps`, cursor);
+    expect(run.stored).toEqual(["1", "2"]);
+    expect(run.result).toMatchObject({ pages: null, pageError: "the pages after page 3 (pages 2 and 3 are empty but point to a next page)" });
   });
 
   it("stops at repeated empty pages", async () => {
-    // A new cursor on every empty page: the second empty page in a row ends the read.
+    // A new cursor on every empty page: the second empty page in a row ends the read, as incomplete.
     hits.clear();
     const fresh = await sync(`${base}/empty`, cursor);
     expect(fresh.stored).toEqual(["1"]);
-    expect(fresh.result.pageError).toBeNull();
+    expect(fresh.result).toMatchObject({ pages: null, pageError: expect.stringMatching(/^the pages after page 3 /) });
     expect(hits.get("/empty")).toBe(3);
-    // The same cursor again: not asked twice.
+    // The same cursor again: not asked twice, and the list ends there.
     hits.clear();
-    expect((await sync(`${base}/empty?same=1`, cursor)).stored).toEqual(["1"]);
+    const same = await sync(`${base}/empty?same=1`, cursor);
+    expect(same.stored).toEqual(["1"]);
+    expect(same.result.pageError).toBeNull();
     expect(hits.get("/empty")).toBe(2);
+    // Two empty pages pointing back to one already read: a loop, the end of the list.
+    hits.clear();
+    const back = await sync(`${base}/empty?back=1`, cursor);
+    expect(back.result).toMatchObject({ items: 1, pageError: null });
+    expect(hits.get("/empty")).toBe(3);
+    // No next cursor after an empty page ends the list too.
+    gaps = [[1, 2], [], []];
+    expect((await sync(`${base}/gaps`, cursor)).result).toMatchObject({ items: 2, pageError: null });
   });
 
   it("ends a list by page number or offset at an empty page", async () => {

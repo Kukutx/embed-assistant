@@ -203,6 +203,30 @@ describe.skipIf(!DB)("polite api sources (postgres)", () => {
     expect((await docs(sourceId)).map((d) => d.external_id)).toEqual(["1", "2", "3", "4"]);
   });
 
+  it("keeps syncing when an item is added after a list that ended at the item limit", async () => {
+    const saved = catalog;
+    try {
+      catalog = ITEMS.slice(0, 4).map((x) => ({ ...x }));
+      const src = await admin("POST", "/sources", { name: "Al limite", type: "api", url: `${base}/news`, maxPages: 4, config: pages }, 201);
+      await sync(src.id);
+      expect(await admin("GET", `/sources/${src.id}`, undefined, 200)).toMatchObject({ status: "succeeded", lastError: null, documentCount: 4 });
+
+      // Pages 1 and 2 answer 304 and page 3 goes past the limit: their items are read again, not lost.
+      catalog = ITEMS.map((x) => ({ ...x }));
+      await sleep(20);
+      for (let i = 0; i < 2; i++) {
+        await sync(src.id);
+        // Then without validators: a partial read keeps none.
+        expect(hits.map((h) => [h.page, h.status])).toEqual(i === 0 ? [[1, 304], [2, 304], [3, 200], [1, 200], [2, 200]] : [[1, 200], [2, 200], [3, 200]]);
+        const after = await admin("GET", `/sources/${src.id}`, undefined, 200);
+        expect(after).toMatchObject({ status: "succeeded", documentCount: 4 });
+        expect(after.lastError).toMatch(/^could not read the items after the first 4 /);
+      }
+    } finally {
+      catalog = saved;
+    }
+  });
+
   it("fails without touching documents when the API keeps answering 503", async () => {
     const src = await admin("POST", "/sources", { name: "Lenta", type: "api", url: `${base}/throttle`, config: pages }, 201);
     throttle = { left: 0, status: 503, after: "0" };
