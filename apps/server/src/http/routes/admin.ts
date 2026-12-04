@@ -324,7 +324,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
 
   // ------------------------------------------------------------------- widgets
   route(app, { method: "get", path: "/v1/admin/widgets", tag: A, summary: "List widgets", auth: "admin", response: { status: 200, schema: z.array(Widget) } },
-    async (c) => c.json((await listWidgets(sql, tid(c))).map(toWidget)));
+    async (c) => c.json((await listWidgets(sql, tid(c))).map((w) => toWidget(w, s.secretsKey))));
 
   route(app, {
       method: "post", path: "/v1/admin/widgets", tag: A, summary: "Create a widget",
@@ -336,14 +336,14 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       refusePublicSuffix(body.allowedOrigins);
       const secret = newSecret();
       const w = await createWidget(sql, tid(c), body, encrypt(s.secretsKey, secret));
-      return c.json({ widget: toWidget(w), identitySecret: secret, embedSnippet: snippet(w.id) }, 201);
+      return c.json({ widget: toWidget(w, s.secretsKey), identitySecret: secret, embedSnippet: snippet(w.id) }, 201);
     });
 
   route(app, { method: "get", path: "/v1/admin/widgets/{id}", tag: A, summary: "Get a widget", auth: "admin", response: { status: 200, schema: Widget } },
     async (c) => {
       const w = await getWidget(sql, tid(c), param(c, "id"));
       if (!w) throw notFound("widget");
-      return c.json(toWidget(w));
+      return c.json(toWidget(w, s.secretsKey));
     });
 
   route(app, { method: "get", path: "/v1/admin/widgets/{id}/snippet", tag: A, summary: "Embed snippet for a widget", auth: "admin", response: { status: 200, schema: Snippet } },
@@ -360,7 +360,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       const w = await updateWidget(sql, tid(c), param(c, "id"), stripUndefined(body));
       if (!w) throw notFound("widget");
       widgets.invalidate(w.id);
-      return c.json(toWidget(w));
+      return c.json(toWidget(w, s.secretsKey));
     });
 
   route(app, { method: "post", path: "/v1/admin/widgets/{id}/rotate-secret", tag: A, summary: "Rotate the identity secret", description: "Existing user tokens stop working immediately.", auth: "admin", response: { status: 200, schema: WidgetSecret } },
@@ -380,7 +380,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
 
   // ------------------------------------------------------------------ knowledge
   route(app, { method: "get", path: "/v1/admin/sources", tag: A, summary: "List knowledge sources", auth: "admin", response: { status: 200, schema: z.array(KnowledgeSource) } },
-    async (c) => c.json((await listSources(sql, tid(c))).map(toSource)));
+    async (c) => c.json((await listSources(sql, tid(c))).map((r) => toSource(r, s.secretsKey))));
 
   route(app, {
       method: "post", path: "/v1/admin/sources", tag: A, summary: "Create a knowledge source",
@@ -401,14 +401,14 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
         await enqueueJob(sql, tid(c), "ingest_source", { sourceId: src.id });
         src.status = "queued";
       }
-      return c.json(toSource(src), 201);
+      return c.json(toSource(src, s.secretsKey), 201);
     });
 
   route(app, { method: "get", path: "/v1/admin/sources/{id}", tag: A, summary: "Get a knowledge source", auth: "admin", response: { status: 200, schema: KnowledgeSource } },
     async (c) => {
       const src = await getSource(sql, tid(c), param(c, "id"));
       if (!src) throw notFound("source");
-      return c.json(toSource(src));
+      return c.json(toSource(src, s.secretsKey));
     });
 
   route(app, { method: "post", path: "/v1/admin/sources/{id}/sync", tag: A, summary: "Re-crawl a source now", auth: "admin", response: { status: 202, schema: KnowledgeSource } },
@@ -421,7 +421,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
         await enqueueJob(sql, tid(c), "ingest_source", { sourceId: src.id });
         src.status = "queued";
       }
-      return c.json(toSource(src), 202);
+      return c.json(toSource(src, s.secretsKey), 202);
     });
 
   route(app, { method: "patch", path: "/v1/admin/sources/{id}", tag: A, summary: "Update a knowledge source", auth: "admin", body: KnowledgeSourcePatch, response: { status: 200, schema: KnowledgeSource } },
@@ -440,7 +440,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       const src = await updateSource(sql, tid(c), param(c, "id"), patch);
       if (!src) throw notFound("source");
       if (src.description && src.description !== before.description) await embedSourceDescriptions(s.ingest, { tenantId: tid(c), sourceId: src.id });
-      return c.json(toSource(src));
+      return c.json(toSource(src, s.secretsKey));
     });
 
   route(app, {
@@ -460,7 +460,8 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
         if (src.secret_headers_enc && (!origin || originOf(body.url) !== origin)) {
           throw badRequest(`the stored headers of this source are only sent to ${origin ?? "its own address"}; send the headers again to test another address`);
         }
-        headers = openHeaders(s.secretsKey, src.secret_headers_enc);
+        // Headers saved under another SECRET_KEY: a 400 with `reason: "secret_unreadable"` (app.ts).
+        headers = openHeaders(s.secretsKey, src.secret_headers_enc, { kind: "source", id: src.id, tenantId: src.tenant_id }, s.log);
       }
       try {
         const r = await previewApi(body.url, body.config, { allowPrivate: s.ingest.allowPrivate, headers: headers ?? {} });

@@ -131,6 +131,8 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
       }
       const sso = await getSso(sql, tenantId);
       if (!sso?.enabled) throw new OidcError("single sign-on is not set up for this organization");
+      // A client secret that cannot be read stops the sign-in here, before the identity provider is asked.
+      ssoClientSecret(s.secretsKey, sso, s.log);
       const meta = await discover(sso.issuer, allowPrivate);
       const req = newAuthRequest();
       const pending: PendingLogin = { ...req, tenantId };
@@ -165,7 +167,7 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
       const meta = await discover(sso.issuer, allowPrivate);
       const identity = await completeLogin(meta, {
         clientId: sso.client_id,
-        clientSecret: ssoClientSecret(s.secretsKey, sso),
+        clientSecret: ssoClientSecret(s.secretsKey, sso, s.log),
         redirectUri,
         code,
         req: pending,
@@ -252,7 +254,7 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
 
   // ------------------------------------------------------------------ SSO settings
   route(app, { method: "get", path: "/v1/admin/sso", tag: A, summary: "Single sign-on settings", auth: "admin", response: { status: 200, schema: SsoConfig } },
-    async (c) => c.json(toSsoConfig(await getSso(sql, c.get("tenantId")), cfg.PUBLIC_BASE_URL)));
+    async (c) => c.json(toSsoConfig(await getSso(sql, c.get("tenantId")), cfg.PUBLIC_BASE_URL, s.secretsKey)));
 
   route(app, {
       method: "put", path: "/v1/admin/sso", tag: A, summary: "Configure single sign-on (OpenID Connect)",
@@ -267,7 +269,7 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
         throw badRequest(`cannot use this issuer: ${err instanceof OidcError ? err.message : (err as Error).message}`);
       }
       const row = await putSso(sql, s.secretsKey, tenantId, { ...body, issuer: body.issuer.replace(/\/+$/, "") });
-      return c.json(toSsoConfig(row, cfg.PUBLIC_BASE_URL));
+      return c.json(toSsoConfig(row, cfg.PUBLIC_BASE_URL, s.secretsKey));
     });
 
   route(app, { method: "delete", path: "/v1/admin/sso", tag: A, summary: "Remove single sign-on", description: "Console users can no longer sign in; API keys keep working.", auth: "admin", response: { status: 204 } },

@@ -1,14 +1,15 @@
 import type { McpRemoteTool, McpServer, McpServerInput } from "@embed-assistant/protocol";
 import type { Sql } from "../db/pool.js";
 import { detachFromAssistants, inTransaction } from "../db/store.js";
-import { decrypt, encrypt } from "../lib/crypto.js";
+import { encrypt } from "../lib/crypto.js";
 import { newId } from "../lib/ids.js";
 import { iso } from "../lib/time.js";
 import type { RunTool } from "../runs/tools.js";
 import { McpClient, McpRpcError, modelToolName, toRemoteTool } from "./client.js";
-import { httpProblem, outboundProblem, type OutboundProblem } from "../lib/outbound.js";
+import { httpProblem, outboundProblem, type OutboundCode, type OutboundProblem } from "../lib/outbound.js";
 import { toolResultText } from "./protocol.js";
 import { maskSecrets } from "../lib/secrets.js";
+import { isUnreadable, openSecret, SECRET_UNREADABLE, UnreadableSecretError } from "../lib/storedSecrets.js";
 
 type Tx = Sql | import("postgres").TransactionSql<{}>;
 
@@ -35,12 +36,14 @@ export interface McpServerRow {
   updated_at: Date;
 }
 
-export const toMcpServer = (r: McpServerRow): McpServer => ({
+/** `key` reads the stored headers, to say when they cannot be read. */
+export const toMcpServer = (r: McpServerRow, key: Buffer): McpServer => ({
   id: r.id,
   name: r.name,
   title: r.title,
   url: r.url,
   headerNames: r.header_names,
+  headersUnreadable: isUnreadable(key, r.headers),
   confirm: r.confirm,
   requireUser: r.require_user,
   allowedTools: r.allowed_tools,
@@ -120,6 +123,13 @@ export interface McpDeps {
 const clients = new Map<string, { client: McpClient; expires: number }>();
 const CLIENT_TTL_MS = 10 * 60_000;
 
+/** The server's request headers; UnreadableSecretError when they were saved under another SECRET_KEY (logged once). */
+export function mcpHeaders(d: Pick<McpDeps, "key" | "log">, row: McpServerRow): Record<string, string> {
+  if (!row.headers) return {};
+  const owner = { kind: "mcp_server", id: row.id, tenantId: row.tenant_id };
+  return JSON.parse(openSecret(d.key, row.headers, owner, d.log, "The saved headers cannot be read (they were saved under another SECRET_KEY): enter them again.")) as Record<string, string>;
+}
+
 function clientFor(d: McpDeps, row: McpServerRow): McpClient {
   const cacheKey = `${row.id}:${row.updated_at.getTime()}`;
   const hit = clients.get(cacheKey);
@@ -127,7 +137,7 @@ function clientFor(d: McpDeps, row: McpServerRow): McpClient {
   for (const [k, v] of clients) if (k.startsWith(`${row.id}:`) || v.expires <= Date.now()) clients.delete(k);
   const client = new McpClient({
     url: row.url,
-    headers: row.headers ? (JSON.parse(decrypt(d.key, row.headers)) as Record<string, string>) : {},
+    headers: mcpHeaders(d, row),
     allowPrivate: d.allowPrivate,
     clientVersion: d.version,
   });
@@ -137,8 +147,8 @@ function clientFor(d: McpDeps, row: McpServerRow): McpClient {
 
 /** Connect, list tools and cache them on the row. Never throws: the error is stored instead. */
 export async function refreshMcpServer(d: McpDeps, row: McpServerRow, signal?: AbortSignal): Promise<McpServerRow> {
-  const client = clientFor(d, row);
   try {
+    const client = clientFor(d, row);
     const tools = (await client.listTools(signal ?? AbortSignal.timeout(30_000))).map(toRemoteTool);
     const rows = await d.sql<McpServerRow[]>`
       UPDATE mcp_servers SET tools = ${d.sql.json(tools as never)}, protocol_version = ${client.protocolVersion},
@@ -148,7 +158,8 @@ export async function refreshMcpServer(d: McpDeps, row: McpServerRow, signal?: A
   } catch (err) {
     clients.delete(`${row.id}:${row.updated_at.getTime()}`);
     const p = mcpProblem(err, d.allowPrivate);
-    d.log?.warn({ server: row.id, code: p.code, err: maskSecrets(describeError(err)).slice(0, 500) }, "MCP refresh failed");
+    // Headers that cannot be read are logged once, not at every refresh.
+    if (!(err instanceof UnreadableSecretError)) d.log?.warn({ server: row.id, code: p.code, err: maskSecrets(describeError(err)).slice(0, 500) }, "MCP refresh failed");
     const rows = await d.sql<McpServerRow[]>`
       UPDATE mcp_servers SET last_error = ${p.message.slice(0, 500)}, last_error_code = ${p.code}, refreshed_at = now()
       WHERE id = ${row.id} RETURNING *`;
@@ -156,11 +167,15 @@ export async function refreshMcpServer(d: McpDeps, row: McpServerRow, signal?: A
   }
 }
 
+/** Why a call to an MCP server failed; `secret_unreadable` when its saved headers cannot be read. */
+export type McpProblem = Omit<OutboundProblem, "code"> & { code: OutboundCode | typeof SECRET_UNREADABLE };
+
 /**
  * Why a call to an MCP server failed, as a stable code and a message for people. What the server
  * answered stays out of it (it may echo credentials): callers log it.
  */
-export function mcpProblem(err: unknown, allowPrivate: boolean): OutboundProblem {
+export function mcpProblem(err: unknown, allowPrivate: boolean): McpProblem {
+  if (err instanceof UnreadableSecretError) return { code: SECRET_UNREADABLE, message: err.message };
   if (err instanceof McpRpcError) {
     if (err.httpStatus && (err.httpStatus < 200 || err.httpStatus >= 300)) return httpProblem(err.httpStatus);
     return { code: "bad_response", message: `The server answered with an MCP error (code ${err.code}).` };

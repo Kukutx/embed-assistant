@@ -1,7 +1,9 @@
 /** Console users, single sign-on configuration, login codes and console sessions. */
 import type { ConsoleUser, Role, SsoConfig } from "@embed-assistant/protocol";
 import type { Sql } from "../db/pool.js";
-import { decrypt, encrypt, sha256 } from "../lib/crypto.js";
+import { encrypt, sha256 } from "../lib/crypto.js";
+import { isUnreadable, readSecret } from "../lib/storedSecrets.js";
+import { OidcError } from "./oidc.js";
 import { newId, randomToken } from "../lib/ids.js";
 import { iso, isoOrNull } from "../lib/time.js";
 
@@ -83,11 +85,13 @@ export interface SsoRow {
 
 export const ssoRedirectUri = (publicBaseUrl: string) => `${publicBaseUrl.replace(/\/+$/, "")}/auth/oidc/callback`;
 
-export const toSsoConfig = (r: SsoRow | null, publicBaseUrl: string): SsoConfig => ({
+/** `key` reads the client secret, to say when it cannot be read. */
+export const toSsoConfig = (r: SsoRow | null, publicBaseUrl: string, key: Buffer): SsoConfig => ({
   enabled: r?.enabled ?? false,
   issuer: r?.issuer ?? "",
   clientId: r?.client_id ?? "",
   hasClientSecret: Boolean(r?.client_secret_enc),
+  clientSecretUnreadable: isUnreadable(key, r?.client_secret_enc),
   allowedDomains: r?.allowed_domains ?? [],
   autoProvisionRole: r?.auto_provision_role ?? null,
   redirectUri: ssoRedirectUri(publicBaseUrl),
@@ -119,7 +123,18 @@ export async function putSso(
   return r!;
 }
 
-export const ssoClientSecret = (key: Buffer, r: SsoRow): string | null => (r.client_secret_enc ? decrypt(key, r.client_secret_enc) : null);
+/**
+ * The client secret; null when none is stored. One saved under another SECRET_KEY (logged once)
+ * stops the sign-in with an OidcError saying so.
+ */
+export function ssoClientSecret(key: Buffer, r: SsoRow, log?: { warn: (obj: object, msg: string) => void }): string | null {
+  if (!r.client_secret_enc) return null;
+  const secret = readSecret(key, r.client_secret_enc, { kind: "sso", id: r.tenant_id, tenantId: r.tenant_id }, log);
+  if (secret === null) {
+    throw new OidcError("single sign-on cannot be used until an administrator enters its client secret again (it was saved under another SECRET_KEY); admin API keys still sign in");
+  }
+  return secret;
+}
 
 /** Tenants with SSO switched on (used to start a sign-in without naming the tenant). */
 export async function enabledSsoTenants(sql: Tx, limit = 2): Promise<string[]> {

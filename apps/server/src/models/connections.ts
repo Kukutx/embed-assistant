@@ -11,7 +11,7 @@ import type { DataLocation, ModelConnection, ModelConnectionInput, ModelConnecti
 import type { Logger } from "pino";
 import type { Sql } from "../db/pool.js";
 import { guardedFetch, refusedBeforeLookup } from "../knowledge/safeFetch.js";
-import { decrypt, encrypt } from "../lib/crypto.js";
+import { encrypt } from "../lib/crypto.js";
 import { newId } from "../lib/ids.js";
 import { iso } from "../lib/time.js";
 import { AnthropicChat } from "./anthropic.js";
@@ -23,6 +23,7 @@ import { ApiError } from "../lib/errors.js";
 import { ErrorCode } from "@embed-assistant/protocol";
 import { maskSecrets } from "../lib/secrets.js";
 import { dataLocation } from "./location.js";
+import { isUnreadable, readSecret, SECRET_UNREADABLE } from "../lib/storedSecrets.js";
 import { PRIVATE_ALIAS } from "./registry.js";
 
 export const SYNC_MS = 15_000;
@@ -68,7 +69,8 @@ export function connectionLocation(t: { provider: string; baseUrl: string | null
   return dataLocation({ ...t, outside: !allowPrivate });
 }
 
-export const toModelConnection = (r: ModelConnectionRow, allowPrivate: boolean): ModelConnection => ({
+/** `key` reads the stored key, to say when it cannot be read. */
+export const toModelConnection = (r: ModelConnectionRow, allowPrivate: boolean, key: Buffer): ModelConnection => ({
   id: r.id,
   name: r.name,
   provider: r.provider,
@@ -76,6 +78,7 @@ export const toModelConnection = (r: ModelConnectionRow, allowPrivate: boolean):
   model: r.model,
   hasApiKey: r.api_key_enc !== null,
   apiKeyHint: r.api_key_hint,
+  apiKeyUnreadable: isUnreadable(key, r.api_key_enc),
   aliases: r.aliases,
   vision: r.vision,
   contextTokens: r.context_tokens,
@@ -160,6 +163,11 @@ export function targetProblem(t: Pick<ConnectionTarget, "provider" | "baseUrl" |
   return null;
 }
 
+/** A probe's details; `keyUnreadable` when the saved key it would use cannot be read. */
+export type ProbeTarget = ConnectionTarget & { keyUnreadable?: boolean };
+
+const KEY_UNREADABLE = "The saved API key cannot be read (it was saved under another SECRET_KEY): enter it again.";
+
 /** A model outside this network may serve `private` only when trusted with private data. */
 export function privateProblem(t: { provider: string; baseUrl: string | null; aliases: string[]; trustedPrivate: boolean }, allowPrivate: boolean): boolean {
   return t.aliases.includes(PRIVATE_ALIAS) && !t.trustedPrivate && connectionLocation(t, allowPrivate) === "external";
@@ -211,11 +219,12 @@ const logDetail = (err: unknown) => maskSecrets(err instanceof ModelError && err
 
 /** Send a one-line prompt and report the reply, the time taken and any error (a stable code and a message for people). */
 export async function testConnection(
-  t: ConnectionTarget,
+  t: ProbeTarget,
   allowPrivate: boolean,
   log?: Pick<Logger, "warn">,
-): Promise<{ ok: boolean; reply: string; error: string | null; code: ModelProblemCode | null; status: number | null; durationMs: number }> {
+): Promise<{ ok: boolean; reply: string; error: string | null; code: ModelProblemCode | typeof SECRET_UNREADABLE | null; status: number | null; durationMs: number }> {
   const started = Date.now();
+  if (t.keyUnreadable) return { ok: false, reply: "", error: KEY_UNREADABLE, code: SECRET_UNREADABLE, status: null, durationMs: 0 };
   const problem = targetProblem(t);
   if (problem) return { ok: false, reply: "", error: problem, code: t.provider === "anthropic" ? "auth_failed" : "unreachable", status: null, durationMs: 0 };
   const model = buildChatModel(t, allowPrivate);
@@ -243,13 +252,16 @@ export async function testConnection(
 
 /** A failed model-list call as a 400 with a stable `details.reason` (and `details.status`). */
 export function connectionError(err: unknown, allowPrivate: boolean, log?: Pick<Logger, "warn">): ApiError {
+  // Found before any call (a saved key that cannot be read): already in words.
+  if (err instanceof ApiError) return err;
   const p = modelProblem(err, allowPrivate);
   log?.warn({ code: p.code, status: p.status, err: logDetail(err) }, "model list failed");
   return new ApiError(ErrorCode.BadRequest, p.message, { reason: p.code, ...(p.status ? { status: p.status } : {}) });
 }
 
 /** Model names the server offers (`GET /models`), for picking one; sorted. */
-export async function listProviderModels(t: Omit<ConnectionTarget, "id" | "model">, allowPrivate: boolean): Promise<string[]> {
+export async function listProviderModels(t: Omit<ProbeTarget, "id" | "model">, allowPrivate: boolean): Promise<string[]> {
+  if (t.keyUnreadable) throw new ApiError(ErrorCode.BadRequest, KEY_UNREADABLE, { reason: SECRET_UNREADABLE });
   const problem = targetProblem(t);
   if (problem) throw new Error(problem);
   const base = (t.baseUrl ?? (t.provider === "anthropic" ? ANTHROPIC_URL : "")).replace(/\/$/, "");
@@ -275,13 +287,17 @@ export async function listProviderModels(t: Omit<ConnectionTarget, "id" | "model
 }
 
 /** The connection's details for a probe: the typed key, or the saved one when the key was left out. */
-export async function probeTarget(d: ConnectionDeps, tenantId: string, p: ModelConnectionProbe): Promise<Omit<ConnectionTarget, "model"> & { model: string }> {
+export async function probeTarget(d: ConnectionDeps, tenantId: string, p: ModelConnectionProbe, log?: Pick<Logger, "warn">): Promise<ProbeTarget> {
   let apiKey = p.apiKey ?? null;
+  let keyUnreadable = false;
   if (p.apiKey === undefined && p.connectionId) {
     const row = await getConnection(d.sql, tenantId, p.connectionId);
-    if (row?.api_key_enc) apiKey = decrypt(d.key, row.api_key_enc);
+    if (row?.api_key_enc) {
+      apiKey = readSecret(d.key, row.api_key_enc, { kind: "model_connection", id: row.id, tenantId, name: row.name }, log);
+      keyUnreadable = apiKey === null;
+    }
   }
-  return { id: "test", provider: p.provider, baseUrl: p.baseUrl, model: p.model ?? "", apiKey };
+  return { id: "test", provider: p.provider, baseUrl: p.baseUrl, model: p.model ?? "", apiKey, ...(keyUnreadable ? { keyUnreadable } : {}) };
 }
 
 /** Keeps every tenant's connections loaded in the registry. */
@@ -330,13 +346,9 @@ export class ConnectionSync {
       const stamp = r.updated_at.getTime();
       let entry = this.built.get(r.id);
       if (!entry || entry.stamp !== stamp) {
-        let apiKey: string | null = null;
-        try {
-          apiKey = r.api_key_enc ? decrypt(this.d.key, r.api_key_enc) : null;
-        } catch (err) {
-          this.log.warn({ err, connection: r.id }, "model connection key cannot be decrypted; skipped");
-          continue;
-        }
+        const apiKey = r.api_key_enc ? readSecret(this.d.key, r.api_key_enc, { kind: "model_connection", id: r.id, tenantId: r.tenant_id, name: r.name }, this.log) : null;
+        // A key that cannot be read (logged once): the model is left out until it is entered again.
+        if (r.api_key_enc && apiKey === null) continue;
         if (r.provider === "anthropic" && !apiKey) continue;
         entry = {
           stamp,

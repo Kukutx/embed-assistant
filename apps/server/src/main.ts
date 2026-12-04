@@ -14,6 +14,7 @@ import { initTelemetry } from "./lib/telemetry.js";
 import { deliverWebhook } from "./webhooks/webhooks.js";
 import { runEvalJob } from "./evals/evals.js";
 import { analyzeTopicsJob, scheduleDigests } from "./insights/topics.js";
+import { logUnreadableSecrets } from "./ops/rotateSecrets.js";
 
 const cfg = loadConfig();
 // Tracing must be registered before anything creates spans.
@@ -44,6 +45,8 @@ const worker = cfg.RUN_WORKER
     })
   : null;
 worker?.start();
+// Secrets saved under another SECRET_KEY (a backup restored here, say): one warning each, at start.
+void logUnreadableSecrets(sql, s.secretsKey, log).catch((err: unknown) => log.warn({ err }, "stored secrets could not be checked"));
 /**
  * A periodic task that runs on one instance at a time: with several replicas, the one that
  * takes the task's advisory lock runs it and the others skip that round.

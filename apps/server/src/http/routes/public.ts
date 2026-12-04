@@ -12,11 +12,11 @@ import {
 import { UserTokenError, verifyUserToken } from "../../auth/userToken.js";
 import { getAssistant, type WidgetRow } from "../../db/store.js";
 import { cachedLogo, logoHeaders, widgetLogoUrl } from "../../lib/brand.js";
-import { decrypt } from "../../lib/crypto.js";
 import { ApiError, notFound, signInRequired } from "../../lib/errors.js";
 import { metrics } from "../../lib/metrics.js";
 import { anonymousWithoutOrigin } from "../../config.js";
 import { randomToken } from "../../lib/ids.js";
+import { readSecret, SECRET_UNREADABLE } from "../../lib/storedSecrets.js";
 import { param, route } from "../define.js";
 import type { AppEnv, Services } from "../env.js";
 import { assertOrigin, matchesEtag, type WidgetCache } from "../middleware.js";
@@ -142,11 +142,19 @@ export function publicRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCach
       let access: string[];
       let maxExp: number | undefined;
       if (body.userToken) {
-        const claims = await verifyUserToken(body.userToken, decrypt(s.secretsKey, widget.identity_secret)).catch((err: unknown) => {
+        // A widget for signed-in users only: the visitor must sign in again; otherwise a plain 401. Both say why.
+        const refused = (reason: string, message: string) =>
+          widget.access === "signed-in"
+            ? new ApiError(ErrorCode.SignInRequired, `sign in again: ${message}`, { reason })
+            : new ApiError(ErrorCode.Unauthorized, message, { reason });
+        // A secret saved under another SECRET_KEY verifies no token: every token is refused, as without one.
+        const secret = readSecret(s.secretsKey, widget.identity_secret, { kind: "widget", id: widget.id, tenantId: widget.tenant_id }, s.log);
+        if (secret === null) {
+          throw refused(SECRET_UNREADABLE, "the widget's identity secret cannot be read on the server (it was saved under another SECRET_KEY): an administrator must rotate it");
+        }
+        const claims = await verifyUserToken(body.userToken, secret).catch((err: unknown) => {
           if (!(err instanceof UserTokenError)) throw err;
-          // A widget for signed-in users only: the visitor must sign in again; otherwise a plain 401. Both say why.
-          if (widget.access === "signed-in") throw new ApiError(ErrorCode.SignInRequired, `sign in again: ${err.message}`, { reason: err.reason });
-          throw new ApiError(ErrorCode.Unauthorized, err.message, { reason: err.reason });
+          throw refused(err.reason, err.message);
         });
         subjectId = `user:${claims.sub}`;
         subjectKind = "user";

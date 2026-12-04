@@ -6,6 +6,7 @@ import { bodyLimit } from "hono/body-limit";
 import { ATTACHMENT_FILE_MAX_BYTES, ATTACHMENT_MAX_BYTES, ErrorCode, STORABLE_TEXT_HINT, type ErrorBody } from "@embed-assistant/protocol";
 import { auditTrail } from "../lib/audit.js";
 import { ApiError } from "../lib/errors.js";
+import { UnreadableSecretError } from "../lib/storedSecrets.js";
 import type { AppEnv, Services } from "./env.js";
 import { adminAuth, publicCors, requestContext, sessionAuth, WidgetCache } from "./middleware.js";
 import { adminRoutes } from "./routes/admin.js";
@@ -90,6 +91,11 @@ export function createApp(s: Services): Hono<AppEnv> {
       if (err.retryAfterSeconds) c.header("Retry-After", String(err.retryAfterSeconds));
       const body: ErrorBody = { error: { code: err.code, message: err.message, requestId, ...(err.details !== undefined ? { details: err.details } : {}) } };
       return c.json(body, err.status as 400);
+    }
+    if (err instanceof UnreadableSecretError) {
+      // A stored secret saved under another SECRET_KEY (logged once where it was read): the admin enters it again.
+      const body: ErrorBody = { error: { code: ErrorCode.BadRequest, message: err.message, requestId, details: { reason: err.code } } };
+      return c.json(body, 400);
     }
     if (unstorableTextError(err)) {
       // A safety net: request text is checked before it reaches the database.

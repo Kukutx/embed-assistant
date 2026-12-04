@@ -13,10 +13,10 @@ import {
   toMcpServer,
   updateMcpServer,
   describeError,
+  mcpHeaders,
   mcpProblem,
   type McpDeps,
 } from "../../mcp/servers.js";
-import { decrypt } from "../../lib/crypto.js";
 import { actorName, param, route } from "../define.js";
 import type { AppEnv, Services } from "../env.js";
 import { maskSecrets } from "../../lib/secrets.js";
@@ -29,7 +29,7 @@ const McpToolTestResult = z.object({
   isError: z.boolean(),
   output: z.string(),
   /** When the server could not be called (1.0.42); absent when the tool itself answered. */
-  code: z.enum(["unreachable", "timeout", "http_error", "tls", "blocked_address", "bad_response"]).optional(),
+  code: z.enum(["unreachable", "timeout", "http_error", "tls", "blocked_address", "bad_response", "secret_unreadable"]).optional(),
   /** The HTTP status, for `http_error`. */
   status: z.number().int().optional(),
   durationMs: z.number().int(),
@@ -41,7 +41,7 @@ export function adminMcpRoutes(app: Hono<AppEnv>, s: Services): void {
   const deps: McpDeps = { sql, key: s.secretsKey, allowPrivate: s.cfg.OUTBOUND_ALLOW_PRIVATE_NETWORKS, version: s.version, log: s.log };
 
   route(app, { method: "get", path: "/v1/admin/mcp-servers", tag: A, summary: "List remote MCP servers", auth: "admin", response: { status: 200, schema: z.array(McpServer) } },
-    async (c) => c.json((await listMcpServers(sql, tid(c))).map(toMcpServer)));
+    async (c) => c.json((await listMcpServers(sql, tid(c))).map((r) => toMcpServer(r, s.secretsKey))));
 
   route(app, {
       method: "post", path: "/v1/admin/mcp-servers", tag: A, summary: "Connect a remote MCP server",
@@ -53,7 +53,7 @@ export function adminMcpRoutes(app: Hono<AppEnv>, s: Services): void {
     async (c, { body }) => {
       try {
         const row = await createMcpServer(sql, s.secretsKey, tid(c), body);
-        return c.json(toMcpServer(await refreshMcpServer(deps, row)), 201);
+        return c.json(toMcpServer(await refreshMcpServer(deps, row), s.secretsKey), 201);
       } catch (err) {
         if (isUniqueViolation(err)) throw conflictBecause(`an MCP server named "${body.name}" already exists`, "name_taken");
         throw err;
@@ -64,7 +64,7 @@ export function adminMcpRoutes(app: Hono<AppEnv>, s: Services): void {
     async (c) => {
       const row = await getMcpServer(sql, tid(c), param(c, "id"));
       if (!row) throw notFound("MCP server");
-      return c.json(toMcpServer(row));
+      return c.json(toMcpServer(row, s.secretsKey));
     });
 
   route(app, { method: "patch", path: "/v1/admin/mcp-servers/{id}", tag: A, summary: "Update an MCP server", auth: "admin", body: McpServerPatch, response: { status: 200, schema: McpServer } },
@@ -74,7 +74,7 @@ export function adminMcpRoutes(app: Hono<AppEnv>, s: Services): void {
         const row = await updateMcpServer(sql, s.secretsKey, tid(c), param(c, "id"), patch);
         if (!row) throw notFound("MCP server");
         const reconnect = body.url !== undefined || body.headers !== undefined;
-        return c.json(toMcpServer(reconnect ? await refreshMcpServer(deps, row) : row));
+        return c.json(toMcpServer(reconnect ? await refreshMcpServer(deps, row) : row, s.secretsKey));
       } catch (err) {
         if (isUniqueViolation(err)) throw conflictBecause("an MCP server with that name already exists", "name_taken");
         throw err;
@@ -91,26 +91,22 @@ export function adminMcpRoutes(app: Hono<AppEnv>, s: Services): void {
     async (c) => {
       const row = await getMcpServer(sql, tid(c), param(c, "id"));
       if (!row) throw notFound("MCP server");
-      return c.json(toMcpServer(await refreshMcpServer(deps, row)));
+      return c.json(toMcpServer(await refreshMcpServer(deps, row), s.secretsKey));
     });
 
   route(app, { method: "post", path: "/v1/admin/mcp-servers/{id}/test", tag: A, summary: "Call one of the server's tools", auth: "admin", body: McpToolTest, response: { status: 200, schema: McpToolTestResult } },
     async (c, { body }) => {
       const row = await getMcpServer(sql, tid(c), param(c, "id"));
       if (!row) throw notFound("MCP server");
-      const client = new McpClient({
-        url: row.url,
-        headers: row.headers ? (JSON.parse(decrypt(s.secretsKey, row.headers)) as Record<string, string>) : {},
-        allowPrivate: deps.allowPrivate,
-        clientVersion: s.version,
-      });
       const started = Date.now();
       try {
+        const client = new McpClient({ url: row.url, headers: mcpHeaders(deps, row), allowPrivate: deps.allowPrivate, clientVersion: s.version });
         const r = await client.callTool(body.tool, body.arguments, AbortSignal.timeout(30_000));
         return c.json({ isError: Boolean(r.isError), output: toolResultText(r), durationMs: Date.now() - started });
       } catch (err) {
         const p = mcpProblem(err, deps.allowPrivate);
-        s.log.warn({ server: row.id, code: p.code, err: maskSecrets(describeError(err)).slice(0, 500) }, "MCP tool test failed");
+        // Headers that cannot be read are logged once, not at every test.
+        if (p.code !== "secret_unreadable") s.log.warn({ server: row.id, code: p.code, err: maskSecrets(describeError(err)).slice(0, 500) }, "MCP tool test failed");
         return c.json({ isError: true, output: p.message, code: p.code, ...(p.status ? { status: p.status } : {}), durationMs: Date.now() - started });
       }
     });

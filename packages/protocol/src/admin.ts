@@ -449,6 +449,8 @@ export const Widget = z.object({
   signInUrl: z.string().nullable(),
   /** Text of that message; null = the widget's own, in the visitor's language. */
   signInMessage: z.string().nullable(),
+  /** Saved under another SECRET_KEY, so it cannot be read: rotate it. Left out before 1.0.43. */
+  identitySecretUnreadable: z.boolean().optional(),
   createdAt: Timestamp,
   updatedAt: Timestamp,
 });
@@ -633,6 +635,8 @@ export const ApiSourceSettings = z.object({
   /** Left out: `dmy`. */
   dateOrder: ApiDateOrder.optional(),
   headerNames: z.array(z.string()),
+  /** Saved under another SECRET_KEY, so they cannot be read: enter them again. Left out before 1.0.43. */
+  headersUnreadable: z.boolean().optional(),
 });
 export type ApiSourceSettings = z.infer<typeof ApiSourceSettings>;
 
@@ -967,6 +971,8 @@ export const ModelConnection = z.object({
   hasApiKey: z.boolean(),
   /** Last four characters of the stored key, to tell keys apart. */
   apiKeyHint: z.string().nullable(),
+  /** Saved under another SECRET_KEY, so it cannot be read: enter it again (the model is left out meanwhile). Left out before 1.0.43. */
+  apiKeyUnreadable: z.boolean().optional(),
   /** Aliases this model serves, before the server's own models for them. */
   aliases: z.array(z.string()),
   vision: z.boolean(),
@@ -1055,7 +1061,7 @@ export const ModelConnectionTestResult = z.object({
   /** A short message for people (never the model server's own answer, which goes to the server logs). */
   error: z.string().nullable(),
   /** Why it failed (1.0.42): a stable code for clients; null when it worked. */
-  code: z.enum(["auth_failed", "no_credit", "model_not_found", "rate_limited", "unreachable", "timeout", "bad_response", "upstream_error"]).nullable().optional(),
+  code: z.enum(["auth_failed", "no_credit", "model_not_found", "rate_limited", "unreachable", "timeout", "bad_response", "upstream_error", "secret_unreadable"]).nullable().optional(),
   /** The model server's HTTP status, when it answered with an error. */
   status: z.number().int().nullable().optional(),
   durationMs: z.number().int(),
@@ -1157,6 +1163,8 @@ export const Action = z.object({
   url: z.string(),
   /** Header names configured (values are write-only and stored encrypted). */
   headerNames: z.array(z.string()),
+  /** Saved under another SECRET_KEY, so they cannot be read: enter them again. Left out before 1.0.43. */
+  headersUnreadable: z.boolean().optional(),
   /** Ask the visitor to approve each call (use for anything that changes data). */
   confirm: z.boolean(),
   /** Only offer this action to signed-in users, and forward their identity in `EA-User-*` headers. */
@@ -1204,6 +1212,8 @@ export const ActionTestResult = z.object({
   isError: z.boolean(),
   output: z.string(),
   durationMs: z.number().int(),
+  /** Why it was not called (1.0.43): `secret_unreadable`, its saved headers cannot be read. */
+  code: z.enum(["secret_unreadable"]).optional(),
 });
 
 // ---------------------------------------------------------------------------
@@ -1229,6 +1239,8 @@ export const McpServer = z.object({
   url: z.string(),
   /** Header names configured (values are write-only and stored encrypted). */
   headerNames: z.array(z.string()),
+  /** Saved under another SECRET_KEY, so they cannot be read: enter them again. Left out before 1.0.43. */
+  headersUnreadable: z.boolean().optional(),
   /** Ask the visitor before each call, except tools the server marks read-only. */
   confirm: z.boolean(),
   /** Only offer these tools to signed-in users. */
@@ -1241,7 +1253,7 @@ export const McpServer = z.object({
   serverName: z.string().nullable(),
   lastError: z.string().nullable(),
   /** Why the last connection failed (1.0.42), with `lastError`; null when it worked. */
-  lastErrorCode: z.enum(["unreachable", "timeout", "http_error", "tls", "blocked_address", "bad_response"]).nullable().optional(),
+  lastErrorCode: z.enum(["unreachable", "timeout", "http_error", "tls", "blocked_address", "bad_response", "secret_unreadable"]).nullable().optional(),
   refreshedAt: Timestamp.nullable(),
   createdAt: Timestamp,
   updatedAt: Timestamp,
@@ -1298,6 +1310,8 @@ export const Webhook = z.object({
   description: z.string(),
   events: z.array(WebhookEventType),
   enabled: z.boolean(),
+  /** Saved under another SECRET_KEY, so it cannot be read: rotate it. Left out before 1.0.43. */
+  secretUnreadable: z.boolean().optional(),
   createdAt: Timestamp,
   updatedAt: Timestamp,
 });
@@ -1548,6 +1562,7 @@ export const CapacityAlertCode = z.enum([
   "private_outside_only",
   "private_outside_first",
   "model_unreachable",
+  "secret_unreadable",
 ]);
 export type CapacityAlertCode = z.infer<typeof CapacityAlertCode>;
 
@@ -1862,6 +1877,8 @@ export const SsoConfig = z.object({
   clientId: z.string(),
   /** A client secret is stored (it is never returned). */
   hasClientSecret: z.boolean(),
+  /** Saved under another SECRET_KEY, so it cannot be read: enter it again. Left out before 1.0.43. */
+  clientSecretUnreadable: z.boolean().optional(),
   /** Only these e-mail domains may sign in; empty = any domain (invited users only, unless auto-provisioning). */
   allowedDomains: z.array(z.string()),
   /** Create users on first sign-in with this role; null = invited users only. */

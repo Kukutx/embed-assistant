@@ -3,19 +3,55 @@
  * moving the old key to SECRET_KEY_PREVIOUS; once it reports nothing left
  * under an old key, SECRET_KEY_PREVIOUS can be removed.
  */
+import type { Logger } from "pino";
 import type { Sql } from "../db/pool.js";
 import { decrypt, encrypt, isCurrent } from "../lib/crypto.js";
+import { isUnreadable, warnUnreadable } from "../lib/storedSecrets.js";
 
-/** Every encrypted column: table, primary key, column. */
+/** Every encrypted column: table, primary key, column; what holds it (`kind`) and the column that names it. */
 export const ENCRYPTED_COLUMNS = [
-  { table: "widgets", id: "id", column: "identity_secret" },
-  { table: "actions", id: "id", column: "headers" },
-  { table: "webhooks", id: "id", column: "secret" },
-  { table: "mcp_servers", id: "id", column: "headers" },
-  { table: "sso_configs", id: "tenant_id", column: "client_secret_enc" },
-  { table: "model_connections", id: "id", column: "api_key_enc" },
-  { table: "knowledge_sources", id: "id", column: "secret_headers_enc" },
+  { table: "widgets", id: "id", column: "identity_secret", kind: "widget", name: "name" },
+  { table: "actions", id: "id", column: "headers", kind: "action", name: "title" },
+  { table: "webhooks", id: "id", column: "secret", kind: "webhook", name: "url" },
+  { table: "mcp_servers", id: "id", column: "headers", kind: "mcp_server", name: "title" },
+  { table: "sso_configs", id: "tenant_id", column: "client_secret_enc", kind: "sso", name: "issuer" },
+  { table: "model_connections", id: "id", column: "api_key_enc", kind: "model_connection", name: "name" },
+  { table: "knowledge_sources", id: "id", column: "secret_headers_enc", kind: "source", name: "name" },
 ] as const;
+
+export type SecretKind = (typeof ENCRYPTED_COLUMNS)[number]["kind"];
+
+/** A stored secret no configured key reads: saved under another SECRET_KEY. */
+export interface UnreadableSecret {
+  kind: SecretKind;
+  id: string;
+  tenantId: string;
+  /** What the console calls it (a webhook: its address). */
+  name: string;
+}
+
+async function scan(sql: Sql, key: Buffer, tenantId?: string): Promise<(UnreadableSecret & { value: string })[]> {
+  const parts = ENCRYPTED_COLUMNS.map(
+    (c) => sql`
+      SELECT ${c.kind}::text AS kind, ${sql(c.id)}::text AS id, tenant_id, ${sql(c.name)}::text AS name, ${sql(c.column)} AS value
+      FROM ${sql(c.table)} WHERE ${sql(c.column)} IS NOT NULL ${tenantId ? sql`AND tenant_id = ${tenantId}` : sql``}`,
+  );
+  const rows = await sql<{ kind: SecretKind; id: string; tenant_id: string; name: string; value: string }[]>`${parts.reduce((a, b) => sql`${a} UNION ALL ${b}`)}`;
+  return rows.filter((r) => isUnreadable(key, r.value)).map((r) => ({ kind: r.kind, id: r.id, tenantId: r.tenant_id, name: r.name, value: r.value }));
+}
+
+/** The stored secrets of a tenant (or of every tenant) that no configured key reads. */
+export async function unreadableSecrets(sql: Sql, key: Buffer, tenantId?: string): Promise<UnreadableSecret[]> {
+  return (await scan(sql, key, tenantId)).map((x) => ({ kind: x.kind, id: x.id, tenantId: x.tenantId, name: x.name }));
+}
+
+/** Logs every stored secret no configured key reads, once each (at start, after a restore under another key). */
+export async function logUnreadableSecrets(sql: Sql, key: Buffer, log: Pick<Logger, "warn">): Promise<number> {
+  const found = await scan(sql, key);
+  // A webhook's name is its address, which may hold a token: left out of the log.
+  for (const x of found) warnUnreadable(x.value, { kind: x.kind, id: x.id, tenantId: x.tenantId, ...(x.kind === "webhook" ? {} : { name: x.name }) }, log);
+  return found.length;
+}
 
 export interface RotationReport {
   table: string;
