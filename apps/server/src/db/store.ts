@@ -158,6 +158,8 @@ export interface SourceRow {
   tenant_id: string;
   name: string;
   type: "url" | "sitemap" | "website" | "manual" | "answers" | "api";
+  /** What the source holds, in the admin's words (its vector is in source_description_embeddings). */
+  description: string | null;
   url: string | null;
   access: string[];
   max_pages: number;
@@ -267,6 +269,7 @@ export const toSource = (r: SourceRow): KnowledgeSource => ({
   id: r.id,
   name: r.name,
   type: r.type,
+  description: r.description ?? null,
   url: r.url,
   access: r.access,
   status: r.status,
@@ -754,6 +757,7 @@ export async function createSource(
   input: {
     name: string;
     type: SourceRow["type"];
+    description?: string | null;
     url: string | null;
     access: string[];
     maxPages: number;
@@ -766,8 +770,8 @@ export async function createSource(
   const id = newId("src");
   const api = input.type === "api";
   const rows = await sql<SourceRow[]>`
-    INSERT INTO knowledge_sources (id, tenant_id, name, type, url, access, max_pages, sync_interval_hours, config, secret_headers_enc)
-    VALUES (${id}, ${tenantId}, ${input.name}, ${input.type}, ${input.url}, ${input.access}, ${input.maxPages},
+    INSERT INTO knowledge_sources (id, tenant_id, name, type, description, url, access, max_pages, sync_interval_hours, config, secret_headers_enc)
+    VALUES (${id}, ${tenantId}, ${input.name}, ${input.type}, ${input.description || null}, ${input.url}, ${input.access}, ${input.maxPages},
             ${isPushedSource(input.type) ? null : (input.syncIntervalHours ?? null)},
             ${api && input.config ? sql.json(input.config as never) : null}, ${api ? (input.secretHeadersEnc ?? null) : null})
     RETURNING *, 0 AS document_count`;
@@ -780,6 +784,8 @@ export async function updateSource(
   id: string,
   p: {
     name?: string;
+    /** null or "" removes it; undefined keeps it. */
+    description?: string | null;
     url?: string;
     access?: string[];
     maxPages?: number;
@@ -802,13 +808,16 @@ export async function updateSource(
     const config = kept && movesAway ? { ...kept, headerNames: [] } : kept;
     const secretHeaders = api ? (p.secretHeadersEnc !== undefined ? p.secretHeadersEnc : movesAway ? null : c.secret_headers_enc) : null;
     await tx`
-      UPDATE knowledge_sources SET name = ${p.name ?? c.name}, url = ${isPushedSource(c.type) ? null : (p.url ?? c.url)},
+      UPDATE knowledge_sources SET name = ${p.name ?? c.name}, description = ${p.description !== undefined ? p.description || null : c.description},
+        url = ${isPushedSource(c.type) ? null : (p.url ?? c.url)},
         access = ${access}, max_pages = ${p.maxPages ?? c.max_pages},
         sync_interval_hours = ${isPushedSource(c.type) ? null : p.syncIntervalHours !== undefined ? p.syncIntervalHours : c.sync_interval_hours},
         config = ${config ? tx.json(config as never) : null}, secret_headers_enc = ${secretHeaders},
         updated_at = now()
       WHERE tenant_id = ${tenantId} AND id = ${id}`;
     if (p.access) await tx`UPDATE chunks SET access = ${access} WHERE tenant_id = ${tenantId} AND source_id = ${id}`;
+    // The old description's vector goes with it (the new one is embedded after saving).
+    if (p.description !== undefined && (p.description || null) !== c.description) await tx`DELETE FROM source_description_embeddings WHERE source_id = ${id}`;
     return getSource(tx, tenantId, id);
   });
 }

@@ -15,8 +15,8 @@ import { createApp } from "../src/http/app.js";
 import type { Services } from "../src/http/env.js";
 import { crawlScope, inScope, normalizeUrl, parseRobots, robotsAllows } from "../src/knowledge/crawl.js";
 import { detectKind, DocumentReadError, extractDocument, parseLlmsTxt } from "../src/knowledge/extract.js";
-import { embedStaleChunks, ingestSource, scheduleDueSyncs, upsertDocument } from "../src/knowledge/ingest.js";
-import { retrieve } from "../src/knowledge/retrieve.js";
+import { embedSourceDescriptions, embedStale, embedStaleChunks, ingestSource, scheduleDueSyncs, upsertDocument } from "../src/knowledge/ingest.js";
+import { retrieve, SECTION_COPIES } from "../src/knowledge/retrieve.js";
 import { ExtractiveChat } from "../src/models/extractive.js";
 import { buildUserTurn, toCitation } from "../src/runs/prompt.js";
 import { extractPage, kickerAfterHeading } from "../src/knowledge/html.js";
@@ -427,6 +427,52 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
     await admin("DELETE", `/sources/${src.id}`, undefined, 204);
   });
 
+  it("keeps same-named sections of different pages that say the same", async () => {
+    const src = await admin("POST", "/sources", { name: "Desks", type: "manual" }, 201);
+    const hours = "Monday to Friday from 9 to 12, Thursday also from 15 to 17, closed on public holidays.";
+    for (const desk of ["Billing desk", "Returns desk"]) {
+      await admin("PUT", `/sources/${src.id}/documents`, { title: desk, content: `# ${desk}\n\n## Opening hours\n\n${hours}\n\n## Contacts\n\nWrite to the ${desk.toLowerCase()} from the contact form.` }, 200);
+    }
+    const out = await retrieve(sql, { embeddings: null }, s.log, { tenantId, sourceIds: [src.id], access: ["public"], query: "opening hours returns desk" });
+    // Each desk's hours, under its own name: one is not a copy of the other.
+    const titles = out.filter((x) => x.content.includes("public holidays")).map((x) => x.title);
+    expect(titles.sort()).toEqual(["Billing desk", "Returns desk"]);
+    await admin("DELETE", `/sources/${src.id}`, undefined, 204);
+  });
+
+  it("drops a keyword match on one word of a three-word question, without vectors", async () => {
+    const src = await admin("POST", "/sources", { name: "Parking", type: "manual" }, 201);
+    await admin("PUT", `/sources/${src.id}/documents`, { title: "Parking", content: "# Parking\n\nResidents park for free in the blue zones." }, 200);
+    const titles = async (query: string) => (await retrieve(sql, { embeddings: null }, s.log, { tenantId, sourceIds: [src.id], access: ["public"], query })).map((x) => x.title);
+    expect(await titles("parking permit renewal")).toEqual([]);
+    expect(await titles("parking zones renewal")).toEqual(["Parking"]);
+    await admin("DELETE", `/sources/${src.id}`, undefined, 204);
+  });
+
+  it("keeps one more copy of a section repeated on many pages, no more", async () => {
+    const src = await admin("POST", "/sources", { name: "Services", type: "manual" }, 201);
+    const contacts = "Tax office phone 0123 456 789, tax office email tax@example.org, tax office desk on the ground floor.";
+    for (const service of ["Waste fee", "Property tax", "Advertising fee", "Parking permits", "School meals", "Street stalls"]) {
+      await admin("PUT", `/sources/${src.id}/documents`, { title: service, content: `# ${service}\n\nHow to apply for ${service.toLowerCase()} online.\n\n## Contacts\n\n${contacts}` }, 200);
+    }
+    await admin("PUT", `/sources/${src.id}/documents`, { title: "Tax office", content: "# Tax office\n\nThe tax office handles local taxes and fees for residents and businesses. Call 0123 456 789 on weekday mornings or write to the phone desk." }, 200);
+    const p = { tenantId, sourceIds: [src.id], access: ["public"], query: "tax office phone", limit: 4 };
+    const out = await retrieve(sql, { embeddings: null }, s.log, p);
+    expect(out.filter((x) => x.content === contacts)).toHaveLength(1 + SECTION_COPIES);
+    expect(out.map((x) => x.title)).toContain("Tax office");
+    await admin("DELETE", `/sources/${src.id}`, undefined, 204);
+  });
+
+  it("drops a listing's copy of a page's section, wherever the page is named in its headings", async () => {
+    const src = await admin("POST", "/sources", { name: "Offices", type: "manual" }, 201);
+    const hours = "Monday to Friday from 9 to 12, Thursday also from 15 to 17, closed on public holidays.";
+    await admin("PUT", `/sources/${src.id}/documents`, { title: "Offices", content: `# Offices\n\n## Registry office\n\n### Opening hours\n\n${hours}\n\n## Tax office\n\n### Opening hours\n\nMonday and Wednesday from 9 to 13.` }, 200);
+    await admin("PUT", `/sources/${src.id}/documents`, { title: "Registry office", content: `# Registry office\n\n## Opening hours\n\n${hours}` }, 200);
+    const out = await retrieve(sql, { embeddings: null }, s.log, { tenantId, sourceIds: [src.id], access: ["public"], query: "registry office opening hours public holidays" });
+    expect(out.filter((x) => x.content.includes("public holidays")).map((x) => x.title)).toEqual(["Registry office"]);
+    await admin("DELETE", `/sources/${src.id}`, undefined, 204);
+  });
+
   it("prefers the article over a listing card that repeats it, even when the card is longer", async () => {
     const src = await admin("POST", "/sources", { name: "News", type: "manual" }, 201);
     const body = "From 1 December live chat support is open Monday to Friday from 8:30 to 18:30 and on Saturday and Sunday mornings.";
@@ -441,6 +487,38 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
     const again = await retrieve(sql, { embeddings: null }, s.log, { tenantId, sourceIds: [src.id], access: ["public"], query: "support hours" });
     expect(again.filter((x) => x.content.includes("Sunday mornings")).map((x) => x.title)).toEqual(["New support hours"]);
     await admin("DELETE", `/sources/${src.id}`, undefined, 204);
+  });
+
+  it("stores a source's description, embeds it when saved and drops the vector of an old one", async () => {
+    const seen: string[] = [];
+    const fake = { id: "fake", model: "description-model", embed: async (texts: string[]) => (seen.push(...texts), texts.map(() => [1, 0, 0])) };
+    const ingest = s.ingest as { embeddings: unknown };
+    ingest.embeddings = fake;
+    try {
+      const vectors = async (id: string) => sql<{ description: string; model: string }[]>`SELECT description, embedding_model AS model FROM source_description_embeddings WHERE source_id = ${id}`;
+      const src = await admin("POST", "/sources", { name: "Desks", type: "manual", description: "  Opening hours and contacts of every desk. " }, 201);
+      expect(src.description).toBe("Opening hours and contacts of every desk.");
+      expect(await vectors(src.id)).toEqual([{ description: "Opening hours and contacts of every desk.", model: "description-model" }]);
+      // Left out: unchanged, and not embedded again.
+      const renamed = await admin("PATCH", `/sources/${src.id}`, { name: "Desks and offices" }, 200);
+      expect(renamed.description).toBe("Opening hours and contacts of every desk.");
+      expect(seen).toHaveLength(1);
+      await admin("PATCH", `/sources/${src.id}`, { description: "Desks: hours, addresses and phone numbers." }, 200);
+      expect((await admin("GET", `/sources/${src.id}`)).description).toBe("Desks: hours, addresses and phone numbers.");
+      expect(await vectors(src.id)).toEqual([{ description: "Desks: hours, addresses and phone numbers.", model: "description-model" }]);
+      // Empty or null removes it, and its vector.
+      expect((await admin("PATCH", `/sources/${src.id}`, { description: "" }, 200)).description).toBeNull();
+      expect(await vectors(src.id)).toEqual([]);
+      await admin("PATCH", `/sources/${src.id}`, { description: "x".repeat(501) }, 400);
+      expect((await admin("GET", "/sources")).find((x: { id: string }) => x.id === src.id).description).toBeNull();
+      // Without an embeddings model (or with one that fails) the description is saved all the same.
+      ingest.embeddings = { ...fake, embed: async () => Promise.reject(new Error("model down")) };
+      expect((await admin("PATCH", `/sources/${src.id}`, { description: "Desks." }, 200)).description).toBe("Desks.");
+      expect(await vectors(src.id)).toEqual([]);
+      await admin("DELETE", `/sources/${src.id}`, undefined, 204);
+    } finally {
+      ingest.embeddings = null;
+    }
   });
 
   it("re-tags passages when access changes", async () => {
@@ -608,6 +686,63 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
     expect(await embedStaleChunks({ ...s.ingest, embeddings: fake })).toBe(0);
     expect(await embedStaleChunks({ ...s.ingest, embeddings: null })).toBe(0);
     await admin("DELETE", `/sources/${src.id}`, undefined, 204);
+  });
+
+  it("embeds descriptions past a deleted source and one the model gives no vector, and backfills passages anyway", async () => {
+    // Stands in for what the database does when a source is deleted while its description is embedded.
+    await sql.unsafe(`
+      CREATE FUNCTION test_description_insert() RETURNS trigger AS $$ BEGIN
+        IF NEW.description LIKE 'Gone%' THEN RAISE EXCEPTION 'source deleted' USING ERRCODE = 'foreign_key_violation'; END IF;
+        IF NEW.description LIKE 'Broken%' THEN RAISE EXCEPTION 'broken'; END IF;
+        RETURN NEW;
+      END $$ LANGUAGE plpgsql;
+      CREATE TRIGGER test_description_insert BEFORE INSERT ON source_description_embeddings FOR EACH ROW EXECUTE FUNCTION test_description_insert();`);
+    const fake = { id: "fake", model: "race-model", embed: async (texts: string[]) => texts.map((t) => (t.startsWith("Unreadable") ? [] : [0, 0, 1])) };
+    const deps = { ...s.ingest, embeddings: fake };
+    const ingest = s.ingest as { embeddings: unknown };
+    const ids: string[] = [];
+    try {
+      ingest.embeddings = fake;
+      const gone = await admin("POST", "/sources", { name: "Gone", type: "manual", description: "Gone: deleted while embedded." }, 201);
+      ids.push(gone.id);
+      await admin("PATCH", `/sources/${gone.id}`, { description: "Gone again." }, 200);
+      // More descriptions the model gives no vector for than one batch, before one it reads.
+      ingest.embeddings = null;
+      for (let i = 1; i <= 33; i++) ids.push((await admin("POST", "/sources", { name: `Unreadable ${i}`, type: "manual", description: `Unreadable ${i}.` }, 201)).id);
+      const readable = await admin("POST", "/sources", { name: "Readable", type: "manual", description: "Readable: opening hours." }, 201);
+      ids.push(readable.id);
+      await embedSourceDescriptions(deps);
+      const stored = await sql<{ source_id: string }[]>`SELECT source_id FROM source_description_embeddings WHERE embedding_model = 'race-model'`;
+      expect(stored.map((r) => r.source_id)).toEqual([readable.id]);
+      // A failure with the descriptions does not stop the passages' backfill.
+      await admin("PATCH", `/sources/${readable.id}`, { description: "Broken: cannot be stored." }, 200);
+      await upsertDocument({ ...s.ingest, embeddings: null }, { id: readable.id, tenant_id: tenantId, access: ["public"] }, { externalId: "hours", title: "Hours", url: null, content: "Open from 9 to 12 on weekdays." });
+      await expect(embedSourceDescriptions(deps)).rejects.toThrow("broken");
+      expect(await embedStale(deps)).toBeGreaterThan(0);
+      expect(await sql`SELECT 1 FROM chunks WHERE source_id = ${readable.id} AND embedding_model = 'race-model'`).toHaveLength(1);
+    } finally {
+      ingest.embeddings = null;
+      await sql.unsafe("DROP TRIGGER test_description_insert ON source_description_embeddings; DROP FUNCTION test_description_insert();");
+      for (const id of ids) await admin("DELETE", `/sources/${id}`, undefined, 204);
+    }
+  });
+
+  it("leaves out only the description the model gives an invalid vector for, saying so once", async () => {
+    const invalid = await admin("POST", "/sources", { name: "Invalid", type: "manual", description: "Invalid: NaN from the model." }, 201);
+    const valid = await admin("POST", "/sources", { name: "Valid", type: "manual", description: "Valid: opening hours." }, 201);
+    const fake = { id: "fake", model: "nan-model", embed: async (texts: string[]) => texts.map((t) => (t.startsWith("Invalid") ? [Number.NaN, 0, 1] : [0, 1, 0])) };
+    const warned: unknown[] = [];
+    const log = Object.assign(Object.create(s.log), { warn: (...args: unknown[]) => void warned.push(args[0]) }) as typeof s.log;
+    try {
+      for (let run = 1; run <= 2; run++) {
+        await embedSourceDescriptions({ ...s.ingest, log, embeddings: fake });
+        const stored = await sql<{ source_id: string }[]>`SELECT source_id FROM source_description_embeddings WHERE embedding_model = 'nan-model'`;
+        expect(stored.map((r) => r.source_id)).toEqual([valid.id]);
+        expect(warned).toEqual(Array.from({ length: run }, () => ({ sourceId: invalid.id })));
+      }
+    } finally {
+      for (const id of [invalid.id, valid.id]) await admin("DELETE", `/sources/${id}`, undefined, 204);
+    }
   });
 
   it("schedules due re-syncs", async () => {

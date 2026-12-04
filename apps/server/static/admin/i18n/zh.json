@@ -1464,5 +1464,7 @@
 "Remove {0}": "移除{0}",
 "A visitor who uses a language added here reads the text written for it instead of the message above.": "使用这里所添加语言的访客，会看到为该语言填写的文字，而不是上面的消息。",
 "Choose the language of this message.": "请选择这条消息的语言。",
-"Write the message in {0}, or remove the language.": "请填写{0}的消息，或移除该语言。"
+"Write the message in {0}, or remove the language.": "请填写{0}的消息，或移除该语言。",
+"What this source holds, in a few words. Search uses it to tell your sources apart.": "用几句话说明此来源的内容。搜索会据此区分各个来源。",
+"e.g. Offices: opening hours, addresses, phone numbers and e-mail addresses": "例如：办公室：开放时间、地址、电话号码和电子邮件地址"
 }

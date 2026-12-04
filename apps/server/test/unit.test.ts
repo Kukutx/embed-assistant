@@ -14,9 +14,9 @@ import { answerLanguage, detectLanguage, languageOf, messages, statedLanguage } 
 import { ExtractiveChat } from "../src/models/extractive.js";
 import { ModelRegistry } from "../src/models/registry.js";
 import { ModelError, type ChatChunk, type ChatModel, type ChatRequest } from "../src/models/types.js";
-import { coversPassage } from "../src/knowledge/retrieve.js";
+import { coversPassage, coversQuestion, leadingSources, liftTopic, namesPage, parallelSections, SECTION_COPIES, topicSources } from "../src/knowledge/retrieve.js";
 import { knowledgeSearch } from "../src/runs/answer.js";
-import { buildSystemPrompt, buildUserTurn, extractCitations, filesCharBudget, trimHistory, withAnswerLanguage } from "../src/runs/prompt.js";
+import { buildSystemPrompt, buildUserTurn, extractCitations, filesCharBudget, trimHistory, withAnswerLanguage, withoutCitationMarks } from "../src/runs/prompt.js";
 import { handoffResult, handoffToolDef } from "../src/runs/tools.js";
 
 describe("tokenize", () => {
@@ -214,6 +214,35 @@ describe("prompt", () => {
     const c = extractCitations("Yes [2]. Also [7] and [1]", sources);
     expect(c.map((x) => x.index)).toEqual([1, 2]);
     expect(c[1]!.title).toBe("B › Setup");
+    // A link whose text is a number is not a citation (the widget shows it as a link).
+    expect(extractCitations("See [1](https://example.com/a) and [2].", sources).map((x) => x.index)).toEqual([2]);
+  });
+  it("takes the citation markers out of an earlier answer, not its links", () => {
+    expect(withoutCitationMarks("Open on Monday [2]. Forms [1][3] and [1](https://example.com/f).")).toBe("Open on Monday. Forms and [1](https://example.com/f).");
+    // Markers in a row go with the commas between them; markers in brackets with the brackets.
+    expect(withoutCitationMarks("See [1], [2] and [3]. Also [4]; [5] here.")).toBe("See and. Also here.");
+    expect(withoutCitationMarks("Vedi [1], [2] e [3]. Il modulo è online ([1], [2]). 开放时间[1]。")).toBe("Vedi e. Il modulo è online. 开放时间。");
+    expect(withoutCitationMarks("详见[1]、[2]。")).toBe("详见。");
+    expect(withoutCitationMarks("Forms are online [1], [2],.")).toBe("Forms are online.");
+    // Never a word, however short: each of these keeps every word.
+    const words = (text: string) => text.replace(/\[\d+\]/g, "").match(/[\p{L}\p{N}']+/gu);
+    for (const [text, plain] of [
+      ["Puoi accedere con SPID [1], CIE [2] o CNS [3].", "Puoi accedere con SPID, CIE o CNS."],
+      ["Si paga la TARI [1], IMU [2] e TASI [3] online.", "Si paga la TARI, IMU e TASI online."],
+      ["Servono l'ISEE [1], IBAN [2] e la domanda [3].", "Servono l'ISEE, IBAN e la domanda."],
+      ["Ufficio aperto lun [1], mar [2] e gio [3].", "Ufficio aperto lun, mar e gio."],
+      ["Rates [1] and fees [2] apply.", "Rates and fees apply."],
+      ["Fees [1] apply [2].", "Fees apply."],
+    ]) {
+      expect(withoutCitationMarks(text!)).toBe(plain);
+      expect(words(withoutCitationMarks(text!))).toEqual(words(text!));
+    }
+    // Code and link definitions stay as written.
+    expect(withoutCitationMarks("Use ``a[1]`` here [2].")).toBe("Use ``a[1]`` here.");
+    const code = "Use `a[1]` or:\n\n```js\nconst b = a[0] + a[1];\n| a[0] |\n```\n\nDone [2].";
+    expect(withoutCitationMarks(code)).toBe(code.replace(" [2]", ""));
+    expect(withoutCitationMarks("Start:\n\n~~~\nx[1]")).toBe("Start:\n\n~~~\nx[1]");
+    expect(withoutCitationMarks("See the form [1].\n\n[1]: https://example.com/form")).toBe("See the form.\n\n[1]: https://example.com/form");
   });
   it("trims history to start with a user turn and merges same-role turns", () => {
     const h = trimHistory([
@@ -416,8 +445,8 @@ describe("follow-up knowledge searches", () => {
     // Ten three-word runs each, six shared: 0.6 meets the card bar; anything else needs all of them.
     const page = { title: "Store hours", heading: null, content: "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima" };
     const text = "alpha bravo charlie delta echo foxtrot golf hotel more about store hours";
-    expect(coversPassage(page, { title: "Home", heading: "News › Store hours", content: text })).toBe(true);
-    expect(coversPassage(page, { title: "Home", heading: "News › Support hours", content: text })).toBe(false);
+    expect(coversPassage([page], { title: "Home", heading: "News › Store hours", content: text })).toBe(true);
+    expect(coversPassage([page], { title: "Home", heading: "News › Support hours", content: text })).toBe(false);
   });
 
   it("keeps a card for the page that adds a sentence of its own", () => {
@@ -425,36 +454,121 @@ describe("follow-up knowledge searches", () => {
     const heading = "News › Maintenance window";
     const link = { title: "Home", heading, content: `${page.content} Read more about Maintenance window. Status 18/11/2026` };
     const extra = { title: "Home", heading, content: `${page.content} Scheduled exports run one hour later.` };
-    expect(coversPassage(page, link)).toBe(true);
-    expect(coversPassage(page, extra)).toBe(false);
-    expect(coversPassage(page, { ...extra, content: `${page.content} Prices have doubled.` })).toBe(false);
-    expect(coversPassage(page, { ...extra, content: `${page.content} Prices are now 50.` })).toBe(false);
+    expect(coversPassage([page], link)).toBe(true);
+    expect(coversPassage([page], extra)).toBe(false);
+    expect(coversPassage([page], { ...extra, content: `${page.content} Prices have doubled.` })).toBe(false);
+    expect(coversPassage([page], { ...extra, content: `${page.content} Prices are now 50.` })).toBe(false);
   });
 
   it("keeps a card for the page that changes a rule inside the shared text", () => {
     const page = { title: "Exports", heading: null, content: "Members may export reports from the dashboard on weekdays from eight in the morning until six in the evening." };
     const changed = { title: "Home", heading: "News › Exports", content: "Members may not export reports from the dashboard on weekdays from eight in the morning until six in the evening." };
-    expect(coversPassage(page, changed)).toBe(false);
-    expect(coversPassage(page, { ...changed, content: `${page.content} Read more about Exports` })).toBe(true);
+    expect(coversPassage([page], changed)).toBe(false);
+    expect(coversPassage([page], { ...changed, content: `${page.content} Read more about Exports` })).toBe(true);
   });
 
   it("keeps a passage with the same words in a different order", () => {
     const rules = { title: "Exports", heading: null, content: "Members may export reports from the dashboard. Guests may not export reports from the dashboard." };
     const reversed = { title: "Export rules", heading: null, content: "Guests may export reports from the dashboard. Members may not export reports from the dashboard." };
-    expect(coversPassage(rules, reversed)).toBe(false);
-    expect(coversPassage(rules, { ...rules, title: "Copy" })).toBe(true);
+    expect(coversPassage([rules], reversed)).toBe(false);
+    expect(coversPassage([rules], { ...rules, title: "Copy" })).toBe(true);
   });
 
   it("still treats a short notice copied verbatim as a copy", () => {
     const notice = { title: "Live chat", heading: null, content: "Live chat will remain closed until next Monday." };
-    expect(coversPassage(notice, { ...notice, title: "Home" })).toBe(true);
+    expect(coversPassage([notice], { ...notice, title: "Home" })).toBe(true);
   });
 
   it("keeps a passage from another page that adds even a few words", () => {
     const notice = { title: "Notice", heading: null, content: "The dashboard is unavailable on Monday night for maintenance of the database cluster in the main region." };
     const longer = { title: "Status news", heading: null, content: `${notice.content} Scheduled exports run one hour later.` };
-    expect(coversPassage(notice, longer)).toBe(false);
-    expect(coversPassage(longer, notice)).toBe(true);
+    expect(coversPassage([notice], longer)).toBe(false);
+    expect(coversPassage([longer], notice)).toBe(true);
+  });
+
+  it("keeps same-named sections of different pages, but not a card naming its page", () => {
+    const hours = "Monday to Friday from 9 to 12, Thursday also from 15 to 17, closed on public holidays.";
+    const billing = { title: "Billing desk", heading: "Billing desk › Opening hours", content: hours };
+    const returns = { title: "Returns desk", heading: "Opening hours", content: hours };
+    expect(parallelSections(billing, returns)).toBe(true);
+    expect(coversPassage([billing], returns)).toBe(false);
+    // The same page twice, a section named like a page, or no section: the usual copy rules.
+    expect(parallelSections(billing, { ...billing })).toBe(false);
+    expect(parallelSections({ title: "Home", heading: "News › Opening hours", content: hours }, { title: "Opening hours", heading: "Opening hours", content: hours })).toBe(false);
+    expect(parallelSections({ ...billing, heading: null }, { ...returns, heading: null })).toBe(false);
+    expect(coversPassage([{ ...billing, heading: null }], { ...returns, heading: null })).toBe(true);
+    // A listing's entry for one of the pages, anywhere in its headings, and another version of a page are copies.
+    const listing = { title: "Desks", heading: "Desks › Billing desk › Opening hours", content: hours };
+    expect(namesPage(listing, billing)).toBe(true);
+    expect(namesPage(billing, listing)).toBe(false);
+    expect(parallelSections(listing, billing)).toBe(false);
+    expect(parallelSections(billing, listing)).toBe(false);
+    expect(parallelSections(listing, returns)).toBe(true);
+    expect(parallelSections({ ...returns, title: "Returns desk 2024" }, returns)).toBe(false);
+    expect(parallelSections(returns, { ...returns, title: "Returns desk 2024" })).toBe(false);
+    // Under its own page's title, a heading naming another page is the page's own section.
+    expect(namesPage({ title: "Billing desk", heading: "Desks › Billing desk › Opening hours", content: hours }, { title: "Desks", heading: null })).toBe(false);
+    // Follow-up searches keep one more copy, no more.
+    const third = { title: "Help desk", heading: "Help desk › Opening hours", content: hours };
+    expect(coversPassage([billing], third)).toBe(false);
+    expect(coversPassage([billing, returns], third)).toBe(true);
+    expect(SECTION_COPIES).toBe(1);
+  });
+});
+
+describe("source descriptions", () => {
+  const c = (id: string, source_id: string) => ({ c: { id, source_id }, score: 0 });
+  /** Fused scores as RRF gives them for one list: 1/61, 1/62… */
+  const fused = (ids: [string, string][]) => ids.map(([id, source], i) => ({ ...c(id, source), score: 1 / (61 + i) }));
+
+  it("finds the source a question is about by the closest description, once two sources have one", () => {
+    const d = (id: string, description: string, similarity: number | null = null) => ({ id, description, similarity });
+    expect(topicSources([d("offices", "Offices", 0.8), d("services", "Services", 0.5)], [])).toEqual(["offices"]);
+    expect(topicSources([d("offices", "Offices", 0.8)], [])).toEqual([]);
+    expect(topicSources([d("a", "A", 0.6), d("b", "B", 0.6), d("c", "C", 0.2)], [])).toEqual(["a", "b"]);
+    // Without a vector for each of them: by the question's words found, more than a third.
+    const words = [d("offices", "Offices: opening hours, addresses and phone numbers", 0.9), d("services", "Online services: certificates and payments")];
+    expect(topicSources(words, ["opening", "hours", "tax"])).toEqual(["offices"]);
+    expect(topicSources(words, ["phone", "tax", "refund", "permit"])).toEqual([]);
+    expect(topicSources(words, [])).toEqual([]);
+    expect(topicSources(words, ["opening", "tax", "refund"])).toEqual([]);
+    expect(topicSources(words, ["opening", "hours", "tax", "refund", "permit", "form"])).toEqual([]);
+    expect(topicSources(words, ["opening", "hours", "phone", "refund", "permit", "form"])).toEqual(["offices"]);
+  });
+
+  it("counts more than a third of the question's words as enough, in whole numbers", () => {
+    expect([1, 2, 3, 4].map((hit) => coversQuestion(hit, 3))).toEqual([false, true, true, true]);
+    expect([33, 34].map((hit) => coversQuestion(hit, 100))).toEqual([false, true]);
+    expect(coversQuestion(17, 51)).toBe(false);
+    expect(coversQuestion(34, 101)).toBe(true);
+    expect(coversQuestion(0, 0)).toBe(false);
+  });
+
+  it("counts a described source only while its passages lead those of sources without one", () => {
+    const list = [{ id: "1", source_id: "a" }, { id: "2", source_id: "b" }, { id: "3", source_id: "c" }, { id: "4", source_id: "a" }];
+    const all = () => true;
+    expect([...leadingSources(list, new Set(["a", "b"]), all)]).toEqual(["a", "b"]);
+    expect([...leadingSources(list, new Set(["b", "c"]), all)]).toEqual([]);
+    // Passages the fused list left out do not count.
+    expect([...leadingSources(list, new Set(["b", "c"]), (x) => x.id !== "1")]).toEqual(["b", "c"]);
+    // Only the first ten found count.
+    const long = [...Array.from({ length: 10 }, (_, i) => ({ id: `x${i}`, source_id: "a" })), { id: "y", source_id: "b" }];
+    expect([...leadingSources(long, new Set(["a", "b"]), all)]).toEqual(["a"]);
+  });
+
+  it("moves up a source's best passages as one more ranked list would, and nothing else", () => {
+    const list = fused([["s1", "services"], ["s2", "services"], ["s3", "services"], ["o1", "offices"], ["o2", "offices"], ["o3", "offices"]]);
+    const lifted = liftTopic(list, ["offices"], 2);
+    expect(lifted.map((x) => x.c.id)).toEqual(["o1", "o2", "s1", "s2", "s3", "o3"]);
+    expect(lifted.find((x) => x.c.id === "o1")!.score).toBeCloseTo(1 / 64 + 1 / 61);
+    expect(lifted.find((x) => x.c.id === "o2")!.score).toBeCloseTo(1 / 65 + 1 / 62);
+    // The same passages; any other one drops at most two places.
+    expect(lifted.map((x) => x.c.id).sort()).toEqual(list.map((x) => x.c.id).sort());
+    for (const [i, x] of list.entries()) expect(lifted.indexOf(lifted.find((y) => y.c.id === x.c.id)!)).toBeLessThanOrEqual(i + 2);
+    // No topic, or no room: as it was.
+    expect(liftTopic(list, [], 2)).toEqual(list);
+    expect(liftTopic(list, ["offices"], 0)).toEqual(list);
+    expect(liftTopic(list, ["news"], 2).map((x) => x.c.id)).toEqual(list.map((x) => x.c.id));
   });
 });
 

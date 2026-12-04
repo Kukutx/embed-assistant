@@ -1464,5 +1464,7 @@
 "Remove {0}": "Rimuovi {0}",
 "A visitor who uses a language added here reads the text written for it instead of the message above.": "Chi usa una lingua aggiunta qui legge il testo scritto per quella lingua al posto del messaggio qui sopra.",
 "Choose the language of this message.": "Scegli la lingua di questo messaggio.",
-"Write the message in {0}, or remove the language.": "Scrivi il messaggio in {0} oppure rimuovi la lingua."
+"Write the message in {0}, or remove the language.": "Scrivi il messaggio in {0} oppure rimuovi la lingua.",
+"What this source holds, in a few words. Search uses it to tell your sources apart.": "Che cosa contiene la fonte, in poche parole. La ricerca la usa per distinguere le fonti.",
+"e.g. Offices: opening hours, addresses, phone numbers and e-mail addresses": "ad es. Uffici: orari di apertura, indirizzi, numeri di telefono e indirizzi e-mail"
 }

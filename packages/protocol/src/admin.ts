@@ -636,10 +636,21 @@ export const ApiSourceSettings = z.object({
 });
 export type ApiSourceSettings = z.infer<typeof ApiSourceSettings>;
 
+/** Longest description of a knowledge source. */
+export const SOURCE_DESCRIPTION_MAX = 500;
+/**
+ * What a source holds, in a few words ("Offices: opening hours, addresses, phone numbers and e-mails").
+ * Search compares descriptions with the question to tell which source it is about; it takes effect
+ * once two or more of an assistant's sources have one. Empty = none.
+ */
+const SourceDescription = z.string().trim().max(SOURCE_DESCRIPTION_MAX);
+
 export const KnowledgeSource = z.object({
   id: Id,
   name: z.string(),
   type: SourceType,
+  /** What the source holds, in the admin's words; null when not set. */
+  description: z.string().nullable(),
   url: z.string().nullable(),
   access: z.array(AccessTag),
   status: IngestStatus,
@@ -660,6 +671,8 @@ export const KnowledgeSourceInput = z
   .object({
     name: z.string().min(1).max(200),
     type: SourceType,
+    /** What the source holds, in a few words (see SourceDescription). */
+    description: SourceDescription.nullable().optional(),
     url: HttpUrl.nullable().default(null),
     /** Who may see answers from this source: `public`, `users`, or a custom group. */
     access: z.array(AccessTag).min(1).max(20).default(["public"]),
@@ -680,10 +693,12 @@ export const KnowledgeSourceInput = z
   });
 export type KnowledgeSourceInput = z.infer<typeof KnowledgeSourceInput>;
 
-/** PATCH body for a source. Changing access re-tags every stored passage immediately. */
+/** PATCH body for a source. Changing access re-tags every stored passage immediately. Fields left out stay as they are. */
 export const KnowledgeSourcePatch = z
   .object({
     name: z.string().min(1).max(200),
+    /** null or "" removes it. */
+    description: SourceDescription.nullable(),
     url: HttpUrl,
     access: z.array(AccessTag).min(1).max(20),
     maxPages: z.number().int().min(1).max(5000),

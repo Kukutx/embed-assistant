@@ -34,8 +34,11 @@ interface Candidate {
 
 const RRF_K = 60;
 const PER_SOURCE_LIMIT = 24;
-/** Keyword-only hits must cover at least this share of the query's distinct tokens. */
-const MIN_KEYWORD_COVERAGE = 0.34;
+/**
+ * Enough of the question's distinct words are found: more than a third, so one word of a
+ * three-word question is not enough (counted in whole numbers, without rounding).
+ */
+export const coversQuestion = (hit: number, words: number) => words > 0 && hit * 3 > words;
 /** Fused candidates sent to the reranker, when one is configured. */
 const RERANK_CANDIDATES = 20;
 const RERANK_TIMEOUT_MS = 3000;
@@ -167,6 +170,103 @@ function newestDocuments(sql: Sql, log: Logger, p: RetrieveParams, sourceIds: st
   });
 }
 
+/** A source searched for the question, with the description its admin wrote. */
+export interface DescribedSource {
+  id: string;
+  description: string;
+  /** Cosine similarity of the question to the description; null without a vector from the search's embeddings model. */
+  similarity: number | null;
+}
+
+/** At most this many passages of the source a question is about move up (fewer when fewer passages are asked for). */
+const TOPIC_LIFT = 2;
+/** That source counts only when one of its passages is among this many best matches of the search. */
+const TOPIC_WINDOW = 10;
+
+/**
+ * Described sources with a passage among the first TOPIC_WINDOW matches of a search, ranked there
+ * above every passage of the sources without a description: descriptions tell described sources
+ * apart, and do not take a question away from a source without one that the search ranks higher.
+ */
+export function leadingSources(list: Pick<Candidate, "id" | "source_id">[], described: Set<string>, found: (c: Pick<Candidate, "id">) => boolean): Set<string> {
+  const out = new Set<string>();
+  for (const c of list.filter(found).slice(0, TOPIC_WINDOW)) {
+    if (!described.has(c.source_id)) break;
+    out.add(c.source_id);
+  }
+  return out;
+}
+
+/** The searched sources that have a description, with their similarity to the question's vector when there is one. */
+export async function describedSources(sql: Sql, log: Logger, p: RetrieveParams, queryVector: Promise<number[] | null>, model: string | null): Promise<DescribedSource[]> {
+  // Descriptions are compared with each other: one source has nothing to be told apart from.
+  if (p.sourceIds.length < 2) return [];
+  try {
+    const vec = await queryVector.catch(() => null);
+    if (!vec || !model) {
+      return await sql<DescribedSource[]>`
+        SELECT id, description, NULL::float8 AS similarity FROM knowledge_sources
+        WHERE tenant_id = ${p.tenantId} AND id = ANY(${p.sourceIds}) AND description IS NOT NULL`;
+    }
+    // Inlined like the vector search's dimension; compared only with a vector of this model and
+    // dimension, embedded from the current text.
+    const dim = sql.unsafe(String(vec.length));
+    const literal = `[${vec.join(",")}]`;
+    return await sql<DescribedSource[]>`
+      SELECT s.id, s.description,
+        CASE WHEN e.embedding_model = ${model} AND e.embedding_dim = ${vec.length} AND e.description = s.description
+          THEN 1 - (e.embedding::vector(${dim}) <=> ${literal}::vector(${dim})) END AS similarity
+      FROM knowledge_sources s LEFT JOIN source_description_embeddings e ON e.source_id = s.id
+      WHERE s.tenant_id = ${p.tenantId} AND s.id = ANY(${p.sourceIds}) AND s.description IS NOT NULL`;
+  } catch (err) {
+    log.warn({ err: (err as Error).message }, "source descriptions could not be read; searching without them");
+    return [];
+  }
+}
+
+/**
+ * The sources a question is about, by their descriptions: the ones closest to the question (all of
+ * them on a tie). Close by the embeddings when every description has a vector from the search's
+ * model; otherwise by how many of the question's words the description has, which must be more
+ * than a third of them, as for a keyword hit. Descriptions are compared with each other, so none
+ * counts until at least two sources have one.
+ */
+export function topicSources(described: DescribedSource[], tokens: string[]): string[] {
+  if (described.length < 2) return [];
+  let scored: [string, number][];
+  if (described.every((d) => d.similarity !== null)) {
+    scored = described.map((d) => [d.id, Number(d.similarity)]);
+  } else {
+    const question = new Set(tokens);
+    if (!question.size) return [];
+    scored = described
+      .map((d): [string, number] => {
+        const words = new Set(searchTokens(d.description));
+        let hit = 0;
+        for (const t of question) if (termMatches(t, words)) hit++;
+        return [d.id, hit];
+      })
+      .filter(([, hit]) => coversQuestion(hit, question.size));
+  }
+  if (!scored.length) return [];
+  const top = Math.max(...scored.map(([, x]) => x));
+  return scored.filter(([, x]) => x === top).map(([id]) => id);
+}
+
+/**
+ * Moves up the best passages of the sources a question is about, as one more search ranking them
+ * first would: the first `max` of them (in fused order) gain 1/(RRF_K + 1), 1/(RRF_K + 2)… It reorders
+ * what the searches found and never brings in a passage of its own; any other passage drops at most
+ * `max` places, so with `max` below the number of passages returned the best match stays among them.
+ */
+export function liftTopic<T extends { c: Pick<Candidate, "id" | "source_id">; score: number }>(fused: T[], topic: string[], max: number): T[] {
+  if (!topic.length || max < 1) return fused;
+  const theirs = fused.filter((x) => topic.includes(x.c.source_id));
+  const lift = new Map(theirs.slice(0, max).map((x, i) => [x.c.id, 1 / (RRF_K + i + 1)]));
+  // A stable sort: on a tie, the passage ranked first before keeps its place.
+  return fused.map((x) => (lift.has(x.c.id) ? { ...x, score: x.score + lift.get(x.c.id)! } : x)).sort((a, b) => b.score - a.score);
+}
+
 /**
  * Hybrid retrieval: full-text (always) + vector similarity (when an embedding
  * model is configured), fused with Reciprocal Rank Fusion, then reordered by a
@@ -196,10 +296,15 @@ export async function retrieve(
         LIMIT ${PER_SOURCE_LIMIT}`
     : Promise.resolve([]);
 
+  // The question's vector serves the vector search and the comparison with the sources' descriptions.
+  const queryVector: Promise<number[] | null> = embeddings
+    ? embeddings.embed([p.modelQuery ?? p.query], AbortSignal.timeout(10_000)).then((v) => (v[0]?.length ? v[0] : null))
+    : Promise.resolve(null);
+  const describedP = describedSources(sql, log, p, queryVector, embeddings?.model ?? null);
   const vectorP: Promise<Candidate[]> = (async () => {
     if (!embeddings) return [];
     try {
-      const [vec] = await embeddings.embed([p.modelQuery ?? p.query], AbortSignal.timeout(10_000));
+      const vec = await queryVector;
       if (!vec?.length) return [];
       const support = await vectorSupport(sql, log);
       if (!support.version) return [];
@@ -234,7 +339,7 @@ export async function retrieve(
     }
   })();
 
-  const [keyword, vector] = await Promise.all([keywordP, vectorP]);
+  const [keyword, vector, described] = await Promise.all([keywordP, vectorP, describedP]);
 
   const queryTokenSet = new Set(tokens);
   const scores = new Map<string, { c: Candidate; score: number }>();
@@ -253,16 +358,23 @@ export async function retrieve(
     const chunkTokens = new Set(searchTokens(`${c.title} ${c.heading ?? ""} ${c.content}`));
     let hit = 0;
     for (const t of queryTokenSet) if (termMatches(t, chunkTokens)) hit++;
-    return hit / queryTokenSet.size >= MIN_KEYWORD_COVERAGE;
+    return coversQuestion(hit, queryTokenSet.size);
   });
 
-  const fused = [...scores.values()].sort((a, b) => b.score - a.score);
+  // The source the question is about, by the descriptions admins wrote, gets its best passages moved up (which
+  // also weighs in on the source of the newest documents below). Its passages must lead the vector search when
+  // there is one: keyword matches on common words favour the largest sources.
+  const leading = leadingSources(vector.length ? vector : keyword, new Set(described.map((d) => d.id)), (c) => scores.has(c.id));
+  const topic = topicSources(described, tokens).filter((id) => leading.has(id));
+  const lift = topic.length ? Math.min(TOPIC_LIFT, limit - 1) : 0;
+  const fused = liftTopic([...scores.values()].sort((a, b) => b.score - a.score), topic, lift);
   let ranked = fused.map((x) => x.c);
   // "The latest news": neither search knows which items are newest, so the newest published ones of
   // the sources the question is about join in (read while the reranker runs).
   const before = recentBefore();
   const recentP = recencyIntent(p.query) ? newestDocuments(sql, log, p, recencySources(fused, before) ?? p.sourceIds, before) : Promise.resolve([]);
-  if (reranker && ranked.length > 1) ranked = await rerankCandidates(reranker, log, p.modelQuery ?? p.query, ranked);
+  // Passages moved up take places in the reranker's window: it widens by as many, so the best fused ones still reach it.
+  if (reranker && ranked.length > 1) ranked = await rerankCandidates(reranker, log, p.modelQuery ?? p.query, ranked, RERANK_CANDIDATES + lift);
   const recent = await recentP;
   // The newest documents take every other slot: matching the words, older items would crowd them out.
   if (recent.length) ranked = alternate(ranked, recent);
@@ -293,7 +405,11 @@ export async function retrieve(
     // The same text often appears on several pages (a listing or home page repeats an article's
     // summary). Keep one copy: the page the copy links to if there is one, else the fuller passage,
     // in the best-ranked slot of the copies.
-    const dups = picked.flatMap((p, i) => (p.c.document_id !== c.document_id && sameText(p, { c, tokens }) ? [i] : []));
+    const copies = picked.flatMap((p, i) => (p.c.document_id !== c.document_id && sameText(p, { c, tokens }) ? [i] : []));
+    // Same-named sections of other pages are kept next to each other, up to a bound, so a section
+    // repeated on many pages ("Contacts") cannot fill every slot.
+    const dups = copies.filter((i) => !parallelSections(picked[i]!.c, c));
+    if (!dups.length && copies.length > SECTION_COPIES) return;
     if (dups.length) {
       const next = { c, tokens, named: named.has(c.document_id) };
       if (!preferred(next, dups.map((i) => picked[i]!))) return;
@@ -386,6 +502,36 @@ function namedDocuments(ranked: Candidate[]): Set<string> {
   return named;
 }
 
+/**
+ * The passage sits under a heading naming the other's page, below its own page's title: a listing's
+ * entry for that page ("Offices › Registry office › Opening hours" on "Offices", next to the page
+ * "Registry office").
+ */
+export function namesPage(card: Pick<Candidate, "title" | "heading">, page: Pick<Candidate, "title" | "heading">): boolean {
+  const title = norm(page.title);
+  if (title === "" || title === norm(card.title)) return false;
+  const parts = (card.heading ?? "").split(" › ").map(norm);
+  return parts.slice(parts.lastIndexOf(norm(card.title)) + 1).includes(title);
+}
+
+/** Same-named sections that say the same thing: the first and this many more are kept, no more. */
+export const SECTION_COPIES = 1;
+
+/**
+ * Sections of the same name in two documents ("Office A › Opening hours" and "Office B › Opening
+ * hours"): each states something about its own document, even in the same words, so one is not
+ * simply a copy of the other. Not when one page is named in the other's headings (a listing's
+ * entry for it) or title ("Rules" and "Rules 2024"), or the section is named like one of them.
+ */
+export function parallelSections(a: Pick<Candidate, "title" | "heading">, b: Pick<Candidate, "title" | "heading">): boolean {
+  const name = norm(a.heading?.split(" › ").pop() ?? "");
+  const titleA = norm(a.title);
+  const titleB = norm(b.title);
+  const within = (x: string, y: string) => ` ${y} `.includes(` ${x} `);
+  if (name === "" || name !== norm(b.heading?.split(" › ").pop() ?? "") || name === titleA || name === titleB) return false;
+  return !within(titleA, titleB) && !within(titleB, titleA) && !namesPage(a, b) && !namesPage(b, a);
+}
+
 function sameText(a: Copy, b: Copy): boolean {
   const card = isCardFor(a.c, b.c) || isCardFor(b.c, a.c);
   return nearDuplicate(a.tokens, b.tokens, card ? CARD_CONTAINMENT : DUPLICATE_CONTAINMENT);
@@ -400,23 +546,34 @@ function preferred(next: Copy, kept: Copy[]): boolean {
   // A verified answer is the team's own wording of the text: it stays, and replaces page copies.
   if (kept.some((k) => k.c.verified)) return false;
   if (next.c.verified) return true;
-  if (kept.some((k) => isCardFor(next.c, k.c))) return false;
-  if (kept.some((k) => isCardFor(k.c, next.c))) return true;
+  if (kept.some((k) => namesPage(next.c, k.c))) return false;
+  if (kept.some((k) => namesPage(k.c, next.c))) return true;
   if (kept.some((k) => k.named && !next.named)) return false;
   if (next.named && kept.every((k) => !k.named)) return true;
   return kept.every((k) => next.tokens.size > k.tokens.size);
 }
 
+type PassageText = Pick<Candidate, "title" | "heading" | "content">;
+
 /**
- * `have` already carries the text of `next` (a passage from another document): every run of words
- * in `next` is in it, or, when `next` is a card for `have`'s page, most of them and the rest only
- * link text and listing labels around the shared text: a few words in a row before or after it,
- * not counting the page's title, the card's heading and dates. A word changed or
- * added inside the shared text ("may not park" for "may park") keeps the passage. Directional and
- * strict, so a passage that adds or changes anything substantive is kept. Used to keep follow-up
- * searches from adding a copy of a passage the model already has.
+ * The passages in `have` (from other documents) already carry the text of `next`, so it adds
+ * nothing: used to keep follow-up searches from adding a copy of a passage the model already has.
+ * Same-named sections of other pages count only once there are as many as retrieval keeps.
  */
-export function coversPassage(have: Pick<Candidate, "title" | "heading" | "content">, next: Pick<Candidate, "title" | "heading" | "content">): boolean {
+export function coversPassage(have: PassageText[], next: PassageText): boolean {
+  const copies = have.filter((h) => carriesText(h, next));
+  return copies.some((h) => !parallelSections(h, next)) || copies.length > SECTION_COPIES;
+}
+
+/**
+ * `have` carries the text of `next`: every run of words in `next` is in it, or, when `next` is a
+ * card for `have`'s page, most of them and the rest only link text and listing labels around the
+ * shared text: a few words in a row before or after it, not counting the page's title, the card's
+ * heading and dates. A word changed or added inside the shared text ("may not park" for "may park")
+ * keeps the passage. Directional and strict, so a passage that adds or changes anything
+ * substantive is kept.
+ */
+function carriesText(have: PassageText, next: PassageText): boolean {
   const n = shingles(next.content);
   if (n.size < DUPLICATE_MIN_RUNS) return false;
   const h = shingles(have.content);
@@ -493,15 +650,15 @@ export function alternate<T extends { id: string }>(a: T[], b: T[]): T[] {
 }
 
 /** Reorder the best fused candidates with the reranker; on any failure keep the fused order. */
-async function rerankCandidates(reranker: Reranker, log: Logger, query: string, ranked: Candidate[]): Promise<Candidate[]> {
-  const head = ranked.slice(0, RERANK_CANDIDATES);
+async function rerankCandidates(reranker: Reranker, log: Logger, query: string, ranked: Candidate[], window: number): Promise<Candidate[]> {
+  const head = ranked.slice(0, window);
   try {
     const docs = head.map((c) => [c.title, c.heading, c.content].filter(Boolean).join("\n").slice(0, 4000));
     const order = await reranker.rerank(query, docs, head.length, AbortSignal.timeout(RERANK_TIMEOUT_MS));
     if (!order.length) return ranked;
     const used = new Set(order);
     // Candidates the reranker left out keep their fused order after the reranked ones.
-    return [...order.map((i) => head[i]!), ...head.filter((_, i) => !used.has(i)), ...ranked.slice(RERANK_CANDIDATES)];
+    return [...order.map((i) => head[i]!), ...head.filter((_, i) => !used.has(i)), ...ranked.slice(window)];
   } catch (err) {
     log.warn({ err: (err as Error).message }, "rerank failed; using fused order");
     return ranked;

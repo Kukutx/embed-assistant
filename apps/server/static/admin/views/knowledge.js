@@ -242,10 +242,15 @@ const SOURCE_TYPES = {
   answers: tx("Verified answers"),
 };
 const ACCESS_HINT = () => tx("Comma-separated. public = everyone; users = anyone signed in; other tags = people whose sign-in lists them among their groups.");
+const DESCRIPTION_HINT = () => tx("What this source holds, in a few words. Search uses it to tell your sources apart.");
+/** What a source holds, in the admin's words (empty = none). */
+const descriptionInput = (value) =>
+  h("textarea", { name: "description", value: value ?? "", rows: 2, maxlength: 500, dir: "auto", placeholder: tx("e.g. Offices: opening hours, addresses, phone numbers and e-mail addresses") });
 
 function sourceForm(done) {
   const f = {
     name: h("input", { name: "name", required: true, maxlength: 200, placeholder: tx("Help center") }),
+    description: descriptionInput(null),
     type: h("select", { name: "type" }, Object.entries(SOURCE_TYPES).map(([value, text]) => h("option", { value, text, disabled: value === "api" && !canEditApi() }))),
     url: h("input", { name: "url", type: "url", maxlength: 2048, placeholder: "https://example.com/help/" }),
     access: h("input", { name: "access", value: "public" }),
@@ -292,6 +297,7 @@ function sourceForm(done) {
           try {
             const created = await api("POST", "/sources", {
               name: f.name.value.trim(),
+              description: f.description.value.trim() || null,
               type: f.type.value,
               url: pushed ? null : f.url.value.trim(),
               access: csv(f.access.value),
@@ -311,6 +317,7 @@ function sourceForm(done) {
     h("div", { class: "two" }, field(tx("Name"), f.name), field(tx("Type"), f.type)),
     apiNote,
     typeHint,
+    field(tx("Description"), f.description, DESCRIPTION_HINT()),
     urlField,
     apiBox.el,
     h("div", { class: "two" }, field(tx("Access tags"), f.access, ACCESS_HINT()), pagesField),
@@ -333,6 +340,7 @@ function syncSelect(current) {
 function sourceEdit(s) {
   const f = {
     name: h("input", { name: "name", value: s.name, required: true, maxlength: 200 }),
+    description: descriptionInput(s.description),
     url: h("input", { name: "url", type: "url", maxlength: 2048, value: s.url ?? "" }),
     access: h("input", { name: "access", value: s.access.join(", ") }),
     maxPages: h("input", { name: "maxPages", type: "number", min: 1, max: 5000, step: 1, value: String(s.maxPages) }),
@@ -349,7 +357,7 @@ function sourceEdit(s) {
         busySubmit(e, async () => {
           msg.replaceChildren();
           try {
-            const body = { name: f.name.value.trim(), access: csv(f.access.value) };
+            const body = { name: f.name.value.trim(), description: f.description.value.trim() || null, access: csv(f.access.value) };
             if (crawled) Object.assign(body, { url: f.url.value.trim(), maxPages: Number(f.maxPages.value), syncIntervalHours: Number(f.sync.value) || null });
             if (apiBox) body.config = apiBox.value();
             await api("PATCH", `/sources/${s.id}`, body);
@@ -361,6 +369,7 @@ function sourceEdit(s) {
         }),
     },
     field(tx("Name"), f.name),
+    field(tx("Description"), f.description, DESCRIPTION_HINT()),
     crawled ? field(tx("URL"), f.url) : null,
     apiBox?.el,
     field(tx("Access tags"), f.access, tx("Changing tags applies to all stored documents immediately.")),

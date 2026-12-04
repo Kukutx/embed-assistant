@@ -222,6 +222,10 @@ The list shows **Source**, **Access** (its access tags), **Status** (**ready**, 
 
 `public` = everyone; `users` = any visitor your site has signed in; any other tag = signed-in visitors whose site account belongs to that group (your web team decides the groups). Changing the tags of a source applies at once to all its documents.
 
+### Descriptions
+
+When an assistant has several sources, write in **Description** (under **Add knowledge** or **Edit**) what each one holds, in a few words and in your visitors' language, for example "Offices: opening hours, addresses, phone numbers and e-mails of every office". Search uses the descriptions to tell which source a question is about, so a question about opening hours finds the offices before the many services that mention an office. They count once two or more sources have one: describe them all. Check the effect with **Test search**.
+
 ### API sources
 
 For lists your systems already publish (news, events, services, opening hours). Only **Owner** and **Admin** can add, change or test them, because they hold the credentials of another system; editors can sync and delete them. You will usually set one up with technical support and the documentation of the API.

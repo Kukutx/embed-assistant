@@ -79,7 +79,7 @@ import {
 } from "../../db/store.js";
 import { can } from "../../auth/permissions.js";
 import { enqueueJob } from "../../knowledge/jobs.js";
-import { upsertDocument } from "../../knowledge/ingest.js";
+import { embedSourceDescriptions, upsertDocument } from "../../knowledge/ingest.js";
 import { checkImportRows, deleteAnswer, importAnswers, listAnswers, saveAnswer } from "../../knowledge/answers.js";
 import { documentProblem, DocumentWithoutTextError, extractDocument } from "../../knowledge/extract.js";
 import { normalizeDate } from "../../knowledge/html.js";
@@ -395,6 +395,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       const { config, ...input } = body;
       const api = body.type === "api" && config ? { config: storedSettings(config, Object.keys(config.headers ?? {})), secretHeadersEnc: sealHeaders(s.secretsKey, config.headers ?? {}) } : {};
       const src = await createSource(sql, tid(c), { ...input, ...api });
+      if (src.description) await embedSourceDescriptions(s.ingest, { tenantId: tid(c), sourceId: src.id });
       if (!isPushedSource(src.type)) {
         await setSourceStatus(sql, tid(c), src.id, "queued");
         await enqueueJob(sql, tid(c), "ingest_source", { sourceId: src.id });
@@ -438,6 +439,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       }
       const src = await updateSource(sql, tid(c), param(c, "id"), patch);
       if (!src) throw notFound("source");
+      if (src.description && src.description !== before.description) await embedSourceDescriptions(s.ingest, { tenantId: tid(c), sourceId: src.id });
       return c.json(toSource(src));
     });
 
