@@ -69,7 +69,7 @@ export async function models(main) {
                       : h("span", { class: `badge ${x.enabled ? "ok" : ""}`, text: x.enabled ? tx("On") : tx("Off") }),
                     x.vision ? h("span", { class: "badge", text: tx("sees images") }) : null,
                     x.apiKeyUnreadable
-                      ? h("div", { class: "bad", text: tx("Key not readable: enter it again.") })
+                      ? h("div", { class: "bad", text: x.enabled ? tx("Enter it again with Edit.") : tx("Key not readable: enter it again.") })
                       : h("div", { class: "muted", text: x.hasApiKey ? tx("API key …{0}", x.apiKeyHint ?? "••••") : tx("No API key") }),
                     x.inputPricePerMillion != null || x.outputPricePerMillion != null
                       ? h("div", { class: "muted", text: tx("Price per million tokens: {0} in, {1} out", price(x.inputPricePerMillion), price(x.outputPricePerMillion)) })

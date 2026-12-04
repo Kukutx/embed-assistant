@@ -529,6 +529,7 @@
 "A saved key or secret cannot be read: enter it again.": "Una chiave o un segreto salvato non è leggibile: inseriscilo di nuovo.",
 "Key not readable: enter it again.": "Chiave non leggibile: inseriscila di nuovo.",
 "Key not readable": "Chiave non leggibile",
+"Enter it again with Edit.": "Inseriscila di nuovo con «Modifica».",
 "key not readable": "chiave non leggibile",
 "Not used until its key is entered again": "Non usato finché la chiave non viene inserita di nuovo",
 "Headers not readable: enter them again.": "Intestazioni non leggibili: inseriscile di nuovo.",

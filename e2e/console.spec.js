@@ -403,7 +403,7 @@ test("says which saved key cannot be read and where to enter it again", async ({
   // The list and the form say so; the test says so without calling the server.
   const row = main.locator("tr", { hasText: "Restored model" });
   await expect(row.locator(".badge.bad")).toHaveText("Key not readable");
-  await expect(row).toContainText("Key not readable: enter it again.");
+  await expect(row).toContainText("Enter it again with Edit.");
   // It does not answer, so the order of its alias lists it apart.
   const keyless = main.locator(".chain .badge.warn", { hasText: "key not readable" });
   await expect(keyless).toHaveCount(1);

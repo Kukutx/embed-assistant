@@ -529,6 +529,7 @@
 "A saved key or secret cannot be read: enter it again.": "已保存的密钥无法读取：请重新输入。",
 "Key not readable: enter it again.": "密钥无法读取：请重新输入。",
 "Key not readable": "密钥无法读取",
+"Enter it again with Edit.": "请通过“编辑”重新输入。",
 "key not readable": "密钥无法读取",
 "Not used until its key is entered again": "重新输入密钥之前不会使用",
 "Headers not readable: enter them again.": "请求头无法读取：请重新输入。",
