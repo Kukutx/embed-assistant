@@ -96,6 +96,7 @@ Look at **Knowledge**: the **Status** column and the error under it.
 | **up to date** but few documents | Start page too deep or too high, **Max pages** too low, pages behind a login or built only by JavaScript, pages excluded by the site's `robots.txt` | Change **URL** or **Max pages** (**Edit**), or use a sitemap source; pages behind a login can be uploaded as files |
 | **up to date** but old content | **Keep in sync** is **Only when I click Sync** | Choose **Daily**; press **Sync** now |
 | API source: a message such as "… have no text in the body field …" or "… less than half …" | The API changed (a renamed field, a shorter list); nothing was deleted, to be safe | Show the message to whoever runs that system; fix **Content fields** with **Edit**, **Test**, then **Sync** |
+| API source: a message such as "… more than the item limit …" | The API publishes more items than **Max items**; the others were not read, and nothing was deleted, to be safe | Raise **Max items** with **Edit** (up to 5000), then **Sync**; for a longer list, ask technical support to narrow it with a filter in the **URL** |
 | Stuck on **queued** or **updating** for a long time | A very large site, or a server busy with other syncs | Wait; if nothing moves for an hour, call technical support |
 
 The Overview alert "The knowledge source … could not be updated" means the same. Meanwhile, answers use the last copy that was read.

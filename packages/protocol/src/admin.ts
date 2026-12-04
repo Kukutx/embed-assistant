@@ -1432,7 +1432,8 @@ export type SignInBrand = z.infer<typeof SignInBrand>;
 
 export const TenantSettings = z.object({
   /**
-   * Conversations untouched for this many days are deleted permanently. null = keep forever.
+   * Conversations untouched for this many days are deleted permanently. null = the server default
+   * (`serverDefaults.retentionDays`; kept forever when that is null too).
    * Only owners change it: a PATCH by another role that sends a different value is refused (`owner_only`).
    */
   retentionDays: z.number().int().min(1).max(3650).nullable(),
