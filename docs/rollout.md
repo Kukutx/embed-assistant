@@ -53,6 +53,8 @@ One tag before `</body>`, on every page where it should appear:
 
 Single-page apps set `window.EmbedAssistantConfig` instead ([examples](../examples/)). If the site has a strict Content Security Policy, allow the server's origin in `script-src` and `connect-src`. To start small, show it only on the help pages, or only to signed-in staff with a [user token](identity.md).
 
+Then run the [deployment check](operations.md#checking-a-deployment) with the site's address as `--origin`: it confirms the site is allowed and that answers stream through the proxy.
+
 Check on the live site: the launcher appears, an answer streams with citations, the handoff link works, and nothing changes in the site's own layout.
 
 ## 6. Run it and watch

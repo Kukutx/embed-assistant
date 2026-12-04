@@ -179,7 +179,7 @@ Details for developers: [security](../../security.md#host-pages-and-content-secu
 
 ## Test before going live
 
-Test first on a test or staging site whose address is in **Allowed websites**, then on the live site.
+Test first on a test or staging site whose address is in **Allowed websites**, then on the live site. Before that, technical support can check the server from their own computer with the [deployment check](../../operations.md#checking-a-deployment): among other things, it confirms that the site is in **Allowed websites** and that answers reach the browser word by word.
 
 1. The button appears on the pages where it should, and nowhere else.
 2. A question gets an answer that appears word by word, with numbered sources that open the right pages.
