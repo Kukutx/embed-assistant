@@ -15,7 +15,6 @@ import { loadModelsFile, ModelRegistry } from "./models/registry.js";
 import { RunEventBus } from "./runs/events.js";
 import { RunExecutor } from "./runs/executor.js";
 import { noteFailover, noteHelperUsage } from "./runs/timings.js";
-import { vectorSupport } from "./knowledge/retrieve.js";
 import { maskSecrets } from "./lib/secrets.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -33,8 +32,6 @@ export function createServices(cfg: Config, overrides: { sql?: Sql; log?: Logger
   const log = overrides.log ?? createLogger(cfg.LOG_LEVEL);
   const sql = overrides.sql ?? createSql(cfg.DATABASE_URL, cfg.DATABASE_POOL_MAX);
   for (const w of configWarnings(cfg)) log.warn(w);
-  // Startup check of the vector extension (warns when filtered vector search may miss results).
-  if (!overrides.sql) void vectorSupport(sql, log).catch((err: unknown) => log.warn({ err }, "could not read the pgvector version"));
   const models =
     overrides.models ??
     new ModelRegistry(loadModelsFile(cfg), {

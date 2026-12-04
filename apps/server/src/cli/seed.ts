@@ -10,7 +10,7 @@ import { AssistantInput, DEFAULT_HANDOFF_MESSAGE } from "@embed-assistant/protoc
 import { generateAdminKey } from "../auth/adminKey.js";
 import { loadConfig } from "../config.js";
 import { createSql } from "../db/pool.js";
-import { migrate } from "../db/migrate.js";
+import { exitOnDatabaseProblem, prepareDatabase } from "../db/startup.js";
 import { createAssistant, createSource, createTenant, createWidget, insertAdminKey, setSourceStatus } from "../db/store.js";
 import { upsertDocument } from "../knowledge/ingest.js";
 import { deriveKey, encrypt } from "../lib/crypto.js";
@@ -27,7 +27,7 @@ const gallery = process.argv.includes("--demo-gallery");
 const devOrigins = ["http://localhost:3000", "http://localhost:5173", "http://localhost:8080"];
 
 try {
-  await migrate(sql);
+  await prepareDatabase(sql, cfg.DATABASE_URL, console.warn).catch(exitOnDatabaseProblem);
   const existing = await sql<{ id: string; name: string }[]>`SELECT id, name FROM tenants ORDER BY created_at LIMIT 1`;
 
   if (process.argv.includes("--new-admin-key")) {
