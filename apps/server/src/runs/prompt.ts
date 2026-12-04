@@ -329,9 +329,20 @@ export function toCitation(s: SourcePassage): Citation {
   };
 }
 
-/** Citations actually referenced in the answer, in index order. Invalid numbers are ignored. */
+/**
+ * Citations actually referenced in the answer, in index order. Invalid numbers are ignored, and so is
+ * a link written as "[2](url)", as the widget reads it.
+ */
 export function extractCitations(answer: string, sources: SourcePassage[]): Citation[] {
   const used = new Set<number>();
-  for (const m of answer.matchAll(/\[(\d{1,2})\]/g)) used.add(Number(m[1]));
+  for (const m of answer.matchAll(/\[(\d{1,2})\](?!\()/g)) used.add(Number(m[1]));
   return sources.filter((s) => used.has(s.index)).map(toCitation);
+}
+
+/**
+ * An earlier answer without its citation markers. They name the passages found for that turn; the
+ * same numbers name other passages now, so a marker the model copied would cite the wrong one.
+ */
+export function withoutCitationMarks(answer: string): string {
+  return answer.replace(/ ?\[\d{1,2}\](?!\()/g, "");
 }

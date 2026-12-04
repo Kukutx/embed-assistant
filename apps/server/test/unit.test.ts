@@ -16,7 +16,7 @@ import { ModelRegistry } from "../src/models/registry.js";
 import { ModelError, type ChatChunk, type ChatModel, type ChatRequest } from "../src/models/types.js";
 import { coversPassage } from "../src/knowledge/retrieve.js";
 import { knowledgeSearch } from "../src/runs/answer.js";
-import { buildSystemPrompt, buildUserTurn, extractCitations, filesCharBudget, trimHistory, withAnswerLanguage } from "../src/runs/prompt.js";
+import { buildSystemPrompt, buildUserTurn, extractCitations, filesCharBudget, trimHistory, withAnswerLanguage, withoutCitationMarks } from "../src/runs/prompt.js";
 import { handoffResult, handoffToolDef } from "../src/runs/tools.js";
 
 describe("tokenize", () => {
@@ -214,6 +214,11 @@ describe("prompt", () => {
     const c = extractCitations("Yes [2]. Also [7] and [1]", sources);
     expect(c.map((x) => x.index)).toEqual([1, 2]);
     expect(c[1]!.title).toBe("B › Setup");
+    // A link whose text is a number is not a citation (the widget shows it as a link).
+    expect(extractCitations("See [1](https://example.com/a) and [2].", sources).map((x) => x.index)).toEqual([2]);
+  });
+  it("takes the citation markers out of an earlier answer, not its links", () => {
+    expect(withoutCitationMarks("Open on Monday [2]. Forms [1][3] and [1](https://example.com/f).")).toBe("Open on Monday. Forms and [1](https://example.com/f).");
   });
   it("trims history to start with a user turn and merges same-role turns", () => {
     const h = trimHistory([

@@ -14,7 +14,7 @@ import type { ModelRegistry } from "../models/registry.js";
 import type { ChatTurn, SourcePassage, TextTurn, ToolCall, ToolResult } from "../models/types.js";
 import { auxAlias, contextualQuery, helperModels } from "./assist.js";
 import { AnswerWatch, checkQuestion, TermMatcher } from "./guardrails.js";
-import { answerTimeZone, buildSystemPrompt, buildUserTurn, extractCitations, sourcesBlock, withAnswerLanguage, type PromptClock } from "./prompt.js";
+import { answerTimeZone, buildSystemPrompt, buildUserTurn, extractCitations, sourcesBlock, withAnswerLanguage, withoutCitationMarks, type PromptClock } from "./prompt.js";
 import { HANDOFF_TOOL, handoffResult, handoffToolDef, SEARCH_TOOL, searchToolDef } from "./tools.js";
 import { placeholdersGiven, visitorText } from "./visitorText.js";
 import { listPlaybooks, openPlaybook, PLAYBOOK_TOOL, playbookToolDef } from "../playbooks/playbooks.js";
@@ -89,7 +89,8 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
   const g = guardrailsOf(a);
   const terms = new TermMatcher(g.blockedTerms);
   // Models see the visitor's text masked when the assistant masks personal data.
-  const visitor = visitorText(a, p.question, p.history ?? []);
+  // Earlier answers lose their citation markers: the numbers belonged to their own search.
+  const visitor = visitorText(a, p.question, (p.history ?? []).map((t) => (t.role === "assistant" ? { ...t, content: withoutCitationMarks(t.content) } : t)));
   const { question, history } = visitor;
   const aux = auxAlias(deps.models, a.model_alias);
   const helpers = helperModels(deps.models, a.model_alias, aux);

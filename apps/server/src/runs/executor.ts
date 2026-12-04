@@ -21,7 +21,7 @@ import { isImage, loadFileTexts, loadImages } from "../attachments/attachments.j
 import { listPlaybooks, openPlaybook, PLAYBOOK_TOOL, playbookToolDef } from "../playbooks/playbooks.js";
 import { requestHandoff } from "./handoff.js";
 import { asksForPerson } from "./personRequest.js";
-import { answerTimeZone, buildSystemPrompt, buildUserTurn, extractCitations, filesCharBudget, toCitation, trimHistory, withAnswerLanguage } from "./prompt.js";
+import { answerTimeZone, buildSystemPrompt, buildUserTurn, extractCitations, filesCharBudget, toCitation, trimHistory, withAnswerLanguage, withoutCitationMarks } from "./prompt.js";
 import {
   actionTool,
   clientTool,
@@ -474,7 +474,12 @@ export class RunExecutor {
       const visitor = visitorText(
         a,
         job.userMessage.content,
-        historyRows.reverse().map((r) => ({ role: r.role, content: r.content + attachedNote(r.attachments ?? []), author_name: r.author_name })),
+        historyRows.reverse().map((r) => ({
+          role: r.role,
+          // Earlier answers lose their citation markers: the numbers belonged to their own search.
+          content: (r.role === "assistant" && !r.author_name ? withoutCitationMarks(r.content) : r.content) + attachedNote(r.attachments ?? []),
+          author_name: r.author_name,
+        })),
       );
       // Masked turn by turn, before an answer and a team reply that follow each other are merged.
       const history = trimHistory(visitor.history.map(({ role, content }) => ({ role, content })));
