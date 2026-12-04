@@ -271,7 +271,7 @@ now; `warning`: it needs attention soon), `params` for the message and the
 | `budget_trend` | On a growing trend, a widget's daily use reaches its budget within `CAPACITY_ALERT_BUDGET_DAYS` days | `widget`, `budget`, `used`, `average`, `days` |
 | `private_alias_missing` (critical) | An assistant uses `private` but no model can answer it (no alias of that name, only the quotes-only mode, models without their key, or console connections this server may not call): it answers with quotes only ([the private alias](configuration.md#the-private-alias)) | `alias` |
 | `alias_missing` (critical) | Assistants use an alias no model serves (for example after its connection was removed) or whose models this server cannot call: they answer with the `standard` models, which may send the data outside. Only `private` keeps it on your network | `alias`, `assistants` (up to five names), `count` |
-| `secret_unreadable` (critical for AI models, widgets, actions and MCP servers) | Saved keys or secrets this server cannot read: they were saved under another `SECRET_KEY`, for example in a backup restored here ([what to do](#restored-under-another-key)). One alert per kind | `kind` (`model_connection`, `widget`, `action`, `mcp_server`, `source`, `webhook`, `sso`), `count`, `names` (up to five; a webhook's address, single sign-on's issuer) |
+| `secret_unreadable` (critical for AI models, widgets, actions and MCP servers) | Saved keys or secrets this server cannot read: they were saved under another `SECRET_KEY`, for example in a backup restored here ([what to do](#restored-under-another-key)). One alert per kind | `kind` (`model_connection`, `widget`, `action`, `mcp_server`, `source`, `webhook`, `sso`), `count`, `names` (up to five; a webhook's description, else its host; single sign-on's issuer) |
 | `private_model_dropped` | A model listed under `private` is outside your network and not trusted with private data, so it is not used there; target: that model | `alias`, `deployment`, `source` (`console`: a console connection; `server`: the server's configuration, to fix there) |
 | `private_outside_only` | No model on your network is left to answer `private` (failing, from the failure that pauses it, or the first one when `MODEL_CIRCUIT_FAILURES=0`, until one of its calls succeeds; or none), so its questions go to the outside services trusted with private data | `alias` |
 | `private_outside_first` | A saved order puts a trusted outside model first for `private`, so its questions go there before the models on your network | `alias` |
@@ -326,7 +326,7 @@ missing until someone enters it again; nothing else is lost:
 | Saved secret | Until it is entered again | Where |
 | --- | --- | --- |
 | AI model key | The model is left out: the next model of its alias answers | AI models: Edit, enter the key |
-| Widget identity secret | User tokens are refused (`details.reason: secret_unreadable`); anonymous visitors are not affected; actions are called without the `ea-signature` header | Widgets: Rotate secret, then give the new one to your site |
+| Widget identity secret | User tokens are refused (`details.reason: secret_unreadable`); anonymous visitors are not affected; the assistant's actions are not called, as they could not be signed | Widgets: Rotate secret, then give the new one to your site |
 | Action headers | The action is not called; the assistant is told it failed | Actions: Edit, enter the headers |
 | MCP server headers | Its tools fail | MCP servers: Edit, enter the headers |
 | API source headers | The source is not updated | Knowledge: Edit, enter the headers |
@@ -335,7 +335,7 @@ missing until someone enters it again; nothing else is lost:
 
 The server says which ones: at start the log has one warning per secret
 (`a saved secret cannot be read`, with its kind in `secret`, its `id` and
-`name`; a webhook's address is left out), the overview shows a
+`name`; a webhook's description, else its host), the overview shows a
 `secret_unreadable` alert per kind, and the console marks each one where it
 is edited. If the old key is still available, set it as
 `SECRET_KEY_PREVIOUS` instead: everything can be read again, and

@@ -368,8 +368,10 @@ export class RunExecutor {
       );
       if (actions.length) {
         const w = await this.sql<{ identity_secret: string }[]>`SELECT identity_secret FROM widgets WHERE id = ${job.widgetId}`;
-        // A secret saved under another SECRET_KEY (logged once) counts as none: requests go unsigned.
-        const signingSecret = w[0] ? readSecret(this.opts.secretsKey, w[0].identity_secret, { kind: "widget", id: job.widgetId, tenantId: job.tenantId }, this.log) : null;
+        const sealed = w[0]?.identity_secret;
+        const signingSecret = sealed ? readSecret(this.opts.secretsKey, sealed, { kind: "widget", id: job.widgetId, tenantId: job.tenantId }, this.log) : null;
+        // A secret saved under another SECRET_KEY (logged once): no action is called, as none could be signed.
+        const signingUnreadable = Boolean(sealed) && signingSecret === null;
         const caller = {
           subjectId: job.subject.id.replace(/^(user|anon):/, ""),
           subjectKind: job.subject.kind,
@@ -380,7 +382,7 @@ export class RunExecutor {
         };
         for (const x of actions) {
           if (tools.has(x.name)) continue;
-          tools.set(x.name, actionTool(x, { key: this.opts.secretsKey, signingSecret, caller, allowPrivate: this.opts.allowPrivateNetworks, log: this.log }));
+          tools.set(x.name, actionTool(x, { key: this.opts.secretsKey, signingSecret, signingUnreadable, caller, allowPrivate: this.opts.allowPrivateNetworks, log: this.log }));
         }
       }
     }

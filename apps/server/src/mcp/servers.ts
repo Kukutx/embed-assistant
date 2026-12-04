@@ -36,6 +36,9 @@ export interface McpServerRow {
   updated_at: Date;
 }
 
+/** A stored "cannot be read" error no longer holds once the headers can be read (SECRET_KEY_PREVIOUS, entered again). */
+const lastErrorOf = (r: McpServerRow, key: Buffer) => (r.last_error_code === SECRET_UNREADABLE && !isUnreadable(key, r.headers) ? null : r.last_error);
+
 /** `key` reads the stored headers, to say when they cannot be read. */
 export const toMcpServer = (r: McpServerRow, key: Buffer): McpServer => ({
   id: r.id,
@@ -51,8 +54,8 @@ export const toMcpServer = (r: McpServerRow, key: Buffer): McpServer => ({
   tools: r.tools,
   protocolVersion: r.protocol_version,
   serverName: r.server_name,
-  lastError: r.last_error,
-  lastErrorCode: r.last_error ? ((r.last_error_code ?? null) as McpServer["lastErrorCode"]) : null,
+  lastError: lastErrorOf(r, key),
+  lastErrorCode: lastErrorOf(r, key) ? ((r.last_error_code ?? null) as McpServer["lastErrorCode"]) : null,
   refreshedAt: r.refreshed_at ? iso(r.refreshed_at) : null,
   createdAt: iso(r.created_at),
   updatedAt: iso(r.updated_at),

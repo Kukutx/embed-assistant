@@ -33,7 +33,8 @@ const MAX_WARNED = 5000;
 /** Logs once per stored value that it cannot be read (again only when a new value is saved), without a stack trace. */
 export function warnUnreadable(payload: string, owner: SecretOwner, log: WarnLog | undefined): void {
   if (!log || warned.has(payload)) return;
-  if (warned.size >= MAX_WARNED) warned.clear();
+  // The oldest first (a Set keeps insertion order).
+  if (warned.size >= MAX_WARNED) warned.delete(warned.values().next().value!);
   warned.add(payload);
   log.warn(
     { secret: owner.kind, id: owner.id, ...(owner.name ? { name: owner.name } : {}), ...(owner.tenantId ? { tenantId: owner.tenantId } : {}) },

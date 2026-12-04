@@ -3,6 +3,7 @@
  * each counts as missing, nothing crashes, the log says so once, the admin API marks it.
  * Everything is saved under one key, then used by a server with another.
  */
+import { createHmac } from "node:crypto";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { SignJWT } from "jose";
@@ -22,7 +23,7 @@ import { ModelRegistry } from "../src/models/registry.js";
 import type { ChatChunk, ChatModel, ChatRequest } from "../src/models/types.js";
 import { logUnreadableSecrets, unreadableSecrets } from "../src/ops/rotateSecrets.js";
 import { createServices } from "../src/services.js";
-import { deliverWebhook } from "../src/webhooks/webhooks.js";
+import { deliverWebhook, signWebhook } from "../src/webhooks/webhooks.js";
 
 const DB = process.env.TEST_DATABASE_URL;
 const OLD = "old-secret-key-0123456789abcdefghijklmnop";
@@ -69,6 +70,7 @@ describe.skipIf(!DB)("stored secrets saved under another SECRET_KEY (postgres)",
   let tenantId: string;
   const ids: Record<string, string> = {};
   let identitySecret: string;
+  let webhookSecret: string;
   const apiConfig = { itemsPath: "data", fields: { id: "id", title: "name", body: "text" } };
 
   const build = (env: Record<string, string>, log = createLogger("silent")) => {
@@ -111,6 +113,22 @@ describe.skipIf(!DB)("stored secrets saved under another SECRET_KEY (postgres)",
   const warnsFor = (id: string) => lines.filter((l) => SAVED.test(l.msg) && l.id === id).length;
   const userToken = (secret: string) =>
     new SignJWT({ sub: "user-1", exp: Math.floor(Date.now() / 1000) + 600 }).setProtectedHeader({ alg: "HS256" }).sign(new TextEncoder().encode(secret));
+  /** A new visitor's conversation on the widget; `ask` returns the answer of one run. */
+  const visitor = async (b: Built, anonymousId: string) => {
+    const session = (await b.call("POST", "/v1/sessions", { origin: true, body: { widgetId: ids.widget, anonymousId }, status: 201 })).body.token;
+    const conv = (await b.call("POST", "/v1/conversations", { origin: true, token: session, body: {}, status: 201 })).body.id;
+    return async (content: string) => {
+      const run = (await b.call("POST", `/v1/conversations/${conv}/runs`, { origin: true, token: session, body: { content }, status: 202 })).body.run.id;
+      const evs = await waitCompleted(run);
+      expect(evs.map((e) => e.type)).toContain("run.completed");
+      return evs.find((e) => e.type === "message.completed")!.data.message.content as string;
+    };
+  };
+  /** True when an action's GET request carries a valid ea-signature made with `secret`. */
+  const signedWith = (hit: Hit, secret: string) => {
+    const sig = /^t=(\d+),v1=([0-9a-f]{64})$/.exec(String(hit.headers["ea-signature"]));
+    return !!sig && createHmac("sha256", secret).update(`${sig[1]}.GET.${base}${hit.url}..`).digest("hex") === sig[2];
+  };
   const waitCompleted = async (runId: string) => {
     const deadline = Date.now() + 10_000;
     while (Date.now() < deadline) {
@@ -168,7 +186,9 @@ describe.skipIf(!DB)("stored secrets saved under another SECRET_KEY (postgres)",
     ids.widget = w.widget.id;
     identitySecret = w.identitySecret;
     ids.members = (await old.admin("POST", "/widgets", { assistantId: assistant.id, name: "Members area", allowedOrigins: [ORIGIN], access: "signed-in" }, 201)).widget.id;
-    ids.webhook = (await old.admin("POST", "/webhooks", { url: `${base}/hooks`, events: ["conversation.created"] }, 201)).webhook.id;
+    const hook = await old.admin("POST", "/webhooks", { url: `${base}/hooks`, events: ["conversation.created"] }, 201);
+    ids.webhook = hook.webhook.id;
+    webhookSecret = hook.secret;
     ids.mcp = (await old.admin("POST", "/mcp-servers", { name: "kb", title: "Our docs", url: `${base}/mcp`, headers: { Authorization: SHOP_TOKEN } }, 201)).id;
     ids.source = (await old.admin("POST", "/sources", { name: "Catalog", type: "api", url: `${base}/catalog`, config: { ...apiConfig, headers: { "X-Api-Key": "s3cret-value" } } }, 201)).id;
     await putSso(sql, old.s.secretsKey, tenantId, { enabled: true, issuer: `${base}/idp`, clientId: "console", clientSecret: "client-s3cret", allowedDomains: [], autoProvisionRole: null });
@@ -177,6 +197,7 @@ describe.skipIf(!DB)("stored secrets saved under another SECRET_KEY (postgres)",
     now = build({ SECRET_KEY: NEW }, captured);
     await now.s.bus.listen();
     both = build({ SECRET_KEY: NEW, SECRET_KEY_PREVIOUS: OLD });
+    await both.s.bus.listen();
   });
 
   afterAll(async () => {
@@ -195,9 +216,10 @@ describe.skipIf(!DB)("stored secrets saved under another SECRET_KEY (postgres)",
     expect(warned.map((l) => l.msg).every((m) => /SECRET_KEY/.test(m))).toBe(true);
     const text = JSON.stringify(lines);
     for (const value of [MODEL_KEY, SHOP_TOKEN, "s3cret-value", "client-s3cret", identitySecret]) expect(text).not.toContain(value);
-    // Named where the name is not itself sensitive (a webhook's address may hold a token).
+    // Named; a webhook by its description, else its host (its full address may hold a token).
     expect(warned.find((l) => l.secret === "model_connection")).toMatchObject({ level: 40, name: "Office GPU", tenantId });
-    expect(warned.find((l) => l.secret === "webhook")).not.toHaveProperty("name");
+    expect(warned.find((l) => l.secret === "webhook")).toMatchObject({ name: new URL(base).host });
+    expect(text).not.toContain(`${base}/hooks`);
     // The previous key reads them all.
     expect(await unreadableSecrets(sql, both.s.secretsKey)).toEqual([]);
     expect(await unreadableSecrets(sql, now.s.secretsKey, tenantId)).toHaveLength(8);
@@ -217,6 +239,22 @@ describe.skipIf(!DB)("stored secrets saved under another SECRET_KEY (postgres)",
     }
   });
 
+  it("with the old key as SECRET_KEY_PREVIOUS, everything goes out with its credentials", async () => {
+    hits.length = 0;
+    const ask = await visitor(both, "previous-key-abcdefghijklmnop");
+    expect(await ask("Where is my order?")).toBe('Done: {"status":"shipped"}');
+    const order = hits.find((h) => h.url === "/orders/A-1")!;
+    expect(order.headers.authorization).toBe(SHOP_TOKEN);
+    expect(signedWith(order, identitySecret)).toBe(true);
+    const job = { id: "job_0", tenant_id: tenantId, type: "deliver_webhook" as const, attempts: 0, payload: { webhookId: ids.webhook, eventId: "evt_0", event: "conversation.created", body: "{}" } };
+    await deliverWebhook({ sql, key: both.s.secretsKey, log: captured, allowPrivate: true }, job);
+    const hook = hits.find((h) => h.url === "/hooks")!;
+    expect(hook.headers["webhook-signature"]).toBe(signWebhook(webhookSecret, "evt_0", Number(hook.headers["webhook-timestamp"]), "{}"));
+    await both.admin("POST", `/mcp-servers/${ids.mcp}/test`, { tool: "search", arguments: {} }, 200);
+    expect(hits.find((h) => h.url === "/mcp")!.headers.authorization).toBe(SHOP_TOKEN);
+    expect(lines.filter((l) => SAVED.test(l.msg))).toHaveLength(8);
+  });
+
   it("raises one health alert per kind, critical where visitors are affected", async () => {
     const r = await now.admin("GET", "/capacity", undefined, 200);
     const alerts = r.alerts.filter((a: { code: string }) => a.code === "secret_unreadable");
@@ -227,7 +265,7 @@ describe.skipIf(!DB)("stored secrets saved under another SECRET_KEY (postgres)",
       action: ["critical", 1, "Order"],
       mcp_server: ["critical", 1, "Our docs"],
       source: ["warning", 1, "Catalog"],
-      webhook: ["warning", 1, `${base}/hooks`],
+      webhook: ["warning", 1, new URL(base).host],
       sso: ["warning", 1, `${base}/idp`],
     });
     expect((await both.admin("GET", "/capacity", undefined, 200)).alerts.some((a: { code: string }) => a.code === "secret_unreadable")).toBe(false);
@@ -275,21 +313,20 @@ describe.skipIf(!DB)("stored secrets saved under another SECRET_KEY (postgres)",
     expect(warnsFor(ids.widget!)).toBe(1);
   });
 
-  it("runs: an action with unreadable headers fails with a clear error, the others run unsigned", async () => {
-    const session = (await now.call("POST", "/v1/sessions", { origin: true, body: { widgetId: ids.widget, anonymousId: "restored-runs-abcdefghijklmnop" }, status: 201 })).body.token;
-    const conv = (await now.call("POST", "/v1/conversations", { origin: true, token: session, body: {}, status: 201 })).body.id;
-    const ask = async (content: string) => {
-      const run = (await now.call("POST", `/v1/conversations/${conv}/runs`, { origin: true, token: session, body: { content }, status: 202 })).body.run.id;
-      const evs = await waitCompleted(run);
-      expect(evs.map((e) => e.type)).toContain("run.completed");
-      return evs.find((e) => e.type === "message.completed")!.data.message.content as string;
-    };
+  it("runs: no action is called without the widget's signature or its own headers", async () => {
+    const ask = await visitor(now, "restored-runs-abcdefghijklmnop");
     hits.length = 0;
+    // The widget's identity secret signs every action: none goes out unsigned.
+    expect(await ask("Where is my order?")).toMatch(/^Done: ERR The widget's identity secret cannot be read .*rotate it/);
+    expect(await ask("What is in my cart?")).toMatch(/^Done: ERR The widget's identity secret cannot be read/);
+    expect(hits).toHaveLength(0);
+    expect(warnsFor(ids.widget!)).toBe(1);
+    // Rotated: actions with readable headers run, signed; the one with unreadable headers still is not called.
+    const rotated = await now.admin("POST", `/widgets/${ids.widget}/rotate-secret`, undefined, 200);
     expect(await ask("Where is my order?")).toMatch(/^Done: ERR The action's saved headers cannot be read .*enter them again/);
-    expect(hits.some((h) => h.url.startsWith("/orders/"))).toBe(false);
+    expect(hits).toHaveLength(0);
     expect(await ask("What is in my cart?")).toBe('Done: {"items":2}');
-    const cart = hits.find((h) => h.url === "/cart")!;
-    expect(cart.headers["ea-signature"]).toBeUndefined();
+    expect(signedWith(hits.find((h) => h.url === "/cart")!, rotated.identitySecret)).toBe(true);
     expect(warnsFor(ids.action!)).toBe(1);
   });
 
@@ -323,6 +360,8 @@ describe.skipIf(!DB)("stored secrets saved under another SECRET_KEY (postgres)",
     expect(await now.admin("POST", `/mcp-servers/${ids.mcp}/test`, { tool: "search", arguments: {} }, 200)).toMatchObject({ isError: true, code: "secret_unreadable" });
     expect(hits).toHaveLength(0);
     expect(warnsFor(ids.mcp!)).toBe(1);
+    // Readable again (the old key as SECRET_KEY_PREVIOUS): the stored "cannot be read" no longer shows.
+    expect((await both.admin("GET", "/mcp-servers", undefined, 200))[0]).toMatchObject({ headersUnreadable: false, lastError: null, lastErrorCode: null });
   });
 
   it("API sources: the preview is a 400 and a sync fails with a clear message", async () => {

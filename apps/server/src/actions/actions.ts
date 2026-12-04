@@ -112,7 +112,7 @@ export interface ActionOutcome {
   isError: boolean;
   output: string;
   durationMs: number;
-  /** Not called: its saved headers cannot be read. */
+  /** Not called: its saved headers, or the widget's identity secret that signs it, cannot be read. */
   code?: typeof SECRET_UNREADABLE;
 }
 
@@ -147,14 +147,22 @@ export function buildActionRequest(method: string, template: string, args: Recor
 export async function callAction(
   a: ActionRow,
   args: Record<string, unknown>,
-  o: { key: Buffer; signingSecret: string | null; caller: ActionCaller; allowPrivate: boolean; log?: { warn: (obj: object, msg: string) => void } },
+  o: {
+    key: Buffer;
+    signingSecret: string | null;
+    /** The widget's identity secret is stored but cannot be read: nothing is sent unsigned. */
+    signingUnreadable?: boolean;
+    caller: ActionCaller;
+    allowPrivate: boolean;
+    log?: { warn: (obj: object, msg: string) => void };
+  },
 ): Promise<ActionOutcome> {
   const started = Date.now();
+  // A secret saved under another SECRET_KEY (logged once where it was read): not called without it.
+  const notCalled = (output: string): ActionOutcome => ({ status: 0, isError: true, output, durationMs: 0, code: SECRET_UNREADABLE });
+  if (o.signingUnreadable) return notCalled("The widget's identity secret cannot be read (it was saved under another SECRET_KEY): an administrator must rotate it.");
   const sealed = a.headers ? readSecret(o.key, a.headers, { kind: "action", id: a.id, tenantId: a.tenant_id }, o.log) : null;
-  // Headers saved under another SECRET_KEY (logged once): not called without them.
-  if (a.headers && sealed === null) {
-    return { status: 0, isError: true, output: "The action's saved headers cannot be read (they were saved under another SECRET_KEY): an administrator must enter them again.", durationMs: 0, code: SECRET_UNREADABLE };
-  }
+  if (a.headers && sealed === null) return notCalled("The action's saved headers cannot be read (they were saved under another SECRET_KEY): an administrator must enter them again.");
   const { url, body } = buildActionRequest(a.method, a.url, args);
   const headers: Record<string, string> = sealed ? (JSON.parse(sealed) as Record<string, string>) : {};
   if (body !== undefined) headers["content-type"] = "application/json";
