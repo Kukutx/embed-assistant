@@ -14,7 +14,7 @@ sudo DOMAIN=assistant.example.com KEYS_FILE=./keys.env bash install.sh
 
 On Oracle Cloud, [`../oracle-cloud`](../oracle-cloud/) creates the VM, the network rules and runs this script for you from Cloud Shell.
 
-The script prints the console URL and the first admin key (also saved in `/opt/embed-assistant/first-run.txt`, readable by root only). Running it again keeps the existing settings, data and certificates.
+The script prints the console URL and the first admin key (also saved in `/opt/embed-assistant/first-run.txt`, readable by root only). Running it again keeps the existing settings, data and certificates. Then check the server from your own computer, the way visitors reach it, with the [deployment check](../../docs/operations.md#checking-a-deployment) (also after every upgrade).
 
 ## Operations
 

@@ -179,7 +179,7 @@ Dettagli per gli sviluppatori: [security](../../security.md#host-pages-and-conte
 
 ## Prove prima della pubblicazione
 
-Prova prima su un sito di prova o di collaudo il cui indirizzo sia tra i **Siti autorizzati**, poi sul sito pubblico.
+Prova prima su un sito di prova o di collaudo il cui indirizzo sia tra i **Siti autorizzati**, poi sul sito pubblico. Prima ancora, l'assistenza tecnica può verificare il server dal proprio computer con il [controllo dell'installazione](../../operations.md#checking-a-deployment) (in inglese): tra l'altro conferma che il sito è tra i **Siti autorizzati** e che le risposte arrivano al browser parola per parola.
 
 1. Il pulsante compare nelle pagine previste e solo lì.
 2. Una domanda riceve una risposta che appare parola per parola, con fonti numerate che aprono le pagine giuste.
