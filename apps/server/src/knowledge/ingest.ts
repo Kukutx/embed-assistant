@@ -269,6 +269,73 @@ export async function embedStaleChunks(deps: Pick<IngestDeps, "sql" | "log" | "e
   return done;
 }
 
+/**
+ * Embeds the source descriptions that have no vector for their current text from the current model:
+ * just written, or the model changed. Search compares them with questions (retrieve.ts). `only`
+ * limits it to one source (when it is saved). A failure is logged; the next backfill tries again. A
+ * source deleted meanwhile needs nothing, and a description the model gives no vector for does not
+ * keep the others waiting: each run reads on past it.
+ */
+export async function embedSourceDescriptions(
+  deps: Pick<IngestDeps, "sql" | "log" | "embeddings">,
+  only?: { tenantId: string; sourceId: string },
+  max = 2000,
+): Promise<number> {
+  const { sql, embeddings } = deps;
+  if (!embeddings) return 0;
+  const batch = 32;
+  let done = 0;
+  let after = "";
+  while (done < max) {
+    const rows = await sql<{ id: string; description: string }[]>`
+      SELECT s.id, s.description FROM knowledge_sources s LEFT JOIN source_description_embeddings e ON e.source_id = s.id
+      WHERE s.description IS NOT NULL ${only ? sql`AND s.tenant_id = ${only.tenantId} AND s.id = ${only.sourceId}` : sql``}
+        AND (e.source_id IS NULL OR e.description IS DISTINCT FROM s.description OR e.embedding_model IS DISTINCT FROM ${embeddings.model})
+        AND s.id > ${after}
+      ORDER BY s.id LIMIT ${Math.min(batch, max - done)}`;
+    if (!rows.length) break;
+    after = rows.at(-1)!.id;
+    let vectors: number[][];
+    try {
+      vectors = await embeddings.embed(rows.map((r) => r.description), AbortSignal.timeout(10_000));
+    } catch (err) {
+      deps.log.warn({ err, embedded: done }, "source descriptions not embedded; search compares their words meanwhile");
+      break;
+    }
+    for (let i = 0; i < rows.length; i++) {
+      const vec = vectors[i];
+      if (!vec?.length) continue;
+      // A vector the database would refuse (NaN, missing numbers) leaves out this description only.
+      if (!vec.every(Number.isFinite)) {
+        deps.log.warn({ sourceId: rows[i]!.id }, "source description not embedded: the model gave an invalid vector");
+        continue;
+      }
+      // Stored only while the source still has this text (it may have been changed or deleted meanwhile).
+      await sql`
+        INSERT INTO source_description_embeddings (source_id, description, embedding, embedding_model, embedding_dim)
+        SELECT id, description, ${`[${vec.join(",")}]`}::vector, ${embeddings.model}, ${vec.length}
+        FROM knowledge_sources WHERE id = ${rows[i]!.id} AND description = ${rows[i]!.description}
+        ON CONFLICT (source_id) DO UPDATE SET description = EXCLUDED.description, embedding = EXCLUDED.embedding,
+          embedding_model = EXCLUDED.embedding_model, embedding_dim = EXCLUDED.embedding_dim, updated_at = now()`.catch((err: { code?: string }) => {
+        // Deleted while its description was embedded (foreign key): nothing to do.
+        if (err.code !== "23503") throw err;
+      });
+    }
+    done += rows.length;
+    if (only || rows.length < batch) break;
+  }
+  return done;
+}
+
+/**
+ * The background backfill: vectors for source descriptions, then for chunks. A failure with the
+ * descriptions is logged and does not stop the chunks.
+ */
+export async function embedStale(deps: Pick<IngestDeps, "sql" | "log" | "embeddings">): Promise<number> {
+  await embedSourceDescriptions(deps).catch((err) => deps.log.warn({ err }, "source descriptions not embedded"));
+  return embedStaleChunks(deps);
+}
+
 /** A linked page that is gone (404, 410) or private (401, 403) is not part of the public site. */
 const SKIPPABLE_STATUS = new Set([401, 403, 404, 410]);
 

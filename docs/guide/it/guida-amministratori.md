@@ -222,6 +222,10 @@ L'elenco mostra **Fonte**, **Accesso** (i tag di accesso), **Stato** (**pronta**
 
 `public` = tutti; `users` = qualsiasi visitatore autenticato dal tuo sito; ogni altro tag = i visitatori autenticati il cui account appartiene a quel gruppo (i gruppi li stabilisce il gruppo web). La modifica dei tag di una fonte si applica subito a tutti i suoi documenti.
 
+### Descrizioni
+
+Quando un assistente ha più fonti, scrivi in **Descrizione** (in **Aggiungi una fonte** o **Modifica**) che cosa contiene ciascuna, in poche parole e nella lingua dei visitatori, ad esempio «Uffici comunali: orari di apertura, indirizzi, telefoni ed e-mail di ogni ufficio». La ricerca usa le descrizioni per capire a quale fonte si riferisce una domanda: così una domanda sugli orari trova gli uffici prima dei tanti servizi che nominano un ufficio. Contano quando almeno due fonti ne hanno una: descrivile tutte. Verifica l'effetto con **Prova la ricerca**.
+
 ### Fonti API
 
 Servono per gli elenchi che i vostri sistemi già pubblicano (notizie, eventi, servizi, orari). Solo **Proprietario** e **Amministratore** possono aggiungerle, modificarle o provarle, perché contengono le credenziali di un altro sistema; i redattori possono aggiornarle ed eliminarle. Di solito si configurano con l'assistenza tecnica e con la documentazione dell'API.

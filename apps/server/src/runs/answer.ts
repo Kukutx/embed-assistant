@@ -14,7 +14,7 @@ import type { ModelRegistry } from "../models/registry.js";
 import type { ChatTurn, SourcePassage, TextTurn, ToolCall, ToolResult } from "../models/types.js";
 import { auxAlias, contextualQuery, helperModels } from "./assist.js";
 import { AnswerWatch, checkQuestion, TermMatcher } from "./guardrails.js";
-import { answerTimeZone, buildSystemPrompt, buildUserTurn, extractCitations, sourcesBlock, withAnswerLanguage, type PromptClock } from "./prompt.js";
+import { answerTimeZone, buildSystemPrompt, buildUserTurn, extractCitations, sourcesBlock, withAnswerLanguage, withoutCitationMarks, type PromptClock } from "./prompt.js";
 import { HANDOFF_TOOL, handoffResult, handoffToolDef, SEARCH_TOOL, searchToolDef } from "./tools.js";
 import { placeholdersGiven, visitorText } from "./visitorText.js";
 import { listPlaybooks, openPlaybook, PLAYBOOK_TOOL, playbookToolDef } from "../playbooks/playbooks.js";
@@ -70,7 +70,7 @@ export function knowledgeSearch(sources: SourcePassage[], find: (q: string) => P
       const k = `${f.documentId}:${f.content.slice(0, 200)}`;
       if (seen.has(k) || sources.length + fresh.length >= max) continue;
       // Another page's copy of text the model already has (a listing repeating an article) adds nothing.
-      if ([...sources, ...fresh].some((x) => x.documentId !== f.documentId && coversPassage(x, f))) continue;
+      if (coversPassage([...sources, ...fresh].filter((x) => x.documentId !== f.documentId), f)) continue;
       seen.add(k);
       fresh.push({ ...f, index: sources.length + fresh.length + 1 });
     }
@@ -89,7 +89,8 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
   const g = guardrailsOf(a);
   const terms = new TermMatcher(g.blockedTerms);
   // Models see the visitor's text masked when the assistant masks personal data.
-  const visitor = visitorText(a, p.question, p.history ?? []);
+  // Earlier answers lose their citation markers: the numbers belonged to their own search.
+  const visitor = visitorText(a, p.question, (p.history ?? []).map((t) => (t.role === "assistant" ? { ...t, content: withoutCitationMarks(t.content) } : t)));
   const { question, history } = visitor;
   const aux = auxAlias(deps.models, a.model_alias);
   const helpers = helperModels(deps.models, a.model_alias, aux);
