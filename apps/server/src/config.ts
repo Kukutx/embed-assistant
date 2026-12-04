@@ -142,6 +142,8 @@ const EnvSchema = z.object({
   RUN_REAPER_INTERVAL_MS: z.coerce.number().int().min(500).max(600_000).default(5_000),
   /** Vector search: drop passages less similar than this (cosine, 0-1; 0 = off). */
   RETRIEVAL_MIN_SIMILARITY: z.coerce.number().min(0).max(1).default(0),
+  /** Answers that only quote passages: how well a passage must fit the question to be quoted (0-1; 0 = off). Per assistant in its answer style. */
+  QUOTES_MIN_RELEVANCE: z.coerce.number().min(0).max(1).default(0.5),
   /** Vector search: HNSW candidate list size (pgvector hnsw.ef_search). */
   RETRIEVAL_HNSW_EF_SEARCH: z.coerce.number().int().min(10).max(1_000).default(100),
   /** Vector search: keep scanning the index until enough rows pass the filters (pgvector 0.8+). */
@@ -158,6 +160,17 @@ const EnvSchema = z.object({
   CONSOLE_SESSION_HOURS: z.coerce.number().int().min(1).max(24 * 30).default(12),
   /** Allow ingestion from private/loopback addresses (development only). */
   INGEST_ALLOW_PRIVATE_NETWORKS: bool.default(false),
+  /**
+   * User-Agent of the requests that read knowledge sources (pages, sitemaps, robots.txt, APIs), so site
+   * admins see who reads them, e.g. "ComuneDiEsempio-assistente/1.0 (+https://www.example.it/assistente)".
+   * Unset: the built-in one. Its first word also selects the robots.txt group, besides "embed-assistant".
+   */
+  FETCH_USER_AGENT: z
+    .string()
+    .trim()
+    .max(256)
+    .regex(/^[\x21-\x7e][\x20-\x7e]*$/, "printable ASCII characters only, e.g. MyCity-assistant/1.0 (+https://www.example.org/assistant)")
+    .optional(),
   /** Allow actions, webhooks and MCP servers on private/loopback addresses (self-hosted intranets). */
   OUTBOUND_ALLOW_PRIVATE_NETWORKS: bool.default(false),
   /** Default retention for conversations in days (0 = keep forever); tenants can override it. */
@@ -192,17 +205,37 @@ const setVars = (env: NodeJS.ProcessEnv) => Object.fromEntries(Object.entries(en
 
 const warningsOf = new WeakMap<Config, string[]>();
 
-/** Parse and check the configuration; clear mistakes throw, suspicious settings become configWarnings(). */
+/** Settings that cannot work, one problem per entry ("PORT: ..."). */
+export class ConfigError extends Error {
+  constructor(readonly problems: string[]) {
+    super(`Invalid configuration:\n${problems.map((p) => `  ${p}`).join("\n")}`);
+  }
+}
+
+/** Parse and check the configuration; clear mistakes throw ConfigError, suspicious settings become configWarnings(). */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const parsed = EnvSchema.safeParse(setVars(env));
-  if (!parsed.success) {
-    const issues = parsed.error.issues.map((i) => `  ${i.path.join(".")}: ${i.message}`).join("\n");
-    throw new Error(`Invalid configuration:\n${issues}`);
-  }
+  if (!parsed.success) throw new ConfigError(parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`));
   const { errors, warnings } = checkConfig(parsed.data, env);
-  if (errors.length) throw new Error(`Invalid configuration:\n${errors.map((e) => `  ${e}`).join("\n")}`);
+  if (errors.length) throw new ConfigError(errors);
   warningsOf.set(parsed.data, warnings);
   return parsed.data;
+}
+
+/** For entry points: prints a ConfigError as one line per problem and exits with status 1; any other error is thrown on. */
+export function exitOnConfigProblem(err: unknown): never {
+  if (!(err instanceof ConfigError)) throw err;
+  process.stderr.write(err.problems.map((p) => `Invalid configuration: ${p}\n`).join(""));
+  process.exit(1);
+}
+
+/** loadConfig() for entry points: a configuration that cannot work stops the process without a stack trace. */
+export function loadConfigOrExit(env: NodeJS.ProcessEnv = process.env): Config {
+  try {
+    return loadConfig(env);
+  } catch (err) {
+    exitOnConfigProblem(err);
+  }
 }
 
 /** Warnings found when the configuration was loaded, to log at startup. */

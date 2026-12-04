@@ -166,6 +166,7 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
       messages: transcript,
       question,
       sources,
+      quotesFloor: styleOf(a).quotesMinRelevance ?? deps.models.quotesMinRelevance,
       maxOutputTokens: p.maxOutputTokens ?? 2048,
       signal,
       language,

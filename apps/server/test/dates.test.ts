@@ -126,7 +126,7 @@ describe("dates the model can reason with", () => {
   });
 
   it("validates the assistant time zone and the widget look", () => {
-    expect(AnswerStyle.parse({})).toEqual({ tone: "neutral", length: "medium", timeZone: null });
+    expect(AnswerStyle.parse({})).toEqual({ tone: "neutral", length: "medium", timeZone: null, quotesMinRelevance: null });
     expect(AnswerStyle.safeParse({ timeZone: "Mars/Olympus" }).success).toBe(false);
     // UTC offsets are refused everywhere: the database reads "+02:00" with the opposite sign of JavaScript.
     for (const tz of ["+02:00", "-0500", "+05", " +01:00"]) {
@@ -136,7 +136,7 @@ describe("dates the model can reason with", () => {
     for (const tz of ["UTC", "Europe/Rome", "America/New_York", "Etc/GMT+2"]) expect(validTimeZone(tz), tz).toBe(true);
     expect(AnswerStyle.safeParse({ timeZone: "+02:00" }).error?.issues[0]?.message).toMatch(/IANA time zone such as Europe\/Rome, or UTC/);
     // An offset saved by an older release drops only the time zone, not the rest of the style.
-    expect(styleOf({ style: { tone: "formal", length: "short", timeZone: "+02:00" } })).toEqual({ tone: "formal", length: "short", timeZone: null });
+    expect(styleOf({ style: { tone: "formal", length: "short", timeZone: "+02:00" } })).toEqual({ tone: "formal", length: "short", timeZone: null, quotesMinRelevance: null });
     const w = WidgetInput.parse({ assistantId: "ast_1", name: "W" });
     expect(w.theme).toMatchObject({ icon: "chat", iconUrl: null, launcherLabel: null });
     expect(WidgetInput.safeParse({ assistantId: "ast_1", name: "W", theme: { iconUrl: "javascript:alert(1)" } }).success).toBe(false);

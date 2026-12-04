@@ -39,9 +39,16 @@ export const AnswerStyle = z.object({
     .refine((tz) => isTimeZone(tz), because(TIME_ZONE_HINT, "time_zone"))
     .nullable()
     .default(null),
+  /**
+   * Answers that only quote passages (no language model): how well a passage must fit the question to be
+   * quoted, 0 to 1 (the share of the question's words found in it that its title or heading also has);
+   * below it for every passage, the answer says nothing was found. 0 = quote the best matches whatever
+   * they are; null = the server's QUOTES_MIN_RELEVANCE.
+   */
+  quotesMinRelevance: z.number().min(0).max(1).nullable().default(null),
 });
 export type AnswerStyle = z.infer<typeof AnswerStyle>;
-export const DEFAULT_STYLE: AnswerStyle = { tone: "neutral", length: "medium", timeZone: null };
+export const DEFAULT_STYLE: AnswerStyle = { tone: "neutral", length: "medium", timeZone: null, quotesMinRelevance: null };
 
 /**
  * True for a time zone name the runtime knows (IANA, e.g. Europe/Rome, or UTC). UTC offsets such as
@@ -1863,7 +1870,7 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
  * Actions only owners may take, named like audit actions. A refusal is `403 forbidden` with
  * `details: { role, reason: "owner_only", action }`.
  */
-export const OwnerAction = z.enum(["settings.retention", "assistants.delete", "widgets.delete", "keys.admin", "sso.issuer"]);
+export const OwnerAction = z.enum(["settings.retention", "assistants.delete", "widgets.delete", "keys.admin", "sso.issuer", "sso.disable"]);
 export type OwnerAction = z.infer<typeof OwnerAction>;
 
 const Email = z.string().trim().toLowerCase().pipe(z.email().max(320));
@@ -1925,6 +1932,7 @@ export const SsoConfig = z.object({
 });
 export type SsoConfig = z.infer<typeof SsoConfig>;
 export const SsoConfigInput = z.object({
+  /** Only owners switch it off (true to false): people who sign in only through it would be locked out. */
   enabled: z.boolean().default(true),
   /** Only owners change it (another role may send the saved one unchanged): who controls it can sign in as any invited person. */
   issuer: HttpUrl,

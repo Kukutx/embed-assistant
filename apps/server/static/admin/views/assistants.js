@@ -120,6 +120,7 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
     tone: h("select", {}, [["neutral", tx("Neutral")], ["friendly", tx("Friendly")], ["formal", tx("Formal")]].map(([v, t]) => h("option", { value: v, text: t }))),
     length: h("select", {}, [["short", tx("Short")], ["medium", tx("Medium")], ["detailed", tx("Detailed")]].map(([v, t]) => h("option", { value: v, text: t }))),
     timeZone: h("input", { value: a?.style?.timeZone ?? "", maxlength: 64, placeholder: tx("visitor's time zone"), list: "ea-timezones" }),
+    quotesMinRelevance: h("select", {}, quotesFloorOptions(a?.style?.quotesMinRelevance ?? null)),
   };
   f.tone.value = a?.style?.tone ?? "neutral";
   f.length.value = a?.style?.length ?? "medium";
@@ -130,7 +131,7 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
     name: "name", instructions: "instructions", modelAlias: "modelAlias", greeting: "greeting", suggestions: "suggestions", placeholder: "placeholder", disclaimer: "disclaimer",
     handoffMessage: "handoff.message", handoffUrl: "handoff.url", handoffLabel: "handoff.label", handoffAgentName: "handoff.agentName",
     blockedTerms: "guardrails.blockedTerms", blockedTopics: "guardrails.blockedTopics", refusalMessage: "guardrails.refusalMessage",
-    tone: "style.tone", length: "style.length", timeZone: "style.timeZone", changeNote: "changeNote",
+    tone: "style.tone", length: "style.length", timeZone: "style.timeZone", quotesMinRelevance: "style.quotesMinRelevance", changeNote: "changeNote",
   };
   for (const [k, path] of Object.entries(PATHS)) f[k].name = path;
   // New assistants can start from a template for a common use; it only fills the fields below.
@@ -239,7 +240,7 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
     redactPii: f.redactPii.checked,
     memory: f.memory.checked,
     playbookIds: playbookChecks.map((l) => l.querySelector("input")).filter((c) => c.checked).map((c) => c.value),
-    style: { tone: f.tone.value, length: f.length.value, timeZone: f.timeZone.value.trim() || null },
+    style: { tone: f.tone.value, length: f.length.value, timeZone: f.timeZone.value.trim() || null, quotesMinRelevance: f.quotesMinRelevance.value === "" ? null : Number(f.quotesMinRelevance.value) },
     handoff: {
       enabled: f.handoffEnabled.checked,
       message: visitorText("handoff", f.handoffMessage, a?.handoff?.message),
@@ -292,6 +293,7 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
     h("div", { class: "two" }, field(tx("Input placeholder"), f.placeholder), field(tx("Disclaimer"), f.disclaimer)),
     h("fieldset", { class: "box" }, h("legend", { text: tx("Knowledge sources") }), sourceChecks.length ? sourceChecks : h("span", { class: "muted", text: tx("No sources yet.") })),
     h("label", { class: "check" }, f.groundedOnly, tx("Answer only from knowledge sources (recommended for support)")),
+    field(tx("Answers without an AI model"), f.quotesMinRelevance, tx("Without a model the assistant answers by quoting passages. It quotes a passage only when the question's words found in it also appear in its title or heading (Strict: all of them; Balanced: at least half; Lenient: a quarter); otherwise it says nothing was found.")),
     h("fieldset", { class: "box" }, h("legend", { text: tx("Playbooks") }), playbookChecks.length ? playbookChecks : h("span", { class: "muted", text: tx("No playbooks yet. Write them under Playbooks.") })),
     h("div", { class: "two" }, field(tx("Tone"), f.tone), field(tx("Answer length"), f.length)),
     field(tx("Time zone"), f.timeZone, tx("Where \"today\" is for the assistant, e.g. Europe/Rome. Empty: the visitor's own time zone.")),
@@ -618,8 +620,29 @@ const CONFIG_PARTS = () => ({
     tone: [tx("Tone"), (v) => TONES()[v] ?? shownValue(v)],
     length: [tx("Answer length"), (v) => LENGTHS()[v] ?? shownValue(v)],
     timeZone: [tx("Time zone"), (v) => (v ? String(v) : tx("visitor's time zone"))],
+    quotesMinRelevance: [tx("Answers without an AI model"), (v) => quotesFloorText(v ?? null)],
   },
 });
+
+/** Floors offered for answers that only quote passages (style.quotesMinRelevance); null = the server's setting. */
+const QUOTES_FLOORS = () => [
+  [null, tx("Server setting (normally Balanced)")],
+  [0, tx("Off: quote the closest passages, even unrelated ones")],
+  [0.25, tx("Lenient")],
+  [0.5, tx("Balanced")],
+  [1, tx("Strict")],
+];
+
+/** The floor as the console names it; another value set through the API shows as a number. */
+function quotesFloorText(v) {
+  return QUOTES_FLOORS().find(([x]) => x === v)?.[1] ?? tx("Custom: {0}", fmtNumber(v));
+}
+
+function quotesFloorOptions(current) {
+  const known = QUOTES_FLOORS().some(([x]) => x === current);
+  const list = known ? QUOTES_FLOORS() : [...QUOTES_FLOORS(), [current, quotesFloorText(current)]];
+  return list.map(([v, text]) => h("option", { value: v === null ? "" : String(v), text, selected: v === current }));
+}
 
 /** A config value as readable text: ids become names, lists one per line. */
 function configText(key, value, refs) {

@@ -16,6 +16,7 @@ import { RunEventBus } from "./runs/events.js";
 import { RunExecutor } from "./runs/executor.js";
 import { noteFailover, noteHelperUsage } from "./runs/timings.js";
 import { maskSecrets } from "./lib/secrets.js";
+import { setFetchUserAgent } from "./knowledge/safeFetch.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -32,6 +33,7 @@ export function createServices(cfg: Config, overrides: { sql?: Sql; log?: Logger
   const log = overrides.log ?? createLogger(cfg.LOG_LEVEL);
   const sql = overrides.sql ?? createSql(cfg.DATABASE_URL, cfg.DATABASE_POOL_MAX);
   for (const w of configWarnings(cfg)) log.warn(w);
+  setFetchUserAgent(cfg.FETCH_USER_AGENT);
   const models =
     overrides.models ??
     new ModelRegistry(loadModelsFile(cfg), {
@@ -51,6 +53,7 @@ export function createServices(cfg: Config, overrides: { sql?: Sql; log?: Logger
       },
       circuit: { failures: cfg.MODEL_CIRCUIT_FAILURES, cooldownMs: cfg.MODEL_CIRCUIT_COOLDOWN_MS },
       minSimilarity: cfg.RETRIEVAL_MIN_SIMILARITY,
+      quotesMinRelevance: cfg.QUOTES_MIN_RELEVANCE,
       vectorSearch: { efSearch: cfg.RETRIEVAL_HNSW_EF_SEARCH, iterativeScan: cfg.RETRIEVAL_HNSW_ITERATIVE_SCAN },
       helperTimeouts: {
         guardrailMs: cfg.GUARDRAIL_TIMEOUT_MS,

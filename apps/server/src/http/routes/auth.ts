@@ -260,26 +260,29 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
       method: "put", path: "/v1/admin/sso", tag: A, summary: "Configure single sign-on (OpenID Connect)",
       description:
         "The issuer's discovery document is checked before saving. Register `redirectUri` with your identity provider. " +
-        "Only owners change the issuer (whoever controls it can sign in as any invited person); another role may send the saved one unchanged.",
+        "Only owners change the issuer (whoever controls it can sign in as any invited person); another role may send the saved one unchanged. " +
+        "Only owners switch it off (`enabled` from true to false: people who sign in only through it would be locked out); another role may send it unchanged or switch it on.",
       auth: "admin", body: SsoConfigInput, response: { status: 200, schema: SsoConfig },
     },
     async (c, { body }) => {
       const tenantId = c.get("tenantId");
       const issuer = body.issuer.replace(/\/+$/, "");
       // Checked before the provider is called, and again under the lock when saving.
-      const issuerChange = async (tx: Parameters<typeof getSso>[0]) => {
-        if ((await getSso(tx, tenantId))?.issuer !== issuer) requireOwner(c.get("actor").role, "sso.issuer");
+      const ownerChanges = async (tx: Parameters<typeof getSso>[0]) => {
+        const saved = await getSso(tx, tenantId);
+        if (saved?.issuer !== issuer) requireOwner(c.get("actor").role, "sso.issuer");
+        if (saved?.enabled && !body.enabled) requireOwner(c.get("actor").role, "sso.disable");
       };
-      await issuerChange(sql);
+      await ownerChanges(sql);
       try {
         await discover(body.issuer, allowPrivate, true);
       } catch (err) {
         throw badRequest(`cannot use this issuer: ${err instanceof OidcError ? err.message : (err as Error).message}`);
       }
       const row = await sql.begin(async (tx) => {
-        // The tenant row serializes saves, so an issuer an owner set meanwhile is not written back.
+        // The tenant row serializes saves, so an issuer an owner set (or single sign-on switched on) meanwhile is not undone.
         await tx`SELECT 1 FROM tenants WHERE id = ${tenantId} FOR UPDATE`;
-        await issuerChange(tx);
+        await ownerChanges(tx);
         return putSso(tx, s.secretsKey, tenantId, { ...body, issuer });
       });
       return c.json(toSsoConfig(row, cfg.PUBLIC_BASE_URL, s.secretsKey));

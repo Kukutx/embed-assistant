@@ -421,6 +421,27 @@ describe.skipIf(!DB)("owner-only actions and the viewer role (postgres)", () => 
 
   // Last: removing single sign-on ends every console session.
   describe("single sign-on provider", () => {
+    it("lets only owners switch single sign-on off", async () => {
+      await sql`INSERT INTO sso_configs (tenant_id, enabled, issuer, client_id) VALUES (${tenantId}, true, 'https://login.example.com', 'console')`;
+      const save = (role: string, enabled: boolean) => as(role)("PUT", "/sso", { enabled, issuer: "https://login.example.com", clientId: "console" });
+      try {
+        // People who sign in only through it would be locked out.
+        const refused = await save("admin", false);
+        expect(refused.status).toBe(403);
+        expect(refused.body.error.details).toEqual({ role: "admin", reason: "owner_only", action: "sso.disable" });
+        // Unchanged, or by an owner: past the check (the test provider cannot be reached, hence 400).
+        expect((await save("admin", true)).status).toBe(400);
+        expect((await save("owner", false)).status).toBe(400);
+        // Already off: an admin may send it unchanged or switch it on.
+        await sql`UPDATE sso_configs SET enabled = false WHERE tenant_id = ${tenantId}`;
+        expect((await save("admin", false)).status).toBe(400);
+        expect((await save("admin", true)).status).toBe(400);
+        expect((await sql<{ enabled: boolean }[]>`SELECT enabled FROM sso_configs WHERE tenant_id = ${tenantId}`)[0]?.enabled).toBe(false);
+      } finally {
+        await sql`DELETE FROM sso_configs WHERE tenant_id = ${tenantId}`;
+      }
+    });
+
     it("lets only owners change or remove the single sign-on provider", async () => {
       const issuer = async () => (await sql<{ issuer: string }[]>`SELECT issuer FROM sso_configs WHERE tenant_id = ${tenantId}`)[0]?.issuer ?? null;
       await sql`INSERT INTO sso_configs (tenant_id, enabled, issuer, client_id) VALUES (${tenantId}, true, 'https://login.example.com', 'console')`;

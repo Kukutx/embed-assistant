@@ -1517,5 +1517,15 @@
 "answers rated not helpful": "条回答被评为没帮助",
 "Only an Owner can change or remove the single sign-on provider.": "只有所有者才能更改或移除单点登录提供方。",
 "Only an Owner can change the provider: whoever controls it can sign in as any invited person.": "只有所有者才能更改提供方：控制提供方的人可以冒用任何受邀成员的身份登录。",
-"Only an Owner can set up single sign-on.": "只有所有者才能设置单点登录。"
+"Only an Owner can set up single sign-on.": "只有所有者才能设置单点登录。",
+"Only an Owner can switch single sign-on off: people who sign in only through it would be locked out.": "只有所有者才能关闭单点登录：仅通过单点登录登录的人员将无法再登录。",
+"Only an Owner can switch single sign-on off.": "只有所有者才能关闭单点登录。",
+"Answers without an AI model": "无 AI 模型时的回答",
+"Without a model the assistant answers by quoting passages. It quotes a passage only when the question's words found in it also appear in its title or heading (Strict: all of them; Balanced: at least half; Lenient: a quarter); otherwise it says nothing was found.": "没有模型时，助手通过引用知识来源中的段落来回答。只有当段落中出现的问题词语也出现在其标题或小标题中时才会引用该段落（严格：全部；均衡：至少一半；宽松：四分之一）；否则回复未找到相关内容。",
+"Server setting (normally Balanced)": "服务器设置（通常为均衡）",
+"Off: quote the closest passages, even unrelated ones": "关闭：引用最接近的段落，即使不相关",
+"Lenient": "宽松",
+"Balanced": "均衡",
+"Strict": "严格",
+"Custom: {0}": "自定义：{0}"
 }

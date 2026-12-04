@@ -691,6 +691,7 @@ export class RunExecutor {
           messages: transcript,
           question: visitor.question,
           sources,
+          quotesFloor: styleOf(a).quotesMinRelevance ?? models.quotesMinRelevance,
           maxOutputTokens: 4096,
           signal,
           language,
@@ -753,6 +754,11 @@ export class RunExecutor {
       // Stored with the answer: it only quotes the sources, and why.
       const why = quotedHandoff ? "none" : extractiveReason(job, models, deploymentId);
       const mode = why === "none" ? null : why === "budget" ? "quotes_budget" : "quotes_fallback";
+      // Quotes that found no passage fitting the question: counted as unanswered, like a search that found nothing.
+      if (mode && !citations.length && sources.length) {
+        sources.length = 0;
+        await sql`UPDATE runs SET source_count = 0 WHERE id = ${job.runId}`;
+      }
       const finished = await finishMessage(sql, job.tenantId, assistantMsg.id, text, citations, "complete", mode);
       // From here the conversation takes new questions (see the run_active check); this run only adds suggestions.
       answered = true;

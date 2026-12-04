@@ -3,6 +3,7 @@ import type { Sql } from "../db/pool.js";
 import type { Reranker } from "../models/rerank.js";
 import type { EmbeddingModel, SourcePassage } from "../models/types.js";
 import { indexedText, questionLines } from "./answerText.js";
+import { passageMatch } from "./relevance.js";
 import { noteKeywordOnlySearch } from "./searchHealth.js";
 import { queryTokens, searchTokens, termMatches, toTsQuery } from "./tokenize.js";
 
@@ -432,6 +433,8 @@ export async function retrieve(
     const seen = new Set(picked.map((x) => x.c.id));
     for (const c of ranked) if (!seen.has(c.id) && picked.length < limit) consider(c);
   }
+  // Vector hits count as close to the question only above a similarity floor.
+  const similar = new Set(minSimilarity > 0 ? vector.map((c) => c.id) : []);
   return picked.map(({ c }, i) => ({
     index: i + 1,
     documentId: c.document_id,
@@ -442,6 +445,7 @@ export async function retrieve(
     published: c.published_at,
     modified: c.modified_at,
     ...(c.verified ? { verified: true } : {}),
+    match: passageMatch(p.query, c, similar.has(c.id)),
   }));
 }
 

@@ -1,3 +1,4 @@
+import type { PassageMatch } from "../knowledge/relevance.js";
 import { maskSecrets } from "../lib/secrets.js";
 
 /** Plain text turn (stored conversation history). */
@@ -56,6 +57,8 @@ export interface SourcePassage {
   modified?: string | null | undefined;
   /** A verified answer the team wrote (from an `answers` source). */
   verified?: boolean | undefined;
+  /** How the passage fits the question, from retrieval: answers that only quote passages skip weak fits. */
+  match?: PassageMatch | undefined;
 }
 
 export interface ChatRequest {
@@ -72,6 +75,8 @@ export interface ChatRequest {
   tools?: ToolDef[];
   /** Language of the answer (en, it, zh...), for text a provider writes itself (extractive). */
   language?: string;
+  /** Answers that only quote passages (extractive) quote none whose fit is below this (0 to 1; 0 = off). */
+  quotesFloor?: number;
 }
 
 export type ChatChunk =

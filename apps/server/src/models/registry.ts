@@ -352,6 +352,8 @@ export interface RegistryOptions {
   helperTimeouts?: Partial<HelperTimeouts>;
   /** Retrieval: vector hits less similar than this are dropped (0 = off). */
   minSimilarity?: number;
+  /** Answers that only quote passages: the default fit a passage needs to be quoted (0 = off; assistants may set their own). */
+  quotesMinRelevance?: number;
   /** Retrieval: HNSW search settings (defaults in knowledge/retrieve.ts). */
   vectorSearch?: VectorSearchOptions;
 }
@@ -401,6 +403,7 @@ export class ModelRegistry {
   readonly reranker: Reranker | null;
   readonly helperTimeouts: HelperTimeouts;
   readonly minSimilarity: number;
+  readonly quotesMinRelevance: number;
   readonly vectorSearch: VectorSearchOptions | undefined;
 
   constructor(
@@ -410,6 +413,7 @@ export class ModelRegistry {
     this.root = this;
     this.helperTimeouts = { ...DEFAULT_HELPER_TIMEOUTS, ...opts.helperTimeouts };
     this.minSimilarity = opts.minSimilarity ?? 0;
+    this.quotesMinRelevance = opts.quotesMinRelevance ?? 0;
     this.vectorSearch = opts.vectorSearch;
     for (const d of file.deployments) {
       if (this.deployments.has(d.id)) throw new Error(`duplicate deployment id ${d.id}`);

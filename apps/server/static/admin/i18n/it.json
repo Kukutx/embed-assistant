@@ -1517,5 +1517,15 @@
 "answers rated not helpful": "risposte valutate non utili",
 "Only an Owner can change or remove the single sign-on provider.": "Solo un proprietario può cambiare o rimuovere il provider del single sign-on.",
 "Only an Owner can change the provider: whoever controls it can sign in as any invited person.": "Solo un proprietario può cambiare il provider: chi lo controlla può accedere come qualsiasi persona invitata.",
-"Only an Owner can set up single sign-on.": "Solo un proprietario può configurare il single sign-on."
+"Only an Owner can set up single sign-on.": "Solo un proprietario può configurare il single sign-on.",
+"Only an Owner can switch single sign-on off: people who sign in only through it would be locked out.": "Solo un proprietario può disattivare il single sign-on: chi accede solo tramite il single sign-on non potrebbe più entrare.",
+"Only an Owner can switch single sign-on off.": "Solo un proprietario può disattivare il single sign-on.",
+"Answers without an AI model": "Risposte senza modello di IA",
+"Without a model the assistant answers by quoting passages. It quotes a passage only when the question's words found in it also appear in its title or heading (Strict: all of them; Balanced: at least half; Lenient: a quarter); otherwise it says nothing was found.": "Senza un modello l'assistente risponde citando estratti delle fonti. Cita un estratto solo se le parole della domanda presenti nell'estratto compaiono anche nel suo titolo o nella sua intestazione (Rigoroso: tutte; Equilibrato: almeno la metà; Permissivo: un quarto); altrimenti risponde di non aver trovato nulla.",
+"Server setting (normally Balanced)": "Impostazione del server (di norma Equilibrato)",
+"Off: quote the closest passages, even unrelated ones": "Disattivato: cita gli estratti più vicini, anche se non pertinenti",
+"Lenient": "Permissivo",
+"Balanced": "Equilibrato",
+"Strict": "Rigoroso",
+"Custom: {0}": "Personalizzato: {0}"
 }

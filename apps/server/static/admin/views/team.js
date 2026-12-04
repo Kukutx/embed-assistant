@@ -128,7 +128,9 @@ function ssoCard(sso) {
   const unreadable = sso.clientSecretUnreadable ? h("span", { class: "bad", text: tx("Client secret not readable: enter it again.") }) : null;
   const domains = h("input", { name: "allowedDomains", value: sso.allowedDomains.join(", "), placeholder: tx("company.com, subsidiary.com") });
   const auto = h("select", { name: "autoProvisionRole" }, h("option", { value: "", text: tx("Off: invited people only") }), ROLES.filter(([r]) => r !== "owner").map(([r, label]) => h("option", { value: r, text: tx("On, as {0}", label), selected: sso.autoProvisionRole === r })));
-  const enabled = h("input", { type: "checkbox", checked: sso.updatedAt ? sso.enabled : true });
+  // Switching it off locks out people who sign in only through it: only an Owner does that.
+  const lockedOn = !owner && !!sso.updatedAt && sso.enabled;
+  const enabled = h("input", { type: "checkbox", checked: sso.updatedAt ? sso.enabled : true, disabled: lockedOn });
   const msg = h("div");
   const form = h(
     "form",
@@ -158,6 +160,7 @@ function ssoCard(sso) {
     field(tx("Allowed e-mail domains"), domains, tx("Comma separated. Empty allows any domain for invited people.")),
     field(tx("Create accounts on first sign-in"), auto, tx("Off is safest: only people you invite can sign in.")),
     h("label", { class: "check" }, enabled, tx("Single sign-on enabled")),
+    lockedOn ? h("p", { class: "muted small", text: tx("Only an Owner can switch single sign-on off: people who sign in only through it would be locked out.") }) : null,
     msg,
     h(
       "div",
