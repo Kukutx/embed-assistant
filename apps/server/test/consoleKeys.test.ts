@@ -1,7 +1,7 @@
 /**
- * Console: API keys with full admin access are managed by owners only (the server refuses others with
- * 403 owner_only), and error reasons added in 1.0.42 read as plain sentences. The console modules run
- * on a small stand-in for the browser's DOM, in English.
+ * Console: API keys with full admin access and the other owner-only actions are left to owners (the
+ * server refuses others with 403 owner_only), and error reasons added in 1.0.42 read as plain sentences.
+ * The console modules run on a small stand-in for the browser's DOM, in English.
  */
 import { beforeAll, describe, expect, it } from "vitest";
 
@@ -182,6 +182,36 @@ describe("console: keys with full admin access", () => {
     expect(ui.errorText(err)).toBe("Only an Owner can manage keys with full admin access.");
     // Other refusals still name the role.
     expect(ui.errorText(new ui.ApiError(403, { error: { code: "forbidden", message: "no", details: { role: "agent" } } }))).toBe("Your role (Agent) does not allow this. Ask an administrator.");
+  });
+});
+
+describe("console: owner-only actions", () => {
+  /** The retention field of the settings page and the line under it, for someone with this role. */
+  async function retentionField(as: string) {
+    role = as;
+    signedInWith = { type: "user", id: "usr_1" };
+    await ui.signedIn();
+    const main = new El("main");
+    await ui.settings(main);
+    const label = main.all("label").find((l) => l.all("input").some((i) => i.attrs.name === "retentionDays"))!;
+    return { readOnly: "readonly" in label.all("input")[0]!.attrs, hint: label.all("span")[0]!.textContent };
+  }
+
+  it("shows the retention period read-only to an Admin, with the reason", async () => {
+    expect(await retentionField("admin")).toEqual({ readOnly: true, hint: "Only an Owner can change how long conversations are kept." });
+    const owner = await retentionField("owner");
+    expect(owner.readOnly).toBe(false);
+    expect(owner.hint).toContain("90–180 days is recommended.");
+  });
+
+  it("names the refused action in plain words", () => {
+    const refused = (action?: string) => ui.errorText(new ui.ApiError(403, { error: { code: "forbidden", message: "only owners…", details: { role: "admin", reason: "owner_only", ...(action ? { action } : {}) } } }));
+    expect(refused("settings.retention")).toBe("Only an Owner can change how long conversations are kept.");
+    expect(refused("assistants.delete")).toBe("Only an Owner can delete an assistant.");
+    expect(refused("widgets.delete")).toBe("Only an Owner can delete a widget.");
+    expect(refused("keys.admin")).toBe("Only an Owner can manage keys with full admin access.");
+    expect(refused("something.new")).toBe("Only an Owner can do this.");
+    expect(ui.errorText(new ui.ApiError(403, { error: { code: "forbidden", message: "no", details: { role: "viewer", permission: "conversations:read" } } }))).toBe("Your role (Viewer) does not allow this. Ask an administrator.");
   });
 });
 

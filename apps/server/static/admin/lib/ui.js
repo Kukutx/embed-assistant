@@ -156,7 +156,7 @@ export async function api(method, path, body) {
 }
 
 // ------------------------------------------------------------------ errors
-export const roleName = (role) => ({ owner: tx("Owner"), admin: tx("Admin"), editor: tx("Editor"), analyst: tx("Analyst"), agent: tx("Agent") })[role] ?? role;
+export const roleName = (role) => ({ owner: tx("Owner"), admin: tx("Admin"), editor: tx("Editor"), analyst: tx("Analyst"), agent: tx("Agent"), viewer: tx("Viewer") })[role] ?? role;
 
 /** Plain texts for the API's error codes (stable), in the console's language. */
 const ERROR_TEXTS = () => ({
@@ -185,6 +185,13 @@ const CONFLICTS = () => ({
   user_exists: tx("A person with this e-mail address is already in the team."),
   name_taken: tx("This name is already in use: choose another one."),
   already_handled: tx("Someone else has already handled this. Reload the page to see the current state."),
+});
+/** Actions only an Owner may take (403 `owner_only`, by `details.action`); without one, the admin keys of 1.0.42. */
+const OWNER_ONLY = () => ({
+  "settings.retention": tx("Only an Owner can change how long conversations are kept."),
+  "assistants.delete": tx("Only an Owner can delete an assistant."),
+  "widgets.delete": tx("Only an Owner can delete a widget."),
+  "keys.admin": tx("Only an Owner can manage keys with full admin access."),
 });
 /** What the console calls a value, by its API path, when the form does not say it. */
 const FIELD_LABELS = () => ({
@@ -318,7 +325,10 @@ function errorParts(err, form) {
     }
     return { text: [...new Set(fields.map((x) => x.text))].join("\n"), fields, technical: unknown.join("\n") || null };
   }
-  if (err.code === "forbidden" && d?.reason === "owner_only") return { text: tx("Only an Owner can manage keys with full admin access."), fields: [], technical: null };
+  if (err.code === "forbidden" && d?.reason === "owner_only") {
+    const text = d.action ? (OWNER_ONLY()[d.action] ?? tx("Only an Owner can do this.")) : OWNER_ONLY()["keys.admin"];
+    return { text, fields: [], technical: null };
+  }
   if (err.code === "forbidden" && d?.role) return { text: tx("Your role ({0}) does not allow this. Ask an administrator.", roleName(d.role)), fields: [], technical: null };
   if (err.code === "conflict" && CONFLICTS()[d?.reason]) return { text: CONFLICTS()[d.reason], fields: [], technical: null };
   if (err.code === "file_too_large" && d?.limit) return { text: tx("The file is too large (at most {0}).", fmtBytes(d.limit)), fields: [], technical: null };
@@ -426,6 +436,9 @@ export function explainPattern(input, text) {
 export function notice(text, error = false) {
   return h("div", { class: `notice${error ? " error" : ""}`, role: error ? "alert" : "status", text });
 }
+
+/** Why a control is missing for this role (an owner-only action): one line under the list. */
+export const ownerNote = (text) => h("p", { class: "owner-note muted small", text });
 
 // ------------------------------------------------------------------ unsaved changes
 const guarded = new Set();

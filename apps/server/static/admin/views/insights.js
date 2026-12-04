@@ -47,6 +47,37 @@ export async function insights(main) {
           text: tx("Resolved: {0} of {1} conversations with an answer. Not resolved: {2} handed to a person, {3} with an answer rated not helpful, {4} whose last question found no knowledge (a conversation can count in several).", ...["resolved", "engaged", "handedOff", "downvoted", "noKnowledge"].map((k) => fmtNumber(ins.resolution[k]))),
         })
       : null,
+    // Roles that cannot read conversations get the figures, not what visitors wrote.
+    ins.quotesWithheld ? withheldCard(ins) : quoteLists(ins, { list, question, act }),
+    list(
+      tx("Tools"),
+      null,
+      ins.tools.map((t) => h("tr", {}, h("td", {}, h("code", { text: t.name })), h("td", { class: "small", text: plural(t.calls, tx("{0} call", fmtNumber(t.calls)), tx("{0} calls", fmtNumber(t.calls))) }), h("td", { class: `small${t.errors ? " bad" : " muted"}`, text: plural(t.errors, tx("{0} error", fmtNumber(t.errors)), tx("{0} errors", fmtNumber(t.errors))) }))),
+      tx("No tool calls in this period."),
+    ),
+    list(
+      tx("Guardrails"),
+      tx("Questions refused and answers replaced by the assistants' guardrails."),
+      ins.guardrails.map((g) => h("tr", {}, h("td", { text: GUARDRAIL_LABELS[g.kind] ?? g.kind }), h("td", { class: "small", text: `${fmtNumber(g.count)}×` }))),
+      tx("Nothing was blocked in this period."),
+    ),
+  ));
+}
+
+/** In place of the lists that quote visitors: why they are not shown, and the figures that stay. */
+function withheldCard(ins) {
+  return h(
+    "div",
+    { class: "card" },
+    h("h2", { text: tx("What visitors wrote") }),
+    h("p", { class: "muted", text: tx("Knowledge gaps, top questions and rated answers quote what visitors wrote, so they are shown only to roles that can read conversations. The figures on this page include them.") }),
+    ins.searches?.count ? h("p", { class: "small", style: "margin-bottom:0", text: tx("Searches without results: {0} of {1}.", fmtNumber(ins.searches.withoutResults), fmtNumber(ins.searches.count)) }) : null,
+  );
+}
+
+/** Knowledge gaps, searches without results, answers rated not helpful and top questions, as visitors wrote them. */
+function quoteLists(ins, { list, question, act }) {
+  return [
     list(
       tx("Knowledge gaps"),
       tx("Questions for which no relevant knowledge was found. Writing or fixing these docs improves answers the most."),
@@ -103,19 +134,7 @@ export async function insights(main) {
       ins.topQuestions.map((q) => h("tr", {}, question(maskedText(q.question)), h("td", { class: "small muted", text: `${fmtNumber(q.count)}×` }))),
       tx("No questions yet."),
     ),
-    list(
-      tx("Tools"),
-      null,
-      ins.tools.map((t) => h("tr", {}, h("td", {}, h("code", { text: t.name })), h("td", { class: "small", text: plural(t.calls, tx("{0} call", fmtNumber(t.calls)), tx("{0} calls", fmtNumber(t.calls))) }), h("td", { class: `small${t.errors ? " bad" : " muted"}`, text: plural(t.errors, tx("{0} error", fmtNumber(t.errors)), tx("{0} errors", fmtNumber(t.errors))) }))),
-      tx("No tool calls in this period."),
-    ),
-    list(
-      tx("Guardrails"),
-      tx("Questions refused and answers replaced by the assistants' guardrails."),
-      ins.guardrails.map((g) => h("tr", {}, h("td", { text: GUARDRAIL_LABELS[g.kind] ?? g.kind }), h("td", { class: "small", text: `${fmtNumber(g.count)}×` }))),
-      tx("Nothing was blocked in this period."),
-    ),
-  ));
+  ];
 }
 
 export const GUARDRAIL_LABELS = {

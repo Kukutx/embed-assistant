@@ -94,7 +94,7 @@ Per sapere quale fornitore risponde: pagina **Modelli di IA** della console, tab
 
 | Dati | Conservazione | Dove si imposta |
 | --- | --- | --- |
-| Conversazioni, messaggi, allegati | Il numero di giorni che scegliete, contati dall'ultimo messaggio. Campo vuoto: conservati finché non vengono eliminati (oppure secondo il valore predefinito del server, se l'assistenza tecnica lo ha impostato) | **Impostazioni → Elimina le conversazioni dopo (giorni)** |
+| Conversazioni, messaggi, allegati | Il numero di giorni che scegliete, contati dall'ultimo messaggio. Campo vuoto: conservati finché non vengono eliminati (oppure secondo il valore predefinito del server, se l'assistenza tecnica lo ha impostato) | **Impostazioni → Elimina le conversazioni dopo (giorni)** (lo cambia il **Proprietario**) |
 | Memoria a lungo termine | Lo stesso periodo, contato dall'ultimo utilizzo dell'informazione | Come sopra |
 | Ricerche e report per argomento | Lo stesso periodo | Come sopra |
 | Allegati caricati ma mai inviati | 24 ore | Fisso |
@@ -118,7 +118,7 @@ I dati scaduti vengono eliminati definitivamente da un'attività che gira ogni o
 
 ## Controllo degli accessi e registro delle attività
 
-- Il personale accede con **account personali** tramite il single sign-on della vostra organizzazione; ognuno ha un ruolo (proprietario, amministratore, redattore, analista, operatore) che concede solo ciò che serve. Il cambio di ruolo o la disattivazione di un account chiudono subito le sue sessioni.
+- Il personale accede con **account personali** tramite il single sign-on della vostra organizzazione; ognuno ha un ruolo (proprietario, amministratore, redattore, analista, operatore, visualizzatore) che concede solo ciò che serve; il visualizzatore vede le statistiche, mai ciò che hanno scritto i visitatori. Il cambio di ruolo o la disattivazione di un account chiudono subito le sue sessioni.
 - Le **chiavi di amministrazione** (per installazione e integrazioni) hanno tutti i permessi; vengono mostrate una sola volta e conservate solo in forma di hash. Tenetene poche e revocate quelle inutilizzate.
 - Il **registro delle attività** annota ogni modifica della configurazione, ogni esportazione e cancellazione, ogni accesso alla console e ogni accesso negato, con chi, quando e da quale indirizzo IP. Le voci non si possono modificare né eliminare; si conservano per 400 giorni salvo diversa impostazione e possono essere inoltrate a un sistema di monitoraggio della sicurezza. La semplice lettura di una conversazione non viene registrata.
 
@@ -186,7 +186,7 @@ Le persone devono sapere che stanno interagendo con un sistema di intelligenza a
 | Computer condivisi | Conversazione conservata nel browser oppure solo nella scheda aperta | **Widget → Modifica** |
 | Inoltro a un operatore e destinazione delle trascrizioni | Richieste all'operatore nella console; helpdesk tramite webhook | **Assistenti**, **Webhook** |
 | Avvertenza e collegamento all'informativa | Testo e indirizzo | **Assistenti**, **Widget** |
-| Ruoli nella console | Proprietario, amministratore, redattore, analista, operatore | **Utenti e accesso** |
+| Ruoli nella console | Proprietario, amministratore, redattore, analista, operatore, visualizzatore | **Utenti e accesso** |
 | Contenuti pubblici e riservati | Tag di accesso per ogni fonte | **Base di conoscenza** |
 | Ubicazione del server, cifratura dei dischi, backup, log | Secondo l'hosting | Assistenza tecnica |
 

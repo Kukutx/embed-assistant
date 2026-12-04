@@ -6,7 +6,8 @@
  * not listed explicitly needs `config:write` (or `security:manage` for the
  * security area), so a new endpoint is closed to read-only roles by default.
  */
-import { ROLE_PERMISSIONS, type Permission, type Role } from "@embed-assistant/protocol";
+import { ROLE_PERMISSIONS, type OwnerAction, type Permission, type Role } from "@embed-assistant/protocol";
+import { forbidden } from "../lib/errors.js";
 
 /** Who is calling the admin API: an API key (full access) or a signed-in console user. */
 export interface Actor {
@@ -56,3 +57,18 @@ export const permissionsOf = (role: Role): Permission[] => [...ROLE_PERMISSIONS[
 
 /** Roles a given role may assign or manage. Only owners manage owners. */
 export const canManageRole = (actor: Role, target: Role): boolean => actor === "owner" || (actor === "admin" && target !== "owner");
+
+const OWNER_ONLY_TEXT: Record<OwnerAction, string> = {
+  "settings.retention": "only owners can change the retention period",
+  "assistants.delete": "only owners can delete an assistant (it deletes its widgets and their conversations)",
+  "widgets.delete": "only owners can delete a widget (it deletes its conversations)",
+  "keys.admin": "only owners can manage API keys with the admin scope (they hold every permission)",
+};
+
+/** Refuses an owner-only action to any other role: 403 with `reason: "owner_only"` and the action. */
+export function requireOwner(role: Role, action: OwnerAction): void {
+  if (role !== "owner") throw forbidden(OWNER_ONLY_TEXT[action], { role, reason: "owner_only", action });
+}
+
+/** The lists that quote visitors (questions, comments) need conversations:read; figures do not. */
+export const canReadQuotes = (role: Role): boolean => can(role, "conversations:read");

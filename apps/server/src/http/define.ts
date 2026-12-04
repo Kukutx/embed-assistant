@@ -1,7 +1,7 @@
 import type { Context, Hono } from "hono";
 import { z } from "zod";
-import { ErrorCode, isStorableText, PROTOCOL_VERSION, STORABLE_TEXT_HINT } from "@embed-assistant/protocol";
-import { can, routePermission } from "../auth/permissions.js";
+import { ErrorCode, isStorableText, PROTOCOL_VERSION, STORABLE_TEXT_HINT, type OwnerAction } from "@embed-assistant/protocol";
+import { can, requireOwner, routePermission } from "../auth/permissions.js";
 import { ApiError, badRequest, forbidden, unauthorized } from "../lib/errors.js";
 import type { AppEnv } from "./env.js";
 
@@ -27,6 +27,8 @@ export interface RouteSpec<B extends z.ZodType | undefined, Q extends z.ZodType 
   response: { status: number; schema?: z.ZodType; description?: string; contentType?: string };
   /** Error code for text no database can store in the body (default bad_request; e.g. file_binary for an imported file). */
   unstorableCode?: ErrorCode;
+  /** An owner-only action: other roles get 403 `owner_only`, even with the route's permission. */
+  owner?: OwnerAction;
 }
 
 type Infer<T> = T extends z.ZodType ? z.infer<T> : undefined;
@@ -52,6 +54,7 @@ export function route<B extends z.ZodType | undefined = undefined, Q extends z.Z
       if (!actor || !can(actor.role, permission)) {
         throw forbidden(`your role (${actor?.role ?? "none"}) does not allow this (needs ${permission})`, { permission, role: actor?.role ?? null });
       }
+      if (spec.owner) requireOwner(actor.role, spec.owner);
     }
     // Fail closed if a session route was mounted without the session middleware.
     if (spec.auth === "session" && !c.get("session")) throw unauthorized();
@@ -144,9 +147,10 @@ export function openApiDocument(baseUrl: string, version: string): Record<string
       tags: [r.tag],
       summary: r.summary,
       ...(r.description || r.auth === "admin"
-        ? { description: [r.description, r.auth === "admin" ? requiredPermissionText(r.method, r.path) : null].filter(Boolean).join("\n\n") }
+        ? { description: [r.description, r.auth === "admin" ? requiredPermissionText(r.method, r.path, r.owner) : null].filter(Boolean).join("\n\n") }
         : {}),
       ...(r.auth === "admin" ? { "x-permission": routePermission(r.method, r.path) } : {}),
+      ...(r.owner ? { "x-owner-only": true } : {}),
       operationId: `${r.method}${r.path.replace(/\/v1/, "").replace(/[{}]/g, "").replace(/[/-](\w)/g, (_, ch: string) => ch.toUpperCase())}`,
       parameters: params,
       security: r.auth === "none" ? [] : [{ [{ admin: "adminKey", platform: "platformToken", session: "sessionToken" }[r.auth]]: [] }],
@@ -210,7 +214,8 @@ export function openApiDocument(baseUrl: string, version: string): Record<string
   };
 }
 
-function requiredPermissionText(method: string, path: string): string {
+function requiredPermissionText(method: string, path: string, owner?: OwnerAction): string {
   const p = routePermission(method, path);
+  if (owner) return `Owners only: requires the \`${p}\` permission and the owner role (others get \`owner_only\`).`;
   return p ? `Requires the \`${p}\` permission.` : "Any signed-in caller.";
 }

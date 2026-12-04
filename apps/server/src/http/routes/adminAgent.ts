@@ -34,8 +34,8 @@ import { callAction, createAction, deleteAction, getAction, listActions, toActio
 import { generateAdminKey } from "../../auth/adminKey.js";
 import { getAssistant, insertAdminKey, type KeyRow } from "../../db/store.js";
 import { readSecret, SECRET_UNREADABLE } from "../../lib/storedSecrets.js";
-import { canManageRole } from "../../auth/permissions.js";
-import { ApiError, badRequest, conflictBecause, forbidden, notFound } from "../../lib/errors.js";
+import { canReadQuotes, requireOwner } from "../../auth/permissions.js";
+import { ApiError, badRequest, conflictBecause, notFound } from "../../lib/errors.js";
 import { isSupportedSchema } from "../../lib/jsonSchema.js";
 import { iso, isoOrNull } from "../../lib/time.js";
 import { safeFetch } from "../../knowledge/safeFetch.js";
@@ -265,10 +265,7 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
    * rename or revoke one (the same ceiling as for console users).
    */
   const keyCeiling = (c: Context<AppEnv>, scopes: readonly string[]) => {
-    const role = c.get("actor").role;
-    if (scopes.includes("admin") && !canManageRole(role, "owner")) {
-      throw forbidden("only owners can manage API keys with the admin scope (they hold every permission)", { role, reason: "owner_only" });
-    }
+    if (scopes.includes("admin")) requireOwner(c.get("actor").role, "keys.admin");
   };
   const keyScopes = async (c: Context<AppEnv>): Promise<string[]> => {
     const [k] = await sql<{ scopes: string[] }[]>`SELECT scopes FROM admin_keys WHERE tenant_id = ${tid(c)} AND id = ${param(c, "id")} AND revoked_at IS NULL`;
@@ -324,7 +321,11 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
   route(app, { method: "get", path: "/v1/admin/settings", tag: A, summary: "Tenant settings", auth: "admin", response: { status: 200, schema: TenantSettings } },
     async (c) => c.json(await readSettings(tid(c))));
 
-  route(app, { method: "patch", path: "/v1/admin/settings", tag: A, summary: "Update tenant settings", auth: "admin", body: TenantSettingsPatch, response: { status: 200, schema: TenantSettings } },
+  route(app, {
+      method: "patch", path: "/v1/admin/settings", tag: A, summary: "Update tenant settings",
+      description: "Only owners change `retentionDays`: from another role, a value other than the saved one is refused with `owner_only` (the same value is accepted).",
+      auth: "admin", body: TenantSettingsPatch, response: { status: 200, schema: TenantSettings },
+    },
     async (c, { body }) => {
       // Only the fields sent change, in one transaction: parallel saves of different fields all stay.
       const set: Record<string, unknown> = {};
@@ -333,6 +334,11 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
       if (body.weeklyDigest !== undefined) set.weekly_digest = body.weeklyDigest;
       const brand = body.brand;
       await sql.begin(async (tx) => {
+        if (body.retentionDays !== undefined) {
+          // Compared under the row lock, so a value changed meanwhile by an owner is not written back.
+          const [t] = await tx<{ retention_days: number | null }[]>`SELECT retention_days FROM tenants WHERE id = ${tid(c)} FOR UPDATE`;
+          if ((t?.retention_days ?? null) !== body.retentionDays) requireOwner(c.get("actor").role, "settings.retention");
+        }
         if (Object.keys(set).length) await tx`UPDATE tenants SET ${tx(set)} WHERE id = ${tid(c)}`;
         if (brand) {
           // The brand is merged field by field, under the row lock taken above or here.
@@ -457,17 +463,35 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
       if (busy.length) throw conflictBecause("an analysis is already running; try again when it has finished", "already_running");
       const actor = c.get("actor");
       const r = await createTopicReport(sql, { tenantId, assistantId: body.assistantId ?? null, days: body.days, trigger: "manual", createdBy: actor?.name ?? actor?.id ?? null });
-      return c.json(toTopicReport(r), 202);
+      return c.json(topicReportFor(c, r), 202);
     });
 
-  route(app, { method: "get", path: "/v1/admin/insights/topics", tag: A, summary: "Recent topic analyses (newest first)", auth: "admin", response: { status: 200, schema: z.object({ items: z.array(TopicReport) }) } },
-    async (c) => c.json({ items: (await listTopicReports(sql, tid(c))).map(toTopicReport) }));
+  /**
+   * A report as the caller may see it: without visitors' questions for roles that cannot read conversations.
+   * Groups made by shared words are named after their most frequent question (groupByKeywords): every topic
+   * of a `keywords` report, and the `private` ones of a `model` report. Their names go too.
+   */
+  const topicReportFor = (c: Context<AppEnv>, r: Parameters<typeof toTopicReport>[0]): TopicReport => {
+    const report = toTopicReport(r);
+    if (canReadQuotes(c.get("actor").role)) return report;
+    const namedByQuestion = (t: TopicReport["topics"][number]) => report.method !== "model" || t.private === true;
+    return { ...report, topics: report.topics.map((t) => ({ ...t, examples: [], ...(namedByQuestion(t) ? { name: "" } : {}) })), quotesWithheld: true };
+  };
+
+  route(app, {
+      method: "get", path: "/v1/admin/insights/topics", tag: A, summary: "Recent topic analyses (newest first)",
+      description:
+        "Without `conversations:read`, each topic's `examples` is empty, so is the `name` of a topic named after a visitor's question " +
+        "(grouped by shared words), and `quotesWithheld` is true.",
+      auth: "admin", response: { status: 200, schema: z.object({ items: z.array(TopicReport) }) },
+    },
+    async (c) => c.json({ items: (await listTopicReports(sql, tid(c))).map((r) => topicReportFor(c, r)) }));
 
   route(app, { method: "get", path: "/v1/admin/insights/topics/{id}", tag: A, summary: "One topic analysis", auth: "admin", response: { status: 200, schema: TopicReport } },
     async (c) => {
       const r = await getTopicReport(sql, tid(c), param(c, "id"));
       if (!r) throw notFound("topic report");
-      return c.json(toTopicReport(r));
+      return c.json(topicReportFor(c, r));
     });
 
   // ------------------------------------------------------------------ overview
@@ -500,7 +524,9 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
   // ------------------------------------------------------------------ insights
   route(app, {
       method: "get", path: "/v1/admin/insights", tag: A, summary: "Answer quality and knowledge gaps",
-      description: "What visitors ask, what the knowledge base could not answer, handoffs, satisfaction and tool usage.",
+      description:
+        "What visitors ask, what the knowledge base could not answer, handoffs, satisfaction and tool usage. " +
+        "Without `conversations:read`, the lists that quote visitors are empty and `quotesWithheld` is true; counts are complete.",
       auth: "admin", query: Days, response: { status: 200, schema: Insights },
     },
     async (c, { query }) => {
@@ -509,6 +535,9 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
       const from = new Date(to.getTime() - query.days * 86400_000);
       const norm = sql`lower(regexp_replace(btrim(m.content), '\\s+', ' ', 'g'))`;
       const searchNorm = sql`lower(regexp_replace(btrim(x.query), '\s+', ' ', 'g'))`;
+      // Visitors' own words only for roles that may read conversations: the other lists are not even read.
+      const quotes = canReadQuotes(c.get("actor").role);
+      const none = async (): Promise<never[]> => [];
       // A few at a time: the console shares the connection pool with visitors.
       const [counts, top, gaps, down, tools, guards, resolution, searchCounts, searchGaps] = await fewAtATime(REPORT_QUERY_WIDTH, [
         () => sql<{ conversations: string; questions: string; unanswered: string; handoffs: string; up: string; down: string }[]>`
@@ -519,16 +548,16 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
             (SELECT count(*) FROM conversations WHERE tenant_id = ${tenantId} AND handoff_at >= ${from}) AS handoffs,
             (SELECT count(*) FROM messages WHERE tenant_id = ${tenantId} AND created_at >= ${from} AND feedback = 'up') AS up,
             (SELECT count(*) FROM messages WHERE tenant_id = ${tenantId} AND created_at >= ${from} AND feedback = 'down') AS down`,
-        () => sql<{ question: string; count: string; last: Date }[]>`
+        !quotes ? none : () => sql<{ question: string; count: string; last: Date }[]>`
           SELECT min(m.content) AS question, count(*) AS count, max(m.created_at) AS last
           FROM messages m WHERE m.tenant_id = ${tenantId} AND m.role = 'user' AND m.created_at >= ${from}
           GROUP BY ${norm} ORDER BY count(*) DESC, max(m.created_at) DESC LIMIT 20`,
-        () => sql<{ question: string; count: string; last: Date }[]>`
+        !quotes ? none : () => sql<{ question: string; count: string; last: Date }[]>`
           SELECT min(m.content) AS question, count(*) AS count, max(m.created_at) AS last
           FROM runs r JOIN messages m ON m.id = r.user_message_id
           WHERE r.tenant_id = ${tenantId} AND r.created_at >= ${from} AND r.source_count = 0 AND r.guardrail IS NULL
           GROUP BY ${norm} ORDER BY count(*) DESC, max(m.created_at) DESC LIMIT 20`,
-        () => sql<{ conversation_id: string; id: string; answer: string; comment: string | null; created_at: Date; question: string | null }[]>`
+        !quotes ? none : () => sql<{ conversation_id: string; id: string; answer: string; comment: string | null; created_at: Date; question: string | null }[]>`
           SELECT a.conversation_id, a.id, a.content AS answer, a.feedback_comment AS comment, a.created_at,
             (SELECT q.content FROM messages q WHERE q.conversation_id = a.conversation_id AND q.role = 'user'
                AND (q.created_at, q.id) < (a.created_at, a.id) ORDER BY q.created_at DESC, q.id DESC LIMIT 1) AS question
@@ -561,7 +590,7 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
         () => sql<{ count: number; empty: number }[]>`
           SELECT count(*)::int AS count, count(*) FILTER (WHERE result_count = 0)::int AS empty
           FROM searches WHERE tenant_id = ${tenantId} AND created_at >= ${from}`,
-        () => sql<{ question: string; count: string; last: Date }[]>`
+        !quotes ? none : () => sql<{ question: string; count: string; last: Date }[]>`
           SELECT min(x.query) AS question, count(*) AS count, max(x.created_at) AS last
           FROM searches x WHERE x.tenant_id = ${tenantId} AND x.created_at >= ${from} AND x.result_count = 0
           GROUP BY ${searchNorm} ORDER BY count(*) DESC, max(x.created_at) DESC LIMIT 20`,
@@ -599,6 +628,7 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
           withoutResults: sc.empty,
           gaps: searchGaps.map((r) => ({ question: r.question, count: Number(r.count), lastAskedAt: iso(r.last) })),
         },
+        ...(quotes ? {} : { quotesWithheld: true as const }),
       };
       return c.json(body);
     });

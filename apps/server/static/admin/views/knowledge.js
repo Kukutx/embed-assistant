@@ -130,35 +130,41 @@ function topicsTable(r) {
           ),
         })
       : null,
+    r.quotesWithheld && r.topics.some((t) => !t.name)
+      ? h("p", { class: "small muted", text: tx("Groups made from shared words are named after a visitor's question, so their names are not shown.") })
+      : null,
     r.topics.length
       ? h(
           "table",
-          {},
+          // On phones each topic becomes a card, each value under its column's name.
+          { class: "stacked" },
           headRow(tx("Topic"), tx("Questions"), tx("Problems"), tx("Suggested article")),
           h(
             "tbody",
             {},
-            r.topics.map((t) =>
+            r.topics.map((t, i) =>
               h(
                 "tr",
                 {},
                 h(
                   "td",
-                  {},
-                  h("strong", { dir: "auto", text: t.name }),
-                  h("div", { class: "small muted", dir: "auto", text: t.examples.slice(0, 3).map((e) => `“${e}”`).join(" · ") }),
+                  { "data-label": tx("Topic") },
+                  // No name for roles that cannot read conversations when the name is a visitor's question.
+                  t.name ? h("strong", { dir: "auto", text: t.name }) : h("strong", { class: "muted", text: tx("Group {0}", i + 1) }),
+                  // Left out for roles that cannot read conversations.
+                  t.examples.length ? h("div", { class: "small muted", dir: "auto", text: t.examples.slice(0, 3).map((e) => `“${e}”`).join(" · ") }) : null,
                   t.relatedDocuments.length ? h("div", { class: "small", text: tx("Closest docs: {0}", t.relatedDocuments.map((d) => d.title).join(", ")) }) : null,
                 ),
-                h("td", { text: fmtNumber(t.questions) }),
+                h("td", { "data-label": tx("Questions"), text: fmtNumber(t.questions) }),
                 h(
                   "td",
-                  {},
+                  { "data-label": tx("Problems") },
                   h("span", { class: `badge ${t.problemRate >= 0.5 ? "bad" : t.problemRate > 0 ? "warn" : "ok"}`, text: pctOf(t.problemRate) }),
                   h("div", { class: "small muted", text: [t.unanswered && tx("{0} no knowledge", t.unanswered), t.downvoted && tx("{0} rated down", t.downvoted), t.handoffs && tx("{0} to a person", t.handoffs)].filter(Boolean).join(", ") }),
                 ),
                 h(
                   "td",
-                  {},
+                  { "data-label": tx("Suggested article") },
                   t.suggestion
                     ? h(
                         "div",

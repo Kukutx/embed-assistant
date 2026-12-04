@@ -316,7 +316,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       return c.json(toAssistant(a));
     });
 
-  route(app, { method: "delete", path: "/v1/admin/assistants/{id}", tag: A, summary: "Delete an assistant (and its widgets and evaluation suites)", auth: "admin", response: { status: 204 } },
+  route(app, { method: "delete", path: "/v1/admin/assistants/{id}", tag: A, summary: "Delete an assistant (and its widgets and evaluation suites)", auth: "admin", owner: "assistants.delete", response: { status: 204 } },
     async (c) => {
       if (!(await deleteAssistant(sql, tid(c), param(c, "id")))) throw notFound("assistant");
       return c.body(null, 204);
@@ -371,7 +371,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       return c.json({ widgetId: param(c, "id"), identitySecret: secret });
     });
 
-  route(app, { method: "delete", path: "/v1/admin/widgets/{id}", tag: A, summary: "Delete a widget", auth: "admin", response: { status: 204 } },
+  route(app, { method: "delete", path: "/v1/admin/widgets/{id}", tag: A, summary: "Delete a widget (and its conversations)", auth: "admin", owner: "widgets.delete", response: { status: 204 } },
     async (c) => {
       if (!(await deleteWidget(sql, tid(c), param(c, "id")))) throw notFound("widget");
       widgets.invalidate(param(c, "id"));

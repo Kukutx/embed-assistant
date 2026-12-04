@@ -6,10 +6,11 @@ import { route } from "../lib/nav.js";
 
 const ROLES = [
   ["owner", tx("Owner: everything, including other owners")],
-  ["admin", tx("Admin: everything except managing owners")],
+  ["admin", tx("Admin: everything except owner-only actions")],
   ["editor", tx("Editor: maintain knowledge")],
   ["analyst", tx("Analyst: conversations, exports and insights")],
   ["agent", tx("Agent: read and answer conversations")],
+  ["viewer", tx("Viewer: statistics only, no conversations")],
 ];
 const roleSelect = (value, { owner = me?.role === "owner", exclude = [] } = {}) =>
   h("select", { name: "role" }, ROLES.filter(([r]) => (owner || r !== "owner") && !exclude.includes(r)).map(([r, label]) => h("option", { value: r, text: label, selected: r === value })));
@@ -109,7 +110,7 @@ function inviteForm() {
         }),
     },
     h("div", { class: "two" }, field(tx("E-mail"), email, tx("They sign in with single sign-on using this address.")), field(tx("Name"), name)),
-    field(tx("Role"), role),
+    field(tx("Role"), role, tx("Reserved to owners: managing owners and full-access API keys, the retention period, deleting an assistant or a widget (with their conversations).")),
     msg,
     h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit", text: tx("Invite") })),
   );

@@ -9,15 +9,32 @@ Two kinds of callers use the admin API and console:
 
 | Role | Can |
 |---|---|
-| `owner` | Everything, including adding, changing and removing other owners. |
-| `admin` | Everything except managing owners and API keys with the `admin` scope (they hold every permission, like an owner). |
+| `owner` | Everything, including adding, changing and removing other owners, and the owner-only actions below. |
+| `admin` | Everything except managing owners, API keys with the `admin` scope (they hold every permission, like an owner) and the owner-only actions below. |
 | `editor` | Maintain knowledge (sources, documents, uploads, syncs). Read configuration, conversations and insights. |
 | `analyst` | Read configuration, conversations and insights; export conversations. |
 | `agent` | Read conversations and answer handed-off chats. |
+| `viewer` | Statistics only: read insights and configuration. No conversations, and none of the lists that quote visitors. |
 
-Permissions behind the roles: `config:read`, `config:write`, `knowledge:write`, `conversations:read`, `conversations:export`, `conversations:reply`, `conversations:delete`, `analytics:read`, `security:manage` (API keys, settings, people, single sign-on, audit log). Every admin endpoint lists the permission it needs in the OpenAPI document (`x-permission`). Endpoints added in future versions need `config:write` unless they say otherwise, so read-only roles never gain access by accident.
+Permissions behind the roles: `config:read`, `config:write`, `knowledge:write`, `conversations:read`, `conversations:export`, `conversations:reply`, `conversations:delete`, `analytics:read`, `security:manage` (API keys, settings, people, single sign-on, audit log). Every admin endpoint lists the permission it needs in the OpenAPI document (`x-permission`). Endpoints added in future versions need `config:write` unless they say otherwise, so read-only roles never gain access by accident; a new read needs `config:read`, and a server test lists every route the `viewer` role may call, so a new one is checked for visitors' words before a viewer reads it.
+
+| Permission | owner | admin | editor | analyst | agent | viewer |
+|---|---|---|---|---|---|---|
+| `config:read` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `config:write` | ✓ | ✓ | | | | |
+| `knowledge:write` | ✓ | ✓ | ✓ | | | |
+| `conversations:read` | ✓ | ✓ | ✓ | ✓ | ✓ | |
+| `conversations:export` | ✓ | ✓ | | ✓ | | |
+| `conversations:reply` | ✓ | ✓ | | | ✓ | |
+| `conversations:delete` | ✓ | ✓ | | | | |
+| `analytics:read` | ✓ | ✓ | ✓ | ✓ | | ✓ |
+| `security:manage` | ✓ | ✓ | | | | |
 
 A refused request answers `403` with `details: { permission, role }`, so a client can say what is missing. Starting a topic analysis needs `knowledge:write`.
+
+**Owner-only actions.** Some actions delete many conversations at once or decide how long they are kept, so only owners (and API keys with the `admin` scope, which act as owners) take them, whatever the other permissions: changing the retention period (`retentionDays` in `PATCH /v1/admin/settings`; another role may send the saved value unchanged with the other settings), deleting an assistant and deleting a widget (their conversations go with them), and managing API keys with the `admin` scope. Others get `403` with `details: { role, reason: "owner_only", action }` (`settings.retention`, `assistants.delete`, `widgets.delete`, `keys.admin`); the OpenAPI document marks those routes `x-owner-only`. Deleting one conversation and erasing one person's data (`DELETE /v1/admin/subjects/{subjectId}`, a legal request with a deadline) stay with `conversations:delete`, so admins keep them.
+
+**Visitors' own words.** Without `conversations:read`, `GET /v1/admin/insights` leaves out the lists that quote visitors (`topQuestions`, `knowledgeGaps`, `downvoted` with its comments, `searches.gaps`) and topic analyses leave out each topic's `examples` and the `name` of a topic grouped by shared words, which is its most frequent question (every topic of a `keywords` analysis, the `private` ones of a `model` analysis); both answer `quotesWithheld: true`. Counts and the topic names a model gave stay.
 
 People cannot change or remove themselves, so nobody locks themselves out by mistake. Changing someone's role or disabling them ends their sessions immediately.
 

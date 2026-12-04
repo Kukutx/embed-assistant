@@ -7,6 +7,8 @@ import { KEY, announce, api, brand, busySubmit, errorNotice, field, getKey, h, h
 
 export let me = null;
 export const allowed = (perm) => !perm || (me?.permissions ?? []).includes(perm);
+/** Owner-only actions (retention, deleting assistants and widgets, admin keys); admin keys count as owners. */
+export const isOwner = () => me?.role === "owner";
 
 export async function signedIn() {
   me = await api("GET", "/me");

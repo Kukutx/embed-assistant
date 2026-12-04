@@ -2,23 +2,32 @@
 import { plural, tx } from "../lib/i18n.js";
 import { accessLabel, announce, api, busySubmit, confirmAction, csv, errorNotice, field, fmtDate, fmtNumber, guardUnsaved, h, headRow, MAX_TOKEN_BUDGET, modal, notice, safely } from "../lib/ui.js";
 import { render } from "../lib/nav.js";
-import { me } from "../lib/auth.js";
+import { isOwner, me } from "../lib/auth.js";
 import { secretBox } from "./widgets.js";
 import { brandCard } from "./brandSettings.js";
 
 /** What a key may do, by its scope; the first is the form's default, so the narrower one. */
 const SCOPES = () => ({ mcp: tx("Knowledge for AI tools (MCP)"), admin: tx("Full admin access") });
 /** Keys with full admin access hold every permission: only an Owner creates, renames or revokes them. */
-const ownerOnly = (scopes) => scopes.includes("admin") && me?.role !== "owner";
+const ownerOnly = (scopes) => scopes.includes("admin") && !isOwner();
 
 export async function settings(main) {
   const [st, keys] = await Promise.all([api("GET", "/settings"), api("GET", "/keys")]);
   // Empty fields use the server's defaults: show them, so an empty field is never a guess.
   const defaults = st.serverDefaults ?? {};
   const days = (n) => plural(n, tx("{0} day", n), tx("{0} days", n));
-  const retention = h("input", { type: "number", name: "retentionDays", min: 1, max: 3650, step: 1, value: st.retentionDays ?? "", placeholder: defaults.retentionDays ? tx("Server default: {0}", days(defaults.retentionDays)) : tx("Keep forever") });
+  // The retention period decides when conversations are deleted: only an Owner changes it.
+  const owner = isOwner();
+  const retention = h("input", { type: "number", name: "retentionDays", min: 1, max: 3650, step: 1, value: st.retentionDays ?? "", readonly: !owner, placeholder: defaults.retentionDays ? tx("Server default: {0}", days(defaults.retentionDays)) : tx("Keep forever") });
   // Shown while nothing is ever deleted: personal data should not be kept longer than needed.
-  const retentionWarning = h("p", { id: "retention-warning", class: "notice warn small", style: "margin:0", text: tx("Conversations are never deleted. Personal data should not be kept longer than needed (GDPR): set a retention period.") });
+  const retentionWarning = h("p", {
+    id: "retention-warning",
+    class: "notice warn small",
+    style: "margin:0",
+    text: owner
+      ? tx("Conversations are never deleted. Personal data should not be kept longer than needed (GDPR): set a retention period.")
+      : tx("Conversations are never deleted. Personal data should not be kept longer than needed (GDPR): ask an Owner to set a retention period."),
+  });
   const checkRetention = () => {
     const forever = !(Number(retention.value) > 0) && !defaults.retentionDays;
     retentionWarning.hidden = !forever;
@@ -44,7 +53,11 @@ export async function settings(main) {
       onsubmit: (e) =>
         busySubmit(e, async () => {
           try {
-            await api("PATCH", "/settings", { retentionDays: retention.value ? Number(retention.value) : null, dailyTokenBudget: budget.value ? Number(budget.value) : null, weeklyDigest: digest.checked });
+            await api("PATCH", "/settings", {
+              ...(owner ? { retentionDays: retention.value ? Number(retention.value) : null } : {}),
+              dailyTokenBudget: budget.value ? Number(budget.value) : null,
+              weeklyDigest: digest.checked,
+            });
             saved();
             msg.replaceChildren(notice(tx("Saved.")));
           } catch (err) {
@@ -58,9 +71,11 @@ export async function settings(main) {
       field(
         tx("Delete conversations after (days)"),
         retention,
-        defaults.retentionDays
-          ? tx("90–180 days is recommended. Empty: the server's default ({0}). Deletion is permanent.", days(defaults.retentionDays))
-          : tx("90–180 days is recommended. Empty keeps them forever. Deletion is permanent."),
+        !owner
+          ? tx("Only an Owner can change how long conversations are kept.")
+          : defaults.retentionDays
+            ? tx("90–180 days is recommended. Empty: the server's default ({0}). Deletion is permanent.", days(defaults.retentionDays))
+            : tx("90–180 days is recommended. Empty keeps them forever. Deletion is permanent."),
       ),
       field(
         tx("Daily token budget per widget"),

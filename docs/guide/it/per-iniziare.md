@@ -41,11 +41,12 @@ Ogni persona che usa la console ha un ruolo e vede solo le pagine che quel ruolo
 
 | Ruolo nella console | Di solito | Può |
 | --- | --- | --- |
-| **Proprietario** | Il responsabile del servizio | Fare tutto, compresa la gestione degli altri proprietari |
-| **Amministratore** | L'amministratore funzionale | Fare tutto, tranne gestire i proprietari e le chiavi API con accesso completo di amministrazione |
+| **Proprietario** | Il responsabile del servizio | Fare tutto, compresi la gestione degli altri proprietari, il periodo di conservazione e l'eliminazione di un assistente o di un widget (con le loro conversazioni) |
+| **Amministratore** | L'amministratore funzionale | Fare tutto, tranne ciò che è riservato ai proprietari: gestire i proprietari e le chiavi API con accesso completo di amministrazione, il periodo di conservazione, eliminare assistenti e widget |
 | **Redattore** | Chi cura i contenuti | Gestire la base di conoscenza (fonti, file, risposte verificate); consultare assistenti, widget, conversazioni e analisi. Non può rispondere ai visitatori |
 | **Analista** | Chi si occupa di statistiche e qualità | Consultare assistenti, widget, conversazioni e analisi; esportare le conversazioni |
 | **Operatore** | Il personale di front office | Rispondere ai visitatori in **Richieste all'operatore**; consultare conversazioni, assistenti e widget |
+| **Visualizzatore** | Il responsabile a cui servono solo i numeri | Consultare i valori di **Panoramica** e **Analisi** e la configurazione; niente conversazioni, né gli elenchi che riportano le parole dei visitatori |
 
 Le pagine **Utenti e accesso**, **Registro delle attività** e **Impostazioni** sono riservate a **Proprietario** e **Amministratore**.
 
@@ -70,7 +71,7 @@ Segui quest'ordine. Il riquadro **Primi passi** della pagina **Panoramica** segn
 4. **Attendi la lettura del sito.** In **Configurazione → Base di conoscenza** lo stato della fonte passa da «in coda» ad «aggiornamento in corso» e infine ad «aggiornata», con il numero di documenti letti. Servono alcuni minuti.
 5. **Prova la chat.** **Pubblicazione → Widget → Prova** apre una pagina di esempio con la tua chat. Fai dieci domande che i visitatori fanno davvero e controlla che le fonti indicate siano le pagine giuste.
 6. **Controlla i testi dell'assistente.** In **Configurazione → Assistenti → Modifica** verifica il **Nome** (i visitatori lo vedono come titolo della chat), il **Messaggio di benvenuto**, le **Domande suggerite**, l'**Avvertenza** (la riga che informa che le risposte sono generate dall'IA) e l'**Inoltro a un operatore**.
-7. **Sistema gli aspetti di privacy prima della pubblicazione.** Stabilisci per quanto tempo conservare le conversazioni (**Impostazioni → Elimina le conversazioni dopo (giorni)**), aggiungi il link all'informativa (**Widget → Modifica → Informativa privacy**) e leggi la [guida su privacy e dati](privacy-e-dati.md) con il tuo responsabile della protezione dei dati (RPD/DPO).
+7. **Sistema gli aspetti di privacy prima della pubblicazione.** Stabilisci per quanto tempo conservare le conversazioni (**Impostazioni → Elimina le conversazioni dopo (giorni)**; lo imposta il **Proprietario**), aggiungi il link all'informativa (**Widget → Modifica → Informativa privacy**) e leggi la [guida su privacy e dati](privacy-e-dati.md) con il tuo responsabile della protezione dei dati (RPD/DPO).
 8. **Invita i colleghi.** **Amministrazione → Utenti e accesso**, dopo aver configurato il single sign-on. Assegna a ciascuno il ruolo minimo necessario.
 9. **Prepara un test di qualità.** **Configurazione → Test di qualità → Nuova serie di test**, con 10-20 domande reali. Eseguilo dopo ogni modifica.
 10. **Inserisci la chat nel sito.** Consegna al gruppo web il codice e la guida all'[integrazione nel sito](integrazione-sito.md). Parti da un sito di prova.
