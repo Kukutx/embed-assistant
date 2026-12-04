@@ -18,6 +18,8 @@ import {
   Message,
   MessageList,
   PostMessageRequest,
+  PrivacyAckRequest,
+  PrivacyAckResult,
   Run,
   ToolResultRequest,
   isTerminalEvent,
@@ -45,6 +47,7 @@ import { ApiError, badRequest, conflictBecause, notFound } from "../../lib/error
 import { newId } from "../../lib/ids.js";
 import { metrics } from "../../lib/metrics.js";
 import { pageUrlOnly, redactPii } from "../../lib/pii.js";
+import { ackGiven, ackNotice, privacyAckOf, privacyAckRequired } from "../../lib/privacyAck.js";
 import { tokensUsedToday } from "../../lib/rateLimit.js";
 import { lostRunMessage, type RefusedRun } from "../../runs/executor.js";
 import { RunEventInbox } from "../../runs/events.js";
@@ -440,7 +443,9 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
       description:
         "Stores the user message and starts generating the answer. Follow progress on GET /v1/runs/{id}/events. " +
         "Only one answer may be in progress per conversation (409 `run_active`); once its answer is complete (`message.completed`) " +
-        "the next question is accepted, while that run may still add suggestions. Sending the same idempotencyKey again returns the original run.",
+        "the next question is accepted, while that run may still add suggestions. Sending the same idempotencyKey again returns the original run. " +
+        "When the widget asks visitors to acknowledge its privacy notice, a conversation without that acknowledgement gets 428 " +
+        "`privacy_ack_required` with the text and links to show in `details`: acknowledge with POST /v1/conversations/{id}/privacy-ack, then ask again.",
       auth: "session",
       body: CreateRunRequest,
       response: { status: 202, schema: CreateRunResponse },
@@ -457,6 +462,9 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
       if (conv.mode === "human") {
         throw conflictBecause("a person is handling this conversation; send messages with POST /v1/conversations/{id}/messages", "human_mode", { mode: "human" });
       }
+      // The privacy notice is acknowledged before any question (not a consent; see lib/privacyAck.ts).
+      const ack = privacyAckOf(widget);
+      if (ack && !ackGiven(conv, ack)) throw privacyAckRequired(ackNotice(ack, sess.locale, widget.default_locale));
       if (!s.executor.accepting) throw refusedRun("draining");
 
       await s.limiter.hit(`run:sub:${sess.widgetId}:${sess.subjectId}`, s.cfg.RATE_LIMIT_RUNS_PER_MINUTE, 60);
@@ -545,6 +553,41 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
       );
       const res: CreateRunResponse = { run: toRun(created.run), userMessage: toMessage(created.userMessage) };
       return c.json(res, 202);
+    },
+  );
+
+  route(
+    app,
+    {
+      method: "post",
+      path: "/v1/conversations/{id}/privacy-ack",
+      tag: "Chat",
+      summary: "Acknowledge the privacy notice",
+      description:
+        "Records that the visitor read the widget's privacy notice (not a consent), with the time, on the conversation. " +
+        "`version` is the one shown (public config `privacyAck.version`, or the 428 `privacy_ack_required`); an older version " +
+        "gets 428 again with the current text. A widget that asks for nothing answers `required: false` and records nothing. " +
+        "Acknowledging the same version again keeps the first time, unless the widget asks again after some days and they have passed.",
+      auth: "session",
+      body: PrivacyAckRequest,
+      response: { status: 200, schema: PrivacyAckResult },
+    },
+    async (c, { body }) => {
+      const sess = c.get("session");
+      const widget = c.get("widget");
+      const conv = await ownedConversationOr404(c, param(c, "id"));
+      const ack = privacyAckOf(widget);
+      if (!ack) return c.json({ required: false, version: null, acknowledgedAt: null } satisfies PrivacyAckResult);
+      if (body.version !== ack.version) throw privacyAckRequired(ackNotice(ack, sess.locale, widget.default_locale));
+      let at = conv.privacy_ack_at ?? null;
+      if (!ackGiven(conv, ack)) {
+        const [row] = await sql<{ privacy_ack_at: Date }[]>`
+          UPDATE conversations SET privacy_ack_at = now(), privacy_ack_version = ${ack.version}
+          WHERE id = ${conv.id} AND tenant_id = ${conv.tenant_id} RETURNING privacy_ack_at`;
+        if (!row) throw notFound("conversation");
+        at = row.privacy_ack_at;
+      }
+      return c.json({ required: true, version: ack.version, acknowledgedAt: iso(at!) } satisfies PrivacyAckResult);
     },
   );
 

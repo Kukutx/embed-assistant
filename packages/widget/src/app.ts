@@ -14,6 +14,7 @@ import { ApiError, Client, notTheirs } from "./client.js";
 import { ChatController, type ChatView } from "./chat/controller.js";
 import { MessageView } from "./chat/message-view.js";
 import { Composer } from "./composer.js";
+import { PrivacyAck } from "./privacy-ack.js";
 import { I, h, label } from "./dom.js";
 import { errorText } from "./format.js";
 import { stringsFor, type Strings } from "./i18n.js";
@@ -74,6 +75,8 @@ class App {
 
   // Built on first open
   private composer!: Composer;
+  /** The acknowledgement of the privacy notice above the input box. */
+  private ack!: PrivacyAck;
   // The messages on screen
   private list!: MessageView;
   private help!: HelpView;
@@ -192,6 +195,15 @@ class App {
         this.composer.syncAttach();
       },
       signIn: () => this.showSignIn(),
+      ackNeeded: () => this.built && this.ack.needed(),
+      ackGiven: (version) => this.built && this.ack.given(version),
+      ackVersion: () => (this.built ? this.ack.acknowledged() : null),
+      askAck: (details) => {
+        if (!this.built) return;
+        this.ack.require(details);
+        this.ack.focus();
+        this.announce(this.env.t.privacyAckRequired);
+      },
       unread: () => this.addUnread(),
       filesBack: (files, text, off) => this.composer.filesBack(files, text, off),
       cleared: (focus) => {
@@ -516,10 +528,14 @@ class App {
 
     const body = (this.body = h("div", { class: "ea-body", role: "log", "aria-live": "off", tabindex: "-1" }));
     this.bannerSlot = h("div");
+    this.ack = new PrivacyAck(env, client, () => this.asked(), () => {
+      if (this.nav.view === "chat") this.composer.input.focus();
+    });
     const composer = (this.composer = new Composer({
       env,
       nav,
       chat,
+      ack: this.ack,
       locale: () => this.asked(),
       banner: (text) => this.showBanner(text),
       clearBanner: () => this.clearBanner(),

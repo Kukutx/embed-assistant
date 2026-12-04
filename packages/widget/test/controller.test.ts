@@ -161,6 +161,10 @@ function setup(o: Setup = {}) {
     modeChanged: vi.fn(),
     cleared: vi.fn(),
     signIn: vi.fn(),
+    ackNeeded: vi.fn(() => false),
+    ackGiven: vi.fn(() => false),
+    ackVersion: vi.fn(() => null),
+    askAck: vi.fn(),
     unread: vi.fn(),
     filesBack: vi.fn(),
   } satisfies ChatView;

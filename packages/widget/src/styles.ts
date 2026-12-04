@@ -278,6 +278,11 @@ a.ea-signin-btn{padding:10px 22px;font-size:var(--ea-font-size);font-weight:600;
 .ea-disclaimer{margin:7px 4px 0;font-size:var(--ea-font-size-sm);line-height:1.4;color:var(--ea-faint);text-align:var(--ea-disclaimer-align)}
 .ea-disclaimer a{color:var(--ea-accent-link);text-decoration:underline;text-underline-offset:2px;white-space:nowrap}
 .ea-disclaimer a svg{display:inline-block;width:.9em;height:.9em;margin-inline-start:2px;vertical-align:-.1em}
+.ea-ack{display:flex;align-items:center;gap:10px 12px;flex-wrap:wrap;margin:0 0 8px;padding:10px 12px;border:1px solid var(--ea-border);border-radius:var(--ea-radius-sm);background:var(--ea-surface-2)}
+.ea-ack-text{flex:1 1 12em;margin:0;font-size:var(--ea-font-size-sm);line-height:1.45;overflow-wrap:anywhere}
+.ea-ack-text a{color:var(--ea-accent-link);text-decoration:underline;text-underline-offset:2px}
+.ea-ack-text a svg{display:inline-block;width:.9em;height:.9em;margin-inline-start:2px;vertical-align:-.1em}
+.ea-ack-btn{flex:none;min-height:36px;font-weight:600}
 /* tools, approvals, handoff, follow-ups */
 .ea-tools{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px}
 .ea-tool{display:inline-flex;align-items:center;gap:6px;font-size:var(--ea-font-size-xs);color:var(--ea-muted);background:var(--ea-surface-2);border:1px solid var(--ea-border);border-radius:var(--ea-radius-pill);padding:3px 10px 3px 8px}
@@ -392,7 +397,7 @@ a.ea-signin-btn{padding:10px 22px;font-size:var(--ea-font-size);font-weight:600;
   .ea-disclaimer:not(.ea-notes-open){display:none}
 }
 /* Windows high-contrast and other forced-colour modes: keep shapes and focus visible. */
-@media (forced-colors: active){.ea-panel,.ea-composer,.ea-suggestion,.ea-followup,.ea-notice,.ea-link-card,.ea-ask,.ea-search,.ea-file,.ea-menu,.ea-msg-user .ea-bubble,.ea-signin-btn{border:1px solid CanvasText}
+@media (forced-colors: active){.ea-panel,.ea-composer,.ea-suggestion,.ea-followup,.ea-notice,.ea-link-card,.ea-ask,.ea-search,.ea-file,.ea-menu,.ea-msg-user .ea-bubble,.ea-signin-btn,.ea-ack{border:1px solid CanvasText}
   .ea-tab[aria-current=page],.ea-actions [aria-pressed=true],.ea-rate-btn[aria-pressed=true]{outline:2px solid Highlight;outline-offset:1px}
   .ea-tab[aria-current=page]::before{background:Highlight}
   .ea-send{border:1px solid ButtonText;forced-color-adjust:none;background:ButtonText;color:ButtonFace}.ea-composer:focus-within{outline:2px solid Highlight}}

@@ -1517,5 +1517,17 @@
 "answers rated not helpful": "risposte valutate non utili",
 "Only an Owner can change or remove the single sign-on provider.": "Solo un proprietario può cambiare o rimuovere il provider del single sign-on.",
 "Only an Owner can change the provider: whoever controls it can sign in as any invited person.": "Solo un proprietario può cambiare il provider: chi lo controlla può accedere come qualsiasi persona invitata.",
-"Only an Owner can set up single sign-on.": "Solo un proprietario può configurare il single sign-on."
+"Only an Owner can set up single sign-on.": "Solo un proprietario può configurare il single sign-on.",
+"Add a language": "Aggiungi una lingua",
+"Language, e.g. it": "Lingua, ad es. it",
+"Language": "Lingua",
+"I have read the [privacy notice]": "Ho letto l'[informativa privacy]",
+"Text": "Testo",
+"Remove language": "Rimuovi la lingua",
+"Only when it changes": "Solo quando cambia",
+"One text per language (it, en, pt-BR…). Words in [square brackets] link to the privacy notice; [words](https://…) link another page, such as the terms of use. A language without a text gets the built-in one (\"I have read the privacy notice\") in the visitor's language. To add a line, for example for minors, paste the whole text approved by your data protection officer.": "Un testo per lingua (it, en, pt-BR…). Le parole tra [parentesi quadre] diventano il link all'informativa privacy; [parole](https://…) rimandano a un'altra pagina, come le condizioni d'uso. Una lingua senza testo usa quello predefinito («Ho letto l'informativa privacy») nella lingua del visitatore. Per aggiungere una frase, ad esempio per i minori, incolla il testo completo approvato dal responsabile della protezione dei dati (DPO).",
+"Ask again after (days)": "Chiedi di nuovo dopo (giorni)",
+"Empty: only when the notice address or the text changes.": "Vuoto: solo quando cambiano l'indirizzo dell'informativa o il testo.",
+"Ask visitors to confirm they have read the privacy notice": "Chiedi ai visitatori di confermare di aver letto l'informativa privacy",
+"Before their first question, visitors see a short text with the link to the privacy notice and an \"I have read\" button. Asked once per visitor and widget, and again when the notice address or the text changes. It is an acknowledgement, not a consent. The AI notice stays visible under the input box. Needs the privacy notice address.": "Prima della prima domanda, i visitatori vedono un breve testo con il link all'informativa privacy e il pulsante «Ho letto». Viene chiesto una volta per visitatore e widget, e di nuovo quando cambiano l'indirizzo dell'informativa o il testo. È una presa visione, non un consenso. L'avviso sull'intelligenza artificiale resta visibile sotto la casella di testo. Richiede l'indirizzo dell'informativa privacy."
 }

@@ -141,7 +141,8 @@ La chat **non imposta cookie**. Nella memoria locale del browser, con una chiave
 
 - un identificativo casuale del visitatore;
 - un token di sessione di breve durata;
-- l'identificativo della conversazione aperta.
+- l'identificativo della conversazione aperta;
+- se il widget chiede di confermare la lettura dell'informativa privacy, quale versione dell'informativa è stata confermata e quando.
 
 Servono a fornire il servizio richiesto dal visitatore (ritrovare la propria conversazione), per cui di solito i siti li indicano nella cookie policy come strumenti tecnici strettamente necessari, senza chiedere il consenso. Le regole su cookie e strumenti analoghi valgono anche per la memoria locale del browser: decidete secondo la vostra policy. Se il widget è impostato su **Solo nella scheda aperta**, questi elementi vengono cancellati alla chiusura della scheda (scelta consigliata sui computer condivisi).
 
@@ -153,6 +154,7 @@ Le persone devono sapere che stanno interagendo con un sistema di intelligenza a
 - La chat mostra sempre la dicitura **IA** nella lingua del visitatore (AI, KI…) sotto ogni risposta dell'assistente («Assistente virtuale · IA · 11:39»); i lettori di schermo leggono «Assistente con intelligenza artificiale», anche all'apertura della chat. L'intestazione non ha la dicitura, perché a rispondere può essere un operatore. Non si può disattivare. I messaggi scritti dagli operatori riportano il loro nome, senza la dicitura.
 - Il titolo della chat è il nome dell'assistente: un nome come «Assistente virtuale» aiuta.
 - **Informativa privacy** (**Widget → Modifica**) aggiunge in fondo alla chat il collegamento alla vostra informativa.
+- **Chiedi ai visitatori di confermare di aver letto l'informativa privacy** (stesso punto, spenta di default) mostra prima della prima domanda un breve testo con il link e il pulsante **Ho letto**: una volta per visitatore e widget, di nuovo quando cambiano l'indirizzo dell'informativa o il testo, oppure dopo i giorni che scegliete. Fino ad allora le domande sono rifiutate; l'ora della conferma è registrata sulla conversazione. È una presa visione, non un consenso, e non è una base giuridica del trattamento. Il testo predefinito è «Ho letto l'informativa privacy» nella lingua del visitatore; potete scriverne uno vostro per ogni lingua, con link ad altre pagine, oppure una variante per i minori approvata dal RPD/DPO. L'avviso sull'intelligenza artificiale resta visibile fuori dal riquadro.
 - Le risposte indicano le fonti, e quelle basate su risposte controllate dalla redazione sono contrassegnate come «Verificata dalla redazione».
 
 ## Lista di controllo per il RPD/DPO

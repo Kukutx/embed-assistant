@@ -164,8 +164,9 @@ managed database. All traffic to the server is HTTPS (Caddy or your ingress).
 
 The widget sets no cookies. It keeps, in `localStorage` under a key per
 widget: a random anonymous id, the anonymous session token (short-lived) and
-the id of the open conversation. Signed-in users' tokens come from your site
-and are not stored. These items are needed for the service the visitor asks
+the id of the open conversation, and, when the widget asks for an
+acknowledgement of the privacy notice, the version acknowledged and when.
+Signed-in users' tokens come from your site and are not stored. These items are needed for the service the visitor asks
 for (keeping their conversation), which is why most sites list them as
 strictly necessary rather than asking for consent; check with your own policy.
 
@@ -231,6 +232,7 @@ them there too. Every export and erasure is recorded in the audit log.
 - Pick retention days for each tenant; the default keeps conversations.
 - Turn on *Mask personal data* (assistant settings, *Behavior*) for assistants where visitors may type such data.
 - Mention the assistant, the model providers and the retention in your privacy notice, and label the assistant as AI (the widget's disclaimer text is configurable; without one, the widget shows its own short notice in the visitor's language, e.g. "AI answers can be wrong. Check important information."). Under every answer, after the assistant's name, the widget always shows a small fixed "AI" tag in the visitor's language (not configurable); replies by people on the team carry their name instead.
+- If your notice should be read before the first question, switch on the acknowledgement (widget settings, next to *Privacy notice*; `theme.privacyAck`, [api.md](api.md#privacy-acknowledgement)). Visitors see a short text with the link and an "I have read" button, once per visitor and widget and again when the notice address or the text changes (optionally after a number of days); the server refuses questions until then and records the time on the conversation. It is an acknowledgement, not a consent: it is no legal basis for processing. The text can be written per language and can link more pages; a variant for minors is a text the admin pastes, as approved by the DPO. The AI notice stays visible under the input box.
 - List the processors above in your records and sign their data processing terms.
 - Keep `OUTBOUND_ALLOW_PRIVATE_NETWORKS` off unless tools must reach internal hosts.
 - Give console roles that only read what each person needs (see [access.md](access.md)), and review the audit log of exports and erasures.

@@ -357,6 +357,77 @@ function isWebUrl(value: string): boolean {
     return false;
   }
 }
+/** A language tag such as `it`, `en` or `pt-BR`. */
+const LanguageTag = z.string().regex(/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/, "a language tag such as it, en or pt-BR");
+
+/**
+ * Links in a privacy acknowledgement text: `[words]` links the widget's privacy notice, `[words](https://…)`
+ * another page (terms of use, a second notice). A text without brackets is a link to the notice as a whole.
+ */
+const ACK_LINK = /\[([^[\]\n]+)\](?:\((https?:\/\/[^\s()]+)\))?/g;
+
+/** A piece of an acknowledgement text: plain text, or a link (`url` null = the widget's privacy notice). */
+export interface AckPart {
+  text: string;
+  link: boolean;
+  url: string | null;
+}
+
+/** An acknowledgement text split into text and links (see ACK_LINK). */
+export function ackParts(text: string): AckPart[] {
+  const parts: AckPart[] = [];
+  let at = 0;
+  for (const m of text.matchAll(ACK_LINK)) {
+    if (m.index > at) parts.push({ text: text.slice(at, m.index), link: false, url: null });
+    parts.push({ text: m[1]!, link: true, url: m[2] ?? null });
+    at = m.index + m[0].length;
+  }
+  if (at < text.length) parts.push({ text: text.slice(at), link: false, url: null });
+  return parts.some((p) => p.link) ? parts : [{ text, link: true, url: null }];
+}
+
+const AckText = z
+  .string()
+  .trim()
+  .min(1)
+  .max(500)
+  .refine(isStorableText, STORABLE_TEXT_HINT)
+  .refine((t) => ackParts(t).every((p) => !p.url || isWebUrl(p.url)), "links must be http:// or https:// addresses");
+
+/**
+ * Acknowledgement of the privacy notice before the first question (1.0.43). Not a consent: the visitor
+ * confirms having read the notice. Needs `privacyUrl`. Off by default.
+ */
+export const PrivacyAckSettings = z.object({
+  enabled: z.boolean().default(false),
+  /**
+   * The text per language (`it`, `en`, `pt-BR`…), with its links (see ackParts). A language without a text
+   * gets the built-in one (PRIVACY_ACK_TEXTS), else the text of the widget's default language.
+   */
+  texts: z
+    .record(LanguageTag, AckText)
+    .default({})
+    .refine((t) => Object.keys(t).length <= 40, "at most 40 languages"),
+  /** Ask again after this many days; null = only when the notice address or a text changes. */
+  reaskDays: z.number().int().min(1).max(3650).nullable().default(null),
+});
+export type PrivacyAckSettings = z.infer<typeof PrivacyAckSettings>;
+
+/**
+ * Built-in acknowledgement texts, one per language the widget speaks. The Italian one is the base text
+ * proposed for approval; the others translate it. The widget keeps the same texts (checked by its tests).
+ */
+export const PRIVACY_ACK_TEXTS: Readonly<Record<string, string>> = {
+  it: "Ho letto l'[informativa privacy]",
+  en: "I have read the [privacy notice]",
+  zh: "我已阅读[隐私声明]",
+  es: "He leído la [política de privacidad]",
+  fr: "J'ai lu la [politique de confidentialité]",
+  de: "Ich habe die [Datenschutzhinweise] gelesen",
+  ja: "[プライバシーポリシー]を読みました",
+  pt: "Li o [aviso de privacidade]",
+};
+
 /**
  * Theme fields added in 1.0.41, written once for the theme input and both responses.
  * Absent or null = the preset's default.
@@ -378,6 +449,8 @@ const ThemeExtras = {
   linksTitle: OneLine().max(60).nullable().optional(),
   /** Privacy notice linked in the footer (`notice` is an announcement, not this). */
   privacyUrl: WebUrl.nullable().optional(),
+  /** Acknowledgement of that notice before the first question (1.0.43). Absent = off. */
+  privacyAck: PrivacyAckSettings.optional(),
   /** Answer feedback as icons or as text buttons. */
   feedbackStyle: z.enum(["icons", "text"]).optional(),
   /** Author and time over each message. */
@@ -497,6 +570,9 @@ const ThemeInput = z.object({
   /** Links on the start screen (help center, status page, contact form…), up to 6. */
   links: z.array(QuickLink).max(6).default([]),
   ...ThemeExtras,
+}).refine((t) => !t.privacyAck?.enabled || !!t.privacyUrl, {
+  message: "the acknowledgement needs the address of the privacy notice (privacyUrl)",
+  path: ["privacyAck", "enabled"],
 });
 const FeaturesInput = z.object({
   feedback: z.boolean().default(true),
@@ -1091,6 +1167,8 @@ export const AdminConversation = z.object({
   mode: z.enum(["assistant", "human"]).optional(),
   /** The person handling the conversation in `human` mode. */
   assignee: z.object({ id: Id.nullable(), name: z.string() }).nullable().optional(),
+  /** When the visitor acknowledged the widget's privacy notice here (1.0.43); null = not asked or not given. */
+  privacyAcknowledgedAt: Timestamp.nullable().optional(),
   createdAt: Timestamp,
   updatedAt: Timestamp,
 });
