@@ -12,7 +12,7 @@ import { configWarnings, evalLimits, loadConfig } from "../src/config.js";
 import { timeoutError } from "../src/evals/evals.js";
 import type { AppEnv, Services } from "../src/http/env.js";
 import { clientAddress, ipLimitKey, PRIVATE_PEER_WARN_MS, requestContext } from "../src/http/middleware.js";
-import { recencyIntent, versionAtLeast } from "../src/knowledge/retrieve.js";
+import { recencyIntent, recencySources, versionAtLeast } from "../src/knowledge/retrieve.js";
 import { metrics } from "../src/lib/metrics.js";
 import { defaultModelsFile, loadModelsFile, readModelsFile } from "../src/models/registry.js";
 
@@ -231,6 +231,24 @@ describe("recency questions", () => {
     for (const q of ["Come rinnovo la carta d'identità?", "How do I apply for a new passport?", "Orari dell'ufficio anagrafe", "Ultimately, what is the fee?"]) {
       expect(recencyIntent(q), q).toBe(false);
     }
+  });
+
+  it("takes the newest items from the source that holds the best dated matches", () => {
+    const m = (document_id: string, source_id: string, published_at: string | null, score: number) => ({ c: { document_id, source_id, published_at }, score });
+    const before = "2026-12-06";
+    // News holds most of the best matches; one services page matches too.
+    expect(recencySources([m("n1", "news", "2025-03-01", 0.03), m("s1", "services", "2026-06-01", 0.03), m("n2", "news", "2024-01-01", 0.02)], before)).toEqual(["news"]);
+    // Undated matches (offices) and future ones (events) say nothing about "the latest"; a document counts once.
+    expect(
+      recencySources([m("o1", "offices", null, 0.05), m("e1", "events", "2027-01-01", 0.05), m("e2", "events", "2027-02-01", 0.05), m("s1", "services", "2026-06-01", 0.02), m("s1", "services", "2026-06-01", 0.02), m("n1", "news", "2026-01-15", 0.03)], before),
+    ).toEqual(["news"]);
+    // Only the best eight documents count.
+    const many = Array.from({ length: 8 }, (_, i) => m(`s${i}`, "services", "2026-06-01", 0.02));
+    expect(recencySources([...many, m("n1", "news", "2026-01-15", 0.01), m("n2", "news", "2026-01-14", 0.01), m("n3", "news", "2026-01-13", 0.01)], before)).toEqual(["services"]);
+    // A tie keeps both; no dated match: every source (null).
+    expect(recencySources([m("a", "news", "2026-01-15", 0.02), m("b", "press", "2026-01-10", 0.02)], before)).toEqual(["news", "press"]);
+    expect(recencySources([m("o1", "offices", null, 0.05)], before)).toBeNull();
+    expect(recencySources([], before)).toBeNull();
   });
 
   it("compares pgvector versions", () => {
