@@ -155,6 +155,8 @@ a.ea-notice:hover{border-color:var(--ea-faint)}
 .ea-content a.ea-link-action{display:inline-flex;align-items:center;gap:4px;max-width:100%;padding:7px 14px;border:1px solid var(--ea-accent-link);border-radius:var(--ea-radius-sm);
   background:var(--ea-bg);color:var(--ea-accent-link);font-weight:600;text-decoration:none}
 .ea-content a.ea-link-action:hover{background:var(--ea-accent-link);color:var(--ea-bg)}
+/* Its source numbers beside it: the button gets narrower rather than leaving them alone on the next line. */
+.ea-content p.ea-action{display:flex;align-items:center;gap:4px}
 .ea-content code{font:.875em/1.5 var(--ea-font-mono);background:var(--ea-code-bg);padding:1px 5px;border-radius:var(--ea-radius-sm)}
 .ea-content pre{background:var(--ea-code-bg);padding:10px 12px;border-radius:var(--ea-radius-md);overflow-x:auto;margin:0 0 10px}
 .ea-content pre code{background:none;padding:0;white-space:pre}

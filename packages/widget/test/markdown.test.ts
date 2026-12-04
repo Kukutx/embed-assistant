@@ -230,6 +230,77 @@ describe("links", () => {
     expect([...d.querySelectorAll("a.ea-link-action")].map((a) => a.textContent)).toEqual(["Prenota l'appuntamento", "Paga online"]);
   });
 
+  /** Each paragraph as [its text, the text of its button or null]. */
+  const paras = (md: string) => [...html(md, sup).querySelectorAll("p")].map((p) => [p.textContent, p.querySelector("a.ea-link-action")?.textContent ?? null]);
+
+  it("shows one link after a closing colon as a button on its own line, with its source numbers", () => {
+    const sad = "https://www.portal.example.it/prenotazione-appuntamento?id_office=41&service=1091";
+    const d = html(
+      `Puoi prenotare un appuntamento con l'ufficio responsabile del servizio SAD (Segreteria) tramite questo link: [Prenota un appuntamento per il SAD](${sad}) [1]\n\n` +
+        "Per informazioni sul servizio puoi consultare la pagina [Richiesta Servizio Assistenza Domiciliare (SAD)](https://www.portal.example.it/servizi/sad) [1]",
+      sup,
+    );
+    const p = [...d.querySelectorAll("p")];
+    expect(p.map((x) => x.textContent)).toEqual([
+      "Puoi prenotare un appuntamento con l'ufficio responsabile del servizio SAD (Segreteria) tramite questo link:",
+      "Prenota un appuntamento per il SAD 1",
+      "Per informazioni sul servizio puoi consultare la pagina Richiesta Servizio Assistenza Domiciliare (SAD) 1",
+    ]);
+    const button = p[1]!.querySelector("a.ea-link-action");
+    expect(button?.getAttribute("href")).toBe(sad);
+    expect(p[1]!.querySelector("sup")?.textContent).toBe("1");
+    // The paragraph of the button keeps its numbers beside it (styles: p.ea-action).
+    expect(p.map((x) => x.className)).toEqual(["", "ea-action", ""]);
+    // No colon before it: an ordinary link in the sentence.
+    expect(p[2]!.querySelector("a")?.className).toBe("");
+  });
+
+  it("finds the closing colon also full-width, bold, before a line break or with a period after the link", () => {
+    expect(paras("Per il SAD: **[Prenota](https://e.it/p)** [1]")).toEqual([
+      ["Per il SAD:", null],
+      ["Prenota 1", "Prenota"],
+    ]);
+    expect(paras("**Prenota online:** [Prenota](https://e.it/p)")).toEqual([
+      ["Prenota online:", null],
+      ["Prenota", "Prenota"],
+    ]);
+    expect(paras("预约服务：[预约](https://e.it/p)")).toEqual([
+      ["预约服务：", null],
+      ["预约", "预约"],
+    ]);
+    expect(paras("Riga uno\nPuoi prenotare qui:\n[Prenota](https://e.it/p) [1]")).toEqual([
+      ["Riga unoPuoi prenotare qui:", null],
+      ["Prenota 1", "Prenota"],
+    ]);
+    expect(paras("Puoi prenotare qui: [Prenota](https://e.it/p) [1][2].")).toEqual([
+      ["Puoi prenotare qui:", null],
+      ["Prenota 12.", "Prenota"],
+    ]);
+    expect(groups("Puoi prenotare qui: [Prenota](https://e.it/p) [1][2].")).toEqual(["12."]);
+  });
+
+  it("keeps a link after a colon in the text when it is not the paragraph's only link, ends no sentence, or is in a list or table", () => {
+    const md = [
+      "Vedi [la pagina](https://e.it/a) oppure prenota qui: [Prenota](https://e.it/p)",
+      "Vai su https://e.it o prenota qui: [Prenota](https://e.it/p)",
+      "Due link: [Uno](https://e.it/1) [Due](https://e.it/2)",
+      "Prenota qui: [Prenota](https://e.it/p) entro venerdì.",
+      "Prenota qui:\n[Prenota](https://e.it/p)\n[Altro](https://e.it/x)",
+      "Senza due punti\n[Prenota](https://e.it/p)",
+      "Prenota qui: [Prenota](https://e.it/p)\n[1]",
+      "[Prenota](https://e.it/p)\n[1]",
+      "- Prenota qui: [Prenota](https://e.it/p) [1]",
+      "- Prenota qui: [Prenota](https://e.it/p)\n  - dettaglio",
+      "- [Modulo](https://e.it/m)\n  - dettaglio",
+      "| Servizio | Link |\n|---|---|\n| SAD | Prenota: [Prenota](https://e.it/p) |",
+    ].join("\n\n");
+    const d = html(md, sup);
+    expect(d.querySelector("a.ea-link-action")).toBeNull();
+    expect(d.querySelectorAll("a")).toHaveLength(16);
+    // Nothing split off: one paragraph each (the two list items with a nested list hold one too).
+    expect(d.querySelectorAll("p")).toHaveLength(10);
+  });
+
   it("reads a bare address without its parameters, and copies it whole", () => {
     const md = "Prenota qui: https://www.e.it/prenota?id=4&s=9 [1].";
     expect(plainText(md)).toBe("Prenota qui: e.it/prenota.");
@@ -247,7 +318,7 @@ describe("links", () => {
   it("renders a long run of backticks quickly", () => {
     // Took 6.6 s with a regex for code spans (cubic time).
     const run = `x ${"`".repeat(4000)}`;
-    for (const src of [run, "a`".repeat(3000), "``x".repeat(2000) + "`", `${"*a ".repeat(1500)}`]) {
+    for (const src of [run, "a`".repeat(3000), "``x".repeat(2000) + "`", `${"*a ".repeat(1500)}`, ":[".repeat(3000)]) {
       const start = performance.now();
       html(src);
       expect(performance.now() - start).toBeLessThan(250);
