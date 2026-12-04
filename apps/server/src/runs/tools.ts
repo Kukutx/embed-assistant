@@ -1,5 +1,5 @@
 import type { ClientToolDef } from "@embed-assistant/protocol";
-import { callAction, type ActionCaller, type ActionRow } from "../actions/actions.js";
+import { callAction, type ActionRow } from "../actions/actions.js";
 import { piiPlaceholderIn } from "../lib/pii.js";
 import type { ToolDef } from "../models/types.js";
 
@@ -85,10 +85,7 @@ export function handoffResult(message: string, url: string | null, answerIn: str
 }
 
 /** Server-side HTTP action as a tool. */
-export function actionTool(
-  a: ActionRow,
-  o: { key: Buffer; signingSecret: string | null; caller: ActionCaller; allowPrivate: boolean },
-): RunTool {
+export function actionTool(a: ActionRow, o: Parameters<typeof callAction>[2]): RunTool {
   return {
     def: { name: a.name, description: a.description, parameters: a.parameters },
     title: a.title,

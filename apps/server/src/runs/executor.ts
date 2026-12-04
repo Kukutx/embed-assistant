@@ -5,7 +5,7 @@ import { listActions } from "../actions/actions.js";
 import type { Sql } from "../db/pool.js";
 import { finishMessage, guardrailsOf, insertMessage, styleOf, toMessage, type AssistantRow, type MessageRow } from "../db/store.js";
 import { retrieve } from "../knowledge/retrieve.js";
-import { decrypt } from "../lib/crypto.js";
+import { readSecret } from "../lib/storedSecrets.js";
 import { newId } from "../lib/ids.js";
 import { validateArguments } from "../lib/jsonSchema.js";
 import { metrics } from "../lib/metrics.js";
@@ -368,7 +368,10 @@ export class RunExecutor {
       );
       if (actions.length) {
         const w = await this.sql<{ identity_secret: string }[]>`SELECT identity_secret FROM widgets WHERE id = ${job.widgetId}`;
-        const signingSecret = w[0] ? decrypt(this.opts.secretsKey, w[0].identity_secret) : null;
+        const sealed = w[0]?.identity_secret;
+        const signingSecret = sealed ? readSecret(this.opts.secretsKey, sealed, { kind: "widget", id: job.widgetId, tenantId: job.tenantId }, this.log) : null;
+        // A secret saved under another SECRET_KEY (logged once): no action is called, as none could be signed.
+        const signingUnreadable = Boolean(sealed) && signingSecret === null;
         const caller = {
           subjectId: job.subject.id.replace(/^(user|anon):/, ""),
           subjectKind: job.subject.kind,
@@ -379,7 +382,7 @@ export class RunExecutor {
         };
         for (const x of actions) {
           if (tools.has(x.name)) continue;
-          tools.set(x.name, actionTool(x, { key: this.opts.secretsKey, signingSecret, caller, allowPrivate: this.opts.allowPrivateNetworks }));
+          tools.set(x.name, actionTool(x, { key: this.opts.secretsKey, signingSecret, signingUnreadable, caller, allowPrivate: this.opts.allowPrivateNetworks, log: this.log }));
         }
       }
     }

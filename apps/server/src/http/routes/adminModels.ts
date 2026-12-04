@@ -50,7 +50,7 @@ export function adminModelRoutes(app: Hono<AppEnv>, s: Services): void {
     ]);
 
   route(app, { method: "get", path: "/v1/admin/model-connections", tag: A, summary: "List the AI models connected in the console", auth: "admin", response: { status: 200, schema: z.array(ModelConnection) } },
-    async (c) => c.json((await listConnections(sql, tid(c))).map((r) => toModelConnection(r, deps.allowPrivate))));
+    async (c) => c.json((await listConnections(sql, tid(c))).map((r) => toModelConnection(r, deps.allowPrivate, deps.key))));
 
   route(app, {
       method: "get", path: "/v1/admin/model-connections/location", tag: A, summary: "Where a connection would send the data",
@@ -77,7 +77,7 @@ export function adminModelRoutes(app: Hono<AppEnv>, s: Services): void {
       try {
         const row = await createConnection(deps, tid(c), body);
         await s.connections.refresh();
-        return c.json(toModelConnection(row, deps.allowPrivate), 201);
+        return c.json(toModelConnection(row, deps.allowPrivate, deps.key), 201);
       } catch (err) {
         if (isUniqueViolation(err)) throw conflict(body.name);
         throw err;
@@ -112,7 +112,7 @@ export function adminModelRoutes(app: Hono<AppEnv>, s: Services): void {
         const row = await updateConnection(deps, tid(c), current.id, body);
         if (!row) throw notFound("model connection");
         await s.connections.refresh();
-        return c.json(toModelConnection(row, deps.allowPrivate));
+        return c.json(toModelConnection(row, deps.allowPrivate, deps.key));
       } catch (err) {
         if (isUniqueViolation(err)) throw conflict(body.name ?? current.name);
         throw err;
@@ -133,7 +133,7 @@ export function adminModelRoutes(app: Hono<AppEnv>, s: Services): void {
     },
     async (c, { body }) => {
       if (!body.model) throw badRequest("model is required");
-      const target = await probeTarget(deps, tid(c), body);
+      const target = await probeTarget(deps, tid(c), body, s.log);
       return c.json(await testConnection(target, deps.allowPrivate, s.log));
     });
 
@@ -143,7 +143,7 @@ export function adminModelRoutes(app: Hono<AppEnv>, s: Services): void {
       auth: "admin", body: ModelConnectionProbe, response: { status: 200, schema: ModelList },
     },
     async (c, { body }) => {
-      const target = await probeTarget(deps, tid(c), body);
+      const target = await probeTarget(deps, tid(c), body, s.log);
       try {
         return c.json({ models: await listProviderModels(target, deps.allowPrivate) });
       } catch (err) {

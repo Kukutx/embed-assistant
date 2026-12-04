@@ -13,6 +13,7 @@ import { dataLocation, isLocalModelUrl } from "../models/location.js";
 import { keywordOnlySearches } from "../knowledge/searchHealth.js";
 import { iso } from "../lib/time.js";
 import type { ModelRegistry } from "../models/registry.js";
+import { unreadableSecrets, type SecretKind, type UnreadableSecret } from "../ops/rotateSecrets.js";
 import { fewAtATime, REPORT_QUERY_WIDTH } from "./fewAtATime.js";
 import { periodBounds, validTimeZone } from "./overview.js";
 
@@ -128,12 +129,18 @@ export interface AlertInput {
   aliasProblems?: (ModelAliasProblem & { alias: string; assistants?: string[]; connected?: boolean; name?: string })[];
   /** Allowed-site entries that are wildcards on a public suffix: they match nothing. */
   publicSuffixOrigins?: { widgetId: string; widgetName: string; entry: string }[];
+  /** Stored secrets that cannot be read (saved under another SECRET_KEY). */
+  unreadableSecrets?: UnreadableSecret[];
 }
+
+/** Secrets whose loss affects visitors now (answers, signed-in users, tools); the others: sync, webhooks, console sign-in. */
+const VISITOR_SECRETS = new Set<SecretKind>(["model_connection", "widget", "action", "mcp_server"]);
 
 const percent = (part: number, whole: number) => (whole ? Math.round((part / whole) * 100) : 0);
 const CODE_ORDER: CapacityAlert["code"][] = [
   "private_alias_missing",
   "alias_missing",
+  "secret_unreadable",
   "budget_used_up",
   "storage_high",
   "model_fallbacks",
@@ -234,6 +241,13 @@ export function capacityAlerts(i: AlertInput, t: CapacityThresholds): CapacityAl
   for (const o of i.publicSuffixOrigins ?? []) {
     out.push({ code: "origin_public_suffix", severity: "warning", params: { widget: o.widgetName, entry: o.entry }, target: { type: "widget", id: o.widgetId, name: o.widgetName } });
   }
+  // One alert per kind of object (AI models, widgets, actions…), naming them.
+  const unreadable = new Map<SecretKind, string[]>();
+  for (const x of i.unreadableSecrets ?? []) unreadable.set(x.kind, [...(unreadable.get(x.kind) ?? []), x.name]);
+  for (const [kind, names] of unreadable) {
+    const sorted = names.sort((a, b) => a.localeCompare(b));
+    out.push({ code: "secret_unreadable", severity: VISITOR_SECRETS.has(kind) ? "critical" : "warning", params: { kind, count: sorted.length, names: someNames(sorted) }, target: null });
+  }
   const rank = (a: CapacityAlert) => (a.severity === "critical" ? 0 : 1) * 100 + CODE_ORDER.indexOf(a.code);
   return out.sort((a, b) => rank(a) - rank(b) || (a.target?.name ?? "").localeCompare(b.target?.name ?? ""));
 }
@@ -241,6 +255,8 @@ export function capacityAlerts(i: AlertInput, t: CapacityThresholds): CapacityAl
 export interface CapacityDeps {
   sql: Sql;
   models: ModelRegistry;
+  /** Reads stored secrets, to warn about those saved under another SECRET_KEY; without it, no such check. */
+  key?: Buffer;
   cfg: Pick<Config, "DEFAULT_DAILY_TOKEN_BUDGET" | "UPLOAD_STORAGE_PER_TENANT"> & Partial<Pick<Config, "OUTBOUND_ALLOW_PRIVATE_NETWORKS">> & ThresholdConfig;
 }
 
@@ -306,7 +322,7 @@ export async function capacity(d: CapacityDeps, tenantId: string, days: number, 
   // Failovers without a phase (before 1.0.42) were answers.
   const isHelper = sql`coalesce(f->>'phase', 'answer') = 'helper'`;
   const dayOf = sql`to_char((created_at AT TIME ZONE ${tz})::date, 'YYYY-MM-DD')`;
-  const [groups, helperGroups, speed, deploymentSpeed, failoverRows, widgets, widgetDays, [store], failedSources, connections, aliasRows] = await fewAtATime(REPORT_QUERY_WIDTH, [
+  const [groups, helperGroups, speed, deploymentSpeed, failoverRows, widgets, widgetDays, [store], failedSources, connections, aliasRows, unreadable] = await fewAtATime(REPORT_QUERY_WIDTH, [
     () => sql<RunGroup[]>`
       SELECT cur, day, dep, alias, status, extractive, failed_over, count(*)::int AS n,
         coalesce(sum(inp), 0)::float8 AS inp, coalesce(sum(out), 0)::float8 AS out,
@@ -363,6 +379,7 @@ export async function capacity(d: CapacityDeps, tenantId: string, days: number, 
       SELECT id, name, provider, base_url, model, input_price_per_mtok, output_price_per_mtok
       FROM model_connections WHERE tenant_id = ${tenantId}`,
     () => sql<{ name: string; model_alias: string }[]>`SELECT name, model_alias FROM assistants WHERE tenant_id = ${tenantId} ORDER BY name`,
+    () => (d.key ? unreadableSecrets(sql, d.key, tenantId) : Promise.resolve([])),
   ]);
 
   // Who each deployment is: a console connection, else the server's configuration.
@@ -584,6 +601,7 @@ export async function capacity(d: CapacityDeps, tenantId: string, days: number, 
         .filter((p) => p.code === "model_unreachable" || aliasRows.some((x) => x.model_alias === p.alias))
         .map((p) => ({ ...p, assistants: aliasRows.filter((x) => x.model_alias === p.alias).map((x) => x.name), connected: !!p.deployment && conn.has(p.deployment), ...(p.deployment ? { name: nameOf(p.deployment) } : {}) })),
       publicSuffixOrigins: widgets.flatMap((w) => w.allowed_origins.filter(publicSuffixWildcard).map((entry) => ({ widgetId: w.id, widgetName: w.name, entry }))),
+      unreadableSecrets: unreadable,
     },
     capacityThresholds(d.cfg),
   );

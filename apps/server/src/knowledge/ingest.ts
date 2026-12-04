@@ -526,7 +526,7 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
       let storeFailures = 0;
       const result = await syncApi(source.url!, source.config, {
         allowPrivate: deps.allowPrivate,
-        headers: openHeaders(deps.secretsKey, source.secret_headers_enc),
+        headers: openHeaders(deps.secretsKey, source.secret_headers_enc, { kind: "source", id: sourceId, tenantId }, deps.log),
         maxItems: source.max_pages,
         known,
         pageDelayMs: deps.apiPageDelayMs ?? 250,

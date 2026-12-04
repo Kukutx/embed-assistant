@@ -121,6 +121,8 @@ function ssoCard(sso) {
   const issuer = h("input", { name: "issuer", value: sso.issuer, required: true, maxlength: 2048, placeholder: "https://login.microsoftonline.com/<tenant-id>/v2.0" });
   const clientId = h("input", { name: "clientId", value: sso.clientId, required: true });
   const clientSecret = h("input", { name: "clientSecret", type: "password", autocomplete: "off", placeholder: sso.hasClientSecret ? tx("Stored. Leave empty to keep it.") : tx("Client secret") });
+  // Saved with another server key (SECRET_KEY): it counts as missing until it is entered again.
+  const unreadable = sso.clientSecretUnreadable ? h("span", { class: "bad", text: tx("Client secret not readable: enter it again.") }) : null;
   const domains = h("input", { name: "allowedDomains", value: sso.allowedDomains.join(", "), placeholder: tx("company.com, subsidiary.com") });
   const auto = h("select", { name: "autoProvisionRole" }, h("option", { value: "", text: tx("Off: invited people only") }), ROLES.filter(([r]) => r !== "owner").map(([r, label]) => h("option", { value: r, text: tx("On, as {0}", label), selected: sso.autoProvisionRole === r })));
   const enabled = h("input", { type: "checkbox", checked: sso.updatedAt ? sso.enabled : true });
@@ -141,6 +143,7 @@ function ssoCard(sso) {
             });
             saved();
             msg.replaceChildren(notice(tx("Saved. Sign out and use “Sign in with single sign-on” to try it; your API key keeps working.")));
+            if (clientSecret.value) unreadable?.closest(".hint")?.remove();
             clientSecret.value = "";
           } catch (err) {
             msg.replaceChildren(errorNotice(err, form));
@@ -148,7 +151,7 @@ function ssoCard(sso) {
         }),
     },
     field(tx("Issuer URL"), issuer, tx("Its /.well-known/openid-configuration is checked when you save.")),
-    h("div", { class: "two" }, field(tx("Client id"), clientId), field(tx("Client secret"), clientSecret)),
+    h("div", { class: "two" }, field(tx("Client id"), clientId), field(tx("Client secret"), clientSecret, unreadable)),
     field(tx("Allowed e-mail domains"), domains, tx("Comma separated. Empty allows any domain for invited people.")),
     field(tx("Create accounts on first sign-in"), auto, tx("Off is safest: only people you invite can sign in.")),
     h("label", { class: "check" }, enabled, tx("Single sign-on enabled")),

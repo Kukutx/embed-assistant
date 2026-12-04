@@ -5,7 +5,8 @@
  */
 import type { ApiDateOrder, ApiSourceConfig, ApiSourceSettings } from "@embed-assistant/protocol";
 import { parse } from "node-html-parser";
-import { decrypt, encrypt, sha256Hex } from "../../lib/crypto.js";
+import { encrypt, sha256Hex } from "../../lib/crypto.js";
+import { openSecret, type SecretOwner } from "../../lib/storedSecrets.js";
 import { extractDocument } from "../extract.js";
 import { normalizeDate } from "../html.js";
 import { conditionalHeaders, safeFetch } from "../safeFetch.js";
@@ -49,10 +50,11 @@ export function sealHeaders(key: Buffer, headers: Record<string, string>): strin
   return Object.keys(headers).length ? encrypt(key, JSON.stringify(headers)) : null;
 }
 
-export function openHeaders(key: Buffer | undefined, sealed: string | null): Record<string, string> {
+/** The stored headers; UnreadableSecretError when they were saved under another SECRET_KEY (logged once with `log`). */
+export function openHeaders(key: Buffer | undefined, sealed: string | null, owner: SecretOwner, log?: { warn: (obj: object, msg: string) => void }): Record<string, string> {
   if (!sealed) return {};
   if (!key) throw new Error("the API headers are encrypted and no secret key is configured");
-  return JSON.parse(decrypt(key, sealed)) as Record<string, string>;
+  return JSON.parse(openSecret(key, sealed, owner, log, "the saved API headers cannot be read (they were saved under another SECRET_KEY): enter them again")) as Record<string, string>;
 }
 
 /** The settings as stored and returned: header values left out, their names kept. */

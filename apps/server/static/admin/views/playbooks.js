@@ -117,6 +117,8 @@ export function actionTest(x) {
         busySubmit(e, async () => {
           try {
             const r = await api("POST", `/actions/${x.id}/test`, { arguments: parseJson(args.value || "{}", args) });
+            // Not called: its saved headers cannot be read.
+            if (r.code === "secret_unreadable") return out.replaceChildren(h("div", { class: "notice error", role: "alert", text: tx("Headers not readable: enter them again.") }));
             out.replaceChildren(h("p", {}, h("span", { class: `badge ${r.isError ? "bad" : "ok"}`, text: `HTTP ${r.status}` }), ` ${fmtDuration(r.durationMs)}`), h("pre", { text: r.output }));
           } catch (err) {
             out.replaceChildren(errorNotice(err, form));

@@ -22,6 +22,7 @@ import { AnswerStyle, DEFAULT_GUARDRAILS, DEFAULT_STYLE, GuardrailConfig } from 
 import { storedText } from "../i18n/messages.js";
 import { iso, isoOrNull } from "../lib/time.js";
 import { newId } from "../lib/ids.js";
+import { isUnreadable } from "../lib/storedSecrets.js";
 import type { Sql } from "./pool.js";
 
 type Tx = Sql | import("postgres").TransactionSql<{}>;
@@ -209,7 +210,8 @@ export const toAssistant = (r: AssistantRow): Assistant => ({
   updatedAt: iso(r.updated_at),
 });
 
-export const toWidget = (r: WidgetRow): Widget => ({
+/** `key` reads the identity secret, to say when it cannot be read. */
+export const toWidget = (r: WidgetRow, key: Buffer): Widget => ({
   id: r.id,
   assistantId: r.assistant_id,
   name: r.name,
@@ -221,6 +223,7 @@ export const toWidget = (r: WidgetRow): Widget => ({
   access: r.access,
   signInUrl: r.sign_in_url,
   signInMessage: r.sign_in_message,
+  identitySecretUnreadable: isUnreadable(key, r.identity_secret),
   createdAt: iso(r.created_at),
   updatedAt: iso(r.updated_at),
 });
@@ -265,7 +268,8 @@ export const toMessage = (r: MessageRow): Message => ({
   createdAt: iso(r.created_at),
 });
 
-export const toSource = (r: SourceRow): KnowledgeSource => ({
+/** `key` reads an api source's stored headers, to say when they cannot be read. */
+export const toSource = (r: SourceRow, key: Buffer): KnowledgeSource => ({
   id: r.id,
   name: r.name,
   type: r.type,
@@ -277,7 +281,7 @@ export const toSource = (r: SourceRow): KnowledgeSource => ({
   documentCount: Number(r.document_count ?? 0),
   maxPages: r.max_pages,
   syncIntervalHours: r.sync_interval_hours,
-  config: r.type === "api" ? r.config : null,
+  config: r.type === "api" && r.config ? { ...r.config, headersUnreadable: isUnreadable(key, r.secret_headers_enc) } : null,
   lastIngestedAt: isoOrNull(r.last_ingested_at),
   createdAt: iso(r.created_at),
 });

@@ -31,7 +31,13 @@ export async function widgets(main) {
                 h(
                   "tr",
                   {},
-                  h("td", { "data-label": tx("Name") }, h("strong", { dir: "auto", text: w.name }), h("div", { class: "muted small mono", text: w.id })),
+                  h(
+                    "td",
+                    { "data-label": tx("Name") },
+                    h("strong", { dir: "auto", text: w.name }),
+                    h("div", { class: "muted small mono", text: w.id }),
+                    w.identitySecretUnreadable ? h("div", { class: "small bad", text: tx("Identity secret not readable: rotate it and give the new one to your site.") }) : null,
+                  ),
                   h("td", { dir: "auto", "data-label": tx("Assistant"), text: assistantsList.find((a) => a.id === w.assistantId)?.name ?? w.assistantId }),
                   h("td", { class: "small", "data-label": tx("Allowed websites") }, w.allowedOrigins.length ? address(w.allowedOrigins.join(", ")) : h("span", { class: "badge bad", text: tx("none (blocked everywhere)") })),
                   h(
@@ -49,6 +55,7 @@ export async function widgets(main) {
                           onclick: safely(async () => {
                             if (!(await confirmAction(tx("Rotate the identity secret? User tokens signed with the old secret stop working immediately."), tx("Rotate secret")))) return;
                             const r = await api("POST", `/widgets/${w.id}/rotate-secret`);
+                            if (w.identitySecretUnreadable) route();
                             modal(tx("New identity secret"), secretBox(r.identitySecret));
                           }),
                         })

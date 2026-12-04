@@ -33,7 +33,7 @@ import {
 import { callAction, createAction, deleteAction, getAction, listActions, toAction, updateAction } from "../../actions/actions.js";
 import { generateAdminKey } from "../../auth/adminKey.js";
 import { getAssistant, insertAdminKey, type KeyRow } from "../../db/store.js";
-import { decrypt } from "../../lib/crypto.js";
+import { readSecret, SECRET_UNREADABLE } from "../../lib/storedSecrets.js";
 import { canManageRole } from "../../auth/permissions.js";
 import { ApiError, badRequest, conflictBecause, forbidden, notFound } from "../../lib/errors.js";
 import { isSupportedSchema } from "../../lib/jsonSchema.js";
@@ -53,6 +53,7 @@ import {
   signWebhook,
   toWebhook,
   updateWebhook,
+  WEBHOOK_SECRET_UNREADABLE,
 } from "../../webhooks/webhooks.js";
 import { fewAtATime, REPORT_QUERY_WIDTH } from "../../insights/fewAtATime.js";
 import { newId } from "../../lib/ids.js";
@@ -98,7 +99,7 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
   };
 
   route(app, { method: "get", path: "/v1/admin/actions", tag: A, summary: "List actions (tools)", auth: "admin", response: { status: 200, schema: z.array(Action) } },
-    async (c) => c.json((await listActions(sql, tid(c))).map(toAction)));
+    async (c) => c.json((await listActions(sql, tid(c))).map((a) => toAction(a, s.secretsKey))));
 
   route(app, {
       method: "post", path: "/v1/admin/actions", tag: A, summary: "Create an action",
@@ -110,7 +111,7 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
     async (c, { body }) => {
       checkAction(body);
       try {
-        return c.json(toAction(await createAction(sql, s.secretsKey, tid(c), body)), 201);
+        return c.json(toAction(await createAction(sql, s.secretsKey, tid(c), body), s.secretsKey), 201);
       } catch (err) {
         if (isUniqueViolation(err)) throw conflictBecause(`an action named "${body.name}" already exists`, "name_taken");
         throw err;
@@ -121,7 +122,7 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
     async (c) => {
       const a = await getAction(sql, tid(c), param(c, "id"));
       if (!a) throw notFound("action");
-      return c.json(toAction(a));
+      return c.json(toAction(a, s.secretsKey));
     });
 
   route(app, { method: "patch", path: "/v1/admin/actions/{id}", tag: A, summary: "Update an action", auth: "admin", body: ActionPatch, response: { status: 200, schema: Action } },
@@ -130,7 +131,7 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
       try {
         const a = await updateAction(sql, s.secretsKey, tid(c), param(c, "id"), Object.fromEntries(Object.entries(body).filter(([, v]) => v !== undefined)));
         if (!a) throw notFound("action");
-        return c.json(toAction(a));
+        return c.json(toAction(a, s.secretsKey));
       } catch (err) {
         if (isUniqueViolation(err)) throw conflictBecause("an action with that name already exists", "name_taken");
         throw err;
@@ -152,13 +153,14 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
         signingSecret: null,
         caller: { subjectId: "admin-test", subjectKind: "user", name: "Admin test" },
         allowPrivate: s.cfg.OUTBOUND_ALLOW_PRIVATE_NETWORKS,
+        log: s.log,
       });
       return c.json(r);
     });
 
   // ------------------------------------------------------------------ webhooks
   route(app, { method: "get", path: "/v1/admin/webhooks", tag: A, summary: "List webhooks", auth: "admin", response: { status: 200, schema: z.array(Webhook) } },
-    async (c) => c.json((await listWebhooks(sql, tid(c))).map(toWebhook)));
+    async (c) => c.json((await listWebhooks(sql, tid(c))).map((w) => toWebhook(w, s.secretsKey))));
 
   route(app, {
       method: "post", path: "/v1/admin/webhooks", tag: A, summary: "Create a webhook",
@@ -170,14 +172,14 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
     async (c, { body }) => {
       const secret = newWebhookSecret();
       const w = await createWebhook(sql, s.secretsKey, tid(c), body, secret);
-      return c.json({ webhook: toWebhook(w), secret }, 201);
+      return c.json({ webhook: toWebhook(w, s.secretsKey), secret }, 201);
     });
 
   route(app, { method: "patch", path: "/v1/admin/webhooks/{id}", tag: A, summary: "Update a webhook", auth: "admin", body: WebhookPatch, response: { status: 200, schema: Webhook } },
     async (c, { body }) => {
       const w = await updateWebhook(sql, s.secretsKey, tid(c), param(c, "id"), Object.fromEntries(Object.entries(body).filter(([, v]) => v !== undefined)));
       if (!w) throw notFound("webhook");
-      return c.json(toWebhook(w));
+      return c.json(toWebhook(w, s.secretsKey));
     });
 
   route(app, { method: "post", path: "/v1/admin/webhooks/{id}/rotate-secret", tag: A, summary: "Rotate a webhook signing secret", auth: "admin", response: { status: 200, schema: CreatedWebhook } },
@@ -185,7 +187,7 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
       const secret = newWebhookSecret();
       const w = await updateWebhook(sql, s.secretsKey, tid(c), param(c, "id"), { secret });
       if (!w) throw notFound("webhook");
-      return c.json({ webhook: toWebhook(w), secret });
+      return c.json({ webhook: toWebhook(w, s.secretsKey), secret });
     });
 
   route(app, { method: "delete", path: "/v1/admin/webhooks/{id}", tag: A, summary: "Delete a webhook", auth: "admin", response: { status: 204 } },
@@ -201,12 +203,15 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
     /** A short message for people (the endpoint's own answer goes to the server logs). */
     error: z.string().nullable(),
     /** Why it failed (1.0.42); null when it worked. */
-    code: z.enum(["unreachable", "timeout", "http_error", "tls", "blocked_address", "bad_response"]).nullable(),
+    code: z.enum(["unreachable", "timeout", "http_error", "tls", "blocked_address", "bad_response", "secret_unreadable"]).nullable(),
   });
   route(app, { method: "post", path: "/v1/admin/webhooks/{id}/test", tag: A, summary: "Send a test event now", auth: "admin", response: { status: 200, schema: WebhookTestResult } },
     async (c) => {
       const w = await getWebhook(sql, tid(c), param(c, "id"));
       if (!w) throw notFound("webhook");
+      // A secret saved under another SECRET_KEY (logged once) signs nothing: the event is not sent.
+      const secret = readSecret(s.secretsKey, w.secret, { kind: "webhook", id: w.id, tenantId: w.tenant_id }, s.log);
+      if (secret === null) return c.json({ ok: false, status: 0, error: WEBHOOK_SECRET_UNREADABLE, code: SECRET_UNREADABLE });
       const id = newId("evt");
       const ts = Math.floor(Date.now() / 1000);
       const body = JSON.stringify({ type: "webhook.test", timestamp: new Date().toISOString(), data: { webhookId: w.id } });
@@ -223,7 +228,7 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
             "content-type": "application/json",
             "webhook-id": id,
             "webhook-timestamp": String(ts),
-            "webhook-signature": signWebhook(decrypt(s.secretsKey, w.secret), id, ts, body),
+            "webhook-signature": signWebhook(secret, id, ts, body),
           },
         });
         const ok = res.status >= 200 && res.status < 300;
@@ -490,7 +495,7 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
         "projection, storage, an estimated cost when connected models have prices, and alerts as stable codes with parameters.",
       auth: "admin", query: OverviewQuery, response: { status: 200, schema: CapacityReport },
     },
-    async (c, { query }) => c.json(await capacity({ sql, models: s.models, cfg: s.cfg }, tid(c), query.days, await checkedTimeZone(query.tz))));
+    async (c, { query }) => c.json(await capacity({ sql, models: s.models, cfg: s.cfg, key: s.secretsKey }, tid(c), query.days, await checkedTimeZone(query.tz))));
 
   // ------------------------------------------------------------------ insights
   route(app, {

@@ -63,9 +63,14 @@ export async function models(main) {
                   h(
                     "td",
                     { class: "small" },
-                    h("span", { class: `badge ${x.enabled ? "ok" : ""}`, text: x.enabled ? tx("On") : tx("Off") }),
+                    // A key saved with another server key (SECRET_KEY): the model does not answer, whatever its switch says.
+                    x.enabled && x.apiKeyUnreadable
+                      ? h("span", { class: "badge bad", text: tx("Key not readable") })
+                      : h("span", { class: `badge ${x.enabled ? "ok" : ""}`, text: x.enabled ? tx("On") : tx("Off") }),
                     x.vision ? h("span", { class: "badge", text: tx("sees images") }) : null,
-                    h("div", { class: "muted", text: x.hasApiKey ? tx("API key …{0}", x.apiKeyHint ?? "••••") : tx("No API key") }),
+                    x.apiKeyUnreadable
+                      ? h("div", { class: "bad", text: x.enabled ? tx("Enter it again with Edit.") : tx("Key not readable: enter it again.") })
+                      : h("div", { class: "muted", text: x.hasApiKey ? tx("API key …{0}", x.apiKeyHint ?? "••••") : tx("No API key") }),
                     x.inputPricePerMillion != null || x.outputPricePerMillion != null
                       ? h("div", { class: "muted", text: tx("Price per million tokens: {0} in, {1} out", price(x.inputPricePerMillion), price(x.outputPricePerMillion)) })
                       : null,
@@ -102,7 +107,7 @@ export async function models(main) {
         "p",
         { class: "muted small", text: tx("For each alias, the models are tried from the top; if one fails before answering, the next takes over. Without a saved order, the models connected here come first, oldest first, then those of the server's configuration. Use the arrows to change the order, and leave out a model of the server's configuration where it should not answer. A model connected later goes to the end of a saved order. \"Quotes only\" means no language model: answers are passages quoted from your knowledge; it always stays last.") },
       ),
-      h("table", {}, headRow(tx("Alias"), tx("In order")), h("tbody", {}, aliases.map((m) => h("tr", {}, h("td", {}, aliasName(m.alias)), aliasChain(m, write))))),
+      h("table", {}, headRow(tx("Alias"), tx("In order")), h("tbody", {}, aliases.map((m) => h("tr", {}, h("td", {}, aliasName(m.alias)), aliasChain(m, write, list))))),
     ),
   );
 }
@@ -143,13 +148,19 @@ function searchModels(s) {
 /**
  * The models of one alias in the order they are tried. With config:write, arrows move a model and a
  * box leaves a model of the server's configuration out of the alias; each change is saved at once.
+ * `connections` (those connected here) adds the ones left out because their key cannot be read.
  */
-function aliasChain(m, write) {
+function aliasChain(m, write, connections) {
   const cell = h("td", {});
   const show = (info, focus) => {
     const used = info.deployments.filter((d) => d.provider !== "builtin");
     const last = info.deployments.filter((d) => d.provider === "builtin");
     const unused = info.unused ?? [];
+    // Connected here with a key saved with another server key (SECRET_KEY): marked where listed (until the
+    // server's next sync), otherwise listed apart, as they do not answer.
+    const unreadable = connections.filter((x) => x.enabled && x.apiKeyUnreadable);
+    const listed = new Set([...info.deployments, ...unused, ...(info.dropped ?? [])].map((d) => d.id));
+    const keyless = unreadable.filter((x) => x.aliases.includes(info.alias) && !listed.has(x.id));
     const ids = used.map((d) => d.id);
     // The list is shown again from the server, also when saving failed (the error is shown too).
     const save = async (order, left, again) => {
@@ -175,6 +186,7 @@ function aliasChain(m, write) {
       d.provider !== "builtin" ? placeBadge(d) : null,
       d.available ? null : h("span", { class: "badge warn", text: tx("not configured") }),
       cut.has(d.id) ? h("span", { class: "badge warn", text: tx("cannot be called") }) : null,
+      unreadable.some((x) => x.id === d.id) ? h("span", { class: "badge warn", text: tx("key not readable") }) : null,
     ];
     // The last model that can answer now (with its key, at an address this server may call) cannot be left out.
     const answering = used.filter((d) => d.available && !cut.has(d.id));
@@ -227,6 +239,20 @@ function aliasChain(m, write) {
           : null,
         info.dropped?.length
           ? h("div", { class: "small" }, h("span", { class: "muted", text: tx("Not used: outside your network and not trusted with private data") }), h("ul", { class: "chain" }, info.dropped.map((d) => h("li", {}, label(d)))))
+          : null,
+        keyless.length
+          ? h(
+              "div",
+              { class: "small" },
+              h("span", { class: "muted", text: tx("Not used until its key is entered again") }),
+              h(
+                "ul",
+                { class: "chain" },
+                keyless.map((x) =>
+                  h("li", {}, h("span", { class: "muted", text: x.model }), " ", h("span", { class: "badge", text: tx("connected here") }), placeBadge(x), h("span", { class: "badge warn", text: tx("key not readable") })),
+                ),
+              ),
+            )
           : null,
         info.problems?.some((p) => p.code === "model_order_ignored")
           ? h("p", { class: "small notice", role: "status", text: tx("The saved order leaves no model that can answer now, so the usual order is used.") })
@@ -294,6 +320,8 @@ function modelProblem(code, status) {
       return tx("The server answered, but not like a model server: check the address (it usually ends in /v1).");
     case "upstream_error":
       return status ? tx("The provider's server returned an error ({0}). Try again later.", status) : tx("The provider's server returned an error. Try again later.");
+    case "secret_unreadable":
+      return tx("Key not readable: enter it again.");
     default:
       return null;
   }
@@ -397,13 +425,18 @@ function modelForm(x, names) {
     }
     options.replaceChildren(...(p.models ?? []).map((m) => h("option", { value: m })));
     modelHint.textContent = tx("The model's name on that server, for example {0}.", p.example);
-    keyHint.textContent = x?.hasApiKey
-      ? tx("A key is saved (…{0}). Leave empty to keep it.", x.apiKeyHint ?? "••••")
-      : p.key === "none"
-        ? tx("Not needed for this server.")
-        : p.key === "required"
-          ? tx("Stored encrypted; it is never shown again.")
-          : tx("Only if the server asks for one. Stored encrypted.");
+    // A key saved with another server key (SECRET_KEY) counts as missing until it is entered again.
+    keyHint.replaceChildren(
+      x?.apiKeyUnreadable
+        ? h("span", { class: "bad", text: tx("Key not readable: enter it again.") })
+        : x?.hasApiKey
+          ? tx("A key is saved (…{0}). Leave empty to keep it.", x.apiKeyHint ?? "••••")
+          : p.key === "none"
+            ? tx("Not needed for this server.")
+            : p.key === "required"
+              ? tx("Stored encrypted; it is never shown again.")
+              : tx("Only if the server asks for one. Stored encrypted."),
+    );
     localNote.textContent = p.local
       ? tx("The address must be reachable from the server, not from your browser. If the server runs in Docker, localhost is the container itself: use the host's address or the service name. Addresses on a private network (such as 192.168.… or localhost) work only if whoever manages the server has allowed them.")
       : "";

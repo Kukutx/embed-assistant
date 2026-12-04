@@ -2,10 +2,11 @@ import { createHmac } from "node:crypto";
 import type { Action, ActionInput } from "@embed-assistant/protocol";
 import type { Sql } from "../db/pool.js";
 import { detachFromAssistants, inTransaction } from "../db/store.js";
-import { decrypt, encrypt } from "../lib/crypto.js";
+import { encrypt } from "../lib/crypto.js";
 import { newId } from "../lib/ids.js";
 import { iso } from "../lib/time.js";
 import { safeFetch } from "../knowledge/safeFetch.js";
+import { isUnreadable, readSecret, SECRET_UNREADABLE } from "../lib/storedSecrets.js";
 
 type Tx = Sql | import("postgres").TransactionSql<{}>;
 
@@ -28,7 +29,8 @@ export interface ActionRow {
   updated_at: Date;
 }
 
-export const toAction = (r: ActionRow): Action => ({
+/** `key` reads the stored headers, to say when they cannot be read. */
+export const toAction = (r: ActionRow, key: Buffer): Action => ({
   id: r.id,
   name: r.name,
   title: r.title,
@@ -37,6 +39,7 @@ export const toAction = (r: ActionRow): Action => ({
   method: r.method,
   url: r.url,
   headerNames: r.header_names,
+  headersUnreadable: isUnreadable(key, r.headers),
   confirm: r.confirm,
   requireUser: r.require_user,
   timeoutMs: r.timeout_ms,
@@ -109,6 +112,8 @@ export interface ActionOutcome {
   isError: boolean;
   output: string;
   durationMs: number;
+  /** Not called: its saved headers, or the widget's identity secret that signs it, cannot be read. */
+  code?: typeof SECRET_UNREADABLE;
 }
 
 const MAX_OUTPUT = 16_000;
@@ -142,11 +147,24 @@ export function buildActionRequest(method: string, template: string, args: Recor
 export async function callAction(
   a: ActionRow,
   args: Record<string, unknown>,
-  o: { key: Buffer; signingSecret: string | null; caller: ActionCaller; allowPrivate: boolean },
+  o: {
+    key: Buffer;
+    signingSecret: string | null;
+    /** The widget's identity secret is stored but cannot be read: nothing is sent unsigned. */
+    signingUnreadable?: boolean;
+    caller: ActionCaller;
+    allowPrivate: boolean;
+    log?: { warn: (obj: object, msg: string) => void };
+  },
 ): Promise<ActionOutcome> {
   const started = Date.now();
+  // A secret saved under another SECRET_KEY (logged once where it was read): not called without it.
+  const notCalled = (output: string): ActionOutcome => ({ status: 0, isError: true, output, durationMs: 0, code: SECRET_UNREADABLE });
+  if (o.signingUnreadable) return notCalled("The widget's identity secret cannot be read (it was saved under another SECRET_KEY): an administrator must rotate it.");
+  const sealed = a.headers ? readSecret(o.key, a.headers, { kind: "action", id: a.id, tenantId: a.tenant_id }, o.log) : null;
+  if (a.headers && sealed === null) return notCalled("The action's saved headers cannot be read (they were saved under another SECRET_KEY): an administrator must enter them again.");
   const { url, body } = buildActionRequest(a.method, a.url, args);
-  const headers: Record<string, string> = a.headers ? (JSON.parse(decrypt(o.key, a.headers)) as Record<string, string>) : {};
+  const headers: Record<string, string> = sealed ? (JSON.parse(sealed) as Record<string, string>) : {};
   if (body !== undefined) headers["content-type"] = "application/json";
   if (o.caller.conversationId) headers["ea-conversation-id"] = o.caller.conversationId;
   if (a.require_user && o.caller.subjectKind === "user") {

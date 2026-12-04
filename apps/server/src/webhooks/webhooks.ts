@@ -2,11 +2,12 @@ import { createHmac, randomBytes } from "node:crypto";
 import type { Logger } from "pino";
 import type { Webhook, WebhookEventType, WebhookInput } from "@embed-assistant/protocol";
 import type { Sql } from "../db/pool.js";
-import { decrypt, encrypt } from "../lib/crypto.js";
+import { encrypt } from "../lib/crypto.js";
 import { newId } from "../lib/ids.js";
 import { iso } from "../lib/time.js";
 import { enqueueJob, type JobRow } from "../knowledge/jobs.js";
 import { safeFetch } from "../knowledge/safeFetch.js";
+import { isUnreadable, openSecret } from "../lib/storedSecrets.js";
 
 type Tx = Sql | import("postgres").TransactionSql<{}>;
 
@@ -22,15 +23,20 @@ export interface WebhookRow {
   updated_at: Date;
 }
 
-export const toWebhook = (r: WebhookRow): Webhook => ({
+/** `key` reads the signing secret, to say when it cannot be read. */
+export const toWebhook = (r: WebhookRow, key: Buffer): Webhook => ({
   id: r.id,
   url: r.url,
   description: r.description,
   events: r.events,
   enabled: r.enabled,
+  secretUnreadable: isUnreadable(key, r.secret),
   createdAt: iso(r.created_at),
   updatedAt: iso(r.updated_at),
 });
+
+/** Why a webhook signs nothing: its secret was saved under another SECRET_KEY. */
+export const WEBHOOK_SECRET_UNREADABLE = "The signing secret cannot be read (it was saved under another SECRET_KEY): rotate it.";
 
 /** Standard Webhooks secret: `whsec_` + base64 of 32 random bytes. */
 export const newWebhookSecret = () => `whsec_${randomBytes(32).toString("base64")}`;
@@ -100,6 +106,8 @@ export async function deliverWebhook(deps: { sql: Sql; key: Buffer; log: Logger;
   const p = job.payload as { webhookId: string; eventId: string; event: string; body: string };
   const hook = await getWebhook(deps.sql, job.tenant_id, p.webhookId);
   if (!hook || !hook.enabled) return; // deleted or disabled since: drop silently
+  // Never sent unsigned: it fails (and is retried, so a rotated secret still delivers it).
+  const secret = openSecret(deps.key, hook.secret, { kind: "webhook", id: hook.id, tenantId: hook.tenant_id }, deps.log, WEBHOOK_SECRET_UNREADABLE);
   const ts = Math.floor(Date.now() / 1000);
   const res = await safeFetch(hook.url, {
     allowPrivate: deps.allowPrivate,
@@ -113,7 +121,7 @@ export async function deliverWebhook(deps: { sql: Sql; key: Buffer; log: Logger;
       "content-type": "application/json",
       "webhook-id": p.eventId,
       "webhook-timestamp": String(ts),
-      "webhook-signature": signWebhook(decrypt(deps.key, hook.secret), p.eventId, ts, p.body),
+      "webhook-signature": signWebhook(secret, p.eventId, ts, p.body),
     },
   });
   if (res.status < 200 || res.status >= 300) throw new Error(`HTTP ${res.status}: ${res.body.slice(0, 200)}`);

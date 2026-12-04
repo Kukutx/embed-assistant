@@ -1,4 +1,4 @@
-import { allowConsoleError, expect, expectAccessible, menuViews, openPage, seed, signIn, test, title } from "./helpers.js";
+import { allowConsoleError, expect, expectAccessible, menuViews, openPage, seed, signIn, storeUnreadableSecret, test, title } from "./helpers.js";
 
 test("refuses a wrong admin key and stays on the sign-in page", async ({ page }) => {
   await page.goto("/admin/");
@@ -381,4 +381,47 @@ test("signs out", async ({ page }) => {
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page.locator('input[type="password"]')).toBeVisible();
   await expect(page.locator(".nav")).toHaveCount(0);
+});
+
+test("says which saved key cannot be read and where to enter it again", async ({ page }) => {
+  const created = await page.request.post("/v1/admin/model-connections", {
+    headers: { authorization: `Bearer ${seed().adminKey}` },
+    data: { name: "Restored model", provider: "openai-compatible", baseUrl: "https://models.example.com/v1", model: "big", apiKey: "sk-e2e-0123456789" },
+  });
+  expect(created.status()).toBe(201);
+  await storeUnreadableSecret("model_connections", "api_key_enc", (await created.json()).id);
+  await signIn(page);
+
+  // The overview names it and links to the page where it is entered again.
+  const main = page.locator("main");
+  await expect(main).toContainText("AI models whose saved key cannot be read (they do not answer): Restored model");
+  await expect(main).toContainText("SECRET_KEY_PREVIOUS");
+  await main.getByRole("link", { name: "AI models" }).first().click();
+  await expect(page).toHaveURL(/#\/models/);
+  await expect(page.locator("section.page:not(.pending) .loading")).toHaveCount(0);
+
+  // The list and the form say so; the test says so without calling the server.
+  const row = main.locator("tr", { hasText: "Restored model" });
+  await expect(row.locator(".badge.bad")).toHaveText("Key not readable");
+  await expect(row).toContainText("Enter it again with Edit.");
+  // It does not answer, so the order of its alias lists it apart.
+  const keyless = main.locator(".chain .badge.warn", { hasText: "key not readable" });
+  await expect(keyless).toHaveCount(1);
+  await row.getByRole("button", { name: "Edit" }).click();
+  const dialog = page.locator("dialog[open]");
+  await expect(dialog.locator(".hint .bad")).toHaveText("Key not readable: enter it again.");
+  await dialog.getByRole("button", { name: "Test the connection" }).click();
+  await expect(dialog.locator(".notice.error")).toContainText("Key not readable: enter it again.");
+  await expectAccessible(page, { include: "dialog[open]" });
+
+  // Entered again: the warning goes.
+  await dialog.getByLabel("API key").fill("sk-e2e-new-0123456789");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
+  await expect(row).toContainText("API key …6789");
+  await expect(row).not.toContainText("Key not readable");
+  await expect(keyless).toHaveCount(0);
+  await row.getByRole("button", { name: "Disconnect" }).click();
+  await page.locator("dialog[open]").getByRole("button", { name: "Disconnect" }).click();
+  await expect(main).not.toContainText("Restored model");
 });
