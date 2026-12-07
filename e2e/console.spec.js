@@ -148,16 +148,18 @@ test("writes an assistant's texts in another language, under a language bar, and
     await expect(count).toHaveText("4");
     await refusal.fill(ownRefusal);
     await expect(count).toHaveText("3");
-    // Texts only the server picks (here the handoff message) need no language for the main texts; a greeting does.
+    // Texts only the server picks (here the handoff message) need no language for the main texts, and the chat does
+    // not offer their language, so none is missing on screen (the tab still counts them); a greeting needs both.
     const notes = dialog.locator(".notice.lines");
     await greeting.fill("");
     await tabs.first().click();
     await mainLanguage.selectOption("");
-    await expect(notes).toContainText("Italiano: 4 texts are only in the main language.");
-    await expect(notes).not.toContainText("Choose the language of the main texts");
+    await expect(count).toHaveText("4");
+    await expect(notes).toBeHidden();
     await italian.click();
     await greeting.fill(it.greeting);
     await expect(notes).toContainText("Choose the language of the main texts");
+    await expect(notes).toContainText("Italiano: 3 texts are only in the main language.");
     await tabs.first().click();
     await mainLanguage.selectOption("en");
     await expect(notes).not.toContainText("Choose the language of the main texts");

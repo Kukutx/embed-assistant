@@ -199,6 +199,14 @@ describe("readiness: what a version lacks of the main texts", () => {
     expect(assistantVersions(assistant())).toEqual({});
   });
 
+  it("a version with only texts the server picks is not said to lack the texts the chat shows: the chat does not offer it", () => {
+    const versions = assistantVersions(assistant({ handoff: { enabled: true, message: "Ti risponde un operatore del Comune.", messages: { de: "Ein Mitarbeiter antwortet." }, url: null, label: "Parla con noi", agentName: "URP" } }));
+    expect(versions.de).toMatchObject({ onScreen: false, missing: expect.arrayContaining(["name", "greeting"]) });
+    expect(itemOf(langs({ assistantVersions: versions }), "assistant_languages")).toMatchObject({ state: "ok", params: { main: "it", languages: ["de"] } });
+    // A German widget shows the main texts under its interface: said once, as that.
+    expect(linesOf(langs({ widget: "de", assistantVersions: versions }), "assistant_languages")).toEqual([{ reason: "no_version_for_widget", main: "it", widget: "de" }]);
+  });
+
   it("the widget's: texts set in the main ones, the links, the sign-in message only for signed-in visitors, never an address", () => {
     const w = (over: Partial<WidgetRow> = {}): WidgetRow =>
       ({
