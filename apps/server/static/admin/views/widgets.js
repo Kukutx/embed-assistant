@@ -225,6 +225,7 @@ function privacyAckEditor(initial) {
       }),
     );
     el.ackValue = () => [languageOf(code.value), body.value.trim()];
+    el.ackCode = code;
     return el;
   };
   for (const [lang, text] of Object.entries(initial?.texts ?? {})) rows.append(row(lang, text));
@@ -258,6 +259,23 @@ function privacyAckEditor(initial) {
       ),
       details,
     ),
+    /** False, with the row marked, when two rows have the same language (pt-BR and pt-PT are both pt): one text would be lost. */
+    check: () => {
+      const seen = new Set();
+      for (const r of rows.children) {
+        const [lang] = r.ackValue();
+        if (!lang) continue;
+        if (seen.has(lang)) {
+          // Shown even while switched off: the texts are saved all the same.
+          details.hidden = false;
+          markField(r.ackCode, tx("{0} is listed twice: keep it once.", lang));
+          r.ackCode.focus();
+          return false;
+        }
+        seen.add(lang);
+      }
+      return true;
+    },
     /** Undefined while never set and left off, so widgets that do not use it stay as they were. */
     value: () => {
       const texts = Object.fromEntries([...rows.children].map((r) => r.ackValue()).filter(([lang, text]) => lang || text));
@@ -543,7 +561,7 @@ function widgetForm(w, assistantsList, done, settings = null) {
       onsubmit: (e) => busySubmit(e, async () => {
         msg.replaceChildren();
         const origins = allowedSites(f.origins);
-        if (!origins) return;
+        if (!origins || !f.privacyAck.check()) return;
         const body = {
           name: f.name.value.trim(),
           assistantId: f.assistantId.value,

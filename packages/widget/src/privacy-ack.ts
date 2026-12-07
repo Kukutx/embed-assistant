@@ -85,7 +85,8 @@ export class PrivacyAck {
 
   /** The visitor acknowledged this version here, recently enough. */
   given(version: string): boolean {
-    const [v, at] = (this.client.get("privacyAck") ?? this.mem).split(",");
+    // Given on this page and not written (storage blocked, full, or another identity's): that one counts.
+    const [v, at] = (this.mem || this.client.get("privacyAck") || "").split(",");
     const days = this.notice()?.reaskDays;
     return v === version && (!days || Date.now() - Number(at) < days * DAY_MS);
   }
