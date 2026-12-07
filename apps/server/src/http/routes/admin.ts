@@ -106,9 +106,9 @@ import { ApiError, badRequest, forbidden, notFound } from "../../lib/errors.js";
 import { randomToken } from "../../lib/ids.js";
 import { redactPii } from "../../lib/pii.js";
 import { MAX_SUGGESTIONS, suggestionKey, textHash } from "../../suggestions/choose.js";
-import { FEED_PREVIEW_ITEMS, feedItems, readFeed } from "../../suggestions/feed.js";
+import { FEED_PREVIEW_ITEMS, feedChanged, feedItems, readFeed } from "../../suggestions/feed.js";
 import { suggestionsView } from "../../suggestions/lists.js";
-import { sourceChanged } from "../../suggestions/queue.js";
+import { requestSuggestionCheck, sourceChanged } from "../../suggestions/queue.js";
 import { actorName, param, route } from "../define.js";
 import type { AppEnv, Services } from "../env.js";
 import type { WidgetCache } from "../middleware.js";
@@ -386,11 +386,16 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       const a = await getAssistant(sql, tid(c), param(c, "id"));
       if (!a) throw notFound("assistant");
       const feedId = suggestionSourcesOf(a).feedSourceId ?? "";
-      const [item] = await sql`
+      const [item] = await sql<{ origin: "feed" | "answers"; source_id: string | null }[]>`
         UPDATE suggestion_items SET hidden = ${body.hidden}
         WHERE tenant_id = ${tid(c)} AND id = ${param(c, "itemId")} AND ((origin = 'feed' AND source_id = ${feedId}) OR (origin = 'answers' AND assistant_id = ${a.id}))
-        RETURNING id`;
+        RETURNING origin, source_id`;
       if (!item) throw notFound("suggestion item");
+      // A hidden item is not checked: shown again, it is checked before it can show (for each assistant of the feed).
+      if (!body.hidden) {
+        if (item.origin === "feed" && item.source_id) await feedChanged(sql, tid(c), item.source_id);
+        else await requestSuggestionCheck(sql, tid(c), a.id);
+      }
       return c.json(await suggestionsView(sql, a));
     });
 

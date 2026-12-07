@@ -73,9 +73,13 @@ async function verifiedAnswerOf(sql: Sql, tenantId: string, p: SourcePassage): P
 
 /**
  * Checks every suggestion of the assistant and stores the results in place of the earlier ones. A text no longer
- * suggested loses its row, and its origin once it is no longer in a typed list. Returns the texts checked.
+ * suggested loses its row, and its origin once it is no longer in a typed list. Returns the texts checked; 0 when
+ * a check that started later has written already (with several workers), since its results are the newer ones.
  */
 export async function checkSuggestions(deps: CheckDeps, tenantId: string, assistantId: string): Promise<number> {
+  // When this check started, on the database's clock (as text, to keep its microseconds).
+  const [clock] = await deps.sql<{ started: string }[]>`SELECT clock_timestamp()::text AS started`;
+  const started = clock!.started;
   const a = await getAssistant(deps.sql, tenantId, assistantId);
   if (!a) return 0;
   // The verified answers visitors use most, counted again (dropped when the option is off).
@@ -93,15 +97,24 @@ export async function checkSuggestions(deps: CheckDeps, tenantId: string, assist
     if (!r) results.set(own, (r = await checkText(deps, a, c.text, c.targetUrl)));
     rows.push({ language: c.language, hash, r });
   }
-  const typed = new Set(typedLists(a).flatMap((l) => l.texts.map((t) => `${l.language}\n${textHash(t)}`)));
+  let written = true;
   await deps.sql.begin(async (tx) => {
     // The assistant's row lock: two checks of one assistant write one after the other.
     const [still] = await tx`SELECT 1 FROM assistants WHERE tenant_id = ${tenantId} AND id = ${assistantId} FOR UPDATE`;
     if (!still) return;
+    // A check that started after this one has written: its results are the newer ones.
+    const [newer] = await tx`SELECT 1 FROM suggestion_runs WHERE assistant_id = ${assistantId} AND checked_at > ${started}::timestamptz`;
+    if (newer) {
+      written = false;
+      return;
+    }
+    // The typed lists as they are now, under the lock: a question added meanwhile keeps where it came from.
+    const now = await getAssistant(tx, tenantId, assistantId);
+    const typed = new Set(typedLists(now ?? a).flatMap((l) => l.texts.map((t) => `${l.language}\n${textHash(t)}`)));
     await tx`DELETE FROM suggestion_checks WHERE tenant_id = ${tenantId} AND assistant_id = ${assistantId}`;
     await tx`
-      INSERT INTO suggestion_runs (assistant_id, tenant_id, checked_at) VALUES (${assistantId}, ${tenantId}, now())
-      ON CONFLICT (assistant_id) DO UPDATE SET checked_at = now()`;
+      INSERT INTO suggestion_runs (assistant_id, tenant_id, checked_at) VALUES (${assistantId}, ${tenantId}, ${started}::timestamptz)
+      ON CONFLICT (assistant_id) DO UPDATE SET checked_at = EXCLUDED.checked_at`;
     for (const { language, hash, r } of rows) {
       await tx`
         INSERT INTO suggestion_checks (assistant_id, tenant_id, language, text_hash, answered, quotes_ready, verified_answer_id, target_found)
@@ -115,7 +128,7 @@ export async function checkSuggestions(deps: CheckDeps, tenantId: string, assist
       }
     }
   });
-  return rows.length;
+  return written ? rows.length : 0;
 }
 
 /** The job: one assistant's suggestions checked. */
