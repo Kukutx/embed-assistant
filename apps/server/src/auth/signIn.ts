@@ -263,8 +263,13 @@ export class SignIns {
    * this address and the account's count of wrong codes too.
    */
   private async succeeded(tx: Tx, account: AccountRow, meta: RequestMeta, codeChecked: boolean): Promise<void> {
+    // The count of an e-mail shared with another organization also guards that organization's account: a sign-in
+    // here takes back only its own attempt, so wrong guesses against the other account stay counted.
+    const shared = (await this.sharedEmails(tx, account.tenant_id, [account.email])).size > 0;
     await tx`
-      UPDATE console_sign_in_holds SET failures = 0, held_until = NULL, ${codeChecked ? tx`code_holds = 0,` : tx``} updated_at = now()
+      UPDATE console_sign_in_holds SET
+        ${shared ? tx`failures = greatest(failures - 1, 0),` : tx`failures = 0, held_until = NULL, ${codeChecked ? tx`code_holds = 0,` : tx``}`}
+        updated_at = now()
       WHERE subject = ${this.subject(account.email)} AND address = ${this.address(meta)}`;
     if (codeChecked) await tx`DELETE FROM console_sign_in_holds WHERE subject = ${this.accountSubject(account.id)} AND address = ${CODES_ROW}`;
   }
@@ -294,16 +299,16 @@ export class SignIns {
   }
 
   /**
-   * The people among these (of `tenantId`) whose sign-in is held off or slowed down: their own wait for wrong codes,
-   * or the holds of their e-mail when all its accounts are in this organization. Returns their ids.
+   * The people among these whose sign-in is held off or slowed down: their own wait for wrong codes, or the holds of
+   * their e-mail (also one shared with another organization, shown alike so the list does not tell it apart; Unlock
+   * cannot clear those, they end on their own). Returns their ids.
    */
-  async heldUsers(tenantId: string, users: { id: string; email: string }[]): Promise<Set<string>> {
-    const shared = await this.sharedEmails(this.s.sql, tenantId, users.map((u) => u.email));
+  async heldUsers(users: { id: string; email: string }[]): Promise<Set<string>> {
     const bySubject = new Map<string, string[]>();
     const add = (subject: string, id: string) => bySubject.set(subject, [...(bySubject.get(subject) ?? []), id]);
     for (const u of users) {
       add(this.accountSubject(u.id), u.id);
-      if (!shared.has(u.email.trim().toLowerCase())) add(this.subject(u.email), u.id);
+      add(this.subject(u.email), u.id);
     }
     if (!bySubject.size) return new Set();
     const rows = await this.s.sql<{ subject: string }[]>`

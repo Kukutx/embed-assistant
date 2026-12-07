@@ -87,6 +87,11 @@ export class SecondFactors {
 
   /** Uses a pending sign-in up: one caller gets it. */
   private async takePending(tx: Tx, token: string, purpose: PendingPurpose): Promise<PendingRow | null> {
+    // The person's row first, then the pending sign-in: the order every change of an account takes them
+    // (a password change, a factor change or a reset at the same moment runs before or after, never in a deadlock).
+    const [p] = await tx<{ user_id: string }[]>`SELECT user_id FROM console_pending_sign_ins WHERE token_hash = ${sha256(token)}`;
+    if (!p) return null;
+    await tx`SELECT 1 FROM console_users WHERE id = ${p.user_id} FOR UPDATE`;
     const [r] = await tx<PendingRow[]>`
       DELETE FROM console_pending_sign_ins WHERE token_hash = ${sha256(token)} AND purpose = ${purpose} AND expires_at > now()
       RETURNING user_id, purpose, postponable, wrong_codes, challenge`;
@@ -408,8 +413,7 @@ export class SecondFactors {
    */
   async resetFor(account: AccountRow, by: string, allowed?: (role: Role) => void): Promise<void> {
     await this.s.sql.begin(async (tx) => {
-      // Waiting sign-ins first, then the person's row: the order a code sign-in takes them.
-      await this.endPending(tx, account.id);
+      // The person's row first, then their waiting sign-ins (as takePending).
       const [now] = await tx<{ role: Role }[]>`SELECT role FROM console_users WHERE id = ${account.id} FOR UPDATE`;
       if (!now) throw notFound("user");
       allowed?.(now.role);
@@ -419,6 +423,7 @@ export class SecondFactors {
         WHERE id = ${account.id}`;
       await tx`DELETE FROM console_passkeys WHERE user_id = ${account.id}`;
       await tx`DELETE FROM console_recovery_codes WHERE user_id = ${account.id}`;
+      await this.endPending(tx, account.id);
       await tx`DELETE FROM console_sessions WHERE user_id = ${account.id}`;
       await this.signIns.clearHolds(tx, account);
     });

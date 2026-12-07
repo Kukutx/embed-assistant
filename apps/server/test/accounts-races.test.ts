@@ -5,12 +5,12 @@
  */
 import { Secret, TOTP } from "otpauth";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { createUser } from "../src/auth/console.js";
+import { createLoginCode, createSession, createUser, redeemLoginCode } from "../src/auth/console.js";
 import { ownerSignedIn } from "../src/auth/localPasswords.js";
 import { newTotpSecret } from "../src/auth/totp.js";
 import { createTenant } from "../src/db/store.js";
 import { backgroundIdle } from "../src/lib/background.js";
-import { encrypt } from "../src/lib/crypto.js";
+import { encrypt, sha256 } from "../src/lib/crypto.js";
 import { consoleApp, lockWaiters, type ConsoleApp } from "./fixtures/consoleApp.js";
 
 const DB = process.env.TEST_DATABASE_URL;
@@ -191,6 +191,71 @@ describe.skipIf(!DB)("console accounts across organizations and at the same mome
     await hold.done;
     const [r, s] = await Promise.all([reset, signIn]);
     expect(r.status).toBe(204);
+    expect(s.status).toBe(410);
+  });
+
+  it("shows held sign-ins alike whether or not the e-mail has an account in another organization", async () => {
+    const other = await createTenant(t.sql, "Other org I");
+    await createUser(t.sql, other, { email: "elsewhere@probe.example", name: null, role: "viewer" });
+    const admin = await t.user("admin");
+    const probe = async (email: string) => {
+      const u = (await t.call(admin.token, "POST", "/users", { email, role: "viewer" })).body;
+      const a = ip();
+      for (let i = 0; i < 11; i++) await t.auth("/auth/password", { email, password: "wrong wrong wrong wrong" }, { ip: a });
+      await backgroundIdle();
+      return (await t.call(admin.token, "GET", "/users")).body.find((x: { id: string }) => x.id === u.id).signInHeld;
+    };
+    expect(await probe("elsewhere@probe.example")).toBe(await probe("nowhere@probe.example"));
+  });
+
+  it("does not let a sign-in of an account of the same e-mail elsewhere reset the held attempts from that address", async () => {
+    const other = await createTenant(t.sql, "Other org K");
+    const email = "shared.k@example.org";
+    const victim = await account(t.tenantId, email, "editor", PW_V);
+    await account(other, email, "editor", PW_A);
+    await t.sql`UPDATE console_users SET totp_secret_enc = NULL WHERE email = ${email}`;
+    const a = ip();
+    for (let i = 0; i < 9; i++) await t.auth("/auth/password", { email, password: `guess number ${i} for the victim`, tenant: t.tenantId }, { ip: a });
+    expect((await t.auth("/auth/password", { email, password: PW_A, tenant: other }, { ip: a })).body.next).toBe("done");
+    // The 11th attempt from this address for the e-mail starts the hold, the attacker's sign-in notwithstanding.
+    expect((await t.auth("/auth/password", { email, password: "one more guess for the victim", tenant: t.tenantId }, { ip: a })).status).toBe(401);
+    const before = t.passwords.count;
+    const held = await t.auth("/auth/password", { email, password: PW_V, tenant: t.tenantId }, { ip: a });
+    expect(held.status).toBe(401);
+    void before;
+    void victim;
+  });
+
+  it("runs a password change in My account and the person's code sign-in one after the other, without a deadlock", async () => {
+    const email = "change.race@acme.example";
+    const v = await account(t.tenantId, email, "editor", PW_V);
+    const current = (await redeemLoginCode(t.sql, await createLoginCode(t.sql, v.id), 1, { ip: null, userAgent: null }))!.token;
+    const other = await createSession(t.sql, v.id, 1, { ip: null, userAgent: null }, "password", "totp");
+    const pending = await pendingFor(email, PW_V);
+    let release!: () => void;
+    const released = new Promise<void>((r) => (release = r));
+    let locked!: () => void;
+    const isLocked = new Promise<void>((r) => (locked = r));
+    // Another request on the person's other session holds that row for a moment.
+    const hold = t.sql.begin(async (tx) => {
+      await tx`SELECT 1 FROM console_sessions WHERE user_id = ${v.id} AND token_hash = ${sha256(other.token)} FOR UPDATE`;
+      locked();
+      await released;
+    });
+    await isLocked;
+    const change = t.call(current, "PUT", "/me/password", { current: PW_V, password: "a brand new passphrase for the evening tide" });
+    let signIn: ReturnType<typeof t.auth> | null = null;
+    try {
+      await lockWaiters(t.sql, 1);
+      signIn = t.auth("/auth/second-factor", { pending, code: codeOf(v.secret) }, { ip: ip() });
+      await lockWaiters(t.sql, 2);
+    } finally {
+      release();
+      await hold;
+    }
+    const [c, s] = await Promise.all([change, signIn!]);
+    expect(c.status).toBe(204);
+    // The change ends the waiting sign-in.
     expect(s.status).toBe(410);
   });
 

@@ -331,8 +331,9 @@ describe.skipIf(!DB)("password sign-in (postgres)", () => {
       for (let i = 0; i < 11; i++) await signIn(email, OTHER, a);
       // Acme invites someone with the same e-mail.
       const mine = await account("editor", "another long sentence nobody guesses", t.tenantId, email);
+      // Shown as held, as for any e-mail (the list does not tell a shared e-mail apart), but not cleared.
       const listed = (await t.admin("GET", "/users")).body.find((x: { id: string }) => x.id === mine.id);
-      expect(listed.signInHeld).toBe(false);
+      expect(listed.signInHeld).toBe(true);
       // Unlock answers as for any e-mail, and the shared holds stay.
       expect((await t.admin("POST", `/users/${mine.id}/unlock`)).status).toBe(204);
       // A password set with a link in Acme does not clear them either.
