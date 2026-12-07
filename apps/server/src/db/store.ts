@@ -3,6 +3,7 @@
  * so a bug in a route cannot read across tenants by forgetting a WHERE clause.
  */
 import type {
+  AnswerStyleUpdate,
   ApiSourceSettings,
   Attachment,
   AdminConversation,
@@ -71,6 +72,11 @@ export function styleOf(r: Pick<AssistantRow, "style">): AnswerStyle {
   // A time zone no longer accepted (a UTC offset saved before 1.0.42): the rest of the style still applies.
   const rest = AnswerStyle.safeParse({ ...r.style, timeZone: null });
   return rest.success ? rest.data : { ...DEFAULT_STYLE };
+}
+
+/** A style sent on update over the saved one: without quotesMinRelevance (older clients) the saved floor stays. */
+export function updatedStyle(next: AnswerStyleUpdate, saved: AnswerStyle): AnswerStyle {
+  return { ...next, quotesMinRelevance: next.quotesMinRelevance === undefined ? saved.quotesMinRelevance : next.quotesMinRelevance };
 }
 
 export function guardrailsOf(r: Pick<AssistantRow, "guardrails">): GuardrailConfig {
@@ -407,7 +413,7 @@ export async function updateAssistant(
   sql: Tx,
   tenantId: string,
   id: string,
-  patch: Partial<AssistantInput>,
+  patch: Partial<Omit<AssistantInput, "style">> & { style?: AnswerStyleUpdate },
   meta: ChangeMeta = {},
 ): Promise<AssistantRow | null> {
   // Read and write under a row lock, so a concurrent update cannot write back fields it read before this one.
@@ -442,7 +448,7 @@ export async function updateAssistant(
     guardrails: patch.guardrails ? storedGuardrails(patch.guardrails) : guardrailsOf(current),
     memory: patch.memory ?? current.memory,
     playbookIds: patch.playbookIds ?? current.playbook_ids,
-    style: patch.style ?? styleOf(current),
+    style: patch.style ? updatedStyle(patch.style, styleOf(current)) : styleOf(current),
     templateId: patch.templateId !== undefined ? patch.templateId : (current.template_id ?? null),
   };
   const rows = await sql<AssistantRow[]>`

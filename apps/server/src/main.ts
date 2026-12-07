@@ -1,6 +1,6 @@
 import { serve } from "@hono/node-server";
-import { loadConfig } from "./config.js";
-import { exitOnDatabaseProblem, prepareDatabase } from "./db/startup.js";
+import { loadConfigOrExit } from "./config.js";
+import { debugLevel, exitOnDatabaseProblem, prepareDatabase, startupProblem, targetOf } from "./db/startup.js";
 import { createApp } from "./http/app.js";
 import { embedStale, ingestSource, scheduleDueSyncs } from "./knowledge/ingest.js";
 import { vectorSupport } from "./knowledge/retrieve.js";
@@ -17,18 +17,20 @@ import { runEvalJob } from "./evals/evals.js";
 import { analyzeTopicsJob, scheduleDigests } from "./insights/topics.js";
 import { logUnreadableSecrets } from "./ops/rotateSecrets.js";
 
-const cfg = loadConfig();
+// A setting that cannot work stops the server with one line per problem.
+const cfg = loadConfigOrExit();
 // Tracing must be registered before anything creates spans.
 const telemetry = await initTelemetry(serverVersion());
 const s = createServices(cfg);
 const { log, sql } = s;
 
-// A database that cannot be used stops the server with one line saying what to do.
-const applied = await prepareDatabase(sql, cfg.DATABASE_URL, (warning) => log.warn(warning)).catch(exitOnDatabaseProblem);
+// A database that cannot be used stops the server with one line saying what to do (the stack with LOG_LEVEL=debug).
+const exitOnDatabase = (err: unknown): never => exitOnDatabaseProblem(startupProblem(err, targetOf(sql, cfg.DATABASE_URL)), debugLevel(cfg.LOG_LEVEL));
+const applied = await prepareDatabase(sql, cfg.DATABASE_URL, (warning) => log.warn(warning)).catch(exitOnDatabase);
 if (applied.length) log.info({ applied }, "migrations applied");
 // Check of the vector extension (warns when filtered vector search may miss results).
 void vectorSupport(sql, log).catch((err: unknown) => log.warn({ err }, "could not read the pgvector version"));
-await s.bus.listen();
+await s.bus.listen().catch(exitOnDatabase);
 // AI models connected in the console; reloaded after each change and every few seconds.
 await s.connections.refresh().catch((err: unknown) => log.warn({ err }, "model connections could not be loaded"));
 s.connections.start();

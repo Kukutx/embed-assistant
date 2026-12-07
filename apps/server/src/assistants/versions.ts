@@ -20,13 +20,27 @@ function normalized(c: Record<string, unknown>): Record<string, unknown> {
   return r.success ? r.data : c;
 }
 
-/** Top-level fields whose values differ (fields added by later releases do not count as changes). */
+/** Parts of a grouped field listed on their own ("style.quotesMinRelevance"): they are not what the group is named for. */
+const OWN_PARTS: Record<string, string[]> = { style: ["quotesMinRelevance"] };
+
+/**
+ * Top-level fields whose values differ, and the parts of OWN_PARTS that differ, as "field.part"
+ * (fields added by later releases do not count as changes).
+ */
 export function changedFields(before: Record<string, unknown> | null, after: Record<string, unknown>): string[] {
   if (!before) return [];
-  before = normalized(before);
-  after = normalized(after);
-  const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])];
-  return keys.filter((k) => stable(before[k]) !== stable(after[k])).sort();
+  const was = normalized(before);
+  const now = normalized(after);
+  const keys = [...new Set([...Object.keys(was), ...Object.keys(now)])];
+  const out: string[] = [];
+  for (const k of keys) {
+    const own = OWN_PARTS[k] ?? [];
+    const part = (v: unknown, p: string) => (v && typeof v === "object" ? (v as Record<string, unknown>)[p] : undefined);
+    const rest = (v: unknown) => (v && typeof v === "object" && own.length ? Object.fromEntries(Object.entries(v).filter(([p]) => !own.includes(p))) : v);
+    if (stable(rest(was[k])) !== stable(rest(now[k]))) out.push(k);
+    for (const p of own) if (stable(part(was[k], p)) !== stable(part(now[k], p))) out.push(`${k}.${p}`);
+  }
+  return out.sort();
 }
 
 export async function listVersions(sql: Sql, tenantId: string, assistantId: string, limit = 100): Promise<AssistantVersion[]> {

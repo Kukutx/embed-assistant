@@ -1,7 +1,7 @@
 // ------------------------------------------------------------------ team and sign-in
 import { isOwner, me } from "../lib/auth.js";
 import { tx } from "../lib/i18n.js";
-import { address, announce, api, busySubmit, confirmAction, copyButton, csv, errorNotice, field, fmtDate, guardUnsaved, h, headRow, notice, ownerNote, roleName, safely, showError } from "../lib/ui.js";
+import { address, announce, api, busySubmit, confirmAction, copyButton, csv, errorNotice, field, fmtDate, guardUnsaved, h, headRow, notice, ownerNote, readOnly, roleName, safely, showError } from "../lib/ui.js";
 import { route } from "../lib/nav.js";
 
 const ROLES = [
@@ -110,7 +110,7 @@ function inviteForm() {
         }),
     },
     h("div", { class: "two" }, field(tx("E-mail"), email, tx("They sign in with single sign-on using this address.")), field(tx("Name"), name)),
-    field(tx("Role"), role, tx("Reserved to owners: managing owners and full-access API keys, the single sign-on provider, the retention period, deleting an assistant or a widget (with their conversations).")),
+    field(tx("Role"), role, tx("Reserved to owners: managing owners and full-access API keys, single sign-on, the retention period, deleting an assistant or a widget (with their conversations).")),
     msg,
     h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit", text: tx("Invite") })),
   );
@@ -119,13 +119,14 @@ function inviteForm() {
 }
 
 function ssoCard(sso) {
-  // Whoever controls the provider can sign in as any invited person: only an Owner changes or removes it.
+  // A wrong setting locks everyone out of signing in with it, and whoever controls the provider can
+  // sign in as any invited person: only an Owner changes anything here. Other roles see it read-only.
   const owner = isOwner();
-  const issuer = h("input", { name: "issuer", value: sso.issuer, required: true, readonly: !owner, maxlength: 2048, placeholder: "https://login.microsoftonline.com/<tenant-id>/v2.0" });
+  const issuer = h("input", { name: "issuer", value: sso.issuer, required: true, maxlength: 2048, placeholder: "https://login.microsoftonline.com/<tenant-id>/v2.0" });
   const clientId = h("input", { name: "clientId", value: sso.clientId, required: true });
-  const clientSecret = h("input", { name: "clientSecret", type: "password", autocomplete: "off", placeholder: sso.hasClientSecret ? tx("Stored. Leave empty to keep it.") : tx("Client secret") });
+  const clientSecret = h("input", { name: "clientSecret", type: "password", autocomplete: "off", placeholder: sso.hasClientSecret ? (owner ? tx("Stored. Leave empty to keep it.") : tx("Stored")) : owner ? tx("Client secret") : "" });
   // Saved with another server key (SECRET_KEY): it counts as missing until it is entered again.
-  const unreadable = sso.clientSecretUnreadable ? h("span", { class: "bad", text: tx("Client secret not readable: enter it again.") }) : null;
+  const unreadable = sso.clientSecretUnreadable ? h("span", { class: "bad", text: owner ? tx("Client secret not readable: enter it again.") : tx("Client secret not readable: an Owner must enter it again.") }) : null;
   const domains = h("input", { name: "allowedDomains", value: sso.allowedDomains.join(", "), placeholder: tx("company.com, subsidiary.com") });
   const auto = h("select", { name: "autoProvisionRole" }, h("option", { value: "", text: tx("Off: invited people only") }), ROLES.filter(([r]) => r !== "owner").map(([r, label]) => h("option", { value: r, text: tx("On, as {0}", label), selected: sso.autoProvisionRole === r })));
   const enabled = h("input", { type: "checkbox", checked: sso.updatedAt ? sso.enabled : true });
@@ -153,32 +154,35 @@ function ssoCard(sso) {
           }
         }),
     },
-    field(tx("Issuer URL"), issuer, owner ? tx("Its /.well-known/openid-configuration is checked when you save.") : tx("Only an Owner can change the provider: whoever controls it can sign in as any invited person.")),
+    field(tx("Issuer URL"), issuer, owner ? tx("Its /.well-known/openid-configuration is checked when you save.") : null),
     h("div", { class: "two" }, field(tx("Client id"), clientId), field(tx("Client secret"), clientSecret, unreadable)),
     field(tx("Allowed e-mail domains"), domains, tx("Comma separated. Empty allows any domain for invited people.")),
     field(tx("Create accounts on first sign-in"), auto, tx("Off is safest: only people you invite can sign in.")),
     h("label", { class: "check" }, enabled, tx("Single sign-on enabled")),
     msg,
-    h(
-      "div",
-      { class: "row" },
-      h("button", { class: "btn primary", type: "submit", text: tx("Save") }),
-      sso.updatedAt && owner
-        ? h("button", {
-            class: "btn danger",
-            type: "button",
-            text: tx("Remove single sign-on"),
-            onclick: safely(async () => {
-              if (!(await confirmAction(tx("Remove single sign-on? Console users are signed out; API keys keep working."), tx("Remove single sign-on")))) return;
-              await api("DELETE", "/sso");
-              saved();
-              route();
-            }),
-          })
-        : null,
-    ),
+    owner
+      ? h(
+          "div",
+          { class: "row" },
+          h("button", { class: "btn primary", type: "submit", text: tx("Save") }),
+          sso.updatedAt
+            ? h("button", {
+                class: "btn danger",
+                type: "button",
+                text: tx("Remove single sign-on"),
+                onclick: safely(async () => {
+                  if (!(await confirmAction(tx("Remove single sign-on? Console users are signed out; API keys keep working."), tx("Remove single sign-on")))) return;
+                  await api("DELETE", "/sso");
+                  saved();
+                  route();
+                }),
+              })
+            : null,
+        )
+      : ownerNote(tx("Only an Owner can change single sign-on: a wrong setting can lock everyone out of signing in with it.")),
   );
-  const saved = guardUnsaved(form);
+  const saved = owner ? guardUnsaved(form) : () => {};
+  if (!owner) readOnly(form);
   return h(
     "div",
     { class: "card" },

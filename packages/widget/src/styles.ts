@@ -280,7 +280,8 @@ a.ea-signin-btn{padding:10px 22px;font-size:var(--ea-font-size);font-weight:600;
 .ea-disclaimer a{white-space:nowrap}
 .ea-disclaimer a svg,.ea-ack-text a svg{display:inline-block;width:.9em;height:.9em;margin-inline-start:2px;vertical-align:-.1em}
 .ea-ack{display:flex;align-items:center;gap:10px 12px;flex-wrap:wrap;margin:0 0 8px;padding:10px 12px;border:1px solid var(--ea-border);border-radius:var(--ea-radius-sm);background:var(--ea-surface-2)}
-.ea-ack-text{flex:1 1 12em;margin:0;font-size:var(--ea-font-size-sm);line-height:1.45;overflow-wrap:anywhere}
+/* A long text scrolls on its own, so the button stays in the panel on small screens; the padding keeps the focus ring of its links whole. */
+.ea-ack-text{flex:1 1 12em;margin:-4px;padding:4px;font-size:var(--ea-font-size-sm);line-height:1.45;overflow-wrap:anywhere;max-height:25vh;overflow:auto}
 .ea-ack-btn{flex:none;min-height:36px;font-weight:600}
 /* tools, approvals, handoff, follow-ups */
 .ea-tools{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px}

@@ -73,6 +73,7 @@ import {
   toSource,
   toWidget,
   updateAssistant,
+  updatedStyle,
   updateWidget,
   updateSource,
   originOf,
@@ -212,7 +213,9 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       }
       const draft = stripUndefined(body.draft);
       await validateAssistantRefs(tid(c), draft);
-      const assistant = rowAtVersion(base, { ...assistantConfig(base), ...draft }, base.version);
+      const saved = assistantConfig(base);
+      const style = draft.style ? updatedStyle(draft.style, saved.style) : saved.style;
+      const assistant = rowAtVersion(base, { ...saved, ...draft, style }, base.version);
       const signal = AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(120_000)]);
       // As in the widget, answerOnce masks the visitor's text when the assistant masks personal data.
       const r = await answerOnce({ sql, models: s.models, log: s.log }, { tenantId: tid(c), assistant, question: body.question, history: body.history, access: body.access, signal });

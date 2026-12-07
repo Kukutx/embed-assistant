@@ -477,7 +477,7 @@ export function templateFor(def: TemplateDef, locale: Locale = "en"): ListedTemp
       placeholder: t.placeholder,
       disclaimer: def.disclaimer[locale],
       handoff: { enabled: def.handoff, message: t.handoffMessage ?? HANDOFF[locale], url: null, label: null },
-      style: { tone: def.tone, length: def.length, timeZone: null },
+      style: { tone: def.tone, length: def.length, timeZone: null, quotesMinRelevance: null },
       blockedTopics: t.blockedTopics ?? def.blockedTopics,
       ...(def.redactPii !== undefined ? { redactPii: def.redactPii } : {}),
       ...(def.promptInjection !== undefined ? { promptInjection: def.promptInjection } : {}),

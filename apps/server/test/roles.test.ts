@@ -10,6 +10,7 @@ import { generateAdminKey } from "../src/auth/adminKey.js";
 import { createLoginCode, createUser, redeemLoginCode } from "../src/auth/console.js";
 import { canManageRole, routePermission } from "../src/auth/permissions.js";
 import { loadConfig } from "../src/config.js";
+import { encrypt } from "../src/lib/crypto.js";
 import { createSql, type Sql } from "../src/db/pool.js";
 import { migrate } from "../src/db/migrate.js";
 import { createTenant, insertAdminKey } from "../src/db/store.js";
@@ -424,6 +425,60 @@ describe.skipIf(!DB)("owner-only actions and the viewer role (postgres)", () => 
 
   // Last: removing single sign-on ends every console session.
   describe("single sign-on provider", () => {
+    it("lets only owners switch single sign-on off", async () => {
+      await sql`INSERT INTO sso_configs (tenant_id, enabled, issuer, client_id) VALUES (${tenantId}, true, 'https://login.example.com', 'console')`;
+      const save = (role: string, enabled: boolean) => as(role)("PUT", "/sso", { enabled, issuer: "https://login.example.com", clientId: "console" });
+      try {
+        // People who sign in only through it would be locked out.
+        const refused = await save("admin", false);
+        expect(refused.status).toBe(403);
+        expect(refused.body.error.details).toEqual({ role: "admin", reason: "owner_only", action: "sso.disable" });
+        // Unchanged, or by an owner: past the check (the test provider cannot be reached, hence 400).
+        expect((await save("admin", true)).status).toBe(400);
+        expect((await save("owner", false)).status).toBe(400);
+        // Already off: an admin may send it unchanged; switching it on is an owner's too.
+        await sql`UPDATE sso_configs SET enabled = false WHERE tenant_id = ${tenantId}`;
+        expect((await save("admin", false)).status).toBe(400);
+        const on = await save("admin", true);
+        expect(on.status).toBe(403);
+        expect(on.body.error.details).toEqual({ role: "admin", reason: "owner_only", action: "sso.settings" });
+        expect((await save("owner", true)).status).toBe(400);
+        expect((await sql<{ enabled: boolean }[]>`SELECT enabled FROM sso_configs WHERE tenant_id = ${tenantId}`)[0]?.enabled).toBe(false);
+      } finally {
+        await sql`DELETE FROM sso_configs WHERE tenant_id = ${tenantId}`;
+      }
+    });
+
+    it("lets only owners change any other single sign-on setting", async () => {
+      const domains = ["comune.example", "uffici.example"];
+      await sql`
+        INSERT INTO sso_configs (tenant_id, enabled, issuer, client_id, client_secret_enc, allowed_domains, auto_provision_role)
+        VALUES (${tenantId}, true, 'https://login.example.com', 'console', ${encrypt(s.secretsKey, "client-secret-1")}, ${domains}, 'editor')`;
+      const saved = { enabled: true, issuer: "https://login.example.com", clientId: "console", allowedDomains: domains, autoProvisionRole: "editor" };
+      const save = (role: string, change: object) => as(role)("PUT", "/sso", { ...saved, ...change });
+      try {
+        // A wrong client, secret or e-mail domain locks everyone out of signing in with it.
+        for (const change of [{ clientId: "console-2" }, { clientSecret: "client-secret-2" }, { allowedDomains: ["comune.example"] }, { autoProvisionRole: null }, { autoProvisionRole: "viewer" }]) {
+          const refused = await save("admin", change);
+          expect(refused.status, JSON.stringify(change)).toBe(403);
+          expect(refused.body.error.details).toEqual({ role: "admin", reason: "owner_only", action: "sso.settings" });
+        }
+        // The saved values, the domains in another order: past the check (the test provider cannot be reached, hence 400).
+        for (const change of [{}, { allowedDomains: [...domains].reverse() }]) {
+          expect((await save("admin", change)).status, JSON.stringify(change)).toBe(400);
+        }
+        // The stored secret too is refused: a different answer for the right one would confirm a guess.
+        const guessed = await save("admin", { clientSecret: "client-secret-1" });
+        expect(guessed.status).toBe(403);
+        expect(guessed.body.error.details).toEqual({ role: "admin", reason: "owner_only", action: "sso.settings" });
+        expect((await save("owner", { clientSecret: "client-secret-1" })).status).toBe(400);
+        expect((await save("owner", { clientId: "console-2", clientSecret: "client-secret-2" })).status).toBe(400);
+        expect((await sql<{ client_id: string }[]>`SELECT client_id FROM sso_configs WHERE tenant_id = ${tenantId}`)[0]?.client_id).toBe("console");
+      } finally {
+        await sql`DELETE FROM sso_configs WHERE tenant_id = ${tenantId}`;
+      }
+    });
+
     it("lets only owners change or remove the single sign-on provider", async () => {
       const issuer = async () => (await sql<{ issuer: string }[]>`SELECT issuer FROM sso_configs WHERE tenant_id = ${tenantId}`)[0]?.issuer ?? null;
       await sql`INSERT INTO sso_configs (tenant_id, enabled, issuer, client_id) VALUES (${tenantId}, true, 'https://login.example.com', 'console')`;

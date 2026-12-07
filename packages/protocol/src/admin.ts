@@ -23,6 +23,9 @@ export const DEFAULT_HANDOFF_MESSAGE =
 /** Validation message for a time zone (see isTimeZone). */
 export const TIME_ZONE_HINT = "must be an IANA time zone such as Europe/Rome, or UTC (not an offset such as +02:00)";
 
+/** See AnswerStyle.quotesMinRelevance. */
+const QuotesFloor = z.number().min(0).max(1).nullable();
+
 /** "Talk to a person". The handoff itself is delivered through the `handoff.requested` webhook. */
 /** How answers sound. Applied as rules in the system prompt, on top of the instructions. */
 export const AnswerStyle = z.object({
@@ -39,9 +42,22 @@ export const AnswerStyle = z.object({
     .refine((tz) => isTimeZone(tz), because(TIME_ZONE_HINT, "time_zone"))
     .nullable()
     .default(null),
+  /**
+   * Answers that only quote passages (no language model): how well a passage must fit the question to be
+   * quoted, 0 to 1 (the share of the question's words found in it that its title or heading also has);
+   * below it for every passage, the answer says nothing was found. 0 = quote the best matches whatever
+   * they are; null = the server's QUOTES_MIN_RELEVANCE.
+   */
+  quotesMinRelevance: QuotesFloor.default(null),
 });
 export type AnswerStyle = z.infer<typeof AnswerStyle>;
-export const DEFAULT_STYLE: AnswerStyle = { tone: "neutral", length: "medium", timeZone: null };
+export const DEFAULT_STYLE: AnswerStyle = { tone: "neutral", length: "medium", timeZone: null, quotesMinRelevance: null };
+/**
+ * `style` on update (PATCH, preview drafts). `quotesMinRelevance` omitted, as by clients written before it,
+ * is unchanged; null is the server's.
+ */
+export const AnswerStyleUpdate = AnswerStyle.extend({ quotesMinRelevance: QuotesFloor.optional() });
+export type AnswerStyleUpdate = z.infer<typeof AnswerStyleUpdate>;
 
 /**
  * True for a time zone name the runtime knows (IANA, e.g. Europe/Rome, or UTC). UTC offsets such as
@@ -238,8 +254,10 @@ export const AssistantInput = z.object({
   changeNote: z.string().trim().max(300).optional(),
 });
 export type AssistantInput = z.infer<typeof AssistantInput>;
+/** Fields as an update takes them (PATCH, preview drafts). */
+const UpdateFields = { ...AssistantFields, style: AnswerStyleUpdate };
 /** PATCH body: only the fields present are changed (no defaults are applied). */
-export const AssistantPatch = z.object(AssistantFields).partial().extend({
+export const AssistantPatch = z.object(UpdateFields).partial().extend({
   /** Why it changed; kept in the version history. */
   changeNote: z.string().trim().max(300).optional(),
   /** Link it to another template, or null to unlink it (its safeguards are then no longer checked). */
@@ -254,7 +272,7 @@ export const AssistantPreviewInput = z.object({
   /** The assistant to start from; omit it to try a new assistant. */
   assistantId: Id.optional(),
   /** Unsaved changes, as in PATCH; a new assistant needs at least its sources here. */
-  draft: z.object(AssistantFields).partial().default({}),
+  draft: z.object(UpdateFields).partial().default({}),
   question: z.string().trim().min(1).max(4000),
   /** Earlier turns of this preview, oldest first. */
   history: z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().trim().min(1).max(8000) })).max(20).default([]),
@@ -282,7 +300,10 @@ export const AssistantVersion = z.object({
   /** Who saved it (key or person name); null for versions from before 1.0.9. */
   createdBy: z.string().nullable(),
   note: z.string().nullable(),
-  /** Fields that differ from the previous version. */
+  /**
+   * Fields that differ from the previous version. `style.quotesMinRelevance` (answers without an AI
+   * model) is listed on its own; `style` then means the tone, length or time zone.
+   */
   changes: z.array(z.string()),
 });
 export type AssistantVersion = z.infer<typeof AssistantVersion>;
@@ -597,9 +618,10 @@ const ThemeInput = z.object({
   links: z.array(QuickLink).max(6).default([]),
   ...ThemeExtras,
 })
+  // Marked on the address, the value to add.
   .refine((t) => !t.privacyAck?.enabled || !!t.privacyUrl, {
-    message: "the acknowledgement needs the address of the privacy notice (privacyUrl)",
-    path: ["privacyAck", "enabled"],
+    ...because("the acknowledgement needs the address of the privacy notice (privacyUrl)", "privacy_url_needed"),
+    path: ["privacyUrl"],
   })
   // The acknowledgement's Markdown links the notice (a 428's `markdown`): its address must read back whole.
   .refine((t) => !t.privacyAck?.enabled || !t.privacyUrl || ackParts(`[x](${t.privacyUrl})`)[0]!.url === t.privacyUrl, {
@@ -2057,7 +2079,7 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
  * Actions only owners may take, named like audit actions. A refusal is `403 forbidden` with
  * `details: { role, reason: "owner_only", action }`.
  */
-export const OwnerAction = z.enum(["settings.retention", "assistants.delete", "widgets.delete", "keys.admin", "sso.issuer"]);
+export const OwnerAction = z.enum(["settings.retention", "assistants.delete", "widgets.delete", "keys.admin", "sso.issuer", "sso.disable", "sso.settings"]);
 export type OwnerAction = z.infer<typeof OwnerAction>;
 
 const Email = z.string().trim().toLowerCase().pipe(z.email().max(320));
@@ -2118,9 +2140,14 @@ export const SsoConfig = z.object({
   updatedAt: Timestamp.nullable(),
 });
 export type SsoConfig = z.infer<typeof SsoConfig>;
+/**
+ * Only owners change any of these (another role may send the saved values unchanged): a wrong client,
+ * secret or e-mail domain locks everyone out of signing in with single sign-on.
+ */
 export const SsoConfigInput = z.object({
+  /** Switching it off (`sso.disable`) locks out people who sign in only through it. */
   enabled: z.boolean().default(true),
-  /** Only owners change it (another role may send the saved one unchanged): who controls it can sign in as any invited person. */
+  /** Changing it (`sso.issuer`): who controls the provider can sign in as any invited person. */
   issuer: HttpUrl,
   clientId: z.string().min(1).max(500),
   /** Omit to keep the stored secret. */

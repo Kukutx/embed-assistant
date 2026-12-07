@@ -200,6 +200,8 @@ const OWNER_ONLY = () => ({
   "widgets.delete": tx("Only an Owner can delete a widget."),
   "keys.admin": tx("Only an Owner can manage keys with full admin access."),
   "sso.issuer": tx("Only an Owner can change or remove the single sign-on provider."),
+  "sso.disable": tx("Only an Owner can switch single sign-on off."),
+  "sso.settings": tx("Only an Owner can change single sign-on."),
 });
 /** What the console calls a value, by its API path, when the form does not say it. */
 const FIELD_LABELS = () => ({
@@ -243,6 +245,7 @@ const REASONS = {
   text_not_visible: (f) => tx("{0}: contains invisible characters, or nothing visible.", f),
   web_url: (f) => tx("{0}: only web addresses starting with https:// or http:// are accepted.", f),
   url_parentheses: (f) => tx("{0}: parentheses in the address must come in pairs.", f),
+  privacy_url_needed: () => tx("To ask visitors to confirm they have read the privacy notice, enter its address."),
 };
 
 /** The form control for an API path ("theme.links.2.url"), by its name; the nearest named parent otherwise. */

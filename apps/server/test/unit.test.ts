@@ -378,6 +378,10 @@ describe("assistant versions", () => {
     expect(changedFields(old, now)).toEqual([]);
     expect(changedFields(old, { ...now, memory: true, instructions: "Be brief." })).toEqual(["instructions", "memory"]);
     expect(changedFields(old, { ...now, handoff: { ...now.handoff, agentName: "Help desk" } })).toEqual(["handoff"]);
+    // The floor for answers without a model is listed on its own, not as the answer style.
+    expect(changedFields(now, { ...now, style: { ...now.style, quotesMinRelevance: 1 } })).toEqual(["style.quotesMinRelevance"]);
+    expect(changedFields(now, { ...now, style: { ...now.style, tone: "formal", quotesMinRelevance: 0 } })).toEqual(["style", "style.quotesMinRelevance"]);
+    expect(changedFields(now, { ...now, style: { ...now.style, tone: "formal" } })).toEqual(["style"]);
   });
 });
 

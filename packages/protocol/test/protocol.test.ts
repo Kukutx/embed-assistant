@@ -3,6 +3,7 @@ import {
   ackParts,
   AssistantInput,
   AssistantPatch,
+  AssistantPreviewInput,
   CapacityAlert,
   ConversationEvent,
   CreateRunRequest,
@@ -212,6 +213,15 @@ describe("protocol", () => {
     expect(style.error?.issues[0]?.message).toContain("IANA time zone such as Europe/Rome, or UTC");
   });
 
+  it("leaves out a quotes floor an update does not send, so the saved one stays (older clients)", () => {
+    const older = { tone: "formal", length: "short", timeZone: null } as const;
+    expect(AssistantPatch.parse({ style: older }).style).toEqual(older);
+    expect(AssistantPatch.parse({ style: { ...older, quotesMinRelevance: null } }).style).toEqual({ ...older, quotesMinRelevance: null });
+    expect(AssistantPreviewInput.parse({ question: "q", draft: { style: older } }).draft.style).toEqual(older);
+    expect(AssistantInput.parse({ name: "A", style: older }).style.quotesMinRelevance).toBeNull();
+    expect(AssistantPatch.safeParse({ style: { quotesMinRelevance: 1.5 } }).success).toBe(false);
+  });
+
   it("parses events and knows terminal types", () => {
     const e = RunEvent.parse({ seq: 1, runId: "run_1", ts: "2026-01-01T00:00:00Z", type: "message.delta", data: { messageId: "msg_1", text: "hi" } });
     expect(e.type).toBe("message.delta");
@@ -309,6 +319,9 @@ describe("text rules", () => {
       { text: "d", link: true, url: "HTTPS://x.example/d" },
     ]);
     expect(theme({ privacyUrl: NOTICE, privacyAck: { enabled: true } }).success).toBe(true);
+    // Switched on without the notice address: the address is marked, with a reason the console says in words.
+    expect(theme({ privacyUrl: null, privacyAck: { enabled: true } }).error?.issues).toMatchObject([{ path: ["theme", "privacyUrl"], params: { reason: "privacy_url_needed" } }]);
+    expect(theme({ privacyUrl: null, privacyAck: { enabled: false } }).success).toBe(true);
     expect(texts(`Ho letto l'[informativa](${NOTICE}) e le [condizioni](https://x.example/t_(1)).`).success).toBe(true);
     expect(texts("Ho letto l'[informativa] (art. 13)").success).toBe(true);
     // Any other link target is refused with a reason the console says in words.

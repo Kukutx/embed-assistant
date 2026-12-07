@@ -173,6 +173,40 @@ test("writes the handoff message in other languages, each language once, and kee
   expect(await saved()).toEqual({});
 });
 
+test("names the floor for answers without an AI model on its own in the version history", async ({ page }) => {
+  await signIn(page);
+  await openPage(page, "assistants");
+  await page.getByRole("button", { name: "Edit" }).first().click();
+  const floor = page.locator("dialog[open]").getByRole("combobox", { name: "Answers without an AI model" });
+  // No floor above 0.5: higher ones refuse nearly every question the sources answer.
+  expect(await floor.locator("option").evaluateAll((os) => os.map((o) => [o.value, o.textContent]))).toEqual([
+    ["", "Server setting (normally Lenient)"],
+    ["0", "Off: quote the closest passages, even unrelated ones"],
+    ["0.25", "Lenient"],
+    ["0.5", "Strict"],
+  ]);
+  await floor.selectOption({ label: "Strict" });
+  await page.locator("dialog[open]").getByRole("button", { name: "Save" }).click();
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
+  try {
+    await page.getByRole("button", { name: "History" }).first().click();
+    const history = page.getByRole("dialog", { name: /^History of / });
+    // Not "Tone, length and time zone": the floor is not part of the answer style it is stored with.
+    await expect(history.locator("tbody tr").first().locator("td").nth(2).locator(".badge")).toHaveText(["Answers without an AI model"]);
+    await history.getByRole("button", { name: "Compare" }).first().click();
+    const compare = page.getByRole("dialog", { name: /compared with live/ });
+    await expect(compare.getByRole("row", { name: /Answers without an AI model/ })).toContainText("Strict");
+    await expect(compare.getByRole("row", { name: /Tone, length and time zone/ })).toHaveCount(0);
+  } finally {
+    // Back to the server's floor, which the widget tests rely on.
+    await page.evaluate(async () => {
+      const headers = { authorization: `Bearer ${sessionStorage.getItem("embed-assistant-admin-key")}`, "content-type": "application/json" };
+      const [a] = await (await fetch("/v1/admin/assistants", { headers })).json();
+      await fetch(`/v1/admin/assistants/${a.id}`, { method: "PATCH", headers, body: JSON.stringify({ style: { ...a.style, quotesMinRelevance: null } }) });
+    });
+  }
+});
+
 test("connects an AI model and explains why a private address is refused", async ({ page }) => {
   await signIn(page);
   await openPage(page, "models");

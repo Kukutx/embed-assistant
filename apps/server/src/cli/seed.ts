@@ -15,9 +15,9 @@
  */
 import { AssistantInput, DEFAULT_HANDOFF_MESSAGE } from "@embed-assistant/protocol";
 import { generateAdminKey } from "../auth/adminKey.js";
-import { loadConfig } from "../config.js";
+import { loadConfigOrExit } from "../config.js";
 import { createSql } from "../db/pool.js";
-import { exitOnDatabaseProblem, prepareDatabase } from "../db/startup.js";
+import { debugLevel, exitOnDatabaseProblem, prepareDatabase } from "../db/startup.js";
 import { createAssistant, createSource, createTenant, createWidget, insertAdminKey, setSourceStatus } from "../db/store.js";
 import { upsertDocument } from "../knowledge/ingest.js";
 import { deriveKey, encrypt } from "../lib/crypto.js";
@@ -59,14 +59,14 @@ const textProblem = (t: SeedTexts): string | null => {
   return checked.success ? null : checked.error.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("; ");
 };
 
-const cfg = loadConfig();
+const cfg = loadConfigOrExit();
 const sql = createSql(cfg.DATABASE_URL, 2);
 const log = createLogger("warn");
 const gallery = opts.demoGallery;
 const allowedOrigins = demoOrigins(cfg.PUBLIC_BASE_URL);
 
 try {
-  await prepareDatabase(sql, cfg.DATABASE_URL, console.warn).catch(exitOnDatabaseProblem);
+  await prepareDatabase(sql, cfg.DATABASE_URL, console.warn).catch((err: unknown) => exitOnDatabaseProblem(err, debugLevel(cfg.LOG_LEVEL)));
   const existing = await sql<{ id: string; name: string }[]>`SELECT id, name FROM tenants ORDER BY created_at LIMIT 1`;
 
   if (opts.newAdminKey) {

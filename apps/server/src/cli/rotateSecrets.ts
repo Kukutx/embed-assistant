@@ -3,12 +3,12 @@
  *
  *   SECRET_KEY=<new> SECRET_KEY_PREVIOUS=<old> node dist/cli/rotateSecrets.js [--dry-run]
  */
-import { loadConfig } from "../config.js";
+import { loadConfigOrExit } from "../config.js";
 import { createSql } from "../db/pool.js";
 import { deriveKey, keyring } from "../lib/crypto.js";
 import { rotateSecrets } from "../ops/rotateSecrets.js";
 
-const cfg = loadConfig();
+const cfg = loadConfigOrExit();
 const dryRun = process.argv.includes("--dry-run");
 const sql = createSql(cfg.DATABASE_URL, 1);
 const key = keyring(

@@ -257,6 +257,80 @@ describe("acknowledgement of the privacy notice", () => {
     expect(shown(w)).toBe(false);
   });
 
+  it("a config read before it was switched on: an acknowledgement kept here, older than the server's days, is not sent", async () => {
+    window.localStorage.setItem("embed-assistant:wgt_1:privacyAck", `v1,${Date.now() - 31 * 86_400_000}`);
+    const s = server(null, "v1");
+    const fetch0 = globalThis.fetch as unknown as (u: string, i?: RequestInit) => Promise<Response>;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      const path = new URL(url).pathname;
+      if (path.endsWith("/runs") && !s.acked) {
+        s.sent.push({ method: "POST", path, body: null });
+        return json({ error: { code: "privacy_ack_required", message: "ack", details: { version: "v1", text: "x", markdown: "[x]", links: [], url: NOTICE, reaskDays: 30 } } }, 428);
+      }
+      return fetch0(url, init);
+    });
+    const w = mount();
+    w.handle.open();
+    await until(() => w.$(".ea-suggestion"));
+    w.$<HTMLButtonElement>(".ea-suggestion")!.click();
+    await until(() => shown(w));
+    // The visitor reads the notice again: nothing was acknowledged for them, the question waits in the box.
+    expect(s.sent.filter((r) => r.path.endsWith("/privacy-ack"))).toEqual([]);
+    expect(w.$<HTMLTextAreaElement>(".ea-input")!.value).toBe("Orari dell'anagrafe");
+    w.$<HTMLButtonElement>(".ea-ack-btn")!.click();
+    w.$<HTMLButtonElement>(".ea-send")!.click();
+    await until(() => w.$(".ea-msg-assistant .ea-actions"));
+    expect(s.sent.filter((r) => r.path.endsWith("/privacy-ack")).map((r) => r.body)).toEqual([{ version: "v1" }]);
+  });
+
+  it("where the browser keeps nothing, the acknowledgement given on the page goes with the visitor who signs out", async () => {
+    const real = Object.getOwnPropertyDescriptor(window, "localStorage")!;
+    Object.defineProperty(window, "localStorage", { configurable: true, get: () => { throw new DOMException("denied", "SecurityError"); } });
+    try {
+      const s = server(ACK);
+      const w = mount();
+      w.handle.identify(async () => "user-token");
+      w.handle.open();
+      await until(() => w.$(".ea-suggestion"));
+      w.$<HTMLButtonElement>(".ea-ack-btn")!.click();
+      w.$<HTMLButtonElement>(".ea-suggestion")!.click();
+      await until(() => w.$(".ea-msg-assistant .ea-actions"));
+      expect(s.sent.filter((r) => r.path.endsWith("/privacy-ack"))).toHaveLength(1);
+
+      // Signed out: the next person on this page reads the notice at once, before anything is sent.
+      w.handle.identify(null);
+      expect(shown(w)).toBe(true);
+      const input = w.$<HTMLTextAreaElement>(".ea-input")!;
+      input.value = "Orari?";
+      input.dispatchEvent(new Event("input"));
+      w.$<HTMLButtonElement>(".ea-send")!.click();
+      await until(() => shown(w));
+      await new Promise((r) => setTimeout(r, 50));
+      expect(s.sent.filter((r) => r.path.endsWith("/privacy-ack"))).toHaveLength(1);
+      expect(runs(s)).toHaveLength(1);
+      expect(input.value).toBe("Orari?");
+    } finally {
+      Object.defineProperty(window, "localStorage", real);
+    }
+  });
+
+  it("kept by the browser, the acknowledgement goes with the visitor who signs out, and the notice shows at once", async () => {
+    const s = server(ACK);
+    const w = mount();
+    w.handle.identify(async () => "user-token");
+    w.handle.open();
+    await until(() => w.$(".ea-suggestion"));
+    w.$<HTMLButtonElement>(".ea-ack-btn")!.click();
+    w.$<HTMLButtonElement>(".ea-suggestion")!.click();
+    await until(() => w.$(".ea-msg-assistant .ea-actions"));
+    expect(window.localStorage.getItem("embed-assistant:wgt_1:privacyAck")).toMatch(/^v1,/);
+
+    w.handle.identify(null);
+    expect(window.localStorage.getItem("embed-assistant:wgt_1:privacyAck")).toBeNull();
+    expect(shown(w)).toBe(true);
+    expect(s.sent.filter((r) => r.path.endsWith("/privacy-ack"))).toHaveLength(1);
+  });
+
   it("uses the widget's text in the visitor's language, with links to several pages", async () => {
     server({ ...ACK, texts: { en: "I have read the [privacy notice] and the [terms](https://www.example.org/terms)." } });
     const w = mount("en");
@@ -264,6 +338,10 @@ describe("acknowledgement of the privacy notice", () => {
     await until(() => w.$(".ea-ack") && shown(w));
     expect([...w.root.querySelectorAll<HTMLAnchorElement>(".ea-ack a")].map((a) => a.href)).toEqual([NOTICE, "https://www.example.org/terms"]);
     expect(w.$(".ea-ack-btn")!.textContent).toBe("I have read");
+    // Its icon last, after the hidden "(opens in a new tab)": nothing of the link can wrap after the icon (Firefox).
+    const terms = w.root.querySelectorAll(".ea-ack a")[1]!;
+    expect([...terms.childNodes].map((n) => (n as Element).tagName?.toLowerCase() ?? "text")).toEqual(["text", "span", "svg"]);
+    expect(terms.querySelector(".ea-sr")!.textContent).toBe(" (opens in a new tab)");
   });
 
   it("picks the text by the language of the page's locale, as every text per language (pt-BR reads pt)", async () => {

@@ -56,6 +56,14 @@ export interface SourcePassage {
   modified?: string | null | undefined;
   /** A verified answer the team wrote (from an `answers` source). */
   verified?: boolean | undefined;
+  /** Cosine similarity (0-1) to the question, when the vector search found the passage. */
+  similarity?: number | undefined;
+  /**
+   * Passages of other pages with (almost) the same text that retrieval left out for this one, best
+   * first: an answer that only quotes passages quotes one in its place, under its number, when that
+   * one fits the question and this one does not.
+   */
+  copies?: SourcePassage[] | undefined;
 }
 
 export interface ChatRequest {
@@ -72,6 +80,12 @@ export interface ChatRequest {
   tools?: ToolDef[];
   /** Language of the answer (en, it, zh...), for text a provider writes itself (extractive). */
   language?: string;
+  /** Answers that only quote passages (extractive) quote none whose fit is below this (0 to 1; 0 = off). */
+  quotesFloor?: number;
+  /** ...except passages the vector search found at least this similar to the question (0 = none on that alone). */
+  quotesMinSimilarity?: number;
+  /** The text the keyword search used for `sources` (`question` when unset): what quotes are judged against. */
+  quotesQuery?: string;
 }
 
 export type ChatChunk =
@@ -80,7 +94,9 @@ export type ChatChunk =
   | { type: "refusal" }
   | { type: "tool_call"; call: ToolCall }
   /** Provider-specific assistant content to replay on the next step of a tool loop. */
-  | { type: "raw"; provider: string; content: unknown };
+  | { type: "raw"; provider: string; content: unknown }
+  /** The passages the answer cites, under the numbers it gives them (answers that only quote passages may quote a copy in a passage's place). */
+  | { type: "sources"; sources: SourcePassage[] };
 
 export interface ChatModel {
   /** Deployment id, unique in the registry. */
