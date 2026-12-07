@@ -262,8 +262,8 @@ function privacyAckEditor(initial) {
     ),
     /** The switch: the notice address is needed while it is on. */
     toggle: enabled,
-    /** False, with the row marked, when two rows have the same language (pt-BR and pt-PT are both pt): one text would be lost. */
-    check: () => {
+    /** The language field of a row whose language another row has (pt-BR and pt-PT are both pt), marked: one text would be lost. Else null. */
+    listedTwice: () => {
       const seen = new Set();
       for (const r of rows.children) {
         const [lang] = r.ackValue();
@@ -273,11 +273,11 @@ function privacyAckEditor(initial) {
           details.hidden = false;
           markField(r.ackCode, tx("{0} is listed twice: keep it once.", lang));
           r.ackCode.focus();
-          return false;
+          return r.ackCode;
         }
         seen.add(lang);
       }
-      return true;
+      return null;
     },
     /** Undefined while never set and left off, so widgets that do not use it stay as they were. */
     value: () => {
@@ -710,7 +710,8 @@ function widgetForm(w, assistantsList, done, settings = null) {
         const origins = allowedSites(f.origins);
         if (!origins) return;
         // A language listed twice is marked on the main texts' tab: shown, also when another language's tab is open.
-        if (!f.privacyAck.check()) return texts.bar.reveal(f.privacyAck.el.querySelector('[aria-invalid="true"]'));
+        const twice = f.privacyAck.listedTwice();
+        if (twice) return texts.bar.reveal(twice);
         const body = {
           name: f.name.value.trim(),
           assistantId: f.assistantId.value,

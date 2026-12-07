@@ -906,6 +906,40 @@ describe("texts in more than one language (1.0.43)", () => {
     expect(window.localStorage.getItem("embed-assistant:wgt_1:privacyAck")).toMatch(/^v2,/);
   });
 
+  it("a notice the server asks for again while the visitor changes language shows in the language chosen", async () => {
+    const IT_NOTICE = "https://www.comune.example.it/privacy";
+    const EN_NOTICE = "https://www.comune.example.it/en/privacy";
+    const ack = { version: "v1", url: IT_NOTICE, texts: { it: "Ho letto l'[informativa]" }, reaskDays: null };
+    window.localStorage.clear();
+    window.localStorage.setItem("embed-assistant:wgt_1:privacyAck", `v1,${Date.now() - 40 * 86_400_000}`);
+    document.documentElement.lang = "en";
+    let refuse: (() => void) | undefined;
+    const route: Route = (path) => {
+      if (path.endsWith("/config")) return json({ ...config({ privacyUrl: IT_NOTICE }), ...VERSIONS, texts: { en: { ...VERSIONS.texts.en, privacyUrl: EN_NOTICE } }, privacyAck: ack });
+      if (path === "/v1/conversations/conv_1/privacy-ack") {
+        // Asked in English, answered after the change: the server's notice is in English, of the config's version.
+        const details = { version: "v1", text: "I have read the privacy notice", markdown: `I have read the [privacy notice](${EN_NOTICE})`, links: [{ label: "privacy notice", url: EN_NOTICE }], url: EN_NOTICE, reaskDays: 30 };
+        return new Promise<Response>((r) => (refuse = () => r(json({ error: { code: "privacy_ack_required", message: "ack", details } }, 428))));
+      }
+      return undefined;
+    };
+    const w = mount(undefined, {}, route, { locale: undefined });
+    w.handle.open();
+    await until(() => w.$(".ea-suggestion"));
+    w.$<HTMLButtonElement>(".ea-suggestion")!.click();
+    await until(() => refuse);
+    menu(w).click();
+    radios(w)[0]!.click(); // Italiano
+    await until(() => placeholder(w) === IT.placeholder);
+    refuse!();
+    await until(() => w.$<HTMLElement>(".ea-ack") && !w.$<HTMLElement>(".ea-ack")!.hidden);
+    expect(w.$(".ea-ack-text")!.textContent).toBe("Ho letto l'informativa");
+    expect(w.$<HTMLAnchorElement>(".ea-ack-text a")!.href).toBe(IT_NOTICE);
+    // Acknowledged: the version and days the server asked for.
+    w.$<HTMLButtonElement>(".ea-ack-btn")!.click();
+    expect(window.localStorage.getItem("embed-assistant:wgt_1:privacyAck")).toMatch(/^v1,/);
+  });
+
   it("the sign-in screen in the version's words, else the main ones", async () => {
     document.documentElement.lang = "en";
     const signIn = { access: "signed-in", signInMessage: "Accedi al portale per usare l'assistente.", signInUrl: "https://www.comune.example.it/login" };
