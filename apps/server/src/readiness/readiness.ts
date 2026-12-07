@@ -349,7 +349,7 @@ export function suggestionLists(shown: PublicTexts, checks: Pick<Checks, "get">,
 }
 
 /** The assistant's feed of suggested questions and how its reads went, `now` in milliseconds; null without one. */
-export function feedOf(sources: readonly Pick<SourceRow, "id" | "name" | "type" | "status" | "last_ingested_at" | "failing_since">[], feedId: string | null, now: number): ReadinessSuggestions["feed"] {
+export function feedOf(sources: readonly Pick<SourceRow, "id" | "name" | "type" | "status" | "last_ingested_at" | "failing_since" | "sync_interval_hours">[], feedId: string | null, now: number): ReadinessSuggestions["feed"] {
   const f = feedId ? sources.find((x) => x.id === feedId && x.type === "suggestions") : undefined;
   if (!f) return null;
   const hours = (d: Date) => (now - d.getTime()) / 3_600_000;
@@ -360,6 +360,7 @@ export function feedOf(sources: readonly Pick<SourceRow, "id" | "name" | "type" 
     // From its first failed read since the last good one: a short outage after a long wait between reads is not a day.
     failingHours: f.status === "failed" ? Math.max(0, hours(f.failing_since ?? new Date(now))) : null,
     itemsLeftHours: f.last_ingested_at ? FEED_KEEP_DAYS * 24 - hours(f.last_ingested_at) : null,
+    syncHours: f.sync_interval_hours,
   };
 }
 

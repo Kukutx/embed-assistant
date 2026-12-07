@@ -84,12 +84,13 @@ const list = (language: string, typed: [string, boolean | null][], model: string
 });
 const HOUR = 3_600_000;
 const READ = new Date("2026-12-01T08:00:00Z");
-const feed = (failingHours: number | null, lastReadAt: Date | null = READ, itemsLeftHours: number | null = lastReadAt ? 100 : null): ReadinessFeed => ({
+const feed = (failingHours: number | null, lastReadAt: Date | null = READ, itemsLeftHours: number | null = lastReadAt ? 100 : null, syncHours: number | null = FEED_SYNC_HOURS): ReadinessFeed => ({
   id: "src_feed",
   name: "Più cercati",
   lastReadAt,
   failingHours,
   itemsLeftHours,
+  syncHours,
 });
 
 describe("readiness: suggested questions", () => {
@@ -158,6 +159,15 @@ describe("readiness: suggested questions", () => {
       params: { source: "Più cercati", lastReadAt: "2026-12-01T08:00:00.000Z", keepDays: FEED_KEEP_DAYS },
     });
     expect(itemOf(ready([], feed(30, null)), "suggestions_feed")).toMatchObject({ state: "todo", reason: "failing", params: { lastReadAt: null } });
+    // Read every 48 hours: one failed read waits 48 hours for the next; said once that one has failed too.
+    expect(itemOf(ready([], feed(30, READ, 100, 48)), "suggestions_feed")).toMatchObject({ state: "ok" });
+    expect(itemOf(ready([], feed(48, READ, 100, 48)), "suggestions_feed")).toMatchObject({ state: "ok" });
+    expect(itemOf(ready([], feed(49, READ, 100, 48)), "suggestions_feed")).toMatchObject({ state: "todo", reason: "failing" });
+    // Read more often than daily, or only by hand: a day and an hour.
+    for (const syncHours of [6, null]) {
+      expect(itemOf(ready([], feed(FEED_FAILING_HOURS - 1, READ, 100, syncHours)), "suggestions_feed")).toMatchObject({ state: "ok" });
+      expect(itemOf(ready([], feed(FEED_FAILING_HOURS, READ, 100, syncHours)), "suggestions_feed")).toMatchObject({ state: "todo", reason: "failing" });
+    }
     // Only with a feed.
     expect(itemOf(ready([list("it", [["Orari", true]])]), "suggestions_feed")).toBeUndefined();
   });
@@ -178,14 +188,16 @@ describe("readiness: suggested questions", () => {
 
   it("how long a feed has failed: since its first failed read after the last good one; how long its items still show", () => {
     const now = Date.parse("2026-12-07T12:00:00Z");
-    const row = { id: "src_feed", name: "Più cercati", type: "suggestions" as const, failing_since: null };
+    const row = { id: "src_feed", name: "Più cercati", type: "suggestions" as const, failing_since: null, sync_interval_hours: 24 };
     expect(feedOf([{ ...row, status: "succeeded", last_ingested_at: new Date(now - 2 * HOUR) }], "src_feed", now)).toEqual({
       id: "src_feed",
       name: "Più cercati",
       lastReadAt: new Date(now - 2 * HOUR),
       failingHours: null,
       itemsLeftHours: FEED_KEEP_DAYS * 24 - 2,
+      syncHours: 24,
     });
+    expect(feedOf([{ ...row, status: "succeeded", last_ingested_at: null, sync_interval_hours: 48 }], "src_feed", now)?.syncHours).toBe(48);
     expect(feedOf([{ ...row, status: "failed", last_ingested_at: new Date(now - 40 * HOUR), failing_since: new Date(now - 30 * HOUR) }], "src_feed", now)?.failingHours).toBe(30);
     // Read daily: the read after a day failed a moment ago. Not a day of failures.
     expect(feedOf([{ ...row, status: "failed", last_ingested_at: new Date(now - 25 * HOUR), failing_since: new Date(now - 60_000) }], "src_feed", now)?.failingHours).toBeCloseTo(1 / 60);
@@ -368,6 +380,14 @@ describe.skipIf(!DB)("readiness: suggested questions over the API", () => {
     await setSourceStatus(sql, tenantId, f, "succeeded");
     expect(await itemIn(w.id, "suggestions_feed")).toMatchObject({ state: "ok" });
     expect((await sql`SELECT failing_since FROM knowledge_sources WHERE id = ${f}`)[0]!.failing_since).toBeNull();
+    // Read every 48 hours: one failed read is not said until the next one, 48 hours later, has failed too.
+    await admin("PATCH", `/sources/${f}`, { syncIntervalHours: 48 });
+    await setSourceStatus(sql, tenantId, f, "failed", "HTTP 500");
+    await sql`UPDATE knowledge_sources SET failing_since = now() - interval '30 hours' WHERE id = ${f}`;
+    expect(await itemIn(w.id, "suggestions_feed")).toMatchObject({ state: "ok" });
+    await sql`UPDATE knowledge_sources SET failing_since = now() - interval '50 hours' WHERE id = ${f}`;
+    expect(await itemIn(w.id, "suggestions_feed")).toMatchObject({ state: "todo", reason: "failing" });
+    await setSourceStatus(sql, tenantId, f, "succeeded");
     // Synced only by hand: its items show 7 days after the last good read, whatever its status.
     const [{ gone }] = await sql<{ gone: Date }[]>`
       UPDATE knowledge_sources SET sync_interval_hours = NULL, last_ingested_at = now() - interval '6 days 12 hours' WHERE id = ${f}

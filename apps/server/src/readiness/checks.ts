@@ -134,6 +134,8 @@ export interface ReadinessFeed {
   failingHours: number | null;
   /** Hours until its items stop showing (FEED_KEEP_DAYS after the last good read), whatever its status; 0 or less: gone; null: never read. */
   itemsLeftHours: number | null;
+  /** Hours between its scheduled reads; null: read only by hand. */
+  syncHours: number | null;
 }
 
 /** Suggested questions (1.0.43): the lists of each language the widget offers, and the assistant's feed. */
@@ -387,6 +389,8 @@ export const MARKING_FROM_TOKENS = 200;
  * daily feed is named only once the read after the failed one has failed too.
  */
 export const FEED_FAILING_HOURS = FEED_SYNC_HOURS + 1;
+/** The same for a feed read less often than daily: its interval and an hour (by hand: FEED_FAILING_HOURS). */
+export const feedFailingHours = (f: Pick<ReadinessFeed, "syncHours">): number => Math.max(FEED_FAILING_HOURS, (f.syncHours ?? 0) + 1);
 /** Hours before a feed's items stop showing that the readiness check says so: a day. */
 export const FEED_EXPIRY_WARNING_HOURS = 24;
 
@@ -624,11 +628,11 @@ export const CHECKS: CheckDef[] = [
     evaluate: (ctx) => {
       const f = ctx.suggestions.feed!;
       const params = { source: f.name, lastReadAt: f.lastReadAt?.toISOString() ?? null };
-      // Its items show FEED_KEEP_DAYS after the last good read, whatever its status (a feed synced by hand, or weekly).
+      // Its items show FEED_KEEP_DAYS after the last good read, whatever its status (a feed synced by hand, say).
       const until = f.lastReadAt ? { until: new Date(f.lastReadAt.getTime() + FEED_KEEP_DAYS * 86_400_000).toISOString(), keepDays: FEED_KEEP_DAYS } : null;
       if (until && f.itemsLeftHours !== null && f.itemsLeftHours <= 0) return todo("expired", { ...params, ...until });
       // A shorter outage loses nothing: the last items stay.
-      if (f.failingHours !== null && f.failingHours >= FEED_FAILING_HOURS) return todo("failing", { ...params, keepDays: FEED_KEEP_DAYS });
+      if (f.failingHours !== null && f.failingHours >= feedFailingHours(f)) return todo("failing", { ...params, keepDays: FEED_KEEP_DAYS });
       if (until && f.itemsLeftHours !== null && f.itemsLeftHours <= FEED_EXPIRY_WARNING_HOURS) return todo("expiring", { ...params, ...until });
       return ok(null, params);
     },
