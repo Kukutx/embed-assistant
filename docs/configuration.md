@@ -255,3 +255,29 @@ node dist/cli/seed.js --demo-gallery   # add (or refresh) one example site per a
 node dist/cli/openapi.js > openapi.json
 node dist/cli/rotateSecrets.js [--dry-run]   # re-encrypt stored secrets with SECRET_KEY
 ```
+
+`seed` (first run) creates a tenant, an admin key, a demo knowledge source, an
+assistant and a demo widget. The assistant's texts are in English unless you
+give your own, as an option or an environment variable (the option wins):
+
+| Option | Variable | Default |
+|---|---|---|
+| `--assistant-name` | `SEED_ASSISTANT_NAME` | `Assistant` |
+| `--greeting` | `SEED_GREETING` | `Hi! Ask me anything about this product.` |
+| `--suggestions "a\|b\|c"` | `SEED_SUGGESTIONS` | three questions about the product; separated by `\|`, empty for none (at most 6) |
+| `--disclaimer` | `SEED_DISCLAIMER` | `AI answers can be wrong. Check important information.`; empty for none |
+
+A value that starts with `-` needs the `=` form: `--greeting="-…"`.
+Texts too long for an assistant (name 100 characters, greeting 500, a
+suggestion 120, disclaimer 300) stop the first run before it creates
+anything; other runs ignore the texts, and on a server already seeded they
+are not applied (the command says so): change them in the console.
+With Docker Compose, pass options after the command
+(`docker compose exec server node dist/cli/seed.js --greeting "…"`), or
+variables with `-e`. Everything can be changed later in the console.
+
+The demo widget allows the site of `PUBLIC_BASE_URL` (its demo page). Only when
+`PUBLIC_BASE_URL` is this computer (`localhost`, `*.localhost`, `127.x.x.x`,
+`[::1]`) does it also allow the usual local development servers
+(`http://localhost:3000`, `:5173`, `:8080`); `--demo-gallery` sites follow the
+same rule. Add your real sites under **Widgets → Edit → Allowed websites**.

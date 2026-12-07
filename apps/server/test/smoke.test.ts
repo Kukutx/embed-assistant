@@ -17,7 +17,7 @@ import { SignJWT } from "jose";
 import { pino } from "pino";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { addressFinding, addressKind, appFileName, burst, httpsFinding, networkProblem, readOptions } from "../../../scripts/smoke.mjs";
+import { addressFinding, addressKind, appFileName, burst, httpsFinding, networkProblem, QUOTES_ONLY_MARKER, readOptions } from "../../../scripts/smoke.mjs";
 import { generateAdminKey } from "../src/auth/adminKey.js";
 import { loadConfig } from "../src/config.js";
 import type { Sql } from "../src/db/pool.js";
@@ -277,10 +277,21 @@ describe.skipIf(!DB)("deployment check (postgres)", () => {
     expect(await conversations()).toBe(0);
   });
 
-  it("warns when no language model answered (quotes only)", async () => {
+  it("reports the quotes-only mode without a language model, with the stable marker scripts look for", async () => {
     const r = await smoke([base, ...site(quotesWidget), "--ask", QUESTION, "--json"]);
     expect(r.code).toBe(0);
-    expect(checks(r).answer).toMatchObject({ status: "WARN", message: expect.stringMatching(/^answered in .*; no AI model answered/), data: { mode: "quotes_fallback" } });
+    const answer = checks(r).answer!;
+    expect(answer).toMatchObject({ status: "WARN", message: expect.stringMatching(/^answered in .*; quotes-only mode: no AI model connected/), data: { mode: "quotes_fallback" } });
+    // Package scripts grep these two phrases: they must stay.
+    expect(answer.message).toContain(QUOTES_ONLY_MARKER);
+    expect(QUOTES_ONLY_MARKER).toContain("no AI model answered");
+    expect(QUOTES_ONLY_MARKER).toContain("only quotes");
+    expect(answer.hint).toMatch(/^To get written answers, connect a model in the console, Build > AI models/);
+    expect(answer.hint).not.toMatch(/check the model and its key/);
+
+    const text = await smoke([base, ...site(quotesWidget), "--ask", QUESTION]);
+    expect(text.code).toBe(0);
+    expect(text.out).toMatch(/^WARN {2}Answer {10}answered in .*; quotes-only mode: no AI model connected .*\[no AI model answered, only quotes from the sources\]$/m);
   });
 
   it("fails when the answer fails, with the server's reason", async () => {
@@ -419,7 +430,7 @@ describe.skipIf(!DB)("deployment check (postgres)", () => {
     expect(r.code).toBe(1);
     const c = checks(r);
     expect(c.streaming).toMatchObject({ status: "FAIL", message: expect.stringMatching(/no data on the event stream within 5\.0 s: a proxy holds it back/) });
-    expect(c.streaming!.hint).toMatch(/docs\/operations\.md#deploying/);
+    expect(c.streaming!.hint).toMatch(/proxy_buffering off/);
     expect(c.answer).toMatchObject({ status: "FAIL", message: expect.stringMatching(/arrived in one burst at the end/) });
     expect(c.session!.status).toBe("OK");
     expect(await conversations()).toBe(0);
@@ -537,6 +548,14 @@ describe("deployment check helpers", () => {
     expect(readOptions([], { SMOKE_URL: "http://localhost:8787", SMOKE_JSON: "1" })).toMatchObject({ base: "http://localhost:8787", json: true });
     expect(() => readOptions(["ftp://a.example"], {})).toThrow(/not an http\(s\) address/);
     expect(() => readOptions(["https://a.example", "--timeout", "0"], {})).toThrow(/--timeout/);
+  });
+
+  it("names settings and console pages in its hints, not documentation files a release package lacks", () => {
+    const code = readFileSync(SCRIPT, "utf8")
+      .split("\n")
+      .filter((line) => !/^\s*(\/\/|\*|\/\*\*)/.test(line))
+      .join("\n");
+    expect(code).not.toMatch(/docs\/|\.md\b|status\.sh/);
   });
 
   // The real build, when there is one: the loader names the file the manifest lists.
