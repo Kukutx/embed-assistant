@@ -629,7 +629,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       method: "post", path: "/v1/admin/sources/test-feed", tag: A, summary: "Try the settings of a suggestions source",
       description:
         "Reads the feed with these settings (100 items at most) and returns how many items it has and the first 10 by rank, each with why it would be skipped " +
-        "(`no_text`, `too_short`, `too_long`, `personal_data`, its text masked; `duplicate`). Nothing is saved. Without feed.headers, the headers stored for sourceId are used.",
+        "(`no_text`, `too_short`, `too_long`, `personal_data`, `duplicate`); personal data in the texts is masked. Nothing is saved. Without feed.headers, the headers stored for sourceId are used.",
       auth: "admin", body: SuggestionFeedTestInput, response: { status: 200, schema: SuggestionFeedTestResult },
     },
     async (c, { body }) => {
@@ -639,8 +639,8 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
         const items = feedItems(read.raw, body.feed).slice(0, FEED_PREVIEW_ITEMS);
         return c.json({
           itemCount: read.raw.length,
-          // An item skipped for personal data is shown masked, as everywhere in the console.
-          items: items.map((i) => ({ text: i.skipped === "personal_data" ? redactPii(i.text) : i.text, language: i.language, rank: i.rank, url: i.targetUrl, externalId: i.externalId, skipped: i.skipped })),
+          // Masked, as everywhere in the console: also an item skipped for another reason (too long) may hold personal data.
+          items: items.map((i) => ({ text: redactPii(i.text), language: i.language, rank: i.rank, url: i.targetUrl, externalId: i.externalId, skipped: i.skipped })),
         });
       } catch (err) {
         const reason = err instanceof ApiPageError ? err.reason : err instanceof ApiThrottled ? "http_error" : undefined;

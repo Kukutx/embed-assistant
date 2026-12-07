@@ -117,6 +117,8 @@ describe.skipIf(!DB)("suggestion sources: a feed and the verified answers visito
         requests.push({ url, status });
         rs.writeHead(status, { "content-type": "application/json", ...headers }).end(body === undefined ? undefined : JSON.stringify(body));
       };
+      // An item too long to use, with personal data, for the Test's preview.
+      if (url === "/preview") return reply(200, { items: [{ id: "p/1", lang: "it", title: `Per informazioni scrivete a mario.rossi@example.com o chiamate il 333 1234567 ${"x".repeat(60)}` }] });
       if (!url.startsWith(FEED_PATH)) return reply(404, { error: "not found" });
       if (feedState === "down") return reply(500, { error: "unavailable" });
       const second = url.includes("cursor=");
@@ -196,10 +198,13 @@ describe.skipIf(!DB)("suggestion sources: a feed and the verified answers visito
       ["node/601", null],
       ["node/602", null],
     ]);
-    // Personal data it skips is shown masked.
+    // Personal data is shown masked, also in an item skipped for another reason.
     const skipped = test.items.find((i: { externalId: string }) => i.externalId === "node/501");
     expect(skipped.text).not.toContain("mario.rossi@example.com");
     expect(skipped.text).toMatch(/^Scrivete a \S+ per informazioni$/);
+    const [long] = (await admin("POST", "/sources/test-feed", { url: `http://127.0.0.1:${FEED_PORT}/preview`, feed: {} })).items;
+    expect(long.skipped).toBe("too_long");
+    expect(long.text).not.toMatch(/mario\.rossi|333 1234567/);
 
     await sync(feedId);
     const src = await admin("GET", `/sources/${feedId}`);
@@ -292,15 +297,23 @@ describe.skipIf(!DB)("suggestion sources: a feed and the verified answers visito
     expect(auditAction("POST", "/v1/admin/sources/test-feed")?.action).toBe("sources.test");
   });
 
-  it("asks with the validators of the last read: a 304 keeps the items current without reading them", async () => {
+  it("asks with the validators of the last read: a 304 keeps its items current without reading them, hidden ones too", async () => {
+    const multa = (await view(assistantId)).lists.flatMap((l: { items: { text: string; itemId?: string }[] }) => l.items).find((i: { text: string; itemId?: string }) => i.text === MULTA && i.itemId);
+    await admin("PATCH", `/assistants/${assistantId}/suggestions/${multa.itemId}`, { hidden: true });
     await sync(feedId);
     await sql`UPDATE suggestion_items SET seen_at = now() - interval '3 days' WHERE source_id = ${feedId}`;
+    // A hidden item the feed no longer lists: not in the last read, so a 304 does not bring it back.
+    await sql`
+      INSERT INTO suggestion_items (id, tenant_id, origin, source_id, external_id, language, text, rank, hidden, seen_at)
+      VALUES (${newId("sgi")}, ${tenantId}, 'feed', ${feedId}, 'node/gone', 'it', 'Una pagina tolta dal portale', 9, true, now() - interval '5 days')`;
     requests = [];
     await sync(feedId);
     expect(requests.map((r) => r.status)).toEqual([304, 304]);
-    const [stale] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM suggestion_items WHERE source_id = ${feedId} AND seen_at < now() - interval '1 day'`;
-    expect(stale!.n).toBe(0);
+    const stale = await sql<{ external_id: string }[]>`SELECT external_id FROM suggestion_items WHERE source_id = ${feedId} AND seen_at < now() - interval '1 day'`;
+    expect(stale.map((r) => r.external_id)).toEqual(["node/gone"]);
     expect((await admin("GET", `/sources/${feedId}`)).status).toBe("succeeded");
+    await sql`DELETE FROM suggestion_items WHERE source_id = ${feedId} AND external_id = 'node/gone'`;
+    await admin("PATCH", `/assistants/${assistantId}/suggestions/${multa.itemId}`, { hidden: false });
   });
 
   it("keeps a feed's items for 7 days while it is down or answers an empty list, then drops them", async () => {

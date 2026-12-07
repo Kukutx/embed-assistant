@@ -1097,7 +1097,7 @@ export const SuggestionFeedSkip = z.enum(["no_text", "too_short", "too_long", "p
 export const SuggestionFeedTestResult = z.object({
   /** Items read (100 at most). */
   itemCount: z.number().int(),
-  /** The first ten, by rank, each with why it would be skipped (null: used); text skipped as personal data is masked. */
+  /** The first ten, by rank, each with why it would be skipped (null: used); personal data in their texts is masked. */
   items: z.array(
     z.object({
       text: z.string(),

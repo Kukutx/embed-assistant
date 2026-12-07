@@ -167,9 +167,14 @@ export async function storeFeedItems(tx: Tx, tenantId: string, sourceId: string,
   return { changed: after.print !== before.print, shown: after.count };
 }
 
-/** Every request answered 304: the items are those of the last read, current again. */
+/**
+ * Every request answered 304: the items of the last read are current again, hidden ones too (so they stay in the
+ * console, to show again). A read writes all its items in one transaction, at one time: the latest one.
+ */
 export async function touchFeedItems(tx: Tx, sourceId: string): Promise<void> {
-  await tx`UPDATE suggestion_items SET seen_at = now() WHERE source_id = ${sourceId} AND NOT hidden`;
+  await tx`
+    UPDATE suggestion_items SET seen_at = now()
+    WHERE source_id = ${sourceId} AND seen_at = (SELECT max(seen_at) FROM suggestion_items WHERE source_id = ${sourceId})`;
 }
 
 /** Items not read again within FEED_KEEP_DAYS go, so a feed gone for good stops showing; hidden ones stay hidden. */
