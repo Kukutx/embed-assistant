@@ -830,6 +830,42 @@ test("opens the readiness after the quality-test offer only on the page of the s
   }
 });
 
+test("shows an item again once its widget was found ready, also when that was read after the person left the page", async ({ page }) => {
+  const name = "Ready elsewhere e2e";
+  const { done } = await readyButTheNotice(page, name);
+  try {
+    await signIn(page);
+    await openPage(page, "assistants");
+    const save = async (disclaimer) => {
+      await page.locator("main tr", { hasText: name }).getByRole("button", { name: "Edit" }).click();
+      if (disclaimer !== undefined) await page.locator("dialog[open]").getByLabel("Disclaimer").fill(disclaimer);
+      const checked = page.waitForResponse((r) => r.url().includes("/v1/admin/readiness?assistantId="));
+      await page.locator("dialog[open]").getByRole("button", { name: "Save" }).click();
+      // In an object: awaiting the save does not wait for the readiness it reads.
+      return { checked };
+    };
+    const shown = page.getByRole("dialog", { name: `Readiness of ${name}` });
+    // The notice without AI words: shown once after a save.
+    await (await save()).checked;
+    await shown.getByRole("button", { name: "Close" }).first().click();
+    // An AI notice makes the widget ready; its readiness comes back only after the person went to another page.
+    await page.route("**/v1/admin/readiness?assistantId=*", async (route) => {
+      await new Promise((later) => setTimeout(later, 1500));
+      await route.continue();
+    }, { times: 1 });
+    const late = await save("Risposte generate dall'intelligenza artificiale.");
+    await openPage(page, "overview");
+    await late.checked;
+    // The same notice as before opens the same item again: shown, as after any time the widget was ready.
+    await openPage(page, "assistants");
+    await (await save("Servizio a cura del Comune.")).checked;
+    await expect(shown.locator('[data-check="ai_disclosure"]')).toContainText("To do");
+    await shown.getByRole("button", { name: "Close" }).first().click();
+  } finally {
+    await done();
+  }
+});
+
 test("still shows the readiness after a save when the quality-test offer cannot load, after saying why", async ({ page }) => {
   const name = "Offer failure e2e";
   const { remove } = await assistantWithOffer(page, name);

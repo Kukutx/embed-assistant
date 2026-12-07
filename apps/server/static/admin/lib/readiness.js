@@ -284,11 +284,12 @@ export async function showReadinessIfOpen({ widgetId, assistantId, page = curren
   const list = widgetId
     ? [await readinessOf(widgetId)]
     : (await api("GET", `/readiness?assistantId=${encodeURIComponent(assistantId)}&tz=${encodeURIComponent(viewerZone())}`)).items;
-  if (currentPage() !== page) return;
   const shown = shownAfterSave();
+  // A widget found ready, also after the person left the page: what opens on it next is shown again.
+  for (const r of list) if (r.ready) delete shown[r.widgetId];
+  if (currentPage() !== page) return keepShown(shown);
   const blocking = (r) => r.items.filter((i) => i.state === "todo" && i.severity === "blocking").map((i) => `${i.id}:${i.reason ?? ""}`).sort().join(" ");
   const open = list.filter((r) => !r.ready && shown[r.widgetId] !== blocking(r));
-  for (const r of list) if (r.ready) delete shown[r.widgetId];
   for (const r of open) shown[r.widgetId] = blocking(r);
   keepShown(shown);
   if (!open.length) return;
