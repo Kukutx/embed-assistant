@@ -12,8 +12,14 @@ const ROLES = [
   ["agent", tx("Agent: read and answer conversations")],
   ["viewer", tx("Viewer: statistics only, no conversations")],
 ];
-const roleSelect = (value, { owner = me?.role === "owner", exclude = [] } = {}) =>
-  h("select", { name: "role" }, ROLES.filter(([r]) => (owner || r !== "owner") && !exclude.includes(r)).map(([r, label]) => h("option", { value: r, text: label, selected: r === value })));
+const roleSelect = (value, { owner = me?.role === "owner", exclude = [], short = false } = {}) =>
+  h(
+    "select",
+    { name: "role" },
+    ROLES.filter(([r]) => (owner || r !== "owner" || r === value) && !exclude.includes(r)).map(([r, label]) =>
+      h("option", { value: r, text: short ? roleName(r) : label, title: label, selected: r === value }),
+    ),
+  );
 
 /** A person's second factor for password sign-ins: which, due by a date, or none. */
 function secondFactorCell(u) {
@@ -72,8 +78,10 @@ export async function team(main) {
     // A link or a second-factor reset for an owner or admin is for owners (it could take that account over).
     const signInReset = isOwner() || (u.role !== "owner" && u.role !== "admin");
     const who = u.name ?? u.email;
-    const role = roleSelect(u.role);
+    // Short names in the table: the descriptions are in the invite form below.
+    const role = roleSelect(u.role, { short: true });
     role.setAttribute("aria-label", tx("Role of {0}", who));
+    role.title = ROLES.find(([r]) => r === u.role)?.[1] ?? "";
     role.disabled = locked;
     role.onchange = async () => {
       // Signs the person out of the console too: ask first, and put the menu back if not.
@@ -205,11 +213,14 @@ function passwordsCard(sso, { on, users }) {
   const state = h("p", {
     id: "passwords-hint",
     class: "muted small check-hint",
-    text:
-      why ??
-      (on
+    text: [
+      on
         ? tx("People can also sign in with a password of the console's own; Owners and Admins add a second factor.")
-        : tx("Passwords are off because this organization uses single sign-on: everyone signs in with it.")),
+        : tx("Passwords are off because this organization uses single sign-on: everyone signs in with it."),
+      why,
+    ]
+      .filter(Boolean)
+      .join(" "),
   });
   allow.onchange = () => {
     keepPart.hidden = !(allow.checked && !on && old.length);

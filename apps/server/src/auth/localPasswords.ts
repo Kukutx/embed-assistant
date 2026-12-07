@@ -81,6 +81,8 @@ export async function ownerSignedIn(tx: Tx, tenantId: string, issuer: string): P
   const [sso] = await tx<{ enabled: boolean; issuer: string; passwords_off_at: Date | null }[]>`
     SELECT enabled, issuer, passwords_off_at FROM sso_configs WHERE tenant_id = ${tenantId} FOR UPDATE`;
   if (!t || !sso?.enabled || sso.issuer !== trimIssuer(issuer)) return false;
+  // Checked again under the locks: the owner may have been disabled since the sign-in.
+  if (!(await ownerLinked(tx, tenantId, sso.issuer))) return false;
   await tx`UPDATE sso_configs SET owner_signed_in_at = now() WHERE tenant_id = ${tenantId}`;
   if (sso.passwords_off_at) return false;
   await tx`UPDATE sso_configs SET passwords_off_at = now() WHERE tenant_id = ${tenantId}`;

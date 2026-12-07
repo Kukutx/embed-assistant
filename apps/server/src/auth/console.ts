@@ -39,7 +39,7 @@ export interface UserRow {
   code_notice_at: Date | null;
   /** Read with userExtras(): the user has a passkey. */
   has_passkey?: boolean;
-  /** Set by the caller (SignIns.heldEmails): sign-in attempts are held off or slowed down. */
+  /** Set by the caller (SignIns.heldUsers): sign-in attempts are held off or slowed down. */
   held?: boolean;
 }
 
@@ -93,7 +93,9 @@ export async function createUser(sql: Tx, tenantId: string, u: { email: string; 
 const privileged = (role: Role | undefined) => role === "owner" || role === "admin";
 
 export async function updateUser(sql: Tx, tenantId: string, id: string, p: { name?: string | null; role?: Role; disabled?: boolean }): Promise<UserRow | null> {
-  const [before] = await sql<{ role: Role; password_from: string | null }[]>`SELECT role, password_from FROM console_users WHERE tenant_id = ${tenantId} AND id = ${id}`;
+  // Under the person's row lock: a set-password link being used at the same moment is seen whole (it locks the row first too).
+  const [before] = await sql<{ role: Role; password_from: string | null }[]>`
+    SELECT role, password_from FROM console_users WHERE tenant_id = ${tenantId} AND id = ${id} FOR UPDATE`;
   const [r] = await sql<UserRow[]>`
     UPDATE console_users SET
       name = ${p.name !== undefined ? p.name : sql`name`},

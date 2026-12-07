@@ -129,6 +129,15 @@ export class SignIns {
     return this.mac("email", email.trim().toLowerCase());
   }
 
+  /**
+   * The stored form of one account for its count of wrong second-factor codes: an HMAC of its id. Per account, not
+   * per e-mail: the code step comes after the password picked the account, so an account of the same e-mail in
+   * another organization neither adds to it nor clears it.
+   */
+  accountSubject(userId: string): string {
+    return this.mac("account", userId);
+  }
+
   /** Every account with this e-mail (only in `tenant` when given), the first 20 by organization. */
   async accountsByEmail(email: string, tenant?: string): Promise<AccountRow[]> {
     const { sql } = this.s;
@@ -216,7 +225,7 @@ export class SignIns {
     });
   }
 
-  /** Seconds the code step of this e-mail still waits for, from every address (0: it does not). */
+  /** Seconds the code step of this account (accountSubject) still waits for, from every address (0: it does not). */
   async codeStepHeld(subject: string): Promise<number> {
     const [r] = await this.s.sql<{ left: number }[]>`
       SELECT coalesce(ceil(extract(epoch FROM held_until - now())), 0)::int AS left FROM console_sign_in_holds
@@ -225,7 +234,7 @@ export class SignIns {
   }
 
   /**
-   * Takes one second-factor code check for the e-mail from all addresses, before the code is looked at (a
+   * Takes one second-factor code check for the account (accountSubject) from all addresses, before the code is looked at (a
    * burst of requests cannot get past it): refused while the code step waits; the check after
    * CODE_FAILURES_PER_ACCOUNT without a completed sign-in starts the wait (each time twice as long) and is
    * refused. A correct code ends the count (see succeeded).
@@ -251,13 +260,13 @@ export class SignIns {
 
   /**
    * A completed sign-in from this address: its count starts again; after a correct code, the code holds of
-   * this address and the e-mail's count of wrong codes too.
+   * this address and the account's count of wrong codes too.
    */
-  private async succeeded(tx: Tx, email: string, meta: RequestMeta, codeChecked: boolean): Promise<void> {
+  private async succeeded(tx: Tx, account: AccountRow, meta: RequestMeta, codeChecked: boolean): Promise<void> {
     await tx`
       UPDATE console_sign_in_holds SET failures = 0, held_until = NULL, ${codeChecked ? tx`code_holds = 0,` : tx``} updated_at = now()
-      WHERE subject = ${this.subject(email)} AND address = ${this.address(meta)}`;
-    if (codeChecked) await tx`DELETE FROM console_sign_in_holds WHERE subject = ${this.subject(email)} AND address = ${CODES_ROW}`;
+      WHERE subject = ${this.subject(account.email)} AND address = ${this.address(meta)}`;
+    if (codeChecked) await tx`DELETE FROM console_sign_in_holds WHERE subject = ${this.accountSubject(account.id)} AND address = ${CODES_ROW}`;
   }
 
   /**
@@ -274,25 +283,34 @@ export class SignIns {
   }
 
   /**
-   * Ends every hold and the slow-down of an e-mail (Unlock; a password set with a link), when all its
-   * accounts are in `tenantId`. Returns false, and clears nothing, for an e-mail shared with another organization.
+   * Ends the holds of one account (Unlock; a password set with a link; a reset): its wait for wrong codes, and every
+   * hold and the slow-down of its e-mail when all the e-mail's accounts are in its organization. Holds of an e-mail
+   * shared with another organization count for both, so they are not cleared from one: they end on their own.
    */
-  async clearHolds(tx: Tx, email: string, tenantId: string): Promise<boolean> {
-    if ((await this.sharedEmails(tx, tenantId, [email])).size) return false;
-    await tx`DELETE FROM console_sign_in_holds WHERE subject = ${this.subject(email)}`;
-    return true;
+  async clearHolds(tx: Tx, account: Pick<AccountRow, "id" | "email" | "tenant_id">): Promise<void> {
+    await tx`DELETE FROM console_sign_in_holds WHERE subject = ${this.accountSubject(account.id)} AND address = ${CODES_ROW}`;
+    if ((await this.sharedEmails(tx, account.tenant_id, [account.email])).size) return;
+    await tx`DELETE FROM console_sign_in_holds WHERE subject = ${this.subject(account.email)}`;
   }
 
-  /** The e-mails among these, all of whose accounts are in `tenantId`, whose sign-in attempts are held off or slowed down. */
-  async heldEmails(tenantId: string, emails: string[]): Promise<Set<string>> {
-    const shared = await this.sharedEmails(this.s.sql, tenantId, emails);
-    const bySubject = new Map(emails.filter((e) => !shared.has(e.trim().toLowerCase())).map((e) => [this.subject(e), e.trim().toLowerCase()]));
+  /**
+   * The people among these (of `tenantId`) whose sign-in is held off or slowed down: their own wait for wrong codes,
+   * or the holds of their e-mail when all its accounts are in this organization. Returns their ids.
+   */
+  async heldUsers(tenantId: string, users: { id: string; email: string }[]): Promise<Set<string>> {
+    const shared = await this.sharedEmails(this.s.sql, tenantId, users.map((u) => u.email));
+    const bySubject = new Map<string, string[]>();
+    const add = (subject: string, id: string) => bySubject.set(subject, [...(bySubject.get(subject) ?? []), id]);
+    for (const u of users) {
+      add(this.accountSubject(u.id), u.id);
+      if (!shared.has(u.email.trim().toLowerCase())) add(this.subject(u.email), u.id);
+    }
     if (!bySubject.size) return new Set();
     const rows = await this.s.sql<{ subject: string }[]>`
       SELECT DISTINCT subject FROM console_sign_in_holds
       WHERE subject IN ${this.s.sql([...bySubject.keys()])}
         AND (held_until > now() OR (address = ${ACCOUNT_ROW} AND failures > ${BACKOFF_FAILURES_PER_HOUR} AND updated_at >= date_trunc('hour', now())))`;
-    return new Set(rows.map((r) => bySubject.get(r.subject)!));
+    return new Set(rows.flatMap((r) => bySubject.get(r.subject)!));
   }
 
   // ---------------------------------------------------------------- sign-in
@@ -369,7 +387,7 @@ export class SignIns {
     const s = await createSession(tx, account.id, this.s.cfg.CONSOLE_SESSION_HOURS, { ip: meta.ip, userAgent: meta.userAgent }, "password", factor);
     await tx`UPDATE console_users SET last_login_at = now() WHERE id = ${account.id}`;
     await this.audit(tx, account, "auth.login", { method: "password", factor }, meta);
-    await this.succeeded(tx, account.email, meta, factor === "totp" || factor === "passkey" || factor === "recovery");
+    await this.succeeded(tx, account, meta, factor === "totp" || factor === "passkey" || factor === "recovery");
     metrics.signIns.inc({ outcome: "done" });
     const user = (await this.account(account.id, tx))!;
     return { next: "done", token: s.token, expiresAt: s.expiresAt.toISOString(), user: toConsoleUser(user), ...extra };

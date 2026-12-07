@@ -175,7 +175,7 @@ People sign in with a password of the console's own where their organization all
 | `POST /v1/admin/me/passkeys/options`, `/me/passkeys`, `PATCH`/`DELETE /me/passkeys/{id}` | Add, rename or remove a passkey (`409 passkey_exists`, `passkey_invalid`, `no_session`) |
 | `DELETE /v1/admin/me/sessions` | Sign out the person's other sessions |
 | `POST /v1/admin/users/{id}/password-link` `{ purpose, send? }` | A set-password link (`invite`, 72 hours; `reset`, 30 minutes): `{ expiresAt, sent, url? }`, `url` only when it was not e-mailed. `409 passwords_off`, `user_disabled`, `no_password`, `has_password` |
-| `POST /v1/admin/users/{id}/unlock` | Let held attempts through (`409 email_shared`) |
+| `POST /v1/admin/users/{id}/unlock` | Let held attempts through (`204`; the holds of an e-mail shared with another organization end on their own) |
 | `DELETE /v1/admin/users/{id}/second-factors` | Remove a person's factors and sign them out |
 | `PATCH /v1/admin/settings` `{ localPasswords, keepPasswords? }` | Turn the organization's passwords on or off (owners). `409 sso_required`, `sso_owner_required` |
 | `GET`/`PUT /v1/admin/sso` | Adds `passwordsOffAt` (when the set-up turned passwords off) and `ownerLinked` (an enabled owner has signed in with it since it last changed). While passwords are off: `409 passwords_off` (switching it off, a new issuer, `DELETE`) and `409 last_sso_owner` (domains that leave out every such owner; also demoting, disabling or removing the last one under `/users`) |

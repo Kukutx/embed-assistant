@@ -333,9 +333,8 @@ describe.skipIf(!DB)("password sign-in (postgres)", () => {
       const mine = await account("editor", "another long sentence nobody guesses", t.tenantId, email);
       const listed = (await t.admin("GET", "/users")).body.find((x: { id: string }) => x.id === mine.id);
       expect(listed.signInHeld).toBe(false);
-      const unlock = await t.admin("POST", `/users/${mine.id}/unlock`);
-      expect(unlock.status).toBe(409);
-      expect(unlock.body.error.details.reason).toBe("email_shared");
+      // Unlock answers as for any e-mail, and the shared holds stay.
+      expect((await t.admin("POST", `/users/${mine.id}/unlock`)).status).toBe(204);
       // A password set with a link in Acme does not clear them either.
       const { token } = await issueLink(t.sql, mine.id, "reset", "test");
       expect((await t.auth("/auth/password-link", { token, password: "a third sentence for the shared e-mail" }, { ip: ip() })).status).toBe(200);

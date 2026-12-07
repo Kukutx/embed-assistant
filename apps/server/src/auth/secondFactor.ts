@@ -178,7 +178,7 @@ export class SecondFactors {
       throw held(attempt.retryAfter);
     }
     // Too many codes for this account from all addresses without a completed sign-in: the code step waits.
-    const accountCheck = await this.signIns.takeCodeCheck(subject);
+    const accountCheck = await this.signIns.takeCodeCheck(this.signIns.accountSubject(account.id));
     if (!accountCheck.allowed) {
       if (accountCheck.holdSeconds !== null) {
         await this.signIns.audit(this.s.sql, account, "auth.locked", { cause: "code", account: true, seconds: accountCheck.holdSeconds }, meta).catch((e) => this.signIns.logAuditError(e));
@@ -408,6 +408,8 @@ export class SecondFactors {
    */
   async resetFor(account: AccountRow, by: string, allowed?: (role: Role) => void): Promise<void> {
     await this.s.sql.begin(async (tx) => {
+      // Waiting sign-ins first, then the person's row: the order a code sign-in takes them.
+      await this.endPending(tx, account.id);
       const [now] = await tx<{ role: Role }[]>`SELECT role FROM console_users WHERE id = ${account.id} FOR UPDATE`;
       if (!now) throw notFound("user");
       allowed?.(now.role);
@@ -417,9 +419,8 @@ export class SecondFactors {
         WHERE id = ${account.id}`;
       await tx`DELETE FROM console_passkeys WHERE user_id = ${account.id}`;
       await tx`DELETE FROM console_recovery_codes WHERE user_id = ${account.id}`;
-      await this.endPending(tx, account.id);
       await tx`DELETE FROM console_sessions WHERE user_id = ${account.id}`;
-      await this.signIns.clearHolds(tx, account.email, account.tenant_id);
+      await this.signIns.clearHolds(tx, account);
     });
     this.mail(account, { kind: "factor-reset", organisation: account.tenant_name, email: account.email, at: new Date(), by });
   }

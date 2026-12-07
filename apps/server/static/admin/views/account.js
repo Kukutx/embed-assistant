@@ -240,17 +240,39 @@ function passkeysPart(sec, keepLast, showCodes) {
   );
 }
 
+/** "Chrome on Windows" from a browser's user agent; the whole text is kept for the tooltip. */
+function browserName(ua) {
+  if (!ua) return "—";
+  const browser = [
+    [/Edg\//, "Edge"],
+    [/OPR\/|Opera/, "Opera"],
+    [/Firefox\//, "Firefox"],
+    [/(Chrome|CriOS)\//, "Chrome"],
+    [/Safari\//, "Safari"],
+  ].find(([re]) => re.test(ua))?.[1];
+  const system = [
+    [/Android/, "Android"],
+    [/iPhone|iPad|iOS/, "iOS"],
+    [/Windows/, "Windows"],
+    [/Mac OS X|Macintosh/, "macOS"],
+    [/CrOS/, "ChromeOS"],
+    [/Linux/, "Linux"],
+  ].find(([re]) => re.test(ua))?.[1];
+  if (!browser) return ua.length > 40 ? `${ua.slice(0, 40)}…` : ua;
+  return system ? tx("{0} on {1}", browser, system) : browser;
+}
+
 function sessionsCard(sec) {
   const how = (s) => (s.method === "sso" ? tx("Single sign-on") : s.factor === "totp" ? tx("Password and authenticator app") : s.factor === "passkey" ? tx("Password and passkey") : s.factor === "recovery" ? tx("Password and recovery code") : tx("Password"));
   const rows = sec.sessions.map((s) =>
     h(
       "tr",
       {},
-      h("td", { "data-label": tx("Signed in with") }, how(s), s.current ? h("span", { class: "badge ok", text: tx("this session") }) : null),
+      h("td", { "data-label": tx("Signed in with") }, how(s), s.current ? h("span", { class: "badge ok", style: "margin-left:8px", text: tx("this session") }) : null),
       h("td", { class: "small", "data-label": tx("Started"), text: fmtDate(s.createdAt) }),
       h("td", { class: "small", "data-label": tx("Last seen"), text: fmtDate(s.lastSeenAt) }),
       h("td", { class: "small", "data-label": tx("Address"), text: s.ip ?? "—" }),
-      h("td", { class: "small", "data-label": tx("Browser"), style: "overflow-wrap:anywhere", text: s.userAgent ?? "—" }),
+      h("td", { class: "small", "data-label": tx("Browser"), title: s.userAgent ?? "", text: browserName(s.userAgent) }),
     ),
   );
   const others = sec.sessions.filter((s) => !s.current).length;

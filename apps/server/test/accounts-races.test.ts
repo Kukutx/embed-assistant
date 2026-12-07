@@ -1,0 +1,207 @@
+/**
+ * Console accounts across organizations and at the same moment, against Postgres (TEST_DATABASE_URL; the schema is
+ * dropped and recreated): an account with the same e-mail elsewhere neither adds to nor clears a person's count of
+ * wrong codes; Unlock answers alike; a promotion and a link use, a reset and a code sign-in, run one after the other.
+ */
+import { Secret, TOTP } from "otpauth";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { createUser } from "../src/auth/console.js";
+import { ownerSignedIn } from "../src/auth/localPasswords.js";
+import { newTotpSecret } from "../src/auth/totp.js";
+import { createTenant } from "../src/db/store.js";
+import { backgroundIdle } from "../src/lib/background.js";
+import { encrypt } from "../src/lib/crypto.js";
+import { consoleApp, lockWaiters, type ConsoleApp } from "./fixtures/consoleApp.js";
+
+const DB = process.env.TEST_DATABASE_URL;
+const PW = "a quiet bookshelf in the corner";
+const PW_V = "victim passphrase on the far hill";
+const PW_A = "attacker passphrase in the bay";
+
+const totp = (secret: string) => new TOTP({ algorithm: "SHA1", digits: 6, period: 30, secret: Secret.fromBase32(secret) });
+const codeOf = (secret: string) => totp(secret).generate();
+/** A 6-digit code that matches none of the steps accepted now. */
+const wrongOf = (secret: string) => {
+  const ok = new Set([-30_000, 0, 30_000].map((d) => totp(secret).generate({ timestamp: Date.now() + d })));
+  for (let i = 0; ; i++) {
+    const c = String((123456 + i * 7919) % 1_000_000).padStart(6, "0");
+    if (!ok.has(c)) return c;
+  }
+};
+
+describe.skipIf(!DB)("console accounts across organizations and at the same moment (postgres)", () => {
+  let t: ConsoleApp;
+  let n = 0;
+  const ip = () => {
+    n++;
+    return `10.77.${Math.floor(n / 250)}.${(n % 250) + 1}`;
+  };
+
+  beforeAll(async () => {
+    t = await consoleApp(DB!);
+  });
+  afterAll(async () => {
+    await t?.close();
+  });
+  beforeEach(async () => {
+    await backgroundIdle();
+    await t.sql`DELETE FROM console_users`;
+    await t.sql`DELETE FROM console_sign_in_holds`;
+    await t.sql`DELETE FROM sso_configs`;
+    await t.sql`UPDATE tenants SET local_passwords = true`;
+    t.mail.sent = [];
+  });
+
+  const account = async (tenant: string, email: string, role: "owner" | "admin" | "editor", pw: string) => {
+    const u = await createUser(t.sql, tenant, { email, name: null, role });
+    const secret = newTotpSecret();
+    await t.sql`UPDATE console_users SET password_hash = ${await t.passwords.hash(pw)}, totp_secret_enc = ${encrypt(t.s.secretsKey, secret)} WHERE id = ${u!.id}`;
+    return { id: u!.id, secret };
+  };
+  const pendingFor = async (email: string, pw: string, tenant?: string) => {
+    const r = await t.auth("/auth/password", { email, password: pw, ...(tenant ? { tenant } : {}) }, { ip: ip() });
+    await backgroundIdle();
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.next).toBe("second-factor");
+    return r.body.pending as string;
+  };
+  const code = async (pending: string, c: string) => {
+    const r = await t.auth("/auth/second-factor", { pending, code: c }, { ip: ip() });
+    await backgroundIdle();
+    return r;
+  };
+  /** Holds the person's row until release(), from a connection of its own. */
+  const holdRow = async (table: "console_users" | "console_passkeys", column: "id" | "user_id", id: string) => {
+    let release!: () => void;
+    const released = new Promise<void>((r) => (release = r));
+    let locked!: () => void;
+    const isLocked = new Promise<void>((r) => (locked = r));
+    const done = t.sql.begin(async (tx) => {
+      await tx`SELECT 1 FROM ${tx(table)} WHERE ${tx(column)} = ${id} FOR UPDATE`;
+      locked();
+      await released;
+    });
+    await isLocked;
+    return { release, done };
+  };
+  const inviteToken = async (by: string, id: string) => {
+    const r = await t.call(by, "POST", `/users/${id}/password-link`, { purpose: "invite", send: false });
+    expect(r.status).toBe(200);
+    return new URL(r.body.url.replace("#/set-password", "set-password")).searchParams.get("token")!;
+  };
+
+  it("does not let wrong codes on an account of the same e-mail elsewhere hold a person's code step", async () => {
+    const other = await createTenant(t.sql, "Other org");
+    const email = "shared.person@example.org";
+    const victim = await account(t.tenantId, email, "owner", PW_V);
+    const mine = await account(other, email, "owner", PW_A);
+    let last: { status: number } | null = null;
+    for (let p = 0; p < 6 && last?.status !== 429; p++) {
+      const pending = await pendingFor(email, PW_A, other);
+      for (let i = 0; i < 5; i++) {
+        last = await code(pending, wrongOf(mine.secret));
+        if (last.status !== 401) break;
+      }
+    }
+    expect(last!.status).toBe(429);
+    const done = await code(await pendingFor(email, PW_V, t.tenantId), codeOf(victim.secret));
+    expect(done.status, JSON.stringify(done.body)).toBe(200);
+  });
+
+  it("keeps counting a person's wrong codes when an account of the same e-mail elsewhere signs in", async () => {
+    const other = await createTenant(t.sql, "Other org B");
+    const email = "shared.two@example.org";
+    const victim = await account(t.tenantId, email, "owner", PW_V);
+    const mine = await account(other, email, "owner", PW_A);
+    let wrong = 0;
+    for (let p = 0; p < 4 && wrong < 19; p++) {
+      const pending = await pendingFor(email, PW_V, t.tenantId);
+      for (let i = 0; i < 5 && wrong < 19; i++) {
+        // 401, or 410 for the fifth, which ends that sign-in.
+        expect([401, 410]).toContain((await code(pending, wrongOf(victim.secret))).status);
+        wrong++;
+      }
+    }
+    expect((await code(await pendingFor(email, PW_A, other), codeOf(mine.secret))).status).toBe(200);
+    const pending = await pendingFor(email, PW_V, t.tenantId);
+    expect((await code(pending, wrongOf(victim.secret))).status).toBe(401);
+    // The 21st: the person's code step waits.
+    expect((await code(pending, wrongOf(victim.secret))).status).toBe(429);
+  });
+
+  it("answers Unlock alike whether or not the e-mail has an account in another organization", async () => {
+    const other = await createTenant(t.sql, "Other org C");
+    await createUser(t.sql, other, { email: "someone@elsewhere.example", name: null, role: "viewer" });
+    const admin = await t.user("admin");
+    const probe = async (email: string) => {
+      const u = (await t.call(admin.token, "POST", "/users", { email, role: "viewer" })).body;
+      const r = await t.call(admin.token, "POST", `/users/${u.id}/unlock`);
+      return [r.status, r.body];
+    };
+    expect(await probe("someone@elsewhere.example")).toEqual(await probe("nobody@elsewhere.example"));
+  });
+
+  it("clears an admin-set password at a promotion that comes while the link is being used", async () => {
+    const admin = await t.user("admin");
+    const owner = await t.user("owner");
+    const viewer = await t.user("viewer");
+    const token = await inviteToken(admin.token, viewer.id);
+    const hold = await holdRow("console_users", "id", viewer.id);
+    const use = t.auth("/auth/password-link", { token, password: PW }, { ip: ip() });
+    await lockWaiters(t.sql, 1);
+    const promote = t.call(owner.token, "PATCH", `/users/${viewer.id}`, { role: "owner" });
+    await lockWaiters(t.sql, 2);
+    hold.release();
+    await hold.done;
+    const [u, p] = await Promise.all([use, promote]);
+    expect([u.status, p.status]).toEqual([200, 200]);
+    const [row] = await t.sql<{ role: string; has: boolean }[]>`SELECT role, password_hash IS NOT NULL AS has FROM console_users WHERE id = ${viewer.id}`;
+    expect(row).toEqual({ role: "owner", has: false });
+    expect((await t.auth("/auth/password", { email: viewer.email, password: PW }, { ip: ip() })).status).toBe(401);
+  });
+
+  it("ends the link when the promotion comes first, without a deadlock", async () => {
+    const admin = await t.user("admin");
+    const owner = await t.user("owner");
+    const viewer = await t.user("viewer");
+    const token = await inviteToken(admin.token, viewer.id);
+    const hold = await holdRow("console_users", "id", viewer.id);
+    const promote = t.call(owner.token, "PATCH", `/users/${viewer.id}`, { role: "admin" });
+    await lockWaiters(t.sql, 1);
+    const use = t.auth("/auth/password-link", { token, password: PW }, { ip: ip() });
+    await lockWaiters(t.sql, 2);
+    hold.release();
+    await hold.done;
+    const [u, p] = await Promise.all([use, promote]);
+    expect([u.status, p.status]).toEqual([410, 200]);
+  });
+
+  it("runs an owner's second-factor reset and the person's code sign-in one after the other, without a deadlock", async () => {
+    const owner = await t.user("owner");
+    const email = "reset.race@acme.example";
+    const v = await account(t.tenantId, email, "admin", PW_V);
+    await t.sql`INSERT INTO console_passkeys (id, user_id, credential_id, public_key, rp_id, name) VALUES ('psk_race1', ${v.id}, 'cred-race-1', '\\x00', 'console.example.com', 'k')`;
+    const pending = await pendingFor(email, PW_V);
+    const hold = await holdRow("console_passkeys", "user_id", v.id);
+    const reset = t.call(owner.token, "DELETE", `/users/${v.id}/second-factors`);
+    await lockWaiters(t.sql, 1);
+    const signIn = t.auth("/auth/second-factor", { pending, code: codeOf(v.secret) }, { ip: ip() });
+    await lockWaiters(t.sql, 2);
+    hold.release();
+    await hold.done;
+    const [r, s] = await Promise.all([reset, signIn]);
+    expect(r.status).toBe(204);
+    expect(s.status).toBe(410);
+  });
+
+  it("does not turn passwords off for an owner disabled since their single sign-on", async () => {
+    const issuer = "https://idp.example.org";
+    await t.sql`INSERT INTO sso_configs (tenant_id, enabled, issuer, client_id) VALUES (${t.tenantId}, true, ${issuer}, 'c')`;
+    const o1 = await t.user("owner");
+    const o2 = await t.user("owner");
+    await t.sql`UPDATE console_users SET oidc_issuer = ${issuer}, oidc_subject = 'sub-1' WHERE id = ${o1.id}`;
+    expect((await t.call(o2.token, "PATCH", `/users/${o1.id}`, { disabled: true })).status).toBe(200);
+    expect(await t.sql.begin((tx) => ownerSignedIn(tx, t.tenantId, issuer))).toBe(false);
+    expect((await t.sql<{ on: boolean }[]>`SELECT local_passwords AS on FROM tenants WHERE id = ${t.tenantId}`)[0]!.on).toBe(true);
+  });
+});

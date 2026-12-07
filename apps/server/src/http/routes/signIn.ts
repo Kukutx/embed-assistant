@@ -155,6 +155,8 @@ export function signInRoutes(app: Hono<AppEnv>, s: Services): void {
       const phc = await s.passwords.hash(body.password);
       const id = link.account.id;
       const step = await sql.begin(async (tx) => {
+        // The person's row first, as a role change takes it: then the link.
+        await tx`SELECT 1 FROM console_users WHERE id = ${id} FOR UPDATE`;
         const issuedBy = await useLink(tx, body.token, id);
         if (issuedBy === null) throw linkInvalid();
         // A first password (an invitation): owners and admins set up their second factor at once. Who issued the link
@@ -166,7 +168,7 @@ export function signInRoutes(app: Hono<AppEnv>, s: Services): void {
         if (!set.length) throw linkInvalid();
         await tx`DELETE FROM console_sessions WHERE user_id = ${id}`;
         await tx`DELETE FROM console_pending_sign_ins WHERE user_id = ${id}`;
-        await accounts.clearHolds(tx, link.account.email, link.account.tenant_id);
+        await accounts.clearHolds(tx, link.account);
         await accounts.audit(tx, link.account, "auth.password-set", { purpose: link.purpose }, meta);
         const account: AccountRow | null = await accounts.account(id, tx);
         if (!account || !qualifies(account)) throw linkInvalid();

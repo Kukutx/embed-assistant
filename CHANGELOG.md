@@ -6,7 +6,7 @@ All notable changes are documented here. The project follows [Semantic Versionin
 
 ### Before you upgrade
 
-- **Migration 044** adds the console's own accounts: password and second-factor columns on `console_users`, the tables `console_sign_in_holds`, `console_passkeys`, `console_recovery_codes`, `console_password_links` and `console_pending_sign_ins`, the sign-in method of each console session, `tenants.local_passwords` and `sso_configs.passwords_off_at`. Organizations with single sign-on switched on when it runs get local passwords off, so nobody gains a way in they did not have.
+- **Migration 045** adds the console's own accounts: password and second-factor columns on `console_users`, the tables `console_sign_in_holds`, `console_passkeys`, `console_recovery_codes`, `console_password_links` and `console_pending_sign_ins`, the sign-in method of each console session, `tenants.local_passwords`, `sso_configs.passwords_off_at` and `sso_configs.owner_signed_in_at`. Organizations with single sign-on switched on when it runs get local passwords off, so nobody gains a way in they did not have.
 - **The sign-in page shows e-mail and password first** where an organization allows passwords (all of them, until single sign-on is set up). The admin key form moved under **Other ways to sign in**.
 
 ### New
@@ -27,7 +27,7 @@ All notable changes are documented here. The project follows [Semantic Versionin
 
 ### Rolling back to 1.0.43
 
-The previous version ignores the columns and tables of migration 044. People who have only a password cannot sign in there until the upgrade is redone; single sign-on and admin keys keep working.
+The previous version ignores the columns and tables of migration 045. People who have only a password cannot sign in there until the upgrade is redone; single sign-on and admin keys keep working.
 
 ## 1.0.43 (Unreleased)
 

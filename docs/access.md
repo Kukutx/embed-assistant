@@ -81,7 +81,7 @@ Every organization allows passwords until it sets up single sign-on.
 - after 10 attempts from one address without a completed sign-in, that address waits 15 minutes (the right password included);
 - over 100 attempts in an hour for one e-mail, from all addresses, each address may try once a minute. This slows an attack down without locking the person out: their own address keeps its own count;
 - the person gets an e-mail about it, at most once a day;
-- **Unlock** in *Team and sign-in* (`POST /v1/admin/users/{id}/unlock`) lets their attempts through again at once. An e-mail that also has an account in another organization on the server cannot be unlocked from one organization (`409 email_shared`): its holds end on their own.
+- **Unlock** in *Team and sign-in* (`POST /v1/admin/users/{id}/unlock`) lets their attempts through again at once. For an e-mail that also has an account in another organization on the server, it ends the person's own wait after wrong codes, but not the holds of the e-mail, which count for both organizations and end on their own; the answer is the same either way, so it does not tell whether such an account exists.
 
 Per client address there are also limits on sign-ins (30 per 15 minutes), forgot-password requests (10 an hour), set-password links (30 an hour) and second-factor steps (30 per 15 minutes). Behind a proxy, set `TRUST_PROXY`, or every person shares the proxy's address ([configuration](configuration.md#core)).
 
@@ -97,7 +97,7 @@ Per client address there are also limits on sign-ins (30 per 15 minutes), forgot
 - **Passkey**: this device or a security key, with fingerprint, face or PIN (WebAuthn). Passkeys work only when the console is on `https://` (or `localhost`). They belong to the console's address, the host of `PUBLIC_BASE_URL`: after the console moves to another address, people sign in with a code or a recovery code and add their passkey again.
 - **Recovery codes**: 10 one-time codes (`xxxx-xxxx-xxxx`), shown once after the first factor is set up, to copy, download or print. They are a way back in when the factor is lost, not a factor of their own. **Make new recovery codes** replaces the set.
 
-**At sign-in** the person has 5 minutes and 5 wrong codes per attempt; after that they start again. Wrong codes also count like wrong passwords, and after 20 wrong codes for one account from any addresses since its last completed sign-in, the code step waits for the whole account (15 minutes, doubling each time up to 24 hours). The person is told by e-mail, at most once a day.
+**At sign-in** the person has 5 minutes and 5 wrong codes per attempt; after that they start again. Wrong codes also count like wrong passwords, and after 20 wrong codes for one account from any addresses since its last completed sign-in, the code step waits for the whole account (counted per account: an account with the same e-mail in another organization neither adds to the count nor clears it) (15 minutes, doubling each time up to 24 hours). The person is told by e-mail, at most once a day.
 
 **Reset second factor** in *Team and sign-in* (`DELETE /v1/admin/users/{id}/second-factors`) removes a person's authenticator app, passkeys and recovery codes and signs them out; owners and admins set up a new one at their next sign-in. For an owner or admin, only an owner may do it. The person is told by e-mail.
 

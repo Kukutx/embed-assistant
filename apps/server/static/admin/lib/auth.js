@@ -37,7 +37,7 @@ export async function finishSso() {
 const WRONG_KEY = () => tx("This key is wrong or has been revoked. Check it, or ask your administrator for a new one.");
 
 /** The admin key field and its checks, shared by the sign-in page and "Sign in again". */
-function keyForm({ submitLabel, onKey }) {
+function keyForm({ submitLabel, onKey, submitClass = "btn" }) {
   const input = h("input", { type: "password", placeholder: "ea_admin_…", autocomplete: "off", "aria-label": tx("Admin key") });
   const msg = h("div");
   const fail = (content) => {
@@ -67,7 +67,7 @@ function keyForm({ submitLabel, onKey }) {
     },
     field(tx("Admin key"), input, tx("Your administrator gives you the key. It is kept only in this browser tab.")),
     msg,
-    h("button", { class: "btn", type: "submit", text: submitLabel }),
+    h("button", { class: submitClass, type: "submit", text: submitLabel }),
   );
   return { form, input };
 }
@@ -82,7 +82,7 @@ export function loginView(error) {
   const msg = h("div", {}, error ? notice(error, true) : null);
   const methods = h("div");
   const keys = h("div", { class: "loading", role: "status" }, h("span", { class: "spinner" }), tx("Loading…"));
-  const { form } = keyForm({ submitLabel: tx("Sign in with key"), onKey: () => (msg.replaceChildren(), signedIn()) });
+  const { form } = keyForm({ submitLabel: tx("Sign in with key"), submitClass: "btn block", onKey: () => (msg.replaceChildren(), signedIn()) });
   fetch("/auth/methods")
     .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
     .then((o) => {

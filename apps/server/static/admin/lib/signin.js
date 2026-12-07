@@ -142,6 +142,8 @@ function secondFactorView(step) {
   };
   toggle.onclick = () => {
     useRecovery = !useRecovery;
+    // An error about the other kind of code no longer applies.
+    msg.replaceChildren();
     showMode();
     (useRecovery ? recovery : code).focus();
   };
