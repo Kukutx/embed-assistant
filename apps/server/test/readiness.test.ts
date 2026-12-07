@@ -64,6 +64,8 @@ function ready(over: Partial<ReadinessContext> = {}): ReadinessContext {
     operators: 1,
     handoffWebhooks: 0,
     evalPassPercent: 80,
+    // One language: the items on texts in other languages do not apply.
+    languages: { widget: "it", installation: "en", assistant: null, interfaces: ["it", "en"], assistantVersions: {}, widgetVersions: {} },
     ...over,
   };
 }

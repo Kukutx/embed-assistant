@@ -36,11 +36,14 @@ export interface PublicTexts {
 }
 
 /** Fields of an assistant version the widget shows (the others the server picks itself). */
-const ASSISTANT_FIELDS = ["name", "greeting", "placeholder", "disclaimer", "suggestions", "handoffLabel"] as const;
+export const ASSISTANT_FIELDS = ["name", "greeting", "placeholder", "disclaimer", "suggestions", "handoffLabel"] as const;
+
+/** A field holds something: a list some items, a text some characters. */
+export const holds = (x: unknown): boolean => (Array.isArray(x) ? x.length > 0 : x !== undefined && x !== null && x !== "");
 
 /** Only the fields that hold something; `suggestions` only when the list has some. */
 function present(v: Partial<Record<string, unknown>>): PublicTextVersion {
-  return Object.fromEntries(Object.entries(v).filter(([, x]) => (Array.isArray(x) ? x.length > 0 : x !== undefined && x !== null && x !== ""))) as PublicTextVersion;
+  return Object.fromEntries(Object.entries(v).filter(([, x]) => holds(x))) as PublicTextVersion;
 }
 
 const pick = <T extends object, K extends keyof T>(o: T | null | undefined, keys: readonly K[]): Partial<Pick<T, K>> =>

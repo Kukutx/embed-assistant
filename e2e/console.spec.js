@@ -161,7 +161,10 @@ test("writes an assistant's texts in another language, under a language bar, and
     let checked = page.waitForResponse((r) => r.url().includes("/v1/admin/readiness?assistantId="));
     await dialog.getByRole("button", { name: "Save" }).click();
     await checked;
-    await page.getByRole("dialog", { name: /^Readiness of / }).getByRole("button", { name: "Close" }).first().click();
+    const readiness = page.getByRole("dialog", { name: /^Readiness of / });
+    // It gives the notes above Save as advice, for what is saved.
+    await expect(readiness.locator('[data-check="assistant_languages"]').first()).toContainText("Italiano: 3 texts are only in the main language.");
+    await readiness.getByRole("button", { name: "Close" }).first().click();
     await expect(page.locator("dialog[open]")).toHaveCount(0);
     const saved = (await adminApi(page, "GET", "/assistants")).find((a) => a.id === first.id);
     expect(saved.mainLanguage).toBe("en");

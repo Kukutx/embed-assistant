@@ -580,7 +580,7 @@ function widgetTexts(f, w, assistantsList, main) {
     mainLanguage: () => f.locale.value || null,
     version,
   });
-  /** What to check before saving (the readiness check will say the same). */
+  /** What to check before saving, in the form as it is now (the readiness check says the same of what is saved, as advice). */
   const notes = () => {
     const lang = f.locale.value || null;
     const versions = bar.versions();

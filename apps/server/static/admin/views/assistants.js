@@ -349,7 +349,7 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
       return false;
     },
   });
-  /** What to check before saving (the readiness check will say the same). */
+  /** What to check before saving, in the form as it is now (the readiness check says the same of what is saved, as advice). */
   const languageNotes = () => {
     const lang = f.mainLanguage.value || null;
     const versions = bar.versions();

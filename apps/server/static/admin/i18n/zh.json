@@ -1677,5 +1677,9 @@
 ", ": "，",
 "This item changed while you were reading it. Close this window to see the list as it is now.": "你阅读期间此项已有更改。关闭此窗口即可查看当前列表。",
 "This item changed while you were reading it. It is shown again as it is now: read it, then confirm.": "你阅读期间此项已有更改，现按当前内容重新显示：请阅读后再确认。",
-"To ask visitors to confirm they have read the privacy notice, enter its address.": "要请访客确认已阅读隐私声明，请填写隐私声明的地址。"
+"To ask visitors to confirm they have read the privacy notice, enter its address.": "要请访客确认已阅读隐私声明，请填写隐私声明的地址。",
+"The assistant's texts in other languages": "助手的其他语言文字",
+"The widget's texts in other languages": "聊天组件的其他语言文字",
+"The main texts are in {0}; texts in other languages: {1}.": "主要文字的语言是 {0}；其他语言的文字：{1}。",
+"The main texts are in {0}.": "主要文字的语言是 {0}。"
 }

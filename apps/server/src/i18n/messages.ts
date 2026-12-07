@@ -88,6 +88,12 @@ export function localizedDefault(stored: string, language: string | null | undef
   return isBuiltIn(text, key) ? MESSAGES[l][key] : stored;
 }
 
+/** Whether a stored text reaches each visitor in their language by itself (localizedDefault): a built-in default or a template's text. */
+export function translatesItself(stored: string, key: DefaultTextKey): boolean {
+  const text = stored.trim();
+  return templateGroup(text, key) !== null || isBuiltIn(text, key);
+}
+
 /**
  * The text to store: a built-in default in English, a template's text in its English version,
  * whatever language the console showed (localizedDefault gives each visitor theirs). A template

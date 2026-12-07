@@ -87,6 +87,29 @@ export interface ReadinessDataFlows {
 /** Webhook events that carry no visitors' data; every other event does (a new event counts until listed here). */
 export const VISITOR_DATA_FREE_EVENTS: readonly string[] = ["source.synced", "audit.recorded"];
 
+/** The visitor texts of one more language, as saved (readiness.ts assistantVersions, widgetVersions). */
+export interface ReadinessVersion {
+  /** The main texts it has none of its own for, by their name in a version (`greeting`, `links`), in the console's order. */
+  missing: string[];
+  /** It holds a text the chat shows, not only texts the server picks by the language visitors write in. */
+  onScreen: boolean;
+}
+
+/** The languages of a widget and its assistant, and their texts in other languages (1.0.43). */
+export interface ReadinessLanguages {
+  /** The widget's language; null = auto. */
+  widget: string | null;
+  /** DEFAULT_LANGUAGE: the language of the main texts of a widget on auto. */
+  installation: string;
+  /** The language of the assistant's main texts; null = not named (each widget takes them as its own). */
+  assistant: string | null;
+  /** The languages the chat has an interface for. */
+  interfaces: readonly string[];
+  /** The versions by language. */
+  assistantVersions: Readonly<Record<string, ReadinessVersion>>;
+  widgetVersions: Readonly<Record<string, ReadinessVersion>>;
+}
+
 /** What the checks read about one widget. */
 export interface ReadinessContext {
   widget: {
@@ -147,6 +170,8 @@ export interface ReadinessContext {
   handoffWebhooks: number;
   /** READINESS_EVAL_PASS_PERCENT. */
   evalPassPercent: number;
+  /** Visitor texts in other languages. */
+  languages: ReadinessLanguages;
 }
 
 export interface CheckResult {
@@ -207,6 +232,45 @@ const safeguardSettings = (ctx: ReadinessContext) => ({
   promptInjection: ctx.assistant.promptInjection,
   redactPii: ctx.assistant.redactPii,
 });
+
+/** One finding about texts in other languages; an item lists them in `params.lines`, the first gives its reason. */
+interface LanguageLine {
+  reason: "not_set" | "version_in_main" | "no_version_for_widget" | "missing" | "no_interface" | "auto";
+  language?: string;
+  /** missing: the main texts the version has none of. */
+  texts?: string[];
+  /** no_version_for_widget: the assistant's main texts' language, and the widget's. */
+  main?: string;
+  widget?: string;
+}
+
+type Versions = Readonly<Record<string, ReadinessVersion>>;
+
+/** The language a widget shows its main texts as: its own, on auto the installation's. */
+const shownAs = (l: ReadinessLanguages) => l.widget ?? l.installation;
+/** Some version holds a text the chat shows. */
+const onScreen = (versions: Versions) => Object.values(versions).some((v) => v.onScreen);
+/** The languages of the versions but the main texts', sorted. */
+const otherLanguages = (versions: Versions, main: string) => Object.keys(versions).filter((l) => l !== main).sort();
+
+/**
+ * A line for each version but the main texts' that visitors would miss: in a language the chat has no interface
+ * for it is kept but not shown (texts the server picks are used in any language), otherwise the main texts it has
+ * none of are read in the main language.
+ */
+function versionLines(versions: Versions, main: string, interfaces: readonly string[]): LanguageLine[] {
+  const lines: LanguageLine[] = [];
+  for (const language of otherLanguages(versions, main)) {
+    const v = versions[language]!;
+    if (!interfaces.includes(language)) {
+      if (v.onScreen) lines.push({ reason: "no_interface", language });
+    } else if (v.missing.length) lines.push({ reason: "missing", language, texts: v.missing });
+  }
+  return lines;
+}
+
+/** Open with every line, or done with what is in place. */
+const byLines = (lines: LanguageLine[], done: Record<string, unknown>): CheckResult => (lines.length ? todo(lines[0]!.reason, { lines }) : ok(null, done));
 
 /**
  * What the data-protection officer's review covers (privacy_review): the settings that change how visitors'
@@ -416,6 +480,49 @@ export const CHECKS: CheckDef[] = [
       const other = runs.find((r) => r.run!.firstModel!.key !== (now?.key ?? null));
       if (other) return todo("model_changed", { suite: other.suite.name, model: now?.name ?? null, from: other.run!.firstModel!.name }, { fixId: other.suite.id });
       return ok(null, { suites: suites.length });
+    },
+  },
+  // Visitor texts in other languages (1.0.43): what visitors of this widget would read in another language than the
+  // chat's, or not at all. The assistant and widget forms show the same above Save while they are edited.
+  {
+    id: "assistant_languages",
+    severity: "advice",
+    page: "assistants",
+    fixId: assistantId,
+    // An assistant with versions, or with main texts in another language than this widget's.
+    applies: (ctx) => Object.keys(ctx.languages.assistantVersions).length > 0 || (ctx.languages.assistant !== null && ctx.languages.assistant !== shownAs(ctx.languages)),
+    evaluate: (ctx) => {
+      const l = ctx.languages;
+      const W = shownAs(l);
+      const A = l.assistant ?? W;
+      const versions = l.assistantVersions;
+      const lines: LanguageLine[] = [];
+      // Each widget then takes the main texts as written in its own language.
+      if (!l.assistant && onScreen(versions)) lines.push({ reason: "not_set" });
+      if (l.assistant && Object.hasOwn(versions, A)) lines.push({ reason: "version_in_main", language: A });
+      // The widget then shows the main texts under its own interface.
+      if (l.assistant && A !== W && !(Object.hasOwn(versions, W) && versions[W]!.onScreen)) lines.push({ reason: "no_version_for_widget", main: A, widget: W });
+      lines.push(...versionLines(versions, A, l.interfaces));
+      return byLines(lines, { main: A, languages: otherLanguages(versions, A) });
+    },
+  },
+  {
+    id: "widget_languages",
+    severity: "advice",
+    page: "widgets",
+    fixId: widgetId,
+    // A widget with versions, or of an assistant with versions the chat shows.
+    applies: (ctx) => Object.keys(ctx.languages.widgetVersions).length > 0 || onScreen(ctx.languages.assistantVersions),
+    evaluate: (ctx) => {
+      const l = ctx.languages;
+      const W = shownAs(l);
+      const versions = l.widgetVersions;
+      const lines: LanguageLine[] = [];
+      // On auto the main texts' language is unknown: the installation's stands in for it.
+      if (!l.widget) lines.push({ reason: "auto" });
+      if (l.widget && Object.hasOwn(versions, W)) lines.push({ reason: "version_in_main", language: W });
+      lines.push(...versionLines(versions, W, l.interfaces));
+      return byLines(lines, { language: W, languages: otherLanguages(versions, W) });
     },
   },
   // D13 item 7: the data-protection officer has reviewed what this site does with visitors' data. A person decides,

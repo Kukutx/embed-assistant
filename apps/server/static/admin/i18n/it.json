@@ -1677,5 +1677,9 @@
 ", ": ", ",
 "This item changed while you were reading it. Close this window to see the list as it is now.": "Questo punto è cambiato mentre lo leggevi. Chiudi questa finestra per vedere l'elenco aggiornato.",
 "This item changed while you were reading it. It is shown again as it is now: read it, then confirm.": "Questo punto è cambiato mentre lo leggevi. Ora è mostrato aggiornato: leggilo, poi conferma.",
-"To ask visitors to confirm they have read the privacy notice, enter its address.": "Per chiedere ai visitatori di confermare di aver letto l'informativa privacy, inserisci il suo indirizzo."
+"To ask visitors to confirm they have read the privacy notice, enter its address.": "Per chiedere ai visitatori di confermare di aver letto l'informativa privacy, inserisci il suo indirizzo.",
+"The assistant's texts in other languages": "Testi dell'assistente in altre lingue",
+"The widget's texts in other languages": "Testi del widget in altre lingue",
+"The main texts are in {0}; texts in other languages: {1}.": "I testi principali sono in {0}; testi in altre lingue: {1}.",
+"The main texts are in {0}.": "I testi principali sono in {0}."
 }
