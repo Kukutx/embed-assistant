@@ -405,6 +405,18 @@ describe.skipIf(!DB)("texts per language in the admin API and the public config 
     expect(Object.keys(c.languages)).toEqual(["en", "it"]);
   });
 
+  it("refuses a blocked term with the version in the visitor's language when answering once (the preview)", async () => {
+    const a = await admin("POST", "/assistants", {
+      name: "Sportello", mainLanguage: "it",
+      guardrails: { blockedTerms: ["bitcoin"], refusalMessage: "Mi dispiace, non posso aiutarti con questo." },
+      texts: { pt: { refusalMessage: "Desculpe, não posso ajudar com isso." } },
+    }, 201);
+    const ask = (question: string) => admin("POST", "/assistants/preview", { assistantId: a.id, question });
+    expect(await ask("Não consigo pagar a taxa com bitcoin, o que devo fazer?")).toMatchObject({ refused: true, guardrail: { kind: "term" }, answer: "Desculpe, não posso ajudar com isso." });
+    // In the main language: the main text.
+    expect(await ask("Posso pagare la tassa con bitcoin?")).toMatchObject({ refused: true, answer: "Mi dispiace, non posso aiutarti con questo." });
+  });
+
   it("stays within a bound at the largest allowed versions", async () => {
     const url = (n: number) => `https://www.example.org/${"p".repeat(2048 - 26)}${String(n).padStart(2, "0")}`;
     const line = (n: number) => "x".repeat(n);

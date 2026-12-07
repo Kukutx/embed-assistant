@@ -755,6 +755,23 @@ describe("texts in more than one language (1.0.43)", () => {
     expect(greeting(again)).toBe("Buongiorno");
   });
 
+  it("the next visitor gets the page's language again, not the previous visitor's choice", async () => {
+    document.documentElement.lang = "en";
+    const w = mount(undefined, {}, versions(), { locale: undefined });
+    w.handle.identify(() => "user-token");
+    w.handle.open();
+    await until(() => greeting(w) === "Good morning");
+    menu(w).click();
+    radios(w)[0]!.click();
+    await until(() => greeting(w) === "Buongiorno");
+    // Signed out: someone else may use the widget now, without a reload.
+    w.handle.identify(null);
+    await until(() => greeting(w) === "Good morning");
+    expect(placeholder(w)).toBe(STRINGS.en.placeholder);
+    expect(w.$(".ea-panel")!.lang).toBe("en");
+    expect(window.localStorage.getItem("embed-assistant:wgt_1:lang")).toBeNull();
+  });
+
   it("a conversation on screen stays as it is when the language changes", async () => {
     const w = mount(undefined, {}, versions(), { locale: "it" });
     await ask(w);

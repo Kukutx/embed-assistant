@@ -9,6 +9,7 @@ import { migrate } from "../src/db/migrate.js";
 import { createTenant, insertAdminKey } from "../src/db/store.js";
 import { createApp } from "../src/http/app.js";
 import type { Services } from "../src/http/env.js";
+import { defaultLanguage, setDefaultLanguage } from "../src/i18n/messages.js";
 import { auditAction } from "../src/lib/audit.js";
 import { DEFAULT_BRAND, logoProblem, mergeBrand, toBrand } from "../src/lib/brand.js";
 import { createLogger } from "../src/lib/log.js";
@@ -114,6 +115,7 @@ describe.skipIf(!DB)("console brand (postgres)", () => {
   let app: ReturnType<typeof createApp>;
   let adminKey: string;
   let keyId: string;
+  const ENV = { SECRET_KEY: "test-secret-key-0123456789abcdefghijkl", DATABASE_URL: DB, LOG_LEVEL: "silent", SERVE_WIDGET: "false", SERVE_CONSOLE: "false" };
 
   const admin = async (method: string, path: string, body?: unknown, status?: number) => {
     const r = await app.request(`/v1/admin${path}`, {
@@ -130,7 +132,7 @@ describe.skipIf(!DB)("console brand (postgres)", () => {
     sql = createSql(DB!, 5);
     await sql.unsafe("DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;");
     await migrate(sql);
-    const cfg = loadConfig({ SECRET_KEY: "test-secret-key-0123456789abcdefghijkl", DATABASE_URL: DB, LOG_LEVEL: "silent", SERVE_WIDGET: "false", SERVE_CONSOLE: "false" });
+    const cfg = loadConfig(ENV);
     const models = new ModelRegistry({ deployments: [{ id: "extractive", provider: "builtin-extractive" }], aliases: { standard: ["extractive"] } });
     s = createServices(cfg, { sql, log: createLogger("silent"), models });
     app = createApp(s);
@@ -154,6 +156,23 @@ describe.skipIf(!DB)("console brand (postgres)", () => {
     // The installation language (DEFAULT_LANGUAGE, 1.0.43) comes with it, for the console before sign-in.
     expect(await r.json()).toEqual({ ...DEFAULT_BRAND, logoUrl: null, language: "en" });
     expect(r.headers.get("cache-control")).toBe("public, max-age=60");
+  });
+
+  it("takes the installation language from DEFAULT_LANGUAGE when the services start", async () => {
+    const before = defaultLanguage();
+    // Built as the server builds them at start, with DEFAULT_LANGUAGE=it.
+    const other = createServices(loadConfig({ ...ENV, DEFAULT_LANGUAGE: "it" }), { sql, log: createLogger("silent"), models: s.models });
+    try {
+      const otherApp = createApp(other);
+      expect(await (await otherApp.request("/auth/brand")).json()).toMatchObject({ language: "it" });
+      const defaults = await otherApp.request("/v1/admin/defaults", { headers: { authorization: `Bearer ${adminKey}` } });
+      expect(await defaults.json()).toMatchObject({ language: "it" });
+    } finally {
+      // One per process: back to this file's, for the tests that follow.
+      setDefaultLanguage(before);
+      await other.executor.shutdown(1000);
+    }
+    expect(defaultLanguage()).toBe("en");
   });
 
   it("saves the brand field by field and audits the change", async () => {
