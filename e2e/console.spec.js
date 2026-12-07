@@ -740,6 +740,11 @@ test("Run all starts the other quality tests when one is already running or fail
     await expect(offer.getByRole("button", { name: "Run all" })).toBeEnabled();
     await page.screenshot({ path: test.info().outputPath("run-all.png") });
     expect((await (await page.request.get(`/v1/admin/evals/${suites[2].id}/runs`, { headers: auth })).json()).items).toHaveLength(1);
+    // Run again on its own once it can start: the failure said before goes.
+    await page.unroute(`**/v1/admin/evals/${suites[1].id}/runs`);
+    await second.getByRole("button", { name: "Run" }).click();
+    await expect(second.getByRole("link", { name: "Started: open" })).toBeVisible();
+    await expect(second).not.toContainText("the run could not be queued");
   } finally {
     await page.request.delete(`/v1/admin/assistants/${a.id}`, { headers: auth });
   }

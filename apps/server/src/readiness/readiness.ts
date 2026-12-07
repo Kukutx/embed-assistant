@@ -54,6 +54,8 @@ interface ConfirmationRow {
   confirmed_at: Date;
   /** 038: what it covered (checks.ts fingerprint); null before 1.0.43. */
   fingerprint: string | null;
+  /** 040: the recipients it covered (CheckDef.recipients); null for a check without, or before 1.0.43. */
+  recipients: string[] | null;
 }
 
 const toConfirmation = (r: ConfirmationRow): StoredConfirmation => ({
@@ -62,6 +64,7 @@ const toConfirmation = (r: ConfirmationRow): StoredConfirmation => ({
   note: r.note,
   scope: r.widget_id === "" ? "tenant" : "widget",
   fingerprint: r.fingerprint ?? null,
+  recipients: r.recipients ?? null,
 });
 
 /** The model that answered a run, or answers an alias, first (models/registry.ts FirstModel; eval_runs.first_model). */
@@ -86,7 +89,7 @@ async function contexts(d: ReadinessDeps, tenantId: string, filter: { widgetId?:
     () => sql<{ n: number }[]>`SELECT count(*)::int AS n FROM console_users WHERE tenant_id = ${tenantId} AND NOT disabled AND role = ANY(${REPLY_ROLES})`,
     () => sql<{ n: number }[]>`SELECT count(*)::int AS n FROM webhooks WHERE tenant_id = ${tenantId} AND enabled AND 'handoff.requested' = ANY(events)`,
     () => suitesOf(sql, tenantId),
-    () => sql<ConfirmationRow[]>`SELECT widget_id, check_id, confirmed_by, note, confirmed_at, fingerprint FROM readiness_confirmations WHERE tenant_id = ${tenantId}`,
+    () => sql<ConfirmationRow[]>`SELECT widget_id, check_id, confirmed_by, note, confirmed_at, fingerprint, recipients FROM readiness_confirmations WHERE tenant_id = ${tenantId}`,
     () => listActions(sql, tenantId),
     () => listMcpServers(sql, tenantId),
     () => listWebhooks(sql, tenantId),
@@ -191,15 +194,15 @@ export async function widgetReadiness(d: ReadinessDeps, tenantId: string, filter
 }
 
 /**
- * One item of a widget now, the fingerprint a confirmation given now would store, and the confirmation stored
- * (`stored`, for confirmItem): null when the widget is not found, or the check does not apply to it.
+ * One item of a widget now, the fingerprint and recipients a confirmation given now would store, and the
+ * confirmation stored (`stored`, for confirmItem): null when the widget is not found, or the check does not apply.
  */
 export async function readinessItem(
   d: ReadinessDeps,
   tenantId: string,
   widgetId: string,
   checkId: string,
-): Promise<{ item: ReadinessItem; fingerprint: string | null; stored: StoredConfirmation | null } | null> {
+): Promise<{ item: ReadinessItem; fingerprint: string | null; recipients: string[] | null; stored: StoredConfirmation | null } | null> {
   const def = checkById(checkId);
   const [one] = await contexts(d, tenantId, { widgetId });
   if (!def || !one || !applies(def, one.ctx)) return null;
@@ -317,9 +320,9 @@ export function confirmProblem(checkId: string): "unknown_check" | "not_confirma
 const keyOf = (def: CheckDef, widgetId: string) => (def.scope === "tenant" ? "" : widgetId);
 
 /**
- * Record that a person confirmed the open item, with the fingerprint of what it covers now (readinessItem), in
- * place of the confirmation `read` with it (null: none). Null when nothing was recorded: the widget was deleted,
- * or another confirmation was stored since it was read (it is kept).
+ * Record that a person confirmed the open item, with the fingerprint and recipients of what it covers now
+ * (readinessItem), in place of the confirmation `read` with it (null: none). Null when nothing was recorded: the
+ * widget was deleted, or another confirmation was stored since it was read (it is kept).
  */
 export async function confirmItem(
   sql: Sql,
@@ -330,18 +333,19 @@ export async function confirmItem(
   note: string | null,
   fingerprint: string,
   read: StoredConfirmation | null,
+  recipients: string[] | null = null,
 ): Promise<ReadinessConfirmation | null> {
   const key = keyOf(checkById(checkId)!, widgetId);
   // The widget's row is locked while this runs: a delete waits, or this finds it gone (store.ts deleteWidget).
   const [row] = await sql<ConfirmationRow[]>`
-    INSERT INTO readiness_confirmations (tenant_id, widget_id, check_id, confirmed_by, note, fingerprint)
-    SELECT ${tenantId}, ${key}, ${checkId}, ${by}, ${note}, ${fingerprint}
+    INSERT INTO readiness_confirmations (tenant_id, widget_id, check_id, confirmed_by, note, fingerprint, recipients)
+    SELECT ${tenantId}, ${key}, ${checkId}, ${by}, ${note}, ${fingerprint}, ${recipients ? sql.json(recipients) : null}
     WHERE ${key}::text = '' OR EXISTS (SELECT 1 FROM widgets WHERE tenant_id = ${tenantId} AND id = ${key} FOR KEY SHARE)
-    ON CONFLICT (tenant_id, widget_id, check_id) DO UPDATE SET confirmed_by = EXCLUDED.confirmed_by, note = EXCLUDED.note, fingerprint = EXCLUDED.fingerprint, confirmed_at = now()
+    ON CONFLICT (tenant_id, widget_id, check_id) DO UPDATE SET confirmed_by = EXCLUDED.confirmed_by, note = EXCLUDED.note, fingerprint = EXCLUDED.fingerprint, recipients = EXCLUDED.recipients, confirmed_at = now()
       WHERE ${read !== null} AND readiness_confirmations.fingerprint IS NOT DISTINCT FROM ${read?.fingerprint ?? null}::text
-    RETURNING widget_id, check_id, confirmed_by, note, confirmed_at, fingerprint`;
+    RETURNING widget_id, check_id, confirmed_by, note, confirmed_at, fingerprint, recipients`;
   if (!row) return null;
-  const { fingerprint: _f, ...shown } = toConfirmation(row);
+  const { fingerprint: _f, recipients: _r, ...shown } = toConfirmation(row);
   return { ...shown, outdated: false };
 }
 

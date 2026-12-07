@@ -590,9 +590,9 @@ export async function runEvalJob(deps: EvalDeps, job: JobRow): Promise<void> {
     };
     await Promise.all(Array.from({ length: Math.min(concurrency, cases.length) }, worker));
     // The model the run tested: the one that answered most of its cases, an earlier attempt's too (the first to
-    // answer on a tie); null when no model answered one.
-    await sql`UPDATE eval_runs SET status = 'completed', finished_at = now(), first_model = (
-        SELECT model FROM eval_results WHERE run_id = ${runId} AND model IS NOT NULL GROUP BY model ORDER BY count(*) DESC, min(created_at) LIMIT 1)
+    // answer on a tie); when no model answered one (all refused, say), the one that answered first as it started.
+    await sql`UPDATE eval_runs SET status = 'completed', finished_at = now(), first_model = coalesce((
+        SELECT model FROM eval_results WHERE run_id = ${runId} AND model IS NOT NULL GROUP BY model ORDER BY count(*) DESC, min(created_at) LIMIT 1), first_model)
       WHERE id = ${runId} AND status = 'running'`;
   } catch (err) {
     log.warn({ run: runId, err: (err as Error).message }, "evaluation failed");

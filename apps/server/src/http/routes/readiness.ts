@@ -70,7 +70,7 @@ export function readinessRoutes(app: Hono<AppEnv>, s: Services): void {
       if (!now || now.item.state !== "todo" || !now.fingerprint) throw notOpen(now);
       // Changed since it was shown: the person confirms what they read, never what was saved meanwhile.
       if (body.fingerprint !== now.fingerprint) throw changed(now.item.state);
-      const saved = await confirmItem(sql, tid(c), param(c, "id"), body.check, actorName(c), body.note, now.fingerprint, now.stored);
+      const saved = await confirmItem(sql, tid(c), param(c, "id"), body.check, actorName(c), body.note, now.fingerprint, now.stored, now.recipients);
       if (saved) return c.json(saved);
       // Another confirmation was stored, or the widget deleted, since it was read: kept as it is.
       const after = await readinessItem(deps(), tid(c), param(c, "id"), body.check);

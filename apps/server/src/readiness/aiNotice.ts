@@ -37,6 +37,15 @@ const SHORT = new RegExp(`${EDGE_BEFORE}(?:${AI_SHORT_FORMS.map(escape).join("|"
 
 /** A word of a heading in capitals: four capital letters or more (an acronym such as API or GPT is shorter). */
 const HEADING_WORD = /^\p{Lu}{4,}$/u;
+/**
+ * Written in capitals: its letters that have case are all capitals and most of its letters. Chinese and Japanese
+ * have no case: a name in capitals among them ("由 AI GPT-4 生成") is no text in capitals.
+ */
+function inCapitals(text: string): boolean {
+  const letters = text.match(/\p{L}/gu)?.length ?? 0;
+  const cased = text.match(/[\p{Lu}\p{Ll}\p{Lt}]/gu)?.length ?? 0;
+  return cased * 2 > letters && !/\p{Ll}/u.test(text);
+}
 /** The words right before and after a position, with only spaces between (none across punctuation or lines). */
 const WORD_BEFORE = /([\p{Script=Latin}\p{N}]+)[^\S\n]+$/u;
 const WORD_AFTER = /^[^\S\n]+([\p{Script=Latin}\p{N}]+)/u;
@@ -49,7 +58,7 @@ export function saysAi(text: string): boolean {
   const rest = t.replace(SHORT, " ");
   if (rest === t) return false;
   // The rest of the text is in capitals too: the short form may be any word ("AI" for "ai").
-  if (/\p{Script=Latin}/u.test(rest) && !/\p{Ll}/u.test(rest)) return false;
+  if (inCapitals(rest)) return false;
   // Next to a word of a heading in capitals it is part of that heading, where it may be any word too.
   return [...t.matchAll(SHORT)].some((m) => {
     const before = WORD_BEFORE.exec(t.slice(0, m.index))?.[1];

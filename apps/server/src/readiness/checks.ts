@@ -173,6 +173,12 @@ export interface CheckDef {
    * confirmation holds while they stay the same; when they change, the item is open again.
    */
   covers?: (ctx: ReadinessContext) => unknown;
+  /**
+   * The recipients of visitors' data among what it covers, and the context with others in their place
+   * (privacy_review: the models): a confirmation still holds while each of them is one it covered (one dropped,
+   * an alias out of the Insights report period), never once one is new.
+   */
+  recipients?: { of: (ctx: ReadinessContext) => string[]; as: (ctx: ReadinessContext, list: string[]) => ReadinessContext };
   /** What one confirmation covers. */
   scope?: "widget" | "tenant";
   /** Console page where it is fixed (`#/<page>`). */
@@ -403,7 +409,7 @@ export const CHECKS: CheckDef[] = [
       // removed, or the same connection calling another provider, address or model).
       const otherAlias = runs.find((r) => r.run!.modelAlias !== null && r.run!.modelAlias !== ctx.assistant.modelAlias);
       if (otherAlias) return todo("alias_changed", { suite: otherAlias.suite.name, from: otherAlias.run!.modelAlias, to: ctx.assistant.modelAlias }, { fixId: otherAlias.suite.id });
-      // A run before 1.0.43, or one no model answered, does not record which model answered it.
+      // A run before 1.0.43 does not record which model answered it.
       const unknown = runs.find((r) => !r.run!.firstModel);
       if (unknown) return todo("model_not_recorded", { suite: unknown.suite.name }, { fixId: unknown.suite.id });
       const now = ctx.firstModel;
@@ -422,6 +428,7 @@ export const CHECKS: CheckDef[] = [
     page: "widgets",
     fixId: widgetId,
     covers: (ctx) => Object.fromEntries(Object.entries(PRIVACY_REVIEW_COVERS).map(([field, read]) => [field, read(ctx)])),
+    recipients: { of: (ctx) => ctx.dataFlows.models, as: (ctx, models) => ({ ...ctx, dataFlows: { ...ctx.dataFlows, models } }) },
   },
   // Sites that minors may use: safeguards on, and the model's terms allow these users. A person decides, for these
   // safeguards and the models that may write the answers.
@@ -446,8 +453,11 @@ export function applies(def: CheckDef, ctx: ReadinessContext): boolean {
   return def.applies ? def.applies(ctx) : true;
 }
 
-/** A confirmation as stored: what the protocol shows, and the fingerprint of what it covered (null before 1.0.43). */
-export type StoredConfirmation = Omit<ReadinessConfirmation, "outdated"> & { fingerprint: string | null };
+/**
+ * A confirmation as stored: what the protocol shows, the fingerprint of what it covered (null before 1.0.43) and
+ * the recipients it covered (CheckDef.recipients; null for a check without, or a confirmation before 1.0.43).
+ */
+export type StoredConfirmation = Omit<ReadinessConfirmation, "outdated"> & { fingerprint: string | null; recipients?: string[] | null };
 
 /** Confirmations by check id: the widget's own, else the tenant's. */
 export type Confirmations = Map<string, StoredConfirmation>;
@@ -457,17 +467,24 @@ export function fingerprint(def: CheckDef, ctx: ReadinessContext, reason: string
   return createHash("sha256").update(JSON.stringify([def.id, reason, def.covers?.(ctx) ?? null])).digest("base64url");
 }
 
+/** Whether all that changed since the confirmation is fewer recipients, each one it covered: it still holds. */
+function fewerRecipients(def: CheckDef, ctx: ReadinessContext, reason: string | null, stored: StoredConfirmation): boolean {
+  if (!def.recipients || !stored.recipients) return false;
+  const covered = new Set(stored.recipients);
+  return def.recipients.of(ctx).every((x) => covered.has(x)) && fingerprint(def, def.recipients.as(ctx, stored.recipients), reason) === stored.fingerprint;
+}
+
 /**
- * One check's item for this widget, and the fingerprint a confirmation given now would store (null when the
- * item is not open, or no person confirms it).
+ * One check's item for this widget, and what a confirmation given now would store: its fingerprint (null when
+ * the item is not open, or no person confirms it) and recipients (CheckDef.recipients, sorted; null without).
  */
-export function assess(def: CheckDef, ctx: ReadinessContext, confirmations: Confirmations): { item: ReadinessItem; fingerprint: string | null } {
+export function assess(def: CheckDef, ctx: ReadinessContext, confirmations: Confirmations): { item: ReadinessItem; fingerprint: string | null; recipients: string[] | null } {
   const r: CheckResult = def.manual ? { state: "todo", reason: null } : def.evaluate!(ctx);
   const byPerson = def.manual === true || def.confirmable === true;
   const current = byPerson && r.state === "todo" ? fingerprint(def, ctx, r.reason ?? null) : null;
-  // A confirmation counts while the item is open for what it covered; once that changed it is outdated.
+  // A confirmation counts while the item is open for what it covered (or fewer recipients); once that changed it is outdated.
   const stored = current ? (confirmations.get(def.id) ?? null) : null;
-  const holds = !!stored && stored.fingerprint === current;
+  const holds = !!stored && (stored.fingerprint === current || fewerRecipients(def, ctx, r.reason ?? null, stored));
   const confirmation = stored ? { by: stored.by, at: stored.at, note: stored.note, scope: stored.scope, outdated: !holds } : null;
   const item: ReadinessItem = {
     id: def.id,
@@ -482,7 +499,7 @@ export function assess(def: CheckDef, ctx: ReadinessContext, confirmations: Conf
     confirmation,
     fingerprint: holds ? null : current,
   };
-  return { item, fingerprint: current };
+  return { item, fingerprint: current, recipients: current && def.recipients ? [...def.recipients.of(ctx)].sort() : null };
 }
 
 /** The items of the checks that apply, open blocking first, then open advice, then the rest. */

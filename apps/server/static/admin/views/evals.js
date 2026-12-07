@@ -625,20 +625,22 @@ export async function offerQualityRuns(assistantIds, intro) {
   const names = new Map(assistants.map((a) => [a.id, a.name]));
   const open = (s, text) => h("a", { class: "btn", href: `#/evals/${encodeURIComponent(s.id)}`, text });
   // A suite already running (started elsewhere meanwhile) needs no other run: its run is the one to open.
-  const start = async (s, button) => {
+  const start = async (r) => {
     try {
-      await api("POST", `/evals/${s.id}/runs`, {});
-      button.replaceWith(open(s, tx("Started: open")));
+      await api("POST", `/evals/${r.s.id}/runs`, {});
+      r.button.replaceWith(open(r.s, tx("Started: open")));
     } catch (err) {
       if (err?.status !== 409 || err.details?.reason !== "already_running") throw err;
-      button.replaceWith(open(s, tx("Already running: open")));
+      r.button.replaceWith(open(r.s, tx("Already running: open")));
     }
+    // A failure said on the line before (by Run all) no longer holds.
+    r.msg.replaceChildren();
   };
   const rows = list.map((s) => {
-    const button = h("button", { class: "btn", type: "button", text: tx("Run") });
-    button.onclick = safely(() => start(s, button));
-    const msg = h("div", { class: "small", "aria-live": "polite" });
-    return { s, button, msg, li: h("li", {}, h("div", { class: "row" }, h("span", { dir: "auto", text: `${s.name} · ${names.get(s.assistantId) ?? ""}` }), button), msg) };
+    const r = { s, button: h("button", { class: "btn", type: "button", text: tx("Run") }), msg: h("div", { class: "small", "aria-live": "polite" }) };
+    r.button.onclick = safely(() => start(r));
+    r.li = h("li", {}, h("div", { class: "row" }, h("span", { dir: "auto", text: `${s.name} · ${names.get(s.assistantId) ?? ""}` }), r.button), r.msg);
+    return r;
   });
   const all = h("button", { class: "btn primary", type: "button", text: tx("Run all") });
   // Each suite on its own: one that fails says why on its line, and the others still start.
@@ -647,7 +649,7 @@ export async function offerQualityRuns(assistantIds, intro) {
     for (const r of rows) {
       if (!r.button.isConnected) continue;
       r.msg.replaceChildren();
-      await start(r.s, r.button).catch((err) => r.msg.replaceChildren(errorNotice(err)));
+      await start(r).catch((err) => r.msg.replaceChildren(errorNotice(err)));
     }
     all.disabled = rows.every((r) => !r.button.isConnected);
   });
