@@ -1131,6 +1131,65 @@ describe("the privacy acknowledgement: races and retries", () => {
     expect(events(s, "handoff")).toEqual([]);
     expect(s.chat.human.pending).toBe(false);
   });
+
+  /** A conversation a person handles, with a message to them on its way. */
+  const withPerson = () => {
+    const s = setup();
+    s.chat.setConversation("conv_1");
+    s.chat.human.setMode("human", "Maria", false);
+    return s;
+  };
+
+  it("a new chat started while the acknowledgement for a message to the person is told, refused for a newer notice given meanwhile: the message reaches the person, nothing shows in the new chat", async () => {
+    const s = withPerson();
+    s.view.ackVersion.mockReturnValue("v1");
+    // The notice changed meanwhile, and the newer one was given in another tab.
+    s.view.ackGiven.mockImplementation((v) => v === "v2");
+    let refuse = () => {};
+    s.client.privacyAck.mockImplementationOnce(() => new Promise((_, no) => (refuse = () => no(refused("v2")))));
+    const sending = s.chat.send("Hi");
+    await vi.waitFor(() => expect(s.client.privacyAck).toHaveBeenCalledWith("conv_1", "v1"));
+    s.chat.reset(false);
+    refuse();
+    await sending;
+    // Sent to the person in the conversation it was written in, as when the visitor leaves while it is on its way.
+    expect(s.client.sendMessage.mock.calls).toEqual([["conv_1", "Hi"]]);
+    expect(s.chat.messages).toEqual([]);
+    expect(s.view.putBack).not.toHaveBeenCalled();
+    expect(s.view.askAck).not.toHaveBeenCalled();
+    expect(s.view.banner).not.toHaveBeenCalled();
+  });
+
+  it("a new chat started while the acknowledgement for a message to the person is told, refused: no notice, nothing back in the new chat's box", async () => {
+    const s = withPerson();
+    s.view.ackVersion.mockReturnValue("v1");
+    let refuse = () => {};
+    s.client.privacyAck.mockImplementationOnce(() => new Promise((_, no) => (refuse = () => no(refused("v2")))));
+    const sending = s.chat.send("Hi");
+    await vi.waitFor(() => expect(s.client.privacyAck).toHaveBeenCalledOnce());
+    s.chat.reset(false);
+    refuse();
+    await sending;
+    expect(s.client.sendMessage).not.toHaveBeenCalled();
+    expect(s.view.askAck).not.toHaveBeenCalled();
+    expect(s.view.putBack).not.toHaveBeenCalled();
+  });
+
+  it("a new chat started while a message to the person is on its way, handed back meanwhile: the message is not asked in the new chat", async () => {
+    const s = withPerson();
+    let refuse = () => {};
+    s.client.sendMessage.mockImplementationOnce(() => new Promise((_, no) => (refuse = () => no(new ApiError(409, "conflict", "not in human mode")))));
+    const sending = s.chat.send("Hi");
+    await vi.waitFor(() => expect(s.client.sendMessage).toHaveBeenCalledOnce());
+    s.chat.reset(false);
+    refuse();
+    await sending;
+    expect(s.client.createConversation).not.toHaveBeenCalled();
+    expect(s.client.createRun).not.toHaveBeenCalled();
+    expect(s.chat.messages).toEqual([]);
+    expect(s.view.putBack).not.toHaveBeenCalled();
+    expect(s.view.banner).not.toHaveBeenCalled();
+  });
 });
 
 describe("an answer still being written when the conversation loads (e.g. after a reload)", () => {

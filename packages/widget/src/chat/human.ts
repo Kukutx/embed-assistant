@@ -251,6 +251,9 @@ export class Human {
     const { client, view } = this.d;
     const user = localMessage("user", content);
     const conv = chat.conversationId!;
+    // A new chat or another conversation opened meanwhile (also while the acknowledgement is sent): the message, sent
+    // to the person in this one, still goes there, but nothing of its outcome shows in the chat open now.
+    const left = () => chat.conversationId !== conv;
     chat.append(user);
     try {
       const m = await chat.withAck(conv, () => client.sendMessage(conv, content));
@@ -264,20 +267,15 @@ export class Human {
       }
     } catch (err) {
       chat.remove(user);
-      // Not acknowledged (a newer notice, or asked again after some days): the notice shows, the message waits in the box.
-      if (chat.ackRefused(err)) return view.putBack(content);
-      if (needsSignIn(err)) {
-        view.putBack(content);
-        return view.signIn();
-      }
+      if (left()) return;
       if (err instanceof ApiError && err.status === 409) {
-        // The person handed the conversation back in the meantime.
+        // The person handed the conversation back in the meantime: to the assistant, unless another message went there already.
         this.setMode("assistant", null, true);
-        // Another message already went to the assistant: this one goes back to the box, to send next.
-        if (chat.answering || chat.sendWaiting) return view.putBack(content);
-        return chat.send(content);
-      }
-      view.banner(errorText(this.d.env.t, err));
+        if (!chat.answering && !chat.sendWaiting) return chat.send(content);
+      } else if (needsSignIn(err)) view.signIn();
+      // Not acknowledged (a newer notice, or asked again after some days): the notice shows.
+      else if (!chat.ackRefused(err)) view.banner(errorText(this.d.env.t, err));
+      // Not sent: back in the box, to send again (or next, after the other message).
       view.putBack(content);
     }
   }
