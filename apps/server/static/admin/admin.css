@@ -425,3 +425,29 @@ label.choice input{margin-top:3px}
 label.choice > span{display:flex;flex-direction:column;gap:2px}
 .qs-done h3{margin:16px 0 4px}
 .qs-done ul{list-style:none;padding:0;margin:12px 0;display:grid;gap:6px}
+/* Readiness check (lib/readiness.js): a plain list, the state on the left edge. */
+.readiness{display:grid;gap:10px}
+.rd-summary{margin:0;padding:10px 12px;border-radius:8px;border-left:4px solid var(--border);background:var(--code)}
+.rd-summary.ok{border-left-color:var(--ok)}
+.rd-summary.bad{border-left-color:var(--danger)}
+.rd-summary.ok strong{color:var(--ok)}
+.rd-summary.bad strong{color:var(--danger)}
+.rd-note{color:var(--muted)}
+.rd-who{white-space:nowrap;margin-inline-start:.3em}
+.rd-outdated{color:var(--warn)}
+.rd-list{list-style:none;margin:0;padding:0;display:grid;gap:0;border:1px solid var(--border);border-radius:8px;overflow:hidden}
+.rd-item{display:grid;grid-template-columns:6rem 1fr;gap:12px;align-items:start;padding:10px 12px;border-top:1px solid var(--border)}
+.rd-item:first-child{border-top:0}
+.rd-item>.badge{justify-self:start;margin-top:1px}
+.rd-body{min-width:0;overflow-wrap:anywhere}
+.rd-body p{margin:4px 0 0}
+.rd-body .row{margin-top:8px}
+.rd-widget+.rd-widget{margin-top:18px}
+.rd-widget h3{margin:0 0 8px;font-size:15px}
+.rd-box{margin-top:8px}
+@media (max-width:520px){.rd-item{grid-template-columns:1fr;gap:6px}}
+.rd-heading{margin:20px 0 0;font-size:15px}
+.rerun ul{list-style:none;margin:12px 0;padding:0;display:grid;gap:8px}
+.rerun li{border-bottom:1px solid var(--border);padding-bottom:8px}
+.rerun li>.row{justify-content:space-between}
+.rerun li .notice{margin:6px 0 0}

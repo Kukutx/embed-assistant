@@ -10,9 +10,12 @@ import {
   ModelConnectionTestResult,
   ModelList,
   ModelLocation,
+  ModelConnectionListQuery,
   ModelLocationQuery,
   ModelOrder,
   ModelOrderInput,
+  OUTPUT_MARKINGS,
+  OutputMarkingList,
 } from "@embed-assistant/protocol";
 import { ApiError, badRequest, conflictBecause, notFound } from "../../lib/errors.js";
 import {
@@ -49,8 +52,21 @@ export function adminModelRoutes(app: Hono<AppEnv>, s: Services): void {
       { path: "aliases", message: "remove private, or mark the model as trusted with private data", code: "custom", reason: "private_external" },
     ]);
 
-  route(app, { method: "get", path: "/v1/admin/model-connections", tag: A, summary: "List the AI models connected in the console", auth: "admin", response: { status: 200, schema: z.array(ModelConnection) } },
-    async (c) => c.json((await listConnections(sql, tid(c))).map((r) => toModelConnection(r, deps.allowPrivate, deps.key))));
+  route(app, {
+      method: "get", path: "/v1/admin/model-connections", tag: A, summary: "List the AI models connected in the console",
+      description: "`tz`: the viewer's time zone (IANA), in which `daysLeft` and `availability` count the days to `availableUntil`; absent or unknown: UTC.",
+      auth: "admin", query: ModelConnectionListQuery, response: { status: 200, schema: z.array(ModelConnection) },
+    },
+    async (c, { query }) => c.json((await listConnections(sql, tid(c))).map((r) => toModelConnection(r, deps.allowPrivate, deps.key, s.cfg.MODEL_EXPIRY_WARNING_DAYS, query.tz))));
+
+  route(app, {
+      method: "get", path: "/v1/admin/model-connections/output-markings", tag: A, summary: "Ways a model's answers can be marked as AI-generated",
+      description:
+        "The values `outputMarking` accepts (AI Act art. 50(2)), in the order to offer them; `marks: false` means not marked. " +
+        "A connection without a value has not stated it. It is the admin's statement: the server checks nothing about the provider.",
+      auth: "admin", response: { status: 200, schema: OutputMarkingList },
+    },
+    (c) => c.json({ items: OUTPUT_MARKINGS.map((m) => ({ id: m.id, marks: m.marks })) }));
 
   route(app, {
       method: "get", path: "/v1/admin/model-connections/location", tag: A, summary: "Where a connection would send the data",
@@ -77,7 +93,7 @@ export function adminModelRoutes(app: Hono<AppEnv>, s: Services): void {
       try {
         const row = await createConnection(deps, tid(c), body);
         await s.connections.refresh();
-        return c.json(toModelConnection(row, deps.allowPrivate, deps.key), 201);
+        return c.json(toModelConnection(row, deps.allowPrivate, deps.key, s.cfg.MODEL_EXPIRY_WARNING_DAYS), 201);
       } catch (err) {
         if (isUniqueViolation(err)) throw conflict(body.name);
         throw err;
@@ -112,7 +128,7 @@ export function adminModelRoutes(app: Hono<AppEnv>, s: Services): void {
         const row = await updateConnection(deps, tid(c), current.id, body);
         if (!row) throw notFound("model connection");
         await s.connections.refresh();
-        return c.json(toModelConnection(row, deps.allowPrivate, deps.key));
+        return c.json(toModelConnection(row, deps.allowPrivate, deps.key, s.cfg.MODEL_EXPIRY_WARNING_DAYS));
       } catch (err) {
         if (isUniqueViolation(err)) throw conflict(body.name ?? current.name);
         throw err;

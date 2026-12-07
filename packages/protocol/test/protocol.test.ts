@@ -13,7 +13,11 @@ import {
   isTimeZone,
   ModelConnectionInput,
   ModelConnectionPatch,
+  ModelConnectionListQuery,
   PublicWidgetConfig,
+  ReadinessConfirmInput,
+  ReadinessQuery,
+  ReadinessWithdrawInput,
   RunEvent,
   WidgetInput,
   WidgetPatch,
@@ -245,6 +249,23 @@ describe("protocol", () => {
     expect(CapacityAlert.safeParse({ ...alert, code: "something_else" }).success).toBe(false);
     expect(CapacityAlert.safeParse({ ...alert, params: { list: [1] } }).success).toBe(false);
   });
+
+  it("takes a readiness confirmation of what was shown (its fingerprint and revision), with a note of at most 500 characters, and a viewer's time zone", () => {
+    const fp = "a".repeat(64);
+    expect(ReadinessConfirmInput.parse({ check: "privacy_review", fingerprint: fp, revision: 0 })).toEqual({ check: "privacy_review", note: null, fingerprint: fp, revision: 0 });
+    expect(ReadinessConfirmInput.parse({ check: "privacy_review", note: ` ${"x".repeat(500)} `, fingerprint: fp, revision: 3 }).note).toHaveLength(500);
+    expect(ReadinessConfirmInput.safeParse({ check: "privacy_review", note: "x".repeat(501), fingerprint: fp, revision: 0 }).success).toBe(false);
+    expect(ReadinessConfirmInput.safeParse({ check: "Privacy Review", fingerprint: fp, revision: 0 }).success).toBe(false);
+    // Without what the person was shown, nothing is confirmed or withdrawn.
+    expect(ReadinessConfirmInput.safeParse({ check: "privacy_review" }).success).toBe(false);
+    expect(ReadinessConfirmInput.safeParse({ check: "privacy_review", fingerprint: "", revision: 0 }).success).toBe(false);
+    expect(ReadinessConfirmInput.safeParse({ check: "privacy_review", fingerprint: fp }).success).toBe(false);
+    for (const revision of [-1, 1.5, 2 ** 31]) expect(ReadinessConfirmInput.safeParse({ check: "privacy_review", fingerprint: fp, revision }).success, String(revision)).toBe(false);
+    expect(ReadinessWithdrawInput.parse({ check: "privacy_review", revision: 2 })).toEqual({ check: "privacy_review", revision: 2 });
+    expect(ReadinessWithdrawInput.safeParse({ check: "privacy_review" }).success).toBe(false);
+    expect(ReadinessQuery.parse({ tz: "Europe/Rome" })).toEqual({ tz: "Europe/Rome" });
+    expect(ModelConnectionListQuery.safeParse({ tz: "x".repeat(65) }).success).toBe(false);
+  });
 });
 
 describe("text rules", () => {
@@ -331,7 +352,7 @@ describe("text rules", () => {
   });
 });
 
-describe("texts per language (1.0.44)", () => {
+describe("texts per language (1.0.43)", () => {
   it("reads a locale's language: the language alone, lowercase", () => {
     for (const [locale, code] of [["pt-BR", "pt"], ["PT_br", "pt"], [" zh-Hans-CN ", "zh"], ["fil", "fil"], ["it", "it"]] as const) expect(baseLanguage(locale), locale).toBe(code);
     for (const locale of ["", " ", null, undefined, "english", "e", "1a"]) expect(baseLanguage(locale), String(locale)).toBeNull();
@@ -362,6 +383,14 @@ describe("texts per language (1.0.44)", () => {
     expect(WidgetTextVersion.safeParse({ links: Array(7).fill({ label: "a", url: "https://example.com" }) }).success).toBe(false);
     expect(WidgetTextVersion.parse({ subtitle: " Two\n lines " })).toEqual({ subtitle: "Two lines" });
     expect(WidgetInput.parse({ assistantId: "ast_1", name: "W" }).texts).toEqual({});
+  });
+
+  it("refuses a version's notice address the acknowledgement cannot link whole", () => {
+    for (const odd of ["https://x.example/a)b", "https://x.example/privacy_(it"]) {
+      expect(WidgetTextVersion.safeParse({ privacyUrl: odd }).error?.issues, odd).toMatchObject([{ params: { reason: "url_parentheses" } }]);
+      expect(WidgetPatch.safeParse({ texts: { it: { privacyUrl: odd } } }).error?.issues, odd).toMatchObject([{ path: ["texts", "it", "privacyUrl"], params: { reason: "url_parentheses" } }]);
+    }
+    expect(WidgetTextVersion.parse({ privacyUrl: "https://x.example/privacy_(gdpr)" })).toEqual({ privacyUrl: "https://x.example/privacy_(gdpr)" });
   });
 
   it("saves a regional widget language as its language alone", () => {

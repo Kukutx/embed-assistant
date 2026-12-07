@@ -82,7 +82,7 @@ function withDefaults(c: Record<string, unknown>): Record<string, unknown> {
     guardrails: {},
     memory: false,
     playbookIds: [],
-    // Versions saved before 1.0.44: no texts per language, main texts in the widget's language.
+    // Versions saved before 1.0.43: no texts per language, main texts in the widget's language.
     texts: {},
     mainLanguage: null,
     // Before 1.0.43: typed suggestions only.

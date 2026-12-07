@@ -1,4 +1,4 @@
-/** The visitor texts of the public config in one language (its `texts` versions, 1.0.44). Pure. */
+/** The visitor texts of the public config in one language (its `texts` versions, 1.0.43). Pure. */
 import type { PublicTextVersion, PublicWidgetConfig } from "@embed-assistant/protocol";
 
 /** Version fields that stand for a field of the saved theme of the same name. */

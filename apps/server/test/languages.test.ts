@@ -272,7 +272,7 @@ describe("the handoff message in the visitor's language", () => {
     expect(message(own, {}, [zh], "it")).toBe(own);
     // A language without server texts and no version: the built-in text in the page's language, as before.
     expect(message(DEFAULT_HANDOFF_MESSAGE, some, [ru], "it-IT")).toBe(messages("it").handoff);
-    // Portuguese has server texts (1.0.44): the built-in text in Portuguese.
+    // Portuguese has server texts (1.0.43): the built-in text in Portuguese.
     expect(message(DEFAULT_HANDOFF_MESSAGE, some, [pt], "it-IT")).toBe(messages("pt").handoff);
     // A blank version (stored outside the API) counts as none.
     expect(message(own, { zh: "  " }, [zh], "it")).toBe(own);

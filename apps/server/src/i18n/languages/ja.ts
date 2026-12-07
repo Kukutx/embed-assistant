@@ -29,7 +29,7 @@ export default {
   },
   newAssistant: {
     greeting: "こんにちは。ご用件をお聞かせください。",
-    disclaimer: "自動アシスタントと会話しています。誤りを含む場合がありますので、重要な情報はご確認ください。",
+    disclaimer: "AI アシスタントと会話しています。誤りを含む場合がありますので、重要な情報はご確認ください。",
   },
   seed: {
     assistantName: "アシスタント",

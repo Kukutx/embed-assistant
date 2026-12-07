@@ -72,7 +72,7 @@ describe("answer language", () => {
     expect(detectLanguage("Grazie")).toBeNull();
     expect(answerLanguage("Danke", "de-DE")).toBe("de");
     expect(detectLanguage("怎么缴费？")).toBe("zh");
-    // Portuguese has server texts since 1.0.44; Arabic has none, but the model is told the language.
+    // Portuguese has server texts since 1.0.43; Arabic has none, but the model is told the language.
     expect(textLanguage("Olá, como posso pagar a taxa?")).toBe("pt");
     expect(textLanguage("Não consigo entrar")).toBe("pt");
     expect(detectLanguage("Olá, como posso pagar a taxa?")).toBe("pt");

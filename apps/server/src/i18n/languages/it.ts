@@ -29,7 +29,7 @@ export default {
   },
   newAssistant: {
     greeting: "Come posso aiutarti?",
-    disclaimer: "Stai parlando con un assistente automatico, che può commettere errori: verifica le informazioni importanti.",
+    disclaimer: "Stai parlando con un assistente basato sull'intelligenza artificiale, che può commettere errori: verifica le informazioni importanti.",
   },
   seed: {
     assistantName: "Assistente",

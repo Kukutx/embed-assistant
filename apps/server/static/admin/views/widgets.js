@@ -1,10 +1,12 @@
 import { allowed, isOwner } from "../lib/auth.js";
 import { contrast, currentBrand } from "../lib/brand.js";
 import { LANG, tx } from "../lib/i18n.js";
-import { address, api, busySubmit, confirmAction, copyButton, errorNotice, field, guardUnsaved, h, headRow, lines, markField, MAX_TOKEN_BUDGET, modal, ownerNote, readOnly, safely, THEMES } from "../lib/ui.js";
+import { address, api, busySubmit, confirmAction, copyButton, errorNotice, field, guardUnsaved, h, hashParam, headRow, lines, markField, MAX_TOKEN_BUDGET, modal, ownerNote, readOnly, safely, showError, THEMES } from "../lib/ui.js";
+import { readinessBox, showReadinessIfOpen } from "../lib/readiness.js";
 import { route } from "../lib/nav.js";
 import { siteOrigin } from "../lib/addresses.js";
 import { installation, installationLanguage, interfaceLanguages, languageBar, languageName, saveNotes, versionField, versionNotes, versionTexts, versionValue } from "../lib/languages.js";
+import { showsAssistantTexts, showsWidgetTexts } from "../lib/versionRules.js";
 
 export async function widgets(main) {
   const canWrite = allowed("config:write");
@@ -86,6 +88,12 @@ export async function widgets(main) {
       list.length > 0 && canWrite && !canDelete ? ownerNote(tx("Only an Owner can delete a widget: its conversations are deleted with it.")) : null,
     ),
   );
+  // Links from the readiness check and the overview: open the widget (?open=<id>) or its readiness (?readiness=<id>), once.
+  const open = list.find((w) => w.id === hashParam("open"));
+  const check = list.find((w) => w.id === hashParam("readiness"));
+  if (open || check) history.replaceState(null, "", "#/widgets");
+  if (open) edit(open);
+  else if (check) modal(tx("Readiness of {0}", check.name), readinessBox(check.id), { wide: true });
 }
 
 /**
@@ -106,6 +114,8 @@ async function showSnippet(w) {
       h("p", { text: tx("Paste before </body> on any page of an allowed website:") }),
       h("pre", { text: html }),
       copyButton(html),
+      h("h3", { class: "rd-heading", text: tx("Readiness check") }),
+      readinessBox(w.id),
       h(
         "details",
         { class: "fold box", style: "margin-top:14px" },
@@ -556,6 +566,7 @@ function widgetTexts(f, w, assistantsList, main) {
         signIn,
       ],
       missing: () => Object.values(fields).filter((x) => x.missing()).length,
+      onScreen: () => showsWidgetTexts(versionValue(s, fields)),
       refresh: (lang) => {
         for (const x of Object.values(fields)) x.refresh(lang);
         // As in the main texts: the sign-in texts matter only for a widget for signed-in people.
@@ -571,19 +582,19 @@ function widgetTexts(f, w, assistantsList, main) {
     mainLanguage: () => f.locale.value || null,
     version,
   });
-  /** What to check before saving (the readiness check will say the same). */
+  /** What to check before saving, in the form as it is now (the readiness check says the same of what is saved, as advice). */
   const notes = () => {
     const lang = f.locale.value || null;
     const versions = bar.versions();
     const assistant = assistantsList.find((a) => a.id === f.assistantId.value);
     const out = [];
-    if (!lang && (versions.size || Object.keys(assistant?.texts ?? {}).length)) out.push(tx("Choose the Default UI language: with texts in other languages, “auto” cannot say which language the main texts are in."));
+    if (!lang && ([...versions.values()].some((v) => v.onScreen()) || Object.values(assistant?.texts ?? {}).some(showsAssistantTexts))) out.push(tx("Choose the Default UI language: with texts in other languages, “auto” cannot say which language the main texts are in."));
     if (lang && versions.has(lang)) out.push(tx("{0} is the language of the main texts, so its own texts are not used.", languageName(lang)));
     out.push(...versionNotes([...versions].filter(([code]) => code !== lang)));
     // The assistant's main texts in another language, and no version in this widget's: they show under its interface.
     const W = lang ?? installationLanguage();
     const A = assistant?.mainLanguage;
-    if (A && W && A !== W && !assistant.texts?.[W]) out.push(tx("The assistant's texts are in {0} and it has none in {1}: this widget shows them in {0}.", languageName(A), languageName(W)));
+    if (A && W && A !== W && !showsAssistantTexts(assistant.texts?.[W])) out.push(tx("The assistant's texts are in {0} and it has none in {1}: this widget shows them in {0}.", languageName(A), languageName(W)));
     return out;
   };
   return { bar, notes };
@@ -751,7 +762,13 @@ function widgetForm(w, assistantsList, done, settings = null) {
           const r = await api(w ? "PATCH" : "POST", w ? `/widgets/${w.id}` : "/widgets", body);
           dlg.close();
           done();
-          if (!w) modal(tx("Widget created"), h("div", {}, h("p", { text: tx("Embed snippet:") }), h("pre", { text: r.embedSnippet }), copyButton(r.embedSnippet), secretBox(r.identitySecret)));
+          if (!w) {
+            modal(
+              tx("Widget created"),
+              h("div", {}, h("p", { text: tx("Embed snippet:") }), h("pre", { text: r.embedSnippet }), copyButton(r.embedSnippet), secretBox(r.identitySecret), h("h3", { class: "rd-heading", text: tx("Readiness check") }), readinessBox(r.widget.id)),
+              { wide: true },
+            );
+          } else showReadinessIfOpen({ widgetId: w.id }).catch(showError);
         } catch (err) {
           msg.replaceChildren(errorNotice(err, form));
           // A refused text of another language: its tab is shown.

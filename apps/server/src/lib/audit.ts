@@ -46,6 +46,9 @@ const NAMED: Record<string, string | [string, string]> = {
   "POST /sources/test-feed": "sources.test",
   "PATCH /assistants/:id/suggestions/:itemId": ["assistants.hide-suggestion", "id"],
   "POST /sources/:id/answers/import": ["answers.import", "id"],
+  // A person confirms a readiness item of the widget, or withdraws it (the check is in the body).
+  "POST /widgets/:id/readiness/confirm": ["readiness.confirm", "id"],
+  "POST /widgets/:id/readiness/withdraw": ["readiness.withdraw", "id"],
 };
 
 /**

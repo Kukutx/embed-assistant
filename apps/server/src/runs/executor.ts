@@ -128,6 +128,8 @@ const HEARTBEAT_MS = 2000;
 const LOST_AFTER_MS = 12_000;
 const MAX_RUN_MS = 6 * 60_000;
 const MAX_TOOL_STEPS = 6;
+/** Longest answer a model may write in one step to a visitor (the readiness check reads it: readiness/checks.ts). */
+export const ANSWER_MAX_OUTPUT_TOKENS = 4096;
 const INPUT_TIMEOUT_MS = 120_000;
 const INPUT_POLL_MS = 400;
 
@@ -694,7 +696,7 @@ export class RunExecutor {
           sources,
           ...quoteSettingsOf(styleOf(a), models),
           quotesQuery: query,
-          maxOutputTokens: 4096,
+          maxOutputTokens: ANSWER_MAX_OUTPUT_TOKENS,
           signal,
           language,
           ...(tools.size && !lastStep ? { tools: [...tools.values()].map((t) => t.def) } : {}),

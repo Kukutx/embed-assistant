@@ -3,6 +3,7 @@
 // so a new language is added there only.
 import { plural, tx } from "./i18n.js";
 import { api, confirmAction, field, fmtNumber, h, srOnly } from "./ui.js";
+import { translatesItself } from "./versionRules.js";
 
 let known = null;
 let loading = null;
@@ -30,6 +31,8 @@ export const newAssistantTexts = () => known?.assistant ?? null;
 export const interfaceLanguages = () => (known?.languages ?? []).map((l) => [l.code, l.name]);
 /** Whether the widget has an interface in this language. */
 export const hasInterface = (code) => (known?.languages ?? []).some((l) => l.code === code);
+/** Whether a refusal ("refusal") or handoff ("handoff") message reaches each visitor in their language by itself, as the server says. */
+export const selfTranslating = (kind, text) => translatesItself(known?.selfTranslating?.[kind], text);
 
 /** A language's own name ("Italiano"): the server's for an interface language, the browser's for another, else its code. */
 export function languageName(code) {
@@ -84,7 +87,7 @@ let bars = 0;
  * - legend, main: the group's name and the main texts' fields;
  * - codes: the languages that have a version, as saved;
  * - mainLanguage(): the language of the main texts, or null (the tab then reads "Main texts");
- * - version(code): the fields of a version, { el, missing(), refresh(mainLanguage) } and what the form reads;
+ * - version(code): the fields of a version, { el, missing(), onScreen(), refresh(mainLanguage) } and what the form reads;
  * - beforeAdd(): false when no version can be added yet (it says why).
  * Returns { el, versions() (language → version, in tab order), refresh(), reveal(control) }.
  */
@@ -277,12 +280,18 @@ export function versionValue(saved, fields) {
   return out;
 }
 
-/** Lines for a version that lacks texts of the main version, or is in a language the chat has no interface for. */
+/**
+ * Lines for a version that lacks texts of the main version, or is in a language the chat has no interface for (as the
+ * readiness check: texts the server picks by the language visitors write in are used in any language).
+ */
 export function versionNotes(versions) {
   const notes = [];
   for (const [code, v] of versions) {
     const name = languageName(code);
-    if (!hasInterface(code) && interfaceLanguages().length) notes.push(tx("{0}: the chat has no interface in this language, so these texts are kept but not shown.", name));
+    if (!hasInterface(code) && interfaceLanguages().length) {
+      if (v.onScreen()) notes.push(tx("{0}: the chat has no interface in this language, so these texts are kept but not shown.", name));
+      continue;
+    }
     const missing = v.missing();
     if (missing) notes.push(plural(missing, tx("{0}: {1} text is only in the main language.", name, fmtNumber(missing)), tx("{0}: {1} texts are only in the main language.", name, fmtNumber(missing))));
   }

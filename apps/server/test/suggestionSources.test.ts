@@ -291,6 +291,38 @@ describe.skipIf(!DB)("suggestion sources: a feed and the verified answers visito
     expect(v.lists.find((l: { language: string }) => l.language === "en").items).toEqual([expect.objectContaining({ text: CIE_EN, origin: "feed", answered: true })]);
   });
 
+  it("gives each language the widget offers its own list, flags and notice, and no list to a language it does not offer", async () => {
+    const lengths = (c: { suggestions?: string[]; suggestionsQuotesReady?: boolean[] }) => [c.suggestions?.length, c.suggestionsQuotesReady?.length];
+    const italian = (await shownTexts(widgetId)).main;
+    // The same assistant (main texts in Italian, an English version) on an English widget: English is the main
+    // language there, with the feed's English item; Italian is offered with the typed list and the Italian items.
+    const en = await config((await widget(assistantId, { defaultLocale: "en" })).id);
+    expect(en.mainLocale).toBe("en");
+    expect(en.assistant.suggestions).toEqual([CIE_EN]);
+    expect(en.texts.it.suggestions).toEqual(italian);
+    expect(lengths(en.assistant)).toEqual([1, 1]);
+    expect(lengths(en.texts.it)).toEqual([italian.length, italian.length]);
+    expect(Object.keys(en.languages).sort()).toEqual(["en", "it"]);
+    for (const l of ["en", "it"]) expect(en.languages[l].quotesNotice).toEqual(expect.any(String));
+    // An assistant without an English version: its widgets do not offer English, so the feed's English item never shows.
+    const b = await admin("POST", "/assistants", { name: "Solo italiano", modelAlias: "standard", mainLanguage: "it", sourceIds: [manual], suggestionSources: { feedSourceId: feedId, verifiedAnswers: false } }, 201);
+    await drain();
+    const it = await config((await widget(b.id, { defaultLocale: "it" })).id);
+    expect(it.assistant.suggestions).toContain(CIE);
+    expect(it.texts).toEqual({});
+    expect(Object.keys(it.languages)).toEqual(["it"]);
+    // Its German widget: German has nothing of its own, so it shows none; Italian is offered with its own list.
+    const de = await config((await widget(b.id, { defaultLocale: "de" })).id);
+    expect(de.assistant.suggestions).toEqual([]);
+    expect(Object.keys(de.texts)).toEqual(["it"]);
+    expect(de.texts.it.suggestions).toEqual(it.assistant.suggestions);
+    expect(Object.keys(de.languages).sort()).toEqual(["de", "it"]);
+    expect(JSON.stringify([it, de])).not.toContain(CIE_EN);
+    // Off the feed again, so that the tests below count only the first assistant's checks.
+    await admin("PATCH", `/assistants/${b.id}`, { suggestionSources: { feedSourceId: null, verifiedAnswers: false } });
+    await drain();
+  });
+
   it("keeps a hidden item hidden, also after the next read brings it back; shows it again on request", async () => {
     const itemOf = async (text: string) => (await view(assistantId)).lists.flatMap((l: { items: { text: string; itemId?: string }[] }) => l.items).find((i: { text: string; itemId?: string }) => i.text === text && i.itemId);
     const cie = await itemOf(CIE);

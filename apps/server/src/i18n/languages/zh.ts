@@ -27,7 +27,7 @@ export default {
   },
   newAssistant: {
     greeting: "你好！今天有什么可以帮你？",
-    disclaimer: "你正在与自动助手对话，它可能会出错：请核实重要信息。",
+    disclaimer: "你正在与 AI 助手对话，它可能会出错：请核实重要信息。",
   },
   seed: {
     assistantName: "助手",

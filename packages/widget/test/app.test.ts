@@ -647,7 +647,7 @@ describe("language and direction", () => {
   });
 });
 
-describe("texts in more than one language (1.0.44)", () => {
+describe("texts in more than one language (1.0.43)", () => {
   afterEach(() => {
     document.documentElement.lang = "";
   });
@@ -677,7 +677,7 @@ describe("texts in more than one language (1.0.44)", () => {
 
   it("no choice without versions: the menu has no languages", async () => {
     document.documentElement.lang = "en";
-    // A server of 1.0.44 (the main language alone) and an older one (no language fields).
+    // A server of 1.0.43 (the main language alone) and an older one (no language fields).
     for (const route of [versions({ texts: {}, languages: { it: { name: "Italiano" } } }), undefined]) {
       const w = mount(undefined, {}, route, { locale: undefined });
       w.handle.open();
@@ -753,6 +753,23 @@ describe("texts in more than one language (1.0.44)", () => {
     again.handle.open();
     await until(() => again.$(".ea-suggestion"));
     expect(greeting(again)).toBe("Buongiorno");
+  });
+
+  it("the next visitor gets the page's language again, not the previous visitor's choice", async () => {
+    document.documentElement.lang = "en";
+    const w = mount(undefined, {}, versions(), { locale: undefined });
+    w.handle.identify(() => "user-token");
+    w.handle.open();
+    await until(() => greeting(w) === "Good morning");
+    menu(w).click();
+    radios(w)[0]!.click();
+    await until(() => greeting(w) === "Buongiorno");
+    // Signed out: someone else may use the widget now, without a reload.
+    w.handle.identify(null);
+    await until(() => greeting(w) === "Good morning");
+    expect(placeholder(w)).toBe(STRINGS.en.placeholder);
+    expect(w.$(".ea-panel")!.lang).toBe("en");
+    expect(window.localStorage.getItem("embed-assistant:wgt_1:lang")).toBeNull();
   });
 
   it("a conversation on screen stays as it is when the language changes", async () => {

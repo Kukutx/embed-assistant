@@ -422,7 +422,7 @@ describe("languages", () => {
     expect(localizedDefault(DEFAULT_REFUSAL_MESSAGE, "de", "guardrailRefusal")).toBe(messages("de").guardrailRefusal);
     expect(localizedDefault(DEFAULT_SUPPORT_MESSAGE, "it-IT", "guardrailSupport")).toBe(messages("it").guardrailSupport);
     expect(localizedDefault("Ti ricontatteremo entro un giorno.", "en", "handoff")).toBe("Ti ricontatteremo entro un giorno.");
-    // Portuguese has texts since 1.0.44; a language without any gets the default language's (English unless set).
+    // Portuguese has texts since 1.0.43; a language without any gets the default language's (English unless set).
     expect(localizedDefault(DEFAULT_HANDOFF_MESSAGE, "pt", "handoff")).toBe(messages("pt").handoff);
     expect(localizedDefault(DEFAULT_HANDOFF_MESSAGE, "ru", "handoff")).toBe(DEFAULT_HANDOFF_MESSAGE);
   });

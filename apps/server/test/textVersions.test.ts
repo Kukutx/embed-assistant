@@ -1,5 +1,5 @@
 /**
- * Visitor texts per language and the installation's default language (1.0.44, plan row 43): the rules of the
+ * Visitor texts per language and the installation's default language (1.0.43, plan row 43): the rules of the
  * public config, the texts the server picks itself, the last fallback, the language files, and the admin API.
  * The API part needs TEST_DATABASE_URL (the schema is dropped and recreated); it is skipped otherwise.
  */
@@ -25,7 +25,7 @@ import { LANGUAGE_FILES } from "../src/i18n/languages/index.js";
 import { answerLanguage, defaultLanguage, LANGUAGES, messages, ownVersion, setDefaultLanguage, visitorLanguage } from "../src/i18n/messages.js";
 import { publicTexts, type MainAssistantTexts } from "../src/i18n/versions.js";
 import { createLogger } from "../src/lib/log.js";
-import { ackNotice, ackText, privacyAckOf } from "../src/lib/privacyAck.js";
+import { ackNotice, ackText, languagePrivacyUrls, privacyAckOf } from "../src/lib/privacyAck.js";
 import { ModelRegistry } from "../src/models/registry.js";
 import { lostRunMessage } from "../src/runs/executor.js";
 import { verdict } from "../src/runs/guardrails.js";
@@ -135,12 +135,12 @@ describe("texts the server picks for the visitor", () => {
 
 describe("the privacy acknowledgement with a notice per language", () => {
   const NOTICE = "https://www.example.org/privacy";
-  const widget = (texts: Record<string, object>) =>
-    ({ id: "wgt_1", theme: { privacyUrl: NOTICE, privacyAck: { enabled: true, texts: {}, reaskDays: null } }, texts }) as unknown as Parameters<typeof privacyAckOf>[0];
+  const widget = (texts: Record<string, object>, locale: string | null = "it") =>
+    ({ id: "wgt_1", default_locale: locale, theme: { privacyUrl: NOTICE, privacyAck: { enabled: true, texts: {}, reaskDays: null } }, texts }) as unknown as Parameters<typeof privacyAckOf>[0];
 
   it("links the version's address for its language, and asks again when one changes", () => {
     const plain = privacyAckOf(widget({}))!;
-    // Without addresses per language the version is computed as before 1.0.44: nobody is asked again by the upgrade.
+    // Without addresses per language the version is computed as without them: nobody is asked again by the upgrade.
     const before = createHash("sha256")
       .update(JSON.stringify([NOTICE, [], Object.keys(PRIVACY_ACK_TEXTS).sort().map((k) => [k, PRIVACY_ACK_TEXTS[k]])]))
       .digest("base64url")
@@ -152,6 +152,26 @@ describe("the privacy acknowledgement with a notice per language", () => {
     expect(privacyAckOf(widget({ en: { privacyUrl: `${NOTICE}-en-2` } }))!.version).not.toBe(english.version);
     expect(ackNotice(english, "en-GB", "it")).toMatchObject({ url: `${NOTICE}-en`, links: [{ url: `${NOTICE}-en` }] });
     expect(ackNotice(english, "it", "it")).toMatchObject({ url: NOTICE, links: [{ url: NOTICE }] });
+  });
+
+  it("counts only the addresses of languages the chat offers, as the public config", () => {
+    const plain = privacyAckOf(widget({}))!;
+    // A version in the widget's own language (its main texts are in it) and one without an interface: never shown.
+    const unused = { it: { subtitle: "Comune", privacyUrl: `${NOTICE}-it` }, ru: { subtitle: "Мэрия", privacyUrl: `${NOTICE}-ru` } };
+    const ack = privacyAckOf(widget(unused))!;
+    expect([ack.urls, ack.version]).toEqual([{}, plain.version]);
+    expect(ackNotice(ack, "it-IT", "it").url).toBe(NOTICE);
+    expect(ackNotice(ack, "ru", "it").url).toBe(NOTICE);
+    // The same widget in English offers the Italian version, with its address.
+    const english = privacyAckOf(widget(unused, "en-GB"))!;
+    expect(english.urls).toEqual({ it: `${NOTICE}-it` });
+    expect(english.version).not.toBe(plain.version);
+    expect(ackNotice(english, "it-IT", "en").url).toBe(`${NOTICE}-it`);
+    // Without a language of its own, the widget's is the installation's (English in the tests).
+    expect(privacyAckOf(widget(unused, null))!.urls).toEqual({ it: `${NOTICE}-it` });
+    expect(privacyAckOf(widget({ en: { privacyUrl: `${NOTICE}-en` } }, null))!.urls).toEqual({});
+    // `pt-BR` is a Portuguese widget: its `pt` version holds its main texts.
+    expect(languagePrivacyUrls(widget({ ...unused, pt: { privacyUrl: `${NOTICE}-pt` } }, "pt-BR"))).toEqual({ it: `${NOTICE}-it` });
   });
 });
 
@@ -405,6 +425,46 @@ describe.skipIf(!DB)("texts per language in the admin API and the public config 
     expect(c.handoff.label).toBe("Talk to us");
     expect(c.texts).toEqual({ it: { name: "Sportello", greeting: "Buongiorno!", suggestions: ["Orari?"], suggestionsQuotesReady: [false], handoffLabel: "Parla con noi" } });
     expect(Object.keys(c.languages)).toEqual(["en", "it"]);
+  });
+
+  const REFUSAL = { it: "Mi dispiace, non posso aiutarti con questo.", pt: "Desculpe, não posso ajudar com isso." };
+  const QUESTION = { it: "Posso pagare la tassa con bitcoin?", pt: "Não consigo pagar a taxa com bitcoin, o que devo fazer?" };
+  /** An Italian assistant that blocks "bitcoin", with a Portuguese version of its refusal. */
+  const refusing = () =>
+    admin("POST", "/assistants", {
+      name: "Sportello", mainLanguage: "it",
+      guardrails: { blockedTerms: ["bitcoin"], refusalMessage: REFUSAL.it },
+      texts: { pt: { refusalMessage: REFUSAL.pt } },
+    }, 201);
+
+  it("refuses a blocked term with the version in the visitor's language when answering once (the preview)", async () => {
+    const a = await refusing();
+    const ask = (question: string) => admin("POST", "/assistants/preview", { assistantId: a.id, question });
+    expect(await ask(QUESTION.pt)).toMatchObject({ refused: true, guardrail: { kind: "term" }, answer: REFUSAL.pt });
+    // In the main language: the main text.
+    expect(await ask(QUESTION.it)).toMatchObject({ refused: true, answer: REFUSAL.it });
+  });
+
+  it("refuses a blocked term with the version in the visitor's language in a widget conversation", async () => {
+    const a = await refusing();
+    const w = await widget(a.id);
+    const post = async (path: string, body: unknown, token?: string) =>
+      app.request(path, { method: "POST", headers: { origin: SITE, "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) });
+    const token = (await json(post("/v1/sessions", { widgetId: w.id, anonymousId: "refusal-visitor-abcdefghijk" }), 201)).token as string;
+    /** The answer to a question asked in a new conversation, once its run has ended. */
+    const answer = async (content: string) => {
+      const conv = (await json(post("/v1/conversations", {}, token), 201)).id as string;
+      const runId = (await json(post(`/v1/conversations/${conv}/runs`, { content }, token), 202)).run.id as string;
+      for (const end = Date.now() + 8000; Date.now() < end; await new Promise((ok) => setTimeout(ok, 30))) {
+        const [r] = await sql<{ content: string }[]>`
+          SELECT m.content FROM runs r JOIN messages m ON m.id = r.assistant_message_id WHERE r.id = ${runId} AND r.finished_at IS NOT NULL`;
+        if (r) return r.content;
+      }
+      throw new Error("the run did not end");
+    };
+    expect(await answer(QUESTION.pt)).toBe(REFUSAL.pt);
+    // In the main language: the main text.
+    expect(await answer(QUESTION.it)).toBe(REFUSAL.it);
   });
 
   it("stays within a bound at the largest allowed versions", async () => {

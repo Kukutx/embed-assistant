@@ -179,7 +179,7 @@ export const GuardrailKind = z.enum(["term", "topic", "harmful", "injection", "a
 export type GuardrailKind = z.infer<typeof GuardrailKind>;
 
 /**
- * An assistant's visitor texts in one more language (1.0.44). Every field is optional: one left out shows the main
+ * An assistant's visitor texts in one more language (1.0.43). Every field is optional: one left out shows the main
  * text, except `suggestions`, which a language without its own list shows none of (a suggestion is sent as typed, so
  * it would bring an answer in another language). Same limits as the main fields; `suggestions` is replaced as a whole.
  */
@@ -250,19 +250,27 @@ export const Assistant = z.object({
   /** Playbooks (step-by-step procedures) the assistant follows when a request matches one. */
   playbookIds: z.array(Id),
   style: AnswerStyle,
-  /** The visitor texts in other languages, by language code (1.0.44); `{}` when there are none. */
+  /** The visitor texts in other languages, by language code (1.0.43); `{}` when there are none. */
   texts: z.record(z.string(), AssistantTextVersion),
   /**
-   * The language the main texts are written in (1.0.44). null: the language of the widget showing them, as before;
+   * The language the main texts are written in (1.0.43). null: the language of the widget showing them, as before;
    * an assistant serving widgets in several languages names it, so each widget shows the right version.
    */
   mainLanguage: LanguageCode.nullable(),
   suggestionSources: SuggestionSources,
+  /**
+   * The template it was created from (GET /v1/admin/assistant-templates), or null. The readiness check
+   * reads the template's safeguards and audience tags from it. Absent before 1.0.43.
+   */
+  templateId: z.string().nullable().optional(),
   version: z.number().int(),
   createdAt: Timestamp,
   updatedAt: Timestamp,
 });
 export type Assistant = z.infer<typeof Assistant>;
+
+/** An assistant template's id (lowercase letters, digits and dashes). */
+export const TemplateId = z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/, "a template id such as public-services");
 
 /** Field rules without defaults; Input adds defaults, Patch makes everything optional. */
 const AssistantFields = {
@@ -319,6 +327,8 @@ export const AssistantInput = z.object({
   texts: AssistantFields.texts.default({}),
   mainLanguage: AssistantFields.mainLanguage.default(null),
   suggestionSources: SuggestionSources.default({ feedSourceId: null, verifiedAnswers: false }),
+  /** The template the form started from; unknown ids are refused. Not part of the version history. */
+  templateId: TemplateId.nullable().optional(),
   changeNote: z.string().trim().max(300).optional(),
 });
 export type AssistantInput = z.infer<typeof AssistantInput>;
@@ -328,6 +338,8 @@ const UpdateFields = { ...AssistantFields, style: AnswerStyleUpdate };
 export const AssistantPatch = z.object(UpdateFields).partial().extend({
   /** Why it changed; kept in the version history. */
   changeNote: z.string().trim().max(300).optional(),
+  /** Link it to another template, or null to unlink it (its safeguards are then no longer checked). */
+  templateId: TemplateId.nullable().optional(),
 });
 
 /**
@@ -553,6 +565,10 @@ export function ackParts(text: string): AckPart[] {
   return parts.some((p) => p.link) ? parts : [{ text, link: true, url: null }];
 }
 
+/** A notice address the acknowledgement's Markdown link reads back whole (parentheses in pairs). */
+const linksWhole = (url: string) => ackParts(`[x](${url})`)[0]!.url === url;
+const LINKS_WHOLE = because("parentheses in the address of the privacy notice must come in pairs", "url_parentheses");
+
 /**
  * Every link of the text opens a web page: an address is http(s) with a host name, and `[words]` is never
  * followed by `(` that is not one (`[words](javascript:…)`, `[words](mailto:…)`, an address with a space).
@@ -673,7 +689,7 @@ export const QuickLink = z.object({
 export type QuickLink = z.infer<typeof QuickLink>;
 
 /**
- * A widget's visitor texts in one more language (1.0.44): the theme's texts and the sign-in message. Every field is
+ * A widget's visitor texts in one more language (1.0.43): the theme's texts and the sign-in message. Every field is
  * optional (one left out shows the main text); same limits as the main fields; `links` is replaced as a whole.
  */
 export const WidgetTextVersion = z
@@ -687,7 +703,8 @@ export const WidgetTextVersion = z
     linksTitle: OneLine().min(1).max(60),
     launcherLabel: OneLine().min(1).max(40),
     teaser: OneLine().min(1).max(140),
-    privacyUrl: WebUrl,
+    // Checked always: a version is saved apart from the acknowledgement's switch, and the 428 links it.
+    privacyUrl: WebUrl.refine(linksWhole, LINKS_WHOLE),
     signInMessage: VisibleLine().min(1).max(200),
     signInUrl: WebUrl,
   })
@@ -725,7 +742,7 @@ export const Widget = z.object({
   signInUrl: z.string().nullable(),
   /** Text of that message; null = the widget's own, in the visitor's language. */
   signInMessage: z.string().nullable(),
-  /** The visitor texts in other languages, by language code (1.0.44); `{}` when there are none. */
+  /** The visitor texts in other languages, by language code (1.0.43); `{}` when there are none. */
   texts: z.record(z.string(), WidgetTextVersion),
   /** Saved under another SECRET_KEY, so it cannot be read: rotate it. Left out before 1.0.43. */
   identitySecretUnreadable: z.boolean().optional(),
@@ -774,10 +791,7 @@ const ThemeInput = z.object({
     path: ["privacyUrl"],
   })
   // The acknowledgement's Markdown links the notice (a 428's `markdown`): its address must read back whole.
-  .refine((t) => !t.privacyAck?.enabled || !t.privacyUrl || ackParts(`[x](${t.privacyUrl})`)[0]!.url === t.privacyUrl, {
-    ...because("parentheses in the address of the privacy notice must come in pairs", "url_parentheses"),
-    path: ["privacyUrl"],
-  });
+  .refine((t) => !t.privacyAck?.enabled || !t.privacyUrl || linksWhole(t.privacyUrl), { ...LINKS_WHOLE, path: ["privacyUrl"] });
 const FeaturesInput = z.object({
   feedback: z.boolean().default(true),
   sources: z.boolean().default(true),
@@ -1313,6 +1327,13 @@ export const ModelAliasInfo = z.object({
   problems: z.array(ModelAliasProblem).optional(),
   /** The search models of this server and whether this alias uses them. */
   search: z.object({ embeddings: SearchModelInfo.nullable(), reranker: SearchModelInfo.nullable() }).optional(),
+  /**
+   * Stands for the model that answers the alias first (the quotes-only mode when no language model can): it
+   * changes when another model comes first, or the same connection calls another provider, address or model.
+   * Quality-test runs record it, and the readiness check asks for a new run when it differs. Compare it before
+   * and after a change; it means nothing else. null when nothing answers. Absent before 1.0.43.
+   */
+  firstModelKey: z.string().nullable().optional(),
 });
 export type ModelAliasInfo = z.infer<typeof ModelAliasInfo>;
 
@@ -1343,6 +1364,38 @@ export type ModelOrder = z.infer<typeof ModelOrder>;
 export const ModelProvider = z.enum(["anthropic", "openai-compatible"]);
 export type ModelProvider = z.infer<typeof ModelProvider>;
 export const ModelAliasName = z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/, "lowercase letters, digits, - and _, starting with a letter (max 32)");
+
+/** Whether a model connection is near the end date an admin gave it (see ModelConnection.availableUntil). */
+export const ModelAvailability = z.enum(["ok", "expiring", "expired"]);
+export type ModelAvailability = z.infer<typeof ModelAvailability>;
+
+/**
+ * How a model's answers are marked as AI-generated in a machine-readable way (AI Act art. 50(2)), as the
+ * admin or operator states it; the server checks nothing about any provider. The one list of methods: a new
+ * one is one entry here (the console words known ids and shows others as they are). `marks: false` = not marked.
+ */
+export const OUTPUT_MARKINGS = [
+  /** The model maker marks the output itself (for example Claude on Anthropic's API or Bedrock). */
+  { id: "upstream", marks: true },
+  /** vLLM's own watermark (`--watermark-config`, gumbel sampling), with a key kept by whoever runs the server. */
+  { id: "vllm-gumbel", marks: true },
+  /** Known not to be marked. */
+  { id: "none", marks: false },
+] as const satisfies readonly { id: string; marks: boolean }[];
+export const OutputMarking = z.enum(OUTPUT_MARKINGS.map((m) => m.id) as [OutputMarkingId, ...OutputMarkingId[]]);
+export type OutputMarkingId = (typeof OUTPUT_MARKINGS)[number]["id"];
+/** True when a stated method marks the answers; false for `none`, not stated (null) and ids this version does not know. */
+export const marksOutput = (id: string | null | undefined): boolean => OUTPUT_MARKINGS.some((m) => m.id === id && m.marks);
+export const OutputMarkingList = z.object({ items: z.array(z.object({ id: z.string(), marks: z.boolean() })) });
+
+/** A calendar day, YYYY-MM-DD. */
+export const CalendarDay = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "a date such as 2027-06-30")
+  .refine((v) => {
+    const d = new Date(`${v}T00:00:00Z`);
+    return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
+  }, "not a calendar date");
 
 export const ModelConnection = z.object({
   id: Id,
@@ -1377,6 +1430,20 @@ export const ModelConnection = z.object({
   inputPricePerMillion: z.number().nullable().optional(),
   /** Price per million output tokens, to estimate costs; null = not set. */
   outputPricePerMillion: z.number().nullable().optional(),
+  /**
+   * Last day the model or its key may be used (a model the provider retires, a key that expires); null = not set.
+   * Absent before 1.0.43.
+   */
+  availableUntil: z.string().nullable().optional(),
+  /**
+   * `expiring`: `availableUntil` is within MODEL_EXPIRY_WARNING_DAYS; `expired`: it has passed; `ok` otherwise or
+   * without a date. Only a warning: the model keeps being used. Absent before 1.0.43.
+   */
+  availability: ModelAvailability.optional(),
+  /** Whole days from today (in the `tz` asked for, UTC by default) to `availableUntil`, negative once passed; null without a date. */
+  daysLeft: z.number().int().nullable().optional(),
+  /** How its answers are marked as AI-generated (an id of OUTPUT_MARKINGS); null = not stated. Absent before 1.0.43. */
+  outputMarking: z.string().nullable().optional(),
   createdAt: Timestamp,
   updatedAt: Timestamp,
 });
@@ -1401,6 +1468,10 @@ const ModelConnectionFields = {
   /** Optional; used only to estimate costs. */
   inputPricePerMillion: PricePerMillion,
   outputPricePerMillion: PricePerMillion,
+  /** Optional last day of use (the model retires, the key expires): warnings start MODEL_EXPIRY_WARNING_DAYS before it. */
+  availableUntil: CalendarDay.nullable(),
+  /** How its answers are marked as AI-generated (an id of OUTPUT_MARKINGS); null = not stated. */
+  outputMarking: OutputMarking.nullable(),
 };
 export const ModelConnectionInput = z.object({
   name: ModelConnectionFields.name,
@@ -1415,6 +1486,8 @@ export const ModelConnectionInput = z.object({
   trustedPrivate: ModelConnectionFields.trustedPrivate.default(false),
   inputPricePerMillion: ModelConnectionFields.inputPricePerMillion.default(null),
   outputPricePerMillion: ModelConnectionFields.outputPricePerMillion.default(null),
+  availableUntil: ModelConnectionFields.availableUntil.default(null),
+  outputMarking: ModelConnectionFields.outputMarking.default(null),
 });
 export type ModelConnectionInput = z.infer<typeof ModelConnectionInput>;
 export const ModelConnectionPatch = z.object(ModelConnectionFields).partial();
@@ -1437,6 +1510,13 @@ export const ModelLocationQuery = z.object({
   baseUrl: z.string().max(2048).optional(),
 });
 export type ModelLocationQuery = z.infer<typeof ModelLocationQuery>;
+
+/**
+ * The viewer's time zone (an IANA name such as Europe/Rome), in which the days to a model's end date are counted,
+ * as the overview counts its days. Absent, or a zone the server does not know: UTC.
+ */
+const ViewerTimeZone = z.string().max(64).optional();
+export const ModelConnectionListQuery = z.object({ tz: ViewerTimeZone });
 export const ModelLocation = z.object({ location: DataLocation });
 export type ModelLocation = z.infer<typeof ModelLocation>;
 export const ModelConnectionTestResult = z.object({
@@ -1811,12 +1891,12 @@ export const ConsoleBrandPatch = ConsoleBrand.partial();
  */
 export const SignInBrand = ConsoleBrand.extend({
   logoUrl: z.string().nullable(),
-  /** The installation's language (DEFAULT_LANGUAGE, 1.0.44): the console's language when neither a saved choice nor the browser gives one it has. */
+  /** The installation's language (DEFAULT_LANGUAGE, 1.0.43): the console's language when neither a saved choice nor the browser gives one it has. */
   language: z.string().optional(),
 });
 export type SignInBrand = z.infer<typeof SignInBrand>;
 
-/** What a new widget or assistant starts with on this installation (GET /v1/admin/defaults, 1.0.44). */
+/** What a new widget or assistant starts with on this installation (GET /v1/admin/defaults, 1.0.43). */
 export const AdminDefaults = z.object({
   /** The installation's language (DEFAULT_LANGUAGE): new widgets speak it, and new assistants' main texts are in it. */
   language: z.string(),
@@ -1824,6 +1904,11 @@ export const AdminDefaults = z.object({
   languages: z.array(z.object({ code: z.string(), name: z.string() })),
   /** The texts a new assistant starts with, in `language`. */
   assistant: z.object({ greeting: z.string(), disclaimer: z.string() }),
+  /**
+   * Refusal and handoff messages that reach each visitor in their language by themselves (the built-in ones in any
+   * language and earlier wording, and the templates'): an assistant whose message is one of them needs no version of it.
+   */
+  selfTranslating: z.object({ refusal: z.array(z.string()), handoff: z.array(z.string()) }),
 });
 export type AdminDefaults = z.infer<typeof AdminDefaults>;
 
@@ -1920,6 +2005,17 @@ export const OverviewPeriod = z.object({
 });
 export type OverviewPeriod = z.infer<typeof OverviewPeriod>;
 
+/** A model connection near or past the end date an admin gave it. */
+export const ExpiringModel = z.object({
+  id: Id,
+  name: z.string(),
+  model: z.string(),
+  availableUntil: z.string(),
+  daysLeft: z.number().int(),
+  availability: ModelAvailability,
+});
+export type ExpiringModel = z.infer<typeof ExpiringModel>;
+
 /** How the assistants are doing for the business: this period against the one before, and what needs a person. */
 export const Overview = z.object({
   current: OverviewPeriod,
@@ -1941,6 +2037,11 @@ export const Overview = z.object({
     failedSources: z.array(z.object({ id: Id, name: z.string(), error: z.string().nullable() })),
     /** Enabled MCP servers whose last connection failed. */
     failedMcpServers: z.array(z.object({ id: Id, name: z.string(), error: z.string().nullable() })),
+    /**
+     * Enabled model connections whose `availableUntil` is within MODEL_EXPIRY_WARNING_DAYS or has passed,
+     * soonest first. Absent before 1.0.43.
+     */
+    expiringModels: z.array(ExpiringModel).optional(),
   }),
 });
 export type Overview = z.infer<typeof Overview>;
@@ -2187,8 +2288,10 @@ export const TopicReport = z.object({
   quotesWithheld: z.literal(true).optional(),
 });
 export type TopicReport = z.infer<typeof TopicReport>;
+/** The longest period an Insights report reads, in days. */
+export const TOPIC_REPORT_MAX_DAYS = 90;
 export const TopicReportRequest = z.object({
-  days: z.number().int().min(1).max(90).default(30),
+  days: z.number().int().min(1).max(TOPIC_REPORT_MAX_DAYS).default(30),
   assistantId: Id.optional(),
 });
 
@@ -2647,9 +2750,123 @@ export const AssistantTemplate = z.object({
     handoff: HandoffConfig,
     style: AnswerStyle,
     blockedTopics: z.array(z.string()),
+    /** Refuse harmful requests (guardrails.moderation); absent = the form's default. Added in 1.0.43. */
+    moderation: z.boolean().optional(),
+    /** Refuse attempts to override the instructions (guardrails.promptInjection); absent = the form's default. */
+    promptInjection: z.boolean().optional(),
+    /** Mask personal data; absent = the form's default. */
+    redactPii: z.boolean().optional(),
+    /** The refusal message in this language; absent = the built-in one. */
+    refusalMessage: z.string().optional(),
   }),
+  /**
+   * Who the template's sites serve, as readiness tags (for example `minors`: some visitors may be under age).
+   * Checks with a tag apply only to assistants created from a template that has it. Added in 1.0.43.
+   */
+  tags: z.array(z.string()).optional(),
   /** Suggested widget texts. */
   /** Suggested widget settings: the hint message, the help center tabs, attachments (images and files). */
   widget: z.object({ teaser: z.string().nullable(), helpCenter: z.boolean(), attachments: z.boolean() }),
 });
 export type AssistantTemplate = z.infer<typeof AssistantTemplate>;
+
+// ---------------------------------------------------------------------------
+// Readiness check: what a widget still needs before visitors use it. One list of
+// checks on the server (apps/server/src/readiness/checks.ts); the console words
+// each by its id and reason. There is no publish step: it is advice, never a gate.
+// ---------------------------------------------------------------------------
+
+/** `blocking`: the widget should not go live without it; `advice`: worth doing. */
+export const ReadinessSeverity = z.enum(["blocking", "advice"]);
+export type ReadinessSeverity = z.infer<typeof ReadinessSeverity>;
+/** `ok`: done; `todo`: open; `confirmed`: a person confirmed it (manual items, or an open item accepted as intended). */
+export const ReadinessState = z.enum(["ok", "todo", "confirmed"]);
+export type ReadinessState = z.infer<typeof ReadinessState>;
+
+/** Who confirmed an item by hand, and when. */
+export const ReadinessConfirmation = z.object({
+  /** The console user's name or e-mail, or the API key's name. */
+  by: z.string().nullable(),
+  at: Timestamp,
+  note: z.string().nullable(),
+  /** `widget`: for this widget only; `tenant`: for every widget of the organization. */
+  scope: z.enum(["widget", "tenant"]),
+  /**
+   * True when what it confirmed has changed since (the notice's text, the privacy address, the models the
+   * assistant uses…, as each check lists in docs/operations.md): the item is open again until a person confirms it
+   * again. Absent before 1.0.43.
+   */
+  outdated: z.boolean().optional(),
+});
+export type ReadinessConfirmation = z.infer<typeof ReadinessConfirmation>;
+
+export const ReadinessItem = z.object({
+  /** Stable check id (docs/operations.md lists them); new checks may appear in any release. */
+  id: z.string(),
+  severity: ReadinessSeverity,
+  state: ReadinessState,
+  /** Decided by a person, never by the server: open until an admin confirms it. */
+  manual: z.boolean(),
+  /** A computed result an admin may accept as intended while it is open (for example answers with quotes only). */
+  confirmable: z.boolean(),
+  /** The audience or sector tags that made it apply (empty: applies to every widget). */
+  tags: z.array(z.string()),
+  /** Why it is open or what was found, as a stable code per check; null when there is nothing to add. */
+  reason: z.string().nullable(),
+  /** Values for the wording: names, dates, counts. */
+  params: z.record(z.string(), z.unknown()),
+  /** Where it is fixed: a console page (`#/<page>`) and the item to open there, if any. */
+  fix: z.object({ page: z.string(), id: z.string().nullable() }),
+  /** The confirmation that holds (state `confirmed`), or one that no longer does (`outdated: true`, state `todo`); null otherwise. */
+  confirmation: ReadinessConfirmation.nullable(),
+  /**
+   * What a confirmation given now would cover, for an item a person can confirm now (open, manual or
+   * confirmable); null otherwise. Send it back with the confirmation: it then covers what was shown.
+   */
+  fingerprint: z.string().nullable(),
+  /**
+   * How many times the item was confirmed or withdrawn (0: never). Send it back with a confirmation or a
+   * withdrawal: once another one was recorded since, nothing is recorded (409 `changed`).
+   */
+  revision: z.number().int().min(0),
+});
+export type ReadinessItem = z.infer<typeof ReadinessItem>;
+
+export const WidgetReadiness = z.object({
+  widgetId: Id,
+  widgetName: z.string(),
+  assistantId: Id,
+  assistantName: z.string(),
+  /** No blocking item is open. */
+  ready: z.boolean(),
+  open: z.object({ blocking: z.number().int(), advice: z.number().int() }),
+  /** Open blocking items first, then open advice, then the rest; each group in the checks' order. */
+  items: z.array(ReadinessItem),
+  checkedAt: Timestamp,
+});
+export type WidgetReadiness = z.infer<typeof WidgetReadiness>;
+export const ReadinessList = z.object({ items: z.array(WidgetReadiness) });
+export const ReadinessQuery = z.object({
+  /** Only the widgets of this assistant. */
+  assistantId: Id.optional(),
+  tz: ViewerTimeZone,
+});
+export const WidgetReadinessQuery = z.object({ tz: ViewerTimeZone });
+const ReadinessCheckId = z.string().regex(/^[a-z][a-z0-9_]{0,63}$/, "a readiness check id such as privacy_review");
+/** The item's `revision` as it was shown. */
+const ReadinessRevision = z.number().int().min(0).max(2_147_483_647);
+export const ReadinessConfirmInput = z.object({
+  check: ReadinessCheckId,
+  /** The item's `fingerprint` as it was shown: when the item changed since, 409 `changed` and nothing is recorded. */
+  fingerprint: z.string().min(1).max(128),
+  /** The item's `revision` as it was shown: once a confirmation or a withdrawal was recorded since, 409 `changed` and nothing is recorded. */
+  revision: ReadinessRevision,
+  /** For example who decided and on which document ("DPO, opinion of 2027-01-10"). */
+  note: z.string().trim().max(500).nullable().default(null),
+});
+export type ReadinessConfirmInput = z.infer<typeof ReadinessConfirmInput>;
+export const ReadinessWithdrawInput = z.object({
+  check: ReadinessCheckId,
+  /** The item's `revision` as it was shown: when another confirmation was recorded since, 409 `changed` and that one is kept. */
+  revision: ReadinessRevision,
+});

@@ -100,7 +100,8 @@ test("the console switches it on, with a text per language", async ({ page, requ
     await signIn(page);
     await openPage(page, "widgets");
     await page.locator("tr", { hasText: "Privacy test" }).getByRole("button", { name: "Edit" }).click();
-    const dialog = page.getByRole("dialog");
+    // The edit dialog by name: after the save, the readiness check of the widget may open in its place.
+    const dialog = page.getByRole("dialog", { name: "Edit Privacy test" });
     const toggle = dialog.getByLabel("Ask visitors to confirm they have read the privacy notice");
     await expect(toggle).not.toBeChecked();
     await expect(dialog.getByRole("button", { name: "Add a language", exact: true })).toBeHidden();

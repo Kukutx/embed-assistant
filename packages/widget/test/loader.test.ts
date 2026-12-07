@@ -284,7 +284,7 @@ describe("loader, 1.0.42", () => {
   });
 });
 
-describe("loader, texts in more than one language (1.0.44)", () => {
+describe("loader, texts in more than one language (1.0.43)", () => {
   /** Main texts in Italian, an English version with its own button label and hint. */
   const versions = () => ({
     ...config,

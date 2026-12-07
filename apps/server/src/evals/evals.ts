@@ -512,12 +512,16 @@ export async function runEvalJob(deps: EvalDeps, job: JobRow): Promise<void> {
       if (!saved) throw new Error(`version ${run.assistant_version} is not in the assistant's history`);
       assistant = rowAtVersion(current, saved.config, saved.version);
     }
-    await sql`UPDATE eval_runs SET status = 'running', started_at = coalesce(started_at, now()), assistant_version = ${assistant.version} WHERE id = ${runId}`;
+    const models = deps.models.forTenant(run.tenant_id);
+    // The model that answers the alias first as the run starts, replaced at the end by the one that answered most
+    // of its cases: the readiness check asks for a new run once another model answers first.
+    const first = models.firstModel(assistant.model_alias);
+    await sql`UPDATE eval_runs SET status = 'running', started_at = coalesce(started_at, now()), assistant_version = ${assistant.version},
+      first_model = ${first ? sql.json(first as never) : null} WHERE id = ${runId}`;
     const cases = await sql<CaseRow[]>`
       SELECT * FROM eval_cases WHERE suite_id = ${run.suite_id} AND created_at <= ${run.created_at}
         AND id NOT IN (SELECT case_id FROM eval_results WHERE run_id = ${runId})
       ORDER BY created_at, id`;
-    const models = deps.models.forTenant(run.tenant_id);
     const env = evalLimits();
     const concurrency = deps.limits?.concurrency ?? env.EVAL_CONCURRENCY;
     const caseTimeoutMs = deps.limits?.caseTimeoutMs ?? env.EVAL_CASE_TIMEOUT_MS;
@@ -576,16 +580,20 @@ export async function runEvalJob(deps: EvalDeps, job: JobRow): Promise<void> {
         const citations = (r?.citations ?? []).map((x) => ({ index: x.index, title: x.title, url: x.url, documentId: x.documentId }));
         await sql`
           INSERT INTO eval_results (run_id, case_id, question, answer, citations, outcome, guardrail, passed, score, checks,
-                                    latency_ms, input_tokens, output_tokens, error)
+                                    latency_ms, input_tokens, output_tokens, error, model)
           VALUES (${runId}, ${c.id}, ${c.question}, ${r?.answer ?? partial.trim()}, ${sql.json(citations)}, ${r ? outcomeOf(r) : "answer"},
                   ${r?.guardrail?.kind ?? null}, ${passed}, ${score}, ${sql.json(checks as never)}, ${Date.now() - started},
-                  ${r?.usage.inputTokens ?? 0}, ${r?.usage.outputTokens ?? 0}, ${error})
+                  ${r?.usage.inputTokens ?? 0}, ${r?.usage.outputTokens ?? 0}, ${error}, ${r?.model ? sql.json(r.model as never) : null})
           ON CONFLICT DO NOTHING`;
         await beat();
       }
     };
     await Promise.all(Array.from({ length: Math.min(concurrency, cases.length) }, worker));
-    await sql`UPDATE eval_runs SET status = 'completed', finished_at = now() WHERE id = ${runId} AND status = 'running'`;
+    // The model the run tested: the one that answered most of its cases, an earlier attempt's too (the first to
+    // answer on a tie); when no model answered one (all refused, say), the one that answered first as it started.
+    await sql`UPDATE eval_runs SET status = 'completed', finished_at = now(), first_model = coalesce((
+        SELECT model FROM eval_results WHERE run_id = ${runId} AND model IS NOT NULL GROUP BY model ORDER BY count(*) DESC, min(created_at) LIMIT 1), first_model)
+      WHERE id = ${runId} AND status = 'running'`;
   } catch (err) {
     log.warn({ run: runId, err: (err as Error).message }, "evaluation failed");
     await sql`UPDATE eval_runs SET status = 'failed', error = ${(err as Error).message.slice(0, 1000)}, finished_at = now() WHERE id = ${runId} AND status IN ('queued', 'running')`;
