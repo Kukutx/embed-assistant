@@ -88,11 +88,19 @@ export function localizedDefault(stored: string, language: string | null | undef
   return isBuiltIn(text, key) ? MESSAGES[l][key] : stored;
 }
 
-/** Whether a stored text reaches each visitor in their language by itself (localizedDefault): a built-in default or a template's text. */
-export function translatesItself(stored: string, key: DefaultTextKey): boolean {
-  const text = stored.trim();
-  return templateGroup(text, key) !== null || isBuiltIn(text, key);
+/**
+ * Every stored text that reaches each visitor in their language by itself (localizedDefault), sorted: the built-in
+ * defaults in any language and earlier wording, and the templates' texts. A version in another language needs none
+ * of them; the console reads the same list (GET /v1/admin/defaults `selfTranslating`).
+ */
+export function selfTranslatingTexts(key: DefaultTextKey): string[] {
+  const builtIn = [...LANGUAGES.map((l) => MESSAGES[l][key]), ...(EARLIER[key] ?? []), ...(key !== "guardrailSupport" ? TEMPLATE_DEFAULTS[key] : [])];
+  const templates = TEMPLATE_TEXTS.filter((g) => g.key === key).flatMap((g) => [...Object.values(g.own), ...g.earlier]);
+  return [...new Set([...builtIn, ...templates].filter((t): t is string => !!t))].sort();
 }
+
+/** Whether a stored text is one of selfTranslatingTexts. */
+export const translatesItself = (stored: string, key: DefaultTextKey): boolean => selfTranslatingTexts(key).includes(stored.trim());
 
 /**
  * The text to store: a built-in default in English, a template's text in its English version,

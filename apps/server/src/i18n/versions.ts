@@ -1,10 +1,12 @@
 /**
  * Visitor texts per language in the public widget config (1.0.43): which language the main texts are in, and the
- * versions of each other language the widget can offer, the assistant's and the widget's merged. Pure, so the
- * rules are tested on their own; the route only reads the rows.
+ * versions of each other language the widget can offer, the assistant's and the widget's merged. publicTexts is pure,
+ * so the rules are tested on their own; publicTextsOf reads them from the rows.
  */
 import { type AssistantTextVersion, baseLanguage, inLanguage, type PublicTextVersion, type WidgetTextVersion } from "@embed-assistant/protocol";
+import { assistantTextsOf, mainLanguageOf, widgetTextsOf, type AssistantRow, type WidgetRow } from "../db/store.js";
 import { isLanguage, LANGUAGE_FILES, type Language } from "./languages/index.js";
+import { defaultLanguage } from "./messages.js";
 
 /** The assistant's visitor texts the widget shows, as the single fields of the public config. */
 export interface MainAssistantTexts {
@@ -96,4 +98,17 @@ export function publicTexts(p: TextsInput): PublicTexts {
   }
   const languages = Object.fromEntries([W, ...Object.keys(texts)].map((l) => [l, { name: languageOwnName(l) }]));
   return { mainLocale: W, assistant, texts, languages };
+}
+
+/** The texts of the public config of a widget and its assistant, as saved (the public config, the readiness check). */
+export function publicTextsOf(a: AssistantRow, w: Pick<WidgetRow, "id" | "default_locale" | "texts">): PublicTexts {
+  return publicTexts({
+    assistant: {
+      main: { name: a.name, greeting: a.greeting, suggestions: a.suggestions, placeholder: a.placeholder, disclaimer: a.disclaimer, handoffLabel: a.handoff.label },
+      texts: assistantTextsOf(a),
+      mainLanguage: mainLanguageOf(a),
+    },
+    widget: { defaultLocale: w.default_locale, texts: widgetTextsOf(w) },
+    defaultLanguage: defaultLanguage(),
+  });
 }

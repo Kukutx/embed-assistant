@@ -116,6 +116,8 @@ export interface ReadinessContext {
     id: string;
     allowedOrigins: string[];
     privacyUrl: string | null;
+    /** The notice's address in other languages, where a version of the widget's texts has its own (lib/privacyAck.ts languagePrivacyUrls). */
+    privacyUrls: Readonly<Record<string, string>>;
     /** The acknowledgement of the privacy notice before the first question (theme.privacyAck; off when absent). */
     privacyAck: { enabled: boolean; texts: Record<string, string>; reaskDays: number | null };
     /** What the chat keeps and sends from the visitor's browser: conversation history and where, voice, attachments. */
@@ -126,7 +128,13 @@ export interface ReadinessContext {
   assistant: {
     id: string;
     modelAlias: string;
+    /**
+     * The notice the widget shows in its main language: the assistant's, or its version in the widget's language
+     * when its main texts are in another (i18n/versions.ts publicTexts); null = the widget's built-in one.
+     */
     disclaimer: string | null;
+    /** The notices the other languages the widget offers show instead, by language, where they differ from that one. */
+    disclaimers: Readonly<Record<string, string>>;
     sourceIds: string[];
     groundedOnly: boolean;
     handoff: { enabled: boolean; url: string | null };
@@ -233,6 +241,13 @@ const safeguardSettings = (ctx: ReadinessContext) => ({
   redactPii: ctx.assistant.redactPii,
 });
 
+/** The notices other languages show instead of the main one that do not name AI, by language. */
+const unmarkedNotices = (ctx: ReadinessContext) =>
+  Object.keys(ctx.assistant.disclaimers)
+    .sort()
+    .map((language) => ({ language, text: ctx.assistant.disclaimers[language]!.trim() }))
+    .filter((v) => v.text && !saysAi(v.text));
+
 /** One finding about texts in other languages; an item lists them in `params.lines`, the first gives its reason. */
 interface LanguageLine {
   reason: "not_set" | "version_in_main" | "no_version_for_widget" | "missing" | "no_interface" | "auto";
@@ -295,16 +310,20 @@ export const PRIVACY_REVIEW_COVERS: Readonly<Record<string, (ctx: ReadinessConte
   /** Webhooks that send visitors' data, and which events. */
   webhooks: (ctx) => ctx.dataFlows.webhooks,
   /**
-   * The privacy notice linked in the chat, and the acknowledgement asked before the first question: on or off and,
-   * when on, its texts per language (the built-in ones too, which a language without its own text shows) and after
-   * how many days it is asked again. Texts kept while it is off are not shown, so they do not count.
+   * The privacy notice linked in the chat, with its address in each language that has its own, and the acknowledgement
+   * asked before the first question: on or off and, when on, its texts per language (the built-in ones too, which a
+   * language without its own text shows) and after how many days it is asked again. Texts kept while it is off are not
+   * shown, so they do not count.
    */
   privacyNotice: (ctx) => {
     const ack = ctx.widget.privacyAck;
     const sorted = (r: Readonly<Record<string, string>>) => Object.keys(r).sort().map((k) => [k, r[k]]);
+    const urls = sorted(ctx.widget.privacyUrls);
     return {
       url: ctx.widget.privacyUrl,
       ack: ack.enabled ? { texts: sorted(ack.texts), builtIn: sorted(PRIVACY_ACK_TEXTS), reaskDays: ack.reaskDays } : null,
+      // The addresses per language count only when there are some, so a widget without them keeps its confirmation.
+      ...(urls.length ? { urls } : {}),
     };
   },
   /** Conversation history in the visitor's browser, and where it is kept. */
@@ -366,14 +385,19 @@ export const CHECKS: CheckDef[] = [
     confirmable: true,
     page: "assistants",
     fixId: assistantId,
-    // The text a person read.
-    covers: (ctx) => ({ text: ctx.assistant.disclaimer?.trim() ?? null }),
+    // The texts a person read: the main notice and, only when there are some, those of other languages without the words.
+    covers: (ctx) => {
+      const versions = unmarkedNotices(ctx);
+      return { text: ctx.assistant.disclaimer?.trim() ?? null, ...(versions.length ? { versions } : {}) };
+    },
     evaluate: (ctx) => {
       const text = ctx.assistant.disclaimer?.trim();
+      const versions = unmarkedNotices(ctx);
+      if (text && !saysAi(text)) return todo("custom_text", { text, ...(versions.length ? { versions } : {}) });
+      // Visitors who choose another language read its notice instead.
+      if (versions.length) return todo("version_text", { versions });
       // Empty: the widget shows its own notice, which says so in the visitor's language.
-      if (!text) return ok("builtin");
-      if (saysAi(text)) return ok("says_ai");
-      return todo("custom_text", { text });
+      return ok(text ? "says_ai" : "builtin");
     },
   },
   {

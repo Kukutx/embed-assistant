@@ -6,6 +6,7 @@ import { readinessBox, showReadinessIfOpen } from "../lib/readiness.js";
 import { route } from "../lib/nav.js";
 import { siteOrigin } from "../lib/addresses.js";
 import { installation, installationLanguage, interfaceLanguages, languageBar, languageName, saveNotes, versionField, versionNotes, versionTexts, versionValue } from "../lib/languages.js";
+import { showsAssistantTexts, showsWidgetTexts } from "../lib/versionRules.js";
 
 export async function widgets(main) {
   const canWrite = allowed("config:write");
@@ -565,6 +566,7 @@ function widgetTexts(f, w, assistantsList, main) {
         signIn,
       ],
       missing: () => Object.values(fields).filter((x) => x.missing()).length,
+      onScreen: () => showsWidgetTexts(versionValue(s, fields)),
       refresh: (lang) => {
         for (const x of Object.values(fields)) x.refresh(lang);
         // As in the main texts: the sign-in texts matter only for a widget for signed-in people.
@@ -586,13 +588,13 @@ function widgetTexts(f, w, assistantsList, main) {
     const versions = bar.versions();
     const assistant = assistantsList.find((a) => a.id === f.assistantId.value);
     const out = [];
-    if (!lang && (versions.size || Object.keys(assistant?.texts ?? {}).length)) out.push(tx("Choose the Default UI language: with texts in other languages, “auto” cannot say which language the main texts are in."));
+    if (!lang && ([...versions.values()].some((v) => v.onScreen()) || Object.values(assistant?.texts ?? {}).some(showsAssistantTexts))) out.push(tx("Choose the Default UI language: with texts in other languages, “auto” cannot say which language the main texts are in."));
     if (lang && versions.has(lang)) out.push(tx("{0} is the language of the main texts, so its own texts are not used.", languageName(lang)));
     out.push(...versionNotes([...versions].filter(([code]) => code !== lang)));
     // The assistant's main texts in another language, and no version in this widget's: they show under its interface.
     const W = lang ?? installationLanguage();
     const A = assistant?.mainLanguage;
-    if (A && W && A !== W && !assistant.texts?.[W]) out.push(tx("The assistant's texts are in {0} and it has none in {1}: this widget shows them in {0}.", languageName(A), languageName(W)));
+    if (A && W && A !== W && !showsAssistantTexts(assistant.texts?.[W])) out.push(tx("The assistant's texts are in {0} and it has none in {1}: this widget shows them in {0}.", languageName(A), languageName(W)));
     return out;
   };
   return { bar, notes };

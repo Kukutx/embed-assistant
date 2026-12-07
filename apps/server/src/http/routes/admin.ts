@@ -43,7 +43,7 @@ import { getVersion, listVersions, rowAtVersion } from "../../assistants/version
 import { answerOnce } from "../../runs/answer.js";
 import { metrics } from "../../lib/metrics.js";
 import { listTemplates, templateById } from "../../templates/assistants.js";
-import { defaultLanguage } from "../../i18n/messages.js";
+import { defaultLanguage, selfTranslatingTexts } from "../../i18n/messages.js";
 import { LANGUAGE_FILES, LANGUAGES } from "../../i18n/languages/index.js";
 import { getAttachmentData, attachmentResponse } from "../../attachments/attachments.js";
 import { conversationTraces } from "../../runs/trace.js";
@@ -184,7 +184,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
   // ------------------------------------------------------------------ defaults
   route(app, {
       method: "get", path: "/v1/admin/defaults", tag: A, summary: "What new widgets and assistants start with on this installation",
-      description: "The installation's language (DEFAULT_LANGUAGE), the languages the widget has an interface for (each by its own name), and a new assistant's texts in the installation's language.",
+      description: "The installation's language (DEFAULT_LANGUAGE), the languages the widget has an interface for (each by its own name), a new assistant's texts in the installation's language, and the refusal and handoff messages that reach each visitor in their language by themselves.",
       auth: "admin", response: { status: 200, schema: AdminDefaults },
     },
     async (c) => {
@@ -194,6 +194,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
         language,
         languages: LANGUAGES.map((code) => ({ code, name: LANGUAGE_FILES[code].name })),
         assistant: { greeting: own.greeting, disclaimer: own.disclaimer },
+        selfTranslating: { refusal: selfTranslatingTexts("guardrailRefusal"), handoff: selfTranslatingTexts("handoff") },
       } satisfies AdminDefaults);
     });
 

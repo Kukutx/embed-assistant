@@ -1738,6 +1738,11 @@ export const AdminDefaults = z.object({
   languages: z.array(z.object({ code: z.string(), name: z.string() })),
   /** The texts a new assistant starts with, in `language`. */
   assistant: z.object({ greeting: z.string(), disclaimer: z.string() }),
+  /**
+   * Refusal and handoff messages that reach each visitor in their language by themselves (the built-in ones in any
+   * language and earlier wording, and the templates'): an assistant whose message is one of them needs no version of it.
+   */
+  selfTranslating: z.object({ refusal: z.array(z.string()), handoff: z.array(z.string()) }),
 });
 export type AdminDefaults = z.infer<typeof AdminDefaults>;
 

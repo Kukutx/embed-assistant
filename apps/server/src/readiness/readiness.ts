@@ -16,9 +16,10 @@ import {
 } from "../db/store.js";
 import { LANGUAGES } from "../i18n/languages/index.js";
 import { defaultLanguage, translatesItself } from "../i18n/messages.js";
-import { ASSISTANT_FIELDS, holds } from "../i18n/versions.js";
+import { ASSISTANT_FIELDS, holds, publicTextsOf } from "../i18n/versions.js";
 import { fewAtATime, REPORT_QUERY_WIDTH } from "../insights/fewAtATime.js";
 import { analysisAliases } from "../insights/topics.js";
+import { languagePrivacyUrls } from "../lib/privacyAck.js";
 import { iso } from "../lib/time.js";
 import { listMcpServers } from "../mcp/servers.js";
 import { listConnections } from "../models/connections.js";
@@ -253,11 +254,16 @@ function contextOf(
 ): ReadinessContext {
   const g = guardrailsOf(a);
   const def = a.template_id ? templateById(a.template_id) : null;
+  // The AI notice of each language the widget shows, as the public config gives them.
+  const shown = publicTextsOf(a, w);
+  const notice = shown.assistant.disclaimer;
+  const disclaimers = Object.fromEntries(Object.entries(shown.texts).flatMap(([l, v]) => (v.disclaimer && v.disclaimer.trim() !== (notice?.trim() ?? "") ? [[l, v.disclaimer]] : [])));
   return {
     widget: {
       id: w.id,
       allowedOrigins: w.allowed_origins,
       privacyUrl: w.theme.privacyUrl ?? null,
+      privacyUrls: languagePrivacyUrls(w),
       privacyAck: { enabled: w.theme.privacyAck?.enabled ?? false, texts: w.theme.privacyAck?.texts ?? {}, reaskDays: w.theme.privacyAck?.reaskDays ?? null },
       features: { history: w.features.history, storage: w.features.storage ?? "local", voice: w.features.voice ?? false, attachments: w.features.attachments ?? false, feedback: w.features.feedback },
       access: w.access,
@@ -265,7 +271,8 @@ function contextOf(
     assistant: {
       id: a.id,
       modelAlias: a.model_alias,
-      disclaimer: a.disclaimer,
+      disclaimer: notice,
+      disclaimers,
       sourceIds: a.source_ids,
       groundedOnly: a.grounded_only,
       handoff: { enabled: a.handoff.enabled, url: a.handoff.url },

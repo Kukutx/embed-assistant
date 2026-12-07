@@ -15,11 +15,13 @@ import {
   languageName,
   newAssistantTexts,
   saveNotes,
+  selfTranslating,
   versionField,
   versionNotes,
   versionTexts,
   versionValue,
 } from "../lib/languages.js";
+import { showsAssistantTexts } from "../lib/versionRules.js";
 
 export async function assistants(main) {
   const [list, sources, models, actionList, mcpList, playbookList, widgetList] = await Promise.all([
@@ -269,10 +271,10 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
   listRule(f.suggestions, 6, 120, (n) => tx("Up to 6 suggested questions: remove {0}.", fmtNumber(n)), tx("Each suggested question can have up to 120 characters."));
   listRule(f.blockedTopics, 30, 200, (n) => tx("Up to 30 blocked topics: remove {0}.", fmtNumber(n)), tx("Each blocked topic can have up to 200 characters."), 3, tx("Each blocked topic needs at least 3 characters."));
   listRule(f.blockedTerms, 500, 100, (n) => tx("Up to 500 blocked terms: remove {0}.", fmtNumber(n)), tx("Each blocked term can have up to 100 characters."));
-  // A visitor text with a built-in wording, as its main text: "" while it is the built-in one (each visitor reads it in their language).
+  // A visitor text with a built-in wording, as its main text: "" while it is a built-in or template text (each visitor reads it in their language).
   const ownText = (kind, input) => {
     const v = input.value.trim();
-    return !v || v === standardShown()[kind] || isStandardText(kind, v) ? "" : v;
+    return !v || v === standardShown()[kind] || isStandardText(kind, v) || selfTranslating(kind, v) ? "" : v;
   };
   const handoffOn = () => f.handoffEnabled.checked;
   // A version: the same visitor texts in one more language, each over its main text. Named after their place in the API.
@@ -325,6 +327,8 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
         fields.refusalMessage.el,
       ],
       missing: () => all.filter((x) => x.missing()).length,
+      // Texts the chat shows (the others the server picks by the language visitors write in).
+      onScreen: () => showsAssistantTexts(versionValue(s, fields)),
       refresh: (lang) => all.forEach((x) => x.refresh(lang)),
       value: () => versionValue(s, fields),
       message: message.value,
@@ -354,13 +358,13 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
     const lang = f.mainLanguage.value || null;
     const versions = bar.versions();
     const out = [];
-    if (!lang && versions.size) out.push(tx("Choose the language of the main texts: widgets need it to show the texts in their language."));
+    if (!lang && [...versions.values()].some((v) => v.onScreen())) out.push(tx("Choose the language of the main texts: widgets need it to show the texts in their language."));
     if (lang && versions.has(lang)) out.push(tx("{0} is the language of the main texts, so its own texts are not used.", languageName(lang)));
     out.push(...versionNotes([...versions].filter(([code]) => code !== lang)));
     // A widget in another language with no version in it: it shows these texts under its own interface.
     for (const w of a && lang ? widgetList.filter((x) => x.assistantId === a.id) : []) {
       const W = w.defaultLocale ?? installationLanguage();
-      if (W && W !== lang && !versions.has(W)) out.push(tx("Widget “{0}” is in {1} and these texts have none in {1}: it shows them in {2}.", w.name, languageName(W), languageName(lang)));
+      if (W && W !== lang && !versions.get(W)?.onScreen()) out.push(tx("Widget “{0}” is in {1} and these texts have none in {1}: it shows them in {2}.", w.name, languageName(W), languageName(lang)));
     }
     return out;
   };

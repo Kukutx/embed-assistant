@@ -19,15 +19,19 @@ export interface PrivacyAck {
   reaskDays: number | null;
 }
 
+/** The notice's address in other languages, where a version of the widget's texts has its own (1.0.43). */
+export function languagePrivacyUrls(widget: Pick<WidgetRow, "id" | "theme" | "texts">): Record<string, string> {
+  const url = widget.theme.privacyUrl;
+  return Object.fromEntries(Object.entries(widgetTextsOf(widget)).flatMap(([l, v]) => (v.privacyUrl && v.privacyUrl !== url ? [[l, v.privacyUrl]] : [])));
+}
+
 /** The widget's acknowledgement, or null when it asks for none. */
 export function privacyAckOf(widget: Pick<WidgetRow, "id" | "theme" | "texts">): PrivacyAck | null {
   const a = widget.theme.privacyAck;
   const url = widget.theme.privacyUrl;
   if (!a?.enabled || !url) return null;
   const texts = a.texts ?? {};
-  const urls = Object.fromEntries(
-    Object.entries(widgetTextsOf(widget)).flatMap(([l, v]) => (v.privacyUrl && v.privacyUrl !== url ? [[l, v.privacyUrl]] : [])),
-  );
+  const urls = languagePrivacyUrls(widget);
   const sorted = (r: Readonly<Record<string, string>>) => Object.keys(r).sort().map((k) => [k, r[k]]);
   // The addresses per language count only when there are some, so a widget without them keeps its version.
   const version = createHash("sha256")

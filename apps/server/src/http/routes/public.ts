@@ -10,9 +10,8 @@ import {
   Session,
 } from "@embed-assistant/protocol";
 import { UserTokenError, verifyUserToken } from "../../auth/userToken.js";
-import { assistantTextsOf, getAssistant, mainLanguageOf, widgetLocaleOf, widgetTextsOf, type WidgetRow } from "../../db/store.js";
-import { defaultLanguage } from "../../i18n/messages.js";
-import { publicTexts } from "../../i18n/versions.js";
+import { getAssistant, widgetLocaleOf, type WidgetRow } from "../../db/store.js";
+import { publicTextsOf } from "../../i18n/versions.js";
 import { cachedLogo, logoHeaders, widgetLogoUrl } from "../../lib/brand.js";
 import { privacyAckOf } from "../../lib/privacyAck.js";
 import { ApiError, notFound, signInRequired } from "../../lib/errors.js";
@@ -58,22 +57,7 @@ export function publicRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCach
       if (!assistant) throw notFound("widget");
       const models = s.models.forTenant(widget.tenant_id);
       // The main texts in the widget's language, and the versions of the other languages it can offer.
-      const local = publicTexts({
-        assistant: {
-          main: {
-            name: assistant.name,
-            greeting: assistant.greeting,
-            suggestions: assistant.suggestions,
-            placeholder: assistant.placeholder,
-            disclaimer: assistant.disclaimer,
-            handoffLabel: assistant.handoff.label,
-          },
-          texts: assistantTextsOf(assistant),
-          mainLanguage: mainLanguageOf(assistant),
-        },
-        widget: { defaultLocale: widget.default_locale, texts: widgetTextsOf(widget) },
-        defaultLanguage: defaultLanguage(),
-      });
+      const local = publicTextsOf(assistant, widget);
       const body: PublicWidgetConfig = {
         widgetId: widget.id,
         assistant: {

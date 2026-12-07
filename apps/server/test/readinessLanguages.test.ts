@@ -1,8 +1,10 @@
 /**
  * The readiness items for visitor texts in other languages (1.0.43): `assistant_languages` and `widget_languages`,
- * what a version lacks of the main texts, and the items over the API. The API part runs against Postgres
- * (TEST_DATABASE_URL; the schema is dropped and recreated).
+ * what a version lacks of the main texts, the AI notice and the privacy review in other languages, the console's
+ * copy of the rules, and the items over the API. The API part runs against Postgres (TEST_DATABASE_URL; the schema is
+ * dropped and recreated).
  */
+import { createHash } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DEFAULT_HANDOFF_MESSAGE, DEFAULT_REFUSAL_MESSAGE, type ReadinessItem } from "@embed-assistant/protocol";
 import { generateAdminKey } from "../src/auth/adminKey.js";
@@ -13,9 +15,11 @@ import { createTenant, insertAdminKey, type AssistantRow, type WidgetRow } from 
 import { createApp } from "../src/http/app.js";
 import type { Services } from "../src/http/env.js";
 import { LANGUAGES } from "../src/i18n/languages/index.js";
+import { selfTranslatingTexts } from "../src/i18n/messages.js";
+import { ASSISTANT_FIELDS, holds } from "../src/i18n/versions.js";
 import { createLogger } from "../src/lib/log.js";
 import { ModelRegistry } from "../src/models/registry.js";
-import { evaluate, type ReadinessContext, type ReadinessLanguages, type ReadinessVersion } from "../src/readiness/checks.js";
+import { checkById, evaluate, fingerprint, type ReadinessContext, type ReadinessLanguages, type ReadinessVersion, type StoredConfirmation } from "../src/readiness/checks.js";
 import { assistantVersions, widgetVersions } from "../src/readiness/readiness.js";
 import { createServices } from "../src/services.js";
 import { listTemplates } from "../src/templates/assistants.js";
@@ -45,6 +49,7 @@ function ready(languages: ReadinessLanguages): ReadinessContext {
       id: "wgt_1",
       allowedOrigins: [ORIGIN],
       privacyUrl: "https://www.comune.example/privacy",
+      privacyUrls: {},
       privacyAck: { enabled: false, texts: {}, reaskDays: null },
       features: { history: true, storage: "local", voice: false, attachments: false, feedback: true },
       access: "everyone",
@@ -53,6 +58,7 @@ function ready(languages: ReadinessLanguages): ReadinessContext {
       id: "ast_1",
       modelAlias: "standard",
       disclaimer: null,
+      disclaimers: {},
       sourceIds: ["src_1"],
       groundedOnly: true,
       handoff: { enabled: true, url: "https://www.comune.example/contatti" },
@@ -209,6 +215,76 @@ describe("readiness: what a version lacks of the main texts", () => {
   });
 });
 
+describe("readiness: the AI notice and the privacy review in other languages", () => {
+  /** The main notice, and those other languages show instead. */
+  const notices = (disclaimer: string | null, disclaimers: Record<string, string>): ReadinessContext => {
+    const c = ready(langs());
+    return { ...c, assistant: { ...c.assistant, disclaimer, disclaimers } };
+  };
+  const ai = (ctx: ReadinessContext, confirmations = new Map<string, StoredConfirmation>()) => evaluate(ctx, confirmations).find((i) => i.id === "ai_disclosure")!;
+  const confirmed = (id: string, fp: string) => new Map<string, StoredConfirmation>([[id, { by: "Ufficio privacy", at: "2026-12-01T09:00:00.000Z", note: null, scope: "widget", fingerprint: fp }]]);
+
+  it("the AI notice: each notice another language shows is judged too", () => {
+    // The main notice names AI, the English one does not: English visitors are not told.
+    expect(ai(notices("Risposte generate dall'intelligenza artificiale.", { en: "Answers may be wrong." }))).toMatchObject({
+      state: "todo",
+      reason: "version_text",
+      confirmable: true,
+      params: { versions: [{ language: "en", text: "Answers may be wrong." }] },
+    });
+    expect(ai(notices(null, { de: "Antworten können falsch sein." }))).toMatchObject({ state: "todo", reason: "version_text" });
+    expect(ai(notices("Servizio a cura del Comune.", { en: "Answers may be wrong.", de: "KI-Antworten können falsch sein." }))).toMatchObject({
+      state: "todo",
+      reason: "custom_text",
+      params: { text: "Servizio a cura del Comune.", versions: [{ language: "en", text: "Answers may be wrong." }] },
+    });
+    expect(ai(notices("Risposte generate dall'intelligenza artificiale.", { en: "AI answers may be wrong." }))).toMatchObject({ state: "ok", reason: "says_ai" });
+  });
+
+  it("the AI notice: a confirmation given before holds while no other language shows a notice without the words", () => {
+    const text = "Servizio a cura del Comune.";
+    // As the item computed it before texts in other languages.
+    const before = createHash("sha256").update(JSON.stringify(["ai_disclosure", "custom_text", { text }])).digest("base64url");
+    expect(ai(notices(text, {}), confirmed("ai_disclosure", before)).state).toBe("confirmed");
+    expect(ai(notices(text, { en: "AI answers may be wrong." }), confirmed("ai_disclosure", before)).state).toBe("confirmed");
+    expect(ai(notices(text, { en: "Answers may be wrong." }), confirmed("ai_disclosure", before))).toMatchObject({ state: "todo", confirmation: { outdated: true } });
+  });
+
+  it("the data-protection review covers the privacy address of each language that has its own", () => {
+    const review = checkById("privacy_review")!;
+    const urls = (privacyUrls: Record<string, string>): ReadinessContext => {
+      const c = ready(langs());
+      return { ...c, widget: { ...c.widget, privacyUrls } };
+    };
+    const state = (ctx: ReadinessContext, fp: string) => evaluate(ctx, confirmed("privacy_review", fp)).find((i) => i.id === "privacy_review")!;
+    // Without them it covers what it did before.
+    expect((review.covers!(urls({})) as { privacyNotice: unknown }).privacyNotice).toEqual({ url: "https://www.comune.example/privacy", ack: null });
+    const without = fingerprint(review, urls({}), null);
+    expect(state(urls({}), without).state).toBe("confirmed");
+    const en = urls({ en: "https://www.comune.example/en/privacy" });
+    expect(state(en, without)).toMatchObject({ state: "todo", confirmation: { outdated: true } });
+    expect(state(en, fingerprint(review, en, null)).state).toBe("confirmed");
+    expect(state(urls({ en: "https://www.comune.example/en/privacy-notice" }), fingerprint(review, en, null)).state).toBe("todo");
+  });
+});
+
+describe("console: the notes above Save follow the same rules", () => {
+  it("the same fields shown, and the same texts that translate themselves", async () => {
+    const rules = await import("../static/admin/lib/versionRules.js");
+    expect(rules.SHOWN_FIELDS).toEqual([...ASSISTANT_FIELDS]);
+    for (const x of [undefined, null, "", "Orari?", [], ["Orari?"]]) expect(rules.holds(x)).toBe(holds(x));
+    // Texts the server picks by the language visitors write in.
+    expect(rules.showsAssistantTexts({ teamName: "URP", refusalMessage: "Su questo non posso aiutarti." })).toBe(false);
+    expect(rules.showsAssistantTexts({ suggestions: ["Orari?"] })).toBe(true);
+    expect(rules.showsWidgetTexts({})).toBe(false);
+    expect(rules.showsWidgetTexts({ privacyUrl: "https://www.comune.example/en/privacy" })).toBe(true);
+    const template = listTemplates("it").find((t) => t.assistant.refusalMessage)!.assistant.refusalMessage!;
+    expect(rules.translatesItself(selfTranslatingTexts("guardrailRefusal"), ` ${template} `)).toBe(true);
+    expect(rules.translatesItself(selfTranslatingTexts("guardrailRefusal"), DEFAULT_REFUSAL_MESSAGE)).toBe(true);
+    expect(rules.translatesItself(selfTranslatingTexts("guardrailRefusal"), "Su questo non posso aiutarti: chiedi all'URP.")).toBe(false);
+  });
+});
+
 describe.skipIf(!DB)("readiness: texts in other languages over the API", () => {
   let sql: Sql;
   let s: Services;
@@ -284,5 +360,34 @@ describe.skipIf(!DB)("readiness: texts in other languages over the API", () => {
     // Per assistant too.
     const all = (await admin("GET", `/readiness?assistantId=${a.id}`)).items;
     expect(all.map((w: { items: ReadinessItem[] }) => w.items.find((i) => i.id === "assistant_languages")!.state)).toEqual(["ok", "ok"]);
+  });
+
+  it("judges each language's AI notice and privacy address, and keeps confirmations without them", async () => {
+    const a = await admin("POST", "/assistants", { name: "Ufficio", disclaimer: "Risposte generate dall'intelligenza artificiale.", mainLanguage: "it" }, 201);
+    const w = (await admin("POST", "/widgets", { assistantId: a.id, name: "Portale", allowedOrigins: [ORIGIN], defaultLocale: "it" }, 201)).widget;
+    await admin("PATCH", `/widgets/${w.id}`, { theme: { privacyUrl: "https://www.comune.example/privacy" } });
+    const open = (await itemIn(w.id, "privacy_review"))!;
+    await admin("POST", `/widgets/${w.id}/readiness/confirm`, { check: "privacy_review", fingerprint: open.fingerprint, revision: open.revision });
+    // Texts in another language without a privacy address of their own: the review holds.
+    await admin("PATCH", `/widgets/${w.id}`, { texts: { en: { subtitle: "Town hall" } } });
+    expect((await itemIn(w.id, "privacy_review"))!.state).toBe("confirmed");
+    // An English privacy notice of its own: reviewed again.
+    await admin("PATCH", `/widgets/${w.id}`, { texts: { en: { subtitle: "Town hall", privacyUrl: "https://www.comune.example/en/privacy" } } });
+    expect(await itemIn(w.id, "privacy_review")).toMatchObject({ state: "todo", confirmation: { outdated: true } });
+
+    // An English notice that does not name AI: English visitors are not told.
+    expect((await itemIn(w.id, "ai_disclosure"))!.state).toBe("ok");
+    await admin("PATCH", `/assistants/${a.id}`, { texts: { en: { greeting: "Hi!", disclaimer: "Answers may be wrong." } } });
+    expect(await itemIn(w.id, "ai_disclosure")).toMatchObject({ state: "todo", reason: "version_text", params: { versions: [{ language: "en", text: "Answers may be wrong." }] } });
+    // A German widget of this Italian assistant shows its German notice as the main one (the Italian one names AI).
+    const de = (await admin("POST", "/widgets", { assistantId: a.id, name: "Seite", allowedOrigins: [ORIGIN], defaultLocale: "de" }, 201)).widget;
+    await admin("PATCH", `/assistants/${a.id}`, { texts: { de: { greeting: "Hallo!", disclaimer: "Antworten können falsch sein." } } });
+    expect(await itemIn(de.id, "ai_disclosure")).toMatchObject({ state: "todo", reason: "custom_text", params: { text: "Antworten können falsch sein." } });
+    expect((await itemIn(de.id, "ai_disclosure"))!.params.versions).toBeUndefined();
+
+    // The console reads the texts that translate themselves from the server.
+    const { selfTranslating } = await admin("GET", "/defaults");
+    expect(selfTranslating).toEqual({ refusal: selfTranslatingTexts("guardrailRefusal"), handoff: selfTranslatingTexts("handoff") });
+    expect(selfTranslating.handoff).toContain(DEFAULT_HANDOFF_MESSAGE);
   });
 });

@@ -138,6 +138,30 @@ test("writes an assistant's texts in another language, under a language bar, and
     // The handoff message is edited here too, and the notes above Save list what to check.
     await panel.locator('[name="handoff.messages.it"]').fill(it.message);
     await expect(dialog.locator(".notice.lines")).toContainText("Italiano: 3 texts are only in the main language.");
+    // As the readiness check counts: a template's refusal message reaches each visitor in their language, one's own does not.
+    const refusal = dialog.locator('[name="guardrails.refusalMessage"]');
+    const ownRefusal = await refusal.inputValue();
+    const [template] = (await adminApi(page, "GET", "/assistant-templates?locale=it")).filter((t) => t.assistant.refusalMessage);
+    await refusal.fill(template.assistant.refusalMessage);
+    await expect(count).toHaveText("3");
+    await refusal.fill("We cannot help with this here: please call the office.");
+    await expect(count).toHaveText("4");
+    await refusal.fill(ownRefusal);
+    await expect(count).toHaveText("3");
+    // Texts only the server picks (here the handoff message) need no language for the main texts; a greeting does.
+    const notes = dialog.locator(".notice.lines");
+    await greeting.fill("");
+    await tabs.first().click();
+    await mainLanguage.selectOption("");
+    await expect(notes).toContainText("Italiano: 4 texts are only in the main language.");
+    await expect(notes).not.toContainText("Choose the language of the main texts");
+    await italian.click();
+    await greeting.fill(it.greeting);
+    await expect(notes).toContainText("Choose the language of the main texts");
+    await tabs.first().click();
+    await mainLanguage.selectOption("en");
+    await expect(notes).not.toContainText("Choose the language of the main texts");
+    await italian.click();
     // Arrow keys move between the tabs.
     await italian.focus();
     await page.keyboard.press("ArrowLeft");
@@ -230,7 +254,19 @@ test("starts a new widget in the installation's language and keeps its texts in 
     await group.getByRole("button", { name: "+ Add a language" }).click();
     await group.locator(".lang-add").getByRole("button", { name: other.name }).click();
     const panel = group.getByRole("tabpanel", { name: new RegExp(`^${other.name}`) });
+    const otherTab = group.getByRole("tab", { name: new RegExp(`^${other.name}`) });
+    // On "auto", as the readiness check: a language with nothing in it yet asks for nothing, one with a text asks for the widget's language.
+    const notes = dialog.locator(".notice.lines");
+    await tabs.first().click();
+    await locale.selectOption("");
+    await expect(notes).not.toContainText("Choose the Default UI language");
+    await otherTab.click();
     await panel.locator(`[name="texts.${other.code}.subtitle"]`).fill("Subtitle in another language");
+    await expect(notes).toContainText("Choose the Default UI language");
+    await tabs.first().click();
+    await locale.selectOption(defaults.language);
+    await expect(notes).not.toContainText("Choose the Default UI language");
+    await otherTab.click();
     // An address the server refuses: marked on its field, in its tab.
     const noticeUrl = panel.locator(`[name="texts.${other.code}.noticeUrl"]`);
     await noticeUrl.fill("ftp://files.example.com/notice");
