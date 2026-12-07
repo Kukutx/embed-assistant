@@ -489,7 +489,9 @@ data is processed (`PRIVACY_REVIEW_COVERS` in `checks.ts`). A change to any of t
 - handoff: on or off, its contact page, and whether anyone answers in the Inbox;
 - webhooks that send visitors' data (every event except `source.synced` and `audit.recorded`), with their
   addresses and events;
-- the privacy notice's address;
+- the privacy notice's address, and the acknowledgement asked before the first question (`theme.privacyAck`):
+  on or off and, while on, its texts per language (the built-in ones too) and the days after which it is asked
+  again;
 - conversation history in the visitor's browser, and where it is kept;
 - the weekly insights digest;
 - the actions and MCP servers the assistant can call (enabled ones, with their addresses), and functions of the site;

@@ -211,6 +211,7 @@ function contextOf(
       id: w.id,
       allowedOrigins: w.allowed_origins,
       privacyUrl: w.theme.privacyUrl ?? null,
+      privacyAck: { enabled: w.theme.privacyAck?.enabled ?? false, texts: w.theme.privacyAck?.texts ?? {}, reaskDays: w.theme.privacyAck?.reaskDays ?? null },
       features: { history: w.features.history, storage: w.features.storage ?? "local", voice: w.features.voice ?? false, attachments: w.features.attachments ?? false },
       access: w.access,
     },

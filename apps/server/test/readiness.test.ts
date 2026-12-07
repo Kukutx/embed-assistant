@@ -32,6 +32,7 @@ function ready(over: Partial<ReadinessContext> = {}): ReadinessContext {
       id: "wgt_1",
       allowedOrigins: [ORIGIN],
       privacyUrl: "https://www.comune.example/privacy",
+      privacyAck: { enabled: false, texts: {}, reaskDays: null },
       features: { history: true, storage: "local", voice: false, attachments: false },
       access: "everyone",
     },

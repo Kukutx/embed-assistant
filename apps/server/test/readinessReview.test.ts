@@ -31,7 +31,14 @@ const ORIGIN = "https://www.comune.example";
 /** A widget whose computed checks pass, from a template with every safeguard, on a site minors may use. */
 function ready(over: Partial<ReadinessContext> = {}): ReadinessContext {
   return {
-    widget: { id: "wgt_1", allowedOrigins: [ORIGIN], privacyUrl: "https://www.comune.example/privacy", features: { history: true, storage: "local", voice: false, attachments: false }, access: "everyone" },
+    widget: {
+      id: "wgt_1",
+      allowedOrigins: [ORIGIN],
+      privacyUrl: "https://www.comune.example/privacy",
+      privacyAck: { enabled: true, texts: { it: "Ho letto l'[informativa privacy] del Comune" }, reaskDays: null },
+      features: { history: true, storage: "local", voice: false, attachments: false },
+      access: "everyone",
+    },
     assistant: { id: "ast_1", modelAlias: "standard", disclaimer: null, sourceIds: [], groundedOnly: false, handoff: { enabled: false, url: null }, moderation: true, promptInjection: true, redactPii: true, memory: false, clientTools: false },
     dataFlows: { models: ["k-main", "k-search"], actions: [], mcpServers: [], webhooks: [], weeklyDigest: false },
     template: { id: "public-services", moderation: true, promptInjection: true, redactPii: true },
@@ -189,6 +196,26 @@ describe("confirmations hold for what they covered", () => {
     it.each(Object.entries(changes))("opens again when %s changes", (_field, changed) => {
       expect(itemIn(ctx, "privacy_review", c).state).toBe("confirmed");
       for (const x of changed) expect(itemIn(x, "privacy_review", c)).toMatchObject({ state: "todo", confirmation: { by: "Anna", outdated: true } });
+    });
+
+    // The acknowledgement before the first question, part of privacyNotice.
+    const withAck = (x: Partial<ReadinessContext["widget"]["privacyAck"]>) => withWidget({ privacyAck: { ...w.privacyAck, ...x } });
+    it.each([
+      ["turned off", withAck({ enabled: false })],
+      ["a text changed", withAck({ texts: { it: "Ho letto l'[informativa privacy]" } })],
+      ["a language added", withAck({ texts: { ...w.privacyAck.texts, en: "I have read the [privacy notice]" } })],
+      ["asked again after some days", withAck({ reaskDays: 180 })],
+    ])("opens again when the privacy acknowledgement is %s", (_what, changed) => {
+      expect(itemIn(changed, "privacy_review", c)).toMatchObject({ state: "todo", confirmation: { outdated: true } });
+    });
+
+    it("the privacy acknowledgement: turned on opens it again; texts kept while it is off, or in another order, do not", () => {
+      const off = withAck({ enabled: false });
+      const offConfirmed = confirmedOn(off, "privacy_review");
+      expect(itemIn(withAck({ enabled: true }), "privacy_review", offConfirmed).state).toBe("todo");
+      expect(itemIn(withAck({ enabled: false, texts: { it: "Altro testo, non mostrato" }, reaskDays: 30 }), "privacy_review", offConfirmed).state).toBe("confirmed");
+      const two = withAck({ texts: { it: "Ho letto l'[informativa privacy]", en: "I have read the [privacy notice]" } });
+      expect(itemIn(withAck({ texts: { en: "I have read the [privacy notice]", it: "Ho letto l'[informativa privacy]" } }), "privacy_review", confirmedOn(two, "privacy_review")).state).toBe("confirmed");
     });
 
     it("holds for everything else: texts, tone, sources, safeguards, sites, the quality tests", () => {
@@ -396,7 +423,14 @@ describe.skipIf(!DB)("readiness review: API (postgres)", () => {
       await t.admin("PATCH", `/assistants/${a.id}`, { actionIds: [action.id] });
     });
     await reopens("allegati", () => t.admin("PATCH", `/widgets/${w.id}`, { features: { ...w.features, attachments: true } }));
-    await reopens("informativa", () => t.admin("PATCH", `/widgets/${w.id}`, { theme: { ...w.theme, privacyUrl: "https://www.comune.example/privacy" } }));
+    const theme = (x: Record<string, unknown>) => t.admin("PATCH", `/widgets/${w.id}`, { theme: { ...w.theme, privacyUrl: "https://www.comune.example/privacy", ...x } });
+    await reopens("informativa", () => theme({}));
+    await reopens("presa visione", () => theme({ privacyAck: { enabled: true, texts: {}, reaskDays: null } }));
+    await reopens("testo della presa visione", () => theme({ privacyAck: { enabled: true, texts: { it: "Ho letto l'[informativa privacy] del Comune" }, reaskDays: null } }));
+    await reopens("presa visione ogni 180 giorni", () => theme({ privacyAck: { enabled: true, texts: { it: "Ho letto l'[informativa privacy] del Comune" }, reaskDays: 180 } }));
+    // The same settings saved again: kept.
+    await theme({ privacyAck: { enabled: true, texts: { it: "Ho letto l'[informativa privacy] del Comune" }, reaskDays: 180 } });
+    expect((await item()).state).toBe("confirmed");
   });
 
   it("opens a confirmation from before fingerprints once; the safeguards item is accepted with a note", async () => {

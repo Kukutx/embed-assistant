@@ -9,7 +9,7 @@
  * was given (its `covers`, kept as a fingerprint): when that changes, the item opens again.
  */
 import { createHash } from "node:crypto";
-import { marksOutput, type ModelAvailability, type ReadinessConfirmation, type ReadinessItem, type ReadinessSeverity } from "@embed-assistant/protocol";
+import { marksOutput, PRIVACY_ACK_TEXTS, type ModelAvailability, type ReadinessConfirmation, type ReadinessItem, type ReadinessSeverity } from "@embed-assistant/protocol";
 import { saysAi } from "./aiNotice.js";
 
 export interface ReadinessSource {
@@ -89,6 +89,8 @@ export interface ReadinessContext {
     id: string;
     allowedOrigins: string[];
     privacyUrl: string | null;
+    /** The acknowledgement of the privacy notice before the first question (theme.privacyAck; off when absent). */
+    privacyAck: { enabled: boolean; texts: Record<string, string>; reaskDays: number | null };
     /** What the chat keeps and sends from the visitor's browser: conversation history and where, voice, attachments. */
     features: { history: boolean; storage: string; voice: boolean; attachments: boolean };
     /** `everyone`, or `signed-in` (the site sends who the visitor is). */
@@ -211,8 +213,19 @@ export const PRIVACY_REVIEW_COVERS: Readonly<Record<string, (ctx: ReadinessConte
   handoff: (ctx) => ({ enabled: ctx.assistant.handoff.enabled, url: ctx.assistant.handoff.url, inbox: ctx.operators > 0 }),
   /** Webhooks that send visitors' data, and which events. */
   webhooks: (ctx) => ctx.dataFlows.webhooks,
-  /** The privacy notice linked in the chat. */
-  privacyNotice: (ctx) => ctx.widget.privacyUrl,
+  /**
+   * The privacy notice linked in the chat, and the acknowledgement asked before the first question: on or off and,
+   * when on, its texts per language (the built-in ones too, which a language without its own text shows) and after
+   * how many days it is asked again. Texts kept while it is off are not shown, so they do not count.
+   */
+  privacyNotice: (ctx) => {
+    const ack = ctx.widget.privacyAck;
+    const sorted = (r: Readonly<Record<string, string>>) => Object.keys(r).sort().map((k) => [k, r[k]]);
+    return {
+      url: ctx.widget.privacyUrl,
+      ack: ack.enabled ? { texts: sorted(ack.texts), builtIn: sorted(PRIVACY_ACK_TEXTS), reaskDays: ack.reaskDays } : null,
+    };
+  },
   /** Conversation history in the visitor's browser, and where it is kept. */
   history: (ctx) => ({ history: ctx.widget.features.history, storage: ctx.widget.features.storage }),
   /** The weekly analysis of the conversations. */
