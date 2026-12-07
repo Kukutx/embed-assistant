@@ -405,16 +405,44 @@ describe.skipIf(!DB)("texts per language in the admin API and the public config 
     expect(Object.keys(c.languages)).toEqual(["en", "it"]);
   });
 
-  it("refuses a blocked term with the version in the visitor's language when answering once (the preview)", async () => {
-    const a = await admin("POST", "/assistants", {
+  const REFUSAL = { it: "Mi dispiace, non posso aiutarti con questo.", pt: "Desculpe, não posso ajudar com isso." };
+  const QUESTION = { it: "Posso pagare la tassa con bitcoin?", pt: "Não consigo pagar a taxa com bitcoin, o que devo fazer?" };
+  /** An Italian assistant that blocks "bitcoin", with a Portuguese version of its refusal. */
+  const refusing = () =>
+    admin("POST", "/assistants", {
       name: "Sportello", mainLanguage: "it",
-      guardrails: { blockedTerms: ["bitcoin"], refusalMessage: "Mi dispiace, non posso aiutarti con questo." },
-      texts: { pt: { refusalMessage: "Desculpe, não posso ajudar com isso." } },
+      guardrails: { blockedTerms: ["bitcoin"], refusalMessage: REFUSAL.it },
+      texts: { pt: { refusalMessage: REFUSAL.pt } },
     }, 201);
+
+  it("refuses a blocked term with the version in the visitor's language when answering once (the preview)", async () => {
+    const a = await refusing();
     const ask = (question: string) => admin("POST", "/assistants/preview", { assistantId: a.id, question });
-    expect(await ask("Não consigo pagar a taxa com bitcoin, o que devo fazer?")).toMatchObject({ refused: true, guardrail: { kind: "term" }, answer: "Desculpe, não posso ajudar com isso." });
+    expect(await ask(QUESTION.pt)).toMatchObject({ refused: true, guardrail: { kind: "term" }, answer: REFUSAL.pt });
     // In the main language: the main text.
-    expect(await ask("Posso pagare la tassa con bitcoin?")).toMatchObject({ refused: true, answer: "Mi dispiace, non posso aiutarti con questo." });
+    expect(await ask(QUESTION.it)).toMatchObject({ refused: true, answer: REFUSAL.it });
+  });
+
+  it("refuses a blocked term with the version in the visitor's language in a widget conversation", async () => {
+    const a = await refusing();
+    const w = await widget(a.id);
+    const post = async (path: string, body: unknown, token?: string) =>
+      app.request(path, { method: "POST", headers: { origin: SITE, "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) });
+    const token = (await json(post("/v1/sessions", { widgetId: w.id, anonymousId: "refusal-visitor-abcdefghijk" }), 201)).token as string;
+    /** The answer to a question asked in a new conversation, once its run has ended. */
+    const answer = async (content: string) => {
+      const conv = (await json(post("/v1/conversations", {}, token), 201)).id as string;
+      const runId = (await json(post(`/v1/conversations/${conv}/runs`, { content }, token), 202)).run.id as string;
+      for (const end = Date.now() + 8000; Date.now() < end; await new Promise((ok) => setTimeout(ok, 30))) {
+        const [r] = await sql<{ content: string }[]>`
+          SELECT m.content FROM runs r JOIN messages m ON m.id = r.assistant_message_id WHERE r.id = ${runId} AND r.finished_at IS NOT NULL`;
+        if (r) return r.content;
+      }
+      throw new Error("the run did not end");
+    };
+    expect(await answer(QUESTION.pt)).toBe(REFUSAL.pt);
+    // In the main language: the main text.
+    expect(await answer(QUESTION.it)).toBe(REFUSAL.it);
   });
 
   it("stays within a bound at the largest allowed versions", async () => {
