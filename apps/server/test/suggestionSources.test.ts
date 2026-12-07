@@ -7,6 +7,7 @@
 import { createServer, type Server } from "node:http";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { generateAdminKey } from "../src/auth/adminKey.js";
+import { createLoginCode, redeemLoginCode } from "../src/auth/console.js";
 import { loadConfig } from "../src/config.js";
 import { createSql, type Sql } from "../src/db/pool.js";
 import { migrate } from "../src/db/migrate.js";
@@ -78,6 +79,8 @@ describe.skipIf(!DB)("suggestion sources: a feed and the verified answers visito
   let feedVersion = 1;
   let requests: { url: string; status: number }[] = [];
   let manual = "";
+  /** A node the feed's first page leaves out (null: none). */
+  let leaving: number | null = null;
 
   const req = (method: string, path: string, body?: unknown, admin = true) =>
     app.request(path, {
@@ -134,7 +137,7 @@ describe.skipIf(!DB)("suggestion sources: a feed and the verified answers visito
                 page(500, "it", "<strong>Iscrizione</strong> all'asilo   nido", 3),
                 page(501, "it", "Scrivete a mario.rossi@example.com per informazioni", 2),
                 page(502, "it", `Domanda ${"molto ".repeat(30)}lunga`, 4),
-              ];
+              ].filter((p) => p.id !== `node/${leaving}`);
       reply(200, { items, ...(second || feedState === "empty" ? {} : { next: `${FEED_PATH}?cursor=azY4Mg` }), contract: "1.0" }, { etag });
     });
     await new Promise<void>((r) => server.listen(FEED_PORT, "127.0.0.1", r));
@@ -232,6 +235,17 @@ describe.skipIf(!DB)("suggestion sources: a feed and the verified answers visito
     expect((await admin("PUT", `/sources/${feedId}/documents`, { title: "T", content: "C" }, 400)).error).toBeTruthy();
   });
 
+  it("lets only roles with config:write create or test a feed, whose settings send request headers", async () => {
+    const user = await admin("POST", "/users", { email: "redattore@comune.example", name: "Redattore", role: "editor" }, 201);
+    const token = (await redeemLoginCode(sql, await createLoginCode(sql, user.id), 1, { ip: null, userAgent: null }))!.token;
+    const asEditor = (path: string, body: unknown) =>
+      app.request(`/v1/admin${path}`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(body) });
+    expect((await asEditor("/sources", { name: "Ricercati", type: "suggestions", url: FEED_URL })).status).toBe(403);
+    expect((await asEditor("/sources/test-feed", { url: FEED_URL, feed: {} })).status).toBe(403);
+    // Other sources stay with knowledge:write.
+    expect((await asEditor("/sources", { name: "Appunti", type: "manual" })).status).toBe(201);
+  });
+
   let assistantId = "";
   let widgetId = "";
 
@@ -297,6 +311,24 @@ describe.skipIf(!DB)("suggestion sources: a feed and the verified answers visito
     expect(auditAction("POST", "/v1/admin/sources/test-feed")?.action).toBe("sources.test");
   });
 
+  it("keeps a hidden item hidden while the feed leaves it out, and when the feed lists it again", async () => {
+    const itemOf = async (text: string) => (await view(assistantId)).lists.flatMap((l: { items: { text: string; itemId?: string }[] }) => l.items).find((i: { text: string; itemId?: string }) => i.text === text && i.itemId);
+    const cie = await itemOf(CIE);
+    await admin("PATCH", `/assistants/${assistantId}/suggestions/${cie.itemId}`, { hidden: true });
+    leaving = 412;
+    feedVersion = 3;
+    await sync(feedId);
+    const kept = await sql<{ hidden: boolean }[]>`SELECT hidden FROM suggestion_items WHERE source_id = ${feedId} AND external_id = 'node/412'`;
+    expect(kept.map((r) => r.hidden)).toEqual([true]);
+    leaving = null;
+    feedVersion = 4;
+    await sync(feedId);
+    await drain();
+    expect(await itemOf(CIE)).toMatchObject({ itemId: cie.itemId, hidden: true });
+    expect((await shownTexts(widgetId)).main).not.toContain(CIE);
+    await admin("PATCH", `/assistants/${assistantId}/suggestions/${cie.itemId}`, { hidden: false });
+  });
+
   it("asks with the validators of the last read: a 304 keeps its items current without reading them, hidden ones too", async () => {
     const multa = (await view(assistantId)).lists.flatMap((l: { items: { text: string; itemId?: string }[] }) => l.items).find((i: { text: string; itemId?: string }) => i.text === MULTA && i.itemId);
     await admin("PATCH", `/assistants/${assistantId}/suggestions/${multa.itemId}`, { hidden: true });
@@ -334,6 +366,8 @@ describe.skipIf(!DB)("suggestion sources: a feed and the verified answers visito
     feedState = "down";
     await drain();
     await sql`UPDATE suggestion_items SET seen_at = now() - interval '8 days' WHERE source_id = ${feedId}`;
+    // Off the lists at once, before a read drops them.
+    expect(await shownTexts(widgetId)).toEqual({ main: [NIDO, "Una domanda senza risposta nelle fonti"], en: null });
     await expect(sync(feedId)).rejects.toThrow();
     expect((await sql`SELECT 1 FROM suggestion_items WHERE source_id = ${feedId} AND NOT hidden`).length).toBe(0);
     expect(await drain()).toBe(1);
@@ -395,6 +429,10 @@ describe.skipIf(!DB)("suggestion sources: a feed and the verified answers visito
     await drain();
     expect((await shownTexts(w.id)).main).toEqual(["Come si paga la TARI?", "Quando apre l'ufficio anagrafe?"]);
 
+    // Imported answers are checked again too.
+    await admin("POST", `/sources/${answersSrc}/answers/import`, { items: [{ question: "Dove si ritira il bidone dell'umido?", answer: "All'ecocentro comunale." }] });
+    expect(await drain()).toBe(1);
+
     // Off: none.
     await admin("PATCH", `/assistants/${a.id}`, { suggestionSources: { feedSourceId: null, verifiedAnswers: false } });
     await drain();
@@ -427,5 +465,17 @@ describe.skipIf(!DB)("suggestion sources: a feed and the verified answers visito
     const items = (await view(a.id)).lists.flatMap((l: { items: { text: string }[] }) => l.items.map((i) => i.text));
     expect(items).not.toContain("Iscrizione all'asilo nido da casa con la VPN dei dipendenti");
     expect(items).not.toContain("Richiedere la carta d'identità elettronica con lo SPID");
+  });
+
+  it("checks a suggestion against what anyone may read: a page for staff only never makes it ready for quotes", async () => {
+    const TRAVEL = "Rimborso delle spese di trasferta";
+    const internal = (await admin("POST", "/sources", { name: "Intranet", type: "manual", access: ["staff"] }, 201)).id;
+    await admin("PUT", `/sources/${internal}/documents`, { title: TRAVEL, content: "Il rimborso delle spese di trasferta si chiede con il modulo interno entro trenta giorni." });
+    const a = await admin("POST", "/assistants", { name: "Intranet", modelAlias: "quotes", mainLanguage: "it", sourceIds: [manual, internal], suggestions: [TRAVEL, NIDO] }, 201);
+    const w = await widget(a.id, { defaultLocale: "it" });
+    await drain();
+    expect((await shownTexts(w.id)).main).toEqual([NIDO]);
+    const main = (await view(a.id)).lists.find((l: { main: boolean }) => l.main);
+    expect(main.items.find((i: { text: string }) => i.text === TRAVEL)).toMatchObject({ answered: false, quotesReady: false });
   });
 });
