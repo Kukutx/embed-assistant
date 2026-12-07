@@ -19,6 +19,8 @@ type Tx = Sql | import("postgres").TransactionSql<{}>;
 export const FEED_MAX_ITEMS = 100;
 /** Days an item stays after the last read that had it: a feed that fails keeps its items this long. */
 export const FEED_KEEP_DAYS = 7;
+/** How often a feed is read when its creation does not say (`syncIntervalHours` omitted). */
+export const FEED_SYNC_HOURS = 24;
 /** Items a test of the settings shows. */
 export const FEED_PREVIEW_ITEMS = 10;
 /** Length of a suggested question, as for typed ones. */

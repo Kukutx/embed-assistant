@@ -120,6 +120,8 @@ export interface ReadinessSuggestionList {
   /** The questions shown while a language model answers, and while answers are only quotes. */
   model: string[];
   quotes: string[];
+  /** Its questions and items not checked yet: while answers are only quotes, none of them shows until checked. */
+  unchecked: number;
 }
 
 /** The assistant's feed of suggested questions (a `suggestions` source), as its reads went. */
@@ -128,8 +130,10 @@ export interface ReadinessFeed {
   name: string;
   /** The last good read; null: never read. */
   lastReadAt: Date | null;
-  /** Hours its reads have failed: since the last good read, else since it was added; null while they do not fail. */
+  /** Hours its reads have failed, since the first failed read after the last good one; null while they do not fail (also while it is read). */
   failingHours: number | null;
+  /** Hours until its items stop showing (FEED_KEEP_DAYS after the last good read), whatever its status; 0 or less: gone; null: never read. */
+  itemsLeftHours: number | null;
 }
 
 /** Suggested questions (1.0.43): the lists of each language the widget offers, and the assistant's feed. */
@@ -380,6 +384,11 @@ export const MARKING_FROM_TOKENS = 200;
 
 /** Hours a feed of suggested questions may fail before the readiness check says so: a day, as it is read daily. */
 export const FEED_FAILING_HOURS = 24;
+/** Hours before a feed's items stop showing that the readiness check says so: a day. */
+export const FEED_EXPIRY_WARNING_HOURS = 24;
+
+/** Suggested questions are checked against knowledge sources: an assistant with none (grounded or not) has nothing to check them on. */
+const withSources = (ctx: ReadinessContext): boolean => ctx.sources.length > 0;
 
 /** The checks, in the order they are shown. Add new ones here. */
 export const CHECKS: CheckDef[] = [
@@ -588,7 +597,7 @@ export const CHECKS: CheckDef[] = [
     severity: "advice",
     page: "assistants",
     fixId: assistantId,
-    applies: (ctx) => ctx.suggestions.lists.some((l) => l.typed.length > 0),
+    applies: (ctx) => withSources(ctx) && ctx.suggestions.lists.some((l) => l.typed.length > 0),
     evaluate: (ctx) => {
       const lists = ctx.suggestions.lists;
       // Shown while a model answers, hidden while answers are only quotes.
@@ -612,8 +621,12 @@ export const CHECKS: CheckDef[] = [
     evaluate: (ctx) => {
       const f = ctx.suggestions.feed!;
       const params = { source: f.name, lastReadAt: f.lastReadAt?.toISOString() ?? null };
-      // A shorter outage loses nothing: the last items stay FEED_KEEP_DAYS after the last good read.
+      // Its items show FEED_KEEP_DAYS after the last good read, whatever its status (a feed synced by hand, or weekly).
+      const until = f.lastReadAt ? { until: new Date(f.lastReadAt.getTime() + FEED_KEEP_DAYS * 86_400_000).toISOString(), keepDays: FEED_KEEP_DAYS } : null;
+      if (until && f.itemsLeftHours !== null && f.itemsLeftHours <= 0) return todo("expired", { ...params, ...until });
+      // A shorter outage loses nothing: the last items stay.
       if (f.failingHours !== null && f.failingHours >= FEED_FAILING_HOURS) return todo("failing", { ...params, keepDays: FEED_KEEP_DAYS });
+      if (until && f.itemsLeftHours !== null && f.itemsLeftHours <= FEED_EXPIRY_WARNING_HOURS) return todo("expiring", { ...params, ...until });
       return ok(null, params);
     },
   },
@@ -623,11 +636,15 @@ export const CHECKS: CheckDef[] = [
     page: "assistants",
     fixId: assistantId,
     // A language with suggested questions while a model answers.
-    applies: (ctx) => ctx.suggestions.lists.some((l) => l.model.length > 0),
+    applies: (ctx) => withSources(ctx) && ctx.suggestions.lists.some((l) => l.model.length > 0),
     evaluate: (ctx) => {
       const shown = ctx.suggestions.lists.filter((l) => l.model.length > 0);
-      const none = shown.filter((l) => !l.quotes.length).map((l) => l.language);
-      return none.length ? todo("none_left", { languages: none }) : ok(null, { languages: shown.map((l) => l.language) });
+      const empty = shown.filter((l) => !l.quotes.length);
+      // None ready although all were checked; else not known yet (the check runs in the background after each change).
+      const none = empty.filter((l) => l.unchecked === 0).map((l) => l.language);
+      if (none.length) return todo("none_left", { languages: none });
+      if (empty.length) return todo("not_checked", { languages: empty.map((l) => l.language) });
+      return ok(null, { languages: shown.map((l) => l.language) });
     },
   },
   // D13 item 7: the data-protection officer has reviewed what this site does with visitors' data. A person decides,

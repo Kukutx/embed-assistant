@@ -30,7 +30,8 @@ import { modelKey, type ModelRegistry } from "../models/registry.js";
 import { auxAlias } from "../runs/assist.js";
 import { ANSWER_MAX_OUTPUT_TOKENS } from "../runs/executor.js";
 import { templateById } from "../templates/assistants.js";
-import { chosenLists, loadChecks, loadItems, type Checks, type ItemCandidate } from "../suggestions/lists.js";
+import { FEED_KEEP_DAYS } from "../suggestions/feed.js";
+import { chosenLists, hasItemsIn, itemsIn, loadChecksOf, loadItemsOf, type Checks, type ItemCandidate } from "../suggestions/lists.js";
 import { listWebhooks } from "../webhooks/webhooks.js";
 import {
   applies,
@@ -156,13 +157,10 @@ async function contexts(
     m ? { key: m.key, name: m.provider === "builtin" ? null : (conns.get(m.id)?.conn.name ?? m.model) } : null;
   const suites = new Map([...suiteRows].map(([id, list]) => [id, list.map((s) => ({ ...s, lastRun: s.lastRun ? { ...s.lastRun, firstModel: named(s.lastRun.firstModel) } : null }))]));
   // Suggested questions of the assistants of these widgets: what their last check found, and their feed and verified-answer items.
+  // Loaded for all of them at once: a query per assistant would be hundreds for a large tenant.
   const used = [...new Set(widgets.map((w) => w.assistant_id))].flatMap((id) => (byAssistant.has(id) ? [byAssistant.get(id)!] : []));
-  const suggested = new Map(
-    await fewAtATime(
-      REPORT_QUERY_WIDTH,
-      used.map((a) => async () => [a.id, { checks: await loadChecks(sql, tenantId, a.id), items: await loadItems(sql, a) }] as const),
-    ),
-  );
+  const [checks, items] = await Promise.all([loadChecksOf(sql, tenantId, used.map((a) => a.id)), loadItemsOf(sql, used)]);
+  const suggested = new Map(used.map((a) => [a.id, { checks: checks.get(a.id)!, items: items.get(a.id)! }]));
   const now = Date.now();
   const out: { w: WidgetRow; a: AssistantRow; ctx: ReadinessContext; confirmations: Confirmations; revisions: Revisions }[] = [];
   for (const w of widgets) {
@@ -320,7 +318,7 @@ function contextOf(
       installation: defaultLanguage(),
       assistant: mainLanguageOf(a),
       interfaces: LANGUAGES,
-      assistantVersions: assistantVersions(a),
+      assistantVersions: assistantVersions(a, x.suggested.items),
       widgetVersions: widgetVersions(w),
     },
     suggestions: { lists: suggestionLists(shown, x.suggested.checks, x.suggested.items), feed: x.feed },
@@ -334,18 +332,32 @@ function contextOf(
 export function suggestionLists(shown: PublicTexts, checks: Pick<Checks, "get">, items: readonly ItemCandidate[]): ReadinessSuggestionList[] {
   const [model, quotes] = (["model", "quotes"] as const).map((mode) => chosenLists(shown.mainLocale, shown.assistant.suggestions, shown.texts, checks, mode, items));
   const typed = (texts: readonly string[]) => [...new Set(texts)].map((text) => ({ text, answered: checks.get(text)?.answered ?? null }));
+  // Its typed questions and the items the lists take from (hidden ones never show) that the check has not seen.
+  const unchecked = (texts: readonly string[], language: string) =>
+    new Set([...texts, ...Object.values(itemsIn(items, language)).flatMap((x) => x.filter((i) => !i.hidden).map((i) => i.text))].filter((t) => !checks.get(t))).size;
+  const main = shown.assistant.suggestions;
   return [
-    { language: shown.mainLocale, typed: typed(shown.assistant.suggestions), model: model!.main.suggestions, quotes: quotes!.main.suggestions },
-    ...Object.keys(shown.texts).map((l) => ({ language: l, typed: typed(shown.texts[l]!.suggestions ?? []), model: model!.texts[l]!.suggestions ?? [], quotes: quotes!.texts[l]!.suggestions ?? [] })),
+    { language: shown.mainLocale, typed: typed(main), model: model!.main.suggestions, quotes: quotes!.main.suggestions, unchecked: unchecked(main, shown.mainLocale) },
+    ...Object.keys(shown.texts).map((l) => {
+      const own = shown.texts[l]!.suggestions ?? [];
+      return { language: l, typed: typed(own), model: model!.texts[l]!.suggestions ?? [], quotes: quotes!.texts[l]!.suggestions ?? [], unchecked: unchecked(own, l) };
+    }),
   ];
 }
 
 /** The assistant's feed of suggested questions and how its reads went, `now` in milliseconds; null without one. */
-export function feedOf(sources: readonly Pick<SourceRow, "id" | "name" | "type" | "status" | "last_ingested_at" | "created_at">[], feedId: string | null, now: number): ReadinessSuggestions["feed"] {
+export function feedOf(sources: readonly Pick<SourceRow, "id" | "name" | "type" | "status" | "last_ingested_at" | "failing_since">[], feedId: string | null, now: number): ReadinessSuggestions["feed"] {
   const f = feedId ? sources.find((x) => x.id === feedId && x.type === "suggestions") : undefined;
   if (!f) return null;
-  const since = f.last_ingested_at ?? f.created_at;
-  return { id: f.id, name: f.name, lastReadAt: f.last_ingested_at, failingHours: f.status === "failed" ? Math.max(0, now - since.getTime()) / 3_600_000 : null };
+  const hours = (d: Date) => (now - d.getTime()) / 3_600_000;
+  return {
+    id: f.id,
+    name: f.name,
+    lastReadAt: f.last_ingested_at,
+    // From its first failed read since the last good one: a short outage after a long wait between reads is not a day.
+    failingHours: f.status === "failed" ? Math.max(0, hours(f.failing_since ?? new Date(now))) : null,
+    itemsLeftHours: f.last_ingested_at ? FEED_KEEP_DAYS * 24 - hours(f.last_ingested_at) : null,
+  };
 }
 
 /** A main text is set. */
@@ -355,15 +367,16 @@ const filled = (text: string | null | undefined) => !!text?.trim();
  * The assistant's versions (its texts and handoff messages in other languages), each with the main texts it has none
  * of, as the console counts them: those set (the handoff texts while handoff is on), but the refusal and handoff
  * messages only when written by an admin (a built-in or template text reaches each visitor in their language).
+ * Suggested questions also come from the feed and verified-answer `items` of the version's language.
  */
-export function assistantVersions(a: AssistantRow): Record<string, ReadinessVersion> {
+export function assistantVersions(a: AssistantRow, items: readonly ItemCandidate[] = []): Record<string, ReadinessVersion> {
   const texts = assistantTextsOf(a);
   const messages = Object.fromEntries(Object.entries(a.handoff.messages ?? {}).filter(([, m]) => filled(m)));
   const handoff = a.handoff.enabled;
   const needed: [string, boolean, (v: AssistantTextVersion, language: string) => boolean][] = [
     ["name", filled(a.name), (v) => holds(v.name)],
     ["greeting", filled(a.greeting), (v) => holds(v.greeting)],
-    ["suggestions", a.suggestions.length > 0, (v) => holds(v.suggestions)],
+    ["suggestions", a.suggestions.length > 0, (v, l) => holds(v.suggestions) || hasItemsIn(items, l)],
     ["placeholder", filled(a.placeholder), (v) => holds(v.placeholder)],
     ["disclaimer", filled(a.disclaimer), (v) => holds(v.disclaimer)],
     ["handoffLabel", handoff && filled(a.handoff.label), (v) => holds(v.handoffLabel)],

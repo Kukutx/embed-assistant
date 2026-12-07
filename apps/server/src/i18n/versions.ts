@@ -54,6 +54,10 @@ const pick = <T extends object, K extends keyof T>(o: T | null | undefined, keys
 /** The language of a widget's main texts: its own (`pt-BR` reads `pt`), else the installation's default. */
 export const widgetLanguage = (defaultLocale: string | null | undefined, fallback: string = defaultLanguage()): string => baseLanguage(defaultLocale) ?? fallback;
 
+/** A, the language of an assistant's main texts in a widget: its `mainLanguage`, else the widget's (W). */
+export const mainTextsLanguage = (mainLanguage: string | null, defaultLocale: string | null | undefined, fallback: string = defaultLanguage()): string =>
+  mainLanguage ?? widgetLanguage(defaultLocale, fallback);
+
 /** A language whose version the widget offers: one it has an interface for, other than its main language W. */
 export const offersLanguage = (L: string, W: string): boolean => L !== W && isLanguage(L);
 
@@ -79,7 +83,7 @@ export function languageOwnName(code: string): string {
  */
 export function publicTexts(p: TextsInput): PublicTexts {
   const W = widgetLanguage(p.widget.defaultLocale, p.defaultLanguage);
-  const A = p.assistant.mainLanguage ?? W;
+  const A = mainTextsLanguage(p.assistant.mainLanguage, p.widget.defaultLocale, p.defaultLanguage);
   const main = p.assistant.main;
   let assistant = main;
   if (A !== W) {

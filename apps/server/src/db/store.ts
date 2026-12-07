@@ -268,6 +268,8 @@ export interface SourceRow {
   status: KnowledgeSource["status"];
   last_error: string | null;
   last_ingested_at: Date | null;
+  /** 1.0.43: the first failed read since the last good one; null while reads do not fail. */
+  failing_since: Date | null;
   created_at: Date;
   document_count?: number;
 }
@@ -1030,7 +1032,12 @@ export async function setSourceStatus(
 ): Promise<void> {
   await sql`
     UPDATE knowledge_sources SET status = ${status}, last_error = ${error}, updated_at = now(),
-      last_ingested_at = CASE WHEN ${status} = 'succeeded' THEN now() ELSE last_ingested_at END
+      last_ingested_at = CASE WHEN ${status} = 'succeeded' THEN now() ELSE last_ingested_at END,
+      -- Kept through retries until a good read; one older than the last good read (left by an older version) restarts.
+      failing_since = CASE
+        WHEN ${status} = 'succeeded' THEN NULL
+        WHEN ${status} = 'failed' THEN CASE WHEN failing_since > coalesce(last_ingested_at, '-infinity') THEN failing_since ELSE now() END
+        ELSE failing_since END
     WHERE tenant_id = ${tenantId} AND id = ${id}`;
 }
 

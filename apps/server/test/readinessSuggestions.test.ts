@@ -18,7 +18,7 @@ import type { JobRow } from "../src/knowledge/jobs.js";
 import { createLogger } from "../src/lib/log.js";
 import { ModelRegistry } from "../src/models/registry.js";
 import type { ChatChunk, ChatModel } from "../src/models/types.js";
-import { evaluate, FEED_FAILING_HOURS, type ReadinessContext, type ReadinessFeed, type ReadinessSuggestionList } from "../src/readiness/checks.js";
+import { evaluate, FEED_EXPIRY_WARNING_HOURS, FEED_FAILING_HOURS, type ReadinessContext, type ReadinessFeed, type ReadinessSuggestionList } from "../src/readiness/checks.js";
 import { feedOf, suggestionLists } from "../src/readiness/readiness.js";
 import { createServices } from "../src/services.js";
 import { checkSuggestionsJob } from "../src/suggestions/check.js";
@@ -74,15 +74,23 @@ function ready(lists: ReadinessSuggestionList[], feed: ReadinessFeed | null = nu
   };
 }
 const itemOf = (ctx: ReadinessContext, id: string): ReadinessItem | undefined => evaluate(ctx, new Map()).find((i) => i.id === id);
-/** One language's list: typed questions with what the check found, and what each mode shows. */
-const list = (language: string, typed: [string, boolean | null][], model: string[] = [], quotes: string[] = []): ReadinessSuggestionList => ({
+/** One language's list: typed questions with what the check found, what each mode shows, and how many are not checked. */
+const list = (language: string, typed: [string, boolean | null][], model: string[] = [], quotes: string[] = [], unchecked = 0): ReadinessSuggestionList => ({
   language,
   typed: typed.map(([text, answered]) => ({ text, answered })),
   model,
   quotes,
+  unchecked,
 });
 const HOUR = 3_600_000;
-const feed = (failingHours: number | null, lastReadAt: Date | null = new Date("2026-12-01T08:00:00Z")): ReadinessFeed => ({ id: "src_feed", name: "Più cercati", lastReadAt, failingHours });
+const READ = new Date("2026-12-01T08:00:00Z");
+const feed = (failingHours: number | null, lastReadAt: Date | null = READ, itemsLeftHours: number | null = lastReadAt ? 100 : null): ReadinessFeed => ({
+  id: "src_feed",
+  name: "Più cercati",
+  lastReadAt,
+  failingHours,
+  itemsLeftHours,
+});
 
 describe("readiness: suggested questions", () => {
   it("say nothing for a widget without suggested questions or a feed", () => {
@@ -118,6 +126,18 @@ describe("readiness: suggested questions", () => {
     });
   });
 
+  it("applies to a widget with typed questions in any of its languages, not only in all of them", () => {
+    expect(itemOf(ready([list("it", [["Orari", true]], ["Orari"], ["Orari"]), list("en", [])]), "suggestions_answered")).toMatchObject({ state: "ok", params: { count: 1 } });
+  });
+
+  it("not for an assistant without knowledge sources: there is nothing to check its questions on", () => {
+    const ctx = { ...ready([list("it", [["Orari", false]], ["Orari"], [])], feed(null)), sources: [] };
+    expect(itemOf(ctx, "suggestions_answered")).toBeUndefined();
+    expect(itemOf(ctx, "suggestions_quotes")).toBeUndefined();
+    // The feed is read all the same.
+    expect(itemOf(ctx, "suggestions_feed")).toMatchObject({ state: "ok" });
+  });
+
   it("a typed question not checked yet is not known to be answered", () => {
     expect(itemOf(ready([list("it", [["Orari dell'anagrafe", true]]), list("en", [["Opening hours", null], ["Fees", null]])]), "suggestions_answered")).toMatchObject({
       state: "todo",
@@ -128,7 +148,7 @@ describe("readiness: suggested questions", () => {
     expect(itemOf(ready([list("it", [["Orari", null], ["Tributi", false]])]), "suggestions_answered")).toMatchObject({ reason: "no_answer", params: { lines: [{ language: "it", texts: ["Tributi"] }] } });
   });
 
-  it("a feed that fails: said once its reads have failed for a day; a shorter outage loses nothing", () => {
+  it("a feed that fails: said once its reads have failed for a day since the first failure; a shorter outage loses nothing", () => {
     expect(itemOf(ready([], feed(FEED_FAILING_HOURS - 1)), "suggestions_feed")).toMatchObject({ state: "ok" });
     expect(itemOf(ready([], feed(FEED_FAILING_HOURS)), "suggestions_feed")).toMatchObject({
       state: "todo",
@@ -140,12 +160,39 @@ describe("readiness: suggested questions", () => {
     expect(itemOf(ready([list("it", [["Orari", true]])]), "suggestions_feed")).toBeUndefined();
   });
 
-  it("how long a feed has failed: since its last good read, or since it was added when it never read", () => {
+  it("a feed's items about to stop showing, or gone, whatever its status: a feed synced by hand, or weekly", () => {
+    const until = "2026-12-08T08:00:00.000Z";
+    expect(itemOf(ready([], feed(null, READ, FEED_EXPIRY_WARNING_HOURS + 1)), "suggestions_feed")).toMatchObject({ state: "ok" });
+    expect(itemOf(ready([], feed(null, READ, FEED_EXPIRY_WARNING_HOURS)), "suggestions_feed")).toMatchObject({
+      state: "todo",
+      reason: "expiring",
+      params: { source: "Più cercati", lastReadAt: "2026-12-01T08:00:00.000Z", until, keepDays: FEED_KEEP_DAYS },
+    });
+    expect(itemOf(ready([], feed(null, READ, 0)), "suggestions_feed")).toMatchObject({ state: "todo", reason: "expired", params: { until } });
+    // Gone comes before failing; failing before about to go.
+    expect(itemOf(ready([], feed(FEED_FAILING_HOURS + 200, READ, -10)), "suggestions_feed")).toMatchObject({ reason: "expired" });
+    expect(itemOf(ready([], feed(FEED_FAILING_HOURS, READ, 5)), "suggestions_feed")).toMatchObject({ reason: "failing" });
+  });
+
+  it("how long a feed has failed: since its first failed read after the last good one; how long its items still show", () => {
     const now = Date.parse("2026-12-07T12:00:00Z");
-    const row = { id: "src_feed", name: "Più cercati", type: "suggestions" as const, created_at: new Date(now - 72 * HOUR) };
-    expect(feedOf([{ ...row, status: "succeeded", last_ingested_at: new Date(now - 2 * HOUR) }], "src_feed", now)).toEqual({ id: "src_feed", name: "Più cercati", lastReadAt: new Date(now - 2 * HOUR), failingHours: null });
-    expect(feedOf([{ ...row, status: "failed", last_ingested_at: new Date(now - 30 * HOUR) }], "src_feed", now)?.failingHours).toBe(30);
-    expect(feedOf([{ ...row, status: "failed", last_ingested_at: null }], "src_feed", now)?.failingHours).toBe(72);
+    const row = { id: "src_feed", name: "Più cercati", type: "suggestions" as const, failing_since: null };
+    expect(feedOf([{ ...row, status: "succeeded", last_ingested_at: new Date(now - 2 * HOUR) }], "src_feed", now)).toEqual({
+      id: "src_feed",
+      name: "Più cercati",
+      lastReadAt: new Date(now - 2 * HOUR),
+      failingHours: null,
+      itemsLeftHours: FEED_KEEP_DAYS * 24 - 2,
+    });
+    expect(feedOf([{ ...row, status: "failed", last_ingested_at: new Date(now - 40 * HOUR), failing_since: new Date(now - 30 * HOUR) }], "src_feed", now)?.failingHours).toBe(30);
+    // Read daily: the read after a day failed a moment ago. Not a day of failures.
+    expect(feedOf([{ ...row, status: "failed", last_ingested_at: new Date(now - 25 * HOUR), failing_since: new Date(now - 60_000) }], "src_feed", now)?.failingHours).toBeCloseTo(1 / 60);
+    // Being read again (after failures): not counted as failing meanwhile.
+    expect(feedOf([{ ...row, status: "running", last_ingested_at: null, failing_since: new Date(now - 48 * HOUR) }], "src_feed", now)?.failingHours).toBeNull();
+    expect(feedOf([{ ...row, status: "queued", last_ingested_at: null, failing_since: new Date(now - 48 * HOUR) }], "src_feed", now)?.failingHours).toBeNull();
+    // Never read: no items to lose. Read 8 days ago by hand: its items are gone a day.
+    expect(feedOf([{ ...row, status: "failed", last_ingested_at: null, failing_since: new Date(now - 72 * HOUR) }], "src_feed", now)).toMatchObject({ failingHours: 72, itemsLeftHours: null });
+    expect(feedOf([{ ...row, status: "succeeded", last_ingested_at: new Date(now - 8 * 24 * HOUR) }], "src_feed", now)?.itemsLeftHours).toBe(-24);
     // None named, or not a feed.
     expect(feedOf([{ ...row, status: "failed", last_ingested_at: null }], null, now)).toBeNull();
     expect(feedOf([{ ...row, type: "api", status: "failed", last_ingested_at: null }], "src_feed", now)).toBeNull();
@@ -160,6 +207,17 @@ describe("readiness: suggested questions", () => {
     ]);
     expect(itemOf(ctx, "suggestions_quotes")).toMatchObject({ state: "todo", reason: "none_left", params: { languages: ["en"] } });
     expect(itemOf(ready([list("it", [], [], [])]), "suggestions_quotes")).toBeUndefined();
+    // A language whose questions come only from a feed.
+    expect(itemOf(ready([list("it", [], ["Iscrizione asilo nido"], [])]), "suggestions_quotes")).toMatchObject({ state: "todo", reason: "none_left", params: { languages: ["it"] } });
+  });
+
+  it("before the check has seen them, a language without quotes is not known to have none", () => {
+    const waiting = list("en", [["Opening hours", null]], ["Opening hours"], [], 1);
+    expect(itemOf(ready([list("it", [["Orari", true]], ["Orari"], ["Orari"]), waiting]), "suggestions_quotes")).toMatchObject({ state: "todo", reason: "not_checked", params: { languages: ["en"] } });
+    // A known gap comes first.
+    expect(itemOf(ready([list("it", [["Orari", false]], ["Orari"], []), waiting]), "suggestions_quotes")).toMatchObject({ reason: "none_left", params: { languages: ["it"] } });
+    // Some not checked, but some ready already: the language keeps questions.
+    expect(itemOf(ready([list("it", [["Orari", true], ["Tributi", null]], ["Orari", "Tributi"], ["Orari"], 1)]), "suggestions_quotes")).toMatchObject({ state: "ok" });
   });
 
   it("reads the lists as the public config chooses them, only in the languages the widget offers", () => {
@@ -179,10 +237,12 @@ describe("readiness: suggested questions", () => {
       "Iscrizione asilo nido": { answered: true, quotesReady: true },
     };
     const item = (text: string, language: string): ItemCandidate => ({ text, origin: "feed", itemId: `sgi_${text}`, language, targetUrl: null, hidden: false });
-    const lists = suggestionLists(shown, { get: (t) => checked[t] }, [item("Iscrizione asilo nido", "it"), item("Пропуск", "ru")]);
+    const hidden = { ...item("Una domanda nascosta", "it"), hidden: true };
+    const lists = suggestionLists(shown, { get: (t) => checked[t] }, [item("Iscrizione asilo nido", "it"), item("Una domanda nuova", "it"), hidden, item("Пропуск", "ru")]);
     expect(lists).toEqual([
-      { language: "it", typed: [{ text: "Orari", answered: true }, { text: "Tributi", answered: false }], model: ["Orari", "Tributi", "Iscrizione asilo nido"], quotes: ["Orari", "Iscrizione asilo nido"] },
-      { language: "en", typed: [{ text: "Opening hours", answered: true }], model: ["Opening hours"], quotes: [] },
+      // The new item is not checked yet (the hidden one never shows): not shown in either mode.
+      { language: "it", typed: [{ text: "Orari", answered: true }, { text: "Tributi", answered: false }], model: ["Orari", "Tributi", "Iscrizione asilo nido"], quotes: ["Orari", "Iscrizione asilo nido"], unchecked: 1 },
+      { language: "en", typed: [{ text: "Opening hours", answered: true }], model: ["Opening hours"], quotes: [], unchecked: 0 },
     ]);
   });
 });
@@ -265,9 +325,9 @@ describe.skipIf(!DB)("readiness: suggested questions over the API", () => {
     );
     const w = (await admin("POST", "/widgets", { assistantId: a.id, name: "Sito", allowedOrigins: [ORIGIN], defaultLocale: "it" }, 201)).widget;
 
-    // Before the check: not known; while answers are only quotes nothing would show (fail closed).
+    // Before the check: not known; while answers are only quotes nothing would show yet (fail closed).
     expect(await itemIn(w.id, "suggestions_answered")).toMatchObject({ state: "todo", reason: "not_checked", params: { count: 3 } });
-    expect(await itemIn(w.id, "suggestions_quotes")).toMatchObject({ state: "todo", reason: "none_left", params: { languages: ["it", "en"] } });
+    expect(await itemIn(w.id, "suggestions_quotes")).toMatchObject({ state: "todo", reason: "not_checked", params: { languages: ["it", "en"] } });
     expect(await itemIn(w.id, "suggestions_feed")).toBeUndefined();
 
     await drain();
@@ -286,17 +346,33 @@ describe.skipIf(!DB)("readiness: suggested questions over the API", () => {
     // Italian keeps the question the sources answer; English has none left.
     expect(await itemIn(w.id, "suggestions_quotes")).toMatchObject({ state: "todo", reason: "none_left", params: { languages: ["en"] } });
 
-    // A feed: fine until its reads have failed for a day, counted from its last good read or, never read, from when it was added.
+    // A feed: fine until its reads have failed for a day, counted from the first failed read since the last good one.
     const f = (await admin("POST", "/sources", { name: "Più cercati", type: "suggestions", url: "https://www.comune.example/api/ricerche_popolari" }, 201)).id;
     await admin("PATCH", `/assistants/${a.id}`, { suggestionSources: { feedSourceId: f, verifiedAnswers: false } });
     expect(await itemIn(w.id, "suggestions_feed")).toMatchObject({ state: "ok", params: { source: "Più cercati", lastReadAt: null } });
-    await setSourceStatus(sql, tenantId, f, "failed", "HTTP 500");
-    await sql`UPDATE knowledge_sources SET last_ingested_at = now() - interval '2 hours' WHERE id = ${f}`;
-    expect(await itemIn(w.id, "suggestions_feed")).toMatchObject({ state: "ok" });
+    // Read daily: the read after 30 hours fails a moment ago.
     const [{ at }] = await sql<{ at: Date }[]>`UPDATE knowledge_sources SET last_ingested_at = now() - interval '30 hours' WHERE id = ${f} RETURNING last_ingested_at AS at`;
+    await setSourceStatus(sql, tenantId, f, "failed", "HTTP 500");
+    expect(await itemIn(w.id, "suggestions_feed")).toMatchObject({ state: "ok" });
+    // Failing for 25 hours: said. Being read again, it is not counted; a later failure keeps when they started.
+    await sql`UPDATE knowledge_sources SET failing_since = now() - interval '25 hours' WHERE id = ${f}`;
+    await setSourceStatus(sql, tenantId, f, "running");
+    expect(await itemIn(w.id, "suggestions_feed")).toMatchObject({ state: "ok" });
+    await setSourceStatus(sql, tenantId, f, "failed", "HTTP 500");
     expect(await itemIn(w.id, "suggestions_feed")).toMatchObject({ state: "todo", reason: "failing", params: { source: "Più cercati", lastReadAt: at!.toISOString(), keepDays: FEED_KEEP_DAYS }, fix: { page: "knowledge", id: f } });
-    await sql`UPDATE knowledge_sources SET last_ingested_at = NULL, created_at = now() - interval '2 days' WHERE id = ${f}`;
+    await sql`UPDATE knowledge_sources SET last_ingested_at = NULL WHERE id = ${f}`;
+    await setSourceStatus(sql, tenantId, f, "failed", "HTTP 500");
     expect(await itemIn(w.id, "suggestions_feed")).toMatchObject({ state: "todo", reason: "failing", params: { lastReadAt: null } });
+    await setSourceStatus(sql, tenantId, f, "succeeded");
+    expect(await itemIn(w.id, "suggestions_feed")).toMatchObject({ state: "ok" });
+    expect((await sql`SELECT failing_since FROM knowledge_sources WHERE id = ${f}`)[0]!.failing_since).toBeNull();
+    // Synced only by hand: its items show 7 days after the last good read, whatever its status.
+    const [{ gone }] = await sql<{ gone: Date }[]>`
+      UPDATE knowledge_sources SET sync_interval_hours = NULL, last_ingested_at = now() - interval '6 days 12 hours' WHERE id = ${f}
+      RETURNING last_ingested_at + interval '7 days' AS gone`;
+    expect(await itemIn(w.id, "suggestions_feed")).toMatchObject({ state: "todo", reason: "expiring", params: { until: gone!.toISOString(), keepDays: FEED_KEEP_DAYS } });
+    await sql`UPDATE knowledge_sources SET last_ingested_at = now() - interval '8 days' WHERE id = ${f}`;
+    expect(await itemIn(w.id, "suggestions_feed")).toMatchObject({ state: "todo", reason: "expired" });
     await setSourceStatus(sql, tenantId, f, "succeeded");
     expect(await itemIn(w.id, "suggestions_feed")).toMatchObject({ state: "ok" });
 
@@ -305,5 +381,32 @@ describe.skipIf(!DB)("readiness: suggested questions over the API", () => {
     await drain();
     expect(await itemIn(w.id, "suggestions_quotes")).toMatchObject({ state: "ok", params: { languages: ["it", "en"] } });
     expect(await itemIn(w.id, "suggestions_answered")).toMatchObject({ reason: "no_answer", params: { lines: [{ language: "it", texts: ["Una domanda senza risposta nelle fonti"] }] } });
+  });
+
+  it("reads the feed's items as the public config does: a language whose suggestions come only from the feed", async () => {
+    const site = (await admin("POST", "/sources", { name: "Servizi", type: "manual" }, 201)).id;
+    await admin("PUT", `/sources/${site}/documents`, { title: "Iscrizione al trasporto scolastico", content: "L'iscrizione al trasporto scolastico si fa online entro luglio." });
+    const f = (await admin("POST", "/sources", { name: "Ricercati", type: "suggestions", url: "https://www.comune.example/api/ricercati" }, 201)).id;
+    // Items as a read would store them (the address is never reached).
+    for (const [n, language, text] of [[1, "it", "Iscrizione al trasporto scolastico"], [2, "en", "School bus enrolment"]] as const) {
+      await sql`INSERT INTO suggestion_items (id, tenant_id, origin, source_id, external_id, language, text, rank) VALUES (${`sgi_r${n}`}, ${tenantId}, 'feed', ${f}, ${`node/${n}`}, ${language}, ${text}, ${n})`;
+    }
+    const a = await admin(
+      "POST",
+      "/assistants",
+      { name: "Trasporti", mainLanguage: "it", sourceIds: [site], texts: { en: { name: "Transport", greeting: "Hello" } }, suggestionSources: { feedSourceId: f, verifiedAnswers: false } },
+      201,
+    );
+    const w = (await admin("POST", "/widgets", { assistantId: a.id, name: "Trasporti", allowedOrigins: [ORIGIN], defaultLocale: "it" }, 201)).widget;
+    await drain();
+    // No typed question: only the feed's items. The Italian one is answered, the English one is not.
+    expect(await itemIn(w.id, "suggestions_answered")).toBeUndefined();
+    expect(await itemIn(w.id, "suggestions_quotes")).toMatchObject({ state: "ok", params: { languages: ["it"] } });
+    // The English version has suggested questions of its own, from the feed: none missing once the main texts have some.
+    await admin("PATCH", `/assistants/${a.id}`, { suggestions: ["Orari degli uffici"] });
+    expect((await itemIn(w.id, "assistant_languages"))?.params?.lines).toBeUndefined();
+    // Without English items, the English version has none.
+    await sql`UPDATE suggestion_items SET language = 'de' WHERE id = 'sgi_r2'`;
+    expect(await itemIn(w.id, "assistant_languages")).toMatchObject({ state: "todo", reason: "missing", params: { lines: [{ language: "en", texts: ["suggestions"] }] } });
   });
 });

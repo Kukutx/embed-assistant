@@ -370,7 +370,10 @@ export type SuggestionStatus = z.infer<typeof SuggestionStatus>;
 export const AssistantSuggestions = z.object({
   lists: z.array(
     z.object({
-      /** The language of the list; null = the main texts of an assistant that names no language (the widget's). */
+      /**
+       * The language of the list; null = the main texts of an assistant that names no language, shown in its widgets'
+       * language. When its widgets have different languages, the main texts come once per language, each named.
+       */
       language: z.string().nullable(),
       /** The main texts' list (`suggestions`), else the version's (`texts[language].suggestions`). */
       main: z.boolean(),
@@ -1034,8 +1037,8 @@ export const KnowledgeSourceInput = z
     access: z.array(AccessTag).min(1).max(20).default(["public"]),
     /** sitemap, llms.txt and website: maximum pages to fetch. api: maximum items to read. */
     maxPages: z.number().int().min(1).max(5000).default(200),
-    /** Crawled sources: re-crawl every N hours (null = only on demand). */
-    syncIntervalHours: z.number().int().min(1).max(720).nullable().default(null),
+    /** Crawled sources: re-crawl every N hours (null = only on demand). Omitted: only on demand, a suggestions feed daily. */
+    syncIntervalHours: z.number().int().min(1).max(720).nullable().optional(),
     /** api sources only (required there): how to read the API at `url`. */
     config: ApiSourceConfig.optional(),
     /** suggestions sources only: how to read the feed at `url` (omitted: the defaults). */

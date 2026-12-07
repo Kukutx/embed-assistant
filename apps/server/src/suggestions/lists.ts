@@ -5,7 +5,7 @@
 import type { AssistantSuggestions, PublicTextVersion } from "@embed-assistant/protocol";
 import type { Sql } from "../db/pool.js";
 import { assistantTextsOf, mainLanguageOf, suggestionSourcesOf, type AssistantRow } from "../db/store.js";
-import { defaultLanguage } from "../i18n/messages.js";
+import { mainTextsLanguage } from "../i18n/versions.js";
 import { iso } from "../lib/time.js";
 import { chooseSuggestions, textHash, type AnswerMode, type Candidate, type Checked, type SuggestionOrigin } from "./choose.js";
 import { FEED_KEEP_DAYS } from "./feed.js";
@@ -38,19 +38,39 @@ export interface ItemCandidate extends Candidate {
   hidden: boolean;
 }
 
+type ItemsOf = Pick<AssistantRow, "id" | "tenant_id" | "suggestion_sources">;
+
 /**
  * The items of the assistant's feed and, when on, of its most used verified answers, by rank: those read within
  * FEED_KEEP_DAYS, hidden ones included (flagged).
  */
-export async function loadItems(sql: Tx, a: Pick<AssistantRow, "id" | "tenant_id" | "suggestion_sources">): Promise<ItemCandidate[]> {
-  const from = suggestionSourcesOf(a);
-  if (!from.feedSourceId && !from.verifiedAnswers) return [];
-  const rows = await sql<{ id: string; origin: "feed" | "answers"; language: string; text: string; target_url: string | null; hidden: boolean }[]>`
-    SELECT i.id, i.origin, i.language, i.text, i.target_url, i.hidden FROM suggestion_items i
-    WHERE i.tenant_id = ${a.tenant_id} AND i.seen_at > now() - make_interval(days => ${FEED_KEEP_DAYS})
-      AND ((i.origin = 'feed' AND i.source_id = ${from.feedSourceId ?? ""}) OR (i.origin = 'answers' AND i.assistant_id = ${from.verifiedAnswers ? a.id : ""}))
+export async function loadItems(sql: Tx, a: ItemsOf): Promise<ItemCandidate[]> {
+  return (await loadItemsOf(sql, [a])).get(a.id)!;
+}
+
+/** loadItems of several assistants of one tenant, in one query. */
+export async function loadItemsOf(sql: Tx, assistants: readonly ItemsOf[]): Promise<Map<string, ItemCandidate[]>> {
+  const out = new Map(assistants.map((a) => [a.id, [] as ItemCandidate[]]));
+  // The assistants showing each feed, and those showing their own verified answers.
+  const byFeed = new Map<string, string[]>();
+  const byAnswers = new Set<string>();
+  for (const a of assistants) {
+    const from = suggestionSourcesOf(a);
+    if (from.feedSourceId) byFeed.set(from.feedSourceId, [...(byFeed.get(from.feedSourceId) ?? []), a.id]);
+    if (from.verifiedAnswers) byAnswers.add(a.id);
+  }
+  if (!byFeed.size && !byAnswers.size) return out;
+  const rows = await sql<{ id: string; origin: "feed" | "answers"; source_id: string | null; assistant_id: string | null; language: string; text: string; target_url: string | null; hidden: boolean }[]>`
+    SELECT i.id, i.origin, i.source_id, i.assistant_id, i.language, i.text, i.target_url, i.hidden FROM suggestion_items i
+    WHERE i.tenant_id = ${assistants[0]!.tenant_id} AND i.seen_at > now() - make_interval(days => ${FEED_KEEP_DAYS})
+      AND ((i.origin = 'feed' AND i.source_id = ANY(${[...byFeed.keys()]})) OR (i.origin = 'answers' AND i.assistant_id = ANY(${[...byAnswers]})))
     ORDER BY i.rank, i.id`;
-  return rows.map((r) => ({ text: r.text, origin: r.origin, itemId: r.id, language: r.language, targetUrl: r.target_url, hidden: r.hidden }));
+  for (const r of rows) {
+    const item: ItemCandidate = { text: r.text, origin: r.origin, itemId: r.id, language: r.language, targetUrl: r.target_url, hidden: r.hidden };
+    const to = r.origin === "feed" ? (byFeed.get(r.source_id ?? "") ?? []) : [r.assistant_id ?? ""];
+    for (const id of to) out.get(id)?.push(item);
+  }
+  return out;
 }
 
 /**
@@ -60,7 +80,7 @@ export async function loadItems(sql: Tx, a: Pick<AssistantRow, "id" | "tenant_id
 const ITEMS_PER_LIST = 20;
 
 /** One language's feed and verified-answer items, in the order chooseSuggestions takes them (hidden ones not counted). */
-const itemsIn = (items: readonly ItemCandidate[], language: string) => {
+export const itemsIn = (items: readonly ItemCandidate[], language: string) => {
   const take = (origin: ItemCandidate["origin"]) => {
     const own = items.filter((i) => i.origin === origin && i.language === language);
     const cut = own.filter((i) => !i.hidden)[ITEMS_PER_LIST - 1];
@@ -68,6 +88,9 @@ const itemsIn = (items: readonly ItemCandidate[], language: string) => {
   };
   return { feed: take("feed"), answers: take("answers") };
 };
+
+/** The assistant has feed or verified-answer items in the language: a version there gets a list of suggestions. */
+export const hasItemsIn = (items: readonly ItemCandidate[], language: string): boolean => items.some((i) => i.language === language);
 
 /** A text to check, in the list of one language. */
 export interface CheckCandidate {
@@ -97,13 +120,22 @@ export interface Checks {
 }
 
 export async function loadChecks(sql: Tx, tenantId: string, assistantId: string): Promise<Checks> {
-  const [rows, [run]] = await Promise.all([
-    sql<{ text_hash: string; answered: boolean; quotes_ready: boolean }[]>`
-      SELECT text_hash, answered, quotes_ready FROM suggestion_checks WHERE tenant_id = ${tenantId} AND assistant_id = ${assistantId}`,
-    sql<{ checked_at: Date }[]>`SELECT checked_at FROM suggestion_runs WHERE tenant_id = ${tenantId} AND assistant_id = ${assistantId}`,
+  return (await loadChecksOf(sql, tenantId, [assistantId])).get(assistantId)!;
+}
+
+/** loadChecks of several assistants of one tenant, in two queries. */
+export async function loadChecksOf(sql: Tx, tenantId: string, assistantIds: readonly string[]): Promise<Map<string, Checks>> {
+  const ids = [...assistantIds];
+  if (!ids.length) return new Map();
+  const [rows, runs] = await Promise.all([
+    sql<{ assistant_id: string; text_hash: string; answered: boolean; quotes_ready: boolean }[]>`
+      SELECT assistant_id, text_hash, answered, quotes_ready FROM suggestion_checks WHERE tenant_id = ${tenantId} AND assistant_id = ANY(${ids})`,
+    sql<{ assistant_id: string; checked_at: Date }[]>`SELECT assistant_id, checked_at FROM suggestion_runs WHERE tenant_id = ${tenantId} AND assistant_id = ANY(${ids})`,
   ]);
-  const byHash = new Map(rows.map((r) => [r.text_hash, { answered: r.answered, quotesReady: r.quotes_ready }]));
-  return { get: (text) => byHash.get(textHash(text)), checkedAt: run?.checked_at ?? null };
+  const byHash = new Map(ids.map((id) => [id, new Map<string, Checked>()]));
+  for (const r of rows) byHash.get(r.assistant_id)?.set(r.text_hash, { answered: r.answered, quotesReady: r.quotes_ready });
+  const at = new Map(runs.map((r) => [r.assistant_id, r.checked_at]));
+  return new Map(ids.map((id) => [id, { get: (text: string) => byHash.get(id)!.get(textHash(text)), checkedAt: at.get(id) ?? null }]));
 }
 
 /** The lists of a public config, in the mode answers are given now, each with its flags. */
@@ -132,8 +164,7 @@ export function chosenLists(
   };
   const out: Record<string, PublicTextVersion> = {};
   for (const [code, v] of Object.entries(texts)) {
-    const own = items.some((i) => i.language === code);
-    out[code] = v.suggestions || own ? { ...v, ...choose(v.suggestions ?? [], code) } : v;
+    out[code] = v.suggestions || hasItemsIn(items, code) ? { ...v, ...choose(v.suggestions ?? [], code) } : v;
   }
   return { main: choose(main, mainLocale), texts: out };
 }
@@ -150,30 +181,33 @@ type ViewItem = (Candidate & { origin: "typed" | "top-question" }) | ItemCandida
 /**
  * What visitors see now, by list (the main texts', then each version's with something to suggest): each question,
  * where it came from, what the check found and when it shows. Feed and verified-answer items carry their id and
- * whether a person hid them. The main texts' items are those of the main language (else DEFAULT_LANGUAGE).
+ * whether a person hid them. The main texts take the items of their language as the public config does: the main
+ * language, else each widget's (one list per language of its widgets, named when they differ).
  */
 export async function suggestionsView(sql: Tx, a: AssistantRow): Promise<AssistantSuggestions> {
-  const [checks, origins, busy, items] = await Promise.all([
+  const [checks, origins, busy, items, widgets] = await Promise.all([
     loadChecks(sql, a.tenant_id, a.id),
     sql<{ language: string; text_hash: string }[]>`
       SELECT language, text_hash FROM suggestion_origins WHERE tenant_id = ${a.tenant_id} AND assistant_id = ${a.id}`,
     checking(sql, a.tenant_id, a.id),
     loadItems(sql, a),
+    sql<{ default_locale: string | null }[]>`SELECT DISTINCT default_locale FROM widgets WHERE tenant_id = ${a.tenant_id} AND assistant_id = ${a.id}`,
   ]);
   const copied = new Set(origins.map((o) => `${o.language}\n${o.text_hash}`));
-  const typed = typedLists(a);
-  const mainItems = mainLanguageOf(a) ?? defaultLanguage();
+  const main = mainLanguageOf(a);
+  const mainIn = [...new Set((widgets.length ? widgets : [{ default_locale: null }]).map((w) => mainTextsLanguage(main, w.default_locale)))].sort();
+  const typed = typedLists(a).flatMap((l) => (l.main ? mainIn.map((shown) => ({ ...l, shown })) : [{ ...l, shown: l.language }]));
   // Versions without typed questions but with items of their language list them too.
   for (const code of Object.keys(assistantTextsOf(a))) {
-    if (code !== typed[0]!.language && !typed.some((l) => l.language === code) && items.some((i) => i.language === code)) typed.push({ language: code, main: false, texts: [] });
+    if (!mainIn.includes(code) && !typed.some((l) => l.language === code) && hasItemsIn(items, code)) typed.push({ language: code, main: false, texts: [], shown: code });
   }
   const lists = typed.map((l) => {
     const own: ViewItem[] = l.texts.map((text) => ({ text, origin: copied.has(`${l.language}\n${textHash(text)}`) ? "top-question" : "typed" }));
-    const extra = itemsIn(items, l.main ? mainItems : l.language);
+    const extra = itemsIn(items, l.shown);
     const shownWith = (mode: AnswerMode) => new Set(chooseSuggestions<ViewItem>({ typed: own, ...extra }, (t) => checks.get(t), mode).map((c) => c.item));
     const [model, quotes] = [shownWith("model"), shownWith("quotes")];
     return {
-      language: l.language || null,
+      language: l.main && !main ? (mainIn.length > 1 ? l.shown : null) : l.language || null,
       main: l.main,
       items: [...own, ...extra.feed, ...extra.answers].map((c) => {
         const r = checks.get(c.text);

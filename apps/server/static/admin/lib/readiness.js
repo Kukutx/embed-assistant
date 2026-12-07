@@ -203,9 +203,12 @@ function describe(item) {
       return p.lastReadAt
         ? tx("The feed \"{0}\" has not been read since {1}. Its last items show for {2} days after that, then they go. Open it under Knowledge to see why, then sync it again.", p.source, fmtDate(p.lastReadAt), p.keepDays)
         : tx("The feed \"{0}\" has never been read. Open it under Knowledge to see why, then sync it again.", p.source);
+    case "suggestions_feed:expiring": return tx("The items of the feed \"{0}\" stop showing on {1}: they show for {2} days after its last good read. Sync it under Knowledge, and have it read at least daily.", p.source, fmtDate(p.until), p.keepDays);
+    case "suggestions_feed:expired": return tx("The items of the feed \"{0}\" stopped showing on {1}: they show for {2} days after its last good read. Sync it under Knowledge, and have it read at least daily.", p.source, fmtDate(p.until), p.keepDays);
     case "suggestions_feed:ok": return p.lastReadAt ? tx("The feed \"{0}\" was last read on {1}.", p.source, fmtDate(p.lastReadAt)) : tx("The feed \"{0}\" has not been read yet.", p.source);
     case "suggestions_quotes:none_left":
       return tx("While answers are only quotes, no suggested question is left in {0}: the sources do not answer them with quotes, also when searching by words alone. Add their answers to the knowledge, for example as verified answers.", languageList(p.languages));
+    case "suggestions_quotes:not_checked": return tx("While answers are only quotes, no suggested question shows yet in {0}: they have not been checked against the sources yet. The check runs in the background after each change: open this list again in a minute.", languageList(p.languages));
     case "suggestions_quotes:ok": return tx("While answers are only quotes, each language keeps suggested questions the sources answer.");
     case "privacy_review:": return tx("A person confirms that the data protection officer has reviewed the privacy notice and how this chat processes visitors' data.");
     case "minors_safeguards:": return tx("The audience may include minors. A person confirms that the safeguards are on and that the AI model's terms allow these users.");

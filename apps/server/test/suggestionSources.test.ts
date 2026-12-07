@@ -11,7 +11,7 @@ import { createLoginCode, redeemLoginCode } from "../src/auth/console.js";
 import { loadConfig } from "../src/config.js";
 import { createSql, type Sql } from "../src/db/pool.js";
 import { migrate } from "../src/db/migrate.js";
-import { createTenant, insertAdminKey } from "../src/db/store.js";
+import { createTenant, insertAdminKey, listAssistants } from "../src/db/store.js";
 import { createApp } from "../src/http/app.js";
 import type { Services } from "../src/http/env.js";
 import { ingestSource } from "../src/knowledge/ingest.js";
@@ -22,6 +22,7 @@ import { createLogger } from "../src/lib/log.js";
 import { ModelRegistry } from "../src/models/registry.js";
 import type { ChatChunk, ChatModel } from "../src/models/types.js";
 import { checkSuggestionsJob } from "../src/suggestions/check.js";
+import { candidatesOf, loadChecks, loadChecksOf, loadItems, loadItemsOf } from "../src/suggestions/lists.js";
 import { createServices } from "../src/services.js";
 
 const DB = process.env.TEST_DATABASE_URL;
@@ -235,6 +236,19 @@ describe.skipIf(!DB)("suggestion sources: a feed and the verified answers visito
     expect((await admin("PUT", `/sources/${feedId}/documents`, { title: "T", content: "C" }, 400)).error).toBeTruthy();
   });
 
+  it("reads a new feed daily unless told otherwise: null reads it only when synced by hand", async () => {
+    for (const [extra, hours] of [[{}, 24], [{ syncIntervalHours: null }, null], [{ syncIntervalHours: 6 }, 6]] as const) {
+      const created = await admin("POST", "/sources", { name: "Altro feed", type: "suggestions", url: FEED_URL, ...extra }, 201);
+      expect(created.syncIntervalHours).toBe(hours);
+      expect((await admin("GET", `/sources/${created.id}`)).syncIntervalHours).toBe(hours);
+      await admin("DELETE", `/sources/${created.id}`, undefined, 204);
+    }
+    // Other crawled sources keep theirs: none unless given.
+    const site = await admin("POST", "/sources", { name: "Sito", type: "website", url: SITE }, 201);
+    expect(site.syncIntervalHours).toBeNull();
+    await admin("DELETE", `/sources/${site.id}`, undefined, 204);
+  });
+
   it("lets only roles with config:write create or test a feed, whose settings send request headers", async () => {
     const user = await admin("POST", "/users", { email: "redattore@comune.example", name: "Redattore", role: "editor" }, 201);
     const token = (await redeemLoginCode(sql, await createLoginCode(sql, user.id), 1, { ip: null, userAgent: null }))!.token;
@@ -320,6 +334,32 @@ describe.skipIf(!DB)("suggestion sources: a feed and the verified answers visito
     expect(JSON.stringify([it, de])).not.toContain(CIE_EN);
     // Off the feed again, so that the tests below count only the first assistant's checks.
     await admin("PATCH", `/assistants/${b.id}`, { suggestionSources: { feedSourceId: null, verifiedAnswers: false } });
+    await drain();
+  });
+
+  it("lists the main texts' items in the language each widget shows them in, as the public config does", async () => {
+    type Item = { text: string; shown: { model: boolean } };
+    type List = { language: string | null; main: boolean; items: Item[] };
+    // No main language: the main texts take each widget's language.
+    const c = await admin("POST", "/assistants", { name: "Senza lingua", modelAlias: "standard", sourceIds: [manual], suggestions: [NIDO], suggestionSources: { feedSourceId: feedId, verifiedAnswers: false } }, 201);
+    const it = await widget(c.id, { defaultLocale: "it" });
+    await drain();
+    const mainLists = async () => ((await view(c.id)).lists as List[]).filter((l) => l.main);
+    const shownIn = (l: List) => l.items.filter((i) => i.shown.model).map((i) => i.text);
+    // One widget: one list, not named, as that widget shows it.
+    let lists = await mainLists();
+    expect(lists.map((l) => l.language)).toEqual([null]);
+    expect(shownIn(lists[0]!)).toEqual((await shownTexts(it.id)).main);
+    expect(shownIn(lists[0]!)).toContain(CIE);
+    // A widget in English too: one list per language, each named and as its widget shows it.
+    const en = await widget(c.id, { defaultLocale: "en" });
+    lists = await mainLists();
+    expect(lists.map((l) => l.language)).toEqual(["en", "it"]);
+    expect(shownIn(lists[0]!)).toEqual((await shownTexts(en.id)).main);
+    expect(shownIn(lists[0]!)).toEqual([NIDO, CIE_EN]);
+    expect(shownIn(lists[1]!)).toEqual((await shownTexts(it.id)).main);
+    // Off the feed again, so that the tests below count only the first assistant's checks.
+    await admin("PATCH", `/assistants/${c.id}`, { suggestionSources: { feedSourceId: null, verifiedAnswers: false } });
     await drain();
   });
 
@@ -512,5 +552,36 @@ describe.skipIf(!DB)("suggestion sources: a feed and the verified answers visito
     expect((await shownTexts(w.id)).main).toEqual([NIDO]);
     const main = (await view(a.id)).lists.find((l: { main: boolean }) => l.main);
     expect(main.items.find((i: { text: string }) => i.text === TRAVEL)).toMatchObject({ answered: false, quotesReady: false });
+  });
+
+  it("loads the checks and items of all assistants at once as it loads them one by one", async () => {
+    // Two assistants on one feed (each with its own typed question), besides those with verified answers above.
+    const shared = (await admin("POST", "/sources", { name: "Ricercati", type: "suggestions", url: FEED_URL }, 201)).id;
+    feedVersion = 10;
+    await sync(shared);
+    const ALONE = "Una domanda di un solo assistente";
+    for (const [name, typed] of [["Uno", ALONE], ["Due", CIE]] as const) {
+      await admin("POST", "/assistants", { name, mainLanguage: "it", sourceIds: [manual], suggestions: [typed], suggestionSources: { feedSourceId: shared, verifiedAnswers: false } }, 201);
+    }
+    await drain();
+    const all = await listAssistants(sql, tenantId);
+    const [items, checks] = await Promise.all([loadItemsOf(sql, all), loadChecksOf(sql, tenantId, all.map((a) => a.id))]);
+    const texts = new Set<string>();
+    for (const a of all) for (const c of await candidatesOf(sql, a)) texts.add(c.text);
+    for (const a of all) {
+      expect(items.get(a.id), a.name).toEqual(await loadItems(sql, a));
+      const one = await loadChecks(sql, tenantId, a.id);
+      expect(checks.get(a.id)!.checkedAt, a.name).toEqual(one.checkedAt);
+      for (const t of texts) expect(checks.get(a.id)!.get(t), `${a.name}: ${t}`).toEqual(one.get(t));
+    }
+    // Not trivially equal: several assistants with feed items, one with verified answers, checks of each its own.
+    const by = (name: string) => all.find((a) => a.name === name)!;
+    const origins = (name: string) => new Set(items.get(by(name).id)!.map((i) => i.origin));
+    expect([...origins("Uno")]).toEqual(["feed"]);
+    expect([...origins("Due")]).toEqual(["feed"]);
+    expect([...origins("Accessi")]).toEqual(["answers"]);
+    expect(checks.get(by("Uno").id)!.get(ALONE)).toBeDefined();
+    expect(checks.get(by("Due").id)!.get(ALONE)).toBeUndefined();
+    expect(checks.get(by("Uno").id)!.checkedAt).not.toBeNull();
   });
 });

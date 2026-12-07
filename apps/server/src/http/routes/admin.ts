@@ -106,7 +106,7 @@ import { ApiError, badRequest, forbidden, notFound } from "../../lib/errors.js";
 import { randomToken } from "../../lib/ids.js";
 import { redactPii } from "../../lib/pii.js";
 import { MAX_SUGGESTIONS, suggestionKey, textHash } from "../../suggestions/choose.js";
-import { FEED_PREVIEW_ITEMS, feedChanged, feedItems, readFeed } from "../../suggestions/feed.js";
+import { FEED_PREVIEW_ITEMS, FEED_SYNC_HOURS, feedChanged, feedItems, readFeed } from "../../suggestions/feed.js";
 import { suggestionsView } from "../../suggestions/lists.js";
 import { requestSuggestionCheck, sourceChanged } from "../../suggestions/queue.js";
 import { actorName, param, route } from "../define.js";
@@ -536,7 +536,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
         "url and sitemap sources are crawled in the background right away (a sitemap URL ending in /llms.txt is read as an llms.txt index). " +
         "manual sources are filled with PUT .../documents or by uploading files; answers sources with PUT .../answers. " +
         "api sources read the JSON API at url with `config` (items path, field mapping, pagination); request headers are stored encrypted and never returned. " +
-        "suggestions sources read a JSON list of suggested questions at url with `feed` (defaults: a content_feed feed), every 24 hours unless syncIntervalHours says otherwise; they are never indexed.",
+        "suggestions sources read a JSON list of suggested questions at url with `feed` (defaults: a content_feed feed), every 24 hours unless syncIntervalHours says otherwise (null: only when synced by hand); they are never indexed.",
       auth: "admin", body: KnowledgeSourceInput, response: { status: 201, schema: KnowledgeSource },
     },
     async (c, { body }) => {
@@ -544,7 +544,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       const { config, feed: feedInput, ...input } = body;
       const feed = body.type === "suggestions" ? (feedInput ?? SuggestionFeedConfig.parse({})) : null;
       const api = body.type === "api" && config ? { config: storedSettings(config, Object.keys(config.headers ?? {})), secretHeadersEnc: sealHeaders(s.secretsKey, config.headers ?? {}) } : {};
-      const fed = feed ? { config: storedFeed(feed, Object.keys(feed.headers ?? {})), secretHeadersEnc: sealHeaders(s.secretsKey, feed.headers ?? {}), syncIntervalHours: input.syncIntervalHours ?? 24 } : {};
+      const fed = feed ? { config: storedFeed(feed, Object.keys(feed.headers ?? {})), secretHeadersEnc: sealHeaders(s.secretsKey, feed.headers ?? {}), syncIntervalHours: input.syncIntervalHours === undefined ? FEED_SYNC_HOURS : input.syncIntervalHours } : {};
       const src = await createSource(sql, tid(c), { ...input, ...api, ...fed });
       if (src.description) await embedSourceDescriptions(s.ingest, { tenantId: tid(c), sourceId: src.id });
       if (!isPushedSource(src.type)) {
