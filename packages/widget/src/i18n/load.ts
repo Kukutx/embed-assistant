@@ -23,7 +23,7 @@ export function stringsFrom(data: unknown): Strings | null {
   return found ? t : null;
 }
 
-/** How long the chat waits for a language file before it goes on in English (the file still counts when it arrives). */
+/** How long the chat waits for a language file before it goes on in English (the request is then stopped). */
 export const LANGUAGE_FILE_WAIT_MS = 3000;
 
 /** Texts by language: English, the language the loader fetched already, the others fetched once from `base`. */
@@ -47,23 +47,34 @@ export class StringsStore {
 
   /**
    * The texts of a language (one of the codes the widget ships); null when its file cannot be read, or has not come
-   * within LANGUAGE_FILE_WAIT_MS (a stalled request never holds the chat up), and a later call tries again.
+   * within LANGUAGE_FILE_WAIT_MS of its request (then stopped: a stalled request never holds the chat up), and a later
+   * call tries again.
    */
   get(lang: string): Promise<Strings | null> {
     const ready = this.loaded.get(lang);
     if (ready) return Promise.resolve(ready);
     let p = this.loading.get(lang);
     if (!p) {
-      p = fetch(`${this.base}${lang}.json`, { credentials: "omit" })
+      const stop = new AbortController();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      // Null at the end of the wait also where something on the page drops the request's signal.
+      const late = new Promise<null>((r) => {
+        timer = setTimeout(() => {
+          stop.abort();
+          r(null);
+        }, LANGUAGE_FILE_WAIT_MS);
+      });
+      const file = fetch(`${this.base}${lang}.json`, { credentials: "omit", signal: stop.signal })
         .then((r) => (r.ok ? r.json() : null))
-        .then(stringsFrom, () => null)
-        .then((t) => {
-          this.loading.delete(lang);
-          if (t) this.loaded.set(lang, t);
-          return t;
-        });
+        .then(stringsFrom, () => null);
+      p = Promise.race([file, late]).then((t) => {
+        clearTimeout(timer);
+        this.loading.delete(lang);
+        if (t) this.loaded.set(lang, t);
+        return t;
+      });
       this.loading.set(lang, p);
     }
-    return Promise.race([p, new Promise<null>((r) => setTimeout(() => r(null), LANGUAGE_FILE_WAIT_MS))]);
+    return p;
   }
 }

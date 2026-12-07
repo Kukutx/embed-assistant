@@ -673,7 +673,10 @@ export async function updateWidget(
   id: string,
   patch: Partial<WidgetInput>,
 ): Promise<WidgetRow | null> {
-  const c = await getWidget(sql, tenantId, id);
+  // Read and write under a row lock, so a concurrent update cannot write back fields it read before this one. NO KEY
+  // UPDATE (the id never changes): new conversations of the widget, which lock it FOR KEY SHARE, need not wait.
+  if (!("savepoint" in sql)) return (sql as Sql).begin((tx) => updateWidget(tx, tenantId, id, patch));
+  const [c] = await sql<WidgetRow[]>`SELECT * FROM widgets WHERE tenant_id = ${tenantId} AND id = ${id} FOR NO KEY UPDATE`;
   if (!c) return null;
   const rows = await sql<WidgetRow[]>`
     UPDATE widgets SET

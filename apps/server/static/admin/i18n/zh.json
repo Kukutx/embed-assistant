@@ -95,6 +95,8 @@
 "Someone else saved this assistant meanwhile: reload to see their changes. If you save now, your version replaces theirs.": "在此期间有其他人保存了这个助手：请重新加载以查看对方的更改。如果现在保存，你的版本会替换对方的版本。",
 "Save anyway": "仍然保存",
 "Not saved. To see the other changes, close this window and open the assistant again.": "没有保存。要查看对方的更改，请关闭此窗口并重新打开该助手。",
+"Someone else saved this widget meanwhile: reload to see their changes. If you save now, your version replaces theirs.": "在此期间有其他人保存了这个聊天组件：请重新加载以查看对方的更改。如果现在保存，你的版本会替换对方的版本。",
+"Not saved. To see the other changes, close this window and open the widget again.": "没有保存。要查看对方的更改，请关闭此窗口并重新打开该聊天组件。",
 "Changed": "改动",
 "Changing tags applies to all stored documents immediately.": "修改标签会立即应用到所有已存的文档。",
 "Checked by a classifier on the fast model.": "由快速模型上的分类器检查。",

@@ -282,7 +282,8 @@ export function versionValue(saved, fields) {
 
 /**
  * Lines for a version that lacks texts of the main version, or is in a language the chat has no interface for (as the
- * readiness check: texts the server picks by the language visitors write in are used in any language).
+ * readiness check: texts the server picks by the language visitors write in are used in any language, and a version
+ * with only those is not offered as a language of the chat, so it lacks nothing on screen).
  */
 export function versionNotes(versions) {
   const notes = [];
@@ -292,7 +293,7 @@ export function versionNotes(versions) {
       if (v.onScreen()) notes.push(tx("{0}: the chat has no interface in this language, so these texts are kept but not shown.", name));
       continue;
     }
-    const missing = v.missing();
+    const missing = v.onScreen() ? v.missing() : 0;
     if (missing) notes.push(plural(missing, tx("{0}: {1} text is only in the main language.", name, fmtNumber(missing)), tx("{0}: {1} texts are only in the main language.", name, fmtNumber(missing))));
   }
   return notes;

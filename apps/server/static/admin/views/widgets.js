@@ -1,7 +1,7 @@
 import { allowed, isOwner } from "../lib/auth.js";
 import { contrast, currentBrand } from "../lib/brand.js";
 import { LANG, tx } from "../lib/i18n.js";
-import { address, api, busySubmit, confirmAction, copyButton, errorNotice, field, guardUnsaved, h, hashParam, headRow, lines, markField, MAX_TOKEN_BUDGET, modal, ownerNote, readOnly, safely, showError, THEMES } from "../lib/ui.js";
+import { address, api, busySubmit, confirmAction, copyButton, currentPage, errorNotice, field, guardUnsaved, h, hashParam, headRow, lines, markField, MAX_TOKEN_BUDGET, modal, opener, ownerNote, readOnly, safely, savedMeanwhile, showError, THEMES } from "../lib/ui.js";
 import { readinessBox, showReadinessIfOpen } from "../lib/readiness.js";
 import { route } from "../lib/nav.js";
 import { siteOrigin } from "../lib/addresses.js";
@@ -20,9 +20,16 @@ export async function widgets(main) {
     // The installation's languages, for the widget's language and the texts in other languages.
     installation(),
   ]);
-  const edit = (w) => widgetForm(w, assistantsList, () => route(), settings);
+  // The form opens with the widget, and the assistants it offers, as saved now: another administrator may have saved
+  // them since this page loaded (an assistant made and chosen since then shows, so a save keeps it). Not when the
+  // person has left this page meanwhile: the form belongs to the page it was asked on.
+  const edit = async (w) => {
+    const page = currentPage();
+    const [now, assistantsNow] = await Promise.all([w && api("GET", `/widgets/${w.id}`), api("GET", "/assistants")]);
+    if (currentPage() === page) widgetForm(now, assistantsNow, () => route(), settings);
+  };
   main.append(
-    canWrite ? h("div", { class: "row", style: "margin-bottom:12px" }, h("button", { class: "btn primary", disabled: !assistantsList.length, onclick: () => edit(null), text: tx("New widget") })) : "",
+    canWrite ? h("div", { class: "row", style: "margin-bottom:12px" }, h("button", { class: "btn primary", disabled: !assistantsList.length, onclick: opener(() => edit(null)), text: tx("New widget") })) : "",
     h(
       "div",
       { class: "card" },
@@ -53,7 +60,7 @@ export async function widgets(main) {
                     h("button", { class: "btn", type: "button", onclick: safely(() => showSnippet(w)), text: tx("Embed") }),
                     // In the widget's language, else the console's: the test page itself is in English.
                     h("a", { class: "btn", href: `/demo?widget=${encodeURIComponent(w.id)}&locale=${encodeURIComponent(w.defaultLocale ?? LANG)}`, target: "_blank", rel: "noopener", text: tx("Try") }),
-                    h("button", { class: "btn", type: "button", onclick: () => edit(w), text: canWrite ? tx("Edit") : tx("View") }),
+                    h("button", { class: "btn", type: "button", onclick: opener(() => edit(w)), text: canWrite ? tx("Edit") : tx("View") }),
                     canWrite
                       ? h("button", {
                           class: "btn danger",
@@ -92,7 +99,7 @@ export async function widgets(main) {
   const open = list.find((w) => w.id === hashParam("open"));
   const check = list.find((w) => w.id === hashParam("readiness"));
   if (open || check) history.replaceState(null, "", "#/widgets");
-  if (open) edit(open);
+  if (open) edit(open).catch(showError);
   else if (check) modal(tx("Readiness of {0}", check.name), readinessBox(check.id), { wide: true });
 }
 
@@ -262,8 +269,8 @@ function privacyAckEditor(initial) {
     ),
     /** The switch: the notice address is needed while it is on. */
     toggle: enabled,
-    /** False, with the row marked, when two rows have the same language (pt-BR and pt-PT are both pt): one text would be lost. */
-    check: () => {
+    /** The language field of a row whose language another row has (pt-BR and pt-PT are both pt), marked: one text would be lost. Else null. */
+    listedTwice: () => {
       const seen = new Set();
       for (const r of rows.children) {
         const [lang] = r.ackValue();
@@ -273,11 +280,11 @@ function privacyAckEditor(initial) {
           details.hidden = false;
           markField(r.ackCode, tx("{0} is listed twice: keep it once.", lang));
           r.ackCode.focus();
-          return false;
+          return r.ackCode;
         }
         seen.add(lang);
       }
-      return true;
+      return null;
     },
     /** Undefined while never set and left off, so widgets that do not use it stay as they were. */
     value: () => {
@@ -657,6 +664,8 @@ function widgetForm(w, assistantsList, done, settings = null) {
     attachments: h("input", { type: "checkbox", checked: w ? w.features.attachments : false }),
     helpCenter: h("input", { type: "checkbox", checked: w ? w.features.helpCenter : false }),
   };
+  // An assistant the list lacks (chosen since it was read): offered by its id, so a save keeps it, not the first one.
+  if (w && !assistantsList.some((a) => a.id === w.assistantId)) f.assistantId.append(h("option", { value: w.assistantId, text: w.assistantId }));
   f.assistantId.value = w?.assistantId ?? assistantsList[0]?.id;
   const look = widgetLook(f, t, assistantsList);
   // The sign-in page and message matter only when the assistant is for signed-in people.
@@ -697,6 +706,11 @@ function widgetForm(w, assistantsList, done, settings = null) {
     f.privacyAck.el,
     f.links.el,
   ]);
+  // The texts in other languages as the form opened them. Left so, a save does not send them: versions someone else
+  // saved meanwhile are kept (the API keeps what is not sent).
+  const openedTexts = w && JSON.stringify(versionTexts(texts.bar.versions()));
+  // The widget as this form started from it: a save over a newer one asks first (the API keeps the last save).
+  let baseUpdated = w?.updatedAt;
   const notes = saveNotes();
   const msg = h("div");
   const form = h(
@@ -705,7 +719,10 @@ function widgetForm(w, assistantsList, done, settings = null) {
       onsubmit: (e) => busySubmit(e, async () => {
         msg.replaceChildren();
         const origins = allowedSites(f.origins);
-        if (!origins || !f.privacyAck.check()) return;
+        if (!origins) return;
+        // A language listed twice is marked on the main texts' tab: shown, also when another language's tab is open.
+        const twice = f.privacyAck.listedTwice();
+        if (twice) return texts.bar.reveal(twice);
         const body = {
           name: f.name.value.trim(),
           assistantId: f.assistantId.value,
@@ -758,7 +775,16 @@ function widgetForm(w, assistantsList, done, settings = null) {
             helpCenter: f.helpCenter.checked,
           },
         };
+        if (JSON.stringify(body.texts) === openedTexts) delete body.texts;
         try {
+          if (w) {
+            const now = await savedMeanwhile(`/widgets/${w.id}`, (n) => n.updatedAt === baseUpdated, {
+              ask: tx("Someone else saved this widget meanwhile: reload to see their changes. If you save now, your version replaces theirs."),
+              notSaved: tx("Not saved. To see the other changes, close this window and open the widget again."),
+            }, msg);
+            if (!now) return;
+            baseUpdated = now.updatedAt;
+          }
           const r = await api(w ? "PATCH" : "POST", w ? `/widgets/${w.id}` : "/widgets", body);
           dlg.close();
           done();

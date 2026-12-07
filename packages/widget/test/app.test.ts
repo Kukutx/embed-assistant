@@ -850,6 +850,140 @@ describe("texts in more than one language (1.0.43)", () => {
     expect(b.$(".ea-ack-text")!.textContent).toBe("Ho letto l'informativa");
   });
 
+  it("the notice the server asked for again follows a language change, with the version and days the server asked for", async () => {
+    const IT_NOTICE = "https://www.comune.example.it/privacy";
+    const EN_NOTICE = "https://www.comune.example.it/en/privacy";
+    const ack = { version: "v1", url: IT_NOTICE, texts: { it: "Ho letto l'[informativa]" }, reaskDays: null };
+    const run = async (serverVersion: string) => {
+      window.localStorage.clear();
+      // Acknowledged 40 days ago; the server asks again after 30 days now (set after this page read the config).
+      window.localStorage.setItem("embed-assistant:wgt_1:privacyAck", `v1,${Date.now() - 40 * 86_400_000}`);
+      document.documentElement.lang = "en";
+      const told: string[] = [];
+      const route: Route = (path, method, body) => {
+        if (path.endsWith("/config")) return json({ ...config({ privacyUrl: IT_NOTICE }), ...VERSIONS, texts: { en: { ...VERSIONS.texts.en, privacyUrl: EN_NOTICE } }, privacyAck: ack });
+        if (path === "/v1/conversations/conv_1/privacy-ack") {
+          told.push((body as { version: string }).version);
+          if (told.length === 1 || told.at(-1) !== serverVersion) {
+            const markdown = `I have read the [privacy notice](${EN_NOTICE})`;
+            const details = { version: serverVersion, text: "I have read the privacy notice", markdown, links: [{ label: "privacy notice", url: EN_NOTICE }], url: EN_NOTICE, reaskDays: 30 };
+            return json({ error: { code: "privacy_ack_required", message: "ack", details } }, 428);
+          }
+          return json({ required: true, version: serverVersion, acknowledgedAt: OLD });
+        }
+        return undefined;
+      };
+      const w = mount(undefined, {}, route, { locale: undefined });
+      w.handle.open();
+      await until(() => w.$(".ea-suggestion"));
+      w.$<HTMLButtonElement>(".ea-suggestion")!.click();
+      // The server's notice, in the language of the session (English).
+      await until(() => w.$(".ea-ack-text")?.textContent === "I have read the privacy notice");
+      expect(w.$<HTMLAnchorElement>(".ea-ack-text a")!.href).toBe(EN_NOTICE);
+      menu(w).click();
+      radios(w)[0]!.click(); // Italiano
+      await until(() => placeholder(w) === IT.placeholder);
+      return { w, told };
+    };
+
+    // The same version as the config's: its Italian text and address, and the server's version and days.
+    const { w, told } = await run("v1");
+    expect(w.$(".ea-ack-text")!.textContent).toBe("Ho letto l'informativa");
+    expect(w.$<HTMLAnchorElement>(".ea-ack-text a")!.href).toBe(IT_NOTICE);
+    w.$<HTMLButtonElement>(".ea-ack-btn")!.click();
+    expect(window.localStorage.getItem("embed-assistant:wgt_1:privacyAck")).toMatch(/^v1,/);
+    // The question, back in the box, goes with the version the server asked for.
+    w.$<HTMLButtonElement>(".ea-send")!.click();
+    await until(() => told.length === 2);
+    expect(told).toEqual(["v1", "v1"]);
+    w.handle.destroy();
+
+    // A newer version than the config's: only the server's notice has its texts, so it stays.
+    const newer = await run("v2");
+    expect(newer.w.$(".ea-ack-text")!.textContent).toBe("I have read the privacy notice");
+    expect(newer.w.$<HTMLAnchorElement>(".ea-ack-text a")!.href).toBe(EN_NOTICE);
+    newer.w.$<HTMLButtonElement>(".ea-ack-btn")!.click();
+    expect(window.localStorage.getItem("embed-assistant:wgt_1:privacyAck")).toMatch(/^v2,/);
+  });
+
+  it("a notice the server asks for again while the visitor changes language shows in the language chosen", async () => {
+    const IT_NOTICE = "https://www.comune.example.it/privacy";
+    const EN_NOTICE = "https://www.comune.example.it/en/privacy";
+    /** The visitor switches to Italiano while the server is asked; its notice comes in English, of the config's version. */
+    const run = async (texts: Record<string, string>, itFile: boolean) => {
+      for (const m of mounted.splice(0)) m.destroy();
+      window.localStorage.clear();
+      window.localStorage.setItem("embed-assistant:wgt_1:privacyAck", `v1,${Date.now() - 40 * 86_400_000}`);
+      document.documentElement.lang = "en";
+      const ack = { version: "v1", url: IT_NOTICE, texts, reaskDays: null };
+      let refuse: (() => void) | undefined;
+      const route: Route = (path) => {
+        if (path === "/widget/i18n/it.json" && !itFile) return json({ error: { code: "not_found", message: "no" } }, 404);
+        if (path.endsWith("/config")) return json({ ...config({ privacyUrl: IT_NOTICE }), ...VERSIONS, texts: { en: { ...VERSIONS.texts.en, privacyUrl: EN_NOTICE } }, privacyAck: ack });
+        if (path === "/v1/conversations/conv_1/privacy-ack") {
+          const details = { version: "v1", text: "I have read the privacy notice", markdown: `I have read the [privacy notice](${EN_NOTICE})`, links: [{ label: "privacy notice", url: EN_NOTICE }], url: EN_NOTICE, reaskDays: 30 };
+          return new Promise<Response>((r) => (refuse = () => r(json({ error: { code: "privacy_ack_required", message: "ack", details } }, 428))));
+        }
+        return undefined;
+      };
+      const w = mount(undefined, {}, route, { locale: undefined });
+      w.handle.open();
+      await until(() => w.$(".ea-suggestion"));
+      w.$<HTMLButtonElement>(".ea-suggestion")!.click();
+      await until(() => refuse);
+      menu(w).click();
+      radios(w)[0]!.click(); // Italiano
+      await until(() => w.host.lang === "it");
+      expect(placeholder(w)).toBe(itFile ? IT.placeholder : STRINGS.en.placeholder);
+      refuse!();
+      await until(() => w.$<HTMLElement>(".ea-ack") && !w.$<HTMLElement>(".ea-ack")!.hidden);
+      return w;
+    };
+
+    // The widget's own Italian text.
+    const w = await run({ it: "Ho letto l'[informativa]" }, true);
+    expect(w.$(".ea-ack-text")!.textContent).toBe("Ho letto l'informativa");
+    expect(w.$<HTMLAnchorElement>(".ea-ack-text a")!.href).toBe(IT_NOTICE);
+    // Acknowledged: the version and days the server asked for.
+    w.$<HTMLButtonElement>(".ea-ack-btn")!.click();
+    expect(window.localStorage.getItem("embed-assistant:wgt_1:privacyAck")).toMatch(/^v1,/);
+    // No text of its own: the built-in one, in Italian now that the widget speaks it.
+    const builtIn = await run({}, true);
+    expect(builtIn.$(".ea-ack-text")!.textContent).toBe(STRINGS.it.privacyAckText.replace(/[[\]]/g, ""));
+    expect(builtIn.$<HTMLAnchorElement>(".ea-ack-text a")!.href).toBe(IT_NOTICE);
+    // Its own Italian text, also when the Italian interface could not be read.
+    const noFile = await run({ it: "Ho letto l'[informativa]" }, false);
+    expect(noFile.$(".ea-ack-text")!.textContent).toBe("Ho letto l'informativa");
+    expect(noFile.$<HTMLAnchorElement>(".ea-ack-text a")!.href).toBe(IT_NOTICE);
+  });
+
+  it("a notice the server asks for again keeps the server's wording where the widget cannot show the visitor's language", async () => {
+    const NOTICE = "https://www.comune.example.it/privacy";
+    // No text of the widget's own: the built-in one, which the widget cannot show in Italian without its file.
+    const ack = { version: "v1", url: NOTICE, texts: {}, reaskDays: null };
+    window.localStorage.setItem("embed-assistant:wgt_1:privacyAck", `v1,${Date.now() - 40 * 86_400_000}`);
+    const route: Route = (path) => {
+      if (path === "/widget/i18n/it.json") return json({ error: { code: "not_found", message: "no" } }, 404);
+      if (path.endsWith("/config")) return json({ ...config({ privacyUrl: NOTICE }), privacyAck: ack });
+      if (path === "/v1/conversations/conv_1/privacy-ack") {
+        // The session is Italian: the server's notice of the config's version, in Italian, asked again after 30 days.
+        const details = { version: "v1", text: "Ho letto l'informativa privacy", markdown: `Ho letto l'[informativa privacy](${NOTICE})`, links: [{ label: "informativa privacy", url: NOTICE }], url: NOTICE, reaskDays: 30 };
+        return json({ error: { code: "privacy_ack_required", message: "ack", details } }, 428);
+      }
+      return undefined;
+    };
+    const w = mount(undefined, {}, route, { locale: "it" });
+    w.handle.open();
+    await until(() => w.$(".ea-suggestion"));
+    expect(placeholder(w)).toBe(STRINGS.en.placeholder);
+    w.$<HTMLButtonElement>(".ea-suggestion")!.click();
+    await until(() => w.$<HTMLElement>(".ea-ack") && !w.$<HTMLElement>(".ea-ack")!.hidden);
+    expect(w.$(".ea-ack-text")!.textContent).toBe("Ho letto l'informativa privacy");
+    expect(w.$<HTMLAnchorElement>(".ea-ack-text a")!.href).toBe(NOTICE);
+    w.$<HTMLButtonElement>(".ea-ack-btn")!.click();
+    expect(window.localStorage.getItem("embed-assistant:wgt_1:privacyAck")).toMatch(/^v1,/);
+  });
+
   it("the sign-in screen in the version's words, else the main ones", async () => {
     document.documentElement.lang = "en";
     const signIn = { access: "signed-in", signInMessage: "Accedi al portale per usare l'assistente.", signInUrl: "https://www.comune.example.it/login" };
@@ -860,6 +994,114 @@ describe("texts in more than one language (1.0.43)", () => {
     expect(w.$(".ea-signin-text")!.textContent).toBe("Sign in to the portal to use the assistant.");
     expect(w.$<HTMLAnchorElement>(".ea-signin-btn")!.href).toBe("https://www.comune.example.it/login");
     expect(w.$(".ea-signin-btn")!.textContent).toBe(STRINGS.en.signIn);
+  });
+
+  it("the sign-in screen, the conversation list, the help center and an article are drawn again in the language chosen; the focus stays", async () => {
+    document.documentElement.lang = "en";
+    /** Chooses a language in the menu (0: Italiano, 1: English); the focus is back on the menu button, and stays there. */
+    const pick = async (w: ReturnType<typeof mount>, done: () => boolean, which = 0) => {
+      menu(w).click();
+      radios(w)[which]!.click();
+      await until(done);
+      expect(w.root.activeElement).toBe(menu(w));
+    };
+    // The sign-in screen: the message, the button and the sign-in page of the language chosen.
+    const signIn = { access: "signed-in", signInMessage: "Accedi al portale per usare l'assistente.", signInUrl: "https://www.comune.example.it/login" };
+    const en = { ...VERSIONS.texts.en, signInMessage: "Sign in to the portal to use the assistant.", signInUrl: "https://www.comune.example.it/en/login" };
+    const s = mount(undefined, {}, versions({ ...signIn, texts: { en } }), { locale: undefined });
+    s.handle.open();
+    await until(() => s.$(".ea-signin-text")?.textContent === en.signInMessage);
+    expect(s.$<HTMLAnchorElement>(".ea-signin-btn")!.href).toBe(en.signInUrl);
+    await pick(s, () => s.$(".ea-signin-text")!.textContent === signIn.signInMessage);
+    expect(s.$<HTMLAnchorElement>(".ea-signin-btn")!.href).toBe(signIn.signInUrl);
+    expect(s.$(".ea-signin-btn")!.textContent).toBe(IT.signIn);
+    s.handle.destroy();
+    // The choice is kept for the next page: each part starts in English again.
+    window.localStorage.clear();
+
+    // The conversation list.
+    const conversation = { id: "conv_9", title: "Orari", createdAt: OLD, updatedAt: OLD };
+    const list: Route = (path, method) => (path === "/v1/conversations" && method === "GET" ? json({ items: [conversation], nextCursor: null }) : versions()(path, method));
+    const h = mount(undefined, {}, list, { locale: undefined });
+    h.handle.open();
+    await until(() => h.$(".ea-suggestion"));
+    h.$$("[role=menuitem]")[1]!.click(); // History
+    const deleteLabel = () => h.$(".ea-history-item .ea-icon-btn")?.getAttribute("aria-label");
+    await until(() => deleteLabel() === STRINGS.en.deleteConversation);
+    await pick(h, () => deleteLabel() === IT.deleteConversation);
+    await tick();
+    expect(h.root.activeElement).toBe(menu(h));
+    expect(h.$(".ea-header h2")!.textContent).toBe(IT.history);
+    h.handle.destroy();
+    window.localStorage.clear();
+
+    // The help center: the Help tab, then an article.
+    const article = { id: "art_1", collectionId: "col_1", title: "Carta d'identità", content: "Si richiede allo sportello.", url: null, date: null };
+    const help: Route = (path, method) => {
+      if (path.endsWith("/config")) return json({ ...config(), ...VERSIONS, features: { feedback: true, sources: true, history: true, helpCenter: true } });
+      if (path === "/v1/help/collections") return json({ items: [{ id: "col_1", name: "Anagrafe", articleCount: 1 }] });
+      if (path === "/v1/help/articles") return json({ items: [{ ...article, snippet: "" }], nextCursor: null });
+      if (path === "/v1/help/articles/art_1") return json(article);
+      return versions()(path, method);
+    };
+    const c = mount(undefined, {}, help, { locale: undefined });
+    c.handle.open();
+    await until(() => c.$(".ea-ask"));
+    c.$$(".ea-tab")[2]!.click();
+    await until(() => c.$(".ea-help-row"));
+    expect(c.$<HTMLInputElement>(".ea-search-input")!.placeholder).toBe(STRINGS.en.searchHelp);
+    await pick(c, () => c.$<HTMLInputElement>(".ea-search-input")!.placeholder === IT.searchHelp);
+    await until(() => c.$(".ea-help-row"));
+    c.$<HTMLButtonElement>(".ea-help-row")!.click();
+    await until(() => c.$(".ea-article-ask"));
+    expect(c.$(".ea-article-ask span")!.textContent).toBe(IT.stillNeedHelp);
+    await pick(c, () => c.$(".ea-article-ask span")?.textContent === STRINGS.en.stillNeedHelp, 1);
+    expect(c.$(".ea-article h2")!.textContent).toBe(article.title);
+    await tick();
+    expect(c.root.activeElement).toBe(menu(c));
+  });
+
+  it("a conversation list asked for before a language change and answered after it neither brings back a conversation deleted meanwhile nor an error", async () => {
+    document.documentElement.lang = "en";
+    for (const late of ["the list as it was", "an error"]) {
+      const conversations = [
+        { id: "conv_8", title: "Tari", createdAt: OLD, updatedAt: OLD },
+        { id: "conv_9", title: "Orari", createdAt: OLD, updatedAt: OLD },
+      ];
+      let answer!: () => void;
+      let lists = 0;
+      const route: Route = (path, method) => {
+        if (path === "/v1/conversations" && method === "GET") {
+          const page = json({ items: [...conversations], nextCursor: null });
+          // The first list comes late, with what was there when it was asked for, or fails late.
+          if (++lists > 1) return page;
+          return new Promise<Response>((r) => (answer = () => r(late === "an error" ? json({ error: { code: "internal_error", message: "x" } }, 500) : page)));
+        }
+        if (path === "/v1/conversations/conv_9" && method === "DELETE") {
+          conversations.pop();
+          return json(undefined, 204);
+        }
+        return versions()(path, method);
+      };
+      const w = mount(undefined, {}, route, { locale: undefined });
+      w.handle.open();
+      await until(() => w.$(".ea-suggestion"));
+      w.$$("[role=menuitem]")[1]!.click(); // History
+      await until(() => lists === 1);
+      // Italiano: the list is asked for again, comes first, and a conversation is deleted from it.
+      menu(w).click();
+      radios(w)[0]!.click();
+      const titles = () => w.$$(".ea-history-open span").map((e) => e.textContent);
+      await until(() => titles().length === 2);
+      w.$$(".ea-history-item .ea-icon-btn")[1]!.click();
+      await until(() => titles().length === 1);
+      answer();
+      await tick();
+      expect(titles(), late).toEqual(["Tari"]);
+      expect(w.$(".ea-banner"), late).toBeNull();
+      w.handle.destroy();
+      window.localStorage.clear();
+    }
   });
 });
 

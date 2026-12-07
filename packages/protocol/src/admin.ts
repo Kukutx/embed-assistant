@@ -250,14 +250,16 @@ export const Assistant = z.object({
   /** Playbooks (step-by-step procedures) the assistant follows when a request matches one. */
   playbookIds: z.array(Id),
   style: AnswerStyle,
-  /** The visitor texts in other languages, by language code (1.0.43); `{}` when there are none. */
-  texts: z.record(z.string(), AssistantTextVersion),
+  /** The visitor texts in other languages, by language code (1.0.43); `{}` when there are none. Absent before 1.0.43 (= `{}`). */
+  texts: z.record(z.string(), AssistantTextVersion).default({}),
   /**
    * The language the main texts are written in (1.0.43). null: the language of the widget showing them, as before;
-   * an assistant serving widgets in several languages names it, so each widget shows the right version.
+   * an assistant serving widgets in several languages names it, so each widget shows the right version. Absent before
+   * 1.0.43 (= null).
    */
-  mainLanguage: LanguageCode.nullable(),
-  suggestionSources: SuggestionSources,
+  mainLanguage: LanguageCode.nullable().default(null),
+  /** Absent before 1.0.43 (= no feed, no verified answers). */
+  suggestionSources: SuggestionSources.default({ feedSourceId: null, verifiedAnswers: false }),
   /**
    * The template it was created from (GET /v1/admin/assistant-templates), or null. The readiness check
    * reads the template's safeguards and audience tags from it. Absent before 1.0.43.
@@ -745,8 +747,8 @@ export const Widget = z.object({
   signInUrl: z.string().nullable(),
   /** Text of that message; null = the widget's own, in the visitor's language. */
   signInMessage: z.string().nullable(),
-  /** The visitor texts in other languages, by language code (1.0.43); `{}` when there are none. */
-  texts: z.record(z.string(), WidgetTextVersion),
+  /** The visitor texts in other languages, by language code (1.0.43); `{}` when there are none. Absent before 1.0.43 (= `{}`). */
+  texts: z.record(z.string(), WidgetTextVersion).default({}),
   /** Saved under another SECRET_KEY, so it cannot be read: rotate it. Left out before 1.0.43. */
   identitySecretUnreadable: z.boolean().optional(),
   createdAt: Timestamp,

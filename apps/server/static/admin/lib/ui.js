@@ -554,6 +554,18 @@ export function confirmAction(message, actionLabel, { danger = true } = {}) {
 }
 
 /**
+ * Before a form saves over an item someone else may have saved since the form opened: reads it again (`path`) and,
+ * unless `same(item)`, asks first (texts.ask, **Save anyway**). Resolves the item read, the form's new starting
+ * point, or null when the person does not save: then `msg` says how to see the other changes (texts.notSaved).
+ */
+export async function savedMeanwhile(path, same, texts, msg) {
+  const now = await api("GET", path);
+  if (same(now) || (await confirmAction(texts.ask, tx("Save anyway")))) return now;
+  msg.replaceChildren(notice(texts.notSaved, true));
+  return null;
+}
+
+/**
  * Shows an error that has no form to appear in (a failed row action, a failed download): a text, or the error itself.
  * Returns its dialog.
  */
@@ -601,6 +613,28 @@ export const safely = (handler) => async (event) => {
   } catch (err) {
     showError(err);
   }
+};
+
+/**
+ * The same for a button that opens a dialog after a request: one at a time and a failure shown, but the button stays
+ * enabled, so it keeps the focus and the dialog gives it back when it closes.
+ */
+export const opener = (handler) => {
+  let running = false;
+  return async (event) => {
+    if (running) return;
+    running = true;
+    const button = event?.currentTarget instanceof HTMLButtonElement ? event.currentTarget : null;
+    button?.setAttribute("aria-busy", "true");
+    try {
+      await handler(event);
+    } catch (err) {
+      showError(err);
+    } finally {
+      running = false;
+      button?.removeAttribute("aria-busy");
+    }
+  };
 };
 
 // ------------------------------------------------------------------ form fields

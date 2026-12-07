@@ -95,6 +95,8 @@
 "Someone else saved this assistant meanwhile: reload to see their changes. If you save now, your version replaces theirs.": "Nel frattempo qualcun altro ha salvato questo assistente: ricaricalo per vedere le sue modifiche. Se salvi ora, la tua versione sostituisce la sua.",
 "Save anyway": "Salva comunque",
 "Not saved. To see the other changes, close this window and open the assistant again.": "Non salvato. Per vedere le altre modifiche, chiudi questa finestra e apri di nuovo l'assistente.",
+"Someone else saved this widget meanwhile: reload to see their changes. If you save now, your version replaces theirs.": "Nel frattempo qualcun altro ha salvato questo widget: ricaricalo per vedere le sue modifiche. Se salvi ora, la tua versione sostituisce la sua.",
+"Not saved. To see the other changes, close this window and open the widget again.": "Non salvato. Per vedere le altre modifiche, chiudi questa finestra e apri di nuovo il widget.",
 "Changed": "Campi modificati",
 "Changing tags applies to all stored documents immediately.": "La modifica dei tag si applica subito a tutti i documenti salvati.",
 "Checked by a classifier on the fast model.": "Verificati da un classificatore basato sul modello veloce.",

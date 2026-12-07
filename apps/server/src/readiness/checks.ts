@@ -306,7 +306,8 @@ const otherLanguages = (versions: Versions, main: string) => Object.keys(version
 /**
  * A line for each version but the main texts' that visitors would miss: in a language the chat has no interface
  * for it is kept but not shown (texts the server picks are used in any language), otherwise the main texts it has
- * none of are read in the main language.
+ * none of are read in the main language. A version with only texts the server picks is not offered as a language
+ * of the chat, so it lacks nothing on screen.
  */
 function versionLines(versions: Versions, main: string, interfaces: readonly string[]): LanguageLine[] {
   const lines: LanguageLine[] = [];
@@ -314,7 +315,7 @@ function versionLines(versions: Versions, main: string, interfaces: readonly str
     const v = versions[language]!;
     if (!interfaces.includes(language)) {
       if (v.onScreen) lines.push({ reason: "no_interface", language });
-    } else if (v.missing.length) lines.push({ reason: "missing", language, texts: v.missing });
+    } else if (v.onScreen && v.missing.length) lines.push({ reason: "missing", language, texts: v.missing });
   }
   return lines;
 }

@@ -18,7 +18,7 @@ import { readSeedOptions } from "../src/cli/seedSetup.js";
 import { loadConfig } from "../src/config.js";
 import { createSql, type Sql } from "../src/db/pool.js";
 import { migrate } from "../src/db/migrate.js";
-import { createTenant, insertAdminKey, type AssistantRow } from "../src/db/store.js";
+import { createConversation, createTenant, insertAdminKey, updateWidget, type AssistantRow } from "../src/db/store.js";
 import { createApp } from "../src/http/app.js";
 import type { Services } from "../src/http/env.js";
 import { LANGUAGE_FILES } from "../src/i18n/languages/index.js";
@@ -307,8 +307,12 @@ describe.skipIf(!DB)("texts per language in the admin API and the public config 
 
   afterAll(async () => {
     if (!sql) return;
-    await s.executor.shutdown(1000);
-    await sql.end({ timeout: 5 });
+    // Closed also when the set-up failed before the services were made.
+    try {
+      await s?.executor.shutdown(1000);
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
   });
 
   it("keeps, replaces and drops versions on POST and PATCH, assistants and widgets alike", async () => {
@@ -383,6 +387,83 @@ describe.skipIf(!DB)("texts per language in the admin API and the public config 
     expect((await admin("GET", `/assistants/${a.id}`)).texts).toEqual({});
     // Sent: replaced.
     expect((await admin("PATCH", `/assistants/${a.id}`, { texts: { fr: { greeting: "Bonjour" } } })).texts).toEqual({ fr: { greeting: "Bonjour" } });
+  });
+
+  it("keeps a widget's texts saved while another save of it waits, which sends none (two saves at once)", async () => {
+    const a = await admin("POST", "/assistants", { name: "Overlap" }, 201);
+    const w = await widget(a.id, { texts: { en: { subtitle: "Help" } } });
+    const [{ tenant_id: tenantId }] = await sql<{ tenant_id: string }[]>`SELECT tenant_id FROM widgets WHERE id = ${w.id}`;
+    // The first save changes the texts and holds its transaction open until the second one waits for the widget.
+    let release!: () => void;
+    const released = new Promise<void>((r) => (release = r));
+    let saved!: () => void;
+    const saving = new Promise<void>((r) => (saved = r));
+    const first = sql.begin(async (tx) => {
+      await updateWidget(tx, tenantId, w.id, { texts: { en: { subtitle: "Help desk" } } });
+      saved();
+      await released;
+    });
+    let second!: Promise<{ name: string; texts: unknown }>;
+    try {
+      await Promise.race([saving, first]);
+      // The second, from another tab or client, renames it and sends no texts.
+      second = admin("PATCH", `/widgets/${w.id}`, { name: "Renamed" });
+      for (let i = 0; ; i++) {
+        const [r] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+        if (r!.n >= 1) break;
+        if (i > 300) throw new Error("the second save does not wait for the widget");
+        await new Promise((ok) => setTimeout(ok, 10));
+      }
+    } finally {
+      // Also when the wait failed: the first save ends, and both are over before the test is.
+      release();
+      await Promise.allSettled([first, second]);
+    }
+    await first;
+    expect(await second).toMatchObject({ name: "Renamed", texts: { en: { subtitle: "Help desk" } } });
+    expect((await admin("GET", `/widgets/${w.id}`)).texts).toEqual({ en: { subtitle: "Help desk" } });
+  });
+
+  it("keeps the texts of a save sent together with renames of the same widget, in any order", async () => {
+    const a = await admin("POST", "/assistants", { name: "Burst" }, 201);
+    const w = await widget(a.id, { texts: { en: { subtitle: "Help" } } });
+    for (let round = 0; round < 10; round++) {
+      const texts = { en: { subtitle: `Help ${round}` } };
+      // Seven saves at once, one of them with texts, at another place each round; the others rename it and send none.
+      const saves = Array.from({ length: 7 }, (_, i) =>
+        admin("PATCH", `/widgets/${w.id}`, i === round % 7 ? { texts } : { name: `Site ${round}.${i}` }),
+      );
+      await Promise.all(saves);
+      expect((await admin("GET", `/widgets/${w.id}`)).texts, `round ${round}`).toEqual(texts);
+    }
+  });
+
+  it("lets a new conversation of a widget start while a save of the widget waits to end", async () => {
+    const a = await admin("POST", "/assistants", { name: "Busy" }, 201);
+    const w = await widget(a.id);
+    const [{ tenant_id: tenantId }] = await sql<{ tenant_id: string }[]>`SELECT tenant_id FROM widgets WHERE id = ${w.id}`;
+    let release!: () => void;
+    const released = new Promise<void>((r) => (release = r));
+    let saved!: () => void;
+    const saving = new Promise<void>((r) => (saved = r));
+    const save = sql.begin(async (tx) => {
+      await updateWidget(tx, tenantId, w.id, { name: "Saving" });
+      saved();
+      await released;
+    });
+    let started: Promise<unknown> | undefined;
+    try {
+      await Promise.race([saving, save]);
+      // A visitor's first question meanwhile: the conversation refers to the widget, which the save holds.
+      started = createConversation(sql, { tenantId, widgetId: w.id, assistantId: a.id, subjectId: "visitor-busy", subjectKind: "anonymous" }, null);
+      const waited = await Promise.race([started.then(() => false), new Promise<boolean>((ok) => setTimeout(() => ok(true), 2000))]);
+      expect(waited, "the new conversation waits for the save to end").toBe(false);
+    } finally {
+      // Also when it waited: the save ends, and both are over before the test is.
+      release();
+      await Promise.allSettled([save, started]);
+    }
+    await save;
   });
 
   it("saves a regional widget language as its language, and reads an old one the same way", async () => {

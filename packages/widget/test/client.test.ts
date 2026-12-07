@@ -611,6 +611,39 @@ describe("client language", () => {
     await c.createConversation();
     expect(started).toEqual(["it", "fr"]);
   });
+
+  it("a session asked for in the previous language and answered after a change is dropped, not kept for the new one", async () => {
+    const started: string[] = [];
+    const auth: string[] = [];
+    let answerFirst = () => {};
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const path = new URL(url).pathname;
+        if (path === "/v1/sessions") {
+          const { locale } = JSON.parse(String(init!.body)) as { locale: string };
+          started.push(locale);
+          // The first answer comes only after the visitor chose another language.
+          if (started.length === 1) await new Promise<void>((r) => (answerFirst = r));
+          return new Response(JSON.stringify({ token: `tok-${locale}`, expiresAt: new Date(Date.now() + 3600_000).toISOString(), subject: { id: "a", kind: "anonymous", name: null } }), { status: 201 });
+        }
+        auth.push(new Headers(init?.headers).get("authorization") ?? "");
+        return new Response(JSON.stringify({ id: "conv_1", title: null, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z" }), { status: 201 });
+      }),
+    );
+    const c = new Client("https://a.example", "wgt_1", "en");
+    const created = c.createConversation();
+    await vi.waitFor(() => expect(started).toEqual(["en"]));
+    c.setLocale("it");
+    answerFirst();
+    await created;
+    expect(started).toEqual(["en", "it"]);
+    expect(auth).toEqual(["Bearer tok-it"]);
+    expect(JSON.parse(localStorage.getItem(KEY("session"))!)).toMatchObject({ token: "tok-it", locale: "it" });
+    // The next request reuses the Italian one.
+    await c.createConversation();
+    expect([started.length, auth.at(-1)]).toEqual([2, "Bearer tok-it"]);
+  });
 });
 
 describe("client connection", () => {

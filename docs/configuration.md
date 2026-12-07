@@ -19,7 +19,7 @@ At start (and in the CLI tools) the server checks settings that parse but cannot
 | `DATABASE_URL` | `postgres://postgres:postgres@localhost:5432/embed_assistant` | Postgres 15+ with the `vector` extension available; starts with `postgres://` or `postgresql://`. |
 | `DATABASE_POOL_MAX` | `10` | Connections per instance. Each instance also keeps one for live events and opens one while a maintenance task runs; see [scaling](operations.md#scaling). |
 | `PUBLIC_BASE_URL` | `http://localhost:8787` | Used in embed snippets and the OpenAPI document. |
-| `DEFAULT_LANGUAGE` | `en` | The installation's language for visitors: one of `en`, `it`, `zh`, `es`, `fr`, `de`, `ja`, `pt` (the languages both the widget and the server have texts for). It is the last fallback of every visitor text instead of English (the server's own texts, the widget's interface when nothing else names a language, the privacy acknowledgement), the language of `seed`'s texts and demo widget, what a new widget and a new assistant start with in the console (the API's defaults stay as they were: no language), and the console's own language when neither a saved choice nor the browser gives one it has (en, it, zh). Nothing is stored per tenant. A wrong value stops the start with one line naming the accepted values. |
+| `DEFAULT_LANGUAGE` | `en` | The installation's language for visitors: one of `en`, `it`, `zh`, `es`, `fr`, `de`, `ja`, `pt` (the languages both the widget and the server have texts for). It is the last fallback of every visitor text instead of English (the server's own texts, the widget's interface when nothing else names a language, the privacy acknowledgement), the language of `seed`'s texts (its assistant's `mainLanguage`) and demo widget, what a new widget and a new assistant start with in the console (the API's defaults stay as they were: no language), and the console's own language when neither a saved choice nor the browser gives one it has (en, it, zh). Nothing is stored per tenant. A wrong value stops the start with one line naming the accepted values. |
 | `HOST` / `PORT` | `0.0.0.0` / `8787` | Where the server listens. Docker Compose sets both inside the container (`0.0.0.0`, `8787`); `PORT` still sets the host side there when `PUBLISH_PORT` is not set. |
 | `PUBLISH_PORT` | `PORT`, else `8787` | Docker Compose only: where the server is reachable on this machine, e.g. `127.0.0.1:8787` for this computer only. Not read by the server, so a source run with the same `.env` is not affected. |
 | `LOG_LEVEL` | `info` | JSON logs on stdout. `debug` (or `trace`) also prints the stack of a database error at start ([startup check](#startup-check)). |
@@ -193,7 +193,7 @@ A used-up budget, a budget that at today's pace runs out before midnight UTC, an
 |---|---|---|
 | `RUN_WORKER` | `true` | Run background jobs (crawling, webhook delivery, evaluations) in this process. Safe on every instance; with several you can dedicate some to it. |
 | `RUN_REAPER_STALE_MS` / `RUN_REAPER_INTERVAL_MS` | `12000` / `5000` | An answer whose process stopped sending its heartbeat for `RUN_REAPER_STALE_MS` (the process crashed or was killed) is ended as failed, so the visitor is not left waiting; every instance checks every `RUN_REAPER_INTERVAL_MS`. `RUN_REAPER_STALE_MS` must be at least `6000` (three heartbeats). |
-| `SERVE_WIDGET` / `WIDGET_DIST_DIR` | `true` | Serve `/widget/*`. Disable when you host the files on a CDN. |
+| `SERVE_WIDGET` / `WIDGET_DIST_DIR` | `true` | Serve `/widget/*`. Disable when you host the files on a CDN: copy the whole folder, `i18n/` included, and have the CDN send `Access-Control-Allow-Origin` for them ([theming](theming.md#languages)). |
 | `SERVE_CONSOLE` | `true` | Serve `/admin/` and `/demo`. |
 | `METRICS_TOKEN` | | Require a bearer token for `/metrics`. Without it `/metrics` is public (a warning is logged at start in production): set it, or block the path at the proxy. |
 | `SHUTDOWN_GRACE_MS` | `25000` | On SIGTERM, answers in progress get this long to finish; then they stop with `run.failed` `executor_lost` ("the answer was interrupted", in the visitor's language). Keep it about 10 seconds below the orchestrator's limit, see [operations](operations.md#stopping-and-restarting). |
@@ -275,10 +275,11 @@ node dist/cli/rotateSecrets.js [--dry-run]   # re-encrypt stored secrets with SE
 ```
 
 `seed` (first run) creates a tenant, an admin key, a demo knowledge source, an
-assistant and a demo widget. The assistant's texts and the demo widget's
-language are those of `--lang` (`en`, `it`, `zh`, `es`, `fr`, `de`, `ja`, `pt`),
-else `DEFAULT_LANGUAGE` (not `LANG`, which the operating system sets); each
-text can be replaced, as an option or an environment variable (the option wins).
+assistant and a demo widget. The assistant's texts, the language they are in
+(`mainLanguage`) and the demo widget's language are those of `--lang` (`en`,
+`it`, `zh`, `es`, `fr`, `de`, `ja`, `pt`), else `DEFAULT_LANGUAGE` (not `LANG`,
+which the operating system sets); each text can be replaced, as an option or an
+environment variable (the option wins).
 The demo knowledge stays English: it documents the product.
 
 | Option | Variable | Default |

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   ackParts,
+  Assistant,
   AssistantInput,
   AssistantPatch,
   AssistantPreviewInput,
@@ -19,6 +20,7 @@ import {
   ReadinessQuery,
   ReadinessWithdrawInput,
   RunEvent,
+  Widget,
   WidgetInput,
   WidgetPatch,
   isStorableText,
@@ -397,6 +399,16 @@ describe("texts per language (1.0.43)", () => {
     expect(WidgetInput.parse({ assistantId: "ast_1", name: "W", defaultLocale: "pt-BR" }).defaultLocale).toBe("pt");
     expect(WidgetPatch.parse({ defaultLocale: "zh_Hans_CN" }).defaultLocale).toBe("zh");
     expect(WidgetPatch.parse({ defaultLocale: null }).defaultLocale).toBeNull();
+  });
+
+  it("reads an assistant and a widget from an older server, which sends no texts and no main language", () => {
+    expect(Assistant.shape.texts.parse(undefined)).toEqual({});
+    expect(Assistant.shape.mainLanguage.parse(undefined)).toBeNull();
+    expect(Assistant.shape.suggestionSources.parse(undefined)).toEqual({ feedSourceId: null, verifiedAnswers: false });
+    expect(Widget.shape.texts.parse(undefined)).toEqual({});
+    // Sent, they are read as before.
+    expect(Assistant.shape.mainLanguage.parse("it")).toBe("it");
+    expect(Widget.shape.texts.parse({ en: { subtitle: "Help" } })).toEqual({ en: { subtitle: "Help" } });
   });
 
   it("reads a public config without the new fields (an older server)", () => {

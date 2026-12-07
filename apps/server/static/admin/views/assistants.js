@@ -1,6 +1,6 @@
 import { allowed, isOwner } from "../lib/auth.js";
 import { LANG, plural, tx } from "../lib/i18n.js";
-import { api, busy, busySubmit, confirmAction, currentPage, errorNotice, errorText, field, fmtDate, fmtDuration, fmtNumber, guardUnsaved, h, hashParam, headRow, lines, markField, modal, notice, ownerNote, safely, showError } from "../lib/ui.js";
+import { api, busy, busySubmit, confirmAction, currentPage, errorNotice, errorText, field, fmtDate, fmtDuration, fmtNumber, guardUnsaved, h, hashParam, headRow, lines, markField, modal, notice, opener, ownerNote, safely, savedMeanwhile, showError } from "../lib/ui.js";
 import { showReadinessIfOpen } from "../lib/readiness.js";
 import { route } from "../lib/nav.js";
 import { GUARDRAIL_LABELS } from "./insights.js";
@@ -23,20 +23,28 @@ import {
 } from "../lib/languages.js";
 import { showsAssistantTexts } from "../lib/versionRules.js";
 
+/**
+ * What an assistant's form offers: sources, model aliases, actions, MCP servers and playbooks; and the widgets, whose
+ * languages say what to check before saving texts in other languages.
+ */
+const formLists = () =>
+  Promise.all([api("GET", "/sources"), api("GET", "/models"), api("GET", "/actions"), api("GET", "/mcp-servers"), api("GET", "/playbooks").then((r) => r.items), api("GET", "/widgets")]);
+
 export async function assistants(main) {
-  const [list, sources, models, actionList, mcpList, playbookList, widgetList] = await Promise.all([
+  const [list, [sources, , actionList, mcpList, playbookList]] = await Promise.all([
     api("GET", "/assistants"),
-    api("GET", "/sources"),
-    api("GET", "/models"),
-    api("GET", "/actions"),
-    api("GET", "/mcp-servers"),
-    api("GET", "/playbooks").then((r) => r.items),
-    // The widgets' languages, for what to check before saving texts in other languages.
-    api("GET", "/widgets"),
+    formLists(),
     // The installation's languages, and a new assistant's texts in its language.
     installation(),
   ]);
-  const edit = (a) => assistantForm(a, sources, models, actionList, mcpList, () => route(), playbookList, widgetList);
+  // The form opens with the assistant, and what it offers, as saved now: another administrator may have saved them
+  // since this page loaded (a source attached since then shows, so a save keeps it). Not when the person has left this
+  // page meanwhile: the form belongs to the page it was asked on.
+  const edit = async (a) => {
+    const page = currentPage();
+    const [now, [s, m, acts, mcps, books, widgetList]] = await Promise.all([a && api("GET", `/assistants/${a.id}`), formLists()]);
+    if (currentPage() === page) assistantForm(now, s, m, acts, mcps, () => route(), books, widgetList);
+  };
   // Read-only roles see the settings but get no buttons that would be refused.
   const canWrite = allowed("config:write");
   // Deleting an assistant deletes its conversations: only an Owner may.
@@ -46,7 +54,7 @@ export async function assistants(main) {
       ? h(
           "div",
           { class: "row", style: "margin-bottom:12px" },
-          h("button", { class: "btn primary", type: "button", onclick: () => edit(null), text: tx("New assistant") }),
+          h("button", { class: "btn primary", type: "button", onclick: opener(() => edit(null)), text: tx("New assistant") }),
           h("button", { class: "btn", type: "button", onclick: safely(quickStart), text: tx("Quick setup") }),
         )
       : "",
@@ -73,7 +81,7 @@ export async function assistants(main) {
                   h(
                     "td",
                     { class: "row" },
-                    h("button", { class: "btn", type: "button", onclick: () => edit(a), text: canWrite ? tx("Edit") : tx("View") }),
+                    h("button", { class: "btn", type: "button", onclick: opener(() => edit(a)), text: canWrite ? tx("Edit") : tx("View") }),
                     h("button", { class: "btn", type: "button", onclick: () => versionHistory(a, { sources, actionList, mcpList, playbookList }), text: tx("History") }),
                     canDelete
                       ? h("button", {
@@ -106,7 +114,7 @@ export async function assistants(main) {
   const open = list.find((a) => a.id === hashParam("open"));
   if (open) {
     history.replaceState(null, "", "#/assistants");
-    edit(open);
+    edit(open).catch(showError);
   }
 }
 
@@ -178,7 +186,7 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
   if (templatePick) {
     // "Blank assistant" puts back what the form started with.
     const blank = {
-      name: f.name.value, instructions: f.instructions.value, greeting: f.greeting.value, suggestions: f.suggestions.value,
+      name: f.name.value, mainLanguage: f.mainLanguage.value, instructions: f.instructions.value, greeting: f.greeting.value, suggestions: f.suggestions.value,
       placeholder: f.placeholder.value, disclaimer: f.disclaimer.value, handoffEnabled: f.handoffEnabled.checked,
       handoffMessage: f.handoffMessage.value, handoffAgentName: f.handoffAgentName.value, tone: f.tone.value, length: f.length.value, blockedTopics: f.blockedTopics.value,
       refusalMessage: f.refusalMessage.value, redactPii: f.redactPii.checked, promptInjection: f.promptInjection.checked, moderation: f.moderation.checked,
@@ -199,7 +207,8 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
           const id = templatePick.value;
           const t = list.find((x) => x.id === id);
           if (!t) {
-            for (const k of ["instructions", "greeting", "suggestions", "placeholder", "disclaimer", "handoffMessage", "handoffAgentName", "tone", "length", "blockedTopics", "refusalMessage"]) f[k].value = blank[k];
+            // The texts the form started with, and the language they are in (a template may have changed it).
+            for (const k of ["mainLanguage", "instructions", "greeting", "suggestions", "placeholder", "disclaimer", "handoffMessage", "handoffAgentName", "tone", "length", "blockedTopics", "refusalMessage"]) f[k].value = blank[k];
             for (const k of ["handoffEnabled", "redactPii", "promptInjection", "moderation"]) f[k].checked = blank[k];
             if (names.has(f.name.value)) f.name.value = blank.name;
             templateHint.textContent = blank.hint;
@@ -256,6 +265,15 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
     const c = h("input", { type: "checkbox", value: s.id, checked: a?.sourceIds.includes(s.id) });
     return h("label", { class: "check" }, c, `${s.name} `, h("span", { class: "badge", text: s.access.join(", ") }));
   });
+  /** The ids ticked, and the assigned ones the form has no box for (attached since its lists were read): kept. */
+  const picked = (checks, assigned = []) => {
+    const boxes = checks.map((l) => l.querySelector("input"));
+    const shown = new Set(boxes.map((c) => c.value));
+    return [...boxes.filter((c) => c.checked).map((c) => c.value), ...assigned.filter((id) => !shown.has(id))];
+  };
+  // The same for its feed: one chosen since the lists were read has no option, so the form shows None and keeps it.
+  const shownFeed = a?.suggestionSources?.feedSourceId ?? null;
+  const unlistedFeed = shownFeed && ![...f.feedSource.options].some((o) => o.value === shownFeed) ? shownFeed : null;
   const msg = h("div");
   // A text left as the form showed it goes back as stored (a built-in or template text is stored in English,
   // and each visitor reads it in their own language); the built-in text typed in the console's language counts as built-in.
@@ -377,6 +395,12 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
   const notes = saveNotes();
   // The version this form started from: a save over a newer one asks first (the API keeps the last save).
   let baseVersion = a?.version;
+  /** The handoff message's versions, as the API takes them (handoff.messages). */
+  const versionMessages = () => Object.fromEntries([...bar.versions()].map(([code, v]) => [code, v.message()]).filter(([, text]) => text));
+  // The texts in other languages as the form opened them. Left so, a save does not send them: versions someone else
+  // saved meanwhile are kept (the API keeps what is not sent).
+  const openedTexts = a && JSON.stringify(versionTexts(bar.versions()));
+  const openedMessages = a && JSON.stringify(versionMessages());
   // The configuration in the form, as the API takes it (saved on submit, tried in the preview).
   const collect = () => ({
     name: f.name.value.trim(),
@@ -388,18 +412,18 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
     suggestions: lines(f.suggestions.value),
     placeholder: f.placeholder.value.trim() || null,
     disclaimer: f.disclaimer.value.trim() || null,
-    sourceIds: sourceChecks.map((l) => l.querySelector("input")).filter((c) => c.checked).map((c) => c.value),
-    suggestionSources: { feedSourceId: f.feedSource.value || null, verifiedAnswers: f.verifiedAnswersSuggested.checked },
+    sourceIds: picked(sourceChecks, a?.sourceIds),
+    suggestionSources: { feedSourceId: f.feedSource.value || unlistedFeed, verifiedAnswers: f.verifiedAnswersSuggested.checked },
     groundedOnly: f.groundedOnly.checked,
-    mcpServerIds: mcpChecks.map((l) => l.querySelector("input")).filter((c) => c.checked).map((c) => c.value),
-    actionIds: actionChecks.map((l) => l.querySelector("input")).filter((c) => c.checked).map((c) => c.value),
+    mcpServerIds: picked(mcpChecks, a?.mcpServerIds),
+    actionIds: picked(actionChecks, a?.actionIds),
     followUps: f.followUps.checked,
     queryRewrite: f.queryRewrite.checked,
     agenticSearch: f.agenticSearch.checked,
     clientTools: f.clientTools.checked,
     redactPii: f.redactPii.checked,
     memory: f.memory.checked,
-    playbookIds: playbookChecks.map((l) => l.querySelector("input")).filter((c) => c.checked).map((c) => c.value),
+    playbookIds: picked(playbookChecks, a?.playbookIds),
     style: { tone: f.tone.value, length: f.length.value, timeZone: f.timeZone.value.trim() || null, quotesMinRelevance: f.quotesMinRelevance.value === "" ? null : Number(f.quotesMinRelevance.value) },
     handoff: {
       enabled: f.handoffEnabled.checked,
@@ -407,7 +431,7 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
       url: f.handoffUrl.value.trim() || null,
       label: f.handoffLabel.value.trim() || null,
       agentName: f.handoffAgentName.value.trim() || null,
-      messages: Object.fromEntries([...bar.versions()].map(([code, v]) => [code, v.message()]).filter(([, text]) => text)),
+      messages: versionMessages(),
     },
     guardrails: {
       blockedTerms: lines(f.blockedTerms.value),
@@ -431,14 +455,16 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
             // The template it starts from: the readiness check compares its safeguards with the template's.
             ...(templatePick?.value ? { templateId: templatePick.value } : {}),
           };
+          if (JSON.stringify(body.texts) === openedTexts) delete body.texts;
+          if (JSON.stringify(body.handoff.messages) === openedMessages) delete body.handoff.messages;
           try {
             if (a) {
-              const now = await api("GET", `/assistants/${a.id}`);
-              if (now.version !== baseVersion) {
-                const ok = await confirmAction(tx("Someone else saved this assistant meanwhile: reload to see their changes. If you save now, your version replaces theirs."), tx("Save anyway"));
-                if (!ok) return msg.replaceChildren(notice(tx("Not saved. To see the other changes, close this window and open the assistant again."), true));
-                baseVersion = now.version;
-              }
+              const now = await savedMeanwhile(`/assistants/${a.id}`, (n) => n.version === baseVersion, {
+                ask: tx("Someone else saved this assistant meanwhile: reload to see their changes. If you save now, your version replaces theirs."),
+                notSaved: tx("Not saved. To see the other changes, close this window and open the assistant again."),
+              }, msg);
+              if (!now) return;
+              baseVersion = now.version;
             }
             const out = await api(a ? "PATCH" : "POST", a ? `/assistants/${a.id}` : "/assistants", body);
             saved?.();

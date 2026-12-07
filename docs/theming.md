@@ -200,8 +200,10 @@ interface in the first language of the order in [configuration](configuration.md
   saved texts.
 
 The host element's `lang` follows the language in use. Hosting the widget files yourself (a CDN): copy the whole
-`dist/` folder, `i18n/` included, and allow their origin in the page's `connect-src` as well as `script-src`
-([security](security.md#what-a-pages-csp-must-allow)).
+`dist/` folder, `i18n/` included; have the CDN send `Access-Control-Allow-Origin` for these files (`*`, as the
+server does, or each embedding site's origin), because the chat UI and the language files are read from the site's
+page in CORS mode (without it the chat UI does not load and the interface stays English); and allow their origin in
+the page's `connect-src` as well as `script-src` ([security](security.md#what-a-pages-csp-must-allow)).
 
 A new interface language is a file `packages/widget/src/i18n/<code>.ts` (`satisfies Strings`, so a missing text
 fails the build), its line in `i18n/index.ts`, and the loader's two texts (the button's name, the hint's close

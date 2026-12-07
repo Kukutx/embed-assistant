@@ -104,10 +104,12 @@ test("writes an assistant's texts in another language, under a language bar, and
     const group = dialog.getByRole("group", { name: "Texts for visitors" });
     const tabs = group.getByRole("tab");
     const mainLanguage = group.getByRole("combobox", { name: /^Language of the main texts/ });
-    // The seed's assistant names no language for its main texts: one tab, "Main texts".
-    await expect(tabs).toHaveText(["Main texts"]);
+    // The seed's assistant names the installation's language for its main texts: its tab has that name.
+    await expect(tabs).toHaveText(["English"]);
     await expect(tabs.first()).toHaveAttribute("aria-selected", "true");
-    // A version needs the main texts' language first: the console asks for it.
+    // Not set: one tab, "Main texts", and a version needs the main texts' language first: the console asks for it.
+    await mainLanguage.selectOption("");
+    await expect(tabs).toHaveText(["Main texts"]);
     const add = group.getByRole("button", { name: "+ Add a language" });
     await add.click();
     await expect(mainLanguage).toBeFocused();
@@ -148,16 +150,18 @@ test("writes an assistant's texts in another language, under a language bar, and
     await expect(count).toHaveText("4");
     await refusal.fill(ownRefusal);
     await expect(count).toHaveText("3");
-    // Texts only the server picks (here the handoff message) need no language for the main texts; a greeting does.
+    // Texts only the server picks (here the handoff message) need no language for the main texts, and the chat does
+    // not offer their language, so none is missing on screen (the tab still counts them); a greeting needs both.
     const notes = dialog.locator(".notice.lines");
     await greeting.fill("");
     await tabs.first().click();
     await mainLanguage.selectOption("");
-    await expect(notes).toContainText("Italiano: 4 texts are only in the main language.");
-    await expect(notes).not.toContainText("Choose the language of the main texts");
+    await expect(count).toHaveText("4");
+    await expect(notes).toBeHidden();
     await italian.click();
     await greeting.fill(it.greeting);
     await expect(notes).toContainText("Choose the language of the main texts");
+    await expect(notes).toContainText("Italiano: 3 texts are only in the main language.");
     await tabs.first().click();
     await mainLanguage.selectOption("en");
     await expect(notes).not.toContainText("Choose the language of the main texts");
@@ -195,11 +199,11 @@ test("writes an assistant's texts in another language, under a language bar, and
     expect(saved.texts).toEqual({ it: { greeting: it.greeting } });
     expect(saved.handoff.messages).toEqual({ it: it.message });
 
-    // The version history shows them by language.
+    // The version history shows them by language (the main texts were English already: no line for their language).
     await page.getByRole("button", { name: "History" }).first().click();
     await page.getByRole("dialog", { name: /^History of / }).getByRole("button", { name: "Compare" }).first().click();
     const compare = page.getByRole("dialog", { name: /compared with live/ });
-    await expect(compare.getByRole("row", { name: /Language of the main texts/ })).toContainText("English");
+    await expect(compare.getByRole("row", { name: /Language of the main texts/ })).toHaveCount(0);
     await expect(compare.getByRole("row", { name: /Texts in other languages/ })).toContainText(`Greeting: ${it.greeting}`);
     await expect(compare.getByRole("row", { name: /Message in other languages/ })).toContainText(`Italiano: ${it.message}`);
     await page.keyboard.press("Escape");
@@ -228,9 +232,16 @@ test("writes an assistant's texts in another language, under a language bar, and
     await expect(page.locator("dialog[open]")).toHaveCount(0);
     const after = (await adminApi(page, "GET", "/assistants")).find((a) => a.id === first.id);
     expect([after.texts, after.handoff.messages, after.mainLanguage]).toEqual([{}, {}, null]);
+    // Now the version history has a line for the language of the main texts.
+    await page.getByRole("button", { name: "History" }).first().click();
+    await page.getByRole("dialog", { name: /^History of / }).getByRole("button", { name: "Compare" }).first().click();
+    await expect(compare.getByRole("row", { name: /Language of the main texts/ })).toContainText("English");
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
   } finally {
     // The other tests (and the widget's) expect the seed's assistant as it was.
-    await adminApi(page, "PATCH", `/assistants/${first.id}`, { texts: {}, mainLanguage: null, handoff: { ...first.handoff, messages: {} } });
+    await adminApi(page, "PATCH", `/assistants/${first.id}`, { texts: {}, mainLanguage: first.mainLanguage, handoff: { ...first.handoff, messages: {} } });
   }
 });
 
@@ -267,7 +278,360 @@ test("counts in the notes above Save only the texts in other languages that the 
   } finally {
     // The other tests expect the seed's assistant as it was, and no extra widget.
     if (widgetId) await adminApi(page, "DELETE", `/widgets/${widgetId}`);
-    await adminApi(page, "PATCH", `/assistants/${first.id}`, { texts: {}, mainLanguage: null });
+    await adminApi(page, "PATCH", `/assistants/${first.id}`, { texts: {}, mainLanguage: first.mainLanguage });
+  }
+});
+
+test("Blank assistant puts back the texts a template replaced and the language they are in", async ({ page }) => {
+  await signIn(page);
+  const defaults = await adminApi(page, "GET", "/defaults");
+  await openPage(page, "assistants");
+  await page.getByRole("button", { name: "New assistant" }).click();
+  const dialog = page.locator("dialog[open]");
+  const mainLanguage = dialog.getByRole("combobox", { name: /^Language of the main texts/ });
+  const start = dialog.getByRole("combobox", { name: /^Start from/ });
+  const greeting = dialog.locator('[name="greeting"]');
+  await expect(mainLanguage).toHaveValue(defaults.language);
+  const blank = await greeting.inputValue();
+  // Main texts in another language the templates are written in: the template fills them in it.
+  const other = defaults.language === "it" ? "en" : "it";
+  await mainLanguage.selectOption(other);
+  const [template] = await adminApi(page, "GET", `/assistant-templates?locale=${other}`);
+  await start.selectOption(template.id);
+  await expect(greeting).toHaveValue(template.assistant.greeting);
+  await expect(mainLanguage).toHaveValue(other);
+  // Blank: the texts the form started with, in the language they are written in.
+  await start.selectOption("");
+  await expect(greeting).toHaveValue(blank);
+  await expect(mainLanguage).toHaveValue(defaults.language);
+});
+
+test("a save that leaves the texts in other languages as they were keeps those someone else saved meanwhile", async ({ page }) => {
+  await signIn(page);
+  const [first] = await adminApi(page, "GET", "/assistants");
+  let widgetId = null;
+  try {
+    await adminApi(page, "PATCH", `/assistants/${first.id}`, { texts: { it: { greeting: "Ciao!" } }, handoff: { ...first.handoff, messages: { it: "Ti risponderemo presto." } } });
+    await adminApi(page, "POST", "/widgets", { assistantId: first.id, name: "Stale e2e", texts: { it: { subtitle: "Aiuto", privacyUrl: "https://www.example.org/it/privcy" } } });
+    widgetId = (await adminApi(page, "GET", "/widgets")).find((w) => w.name === "Stale e2e").id;
+
+    // A widget form opened, then another administrator corrects the Italian privacy address; this form renames it.
+    await openPage(page, "widgets");
+    await page.locator("tr", { hasText: "Stale e2e" }).getByRole("button", { name: "Edit" }).click();
+    const widgetForm = page.getByRole("dialog", { name: "Edit Stale e2e" });
+    await expect(widgetForm.locator('[name="texts.it.privacyUrl"]')).toHaveValue("https://www.example.org/it/privcy");
+    const corrected = { it: { subtitle: "Aiuto", privacyUrl: "https://www.example.org/it/privacy" } };
+    await adminApi(page, "PATCH", `/widgets/${widgetId}`, { texts: corrected });
+    await widgetForm.getByLabel("Name", { exact: true }).fill("Stale e2e renamed");
+    await widgetForm.getByRole("button", { name: "Save" }).click();
+    // Saved meanwhile: the console asks first.
+    await page.locator("dialog[open]").last().getByRole("button", { name: "Save anyway" }).click();
+    await expect(widgetForm).toBeHidden();
+    await expect.poll(async () => (await adminApi(page, "GET", `/widgets/${widgetId}`)).name).toBe("Stale e2e renamed");
+    expect((await adminApi(page, "GET", `/widgets/${widgetId}`)).texts).toEqual(corrected);
+
+    // The same for an assistant: its texts and handoff messages in other languages.
+    await page.goto("/admin/");
+    await openPage(page, "assistants");
+    await page.getByRole("button", { name: "Edit" }).first().click();
+    const assistantForm = page.locator("dialog[open]");
+    await expect(assistantForm.locator('[name="texts.it.greeting"]')).toHaveValue("Ciao!");
+    await adminApi(page, "PATCH", `/assistants/${first.id}`, { texts: { it: { greeting: "Buongiorno!" } }, handoff: { ...first.handoff, messages: { it: "Un operatore ti risponderà presto." } } });
+    await assistantForm.locator('[name="name"]').fill(`${first.name} renamed`);
+    await assistantForm.getByRole("button", { name: "Save" }).click();
+    // Saved meanwhile: the console asks first.
+    await page.locator("dialog[open]").last().getByRole("button", { name: "Save anyway" }).click();
+    await expect.poll(async () => (await adminApi(page, "GET", `/assistants/${first.id}`)).name).toBe(`${first.name} renamed`);
+    const saved = await adminApi(page, "GET", `/assistants/${first.id}`);
+    expect([saved.texts, saved.handoff.messages]).toEqual([{ it: { greeting: "Buongiorno!" } }, { it: "Un operatore ti risponderà presto." }]);
+  } finally {
+    // The other tests expect the seed's assistant as it was, and no extra widget.
+    if (widgetId) await adminApi(page, "DELETE", `/widgets/${widgetId}`);
+    await adminApi(page, "PATCH", `/assistants/${first.id}`, { name: first.name, texts: {}, handoff: { ...first.handoff, messages: {} } });
+  }
+});
+
+test("a widget form saved after someone else saved the widget asks first, as the assistant form does", async ({ page, browser }) => {
+  await signIn(page);
+  const [first] = await adminApi(page, "GET", "/assistants");
+  const name = "Meanwhile e2e";
+  const misspelled = "https://www.example.org/it/privcy";
+  const corrected = "https://www.example.org/it/privacy";
+  let widgetId = null;
+  const other = await browser.newPage();
+  try {
+    await adminApi(page, "POST", "/widgets", { assistantId: first.id, name, texts: { it: { subtitle: "Aiuto", privacyUrl: misspelled } } });
+    widgetId = (await adminApi(page, "GET", "/widgets")).find((w) => w.name === name).id;
+    const saved = async () => (await adminApi(page, "GET", `/widgets/${widgetId}`)).texts.it;
+    /** The widget's form, on its Italian texts, from the list of the Widgets page as it loads. */
+    const open = async (p) => {
+      await p.goto("/admin/");
+      await openPage(p, "widgets");
+      await p.locator("tr", { hasText: name }).getByRole("button", { name: "Edit" }).click();
+      const form = p.getByRole("dialog", { name: `Edit ${name}` });
+      await form.getByRole("group", { name: "Texts for visitors" }).getByRole("tab", { name: /^Italiano/ }).click();
+      return form;
+    };
+    await signIn(other);
+    // One administrator opens the form; another, in their own, corrects the Italian privacy address and saves.
+    let mine = await open(page);
+    let theirs = await open(other);
+    await theirs.locator('[name="texts.it.privacyUrl"]').fill(corrected);
+    await theirs.getByRole("button", { name: "Save" }).click();
+    await expect(theirs).toBeHidden();
+    // The first changes the Italian subtitle in the form opened before: asked first; on Cancel nothing is saved.
+    await mine.locator('[name="texts.it.subtitle"]').fill("Assistenza");
+    await mine.getByRole("button", { name: "Save" }).click();
+    const ask = page.locator("dialog[open]").last();
+    await expect(ask).toContainText("Someone else saved this widget meanwhile: reload to see their changes.");
+    await ask.getByRole("button", { name: "Cancel" }).click();
+    await expect(mine.getByText("Not saved. To see the other changes, close this window and open the widget again.")).toBeVisible();
+    expect(await saved()).toEqual({ subtitle: "Aiuto", privacyUrl: corrected });
+    // As the message says: closed and opened again from the same page, the form shows the correction, and keeps it.
+    await mine.getByRole("button", { name: "Close" }).click();
+    await page.locator("dialog[open]").last().getByRole("button", { name: "Leave without saving" }).click();
+    await expect(mine).toBeHidden();
+    await page.locator("tr", { hasText: name }).getByRole("button", { name: "Edit" }).click();
+    mine = page.getByRole("dialog", { name: `Edit ${name}` });
+    await mine.getByRole("group", { name: "Texts for visitors" }).getByRole("tab", { name: /^Italiano/ }).click();
+    await expect(mine.locator('[name="texts.it.privacyUrl"]')).toHaveValue(corrected);
+    await mine.locator('[name="texts.it.subtitle"]').fill("Assistenza");
+    await mine.getByRole("button", { name: "Save" }).click();
+    await expect(mine).toBeHidden();
+    await expect.poll(saved).toEqual({ subtitle: "Assistenza", privacyUrl: corrected });
+    // Saved anyway: the form's version replaces the other's, as the question says.
+    mine = await open(page);
+    theirs = await open(other);
+    await theirs.locator('[name="texts.it.subtitle"]').fill("Supporto");
+    await theirs.getByRole("button", { name: "Save" }).click();
+    await expect(theirs).toBeHidden();
+    await mine.locator('[name="texts.it.privacyUrl"]').fill("https://www.example.org/it/privacy-policy");
+    await mine.getByRole("button", { name: "Save" }).click();
+    await page.locator("dialog[open]").last().getByRole("button", { name: "Save anyway" }).click();
+    await expect(mine).toBeHidden();
+    await expect.poll(saved).toEqual({ subtitle: "Assistenza", privacyUrl: "https://www.example.org/it/privacy-policy" });
+  } finally {
+    await other.close();
+    if (widgetId) await adminApi(page, "DELETE", `/widgets/${widgetId}`);
+  }
+});
+
+test("the assistant form opens with what someone else saved after the page loaded", async ({ page }) => {
+  await signIn(page);
+  await openPage(page, "assistants");
+  const [first] = await adminApi(page, "GET", "/assistants");
+  try {
+    // Saved by another administrator once this page has its list.
+    await adminApi(page, "PATCH", `/assistants/${first.id}`, { texts: { it: { greeting: "Buongiorno!" } } });
+    const edit = page.getByRole("button", { name: "Edit" }).first();
+    await edit.click();
+    const form = page.locator("dialog[open]");
+    await expect(form.locator('[name="texts.it.greeting"]')).toHaveValue("Buongiorno!");
+    // Read while the button keeps the focus: closed, the form gives it back.
+    await form.getByRole("button", { name: "Close" }).click();
+    await expect(form).toHaveCount(0);
+    await expect(edit).toBeFocused();
+    // Saved again by the other while the form is open: asked first; on Cancel nothing is saved, and the form says how
+    // to see the other changes.
+    await edit.click();
+    const again = page.locator("dialog[open]").first();
+    await expect(again.locator('[name="texts.it.greeting"]')).toHaveValue("Buongiorno!");
+    await adminApi(page, "PATCH", `/assistants/${first.id}`, { texts: { it: { greeting: "Salve!" } } });
+    await again.locator('[name="name"]').fill(`${first.name} renamed`);
+    await again.getByRole("button", { name: "Save" }).click();
+    await page.locator("dialog[open]").last().getByRole("button", { name: "Cancel" }).click();
+    await expect(again.getByText("Not saved. To see the other changes, close this window and open the assistant again.")).toBeVisible();
+    expect((await adminApi(page, "GET", `/assistants/${first.id}`)).name).toBe(first.name);
+    await again.getByRole("button", { name: "Close" }).click();
+    await page.locator("dialog[open]").last().getByRole("button", { name: "Leave without saving" }).click();
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
+  } finally {
+    // The other tests expect the seed's assistant as it was.
+    await adminApi(page, "PATCH", `/assistants/${first.id}`, { name: first.name, texts: {} });
+  }
+});
+
+test("Edit reads the item first: one form for a double click, the error when the read fails, none on a page left meanwhile", async ({ page }) => {
+  await signIn(page);
+  const [first] = await adminApi(page, "GET", "/assistants");
+  const name = "Read e2e";
+  await adminApi(page, "POST", "/widgets", { assistantId: first.id, name });
+  const widgetId = (await adminApi(page, "GET", "/widgets")).find((w) => w.name === name).id;
+  /** Holds the reads of an item until go() answers them all (with an error when `fail`). */
+  const held = [];
+  const hold = (path, fail = false) =>
+    page.route(`**/v1/admin${path}`, async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      await new Promise((r) => held.push(r));
+      if (!fail) return route.fallback();
+      return route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: { code: "internal", message: "the widget could not be read" } }) });
+    });
+  const go = () => held.splice(0).forEach((r) => r());
+  const widgetEdit = () => page.locator("tr", { hasText: name }).getByRole("button", { name: "Edit" });
+  const form = page.getByRole("dialog", { name: `Edit ${name}` });
+  try {
+    await openPage(page, "widgets");
+    // A double click while the widget is read: one read, one form; the button shows it is at work, still enabled.
+    await hold(`/widgets/${widgetId}`);
+    await widgetEdit().dblclick();
+    await expect(widgetEdit()).toHaveAttribute("aria-busy", "true");
+    await expect(widgetEdit()).toBeEnabled();
+    await expect(widgetEdit()).toHaveCSS("cursor", "progress");
+    // Time for a second read, if the second click asked for one.
+    await page.waitForTimeout(500);
+    expect(held.length).toBe(1);
+    go();
+    await expect(form).toBeVisible();
+    await expect(page.locator("dialog[open]")).toHaveCount(1);
+    await form.getByRole("button", { name: "Close" }).click();
+    await expect(form).toBeHidden();
+    await expect(widgetEdit()).not.toHaveAttribute("aria-busy", "true");
+    await page.unroute(`**/v1/admin/widgets/${widgetId}`);
+
+    // A read that fails: its error, and no form.
+    allowConsoleError(page, /status of 500 .*\/v1\/admin\/widgets\/wgt_\w+$/);
+    await hold(`/widgets/${widgetId}`, true);
+    await widgetEdit().click();
+    await expect.poll(() => held.length).toBe(1);
+    go();
+    const error = page.getByRole("dialog", { name: "Something went wrong" });
+    await expect(error).toBeVisible();
+    await expect(form).toHaveCount(0);
+    await error.getByRole("button", { name: "Close" }).first().click();
+    await page.unroute(`**/v1/admin/widgets/${widgetId}`);
+
+    // Left meanwhile: the read comes back on another page, where no form opens.
+    for (const [view, path, edit, elsewhere] of [
+      ["widgets", `/widgets/${widgetId}`, widgetEdit, "assistants"],
+      ["assistants", `/assistants/${first.id}`, () => page.locator("tr", { hasText: first.name }).first().getByRole("button", { name: "Edit" }), "widgets"],
+    ]) {
+      await openPage(page, view);
+      await hold(path);
+      await edit().click();
+      await expect.poll(() => held.length).toBe(1);
+      await openPage(page, elsewhere);
+      const read = page.waitForResponse((r) => r.url().endsWith(`/v1/admin${path}`) && r.request().method() === "GET");
+      go();
+      await read;
+      // Time for a form to open, if it would.
+      await page.waitForTimeout(500);
+      await expect(page.locator("dialog[open]"), view).toHaveCount(0);
+      await page.unroute(`**/v1/admin${path}`);
+    }
+  } finally {
+    go();
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await adminApi(page, "DELETE", `/widgets/${widgetId}`);
+  }
+});
+
+test("the widget form asks once: refused by the server after Save anyway, the corrected save goes without asking again", async ({ page }) => {
+  await signIn(page);
+  const [first] = await adminApi(page, "GET", "/assistants");
+  const name = "Once e2e";
+  await adminApi(page, "POST", "/widgets", { assistantId: first.id, name, texts: { it: { subtitle: "Aiuto" } } });
+  const widgetId = (await adminApi(page, "GET", "/widgets")).find((w) => w.name === name).id;
+  try {
+    await openPage(page, "widgets");
+    await page.locator("tr", { hasText: name }).getByRole("button", { name: "Edit" }).click();
+    const form = page.getByRole("dialog", { name: `Edit ${name}` });
+    await form.getByRole("group", { name: "Texts for visitors" }).getByRole("tab", { name: /^Italiano/ }).click();
+    // Saved by someone else meanwhile; this form saves anyway an address the server refuses.
+    await adminApi(page, "PATCH", `/widgets/${widgetId}`, { texts: { it: { subtitle: "Supporto" } } });
+    allowConsoleError(page, /status of 400 .*\/v1\/admin\/widgets\/wgt_\w+$/);
+    await form.locator('[name="texts.it.privacyUrl"]').fill("javascript:alert(1)");
+    await form.getByRole("button", { name: "Save" }).click();
+    await page.locator("dialog[open]").last().getByRole("button", { name: "Save anyway" }).click();
+    await expect(form.getByRole("alert")).toBeVisible();
+    // Corrected: saved without asking again, as the form already took the other save in.
+    await form.locator('[name="texts.it.privacyUrl"]').fill("https://www.example.org/it/privacy");
+    await form.getByRole("button", { name: "Save" }).click();
+    await expect(form).toBeHidden();
+    expect((await adminApi(page, "GET", `/widgets/${widgetId}`)).texts.it).toEqual({ subtitle: "Aiuto", privacyUrl: "https://www.example.org/it/privacy" });
+  } finally {
+    await adminApi(page, "DELETE", `/widgets/${widgetId}`);
+  }
+});
+
+test("the assistant form keeps a source someone else attached after the page loaded, listed or not", async ({ page }) => {
+  await signIn(page);
+  await openPage(page, "assistants");
+  const [first] = await adminApi(page, "GET", "/assistants");
+  const source = "Attached meanwhile e2e";
+  let sourceId = null;
+  try {
+    // Made and attached by another administrator once this page has its lists.
+    sourceId = (await adminApi(page, "POST", "/sources", { name: source, type: "manual" })).id;
+    await adminApi(page, "PATCH", `/assistants/${first.id}`, { sourceIds: [...first.sourceIds, sourceId] });
+    const form = page.getByRole("dialog", { name: `Edit ${first.name}` });
+    /** Opens the form from the Assistants page, changes only the greeting and saves. */
+    const saveGreeting = async (greeting, listed) => {
+      await page.locator("tr", { hasText: first.name }).first().getByRole("button", { name: "Edit" }).click();
+      const box = form.getByRole("checkbox", { name: new RegExp(source) });
+      if (listed) await expect(box).toBeChecked();
+      else await expect(box).toHaveCount(0);
+      await form.locator('[name="greeting"]').fill(greeting);
+      await form.getByRole("button", { name: "Save" }).click();
+      await expect(form).toBeHidden();
+      const saved = await adminApi(page, "GET", `/assistants/${first.id}`);
+      expect([saved.greeting, saved.sourceIds.includes(sourceId)]).toEqual([greeting, true]);
+    };
+    // Listed now: its box, ticked.
+    await saveGreeting("Hello from this form", true);
+    // Not in the form's list (attached just after it was read): kept all the same.
+    await page.goto("/admin/");
+    await openPage(page, "assistants");
+    await page.route("**/v1/admin/sources", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: (await response.json()).filter((x) => x.id !== sourceId) });
+    });
+    await saveGreeting("Hello again", false);
+  } finally {
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    // The other tests expect the seed's assistant as it was.
+    await adminApi(page, "PATCH", `/assistants/${first.id}`, { greeting: first.greeting, sourceIds: first.sourceIds });
+    if (sourceId) await adminApi(page, "DELETE", `/sources/${sourceId}`);
+  }
+});
+
+test("the widget form keeps an assistant someone else made and chose after the page loaded, listed or not", async ({ page }) => {
+  await signIn(page);
+  const [first] = await adminApi(page, "GET", "/assistants");
+  const name = "Chosen meanwhile e2e";
+  const theirs = "Their assistant e2e";
+  await adminApi(page, "POST", "/widgets", { assistantId: first.id, name });
+  const widgetId = (await adminApi(page, "GET", "/widgets")).find((w) => w.name === name).id;
+  let assistantId = null;
+  try {
+    await openPage(page, "widgets");
+    // Made and chosen by another administrator once this page has its lists.
+    assistantId = (await adminApi(page, "POST", "/assistants", { name: theirs })).id;
+    await adminApi(page, "PATCH", `/widgets/${widgetId}`, { assistantId });
+    const form = page.getByRole("dialog", { name: `Edit ${name}` });
+    /** Opens the form from the Widgets page, checks the assistant it shows, changes only the subtitle and saves. */
+    const saveSubtitle = async (subtitle, shown) => {
+      await page.locator("tr", { hasText: name }).getByRole("button", { name: "Edit" }).click();
+      await expect(form.locator('[name="assistantId"] option:checked')).toHaveText(shown);
+      await form.locator('[name="theme.subtitle"]').fill(subtitle);
+      await form.getByRole("button", { name: "Save" }).click();
+      await expect(form).toBeHidden();
+      const saved = await adminApi(page, "GET", `/widgets/${widgetId}`);
+      expect([saved.theme.subtitle, saved.assistantId]).toEqual([subtitle, assistantId]);
+    };
+    // Listed now: by its name.
+    await saveSubtitle("Help desk", theirs);
+    // Not in the form's list (chosen just after it was read): by its id, and kept.
+    await page.goto("/admin/");
+    await openPage(page, "widgets");
+    await page.route("**/v1/admin/assistants", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: (await response.json()).filter((x) => x.id !== assistantId) });
+    });
+    await saveSubtitle("Help desk 2", assistantId);
+  } finally {
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await adminApi(page, "DELETE", `/widgets/${widgetId}`);
+    if (assistantId) await adminApi(page, "DELETE", `/assistants/${assistantId}`);
   }
 });
 
@@ -350,6 +714,8 @@ test("names the floor for answers without an AI model on its own in the version 
   await openPage(page, "assistants");
   await page.getByRole("button", { name: "Edit" }).first().click();
   const floor = page.locator("dialog[open]").getByRole("combobox", { name: "Answers without an AI model" });
+  // The form opens once Edit has read the assistant and its lists.
+  await expect(floor).toBeVisible();
   // No floor above 0.5: higher ones refuse nearly every question the sources answer.
   expect(await floor.locator("option").evaluateAll((os) => os.map((o) => [o.value, o.textContent]))).toEqual([
     ["", "Server setting (normally Lenient)"],
@@ -603,6 +969,18 @@ test("speaks the installation's language when neither a saved choice nor the bro
   await page.locator(".login-lang select").selectOption("en");
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
   await expect(page.locator('form button[type="submit"]').last()).toHaveText("Sign in with key");
+  await context.close();
+});
+
+test("starts in English when the installation's language does not come within 3 seconds", async ({ browser }) => {
+  // A first visit from a browser in a language the console does not have, and the request for the installation's
+  // language never answered: the sign-in page still shows.
+  const context = await browser.newContext({ locale: "de-DE" });
+  const page = await context.newPage();
+  await page.route("**/auth/brand", () => {});
+  await page.goto("/admin/");
+  await expect(page.locator('form button[type="submit"]').last()).toHaveText("Sign in with key", { timeout: 6000 });
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
   await context.close();
 });
 

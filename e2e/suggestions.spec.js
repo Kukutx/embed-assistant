@@ -87,6 +87,50 @@ test("adds a feed of suggested questions, shows it on an assistant, and hides on
   }
 });
 
+test("the assistant form keeps a feed someone else chose after the page loaded, listed or not", async ({ page, request }) => {
+  const headers = { authorization: `Bearer ${seed().adminKey}` };
+  const stamp = Date.now();
+  const name = `Feed kept ${stamp}`;
+  const made = await request.post("/v1/admin/assistants", { headers, data: { name, greeting: "Hello", mainLanguage: "en" } });
+  expect(made.status(), await made.text()).toBe(201);
+  const assistant = await made.json();
+  let feedId = null;
+  try {
+    await signIn(page);
+    await openPage(page, "assistants");
+    // Made and chosen by another administrator once this page has its list.
+    const feed = await request.post("/v1/admin/sources", { headers, data: { name: `Feed chosen meanwhile ${stamp}`, type: "suggestions", url: "https://feed.example.invalid/kept" } });
+    expect(feed.status(), await feed.text()).toBe(201);
+    feedId = (await feed.json()).id;
+    const chosen = { feedSourceId: feedId, verifiedAnswers: true };
+    expect((await request.patch(`/v1/admin/assistants/${assistant.id}`, { headers, data: { suggestionSources: chosen } })).status()).toBe(200);
+    const form = page.getByRole("dialog", { name: `Edit ${name}` });
+    /** Opens the form, changes only the greeting and saves: the feed and the verified answers stay chosen. */
+    const saveGreeting = async (greeting, listed) => {
+      await page.locator("tr", { hasText: name }).getByRole("button", { name: "Edit" }).click();
+      await expect(form.getByLabel("Feed of suggested questions")).toHaveValue(listed ? feedId : "");
+      await expect(form.getByRole("checkbox", { name: /The verified answers visitors use most/ })).toBeChecked();
+      await form.locator('[name="greeting"]').fill(greeting);
+      await form.getByRole("button", { name: "Save" }).click();
+      await expect(form).toBeHidden();
+      const saved = await (await request.get(`/v1/admin/assistants/${assistant.id}`, { headers })).json();
+      expect([saved.greeting, saved.suggestionSources]).toEqual([greeting, chosen]);
+    };
+    // Listed now: chosen in the form.
+    await saveGreeting("Hello from this form", true);
+    // Not in the form's list (chosen just after it was read): kept all the same.
+    await page.route("**/v1/admin/sources", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: (await response.json()).filter((x) => x.id !== feedId) });
+    });
+    await saveGreeting("Hello again", false);
+  } finally {
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await request.delete(`/v1/admin/assistants/${assistant.id}`, { headers });
+    if (feedId) await request.delete(`/v1/admin/sources/${feedId}`, { headers });
+  }
+});
+
 /** A visitor asks `question` on the demo widget; returns once it is answered. */
 async function askAsVisitor(page, baseURL, question) {
   const visitor = { origin: baseURL };
