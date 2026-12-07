@@ -66,8 +66,8 @@ export interface ChatDeps {
   client: Client;
   /** The host page: events, embed options, registered tools. */
   ctx: Pick<MountContext, "emit" | "options" | "tools">;
-  /** The texts in force (read at use time: they change when the config arrives). */
-  env: { t: Strings };
+  /** The texts in force (read at use time: they change when the config arrives), and how answers are written now. */
+  env: { t: Strings; answers?: "quotes" | "model" };
   /** Resolves once the widget's settings are loaded. */
   ready(): Promise<void>;
   view: ChatView;
@@ -888,6 +888,8 @@ export class ChatController {
   /** The answer's text is final: read out, the host is told, and the visitor can ask the next question. */
   private answered(vm: ViewMessage, replay = false) {
     if (!replay) {
+      // Quotes only, or written by a model: the start screen follows the latest answer.
+      this.d.env.answers = vm.quotes ? "quotes" : "model";
       // No text (e.g. only a request for a person): its notice is read out on its own.
       if (vm.content) this.d.view.announce(`${this.d.env.t.answerReady}. ${plainText(maskedData(this.d.env.t, vm.content))}`);
       this.emitMessage({ conversationId: this.conversationId, messageId: vm.id, content: vm.content, citations: vm.citations });

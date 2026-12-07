@@ -317,6 +317,8 @@ When sources are synced, your knowledge (pages, documents) goes to the search mo
 
 ### Automatic fallback
 
+While no model answers (none connected, all of them failing, or the widget's token budget used up), the chat's start screen tells visitors, above the greeting: *The assistant answers with passages from its sources, without writing a summary.* It goes away once a model answers again (within about a minute).
+
 If the first model of an alias fails before it starts writing (key refused, no credit, too many requests, model not found, no answer in time, provider errors), the next one in the list answers, down to **Quotes only**. Visitors see no error, but the answer may come from another model, or be only quotes. A model that fails several times in a row is skipped for a short pause, then tried again. On the Overview, **Answered by a backup** and the alert "…% of answers needed a backup" tell you it is happening and why.
 
 **What you should see.** **Test** says **Works**; under **Which model answers** your model is first for `standard` and available.

@@ -141,6 +141,11 @@ export type PublicTextVersion = z.infer<typeof PublicTextVersion>;
 export const PublicLanguage = z.object({
   /** The language's own name ("Italiano", "English"), for a language menu. */
   name: z.string(),
+  /**
+   * Said on the start screen while `answerMode` is `"quotes"` (1.0.43): answers are passages of the sources, not a
+   * written summary. Absent on older servers.
+   */
+  quotesNotice: z.string().optional(),
 });
 export type PublicLanguage = z.infer<typeof PublicLanguage>;
 
@@ -170,6 +175,13 @@ export const PublicWidgetConfig = z.object({
   texts: z.record(z.string(), PublicTextVersion).optional(),
   /** `mainLocale` and each key of `texts`, with what a client shows for it (1.0.44). Absent on older servers. */
   languages: z.record(z.string(), PublicLanguage).optional(),
+  /**
+   * `"quotes"` while no language model answers for this widget (1.0.43): every model of the assistant's alias is
+   * failing or cannot be called, none is set up, or the widget's daily token budget is used up. Answers are then
+   * passages of the sources; a client says so (`languages[L].quotesNotice`). Absent otherwise and on older servers.
+   * Read when the config is: up to a minute late, and per server process.
+   */
+  answerMode: z.literal("quotes").optional(),
   features: z.object({
     feedback: z.boolean(),
     sources: z.boolean(),

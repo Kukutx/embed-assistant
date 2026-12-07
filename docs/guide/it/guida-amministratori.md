@@ -317,6 +317,8 @@ A ogni aggiornamento delle fonti, i tuoi contenuti (pagine, documenti) vanno al 
 
 ### Il subentro automatico
 
+Finché nessun modello risponde (nessuno collegato, tutti in errore, oppure il limite di token del widget esaurito), la schermata iniziale della chat lo dice ai visitatori, sopra il messaggio di benvenuto: *L'assistente risponde con i passaggi delle fonti, senza scrivere un riassunto.* L'avviso sparisce quando un modello torna a rispondere (entro circa un minuto).
+
 Se il primo modello di un alias va in errore prima di iniziare a scrivere (chiave rifiutata, credito esaurito, troppe richieste, modello non trovato, nessuna risposta in tempo, errori del fornitore), risponde automaticamente il successivo, fino alla modalità **Solo citazioni**. Il visitatore non vede errori, ma la risposta può arrivare da un altro modello o essere fatta di sole citazioni. Un modello che sbaglia più volte di seguito viene saltato per una breve pausa e poi riprovato. Nella Panoramica, **Risposte di riserva** e l'avviso «Il …% delle risposte è stato dato da un sistema di riserva» segnalano che sta succedendo e perché.
 
 **Che cosa dovresti vedere.** **Prova** risponde **Funziona**; in **Quale modello risponde** il tuo modello è il primo per `standard` ed è disponibile.

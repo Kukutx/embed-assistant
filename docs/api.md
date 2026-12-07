@@ -75,6 +75,17 @@ A text-only client (a messaging channel, a phone menu) reads `texts[<its languag
 
 The widget's interface texts other than English are files next to the chat UI, `GET /widget/i18n/<code>.json`, fetched for the language in use (see [theming](theming.md)).
 
+### Answers only as quotes
+
+While no language model answers for a widget, answers are passages of its sources ("quotes only"): no model is set up, every model of the assistant's alias is failing or cannot be called, the assistant is on `private` without a model of its own, or the widget's daily token budget is used up. Since 1.0.43 the public config says so before the first question:
+
+- `answerMode: "quotes"`, absent otherwise (and on older servers). A model counts as failing from the failure that pauses it until one of its calls succeeds, so the mode does not flicker while it comes back.
+- `languages[L].quotesNotice` for each language offered: the sentence to show before the first question then ("The assistant answers with passages from its sources, without writing a summary."), from the server's language files.
+
+The config is cached for a minute and each server process judges its own models (the budget is checked at most every 30 seconds per widget), so the mode can be up to a minute late and differ between processes for a while. The widget shows the notice above the greeting (before the site's own `notice`). It also follows each answer: one stored with `mode` `quotes_budget` or `quotes_fallback` brings the notice to the next start screen, one without it takes it away, until the config is read again.
+
+A text-only client shows `languages[<its language>].quotesNotice` (else that of `mainLocale`) before the first question while `answerMode` is `"quotes"`.
+
 ### Widget icon
 
 The widget's button and header show a built-in icon (`theme.icon`: `chat`, `help`, `support` or `sparkle`), an image at an `https://` address (`theme.iconUrl`) or, since 1.0.42, the organization's logo from the [console look](#console-look): save `theme.icon: "brand"` through the admin API. The public config never carries `brand`: it sends `icon: "chat"` and the logo's absolute address (from `PUBLIC_BASE_URL`) as `theme.iconUrl`, so widgets of any version show it. Without a logo, `iconUrl` is `null` and the chat bubble shows.

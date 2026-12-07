@@ -70,3 +70,22 @@ export async function tokensUsedToday(sql: Sql, tenantId: string, widgetId: stri
       AND created_at >= date_trunc('day', now() AT TIME ZONE 'utc') AT TIME ZONE 'utc'`;
   return Number(rows[0]?.total ?? 0);
 }
+
+/**
+ * The widget's daily token budget and what it used today, when it is used up (else null): its own budget, else the
+ * tenant's, else `defaultBudget`; 0 or none = no limit. Reads only, so the public config can ask too.
+ */
+export async function budgetUsedUp(
+  sql: Sql,
+  defaultBudget: number | null | undefined,
+  w: { tenantId: string; widgetId: string; budget: number | null },
+): Promise<{ used: number; budget: number } | null> {
+  let budget = w.budget;
+  if (budget === null) {
+    const t = await sql<{ daily_token_budget: number | null }[]>`SELECT daily_token_budget FROM tenants WHERE id = ${w.tenantId}`;
+    budget = t[0]?.daily_token_budget ?? defaultBudget ?? null;
+  }
+  if (!budget) return null;
+  const used = await tokensUsedToday(sql, w.tenantId, w.widgetId);
+  return used < budget ? null : { used, budget };
+}

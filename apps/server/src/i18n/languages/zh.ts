@@ -23,6 +23,7 @@ export default {
     draftNothingNew: "访客在团队上次回复后还没有写新内容。",
     draftFailed: "模型没有返回草稿。请重试，或在“AI 模型”中检查模型。",
     teamName: "人工客服",
+    quotesModeNotice: "助手直接引用资料来源中的段落作答，不另写摘要。",
   },
   newAssistant: {
     greeting: "你好！今天有什么可以帮你？",

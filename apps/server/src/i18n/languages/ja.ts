@@ -25,6 +25,7 @@ export default {
     draftNothingNew: "チームの最後の返信以降、訪問者は何も書いていません。",
     draftFailed: "モデルから下書きが返されませんでした。もう一度お試しいただくか、「AI モデル」でモデルを確認してください。",
     teamName: "サポート担当",
+    quotesModeNotice: "アシスタントは要約を書かずに、情報源の該当箇所をそのまま引用して回答します。",
   },
   newAssistant: {
     greeting: "こんにちは。ご用件をお聞かせください。",

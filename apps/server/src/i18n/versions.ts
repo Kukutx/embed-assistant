@@ -31,8 +31,8 @@ export interface PublicTexts {
   assistant: MainAssistantTexts;
   /** Each other language the widget can offer, with only the fields that have a version. */
   texts: Record<string, PublicTextVersion>;
-  /** `mainLocale` and each key of `texts`, by its own name. */
-  languages: Record<string, { name: string }>;
+  /** `mainLocale` and each key of `texts`: its own name, and the start screen's note while answers are only quotes. */
+  languages: Record<string, { name: string; quotesNotice: string }>;
 }
 
 /** Fields of an assistant version the widget shows (the others the server picks itself). */
@@ -91,6 +91,6 @@ export function publicTexts(p: TextsInput): PublicTexts {
     const merged = present({ ...own, ...(p.widget.texts[L] ?? {}) });
     if (Object.keys(merged).length) texts[L] = merged;
   }
-  const languages = Object.fromEntries([W, ...Object.keys(texts)].map((l) => [l, { name: languageOwnName(l) }]));
+  const languages = Object.fromEntries([W, ...Object.keys(texts)].map((l) => [l, { name: languageOwnName(l), quotesNotice: LANGUAGE_FILES[isLanguage(l) ? l : p.defaultLanguage].messages.quotesModeNotice }]));
   return { mainLocale: W, assistant, texts, languages };
 }

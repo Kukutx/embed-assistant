@@ -25,6 +25,11 @@ export interface Messages {
   draftFailed: string;
   /** Name visitors see for a person on the team who has none of their own. */
   teamName: string;
+  /**
+   * Shown on the start screen while answers come only as quotes (no language model answers): they are passages of
+   * the sources, not a written summary. Sent to clients in the public config (`languages[L].quotesNotice`).
+   */
+  quotesModeNotice: string;
 }
 
 export interface ServerLanguage {

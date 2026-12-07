@@ -25,6 +25,7 @@ export default {
     draftNothingNew: "Il visitatore non ha scritto nulla dopo l'ultima risposta del team.",
     draftFailed: "Il modello non ha restituito una bozza. Riprova o controlla il modello in Modelli di IA.",
     teamName: "Operatore",
+    quotesModeNotice: "L'assistente risponde con i passaggi delle fonti, senza scrivere un riassunto.",
   },
   newAssistant: {
     greeting: "Come posso aiutarti?",

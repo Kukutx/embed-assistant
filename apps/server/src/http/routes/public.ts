@@ -19,18 +19,33 @@ import { ApiError, notFound, signInRequired } from "../../lib/errors.js";
 import { metrics } from "../../lib/metrics.js";
 import { anonymousWithoutOrigin } from "../../config.js";
 import { randomToken } from "../../lib/ids.js";
+import { budgetUsedUp } from "../../lib/rateLimit.js";
 import { readSecret, SECRET_UNREADABLE } from "../../lib/storedSecrets.js";
 import { param, route } from "../define.js";
 import type { AppEnv, Services } from "../env.js";
 import { assertOrigin, matchesEtag, type WidgetCache } from "../middleware.js";
 
 const USER_SESSION_MAX_SECONDS = 3600;
+/** How long the public config reuses a widget's budget check: enough for a notice, and one query a widget at most. */
+export const BUDGET_CHECK_MS = 30_000;
 
 /** The acknowledgement as the public config sends it: the address per language travels in `texts[L].privacyUrl`. */
 const publicAck = (a: ReturnType<typeof privacyAckOf>): PublicWidgetConfig["privacyAck"] =>
   a && { version: a.version, url: a.url, texts: a.texts, reaskDays: a.reaskDays };
 
 export function publicRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache): void {
+  /** Whether each widget's daily token budget was used up, as last checked (per process). */
+  const budgetChecks = new Map<string, { at: number; usedUp: boolean }>();
+  async function budgetGone(widget: WidgetRow): Promise<boolean> {
+    const now = Date.now();
+    const seen = budgetChecks.get(widget.id);
+    if (seen && now - seen.at < BUDGET_CHECK_MS) return seen.usedUp;
+    const usedUp = (await budgetUsedUp(s.sql, s.cfg.DEFAULT_DAILY_TOKEN_BUDGET, { tenantId: widget.tenant_id, widgetId: widget.id, budget: widget.daily_token_budget })) !== null;
+    if (budgetChecks.size >= 10_000) for (const [id, c] of budgetChecks) if (now - c.at >= BUDGET_CHECK_MS) budgetChecks.delete(id);
+    budgetChecks.set(widget.id, { at: now, usedUp });
+    return usedUp;
+  }
+
   /** The saved theme for visitors: `brand` becomes the address of the organization's logo, or the fallback icon without one. */
   async function publicTheme(widget: WidgetRow): Promise<PublicWidgetConfig["theme"]> {
     const t = widget.theme;
@@ -74,6 +89,8 @@ export function publicRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCach
         widget: { defaultLocale: widget.default_locale, texts: widgetTextsOf(widget) },
         defaultLanguage: defaultLanguage(),
       });
+      // No language model answers now (none, all failing, or the budget used up): answers are only quotes.
+      const quotes = !models.answersNow(assistant.model_alias) || (await budgetGone(widget));
       const body: PublicWidgetConfig = {
         widgetId: widget.id,
         assistant: {
@@ -88,6 +105,7 @@ export function publicRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCach
         mainLocale: local.mainLocale,
         texts: local.texts,
         languages: local.languages,
+        ...(quotes ? { answerMode: "quotes" as const } : {}),
         features: {
           ...widget.features,
           voice: widget.features.voice ?? false,

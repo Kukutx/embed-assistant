@@ -53,7 +53,7 @@ describe("the public config's texts per language", () => {
     });
 
   it("without versions: the main texts as before, one language, and no other", () => {
-    expect(texts({})).toEqual({ mainLocale: "it", assistant: main, texts: {}, languages: { it: { name: "Italiano" } } });
+    expect(texts({})).toEqual({ mainLocale: "it", assistant: main, texts: {}, languages: { it: { name: "Italiano", quotesNotice: expect.any(String) } } });
     // The widget's language as its language alone; "auto" is the installation's default.
     expect(texts({ locale: "pt-BR" }).mainLocale).toBe("pt");
     expect(texts({ locale: null, fallback: "it" }).mainLocale).toBe("it");
@@ -72,7 +72,7 @@ describe("the public config's texts per language", () => {
       fr: { intro: "Bonjour." },
     });
     expect(Object.keys(t.languages)).toEqual(["it", "de", "en", "fr"]);
-    expect(t.languages.en).toEqual({ name: "English" });
+    expect(t.languages.en).toEqual({ name: "English", quotesNotice: expect.any(String) });
   });
 
   it("serves an assistant written in another language than the widget: its version as main, its main texts under their language", () => {
@@ -80,7 +80,7 @@ describe("the public config's texts per language", () => {
     expect(t.mainLocale).toBe("en");
     expect(t.assistant).toEqual({ ...main, ...english });
     expect(t.texts).toEqual({ it: main });
-    expect(t.languages).toEqual({ en: { name: "English" }, it: { name: "Italiano" } });
+    expect(t.languages).toEqual({ en: { name: "English", quotesNotice: expect.any(String) }, it: { name: "Italiano", quotesNotice: expect.any(String) } });
     // No version in the widget's language: the main texts field by field, but no suggestions in another language.
     const bare = texts({ mainLanguage: "it", locale: "en" });
     expect(bare.assistant).toEqual({ ...main, suggestions: [] });
@@ -92,11 +92,11 @@ describe("the public config's texts per language", () => {
   it("sends only languages the widget ships, and only versions that show something", () => {
     const t = texts({ assistant: { ru: { greeting: "Здравствуйте" }, pt: { refusalMessage: "Desculpe." }, es: { suggestions: [] } } });
     expect(t.texts).toEqual({});
-    expect(t.languages).toEqual({ it: { name: "Italiano" } });
+    expect(t.languages).toEqual({ it: { name: "Italiano", quotesNotice: expect.any(String) } });
   });
 
   it("names a widget language the server has no file for by the runtime's name", () => {
-    expect(texts({ locale: "ru" }).languages).toEqual({ ru: { name: "Русский" } });
+    expect(texts({ locale: "ru" }).languages).toEqual({ ru: { name: "Русский", quotesNotice: expect.any(String) } });
   });
 });
 
@@ -384,11 +384,11 @@ describe.skipIf(!DB)("texts per language in the admin API and the public config 
     expect(c.mainLocale).toBe("it");
     // Russian: kept in the admin API, not sent (the widget has no Russian interface).
     expect(c.texts).toEqual({ en: { name: "Front desk", greeting: "Good morning!", suggestions: ["Opening hours?"], subtitle: "Municipality" } });
-    expect(c.languages).toEqual({ it: { name: "Italiano" }, en: { name: "English" } });
+    expect(c.languages).toEqual({ it: { name: "Italiano", quotesNotice: expect.any(String) }, en: { name: "English", quotesNotice: expect.any(String) } });
     expect((await admin("GET", `/assistants/${a.id}`)).texts.ru).toEqual({ greeting: "Здравствуйте" });
     // Without versions: one language, as before.
     const plain = await config((await widget((await admin("POST", "/assistants", { name: "Plain" }, 201)).id)).id);
-    expect(plain).toMatchObject({ defaultLocale: null, mainLocale: "en", texts: {}, languages: { en: { name: "English" } } });
+    expect(plain).toMatchObject({ defaultLocale: null, mainLocale: "en", texts: {}, languages: { en: { name: "English", quotesNotice: expect.any(String) } } });
   });
 
   it("shows an Italian assistant with an English version on an English widget in English, and its Italian texts under Italiano", async () => {

@@ -1708,3 +1708,63 @@ describe("phones", () => {
     expect(winningFontSize(rule + STYLES.replace(rule, ""), ".ea-input", phone)).toBe("inherit");
   });
 });
+
+describe("answers only as quotes (1.0.43)", () => {
+  /** Italian main texts and an English version, each with the notice the server sends for it. */
+  const LANGS = {
+    mainLocale: "it",
+    texts: { en: { greeting: "Good morning", suggestions: ["Registry office hours"] } },
+    languages: { it: { name: "Italiano", quotesNotice: "Risposte con i passaggi delle fonti." }, en: { name: "English", quotesNotice: "Answers are passages from the sources." } },
+  };
+  const NOTICE_IT = LANGS.languages.it.quotesNotice;
+  const SITE_NOTICE = "Uffici chiusi il 24 dicembre.";
+  /** The config with `extra`; answers with `mode` (`""`: written by a model). */
+  const withConfig =
+    (extra: Json, mode?: string): Route =>
+    (path) => {
+      if (path.endsWith("/config")) return json({ ...config({ notice: SITE_NOTICE }), ...extra });
+      if (path !== "/v1/runs/run_1/events" || mode === undefined) return undefined;
+      const message = { id: "msg_a", conversationId: "conv_1", role: "assistant", content: "Testo [1]", citations: [{ index: 1, documentId: "d1", title: "Orari", url: null, snippet: "" }], status: "complete", feedback: null, createdAt: OLD, mode: mode || null };
+      return sse([["message.started", { messageId: "msg_a" }], ["message.completed", { message }], ["run.completed", { usage: null }]]);
+    };
+  const notes = (w: ReturnType<typeof mount>) => w.$$(".ea-welcome [role=note]").map((e) => e.textContent);
+  const newChat = (w: ReturnType<typeof mount>) => {
+    w.$<HTMLButtonElement>("[aria-haspopup=menu]")!.click();
+    w.$$("[role=menuitem]")[0]!.click();
+  };
+
+  it("says so first on the start screen, in the language shown, and not while a model answers", async () => {
+    const w = mount(undefined, {}, withConfig({ ...LANGS, answerMode: "quotes" }));
+    w.handle.open();
+    await until(() => w.$(".ea-suggestion"));
+    // Before the site's own announcement.
+    expect(notes(w)).toEqual([NOTICE_IT, SITE_NOTICE]);
+    w.$<HTMLButtonElement>("[aria-haspopup=menu]")!.click();
+    w.$$("[role=menuitemradio]").find((b) => b.lang === "en")!.click();
+    await until(() => w.$(".ea-welcome h2")?.textContent === "Good morning");
+    expect(notes(w)[0]).toBe(LANGS.languages.en.quotesNotice);
+    w.handle.destroy();
+    // A model answers, or an older server (no answerMode, no notice): only the site's announcement.
+    for (const extra of [LANGS, {}]) {
+      const m = mount(undefined, {}, withConfig(extra));
+      m.handle.open();
+      await until(() => m.$(".ea-suggestion"));
+      expect(notes(m)).toEqual([SITE_NOTICE]);
+      m.handle.destroy();
+    }
+  });
+
+  it("follows the latest answer: one given as quotes brings the notice to the next start screen, one written by a model takes it away", async () => {
+    const w = mount(undefined, {}, withConfig(LANGS, "quotes_fallback"));
+    await ask(w);
+    newChat(w);
+    await until(() => w.$(".ea-welcome"));
+    expect(notes(w)).toEqual([NOTICE_IT, SITE_NOTICE]);
+    w.handle.destroy();
+    const m = mount(undefined, {}, withConfig({ ...LANGS, answerMode: "quotes" }, ""));
+    await ask(m);
+    newChat(m);
+    await until(() => m.$(".ea-welcome"));
+    expect(notes(m)).toEqual([SITE_NOTICE]);
+  });
+});
