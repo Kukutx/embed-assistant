@@ -1,4 +1,5 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Hono, type Context } from "hono";
@@ -80,6 +81,17 @@ export function unstorableTextError(err: unknown): boolean {
   if (!e || typeof e.code !== "string") return false;
   if (e.code === "22021" || e.code === "22P05") return true;
   return e.code === "22P02" && /unicode|surrogate/i.test(`${String(e.message ?? "")} ${String(e.detail ?? "")}`);
+}
+
+/** @simplewebauthn/browser's UMD bundle (global SimpleWebAuthnBrowser); null when the package is missing. */
+function webAuthnBundle(): string | null {
+  try {
+    // Its `exports` hide package.json: the package folder is two levels above the entry file.
+    const entry = createRequire(import.meta.url).resolve("@simplewebauthn/browser");
+    return readFileSync(join(dirname(dirname(entry)), "dist", "bundle", "index.umd.min.js"), "utf8");
+  } catch {
+    return null;
+  }
 }
 
 export function createApp(s: Services): Hono<AppEnv> {
@@ -176,6 +188,12 @@ export function createApp(s: Services): Hono<AppEnv> {
       },
     });
     const demoHeaders = serveDir({ root: CONSOLE_DIR, cacheControl: () => "no-cache" });
+    // The browser side of passkeys, from its package (the console has no build step), loaded only when used.
+    const webauthn = webAuthnBundle();
+    app.get("/admin/vendor/webauthn.js", (c) => {
+      if (!webauthn) return c.notFound();
+      return c.body(webauthn, 200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "public, max-age=3600", "x-content-type-options": "nosniff" });
+    });
     app.get("/", (c) => c.redirect("/admin/"));
     app.get("/admin", (c) => c.redirect("/admin/"));
     app.get("/admin/*", async (c) => (await serveConsole(c, `admin/${c.req.path.slice("/admin/".length) || "index.html"}`)) ?? c.notFound());

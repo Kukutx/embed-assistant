@@ -56,6 +56,10 @@ const NAMED: Record<string, string | [string, string]> = {
   "DELETE /me/totp": "auth.second-factor-removed",
   "POST /me/recovery-codes": "auth.recovery-codes-generated",
   "DELETE /me/sessions": "auth.sessions-ended",
+  "POST /me/passkeys/options": "auth.second-factor-setup",
+  "POST /me/passkeys": "auth.second-factor-added",
+  "PATCH /me/passkeys/:id": "auth.passkey-renamed",
+  "DELETE /me/passkeys/:id": "auth.second-factor-removed",
 };
 
 /**
@@ -70,6 +74,9 @@ const BODY_NOT_RECORDED = new Set([
   "POST /me/totp/confirm",
   "DELETE /me/totp",
   "POST /me/recovery-codes",
+  "POST /me/passkeys/options",
+  "POST /me/passkeys",
+  "DELETE /me/passkeys/:id",
 ]);
 
 /** Sensitive reads that are audited like changes. */

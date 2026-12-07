@@ -20,6 +20,28 @@ export async function authPost(path, body) {
 
 const reason = (err) => (err instanceof ApiError ? err.details?.reason : null);
 
+/** Passkeys work only on https:// (or localhost) in a browser that has WebAuthn. */
+export const passkeysAvailable = () => window.isSecureContext && typeof window.PublicKeyCredential === "function";
+
+let webauthn = null;
+/** The browser side of passkeys (@simplewebauthn/browser), loaded the first time it is needed. */
+export function loadWebAuthn() {
+  webauthn ??= new Promise((resolve, reject) => {
+    const s = h("script", { src: "/admin/vendor/webauthn.js" });
+    s.onload = () => (globalThis.SimpleWebAuthnBrowser ? resolve(globalThis.SimpleWebAuthnBrowser) : reject(new Error("passkeys unavailable")));
+    s.onerror = () => {
+      webauthn = null;
+      reject(new Error("passkeys unavailable"));
+    };
+    document.head.append(s);
+  });
+  return webauthn;
+}
+
+/** A passkey prompt the person closed or that timed out, in words (null for other errors). */
+export const passkeyCancelText = (err) =>
+  err?.name === "NotAllowedError" || err?.name === "AbortError" ? tx("The passkey was not used. Try again, or use another way.") : err?.name === "InvalidStateError" ? tx("This passkey is already registered.") : null;
+
 /** The sign-in failures this page explains itself; others go to errorNotice. */
 export function signInErrorText(err) {
   switch (reason(err)) {
@@ -43,6 +65,12 @@ export function signInErrorText(err) {
       return tx("A second factor is required now: set one up.");
     case "secret_unreadable":
       return tx("Your authenticator app cannot be checked on this server. Use a recovery code, or ask an administrator to reset your second factor.");
+    case "no_passkey":
+      return tx("No passkey of this account works on this address of the console. Use a code.");
+    case "passkey_invalid":
+      return tx("The passkey could not be checked. Start adding it again.");
+    case "passkey_exists":
+      return tx("This passkey is already registered.");
     default:
       if (err instanceof ApiError && err.status === 429) return tx("Too many attempts from this network. Wait a few minutes and try again.");
       return null;
@@ -56,7 +84,7 @@ const RULES = () => ({
   common: tx("This password is too common: choose another one."),
 });
 const failure = (err) => {
-  const text = signInErrorText(err);
+  const text = passkeyCancelText(err) ?? signInErrorText(err);
   return text ? notice(text, true) : errorNotice(err);
 };
 
@@ -119,6 +147,26 @@ function secondFactorView(step) {
   };
   showMode();
   const msg = h("div");
+  const passkey =
+    step.methods.includes("passkey") && passkeysAvailable()
+      ? h("button", {
+          class: "btn block",
+          type: "button",
+          text: tx("Use a passkey"),
+          onclick: (e) =>
+            busy(e.currentTarget, async () => {
+              msg.replaceChildren();
+              try {
+                const { startAuthentication } = await loadWebAuthn();
+                const optionsJSON = await authPost("/auth/passkey/options", { pending: step.pending });
+                const response = await startAuthentication({ optionsJSON });
+                await continueSignIn(await authPost("/auth/passkey", { pending: step.pending, response }));
+              } catch (err) {
+                msg.replaceChildren(failure(err));
+              }
+            }),
+        })
+      : null;
   const form = h(
     "form",
     {
@@ -141,9 +189,29 @@ function secondFactorView(step) {
     recoveryField,
     msg,
     h("button", { class: "btn primary block", type: "submit", text: tx("Sign in") }),
+    passkey,
     toggle,
   );
   show(signInCard(h("h2", { text: tx("Second factor") }), form, backButton()));
+  // Without an authenticator app, a passkey is the first way offered.
+  if (passkey && !step.methods.includes("totp")) {
+    codeField.hidden = recoveryField.hidden = true;
+    code.required = recovery.required = false;
+    passkey.classList.add("primary");
+    form.querySelector('[type="submit"]').hidden = true;
+    toggle.onclick = () => {
+      useRecovery = true;
+      recoveryField.hidden = false;
+      recovery.required = true;
+      form.querySelector('[type="submit"]').hidden = false;
+      toggle.hidden = true;
+      recovery.focus();
+    };
+    toggle.textContent = tx("Use a recovery code");
+    toggle.hidden = !step.methods.includes("recovery");
+    passkey.focus();
+    return;
+  }
   (useRecovery ? recovery : code).focus();
 }
 
@@ -187,10 +255,51 @@ function setupView(step) {
         },
       ),
       h("p", { class: "small muted", text: tx("An app on your phone that shows a new 6-digit code every 30 seconds.") }),
+      passkeysAvailable()
+        ? [
+            h("button", { class: "btn block", type: "button", text: tx("Passkey"), onclick: () => passkeySetupView(step) }),
+            h("p", { class: "small muted", text: tx("This device or a security key confirms it is you, with a fingerprint, face or PIN.") }),
+          ]
+        : null,
       later,
       backButton(),
     ),
   );
+}
+
+/** The name of a new passkey, then the browser's prompt. */
+export function passkeyNameForm(onName) {
+  const name = h("input", { name: "name", maxlength: 64, required: true, value: tx("Passkey"), autocomplete: "off" });
+  const msg = h("div");
+  const form = h(
+    "form",
+    {
+      onsubmit: (e) =>
+        busySubmit(e, async () => {
+          msg.replaceChildren();
+          try {
+            await onName(name.value.trim());
+          } catch (err) {
+            msg.replaceChildren(failure(err));
+          }
+        }),
+    },
+    field(tx("Name of this passkey"), name, tx("So you can tell your passkeys apart, for example Work laptop.")),
+    msg,
+    h("button", { class: "btn primary block", type: "submit", text: tx("Create passkey") }),
+  );
+  return { form, focus: () => name.select() };
+}
+
+function passkeySetupView(step) {
+  const { form, focus } = passkeyNameForm(async (name) => {
+    const { startRegistration } = await loadWebAuthn();
+    const optionsJSON = await authPost("/auth/setup/passkey/options", { pending: step.pending });
+    const response = await startRegistration({ optionsJSON });
+    await continueSignIn(await authPost("/auth/setup/passkey", { pending: step.pending, response, name }));
+  });
+  show(signInCard(h("h2", { text: tx("Passkey") }), form, backButton()));
+  focus();
 }
 
 /** The QR code and key of a new authenticator, and the code that confirms it. */

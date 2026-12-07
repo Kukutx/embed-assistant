@@ -338,8 +338,13 @@ export class SignIns {
     const factors = secondFactors(account);
     if (factors.length) {
       const left = await recoveryCodesLeft(tx, this.recoveryKeys, account.id);
+      // Passkeys made for another address of the console (a copied database) cannot be used here.
+      const passkeyHere = account.has_passkey
+        ? (await tx`SELECT 1 FROM console_passkeys WHERE user_id = ${account.id} AND rp_id = ${new URL(this.s.cfg.PUBLIC_BASE_URL).hostname} LIMIT 1`).length > 0
+        : false;
       const pending = await this.createPending(tx, account.id, "second-factor", false);
-      return { next: "second-factor", pending, methods: [...factors, ...(left > 0 ? (["recovery"] as const) : [])] };
+      const methods = [...(account.totp_secret_enc ? (["totp"] as const) : []), ...(passkeyHere ? (["passkey"] as const) : []), ...(left > 0 ? (["recovery"] as const) : [])];
+      return { next: "second-factor", pending, methods };
     }
     if (secondFactorRequired(account)) {
       const due = account.second_factor_due_at;

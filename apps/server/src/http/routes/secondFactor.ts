@@ -4,16 +4,17 @@
  * same-origin rules of routes/signIn.ts (registered before these).
  */
 import type { Context, Hono } from "hono";
-import { MySecurity, SecondFactorCode, SetupPending, SignInStep, StepUpInput, TotpConfirm, TotpSetup, PasswordChange, RecoveryCodes } from "@embed-assistant/protocol";
+import { MySecurity, PasskeyAdd, PasskeyRename, PasskeySetup, PasskeySignIn, SecondFactorCode, SetupPending, SignInStep, StepUpInput, TotpConfirm, TotpSetup, PasswordChange, RecoveryCodes, WebAuthnJSON } from "@embed-assistant/protocol";
+import type { AuthenticationResponseJSON, RegistrationResponseJSON } from "@simplewebauthn/server";
 import { z } from "zod";
 import { secondFactors } from "../../auth/console.js";
 import { passwordRule } from "../../auth/password.js";
 import { SecondFactors } from "../../auth/secondFactor.js";
 import { requestMeta, secondFactorRequired, type AccountRow } from "../../auth/signIn.js";
 import { sha256 } from "../../lib/crypto.js";
-import { badRequest, conflictBecause } from "../../lib/errors.js";
+import { badRequest, conflictBecause, notFound } from "../../lib/errors.js";
 import { iso, isoOrNull } from "../../lib/time.js";
-import { actorName, route } from "../define.js";
+import { actorName, param, route } from "../define.js";
 import type { AppEnv, Services } from "../env.js";
 import { manageable } from "./accounts.js";
 import { passwordsOff, signIns } from "./signIn.js";
@@ -64,6 +65,34 @@ export function secondFactorRoutes(app: Hono<AppEnv>, s: Services): void {
     },
     async (c, { body }) => c.json(await factors.postpone(body.pending, requestMeta(c))));
 
+  route(app, {
+      method: "post", path: "/auth/passkey/options", tag: TAG, summary: "A challenge for signing in with a passkey",
+      description: "For a `second-factor` sign-in whose `methods` include `passkey`. Pass the answer to the browser's WebAuthn API (`navigator.credentials.get`).",
+      auth: "none", body: SetupPending, response: { status: 200, schema: WebAuthnJSON },
+    },
+    async (c, { body }) => c.json(await factors.passkeyOptions(body.pending, requestMeta(c))));
+
+  route(app, {
+      method: "post", path: "/auth/passkey", tag: TAG, summary: "Finish a password sign-in with a passkey",
+      description: "`response`: the browser's answer as JSON. Each challenge works once. Counts like a code (`401 code_wrong`, `410 pending_expired`, `429 held`).",
+      auth: "none", body: PasskeySignIn, response: { status: 200, schema: SignInStep },
+    },
+    async (c, { body }) => c.json(await factors.passkeySignIn(body.pending, body.response as unknown as AuthenticationResponseJSON, requestMeta(c))));
+
+  route(app, {
+      method: "post", path: "/auth/setup/passkey/options", tag: TAG, summary: "Start setting up a passkey at sign-in",
+      description: "For a `setup` sign-in. Pass the answer to `navigator.credentials.create`.",
+      auth: "none", body: SetupPending, response: { status: 200, schema: WebAuthnJSON },
+    },
+    async (c, { body }) => c.json(await factors.setupPasskeyOptions(body.pending, requestMeta(c))));
+
+  route(app, {
+      method: "post", path: "/auth/setup/passkey", tag: TAG, summary: "Add the passkey and finish signing in",
+      description: "Answers `next: done` with a session and `recoveryCodes` (shown once).",
+      auth: "none", body: PasskeySetup, response: { status: 200, schema: SignInStep },
+    },
+    async (c, { body }) => c.json(await factors.setupPasskey(body.pending, body.response as unknown as RegistrationResponseJSON, body.name, requestMeta(c))));
+
   // ------------------------------------------------------------------ My account
   /** The signed-in person's account; admin keys have none. */
   const me = async (c: Context<AppEnv>): Promise<AccountRow> => {
@@ -100,6 +129,7 @@ export function secondFactorRoutes(app: Hono<AppEnv>, s: Services): void {
         secondFactorDueAt: isoOrNull(a.second_factor_due_at),
         totp: a.totp_secret_enc ? { confirmedAt: isoOrNull(a.totp_confirmed_at) } : null,
         secondFactors: secondFactors(a),
+        passkeys: await factors.passkeyList(a.id),
         recoveryCodesLeft: await factors.codesLeft(sql, a.id),
         sessions: sessions.map((x) => ({
           method: x.method as "sso" | "password",
@@ -155,6 +185,39 @@ export function secondFactorRoutes(app: Hono<AppEnv>, s: Services): void {
       auth: "admin", body: StepUpInput, response: { status: 200, schema: RecoveryCodes },
     },
     async (c, { body }) => c.json({ codes: await factors.newRecoveryCodes(await withPassword(c), body, requestMeta(c)) }));
+
+  route(app, {
+      method: "post", path: "/v1/admin/me/passkeys/options", tag: ME, summary: "Start adding a passkey",
+      description: "With `current` (password) or `code`. The challenge belongs to this session and lasts 5 minutes.",
+      auth: "admin", body: StepUpInput, response: { status: 200, schema: WebAuthnJSON },
+    },
+    async (c, { body }) => c.json(await factors.addPasskeyOptions(await withPassword(c), body, c.get("consoleToken"), requestMeta(c))));
+
+  route(app, {
+      method: "post", path: "/v1/admin/me/passkeys", tag: ME, summary: "Add the passkey",
+      description: "Ends my other sessions. `recoveryCodes` come back (once) when I had none left.",
+      auth: "admin", body: PasskeyAdd, response: { status: 200, schema: z.object({ recoveryCodes: z.array(z.string()).optional() }) },
+    },
+    async (c, { body }) => c.json(await factors.addPasskey(await withPassword(c), body.response as unknown as RegistrationResponseJSON, body.name, c.get("consoleToken"))));
+
+  route(app, {
+      method: "patch", path: "/v1/admin/me/passkeys/{id}", tag: ME, summary: "Rename one of my passkeys",
+      auth: "admin", body: PasskeyRename, response: { status: 204 },
+    },
+    async (c, { body }) => {
+      if (!(await factors.renamePasskey(await withPassword(c), param(c, "id"), body.name))) throw notFound("passkey");
+      return c.body(null, 204);
+    });
+
+  route(app, {
+      method: "delete", path: "/v1/admin/me/passkeys/{id}", tag: ME, summary: "Remove one of my passkeys",
+      description: "With `current` or `code`. Owners and admins cannot remove their last second factor (`409 second_factor_required`). Ends my other sessions.",
+      auth: "admin", body: StepUpInput, response: { status: 204 },
+    },
+    async (c, { body }) => {
+      if (!(await factors.removePasskey(await withPassword(c), param(c, "id"), body, c.get("consoleToken"), requestMeta(c)))) throw notFound("passkey");
+      return c.body(null, 204);
+    });
 
   route(app, {
       method: "delete", path: "/v1/admin/me/sessions", tag: ME, summary: "Sign out my other sessions",

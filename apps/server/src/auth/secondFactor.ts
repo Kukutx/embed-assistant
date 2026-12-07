@@ -24,11 +24,13 @@ import { trySend } from "../lib/mail.js";
 import { metrics } from "../lib/metrics.js";
 import { readSecret } from "../lib/storedSecrets.js";
 import { secondFactors, type UserRow } from "./console.js";
-import { CODE_CHECKS_PER_ACCOUNT, PENDING_WRONG_CODES, PER_IP } from "./limits.js";
+import { CODE_CHECKS_PER_ACCOUNT, PENDING_SECONDS, PENDING_WRONG_CODES, PER_IP } from "./limits.js";
 import { mailText, type MailKind } from "./mailTexts.js";
 import { normalizeRecoveryCode, recoveryCodesLeft, replaceRecoveryCodes, useRecoveryCode, type RecoveryKey } from "./recoveryCodes.js";
 import { qualifies, secondFactorRequired, type AccountRow, type RequestMeta, type SignIns } from "./signIn.js";
 import { claimTotpStep, newTotpSecret, totpSetup, totpStep } from "./totp.js";
+import { Passkeys, type PasskeyRow } from "./passkeys.js";
+import type { AuthenticationResponseJSON, PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequestOptionsJSON, RegistrationResponseJSON } from "@simplewebauthn/server";
 
 type Tx = Sql | import("postgres").TransactionSql<{}>;
 
@@ -59,12 +61,14 @@ export interface StepUp {
 
 export class SecondFactors {
   private readonly keys: RecoveryKey[];
+  readonly passkeys: Passkeys;
 
   constructor(
     private readonly s: Services,
     private readonly signIns: SignIns,
   ) {
     this.keys = signIns.recoveryKeys;
+    this.passkeys = new Passkeys(s.cfg);
   }
 
   /** Unused recovery codes the server can check (those of a key removed from SECRET_KEY_PREVIOUS are not counted). */
@@ -387,6 +391,161 @@ export class SecondFactors {
       await this.signIns.clearHolds(tx, account.email, account.tenant_id);
     });
     this.mail(account, { kind: "factor-reset", organisation: account.tenant_name, email: account.email, at: new Date(), by });
+  }
+
+  // ---------------------------------------------------------------- passkeys
+
+  /** Stores a challenge on a pending sign-in (the next options replace it). */
+  private async setChallenge(token: string, purpose: PendingPurpose, challenge: string): Promise<void> {
+    const set = await this.s.sql`
+      UPDATE console_pending_sign_ins SET challenge = ${challenge} WHERE token_hash = ${sha256(token)} AND purpose = ${purpose} AND expires_at > now() RETURNING 1`;
+    if (!set.length) throw pendingExpired();
+  }
+
+  /** Takes a pending sign-in's challenge: it works once, whatever the response turns out to be. */
+  private async takeChallenge(token: string, purpose: PendingPurpose): Promise<string | null> {
+    const [r] = await this.s.sql<{ challenge: string }[]>`
+      UPDATE console_pending_sign_ins p SET challenge = NULL
+      FROM (SELECT token_hash, challenge FROM console_pending_sign_ins WHERE token_hash = ${sha256(token)} AND purpose = ${purpose} AND expires_at > now() FOR UPDATE) old
+      WHERE p.token_hash = old.token_hash AND old.challenge IS NOT NULL
+      RETURNING old.challenge`;
+    return r?.challenge ?? null;
+  }
+
+  /** The name the authenticator shows for this console: its brand, else the organization. */
+  private async rpName(account: AccountRow): Promise<string> {
+    return (await this.appNames(account))[0];
+  }
+
+  /** POST /auth/passkey/options: a challenge for one of the person's passkeys. */
+  async passkeyOptions(token: string, meta: RequestMeta): Promise<PublicKeyCredentialRequestOptionsJSON> {
+    await this.s.limiter.hit(`auth:codes:${meta.ipKey}`, PER_IP.codes.limit, PER_IP.codes.seconds);
+    const { account } = await this.pendingAccount(token, "second-factor");
+    const options = await this.passkeys.authenticationOptions(this.s.sql, account.id);
+    if (!options.allowCredentials?.length) throw conflictBecause("this account has no passkey for this address of the console: use a code", "no_passkey");
+    await this.setChallenge(token, "second-factor", options.challenge);
+    return options;
+  }
+
+  /** POST /auth/passkey: the passkey's answer finishes the sign-in. It counts like a code. */
+  async passkeySignIn(token: string, response: AuthenticationResponseJSON, meta: RequestMeta): Promise<SignInStep> {
+    await this.s.limiter.hit(`auth:codes:${meta.ipKey}`, PER_IP.codes.limit, PER_IP.codes.seconds);
+    const { account } = await this.pendingAccount(token, "second-factor");
+    const subject = this.signIns.subject(account.email);
+    const attempt = await this.signIns.attempt(subject, this.signIns.address(meta), "code");
+    if (!attempt.allowed) throw held(attempt.retryAfter);
+    const accountCheck = await this.signIns.takeCodeCheck(subject);
+    if (!accountCheck.allowed) throw held(accountCheck.retryAfter);
+    const checks = await this.reserveCheck(token, "second-factor");
+    if (checks === null) throw pendingExpired();
+    const challenge = await this.takeChallenge(token, "second-factor");
+    try {
+      return await this.s.sql.begin(async (tx) => {
+        if (!challenge) throw new WrongCode();
+        if (!(await this.takePending(tx, token, "second-factor"))) throw pendingExpired();
+        if (!(await this.passkeys.verifyAuthentication(tx, account.id, response, challenge))) throw new WrongCode();
+        return this.signIns.openSession(tx, account, meta, "passkey");
+      });
+    } catch (err) {
+      if (!(err instanceof WrongCode)) throw err;
+      metrics.signIns.inc({ outcome: "code_wrong" });
+      this.signIns.recordAttempt([account], attempt, meta, "code", () => "second-factor");
+      return this.wrongOnPending(token, checks, account, meta);
+    }
+  }
+
+  /** POST /auth/setup/passkey/options. */
+  async setupPasskeyOptions(token: string, meta: RequestMeta): Promise<PublicKeyCredentialCreationOptionsJSON> {
+    await this.s.limiter.hit(`auth:codes:${meta.ipKey}`, PER_IP.codes.limit, PER_IP.codes.seconds);
+    const { account } = await this.pendingAccount(token, "setup");
+    const options = await this.passkeys.registrationOptions(this.s.sql, account, await this.rpName(account));
+    await this.setChallenge(token, "setup", options.challenge);
+    return options;
+  }
+
+  /** POST /auth/setup/passkey: the new passkey counts from now; recovery codes and a session come back. */
+  async setupPasskey(token: string, response: RegistrationResponseJSON, name: string, meta: RequestMeta): Promise<SignInStep> {
+    await this.s.limiter.hit(`auth:codes:${meta.ipKey}`, PER_IP.codes.limit, PER_IP.codes.seconds);
+    const { account } = await this.pendingAccount(token, "setup");
+    await this.accountCodeLimit(account.id);
+    const checks = await this.reserveCheck(token, "setup");
+    if (checks === null) throw pendingExpired();
+    const challenge = await this.takeChallenge(token, "setup");
+    const credential = challenge ? await this.passkeys.verifyRegistration(response, challenge) : null;
+    if (!credential) return this.wrongOnPending(token, checks, account, meta);
+    const step = await this.s.sql.begin(async (tx) => {
+      if (!(await this.takePending(tx, token, "setup"))) throw pendingExpired();
+      if (!(await this.passkeys.store(tx, account.id, credential, name))) throw conflictBecause("this passkey is already registered", "passkey_exists");
+      await tx`UPDATE console_users SET second_factor_due_at = NULL, updated_at = now() WHERE id = ${account.id}`;
+      const recoveryCodes = await replaceRecoveryCodes(tx, this.keys, account.id);
+      await this.signIns.audit(tx, account, "auth.second-factor-added", { kind: "passkey", name }, meta);
+      return this.signIns.openSession(tx, account, meta, "passkey", { recoveryCodes });
+    });
+    this.mail(account, { kind: "factor-added", organisation: account.tenant_name, email: account.email, at: new Date(), factor: "passkey" });
+    return step;
+  }
+
+  /** POST /v1/admin/me/passkeys/options: after a step-up; the challenge is kept on this session for 5 minutes. */
+  async addPasskeyOptions(account: AccountRow, input: StepUp, currentToken: string | undefined, meta: RequestMeta): Promise<PublicKeyCredentialCreationOptionsJSON> {
+    if (!currentToken) throw conflictBecause("sign in to the console to add a passkey", "no_session");
+    await this.stepUp(account, input, "passkey.add", meta);
+    const options = await this.passkeys.registrationOptions(this.s.sql, account, await this.rpName(account));
+    await this.s.sql`
+      UPDATE console_sessions SET webauthn_challenge = ${options.challenge}, webauthn_challenge_until = now() + make_interval(secs => ${PENDING_SECONDS})
+      WHERE token_hash = ${sha256(currentToken)}`;
+    return options;
+  }
+
+  /** POST /v1/admin/me/passkeys: the challenge of this session, once. Ends the other sessions. */
+  async addPasskey(account: AccountRow, response: RegistrationResponseJSON, name: string, currentToken: string | undefined): Promise<{ recoveryCodes?: string[] }> {
+    await this.accountCodeLimit(account.id);
+    const [c] = currentToken
+      ? await this.s.sql<{ challenge: string }[]>`
+          UPDATE console_sessions s SET webauthn_challenge = NULL, webauthn_challenge_until = NULL
+          FROM (SELECT token_hash, webauthn_challenge, webauthn_challenge_until FROM console_sessions WHERE token_hash = ${sha256(currentToken)} FOR UPDATE) old
+          WHERE s.token_hash = old.token_hash AND old.webauthn_challenge IS NOT NULL AND old.webauthn_challenge_until > now()
+          RETURNING old.webauthn_challenge AS challenge`
+      : [];
+    const credential = c ? await this.passkeys.verifyRegistration(response, c.challenge) : null;
+    if (!credential) throw conflictBecause("the passkey could not be checked: start adding it again", "passkey_invalid");
+    const out = await this.s.sql.begin(async (tx) => {
+      if (!(await this.passkeys.store(tx, account.id, credential, name))) throw conflictBecause("this passkey is already registered", "passkey_exists");
+      await tx`UPDATE console_users SET second_factor_due_at = NULL, updated_at = now() WHERE id = ${account.id}`;
+      await this.endOtherSessions(tx, account.id, currentToken);
+      await this.endPending(tx, account.id);
+      return (await this.codesLeft(tx, account.id)) > 0 ? {} : { recoveryCodes: await replaceRecoveryCodes(tx, this.keys, account.id) };
+    });
+    this.mail(account, { kind: "factor-added", organisation: account.tenant_name, email: account.email, at: new Date(), factor: "passkey" });
+    return out;
+  }
+
+  /** PATCH /v1/admin/me/passkeys/{id}. */
+  async renamePasskey(account: AccountRow, id: string, name: string): Promise<boolean> {
+    const rows = await this.s.sql`UPDATE console_passkeys SET name = ${name} WHERE id = ${id} AND user_id = ${account.id} RETURNING 1`;
+    return rows.length === 1;
+  }
+
+  /** DELETE /v1/admin/me/passkeys/{id}: owners and admins keep at least one factor (refused before the step-up is used). */
+  async removePasskey(account: AccountRow, id: string, input: StepUp, currentToken: string | undefined, meta: RequestMeta): Promise<boolean> {
+    const [key] = await this.s.sql<PasskeyRow[]>`SELECT * FROM console_passkeys WHERE id = ${id} AND user_id = ${account.id}`;
+    if (!key) return false;
+    const [n] = await this.s.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM console_passkeys WHERE user_id = ${account.id}`;
+    if (secondFactorRequired(account) && (account.totp_secret_enc ? 1 : 0) + n!.n === 1) {
+      throw conflictBecause("owners and admins keep at least one second factor: add another one first", "second_factor_required");
+    }
+    await this.stepUp(account, input, "passkey.remove", meta);
+    await this.s.sql.begin(async (tx) => {
+      await tx`DELETE FROM console_passkeys WHERE id = ${id} AND user_id = ${account.id}`;
+      await this.endOtherSessions(tx, account.id, currentToken);
+      await this.endPending(tx, account.id);
+    });
+    this.mail(account, { kind: "factor-removed", organisation: account.tenant_name, email: account.email, at: new Date(), factor: "passkey" });
+    return true;
+  }
+
+  /** The person's passkeys for this console's address, for My account. */
+  async passkeyList(userId: string): Promise<{ id: string; name: string; createdAt: string; lastUsedAt: string | null }[]> {
+    return (await this.passkeys.list(this.s.sql, userId)).map((p) => ({ id: p.id, name: p.name, createdAt: p.created_at.toISOString(), lastUsedAt: p.last_used_at?.toISOString() ?? null }));
   }
 
   /** A notice to the person's own address (with mail set up), after the answer. */

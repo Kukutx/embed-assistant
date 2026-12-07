@@ -2243,6 +2243,14 @@ export const PasswordChange = z.object({ current: PasswordText, password: Passwo
 /** Recovery codes, shown once. */
 export const RecoveryCodes = z.object({ codes: z.array(z.string()) });
 
+/** WebAuthn options for the browser (`PublicKeyCredential…OptionsJSON`), and the browser's answer as JSON. */
+export const WebAuthnJSON = z.record(z.string(), z.unknown());
+export const PasskeyName = z.string().trim().min(1).max(64);
+export const PasskeySignIn = z.object({ pending: z.string().min(20).max(200), response: WebAuthnJSON });
+export const PasskeySetup = PasskeySignIn.extend({ name: PasskeyName });
+export const PasskeyAdd = z.object({ response: WebAuthnJSON, name: PasskeyName });
+export const PasskeyRename = z.object({ name: PasskeyName });
+
 /** GET /v1/admin/me/security: how the signed-in person signs in. */
 export const MySecurity = z.object({
   password: z.boolean(),
@@ -2255,6 +2263,8 @@ export const MySecurity = z.object({
   secondFactorDueAt: Timestamp.nullable(),
   totp: z.object({ confirmedAt: Timestamp.nullable() }).nullable(),
   secondFactors: z.array(z.enum(["totp", "passkey"])),
+  /** Passkeys made for this address of the console. */
+  passkeys: z.array(z.object({ id: Id, name: z.string(), createdAt: Timestamp, lastUsedAt: Timestamp.nullable() })),
   recoveryCodesLeft: z.number().int(),
   sessions: z.array(
     z.object({

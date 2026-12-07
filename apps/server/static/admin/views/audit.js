@@ -38,6 +38,7 @@ const NAMED = {
   "auth.password-changed": tx("Password changed"),
   "auth.sessions-ended": tx("Other sessions signed out"),
   "auth.step-up-denied": tx("Confirmation with password or code refused"),
+  "auth.passkey-renamed": tx("Passkey renamed"),
   "tenant.create": tx("Organization created"),
   "import.create": `${tx("Verified answer")}: ${tx("import")}`,
   "models.create": `${tx("AI model")}: ${tx("list models")}`,
