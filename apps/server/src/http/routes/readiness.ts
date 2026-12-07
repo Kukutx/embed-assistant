@@ -56,20 +56,25 @@ export function readinessRoutes(app: Hono<AppEnv>, s: Services): void {
         "For manual items (decided by a person, such as the data-protection officer's review) and open items an admin accepts as intended (such as answers with quotes only). " +
         "Records who confirmed it and when, with an optional note, for what the item covers (such as the notice's text): when that changes, the item is open again. " +
         "Send the item's `fingerprint` as it was shown: when the item changed since (another text saved meanwhile), 409 with `reason: changed` and nothing is recorded, " +
-        "so a confirmation never covers what the person did not see. Confirming an outdated confirmation again replaces it. " +
+        "so a confirmation never covers what the person did not see; the same when another confirmation was stored meanwhile (it is kept). Confirming an outdated confirmation again replaces it. " +
         "A computed item answers 400 with `reason: not_confirmable`, an unknown one `unknown_check`; an item that is not open now (done, already confirmed, " +
         "or not on this widget's list) 409 with `reason: not_open` and `state` (`ok`, `confirmed` or `not_applicable`).",
       auth: "admin", body: ReadinessConfirmInput, response: { status: 200, schema: ReadinessConfirmation },
     },
     async (c, { body }) => {
       await checkTarget(c, body.check);
+      const notOpen = (x: Awaited<ReturnType<typeof readinessItem>>) =>
+        conflictBecause(`readiness item "${body.check}" is not open for this widget`, "not_open", { state: x?.item.state ?? "not_applicable" });
+      const changed = (state: string) => conflictBecause(`readiness item "${body.check}" changed since it was shown: read it again`, "changed", { state });
       const now = await readinessItem(deps(), tid(c), param(c, "id"), body.check);
-      if (!now || now.item.state !== "todo" || !now.fingerprint) {
-        throw conflictBecause(`readiness item "${body.check}" is not open for this widget`, "not_open", { state: now?.item.state ?? "not_applicable" });
-      }
+      if (!now || now.item.state !== "todo" || !now.fingerprint) throw notOpen(now);
       // Changed since it was shown: the person confirms what they read, never what was saved meanwhile.
-      if (body.fingerprint !== now.fingerprint) throw conflictBecause(`readiness item "${body.check}" changed since it was shown: read it again`, "changed", { state: now.item.state });
-      return c.json(await confirmItem(sql, tid(c), param(c, "id"), body.check, actorName(c), body.note, now.fingerprint));
+      if (body.fingerprint !== now.fingerprint) throw changed(now.item.state);
+      const saved = await confirmItem(sql, tid(c), param(c, "id"), body.check, actorName(c), body.note, now.fingerprint, now.stored);
+      if (saved) return c.json(saved);
+      // Another confirmation was stored, or the widget deleted, since it was read: kept as it is.
+      const after = await readinessItem(deps(), tid(c), param(c, "id"), body.check);
+      throw !after || after.item.state !== "todo" ? notOpen(after) : changed(after.item.state);
     });
 
   route(app, {

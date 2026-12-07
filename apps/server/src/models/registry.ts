@@ -291,6 +291,8 @@ export function withTimeoutDefaults(
 
 export interface RoutedChunk {
   deploymentId: string;
+  /** The deployment that streams it, as it was when called (a connection edited meanwhile keeps its id). */
+  model: FirstModel;
   chunk: ChatChunk;
 }
 
@@ -827,10 +829,22 @@ export class ModelRegistry {
   /**
    * This registry as configured, for what must not change with the state of the calls (the models a readiness
    * confirmation covered): no model counts as refused by the address guard after a call, or as paused after
-   * failures. Shares all state with this registry.
+   * failures, and the data limit of `private` is the widest that a pause may open (as far as the least private
+   * of its models, which answers first once those before it are paused). Shares all state with this registry.
    */
   asConfigured(): ModelRegistry {
-    return Object.create(this, { cannotCall: { value: (d: ChatModel | undefined) => d?.refusedAddress ?? null }, paused: { value: () => false } }) as ModelRegistry;
+    const view: ModelRegistry = Object.create(this, {
+      cannotCall: { value: (d: ChatModel | undefined) => d?.refusedAddress ?? null },
+      paused: { value: () => false },
+      dataLimit: {
+        value: (alias: string): PrivacyClass => {
+          if (alias !== PRIVATE_ALIAS) return "external";
+          const list = view.reachable(alias).filter((d) => d.provider !== "builtin" && !view.cannotCall(d));
+          return list.length ? worstClass(list.map((d) => privacyClass(d))) : "network";
+        },
+      },
+    });
+    return view;
   }
 
   /** A deployment by id (console connections included), for reports. */
@@ -996,6 +1010,7 @@ export class ModelRegistry {
       const recheck = d === again ? root.circuits.get(d.id)?.blocked : undefined;
       if (recheck) recheck.checking = true;
       root.inFlight.set(d.id, (root.inFlight.get(d.id) ?? 0) + 1);
+      const model: FirstModel = { id: d.id, provider: d.provider, model: d.model, key: modelKey(d) };
       let emitted = false;
       /** How this call went for the circuit: decided once, at the first token or the failure. */
       let settled = false;
@@ -1030,7 +1045,7 @@ export class ModelRegistry {
             span.setAttribute("gen_ai.usage.input_tokens", chunk.inputTokens);
             span.setAttribute("gen_ai.usage.output_tokens", chunk.outputTokens);
           }
-          yield { deploymentId: d.id, chunk };
+          yield { deploymentId: d.id, model, chunk };
         }
         span.setAttribute("gen_ai.response.finish_reasons", [finish]);
         settle("ok");

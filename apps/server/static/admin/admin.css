@@ -436,6 +436,7 @@ label.choice > span{display:flex;flex-direction:column;gap:2px}
 .rd-item{display:grid;grid-template-columns:6rem 1fr;gap:12px;align-items:start;padding:10px 12px;border-top:1px solid var(--border)}
 .rd-item:first-child{border-top:0}
 .rd-item>.badge{justify-self:start;margin-top:1px}
+.rd-body{min-width:0;overflow-wrap:anywhere}
 .rd-body p{margin:4px 0 0}
 .rd-body .row{margin-top:8px}
 .rd-widget+.rd-widget{margin-top:18px}
@@ -444,4 +445,6 @@ label.choice > span{display:flex;flex-direction:column;gap:2px}
 @media (max-width:520px){.rd-item{grid-template-columns:1fr;gap:6px}}
 .rd-heading{margin:20px 0 0;font-size:15px}
 .rerun ul{list-style:none;margin:12px 0;padding:0;display:grid;gap:8px}
-.rerun li{justify-content:space-between;border-bottom:1px solid var(--border);padding-bottom:8px}
+.rerun li{border-bottom:1px solid var(--border);padding-bottom:8px}
+.rerun li>.row{justify-content:space-between}
+.rerun li .notice{margin:6px 0 0}

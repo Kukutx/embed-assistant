@@ -482,10 +482,21 @@ export async function detachFromAssistants(sql: Tx, tenantId: string, field: Ass
 }
 
 export async function deleteAssistant(sql: Tx, tenantId: string, id: string): Promise<boolean> {
-  // Its widgets go with it (foreign key): their readiness confirmations too.
-  await sql`DELETE FROM readiness_confirmations WHERE tenant_id = ${tenantId} AND widget_id IN (SELECT w.id FROM widgets w WHERE w.tenant_id = ${tenantId} AND w.assistant_id = ${id})`;
-  const rows = await sql`DELETE FROM assistants WHERE tenant_id = ${tenantId} AND id = ${id} RETURNING id`;
-  return rows.length > 0;
+  // Its widgets go with it (foreign key): their readiness confirmations too, in the same transaction.
+  return inTransaction(sql, async (tx) => {
+    const rows = await tx`DELETE FROM assistants WHERE tenant_id = ${tenantId} AND id = ${id} RETURNING id`;
+    if (rows.length) await dropOrphanConfirmations(tx, tenantId);
+    return rows.length > 0;
+  });
+}
+
+/**
+ * Readiness confirmations of widgets no longer there, after a delete in the same transaction: deleted after the
+ * widgets, so that one confirmed meanwhile (confirmItem waits for the widget's row) goes too.
+ */
+async function dropOrphanConfirmations(tx: Tx, tenantId: string): Promise<void> {
+  await tx`DELETE FROM readiness_confirmations c WHERE c.tenant_id = ${tenantId} AND c.widget_id <> ''
+    AND NOT EXISTS (SELECT 1 FROM widgets w WHERE w.tenant_id = c.tenant_id AND w.id = c.widget_id)`;
 }
 
 // ---------------------------------------------------------------------------
@@ -559,9 +570,12 @@ export async function setWidgetSecret(sql: Tx, tenantId: string, id: string, enc
 }
 
 export async function deleteWidget(sql: Tx, tenantId: string, id: string): Promise<boolean> {
-  await sql`DELETE FROM readiness_confirmations WHERE tenant_id = ${tenantId} AND widget_id = ${id}`;
-  const rows = await sql`DELETE FROM widgets WHERE tenant_id = ${tenantId} AND id = ${id} RETURNING id`;
-  return rows.length > 0;
+  // With its readiness confirmations, in the same transaction.
+  return inTransaction(sql, async (tx) => {
+    const rows = await tx`DELETE FROM widgets WHERE tenant_id = ${tenantId} AND id = ${id} RETURNING id`;
+    if (rows.length) await dropOrphanConfirmations(tx, tenantId);
+    return rows.length > 0;
+  });
 }
 
 // ---------------------------------------------------------------------------

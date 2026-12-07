@@ -623,19 +623,33 @@ export async function offerQualityRuns(assistantIds, intro) {
   const list = suites.filter((s) => wanted.has(s.assistantId) && s.caseCount > 0);
   if (!list.length) return;
   const names = new Map(assistants.map((a) => [a.id, a.name]));
+  const open = (s, text) => h("a", { class: "btn", href: `#/evals/${encodeURIComponent(s.id)}`, text });
+  // A suite already running (started elsewhere meanwhile) needs no other run: its run is the one to open.
   const start = async (s, button) => {
-    await api("POST", `/evals/${s.id}/runs`, {});
-    button.replaceWith(h("a", { class: "btn", href: `#/evals/${encodeURIComponent(s.id)}`, text: tx("Started: open") }));
+    try {
+      await api("POST", `/evals/${s.id}/runs`, {});
+      button.replaceWith(open(s, tx("Started: open")));
+    } catch (err) {
+      if (err?.status !== 409 || err.details?.reason !== "already_running") throw err;
+      button.replaceWith(open(s, tx("Already running: open")));
+    }
   };
   const rows = list.map((s) => {
     const button = h("button", { class: "btn", type: "button", text: tx("Run") });
     button.onclick = safely(() => start(s, button));
-    return { s, button, li: h("li", { class: "row" }, h("span", { dir: "auto", text: `${s.name} · ${names.get(s.assistantId) ?? ""}` }), button) };
+    const msg = h("div", { class: "small", "aria-live": "polite" });
+    return { s, button, msg, li: h("li", {}, h("div", { class: "row" }, h("span", { dir: "auto", text: `${s.name} · ${names.get(s.assistantId) ?? ""}` }), button), msg) };
   });
   const all = h("button", { class: "btn primary", type: "button", text: tx("Run all") });
+  // Each suite on its own: one that fails says why on its line, and the others still start.
   all.onclick = safely(async () => {
     all.disabled = true;
-    for (const r of rows) if (r.button.isConnected) await start(r.s, r.button);
+    for (const r of rows) {
+      if (!r.button.isConnected) continue;
+      r.msg.replaceChildren();
+      await start(r.s, r.button).catch((err) => r.msg.replaceChildren(errorNotice(err)));
+    }
+    all.disabled = rows.every((r) => !r.button.isConnected);
   });
   const dlg = modal(
     tx("Run the quality tests again?"),

@@ -72,8 +72,11 @@ export interface ReadinessDataFlows {
    * address guard refuses, or that failed, for now stays in.
    */
   models: string[];
-  /** Actions and MCP servers the assistant can call, with the address each calls. */
-  actions: { id: string; url: string }[];
+  /**
+   * Actions and MCP servers the assistant can call, with the address each calls; `sendsUser` on an action that
+   * sends who the signed-in visitor is (requireUser: id, email, name, groups).
+   */
+  actions: { id: string; url: string; sendsUser?: true }[];
   mcpServers: { id: string; url: string }[];
   /** Enabled webhooks that send visitors' data (any event but VISITOR_DATA_FREE_EVENTS), with those events. */
   webhooks: { url: string; events: string[] }[];
@@ -400,7 +403,7 @@ export const CHECKS: CheckDef[] = [
       // removed, or the same connection calling another provider, address or model).
       const otherAlias = runs.find((r) => r.run!.modelAlias !== null && r.run!.modelAlias !== ctx.assistant.modelAlias);
       if (otherAlias) return todo("alias_changed", { suite: otherAlias.suite.name, from: otherAlias.run!.modelAlias, to: ctx.assistant.modelAlias }, { fixId: otherAlias.suite.id });
-      // A run before 1.0.43 did not record which model answered it.
+      // A run before 1.0.43, or one no model answered, does not record which model answered it.
       const unknown = runs.find((r) => !r.run!.firstModel);
       if (unknown) return todo("model_not_recorded", { suite: unknown.suite.name }, { fixId: unknown.suite.id });
       const now = ctx.firstModel;

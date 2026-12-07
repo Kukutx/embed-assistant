@@ -96,6 +96,8 @@ export function dataLocation(d: Placed): DataLocation {
 export type PrivacyClass = "network" | "trusted" | "external";
 
 const RANK: Record<PrivacyClass, number> = { network: 0, trusted: 1, external: 2 };
+/** Every class, the most private first. */
+export const PRIVACY_CLASSES: readonly PrivacyClass[] = ["network", "trusted", "external"];
 
 export function privacyClass(d: Placed): PrivacyClass {
   if (dataLocation(d) === "network") return "network";

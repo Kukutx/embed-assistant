@@ -141,7 +141,7 @@ function describe(item) {
       return p.from === p.model
         ? tx("The model {1} changed after the last run of \"{0}\": run it again.", p.suite, modelName(p.model))
         : tx("The model that answers first is now {1}, not {2} as at the last run of \"{0}\": run it again.", p.suite, modelName(p.model), modelName(p.from));
-    case "quality_tests:model_not_recorded": return tx("The last run of \"{0}\" does not record which model answered first: run it again.", p.suite);
+    case "quality_tests:model_not_recorded": return tx("The last run of \"{0}\" does not record which model answered it: run it again.", p.suite);
     case "quality_tests:alias_changed": return tx("The assistant now answers with the alias \"{1}\", not \"{2}\" as at the last run of \"{0}\": run it again.", p.suite, p.to, p.from);
     case "quality_tests:ok": return tx("The last runs passed.");
     case "privacy_review:": return tx("A person confirms that the data protection officer has reviewed the privacy notice and how this chat processes visitors' data.");
@@ -229,7 +229,7 @@ export function readinessPanel(r, refresh) {
       actions.push(h("button", { class: "btn", type: "button", text: item.manual ? tx("Confirm…") : tx("Confirm as intended…"), onclick: safely(async () => (await confirmDialog(r.widgetId, item)) && refresh()) }));
     }
     if (canWrite && c && item.state === "confirmed") {
-      actions.push(h("button", { class: "btn", type: "button", text: tx("Withdraw"), onclick: safely(async () => { await api("POST", `/widgets/${r.widgetId}/readiness/withdraw`, { check: item.id }); refresh(); }) }));
+      actions.push(h("button", { class: "btn", type: "button", text: tx("Withdraw"), onclick: safely(async () => { await api("POST", `/widgets/${r.widgetId}/readiness/withdraw`, { check: item.id }); await refresh(); }) }));
     }
     return h(
       "li",

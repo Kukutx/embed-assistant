@@ -1,8 +1,10 @@
 /**
- * Findings of the second readiness review, each kept as a test: an AI notice that says "AI" only in a heading in
- * capitals, a confirmation that covers what the person was shown, the data-protection review and the sites and
- * feedback comments, and the models a confirmation or a quality-test run records. The API part runs against
- * Postgres (TEST_DATABASE_URL; the schema is dropped and recreated).
+ * Findings of the later readiness reviews, each kept as a test: an AI notice that says "AI" only in a heading in
+ * capitals; a confirmation that covers what the person was shown, never replaces a newer one and is not stored
+ * for a widget being deleted, and deletes that keep confirmations when they fail; what the data-protection
+ * review covers (sites, feedback comments, an action that sends the visitor's identity, the aliases an Insights
+ * report may use, search models a pause may let in); and the model a confirmation or a quality-test run
+ * records. The API part runs against Postgres (TEST_DATABASE_URL; the schema is dropped and recreated).
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { ReadinessItem } from "@embed-assistant/protocol";
@@ -10,16 +12,17 @@ import { generateAdminKey } from "../src/auth/adminKey.js";
 import { loadConfig } from "../src/config.js";
 import { createSql, type Sql } from "../src/db/pool.js";
 import { migrate } from "../src/db/migrate.js";
-import { createTenant, insertAdminKey } from "../src/db/store.js";
+import { createTenant, deleteAssistant, deleteWidget, insertAdminKey } from "../src/db/store.js";
 import { runEvalJob } from "../src/evals/evals.js";
 import { createApp } from "../src/http/app.js";
 import type { Services } from "../src/http/env.js";
 import type { JobRow } from "../src/knowledge/jobs.js";
 import { FetchBlockedError } from "../src/knowledge/safeFetch.js";
 import { createLogger } from "../src/lib/log.js";
-import { ModelRegistry } from "../src/models/registry.js";
+import { modelKey, ModelRegistry } from "../src/models/registry.js";
 import { type ChatChunk, type ChatModel, type ChatRequest, ModelError } from "../src/models/types.js";
 import { saysAi } from "../src/readiness/aiNotice.js";
+import { confirmItem, receivingModels } from "../src/readiness/readiness.js";
 import { createServices } from "../src/services.js";
 
 const DB = process.env.TEST_DATABASE_URL;
@@ -28,20 +31,31 @@ const ORIGIN = "https://www.comune.example";
 /** A model of a console connection: answers with its id, or fails as set. */
 class Model implements ChatModel {
   readonly provider = "openai-compatible";
-  readonly baseUrl = "https://api.example.com/v1";
   readonly model: string;
   fail: (() => Error) | null = null;
-  constructor(readonly id: string) {
-    this.model = `m-${id}`;
+  /** Calls it answers before it fails (null: every one). */
+  answers: number | null = null;
+  /** Run as a call starts (an admin editing the connection meanwhile). */
+  onCall: (() => void) | null = null;
+  constructor(
+    readonly id: string,
+    readonly baseUrl = "https://api.example.com/v1",
+    readonly privateOverride?: boolean,
+    model?: string,
+  ) {
+    this.model = model ?? `m-${id}`;
   }
   available() {
     return true;
   }
   async *stream(_r: ChatRequest): AsyncIterable<ChatChunk> {
+    this.onCall?.();
     if (this.fail) throw this.fail();
+    if (this.answers !== null && this.answers-- <= 0) throw new ModelError("connection refused", true);
     yield { type: "text", text: `Risposta di ${this.id}.` };
   }
 }
+const quotesOnly = () => new ModelRegistry({ deployments: [{ id: "extractive", provider: "builtin-extractive" }], aliases: { standard: ["extractive"], fast: ["extractive"] } });
 /** How a client fails when the address guard refuses the address its name resolved to (for now). */
 const guardRefusal = () =>
   Object.assign(new ModelError("connection failed: fetch failed", true), { cause: new TypeError("fetch failed", { cause: new FetchBlockedError("blocked address: a name resolves to a private or reserved network") }) });
@@ -60,6 +74,41 @@ describe("AI notice: a heading in capitals", () => {
   it("still counts AI, IA and KI written in capitals in an ordinary text", () => {
     for (const text of ["Assistente AI del Comune: le risposte possono contenere errori.", "Le risposte sono generate da AI. LEGGI LE CONDIZIONI.", "Réponses de l'IA.", "Antworten der KI prüfen."])
       expect(saysAi(text), text).toBe(true);
+  });
+
+  it("counts AI next to an acronym such as a model's name: no heading", () => {
+    for (const text of ["Les réponses sont générées par l’IA GPT-4.", "Our AI API generates these answers.", "Risposte scritte da un sistema di AI LLM."])
+      expect(saysAi(text), text).toBe(true);
+  });
+});
+
+describe("data-protection review: the models that may receive visitors' text", () => {
+  it("covers an alias of the tenant's assistants or runs that an Insights report may analyse with, not one it never chooses", () => {
+    const r = quotesOnly();
+    r.register(new Model("cloud"), ["standard", "fast"]);
+    const lan = new Model("lan", "http://gpu:8000/v1");
+    r.register(lan, ["onprem"]);
+    const other = new Model("other");
+    r.register(other, ["premium"]);
+    const keys = receivingModels(r.asConfigured(), "standard", ["standard", "onprem", "premium"]);
+    // onprem may see questions fast and standard may not: a report of the tenant may choose it.
+    expect(keys).toContain(modelKey(lan));
+    // premium sees no more than fast: never chosen, so changing it reopens nothing.
+    expect(keys).not.toContain(modelKey(other));
+  });
+
+  it("covers the search models a pause of the private model may let in", () => {
+    const r = new ModelRegistry({
+      deployments: [{ id: "extractive", provider: "builtin-extractive" }],
+      aliases: { standard: ["extractive"], fast: ["extractive"], private: ["extractive"] },
+      embeddings: { id: "emb", baseUrl: "https://emb.example.com/v1", model: "e", private: true },
+    });
+    r.register(new Model("dpa", "https://dpa.example.com/v1", true), ["private"]);
+    r.register(new Model("gpu", "http://gpu:8000/v1"), ["private"]);
+    // Now the model on this network answers: trusted embeddings are not used.
+    expect(r.searchFor("private").embeddings).toBeNull();
+    // Once it is paused the trusted one answers, and they are: the review covers them already.
+    expect(receivingModels(r.asConfigured(), "private", [])).toContain(modelKey({ id: "emb", provider: "search", model: "e", baseUrl: "https://emb.example.com/v1" }));
   });
 });
 
@@ -90,6 +139,36 @@ describe.skipIf(!DB)("second readiness review: API (postgres)", () => {
     const a = await admin("POST", "/assistants", assistant, 201);
     return { a, w: (await admin("POST", "/widgets", { assistantId: a.id, name: String(assistant.name), allowedOrigins: [ORIGIN] }, 201)).widget };
   };
+
+  /** Runs `fn` with an admin key of a new tenant. */
+  const asTenant = async <T>(name: string, fn: (tenant: string) => Promise<T>): Promise<T> => {
+    const tenant = await createTenant(sql, name);
+    const k = generateAdminKey();
+    await insertAdminKey(sql, tenant, "test", k.hash, k.prefix);
+    const own = key;
+    key = k.key;
+    try {
+      return await fn(tenant);
+    } finally {
+      key = own;
+    }
+  };
+  const confirmations = async (widgetId: string) => (await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM readiness_confirmations WHERE widget_id = ${widgetId}`)[0]!.n;
+  /** Runs one quality-test run of the assistant's suite with these cases, one at a time; its recorded model. */
+  const evalRun = async (tenant: string, assistantId: string, questions: string[], before?: (runId: string, caseIds: string[]) => Promise<void>) => {
+    const suite = await admin("POST", "/evals", { name: `Prova ${questions.length}`, assistantId }, 201);
+    await admin("POST", `/evals/${suite.id}/cases`, { cases: questions.map((question) => ({ question })) }, 201);
+    const caseIds = (await sql<{ id: string }[]>`SELECT id FROM eval_cases WHERE suite_id = ${suite.id} ORDER BY created_at, id`).map((c) => c.id);
+    const runId = `evr_${suite.id}`;
+    await sql`INSERT INTO eval_runs (id, tenant_id, suite_id, assistant_id, assistant_version, status, total, created_at)
+      VALUES (${runId}, ${tenant}, ${suite.id}, ${assistantId}, 1, 'queued', ${questions.length}, now())`;
+    await before?.(runId, caseIds);
+    await runEvalJob({ sql, models: s.models, log: s.log, limits: { concurrency: 1 } }, { id: `job_${runId}`, payload: { runId } } as unknown as JobRow);
+    const [run] = await sql<{ status: string; first_model: { id: string; model: string; key: string } | null }[]>`SELECT status, first_model FROM eval_runs WHERE id = ${runId}`;
+    expect(run!.status).toBe("completed");
+    return run!.first_model;
+  };
+  const answerer = { followUps: false, queryRewrite: false, groundedOnly: false, guardrails: { moderation: false, promptInjection: false } };
 
   beforeAll(async () => {
     sql = createSql(DB!, 5);
@@ -170,6 +249,155 @@ describe.skipIf(!DB)("second readiness review: API (postgres)", () => {
     } finally {
       key = own;
     }
+  });
+
+  it("an action that starts sending the signed-in visitor's identity reopens the review; saving it unchanged does not", async () => {
+    const action = await admin("POST", "/actions", { name: "stato_domanda", title: "Stato domanda", description: "Lo stato di una domanda.", url: "https://api.comune.example/domande" }, 201);
+    const { w } = await widget({ name: "Identita", actionIds: [action.id] });
+    await confirm(w.id, "privacy_review", "Parere DPO");
+    await admin("PATCH", `/actions/${action.id}`, { requireUser: true });
+    expect((await item(w.id, "privacy_review")).state, "identity sent").toBe("todo");
+    await confirm(w.id, "privacy_review", "Parere DPO");
+    await admin("PATCH", `/actions/${action.id}`, { title: "Stato della domanda", requireUser: true });
+    expect((await item(w.id, "privacy_review")).state, "saved unchanged").toBe("confirmed");
+  });
+
+  it("the review covers the aliases of the tenant's runs and assistants that an Insights report may use", async () => {
+    await asTenant("Analisi", async (tenant) => {
+      s.models.setTenantDeployments(tenant, [
+        { model: new Model("lan", "http://gpu:8000/v1"), aliases: ["onprem"] },
+        { model: new Model("lan2", "http://gpu2:8000/v1"), aliases: ["onprem2"] },
+      ]);
+      const { a, w } = await widget({ name: "Analisi" });
+      await confirm(w.id, "privacy_review", "Parere DPO");
+      // A run of this assistant under another alias, within the longest report period.
+      await sql`INSERT INTO conversations (id, tenant_id, assistant_id, widget_id, subject_id, subject_kind) VALUES ('cnv_analisi', ${tenant}, ${a.id}, ${w.id}, 'anon:test', 'anonymous')`;
+      await sql`INSERT INTO runs (id, tenant_id, conversation_id, widget_id, user_message_id, status, model_alias, assistant_version)
+        VALUES ('run_analisi', ${tenant}, 'cnv_analisi', ${w.id}, 'msg_analisi', 'completed', 'onprem', 1)`;
+      expect((await item(w.id, "privacy_review")).state, "a run's alias").toBe("todo");
+      await confirm(w.id, "privacy_review", "Parere DPO");
+      // Another assistant's alias.
+      await admin("POST", "/assistants", { name: "Altro", modelAlias: "onprem2" }, 201);
+      expect((await item(w.id, "privacy_review")).state, "an assistant's alias").toBe("todo");
+    });
+  });
+
+  it("a confirmation never replaces one stored after the item was read", async () => {
+    const { w } = await widget({ name: "Ultima" });
+    const read = await item(w.id, "privacy_review");
+    // Another admin confirms meanwhile.
+    expect(await confirmItem(sql, tenantId, w.id, "privacy_review", "Altro", "Parere DPO", read.fingerprint!, null)).toMatchObject({ by: "Altro" });
+    // This one read none: kept as stored.
+    expect(await confirmItem(sql, tenantId, w.id, "privacy_review", "Io", null, read.fingerprint!, null)).toBeNull();
+    expect(await item(w.id, "privacy_review")).toMatchObject({ state: "confirmed", confirmation: { by: "Altro", note: "Parere DPO" } });
+    // Through the API: what was shown is confirmed already.
+    expect((await call("POST", `/widgets/${w.id}/readiness/confirm`, { check: "privacy_review", fingerprint: read.fingerprint })).body.error.details).toEqual({ reason: "not_open", state: "confirmed" });
+    // An outdated one read as it was: replaced; read before another replaced it: kept.
+    const stored = (await sql<{ fingerprint: string }[]>`SELECT fingerprint FROM readiness_confirmations WHERE widget_id = ${w.id}`)[0]!;
+    const asRead = { by: "Altro", at: "", note: null, scope: "widget" as const, fingerprint: stored.fingerprint };
+    expect(await confirmItem(sql, tenantId, w.id, "privacy_review", "Io", null, "fp-nuovo", asRead)).toMatchObject({ by: "Io" });
+    expect(await confirmItem(sql, tenantId, w.id, "privacy_review", "Tardi", null, "fp-tardi", asRead)).toBeNull();
+  });
+
+  it("a confirmation that waits for a widget being deleted is not stored for it", async () => {
+    const { w } = await widget({ name: "Corsa" });
+    const shown = await item(w.id, "privacy_review");
+    let deleted!: () => void;
+    let release!: () => void;
+    const isDeleted = new Promise<void>((r) => (deleted = r));
+    const hold = new Promise<void>((r) => (release = r));
+    const deleting = sql.begin(async (tx) => {
+      await deleteWidget(tx, tenantId, w.id);
+      deleted();
+      await hold;
+    });
+    await isDeleted;
+    const confirming = confirmItem(sql, tenantId, w.id, "privacy_review", "Io", null, shown.fingerprint!, null);
+    // It waits for the delete (without the lock it would store at once).
+    const waits = async () => {
+      for (let i = 0; i < 150; i++) {
+        const [x] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%INSERT INTO readiness_confirmations%'`;
+        if (x!.n > 0) return "waits";
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      return "timeout";
+    };
+    const first = await Promise.race([confirming.then(() => "stored"), waits()]);
+    release();
+    await deleting;
+    expect(first).toBe("waits");
+    expect(await confirming).toBeNull();
+    expect(await confirmations(w.id)).toBe(0);
+  });
+
+  it("a delete that fails keeps the confirmations; one that succeeds removes them", async () => {
+    const { a, w } = await widget({ name: "Atomico" });
+    await confirm(w.id, "privacy_review", "Parere DPO");
+    await sql.unsafe("CREATE OR REPLACE FUNCTION refuse_delete() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$");
+    try {
+      for (const [table, del] of [
+        ["widgets", () => deleteWidget(sql, tenantId, w.id)],
+        ["assistants", () => deleteAssistant(sql, tenantId, a.id)],
+      ] as const) {
+        await sql.unsafe(`CREATE TRIGGER refuse BEFORE DELETE ON ${table} FOR EACH ROW EXECUTE FUNCTION refuse_delete()`);
+        try {
+          await expect(del()).rejects.toThrow("refused");
+          expect(await confirmations(w.id), table).toBe(1);
+        } finally {
+          await sql.unsafe(`DROP TRIGGER refuse ON ${table}`);
+        }
+      }
+    } finally {
+      await sql.unsafe("DROP FUNCTION refuse_delete()");
+    }
+    expect(await deleteAssistant(sql, tenantId, a.id)).toBe(true);
+    expect(await confirmations(w.id)).toBe(0);
+  });
+
+  it("a quality-test run records the model that answered most of its cases", async () => {
+    await asTenant("Piu", async (tenant) => {
+      const a1 = new Model("mdl_a");
+      // It answers the first case, then fails: the next one answers the other two.
+      a1.answers = 1;
+      s.models.setTenantDeployments(tenant, [
+        { model: a1, aliases: ["standard"] },
+        { model: new Model("mdl_b"), aliases: ["standard"] },
+      ]);
+      const { a } = await widget({ ...answerer, name: "Piu", modelAlias: "standard" });
+      expect((await evalRun(tenant, a.id, ["Orari?", "Dove?", "Quando?"]))?.id).toBe("mdl_b");
+    });
+  });
+
+  it("a resumed run counts the answers of its earlier attempt", async () => {
+    await asTenant("Ripresa", async (tenant) => {
+      const earlier = new Model("mdl_prima");
+      earlier.fail = () => new ModelError("connection refused", true);
+      const next = new Model("mdl_dopo");
+      s.models.setTenantDeployments(tenant, [
+        { model: earlier, aliases: ["standard"] },
+        { model: next, aliases: ["standard"] },
+      ]);
+      const { a } = await widget({ ...answerer, name: "Ripresa", modelAlias: "standard" });
+      const prima = { id: earlier.id, provider: earlier.provider, model: earlier.model, key: modelKey(earlier) };
+      // Two of three cases were answered by mdl_prima before the worker stopped; mdl_dopo answers the last.
+      const recorded = await evalRun(tenant, a.id, ["Orari?", "Dove?", "Quando?"], async (runId, ids) => {
+        for (const caseId of ids.slice(0, 2))
+          await sql`INSERT INTO eval_results (run_id, case_id, question, answer, outcome, passed, score, model)
+            VALUES (${runId}, ${caseId}, 'q', 'Risposta di mdl_prima.', 'answer', true, 1, ${sql.json(prima)})`;
+      });
+      expect(recorded?.id).toBe("mdl_prima");
+    });
+  });
+
+  it("a quality-test run records the model as it was when it answered, not as edited during the run", async () => {
+    await asTenant("Modifica", async (tenant) => {
+      const old = new Model("mdl_c");
+      // The admin edits the connection (same id, another model) while it answers.
+      old.onCall = () => s.models.setTenantDeployments(tenant, [{ model: new Model("mdl_c", undefined, undefined, "m-nuovo"), aliases: ["standard"] }]);
+      s.models.setTenantDeployments(tenant, [{ model: old, aliases: ["standard"] }]);
+      const { a } = await widget({ ...answerer, name: "Modifica", modelAlias: "standard" });
+      expect(await evalRun(tenant, a.id, ["Orari?"])).toMatchObject({ id: "mdl_c", model: "m-mdl_c", key: modelKey(old) });
+    });
   });
 
   it("a quality-test run records the model that answered, not the one first in line that failed", async () => {

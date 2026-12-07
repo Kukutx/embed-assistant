@@ -1982,8 +1982,10 @@ export const TopicReport = z.object({
   quotesWithheld: z.literal(true).optional(),
 });
 export type TopicReport = z.infer<typeof TopicReport>;
+/** The longest period an Insights report reads, in days. */
+export const TOPIC_REPORT_MAX_DAYS = 90;
 export const TopicReportRequest = z.object({
-  days: z.number().int().min(1).max(90).default(30),
+  days: z.number().int().min(1).max(TOPIC_REPORT_MAX_DAYS).default(30),
   assistantId: Id.optional(),
 });
 

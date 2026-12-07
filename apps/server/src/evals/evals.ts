@@ -18,7 +18,7 @@ import { badRequest } from "../lib/errors.js";
 import { newId } from "../lib/ids.js";
 import { metrics } from "../lib/metrics.js";
 import { iso, isoOrNull } from "../lib/time.js";
-import { modelKey, type FirstModel, type ModelRegistry } from "../models/registry.js";
+import type { ModelRegistry } from "../models/registry.js";
 import { getVersion, rowAtVersion } from "../assistants/versions.js";
 import { auxAlias, helperModels } from "../runs/assist.js";
 import { answerOnce, type AnswerInput, type AnswerResult } from "../runs/answer.js";
@@ -498,18 +498,6 @@ export function timeoutError(ms: number, partial: string): string {
     : `timed out after ${s} s (EVAL_CASE_TIMEOUT_MS) before the model answered; a slow model may need a higher limit or a lower EVAL_CONCURRENCY`;
 }
 
-/**
- * The model that answered the most questions of a run (the first counted on a tie), as firstModel describes it:
- * a failover that answered while the first model was paused or refused is the model the run tested. Null when
- * no question got an answer from a model, or it is no longer known.
- */
-export function answeredModel(models: ModelRegistry, answeredBy: ReadonlyMap<string, number>): FirstModel | null {
-  let best: string | null = null;
-  for (const [id, n] of answeredBy) if (best === null || n > answeredBy.get(best)!) best = id;
-  const d = best ? models.deployment(best) : null;
-  return d ? { id: d.id, provider: d.provider, model: d.model, key: modelKey(d) } : null;
-}
-
 export async function runEvalJob(deps: EvalDeps, job: JobRow): Promise<void> {
   const { sql, log } = deps;
   const runId = String(job.payload.runId);
@@ -525,8 +513,8 @@ export async function runEvalJob(deps: EvalDeps, job: JobRow): Promise<void> {
       assistant = rowAtVersion(current, saved.config, saved.version);
     }
     const models = deps.models.forTenant(run.tenant_id);
-    // The model that answers the alias first as the run starts, replaced at the end by the one that answered the
-    // most questions: the readiness check asks for a new run once another model answers first.
+    // The model that answers the alias first as the run starts, replaced at the end by the one that answered most
+    // of its cases: the readiness check asks for a new run once another model answers first.
     const first = models.firstModel(assistant.model_alias);
     await sql`UPDATE eval_runs SET status = 'running', started_at = coalesce(started_at, now()), assistant_version = ${assistant.version},
       first_model = ${first ? sql.json(first as never) : null} WHERE id = ${runId}`;
@@ -541,8 +529,6 @@ export async function runEvalJob(deps: EvalDeps, job: JobRow): Promise<void> {
     const judgeModels = helperModels(models, assistant.model_alias, judge);
     let next = 0;
     let stopped = false;
-    /** Questions answered by each deployment in this run. */
-    const answeredBy = new Map<string, number>();
     let lastBeat = Date.now();
     const beat = async () => {
       if (Date.now() - lastBeat < 10_000) return;
@@ -572,7 +558,6 @@ export async function runEvalJob(deps: EvalDeps, job: JobRow): Promise<void> {
         };
         try {
           r = await answerOnce(deps, input);
-          if (r.deploymentId) answeredBy.set(r.deploymentId, (answeredBy.get(r.deploymentId) ?? 0) + 1);
         } catch (err) {
           error = signal.aborted ? timeoutError(caseTimeoutMs, partial) : ((err as Error).message ?? String(err)).slice(0, 500);
         }
@@ -595,18 +580,20 @@ export async function runEvalJob(deps: EvalDeps, job: JobRow): Promise<void> {
         const citations = (r?.citations ?? []).map((x) => ({ index: x.index, title: x.title, url: x.url, documentId: x.documentId }));
         await sql`
           INSERT INTO eval_results (run_id, case_id, question, answer, citations, outcome, guardrail, passed, score, checks,
-                                    latency_ms, input_tokens, output_tokens, error)
+                                    latency_ms, input_tokens, output_tokens, error, model)
           VALUES (${runId}, ${c.id}, ${c.question}, ${r?.answer ?? partial.trim()}, ${sql.json(citations)}, ${r ? outcomeOf(r) : "answer"},
                   ${r?.guardrail?.kind ?? null}, ${passed}, ${score}, ${sql.json(checks as never)}, ${Date.now() - started},
-                  ${r?.usage.inputTokens ?? 0}, ${r?.usage.outputTokens ?? 0}, ${error})
+                  ${r?.usage.inputTokens ?? 0}, ${r?.usage.outputTokens ?? 0}, ${error}, ${r?.model ? sql.json(r.model as never) : null})
           ON CONFLICT DO NOTHING`;
         await beat();
       }
     };
     await Promise.all(Array.from({ length: Math.min(concurrency, cases.length) }, worker));
-    const answered = answeredModel(models, answeredBy);
-    if (answered) await sql`UPDATE eval_runs SET first_model = ${sql.json(answered as never)} WHERE id = ${runId}`;
-    await sql`UPDATE eval_runs SET status = 'completed', finished_at = now() WHERE id = ${runId} AND status = 'running'`;
+    // The model the run tested: the one that answered most of its cases, an earlier attempt's too (the first to
+    // answer on a tie); null when no model answered one.
+    await sql`UPDATE eval_runs SET status = 'completed', finished_at = now(), first_model = (
+        SELECT model FROM eval_results WHERE run_id = ${runId} AND model IS NOT NULL GROUP BY model ORDER BY count(*) DESC, min(created_at) LIMIT 1)
+      WHERE id = ${runId} AND status = 'running'`;
   } catch (err) {
     log.warn({ run: runId, err: (err as Error).message }, "evaluation failed");
     await sql`UPDATE eval_runs SET status = 'failed', error = ${(err as Error).message.slice(0, 1000)}, finished_at = now() WHERE id = ${runId} AND status IN ('queued', 'running')`;

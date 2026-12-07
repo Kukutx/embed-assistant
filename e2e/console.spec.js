@@ -668,6 +668,83 @@ test("lists in Chinese with Chinese punctuation: models and how they mark answer
   }
 });
 
+test("reports a failure to reload the readiness after a withdrawal in the after-save window", async ({ page }) => {
+  const { widget, done } = await readyButTheNotice(page, "Withdraw reload e2e");
+  try {
+    await signIn(page);
+    await openPage(page, "assistants");
+    const checked = page.waitForResponse((r) => r.url().includes("/v1/admin/readiness?assistantId="));
+    await page.locator("main tr", { hasText: "Withdraw reload e2e" }).getByRole("button", { name: "Edit" }).click();
+    await page.locator("dialog[open]").getByRole("button", { name: "Save" }).click();
+    await checked;
+    const shown = page.locator("dialog[open]", { hasText: "Readiness of Withdraw reload e2e" });
+    // The withdrawal is saved, then the list cannot be read again: said, not left showing the item as confirmed.
+    allowConsoleError(page, /status of 500/);
+    await page.route(`**/v1/admin/widgets/${widget.id}/readiness?*`, (route) => route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: { code: "internal", message: "readiness unavailable" } }) }), { times: 1 });
+    await shown.locator('[data-check="privacy_review"]').getByRole("button", { name: "Withdraw" }).click();
+    await expect(page.locator("dialog[open]", { hasText: "Something went wrong" })).toBeVisible();
+  } finally {
+    await done();
+  }
+});
+
+test("wraps a long address in the readiness list instead of cutting it off", async ({ page }) => {
+  const auth = { authorization: `Bearer ${seed().adminKey}` };
+  const a = await (await page.request.post("/v1/admin/assistants", { headers: auth, data: { name: "Long address e2e", followUps: false, queryRewrite: false } })).json();
+  const { widget } = await (await page.request.post("/v1/admin/widgets", { headers: auth, data: { assistantId: a.id, name: "Long address e2e" } })).json();
+  // One long word, with no place to break a line (a document id).
+  const url = `https://www.comune.example/${"informativaprivacytrattamentodati".repeat(8)}`;
+  expect((await page.request.patch(`/v1/admin/widgets/${widget.id}`, { headers: auth, data: { theme: { ...widget.theme, privacyUrl: url } } })).status()).toBe(200);
+  try {
+    await signIn(page);
+    await page.goto(`/admin/#/widgets?readiness=${widget.id}`);
+    const list = page.locator("dialog[open] section.readiness .rd-list");
+    await expect(list).toContainText(url);
+    expect(await list.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    await list.locator('[data-check="privacy_notice"]').scrollIntoViewIfNeeded();
+    await page.screenshot({ path: test.info().outputPath("long-address.png") });
+  } finally {
+    await page.request.delete(`/v1/admin/assistants/${a.id}`, { headers: auth });
+  }
+});
+
+test("Run all starts the other quality tests when one is already running or fails to start", async ({ page }) => {
+  const auth = { authorization: `Bearer ${seed().adminKey}` };
+  const a = await (await page.request.post("/v1/admin/assistants", { headers: auth, data: { name: "Run all e2e", followUps: false, queryRewrite: false } })).json();
+  const suites = [];
+  for (const name of ["Run all first", "Run all second", "Run all third"]) {
+    const suite = await (await page.request.post("/v1/admin/evals", { headers: auth, data: { name, assistantId: a.id } })).json();
+    expect((await page.request.post(`/v1/admin/evals/${suite.id}/cases`, { headers: auth, data: { cases: [{ question: "When is the office open?" }] } })).status()).toBe(201);
+    suites.push(suite);
+  }
+  try {
+    await signIn(page);
+    await openPage(page, "assistants");
+    await page.locator("main tr", { hasText: "Run all e2e" }).getByRole("button", { name: "Edit" }).click();
+    await page.locator("dialog[open]").getByLabel("Model alias").selectOption("fast");
+    await page.locator("dialog[open]").getByRole("button", { name: "Save" }).click();
+    const offer = page.locator("dialog[open]", { hasText: "Run the quality tests again?" });
+    await expect(offer).toContainText("Run all first · Run all e2e");
+    // The first one was started elsewhere meanwhile (409 already_running); the second cannot start now.
+    allowConsoleError(page, /status of (409|500) .*\/runs/);
+    const answer = (status, error) => (route) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify({ error }) });
+    await page.route(`**/v1/admin/evals/${suites[0].id}/runs`, answer(409, { code: "conflict", message: "a run of this suite is already in progress", details: { reason: "already_running" } }));
+    await page.route(`**/v1/admin/evals/${suites[1].id}/runs`, answer(500, { code: "internal", message: "the run could not be queued" }));
+    await offer.getByRole("button", { name: "Run all" }).click();
+    await expect(offer.locator("li", { hasText: "Run all first" }).getByRole("link", { name: "Already running: open" })).toBeVisible();
+    // The failure is said on its own line, which can be run again; the next one still starts.
+    const second = offer.locator("li", { hasText: "Run all second" });
+    await expect(second).toContainText("the run could not be queued");
+    await expect(second.getByRole("button", { name: "Run" })).toBeVisible();
+    await expect(offer.locator("li", { hasText: "Run all third" }).getByRole("link", { name: "Started: open" })).toBeVisible();
+    await expect(offer.getByRole("button", { name: "Run all" })).toBeEnabled();
+    await page.screenshot({ path: test.info().outputPath("run-all.png") });
+    expect((await (await page.request.get(`/v1/admin/evals/${suites[2].id}/runs`, { headers: auth })).json()).items).toHaveLength(1);
+  } finally {
+    await page.request.delete(`/v1/admin/assistants/${a.id}`, { headers: auth });
+  }
+});
+
 test("offers the quality tests again when another model answers first: turned off, reordered, back to the usual order, disconnected", async ({ page }) => {
   const auth = { authorization: `Bearer ${seed().adminKey}` };
   // An alias of its own, so the other tests' assistants keep their models.

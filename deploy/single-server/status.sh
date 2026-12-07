@@ -25,7 +25,13 @@ echo "== model end dates"
 today=$(date +%F)
 warn=$(sed -n 's/^MODEL_EXPIRY_WARNING_DAYS=//p' .env 2>/dev/null | tail -1 | tr -dc '0-9')
 warn=${warn:-60}
-if ends=$(docker compose exec -T db psql -U postgres -d embed_assistant -X -A -t -F $'\t' -v ON_ERROR_STOP=1 -c "
+# DATABASE_URL in .env on another host than the bundled `db`: the server uses that database (README, "Moving later"),
+# and what is left in the bundled one may be out of date.
+external=$(sed -n 's/^DATABASE_URL=//p' .env 2>/dev/null | tail -1 | tr -d "\"' ")
+case "$external" in *@db:*|*@db/*) external="" ;; esac
+if [ -n "$external" ]; then
+  echo "not read (the server uses the database in DATABASE_URL: see Needs attention on the console's overview)"
+elif ends=$(docker compose exec -T db psql -U postgres -d embed_assistant -X -A -t -F $'\t' -v ON_ERROR_STOP=1 -c "
     SELECT t.name, m.name, m.model, m.available_until, m.available_until - DATE '$today'
     FROM model_connections m JOIN tenants t ON t.id = m.tenant_id
     WHERE m.enabled AND m.available_until IS NOT NULL AND m.available_until <= DATE '$today' + $warn

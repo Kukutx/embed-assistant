@@ -1,10 +1,10 @@
 /** Loads what the readiness checks read, for the widgets of one tenant, and keeps the confirmations by hand. */
-import { ROLE_PERMISSIONS, type ReadinessConfirmation, type ReadinessItem, type Role, type WidgetReadiness } from "@embed-assistant/protocol";
+import { ROLE_PERMISSIONS, TOPIC_REPORT_MAX_DAYS, type ReadinessConfirmation, type ReadinessItem, type Role, type WidgetReadiness } from "@embed-assistant/protocol";
 import { listActions } from "../actions/actions.js";
 import type { Sql } from "../db/pool.js";
 import { guardrailsOf, listAssistants, listSources, listWidgets, type AssistantRow, type WidgetRow } from "../db/store.js";
 import { fewAtATime, REPORT_QUERY_WIDTH } from "../insights/fewAtATime.js";
-import { ANALYSIS_ALIASES } from "../insights/topics.js";
+import { analysisAliases } from "../insights/topics.js";
 import { iso } from "../lib/time.js";
 import { listMcpServers } from "../mcp/servers.js";
 import { listConnections } from "../models/connections.js";
@@ -78,7 +78,7 @@ async function contexts(d: ReadinessDeps, tenantId: string, filter: { widgetId?:
   const widgets = (await listWidgets(sql, tenantId)).filter((w) => (!filter.widgetId || w.id === filter.widgetId) && (!filter.assistantId || w.assistant_id === filter.assistantId));
   if (!widgets.length) return [];
   // A few at a time: the console asks for it on every save, and shares the pool with visitors.
-  const [assistants, sources, connections, tenant, people, hooks, suiteRows, confirmations, actions, mcpServers, webhooks] = await fewAtATime(REPORT_QUERY_WIDTH, [
+  const [assistants, sources, connections, tenant, people, hooks, suiteRows, confirmations, actions, mcpServers, webhooks, runAliases] = await fewAtATime(REPORT_QUERY_WIDTH, [
     () => listAssistants(sql, tenantId),
     () => listSources(sql, tenantId),
     () => listConnections(sql, tenantId),
@@ -90,10 +90,16 @@ async function contexts(d: ReadinessDeps, tenantId: string, filter: { widgetId?:
     () => listActions(sql, tenantId),
     () => listMcpServers(sql, tenantId),
     () => listWebhooks(sql, tenantId),
+    // The aliases the runs of the longest Insights report period used (an assistant's earlier alias, or a deleted one's).
+    () => sql<{ model_alias: string }[]>`SELECT DISTINCT model_alias FROM runs
+      WHERE tenant_id = ${tenantId} AND created_at >= now() - make_interval(days => ${TOPIC_REPORT_MAX_DAYS}) AND model_alias IS NOT NULL`,
   ] as const);
   const byAssistant = new Map(assistants.map((a) => [a.id, a]));
   const retention = tenant[0]?.retention_days ?? (d.defaultRetentionDays > 0 ? d.defaultRetentionDays : null);
   const models = d.models.forTenant(tenantId);
+  const configured = models.asConfigured();
+  // Aliases an Insights report of the tenant may analyse questions with (insights/topics.ts analysisPlan).
+  const reportAliases = [...new Set([...assistants.map((a) => a.model_alias), ...runAliases.map((r) => r.model_alias)])];
   const weeklyDigest = tenant[0]?.weekly_digest ?? false;
   const dataHooks = webhooks
     .filter((h) => h.enabled)
@@ -101,7 +107,10 @@ async function contexts(d: ReadinessDeps, tenantId: string, filter: { widgetId?:
     .filter((h) => h.events.length > 0)
     .sort((x, y) => (x.url + x.events.join() < y.url + y.events.join() ? -1 : 1));
   const tools = <T extends { id: string; url: string; enabled: boolean }>(rows: T[], ids: string[]) =>
-    rows.filter((r) => r.enabled && ids.includes(r.id)).map((r) => ({ id: r.id, url: r.url })).sort((x, y) => (x.id < y.id ? -1 : 1));
+    rows.filter((r) => r.enabled && ids.includes(r.id)).sort((x, y) => (x.id < y.id ? -1 : 1));
+  // An action that sends who the signed-in visitor is sends personal data the address alone does not show.
+  const actionFlows = (ids: string[]) => tools(actions, ids).map((r) => ({ id: r.id, url: r.url, ...(r.require_user ? { sendsUser: true as const } : {}) }));
+  const serverFlows = (ids: string[]) => tools(mcpServers, ids).map((r) => ({ id: r.id, url: r.url }));
   const conns = new Map(
     connections.map((c) => {
       const day = dayOf(c.available_until);
@@ -122,7 +131,6 @@ async function contexts(d: ReadinessDeps, tenantId: string, filter: { widgetId?:
       const own = m.connected ? conns.get(m.id) : undefined;
       return { id: m.id, name: own?.conn.name ?? m.model, connected: m.connected, marking: own ? own.marking : m.outputMarking, key: m.key };
     });
-    const configured = models.asConfigured();
     const ctx = contextOf(w, a, {
       retention,
       sources: sources.filter((x) => a.source_ids.includes(x.id)).map((x) => ({ id: x.id, name: x.name, status: x.status, lastIngestedAt: x.last_ingested_at })),
@@ -136,9 +144,9 @@ async function contexts(d: ReadinessDeps, tenantId: string, filter: { widgetId?:
       handoffWebhooks: hooks[0]?.n ?? 0,
       evalPassPercent: d.evalPassPercent,
       dataFlows: {
-        models: receivingModels(configured, a.model_alias),
-        actions: tools(actions, a.action_ids),
-        mcpServers: tools(mcpServers, a.mcp_server_ids),
+        models: receivingModels(configured, a.model_alias, reportAliases),
+        actions: actionFlows(a.action_ids),
+        mcpServers: serverFlows(a.mcp_server_ids),
         webhooks: dataHooks,
         weeklyDigest,
       },
@@ -151,11 +159,14 @@ async function contexts(d: ReadinessDeps, tenantId: string, filter: { widgetId?:
 /**
  * modelKey of every model that may receive the visitors' text of an assistant on `alias`, sorted
  * (ReadinessDataFlows.models): those that answer, those of its helper calls (runs/assist.ts), those that may
- * analyse its visitors' questions (insights/topics.ts analysisPlan, within its data limit) and its search models.
- * Pass `models.asConfigured()`: a model paused or refused for now still receives the text once it is back.
+ * analyse its visitors' questions (insights/topics.ts analysisPlan among `reportAliases`, the aliases of the
+ * tenant's assistants and runs, within its data limit) and its search models. Pass `models.asConfigured()`: a
+ * model paused or refused for now still receives the text once it is back, and the data limit is the widest
+ * a pause may open.
  */
-export function receivingModels(models: ModelRegistry, alias: string): string[] {
-  const aliases = new Set([alias, auxAlias(models, alias), ...ANALYSIS_ALIASES.filter((x) => models.atLeastAsPrivate(x, alias))]);
+export function receivingModels(models: ModelRegistry, alias: string, reportAliases: string[]): string[] {
+  const analysis = analysisAliases(models, reportAliases).filter((x) => models.atLeastAsPrivate(x, alias));
+  const aliases = new Set([alias, auxAlias(models, alias), ...analysis]);
   const search = models.searchFor(alias);
   const searchKeys = [search.embeddings, search.reranker].flatMap((m) => (m ? [modelKey({ id: m.id, provider: "search", model: m.model, baseUrl: m.baseUrl })] : []));
   return [...new Set([...[...aliases].flatMap((x) => models.writers(x).map((w) => w.key)), ...searchKeys])].sort();
@@ -180,14 +191,19 @@ export async function widgetReadiness(d: ReadinessDeps, tenantId: string, filter
 }
 
 /**
- * One item of a widget now, and the fingerprint a confirmation given now would store: null when the widget is
- * not found, or the check does not apply to it.
+ * One item of a widget now, the fingerprint a confirmation given now would store, and the confirmation stored
+ * (`stored`, for confirmItem): null when the widget is not found, or the check does not apply to it.
  */
-export async function readinessItem(d: ReadinessDeps, tenantId: string, widgetId: string, checkId: string): Promise<{ item: ReadinessItem; fingerprint: string | null } | null> {
+export async function readinessItem(
+  d: ReadinessDeps,
+  tenantId: string,
+  widgetId: string,
+  checkId: string,
+): Promise<{ item: ReadinessItem; fingerprint: string | null; stored: StoredConfirmation | null } | null> {
   const def = checkById(checkId);
   const [one] = await contexts(d, tenantId, { widgetId });
   if (!def || !one || !applies(def, one.ctx)) return null;
-  return assess(def, one.ctx, one.confirmations);
+  return { ...assess(def, one.ctx, one.confirmations), stored: one.confirmations.get(def.id) ?? null };
 }
 
 function contextOf(
@@ -301,17 +317,31 @@ export function confirmProblem(checkId: string): "unknown_check" | "not_confirma
 const keyOf = (def: CheckDef, widgetId: string) => (def.scope === "tenant" ? "" : widgetId);
 
 /**
- * Record that a person confirmed the open item, with the fingerprint of what it covers now (readinessItem): the
- * newest confirmation counts.
+ * Record that a person confirmed the open item, with the fingerprint of what it covers now (readinessItem), in
+ * place of the confirmation `read` with it (null: none). Null when nothing was recorded: the widget was deleted,
+ * or another confirmation was stored since it was read (it is kept).
  */
-export async function confirmItem(sql: Sql, tenantId: string, widgetId: string, checkId: string, by: string | null, note: string | null, fingerprint: string): Promise<ReadinessConfirmation> {
-  const def = checkById(checkId)!;
+export async function confirmItem(
+  sql: Sql,
+  tenantId: string,
+  widgetId: string,
+  checkId: string,
+  by: string | null,
+  note: string | null,
+  fingerprint: string,
+  read: StoredConfirmation | null,
+): Promise<ReadinessConfirmation | null> {
+  const key = keyOf(checkById(checkId)!, widgetId);
+  // The widget's row is locked while this runs: a delete waits, or this finds it gone (store.ts deleteWidget).
   const [row] = await sql<ConfirmationRow[]>`
     INSERT INTO readiness_confirmations (tenant_id, widget_id, check_id, confirmed_by, note, fingerprint)
-    VALUES (${tenantId}, ${keyOf(def, widgetId)}, ${checkId}, ${by}, ${note}, ${fingerprint})
+    SELECT ${tenantId}, ${key}, ${checkId}, ${by}, ${note}, ${fingerprint}
+    WHERE ${key}::text = '' OR EXISTS (SELECT 1 FROM widgets WHERE tenant_id = ${tenantId} AND id = ${key} FOR KEY SHARE)
     ON CONFLICT (tenant_id, widget_id, check_id) DO UPDATE SET confirmed_by = EXCLUDED.confirmed_by, note = EXCLUDED.note, fingerprint = EXCLUDED.fingerprint, confirmed_at = now()
+      WHERE ${read !== null} AND readiness_confirmations.fingerprint IS NOT DISTINCT FROM ${read?.fingerprint ?? null}::text
     RETURNING widget_id, check_id, confirmed_by, note, confirmed_at, fingerprint`;
-  const { fingerprint: _f, ...shown } = toConfirmation(row!);
+  if (!row) return null;
+  const { fingerprint: _f, ...shown } = toConfirmation(row);
   return { ...shown, outdated: false };
 }
 

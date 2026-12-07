@@ -474,8 +474,10 @@ the earlier confirmation as outdated (`confirmation.outdated: true`), to be conf
 can be confirmed: otherwise the API answers `409` with `reason: "not_open"`. A confirmation covers what the person
 read: each open item that can be confirmed carries its `fingerprint`, sent back with the confirmation; when the
 item changed meanwhile (another tab or admin saved another text), nothing is recorded, the API answers `409` with
-`reason: "changed"` and the console shows the item again as it is now. Confirmations given before 1.0.43 have no
-fingerprint and are open again once.
+`reason: "changed"` and the console shows the item again as it is now. A confirmation stored by someone else after
+the item was read is kept, never replaced (`409`: `not_open` when it covers the same, else `changed`); one sent
+while the widget is being deleted is not stored. Confirmations given before 1.0.43 have no fingerprint and are
+open again once.
 
 The data-protection officer's review (`privacy_review`) covers the settings that change how visitors' personal
 data is processed (`PRIVACY_REVIEW_COVERS` in `checks.ts`). A change to any of these opens it again:
@@ -486,9 +488,12 @@ data is processed (`PRIVACY_REVIEW_COVERS` in `checks.ts`). A change to any of t
 - the models that may receive visitors' text, by provider, address and model (the sub-processors): those that
   answer, failovers included; those of the helper calls (search query rewrite, safety checks, follow-up
   questions, handoff summaries: the `fast` alias when it keeps the data as close as the assistant's); those
-  that may analyse the questions for insights (`fast`, `standard`, within the assistant's data limit); the
-  embeddings and reranking models, as configured: a model paused after failures or refused by the address
-  guard for now still counts. A new API key does not count; another connection, order, address or model does;
+  that may analyse the questions for insights (`fast`, `standard`, and an alias of the tenant's assistants or
+  of their runs in the last 90 days that may see questions those two may not, within the assistant's data
+  limit); the embeddings and reranking models. As configured: a model paused after failures or refused by the
+  address guard for now still counts, and for `private` the models a pause may let in (a trusted failover
+  answering first, the search models it allows). A new API key does not count; another connection, order,
+  address or model does;
 - masking of personal data;
 - how long conversations are kept;
 - memory of a visitor across conversations;
@@ -501,7 +506,9 @@ data is processed (`PRIVACY_REVIEW_COVERS` in `checks.ts`). A change to any of t
 - conversation history in the visitor's browser, and where it is kept;
 - feedback comments on or off (`features.feedback`): visitors' free text kept with the message;
 - the weekly insights digest;
-- the actions and MCP servers the assistant can call (enabled ones, with their addresses), and functions of the site;
+- the actions and MCP servers the assistant can call (enabled ones, with their addresses, and whether an action
+  sends who the signed-in visitor is: *Signed-in users only; forward their identity*, `requireUser`), and functions
+  of the site;
 - attachments, voice input (the browser's speech service), and signed-in visitors only.
 
 Anything else keeps the confirmation: a save that changes nothing, the greeting, the tone, the instructions
@@ -516,8 +523,9 @@ rule or manual), its words in `static/admin/lib/readiness.js` and a row here.
 
 Hosted models are retired and keys expire. `deploy/single-server/status.sh` lists the connections near their
 date (section *model end dates*). Days count from today in the time zone of whoever reads them: the console
-uses the viewer's (the browser's), like the overview; `status.sh` the server's local date. Another status
-report that reads the database can use:
+uses the viewer's (the browser's), like the overview; `status.sh` the server's local date. `status.sh` reads
+the bundled database only: with `DATABASE_URL` set in `.env` to another host it says *not read*, and the console
+shows them. Another status report that reads the database can use:
 
 ```sql
 SET TIME ZONE 'Europe/Rome';  -- the zone whose today counts; without it, the database's
