@@ -1,6 +1,6 @@
 import { allowed, isOwner } from "../lib/auth.js";
 import { LANG, plural, tx } from "../lib/i18n.js";
-import { api, busy, busySubmit, confirmAction, currentPage, errorNotice, errorText, field, fmtDate, fmtDuration, fmtNumber, guardUnsaved, h, hashParam, headRow, lines, markField, modal, notice, ownerNote, safely, showError } from "../lib/ui.js";
+import { api, busy, busySubmit, confirmAction, currentPage, errorNotice, errorText, field, fmtDate, fmtDuration, fmtNumber, guardUnsaved, h, hashParam, headRow, lines, markField, modal, notice, ownerNote, safely, savedMeanwhile, showError } from "../lib/ui.js";
 import { showReadinessIfOpen } from "../lib/readiness.js";
 import { route } from "../lib/nav.js";
 import { GUARDRAIL_LABELS } from "./insights.js";
@@ -435,12 +435,12 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
           if (JSON.stringify(body.handoff.messages) === openedMessages) delete body.handoff.messages;
           try {
             if (a) {
-              const now = await api("GET", `/assistants/${a.id}`);
-              if (now.version !== baseVersion) {
-                const ok = await confirmAction(tx("Someone else saved this assistant meanwhile: reload to see their changes. If you save now, your version replaces theirs."), tx("Save anyway"));
-                if (!ok) return msg.replaceChildren(notice(tx("Not saved. To see the other changes, close this window and open the assistant again."), true));
-                baseVersion = now.version;
-              }
+              const now = await savedMeanwhile(`/assistants/${a.id}`, (n) => n.version === baseVersion, {
+                ask: tx("Someone else saved this assistant meanwhile: reload to see their changes. If you save now, your version replaces theirs."),
+                notSaved: tx("Not saved. To see the other changes, close this window and open the assistant again."),
+              }, msg);
+              if (!now) return;
+              baseVersion = now.version;
             }
             const out = await api(a ? "PATCH" : "POST", a ? `/assistants/${a.id}` : "/assistants", body);
             saved?.();

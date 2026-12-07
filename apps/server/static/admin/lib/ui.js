@@ -554,6 +554,18 @@ export function confirmAction(message, actionLabel, { danger = true } = {}) {
 }
 
 /**
+ * Before a form saves over an item someone else may have saved since the form opened: reads it again (`path`) and,
+ * unless `same(item)`, asks first (texts.ask, **Save anyway**). Resolves the item read, the form's new starting
+ * point, or null when the person does not save: then `msg` says how to see the other changes (texts.notSaved).
+ */
+export async function savedMeanwhile(path, same, texts, msg) {
+  const now = await api("GET", path);
+  if (same(now) || (await confirmAction(texts.ask, tx("Save anyway")))) return now;
+  msg.replaceChildren(notice(texts.notSaved, true));
+  return null;
+}
+
+/**
  * Shows an error that has no form to appear in (a failed row action, a failed download): a text, or the error itself.
  * Returns its dialog.
  */

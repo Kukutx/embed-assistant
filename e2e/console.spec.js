@@ -324,6 +324,8 @@ test("a save that leaves the texts in other languages as they were keeps those s
     await adminApi(page, "PATCH", `/widgets/${widgetId}`, { texts: corrected });
     await widgetForm.getByLabel("Name", { exact: true }).fill("Stale e2e renamed");
     await widgetForm.getByRole("button", { name: "Save" }).click();
+    // Saved meanwhile: the console asks first.
+    await page.locator("dialog[open]").last().getByRole("button", { name: "Save anyway" }).click();
     await expect(widgetForm).toBeHidden();
     await expect.poll(async () => (await adminApi(page, "GET", `/widgets/${widgetId}`)).name).toBe("Stale e2e renamed");
     expect((await adminApi(page, "GET", `/widgets/${widgetId}`)).texts).toEqual(corrected);
@@ -346,6 +348,50 @@ test("a save that leaves the texts in other languages as they were keeps those s
     // The other tests expect the seed's assistant as it was, and no extra widget.
     if (widgetId) await adminApi(page, "DELETE", `/widgets/${widgetId}`);
     await adminApi(page, "PATCH", `/assistants/${first.id}`, { name: first.name, texts: {}, handoff: { ...first.handoff, messages: {} } });
+  }
+});
+
+test("a widget form saved after someone else saved the widget asks first, as the assistant form does", async ({ page, browser }) => {
+  await signIn(page);
+  const [first] = await adminApi(page, "GET", "/assistants");
+  const name = "Meanwhile e2e";
+  const misspelled = "https://www.example.org/it/privcy";
+  let widgetId = null;
+  const other = await browser.newPage();
+  try {
+    await adminApi(page, "POST", "/widgets", { assistantId: first.id, name, texts: { it: { subtitle: "Aiuto", privacyUrl: misspelled } } });
+    widgetId = (await adminApi(page, "GET", "/widgets")).find((w) => w.name === name).id;
+    /** The widget's form, on its Italian texts. */
+    const open = async (p) => {
+      await openPage(p, "widgets");
+      await p.locator("tr", { hasText: name }).getByRole("button", { name: "Edit" }).click();
+      const form = p.getByRole("dialog", { name: `Edit ${name}` });
+      await form.getByRole("group", { name: "Texts for visitors" }).getByRole("tab", { name: /^Italiano/ }).click();
+      return form;
+    };
+    // One administrator opens the form; another, in their own, corrects the Italian privacy address and saves.
+    const mine = await open(page);
+    await signIn(other);
+    const theirs = await open(other);
+    await theirs.locator('[name="texts.it.privacyUrl"]').fill("https://www.example.org/it/privacy");
+    await theirs.getByRole("button", { name: "Save" }).click();
+    await expect(theirs).toBeHidden();
+    // The first changes the Italian subtitle in the form opened before: asked first; on Cancel nothing is saved.
+    await mine.locator('[name="texts.it.subtitle"]').fill("Assistenza");
+    await mine.getByRole("button", { name: "Save" }).click();
+    const ask = page.locator("dialog[open]").last();
+    await expect(ask).toContainText("Someone else saved this widget meanwhile: reload to see their changes.");
+    await ask.getByRole("button", { name: "Cancel" }).click();
+    await expect(mine.getByText("Not saved. To see the other changes, close this window and open the widget again.")).toBeVisible();
+    expect((await adminApi(page, "GET", `/widgets/${widgetId}`)).texts).toEqual({ it: { subtitle: "Aiuto", privacyUrl: "https://www.example.org/it/privacy" } });
+    // Saved anyway: this form's version replaces the other, as the question says.
+    await mine.getByRole("button", { name: "Save" }).click();
+    await page.locator("dialog[open]").last().getByRole("button", { name: "Save anyway" }).click();
+    await expect(mine).toBeHidden();
+    expect((await adminApi(page, "GET", `/widgets/${widgetId}`)).texts).toEqual({ it: { subtitle: "Assistenza", privacyUrl: misspelled } });
+  } finally {
+    await other.close();
+    if (widgetId) await adminApi(page, "DELETE", `/widgets/${widgetId}`);
   }
 });
 

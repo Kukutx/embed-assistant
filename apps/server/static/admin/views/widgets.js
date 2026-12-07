@@ -1,7 +1,7 @@
 import { allowed, isOwner } from "../lib/auth.js";
 import { contrast, currentBrand } from "../lib/brand.js";
 import { LANG, tx } from "../lib/i18n.js";
-import { address, api, busySubmit, confirmAction, copyButton, errorNotice, field, guardUnsaved, h, hashParam, headRow, lines, markField, MAX_TOKEN_BUDGET, modal, ownerNote, readOnly, safely, showError, THEMES } from "../lib/ui.js";
+import { address, api, busySubmit, confirmAction, copyButton, errorNotice, field, guardUnsaved, h, hashParam, headRow, lines, markField, MAX_TOKEN_BUDGET, modal, ownerNote, readOnly, safely, savedMeanwhile, showError, THEMES } from "../lib/ui.js";
 import { readinessBox, showReadinessIfOpen } from "../lib/readiness.js";
 import { route } from "../lib/nav.js";
 import { siteOrigin } from "../lib/addresses.js";
@@ -700,6 +700,8 @@ function widgetForm(w, assistantsList, done, settings = null) {
   // The texts in other languages as the form opened them. Left so, a save does not send them: versions someone else
   // saved meanwhile are kept (the API keeps what is not sent).
   const openedTexts = w && JSON.stringify(versionTexts(texts.bar.versions()));
+  // The widget as this form started from it: a save over a newer one asks first (the API keeps the last save).
+  let baseUpdated = w?.updatedAt;
   const notes = saveNotes();
   const msg = h("div");
   const form = h(
@@ -766,6 +768,14 @@ function widgetForm(w, assistantsList, done, settings = null) {
         };
         if (JSON.stringify(body.texts) === openedTexts) delete body.texts;
         try {
+          if (w) {
+            const now = await savedMeanwhile(`/widgets/${w.id}`, (n) => n.updatedAt === baseUpdated, {
+              ask: tx("Someone else saved this widget meanwhile: reload to see their changes. If you save now, your version replaces theirs."),
+              notSaved: tx("Not saved. To see the other changes, close this window and open the widget again."),
+            }, msg);
+            if (!now) return;
+            baseUpdated = now.updatedAt;
+          }
           const r = await api(w ? "PATCH" : "POST", w ? `/widgets/${w.id}` : "/widgets", body);
           dlg.close();
           done();
