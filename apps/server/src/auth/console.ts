@@ -104,6 +104,8 @@ export async function updateUser(sql: Tx, tenantId: string, id: string, p: { nam
     WHERE tenant_id = ${tenantId} AND id = ${id} RETURNING *, ${userExtras(sql, "console_users")}`;
   // A disabled user or a role change takes effect now: end their sessions.
   if (r && (p.disabled || p.role)) await sql`DELETE FROM console_sessions WHERE user_id = ${id}`;
+  // A set-password link sent before someone became an owner or admin may have come from an admin: it ends.
+  if (r && (p.role === "owner" || p.role === "admin")) await sql`DELETE FROM console_password_links WHERE user_id = ${id}`;
   return r ?? null;
 }
 
@@ -142,12 +144,14 @@ export interface SsoRow {
   allowed_domains: string[];
   auto_provision_role: Role | null;
   updated_at: Date;
+  /** When setting it up turned the organization's passwords off (once per setup). */
+  passwords_off_at: Date | null;
 }
 
 export const ssoRedirectUri = (publicBaseUrl: string) => `${publicBaseUrl.replace(/\/+$/, "")}/auth/oidc/callback`;
 
 /** `key` reads the client secret, to say when it cannot be read. */
-export const toSsoConfig = (r: SsoRow | null, publicBaseUrl: string, key: Buffer): SsoConfig => ({
+export const toSsoConfig = (r: SsoRow | null, publicBaseUrl: string, key: Buffer, ownerLinked = false): SsoConfig => ({
   enabled: r?.enabled ?? false,
   issuer: r?.issuer ?? "",
   clientId: r?.client_id ?? "",
@@ -157,6 +161,8 @@ export const toSsoConfig = (r: SsoRow | null, publicBaseUrl: string, key: Buffer
   autoProvisionRole: r?.auto_provision_role ?? null,
   redirectUri: ssoRedirectUri(publicBaseUrl),
   updatedAt: r ? iso(r.updated_at) : null,
+  passwordsOffAt: isoOrNull(r?.passwords_off_at ?? null),
+  ownerLinked,
 });
 
 export async function getSso(sql: Tx, tenantId: string): Promise<SsoRow | null> {
@@ -319,13 +325,17 @@ export async function createSession(
   return { token, expiresAt: s!.expires_at };
 }
 
-/** The active, enabled user behind a console session token. */
+/**
+ * The active, enabled user behind a console session token. A password session counts only while the
+ * organization allows passwords (also one opened by a sign-in that finished as they were turned off).
+ */
 export async function findSessionUser(sql: Tx, token: string): Promise<UserRow | null> {
   const hash = sha256(token);
   const [r] = await sql<(UserRow & { last_seen_at: Date })[]>`
     SELECT u.*, s.last_seen_at FROM console_sessions s JOIN console_users u ON u.id = s.user_id
       JOIN tenants t ON t.id = u.tenant_id
-    WHERE s.token_hash = ${hash} AND s.expires_at > now() AND NOT u.disabled AND t.status = 'active'`;
+    WHERE s.token_hash = ${hash} AND s.expires_at > now() AND NOT u.disabled AND t.status = 'active'
+      AND (s.method = 'sso' OR t.local_passwords)`;
   if (r && Date.now() - r.last_seen_at.getTime() > 60_000) {
     await sql`UPDATE console_sessions SET last_seen_at = now() WHERE token_hash = ${hash}`;
   }

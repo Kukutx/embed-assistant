@@ -16,7 +16,7 @@ import { badRequest, conflictBecause, notFound } from "../../lib/errors.js";
 import { iso, isoOrNull } from "../../lib/time.js";
 import { actorName, param, route } from "../define.js";
 import type { AppEnv, Services } from "../env.js";
-import { manageable } from "./accounts.js";
+import { manageable, signInResetAllowed } from "./accounts.js";
 import { passwordsOff, signIns } from "./signIn.js";
 
 const TAG = "Console sign-in";
@@ -233,12 +233,14 @@ export function secondFactorRoutes(app: Hono<AppEnv>, s: Services): void {
       method: "delete", path: "/v1/admin/users/{id}/second-factors", tag: "Admin: team", summary: "Reset a person's second factor",
       description:
         "Removes their authenticator app, passkeys and recovery codes, and ends their sessions. Owners and admins set one up again at their next " +
-        "sign-in, without postponing. Not for yourself (use My account).",
+        "sign-in, without postponing. Not for yourself (use My account). For an owner or admin, only owners reset it (`403 owner_only`, action `users.sign-in-reset`).",
       auth: "admin", response: { status: 204 },
     },
     async (c) => {
       const u = await manageable(c, sql);
-      await factors.resetFor((await accounts.account(u.id))!, actorName(c) ?? "an administrator");
+      const allowed = signInResetAllowed(c);
+      allowed(u.role);
+      await factors.resetFor((await accounts.account(u.id))!, actorName(c) ?? "an administrator", allowed);
       return c.body(null, 204);
     });
 }

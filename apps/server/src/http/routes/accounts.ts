@@ -1,14 +1,16 @@
 /**
  * Console accounts managed by owners and admins: set-password links and unlocking sign-in attempts.
  * Whoever may manage a person (`canManageRole`, never oneself) may do these; admin keys act as owner.
+ * A link (and a second-factor reset) for an owner or admin is for owners only: an admin who could set
+ * another admin's password could take that account over.
  */
 import type { Context, Hono } from "hono";
-import { PasswordLinkInput, PasswordLinkResult } from "@embed-assistant/protocol";
+import { PasswordLinkInput, PasswordLinkResult, type Role } from "@embed-assistant/protocol";
 import { getUser, type UserRow } from "../../auth/console.js";
 import { LINK_SECONDS } from "../../auth/limits.js";
 import { issueLink, linkUrl } from "../../auth/links.js";
 import { mailText } from "../../auth/mailTexts.js";
-import { canManageRole } from "../../auth/permissions.js";
+import { canManageRole, requireOwner } from "../../auth/permissions.js";
 import { badRequest, conflictBecause, forbidden, notFound } from "../../lib/errors.js";
 import { trySend } from "../../lib/mail.js";
 import { actorName, param, route } from "../define.js";
@@ -27,6 +29,17 @@ export async function manageable(c: Context<AppEnv>, sql: Services["sql"]): Prom
   return u;
 }
 
+/**
+ * Whether the caller may send a set-password link to, or reset the second factor of, someone with this role:
+ * for an owner or admin, only an owner (403 `owner_only`, action `users.sign-in-reset`). Check it again with the
+ * role read under the person's row lock.
+ */
+export const signInResetAllowed =
+  (c: Context<AppEnv>) =>
+  (role: Role): void => {
+    if (role === "owner" || role === "admin") requireOwner(c.get("actor").role, "users.sign-in-reset");
+  };
+
 export function accountRoutes(app: Hono<AppEnv>, s: Services): void {
   const { sql, cfg } = s;
   const accounts = signIns(s);
@@ -36,11 +49,14 @@ export function accountRoutes(app: Hono<AppEnv>, s: Services): void {
       description:
         "`invite` (72 hours) for someone without a password, `reset` (30 minutes) for someone who has one (`409 no_password` or `has_password` otherwise). " +
         "The link works once and ends the person's older links. It is e-mailed when the server can send e-mail (`send`, default true); " +
-        "`url` comes back only when it was not e-mailed, for you to hand over. `409 passwords_off` when the organization does not allow passwords.",
+        "`url` comes back only when it was not e-mailed, for you to hand over. `409 passwords_off` when the organization does not allow passwords. " +
+        "For an owner or admin, only owners send one (`403 owner_only`, action `users.sign-in-reset`); a link ends when its person becomes an owner or admin.",
       auth: "admin", body: PasswordLinkInput, response: { status: 200, schema: PasswordLinkResult },
     },
     async (c, { body }) => {
       const u = await manageable(c, sql);
+      const allowed = signInResetAllowed(c);
+      allowed(u.role);
       const account = (await accounts.account(u.id))!;
       if (!account.local_passwords) throw passwordsOff();
       if (account.disabled) throw conflictBecause("this person is disabled: enable them first", "user_disabled");
@@ -49,7 +65,13 @@ export function accountRoutes(app: Hono<AppEnv>, s: Services): void {
       if (body.purpose === "invite" && account.password_hash) throw conflictBecause("this person already has a password: send a reset link", "has_password");
       const send = body.send ?? s.mailer.configured;
       const actor = c.get("actor");
-      const link = await issueLink(sql, u.id, body.purpose, `${actor.type}:${actor.id}`);
+      const link = await sql.begin(async (tx) => {
+        // Under the person's row lock: a promotion at the same moment either ends this link or is seen here.
+        const [now] = await tx<{ role: Role }[]>`SELECT role FROM console_users WHERE id = ${u.id} FOR UPDATE`;
+        if (!now) throw notFound("user");
+        allowed(now.role);
+        return issueLink(tx, u.id, body.purpose, `${actor.type}:${actor.id}`);
+      });
       const url = linkUrl(cfg.PUBLIC_BASE_URL, link.token);
       const text =
         body.purpose === "invite"

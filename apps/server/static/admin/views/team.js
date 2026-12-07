@@ -69,6 +69,8 @@ export async function team(main) {
   for (const u of users) {
     const self = me.type === "user" && me.id === u.id;
     const locked = self || (u.role === "owner" && me.role !== "owner");
+    // A link or a second-factor reset for an owner or admin is for owners (it could take that account over).
+    const signInReset = isOwner() || (u.role !== "owner" && u.role !== "admin");
     const who = u.name ?? u.email;
     const role = roleSelect(u.role);
     role.setAttribute("aria-label", tx("Role of {0}", who));
@@ -112,10 +114,10 @@ export async function team(main) {
           locked
             ? null
             : [
-                passwords && !u.disabled
+                passwords && !u.disabled && signInReset
                   ? h("button", { class: "btn", type: "button", text: mail ? tx("Send set-password link") : tx("Copy link"), onclick: safely(() => passwordLink(u, mail)) })
                   : null,
-                u.secondFactors?.length
+                u.secondFactors?.length && signInReset
                   ? h("button", {
                       class: "btn",
                       type: "button",
@@ -170,8 +172,77 @@ export async function team(main) {
   main.append(
     h("div", { class: "card" }, h("h2", { text: tx("People") }), h("table", { class: "stacked" }, headRow(tx("Person"), tx("Role"), tx("Status"), tx("Sign-in"), tx("Second factor"), tx("Last sign-in"), ""), rows)),
     h("div", { class: "card" }, h("h2", { text: tx("Invite") }), inviteForm({ mail, passwords, sso: sso.enabled })),
-    ssoCard(sso),
+    ssoCard(sso, { passwords }),
+    // A server before 1.0.44 has no switch; without single sign-on there is nothing to switch.
+    settings?.localPasswords !== undefined && (sso.updatedAt || !passwords) ? passwordsCard(sso, { on: passwords, users }) : null,
   );
+}
+
+/**
+ * Whether this organization allows passwords next to single sign-on (owners only). Off needs single sign-on
+ * enabled with an owner who has signed in with it; turning them on again lists the people who still have a
+ * password from before, and clears those passwords unless they are kept.
+ */
+function passwordsCard(sso, { on, users }) {
+  const owner = isOwner();
+  const allow = h("input", { type: "checkbox", checked: on, "aria-describedby": "passwords-hint" });
+  const keep = h("input", { type: "checkbox", "aria-describedby": "keep-passwords-hint" });
+  const old = users.filter((u) => u.password);
+  const why = on && !sso.enabled ? tx("To turn passwords off, enable single sign-on first.") : on && sso.ownerLinked === false ? tx("To turn passwords off, an Owner must first sign in with single sign-on.") : null;
+  if (why) allow.disabled = true;
+  const keepPart = h(
+    "div",
+    { hidden: true },
+    old.length
+      ? [
+          h("p", { class: "small", text: tx("These people still have a password from before:") }),
+          h("ul", { class: "small" }, old.map((u) => h("li", { dir: "auto", text: u.name ? `${u.name} (${u.email})` : u.email }))),
+          h("label", { class: "check" }, keep, tx("Keep their passwords")),
+          h("p", { id: "keep-passwords-hint", class: "muted small check-hint", text: tx("Otherwise their passwords are cleared and they need a new set-password link.") }),
+        ]
+      : null,
+  );
+  const state = h("p", {
+    id: "passwords-hint",
+    class: "muted small check-hint",
+    text:
+      why ??
+      (on
+        ? tx("People can also sign in with a password of the console's own; Owners and Admins add a second factor.")
+        : tx("Passwords are off because this organization uses single sign-on: everyone signs in with it.")),
+  });
+  allow.onchange = () => {
+    keepPart.hidden = !(allow.checked && !on && old.length);
+    // What is said about passwords being off no longer holds once the box is ticked.
+    state.hidden = !on && allow.checked;
+  };
+  const msg = h("div");
+  const form = h(
+    "form",
+    {
+      onsubmit: (e) =>
+        busySubmit(e, async () => {
+          try {
+            if (allow.checked === on) return;
+            if (!allow.checked && !(await confirmAction(tx("Turn passwords off? People signed in with a password are signed out, and set-password links stop working."), tx("Turn off")))) return;
+            await api("PATCH", "/settings", allow.checked ? { localPasswords: true, keepPasswords: keep.checked } : { localPasswords: false });
+            saved();
+            announce(allow.checked ? tx("Passwords are allowed.") : tx("Passwords are off."));
+            route();
+          } catch (err) {
+            msg.replaceChildren(errorNotice(err, form));
+          }
+        }),
+    },
+    h("div", {}, h("label", { class: "check" }, allow, tx("Allow passwords in this organization")), state),
+    keepPart,
+    msg,
+    // Nothing to save while the switch cannot change: the line above says why.
+    owner ? (why ? null : h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit", text: tx("Save") }))) : ownerNote(tx("Only an Owner can turn passwords on or off.")),
+  );
+  const saved = owner ? guardUnsaved(form) : () => {};
+  if (!owner) readOnly(form);
+  return h("div", { class: "card" }, h("h2", { text: tx("Passwords") }), form);
 }
 
 function inviteForm({ mail, passwords, sso }) {
@@ -188,8 +259,9 @@ function inviteForm({ mail, passwords, sso }) {
             const u = await api("POST", "/users", { email: email.value.trim(), name: name.value.trim() || null, role: role.value });
             saved();
             route();
-            // Where passwords are allowed, the invited person gets a link to set one.
-            if (passwords) await passwordLink(u, mail).catch(showError);
+            // Where passwords are allowed, the invited person gets a link to set one (for an Owner or Admin, from an Owner).
+            if (passwords && (isOwner() || (u.role !== "owner" && u.role !== "admin"))) await passwordLink(u, mail).catch(showError);
+            else if (passwords) announce(tx("An Owner sends {0} the set-password link.", u.email));
           } catch (err) {
             msg.replaceChildren(errorNotice(err, form));
           }
@@ -219,10 +291,12 @@ function inviteForm({ mail, passwords, sso }) {
   return form;
 }
 
-function ssoCard(sso) {
+function ssoCard(sso, { passwords }) {
   // A wrong setting locks everyone out of signing in with it, and whoever controls the provider can
   // sign in as any invited person: only an Owner changes anything here. Other roles see it read-only.
   const owner = isOwner();
+  // With passwords off it is the only way people sign in: it stays on, with the same provider.
+  const kept = sso.updatedAt && !passwords;
   const issuer = h("input", { name: "issuer", value: sso.issuer, required: true, maxlength: 2048, placeholder: "https://login.microsoftonline.com/<tenant-id>/v2.0" });
   const clientId = h("input", { name: "clientId", value: sso.clientId, required: true });
   const clientSecret = h("input", { name: "clientSecret", type: "password", autocomplete: "off", placeholder: sso.hasClientSecret ? (owner ? tx("Stored. Leave empty to keep it.") : tx("Stored")) : owner ? tx("Client secret") : "" });
@@ -231,6 +305,11 @@ function ssoCard(sso) {
   const domains = h("input", { name: "allowedDomains", value: sso.allowedDomains.join(", "), placeholder: tx("company.com, subsidiary.com") });
   const auto = h("select", { name: "autoProvisionRole" }, h("option", { value: "", text: tx("Off: invited people only") }), ROLES.filter(([r]) => r !== "owner").map(([r, label]) => h("option", { value: r, text: tx("On, as {0}", label), selected: sso.autoProvisionRole === r })));
   const enabled = h("input", { type: "checkbox", checked: sso.updatedAt ? sso.enabled : true });
+  if (kept) {
+    issuer.readOnly = true;
+    enabled.disabled = true;
+    enabled.setAttribute("aria-describedby", "sso-kept-hint");
+  }
   const msg = h("div");
   const form = h(
     "form",
@@ -259,20 +338,25 @@ function ssoCard(sso) {
     h("div", { class: "two" }, field(tx("Client id"), clientId), field(tx("Client secret"), clientSecret, unreadable)),
     field(tx("Allowed e-mail domains"), domains, tx("Comma separated. Empty allows any domain for invited people.")),
     field(tx("Create accounts on first sign-in"), auto, tx("Off is safest: only people you invite can sign in.")),
-    h("label", { class: "check" }, enabled, tx("Single sign-on enabled")),
+    h(
+      "div",
+      {},
+      h("label", { class: "check" }, enabled, tx("Single sign-on enabled")),
+      kept ? h("p", { id: "sso-kept-hint", class: "muted small check-hint", text: tx("Passwords are off, so the provider cannot be changed, switched off or removed: turn passwords on first.") }) : null,
+    ),
     msg,
     owner
       ? h(
           "div",
           { class: "row" },
           h("button", { class: "btn primary", type: "submit", text: tx("Save") }),
-          sso.updatedAt
+          sso.updatedAt && !kept
             ? h("button", {
                 class: "btn danger",
                 type: "button",
                 text: tx("Remove single sign-on"),
                 onclick: safely(async () => {
-                  if (!(await confirmAction(tx("Remove single sign-on? Console users are signed out; API keys keep working."), tx("Remove single sign-on")))) return;
+                  if (!(await confirmAction(tx("Remove single sign-on? People who signed in with it are signed out; passwords and API keys keep working."), tx("Remove single sign-on")))) return;
                   await api("DELETE", "/sso");
                   saved();
                   route();
@@ -288,7 +372,7 @@ function ssoCard(sso) {
     "div",
     { class: "card" },
     h("h2", { text: tx("Single sign-on (OpenID Connect)") }),
-    h("p", { text: tx("Without single sign-on there are no personal accounts: everyone signs in with a shared admin key, which has full rights, and changes cannot be traced to a person.") }),
+    h("p", { text: tx("People sign in with their work account at your identity provider. Ask its administrators to require multi-factor authentication there: the console does not ask for a second factor after single sign-on.") }),
     h("p", { class: "muted small", text: tx("Works with Microsoft Entra ID, Google Workspace, Okta, Auth0, Keycloak, Authentik, Zitadel and any OpenID Connect provider. Create a web application there with this redirect URI:") }),
     h("div", { class: "row", style: "margin-bottom:12px" }, h("code", { text: sso.redirectUri }), copyButton(sso.redirectUri)),
     // Nothing to keep yet: without a provider the rest of the form is for an Owner.

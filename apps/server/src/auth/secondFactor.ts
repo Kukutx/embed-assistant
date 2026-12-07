@@ -13,13 +13,13 @@
  * - A new authenticator is kept apart (`totp_pending_enc`) until one code confirms it, so an abandoned setup
  *   leaves the one that works. Secrets are encrypted with SECRET_KEY like other stored secrets.
  */
-import { ErrorCode, type SignInStep } from "@embed-assistant/protocol";
+import { ErrorCode, type Role, type SignInStep } from "@embed-assistant/protocol";
 import type { Sql } from "../db/pool.js";
 import type { Services } from "../http/env.js";
 import { inBackground } from "../lib/background.js";
 import { readBrand } from "../lib/brand.js";
 import { encrypt, sha256 } from "../lib/crypto.js";
-import { ApiError, conflictBecause, forbidden } from "../lib/errors.js";
+import { ApiError, conflictBecause, forbidden, notFound } from "../lib/errors.js";
 import { trySend } from "../lib/mail.js";
 import { metrics } from "../lib/metrics.js";
 import { readSecret } from "../lib/storedSecrets.js";
@@ -404,9 +404,13 @@ export class SecondFactors {
   /**
    * DELETE /v1/admin/users/{id}/second-factors: everything removed, sessions and waiting sign-ins ended,
    * holds cleared (unless the e-mail is shared with another organization); owners and admins set one up again at once.
+   * `allowed` checks the person's role as it is under their row lock (a promotion at the same moment counts).
    */
-  async resetFor(account: AccountRow, by: string): Promise<void> {
+  async resetFor(account: AccountRow, by: string, allowed?: (role: Role) => void): Promise<void> {
     await this.s.sql.begin(async (tx) => {
+      const [now] = await tx<{ role: Role }[]>`SELECT role FROM console_users WHERE id = ${account.id} FOR UPDATE`;
+      if (!now) throw notFound("user");
+      allowed?.(now.role);
       await tx`
         UPDATE console_users SET totp_secret_enc = NULL, totp_pending_enc = NULL, totp_confirmed_at = NULL, totp_last_step = NULL,
           second_factor_due_at = NULL, updated_at = now()

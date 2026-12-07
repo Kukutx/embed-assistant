@@ -196,6 +196,8 @@ const CONFLICTS = () => ({
   passwords_off: tx("This organization does not allow passwords: people sign in with single sign-on."),
   user_disabled: tx("This person is disabled: enable them first."),
   email_shared: tx("This e-mail also signs in to another organization on this server: its held attempts end on their own."),
+  sso_required: tx("Set up and enable single sign-on first: otherwise people could sign in only with admin keys."),
+  sso_owner_required: tx("An Owner must sign in with single sign-on first: otherwise no Owner could sign in."),
   name_taken: tx("This name is already in use: choose another one."),
   already_handled: tx("Someone else has already handled this. Reload the page to see the current state."),
   not_open: tx("This item is not open any more: it changed meanwhile. Close this window to see the list as it is now."),
@@ -210,6 +212,8 @@ const OWNER_ONLY = () => ({
   "sso.issuer": tx("Only an Owner can change or remove the single sign-on provider."),
   "sso.disable": tx("Only an Owner can switch single sign-on off."),
   "sso.settings": tx("Only an Owner can change single sign-on."),
+  "settings.local-passwords": tx("Only an Owner can turn passwords on or off."),
+  "users.sign-in-reset": tx("Only an Owner can send a set-password link to an Owner or Admin, or reset their second factor."),
 });
 /** What the console calls a value, by its API path, when the form does not say it. */
 const FIELD_LABELS = () => ({

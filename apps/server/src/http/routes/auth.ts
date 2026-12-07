@@ -34,6 +34,7 @@ import {
   updateUser,
   wouldRemoveLastOwner,
 } from "../../auth/console.js";
+import { autoPasswordsOff, ownerLinked, passwordsOffRefusal, passwordsTurnedOff } from "../../auth/localPasswords.js";
 import { authorizationUrl, completeLogin, discover, newAuthRequest, OidcError, type AuthRequest } from "../../auth/oidc.js";
 import { canManageRole, permissionsOf, requireOwner } from "../../auth/permissions.js";
 import { recordAudit } from "../../lib/audit.js";
@@ -81,6 +82,24 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
       trace_id: "trace_id" in ids ? ids.trace_id : null,
       changes,
     }).catch((err: unknown) => s.log.error({ err }, "audit log write failed"));
+  };
+
+  /**
+   * Setting up single sign-on turns the organization's passwords off once an owner is linked to it (in its own
+   * transaction, after the change that linked them). A failure is logged: the next owner sign-in tries again.
+   */
+  const turnPasswordsOff = async (c: Context<AppEnv>, tenantId: string) => {
+    try {
+      if (await sql.begin((tx) => autoPasswordsOff(tx, tenantId))) {
+        await passwordsTurnedOff(s, tenantId, c.req.routePath, {
+          ip: c.get("clientAddress") ?? null,
+          userAgent: c.req.header("user-agent") ?? null,
+          requestId: c.get("requestId") ?? null,
+        });
+      }
+    } catch (err) {
+      s.log.error({ err }, "turning passwords off after single sign-on was set up failed");
+    }
   };
 
   // ------------------------------------------------------------------ public sign-in endpoints
@@ -184,6 +203,7 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
         return fail(result.reason);
       }
       await audit(c, sso.tenant_id, "auth.login", { id: result.user.id, name: result.user.email });
+      if (result.user.role === "owner") await turnPasswordsOff(c, sso.tenant_id);
       return c.redirect(consoleUrl({ code: await createLoginCode(sql, result.user.id) }), 302);
     } catch (err) {
       if (!(err instanceof OidcError)) s.log.error({ err }, "single sign-on failed");
@@ -283,7 +303,10 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
 
   // ------------------------------------------------------------------ SSO settings
   route(app, { method: "get", path: "/v1/admin/sso", tag: A, summary: "Single sign-on settings", auth: "admin", response: { status: 200, schema: SsoConfig } },
-    async (c) => c.json(toSsoConfig(await getSso(sql, c.get("tenantId")), cfg.PUBLIC_BASE_URL, s.secretsKey)));
+    async (c) => {
+      const row = await getSso(sql, c.get("tenantId"));
+      return c.json(toSsoConfig(row, cfg.PUBLIC_BASE_URL, s.secretsKey, row ? await ownerLinked(sql, row.tenant_id, row.issuer) : false));
+    });
 
   route(app, {
       method: "put", path: "/v1/admin/sso", tag: A, summary: "Configure single sign-on (OpenID Connect)",
@@ -292,7 +315,9 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
         "Only owners change anything here; another role may send the saved values unchanged, without `clientSecret` (any secret it sends is refused, even the stored one, so the answer cannot confirm a guess). " +
         "The action refused is `sso.issuer` for setting up or changing the provider (whoever controls it can sign in as any invited person), " +
         "`sso.disable` for switching it off (people who sign in only through it would be locked out), and `sso.settings` for any other value " +
-        "(a wrong client, secret or e-mail domain locks everyone out of signing in with it).",
+        "(a wrong client, secret or e-mail domain locks everyone out of signing in with it). " +
+        "Once it is enabled and an enabled owner has signed in with it, the organization's passwords are turned off, once per setup " +
+        "(`passwordsOffAt`; a new issuer is a new setup). While passwords are off, switching it off or changing the issuer is refused (`409 passwords_off`).",
       auth: "admin", body: SsoConfigInput, response: { status: 200, schema: SsoConfig },
     },
     async (c, { body }) => {
@@ -311,17 +336,36 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
       }
       const row = await sql.begin(async (tx) => {
         // The tenant row serializes saves, so what an owner changed meanwhile is not undone by values that were unchanged before.
-        await tx`SELECT 1 FROM tenants WHERE id = ${tenantId} FOR UPDATE`;
+        const [t] = await tx<{ local_passwords: boolean }[]>`SELECT local_passwords FROM tenants WHERE id = ${tenantId} FOR UPDATE`;
         await ownerChanges(tx);
-        return putSso(tx, s.secretsKey, tenantId, { ...body, issuer });
+        const saved = await getSso(tx, tenantId);
+        // With passwords off, people could then only sign in with admin keys.
+        if (t && !t.local_passwords && saved && (!body.enabled || saved.issuer !== issuer)) throw passwordsOffRefusal();
+        const next = await putSso(tx, s.secretsKey, tenantId, { ...body, issuer });
+        // A new provider is a new setup: passwords are turned off again once an owner signs in with it.
+        if (saved && saved.issuer !== issuer) await tx`UPDATE sso_configs SET passwords_off_at = NULL WHERE tenant_id = ${tenantId}`;
+        return next;
       });
-      return c.json(toSsoConfig(row, cfg.PUBLIC_BASE_URL, s.secretsKey));
+      await turnPasswordsOff(c, tenantId);
+      const now = await getSso(sql, tenantId);
+      return c.json(toSsoConfig(now ?? row, cfg.PUBLIC_BASE_URL, s.secretsKey, await ownerLinked(sql, tenantId, issuer)));
     });
 
-  route(app, { method: "delete", path: "/v1/admin/sso", tag: A, summary: "Remove single sign-on", description: "Console users can no longer sign in; API keys keep working.", auth: "admin", owner: "sso.issuer", response: { status: 204 } },
+  route(app, {
+      method: "delete", path: "/v1/admin/sso", tag: A, summary: "Remove single sign-on",
+      description:
+        "People who signed in with it are signed out; passwords and API keys keep working. Refused while the organization's passwords are off " +
+        "(`409 passwords_off`): turn them on first.",
+      auth: "admin", owner: "sso.issuer", response: { status: 204 },
+    },
     async (c) => {
-      await sql`DELETE FROM sso_configs WHERE tenant_id = ${c.get("tenantId")}`;
-      await sql`DELETE FROM console_sessions WHERE user_id IN (SELECT id FROM console_users WHERE tenant_id = ${c.get("tenantId")})`;
+      const tenantId = c.get("tenantId");
+      await sql.begin(async (tx) => {
+        const [t] = await tx<{ local_passwords: boolean }[]>`SELECT local_passwords FROM tenants WHERE id = ${tenantId} FOR UPDATE`;
+        if (t && !t.local_passwords) throw passwordsOffRefusal();
+        await tx`DELETE FROM sso_configs WHERE tenant_id = ${tenantId}`;
+        await tx`DELETE FROM console_sessions WHERE method = 'sso' AND user_id IN (SELECT id FROM console_users WHERE tenant_id = ${tenantId})`;
+      });
       return c.body(null, 204);
     });
 }

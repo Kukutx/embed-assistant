@@ -1643,11 +1643,21 @@ export const TenantSettings = z.object({
   serverDefaults: z.object({ retentionDays: z.number().int().nullable(), dailyTokenBudget: z.number().int().nullable() }).optional(),
   /** How the admin console looks: name, logo, accent colour, support contact. */
   brand: ConsoleBrand,
-  /** People of this organization may sign in with a password of the console's own (1.0.44; read-only here). */
+  /**
+   * People of this organization may sign in with a password of the console's own (1.0.44). Only owners change it
+   * (`owner_only`, action `settings.local-passwords`); turning it off needs single sign-on enabled with an owner linked to it.
+   */
   localPasswords: z.boolean().optional(),
 });
 export type TenantSettings = z.infer<typeof TenantSettings>;
-export const TenantSettingsPatch = TenantSettings.omit({ serverDefaults: true, localPasswords: true }).extend({ brand: ConsoleBrandPatch }).partial();
+export const TenantSettingsPatch = TenantSettings.omit({ serverDefaults: true })
+  .extend({
+    brand: ConsoleBrandPatch,
+    localPasswords: z.boolean(),
+    /** With `localPasswords: true`: keep the passwords people had before; without it they are cleared and people get a new link. */
+    keepPasswords: z.boolean(),
+  })
+  .partial();
 
 const CountedQuestion = z.object({ question: z.string(), count: z.number().int(), lastAskedAt: Timestamp });
 
@@ -2081,7 +2091,17 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
  * Actions only owners may take, named like audit actions. A refusal is `403 forbidden` with
  * `details: { role, reason: "owner_only", action }`.
  */
-export const OwnerAction = z.enum(["settings.retention", "assistants.delete", "widgets.delete", "keys.admin", "sso.issuer", "sso.disable", "sso.settings"]);
+export const OwnerAction = z.enum([
+  "settings.retention",
+  "assistants.delete",
+  "widgets.delete",
+  "keys.admin",
+  "sso.issuer",
+  "sso.disable",
+  "sso.settings",
+  "settings.local-passwords",
+  "users.sign-in-reset",
+]);
 export type OwnerAction = z.infer<typeof OwnerAction>;
 
 const Email = z.string().trim().toLowerCase().pipe(z.email().max(320));
@@ -2153,6 +2173,13 @@ export const SsoConfig = z.object({
   /** Register this redirect URI with the identity provider. */
   redirectUri: z.string(),
   updatedAt: Timestamp.nullable(),
+  /**
+   * When setting it up turned the organization's passwords off (once per setup, as soon as it is enabled and an owner
+   * has signed in with it); null: not yet. Left out before 1.0.44.
+   */
+  passwordsOffAt: Timestamp.nullable().optional(),
+  /** An enabled owner has signed in with this provider (needed to turn passwords off). Left out before 1.0.44. */
+  ownerLinked: z.boolean().optional(),
 });
 export type SsoConfig = z.infer<typeof SsoConfig>;
 /**
