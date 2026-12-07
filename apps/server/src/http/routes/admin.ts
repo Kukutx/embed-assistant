@@ -8,6 +8,7 @@ import {
   ApiSourceTestInput,
   ApiSourceTestResult,
   Assistant,
+  AdminDefaults,
   AssistantInput,
   AssistantPatch,
   AssistantPreview,
@@ -42,6 +43,8 @@ import { getVersion, listVersions, rowAtVersion } from "../../assistants/version
 import { answerOnce } from "../../runs/answer.js";
 import { metrics } from "../../lib/metrics.js";
 import { listTemplates } from "../../templates/assistants.js";
+import { defaultLanguage } from "../../i18n/messages.js";
+import { LANGUAGE_FILES, LANGUAGES } from "../../i18n/languages/index.js";
 import { getAttachmentData, attachmentResponse } from "../../attachments/attachments.js";
 import { conversationTraces } from "../../runs/trace.js";
 import {
@@ -175,6 +178,22 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
   const newSecret = () => `ea_whs_${randomToken(32)}`;
   const snippet = (widgetId: string) =>
     `<script src="${s.cfg.PUBLIC_BASE_URL}/widget/loader.js" data-widget-id="${widgetId}" async></script>`;
+
+  // ------------------------------------------------------------------ defaults
+  route(app, {
+      method: "get", path: "/v1/admin/defaults", tag: A, summary: "What new widgets and assistants start with on this installation",
+      description: "The installation's language (DEFAULT_LANGUAGE), the languages the widget has an interface for (each by its own name), and a new assistant's texts in the installation's language.",
+      auth: "admin", response: { status: 200, schema: AdminDefaults },
+    },
+    async (c) => {
+      const language = defaultLanguage();
+      const own = LANGUAGE_FILES[language].newAssistant;
+      return c.json({
+        language,
+        languages: LANGUAGES.map((code) => ({ code, name: LANGUAGE_FILES[code].name })),
+        assistant: { greeting: own.greeting, disclaimer: own.disclaimer },
+      } satisfies AdminDefaults);
+    });
 
   // ---------------------------------------------------------------- assistants
   route(app, {

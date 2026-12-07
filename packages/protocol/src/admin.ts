@@ -58,25 +58,52 @@ export function isTimeZone(tz: string): boolean {
   }
 }
 
-/** A language alone, lowercase and without a region, as the server tells languages apart: `it`, `en`, `zh`. */
-export const LanguageCode = z.string().regex(/^[a-z]{2,3}$/, "a language code such as it, en or zh, lowercase and without a region");
+const LANGUAGE_CODE = /^[a-z]{2,3}$/;
+const LANGUAGE_CODE_HINT = "a language code such as it, en or zh, lowercase and without a region";
+
+/**
+ * A language alone, lowercase and without a region, as the server tells languages apart: `it`, `en`, `zh`.
+ * Refused with the reason `language_code`.
+ */
+export const LanguageCode = z
+  .string()
+  .refine((v) => LANGUAGE_CODE.test(v), because(LANGUAGE_CODE_HINT, "language_code"))
+  // The rule as a pattern in the OpenAPI document (a refinement alone has none).
+  .meta({ pattern: LANGUAGE_CODE.source });
 
 /** At most this many languages in a text's versions per language. */
 export const MAX_TEXT_LANGUAGES = 30;
 
 /**
+ * Something per language code (`{ "it": …, "en": … }`): one rule for language keys everywhere. More than
+ * MAX_TEXT_LANGUAGES is refused with the reason `languages_max`.
+ */
+export const ByLanguage = <T extends z.ZodType>(shape: T) =>
+  z
+    .record(LanguageCode, shape)
+    .refine((m) => Object.keys(m).length <= MAX_TEXT_LANGUAGES, because(`at most ${MAX_TEXT_LANGUAGES} languages`, "languages_max"));
+
+/**
  * Versions of a text an admin writes, by language code; a visitor whose language has one reads it (textInLanguage).
  * `text`: the longest a version may be, or its own rule.
  */
-export const TextByLanguage = (text: number | z.ZodType<string>) =>
-  z
-    .record(LanguageCode, typeof text === "number" ? z.string().trim().min(1).max(text) : text)
-    .refine((m) => Object.keys(m).length <= MAX_TEXT_LANGUAGES, `at most ${MAX_TEXT_LANGUAGES} languages`);
+export const TextByLanguage = (text: number | z.ZodType<string>) => ByLanguage(typeof text === "number" ? z.string().trim().min(1).max(text) : text);
+
+/** The language of a locale tag (`pt-BR`, `PT_br` and `pt` give `pt`), or null when it has none. */
+export function baseLanguage(locale: string | null | undefined): string | null {
+  const code = locale?.trim().toLowerCase().split(/[-_]/)[0];
+  return code && LANGUAGE_CODE.test(code) ? code : null;
+}
+
+/** The entry of `byLanguage` for a locale's language (`pt-BR` and `pt` read `pt`), or null. Own keys only. */
+export function inLanguage<T>(byLanguage: Readonly<Record<string, T>> | null | undefined, locale: string | null | undefined): T | null {
+  const code = baseLanguage(locale);
+  return code && byLanguage && Object.hasOwn(byLanguage, code) ? (byLanguage[code] ?? null) : null;
+}
 
 /** The version of `texts` (see TextByLanguage) for a locale's language (`pt-BR` and `pt` read `pt`), or null. Own keys only. */
 export function textInLanguage(texts: Readonly<Record<string, string>> | null | undefined, locale: string | null | undefined): string | null {
-  const code = locale?.trim().toLowerCase().split(/[-_]/)[0];
-  return (code && texts && Object.hasOwn(texts, code) && texts[code]?.trim()) || null;
+  return inLanguage(texts, locale)?.trim() || null;
 }
 
 export const HandoffConfig = z.object({
@@ -135,6 +162,30 @@ export const DEFAULT_GUARDRAILS: GuardrailConfig = GuardrailConfig.parse({});
 export const GuardrailKind = z.enum(["term", "topic", "harmful", "injection", "answer_term"]);
 export type GuardrailKind = z.infer<typeof GuardrailKind>;
 
+/**
+ * An assistant's visitor texts in one more language (1.0.44). Every field is optional: one left out shows the main
+ * text, except `suggestions`, which a language without its own list shows none of (a suggestion is sent as typed, so
+ * it would bring an answer in another language). Same limits as the main fields; `suggestions` is replaced as a whole.
+ */
+export const AssistantTextVersion = z
+  .object({
+    /** The chat header (main: `name`). */
+    name: z.string().trim().min(1).max(100),
+    greeting: z.string().trim().min(1).max(500),
+    placeholder: z.string().trim().min(1).max(120),
+    disclaimer: z.string().trim().min(1).max(300),
+    suggestions: z.array(z.string().trim().min(1).max(120)).max(6),
+    /** The handoff button (main: `handoff.label`). */
+    handoffLabel: z.string().trim().min(1).max(60),
+    /** The team's name (main: `handoff.agentName`); the server picks it by the language the visitor writes in. */
+    teamName: VisibleLine().min(1).max(80),
+    /** Main: `guardrails.refusalMessage` and `.supportMessage`; the server picks them as the team's name. */
+    refusalMessage: z.string().trim().min(1).max(1000),
+    supportMessage: z.string().trim().min(1).max(1000),
+  })
+  .partial();
+export type AssistantTextVersion = z.infer<typeof AssistantTextVersion>;
+
 export const Assistant = z.object({
   id: Id,
   name: z.string(),
@@ -172,6 +223,13 @@ export const Assistant = z.object({
   /** Playbooks (step-by-step procedures) the assistant follows when a request matches one. */
   playbookIds: z.array(Id),
   style: AnswerStyle,
+  /** The visitor texts in other languages, by language code (1.0.44); `{}` when there are none. */
+  texts: z.record(z.string(), AssistantTextVersion),
+  /**
+   * The language the main texts are written in (1.0.44). null: the language of the widget showing them, as before;
+   * an assistant serving widgets in several languages names it, so each widget shows the right version.
+   */
+  mainLanguage: LanguageCode.nullable(),
   version: z.number().int(),
   createdAt: Timestamp,
   updatedAt: Timestamp,
@@ -201,6 +259,9 @@ const AssistantFields = {
   memory: z.boolean(),
   playbookIds: z.array(Id).max(50),
   style: AnswerStyle,
+  /** Replaced as a whole when sent; an empty version is dropped. */
+  texts: ByLanguage(AssistantTextVersion),
+  mainLanguage: LanguageCode.nullable(),
 };
 
 export const AssistantInput = z.object({
@@ -225,6 +286,8 @@ export const AssistantInput = z.object({
   memory: AssistantFields.memory.default(false),
   playbookIds: AssistantFields.playbookIds.default([]),
   style: AnswerStyle.default(DEFAULT_STYLE),
+  texts: AssistantFields.texts.default({}),
+  mainLanguage: AssistantFields.mainLanguage.default(null),
   changeNote: z.string().trim().max(300).optional(),
 });
 export type AssistantInput = z.infer<typeof AssistantInput>;
@@ -505,6 +568,37 @@ export const WidgetThemeFields = {
   ...ThemeExtras,
 };
 
+export const QuickLink = z.object({
+  label: OneLine().min(1).max(60),
+  url: WebUrl,
+  description: OneLine().max(140).nullable().default(null),
+  /** Absent or null = the generic link icon. */
+  icon: LinkIcon.nullable().optional(),
+});
+export type QuickLink = z.infer<typeof QuickLink>;
+
+/**
+ * A widget's visitor texts in one more language (1.0.44): the theme's texts and the sign-in message. Every field is
+ * optional (one left out shows the main text); same limits as the main fields; `links` is replaced as a whole.
+ */
+export const WidgetTextVersion = z
+  .object({
+    subtitle: OneLine().min(1).max(80),
+    intro: z.string().trim().min(1).max(300),
+    notice: OneLine().min(1).max(200),
+    noticeUrl: WebUrl,
+    links: z.array(QuickLink).max(6),
+    suggestionsTitle: OneLine().min(1).max(60),
+    linksTitle: OneLine().min(1).max(60),
+    launcherLabel: OneLine().min(1).max(40),
+    teaser: OneLine().min(1).max(140),
+    privacyUrl: WebUrl,
+    signInMessage: VisibleLine().min(1).max(200),
+    signInUrl: WebUrl,
+  })
+  .partial();
+export type WidgetTextVersion = z.infer<typeof WidgetTextVersion>;
+
 export const Widget = z.object({
   id: Id,
   assistantId: Id,
@@ -536,6 +630,8 @@ export const Widget = z.object({
   signInUrl: z.string().nullable(),
   /** Text of that message; null = the widget's own, in the visitor's language. */
   signInMessage: z.string().nullable(),
+  /** The visitor texts in other languages, by language code (1.0.44); `{}` when there are none. */
+  texts: z.record(z.string(), WidgetTextVersion),
   /** Saved under another SECRET_KEY, so it cannot be read: rotate it. Left out before 1.0.43. */
   identitySecretUnreadable: z.boolean().optional(),
   createdAt: Timestamp,
@@ -543,14 +639,6 @@ export const Widget = z.object({
 });
 export type Widget = z.infer<typeof Widget>;
 
-export const QuickLink = z.object({
-  label: OneLine().min(1).max(60),
-  url: WebUrl,
-  description: OneLine().max(140).nullable().default(null),
-  /** Absent or null = the generic link icon. */
-  icon: LinkIcon.nullable().optional(),
-});
-export type QuickLink = z.infer<typeof QuickLink>;
 
 const ThemeInput = z.object({
   /** Design preset; the settings below (accent colour, radius…) apply on top of it. */
@@ -610,7 +698,12 @@ const WidgetFields = {
   name: z.string().min(1).max(100),
   allowedOrigins: z.array(Origin).max(50),
   theme: ThemeInput,
-  defaultLocale: z.string().max(35).nullable(),
+  /** The language of the widget's interface and main texts; a regional tag is saved as its language (`pt-BR` as `pt`). */
+  defaultLocale: z
+    .string()
+    .max(35)
+    .overwrite((v) => baseLanguage(v) ?? v)
+    .nullable(),
   features: FeaturesInput,
   dailyTokenBudget: z.number().int().positive().nullable(),
   /** Who may use the assistant. `signed-in` refuses anonymous sessions (see docs/identity.md). */
@@ -619,6 +712,8 @@ const WidgetFields = {
   signInUrl: WebUrl.nullable(),
   /** What those visitors read instead of the chat; null = the widget's own text. */
   signInMessage: VisibleLine().max(200).nullable(),
+  /** Replaced as a whole when sent; an empty version is dropped, and one in the widget's own language is not used. */
+  texts: ByLanguage(WidgetTextVersion),
 };
 
 export const WidgetInput = z.object({
@@ -632,6 +727,7 @@ export const WidgetInput = z.object({
   access: WidgetFields.access.default("everyone"),
   signInUrl: WidgetFields.signInUrl.default(null),
   signInMessage: WidgetFields.signInMessage.default(null),
+  texts: WidgetFields.texts.default({}),
 });
 export type WidgetInput = z.infer<typeof WidgetInput>;
 /** PATCH body. `theme` and `features` are replaced as a whole (missing keys take their defaults). */
@@ -1525,8 +1621,23 @@ export const ConsoleBrandPatch = ConsoleBrand.partial();
  * version that changes with the image), null without a logo. `logo` repeats the image inline for consoles
  * that do not read `logoUrl` yet; it will be removed.
  */
-export const SignInBrand = ConsoleBrand.extend({ logoUrl: z.string().nullable() });
+export const SignInBrand = ConsoleBrand.extend({
+  logoUrl: z.string().nullable(),
+  /** The installation's language (DEFAULT_LANGUAGE, 1.0.44): the console's language when neither a saved choice nor the browser gives one it has. */
+  language: z.string().optional(),
+});
 export type SignInBrand = z.infer<typeof SignInBrand>;
+
+/** What a new widget or assistant starts with on this installation (GET /v1/admin/defaults, 1.0.44). */
+export const AdminDefaults = z.object({
+  /** The installation's language (DEFAULT_LANGUAGE): new widgets speak it, and new assistants' main texts are in it. */
+  language: z.string(),
+  /** The languages the widget has an interface for, each by its own name ("Italiano"): the choices for a widget and for versions. */
+  languages: z.array(z.object({ code: z.string(), name: z.string() })),
+  /** The texts a new assistant starts with, in `language`. */
+  assistant: z.object({ greeting: z.string(), disclaimer: z.string() }),
+});
+export type AdminDefaults = z.infer<typeof AdminDefaults>;
 
 export const TenantSettings = z.object({
   /**

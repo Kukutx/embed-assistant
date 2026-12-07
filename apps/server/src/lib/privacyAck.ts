@@ -7,6 +7,7 @@ import { createHash } from "node:crypto";
 import { ackParts, ErrorCode, PRIVACY_ACK_TEXTS, type PrivacyAckNotice, textInLanguage } from "@embed-assistant/protocol";
 import type { ConversationRow, WidgetRow } from "../db/store.js";
 import { ApiError } from "./errors.js";
+import { defaultLanguage } from "../i18n/messages.js";
 
 export interface PrivacyAck {
   /** Changes with the notice address and any text (also the built-in ones): visitors are asked again. */
@@ -33,10 +34,12 @@ export function privacyAckOf(widget: Pick<WidgetRow, "theme">): PrivacyAck | nul
 /**
  * The text a visitor reads, by the language of their locale as every text per language (`pt-BR` reads `pt`): the
  * widget's text in their language, else the built-in one in their language, else the widget's text in its default
- * language, else the built-in one in it, else the English one. Not the language of what they write, as the handoff
- * message: the browser shows this text before anything is written, and a refusal shows the same one.
+ * language (the installation's when the widget has none), else the built-in one in it, else the English one. Not the
+ * language of what they write, as the handoff message: the browser shows this text before anything is written, and
+ * a refusal shows the same one.
  */
-export function ackText(ack: Pick<PrivacyAck, "texts">, locale: string | null | undefined, defaultLocale: string | null | undefined): string {
+export function ackText(ack: Pick<PrivacyAck, "texts">, locale: string | null | undefined, widgetLocale: string | null | undefined): string {
+  const defaultLocale = widgetLocale || defaultLanguage();
   return (
     textInLanguage(ack.texts, locale) ??
     textInLanguage(PRIVACY_ACK_TEXTS, locale) ??

@@ -14,7 +14,7 @@ import type { GuardrailConfig, GuardrailKind } from "@embed-assistant/protocol";
 import type { Logger } from "pino";
 import { metrics } from "../lib/metrics.js";
 import type { ModelRegistry } from "../models/registry.js";
-import { localizedDefault } from "../i18n/messages.js";
+import { type AssistantTexts, localizedDefault, ownVersion, type VisitorLanguage } from "../i18n/messages.js";
 
 export interface GuardrailVerdict {
   kind: GuardrailKind;
@@ -165,10 +165,17 @@ export async function classifyQuestion(
   return v === "allow" ? null : v;
 }
 
-/** The refusal (or support) text in the run language when the assistant keeps the default. */
-export function verdict(g: GuardrailConfig, hit: { kind: GuardrailKind; detail: string }, language?: string): GuardrailVerdict {
+/** Whose versions per language a refusal may use: the assistant's, for the language the visitor writes in. */
+export interface OwnTexts {
+  assistant: AssistantTexts;
+  visitor: Pick<VisitorLanguage, "found">;
+}
+
+/** The refusal (or support) text: the assistant's version in the visitor's language, else the main one (a default in the run language). */
+export function verdict(g: GuardrailConfig, hit: { kind: GuardrailKind; detail: string }, language?: string, own?: OwnTexts): GuardrailVerdict {
   const support = hit.kind === "harmful" && hit.detail === "self_harm";
-  const message = support ? localizedDefault(g.supportMessage, language, "guardrailSupport") : localizedDefault(g.refusalMessage, language, "guardrailRefusal");
+  const version = own ? ownVersion(own.assistant, support ? "supportMessage" : "refusalMessage", own.visitor) : null;
+  const message = version ?? (support ? localizedDefault(g.supportMessage, language, "guardrailSupport") : localizedDefault(g.refusalMessage, language, "guardrailRefusal"));
   metrics.guardrails.inc({ result: "blocked", rule: hit.kind });
   return { ...hit, message };
 }
@@ -179,12 +186,12 @@ export function verdict(g: GuardrailConfig, hit: { kind: GuardrailKind; detail: 
  */
 export async function checkQuestion(
   deps: GuardrailDeps,
-  p: { alias: string; question: string; previous?: string | undefined; guardrails: GuardrailConfig; terms: TermMatcher; signal?: AbortSignal; language?: string },
+  p: { alias: string; question: string; previous?: string | undefined; guardrails: GuardrailConfig; terms: TermMatcher; signal?: AbortSignal; language?: string; own?: OwnTexts },
 ): Promise<GuardrailVerdict | null> {
   const term = p.terms.find(p.question);
-  if (term) return verdict(p.guardrails, { kind: "term", detail: term }, p.language);
+  if (term) return verdict(p.guardrails, { kind: "term", detail: term }, p.language, p.own);
   const hit = await classifyQuestion(deps, p);
-  return hit ? verdict(p.guardrails, hit, p.language) : null;
+  return hit ? verdict(p.guardrails, hit, p.language, p.own) : null;
 }
 
 /**

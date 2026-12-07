@@ -26,6 +26,10 @@ import {
   Text,
   ApiKeyInput,
   VerifiedAnswerImport,
+  AssistantTextVersion,
+  WidgetTextVersion,
+  baseLanguage,
+  inLanguage,
 } from "../src/index.js";
 
 describe("protocol", () => {
@@ -311,5 +315,52 @@ describe("text rules", () => {
   it("knows the 1.0.42 error codes and import fields", () => {
     expect(ErrorCode).toMatchObject({ FileEmpty: "file_empty", FileUnreadable: "file_unreadable", FileType: "file_type", FileTooLarge: "file_too_large", StorageFull: "storage_full", FilesUnavailable: "files_unavailable", InvalidKey: "invalid_key", FileBinary: "file_binary" });
     expect(VerifiedAnswerImport.parse({ items: [{ question: "q", answer: "a", line: 3 }], firstLine: 2 })).toEqual({ items: [{ question: "q", answer: "a", line: 3 }], firstLine: 2 });
+  });
+});
+
+describe("texts per language (1.0.44)", () => {
+  it("reads a locale's language: the language alone, lowercase", () => {
+    for (const [locale, code] of [["pt-BR", "pt"], ["PT_br", "pt"], [" zh-Hans-CN ", "zh"], ["fil", "fil"], ["it", "it"]] as const) expect(baseLanguage(locale), locale).toBe(code);
+    for (const locale of ["", " ", null, undefined, "english", "e", "1a"]) expect(baseLanguage(locale), String(locale)).toBeNull();
+    expect(inLanguage({ pt: { greeting: "Olá" } }, "pt-PT")).toEqual({ greeting: "Olá" });
+    for (const locale of ["constructor", "__proto__", "en"]) expect(inLanguage({ pt: { greeting: "Olá" } }, locale), locale).toBeNull();
+  });
+
+  it("keys versions as every text per language, with a reason for each refusal", () => {
+    const assistant = (texts: unknown) => AssistantPatch.safeParse({ texts });
+    expect(assistant({ en: { greeting: " Hello ", suggestions: [" Hours? "] } }).data?.texts).toEqual({ en: { greeting: "Hello", suggestions: ["Hours?"] } });
+    const region = assistant({ "pt-BR": { greeting: "Olá" } });
+    expect(region.error?.issues[0]).toMatchObject({ code: "invalid_key", path: ["texts", "pt-BR"] });
+    expect(JSON.stringify(region.error?.issues[0])).toContain("language_code");
+    const many = Object.fromEntries(Array.from({ length: MAX_TEXT_LANGUAGES + 1 }, (_, i) => [`a${String.fromCharCode(97 + (i % 26))}${i < 26 ? "" : "x"}`, { greeting: "x" }]));
+    expect(assistant(many).error?.issues[0]).toMatchObject({ message: "at most 30 languages", params: { reason: "languages_max" } });
+    expect(AssistantPatch.safeParse({ mainLanguage: "it-IT" }).error?.issues[0]).toMatchObject({ path: ["mainLanguage"], params: { reason: "language_code" } });
+    // Defaults: none, and no language named.
+    expect(AssistantInput.parse({ name: "A" })).toMatchObject({ texts: {}, mainLanguage: null });
+    expect(AssistantPatch.parse({})).not.toHaveProperty("texts");
+  });
+
+  it("gives each field of a version the limits of its main field", () => {
+    expect(AssistantTextVersion.safeParse({ greeting: "x".repeat(501) }).success).toBe(false);
+    expect(AssistantTextVersion.safeParse({ suggestions: Array(7).fill("q") }).success).toBe(false);
+    expect(AssistantTextVersion.safeParse({ teamName: "\u202eTeam" }).success).toBe(false);
+    expect(AssistantTextVersion.safeParse({ greeting: "  " }).success).toBe(false);
+    expect(WidgetTextVersion.safeParse({ noticeUrl: "javascript:alert(1)" }).success).toBe(false);
+    expect(WidgetTextVersion.safeParse({ links: Array(7).fill({ label: "a", url: "https://example.com" }) }).success).toBe(false);
+    expect(WidgetTextVersion.parse({ subtitle: " Two\n lines " })).toEqual({ subtitle: "Two lines" });
+    expect(WidgetInput.parse({ assistantId: "ast_1", name: "W" }).texts).toEqual({});
+  });
+
+  it("saves a regional widget language as its language alone", () => {
+    expect(WidgetInput.parse({ assistantId: "ast_1", name: "W", defaultLocale: "pt-BR" }).defaultLocale).toBe("pt");
+    expect(WidgetPatch.parse({ defaultLocale: "zh_Hans_CN" }).defaultLocale).toBe("zh");
+    expect(WidgetPatch.parse({ defaultLocale: null }).defaultLocale).toBeNull();
+  });
+
+  it("reads a public config without the new fields (an older server)", () => {
+    const old = { widgetId: "wgt_1", assistant: { name: "A", greeting: "Hi", suggestions: [], placeholder: null, disclaimer: null }, theme: {}, defaultLocale: null, features: { feedback: true, sources: true, history: true }, protocolVersion: "1" };
+    expect(PublicWidgetConfig.parse(old)).not.toHaveProperty("texts");
+    const now = { ...old, mainLocale: "it", texts: { en: { greeting: "Hello", links: [{ label: "A", url: "https://example.com", description: null }] } }, languages: { it: { name: "Italiano" }, en: { name: "English" } } };
+    expect(PublicWidgetConfig.parse(now)).toMatchObject({ mainLocale: "it", texts: { en: { greeting: "Hello" } } });
   });
 });

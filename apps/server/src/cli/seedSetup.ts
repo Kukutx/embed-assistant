@@ -1,15 +1,14 @@
 /**
- * What `seed` creates, from its options and environment: the default assistant's texts and the demo
- * widget's allowed websites. Every default is in SEED_DEFAULTS; each text can be replaced with an
- * option or an environment variable, so the first assistant fits any organization and language.
+ * What `seed` creates, from its options and environment: the default assistant's texts, its language and the
+ * demo widget's allowed websites. The texts come from the language's file (i18n/languages), in `--lang` or else
+ * DEFAULT_LANGUAGE; each can be replaced with an option or an environment variable, so the first assistant fits
+ * any organization and language.
  */
 import { parseArgs } from "node:util";
+import { isLanguage, LANGUAGE_FILES, LANGUAGES, type Language } from "../i18n/languages/index.js";
 
 export const SEED_DEFAULTS = {
-  assistantName: "Assistant",
-  greeting: "Hi! Ask me anything about this product.",
-  suggestions: ["How do I embed the assistant?", "How do signed-in users work?", "Which AI models are supported?"],
-  disclaimer: "AI answers can be wrong. Check important information.",
+  ...LANGUAGE_FILES.en.seed,
   /** Development servers the demo widget also allows, only when PUBLIC_BASE_URL is this computer. */
   devOrigins: ["http://localhost:3000", "http://localhost:5173", "http://localhost:8080"],
 };
@@ -36,6 +35,8 @@ export interface SeedTexts {
 export interface SeedOptions {
   newAdminKey: boolean;
   demoGallery: boolean;
+  /** The language of the texts and of the demo widget: `--lang`, else DEFAULT_LANGUAGE. */
+  language: Language;
   texts: SeedTexts;
   /** True when an option or SEED_* variable gave one of the texts. */
   textsGiven: boolean;
@@ -43,8 +44,11 @@ export interface SeedOptions {
 
 export class SeedUsageError extends Error {}
 
-/** Reads the command line (options win), then the SEED_* environment variables, then SEED_DEFAULTS. */
-export function readSeedOptions(argv: readonly string[], env: Record<string, string | undefined> = {}): SeedOptions {
+/**
+ * Reads the command line (options win), then the SEED_* environment variables, then the texts of the language
+ * (`--lang`, else `defaultLanguage`: DEFAULT_LANGUAGE). Not LANG, which the operating system sets.
+ */
+export function readSeedOptions(argv: readonly string[], env: Record<string, string | undefined> = {}, defaultLanguage: Language = "en"): SeedOptions {
   let values: Record<string, string | boolean | undefined>;
   try {
     ({ values } = parseArgs({
@@ -52,12 +56,17 @@ export function readSeedOptions(argv: readonly string[], env: Record<string, str
       options: {
         "new-admin-key": { type: "boolean" },
         "demo-gallery": { type: "boolean" },
+        lang: { type: "string" },
         ...Object.fromEntries(Object.keys(SEED_TEXT_OPTIONS).map((name) => [name, { type: "string" as const }])),
       },
     }));
   } catch (err) {
     throw new SeedUsageError((err as Error).message);
   }
+  const lang = typeof values.lang === "string" ? values.lang.trim().toLowerCase() : undefined;
+  if (lang !== undefined && !isLanguage(lang)) throw new SeedUsageError(`--lang must be one of ${LANGUAGES.join(", ")}`);
+  const language: Language = lang ?? defaultLanguage;
+  const defaults = LANGUAGE_FILES[language].seed;
   const given = (name: keyof typeof SEED_TEXT_OPTIONS): string | undefined => {
     const v = values[name];
     return typeof v === "string" ? v : env[SEED_TEXT_OPTIONS[name].env];
@@ -69,18 +78,19 @@ export function readSeedOptions(argv: readonly string[], env: Record<string, str
     newAdminKey: values["new-admin-key"] === true,
     textsGiven: (Object.keys(SEED_TEXT_OPTIONS) as (keyof typeof SEED_TEXT_OPTIONS)[]).some((n) => given(n) !== undefined),
     demoGallery: values["demo-gallery"] === true,
+    language,
     texts: {
-      assistantName: name || SEED_DEFAULTS.assistantName,
-      greeting: given("greeting") ?? SEED_DEFAULTS.greeting,
+      assistantName: name || defaults.assistantName,
+      greeting: given("greeting") ?? defaults.greeting,
       suggestions:
         suggestions === undefined
-          ? [...SEED_DEFAULTS.suggestions]
+          ? [...defaults.suggestions]
           : suggestions
               .split(SUGGESTION_SEPARATOR)
               .map((s) => s.trim())
               .filter(Boolean),
       // An empty one means none.
-      disclaimer: disclaimer === undefined ? SEED_DEFAULTS.disclaimer : disclaimer.trim() || null,
+      disclaimer: disclaimer === undefined ? defaults.disclaimer : disclaimer.trim() || null,
     },
   };
 }

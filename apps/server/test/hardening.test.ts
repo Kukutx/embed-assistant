@@ -422,12 +422,15 @@ describe("languages", () => {
     expect(localizedDefault(DEFAULT_REFUSAL_MESSAGE, "de", "guardrailRefusal")).toBe(messages("de").guardrailRefusal);
     expect(localizedDefault(DEFAULT_SUPPORT_MESSAGE, "it-IT", "guardrailSupport")).toBe(messages("it").guardrailSupport);
     expect(localizedDefault("Ti ricontatteremo entro un giorno.", "en", "handoff")).toBe("Ti ricontatteremo entro un giorno.");
-    expect(localizedDefault(DEFAULT_HANDOFF_MESSAGE, "pt", "handoff")).toBe(DEFAULT_HANDOFF_MESSAGE);
+    // Portuguese has texts since 1.0.44; a language without any gets the default language's (English unless set).
+    expect(localizedDefault(DEFAULT_HANDOFF_MESSAGE, "pt", "handoff")).toBe(messages("pt").handoff);
+    expect(localizedDefault(DEFAULT_HANDOFF_MESSAGE, "ru", "handoff")).toBe(DEFAULT_HANDOFF_MESSAGE);
   });
 
   it("reads the operator's language from Accept-Language", () => {
     expect(preferredLanguage("it-IT,it;q=0.9,en-US;q=0.8")).toBe("it");
-    expect(preferredLanguage("pt-BR,de;q=0.5,en;q=0.7")).toBe("en");
+    expect(preferredLanguage("ru-RU,de;q=0.5,en;q=0.7")).toBe("en");
+    expect(preferredLanguage("pt-BR,de;q=0.5,en;q=0.7")).toBe("pt");
     expect(preferredLanguage("*")).toBeNull();
     expect(preferredLanguage(undefined)).toBeNull();
   });

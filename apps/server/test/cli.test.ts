@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import { commandName } from "../src/cli/command.js";
 import { demoOrigins, isLocalAddress, readSeedOptions, SEED_DEFAULTS } from "../src/cli/seedSetup.js";
 import { createSql } from "../src/db/pool.js";
+import { LANGUAGE_FILES } from "../src/i18n/languages/index.js";
 
 const DB = process.env.TEST_DATABASE_URL;
 const server = fileURLToPath(new URL("..", import.meta.url));
@@ -32,6 +33,7 @@ describe("command names in hints", () => {
     expect(readSeedOptions([], {})).toEqual({
       newAdminKey: false,
       demoGallery: false,
+      language: "en",
       texts: { assistantName: SEED_DEFAULTS.assistantName, greeting: SEED_DEFAULTS.greeting, suggestions: SEED_DEFAULTS.suggestions, disclaimer: SEED_DEFAULTS.disclaimer },
       textsGiven: false,
     });
@@ -43,6 +45,7 @@ describe("command names in hints", () => {
     expect(readSeedOptions(["--new-admin-key"], env)).toEqual({
       newAdminKey: true,
       demoGallery: false,
+      language: "en",
       texts: { assistantName: "Sportello", greeting: "Buongiorno", suggestions: ["Orari", "Certificati"], disclaimer: null },
       textsGiven: true,
     });
@@ -110,6 +113,24 @@ describe("command names in hints", () => {
       expect(lw!.allowed_origins).toEqual(["http://localhost:8787", ...SEED_DEFAULTS.devOrigins]);
       const [la] = await sql<{ name: string; greeting: string }[]>`SELECT name, greeting FROM assistants`;
       expect(la).toEqual({ name: SEED_DEFAULTS.assistantName, greeting: SEED_DEFAULTS.greeting });
+
+      // The installation's language (1.0.44): texts from its file, and a demo widget that speaks it.
+      const seeded = async () => ({
+        assistant: (await sql<{ name: string; greeting: string; suggestions: string[]; disclaimer: string | null }[]>`SELECT name, greeting, suggestions, disclaimer FROM assistants`)[0],
+        locale: (await sql<{ default_locale: string | null }[]>`SELECT default_locale FROM widgets`)[0]!.default_locale,
+      });
+      await sql.unsafe("DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;");
+      const italian = run([], { PUBLIC_BASE_URL: "https://assistant.example.org", DEFAULT_LANGUAGE: "it" });
+      expect(italian.status, italian.stderr).toBe(0);
+      expect(await seeded()).toEqual({ assistant: { ...LANGUAGE_FILES.it.seed, name: LANGUAGE_FILES.it.seed.assistantName, assistantName: undefined }, locale: "it" });
+      // --lang wins over DEFAULT_LANGUAGE, and a text given still wins over the language's.
+      await sql.unsafe("DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;");
+      const german = run(["--lang", "de", "--greeting", "Willkommen!"], { PUBLIC_BASE_URL: "https://assistant.example.org", DEFAULT_LANGUAGE: "it" });
+      expect(german.status, german.stderr).toBe(0);
+      expect(await seeded()).toMatchObject({ assistant: { name: LANGUAGE_FILES.de.seed.assistantName, greeting: "Willkommen!", suggestions: LANGUAGE_FILES.de.seed.suggestions }, locale: "de" });
+      const wrong = run(["--lang", "xx"], { PUBLIC_BASE_URL: "https://assistant.example.org" });
+      expect(wrong.status).toBe(2);
+      expect(wrong.stderr).toContain("--lang must be one of en, it, zh, es, fr, de, ja, pt");
     } finally {
       await sql.end({ timeout: 5 });
     }

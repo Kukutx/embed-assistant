@@ -9,6 +9,7 @@ import type {
   Assistant,
   AssistantConfig,
   AssistantInput,
+  AssistantTextVersion,
   Citation,
   Conversation,
   HandoffConfig,
@@ -17,8 +18,19 @@ import type {
   Message,
   Widget,
   WidgetInput,
+  WidgetTextVersion,
 } from "@embed-assistant/protocol";
-import { AnswerStyle, DEFAULT_GUARDRAILS, DEFAULT_STYLE, GuardrailConfig } from "@embed-assistant/protocol";
+import {
+  AnswerStyle,
+  AssistantTextVersion as AssistantTextVersionSchema,
+  baseLanguage,
+  ByLanguage,
+  DEFAULT_GUARDRAILS,
+  DEFAULT_STYLE,
+  GuardrailConfig,
+  LanguageCode,
+  WidgetTextVersion as WidgetTextVersionSchema,
+} from "@embed-assistant/protocol";
 import { storedText } from "../i18n/messages.js";
 import { iso, isoOrNull } from "../lib/time.js";
 import { newId } from "../lib/ids.js";
@@ -57,10 +69,52 @@ export interface AssistantRow {
   playbook_ids: string[];
   /** Stored partially; read through styleOf() to apply defaults. */
   style: Partial<AnswerStyle> | null;
+  /** Visitor texts per language (1.0.44); read through assistantTextsOf(). Absent on rows built by older code. */
+  texts?: Record<string, AssistantTextVersion> | null;
+  /** The language of the main texts (1.0.44); null = the widget's. */
+  main_language?: string | null;
   version: number;
   created_at: Date;
   updated_at: Date;
 }
+
+/** Called when a stored value cannot be read and its default is used instead: the server logs it (createServices). */
+let unreadable: (what: { table: string; id: string; column: string }) => void = () => {};
+export function onUnreadableValue(report: typeof unreadable): void {
+  unreadable = report;
+}
+
+const AssistantTextsSchema = ByLanguage(AssistantTextVersionSchema);
+const WidgetTextsSchema = ByLanguage(WidgetTextVersionSchema);
+
+/** Stored versions per language, or `{}` (logged) when they do not parse. */
+function readTexts<T>(schema: { safeParse(v: unknown): { success: true; data: T } | { success: false } }, value: unknown, where: { table: string; id: string }): T | Record<string, never> {
+  if (value == null) return {};
+  const r = schema.safeParse(value);
+  if (r.success) return r.data;
+  unreadable({ ...where, column: "texts" });
+  return {};
+}
+
+/** An assistant's visitor texts per language (1.0.44): `{}` without any, or when the stored value cannot be read. */
+export const assistantTextsOf = (r: Pick<AssistantRow, "id" | "texts">): Record<string, AssistantTextVersion> =>
+  readTexts(AssistantTextsSchema, r.texts, { table: "assistants", id: r.id });
+
+/** The language of an assistant's main texts, or null (none named, or not a language code). */
+export const mainLanguageOf = (r: Pick<AssistantRow, "main_language">): string | null =>
+  r.main_language && LanguageCode.safeParse(r.main_language).success ? r.main_language : null;
+
+/** A widget's visitor texts per language (1.0.44), as assistantTextsOf. */
+export const widgetTextsOf = (r: Pick<WidgetRow, "id" | "texts">): Record<string, WidgetTextVersion> =>
+  readTexts(WidgetTextsSchema, r.texts, { table: "widgets", id: r.id });
+
+/** A widget's saved language as its language alone (`pt-BR` saved before 1.0.44 reads `pt`); null = auto. */
+export const widgetLocaleOf = (r: Pick<WidgetRow, "default_locale">): string | null =>
+  r.default_locale ? (baseLanguage(r.default_locale) ?? r.default_locale) : null;
+
+/** Versions without an empty one (`{}`), as saved. */
+const withoutEmpty = <V extends object>(texts: Record<string, V>): Record<string, V> =>
+  Object.fromEntries(Object.entries(texts).filter(([, v]) => Object.values(v).some((x) => x !== undefined)));
 
 /** Answer style with defaults filled in (older rows store `{}`; an invalid time zone becomes null). */
 export function styleOf(r: Pick<AssistantRow, "style">): AnswerStyle {
@@ -90,6 +144,8 @@ export interface WidgetRow {
   access: Widget["access"];
   sign_in_url: string | null;
   sign_in_message: string | null;
+  /** Visitor texts per language (1.0.44); read through widgetTextsOf(). */
+  texts?: Record<string, WidgetTextVersion> | null;
   created_at: Date;
   updated_at: Date;
 }
@@ -208,6 +264,8 @@ export const toAssistant = (r: AssistantRow): Assistant => ({
   memory: r.memory,
   playbookIds: r.playbook_ids ?? [],
   style: styleOf(r),
+  texts: assistantTextsOf(r),
+  mainLanguage: mainLanguageOf(r),
   version: r.version,
   createdAt: iso(r.created_at),
   updatedAt: iso(r.updated_at),
@@ -220,12 +278,13 @@ export const toWidget = (r: WidgetRow, key: Buffer): Widget => ({
   name: r.name,
   allowedOrigins: r.allowed_origins,
   theme: r.theme,
-  defaultLocale: r.default_locale,
+  defaultLocale: widgetLocaleOf(r),
   features: { ...r.features, voice: r.features.voice ?? false, attachments: r.features.attachments ?? false, helpCenter: r.features.helpCenter ?? false },
   dailyTokenBudget: r.daily_token_budget,
   access: r.access,
   signInUrl: r.sign_in_url,
   signInMessage: r.sign_in_message,
+  texts: widgetTextsOf(r),
   identitySecretUnreadable: isUnreadable(key, r.identity_secret),
   createdAt: iso(r.created_at),
   updatedAt: iso(r.updated_at),
@@ -387,13 +446,14 @@ export async function createAssistant(sql: Tx, tenantId: string, given: Assistan
   const rows = await sql<AssistantRow[]>`
     INSERT INTO assistants (id, tenant_id, name, instructions, model_alias, greeting, suggestions,
                             placeholder, disclaimer, source_ids, grounded_only, action_ids, mcp_server_ids, handoff,
-                            follow_ups, query_rewrite, agentic_search, client_tools, redact_pii, guardrails, memory, playbook_ids, style)
+                            follow_ups, query_rewrite, agentic_search, client_tools, redact_pii, guardrails, memory, playbook_ids, style,
+                            texts, main_language)
     VALUES (${id}, ${tenantId}, ${input.name}, ${input.instructions}, ${input.modelAlias}, ${input.greeting},
             ${sql.json(input.suggestions)}, ${input.placeholder}, ${input.disclaimer},
             ${input.sourceIds}, ${input.groundedOnly}, ${input.actionIds}, ${input.mcpServerIds},
             ${sql.json(input.handoff as never)}, ${input.followUps}, ${input.queryRewrite}, ${input.agenticSearch},
             ${input.clientTools}, ${input.redactPii}, ${sql.json(input.guardrails as never)}, ${input.memory},
-            ${input.playbookIds}, ${sql.json(input.style as never)})
+            ${input.playbookIds}, ${sql.json(input.style as never)}, ${sql.json(withoutEmpty(input.texts ?? {}) as never)}, ${input.mainLanguage ?? null})
     RETURNING *`;
   await recordVersion(sql, rows[0]!, meta);
   return rows[0]!;
@@ -439,6 +499,9 @@ export async function updateAssistant(
     memory: patch.memory ?? current.memory,
     playbookIds: patch.playbookIds ?? current.playbook_ids,
     style: patch.style ?? styleOf(current),
+    // Sent: replaces the saved versions as a whole; omitted (older clients): unchanged.
+    texts: patch.texts ? withoutEmpty(patch.texts) : assistantTextsOf(current),
+    mainLanguage: patch.mainLanguage !== undefined ? patch.mainLanguage : mainLanguageOf(current),
   };
   const rows = await sql<AssistantRow[]>`
     UPDATE assistants SET
@@ -450,6 +513,7 @@ export async function updateAssistant(
       follow_ups = ${next.followUps}, query_rewrite = ${next.queryRewrite}, agentic_search = ${next.agenticSearch},
       client_tools = ${next.clientTools}, redact_pii = ${next.redactPii}, guardrails = ${sql.json(next.guardrails as never)}, memory = ${next.memory},
       playbook_ids = ${next.playbookIds}, style = ${sql.json(next.style as never)},
+      texts = ${sql.json(next.texts as never)}, main_language = ${next.mainLanguage},
       version = version + 1, updated_at = now()
     WHERE tenant_id = ${tenantId} AND id = ${id}
     RETURNING *`;
@@ -511,10 +575,11 @@ export async function createWidget(
   const id = newId("wgt");
   const rows = await sql<WidgetRow[]>`
     INSERT INTO widgets (id, tenant_id, assistant_id, name, allowed_origins, theme, default_locale,
-                         features, daily_token_budget, identity_secret, access, sign_in_url, sign_in_message)
+                         features, daily_token_budget, identity_secret, access, sign_in_url, sign_in_message, texts)
     VALUES (${id}, ${tenantId}, ${input.assistantId}, ${input.name}, ${input.allowedOrigins},
             ${sql.json(input.theme)}, ${input.defaultLocale}, ${sql.json(input.features)},
-            ${input.dailyTokenBudget}, ${encryptedSecret}, ${input.access}, ${input.signInUrl}, ${input.signInMessage})
+            ${input.dailyTokenBudget}, ${encryptedSecret}, ${input.access}, ${input.signInUrl}, ${input.signInMessage},
+            ${sql.json(withoutEmpty(input.texts ?? {}) as never)})
     RETURNING *`;
   return rows[0]!;
 }
@@ -539,6 +604,7 @@ export async function updateWidget(
       access = ${patch.access ?? c.access},
       sign_in_url = ${patch.signInUrl !== undefined ? patch.signInUrl : c.sign_in_url},
       sign_in_message = ${patch.signInMessage !== undefined ? patch.signInMessage : c.sign_in_message},
+      texts = ${sql.json((patch.texts ? withoutEmpty(patch.texts) : widgetTextsOf(c)) as never)},
       updated_at = now()
     WHERE tenant_id = ${tenantId} AND id = ${id}
     RETURNING *`;

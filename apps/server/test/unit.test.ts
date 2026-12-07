@@ -397,8 +397,8 @@ describe("operator names", () => {
   });
 
   it("has a default team name in every language", () => {
-    expect(["en", "it", "zh", "es", "fr", "de", "ja"].map((l) => messages(l).teamName)).toEqual([
-      "Support team", "Operatore", "人工客服", "Equipo de atención", "Équipe d'assistance", "Support-Team", "Support team",
+    expect(["en", "it", "zh", "es", "fr", "de", "ja", "pt", "ru"].map((l) => messages(l).teamName)).toEqual([
+      "Support team", "Operatore", "人工客服", "Equipo de atención", "Équipe d'assistance", "Support-Team", "サポート担当", "Equipe de atendimento", "Support team",
     ]);
   });
 });
@@ -580,12 +580,16 @@ describe("answer language", () => {
     expect(detectLanguage("Comment changer mon mot de passe ?")).toBe("fr");
     expect(detectLanguage("Wie kann ich mein Passwort ändern?")).toBe("de");
     expect(detectLanguage("如何重置密码？")).toBe("zh");
-    expect(detectLanguage("パスワードを変更する")).toBeNull();
+    // Japanese and Portuguese have server texts since 1.0.44.
+    expect(detectLanguage("パスワードを変更する")).toBe("ja");
+    expect(detectLanguage("Como posso alterar a minha senha?")).toBe("pt");
+    expect(detectLanguage("Как изменить пароль?")).toBeNull();
     expect(detectLanguage("password reset")).toBeNull();
   });
   it("falls back to the page, session and widget locales, then English", () => {
     expect(answerLanguage("password reset", "it-IT", "fr")).toBe("it");
-    expect(answerLanguage("password reset", undefined, "pt-BR", "de")).toBe("de");
+    expect(answerLanguage("password reset", undefined, "ru-RU", "de")).toBe("de");
+    expect(answerLanguage("password reset", undefined, "pt-BR", "de")).toBe("pt");
     expect(answerLanguage("password reset")).toBe("en");
     expect(answerLanguage("How do I reset my password?", "it")).toBe("en");
     expect(languageOf("zh-Hans-CN")).toBe("zh");
