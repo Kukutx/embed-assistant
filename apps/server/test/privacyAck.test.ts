@@ -239,6 +239,43 @@ describe.skipIf(!DB)("privacy acknowledgement over the public API (postgres)", (
     await json(ask(token, conv), 202);
   });
 
+  it("two tabs acknowledging at once keep the first time", async () => {
+    await setAck({ enabled: true });
+    const token = await session();
+    const conv = await newConversation(token);
+    const v = (await json(ask(token, conv), 428)).error.details.version;
+    // Both requests read the conversation before either writes: the test holds its row until both wait for it.
+    let release!: () => void;
+    const released = new Promise<void>((r) => (release = r));
+    let held!: () => void;
+    const holding = new Promise<void>((r) => (held = r));
+    const holder = sql.begin(async (tx) => {
+      await tx`SELECT 1 FROM conversations WHERE id = ${conv} FOR UPDATE`;
+      held();
+      await released;
+    });
+    await holding;
+    const waiting = async (n: number) => {
+      for (let i = 0; i < 300; i++) {
+        const [r] = await sql<{ n: number }[]>`
+          SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+        if (r!.n >= n) return;
+        await new Promise((ok) => setTimeout(ok, 10));
+      }
+      throw new Error(`fewer than ${n} requests wait for the conversation`);
+    };
+    const first = json(acknowledge(token, conv, v), 200);
+    await waiting(1);
+    await new Promise((ok) => setTimeout(ok, 30)); // the second one starts later: its time would differ
+    const second = json(acknowledge(token, conv, v), 200);
+    await waiting(2);
+    release();
+    await holder;
+    const [a, b] = await Promise.all([first, second]);
+    expect(b.acknowledgedAt).toBe(a.acknowledgedAt);
+    expect((await json(req("GET", `/v1/conversations/${conv}`, { token }), 200)).privacyAcknowledgedAt).toBe(a.acknowledgedAt);
+  });
+
   it("refuses to switch it on without the notice address, and switching it off lets questions through", async () => {
     const r = await req("PATCH", `/v1/admin/widgets/${widgetId}`, { admin: true, body: { theme: { ...theme, privacyUrl: null, privacyAck: { enabled: true } } } });
     expect(r.status).toBe(400);

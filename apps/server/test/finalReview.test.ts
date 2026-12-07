@@ -240,11 +240,11 @@ describe.skipIf(!DB)("final review fixes (postgres)", () => {
       await sql`UPDATE assistant_versions SET config = jsonb_set(config, '{style}', ${sql.json(OFFSET_STYLE)}) WHERE assistant_id = ${a.id} AND version = 1`;
 
       const v1 = await admin("GET", `/assistants/${a.id}/versions/1`, undefined, 200);
-      expect(v1.config.style).toEqual({ tone: "formal", length: "short", timeZone: null });
+      expect(v1.config.style).toEqual({ tone: "formal", length: "short", timeZone: null, quotesMinRelevance: null });
       expect((await admin("GET", `/assistants/${a.id}/versions`, undefined, 200)).items.map((x: { changes: string[] }) => x.changes)).toEqual([["greeting", "style"], []]);
 
       const restored = await admin("POST", `/assistants/${a.id}/versions/1/restore`, {}, 200);
-      expect(restored.style).toEqual({ tone: "formal", length: "short", timeZone: null });
+      expect(restored.style).toEqual({ tone: "formal", length: "short", timeZone: null, quotesMinRelevance: null });
 
       const suite = await admin("POST", "/evals", { name: "Orari", assistantId: a.id }, 201);
       await admin("POST", `/evals/${suite.id}/cases`, { cases: [{ question: "Orari del Comune?" }] }, 201);

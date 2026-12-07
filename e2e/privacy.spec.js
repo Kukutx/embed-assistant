@@ -66,6 +66,34 @@ test("asks the visitor to acknowledge the privacy notice before the first questi
   }
 });
 
+test("a notice as long as allowed, on a 320 × 480 screen: the text scrolls in its block, the button stays in the panel", async ({ page, request }) => {
+  // 500 characters (the longest text the API takes) in Japanese, whose wide letters make the most lines.
+  const long = ("[プライバシーポリシー]を読みました。" + "個人情報は質問への回答とサービスの改善のためにのみ利用され、法令に基づく場合を除き第三者に提供されません。".repeat(10)).slice(0, 500);
+  const { widget, remove } = await widgetWith(request, { privacyUrl: NOTICE, privacyAck: { enabled: true, texts: { ja: long } } });
+  try {
+    await page.setViewportSize({ width: 320, height: 480 });
+    await page.goto(`/demo?widget=${widget.id}&locale=ja`);
+    await page.getByRole("button", { name: "バーチャルアシスタント" }).click();
+    const block = page.locator(".ea-ack");
+    await expect(block).toBeVisible();
+    const inView = async (el) => {
+      const box = await el.boundingBox();
+      return !!box && box.y >= 0 && box.y + box.height <= 480;
+    };
+    // The button and the input box are on screen; the text scrolls inside the block to its last line.
+    expect(await inView(block.getByRole("button"))).toBe(true);
+    expect(await inView(page.getByRole("textbox").last())).toBe(true);
+    const text = block.locator(".ea-ack-text");
+    expect(await text.evaluate((el) => el.scrollHeight > el.clientHeight && getComputedStyle(el).overflowY === "auto")).toBe(true);
+    await text.evaluate((el) => (el.scrollTop = el.scrollHeight));
+    expect(await text.evaluate((el) => Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop) < 2)).toBe(true);
+    await block.getByRole("button").click();
+    await expect(block).toBeHidden();
+  } finally {
+    await remove();
+  }
+});
+
 test("the console switches it on, with a text per language", async ({ page, request }) => {
   const { widget, headers, remove } = await widgetWith(request, { privacyUrl: NOTICE });
   try {
@@ -76,7 +104,21 @@ test("the console switches it on, with a text per language", async ({ page, requ
     const toggle = dialog.getByLabel("Ask visitors to confirm they have read the privacy notice");
     await expect(toggle).not.toBeChecked();
     await expect(dialog.getByRole("button", { name: "Add a language", exact: true })).toBeHidden();
+    // The notice address is optional until the acknowledgement is on.
+    const address = dialog.getByRole("textbox", { name: /^Privacy notice/ });
+    await expect(address).toHaveAccessibleName(/^Privacy notice \(optional\)/);
+    await expect(address).toHaveAttribute("aria-required", "false");
     await toggle.check();
+    await expect(address).toHaveAccessibleName(/^Privacy notice(?! \(optional\))/);
+    await expect(address).toHaveAttribute("aria-required", "true");
+    // Switched on without the notice address: the address is marked, with what to do, in one line.
+    allowConsoleError(page, /status of 400 .*\/v1\/admin\/widgets\/wgt_\w+$/);
+    await address.fill("");
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await expect(dialog.getByRole("alert")).toHaveText("To ask visitors to confirm they have read the privacy notice, enter its address.");
+    await expect(address).toHaveAttribute("aria-invalid", "true");
+    await expect(address).toBeFocused();
+    await address.fill(NOTICE);
     await dialog.getByRole("button", { name: "Add a language", exact: true }).click();
     // The language alone, as every text per language: a region is dropped when the field is left.
     const language = dialog.getByLabel("Language", { exact: true });

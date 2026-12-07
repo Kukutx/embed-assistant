@@ -18,6 +18,7 @@ import { RunEventBus } from "./runs/events.js";
 import { RunExecutor } from "./runs/executor.js";
 import { noteFailover, noteHelperUsage } from "./runs/timings.js";
 import { maskSecrets } from "./lib/secrets.js";
+import { setFetchUserAgent } from "./knowledge/safeFetch.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -37,6 +38,7 @@ export function createServices(cfg: Config, overrides: { sql?: Sql; log?: Logger
   // The installation's language: the last fallback of every text (one per process).
   setDefaultLanguage(cfg.DEFAULT_LANGUAGE);
   onUnreadableValue((where) => log.warn(where, "a stored value could not be read; its default is used"));
+  setFetchUserAgent(cfg.FETCH_USER_AGENT);
   const models =
     overrides.models ??
     new ModelRegistry(loadModelsFile(cfg), {
@@ -56,6 +58,8 @@ export function createServices(cfg: Config, overrides: { sql?: Sql; log?: Logger
       },
       circuit: { failures: cfg.MODEL_CIRCUIT_FAILURES, cooldownMs: cfg.MODEL_CIRCUIT_COOLDOWN_MS },
       minSimilarity: cfg.RETRIEVAL_MIN_SIMILARITY,
+      quotesMinRelevance: cfg.QUOTES_MIN_RELEVANCE,
+      quotesMinSimilarity: cfg.QUOTES_MIN_SIMILARITY,
       vectorSearch: { efSearch: cfg.RETRIEVAL_HNSW_EF_SEARCH, iterativeScan: cfg.RETRIEVAL_HNSW_ITERATIVE_SCAN },
       helperTimeouts: {
         guardrailMs: cfg.GUARDRAIL_TIMEOUT_MS,

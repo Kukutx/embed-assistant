@@ -878,13 +878,25 @@ describe("the longest question", () => {
 });
 
 describe("answers made of passages only", () => {
-  it("say so under the answer", async () => {
-    const message = { id: "msg_a", conversationId: "conv_1", role: "assistant", content: "«Testo della fonte.»", citations: [], status: "complete", feedback: null, createdAt: OLD, mode: "quotes_budget" };
+  const cited = [{ index: 1, documentId: "d1", title: "Orari", url: "https://www.comune.example.it/orari", snippet: "" }];
+  const answer = async (content: string, citations: unknown[]) => {
+    const message = { id: "msg_a", conversationId: "conv_1", role: "assistant", content, citations, status: "complete", feedback: null, createdAt: OLD, mode: "quotes_budget" };
     const w = mount(undefined, {}, (path) =>
       path === "/v1/runs/run_1/events" ? sse([["message.started", { messageId: "msg_a" }], ["message.completed", { message }], ["run.completed", { usage: null }]]) : undefined,
     );
     await ask(w);
+    return w;
+  };
+
+  it("say so under the answer", async () => {
+    const w = await answer("«Testo della fonte.» [1]", cited);
     expect(w.$(".ea-msg-assistant .ea-note")!.textContent).toBe(IT.quotesOnly);
+  });
+
+  it("but the answer that found no passage to quote does not", async () => {
+    const w = await answer("Non ho trovato nulla nelle fonti su questa domanda.", []);
+    expect(w.$(".ea-msg-assistant .ea-content")!.textContent).toContain("Non ho trovato nulla");
+    expect(w.$(".ea-msg-assistant .ea-note")).toBeNull();
   });
 });
 
@@ -1266,7 +1278,8 @@ describe("the AI notice", () => {
 
   it("an answer made of passages only says so after a reload too", async () => {
     vi.stubGlobal("localStorage", memoryStorage({ "embed-assistant:wgt_1:conversation": "conv_1" }));
-    const w = mount(undefined, {}, stored([message({ id: "msg_u", role: "user", content: "Orari?" }), message({ id: "msg_a", role: "assistant", content: "«Testo.»", mode: "quotes_fallback" })]));
+    const cited = [{ index: 1, documentId: "d1", title: "Orari", url: null, snippet: "" }];
+    const w = mount(undefined, {}, stored([message({ id: "msg_u", role: "user", content: "Orari?" }), message({ id: "msg_a", role: "assistant", content: "«Testo.» [1]", citations: cited, mode: "quotes_fallback" })]));
     w.handle.open();
     await until(() => w.$(".ea-msg-assistant .ea-note"));
     expect(w.$(".ea-msg-assistant .ea-note")!.textContent).toBe(IT.quotesOnly);

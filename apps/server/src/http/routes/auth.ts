@@ -24,6 +24,7 @@ import {
   listUsers,
   putSso,
   redeemLoginCode,
+  ssoChanges,
   resolveLogin,
   ssoClientSecret,
   ssoRedirectUri,
@@ -262,26 +263,30 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
       method: "put", path: "/v1/admin/sso", tag: A, summary: "Configure single sign-on (OpenID Connect)",
       description:
         "The issuer's discovery document is checked before saving. Register `redirectUri` with your identity provider. " +
-        "Only owners change the issuer (whoever controls it can sign in as any invited person); another role may send the saved one unchanged.",
+        "Only owners change anything here; another role may send the saved values unchanged, without `clientSecret` (any secret it sends is refused, even the stored one, so the answer cannot confirm a guess). " +
+        "The action refused is `sso.issuer` for setting up or changing the provider (whoever controls it can sign in as any invited person), " +
+        "`sso.disable` for switching it off (people who sign in only through it would be locked out), and `sso.settings` for any other value " +
+        "(a wrong client, secret or e-mail domain locks everyone out of signing in with it).",
       auth: "admin", body: SsoConfigInput, response: { status: 200, schema: SsoConfig },
     },
     async (c, { body }) => {
       const tenantId = c.get("tenantId");
       const issuer = body.issuer.replace(/\/+$/, "");
       // Checked before the provider is called, and again under the lock when saving.
-      const issuerChange = async (tx: Parameters<typeof getSso>[0]) => {
-        if ((await getSso(tx, tenantId))?.issuer !== issuer) requireOwner(c.get("actor").role, "sso.issuer");
+      const ownerChanges = async (tx: Parameters<typeof getSso>[0]) => {
+        const [action] = ssoChanges(await getSso(tx, tenantId), { ...body, issuer });
+        if (action) requireOwner(c.get("actor").role, action);
       };
-      await issuerChange(sql);
+      await ownerChanges(sql);
       try {
         await discover(body.issuer, allowPrivate, true);
       } catch (err) {
         throw badRequest(`cannot use this issuer: ${err instanceof OidcError ? err.message : (err as Error).message}`);
       }
       const row = await sql.begin(async (tx) => {
-        // The tenant row serializes saves, so an issuer an owner set meanwhile is not written back.
+        // The tenant row serializes saves, so what an owner changed meanwhile is not undone by values that were unchanged before.
         await tx`SELECT 1 FROM tenants WHERE id = ${tenantId} FOR UPDATE`;
-        await issuerChange(tx);
+        await ownerChanges(tx);
         return putSso(tx, s.secretsKey, tenantId, { ...body, issuer });
       });
       return c.json(toSsoConfig(row, cfg.PUBLIC_BASE_URL, s.secretsKey));

@@ -215,8 +215,8 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
   }
 
   /**
-   * When the widget asks visitors to acknowledge its privacy notice, nothing they write is stored before the
-   * conversation holds it: a question, a request for a person and its reason, a message to that person.
+   * When the widget asks visitors to acknowledge its privacy notice, none of these is stored before the conversation
+   * holds it: a question, a request for a person and its reason, a message to that person (searches are not refused).
    * 428 `privacy_ack_required` with what to show (not a consent; see lib/privacyAck.ts).
    */
   function requireAck(c: Context<AppEnv>, conv: ConversationRow) {
@@ -457,7 +457,7 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
         "Only one answer may be in progress per conversation (409 `run_active`); once its answer is complete (`message.completed`) " +
         "the next question is accepted, while that run may still add suggestions. Sending the same idempotencyKey again returns the original run. " +
         "When the widget asks visitors to acknowledge its privacy notice, a conversation without that acknowledgement gets 428 " +
-        "`privacy_ack_required` with the text and links to show in `details`: acknowledge with POST /v1/conversations/{id}/privacy-ack, then ask again.",
+        "`privacy_ack_required` (in either mode) with the text and links to show in `details`: acknowledge with POST /v1/conversations/{id}/privacy-ack, then ask again.",
       auth: "session",
       body: CreateRunRequest,
       response: { status: 202, schema: CreateRunResponse },
@@ -471,10 +471,11 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
         const existing = await findIdempotentRun(conv.id, body.idempotencyKey);
         if (existing) return c.json(existing, 202);
       }
+      // In either mode, as /messages: the acknowledgement first.
+      requireAck(c, conv);
       if (conv.mode === "human") {
         throw conflictBecause("a person is handling this conversation; send messages with POST /v1/conversations/{id}/messages", "human_mode", { mode: "human" });
       }
-      requireAck(c, conv);
       if (!s.executor.accepting) throw refusedRun("draining");
 
       await s.limiter.hit(`run:sub:${sess.widgetId}:${sess.subjectId}`, s.cfg.RATE_LIMIT_RUNS_PER_MINUTE, 60);
@@ -593,11 +594,17 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
       if (body.version !== ack.version) throw privacyAckRequired(ackNotice(ack, sess.locale, widget.default_locale));
       let at = conv.privacy_ack_at ?? null;
       if (!ackGiven(conv, ack)) {
-        const [row] = await sql<{ privacy_ack_at: Date }[]>`
-          UPDATE conversations SET privacy_ack_at = now(), privacy_ack_version = ${ack.version}
-          WHERE id = ${conv.id} AND tenant_id = ${conv.tenant_id} RETURNING privacy_ack_at`;
-        if (!row) throw notFound("conversation");
-        at = row.privacy_ack_at;
+        // One at a time per conversation: two tabs acknowledging at once keep the first time.
+        at = await sql.begin(async (tx) => {
+          const [row] = await tx<Pick<ConversationRow, "privacy_ack_at" | "privacy_ack_version">[]>`
+            SELECT privacy_ack_at, privacy_ack_version FROM conversations WHERE id = ${conv.id} AND tenant_id = ${conv.tenant_id} FOR UPDATE`;
+          if (!row) throw notFound("conversation");
+          if (ackGiven(row, ack)) return row.privacy_ack_at!;
+          const [set] = await tx<{ privacy_ack_at: Date }[]>`
+            UPDATE conversations SET privacy_ack_at = now(), privacy_ack_version = ${ack.version}
+            WHERE id = ${conv.id} AND tenant_id = ${conv.tenant_id} RETURNING privacy_ack_at`;
+          return set!.privacy_ack_at;
+        });
       }
       return c.json({ required: true, version: ack.version, acknowledgedAt: iso(at!) } satisfies PrivacyAckResult);
     },

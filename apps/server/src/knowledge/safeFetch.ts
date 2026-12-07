@@ -127,7 +127,17 @@ export interface FetchedDocument {
   headers: Record<string, string>;
 }
 
-const USER_AGENT = "embed-assistant-ingest/1.0 (+https://github.com/kukutx/embed-assistant)";
+/** User-Agent of requests that do not name their own (reading knowledge sources). */
+export const DEFAULT_USER_AGENT = "embed-assistant-ingest/1.0 (+https://github.com/kukutx/embed-assistant)";
+let userAgent = DEFAULT_USER_AGENT;
+
+/** Set from FETCH_USER_AGENT at start-up; null restores the built-in one. */
+export function setFetchUserAgent(value: string | null | undefined): void {
+  userAgent = value || DEFAULT_USER_AGENT;
+}
+
+/** The User-Agent sent when a request names none. */
+export const fetchUserAgent = (): string => userAgent;
 
 function makeAgent(allowPrivate: boolean, timeoutMs = 15_000): Agent {
   return new Agent({
@@ -194,7 +204,7 @@ export async function safeFetch(rawUrl: string, opts: SafeFetchOptions): Promise
         ...injectTraceHeaders({}),
         // Caller headers may carry secrets or identity: never send them to another origin after a redirect.
         ...(url.origin === origin ? opts.headers : {}),
-        "user-agent": opts.userAgent ?? USER_AGENT,
+        "user-agent": opts.userAgent ?? userAgent,
         accept: opts.accept ?? "text/html,application/xhtml+xml,text/plain,text/markdown;q=0.9,*/*;q=0.5",
       },
       ...(opts.body !== undefined ? { body: opts.body } : {}),

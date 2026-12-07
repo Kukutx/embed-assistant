@@ -15,6 +15,8 @@ export class DatabaseStartupError extends Error {
     message: string,
     /** What the driver or PostgreSQL said. */
     readonly detail: string,
+    /** The original error with its stack, passwords hidden: printed only with LOG_LEVEL=debug. */
+    readonly trace: string | null = null,
   ) {
     super(message);
   }
@@ -79,9 +81,11 @@ const NO_CONNECTION = new Set(["ECONNREFUSED", "ETIMEDOUT", "EHOSTUNREACH", "ENE
 /** Errors of a feature an old PostgreSQL lacks (not supported, syntax, unknown function or object). */
 const MISSING_FEATURE = new Set(["0A000", "42601", "42883", "42704"]);
 
-/** What went wrong, for people, or null when it is none of the known cases. `major`: the server's version, once known. */
-export function databaseProblem(err: unknown, t: DatabaseTarget, major: number | null = null): DatabaseStartupError | null {
-  const e = (err ?? {}) as { code?: unknown; message?: unknown; detail?: unknown; severity?: unknown; errors?: unknown; syscall?: unknown };
+type DriverError = { code?: unknown; message?: unknown; detail?: unknown; severity?: unknown; errors?: unknown; syscall?: unknown; stack?: unknown };
+
+/** The error's text, the password hidden, and whether PostgreSQL itself sent it. */
+function readError(err: unknown, t: DatabaseTarget) {
+  const e = (err ?? {}) as DriverError;
   const code = typeof e.code === "string" ? e.code : "";
   // A name with several addresses (localhost) fails with an AggregateError of one error each, and no message.
   const text = (typeof e.message === "string" && e.message) || (Array.isArray(e.errors) ? e.errors.map((x) => (x as Error)?.message).join("; ") : String(err));
@@ -90,7 +94,14 @@ export function databaseProblem(err: unknown, t: DatabaseTarget, major: number |
   // Whole pieces only (not inside a word): a password "postgres" leaves "/usr/share/postgresql" as it is.
   const scrub = (s: string) => t.secrets.reduce((acc, secret) => acc.replace(new RegExp(`(?<![A-Za-z0-9])${secret.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9])`, "g"), "***"), s);
   const detail = scrub(fromServer ? `${text}${typeof e.detail === "string" ? ` (${e.detail})` : ""} [SQLSTATE ${code}]` : text);
-  const say = (message: string) => new DatabaseStartupError(scrub(message), detail);
+  const trace = typeof e.stack === "string" ? scrub(e.stack) : null;
+  return { e, code, text, fromServer, scrub, detail, trace };
+}
+
+/** What went wrong, for people, or null when it is none of the known cases. `major`: the server's version, once known. */
+export function databaseProblem(err: unknown, t: DatabaseTarget, major: number | null = null): DatabaseStartupError | null {
+  const { e, code, text, fromServer, scrub, detail, trace } = readError(err, t);
+  const say = (message: string) => new DatabaseStartupError(scrub(message), detail, trace);
 
   // An unencoded "/" or "?" in the password leaves the driver a host such as "user:pass".
   if (t.host && !t.path && (t.host.includes("@") || (t.host.includes(":") && isIP(t.host) !== 6))) {
@@ -164,6 +175,22 @@ export function databaseProblem(err: unknown, t: DatabaseTarget, major: number |
   return null;
 }
 
+/**
+ * Any database error at start-up, for people: a known case says what to do; any other gives its
+ * message with a hint (the stack only with LOG_LEVEL=debug).
+ */
+export function startupProblem(err: unknown, t: DatabaseTarget, major: number | null = null): DatabaseStartupError {
+  if (err instanceof DatabaseStartupError) return err;
+  const known = databaseProblem(err, t, major);
+  if (known) return known;
+  const { detail, trace } = readError(err, t);
+  return new DatabaseStartupError(
+    "The database could not be prepared: check DATABASE_URL and the database server's log, then start this server again (LOG_LEVEL=debug prints the full error).",
+    detail,
+    trace,
+  );
+}
+
 /** The warning for a server older than MIN_POSTGRES, or null. */
 export function postgresVersionWarning(major: number): string | null {
   return major < MIN_POSTGRES
@@ -172,9 +199,9 @@ export function postgresVersionWarning(major: number): string | null {
 }
 
 /**
- * Checks the server's version and applies migrations; a known failure throws DatabaseStartupError.
- * `warn` gets the warning for an old server after the migrations, or before an unknown error
- * (a known one says what to do, the version included where it matters).
+ * Checks the server's version and applies migrations; a failure throws DatabaseStartupError (see
+ * startupProblem). `warn` gets the warning for an old server after the migrations, or before an
+ * unknown error (a known one says what to do, the version included where it matters).
  */
 export async function prepareDatabase(sql: Sql, url: string, warn: (message: string) => void): Promise<string[]> {
   let major: number | null = null;
@@ -190,16 +217,22 @@ export async function prepareDatabase(sql: Sql, url: string, warn: (message: str
       const warning = postgresVersionWarning(major);
       if (warning) warn(warning);
     }
-    throw err;
+    throw startupProblem(err, targetOf(sql, url), major);
   }
   const warning = major ? postgresVersionWarning(major) : null;
   if (warning) warn(warning);
   return applied;
 }
 
-/** For entry points: prints a DatabaseStartupError for people and exits with status 1; any other error is thrown on. */
-export function exitOnDatabaseProblem(err: unknown): never {
+/**
+ * For entry points: prints a DatabaseStartupError for people and exits with status 1, with the
+ * original stack only when `debug` (LOG_LEVEL=debug or trace); any other error is thrown on.
+ */
+export function exitOnDatabaseProblem(err: unknown, debug = false): never {
   if (!(err instanceof DatabaseStartupError)) throw err;
-  process.stderr.write(`${err.message}\n  Detail: ${err.detail}\n`);
+  process.stderr.write(`${err.message}\n  Detail: ${err.detail}\n${debug && err.trace ? `${err.trace}\n` : ""}`);
   process.exit(1);
 }
+
+/** LOG_LEVEL values that print stacks of start-up errors. */
+export const debugLevel = (level: string) => level === "debug" || level === "trace";

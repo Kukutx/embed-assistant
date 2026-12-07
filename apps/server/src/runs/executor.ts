@@ -108,14 +108,10 @@ export class RunTakenOver extends Error {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Why the built-in extractive mode answered: the token budget is used up, no language model could, or it did not. */
-function extractiveReason(job: RunJob, models: ModelRegistry, deploymentId: string | null): RunTimings["extractive"] {
+function extractiveReason(job: RunJob, builtin: boolean): RunTimings["extractive"] {
   if (job.extractiveOnly) return "budget";
-  return deploymentId !== null && isBuiltin(models, deploymentId) ? "model" : "none";
+  return builtin ? "model" : "none";
 }
-
-/** The deployment is the built-in extractive mode (no language model). */
-const isBuiltin = (models: ModelRegistry, deploymentId: string) =>
-  models.describe().some((x) => x.deployments.some((d) => d.id === deploymentId && d.provider === "builtin"));
 
 /** The answer's tokens plus those of the run's helper calls. */
 const withHelpers = (usage: { inputTokens: number; outputTokens: number }, t: RunTimings) => {
@@ -439,6 +435,8 @@ export class RunExecutor {
     let answered = false;
     let text = "";
     let deploymentId: string | null = null;
+    /** The deployment that answered is the built-in extractive mode (as the router reports it: also its stand-in). */
+    let builtin = false;
     const usage = { inputTokens: 0, outputTokens: 0 };
     let firstTokenMs: number | null = null;
     const toolLog: { name: string; isError: boolean }[] = [];
@@ -675,6 +673,8 @@ export class RunExecutor {
       // a visitor who asks for a person gets one.
       const wantsPerson = !blocked && a.handoff.enabled && asksForPerson(job.userMessage.content);
       let quotedHandoff = false;
+      /** The passages an answer that only quotes cites, when it says (a copy may stand in for a passage). */
+      let cited: SourcePassage[] | null = null;
       const watch = new AnswerWatch(terms);
       let answerTerm: string | null = null;
       /** Where the text after the last tool call starts: what the model wrote before calling a tool is not the answer. */
@@ -686,18 +686,22 @@ export class RunExecutor {
         let raw: { provider: string; content: unknown } | undefined;
         const sep = text && !text.endsWith("\n") ? "\n\n" : "";
         let sepSent = false;
-        for await (const { deploymentId: dep, chunk } of models.stream(a.model_alias, {
+        for await (const { deploymentId: dep, builtin: quotes, chunk } of models.stream(a.model_alias, {
           system,
           messages: transcript,
           question: visitor.question,
           sources,
+          quotesFloor: styleOf(a).quotesMinRelevance ?? models.quotesMinRelevance,
+          quotesMinSimilarity: models.quotesMinSimilarity,
+          quotesQuery: query,
           maxOutputTokens: 4096,
           signal,
           language,
           ...(tools.size && !lastStep ? { tools: [...tools.values()].map((t) => t.def) } : {}),
         })) {
           deploymentId = dep;
-          if (wantsPerson && isBuiltin(models, dep)) {
+          builtin = quotes;
+          if (wantsPerson && quotes) {
             quotedHandoff = true;
             break;
           }
@@ -717,6 +721,8 @@ export class RunExecutor {
             calls.push(chunk.call);
           } else if (chunk.type === "raw") {
             raw = { provider: chunk.provider, content: chunk.content };
+          } else if (chunk.type === "sources") {
+            cited = chunk.sources;
           }
         }
         if (!calls.length || refused || answerTerm) break;
@@ -748,11 +754,15 @@ export class RunExecutor {
       const guardrail = blocked ? { kind: blocked.kind, detail: blocked.detail } : answerTerm ? { kind: "answer_term" as const, detail: answerTerm } : null;
 
       // Refusals cite nothing, even when the model numbered sources in them.
-      const citations = refused || guardrail ? [] : extractCitations(text, sources);
+      const citations = refused || guardrail ? [] : extractCitations(text, cited ?? sources);
       if (toolLog.length) await sql`UPDATE messages SET tool_calls = ${sql.json(toolLog)} WHERE id = ${assistantMsg.id}`;
       // Stored with the answer: it only quotes the sources, and why.
-      const why = quotedHandoff ? "none" : extractiveReason(job, models, deploymentId);
+      const why = quotedHandoff ? "none" : extractiveReason(job, builtin);
       const mode = why === "none" ? null : why === "budget" ? "quotes_budget" : "quotes_fallback";
+      // Quotes that found no passage fitting the question: counted as unanswered, like a search that found
+      // nothing (stored with the run's completion below, so a run that does not complete is not counted).
+      const noFit = !!mode && !citations.length && sources.length > 0;
+      if (noFit) sources.length = 0;
       const finished = await finishMessage(sql, job.tenantId, assistantMsg.id, text, citations, "complete", mode);
       // From here the conversation takes new questions (see the run_active check); this run only adds suggestions.
       answered = true;
@@ -768,15 +778,15 @@ export class RunExecutor {
       }
 
       stopHeartbeat();
-      this.finishTimings(job, timings, models, deploymentId, firstTokenMs, started);
+      this.finishTimings(job, timings, builtin, firstTokenMs, started);
       // Every model call of the run counts: the answer and its helper calls (budget, usage, cost).
       const total = withHelpers(usage, timings);
       // Unless another instance already ended the run (then it wrote the final event).
       const [done] = await sql`
         UPDATE runs SET status = 'completed', finished_at = now(), deployment_id = ${deploymentId},
           input_tokens = ${total.inputTokens}, output_tokens = ${total.outputTokens}, first_token_ms = ${firstTokenMs},
-          timings = ${sql.json(timings as never)}
-        WHERE id = ${job.runId} AND finished_at IS NULL RETURNING id`;
+          timings = ${sql.json(timings as never)}${noFit ? sql`, source_count = 0` : sql``}
+        WHERE id = ${job.runId} AND tenant_id = ${job.tenantId} AND finished_at IS NULL RETURNING id`;
       if (!done) throw new RunTakenOver("finished");
       // The run is stored as completed: its final event must follow, so a failed append is tried once more.
       try {
@@ -824,7 +834,7 @@ export class RunExecutor {
     } catch (err) {
       stopHeartbeat();
       if (flushTimer) clearTimeout(flushTimer);
-      this.finishTimings(job, timings, models, deploymentId, firstTokenMs, started);
+      this.finishTimings(job, timings, builtin, firstTokenMs, started);
       let takenOver = err instanceof RunTakenOver ? err : signal.aborted && signal.reason instanceof RunTakenOver ? signal.reason : null;
       const cancelled = !takenOver && signal.aborted && String(signal.reason?.message) === "cancelled";
       const status = cancelled ? "cancelled" : "failed";
@@ -871,10 +881,10 @@ export class RunExecutor {
   }
 
   /** Fill in what is known when the run ends: first token, total, and why the extractive mode answered. */
-  private finishTimings(job: RunJob, timings: RunTimings, models: ModelRegistry, deploymentId: string | null, firstTokenMs: number | null, started: number): void {
+  private finishTimings(job: RunJob, timings: RunTimings, builtin: boolean, firstTokenMs: number | null, started: number): void {
     timings.firstTokenMs = firstTokenMs;
     timings.totalMs = Date.now() - started;
-    timings.extractive = extractiveReason(job, models, deploymentId);
+    timings.extractive = extractiveReason(job, builtin);
   }
 
   /** One line per run when it ends: how it ended, with which model, and where the time went. */
