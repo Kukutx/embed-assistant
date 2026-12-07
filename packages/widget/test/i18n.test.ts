@@ -234,7 +234,7 @@ describe("language files", () => {
     expect(store.now("de")).toBe(a);
     await store.get("de");
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock.mock.calls[0]).toEqual(["https://assistant.example.com/widget/i18n/de.json", { credentials: "omit" }]);
+    expect(fetchMock.mock.calls[0]).toEqual(["https://assistant.example.com/widget/i18n/de.json", { credentials: "omit", signal: expect.any(AbortSignal) }]);
     // English is in the chat UI.
     expect(await store.get("en")).toBe(STRINGS.en);
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -257,18 +257,64 @@ describe("language files", () => {
     expect(fetchMock).toHaveBeenCalledTimes(4);
   });
 
-  it("never holds the chat up: a stalled file gives null after the wait, and counts once it arrives", async () => {
+  it("never holds the chat up: a stalled file gives null after the wait, its request is stopped, and a later call asks again", async () => {
     vi.useFakeTimers();
     try {
-      let arrive: (r: Response) => void = () => {};
-      vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((r) => (arrive = r))));
+      let signal: AbortSignal | null | undefined;
+      // As in browsers: a request stopped fails.
+      const fetchMock = vi.fn(
+        (_url: string, init?: RequestInit) =>
+          new Promise<Response>((_, fail) => {
+            signal = init?.signal;
+            signal?.addEventListener("abort", () => fail(new DOMException("stopped", "AbortError")));
+          }),
+      );
+      vi.stubGlobal("fetch", fetchMock);
+      const store = new StringsStore("/widget/i18n/");
+      const first = store.get("ja");
+      await vi.advanceTimersByTimeAsync(LANGUAGE_FILE_WAIT_MS - 100);
+      expect(signal?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(signal?.aborted).toBe(true);
+      expect(await first).toBeNull();
+      expect(store.now("ja")).toBeNull();
+      fetchMock.mockImplementationOnce(async () => file(STRINGS.ja));
+      expect(await store.get("ja")).toEqual(STRINGS.ja);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("gives null after the wait also when the request ignores being stopped (a fetch wrapped by the page)", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
       const store = new StringsStore("/widget/i18n/");
       const first = store.get("ja");
       await vi.advanceTimersByTimeAsync(LANGUAGE_FILE_WAIT_MS);
       expect(await first).toBeNull();
-      arrive(file(STRINGS.ja));
-      await vi.advanceTimersByTimeAsync(0);
-      expect(store.now("ja")).toEqual(STRINGS.ja);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a file that comes in time is not stopped later: its timer is cleared", async () => {
+    vi.useFakeTimers();
+    try {
+      let signal: AbortSignal | null | undefined;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (_url: string, init?: RequestInit) => {
+          signal = init?.signal;
+          return file(STRINGS.ja);
+        }),
+      );
+      const store = new StringsStore("/widget/i18n/");
+      expect(await store.get("ja")).toEqual(STRINGS.ja);
+      expect(vi.getTimerCount()).toBe(0);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(signal?.aborted).toBe(false);
     } finally {
       vi.useRealTimers();
     }
