@@ -10,7 +10,7 @@
  */
 import { createHash } from "node:crypto";
 import { marksOutput, PRIVACY_ACK_TEXTS, type ModelAvailability, type ReadinessConfirmation, type ReadinessItem, type ReadinessSeverity } from "@embed-assistant/protocol";
-import { FEED_KEEP_DAYS } from "../suggestions/feed.js";
+import { FEED_KEEP_DAYS, FEED_SYNC_HOURS } from "../suggestions/feed.js";
 import { saysAi } from "./aiNotice.js";
 
 export interface ReadinessSource {
@@ -382,8 +382,11 @@ export const PRIVACY_REVIEW_COVERS: Readonly<Record<string, (ctx: ReadinessConte
  */
 export const MARKING_FROM_TOKENS = 200;
 
-/** Hours a feed of suggested questions may fail before the readiness check says so: a day, as it is read daily. */
-export const FEED_FAILING_HOURS = 24;
+/**
+ * Hours a feed of suggested questions may fail before the readiness check says so: a day and an hour, so that a
+ * daily feed is named only once the read after the failed one has failed too.
+ */
+export const FEED_FAILING_HOURS = FEED_SYNC_HOURS + 1;
 /** Hours before a feed's items stop showing that the readiness check says so: a day. */
 export const FEED_EXPIRY_WARNING_HOURS = 24;
 

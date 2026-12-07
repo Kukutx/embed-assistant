@@ -19,6 +19,9 @@ test("adds a feed of suggested questions, shows it on an assistant, and hides on
     await expect(add.getByLabel("Text field")).toHaveValue("title");
     await expect(add.getByLabel("Rank field")).toHaveValue("data.rank");
     await expect(add.getByLabel("Access tags")).toBeHidden();
+    // Never weekly: its items would stop showing before the next read.
+    await expect(add.getByLabel("Keep in sync")).toHaveValue("24");
+    await expect(add.getByLabel("Keep in sync").locator("option")).toHaveText(["Only when I click Sync", "Every 6 hours", "Daily"]);
     await add.getByRole("textbox", { name: "URL", exact: true }).fill("https://feed.example.invalid/ricerche_popolari");
     await add.getByRole("button", { name: "Add", exact: true }).click();
     await expect(page.locator("dialog[open]")).toHaveCount(0);
@@ -63,7 +66,7 @@ test("adds a feed of suggested questions, shows it on an assistant, and hides on
     const made = await request.post("/v1/admin/widgets", { headers, data: { assistantId: assistant.id, name: widgetName, allowedOrigins: ["https://www.example.com"] } });
     expect(made.status(), await made.text()).toBe(201);
     const widgetId = (await made.json()).widget.id;
-    await withTestDatabase((sql) => sql`UPDATE knowledge_sources SET status = 'failed', last_error = 'HTTP 500', last_ingested_at = now() - interval '2 days', failing_since = now() - interval '25 hours' WHERE id = ${feedId}`);
+    await withTestDatabase((sql) => sql`UPDATE knowledge_sources SET status = 'failed', last_error = 'HTTP 500', last_ingested_at = now() - interval '2 days', failing_since = now() - interval '26 hours' WHERE id = ${feedId}`);
     const feedItem = async () => (await (await request.get(`/v1/admin/widgets/${widgetId}/readiness`, { headers })).json()).items.find((i) => i.id === "suggestions_feed");
     await expect.poll(async () => (await feedItem())?.reason).toBe("failing");
     await openPage(page, "widgets");

@@ -318,6 +318,10 @@ function sourceForm(done) {
     // At most 100 items of a feed are read: the top of the list.
     f.maxPages.max = isFeed ? 100 : 5000;
     if (isFeed && Number(f.maxPages.value) > 100) f.maxPages.value = "100";
+    // A feed read weekly would lose its items between reads: daily instead.
+    const sync = isFeed && Number(f.sync.value) > FEED_MAX_SYNC_HOURS ? 24 : Number(f.sync.value);
+    f.sync.replaceChildren(...syncOptions(sync, isFeed));
+    f.sync.value = String(sync);
     apiBox.show(isApi);
     feedBox.show(isFeed);
     typeHint.textContent = PUSHED_HINTS[f.type.value] ?? "";
@@ -370,9 +374,16 @@ function sourceForm(done) {
 }
 
 const SYNC_OPTIONS = [[0, tx("Only when I click Sync")], [6, tx("Every 6 hours")], [24, tx("Daily")], [168, tx("Weekly")]];
-function syncSelect(current) {
-  const opts = SYNC_OPTIONS.some(([v]) => v === (current ?? 0)) ? SYNC_OPTIONS : [...SYNC_OPTIONS, [current, plural(current, tx("Every hour"), tx("Every {0} hours", current))]];
-  const sel = h("select", { name: "syncIntervalHours" }, opts.map(([v, t]) => h("option", { value: String(v), text: t })));
+/** A feed's items show for 7 days after a read: the server wants it read again a day before (144 hours at most). */
+const FEED_MAX_SYNC_HOURS = 144;
+/** The choices of Keep in sync, the current one included; a feed is never read weekly. */
+function syncOptions(current, feed) {
+  const offered = feed ? SYNC_OPTIONS.filter(([v]) => v <= FEED_MAX_SYNC_HOURS) : SYNC_OPTIONS;
+  const opts = offered.some(([v]) => v === (current ?? 0)) ? offered : [...offered, [current, plural(current, tx("Every hour"), tx("Every {0} hours", current))]];
+  return opts.map(([v, t]) => h("option", { value: String(v), text: t }));
+}
+function syncSelect(current, feed = false) {
+  const sel = h("select", { name: "syncIntervalHours" }, syncOptions(current, feed));
   sel.value = String(current ?? 0);
   return sel;
 }
@@ -384,7 +395,7 @@ function sourceEdit(s) {
     url: h("input", { name: "url", type: "url", maxlength: 2048, value: s.url ?? "" }),
     access: h("input", { name: "access", value: s.access.join(", ") }),
     maxPages: h("input", { name: "maxPages", type: "number", min: 1, max: 5000, step: 1, value: String(s.maxPages) }),
-    sync: syncSelect(s.syncIntervalHours),
+    sync: syncSelect(s.syncIntervalHours, s.type === "suggestions"),
   };
   const msg = h("div");
   const crawled = !isPushed(s);

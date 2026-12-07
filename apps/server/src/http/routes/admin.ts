@@ -106,7 +106,7 @@ import { ApiError, badRequest, forbidden, notFound } from "../../lib/errors.js";
 import { randomToken } from "../../lib/ids.js";
 import { redactPii } from "../../lib/pii.js";
 import { MAX_SUGGESTIONS, suggestionKey, textHash } from "../../suggestions/choose.js";
-import { FEED_PREVIEW_ITEMS, FEED_SYNC_HOURS, feedChanged, feedItems, readFeed } from "../../suggestions/feed.js";
+import { FEED_KEEP_DAYS, FEED_MAX_SYNC_HOURS, FEED_PREVIEW_ITEMS, FEED_SYNC_HOURS, feedChanged, feedItems, readFeed } from "../../suggestions/feed.js";
 import { suggestionsView } from "../../suggestions/lists.js";
 import { requestSuggestionCheck, sourceChanged } from "../../suggestions/queue.js";
 import { actorName, param, route } from "../define.js";
@@ -136,6 +136,16 @@ function refusePublicSuffix(origins: string[] | undefined): void {
 function assertApiSourceWrite(c: Context<AppEnv>): void {
   const role = c.get("actor").role;
   if (!can(role, "config:write")) throw forbidden(`your role (${role}) does not allow this (api and suggestions sources need config:write)`);
+}
+
+/** A feed read less often would lose its items between two good reads; read only by hand (null) it is allowed. */
+function assertFeedInterval(hours: number | null | undefined): void {
+  if (hours != null && hours > FEED_MAX_SYNC_HOURS) {
+    throw badRequest(`a suggestions source is read at least every ${FEED_MAX_SYNC_HOURS} hours (its items show for ${FEED_KEEP_DAYS} days after a read), or only by hand (null)`, {
+      reason: "feed_interval_too_long",
+      maxHours: FEED_MAX_SYNC_HOURS,
+    });
+  }
 }
 
 /** A feed's settings as stored and returned: header values left out, their names kept. */
@@ -536,13 +546,14 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
         "url and sitemap sources are crawled in the background right away (a sitemap URL ending in /llms.txt is read as an llms.txt index). " +
         "manual sources are filled with PUT .../documents or by uploading files; answers sources with PUT .../answers. " +
         "api sources read the JSON API at url with `config` (items path, field mapping, pagination); request headers are stored encrypted and never returned. " +
-        "suggestions sources read a JSON list of suggested questions at url with `feed` (defaults: a content_feed feed), every 24 hours unless syncIntervalHours says otherwise (null: only when synced by hand); they are never indexed.",
+        `suggestions sources read a JSON list of suggested questions at url with \`feed\` (defaults: a content_feed feed), every ${FEED_SYNC_HOURS} hours unless syncIntervalHours says otherwise (at most ${FEED_MAX_SYNC_HOURS}, so that its items never expire between reads; null: only when synced by hand); they are never indexed.`,
       auth: "admin", body: KnowledgeSourceInput, response: { status: 201, schema: KnowledgeSource },
     },
     async (c, { body }) => {
       if (readsWithHeaders(body.type)) assertApiSourceWrite(c);
       const { config, feed: feedInput, ...input } = body;
       const feed = body.type === "suggestions" ? (feedInput ?? SuggestionFeedConfig.parse({})) : null;
+      if (feed) assertFeedInterval(input.syncIntervalHours);
       const api = body.type === "api" && config ? { config: storedSettings(config, Object.keys(config.headers ?? {})), secretHeadersEnc: sealHeaders(s.secretsKey, config.headers ?? {}) } : {};
       const fed = feed ? { config: storedFeed(feed, Object.keys(feed.headers ?? {})), secretHeadersEnc: sealHeaders(s.secretsKey, feed.headers ?? {}), syncIntervalHours: input.syncIntervalHours === undefined ? FEED_SYNC_HOURS : input.syncIntervalHours } : {};
       const src = await createSource(sql, tid(c), { ...input, ...api, ...fed });
@@ -581,6 +592,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       const before = await getSource(sql, tid(c), param(c, "id"));
       if (!before) throw notFound("source");
       if (readsWithHeaders(before.type)) assertApiSourceWrite(c);
+      if (before.type === "suggestions") assertFeedInterval(rest.syncIntervalHours);
       const patch: Parameters<typeof updateSource>[3] = Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined));
       if (feed && before.type === "suggestions") {
         // Without headers in the new settings, the stored ones (and their names) stay.

@@ -21,6 +21,8 @@ export const FEED_MAX_ITEMS = 100;
 export const FEED_KEEP_DAYS = 7;
 /** How often a feed is read when its creation does not say (`syncIntervalHours` omitted). */
 export const FEED_SYNC_HOURS = 24;
+/** The longest a feed may wait between reads: read again a day before its items stop showing (null, by hand, is allowed). */
+export const FEED_MAX_SYNC_HOURS = FEED_KEEP_DAYS * 24 - 24;
 /** Items a test of the settings shows. */
 export const FEED_PREVIEW_ITEMS = 10;
 /** Length of a suggested question, as for typed ones. */

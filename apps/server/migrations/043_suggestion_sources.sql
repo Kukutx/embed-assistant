@@ -38,11 +38,6 @@ ALTER TABLE verified_answers ADD COLUMN IF NOT EXISTS question_from_visitor bool
 ALTER TABLE knowledge_sources DROP CONSTRAINT IF EXISTS knowledge_sources_type_check;
 ALTER TABLE knowledge_sources ADD CONSTRAINT knowledge_sources_type_check CHECK (type IN ('url', 'sitemap', 'website', 'manual', 'answers', 'api', 'suggestions'));
 
--- When a source's reads started failing: its first failed read since the last good one; null while they do not fail.
--- Sources failing now count from their last attempt.
-ALTER TABLE knowledge_sources ADD COLUMN IF NOT EXISTS failing_since timestamptz;
-UPDATE knowledge_sources SET failing_since = updated_at WHERE status = 'failed' AND failing_since IS NULL;
-
 -- Where an assistant's suggestions come from besides the typed ones: { feedSourceId, verifiedAnswers }.
 ALTER TABLE assistants ADD COLUMN IF NOT EXISTS suggestion_sources jsonb NOT NULL DEFAULT '{}';
 

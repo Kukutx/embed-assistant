@@ -198,9 +198,10 @@ describe("readiness: what a version lacks of the main texts", () => {
       en: { missing: [], onScreen: true },
     });
     expect(assistantVersions(assistant())).toEqual({});
-    // Suggested questions also come from the feed and the verified answers, by language (as the public config lists them).
-    const items = [{ text: "Opening hours", origin: "feed" as const, itemId: "sgi_1", language: "en", targetUrl: null, hidden: false }];
-    expect(assistantVersions(assistant({ texts: { en: { greeting: "Hi!" } } }), items)).toEqual({ en: { missing: ["name", "disclaimer"], onScreen: true } });
+    // Suggested questions also come from the feed and the verified answers: a language whose list shows some has them.
+    const en = assistant({ texts: { en: { greeting: "Hi!" } } });
+    expect(assistantVersions(en, (l) => l === "en")).toEqual({ en: { missing: ["name", "disclaimer"], onScreen: true } });
+    expect(assistantVersions(en, (l) => l === "de")).toEqual({ en: { missing: ["name", "suggestions", "disclaimer"], onScreen: true } });
   });
 
   it("the widget's: texts set in the main ones, the links, the sign-in message only for signed-in visitors, never an address", () => {

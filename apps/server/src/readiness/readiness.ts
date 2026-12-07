@@ -31,7 +31,7 @@ import { auxAlias } from "../runs/assist.js";
 import { ANSWER_MAX_OUTPUT_TOKENS } from "../runs/executor.js";
 import { templateById } from "../templates/assistants.js";
 import { FEED_KEEP_DAYS } from "../suggestions/feed.js";
-import { chosenLists, hasItemsIn, itemsIn, loadChecksOf, loadItemsOf, type Checks, type ItemCandidate } from "../suggestions/lists.js";
+import { chosenLists, itemsIn, loadChecksOf, loadItemsOf, type Checks, type ItemCandidate } from "../suggestions/lists.js";
 import { listWebhooks } from "../webhooks/webhooks.js";
 import {
   applies,
@@ -274,6 +274,9 @@ function contextOf(
   const shown = publicTextsOf(a, w);
   const notice = shown.assistant.disclaimer;
   const disclaimers = Object.fromEntries(Object.entries(shown.texts).flatMap(([l, v]) => (v.disclaimer && v.disclaimer.trim() !== (notice?.trim() ?? "") ? [[l, v.disclaimer]] : [])));
+  const lists = suggestionLists(shown, x.suggested.checks, x.suggested.items);
+  // A language has suggested questions when its list shows some while a model answers.
+  const suggests = (language: string) => lists.some((l) => l.language === language && l.model.length > 0);
   return {
     widget: {
       id: w.id,
@@ -318,10 +321,10 @@ function contextOf(
       installation: defaultLanguage(),
       assistant: mainLanguageOf(a),
       interfaces: LANGUAGES,
-      assistantVersions: assistantVersions(a, x.suggested.items),
+      assistantVersions: assistantVersions(a, suggests),
       widgetVersions: widgetVersions(w),
     },
-    suggestions: { lists: suggestionLists(shown, x.suggested.checks, x.suggested.items), feed: x.feed },
+    suggestions: { lists, feed: x.feed },
   };
 }
 
@@ -367,16 +370,17 @@ const filled = (text: string | null | undefined) => !!text?.trim();
  * The assistant's versions (its texts and handoff messages in other languages), each with the main texts it has none
  * of, as the console counts them: those set (the handoff texts while handoff is on), but the refusal and handoff
  * messages only when written by an admin (a built-in or template text reaches each visitor in their language).
- * Suggested questions also come from the feed and verified-answer `items` of the version's language.
+ * A version without typed suggested questions has some when `suggests` its language: the widget shows feed or
+ * verified-answer items there.
  */
-export function assistantVersions(a: AssistantRow, items: readonly ItemCandidate[] = []): Record<string, ReadinessVersion> {
+export function assistantVersions(a: AssistantRow, suggests: (language: string) => boolean = () => false): Record<string, ReadinessVersion> {
   const texts = assistantTextsOf(a);
   const messages = Object.fromEntries(Object.entries(a.handoff.messages ?? {}).filter(([, m]) => filled(m)));
   const handoff = a.handoff.enabled;
   const needed: [string, boolean, (v: AssistantTextVersion, language: string) => boolean][] = [
     ["name", filled(a.name), (v) => holds(v.name)],
     ["greeting", filled(a.greeting), (v) => holds(v.greeting)],
-    ["suggestions", a.suggestions.length > 0, (v, l) => holds(v.suggestions) || hasItemsIn(items, l)],
+    ["suggestions", a.suggestions.length > 0, (v, l) => holds(v.suggestions) || suggests(l)],
     ["placeholder", filled(a.placeholder), (v) => holds(v.placeholder)],
     ["disclaimer", filled(a.disclaimer), (v) => holds(v.disclaimer)],
     ["handoffLabel", handoff && filled(a.handoff.label), (v) => holds(v.handoffLabel)],

@@ -22,7 +22,7 @@ import { evaluate, FEED_EXPIRY_WARNING_HOURS, FEED_FAILING_HOURS, type Readiness
 import { feedOf, suggestionLists } from "../src/readiness/readiness.js";
 import { createServices } from "../src/services.js";
 import { checkSuggestionsJob } from "../src/suggestions/check.js";
-import { FEED_KEEP_DAYS } from "../src/suggestions/feed.js";
+import { FEED_KEEP_DAYS, FEED_SYNC_HOURS } from "../src/suggestions/feed.js";
 import type { ItemCandidate } from "../src/suggestions/lists.js";
 
 const DB = process.env.TEST_DATABASE_URL;
@@ -150,6 +150,8 @@ describe("readiness: suggested questions", () => {
 
   it("a feed that fails: said once its reads have failed for a day since the first failure; a shorter outage loses nothing", () => {
     expect(itemOf(ready([], feed(FEED_FAILING_HOURS - 1)), "suggestions_feed")).toMatchObject({ state: "ok" });
+    // A daily feed whose read failed once is read again a day later: not said before that read has failed too.
+    expect(itemOf(ready([], feed(FEED_SYNC_HOURS)), "suggestions_feed")).toMatchObject({ state: "ok" });
     expect(itemOf(ready([], feed(FEED_FAILING_HOURS)), "suggestions_feed")).toMatchObject({
       state: "todo",
       reason: "failing",
@@ -160,7 +162,7 @@ describe("readiness: suggested questions", () => {
     expect(itemOf(ready([list("it", [["Orari", true]])]), "suggestions_feed")).toBeUndefined();
   });
 
-  it("a feed's items about to stop showing, or gone, whatever its status: a feed synced by hand, or weekly", () => {
+  it("a feed's items about to stop showing, or gone, whatever its status: a feed synced by hand", () => {
     const until = "2026-12-08T08:00:00.000Z";
     expect(itemOf(ready([], feed(null, READ, FEED_EXPIRY_WARNING_HOURS + 1)), "suggestions_feed")).toMatchObject({ state: "ok" });
     expect(itemOf(ready([], feed(null, READ, FEED_EXPIRY_WARNING_HOURS)), "suggestions_feed")).toMatchObject({
@@ -354,8 +356,8 @@ describe.skipIf(!DB)("readiness: suggested questions over the API", () => {
     const [{ at }] = await sql<{ at: Date }[]>`UPDATE knowledge_sources SET last_ingested_at = now() - interval '30 hours' WHERE id = ${f} RETURNING last_ingested_at AS at`;
     await setSourceStatus(sql, tenantId, f, "failed", "HTTP 500");
     expect(await itemIn(w.id, "suggestions_feed")).toMatchObject({ state: "ok" });
-    // Failing for 25 hours: said. Being read again, it is not counted; a later failure keeps when they started.
-    await sql`UPDATE knowledge_sources SET failing_since = now() - interval '25 hours' WHERE id = ${f}`;
+    // Failing for 26 hours: said. Being read again, it is not counted; a later failure keeps when they started.
+    await sql`UPDATE knowledge_sources SET failing_since = now() - interval '26 hours' WHERE id = ${f}`;
     await setSourceStatus(sql, tenantId, f, "running");
     expect(await itemIn(w.id, "suggestions_feed")).toMatchObject({ state: "ok" });
     await setSourceStatus(sql, tenantId, f, "failed", "HTTP 500");
@@ -402,11 +404,17 @@ describe.skipIf(!DB)("readiness: suggested questions over the API", () => {
     // No typed question: only the feed's items. The Italian one is answered, the English one is not.
     expect(await itemIn(w.id, "suggestions_answered")).toBeUndefined();
     expect(await itemIn(w.id, "suggestions_quotes")).toMatchObject({ state: "ok", params: { languages: ["it"] } });
-    // The English version has suggested questions of its own, from the feed: none missing once the main texts have some.
+    // Once the main texts have suggested questions, the English version lacks them: its only item shows to nobody.
     await admin("PATCH", `/assistants/${a.id}`, { suggestions: ["Orari degli uffici"] });
+    await drain();
+    const lacking = { state: "todo", reason: "missing", params: { lines: [{ language: "en", texts: ["suggestions"] }] } };
+    expect(await itemIn(w.id, "assistant_languages")).toMatchObject(lacking);
+    // Answered by the sources, the feed's English item gives the English version suggested questions of its own.
+    await admin("PUT", `/sources/${site}/documents`, { title: "School bus enrolment", content: "School bus enrolment is done online by July." });
+    await drain();
     expect((await itemIn(w.id, "assistant_languages"))?.params?.lines).toBeUndefined();
-    // Without English items, the English version has none.
-    await sql`UPDATE suggestion_items SET language = 'de' WHERE id = 'sgi_r2'`;
-    expect(await itemIn(w.id, "assistant_languages")).toMatchObject({ state: "todo", reason: "missing", params: { lines: [{ language: "en", texts: ["suggestions"] }] } });
+    // Hidden by the team, it shows to nobody again.
+    await admin("PATCH", `/assistants/${a.id}/suggestions/sgi_r2`, { hidden: true });
+    expect(await itemIn(w.id, "assistant_languages")).toMatchObject(lacking);
   });
 });

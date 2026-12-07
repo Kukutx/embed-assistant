@@ -237,7 +237,7 @@ describe.skipIf(!DB)("suggestion sources: a feed and the verified answers visito
   });
 
   it("reads a new feed daily unless told otherwise: null reads it only when synced by hand", async () => {
-    for (const [extra, hours] of [[{}, 24], [{ syncIntervalHours: null }, null], [{ syncIntervalHours: 6 }, 6]] as const) {
+    for (const [extra, hours] of [[{}, 24], [{ syncIntervalHours: null }, null], [{ syncIntervalHours: 6 }, 6], [{ syncIntervalHours: 144 }, 144]] as const) {
       const created = await admin("POST", "/sources", { name: "Altro feed", type: "suggestions", url: FEED_URL, ...extra }, 201);
       expect(created.syncIntervalHours).toBe(hours);
       expect((await admin("GET", `/sources/${created.id}`)).syncIntervalHours).toBe(hours);
@@ -246,6 +246,21 @@ describe.skipIf(!DB)("suggestion sources: a feed and the verified answers visito
     // Other crawled sources keep theirs: none unless given.
     const site = await admin("POST", "/sources", { name: "Sito", type: "website", url: SITE }, 201);
     expect(site.syncIntervalHours).toBeNull();
+    await admin("DELETE", `/sources/${site.id}`, undefined, 204);
+  });
+
+  it("refuses to read a feed less often than a day before its items would stop showing; by hand stays allowed", async () => {
+    const tooLong = { reason: "feed_interval_too_long", maxHours: 144 };
+    expect((await admin("POST", "/sources", { name: "Settimanale", type: "suggestions", url: FEED_URL, syncIntervalHours: 168 }, 400)).error.details).toEqual(tooLong);
+    expect((await admin("POST", "/sources", { name: "Quasi", type: "suggestions", url: FEED_URL, syncIntervalHours: 145 }, 400)).error.details).toEqual(tooLong);
+    const created = await admin("POST", "/sources", { name: "Giornaliero", type: "suggestions", url: FEED_URL }, 201);
+    expect((await admin("PATCH", `/sources/${created.id}`, { syncIntervalHours: 168 }, 400)).error.details).toEqual(tooLong);
+    expect((await admin("PATCH", `/sources/${created.id}`, { syncIntervalHours: null })).syncIntervalHours).toBeNull();
+    expect((await admin("PATCH", `/sources/${created.id}`, { name: "Giornaliero, a mano" })).syncIntervalHours).toBeNull();
+    await admin("DELETE", `/sources/${created.id}`, undefined, 204);
+    // Other sources may be read weekly.
+    const site = await admin("POST", "/sources", { name: "Sito", type: "website", url: SITE, syncIntervalHours: 168 }, 201);
+    expect((await admin("PATCH", `/sources/${site.id}`, { syncIntervalHours: 720 })).syncIntervalHours).toBe(720);
     await admin("DELETE", `/sources/${site.id}`, undefined, 204);
   });
 
