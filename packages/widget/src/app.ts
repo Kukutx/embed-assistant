@@ -209,9 +209,15 @@ class App {
     this.client.setLocale(this.asked());
     if (!draw || !this.built) return;
     this.applyConfig();
-    // A conversation on screen stays as it is; the start screen is drawn again.
-    if (this.nav.view === "home") this.showHome();
-    else if (this.nav.view === "chat" && !this.chat.messages.length && !this.chat.running) this.renderChat();
+    // The view on screen in the new language, the focus left where it is. A conversation on screen stays as it is.
+    const v = this.nav.view;
+    if (v === "home") this.showHome();
+    else if (v === "chat") {
+      if (!this.chat.messages.length && !this.chat.running) this.renderChat();
+    } else if (v === "signin") this.showSignIn(true);
+    else if (v === "history") void showHistory(this.screen, this.chat, false);
+    else if (v === "help") void this.help.show();
+    else if (v === "article") void this.help.article(this.help.shown, this.help.from, false);
   }
 
   /** The visitor chose a language in the menu: kept (with the visitor's other data) and used. */

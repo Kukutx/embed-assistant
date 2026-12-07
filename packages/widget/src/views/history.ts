@@ -4,8 +4,8 @@ import { I, h, loading } from "../dom.js";
 import { errorText } from "../format.js";
 import { tabsOn, type Screen } from "../state.js";
 
-/** The visitor's conversations: open one, or delete it. */
-export async function showHistory(s: Screen, chat: ChatController) {
+/** The visitor's conversations: open one, or delete it. `focus`: the first button of the list takes it. */
+export async function showHistory(s: Screen, chat: ChatController, focus = true) {
   const { env, nav, client } = s;
   nav.view = "history";
   if (tabsOn(env)) nav.tab = "messages";
@@ -45,7 +45,7 @@ export async function showHistory(s: Screen, chat: ChatController) {
     }
     s.body.replaceChildren(list);
     if (client.subjectKind === "user") void memories(s, list);
-    list.querySelector<HTMLButtonElement>("button")?.focus();
+    if (focus) list.querySelector<HTMLButtonElement>("button")?.focus();
   } catch (err) {
     s.body.replaceChildren();
     s.banner(errorText(env.t, err));

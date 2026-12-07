@@ -53,8 +53,8 @@ export class PrivacyAck {
   readonly el: HTMLDivElement;
   private readonly text: HTMLParagraphElement;
   private readonly button: HTMLButtonElement;
-  /** The notice the server sent with a refusal, newer than the config read earlier. */
-  private fromServer: Notice | null = null;
+  /** The notice the server sent with a refusal (newer than the config read earlier), and the language it is in. */
+  private fromServer: (Notice & { lang: string }) | null = null;
   /** "version,time" acknowledged on this page when the browser did not keep it (storage blocked or full); emptied for another visitor (see App.newVisitor). */
   mem = "";
 
@@ -73,9 +73,26 @@ export class PrivacyAck {
     this.button.addEventListener("click", () => this.acknowledge());
   }
 
-  /** The notice in force, or null when the widget asks for none. */
+  /** The language the notice is shown in: the one the page asked for, else the interface's. */
+  private shownIn(): string {
+    return languageOf(this.locale() ?? this.env.lang) ?? "";
+  }
+
+  /**
+   * The notice in force, or null when the widget asks for none: the server's after a refusal, in the language it was
+   * given in. Once the visitor reads another language, the config's in that one, with the server's version and days
+   * when the config has that version (the same texts and addresses); a config of an older version keeps the server's
+   * notice, the only one with the current texts.
+   */
   private notice(): Notice | null {
-    if (this.fromServer) return this.fromServer;
+    const s = this.fromServer;
+    const own = this.configNotice();
+    if (s && s.lang !== this.shownIn() && own?.version === s.version) return { ...own, reaskDays: s.reaskDays };
+    return s ?? own;
+  }
+
+  /** The notice of the config read at load, in the language shown. */
+  private configNotice(): Notice | null {
     const { cfg, t, lang } = this.env;
     const a = cfg?.privacyAck;
     if (!a) return null;
@@ -131,7 +148,7 @@ export class PrivacyAck {
   require(details: unknown) {
     const d = details as { version?: unknown; markdown?: unknown; url?: unknown; reaskDays?: unknown } | null;
     if (typeof d?.version === "string" && typeof d.markdown === "string" && typeof d.url === "string") {
-      this.fromServer = { version: d.version, text: d.markdown, url: d.url, reaskDays: typeof d.reaskDays === "number" ? d.reaskDays : null };
+      this.fromServer = { version: d.version, text: d.markdown, url: d.url, reaskDays: typeof d.reaskDays === "number" ? d.reaskDays : null, lang: this.shownIn() };
     }
     this.render();
     if (!this.el.hidden) this.button.focus();
