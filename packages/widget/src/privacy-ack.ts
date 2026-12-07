@@ -74,30 +74,32 @@ export class PrivacyAck {
   }
 
   /**
-   * The notice in force, or null when the widget asks for none. After a refusal: the config's, in the language shown,
-   * with the server's days, when the config has the server's version (a version covers every language's texts and
-   * addresses, so they are the same, whichever language the session that asked was in); a config of an older version
-   * gives way to the server's notice, the only one with the current texts.
+   * The notice in force, or null when the widget asks for none. After a refusal: the config's, with the server's days,
+   * when the config has the server's version and its text is in the language asked for (a version covers every
+   * language's texts and addresses, so they are the same, whichever language the session that asked was in); else the
+   * server's: a config of an older version has not the current texts, and where the widget cannot show the language
+   * asked for (its file could not be read, no text of the widget's own in it) the server's wording is in it.
    */
   private notice(): Notice | null {
     const s = this.fromServer;
     const own = this.configNotice();
-    if (s && own?.version === s.version) return { ...own, reaskDays: s.reaskDays };
+    if (s && own?.version === s.version && own.asked) return { ...own, reaskDays: s.reaskDays };
     return s ?? own;
   }
 
-  /** The notice of the config read at load, in the language shown. */
-  private configNotice(): Notice | null {
+  /** The notice of the config read at load, in the language shown; `asked`: its text is in the language asked for. */
+  private configNotice(): (Notice & { asked: boolean }) | null {
     const { cfg, t, lang } = this.env;
     const a = cfg?.privacyAck;
     if (!a) return null;
     const asked = this.locale() ?? lang;
     // The widget's own text in the visitor's language, then the built-in one when the widget speaks it, then the main
     // texts' language's (the widget's default language on servers that send no mainLocale).
+    const own = textFor(a.texts, asked);
     const speaks = languageOf(asked) === lang;
-    const text = textFor(a.texts, asked) ?? (speaks ? t.privacyAckText : null) ?? textFor(a.texts, cfg.mainLocale ?? cfg.defaultLocale) ?? t.privacyAckText;
+    const text = own ?? (speaks ? t.privacyAckText : null) ?? textFor(a.texts, cfg.mainLocale ?? cfg.defaultLocale) ?? t.privacyAckText;
     // The notice in the language shown, when that language's texts have an address of their own.
-    return { version: a.version, text, url: cfg.theme.privacyUrl || a.url, reaskDays: a.reaskDays };
+    return { version: a.version, text, url: cfg.theme.privacyUrl || a.url, reaskDays: a.reaskDays, asked: own !== null || speaks };
   }
 
   /** The visitor acknowledged this version here, recently enough: `days` are that version's (reaskDays of its notice). */
