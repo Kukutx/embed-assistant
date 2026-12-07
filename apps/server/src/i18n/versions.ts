@@ -1,5 +1,5 @@
 /**
- * Visitor texts per language in the public widget config (1.0.44): which language the main texts are in, and the
+ * Visitor texts per language in the public widget config (1.0.43): which language the main texts are in, and the
  * versions of each other language the widget can offer, the assistant's and the widget's merged. Pure, so the
  * rules are tested on their own; the route only reads the rows.
  */

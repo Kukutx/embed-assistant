@@ -108,7 +108,7 @@ export const WidgetTheme = z.object({
 export type WidgetTheme = z.infer<typeof WidgetTheme>;
 
 /**
- * The visitor texts in one more language (1.0.44): the assistant's and the widget's together, only the fields that
+ * The visitor texts in one more language (1.0.43): the assistant's and the widget's together, only the fields that
  * have a version. A field left out shows the main text (the single fields of the config), except `suggestions`: a
  * language without its own list shows none. `links` replaces the main links as a whole.
  */
@@ -137,7 +137,7 @@ export const PublicTextVersion = z
   .partial();
 export type PublicTextVersion = z.infer<typeof PublicTextVersion>;
 
-/** What a client shows for a language it offers (1.0.44). */
+/** What a client shows for a language it offers (1.0.43). */
 export const PublicLanguage = z.object({
   /** The language's own name ("Italiano", "English"), for a language menu. */
   name: z.string(),
@@ -155,20 +155,20 @@ export const PublicWidgetConfig = z.object({
     disclaimer: z.string().nullable(),
   }),
   theme: WidgetTheme,
-  /** The widget's language as saved (its language alone: `pt-BR` saved before 1.0.44 reads `pt`); null = auto. */
+  /** The widget's language as saved (its language alone: `pt-BR` saved before 1.0.43 reads `pt`); null = auto. */
   defaultLocale: z.string().nullable(),
   /**
    * The language of the main texts (`assistant`, `theme` and the sign-in fields): the widget's language, else the
-   * installation's default (1.0.44). Absent on older servers. A client's last fallback language.
+   * installation's default (1.0.43). Absent on older servers. A client's last fallback language.
    */
   mainLocale: z.string().optional(),
   /**
-   * The visitor texts in each other language the widget can offer, by language code (1.0.44); only languages the
+   * The visitor texts in each other language the widget can offer, by language code (1.0.43); only languages the
    * widget has an interface for. Absent on older servers; `{}` without versions. A text-only client reads
    * `texts[<its language>]`, field by field, and otherwise the main texts.
    */
   texts: z.record(z.string(), PublicTextVersion).optional(),
-  /** `mainLocale` and each key of `texts`, with what a client shows for it (1.0.44). Absent on older servers. */
+  /** `mainLocale` and each key of `texts`, with what a client shows for it (1.0.43). Absent on older servers. */
   languages: z.record(z.string(), PublicLanguage).optional(),
   features: z.object({
     feedback: z.boolean(),
@@ -210,7 +210,7 @@ export const PublicWidgetConfig = z.object({
    * as saved, per language (`[words]` link `url`, `[words](https://…)` another page); a language without
    * one uses the widget's built-in text. Keep `version` (and when it was given, for `reaskDays`) with the
    * visitor's other stored data: a new version is asked again. `url` is the main notice; a language whose `texts`
-   * version has its own `privacyUrl` (1.0.44) links that one, and the version covers it.
+   * version has its own `privacyUrl` (1.0.43) links that one, and the version covers it.
    */
   privacyAck: z
     .object({

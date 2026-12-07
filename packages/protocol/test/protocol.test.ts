@@ -331,7 +331,7 @@ describe("text rules", () => {
   });
 });
 
-describe("texts per language (1.0.44)", () => {
+describe("texts per language (1.0.43)", () => {
   it("reads a locale's language: the language alone, lowercase", () => {
     for (const [locale, code] of [["pt-BR", "pt"], ["PT_br", "pt"], [" zh-Hans-CN ", "zh"], ["fil", "fil"], ["it", "it"]] as const) expect(baseLanguage(locale), locale).toBe(code);
     for (const locale of ["", " ", null, undefined, "english", "e", "1a"]) expect(baseLanguage(locale), String(locale)).toBeNull();
@@ -362,6 +362,14 @@ describe("texts per language (1.0.44)", () => {
     expect(WidgetTextVersion.safeParse({ links: Array(7).fill({ label: "a", url: "https://example.com" }) }).success).toBe(false);
     expect(WidgetTextVersion.parse({ subtitle: " Two\n lines " })).toEqual({ subtitle: "Two lines" });
     expect(WidgetInput.parse({ assistantId: "ast_1", name: "W" }).texts).toEqual({});
+  });
+
+  it("refuses a version's notice address the acknowledgement cannot link whole", () => {
+    for (const odd of ["https://x.example/a)b", "https://x.example/privacy_(it"]) {
+      expect(WidgetTextVersion.safeParse({ privacyUrl: odd }).error?.issues, odd).toMatchObject([{ params: { reason: "url_parentheses" } }]);
+      expect(WidgetPatch.safeParse({ texts: { it: { privacyUrl: odd } } }).error?.issues, odd).toMatchObject([{ path: ["texts", "it", "privacyUrl"], params: { reason: "url_parentheses" } }]);
+    }
+    expect(WidgetTextVersion.parse({ privacyUrl: "https://x.example/privacy_(gdpr)" })).toEqual({ privacyUrl: "https://x.example/privacy_(gdpr)" });
   });
 
   it("saves a regional widget language as its language alone", () => {

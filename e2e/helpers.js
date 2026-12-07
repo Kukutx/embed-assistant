@@ -148,7 +148,7 @@ export async function addOverlays(page, boxes) {
 export const widgetOnTop = (page, { x, y }) => page.evaluate(([px, py]) => document.elementFromPoint(px, py)?.hasAttribute("data-embed-assistant") ?? false, [x, y]);
 
 /**
- * A widget with texts in more than one language (1.0.44): Italian main texts and an English version, on an assistant
+ * A widget with texts in more than one language (1.0.43): Italian main texts and an English version, on an assistant
  * and a widget of their own, so the other tests keep the seeded ones as they are. `remove()` deletes both.
  */
 export async function bilingualWidget(request) {

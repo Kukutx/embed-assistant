@@ -151,7 +151,7 @@ describe.skipIf(!DB)("console brand (postgres)", () => {
     expect((await admin("GET", "/me", undefined, 200)).brand).toEqual(DEFAULT_BRAND);
     const r = await app.request("/auth/brand");
     expect(r.status).toBe(200);
-    // The installation language (DEFAULT_LANGUAGE, 1.0.44) comes with it, for the console before sign-in.
+    // The installation language (DEFAULT_LANGUAGE, 1.0.43) comes with it, for the console before sign-in.
     expect(await r.json()).toEqual({ ...DEFAULT_BRAND, logoUrl: null, language: "en" });
     expect(r.headers.get("cache-control")).toBe("public, max-age=60");
   });

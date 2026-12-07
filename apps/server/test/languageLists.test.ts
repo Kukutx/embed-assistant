@@ -38,7 +38,7 @@ describe("the languages of the widget, the loader, the server and the console", 
     const sources = ["lib", "views"].flatMap((d) => readdirSync(join(admin, d)).filter((f) => f.endsWith(".js")).map((f) => readFileSync(join(admin, d, f), "utf8")));
     for (const text of sources) {
       expect(text).not.toMatch(/WIDGET_LOCALES/);
-      // A table of interface languages by their own names, as the console had before 1.0.44.
+      // A table of interface languages by their own names, as the console had before 1.0.43.
       expect(text).not.toMatch(/\["it",\s*"Italiano"\]/);
     }
     expect(readFileSync(join(admin, "lib", "languages.js"), "utf8")).toContain('"/defaults"');

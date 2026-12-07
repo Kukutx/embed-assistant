@@ -647,7 +647,7 @@ describe("language and direction", () => {
   });
 });
 
-describe("texts in more than one language (1.0.44)", () => {
+describe("texts in more than one language (1.0.43)", () => {
   afterEach(() => {
     document.documentElement.lang = "";
   });
@@ -677,7 +677,7 @@ describe("texts in more than one language (1.0.44)", () => {
 
   it("no choice without versions: the menu has no languages", async () => {
     document.documentElement.lang = "en";
-    // A server of 1.0.44 (the main language alone) and an older one (no language fields).
+    // A server of 1.0.43 (the main language alone) and an older one (no language fields).
     for (const route of [versions({ texts: {}, languages: { it: { name: "Italiano" } } }), undefined]) {
       const w = mount(undefined, {}, route, { locale: undefined });
       w.handle.open();

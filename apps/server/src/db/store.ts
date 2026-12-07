@@ -70,9 +70,9 @@ export interface AssistantRow {
   playbook_ids: string[];
   /** Stored partially; read through styleOf() to apply defaults. */
   style: Partial<AnswerStyle> | null;
-  /** Visitor texts per language (1.0.44); read through assistantTextsOf(). Absent on rows built by older code. */
+  /** Visitor texts per language (1.0.43); read through assistantTextsOf(). Absent on rows built by older code. */
   texts?: Record<string, AssistantTextVersion> | null;
-  /** The language of the main texts (1.0.44); null = the widget's. */
+  /** The language of the main texts (1.0.43); null = the widget's. */
   main_language?: string | null;
   version: number;
   created_at: Date;
@@ -104,7 +104,7 @@ function readTexts<T>(version: { safeParse(v: unknown): { success: true; data: T
   return out;
 }
 
-/** An assistant's visitor texts per language (1.0.44): `{}` without any, or when the stored value cannot be read. */
+/** An assistant's visitor texts per language (1.0.43): `{}` without any, or when the stored value cannot be read. */
 export const assistantTextsOf = (r: Pick<AssistantRow, "id" | "texts">): Record<string, AssistantTextVersion> =>
   readTexts(AssistantTextVersionSchema, r.texts, { table: "assistants", id: r.id });
 
@@ -112,11 +112,11 @@ export const assistantTextsOf = (r: Pick<AssistantRow, "id" | "texts">): Record<
 export const mainLanguageOf = (r: Pick<AssistantRow, "main_language">): string | null =>
   r.main_language && LanguageCode.safeParse(r.main_language).success ? r.main_language : null;
 
-/** A widget's visitor texts per language (1.0.44), as assistantTextsOf. */
+/** A widget's visitor texts per language (1.0.43), as assistantTextsOf. */
 export const widgetTextsOf = (r: Pick<WidgetRow, "id" | "texts">): Record<string, WidgetTextVersion> =>
   readTexts(WidgetTextVersionSchema, r.texts, { table: "widgets", id: r.id });
 
-/** A widget's saved language as its language alone (`pt-BR` saved before 1.0.44 reads `pt`); null = auto. */
+/** A widget's saved language as its language alone (`pt-BR` saved before 1.0.43 reads `pt`); null = auto. */
 export const widgetLocaleOf = (r: Pick<WidgetRow, "default_locale">): string | null =>
   r.default_locale ? (baseLanguage(r.default_locale) ?? r.default_locale) : null;
 
@@ -157,7 +157,7 @@ export interface WidgetRow {
   access: Widget["access"];
   sign_in_url: string | null;
   sign_in_message: string | null;
-  /** Visitor texts per language (1.0.44); read through widgetTextsOf(). */
+  /** Visitor texts per language (1.0.43); read through widgetTextsOf(). */
   texts?: Record<string, WidgetTextVersion> | null;
   created_at: Date;
   updated_at: Date;

@@ -584,7 +584,7 @@ describe("answer language", () => {
     expect(detectLanguage("Comment changer mon mot de passe ?")).toBe("fr");
     expect(detectLanguage("Wie kann ich mein Passwort ändern?")).toBe("de");
     expect(detectLanguage("如何重置密码？")).toBe("zh");
-    // Japanese and Portuguese have server texts since 1.0.44.
+    // Japanese and Portuguese have server texts since 1.0.43.
     expect(detectLanguage("パスワードを変更する")).toBe("ja");
     expect(detectLanguage("Como posso alterar a minha senha?")).toBe("pt");
     expect(detectLanguage("Как изменить пароль?")).toBeNull();

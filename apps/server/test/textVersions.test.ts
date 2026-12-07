@@ -1,5 +1,5 @@
 /**
- * Visitor texts per language and the installation's default language (1.0.44, plan row 43): the rules of the
+ * Visitor texts per language and the installation's default language (1.0.43, plan row 43): the rules of the
  * public config, the texts the server picks itself, the last fallback, the language files, and the admin API.
  * The API part needs TEST_DATABASE_URL (the schema is dropped and recreated); it is skipped otherwise.
  */
@@ -140,7 +140,7 @@ describe("the privacy acknowledgement with a notice per language", () => {
 
   it("links the version's address for its language, and asks again when one changes", () => {
     const plain = privacyAckOf(widget({}))!;
-    // Without addresses per language the version is computed as before 1.0.44: nobody is asked again by the upgrade.
+    // Without addresses per language the version is computed as before 1.0.43: nobody is asked again by the upgrade.
     const before = createHash("sha256")
       .update(JSON.stringify([NOTICE, [], Object.keys(PRIVACY_ACK_TEXTS).sort().map((k) => [k, PRIVACY_ACK_TEXTS[k]])]))
       .digest("base64url")

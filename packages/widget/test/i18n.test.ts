@@ -1,4 +1,4 @@
-// Languages of the widget (1.0.44): one file per interface language, the choice of language, the texts of each
+// Languages of the widget (1.0.43): one file per interface language, the choice of language, the texts of each
 // language from the public config, and the language files fetched by the chat UI. Runs without a DOM, as the
 // language table must load in Node.
 import { spawnSync } from "node:child_process";
@@ -31,7 +31,7 @@ describe("texts in every language", () => {
     }
   });
 
-  it("the texts added in 1.0.42 and 1.0.44 are translated, not copied from English", () => {
+  it("the texts added in 1.0.42 and 1.0.43 are translated, not copied from English", () => {
     const keys = ["stillWriting", "waitingPrevious", "fileUnavailable", "imageUnavailable", "fileEmpty", "fileUnreadable", "storageFull", "filesUnavailable", "reconnecting", "textCut", "disclaimerDefault", "quotesOnly", "personUnread", "handoffReleased", "handoffWaitLong", "aiAssistant"] as const;
     for (const lang of LOCALES.filter((l) => l !== "en")) {
       for (const k of keys) expect(STRINGS[lang][k], `${lang}.${k}`).not.toBe(STRINGS.en[k]);

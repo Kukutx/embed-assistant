@@ -179,7 +179,7 @@ export const GuardrailKind = z.enum(["term", "topic", "harmful", "injection", "a
 export type GuardrailKind = z.infer<typeof GuardrailKind>;
 
 /**
- * An assistant's visitor texts in one more language (1.0.44). Every field is optional: one left out shows the main
+ * An assistant's visitor texts in one more language (1.0.43). Every field is optional: one left out shows the main
  * text, except `suggestions`, which a language without its own list shows none of (a suggestion is sent as typed, so
  * it would bring an answer in another language). Same limits as the main fields; `suggestions` is replaced as a whole.
  */
@@ -239,10 +239,10 @@ export const Assistant = z.object({
   /** Playbooks (step-by-step procedures) the assistant follows when a request matches one. */
   playbookIds: z.array(Id),
   style: AnswerStyle,
-  /** The visitor texts in other languages, by language code (1.0.44); `{}` when there are none. */
+  /** The visitor texts in other languages, by language code (1.0.43); `{}` when there are none. */
   texts: z.record(z.string(), AssistantTextVersion),
   /**
-   * The language the main texts are written in (1.0.44). null: the language of the widget showing them, as before;
+   * The language the main texts are written in (1.0.43). null: the language of the widget showing them, as before;
    * an assistant serving widgets in several languages names it, so each widget shows the right version.
    */
   mainLanguage: LanguageCode.nullable(),
@@ -479,6 +479,10 @@ export function ackParts(text: string): AckPart[] {
   return parts.some((p) => p.link) ? parts : [{ text, link: true, url: null }];
 }
 
+/** A notice address the acknowledgement's Markdown link reads back whole (parentheses in pairs). */
+const linksWhole = (url: string) => ackParts(`[x](${url})`)[0]!.url === url;
+const LINKS_WHOLE = because("parentheses in the address of the privacy notice must come in pairs", "url_parentheses");
+
 /**
  * Every link of the text opens a web page: an address is http(s) with a host name, and `[words]` is never
  * followed by `(` that is not one (`[words](javascript:…)`, `[words](mailto:…)`, an address with a space).
@@ -599,7 +603,7 @@ export const QuickLink = z.object({
 export type QuickLink = z.infer<typeof QuickLink>;
 
 /**
- * A widget's visitor texts in one more language (1.0.44): the theme's texts and the sign-in message. Every field is
+ * A widget's visitor texts in one more language (1.0.43): the theme's texts and the sign-in message. Every field is
  * optional (one left out shows the main text); same limits as the main fields; `links` is replaced as a whole.
  */
 export const WidgetTextVersion = z
@@ -613,7 +617,8 @@ export const WidgetTextVersion = z
     linksTitle: OneLine().min(1).max(60),
     launcherLabel: OneLine().min(1).max(40),
     teaser: OneLine().min(1).max(140),
-    privacyUrl: WebUrl,
+    // Checked always: a version is saved apart from the acknowledgement's switch, and the 428 links it.
+    privacyUrl: WebUrl.refine(linksWhole, LINKS_WHOLE),
     signInMessage: VisibleLine().min(1).max(200),
     signInUrl: WebUrl,
   })
@@ -651,7 +656,7 @@ export const Widget = z.object({
   signInUrl: z.string().nullable(),
   /** Text of that message; null = the widget's own, in the visitor's language. */
   signInMessage: z.string().nullable(),
-  /** The visitor texts in other languages, by language code (1.0.44); `{}` when there are none. */
+  /** The visitor texts in other languages, by language code (1.0.43); `{}` when there are none. */
   texts: z.record(z.string(), WidgetTextVersion),
   /** Saved under another SECRET_KEY, so it cannot be read: rotate it. Left out before 1.0.43. */
   identitySecretUnreadable: z.boolean().optional(),
@@ -700,10 +705,7 @@ const ThemeInput = z.object({
     path: ["privacyUrl"],
   })
   // The acknowledgement's Markdown links the notice (a 428's `markdown`): its address must read back whole.
-  .refine((t) => !t.privacyAck?.enabled || !t.privacyUrl || ackParts(`[x](${t.privacyUrl})`)[0]!.url === t.privacyUrl, {
-    ...because("parentheses in the address of the privacy notice must come in pairs", "url_parentheses"),
-    path: ["privacyUrl"],
-  });
+  .refine((t) => !t.privacyAck?.enabled || !t.privacyUrl || linksWhole(t.privacyUrl), { ...LINKS_WHOLE, path: ["privacyUrl"] });
 const FeaturesInput = z.object({
   feedback: z.boolean().default(true),
   sources: z.boolean().default(true),
@@ -1645,12 +1647,12 @@ export const ConsoleBrandPatch = ConsoleBrand.partial();
  */
 export const SignInBrand = ConsoleBrand.extend({
   logoUrl: z.string().nullable(),
-  /** The installation's language (DEFAULT_LANGUAGE, 1.0.44): the console's language when neither a saved choice nor the browser gives one it has. */
+  /** The installation's language (DEFAULT_LANGUAGE, 1.0.43): the console's language when neither a saved choice nor the browser gives one it has. */
   language: z.string().optional(),
 });
 export type SignInBrand = z.infer<typeof SignInBrand>;
 
-/** What a new widget or assistant starts with on this installation (GET /v1/admin/defaults, 1.0.44). */
+/** What a new widget or assistant starts with on this installation (GET /v1/admin/defaults, 1.0.43). */
 export const AdminDefaults = z.object({
   /** The installation's language (DEFAULT_LANGUAGE): new widgets speak it, and new assistants' main texts are in it. */
   language: z.string(),

@@ -114,7 +114,7 @@ describe("command names in hints", () => {
       const [la] = await sql<{ name: string; greeting: string }[]>`SELECT name, greeting FROM assistants`;
       expect(la).toEqual({ name: SEED_DEFAULTS.assistantName, greeting: SEED_DEFAULTS.greeting });
 
-      // The installation's language (1.0.44): texts from its file, and a demo widget that speaks it.
+      // The installation's language (1.0.43): texts from its file, and a demo widget that speaks it.
       const seeded = async () => ({
         assistant: (await sql<{ name: string; greeting: string; suggestions: string[]; disclaimer: string | null }[]>`SELECT name, greeting, suggestions, disclaimer FROM assistants`)[0],
         locale: (await sql<{ default_locale: string | null }[]>`SELECT default_locale FROM widgets`)[0]!.default_locale,

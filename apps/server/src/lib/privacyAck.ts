@@ -13,7 +13,7 @@ export interface PrivacyAck {
   /** Changes with the notice address and any text (also the built-in ones): visitors are asked again. */
   version: string;
   url: string;
-  /** The notice's address in other languages, where a version of the widget's texts has its own (1.0.44). */
+  /** The notice's address in other languages, where a version of the widget's texts has its own (1.0.43). */
   urls: Record<string, string>;
   texts: Record<string, string>;
   reaskDays: number | null;
