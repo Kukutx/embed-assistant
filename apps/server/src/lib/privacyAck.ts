@@ -4,7 +4,7 @@
  * acknowledgement of the current version; a text-only client gets everything it must show in the refusal.
  */
 import { createHash } from "node:crypto";
-import { ackParts, ErrorCode, PRIVACY_ACK_TEXTS, type PrivacyAckNotice } from "@embed-assistant/protocol";
+import { ackParts, ErrorCode, PRIVACY_ACK_TEXTS, type PrivacyAckNotice, textInLanguage } from "@embed-assistant/protocol";
 import type { ConversationRow, WidgetRow } from "../db/store.js";
 import { ApiError } from "./errors.js";
 
@@ -30,24 +30,18 @@ export function privacyAckOf(widget: Pick<WidgetRow, "theme">): PrivacyAck | nul
   return { version, url, texts, reaskDays: a.reaskDays ?? null };
 }
 
-/** The text of `texts` for a locale: the tag itself, then its language (`pt-BR` → `pt`); case does not matter. */
-function textFor(texts: Readonly<Record<string, string>>, locale: string | null | undefined): string | null {
-  const tag = locale?.trim().toLowerCase().replace(/_/g, "-");
-  if (!tag) return null;
-  const byTag = new Map(Object.entries(texts).map(([k, v]) => [k.toLowerCase(), v]));
-  return byTag.get(tag) ?? byTag.get(tag.split("-")[0]!) ?? null;
-}
-
 /**
- * The text a visitor reads: the widget's text in their language, else the built-in one in their language,
- * else the widget's text in its default language, else the built-in one in it, else the English one.
+ * The text a visitor reads, by the language of their locale as every text per language (`pt-BR` reads `pt`): the
+ * widget's text in their language, else the built-in one in their language, else the widget's text in its default
+ * language, else the built-in one in it, else the English one. Not the language of what they write, as the handoff
+ * message: the browser shows this text before anything is written, and a refusal shows the same one.
  */
 export function ackText(ack: Pick<PrivacyAck, "texts">, locale: string | null | undefined, defaultLocale: string | null | undefined): string {
   return (
-    textFor(ack.texts, locale) ??
-    textFor(PRIVACY_ACK_TEXTS, locale) ??
-    textFor(ack.texts, defaultLocale) ??
-    textFor(PRIVACY_ACK_TEXTS, defaultLocale) ??
+    textInLanguage(ack.texts, locale) ??
+    textInLanguage(PRIVACY_ACK_TEXTS, locale) ??
+    textInLanguage(ack.texts, defaultLocale) ??
+    textInLanguage(PRIVACY_ACK_TEXTS, defaultLocale) ??
     PRIVACY_ACK_TEXTS.en!
   );
 }

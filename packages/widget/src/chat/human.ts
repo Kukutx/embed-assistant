@@ -250,9 +250,10 @@ export class Human {
     const { chat } = this;
     const { client, view } = this.d;
     const user = localMessage("user", content);
+    const conv = chat.conversationId!;
     chat.append(user);
     try {
-      const m = await client.sendMessage(chat.conversationId!, content);
+      const m = await chat.withAck(conv, () => client.sendMessage(conv, content));
       // The echo on the event stream may have arrived first and appended a copy.
       const echo = chat.messages.find((x) => x !== user && x.id === m.id);
       if (echo) chat.remove(echo);
@@ -263,6 +264,8 @@ export class Human {
       }
     } catch (err) {
       chat.remove(user);
+      // Not acknowledged (a newer notice, or asked again after some days): the notice shows, the message waits in the box.
+      if (chat.ackRefused(err)) return view.putBack(content);
       if (needsSignIn(err)) {
         view.putBack(content);
         return view.signIn();
@@ -279,15 +282,16 @@ export class Human {
     }
   }
 
-  /** The visitor asks for a person. Rejects when the request fails. */
+  /** The visitor asks for a person, once the privacy notice is acknowledged. Rejects when the request fails. */
   async request() {
     const { chat } = this;
     const { client, ctx, view } = this.d;
     await this.d.ready();
     if (!view.inChat()) view.showChat();
+    if (view.ackNeeded()) return view.askAck();
     const conversationId = await chat.ensureConversation();
     if (chat.conversationId !== conversationId) return; // a new chat started meanwhile
-    const r = await client.handoff(conversationId);
+    const r = await chat.withAck(conversationId, () => client.handoff(conversationId));
     chat.append(localMessage("notice", "", { handoff: { message: r.message, url: r.url } }));
     view.announce(r.message);
     ctx.emit("handoff", { conversationId, trigger: "visitor", message: r.message, url: r.url });

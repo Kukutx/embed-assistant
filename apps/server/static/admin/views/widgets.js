@@ -189,14 +189,23 @@ function rowHint(hint, ...inputs) {
  * place in the API (theme.privacyAck.…), so a refused value is marked where it is.
  */
 function privacyAckEditor(initial) {
+  // The language alone, lowercase, as every text per language (the API takes pt, not pt-BR; a pt-BR visitor reads pt).
+  const languageOf = (v) => v.trim().toLowerCase().split(/[-_]/)[0];
   const enabled = h("input", { type: "checkbox", checked: initial?.enabled === true, name: "theme.privacyAck.enabled" });
   const rows = h("div", { class: "link-rows" });
   const add = h("button", { type: "button", class: "btn", text: tx("Add a language") });
   const row = (lang = "", text = "") => {
     const code = h("input", { value: lang, maxlength: 35, placeholder: tx("Language, e.g. it"), "aria-label": tx("Language") });
     const body = h("textarea", { value: text, maxlength: 500, rows: 2, placeholder: tx("I have read the [privacy notice]"), "aria-label": tx("Text") });
-    const sync = () => (body.name = `theme.privacyAck.texts.${code.value.trim()}`);
+    // Named after its place in the API, and labelled with its language in error messages.
+    const sync = () => {
+      const lang = languageOf(code.value);
+      body.name = `theme.privacyAck.texts.${lang}`;
+      body.dataset.label = lang ? `${tx("Text")} (${lang})` : tx("Text");
+    };
     code.addEventListener("input", sync);
+    // Shown as it is saved: pt-BR becomes pt when the field is left.
+    code.addEventListener("change", () => (code.value = languageOf(code.value)));
     sync();
     const el = h(
       "div",
@@ -215,7 +224,7 @@ function privacyAckEditor(initial) {
         },
       }),
     );
-    el.ackValue = () => [code.value.trim(), body.value.trim()];
+    el.ackValue = () => [languageOf(code.value), body.value.trim()];
     return el;
   };
   for (const [lang, text] of Object.entries(initial?.texts ?? {})) rows.append(row(lang, text));
@@ -225,7 +234,7 @@ function privacyAckEditor(initial) {
   });
   const reask = h("input", { type: "number", min: 1, max: 3650, value: initial?.reaskDays ?? "", placeholder: tx("Only when it changes"), name: "theme.privacyAck.reaskDays" });
   const textsHint = rowHint(
-    tx("One text per language (it, en, pt-BR…). Words in [square brackets] link to the privacy notice; [words](https://…) link another page, such as the terms of use. A language without a text gets the built-in one (\"I have read the privacy notice\") in the visitor's language. To add a line, for example for minors, paste the whole text approved by your data protection officer."),
+    tx("One text per language code (it, en, pt…, without the region). Words in [square brackets] link to the privacy notice; [words](https://…) link another page, such as the terms of use. A language without a text gets the built-in one (\"I have read the privacy notice\") in the visitor's language. To add a line, for example for minors, paste the whole text approved by your data protection officer."),
   );
   const details = h(
     "div",
@@ -245,7 +254,7 @@ function privacyAckEditor(initial) {
       checkWithHint(
         enabled,
         tx("Ask visitors to confirm they have read the privacy notice"),
-        tx("Before their first question, visitors see a short text with the link to the privacy notice and an \"I have read\" button. Asked once per visitor and widget, and again when the notice address or the text changes. It is an acknowledgement, not a consent. The AI notice stays visible under the input box. Needs the privacy notice address."),
+        tx("Before their first question, and before they ask for or write to a person, visitors see a short text with the link to the privacy notice and an \"I have read\" button. It is an acknowledgement, not a consent. Asked once per visitor and widget, and again from every visitor when the notice address or any text, in any language, changes. Each conversation records when it started with the acknowledgement; the moment a visitor first gives it in their browser is not stored on the server. The AI notice stays visible under the input box. Needs the privacy notice address."),
       ),
       details,
     ),

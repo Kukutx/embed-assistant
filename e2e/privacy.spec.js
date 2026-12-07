@@ -1,4 +1,4 @@
-import { expect, expectAccessible, openPage, seed, signIn, test } from "./helpers.js";
+import { allowConsoleError, expect, expectAccessible, openPage, seed, signIn, test } from "./helpers.js";
 
 // Acknowledgement of the privacy notice before the first question (1.0.43), on a widget of its own
 // so the other tests keep the seeded widget as it is.
@@ -26,8 +26,10 @@ test("asks the visitor to acknowledge the privacy notice before the first questi
   try {
     await page.goto(`/demo?widget=${widget.id}`);
     await page.getByRole("button", { name: "Virtual assistant" }).click();
-    const block = page.getByRole("group", { name: "I have read the privacy notice" });
+    // Named by its title; the button is not described by the whole text again.
+    const block = page.getByRole("group", { name: "Privacy notice", exact: true });
     await expect(block).toBeVisible();
+    await expect(block.getByRole("button", { name: "I have read" })).not.toHaveAttribute("aria-describedby", /./);
     await expect(block.getByRole("link", { name: /privacy notice/ })).toHaveAttribute("href", NOTICE);
     // The AI notice stays outside it.
     await expect(page.locator(".ea-disclaimer")).toBeAttached();
@@ -76,8 +78,19 @@ test("the console switches it on, with a text per language", async ({ page, requ
     await expect(dialog.getByRole("button", { name: "Add a language" })).toBeHidden();
     await toggle.check();
     await dialog.getByRole("button", { name: "Add a language" }).click();
-    await dialog.getByLabel("Language", { exact: true }).fill("en");
-    await dialog.getByLabel("Text", { exact: true }).fill("I have read the [privacy notice] and the [terms of use](https://www.example.org/terms).");
+    // The language alone, as every text per language: a region is dropped when the field is left.
+    const language = dialog.getByLabel("Language", { exact: true });
+    await language.fill("en-GB");
+    await language.blur();
+    await expect(language).toHaveValue("en");
+    const text = dialog.getByLabel("Text", { exact: true });
+    // A link that is not a web page is refused, in one line that names the field.
+    allowConsoleError(page, /status of 400 .*\/v1\/admin\/widgets\/wgt_\w+$/);
+    await text.fill("I have read the [privacy notice](javascript:alert(1)).");
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await expect(dialog.getByRole("alert")).toHaveText("Text (en): only web addresses starting with https:// or http:// are accepted.");
+    await expect(text).toHaveAttribute("aria-invalid", "true");
+    await text.fill("I have read the [privacy notice] and the [terms of use](https://www.example.org/terms).");
     await dialog.getByLabel("Ask again after (days)").fill("180");
     await dialog.getByRole("button", { name: "Save" }).click();
     await expect(dialog).toBeHidden();

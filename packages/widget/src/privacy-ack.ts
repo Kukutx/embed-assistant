@@ -1,15 +1,16 @@
 /**
  * Acknowledgement of the privacy notice before the first question (1.0.43): a short block above the
  * input box. Not a consent. The browser keeps the version acknowledged (and when) with the visitor's
- * other data; the server refuses questions until the conversation holds it (see the controller).
+ * other data, or this page alone where the browser keeps nothing; the server refuses what the visitor
+ * writes until the conversation holds it (see the controller).
  */
 import type { Client } from "./client.js";
 import { h, link } from "./dom.js";
 import { webUrl } from "./links.js";
 import type { Env } from "./state.js";
 
-/** Same rule as the protocol's ackParts: `[words]` link the notice, `[words](https://…)` another page; no brackets = all of it. */
-const ACK_LINK = /\[([^[\]\n]+)\](?:\((https?:\/\/[^\s()]+)\))?/g;
+/** Same rule as the protocol's ackParts: `[words]` link the notice, `[words](https://…)` another page (parentheses in pairs); no brackets = all of it. */
+const ACK_LINK = /\[([^[\]\n]+)\](?:\((https?:\/\/(?:[^\s()]|\([^\s()]*\))+)\))?/gi;
 
 export interface AckPart {
   text: string;
@@ -37,12 +38,10 @@ interface Notice {
   reaskDays: number | null;
 }
 
-/** The text of `texts` for a locale: the tag itself, then its language; case does not matter. */
-function textFor(texts: Record<string, string>, locale: string | null | undefined): string | null {
-  const tag = locale?.trim().toLowerCase().replace(/_/g, "-");
-  if (!tag) return null;
-  const byTag = new Map(Object.entries(texts).map(([k, v]) => [k.toLowerCase(), v]));
-  return byTag.get(tag) ?? byTag.get(tag.split("-")[0]!) ?? null;
+/** Same rule as the protocol's textInLanguage: the text for a locale's language (`pt-BR` reads `pt`), own keys only. */
+export function textFor(texts: Readonly<Record<string, string>>, locale: string | null | undefined): string | null {
+  const code = locale?.trim().toLowerCase().split(/[-_]/)[0];
+  return (code && Object.prototype.hasOwnProperty.call(texts, code) && texts[code]?.trim()) || null;
 }
 
 const DAY_MS = 86_400_000;
@@ -53,6 +52,8 @@ export class PrivacyAck {
   private readonly button: HTMLButtonElement;
   /** The notice the server sent with a refusal, newer than the config read earlier. */
   private fromServer: Notice | null = null;
+  /** "version,time" acknowledged on this page when the browser did not keep it (storage blocked or full). */
+  private mem = "";
 
   constructor(
     private readonly env: Env,
@@ -62,9 +63,10 @@ export class PrivacyAck {
     /** Acknowledged: the input box takes over. */
     private readonly done: () => void,
   ) {
-    this.text = h("p", { class: "ea-ack-text", id: "ea-ack-text" });
-    this.button = h("button", { class: "ea-btn ea-btn-primary ea-ack-btn", type: "button", "aria-describedby": "ea-ack-text" });
-    this.el = h("div", { class: "ea-ack", role: "group", "aria-labelledby": "ea-ack-text", hidden: true }, this.text, this.button);
+    this.text = h("p", { class: "ea-ack-text" });
+    // The group is named by the block's title (see render); the button by its own words, read after the text.
+    this.button = h("button", { class: "ea-btn ea-btn-primary ea-ack-btn", type: "button" });
+    this.el = h("div", { class: "ea-ack", role: "group", hidden: true }, this.text, this.button);
     this.button.addEventListener("click", () => this.acknowledge());
   }
 
@@ -82,30 +84,34 @@ export class PrivacyAck {
   }
 
   /** The visitor acknowledged this version here, recently enough. */
-  given(version: string, reaskDays: number | null = this.notice()?.reaskDays ?? null): boolean {
-    const [v, at] = (this.client.get("privacyAck") ?? "").split(",");
-    if (v !== version) return false;
-    return reaskDays === null || Date.now() - Number(at) < reaskDays * DAY_MS;
+  given(version: string): boolean {
+    const [v, at] = (this.client.get("privacyAck") ?? this.mem).split(",");
+    const days = this.notice()?.reaskDays;
+    return v === version && (!days || Date.now() - Number(at) < days * DAY_MS);
   }
 
   /** The version the visitor acknowledged, while the widget asks for one; else null. */
   acknowledged(): string | null {
     const n = this.notice();
-    return n && this.given(n.version, n.reaskDays) ? n.version : null;
+    return n && this.given(n.version) ? n.version : null;
   }
 
-  /** An acknowledgement is still missing before the first question. */
+  /** An acknowledgement is still missing before the visitor writes. Draws the block too: given meanwhile in another tab, it goes. */
   needed(): boolean {
-    const n = this.notice();
-    return !!n && !this.given(n.version, n.reaskDays);
+    this.render();
+    return !this.el.hidden;
   }
 
   /** Draws the block, or hides it when nothing is missing. */
   render() {
     const n = this.notice();
     const { t } = this.env;
-    this.el.hidden = !n || this.given(n.version, n.reaskDays);
+    const shown = !this.el.hidden;
+    this.el.hidden = !n || this.given(n.version);
+    // Given (also in another tab) while its button had the focus: the input box takes it.
+    if (shown && this.el.hidden && (this.el.getRootNode() as ShadowRoot).activeElement === this.button) this.done();
     if (this.el.hidden || !n) return;
+    this.el.setAttribute("aria-label", t.privacy);
     const notice = webUrl(n.url);
     this.text.replaceChildren(
       ...ackParts(n.text).map((p) => {
@@ -116,23 +122,22 @@ export class PrivacyAck {
     this.button.textContent = t.privacyAckButton;
   }
 
-  /** The server asked for it (`details` of a 428 privacy_ack_required): its notice is shown. */
+  /** Asked for (with `details` of a 428 privacy_ack_required: the server's notice): shown, with the focus on its button. */
   require(details: unknown) {
     const d = details as { version?: unknown; markdown?: unknown; url?: unknown; reaskDays?: unknown } | null;
     if (typeof d?.version === "string" && typeof d.markdown === "string" && typeof d.url === "string") {
       this.fromServer = { version: d.version, text: d.markdown, url: d.url, reaskDays: typeof d.reaskDays === "number" ? d.reaskDays : null };
     }
     this.render();
-  }
-
-  focus() {
     if (!this.el.hidden) this.button.focus();
   }
 
   private acknowledge() {
     const n = this.notice();
     if (!n) return;
-    this.client.set("privacyAck", `${n.version},${Date.now()}`);
+    const v = `${n.version},${Date.now()}`;
+    this.client.set("privacyAck", v);
+    this.mem = this.client.get("privacyAck") === v ? "" : v;
     this.render();
     this.done();
   }

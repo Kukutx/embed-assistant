@@ -164,6 +164,7 @@ class App {
       this.chat.human.look(false);
       this.chat.human.unfollow();
       window.removeEventListener("popstate", this.onPopState);
+      window.removeEventListener("storage", this.onStorage);
       document.removeEventListener("visibilitychange", this.onVisibility);
       this.panel?.remove();
     },
@@ -201,7 +202,6 @@ class App {
       askAck: (details) => {
         if (!this.built) return;
         this.ack.require(details);
-        this.ack.focus();
         this.announce(this.env.t.privacyAckRequired);
       },
       unread: () => this.addUnread(),
@@ -396,6 +396,8 @@ class App {
 
   /** A hidden page does not look at the chat (see Human.look). */
   private readonly onVisibility = () => this.opened && this.chat.human.look(!document.hidden);
+  /** The privacy notice acknowledged (or the record dropped) in another tab: the block follows. */
+  private readonly onStorage = (e: StorageEvent) => e.key === this.client.key("privacyAck") && this.ack.render();
 
   private readonly onPopState = () => {
     if (!this.historyMark || (history.state as Record<string, unknown> | null)?.[HISTORY_KEY] === this.historyMark) return;
@@ -602,6 +604,7 @@ class App {
     ctx.root.addEventListener("pointerdown", () => (this.pointerInput = true), true);
     ctx.root.addEventListener("keydown", () => (this.pointerInput = false), true);
     window.addEventListener("popstate", this.onPopState);
+    window.addEventListener("storage", this.onStorage);
     document.addEventListener("visibilitychange", this.onVisibility);
     closeBtn.addEventListener("click", () => this.close());
     this.newBtn.addEventListener("click", () => {
@@ -908,7 +911,7 @@ class App {
     try {
       await this.chat.human.request();
     } catch (err) {
-      this.showBanner(err instanceof ApiError && err.code === "rate_limited" ? errorText(this.env.t, err) : this.env.t.handoffFailed);
+      if (!this.chat.ackRefused(err)) this.showBanner(err instanceof ApiError && err.code === "rate_limited" ? errorText(this.env.t, err) : this.env.t.handoffFailed);
     } finally {
       this.syncHandoff();
     }

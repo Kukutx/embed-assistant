@@ -39,6 +39,7 @@ import {
   toConversation,
   toMessage,
   touchConversation,
+  type ConversationRow,
   type MessageRow,
   type Owner,
   type RunRow,
@@ -211,6 +212,17 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
     const conv = await getOwnedConversation(sql, owner(c), id);
     if (!conv) throw notFound("conversation");
     return conv;
+  }
+
+  /**
+   * When the widget asks visitors to acknowledge its privacy notice, nothing they write is stored before the
+   * conversation holds it: a question, a request for a person and its reason, a message to that person.
+   * 428 `privacy_ack_required` with what to show (not a consent; see lib/privacyAck.ts).
+   */
+  function requireAck(c: Context<AppEnv>, conv: ConversationRow) {
+    const widget = c.get("widget");
+    const ack = privacyAckOf(widget);
+    if (ack && !ackGiven(conv, ack)) throw privacyAckRequired(ackNotice(ack, c.get("session").locale, widget.default_locale));
   }
 
   /** A run is visible to whoever owns its conversation. */
@@ -462,9 +474,7 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
       if (conv.mode === "human") {
         throw conflictBecause("a person is handling this conversation; send messages with POST /v1/conversations/{id}/messages", "human_mode", { mode: "human" });
       }
-      // The privacy notice is acknowledged before any question (not a consent; see lib/privacyAck.ts).
-      const ack = privacyAckOf(widget);
-      if (ack && !ackGiven(conv, ack)) throw privacyAckRequired(ackNotice(ack, sess.locale, widget.default_locale));
+      requireAck(c, conv);
       if (!s.executor.accepting) throw refusedRun("draining");
 
       await s.limiter.hit(`run:sub:${sess.widgetId}:${sess.subjectId}`, s.cfg.RATE_LIMIT_RUNS_PER_MINUTE, 60);
@@ -564,7 +574,9 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
       tag: "Chat",
       summary: "Acknowledge the privacy notice",
       description:
-        "Records that the visitor read the widget's privacy notice (not a consent), with the time, on the conversation. " +
+        "Records that the visitor read the widget's privacy notice (not a consent) on the conversation, with the server's time of this call: " +
+        "a client that keeps an acknowledgement given earlier sends it before the first question of each conversation, so the time is when the " +
+        "conversation started with it. A time sent by the client is never used. " +
         "`version` is the one shown (public config `privacyAck.version`, or the 428 `privacy_ack_required`); an older version " +
         "gets 428 again with the current text. A widget that asks for nothing answers `required: false` and records nothing. " +
         "Acknowledging the same version again keeps the first time, unless the widget asks again after some days and they have passed.",
@@ -841,7 +853,8 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
         "Marks the conversation for human follow-up and notifies the team through the `handoff.requested` webhook " +
         "(transcript and summary included). Returns the message to show the visitor. Asking again while the request is open keeps its time " +
         "(the place in the queue) and reason, and notifies the team again at most every 10 minutes. After a hand-back it keeps the " +
-        "hand-back time and the first reason and notifies the team; after a resolve it is a new request.",
+        "hand-back time and the first reason and notifies the team; after a resolve it is a new request. " +
+        "Like a question, it needs the privacy acknowledgement when the widget asks for one (428 `privacy_ack_required`).",
       auth: "session",
       body: HandoffRequest,
       response: { status: 200, schema: HandoffResult },
@@ -852,6 +865,7 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
       const conv = await ownedConversationOr404(c, param(c, "id"));
       const assistant = await getAssistant(sql, widget.tenant_id, conv.assistant_id);
       if (!assistant?.handoff.enabled) throw badRequest("human handoff is not enabled for this assistant");
+      requireAck(c, conv);
       await s.limiter.hit(`handoff:sub:${sess.widgetId}:${sess.subjectId}`, 10, 3600);
       const result = await requestHandoff(
         { sql, models: s.models, log: s.log },
@@ -877,7 +891,8 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
       summary: "Send a message to the person handling the conversation",
       description:
         "Only in `human` mode (after someone on the team joined). Stores the message without generating an AI answer; " +
-        "replies arrive on GET /v1/conversations/{id}/events. In `assistant` mode use POST /runs (this returns 409).",
+        "replies arrive on GET /v1/conversations/{id}/events. In `assistant` mode use POST /runs (this returns 409). " +
+        "Like a question, it needs the privacy acknowledgement when the widget asks for one (428 `privacy_ack_required`, in either mode).",
       auth: "session",
       body: PostMessageRequest,
       response: { status: 201, schema: Message },
@@ -885,6 +900,7 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
     async (c, { body }) => {
       const sess = c.get("session");
       const conv = await ownedConversationOr404(c, param(c, "id"));
+      requireAck(c, conv);
       if (conv.mode !== "human") throw conflictBecause("nobody from the team has joined; ask with POST /v1/conversations/{id}/runs", "assistant_mode", { mode: "assistant" });
       await s.limiter.hit(`msg:sub:${sess.widgetId}:${sess.subjectId}`, 30, 60);
       const assistant = await getAssistant(sql, conv.tenant_id, conv.assistant_id);

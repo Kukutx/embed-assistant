@@ -5,7 +5,7 @@
  * except the built-in defaults and the templates' texts, which each visitor gets in their language,
  * and the handoff message the admin wrote in the visitor's language (see handoffMessage).
  */
-import { DEFAULT_HANDOFF_MESSAGE, DEFAULT_REFUSAL_MESSAGE, DEFAULT_SUPPORT_MESSAGE, type HandoffConfig } from "@embed-assistant/protocol";
+import { DEFAULT_HANDOFF_MESSAGE, DEFAULT_REFUSAL_MESSAGE, DEFAULT_SUPPORT_MESSAGE, type HandoffConfig, textInLanguage } from "@embed-assistant/protocol";
 import { templateTexts } from "../templates/assistants.js";
 
 export const LANGUAGES = ["en", "it", "zh", "es", "fr", "de"] as const;
@@ -880,9 +880,7 @@ export function visitorLanguage(newestFirst: string[], ...locales: (string | nul
  * main message as before (a built-in or template text in their language, any other as written).
  */
 export function handoffMessage(handoff: Pick<HandoffConfig, "message" | "messages">, visitor: VisitorLanguage): string {
-  // Own keys only: a stored object has no others, but a locale is the visitor's to choose.
-  const own = visitor.found && handoff.messages && Object.hasOwn(handoff.messages, visitor.found) ? handoff.messages[visitor.found]?.trim() : "";
-  return own || localizedDefault(handoff.message, visitor.language, "handoff");
+  return textInLanguage(handoff.messages, visitor.found) || localizedDefault(handoff.message, visitor.language, "handoff");
 }
 
 /**

@@ -64,11 +64,20 @@ export const LanguageCode = z.string().regex(/^[a-z]{2,3}$/, "a language code su
 /** At most this many languages in a text's versions per language. */
 export const MAX_TEXT_LANGUAGES = 30;
 
-/** Versions of a text an admin writes, by language code; a visitor whose language has one reads it. */
-export const TextByLanguage = (max: number) =>
+/**
+ * Versions of a text an admin writes, by language code; a visitor whose language has one reads it (textInLanguage).
+ * `text`: the longest a version may be, or its own rule.
+ */
+export const TextByLanguage = (text: number | z.ZodType<string>) =>
   z
-    .record(LanguageCode, z.string().trim().min(1).max(max))
+    .record(LanguageCode, typeof text === "number" ? z.string().trim().min(1).max(text) : text)
     .refine((m) => Object.keys(m).length <= MAX_TEXT_LANGUAGES, `at most ${MAX_TEXT_LANGUAGES} languages`);
+
+/** The version of `texts` (see TextByLanguage) for a locale's language (`pt-BR` and `pt` read `pt`), or null. Own keys only. */
+export function textInLanguage(texts: Readonly<Record<string, string>> | null | undefined, locale: string | null | undefined): string | null {
+  const code = locale?.trim().toLowerCase().split(/[-_]/)[0];
+  return (code && texts && Object.hasOwn(texts, code) && texts[code]?.trim()) || null;
+}
 
 export const HandoffConfig = z.object({
   enabled: z.boolean(),
@@ -338,13 +347,15 @@ export const WidgetStorage = z.enum(["local", "session"]);
 /** Who may use the assistant: every visitor, or only users the site signed in (identity token). */
 export const WidgetAccess = z.enum(["everyone", "signed-in"]);
 
+/** Refused web addresses (another scheme, no host name), with a stable reason for clients. */
+const WEB_URL_HINT = because("an http:// or https:// URL with a host name", "web_url");
+
 /** An http(s) link a visitor can open. */
 const WebUrl = z
   .string()
   .trim()
   .max(2048)
-  .regex(/^https?:\/\/\S+$/, "an http:// or https:// URL")
-  .refine(isWebUrl, "an http:// or https:// URL with a host name");
+  .refine((v) => /^https?:\/\/\S+$/.test(v) && isWebUrl(v), WEB_URL_HINT);
 
 /** The WHATWG URL parser, global in every runtime this package targets (browsers, Node); typed here since the package uses neither lib. */
 const WhatwgUrl = (globalThis as unknown as { URL: new (input: string) => { protocol: string; hostname: string; origin: string } }).URL;
@@ -357,14 +368,12 @@ function isWebUrl(value: string): boolean {
     return false;
   }
 }
-/** A language tag such as `it`, `en` or `pt-BR`. */
-const LanguageTag = z.string().regex(/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/, "a language tag such as it, en or pt-BR");
-
 /**
  * Links in a privacy acknowledgement text: `[words]` links the widget's privacy notice, `[words](https://…)`
  * another page (terms of use, a second notice). A text without brackets is a link to the notice as a whole.
+ * An address may hold parentheses in pairs (`https://example.com/privacy_(it)`), as in Markdown.
  */
-const ACK_LINK = /\[([^[\]\n]+)\](?:\((https?:\/\/[^\s()]+)\))?/g;
+const ACK_LINK = /\[([^[\]\n]+)\](?:\((https?:\/\/(?:[^\s()]|\([^\s()]*\))+)\))?/gi;
 
 /** A piece of an acknowledgement text: plain text, or a link (`url` null = the widget's privacy notice). */
 export interface AckPart {
@@ -386,13 +395,20 @@ export function ackParts(text: string): AckPart[] {
   return parts.some((p) => p.link) ? parts : [{ text, link: true, url: null }];
 }
 
+/**
+ * Every link of the text opens a web page: an address is http(s) with a host name, and `[words]` is never
+ * followed by `(` that is not one (`[words](javascript:…)`, `[words](mailto:…)`, an address with a space).
+ */
+const ackLinksOk = (t: string) =>
+  ackParts(t).every((p, i, all) => (p.url ? isWebUrl(p.url) : !(p.link && all[i + 1]?.text.startsWith("("))));
+
 const AckText = z
   .string()
   .trim()
   .min(1)
   .max(500)
   .refine(isStorableText, STORABLE_TEXT_HINT)
-  .refine((t) => ackParts(t).every((p) => !p.url || isWebUrl(p.url)), "links must be http:// or https:// addresses");
+  .refine(ackLinksOk, because("links must be http:// or https:// addresses", "web_url"));
 
 /**
  * Acknowledgement of the privacy notice before the first question (1.0.43). Not a consent: the visitor
@@ -401,13 +417,11 @@ const AckText = z
 export const PrivacyAckSettings = z.object({
   enabled: z.boolean().default(false),
   /**
-   * The text per language (`it`, `en`, `pt-BR`…), with its links (see ackParts). A language without a text
-   * gets the built-in one (PRIVACY_ACK_TEXTS), else the text of the widget's default language.
+   * The text per language code (`it`, `en`, `pt`…: the language alone, lowercase, as every text per language), with
+   * its links (see ackParts). A language without a text gets the built-in one (PRIVACY_ACK_TEXTS), else the text of
+   * the widget's default language.
    */
-  texts: z
-    .record(LanguageTag, AckText)
-    .default({})
-    .refine((t) => Object.keys(t).length <= 40, "at most 40 languages"),
+  texts: TextByLanguage(AckText).default({}),
   /** Ask again after this many days; null = only when the notice address or a text changes. */
   reaskDays: z.number().int().min(1).max(3650).nullable().default(null),
 });
@@ -570,10 +584,16 @@ const ThemeInput = z.object({
   /** Links on the start screen (help center, status page, contact form…), up to 6. */
   links: z.array(QuickLink).max(6).default([]),
   ...ThemeExtras,
-}).refine((t) => !t.privacyAck?.enabled || !!t.privacyUrl, {
-  message: "the acknowledgement needs the address of the privacy notice (privacyUrl)",
-  path: ["privacyAck", "enabled"],
-});
+})
+  .refine((t) => !t.privacyAck?.enabled || !!t.privacyUrl, {
+    message: "the acknowledgement needs the address of the privacy notice (privacyUrl)",
+    path: ["privacyAck", "enabled"],
+  })
+  // The acknowledgement's Markdown links the notice (a 428's `markdown`): its address must read back whole.
+  .refine((t) => !t.privacyAck?.enabled || !t.privacyUrl || ackParts(`[x](${t.privacyUrl})`)[0]!.url === t.privacyUrl, {
+    ...because("parentheses in the address of the privacy notice must come in pairs", "url_parentheses"),
+    path: ["privacyUrl"],
+  });
 const FeaturesInput = z.object({
   feedback: z.boolean().default(true),
   sources: z.boolean().default(true),

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as protocol from "@embed-assistant/protocol";
 import "../src/app.js";
 import { stringsFor } from "../src/i18n.js";
-import { ackParts } from "../src/privacy-ack.js";
+import { ackParts, textFor } from "../src/privacy-ack.js";
 
 type Json = Record<string, unknown>;
 const NOTICE = "https://www.example.org/privacy";
@@ -30,8 +30,11 @@ function sse(text: string): Response {
   return { ok: true, status: 200, headers: new Headers(), body: stream } as unknown as Response;
 }
 
-/** The server: `ack` as in the public config (null = off); `version`: what it holds as current (a newer one than the config's, after a change). */
-function server(ack: Json | null, version = (ack?.version as string) ?? "") {
+/**
+ * The server: `ack` as in the public config (null = off); `version`: what it holds as current (a newer one than the
+ * config's, after a change); `handoff`: the assistant offers a person.
+ */
+function server(ack: Json | null, version = (ack?.version as string) ?? "", o: { handoff?: boolean } = {}) {
   const state = { acked: null as string | null, sent: [] as { method: string; path: string; body: unknown }[] };
   const notice = (v: string) => ({
     version: v,
@@ -56,6 +59,7 @@ function server(ack: Json | null, version = (ack?.version as string) ?? "") {
           defaultLocale: "it",
           features: { feedback: true, sources: true, history: true },
           privacyAck: ack,
+          ...(o.handoff ? { handoff: { enabled: true, url: null, label: null } } : {}),
           protocolVersion: "1",
         });
       if (path === "/v1/sessions") return json({ token: "tok", expiresAt: new Date(Date.now() + 3600_000).toISOString(), subject: { id: "s", kind: "anonymous", name: null } });
@@ -75,6 +79,12 @@ function server(ack: Json | null, version = (ack?.version as string) ?? "") {
         });
       }
       if (path === "/v1/runs/run_1/events") return sse("L'anagrafe è aperta dal lunedì al venerdì.");
+      // A request for a person: refused like a question while the conversation holds no acknowledgement.
+      if (path === "/v1/conversations/conv_1/handoff") {
+        if (ack && state.acked !== version) return json({ error: { code: "privacy_ack_required", message: "ack", details: notice(version) } }, 428);
+        return json({ message: "Un operatore risponderà qui.", url: null, requestedAt: OLD });
+      }
+      if (path === "/v1/conversations/conv_1/events") return { ok: true, status: 200, headers: new Headers(), body: new ReadableStream() } as unknown as Response;
       return json({ error: { code: "not_found", message: "no" } }, 404);
     }),
   );
@@ -142,6 +152,9 @@ describe("acknowledgement of the privacy notice", () => {
     expect(shown(w)).toBe(true);
     const block = w.$(".ea-ack")!;
     expect(block.getAttribute("role")).toBe("group");
+    // Named by its title only (not the whole text with the hidden "(opens in a new tab)").
+    expect(block.getAttribute("aria-label")).toBe(IT.privacy);
+    expect(block.hasAttribute("aria-labelledby")).toBe(false);
     expect(block.textContent).toContain("Ho letto l'informativa privacy");
     const a = block.querySelector("a")!;
     expect(a.href).toBe(NOTICE);
@@ -149,7 +162,8 @@ describe("acknowledgement of the privacy notice", () => {
     const button = w.$<HTMLButtonElement>(".ea-ack-btn")!;
     expect(button.tagName).toBe("BUTTON");
     expect(button.textContent).toBe(IT.privacyAckButton);
-    expect(button.getAttribute("aria-describedby")).toBe("ea-ack-text");
+    // The button says what it does; it does not repeat the text as its description.
+    expect(button.hasAttribute("aria-describedby")).toBe(false);
     // The AI notice stays visible outside the block.
     expect(w.$(".ea-disclaimer")!.closest(".ea-ack")).toBeNull();
 
@@ -251,6 +265,102 @@ describe("acknowledgement of the privacy notice", () => {
     expect([...w.root.querySelectorAll<HTMLAnchorElement>(".ea-ack a")].map((a) => a.href)).toEqual([NOTICE, "https://www.example.org/terms"]);
     expect(w.$(".ea-ack-btn")!.textContent).toBe("I have read");
   });
+
+  it("picks the text by the language of the page's locale, as every text per language (pt-BR reads pt)", async () => {
+    server({ ...ACK, texts: { pt: "Li o [aviso de privacidade] da Prefeitura." } });
+    const w = mount("pt-BR");
+    w.handle.open();
+    await until(() => w.$(".ea-ack") && shown(w));
+    expect(w.$(".ea-ack-text")!.textContent).toContain("Li o aviso de privacidade");
+    expect(w.$(".ea-ack-text")!.textContent).toContain("da Prefeitura.");
+  });
+
+  it("asks for a person only once the notice is acknowledged, and sends the acknowledgement first", async () => {
+    const s = server(ACK, "v1", { handoff: true });
+    const w = mount();
+    w.handle.open();
+    await until(() => w.$(".ea-suggestion"));
+    const person = w.$<HTMLButtonElement>(`button[aria-label="${IT.talkToHuman}"]`)!;
+    expect(person.hidden).toBe(false);
+    person.click();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(s.sent.filter((r) => r.path.endsWith("/handoff") || r.path === "/v1/conversations")).toEqual([]);
+    expect(shown(w)).toBe(true);
+    expect(w.root.activeElement).toBe(w.$(".ea-ack-btn"));
+    expect(w.$(".ea-banner")).toBeNull();
+
+    w.$<HTMLButtonElement>(".ea-ack-btn")!.click();
+    person.click();
+    await until(() => w.$(".ea-handoff"));
+    const order = s.sent.map((r) => r.path).filter((p) => /privacy-ack|handoff/.test(p));
+    expect(order).toEqual(["/v1/conversations/conv_1/privacy-ack", "/v1/conversations/conv_1/handoff"]);
+  });
+
+  it("a request for a person refused for a newer notice: that notice shows, not an error", async () => {
+    window.localStorage.setItem("embed-assistant:wgt_1:privacyAck", `v1,${Date.now()}`);
+    const s = server(ACK, "v2", { handoff: true });
+    const w = mount();
+    w.handle.open();
+    await until(() => w.$(".ea-suggestion"));
+    w.$<HTMLButtonElement>(`button[aria-label="${IT.talkToHuman}"]`)!.click();
+    await until(() => shown(w));
+    expect(w.$(".ea-ack a")!.getAttribute("href")).toBe(`${NOTICE}/v2`);
+    expect(w.$(".ea-banner")).toBeNull();
+    expect(w.$(".ea-handoff")).toBeNull();
+    // The acknowledgement kept here was refused for the newer one: nobody was asked.
+    expect(s.sent.filter((r) => r.path.endsWith("/privacy-ack")).map((r) => r.body)).toEqual([{ version: "v1" }]);
+    expect(s.sent.filter((r) => r.path.endsWith("/handoff"))).toEqual([]);
+  });
+
+  it("goes away when another tab acknowledges, and the input box takes the focus", async () => {
+    server(ACK);
+    const w = mount();
+    w.handle.open();
+    await until(() => w.$(".ea-suggestion"));
+    const button = w.$<HTMLButtonElement>(".ea-ack-btn")!;
+    button.focus();
+    // Another tab of the same site: the browser tells this one with a storage event.
+    window.localStorage.setItem("embed-assistant:wgt_1:privacyAck", `v1,${Date.now()}`);
+    window.dispatchEvent(new StorageEvent("storage", { key: "embed-assistant:wgt_1:other", newValue: "x" }));
+    expect(shown(w)).toBe(true);
+    window.dispatchEvent(new StorageEvent("storage", { key: "embed-assistant:wgt_1:privacyAck", newValue: `v1,${Date.now()}` }));
+    expect(shown(w)).toBe(false);
+    expect(w.root.activeElement).toBe(w.$(".ea-input"));
+  });
+
+  it("acknowledged in another tab without a storage event: the next question goes, and the block goes with it", async () => {
+    const s = server(ACK);
+    const w = mount();
+    w.handle.open();
+    await until(() => w.$(".ea-suggestion"));
+    expect(shown(w)).toBe(true);
+    window.localStorage.setItem("embed-assistant:wgt_1:privacyAck", `v1,${Date.now()}`);
+    w.$<HTMLButtonElement>(".ea-suggestion")!.click();
+    await until(() => w.$(".ea-msg-assistant .ea-actions"));
+    expect(runs(s)).toHaveLength(1);
+    expect(shown(w)).toBe(false);
+  });
+
+  it("a notice address with parentheses, from the server's refusal: one link, no address in the text", async () => {
+    const odd = "https://www.example.org/privacy_(it)";
+    server(null);
+    const fetch0 = globalThis.fetch as unknown as (u: string, i?: RequestInit) => Promise<Response>;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (new URL(url).pathname.endsWith("/runs")) {
+        const details = { version: "v9", text: "Ho letto l'informativa privacy", markdown: `Ho letto l'[informativa privacy](${odd})`, links: [{ label: "informativa privacy", url: odd }], url: odd, reaskDays: null };
+        return json({ error: { code: "privacy_ack_required", message: "ack", details } }, 428);
+      }
+      return fetch0(url, init);
+    });
+    const w = mount();
+    w.handle.open();
+    await until(() => w.$(".ea-suggestion"));
+    w.$<HTMLButtonElement>(".ea-suggestion")!.click();
+    await until(() => shown(w));
+    const links = [...w.root.querySelectorAll<HTMLAnchorElement>(".ea-ack a")];
+    expect(links.map((a) => a.getAttribute("href"))).toEqual([odd]);
+    expect(w.$(".ea-ack-text")!.textContent).not.toContain("(https");
+  });
 });
 
 describe("acknowledgement texts", () => {
@@ -258,8 +368,27 @@ describe("acknowledgement texts", () => {
     for (const lang of ["en", "zh", "it", "es", "fr", "de", "ja", "pt"]) {
       expect(stringsFor(lang).t.privacyAckText, lang).toBe(protocol.PRIVACY_ACK_TEXTS[lang]);
     }
-    for (const text of ["a [b] c [d](https://x.example/y) e", "no link", "[x](javascript:1)", "[", "[](https://x.example)"]) {
+    for (const text of [
+      "a [b] c [d](https://x.example/y) e",
+      "no link",
+      "[x](javascript:1)",
+      "[",
+      "[](https://x.example)",
+      "Ho letto l'[informativa](https://x.example/privacy_(it)) e [altro](HTTPS://x.example/a_(b)_(c)).",
+      "[x](https://x.example/a)b)",
+      "[x](https://x.example/a(b)",
+    ]) {
       expect(ackParts(text)).toEqual(protocol.ackParts(text));
     }
+  });
+
+  it("are chosen for a locale as the protocol's textInLanguage chooses them", () => {
+    // A region tag is not a key (the API refuses it): pt-BR reads pt.
+    const texts = { it: "Ho letto", pt: "Li", "pt-BR": "Li (BR)", fil: "Nabasa", zh: "  ", en: "Read" };
+    for (const locale of ["it", "it-IT", "IT", " it ", "pt-BR", "pt_PT", "fil-PH", "zh-CN", "en-GB", "de", "", null, undefined, "constructor", "__proto__", "toString"]) {
+      expect(textFor(texts, locale), String(locale)).toBe(protocol.textInLanguage(texts, locale));
+    }
+    expect(textFor(texts, "pt-BR")).toBe("Li");
+    expect(textFor(texts, "zh")).toBeNull();
   });
 });

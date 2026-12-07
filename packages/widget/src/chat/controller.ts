@@ -45,7 +45,7 @@ export interface ChatView {
   cleared(focus: boolean): void;
   /** The assistant is for signed-in users only and the page identifies nobody: the sign-in screen. */
   signIn(): void;
-  /** The privacy notice must be acknowledged before the first question (the block above the input box). */
+  /** The privacy notice must be acknowledged before the visitor writes anything (the block above the input box, drawn now). */
   ackNeeded(): boolean;
   /** The visitor acknowledged this version of the notice in this browser, recently enough. */
   ackGiven(version: string): boolean;
@@ -401,12 +401,35 @@ export class ChatController {
   /** Conversations told of the visitor's acknowledgement of the privacy notice by this page, with its version. */
   private readonly acked = new Map<string, string>();
 
-  /** The acknowledgement the visitor gave, sent once per conversation before its first question from this page. */
-  private async sendAck(conversationId: string) {
-    const version = this.d.view.ackVersion();
-    if (!version || this.acked.get(conversationId) === version) return;
-    await this.d.client.privacyAck(conversationId, version);
-    this.acked.set(conversationId, version);
+  /**
+   * Sends what the visitor wrote (a question, a request for a person, a message to them) to a conversation that holds
+   * their acknowledgement of the privacy notice: the one given in this browser goes first, once per conversation from
+   * this page, and again when the server asks for one this browser gave (a config read before a change).
+   */
+  async withAck<T>(conv: string, send: () => Promise<T>): Promise<T> {
+    const { client, view } = this.d;
+    const tell = async (v: string | null) => {
+      if (!v || this.acked.get(conv) === v) return;
+      await client.privacyAck(conv, v);
+      this.acked.set(conv, v);
+    };
+    await tell(view.ackVersion());
+    try {
+      return await send();
+    } catch (err) {
+      const v = privacyAckVersion(err);
+      if (!v || !view.ackGiven(v)) throw err;
+      this.acked.delete(conv);
+      await tell(v);
+      return send();
+    }
+  }
+
+  /** The server refused because the privacy notice is not acknowledged: its notice is shown. */
+  ackRefused(err: unknown): boolean {
+    const refused = privacyAckVersion(err) !== null;
+    if (refused) this.d.view.askAck((err as ApiError).details);
+    return refused;
   }
 
   /** Asks a question (or, while a person handles the conversation, sends them a message). */
@@ -437,14 +460,14 @@ export class ChatController {
     this.loadSeq++;
     if (!view.inChat()) view.showChat();
     const content = text.slice(0, QUESTION_MAX_CHARS);
-    if (this.human.mode === "human" && this.conversationId) return this.human.sendToPerson(content);
     if (view.ackNeeded()) {
-      // Nothing is asked before the visitor acknowledges the privacy notice: the question waits in the box.
+      // Nothing is sent before the visitor acknowledges the privacy notice, to the assistant or to a person: it waits in the box.
       if (files.length) view.filesBack(files, content, false);
       else if (!isRetry) view.restore(content);
       view.askAck();
       return;
     }
+    if (this.human.mode === "human" && this.conversationId) return this.human.sendToPerson(content);
     const user = localMessage(
       "user",
       content,
@@ -500,19 +523,10 @@ export class ChatController {
        */
       const ask = async (conv: string, attachmentIds: string[]) => {
         const until = Date.now() + PREVIOUS_RUN_WAIT_MS;
-        let acked = false;
         for (let previous = waitingFor; ; previous = null) {
           try {
             return await client.createRun(conv, content, this.pageContext(), key, this.toolDefs(), attachmentIds);
           } catch (err) {
-            // A conversation without the acknowledgement the visitor gave in this browser: it is sent, and the question asked again.
-            const version = privacyAckVersion(err);
-            if (version !== null && !acked && view.ackGiven(version)) {
-              acked = true;
-              await client.privacyAck(conv, version);
-              if (left() || abort.signal.aborted) return null;
-              continue;
-            }
             if (!(err instanceof ApiError && err.status === 409 && (err.details as { mode?: string } | null)?.mode !== "human") || Date.now() > until) throw err;
             await this.answerWritten(conv, previous, vm, abort.signal, until);
             if (left() || abort.signal.aborted) return null;
@@ -521,11 +535,11 @@ export class ChatController {
           }
         }
       };
+      /** Asks in `conv`, with the visitor's acknowledgement of the privacy notice (nothing, once left or stopped). */
+      const asked = (conv: string) => this.withAck(conv, async () => (left() || abort.signal.aborted ? null : ask(conv, await upload(conv))));
       let created;
       try {
-        await this.sendAck(conversationId);
-        if (left()) return;
-        created = await ask(conversationId, await upload(conversationId));
+        created = await asked(conversationId);
       } catch (err) {
         if (left() || err instanceof UploadFailed) throw err;
         if (err instanceof ApiError && err.status === 409 && (err.details as { mode?: string } | null)?.mode === "human") {
@@ -545,9 +559,7 @@ export class ChatController {
         conversationId = (await client.createConversation()).id;
         if (left()) return;
         this.setConversation(conversationId);
-        await this.sendAck(conversationId);
-        if (left()) return;
-        created = await ask(conversationId, await upload(conversationId));
+        created = await asked(conversationId);
       }
       if (!created) {
         // Stopped while waiting for the answer before it.
@@ -585,13 +597,12 @@ export class ChatController {
     } catch (err) {
       if (left()) return; // nothing to report for a question left behind
       if (vm.status === "complete") return; // the answer arrived: a later error only costs the follow-up questions
-      if (privacyAckVersion(err) !== null) {
+      if (this.ackRefused(err)) {
         // Nothing was asked: the notice (new, or never acknowledged here) is shown, the question waits in the box.
         this.remove(user);
         this.remove(vm);
         if (files.length) view.filesBack(files, content, false);
         else view.restore(content);
-        view.askAck((err as ApiError).details);
         return;
       }
       if (needsSignIn(err)) {

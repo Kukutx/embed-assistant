@@ -1525,9 +1525,11 @@
 "Text": "文本",
 "Remove language": "删除语言",
 "Only when it changes": "仅在变更时",
-"One text per language (it, en, pt-BR…). Words in [square brackets] link to the privacy notice; [words](https://…) link another page, such as the terms of use. A language without a text gets the built-in one (\"I have read the privacy notice\") in the visitor's language. To add a line, for example for minors, paste the whole text approved by your data protection officer.": "每种语言一段文本（it、en、pt-BR…）。[方括号]中的文字链接到隐私声明；[文字](https://…) 链接到其他页面，例如使用条款。没有文本的语言使用内置文本（“我已阅读隐私声明”），以访客的语言显示。如需增加一句话（例如针对未成年人），请粘贴经数据保护官批准的完整文本。",
+"One text per language code (it, en, pt…, without the region). Words in [square brackets] link to the privacy notice; [words](https://…) link another page, such as the terms of use. A language without a text gets the built-in one (\"I have read the privacy notice\") in the visitor's language. To add a line, for example for minors, paste the whole text approved by your data protection officer.": "每个语言代码一段文本（it、en、pt…，不含地区）。[方括号]中的文字链接到隐私声明；[文字](https://…) 链接到其他页面，例如使用条款。没有文本的语言使用内置文本（“我已阅读隐私声明”），以访客的语言显示。如需增加一句话（例如针对未成年人），请粘贴经数据保护官批准的完整文本。",
 "Ask again after (days)": "多少天后再次询问",
 "Empty: only when the notice address or the text changes.": "留空：仅在隐私声明地址或文本变更时再次询问。",
 "Ask visitors to confirm they have read the privacy notice": "请访客确认已阅读隐私声明",
-"Before their first question, visitors see a short text with the link to the privacy notice and an \"I have read\" button. Asked once per visitor and widget, and again when the notice address or the text changes. It is an acknowledgement, not a consent. The AI notice stays visible under the input box. Needs the privacy notice address.": "访客提出第一个问题之前，会看到一段带有隐私声明链接的简短文字和“我已阅读”按钮。每位访客在每个小部件上询问一次；隐私声明地址或文本变更时会再次询问。这是阅读确认，不是同意。AI 提示始终显示在输入框下方。需要填写隐私声明地址。"
+"Before their first question, and before they ask for or write to a person, visitors see a short text with the link to the privacy notice and an \"I have read\" button. It is an acknowledgement, not a consent. Asked once per visitor and widget, and again from every visitor when the notice address or any text, in any language, changes. Each conversation records when it started with the acknowledgement; the moment a visitor first gives it in their browser is not stored on the server. The AI notice stays visible under the input box. Needs the privacy notice address.": "访客提出第一个问题之前，以及请求人工或给工作人员发消息之前，会看到一段带有隐私声明链接的简短文字和“我已阅读”按钮。这是阅读确认，不是同意。每位访客在每个小部件上确认一次；隐私声明地址或任何语言的任何文本变更后，所有访客都需要再次确认。每个对话记录它在已确认的情况下开始的时间；访客在浏览器中首次确认的时刻不保存在服务器上。AI 提示始终显示在输入框下方。需要填写隐私声明地址。",
+"{0}: only web addresses starting with https:// or http:// are accepted.": "{0}：只接受以 https:// 或 http:// 开头的网址。",
+"{0}: parentheses in the address must come in pairs.": "{0}：地址中的括号必须成对出现。"
 }

@@ -276,12 +276,11 @@ a.ea-signin-btn{padding:10px 22px;font-size:var(--ea-font-size);font-weight:600;
 .ea-memory-item:hover{background:var(--ea-surface-2)}
 .ea-memory .ea-empty{padding:4px 0 8px;text-align:start}
 .ea-disclaimer{margin:7px 4px 0;font-size:var(--ea-font-size-sm);line-height:1.4;color:var(--ea-faint);text-align:var(--ea-disclaimer-align)}
-.ea-disclaimer a{color:var(--ea-accent-link);text-decoration:underline;text-underline-offset:2px;white-space:nowrap}
-.ea-disclaimer a svg{display:inline-block;width:.9em;height:.9em;margin-inline-start:2px;vertical-align:-.1em}
+.ea-disclaimer a,.ea-ack-text a{color:var(--ea-accent-link);text-decoration:underline;text-underline-offset:2px}
+.ea-disclaimer a{white-space:nowrap}
+.ea-disclaimer a svg,.ea-ack-text a svg{display:inline-block;width:.9em;height:.9em;margin-inline-start:2px;vertical-align:-.1em}
 .ea-ack{display:flex;align-items:center;gap:10px 12px;flex-wrap:wrap;margin:0 0 8px;padding:10px 12px;border:1px solid var(--ea-border);border-radius:var(--ea-radius-sm);background:var(--ea-surface-2)}
 .ea-ack-text{flex:1 1 12em;margin:0;font-size:var(--ea-font-size-sm);line-height:1.45;overflow-wrap:anywhere}
-.ea-ack-text a{color:var(--ea-accent-link);text-decoration:underline;text-underline-offset:2px}
-.ea-ack-text a svg{display:inline-block;width:.9em;height:.9em;margin-inline-start:2px;vertical-align:-.1em}
 .ea-ack-btn{flex:none;min-height:36px;font-weight:600}
 /* tools, approvals, handoff, follow-ups */
 .ea-tools{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px}

@@ -3,12 +3,14 @@
  * refusal a text-only client reads, the acknowledgement recorded on the conversation, asking again.
  * Set TEST_DATABASE_URL (the schema is dropped and recreated). Skipped otherwise.
  */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ackParts, PRIVACY_ACK_TEXTS, WidgetInput } from "@embed-assistant/protocol";
 import { generateAdminKey } from "../src/auth/adminKey.js";
 import { loadConfig } from "../src/config.js";
 import { createSql, type Sql } from "../src/db/pool.js";
-import { migrate } from "../src/db/migrate.js";
+import { migrate, MIGRATIONS_DIR } from "../src/db/migrate.js";
 import { createTenant, insertAdminKey } from "../src/db/store.js";
 import { createApp } from "../src/http/app.js";
 import type { Services } from "../src/http/env.js";
@@ -34,11 +36,15 @@ describe("privacy acknowledgement texts", () => {
   });
 
   it("picks the widget's text in the visitor's language, then the built-in one, then the default language's", () => {
-    const ack = { texts: { it: "Ho letto l'[informativa]. Se ho meno di 14 anni, uso l'assistente con un genitore.", "pt-BR": "Li o [aviso]" } };
+    const ack = { texts: { it: "Ho letto l'[informativa]. Se ho meno di 14 anni, uso l'assistente con un genitore.", pt: "Li o [aviso]" } };
     expect(ackText(ack, "it-IT", "it")).toBe(ack.texts.it);
+    // By the locale's language, as every text per language: pt-BR and pt-PT read pt.
     expect(ackText(ack, "pt-br", "it")).toBe("Li o [aviso]");
-    expect(ackText(ack, "pt-PT", "it")).toBe(PRIVACY_ACK_TEXTS.pt);
+    expect(ackText(ack, "pt_PT", "it")).toBe("Li o [aviso]");
+    expect(ackText(ack, " PT ", "it")).toBe("Li o [aviso]");
     expect(ackText(ack, "zh-CN", "it")).toBe(PRIVACY_ACK_TEXTS.zh);
+    // Own keys only.
+    expect(ackText(ack, "constructor", "it")).toBe(ack.texts.it);
     // A language without a built-in text: the widget's own text in its default language.
     expect(ackText(ack, "sl", "it")).toBe(ack.texts.it);
     expect(ackText({ texts: {} }, "sl", null)).toBe(PRIVACY_ACK_TEXTS.en);
@@ -49,7 +55,7 @@ describe("privacy acknowledgement texts", () => {
     expect(WidgetInput.safeParse({ ...base, theme: { privacyAck: { enabled: true } } }).success).toBe(false);
     expect(WidgetInput.safeParse({ ...base, theme: { privacyUrl: NOTICE, privacyAck: { enabled: true } } }).success).toBe(true);
     expect(WidgetInput.safeParse({ ...base, theme: { privacyAck: { enabled: false, texts: { en: "x" } } } }).success).toBe(true);
-    expect(WidgetInput.safeParse({ ...base, theme: { privacyUrl: NOTICE, privacyAck: { enabled: true, texts: { en: "[x](javascript:alert(1))" } } } }).success).toBe(true);
+    expect(WidgetInput.safeParse({ ...base, theme: { privacyUrl: NOTICE, privacyAck: { enabled: true, texts: { en: "[x](javascript:alert(1))" } } } }).success).toBe(false);
     expect(WidgetInput.safeParse({ ...base, theme: { privacyUrl: NOTICE, privacyAck: { enabled: true, texts: { EN: "x" } } } }).success).toBe(false);
   });
 
@@ -233,6 +239,26 @@ describe.skipIf(!DB)("privacy acknowledgement over the public API (postgres)", (
     expect(Date.parse(again)).toBeGreaterThan(Date.parse(first) - 1000);
     expect(Date.parse(again)).toBeGreaterThan(Date.now() - 60_000);
     await json(ask(token, conv), 202);
+  });
+
+  it("migration 037: texts a pre-release kept by region tag are kept by their language", async () => {
+    const stored = { it: "Ho letto l'[informativa]", "pt-BR": "Li o [aviso] (Brasil)", "pt-PT": "Li o [aviso] (Portugal)", "de-AT": "Gelesen", "de-CH": "Gelesen (CH)", "en-GB": "Read", en: "I have read" };
+    const tagged = { ...theme, privacyUrl: NOTICE, privacyAck: { enabled: true, texts: stored, reaskDays: null } };
+    await sql`UPDATE widgets SET theme = ${sql.json(tagged)} WHERE id = ${widgetId}`;
+    const plain = { ...theme, privacyUrl: NOTICE, privacyAck: { enabled: true, texts: { it: "Ho letto" }, reaskDays: null } };
+    const other = (await json(req("POST", "/v1/admin/widgets", { admin: true, body: { assistantId: (await sql`SELECT assistant_id FROM widgets WHERE id = ${widgetId}`)[0]!.assistant_id, name: "Other", allowedOrigins: [SITE], theme: plain } }), 201)).widget;
+    const before = (await sql`SELECT theme FROM widgets WHERE id = ${other.id}`)[0]!.theme;
+
+    await sql.unsafe(readFileSync(join(MIGRATIONS_DIR, "037_privacy_ack_languages.sql"), "utf8"));
+    const after = await json(req("GET", `/v1/admin/widgets/${widgetId}`, { admin: true }), 200);
+    // The language's own key wins, else the first tag; the other settings stay.
+    expect(after.theme.privacyAck).toEqual({ enabled: true, reaskDays: null, texts: { it: stored.it, pt: stored["pt-BR"], de: stored["de-AT"], en: stored.en } });
+    expect(after.theme.privacyUrl).toBe(NOTICE);
+    // Saved again as it is, as the console does: accepted.
+    await setAck(after.theme.privacyAck);
+    // A widget without tags is not touched.
+    expect((await sql`SELECT theme FROM widgets WHERE id = ${other.id}`)[0]!.theme).toEqual(before);
+    await json(req("DELETE", `/v1/admin/widgets/${other.id}`, { admin: true }), 204);
   });
 
   it("refuses to switch it on without the notice address, and switching it off lets questions through", async () => {
