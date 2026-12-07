@@ -136,20 +136,21 @@ export interface QuoteRules {
  * the vector search found at least `minSimilarity` similar, whatever their words: a question in
  * another language than the knowledge shares none. A passage that does not fit gives its place (and
  * number) to the first of its copies on other pages that does: the same text under a title about
- * the question.
+ * the question. The same text of the same page is quoted once.
  */
 export function quotablePassages(passages: SourcePassage[], rules: QuoteRules): SourcePassage[] {
   if (rules.floor <= 0) return passages;
   const q = questionParts(rules.query);
   const fits = (p: SourcePassage) => quotable(matchOf(q, p, p.similarity ?? null), rules.floor, rules.minSimilarity ?? 0);
+  const key = (p: SourcePassage) => `${p.documentId} ${p.content}`;
+  const quoted = new Set<string>();
   const out: SourcePassage[] = [];
   for (const p of passages) {
-    if (fits(p)) {
-      out.push(p);
-      continue;
-    }
-    const copy = p.copies?.find(fits);
-    if (copy) out.push({ ...copy, index: p.index });
+    const pick = fits(p) ? p : p.copies?.find((c) => !quoted.has(key(c)) && fits(c));
+    if (!pick || quoted.has(key(pick))) continue;
+    quoted.add(key(pick));
+    // A copy is quoted under the number of the passage it stands in for (its own may be stale: later searches renumber).
+    out.push(pick === p ? p : { ...pick, index: p.index });
   }
   return out;
 }

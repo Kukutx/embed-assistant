@@ -90,9 +90,11 @@ export const STOP_WORDS: Readonly<Record<string, readonly string[]>> = {
 /**
  * Stop words of one language above that carry the topic in another ("bin" and "war" are German for
  * "am" and "was", English for a waste bin and a war; "fare" is Italian for "do", English for a ticket
- * price). They are left out only when the question also has another stop word of a language that
- * lists them, so it is probably in that language: "Where can I get a bin?" keeps "bin", "Ich bin
- * umgezogen" does not.
+ * price). They are kept only when more of the question's other stop words belong to languages that
+ * do not list them than to languages that do (words in lists of both kinds do not count), so it is
+ * probably in another language: "Where can I get a bin?" and "Can you tell me the bus fare?" keep
+ * them; "Ich bin umgezogen", "Cosa devo fare?" and, with no telling word, "fare passaporto online"
+ * do not.
  */
 export const TOPIC_HOMOGRAPHS: readonly string[] = ["bin", "hat", "war", "fare"];
 

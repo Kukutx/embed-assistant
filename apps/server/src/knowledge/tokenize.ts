@@ -18,8 +18,28 @@ export const stripAccents = (w: string): string => w.normalize("NFD").replace(/\
 const SEARCH_STOP = new Set([...SEARCH_STOP_WORDS, ...SEARCH_CJK_STOP]);
 /** Each language's stop words, also without accents. */
 const LANGUAGE_STOP = Object.values(STOP_WORDS).map((list) => new Set(list.flatMap((w) => [w, stripAccents(w)])));
-const TOPIC_STOP = new Set(LANGUAGE_STOP.flatMap((set) => [...set]));
 const HOMOGRAPHS = new Set(TOPIC_HOMOGRAPHS);
+/** The languages (indices of LANGUAGE_STOP) that list a word as a stop word. */
+const listedIn = (w: string): number[] => LANGUAGE_STOP.flatMap((set, i) => (set.has(w) || set.has(stripAccents(w)) ? [i] : []));
+
+/**
+ * Whether a homograph (stopwords.ts) is left out of a question, given the languages listing each of
+ * its other words: unless more of them are stop words only of languages that do not list it than
+ * only of languages that do. A word listed on both sides ("an", "was", "will" in English and German;
+ * "in", "me" in English and Italian) tells nothing, and with no telling word it is left out as any
+ * stop word ("fare passaporto online", "Bürgerbüro hat offen?").
+ */
+function homographLeftOut(word: string, others: number[][]): boolean {
+  const own = new Set(listedIn(word));
+  let theirs = 0;
+  let other = 0;
+  for (const langs of others) {
+    if (!langs.length) continue;
+    if (langs.every((l) => own.has(l))) theirs++;
+    else if (!langs.some((l) => own.has(l))) other++;
+  }
+  return other <= theirs;
+}
 /** Per CJK language: stop sequences, longest first, and single stop characters. */
 const CJK_CUT = Object.fromEntries(
   Object.entries(CJK_STOP).map(([lang, s]) => [lang, { sequences: s.sequences.map((x) => Array.from(x)).sort((a, b) => b.length - a.length), characters: new Set(s.characters) }]),
@@ -119,11 +139,10 @@ export function queryParts(question: string): QueryParts {
     if (p.cjk) cjk.push(...cjkSegments(p.text));
     else spaced.push(p.text);
   }
-  const listed = (set: Set<string>, w: string) => set.has(w) || set.has(stripAccents(w));
-  // The languages the question has a stop word of (homographs aside): only theirs leave a homograph out.
-  const spoken = LANGUAGE_STOP.filter((set) => spaced.some((w) => !HOMOGRAPHS.has(stripAccents(w)) && listed(set, w)));
+  const homograph = (w: string) => HOMOGRAPHS.has(stripAccents(w));
+  const others = spaced.filter((w) => !homograph(w)).map(listedIn);
   for (const w of spaced) {
-    const stop = HOMOGRAPHS.has(stripAccents(w)) ? spoken.some((set) => listed(set, w)) : listed(TOPIC_STOP, w);
+    const stop = homograph(w) ? homographLeftOut(w, others) : listedIn(w).length > 0;
     if (!stop && (w.length >= 2 || /\d/.test(w))) words.push(stem(w));
   }
   return { words, cjk };

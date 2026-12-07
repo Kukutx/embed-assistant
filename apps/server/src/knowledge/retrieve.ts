@@ -404,8 +404,14 @@ export async function retrieve(
   const count = (doc: string, delta: number) => perDoc.set(doc, (perDoc.get(doc) ?? 0) + delta);
   // A copy left out for a picked passage stays with it (a few, best first): answers that only quote
   // passages may quote it instead, when its page is about the question and the picked one's is not.
+  // With one passage only, so it cannot be quoted twice (the round below reads it again).
+  const held = new Set<string>();
   const leftOut = (kept: Copy, ...others: Candidate[]) => {
-    for (const o of others) if (kept.alike.length < COPIES_KEPT && o.id !== kept.c.id && !kept.alike.some((x) => x.id === o.id)) kept.alike.push(o);
+    for (const o of others) {
+      if (kept.alike.length >= COPIES_KEPT || o.id === kept.c.id || held.has(o.id)) continue;
+      kept.alike.push(o);
+      held.add(o.id);
+    }
   };
   // Candidates past the limit are still read: a fuller copy of a picked passage can replace it.
   const consider = (c: Candidate) => {
@@ -423,7 +429,10 @@ export async function retrieve(
     if (dups.length) {
       const next: Copy = { c, tokens, named: named.has(c.document_id), alike: [] };
       if (!preferred(next, dups.map((i) => picked[i]!))) return leftOut(picked[dups[0]!]!, c);
-      for (const i of dups) leftOut(next, picked[i]!.c, ...picked[i]!.alike);
+      // The passages it replaces, and their copies, are its copies now.
+      const replaced = dups.flatMap((i) => [picked[i]!.c, ...picked[i]!.alike]);
+      for (const x of replaced) held.delete(x.id);
+      leftOut(next, ...replaced);
       for (const i of dups) count(picked[i]!.c.document_id, -1);
       for (const i of dups.slice(1).reverse()) picked.splice(i, 1);
       picked[dups[0]!] = next;

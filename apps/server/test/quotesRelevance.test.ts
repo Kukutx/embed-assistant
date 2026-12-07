@@ -22,6 +22,8 @@ import { queryParts, queryTokens } from "../src/knowledge/tokenize.js";
 import { createLogger } from "../src/lib/log.js";
 import { ExtractiveChat } from "../src/models/extractive.js";
 import { ModelRegistry } from "../src/models/registry.js";
+import type { Reranker } from "../src/models/rerank.js";
+import { knowledgeSearch } from "../src/runs/answer.js";
 import type { ChatChunk, ChatModel, ChatRequest, EmbeddingModel, SourcePassage } from "../src/models/types.js";
 import { createServices } from "../src/services.js";
 
@@ -75,6 +77,23 @@ const RENEWAL = "Per rinnovare la carta d'identità prenota un appuntamento allo
 const COPIES = [
   { title: "Rinnovo della carta d'identità", content: RENEWAL },
   { title: "Servizi al cittadino", content: `${RENEWAL} Lo sportello è aperto dal lunedì al venerdì dalle 9 alle 12.` },
+];
+
+/**
+ * The renewal text on four pages, in the order a reranker puts them: news that shares its words, an
+ * office page with it and more, the page about it, and a home page with it and the news. The home page
+ * replaces the news (it carries the news' text and more), freeing a slot; the round that fills it reads
+ * the renewal page again.
+ */
+const NEWS = "Dal 2 dicembre l'anagrafe rilascia la carta d'identità elettronica anche il sabato mattina, dalle 9 alle 12, su appuntamento online.";
+const DOUBLES = [
+  { title: "Notizie: anagrafe aperta il sabato", content: NEWS },
+  {
+    title: "Servizi demografici",
+    content: `${RENEWAL} L'ufficio rilascia anche certificati anagrafici, lo stato di famiglia e la residenza, e raccoglie le dichiarazioni di cambio di abitazione. Per le pratiche di stato civile, come matrimoni e unioni civili, serve un appuntamento separato.`,
+  },
+  { title: "Rinnovo carta d'identità: come fare", content: RENEWAL },
+  { title: "Home", content: `${RENEWAL} ${NEWS}` },
 ];
 
 /** Questions the portal answers, with the page each must quote. */
@@ -171,17 +190,44 @@ describe("quotes-only relevance", () => {
     expect(queryTokens("che tempo fa domani?")).toContain("tempo");
   });
 
-  it("keeps a stop word of another language that carries the question's topic", () => {
-    // "get" is an English stop word, "bin" a German one ("ich bin"): in an English question it is the topic.
-    expect(queryParts("Where can I get a bin?")).toEqual({ words: ["bin"], cjk: [] });
-    expect(passageMatch("Where can I get a bin?", { title: "Bin collection", heading: null, content: "Bins are emptied on Mondays." }, null).topic).toBe(1);
-    expect(queryParts("bin collection").words).toEqual(["bin", "collect"]);
-    expect(queryParts("What is the bus fare?").words).toEqual(["bus", "fare"]);
-    expect(queryParts("war memorial opening hours").words).toEqual(["war", "memorial", "open", "hour"]);
-    // In a question in the language that lists them, they are left out as before.
-    expect(queryParts("Ich bin umgezogen").words).toEqual(["umgezogen"]);
-    expect(queryParts("Er hat einen Hund").words).toEqual(["hund"]);
-    expect(queryParts("carta d'identità scaduta, cosa devo fare?").words).toEqual(["carta", "identità", "scaduta"]);
+  it("keeps a stop word of another language when the question's other stop words show it carries the topic", () => {
+    // "bin", "hat" and "war" are German stop words, "fare" an Italian one. Words listed in English and
+    // German ("an", "was", "will") or English and Italian ("me") tell nothing about the language.
+    const english: [string, string[]][] = [
+      ["Where can I get a bin?", ["bin"]],
+      ["How do I get an extra bin?", ["extra", "bin"]],
+      ["Can you tell me the bus fare?", ["bus", "fare"]],
+      ["My bin was not emptied", ["bin", "empti"]],
+      ["Will I get a bin?", ["bin"]],
+      ["What is the bus fare?", ["bus", "fare"]],
+      ["What hat should I wear?", ["hat", "wear"]],
+    ];
+    for (const [q, words] of english) expect(queryParts(q).words, q).toEqual(words);
+    const bins = { title: "Waste collection", heading: "Extra bins", content: "Ask for a second container online." };
+    const parking = { title: "Parking permits", heading: "Extra charges", content: "A second car pays more." };
+    expect(passageMatch("How do I get an extra bin?", bins, null).topic).toBe(1);
+    expect(passageMatch("How do I get an extra bin?", parking, null).topic).toBe(0.5);
+    expect(passageMatch("Will I get a bin?", bins, null).topic).toBe(1);
+    // With no word that tells, they are left out as any stop word: a short question in Italian or German.
+    const passport = { title: "Passaporto", heading: null, content: "Si richiede in questura su appuntamento." };
+    expect(queryParts("fare passaporto online").words).toEqual(["passaporto", "online"]);
+    expect(quotable(passageMatch("fare passaporto online", passport, null), 0.5)).toBe(true);
+    expect(passageMatch("Bürgerbüro hat offen?", { title: "Bürgerbüro", heading: null, content: "Montag bis Freitag, 8 bis 12 Uhr." }, null).topic).toBe(0.5);
+    expect(queryParts("bin collection").words).toEqual(["collect"]);
+    expect(queryParts("war memorial opening hours").words).toEqual(["memorial", "open", "hour"]);
+    // Questions in the languages that list them leave them out, as before.
+    const others: [string, string[]][] = [
+      ["Ich bin umgezogen", ["umgezogen"]],
+      ["Er hat einen Hund", ["hund"]],
+      ["Wann hat das Bürgerbüro offen?", ["bürgerbüro", "offen"]],
+      ["Ich bin neu hier und möchte mich anmelden", ["neu", "anmelden"]],
+      ["carta d'identità scaduta, cosa devo fare?", ["carta", "identità", "scaduta"]],
+      ["Come fare la carta d'identità?", ["carta", "identità"]],
+      ["Cosa devo fare per il passaporto?", ["passaporto"]],
+      ["Comment faire une demande de carte d'identité ?", ["demande", "carte", "identité"]],
+      ["¿Cómo hacer el pasaporte?", ["pasaporte"]],
+    ];
+    for (const [q, words] of others) expect(queryParts(q).words, q).toEqual(words);
   });
 
   it("bounds the work: words of the question at most 32, and a long word in linear time", () => {
@@ -234,6 +280,33 @@ describe("quotes-only relevance", () => {
     expect((await answer([fuller], "servizi al cittadino", 0.25)).cited).toEqual([fuller]);
   });
 
+  it("quotes the same text of the same page once, also when it is a copy of two passages", async () => {
+    const q = "rinnovo carta d'identità";
+    const page = passage(COPIES[0]!.title, null, COPIES[0]!.content, { documentId: "renewal", index: 1 });
+    const home = passage("Home", null, `${RENEWAL} Mercato di Natale in piazza.`, { documentId: "home", index: 1, copies: [page] });
+    const office = passage("Servizi demografici", null, `${RENEWAL} Certificati e cambi di residenza.`, { documentId: "office", index: 2, copies: [{ ...page, index: 2 }] });
+    const { text, cited } = await answer([home, office], q, 0.25);
+    expect(text.split(COPIES[0]!.title)).toHaveLength(2);
+    expect(cited).toEqual([page]);
+    // A passage found twice is quoted once too.
+    expect((await answer([page, { ...page, index: 2 }], q, 0.25)).cited).toEqual([page]);
+  });
+
+  it("quotes a copy under the number of the passage it stands in for, also after a later search renumbered that passage", async () => {
+    const q = "rinnovo carta d'identità";
+    const canteen = passage(PORTAL[3]!.title, null, PORTAL[3]!.content, { documentId: "canteen", index: 1 });
+    // Retrieval numbered the passage and its copy 1; a search the model ran then added the passage as 2.
+    const page = passage(COPIES[0]!.title, null, COPIES[0]!.content, { documentId: "renewal", index: 1 });
+    const fuller = passage(COPIES[1]!.title, null, COPIES[1]!.content, { documentId: "services", index: 1, copies: [page] });
+    const sources = [canteen];
+    await knowledgeSearch(sources, async () => [fuller])(q);
+    expect(sources.map((p) => [p.title, p.index])).toEqual([[canteen.title, 1], [fuller.title, 2]]);
+    // The model failed after its search; the quotes that answer instead cite 2.
+    const { text, cited } = await answer(sources, q, 0.25);
+    expect(text).toContain(`**${COPIES[0]!.title}** [2]`);
+    expect(cited).toEqual([{ ...page, index: 2 }]);
+  });
+
   it("answers with the no-answer text when no passage fits, and quotes as before with the floor off", async () => {
     const q = "carta d'identità";
     const weak = passage(sad.title, sad.heading, sad.content);
@@ -268,6 +341,7 @@ describe.skipIf(!DB)("quotes-only relevance on a municipal portal (postgres)", (
   let embedded: string;
   let cie: string;
   let copies: string;
+  let doubles: string;
 
   const ask = async (question: string, o: { sources: string[]; floor: number; embeddings?: EmbeddingModel; quotesMinSimilarity?: number }) => {
     const found = await retrieve(sql, { embeddings: o.embeddings ?? null }, log, { tenantId, sourceIds: o.sources, access: ["public"], query: question });
@@ -283,7 +357,7 @@ describe.skipIf(!DB)("quotes-only relevance on a municipal portal (postgres)", (
     await migrate(sql);
     tenantId = await createTenant(sql, "Comune");
     const source = async (name: string) => (await createSource(sql, tenantId, { name, type: "manual", url: null, access: ["public"], maxPages: 100 })).id;
-    [plain, embedded, cie, copies] = [await source("Portale"), await source("Portale con vettori"), await source("Anagrafe"), await source("Copie")];
+    [plain, embedded, cie, copies, doubles] = [await source("Portale"), await source("Portale con vettori"), await source("Anagrafe"), await source("Copie"), await source("Doppioni")];
     const keywords = { sql, log, embeddings: null, allowPrivate: true };
     const vectors = { ...keywords, embeddings: topics };
     for (const [i, p] of PORTAL.entries()) {
@@ -293,6 +367,9 @@ describe.skipIf(!DB)("quotes-only relevance on a municipal portal (postgres)", (
     await upsertDocument(keywords, { id: cie, tenant_id: tenantId, access: ["public"] }, { externalId: "cie", title: IDENTITY_CARD.title, url: null, content: IDENTITY_CARD.content });
     for (const [i, p] of COPIES.entries()) {
       await upsertDocument(keywords, { id: copies, tenant_id: tenantId, access: ["public"] }, { externalId: `c${i}`, title: p.title, url: `https://comune.example.com/c${i}`, content: p.content });
+    }
+    for (const [i, p] of DOUBLES.entries()) {
+      await upsertDocument(keywords, { id: doubles, tenant_id: tenantId, access: ["public"] }, { externalId: `d${i}`, title: p.title, url: `https://comune.example.com/d${i}`, content: p.content });
     }
   });
 
@@ -327,6 +404,24 @@ describe.skipIf(!DB)("quotes-only relevance on a municipal portal (postgres)", (
     expect(text).toContain("fototessera");
     // Retrieval scores nothing itself: only an answer that quotes does, with the floor on.
     expect(found[0]).not.toHaveProperty("match");
+  });
+
+  it("keeps a copy with one passage only, so it is quoted once, also when the round that fills freed slots reads it again", async () => {
+    const order = DOUBLES.map((d) => d.title);
+    const reranker: Reranker = {
+      id: "order",
+      model: "order",
+      rerank: async (_query, docs) => docs.map((d, i) => [order.indexOf(d.split("\n")[0]!), i] as const).sort((a, b) => a[0] - b[0]).map(([, i]) => i),
+    };
+    const q = "rinnovo carta d'identità";
+    const found = await retrieve(sql, { embeddings: null, reranker }, log, { tenantId, sourceIds: [doubles], access: ["public"], query: q });
+    expect(found.map((p) => [p.title, p.copies?.map((c) => c.title)])).toEqual([
+      ["Home", [DOUBLES[0]!.title]],
+      ["Servizi demografici", [DOUBLES[2]!.title]],
+    ]);
+    const { text, cited } = await answer(found, q, 0.25);
+    expect(cited!.map((p) => [p.title, p.index])).toEqual([[DOUBLES[2]!.title, 2]]);
+    expect(text.split(DOUBLES[2]!.title)).toHaveLength(2);
   });
 
   it("with embeddings, quotes a page in another language only once QUOTES_MIN_SIMILARITY is set", async () => {
