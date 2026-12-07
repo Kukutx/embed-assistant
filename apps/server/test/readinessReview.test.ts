@@ -60,6 +60,8 @@ function ready(over: Partial<ReadinessContext> = {}): ReadinessContext {
     evalPassPercent: 80,
     // One language: the items on texts in other languages do not apply.
     languages: { widget: "it", installation: "en", assistant: null, interfaces: ["it", "en"], assistantVersions: {}, widgetVersions: {} },
+    // No suggested questions: their items do not apply.
+    suggestions: { lists: [], feed: null },
     ...over,
   };
 }

@@ -56,6 +56,22 @@ test("adds a feed of suggested questions, shows it on an assistant, and hides on
     await item.getByRole("button", { name: "Show again" }).click();
     await expect(item.getByRole("button", { name: "Hide" })).toBeVisible();
     await expect(item).not.toContainText("Hidden by the team");
+    await form.getByRole("button", { name: "Close" }).first().click();
+
+    // The readiness check of a widget of the assistant: advice once the feed's reads have failed for a day.
+    const widgetName = `Feed widget ${stamp}`;
+    const made = await request.post("/v1/admin/widgets", { headers, data: { assistantId: assistant.id, name: widgetName, allowedOrigins: ["https://www.example.com"] } });
+    expect(made.status(), await made.text()).toBe(201);
+    const widgetId = (await made.json()).widget.id;
+    await withTestDatabase((sql) => sql`UPDATE knowledge_sources SET status = 'failed', last_error = 'HTTP 500', last_ingested_at = now() - interval '2 days' WHERE id = ${feedId}`);
+    const feedItem = async () => (await (await request.get(`/v1/admin/widgets/${widgetId}/readiness`, { headers })).json()).items.find((i) => i.id === "suggestions_feed");
+    await expect.poll(async () => (await feedItem())?.reason).toBe("failing");
+    await openPage(page, "widgets");
+    await page.locator("main tr", { hasText: widgetName }).getByRole("button", { name: "Embed" }).click();
+    const check = page.locator("dialog[open] section.readiness").locator('[data-check="suggestions_feed"]');
+    await expect(check).toContainText("Advice");
+    await expect(check).toContainText(`The feed "${name}" has not been read since`);
+    await expect(check.getByRole("link", { name: "Open Knowledge" })).toBeVisible();
   } finally {
     await request.delete(`/v1/admin/assistants/${assistant.id}`, { headers });
     if (feedId) await request.delete(`/v1/admin/sources/${feedId}`, { headers });

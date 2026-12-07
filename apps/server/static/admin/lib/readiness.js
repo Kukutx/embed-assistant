@@ -24,6 +24,9 @@ const TITLES = () => ({
   quality_tests: tx("Quality tests passed"),
   assistant_languages: tx("The assistant's texts in other languages"),
   widget_languages: tx("The widget's texts in other languages"),
+  suggestions_answered: tx("Suggested questions the sources answer"),
+  suggestions_feed: tx("Feed of suggested questions"),
+  suggestions_quotes: tx("Suggested questions while answers are only quotes"),
   privacy_review: tx("Review by the data protection officer"),
   minors_safeguards: tx("Visitors who may be minors"),
 });
@@ -120,6 +123,13 @@ function languageLine(line) {
 const languagesDone = (main, others) =>
   others?.length ? tx("The main texts are in {0}; texts in other languages: {1}.", languageName(main), new Intl.ListFormat(LANG, { type: "conjunction" }).format(others.map(languageName))) : tx("The main texts are in {0}.", languageName(main));
 
+/** Languages by their names, in a list. */
+const languageList = (codes) => new Intl.ListFormat(LANG, { type: "conjunction" }).format((codes ?? []).map(languageName));
+
+/** Suggested questions the sources do not answer, one sentence per language (suggestions_answered). */
+const unansweredLines = (lines) =>
+  (lines ?? []).map((l) => tx("{0}: {1}.", languageName(l.language), new Intl.ListFormat(LANG, { type: "conjunction" }).format((l.texts ?? []).map((t) => tx("\"{0}\"", t)))));
+
 /** The item's text: what was found and, when open, what to do. */
 function describe(item) {
   const p = item.params ?? {};
@@ -176,6 +186,27 @@ function describe(item) {
     case "quality_tests:ok": return tx("The last runs passed.");
     case "assistant_languages:ok": return languagesDone(p.main, p.languages);
     case "widget_languages:ok": return languagesDone(p.language, p.languages);
+    case "suggestions_answered:no_answer":
+      return sentences(
+        tx("The sources do not answer these suggested questions: while an AI model answers they still show, while answers are only quotes they are hidden."),
+        ...unansweredLines(p.lines),
+        tx("Rewrite them, or add their answers to the knowledge, for example as verified answers."),
+      );
+    case "suggestions_answered:not_checked":
+      return plural(
+        p.count,
+        tx("1 suggested question has not been checked against the sources yet: the check runs in the background after each change. Open this list again in a minute."),
+        tx("{0} suggested questions have not been checked against the sources yet: the check runs in the background after each change. Open this list again in a minute.", p.count),
+      );
+    case "suggestions_answered:ok": return plural(p.count, tx("The sources answer the suggested question."), tx("The sources answer all {0} suggested questions.", p.count));
+    case "suggestions_feed:failing":
+      return p.lastReadAt
+        ? tx("The feed \"{0}\" has not been read since {1}. Its last items show for {2} days after that, then they go. Open it under Knowledge to see why, then sync it again.", p.source, fmtDate(p.lastReadAt), p.keepDays)
+        : tx("The feed \"{0}\" has never been read. Open it under Knowledge to see why, then sync it again.", p.source);
+    case "suggestions_feed:ok": return p.lastReadAt ? tx("The feed \"{0}\" was last read on {1}.", p.source, fmtDate(p.lastReadAt)) : tx("The feed \"{0}\" has not been read yet.", p.source);
+    case "suggestions_quotes:none_left":
+      return tx("While answers are only quotes, no suggested question is left in {0}: the sources do not answer them with quotes, also when searching by words alone. Add their answers to the knowledge, for example as verified answers.", languageList(p.languages));
+    case "suggestions_quotes:ok": return tx("While answers are only quotes, each language keeps suggested questions the sources answer.");
     case "privacy_review:": return tx("A person confirms that the data protection officer has reviewed the privacy notice and how this chat processes visitors' data.");
     case "minors_safeguards:": return tx("The audience may include minors. A person confirms that the safeguards are on and that the AI model's terms allow these users.");
     default: return "";

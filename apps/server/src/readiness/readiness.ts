@@ -9,14 +9,16 @@ import {
   listSources,
   listWidgets,
   mainLanguageOf,
+  suggestionSourcesOf,
   widgetLocaleOf,
   widgetTextsOf,
   type AssistantRow,
+  type SourceRow,
   type WidgetRow,
 } from "../db/store.js";
 import { LANGUAGES } from "../i18n/languages/index.js";
 import { defaultLanguage, translatesItself } from "../i18n/messages.js";
-import { ASSISTANT_FIELDS, holds, publicTextsOf } from "../i18n/versions.js";
+import { ASSISTANT_FIELDS, holds, publicTextsOf, type PublicTexts } from "../i18n/versions.js";
 import { fewAtATime, REPORT_QUERY_WIDTH } from "../insights/fewAtATime.js";
 import { analysisAliases } from "../insights/topics.js";
 import { languagePrivacyUrls } from "../lib/privacyAck.js";
@@ -28,6 +30,7 @@ import { modelKey, type ModelRegistry } from "../models/registry.js";
 import { auxAlias } from "../runs/assist.js";
 import { ANSWER_MAX_OUTPUT_TOKENS } from "../runs/executor.js";
 import { templateById } from "../templates/assistants.js";
+import { chosenLists, loadChecks, loadItems, type Checks, type ItemCandidate } from "../suggestions/lists.js";
 import { listWebhooks } from "../webhooks/webhooks.js";
 import {
   applies,
@@ -40,6 +43,8 @@ import {
   type ReadinessContext,
   type ReadinessDataFlows,
   type ReadinessFirstModel,
+  type ReadinessSuggestionList,
+  type ReadinessSuggestions,
   type ReadinessSuite,
   type ReadinessVersion,
   type Revisions,
@@ -150,6 +155,15 @@ async function contexts(
   const named = (m: RecordedModel | null): ReadinessFirstModel | null =>
     m ? { key: m.key, name: m.provider === "builtin" ? null : (conns.get(m.id)?.conn.name ?? m.model) } : null;
   const suites = new Map([...suiteRows].map(([id, list]) => [id, list.map((s) => ({ ...s, lastRun: s.lastRun ? { ...s.lastRun, firstModel: named(s.lastRun.firstModel) } : null }))]));
+  // Suggested questions of the assistants of these widgets: what their last check found, and their feed and verified-answer items.
+  const used = [...new Set(widgets.map((w) => w.assistant_id))].flatMap((id) => (byAssistant.has(id) ? [byAssistant.get(id)!] : []));
+  const suggested = new Map(
+    await fewAtATime(
+      REPORT_QUERY_WIDTH,
+      used.map((a) => async () => [a.id, { checks: await loadChecks(sql, tenantId, a.id), items: await loadItems(sql, a) }] as const),
+    ),
+  );
+  const now = Date.now();
   const out: { w: WidgetRow; a: AssistantRow; ctx: ReadinessContext; confirmations: Confirmations; revisions: Revisions }[] = [];
   for (const w of widgets) {
     const a = byAssistant.get(w.assistant_id);
@@ -171,6 +185,8 @@ async function contexts(
       operators: people[0]?.n ?? 0,
       handoffWebhooks: hooks[0]?.n ?? 0,
       evalPassPercent: d.evalPassPercent,
+      suggested: suggested.get(a.id)!,
+      feed: feedOf(sources, suggestionSourcesOf(a).feedSourceId, now),
       dataFlows: {
         models: receivingModels(configured, a.model_alias, reportAliases),
         actions: actionFlows(a.action_ids),
@@ -249,6 +265,8 @@ function contextOf(
     operators: number;
     handoffWebhooks: number;
     evalPassPercent: number;
+    suggested: { checks: Pick<Checks, "get">; items: readonly ItemCandidate[] };
+    feed: ReadinessSuggestions["feed"];
     dataFlows: ReadinessDataFlows;
   },
 ): ReadinessContext {
@@ -305,7 +323,29 @@ function contextOf(
       assistantVersions: assistantVersions(a),
       widgetVersions: widgetVersions(w),
     },
+    suggestions: { lists: suggestionLists(shown, x.suggested.checks, x.suggested.items), feed: x.feed },
   };
+}
+
+/**
+ * The suggested questions of each language the widget offers (its main language first), as the public config
+ * chooses them in either mode, with the typed ones and what the last check found for each.
+ */
+export function suggestionLists(shown: PublicTexts, checks: Pick<Checks, "get">, items: readonly ItemCandidate[]): ReadinessSuggestionList[] {
+  const [model, quotes] = (["model", "quotes"] as const).map((mode) => chosenLists(shown.mainLocale, shown.assistant.suggestions, shown.texts, checks, mode, items));
+  const typed = (texts: readonly string[]) => [...new Set(texts)].map((text) => ({ text, answered: checks.get(text)?.answered ?? null }));
+  return [
+    { language: shown.mainLocale, typed: typed(shown.assistant.suggestions), model: model!.main.suggestions, quotes: quotes!.main.suggestions },
+    ...Object.keys(shown.texts).map((l) => ({ language: l, typed: typed(shown.texts[l]!.suggestions ?? []), model: model!.texts[l]!.suggestions ?? [], quotes: quotes!.texts[l]!.suggestions ?? [] })),
+  ];
+}
+
+/** The assistant's feed of suggested questions and how its reads went, `now` in milliseconds; null without one. */
+export function feedOf(sources: readonly Pick<SourceRow, "id" | "name" | "type" | "status" | "last_ingested_at" | "created_at">[], feedId: string | null, now: number): ReadinessSuggestions["feed"] {
+  const f = feedId ? sources.find((x) => x.id === feedId && x.type === "suggestions") : undefined;
+  if (!f) return null;
+  const since = f.last_ingested_at ?? f.created_at;
+  return { id: f.id, name: f.name, lastReadAt: f.last_ingested_at, failingHours: f.status === "failed" ? Math.max(0, now - since.getTime()) / 3_600_000 : null };
 }
 
 /** A main text is set. */

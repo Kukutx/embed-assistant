@@ -84,6 +84,7 @@ function ready(languages: ReadinessLanguages): ReadinessContext {
     handoffWebhooks: 0,
     evalPassPercent: 80,
     languages,
+    suggestions: { lists: [], feed: null },
   };
 }
 const itemOf = (l: ReadinessLanguages, id: string): ReadinessItem | undefined => evaluate(ready(l), new Map()).find((i) => i.id === id);
