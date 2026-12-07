@@ -234,6 +234,43 @@ test("writes an assistant's texts in another language, under a language bar, and
   }
 });
 
+test("counts in the notes above Save only the texts in other languages that the chat shows, as the readiness check", async ({ page }) => {
+  await signIn(page);
+  const [first] = await adminApi(page, "GET", "/assistants");
+  let widgetId = null;
+  try {
+    // The seed's assistant with English main texts, a widget of it in Italian, and a version in a language the chat
+    // has no interface for that holds only a text the server picks by the language visitors write in.
+    await adminApi(page, "POST", "/widgets", { assistantId: first.id, name: "Notes e2e", defaultLocale: "it" });
+    widgetId = (await adminApi(page, "GET", "/widgets")).find((w) => w.name === "Notes e2e").id;
+    await adminApi(page, "PATCH", `/assistants/${first.id}`, { mainLanguage: "en", texts: { pl: { teamName: "Zespół obsługi" } } });
+    await openPage(page, "assistants");
+    await page.getByRole("button", { name: "Edit" }).first().click();
+    const dialog = page.locator("dialog[open]");
+    const group = dialog.getByRole("group", { name: "Texts for visitors" });
+    const notes = dialog.locator(".notice.lines");
+    const widgetNote = "Widget “Notes e2e” is in Italiano and these texts have none in Italiano: it shows them in English.";
+    // The Polish team name reaches visitors in any language: no note for it. The Italian widget has no Italian texts.
+    await expect(notes).toContainText(widgetNote);
+    await expect(notes).not.toContainText("the chat has no interface");
+    // An Italian version with only the handoff message (picked by the server too) leaves the widget on the main texts.
+    await group.getByRole("button", { name: "+ Add a language" }).click();
+    await group.locator(".lang-add").getByRole("button", { name: "Italiano" }).click();
+    await dialog.locator('[name="handoff.messages.it"]').fill("Ho inoltrato la tua richiesta a un operatore.");
+    await expect(notes).toContainText(widgetNote);
+    await dialog.locator('[name="texts.it.greeting"]').fill("Ciao! Come posso aiutarti?");
+    await expect(notes).not.toContainText(widgetNote);
+    // A Polish greeting is a text the chat shows, and it has no Polish interface: now the note.
+    await group.getByRole("tab", { name: /^polski/i }).click();
+    await dialog.locator('[name="texts.pl.greeting"]').fill("Dzień dobry!");
+    await expect(notes).toContainText("the chat has no interface in this language");
+  } finally {
+    // The other tests expect the seed's assistant as it was, and no extra widget.
+    if (widgetId) await adminApi(page, "DELETE", `/widgets/${widgetId}`);
+    await adminApi(page, "PATCH", `/assistants/${first.id}`, { texts: {}, mainLanguage: null });
+  }
+});
+
 test("starts a new widget in the installation's language and keeps its texts in another language", async ({ page }) => {
   await signIn(page);
   const defaults = await adminApi(page, "GET", "/defaults");
