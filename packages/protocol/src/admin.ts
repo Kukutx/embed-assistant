@@ -2381,8 +2381,8 @@ export const ReadinessConfirmation = z.object({
   /** `widget`: for this widget only; `tenant`: for every widget of the organization. */
   scope: z.enum(["widget", "tenant"]),
   /**
-   * True when what it confirmed has changed since (the notice's text, the privacy address, the assistant's
-   * version…, as each check lists in docs/operations.md): the item is open again until a person confirms it
+   * True when what it confirmed has changed since (the notice's text, the privacy address, the models the
+   * assistant uses…, as each check lists in docs/operations.md): the item is open again until a person confirms it
    * again. Absent before 1.0.43.
    */
   outdated: z.boolean().optional(),

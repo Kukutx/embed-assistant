@@ -62,13 +62,40 @@ export interface ReadinessSuite {
   lastRun: { status: string; total: number; passed: number; createdAt: Date; modelAlias: string | null; firstModel: ReadinessFirstModel | null } | null;
 }
 
+/** Who receives visitors' data, as the data-protection review covers it (PRIVACY_REVIEW_COVERS). */
+export interface ReadinessDataFlows {
+  /**
+   * modelKey of every model that may receive visitors' text, sorted: those that may answer (failovers included),
+   * those of the helper calls (query rewrite, safety checks, follow-ups: runs/assist.ts auxAlias), those that may
+   * analyse the questions for insights (insights/topics.ts) and the search models (embeddings, reranker).
+   * Provider, address and model: the sub-processors (readiness.ts receivingModels).
+   */
+  models: string[];
+  /** Actions and MCP servers the assistant can call, with the address each calls. */
+  actions: { id: string; url: string }[];
+  mcpServers: { id: string; url: string }[];
+  /** Enabled webhooks that send visitors' data (any event but VISITOR_DATA_FREE_EVENTS), with those events. */
+  webhooks: { url: string; events: string[] }[];
+  /** The weekly analysis of the conversations (`insights.digest`). */
+  weeklyDigest: boolean;
+}
+
+/** Webhook events that carry no visitors' data; every other event does (a new event counts until listed here). */
+export const VISITOR_DATA_FREE_EVENTS: readonly string[] = ["source.synced", "audit.recorded"];
+
 /** What the checks read about one widget. */
 export interface ReadinessContext {
-  widget: { id: string; allowedOrigins: string[]; privacyUrl: string | null };
+  widget: {
+    id: string;
+    allowedOrigins: string[];
+    privacyUrl: string | null;
+    /** What the chat keeps and sends from the visitor's browser: conversation history and where, voice, attachments. */
+    features: { history: boolean; storage: string; voice: boolean; attachments: boolean };
+    /** `everyone`, or `signed-in` (the site sends who the visitor is). */
+    access: string;
+  };
   assistant: {
     id: string;
-    /** Its version: a change of any setting gives a new one. */
-    version: number;
     modelAlias: string;
     disclaimer: string | null;
     sourceIds: string[];
@@ -77,7 +104,13 @@ export interface ReadinessContext {
     moderation: boolean;
     promptInjection: boolean;
     redactPii: boolean;
+    /** It remembers a visitor across conversations. */
+    memory: boolean;
+    /** It may call functions of the site in the visitor's browser. */
+    clientTools: boolean;
   };
+  /** Where visitors' data goes besides the conversation itself (the data-protection review covers it). */
+  dataFlows: ReadinessDataFlows;
   /** The template the assistant was created from, if it still exists. */
   template: { id: string; moderation?: boolean; promptInjection?: boolean; redactPii?: boolean } | null;
   /** Audience and sector tags that apply (the template's). */
@@ -157,6 +190,43 @@ const safeguardSettings = (ctx: ReadinessContext) => ({
   promptInjection: ctx.assistant.promptInjection,
   redactPii: ctx.assistant.redactPii,
 });
+
+/**
+ * What the data-protection officer's review covers (privacy_review): the settings that change how visitors'
+ * personal data is processed. A change to any of them opens the item again; anything else (texts, tone, sources,
+ * the look, a save that changes nothing) keeps the confirmation.
+ */
+export const PRIVACY_REVIEW_COVERS: Readonly<Record<string, (ctx: ReadinessContext) => unknown>> = {
+  /** The assistant whose processing was reviewed. */
+  assistant: (ctx) => ctx.assistant.id,
+  /** Sub-processors: the models (provider, address, model) that may receive visitors' text. */
+  models: (ctx) => [...ctx.dataFlows.models].sort(),
+  /** Masking of personal data before it reaches a model. */
+  masking: (ctx) => ctx.assistant.redactPii,
+  /** How long conversations are kept. */
+  retention: (ctx) => ctx.retentionDays,
+  /** Memory of a visitor across conversations. */
+  memory: (ctx) => ctx.assistant.memory,
+  /** Handoff to a person: on or off, the contact page offered, and whether people answer in the Inbox. */
+  handoff: (ctx) => ({ enabled: ctx.assistant.handoff.enabled, url: ctx.assistant.handoff.url, inbox: ctx.operators > 0 }),
+  /** Webhooks that send visitors' data, and which events. */
+  webhooks: (ctx) => ctx.dataFlows.webhooks,
+  /** The privacy notice linked in the chat. */
+  privacyNotice: (ctx) => ctx.widget.privacyUrl,
+  /** Conversation history in the visitor's browser, and where it is kept. */
+  history: (ctx) => ({ history: ctx.widget.features.history, storage: ctx.widget.features.storage }),
+  /** The weekly analysis of the conversations. */
+  weeklyDigest: (ctx) => ctx.dataFlows.weeklyDigest,
+  /** Tools: actions and MCP servers (with their addresses), and functions of the site. */
+  actions: (ctx) => ctx.dataFlows.actions,
+  mcpServers: (ctx) => ctx.dataFlows.mcpServers,
+  clientTools: (ctx) => ctx.assistant.clientTools,
+  /** What visitors can send besides text: files and images, voice (the browser's speech service). */
+  attachments: (ctx) => ctx.widget.features.attachments,
+  voice: (ctx) => ctx.widget.features.voice,
+  /** Signed-in visitors only: the site sends who the visitor is. */
+  access: (ctx) => ctx.widget.access,
+};
 
 /**
  * AI Act art. 50(2) and the Code of Practice on marking (measure 1.1): generated text longer than this many
@@ -317,7 +387,7 @@ export const CHECKS: CheckDef[] = [
     },
   },
   // D13 item 7: the data-protection officer has reviewed what this site does with visitors' data. A person decides,
-  // for the privacy notice's address, the assistant's version (any change of its settings) and the retention period.
+  // for the settings in PRIVACY_REVIEW_COVERS.
   {
     id: "privacy_review",
     severity: "blocking",
@@ -325,7 +395,7 @@ export const CHECKS: CheckDef[] = [
     scope: "widget",
     page: "widgets",
     fixId: widgetId,
-    covers: (ctx) => ({ privacyUrl: ctx.widget.privacyUrl, assistant: ctx.assistant.id, version: ctx.assistant.version, retentionDays: ctx.retentionDays }),
+    covers: (ctx) => Object.fromEntries(Object.entries(PRIVACY_REVIEW_COVERS).map(([field, read]) => [field, read(ctx)])),
   },
   // Sites that minors may use: safeguards on, and the model's terms allow these users. A person decides, for these
   // safeguards and the models that may write the answers.

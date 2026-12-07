@@ -21,7 +21,7 @@ import { createLogger } from "../src/lib/log.js";
 import { availabilityOf, daysUntil, todayIn } from "../src/models/expiry.js";
 import { ModelRegistry } from "../src/models/registry.js";
 import { AI_SHORT_FORMS, AI_TERMS, saysAi } from "../src/readiness/aiNotice.js";
-import { checkById, evaluate, fingerprint, type ReadinessContext, type StoredConfirmation } from "../src/readiness/checks.js";
+import { checkById, evaluate, fingerprint, PRIVACY_REVIEW_COVERS, type ReadinessContext, type StoredConfirmation } from "../src/readiness/checks.js";
 import { createServices } from "../src/services.js";
 import { listTemplates } from "../src/templates/assistants.js";
 
@@ -31,8 +31,9 @@ const ORIGIN = "https://www.comune.example";
 /** A widget whose computed checks pass, from a template with every safeguard, on a site minors may use. */
 function ready(over: Partial<ReadinessContext> = {}): ReadinessContext {
   return {
-    widget: { id: "wgt_1", allowedOrigins: [ORIGIN], privacyUrl: "https://www.comune.example/privacy" },
-    assistant: { id: "ast_1", version: 3, modelAlias: "standard", disclaimer: null, sourceIds: [], groundedOnly: false, handoff: { enabled: false, url: null }, moderation: true, promptInjection: true, redactPii: true },
+    widget: { id: "wgt_1", allowedOrigins: [ORIGIN], privacyUrl: "https://www.comune.example/privacy", features: { history: true, storage: "local", voice: false, attachments: false }, access: "everyone" },
+    assistant: { id: "ast_1", modelAlias: "standard", disclaimer: null, sourceIds: [], groundedOnly: false, handoff: { enabled: false, url: null }, moderation: true, promptInjection: true, redactPii: true, memory: false, clientTools: false },
+    dataFlows: { models: ["k-main", "k-search"], actions: [], mcpServers: [], webhooks: [], weeklyDigest: false },
     template: { id: "public-services", moderation: true, promptInjection: true, redactPii: true },
     tags: new Set(["minors"]),
     retentionDays: 90,
@@ -151,19 +152,56 @@ describe("confirmations hold for what they covered", () => {
     // Another safeguard off too, or the template's settings changed: not what was accepted.
     expect(itemIn(withAssistant({ moderation: false, redactPii: false }), "safeguards", c).state).toBe("todo");
     expect(itemIn(withAssistant({ moderation: false }, { template: { id: "public-services", moderation: true, promptInjection: true, redactPii: false } }), "safeguards", c).state).toBe("todo");
-    // A new version with the same safeguards keeps it.
-    expect(itemIn(withAssistant({ moderation: false, version: 9 }), "safeguards", c).state).toBe("confirmed");
+    // Other settings changed, the same safeguards: kept.
+    expect(itemIn(withAssistant({ moderation: false, disclaimer: "Altro testo" }), "safeguards", c).state).toBe("confirmed");
   });
 
-  it("the data-protection review: the privacy notice, the assistant's version and the retention", () => {
+  describe("the data-protection review: how visitors' data is processed (PRIVACY_REVIEW_COVERS)", () => {
     const ctx = ready();
     const c = confirmedOn(ctx, "privacy_review");
-    expect(itemIn(ctx, "privacy_review", c).state).toBe("confirmed");
-    expect(itemIn(withAssistant({ version: 4 }), "privacy_review", c).state).toBe("todo");
-    expect(itemIn(ready({ retentionDays: 365 }), "privacy_review", c).state).toBe("todo");
-    expect(itemIn(ready({ widget: { ...ctx.widget, privacyUrl: "https://www.comune.example/privacy-2" } }), "privacy_review", c).state).toBe("todo");
-    // What it does not cover: the widget's sites.
-    expect(itemIn(ready({ widget: { ...ctx.widget, allowedOrigins: ["https://other.example"] } }), "privacy_review", c).state).toBe("confirmed");
+    const { widget: w, assistant: a, dataFlows: f } = ctx;
+    const withWidget = (x: Partial<ReadinessContext["widget"]>) => ready({ widget: { ...w, ...x } });
+    const withFlows = (x: Partial<ReadinessContext["dataFlows"]>) => ready({ dataFlows: { ...f, ...x } });
+    // Each field of the list, with the changes that must open the item again (written here, not read from the list).
+    const changes: Record<string, ReadinessContext[]> = {
+      assistant: [withAssistant({ id: "ast_2" })],
+      models: [withFlows({ models: [...f.models, "k-fallback"] }), withFlows({ models: ["k-other", "k-search"] }), withFlows({ models: ["k-main"] })],
+      masking: [withAssistant({ redactPii: false })],
+      retention: [ready({ retentionDays: 365 }), ready({ retentionDays: null })],
+      memory: [withAssistant({ memory: true })],
+      handoff: [withAssistant({ handoff: { enabled: true, url: null } }), withAssistant({ handoff: { enabled: false, url: "https://www.comune.example/contatti" } }), ready({ operators: 0 })],
+      webhooks: [withFlows({ webhooks: [{ url: "https://crm.example/hook", events: ["message.completed"] }] })],
+      privacyNotice: [withWidget({ privacyUrl: "https://www.comune.example/privacy-2" }), withWidget({ privacyUrl: null })],
+      history: [withWidget({ features: { ...w.features, history: false } }), withWidget({ features: { ...w.features, storage: "session" } })],
+      weeklyDigest: [withFlows({ weeklyDigest: true })],
+      actions: [withFlows({ actions: [{ id: "act_1", url: "https://api.comune.example/pratiche" }] })],
+      mcpServers: [withFlows({ mcpServers: [{ id: "mcp_1", url: "https://mcp.example/sse" }] })],
+      clientTools: [withAssistant({ clientTools: true })],
+      attachments: [withWidget({ features: { ...w.features, attachments: true } })],
+      voice: [withWidget({ features: { ...w.features, voice: true } })],
+      access: [withWidget({ access: "signed-in" })],
+    };
+
+    it("covers exactly the fields tested here", () => {
+      expect(Object.keys(PRIVACY_REVIEW_COVERS).sort()).toEqual(Object.keys(changes).sort());
+    });
+
+    it.each(Object.entries(changes))("opens again when %s changes", (_field, changed) => {
+      expect(itemIn(ctx, "privacy_review", c).state).toBe("confirmed");
+      for (const x of changed) expect(itemIn(x, "privacy_review", c)).toMatchObject({ state: "todo", confirmation: { by: "Anna", outdated: true } });
+    });
+
+    it("holds for everything else: texts, tone, sources, safeguards, sites, the quality tests", () => {
+      for (const x of [
+        withAssistant({ disclaimer: "Risposte generate dall'intelligenza artificiale." }),
+        withAssistant({ sourceIds: ["src_9"], groundedOnly: true, moderation: false, promptInjection: false }),
+        withWidget({ allowedOrigins: ["https://other.example"] }),
+        ready({ template: null, tags: new Set(), suites: [], writers: [], handoffWebhooks: 3, evalPassPercent: 50 }),
+        // The same models, flows and tools in another order.
+        withFlows({ models: [...f.models].reverse() }),
+      ])
+        expect(itemIn(x, "privacy_review", c).state).toBe("confirmed");
+    });
   });
 
   it("minors: the safeguards and the models that may write the answers", () => {
@@ -324,6 +362,41 @@ describe.skipIf(!DB)("readiness review: API (postgres)", () => {
     expect(await t.readiness(w.id, "model")).toMatchObject({ state: "todo", confirmation: { note: "solo citazioni", outdated: true } });
     await t.admin("POST", `/widgets/${w.id}/readiness/confirm`, { check: "model", note: "anche fast" });
     expect((await t.readiness(w.id, "model")).state).toBe("confirmed");
+  });
+
+  it("the data-protection review holds through saves of nothing, the greeting or the tone; opens on what changes the processing", async () => {
+    const t = await tenant("Privacy");
+    const { a, w } = await t.widget({ name: "Privacy" });
+    const item = () => t.readiness(w.id, "privacy_review");
+    await t.admin("POST", `/widgets/${w.id}/readiness/confirm`, { check: "privacy_review", note: "Parere DPO" });
+    expect((await item()).state).toBe("confirmed");
+    // Saves that change nothing of how visitors' data is processed (each still makes a new assistant version).
+    await t.admin("PATCH", `/assistants/${a.id}`, {});
+    await t.admin("PATCH", `/assistants/${a.id}`, { greeting: "Buongiorno! Come posso aiutarla?" });
+    await t.admin("PATCH", `/assistants/${a.id}`, { style: { tone: "formal" } });
+    await t.admin("PATCH", `/widgets/${w.id}`, { name: "Privacy, sito" });
+    await t.admin("POST", "/webhooks", { url: "https://siem.example/hook", events: ["audit.recorded", "source.synced"] }, 201);
+    expect((await t.admin("GET", `/assistants/${a.id}`)).version).toBeGreaterThan(a.version);
+    expect(await item()).toMatchObject({ state: "confirmed", confirmation: { note: "Parere DPO", outdated: false } });
+    // Each of these opens it again; a person confirms it again before the next.
+    const reopens = async (what: string, change: () => Promise<unknown>) => {
+      await change();
+      expect(await item(), what).toMatchObject({ state: "todo", confirmation: { outdated: true } });
+      await t.admin("POST", `/widgets/${w.id}/readiness/confirm`, { check: "privacy_review", note: what });
+      expect((await item()).state, what).toBe("confirmed");
+    };
+    await reopens("memoria", () => t.admin("PATCH", `/assistants/${a.id}`, { memory: true }));
+    await reopens("mascheramento", () => t.admin("PATCH", `/assistants/${a.id}`, { redactPii: !a.redactPii }));
+    await reopens("conservazione", () => t.admin("PATCH", "/settings", { retentionDays: 30 }));
+    await reopens("analisi settimanale", () => t.admin("PATCH", "/settings", { weeklyDigest: true }));
+    await reopens("webhook", () => t.admin("POST", "/webhooks", { url: "https://crm.example/hook", events: ["message.completed"] }, 201));
+    await reopens("connessione", () => t.connection("Primo", "m-primo"));
+    await reopens("azione", async () => {
+      const action = await t.admin("POST", "/actions", { name: "stato_pratica", title: "Stato pratica", description: "Lo stato di una pratica.", url: "https://api.comune.example/pratiche" }, 201);
+      await t.admin("PATCH", `/assistants/${a.id}`, { actionIds: [action.id] });
+    });
+    await reopens("allegati", () => t.admin("PATCH", `/widgets/${w.id}`, { features: { ...w.features, attachments: true } }));
+    await reopens("informativa", () => t.admin("PATCH", `/widgets/${w.id}`, { theme: { ...w.theme, privacyUrl: "https://www.comune.example/privacy" } }));
   });
 
   it("opens a confirmation from before fingerprints once; the safeguards item is accepted with a note", async () => {

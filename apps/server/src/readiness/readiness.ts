@@ -1,14 +1,19 @@
 /** Loads what the readiness checks read, for the widgets of one tenant, and keeps the confirmations by hand. */
 import { ROLE_PERMISSIONS, type ReadinessConfirmation, type ReadinessItem, type Role, type WidgetReadiness } from "@embed-assistant/protocol";
+import { listActions } from "../actions/actions.js";
 import type { Sql } from "../db/pool.js";
 import { guardrailsOf, listAssistants, listSources, listWidgets, type AssistantRow, type WidgetRow } from "../db/store.js";
 import { fewAtATime, REPORT_QUERY_WIDTH } from "../insights/fewAtATime.js";
+import { ANALYSIS_ALIASES } from "../insights/topics.js";
 import { iso } from "../lib/time.js";
+import { listMcpServers } from "../mcp/servers.js";
 import { listConnections } from "../models/connections.js";
 import { availabilityOf, dayOf } from "../models/expiry.js";
-import type { ModelRegistry } from "../models/registry.js";
+import { modelKey, type ModelRegistry } from "../models/registry.js";
+import { auxAlias } from "../runs/assist.js";
 import { ANSWER_MAX_OUTPUT_TOKENS } from "../runs/executor.js";
 import { templateById } from "../templates/assistants.js";
+import { listWebhooks } from "../webhooks/webhooks.js";
 import {
   applies,
   assess,
@@ -18,9 +23,11 @@ import {
   type Confirmations,
   type ReadinessConnection,
   type ReadinessContext,
+  type ReadinessDataFlows,
   type ReadinessFirstModel,
   type ReadinessSuite,
   type StoredConfirmation,
+  VISITOR_DATA_FREE_EVENTS,
 } from "./checks.js";
 
 export interface ReadinessDeps {
@@ -71,19 +78,30 @@ async function contexts(d: ReadinessDeps, tenantId: string, filter: { widgetId?:
   const widgets = (await listWidgets(sql, tenantId)).filter((w) => (!filter.widgetId || w.id === filter.widgetId) && (!filter.assistantId || w.assistant_id === filter.assistantId));
   if (!widgets.length) return [];
   // A few at a time: the console asks for it on every save, and shares the pool with visitors.
-  const [assistants, sources, connections, tenant, people, hooks, suiteRows, confirmations] = await fewAtATime(REPORT_QUERY_WIDTH, [
+  const [assistants, sources, connections, tenant, people, hooks, suiteRows, confirmations, actions, mcpServers, webhooks] = await fewAtATime(REPORT_QUERY_WIDTH, [
     () => listAssistants(sql, tenantId),
     () => listSources(sql, tenantId),
     () => listConnections(sql, tenantId),
-    () => sql<{ retention_days: number | null }[]>`SELECT retention_days FROM tenants WHERE id = ${tenantId}`,
+    () => sql<{ retention_days: number | null; weekly_digest: boolean }[]>`SELECT retention_days, weekly_digest FROM tenants WHERE id = ${tenantId}`,
     () => sql<{ n: number }[]>`SELECT count(*)::int AS n FROM console_users WHERE tenant_id = ${tenantId} AND NOT disabled AND role = ANY(${REPLY_ROLES})`,
     () => sql<{ n: number }[]>`SELECT count(*)::int AS n FROM webhooks WHERE tenant_id = ${tenantId} AND enabled AND 'handoff.requested' = ANY(events)`,
     () => suitesOf(sql, tenantId),
     () => sql<ConfirmationRow[]>`SELECT widget_id, check_id, confirmed_by, note, confirmed_at, fingerprint FROM readiness_confirmations WHERE tenant_id = ${tenantId}`,
+    () => listActions(sql, tenantId),
+    () => listMcpServers(sql, tenantId),
+    () => listWebhooks(sql, tenantId),
   ] as const);
   const byAssistant = new Map(assistants.map((a) => [a.id, a]));
   const retention = tenant[0]?.retention_days ?? (d.defaultRetentionDays > 0 ? d.defaultRetentionDays : null);
   const models = d.models.forTenant(tenantId);
+  const weeklyDigest = tenant[0]?.weekly_digest ?? false;
+  const dataHooks = webhooks
+    .filter((h) => h.enabled)
+    .map((h) => ({ url: h.url, events: h.events.filter((e) => !VISITOR_DATA_FREE_EVENTS.includes(e)).sort() }))
+    .filter((h) => h.events.length > 0)
+    .sort((x, y) => (x.url + x.events.join() < y.url + y.events.join() ? -1 : 1));
+  const tools = <T extends { id: string; url: string; enabled: boolean }>(rows: T[], ids: string[]) =>
+    rows.filter((r) => r.enabled && ids.includes(r.id)).map((r) => ({ id: r.id, url: r.url })).sort((x, y) => (x.id < y.id ? -1 : 1));
   const conns = new Map(
     connections.map((c) => {
       const day = dayOf(c.available_until);
@@ -115,10 +133,29 @@ async function contexts(d: ReadinessDeps, tenantId: string, filter: { widgetId?:
       operators: people[0]?.n ?? 0,
       handoffWebhooks: hooks[0]?.n ?? 0,
       evalPassPercent: d.evalPassPercent,
+      dataFlows: {
+        models: receivingModels(models, a.model_alias),
+        actions: tools(actions, a.action_ids),
+        mcpServers: tools(mcpServers, a.mcp_server_ids),
+        webhooks: dataHooks,
+        weeklyDigest,
+      },
     });
     out.push({ w, a, ctx, confirmations: confirmationsFor(confirmations, w.id) });
   }
   return out;
+}
+
+/**
+ * modelKey of every model that may receive the visitors' text of an assistant on `alias`, sorted
+ * (ReadinessDataFlows.models): those that answer, those of its helper calls (runs/assist.ts), those that may
+ * analyse its visitors' questions (insights/topics.ts analysisPlan, within its data limit) and its search models.
+ */
+export function receivingModels(models: ModelRegistry, alias: string): string[] {
+  const aliases = new Set([alias, auxAlias(models, alias), ...ANALYSIS_ALIASES.filter((x) => models.atLeastAsPrivate(x, alias))]);
+  const search = models.searchFor(alias);
+  const searchKeys = [search.embeddings, search.reranker].flatMap((m) => (m ? [modelKey({ id: m.id, provider: "search", model: m.model, baseUrl: m.baseUrl })] : []));
+  return [...new Set([...[...aliases].flatMap((x) => models.writers(x).map((w) => w.key)), ...searchKeys])].sort();
 }
 
 /** The readiness of the tenant's widgets: all of them, those of one assistant, or one widget. */
@@ -164,15 +201,21 @@ function contextOf(
     operators: number;
     handoffWebhooks: number;
     evalPassPercent: number;
+    dataFlows: ReadinessDataFlows;
   },
 ): ReadinessContext {
   const g = guardrailsOf(a);
   const def = a.template_id ? templateById(a.template_id) : null;
   return {
-    widget: { id: w.id, allowedOrigins: w.allowed_origins, privacyUrl: w.theme.privacyUrl ?? null },
+    widget: {
+      id: w.id,
+      allowedOrigins: w.allowed_origins,
+      privacyUrl: w.theme.privacyUrl ?? null,
+      features: { history: w.features.history, storage: w.features.storage ?? "local", voice: w.features.voice ?? false, attachments: w.features.attachments ?? false },
+      access: w.access,
+    },
     assistant: {
       id: a.id,
-      version: a.version,
       modelAlias: a.model_alias,
       disclaimer: a.disclaimer,
       sourceIds: a.source_ids,
@@ -181,7 +224,10 @@ function contextOf(
       moderation: g.moderation,
       promptInjection: g.promptInjection,
       redactPii: a.redact_pii,
+      memory: a.memory,
+      clientTools: a.client_tools,
     },
+    dataFlows: x.dataFlows,
     template: def ? { id: def.id, ...(def.moderation !== undefined ? { moderation: def.moderation } : {}), ...(def.promptInjection !== undefined ? { promptInjection: def.promptInjection } : {}), ...(def.redactPii !== undefined ? { redactPii: def.redactPii } : {}) } : null,
     tags: new Set(def?.tags ?? []),
     retentionDays: x.retention,

@@ -28,10 +28,15 @@ const ORIGIN = "https://www.comune.example";
 /** A widget that passes every computed check; each test breaks one thing. */
 function ready(over: Partial<ReadinessContext> = {}): ReadinessContext {
   return {
-    widget: { id: "wgt_1", allowedOrigins: [ORIGIN], privacyUrl: "https://www.comune.example/privacy" },
+    widget: {
+      id: "wgt_1",
+      allowedOrigins: [ORIGIN],
+      privacyUrl: "https://www.comune.example/privacy",
+      features: { history: true, storage: "local", voice: false, attachments: false },
+      access: "everyone",
+    },
     assistant: {
       id: "ast_1",
-      version: 1,
       modelAlias: "standard",
       disclaimer: null,
       sourceIds: ["src_1"],
@@ -40,7 +45,10 @@ function ready(over: Partial<ReadinessContext> = {}): ReadinessContext {
       moderation: true,
       promptInjection: true,
       redactPii: true,
+      memory: false,
+      clientTools: false,
     },
+    dataFlows: { models: ["k-main"], actions: [], mcpServers: [], webhooks: [], weeklyDigest: false },
     template: { id: "public-services", moderation: true, promptInjection: true, redactPii: true },
     tags: new Set(),
     retentionDays: 90,
@@ -81,10 +89,10 @@ describe("readiness checks", () => {
   });
 
   it("allowed websites: none, any site, listed", () => {
-    expect(state(ready({ widget: { id: "w", allowedOrigins: [], privacyUrl: "https://x.example/p" } }), "allowed_websites")).toBe("todo:none");
-    expect(state(ready({ widget: { id: "w", allowedOrigins: ["*"], privacyUrl: "https://x.example/p" } }), "allowed_websites")).toBe("todo:any_site");
-    expect(state(ready({ widget: { id: "w", allowedOrigins: ["https://*.example.com"], privacyUrl: "https://x.example/p" } }), "allowed_websites")).toBe("ok:");
-    expect(item(ready({ widget: { id: "w", allowedOrigins: [], privacyUrl: null } }), "allowed_websites")!.fix).toEqual({ page: "widgets", id: "w" });
+    expect(state(ready({ widget: { ...ready().widget, id: "w", allowedOrigins: [], privacyUrl: "https://x.example/p" } }), "allowed_websites")).toBe("todo:none");
+    expect(state(ready({ widget: { ...ready().widget, id: "w", allowedOrigins: ["*"], privacyUrl: "https://x.example/p" } }), "allowed_websites")).toBe("todo:any_site");
+    expect(state(ready({ widget: { ...ready().widget, id: "w", allowedOrigins: ["https://*.example.com"], privacyUrl: "https://x.example/p" } }), "allowed_websites")).toBe("ok:");
+    expect(item(ready({ widget: { ...ready().widget, id: "w", allowedOrigins: [], privacyUrl: null } }), "allowed_websites")!.fix).toEqual({ page: "widgets", id: "w" });
   });
 
   it("model: quotes only is open until confirmed as intended", () => {
@@ -99,7 +107,7 @@ describe("readiness checks", () => {
   });
 
   it("privacy notice and retention", () => {
-    expect(state(ready({ widget: { id: "w", allowedOrigins: [ORIGIN], privacyUrl: null } }), "privacy_notice")).toBe("todo:missing");
+    expect(state(ready({ widget: { ...ready().widget, id: "w", allowedOrigins: [ORIGIN], privacyUrl: null } }), "privacy_notice")).toBe("todo:missing");
     expect(state(ready({ retentionDays: null }), "retention")).toBe("todo:forever");
     expect(state(ready({ retentionDays: 30 }), "retention")).toBe("ok:");
   });

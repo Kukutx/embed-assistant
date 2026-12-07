@@ -150,6 +150,9 @@ export async function collectQuestions(sql: Sql, r: ReportRow, models: ModelRegi
   return { questions: [...byText.values()].sort((a, b) => b.count - a.count), aliases };
 }
 
+/** Aliases tried first to analyse visitors' questions, before the assistants' own (analysisPlan). */
+export const ANALYSIS_ALIASES: readonly string[] = ["fast", "standard"];
+
 /**
  * The alias that analyses the questions, and the questions it may see: a model never gets a question
  * beyond its limit (ModelRegistry.canCarry). `fast`, `standard`, then the assistants' own aliases;
@@ -162,7 +165,7 @@ export function analysisPlan(
   aliases: string[],
 ): { alias: string | null; questions: QuestionStat[]; leftOut: number; others: QuestionStat[] } {
   let best: { alias: string; questions: QuestionStat[] } | null = null;
-  for (const alias of new Set(["fast", "standard", ...aliases])) {
+  for (const alias of new Set([...ANALYSIS_ALIASES, ...aliases])) {
     if (!models.hasLanguageModel(alias)) continue;
     const kept = questions.filter((q) => models.canCarry(alias, q.privacy));
     if (!best || kept.length > best.questions.length) best = { alias, questions: kept };
