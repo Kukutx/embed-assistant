@@ -109,11 +109,12 @@ function finishLink(t: Strings, a: HTMLAnchorElement, kind: LinkKind) {
     a.removeAttribute("rel");
   }
   if (kind === "card") a.insertAdjacentHTML("beforeend", external ? I.external : I.chevron);
-  else if (kind === "inline" && external) a.insertAdjacentHTML("beforeend", I.external);
   if (external) {
     const label = a.getAttribute("aria-label");
     if (label) a.setAttribute("aria-label", `${label} ${t.newTab}`);
     else a.append(h("span", { class: "ea-sr", text: ` ${t.newTab}` }));
+    // In text the icon comes last: Firefox may wrap after it, and hidden words after it would put a piece of the link on the next line.
+    if (kind === "inline") a.insertAdjacentHTML("beforeend", I.external);
   }
 }
 

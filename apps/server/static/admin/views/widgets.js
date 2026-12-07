@@ -259,6 +259,8 @@ function privacyAckEditor(initial) {
       ),
       details,
     ),
+    /** The switch: the notice address is needed while it is on. */
+    toggle: enabled,
     /** False, with the row marked, when two rows have the same language (pt-BR and pt-PT are both pt): one text would be lost. */
     check: () => {
       const seen = new Set();
@@ -547,6 +549,15 @@ function widgetForm(w, assistantsList, done, settings = null) {
   const syncAccess = () => (signIn.hidden = f.access.value !== "signed-in");
   f.access.addEventListener("change", syncAccess);
   syncAccess();
+  // The privacy notice address is optional until visitors are asked to confirm they have read it.
+  const privacyNotice = field(tx("Privacy notice (optional)"), f.privacyUrl, tx("The address of your privacy notice. The chat links it at the bottom as \"Privacy notice\"."));
+  const syncPrivacyNotice = () => {
+    const needed = f.privacyAck.toggle.checked;
+    privacyNotice.firstChild.textContent = f.privacyUrl.dataset.label = needed ? tx("Privacy notice") : tx("Privacy notice (optional)");
+    f.privacyUrl.setAttribute("aria-required", String(needed));
+  };
+  f.privacyAck.toggle.addEventListener("change", syncPrivacyNotice);
+  syncPrivacyNotice();
   // Each control is named after its place in the API, so a refused value is marked where it is.
   const PATHS = { origins: "allowedOrigins", locale: "defaultLocale", budget: "dailyTokenBudget", accent: "theme.accentColor", storage: "features.storage" };
   const FEATURES = ["feedback", "sources", "history", "voice", "attachments", "helpCenter"];
@@ -675,7 +686,7 @@ function widgetForm(w, assistantsList, done, settings = null) {
       h("div", { class: "two" }, field(tx("Heading of the suggested questions"), f.suggestionsTitle), field(tx("Heading of the links"), f.linksTitle)),
       rowHint(tx("Shown only with start screen headings (Institutional style, or Start screen headings: Yes). Empty: the built-in heading, in the visitor's language."), f.suggestionsTitle, f.linksTitle),
       h("div", { class: "two" }, field(tx("Notice"), f.notice, tx("Shown at the top of the start screen, e.g. a service outage or holiday opening hours.")), field(tx("Notice link (optional)"), f.noticeUrl)),
-      field(tx("Privacy notice (optional)"), f.privacyUrl, tx("The address of your privacy notice. The chat links it at the bottom as \"Privacy notice\".")),
+      privacyNotice,
       f.privacyAck.el,
     ),
     f.links.el,

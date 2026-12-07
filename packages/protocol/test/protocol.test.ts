@@ -293,6 +293,9 @@ describe("text rules", () => {
       { text: "d", link: true, url: "HTTPS://x.example/d" },
     ]);
     expect(theme({ privacyUrl: NOTICE, privacyAck: { enabled: true } }).success).toBe(true);
+    // Switched on without the notice address: the address is marked, with a reason the console says in words.
+    expect(theme({ privacyUrl: null, privacyAck: { enabled: true } }).error?.issues).toMatchObject([{ path: ["theme", "privacyUrl"], params: { reason: "privacy_url_needed" } }]);
+    expect(theme({ privacyUrl: null, privacyAck: { enabled: false } }).success).toBe(true);
     expect(texts(`Ho letto l'[informativa](${NOTICE}) e le [condizioni](https://x.example/t_(1)).`).success).toBe(true);
     expect(texts("Ho letto l'[informativa] (art. 13)").success).toBe(true);
     // Any other link target is refused with a reason the console says in words.

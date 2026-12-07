@@ -1531,5 +1531,7 @@
 "Ask visitors to confirm they have read the privacy notice": "请访客确认已阅读隐私声明",
 "Before their first question, and before they ask for or write to a person, visitors see a short text with the link to the privacy notice and an \"I have read\" button. It is an acknowledgement, not a consent. Asked once per visitor and widget, and again from every visitor when the notice address or any text, in any language, changes. Each conversation records when it started with the acknowledgement; the moment a visitor first gives it in their browser is not stored on the server. The AI notice stays visible under the input box. Needs the privacy notice address.": "访客提出第一个问题之前，以及请求人工或给工作人员发消息之前，会看到一段带有隐私声明链接的简短文字和“我已阅读”按钮。这是阅读确认，不是同意。每位访客在每个小部件上确认一次；隐私声明地址或任何语言的任何文本变更后，所有访客都需要再次确认。每个对话记录它在已确认的情况下开始的时间；访客在浏览器中首次确认的时刻不保存在服务器上。AI 提示始终显示在输入框下方。需要填写隐私声明地址。",
 "{0}: only web addresses starting with https:// or http:// are accepted.": "{0}：只接受以 https:// 或 http:// 开头的网址。",
-"{0}: parentheses in the address must come in pairs.": "{0}：地址中的括号必须成对出现。"
+"{0}: parentheses in the address must come in pairs.": "{0}：地址中的括号必须成对出现。",
+"To ask visitors to confirm they have read the privacy notice, enter its address.": "要请访客确认已阅读隐私声明，请填写隐私声明的地址。",
+"Privacy notice": "隐私声明"
 }
