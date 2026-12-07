@@ -371,6 +371,11 @@ describe.skipIf(!DB)("readiness: texts in other languages over the API", () => {
     // Texts in another language without a privacy address of their own: the review holds.
     await admin("PATCH", `/widgets/${w.id}`, { texts: { en: { subtitle: "Town hall" } } });
     expect((await itemIn(w.id, "privacy_review"))!.state).toBe("confirmed");
+    // Addresses the chat never shows (a version in the widget's own language, one without an interface): it holds too.
+    await admin("PATCH", `/widgets/${w.id}`, {
+      texts: { it: { subtitle: "Comune", privacyUrl: "https://www.comune.example/privacy-it-versione" }, ru: { subtitle: "Мэрия", privacyUrl: "https://www.comune.example/ru/privacy" } },
+    });
+    expect((await itemIn(w.id, "privacy_review"))!.state).toBe("confirmed");
     // An English privacy notice of its own: reviewed again.
     await admin("PATCH", `/widgets/${w.id}`, { texts: { en: { subtitle: "Town hall", privacyUrl: "https://www.comune.example/en/privacy" } } });
     expect(await itemIn(w.id, "privacy_review")).toMatchObject({ state: "todo", confirmation: { outdated: true } });

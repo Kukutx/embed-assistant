@@ -508,8 +508,8 @@ data is processed (`PRIVACY_REVIEW_COVERS` in `checks.ts`). A change to any of t
 - handoff: on or off, its contact page, and whether anyone answers in the Inbox;
 - webhooks that send visitors' data (every event except `source.synced` and `audit.recorded`), with their
   addresses and events;
-- the privacy notice's address, its own address in each language that has one (`texts.<lang>.privacyUrl`; only
-  when there are some, so a widget without them keeps its review), and the acknowledgement asked before the first
+- the privacy notice's address, its own address in each language the widget offers that has one
+  (`texts.<lang>.privacyUrl`; only when there are some, so a widget without them keeps its review), and the acknowledgement asked before the first
   question (`theme.privacyAck`): on or off and, while on, its texts per language (the built-in ones too) and the
   days after which it is asked again;
 - conversation history in the visitor's browser, and where it is kept;

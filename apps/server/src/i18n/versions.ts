@@ -51,6 +51,12 @@ function present(v: Partial<Record<string, unknown>>): PublicTextVersion {
 const pick = <T extends object, K extends keyof T>(o: T | null | undefined, keys: readonly K[]): Partial<Pick<T, K>> =>
   Object.fromEntries(keys.filter((k) => o && o[k] !== undefined).map((k) => [k, o![k]])) as Partial<Pick<T, K>>;
 
+/** The language of a widget's main texts: its own (`pt-BR` reads `pt`), else the installation's default. */
+export const widgetLanguage = (defaultLocale: string | null | undefined, fallback: string = defaultLanguage()): string => baseLanguage(defaultLocale) ?? fallback;
+
+/** A language whose version the widget offers: one it has an interface for, other than its main language W. */
+export const offersLanguage = (L: string, W: string): boolean => L !== W && isLanguage(L);
+
 /** A language's own name: from its file, else the runtime's (a widget language the server has no file for). */
 export function languageOwnName(code: string): string {
   if (isLanguage(code)) return LANGUAGE_FILES[code].name;
@@ -72,7 +78,7 @@ export function languageOwnName(code: string): string {
  *   a language whose merged version shows nothing (offering it would only switch the interface).
  */
 export function publicTexts(p: TextsInput): PublicTexts {
-  const W = baseLanguage(p.widget.defaultLocale) ?? p.defaultLanguage;
+  const W = widgetLanguage(p.widget.defaultLocale, p.defaultLanguage);
   const A = p.assistant.mainLanguage ?? W;
   const main = p.assistant.main;
   let assistant = main;
@@ -91,7 +97,7 @@ export function publicTexts(p: TextsInput): PublicTexts {
   const texts: Record<string, PublicTextVersion> = {};
   for (const L of [...candidates].sort()) {
     // Only languages the widget has an interface for: it could not offer the others.
-    if (L === W || !isLanguage(L)) continue;
+    if (!offersLanguage(L, W)) continue;
     const own = L === A ? main : pick(p.assistant.texts[L], ASSISTANT_FIELDS);
     const merged = present({ ...own, ...(p.widget.texts[L] ?? {}) });
     if (Object.keys(merged).length) texts[L] = merged;

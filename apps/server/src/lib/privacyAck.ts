@@ -8,6 +8,7 @@ import { ackParts, ErrorCode, PRIVACY_ACK_TEXTS, type PrivacyAckNotice, textInLa
 import { widgetTextsOf, type ConversationRow, type WidgetRow } from "../db/store.js";
 import { ApiError } from "./errors.js";
 import { defaultLanguage } from "../i18n/messages.js";
+import { offersLanguage, widgetLanguage } from "../i18n/versions.js";
 
 export interface PrivacyAck {
   /** Changes with the notice address and any text (also the built-in ones): visitors are asked again. */
@@ -19,14 +20,19 @@ export interface PrivacyAck {
   reaskDays: number | null;
 }
 
-/** The notice's address in other languages, where a version of the widget's texts has its own (1.0.43). */
-export function languagePrivacyUrls(widget: Pick<WidgetRow, "id" | "theme" | "texts">): Record<string, string> {
+/**
+ * The notice's address in other languages, where a version of the widget's texts has its own (1.0.43): only in the
+ * languages the public config offers (i18n/versions.ts), so never one in the widget's own language or one the chat
+ * has no interface for.
+ */
+export function languagePrivacyUrls(widget: Pick<WidgetRow, "id" | "theme" | "texts" | "default_locale">): Record<string, string> {
   const url = widget.theme.privacyUrl;
-  return Object.fromEntries(Object.entries(widgetTextsOf(widget)).flatMap(([l, v]) => (v.privacyUrl && v.privacyUrl !== url ? [[l, v.privacyUrl]] : [])));
+  const W = widgetLanguage(widget.default_locale);
+  return Object.fromEntries(Object.entries(widgetTextsOf(widget)).flatMap(([l, v]) => (offersLanguage(l, W) && v.privacyUrl && v.privacyUrl !== url ? [[l, v.privacyUrl]] : [])));
 }
 
 /** The widget's acknowledgement, or null when it asks for none. */
-export function privacyAckOf(widget: Pick<WidgetRow, "id" | "theme" | "texts">): PrivacyAck | null {
+export function privacyAckOf(widget: Pick<WidgetRow, "id" | "theme" | "texts" | "default_locale">): PrivacyAck | null {
   const a = widget.theme.privacyAck;
   const url = widget.theme.privacyUrl;
   if (!a?.enabled || !url) return null;

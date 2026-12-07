@@ -116,7 +116,7 @@ export interface ReadinessContext {
     id: string;
     allowedOrigins: string[];
     privacyUrl: string | null;
-    /** The notice's address in other languages, where a version of the widget's texts has its own (lib/privacyAck.ts languagePrivacyUrls). */
+    /** The notice's address in the other languages the widget offers, where their version has its own (lib/privacyAck.ts languagePrivacyUrls). */
     privacyUrls: Readonly<Record<string, string>>;
     /** The acknowledgement of the privacy notice before the first question (theme.privacyAck; off when absent). */
     privacyAck: { enabled: boolean; texts: Record<string, string>; reaskDays: number | null };

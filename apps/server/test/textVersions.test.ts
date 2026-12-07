@@ -25,7 +25,7 @@ import { LANGUAGE_FILES } from "../src/i18n/languages/index.js";
 import { answerLanguage, defaultLanguage, LANGUAGES, messages, ownVersion, setDefaultLanguage, visitorLanguage } from "../src/i18n/messages.js";
 import { publicTexts, type MainAssistantTexts } from "../src/i18n/versions.js";
 import { createLogger } from "../src/lib/log.js";
-import { ackNotice, ackText, privacyAckOf } from "../src/lib/privacyAck.js";
+import { ackNotice, ackText, languagePrivacyUrls, privacyAckOf } from "../src/lib/privacyAck.js";
 import { ModelRegistry } from "../src/models/registry.js";
 import { lostRunMessage } from "../src/runs/executor.js";
 import { verdict } from "../src/runs/guardrails.js";
@@ -135,8 +135,8 @@ describe("texts the server picks for the visitor", () => {
 
 describe("the privacy acknowledgement with a notice per language", () => {
   const NOTICE = "https://www.example.org/privacy";
-  const widget = (texts: Record<string, object>) =>
-    ({ id: "wgt_1", theme: { privacyUrl: NOTICE, privacyAck: { enabled: true, texts: {}, reaskDays: null } }, texts }) as unknown as Parameters<typeof privacyAckOf>[0];
+  const widget = (texts: Record<string, object>, locale: string | null = "it") =>
+    ({ id: "wgt_1", default_locale: locale, theme: { privacyUrl: NOTICE, privacyAck: { enabled: true, texts: {}, reaskDays: null } }, texts }) as unknown as Parameters<typeof privacyAckOf>[0];
 
   it("links the version's address for its language, and asks again when one changes", () => {
     const plain = privacyAckOf(widget({}))!;
@@ -152,6 +152,26 @@ describe("the privacy acknowledgement with a notice per language", () => {
     expect(privacyAckOf(widget({ en: { privacyUrl: `${NOTICE}-en-2` } }))!.version).not.toBe(english.version);
     expect(ackNotice(english, "en-GB", "it")).toMatchObject({ url: `${NOTICE}-en`, links: [{ url: `${NOTICE}-en` }] });
     expect(ackNotice(english, "it", "it")).toMatchObject({ url: NOTICE, links: [{ url: NOTICE }] });
+  });
+
+  it("counts only the addresses of languages the chat offers, as the public config", () => {
+    const plain = privacyAckOf(widget({}))!;
+    // A version in the widget's own language (its main texts are in it) and one without an interface: never shown.
+    const unused = { it: { subtitle: "Comune", privacyUrl: `${NOTICE}-it` }, ru: { subtitle: "Мэрия", privacyUrl: `${NOTICE}-ru` } };
+    const ack = privacyAckOf(widget(unused))!;
+    expect([ack.urls, ack.version]).toEqual([{}, plain.version]);
+    expect(ackNotice(ack, "it-IT", "it").url).toBe(NOTICE);
+    expect(ackNotice(ack, "ru", "it").url).toBe(NOTICE);
+    // The same widget in English offers the Italian version, with its address.
+    const english = privacyAckOf(widget(unused, "en-GB"))!;
+    expect(english.urls).toEqual({ it: `${NOTICE}-it` });
+    expect(english.version).not.toBe(plain.version);
+    expect(ackNotice(english, "it-IT", "en").url).toBe(`${NOTICE}-it`);
+    // Without a language of its own, the widget's is the installation's (English in the tests).
+    expect(privacyAckOf(widget(unused, null))!.urls).toEqual({ it: `${NOTICE}-it` });
+    expect(privacyAckOf(widget({ en: { privacyUrl: `${NOTICE}-en` } }, null))!.urls).toEqual({});
+    // `pt-BR` is a Portuguese widget: its `pt` version holds its main texts.
+    expect(languagePrivacyUrls(widget({ ...unused, pt: { privacyUrl: `${NOTICE}-pt` } }, "pt-BR"))).toEqual({ it: `${NOTICE}-it` });
   });
 });
 
