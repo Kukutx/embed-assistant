@@ -698,7 +698,7 @@ test("withdraws only the confirmation shown: one given meanwhile is kept, and th
     await review.getByRole("button", { name: "Withdraw" }).click();
     const error = page.locator("dialog[open]", { hasText: "Something went wrong" });
     await expect(error).toContainText("This item changed while you were reading it. Close this window to see the list as it is now.");
-    await error.getByRole("button", { name: "Close" }).click();
+    await error.getByRole("button", { name: "Close" }).first().click();
     await expect(review).toContainText("Second opinion");
     expect(await item()).toMatchObject({ state: "confirmed", confirmation: { note: "Second opinion" } });
   } finally {

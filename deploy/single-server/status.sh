@@ -32,6 +32,12 @@ echo "== model end dates"
 # By default counts and the earliest day only: this output reaches the Operations workflow's log, which anyone can
 # read when the repository is public. Tenant, connection and model names only with --names.
 today=$(date +%F)
+# The query reads names only with --names, each on one line: a tab or a line break in a name would shift the columns.
+if [ "$names" = 1 ]; then
+  cols="regexp_replace(t.name, '[[:cntrl:]]', ' ', 'g'), regexp_replace(m.name, '[[:cntrl:]]', ' ', 'g'), regexp_replace(m.model, '[[:cntrl:]]', ' ', 'g')"
+else
+  cols="'', '', ''"
+fi
 warn=$(sed -n 's/^MODEL_EXPIRY_WARNING_DAYS=//p' .env 2>/dev/null | tail -1 | tr -dc '0-9')
 warn=${warn:-60}
 # DATABASE_URL in .env on another host than the bundled `db`: the server uses that database (README, "Moving later"),
@@ -41,7 +47,7 @@ case "$external" in *@db:*|*@db/*) external="" ;; esac
 if [ -n "$external" ]; then
   echo "not read (the server uses the database in DATABASE_URL: see Needs attention on the console's overview)"
 elif ends=$(docker compose exec -T db psql -U postgres -d embed_assistant -X -A -t -F $'\t' -v ON_ERROR_STOP=1 -c "
-    SELECT t.name, m.name, m.model, m.available_until, m.available_until - DATE '$today'
+    SELECT $cols, m.available_until, m.available_until - DATE '$today'
     FROM model_connections m JOIN tenants t ON t.id = m.tenant_id
     WHERE m.enabled AND m.available_until IS NOT NULL AND m.available_until <= DATE '$today' + $warn
     ORDER BY m.available_until, t.name, m.name" 2>/dev/null); then
