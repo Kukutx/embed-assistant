@@ -190,44 +190,37 @@ describe("quotes-only relevance", () => {
     expect(queryTokens("che tempo fa domani?")).toContain("tempo");
   });
 
-  it("keeps a stop word of another language when the question's other stop words show it carries the topic", () => {
-    // "bin", "hat" and "war" are German stop words, "fare" an Italian one. Words listed in English and
-    // German ("an", "was", "will") or English and Italian ("me") tell nothing about the language.
+  it("leaves out the stop words of every language, also those that are topic words in another", () => {
+    // Short Italian and German questions: "fare", "bin" and "hat" are stop words there, and the floor
+    // must not count them (with them, the canteen page fell to 0.2, under the default floor).
+    const short: [string, string[]][] = [
+      ["Devo fare domanda a scuola o in comune per la mensa?", ["domanda", "scuola", "comune", "mensa"]],
+      ["fare domanda a scuola", ["domanda", "scuola"]],
+      ["fare la CIE a Roma", ["cie", "roma"]],
+      ["fare i documenti", ["documenti"]],
+      ["fare passaporto online", ["passaporto", "online"]],
+      ["Bin in Rente, Ermäßigung?", ["rente", "ermäßigung"]],
+      ["Bin neu in Berlin", ["neu", "berlin"]],
+      ["Hat Rathaus so spät offen?", ["rathau", "spät", "offen"]],
+      ["Bürgerbüro hat offen?", ["bürgerbüro", "offen"]],
+      ["Ich bin umgezogen", ["umgezogen"]],
+      ["carta d'identità scaduta, cosa devo fare?", ["carta", "identità", "scaduta"]],
+    ];
+    for (const [q, words] of short) expect(queryParts(q).words, q).toEqual(words);
+    const canteen = { title: "Mensa", heading: null, content: "Il pranzo è servito dalle 12 alle 14." };
+    expect(quotable(passageMatch("Devo fare domanda a scuola o in comune per la mensa?", canteen, null), 0.25)).toBe(true);
+    expect(quotable(passageMatch("fare domanda a scuola", { title: "Domanda di iscrizione", heading: null, content: "Si presenta online." }, null), 0.5)).toBe(true);
+    expect(quotable(passageMatch("Bin in Rente, Ermäßigung?", { title: "Ermäßigung", heading: null, content: "Für Menschen über 65 Jahre." }, null), 0.5)).toBe(true);
+    // Known limit: the same words are left out of English questions, where they are the topic. Guessing
+    // the question's language from its stop words proved fragile (the lists overlap); the fix is to
+    // choose the stop list by the conversation's language (to-do in the plan).
     const english: [string, string[]][] = [
-      ["Where can I get a bin?", ["bin"]],
-      ["How do I get an extra bin?", ["extra", "bin"]],
-      ["Can you tell me the bus fare?", ["bus", "fare"]],
-      ["My bin was not emptied", ["bin", "empti"]],
-      ["Will I get a bin?", ["bin"]],
-      ["What is the bus fare?", ["bus", "fare"]],
-      ["What hat should I wear?", ["hat", "wear"]],
+      ["Where can I get a bin?", []],
+      ["How do I get an extra bin?", ["extra"]],
+      ["Will I get a bin?", []],
+      ["Can you tell me the bus fare?", ["bus"]],
     ];
     for (const [q, words] of english) expect(queryParts(q).words, q).toEqual(words);
-    const bins = { title: "Waste collection", heading: "Extra bins", content: "Ask for a second container online." };
-    const parking = { title: "Parking permits", heading: "Extra charges", content: "A second car pays more." };
-    expect(passageMatch("How do I get an extra bin?", bins, null).topic).toBe(1);
-    expect(passageMatch("How do I get an extra bin?", parking, null).topic).toBe(0.5);
-    expect(passageMatch("Will I get a bin?", bins, null).topic).toBe(1);
-    // With no word that tells, they are left out as any stop word: a short question in Italian or German.
-    const passport = { title: "Passaporto", heading: null, content: "Si richiede in questura su appuntamento." };
-    expect(queryParts("fare passaporto online").words).toEqual(["passaporto", "online"]);
-    expect(quotable(passageMatch("fare passaporto online", passport, null), 0.5)).toBe(true);
-    expect(passageMatch("Bürgerbüro hat offen?", { title: "Bürgerbüro", heading: null, content: "Montag bis Freitag, 8 bis 12 Uhr." }, null).topic).toBe(0.5);
-    expect(queryParts("bin collection").words).toEqual(["collect"]);
-    expect(queryParts("war memorial opening hours").words).toEqual(["memorial", "open", "hour"]);
-    // Questions in the languages that list them leave them out, as before.
-    const others: [string, string[]][] = [
-      ["Ich bin umgezogen", ["umgezogen"]],
-      ["Er hat einen Hund", ["hund"]],
-      ["Wann hat das Bürgerbüro offen?", ["bürgerbüro", "offen"]],
-      ["Ich bin neu hier und möchte mich anmelden", ["neu", "anmelden"]],
-      ["carta d'identità scaduta, cosa devo fare?", ["carta", "identità", "scaduta"]],
-      ["Come fare la carta d'identità?", ["carta", "identità"]],
-      ["Cosa devo fare per il passaporto?", ["passaporto"]],
-      ["Comment faire une demande de carte d'identité ?", ["demande", "carte", "identité"]],
-      ["¿Cómo hacer el pasaporte?", ["pasaporte"]],
-    ];
-    for (const [q, words] of others) expect(queryParts(q).words, q).toEqual(words);
   });
 
   it("bounds the work: words of the question at most 32, and a long word in linear time", () => {
