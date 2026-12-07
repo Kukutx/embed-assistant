@@ -117,17 +117,19 @@ describe("command names in hints", () => {
       // The installation's language (1.0.43): texts from its file, and a demo widget that speaks it.
       const seeded = async () => ({
         assistant: (await sql<{ name: string; greeting: string; suggestions: string[]; disclaimer: string | null }[]>`SELECT name, greeting, suggestions, disclaimer FROM assistants`)[0],
+        // The language its texts are in, so widgets in other languages show them as such.
+        mainLanguage: (await sql<{ main_language: string | null }[]>`SELECT main_language FROM assistants`)[0]!.main_language,
         locale: (await sql<{ default_locale: string | null }[]>`SELECT default_locale FROM widgets`)[0]!.default_locale,
       });
       await sql.unsafe("DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;");
       const italian = run([], { PUBLIC_BASE_URL: "https://assistant.example.org", DEFAULT_LANGUAGE: "it" });
       expect(italian.status, italian.stderr).toBe(0);
-      expect(await seeded()).toEqual({ assistant: { ...LANGUAGE_FILES.it.seed, name: LANGUAGE_FILES.it.seed.assistantName, assistantName: undefined }, locale: "it" });
+      expect(await seeded()).toEqual({ assistant: { ...LANGUAGE_FILES.it.seed, name: LANGUAGE_FILES.it.seed.assistantName, assistantName: undefined }, mainLanguage: "it", locale: "it" });
       // --lang wins over DEFAULT_LANGUAGE, and a text given still wins over the language's.
       await sql.unsafe("DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;");
       const german = run(["--lang", "de", "--greeting", "Willkommen!"], { PUBLIC_BASE_URL: "https://assistant.example.org", DEFAULT_LANGUAGE: "it" });
       expect(german.status, german.stderr).toBe(0);
-      expect(await seeded()).toMatchObject({ assistant: { name: LANGUAGE_FILES.de.seed.assistantName, greeting: "Willkommen!", suggestions: LANGUAGE_FILES.de.seed.suggestions }, locale: "de" });
+      expect(await seeded()).toMatchObject({ assistant: { name: LANGUAGE_FILES.de.seed.assistantName, greeting: "Willkommen!", suggestions: LANGUAGE_FILES.de.seed.suggestions }, mainLanguage: "de", locale: "de" });
       const wrong = run(["--lang", "xx"], { PUBLIC_BASE_URL: "https://assistant.example.org" });
       expect(wrong.status).toBe(2);
       expect(wrong.stderr).toContain("--lang must be one of en, it, zh, es, fr, de, ja, pt");

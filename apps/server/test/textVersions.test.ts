@@ -305,8 +305,12 @@ describe.skipIf(!DB)("texts per language in the admin API and the public config 
 
   afterAll(async () => {
     if (!sql) return;
-    await s.executor.shutdown(1000);
-    await sql.end({ timeout: 5 });
+    // Closed also when the set-up failed before the services were made.
+    try {
+      await s?.executor.shutdown(1000);
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
   });
 
   it("keeps, replaces and drops versions on POST and PATCH, assistants and widgets alike", async () => {

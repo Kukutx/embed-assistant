@@ -104,10 +104,12 @@ test("writes an assistant's texts in another language, under a language bar, and
     const group = dialog.getByRole("group", { name: "Texts for visitors" });
     const tabs = group.getByRole("tab");
     const mainLanguage = group.getByRole("combobox", { name: /^Language of the main texts/ });
-    // The seed's assistant names no language for its main texts: one tab, "Main texts".
-    await expect(tabs).toHaveText(["Main texts"]);
+    // The seed's assistant names the installation's language for its main texts: its tab has that name.
+    await expect(tabs).toHaveText(["English"]);
     await expect(tabs.first()).toHaveAttribute("aria-selected", "true");
-    // A version needs the main texts' language first: the console asks for it.
+    // Not set: one tab, "Main texts", and a version needs the main texts' language first: the console asks for it.
+    await mainLanguage.selectOption("");
+    await expect(tabs).toHaveText(["Main texts"]);
     const add = group.getByRole("button", { name: "+ Add a language" });
     await add.click();
     await expect(mainLanguage).toBeFocused();
@@ -197,11 +199,11 @@ test("writes an assistant's texts in another language, under a language bar, and
     expect(saved.texts).toEqual({ it: { greeting: it.greeting } });
     expect(saved.handoff.messages).toEqual({ it: it.message });
 
-    // The version history shows them by language.
+    // The version history shows them by language (the main texts were English already: no line for their language).
     await page.getByRole("button", { name: "History" }).first().click();
     await page.getByRole("dialog", { name: /^History of / }).getByRole("button", { name: "Compare" }).first().click();
     const compare = page.getByRole("dialog", { name: /compared with live/ });
-    await expect(compare.getByRole("row", { name: /Language of the main texts/ })).toContainText("English");
+    await expect(compare.getByRole("row", { name: /Language of the main texts/ })).toHaveCount(0);
     await expect(compare.getByRole("row", { name: /Texts in other languages/ })).toContainText(`Greeting: ${it.greeting}`);
     await expect(compare.getByRole("row", { name: /Message in other languages/ })).toContainText(`Italiano: ${it.message}`);
     await page.keyboard.press("Escape");
@@ -230,9 +232,16 @@ test("writes an assistant's texts in another language, under a language bar, and
     await expect(page.locator("dialog[open]")).toHaveCount(0);
     const after = (await adminApi(page, "GET", "/assistants")).find((a) => a.id === first.id);
     expect([after.texts, after.handoff.messages, after.mainLanguage]).toEqual([{}, {}, null]);
+    // Now the version history has a line for the language of the main texts.
+    await page.getByRole("button", { name: "History" }).first().click();
+    await page.getByRole("dialog", { name: /^History of / }).getByRole("button", { name: "Compare" }).first().click();
+    await expect(compare.getByRole("row", { name: /Language of the main texts/ })).toContainText("English");
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
   } finally {
     // The other tests (and the widget's) expect the seed's assistant as it was.
-    await adminApi(page, "PATCH", `/assistants/${first.id}`, { texts: {}, mainLanguage: null, handoff: { ...first.handoff, messages: {} } });
+    await adminApi(page, "PATCH", `/assistants/${first.id}`, { texts: {}, mainLanguage: first.mainLanguage, handoff: { ...first.handoff, messages: {} } });
   }
 });
 
@@ -269,7 +278,7 @@ test("counts in the notes above Save only the texts in other languages that the 
   } finally {
     // The other tests expect the seed's assistant as it was, and no extra widget.
     if (widgetId) await adminApi(page, "DELETE", `/widgets/${widgetId}`);
-    await adminApi(page, "PATCH", `/assistants/${first.id}`, { texts: {}, mainLanguage: null });
+    await adminApi(page, "PATCH", `/assistants/${first.id}`, { texts: {}, mainLanguage: first.mainLanguage });
   }
 });
 

@@ -44,9 +44,10 @@ const opts = (() => {
     process.exit(2);
   }
 })();
-/** The first assistant, with the texts asked for. */
+/** The first assistant, with the texts asked for and the language they are in. */
 const assistantInput = (t: SeedTexts, sourceIds: string[]) => ({
   name: t.assistantName,
+  mainLanguage: opts.language,
   instructions: "",
   modelAlias: "standard",
   greeting: t.greeting,
