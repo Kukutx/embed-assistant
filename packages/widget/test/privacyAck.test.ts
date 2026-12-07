@@ -297,8 +297,9 @@ describe("acknowledgement of the privacy notice", () => {
       await until(() => w.$(".ea-msg-assistant .ea-actions"));
       expect(s.sent.filter((r) => r.path.endsWith("/privacy-ack"))).toHaveLength(1);
 
-      // Signed out: the next person on this page reads the notice before anything is sent.
+      // Signed out: the next person on this page reads the notice at once, before anything is sent.
       w.handle.identify(null);
+      expect(shown(w)).toBe(true);
       const input = w.$<HTMLTextAreaElement>(".ea-input")!;
       input.value = "Orari?";
       input.dispatchEvent(new Event("input"));
@@ -313,6 +314,23 @@ describe("acknowledgement of the privacy notice", () => {
     }
   });
 
+  it("kept by the browser, the acknowledgement goes with the visitor who signs out, and the notice shows at once", async () => {
+    const s = server(ACK);
+    const w = mount();
+    w.handle.identify(async () => "user-token");
+    w.handle.open();
+    await until(() => w.$(".ea-suggestion"));
+    w.$<HTMLButtonElement>(".ea-ack-btn")!.click();
+    w.$<HTMLButtonElement>(".ea-suggestion")!.click();
+    await until(() => w.$(".ea-msg-assistant .ea-actions"));
+    expect(window.localStorage.getItem("embed-assistant:wgt_1:privacyAck")).toMatch(/^v1,/);
+
+    w.handle.identify(null);
+    expect(window.localStorage.getItem("embed-assistant:wgt_1:privacyAck")).toBeNull();
+    expect(shown(w)).toBe(true);
+    expect(s.sent.filter((r) => r.path.endsWith("/privacy-ack"))).toHaveLength(1);
+  });
+
   it("uses the widget's text in the visitor's language, with links to several pages", async () => {
     server({ ...ACK, texts: { en: "I have read the [privacy notice] and the [terms](https://www.example.org/terms)." } });
     const w = mount("en");
@@ -320,6 +338,10 @@ describe("acknowledgement of the privacy notice", () => {
     await until(() => w.$(".ea-ack") && shown(w));
     expect([...w.root.querySelectorAll<HTMLAnchorElement>(".ea-ack a")].map((a) => a.href)).toEqual([NOTICE, "https://www.example.org/terms"]);
     expect(w.$(".ea-ack-btn")!.textContent).toBe("I have read");
+    // Its icon last, after the hidden "(opens in a new tab)": nothing of the link can wrap after the icon (Firefox).
+    const terms = w.root.querySelectorAll(".ea-ack a")[1]!;
+    expect([...terms.childNodes].map((n) => (n as Element).tagName?.toLowerCase() ?? "text")).toEqual(["text", "span", "svg"]);
+    expect(terms.querySelector(".ea-sr")!.textContent).toBe(" (opens in a new tab)");
   });
 
   it("picks the text by the language of the page's locale, as every text per language (pt-BR reads pt)", async () => {

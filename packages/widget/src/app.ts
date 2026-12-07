@@ -234,8 +234,10 @@ class App {
     this.chat.human.clearNote();
     this.chat.forget();
     if (this.built && !asking) {
-      // An acknowledgement given on this page and not kept by the browser was the previous visitor's.
+      // An acknowledgement given on this page and not kept by the browser was the previous visitor's;
+      // the next one reads the notice at once (a kept one went with the previous identity, see Client).
       this.ack.mem = "";
+      this.ack.render();
       // Signed-in visitors may read more of the knowledge.
       this.help.reset();
       this.chat.reset(false); // a call from the page: focus stays where it is

@@ -104,10 +104,15 @@ test("the console switches it on, with a text per language", async ({ page, requ
     const toggle = dialog.getByLabel("Ask visitors to confirm they have read the privacy notice");
     await expect(toggle).not.toBeChecked();
     await expect(dialog.getByRole("button", { name: "Add a language" })).toBeHidden();
+    // The notice address is optional until the acknowledgement is on.
+    const address = dialog.getByRole("textbox", { name: /^Privacy notice/ });
+    await expect(address).toHaveAccessibleName(/^Privacy notice \(optional\)/);
+    await expect(address).toHaveAttribute("aria-required", "false");
     await toggle.check();
+    await expect(address).toHaveAccessibleName(/^Privacy notice(?! \(optional\))/);
+    await expect(address).toHaveAttribute("aria-required", "true");
     // Switched on without the notice address: the address is marked, with what to do, in one line.
     allowConsoleError(page, /status of 400 .*\/v1\/admin\/widgets\/wgt_\w+$/);
-    const address = dialog.getByLabel("Privacy notice (optional)");
     await address.fill("");
     await dialog.getByRole("button", { name: "Save" }).click();
     await expect(dialog.getByRole("alert")).toHaveText("To ask visitors to confirm they have read the privacy notice, enter its address.");
