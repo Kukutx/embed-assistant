@@ -4,8 +4,9 @@
  * Judging how well a passage fits a question (answers that only quote passages) leaves them out, so
  * "voglio iscrivere mio figlio alla mensa" counts "iscrivere", "figlio" and "mensa". All languages
  * apply to every question (its language is not known there): a word that is a topic in one of them
- * stays out of the lists ("son", "car", "mes", "may", "via", "ora", "tag"). Lowercase; a form without
- * accents is left out too. Words of one letter never count.
+ * stays out of the lists ("son", "car", "mes", "may", "via", "ora", "tag"), unless it is one of the
+ * TOPIC_HOMOGRAPHS below. Lowercase; a form without accents is left out too. Words of one letter
+ * never count.
  */
 export const STOP_WORDS: Readonly<Record<string, readonly string[]>> = {
   it: [
@@ -85,6 +86,15 @@ export const STOP_WORDS: Readonly<Record<string, readonly string[]>> = {
     "informação", "informações",
   ],
 };
+
+/**
+ * Stop words of one language above that carry the topic in another ("bin" and "war" are German for
+ * "am" and "was", English for a waste bin and a war; "fare" is Italian for "do", English for a ticket
+ * price). They are left out only when the question also has another stop word of a language that
+ * lists them, so it is probably in that language: "Where can I get a bin?" keeps "bin", "Ich bin
+ * umgezogen" does not.
+ */
+export const TOPIC_HOMOGRAPHS: readonly string[] = ["bin", "hat", "war", "fare"];
 
 /**
  * Chinese and Japanese, written without spaces: stop sequences and single stop characters are cut

@@ -24,7 +24,12 @@ export interface Robots {
   sitemaps: string[];
 }
 
-/** The rules of the most specific group that applies to us (`embed-assistant` or our User-Agent's name, else `*`). */
+/**
+ * The rules of the most specific group that applies to us: our User-Agent's name (FETCH_USER_AGENT),
+ * else `embed-assistant`, else `*`. Groups naming the same of these are combined (RFC 9309); groups
+ * naming different ones are not, so a site's rules for this server are not narrowed by those for
+ * every embed-assistant.
+ */
 export function parseRobots(txt: string): Robots {
   const groups: { agents: string[]; allow: string[]; disallow: string[] }[] = [];
   const sitemaps: string[] = [];
@@ -51,9 +56,10 @@ export function parseRobots(txt: string): Robots {
     if (key === "allow" && value) current.allow.push(value);
     if (key === "disallow" && value) current.disallow.push(value);
   }
-  const names = crawlerNames();
-  const ours = groups.filter((g) => g.agents.some((a) => a !== "*" && names.some((n) => n.startsWith(a))));
-  const chosen = ours.length ? ours : groups.filter((g) => g.agents.includes("*"));
+  // Most specific first: the operator's name, then ours, then any crawler.
+  const names = crawlerNames().reverse();
+  const naming = (name: string) => groups.filter((g) => g.agents.some((a) => a !== "*" && name.startsWith(a)));
+  const chosen = names.map(naming).find((list) => list.length) ?? groups.filter((g) => g.agents.includes("*"));
   return { allow: chosen.flatMap((g) => g.allow), disallow: chosen.flatMap((g) => g.disallow), sitemaps };
 }
 

@@ -152,23 +152,29 @@ describe("FETCH_USER_AGENT", () => {
 
   it("is validated like the other settings, and unset keeps the built-in one", () => {
     expect(loadConfig({ SECRET_KEY: SECRET }).FETCH_USER_AGENT).toBeUndefined();
-    expect(loadConfig({ SECRET_KEY: SECRET, FETCH_USER_AGENT: "  Comune-assistente/1.0 (+https://www.comune.example.it)  " }).FETCH_USER_AGENT).toBe("Comune-assistente/1.0 (+https://www.comune.example.it)");
+    expect(loadConfig({ SECRET_KEY: SECRET, FETCH_USER_AGENT: "  Comune-assistente/1.0 (+https://www.example.com)  " }).FETCH_USER_AGENT).toBe("Comune-assistente/1.0 (+https://www.example.com)");
     for (const bad of ["a\nb", "x".repeat(257), "caffè/1.0"]) expect(() => loadConfig({ SECRET_KEY: SECRET, FETCH_USER_AGENT: bad }), bad).toThrow(/FETCH_USER_AGENT/);
   });
 
   it("is sent when reading sources, and names our robots.txt group too", async () => {
     await safeFetch(`${base}/a`, { allowPrivate: true });
-    setFetchUserAgent("Comune-assistente/1.0 (+https://www.comune.example.it)");
+    setFetchUserAgent("Comune-assistente/1.0 (+https://www.example.com)");
     await safeFetch(`${base}/b`, { allowPrivate: true });
     // A request that names its own (webhooks, actions) keeps it.
     await safeFetch(`${base}/c`, { allowPrivate: true, userAgent: "embed-assistant-webhooks/1.0" });
-    expect(seen).toEqual([DEFAULT_USER_AGENT, "Comune-assistente/1.0 (+https://www.comune.example.it)", "embed-assistant-webhooks/1.0"]);
+    expect(seen).toEqual([DEFAULT_USER_AGENT, "Comune-assistente/1.0 (+https://www.example.com)", "embed-assistant-webhooks/1.0"]);
     expect(crawlerNames()).toEqual(["embed-assistant", "comune-assistente"]);
     expect(robotsAllows(parseRobots("User-agent: *\nDisallow:\n\nUser-agent: Comune-assistente\nDisallow: /privato"), "/privato/x")).toBe(false);
+    // The group naming this server wins over the one for every embed-assistant: their rules are not combined.
+    // Groups naming it alike are (RFC 9309): "comune" is a start of its name.
+    const robots = "User-agent: embed-assistant\nDisallow: /\n\nUser-agent: Comune-assistente\nDisallow: /privato\n\nUser-agent: comune\nAllow: /privato/aperto";
+    expect(["/pubblico", "/privato/x", "/privato/aperto"].map((p) => robotsAllows(parseRobots(robots), p))).toEqual([true, false, true]);
     setFetchUserAgent(null);
     expect(fetchUserAgent()).toBe(DEFAULT_USER_AGENT);
     expect(crawlerNames()).toEqual(["embed-assistant"]);
     expect(robotsAllows(parseRobots("User-agent: *\nDisallow:\n\nUser-agent: Comune-assistente\nDisallow: /privato"), "/privato/x")).toBe(true);
+    // Without a name of its own, the server follows the group for every embed-assistant.
+    expect(robotsAllows(parseRobots(robots), "/pubblico")).toBe(false);
   });
 
   it("is set from the configuration when the services start", async () => {

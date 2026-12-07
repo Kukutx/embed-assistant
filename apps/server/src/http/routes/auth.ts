@@ -261,7 +261,7 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
       method: "put", path: "/v1/admin/sso", tag: A, summary: "Configure single sign-on (OpenID Connect)",
       description:
         "The issuer's discovery document is checked before saving. Register `redirectUri` with your identity provider. " +
-        "Only owners change anything here; another role may send the saved values unchanged (without `clientSecret`, or with the stored one). " +
+        "Only owners change anything here; another role may send the saved values unchanged, without `clientSecret` (any secret it sends is refused, even the stored one, so the answer cannot confirm a guess). " +
         "The action refused is `sso.issuer` for setting up or changing the provider (whoever controls it can sign in as any invited person), " +
         "`sso.disable` for switching it off (people who sign in only through it would be locked out), and `sso.settings` for any other value " +
         "(a wrong client, secret or e-mail domain locks everyone out of signing in with it).",

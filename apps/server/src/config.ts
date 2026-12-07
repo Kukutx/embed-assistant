@@ -174,7 +174,7 @@ const EnvSchema = z.object({
   INGEST_ALLOW_PRIVATE_NETWORKS: bool.default(false),
   /**
    * User-Agent of the requests that read knowledge sources (pages, sitemaps, robots.txt, APIs), so site
-   * admins see who reads them, e.g. "ComuneDiEsempio-assistente/1.0 (+https://www.example.it/assistente)".
+   * admins see who reads them, e.g. "ComuneDiEsempio-assistente/1.0 (+https://www.example.com/assistente)".
    * Unset: the built-in one. Its first word also selects the robots.txt group, besides "embed-assistant".
    */
   FETCH_USER_AGENT: z

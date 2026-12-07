@@ -117,11 +117,14 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
   const searchModels = deps.models.searchFor(a.model_alias);
   const find = (q: string) => retrieve(deps.sql, searchModels, deps.log, { tenantId: p.tenantId, sourceIds: a.source_ids, access, query: q });
   const lastUser = [...history].reverse().find((t) => t.role === "user")?.content;
+  /** The text the search used: answers that only quote passages judge them against it. */
+  let searched: string = question;
   const [blocked, sources] = await Promise.all([
     checkQuestion({ ...deps, models: helpers }, { alias: aux, question, previous: lastUser, guardrails: g, terms, signal, language }),
     (async () => {
       if (!a.source_ids.length || terms.find(p.question)) return [] as SourcePassage[];
       const q = await contextualQuery(helpers, { alias: aux, question, history, useModel: a.query_rewrite, signal });
+      searched = q;
       return find(q);
     })(),
   ]);
@@ -156,6 +159,8 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
   let handoff = false;
   let refused = false;
   let answerTerm: string | null = null;
+  /** The passages an answer that only quotes cites, when it says (a copy may stand in for a passage). */
+  let cited: SourcePassage[] | null = null;
   for (let step = 0; step < MAX_STEPS && !answerTerm; step++) {
     const lastStep = step === MAX_STEPS - 1;
     let stepText = "";
@@ -168,6 +173,7 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
       sources,
       quotesFloor: styleOf(a).quotesMinRelevance ?? deps.models.quotesMinRelevance,
       quotesMinSimilarity: deps.models.quotesMinSimilarity,
+      quotesQuery: searched,
       maxOutputTokens: p.maxOutputTokens ?? 2048,
       signal,
       language,
@@ -186,6 +192,7 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
       } else if (chunk.type === "refusal") refused = true;
       else if (chunk.type === "tool_call") calls.push(chunk.call);
       else if (chunk.type === "raw") raw = { provider: chunk.provider, content: chunk.content };
+      else if (chunk.type === "sources") cited = chunk.sources;
     }
     if (!calls.length || refused || answerTerm) break;
     transcript.push({ role: "assistant", content: stepText, toolCalls: calls, ...(raw ? { raw } : {}) });
@@ -210,5 +217,5 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
   // The widget shows the handoff confirmation on its own; here the answer is all there is.
   else if (handoff && !text.trim()) text = a.handoff.url ? `${confirmation}\n\n${a.handoff.url}` : confirmation;
   // A refusal cites nothing, even when the model numbered sources in it.
-  return result({ answer: text.trim(), citations: refused ? [] : extractCitations(text, sources), sources, handoff, refused, deploymentId });
+  return result({ answer: text.trim(), citations: refused ? [] : extractCitations(text, cited ?? sources), sources, handoff, refused, deploymentId });
 }

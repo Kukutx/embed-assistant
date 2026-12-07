@@ -4,7 +4,7 @@
  * spaces) become overlapping bigrams, the standard trick for CJK search
  * without a segmentation dictionary.
  */
-import { CJK_STOP, SEARCH_CJK_STOP, SEARCH_STOP_WORDS, STOP_WORDS } from "./stopwords.js";
+import { CJK_STOP, SEARCH_CJK_STOP, SEARCH_STOP_WORDS, STOP_WORDS, TOPIC_HOMOGRAPHS } from "./stopwords.js";
 
 const CJK = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]/u;
 /** Hiragana and katakana: a run with them is Japanese. */
@@ -16,7 +16,10 @@ export const stripAccents = (w: string): string => w.normalize("NFD").replace(/\
 
 // Applied to QUERIES only (documents keep every token): see stopwords.ts.
 const SEARCH_STOP = new Set([...SEARCH_STOP_WORDS, ...SEARCH_CJK_STOP]);
-const TOPIC_STOP = new Set(Object.values(STOP_WORDS).flatMap((list) => list.flatMap((w) => [w, stripAccents(w)])));
+/** Each language's stop words, also without accents. */
+const LANGUAGE_STOP = Object.values(STOP_WORDS).map((list) => new Set(list.flatMap((w) => [w, stripAccents(w)])));
+const TOPIC_STOP = new Set(LANGUAGE_STOP.flatMap((set) => [...set]));
+const HOMOGRAPHS = new Set(TOPIC_HOMOGRAPHS);
 /** Per CJK language: stop sequences, longest first, and single stop characters. */
 const CJK_CUT = Object.fromEntries(
   Object.entries(CJK_STOP).map(([lang, s]) => [lang, { sequences: s.sequences.map((x) => Array.from(x)).sort((a, b) => b.length - a.length), characters: new Set(s.characters) }]),
@@ -111,9 +114,17 @@ export interface QueryParts {
 export function queryParts(question: string): QueryParts {
   const words: string[] = [];
   const cjk: string[] = [];
+  const spaced: string[] = [];
   for (const p of pieces(question)) {
     if (p.cjk) cjk.push(...cjkSegments(p.text));
-    else if (!TOPIC_STOP.has(p.text) && !TOPIC_STOP.has(stripAccents(p.text)) && (p.text.length >= 2 || /\d/.test(p.text))) words.push(stem(p.text));
+    else spaced.push(p.text);
+  }
+  const listed = (set: Set<string>, w: string) => set.has(w) || set.has(stripAccents(w));
+  // The languages the question has a stop word of (homographs aside): only theirs leave a homograph out.
+  const spoken = LANGUAGE_STOP.filter((set) => spaced.some((w) => !HOMOGRAPHS.has(stripAccents(w)) && listed(set, w)));
+  for (const w of spaced) {
+    const stop = HOMOGRAPHS.has(stripAccents(w)) ? spoken.some((set) => listed(set, w)) : listed(TOPIC_STOP, w);
+    if (!stop && (w.length >= 2 || /\d/.test(w))) words.push(stem(w));
   }
   return { words, cjk };
 }

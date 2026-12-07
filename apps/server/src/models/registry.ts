@@ -284,6 +284,8 @@ export function withTimeoutDefaults(
 
 export interface RoutedChunk {
   deploymentId: string;
+  /** The deployment is the built-in extractive mode (no language model), also when it stands in for an alias without one of its own. */
+  builtin: boolean;
   chunk: ChatChunk;
 }
 
@@ -982,7 +984,7 @@ export class ModelRegistry {
             span.setAttribute("gen_ai.usage.input_tokens", chunk.inputTokens);
             span.setAttribute("gen_ai.usage.output_tokens", chunk.outputTokens);
           }
-          yield { deploymentId: d.id, chunk };
+          yield { deploymentId: d.id, builtin: d.provider === "builtin", chunk };
         }
         span.setAttribute("gen_ai.response.finish_reasons", [finish]);
         settle("ok");
