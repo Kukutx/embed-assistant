@@ -38,9 +38,12 @@ interface Notice {
   reaskDays: number | null;
 }
 
+/** A locale's language, lowercase (`pt-BR` → `pt`). */
+const languageOf = (locale: string) => locale.trim().toLowerCase().split(/[-_]/)[0];
+
 /** Same rule as the protocol's textInLanguage: the text for a locale's language (`pt-BR` reads `pt`), own keys only. */
 export function textFor(texts: Readonly<Record<string, string>>, locale: string | null | undefined): string | null {
-  const code = locale?.trim().toLowerCase().split(/[-_]/)[0];
+  const code = locale && languageOf(locale);
   return (code && Object.prototype.hasOwnProperty.call(texts, code) && texts[code]?.trim()) || null;
 }
 
@@ -52,8 +55,8 @@ export class PrivacyAck {
   private readonly button: HTMLButtonElement;
   /** The notice the server sent with a refusal, newer than the config read earlier. */
   private fromServer: Notice | null = null;
-  /** "version,time" acknowledged on this page when the browser did not keep it (storage blocked or full). */
-  private mem = "";
+  /** "version,time" acknowledged on this page when the browser did not keep it (storage blocked or full); emptied for another visitor (see App.newVisitor). */
+  mem = "";
 
   constructor(
     private readonly env: Env,
@@ -78,23 +81,22 @@ export class PrivacyAck {
     if (!a) return null;
     const asked = this.locale() ?? lang;
     // The widget's own text in the visitor's language, then the built-in one when the widget speaks it, then the widget's default language's.
-    const speaks = asked.toLowerCase().split(/[-_]/)[0] === lang;
+    const speaks = languageOf(asked) === lang;
     const text = textFor(a.texts, asked) ?? (speaks ? t.privacyAckText : null) ?? textFor(a.texts, cfg.defaultLocale) ?? t.privacyAckText;
     return { version: a.version, text, url: a.url, reaskDays: a.reaskDays };
   }
 
-  /** The visitor acknowledged this version here, recently enough. */
-  given(version: string): boolean {
+  /** The visitor acknowledged this version here, recently enough: `days` are that version's (reaskDays of its notice). */
+  given(version: string, days: number | null | undefined): boolean {
     // Given on this page and not written (storage blocked, full, or another identity's): that one counts.
     const [v, at] = (this.mem || this.client.get("privacyAck") || "").split(",");
-    const days = this.notice()?.reaskDays;
     return v === version && (!days || Date.now() - Number(at) < days * DAY_MS);
   }
 
   /** The version the visitor acknowledged, while the widget asks for one; else null. */
   acknowledged(): string | null {
     const n = this.notice();
-    return n && this.given(n.version) ? n.version : null;
+    return n && this.given(n.version, n.reaskDays) ? n.version : null;
   }
 
   /** An acknowledgement is still missing before the visitor writes. Draws the block too: given meanwhile in another tab, it goes. */
@@ -108,7 +110,7 @@ export class PrivacyAck {
     const n = this.notice();
     const { t } = this.env;
     const shown = !this.el.hidden;
-    this.el.hidden = !n || this.given(n.version);
+    this.el.hidden = !n || this.given(n.version, n.reaskDays);
     // Given (also in another tab) while its button had the focus: the input box takes it.
     if (shown && this.el.hidden && (this.el.getRootNode() as ShadowRoot).activeElement === this.button) this.done();
     if (this.el.hidden || !n) return;

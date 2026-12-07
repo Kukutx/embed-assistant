@@ -197,7 +197,7 @@ class App {
       },
       signIn: () => this.showSignIn(),
       ackNeeded: () => this.built && this.ack.needed(),
-      ackGiven: (version) => this.built && this.ack.given(version),
+      ackGiven: (version, days) => this.built && this.ack.given(version, days),
       ackVersion: () => (this.built ? this.ack.acknowledged() : null),
       askAck: (details) => {
         if (!this.built) return;
@@ -234,6 +234,8 @@ class App {
     this.chat.human.clearNote();
     this.chat.forget();
     if (this.built && !asking) {
+      // An acknowledgement given on this page and not kept by the browser was the previous visitor's.
+      this.ack.mem = "";
       // Signed-in visitors may read more of the knowledge.
       this.help.reset();
       this.chat.reset(false); // a call from the page: focus stays where it is

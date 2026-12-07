@@ -290,8 +290,11 @@ export class Human {
     if (!view.inChat()) view.showChat();
     if (view.ackNeeded()) return view.askAck();
     const conversationId = await chat.ensureConversation();
-    if (chat.conversationId !== conversationId) return; // a new chat started meanwhile
-    const r = await chat.withAck(conversationId, () => client.handoff(conversationId));
+    // A new chat started meanwhile (also while the acknowledgement is sent): nobody is asked, nothing is shown in it.
+    const left = () => chat.conversationId !== conversationId;
+    if (left()) return;
+    const r = await chat.withAck(conversationId, async () => (left() ? null : client.handoff(conversationId)));
+    if (!r || left()) return;
     chat.append(localMessage("notice", "", { handoff: { message: r.message, url: r.url } }));
     view.announce(r.message);
     ctx.emit("handoff", { conversationId, trigger: "visitor", message: r.message, url: r.url });

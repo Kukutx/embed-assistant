@@ -1051,6 +1051,88 @@ describe("the privacy acknowledgement before anything goes to a person", () => {
   });
 });
 
+describe("the privacy acknowledgement: races and retries", () => {
+  const refused = (version: string) =>
+    new ApiError(428, "privacy_ack_required", "ack", null, null, { version, text: "x", markdown: "[x]", links: [], url: "https://example.org/privacy", reaskDays: null });
+  /** The acknowledgement told to the server waits until `told()`. */
+  const holdAck = (s: ReturnType<typeof setup>) => {
+    let told = () => {};
+    s.client.privacyAck.mockImplementationOnce((_c, version) => new Promise((done) => (told = () => done({ required: true, version, acknowledgedAt: NOW }))));
+    return () => told();
+  };
+
+  it("the notice changed while the acknowledgement is told, and the newer one is given here meanwhile: told, and the question asked", async () => {
+    const s = setup();
+    s.view.ackVersion.mockReturnValue("v1");
+    // Given in another tab while the first one was on its way.
+    s.view.ackGiven.mockImplementation((v) => v === "v2");
+    s.client.privacyAck.mockRejectedValueOnce(refused("v2"));
+    await s.chat.send("Q");
+    expect(s.client.privacyAck.mock.calls).toEqual([["conv_1", "v1"], ["conv_1", "v2"]]);
+    expect(s.client.createRun).toHaveBeenCalledOnce();
+    expect(s.view.askAck).not.toHaveBeenCalled();
+    expect(s.view.restore).not.toHaveBeenCalled();
+  });
+
+  it("a refusal is checked with the server's days for its version", async () => {
+    const s = setup();
+    s.client.createRun.mockRejectedValueOnce(new ApiError(428, "privacy_ack_required", "ack", null, null, { version: "v1", reaskDays: 30 }));
+    await s.chat.send("Q");
+    expect(s.view.ackGiven).toHaveBeenCalledWith("v1", 30);
+  });
+
+  it("Retry while the notice must be acknowledged: the failed answer stays with its Retry button, and goes once asked again", async () => {
+    const s = setup();
+    s.client.createRun.mockRejectedValueOnce(new ApiError(500, "internal_error", "boom"));
+    await s.chat.send("Q");
+    const failed = s.chat.messages.at(-1)!;
+    expect(failed).toMatchObject({ role: "assistant", status: "failed", retryText: "Q" });
+
+    s.view.ackNeeded.mockReturnValue(true);
+    s.chat.retry(failed);
+    await vi.waitFor(() => expect(s.view.askAck).toHaveBeenCalledOnce());
+    expect(s.chat.messages.at(-1)).toBe(failed);
+    expect(s.view.removed).not.toHaveBeenCalledWith(failed);
+    expect(s.view.restore).not.toHaveBeenCalled();
+    expect(s.client.createRun).toHaveBeenCalledOnce();
+
+    s.view.ackNeeded.mockReturnValue(false);
+    s.chat.retry(failed);
+    await vi.waitFor(() => expect(s.chat.messages.at(-1)).toMatchObject({ role: "assistant", status: "complete" }));
+    expect(s.chat.messages).not.toContain(failed);
+    expect(s.chat.messages.map((m) => m.role)).toEqual(["user", "assistant"]);
+    expect(s.client.createRun).toHaveBeenCalledTimes(2);
+  });
+
+  it("a new chat started while the acknowledgement for a request for a person is told: nobody is asked, nothing shows", async () => {
+    const s = setup();
+    s.view.ackVersion.mockReturnValue("v1");
+    const told = holdAck(s);
+    const asking = s.chat.human.request();
+    await vi.waitFor(() => expect(s.client.privacyAck).toHaveBeenCalledWith("conv_1", "v1"));
+    s.chat.reset(false);
+    told();
+    await asking;
+    expect(s.client.handoff).not.toHaveBeenCalled();
+    expect(s.chat.messages).toEqual([]);
+    expect(events(s, "handoff")).toEqual([]);
+  });
+
+  it("a new chat started while a request for a person is on its way: its answer is not shown in the new chat", async () => {
+    const s = setup();
+    let answered = () => {};
+    s.client.handoff.mockImplementationOnce(() => new Promise((done) => (answered = () => done({ message: "A person will answer here.", url: null, requestedAt: NOW }))));
+    const asking = s.chat.human.request();
+    await vi.waitFor(() => expect(s.client.handoff).toHaveBeenCalledOnce());
+    s.chat.reset(false);
+    answered();
+    await asking;
+    expect(s.chat.messages).toEqual([]);
+    expect(events(s, "handoff")).toEqual([]);
+    expect(s.chat.human.pending).toBe(false);
+  });
+});
+
 describe("an answer still being written when the conversation loads (e.g. after a reload)", () => {
   const question = msg({ id: "msg_u", role: "user", content: "Q1" });
   const writing = (extra: Record<string, unknown> = {}) => ({ ...msg({ id: "msg_a", role: "assistant", content: "The off", status: "streaming" }), ...extra }) as Message;

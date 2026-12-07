@@ -1,5 +1,5 @@
 /**
- * Privacy acknowledgement (1.0.43): nothing the visitor writes is stored before it, whatever the route. A request
+ * Privacy acknowledgement (1.0.43): no question, request for a person or message to them is stored before it. A request
  * for a person (with its reason) and a message to that person reach the model later (the handoff summary, the
  * operator's draft), so they get the same 428 as a question. Found by an independent review (rv-o).
  * Set TEST_DATABASE_URL (the schema is dropped and recreated). Skipped otherwise.
@@ -103,6 +103,8 @@ describe.skipIf(!DB)("privacy acknowledgement before a person is asked or writte
     // A person takes the conversation over from the console: writing to them still needs it.
     await json(req("POST", `/v1/admin/conversations/${conv}/assign`, { admin: true, body: { displayName: "Maria" } }), 200);
     expect((await json(message(token, conv), 428)).error.code).toBe("privacy_ack_required");
+    // A question in this mode too: the acknowledgement first, as /messages (not 409 human_mode).
+    expect((await json(ask(token, conv), 428)).error).toMatchObject({ code: "privacy_ack_required", details: question.details });
     expect((await stored(conv)).userMessages).toBe(0);
 
     // Acknowledged: the message goes to the person.
@@ -124,6 +126,8 @@ describe.skipIf(!DB)("privacy acknowledgement before a person is asked or writte
     await json(handoff(token, conv), 200);
     await json(req("POST", `/v1/admin/conversations/${conv}/assign`, { admin: true, body: { displayName: "Maria", force: true } }), 200);
     await json(message(token, conv), 201);
+    // A question while the person handles it is still the 409 it was.
+    expect((await json(ask(token, conv), 409)).error.details).toMatchObject({ reason: "human_mode", mode: "human" });
     // In assistant mode a message to a person is still the 409 it was.
     const fresh = await newConversation(token);
     expect((await json(message(token, fresh), 409)).error.code).toBe("conflict");
