@@ -225,6 +225,14 @@ input[aria-invalid="true"],textarea[aria-invalid="true"],select[aria-invalid="tr
 .login .card{padding:28px}
 .login .brand{padding:0 0 18px}
 .login-lang{text-align:center;margin-top:12px}
+.login .btn.block{width:100%;justify-content:center;margin-top:8px}
+.login .or{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:12.5px;margin:16px 0 8px}
+.login .or::before,.login .or::after{content:"";flex:1;border-top:1px solid var(--border)}
+.login .other-ways{margin-top:18px;font-size:13.5px}
+.login .other-ways>summary{color:var(--muted)}
+.login .other-ways[open]>summary{margin-bottom:10px}
+.login label.check{display:flex;align-items:center;gap:8px;font-weight:400;font-size:13px;margin:-4px 0 10px}
+.login label.check input{width:auto;margin:0}
 .login-lang select{width:auto;font-size:12.5px;padding:4px 8px}
 .login-lang .support{margin-bottom:10px}
 /* Settings: console look */

@@ -11,6 +11,8 @@ import { createTenant, insertAdminKey } from "../../src/db/store.js";
 import { createApp } from "../../src/http/app.js";
 import type { Services } from "../../src/http/env.js";
 import { createLogger } from "../../src/lib/log.js";
+import type { MailMessage, Mailer } from "../../src/lib/mail.js";
+import { PasswordHasher } from "../../src/auth/password.js";
 import { ModelRegistry } from "../../src/models/registry.js";
 import { createServices } from "../../src/services.js";
 import type { Role } from "@embed-assistant/protocol";
@@ -18,23 +20,49 @@ import type { Role } from "@embed-assistant/protocol";
 export const PUBLIC_BASE_URL = "https://console.example.com";
 export const ORIGIN = "https://console.example.com";
 
+/** A mailer that keeps what it sends; with `holding`, each send waits until `release()`. */
+export class TestMailer implements Mailer {
+  sent: MailMessage[] = [];
+  fail = false;
+  holding = false;
+  private waiting: (() => void)[] = [];
+  constructor(readonly configured = true) {}
+  async send(m: MailMessage): Promise<void> {
+    if (this.holding) await new Promise<void>((r) => this.waiting.push(r));
+    if (this.fail) throw new Error("mail server refused the message");
+    this.sent.push(m);
+  }
+  release(): void {
+    this.holding = false;
+    for (const r of this.waiting.splice(0)) r();
+  }
+  to(address: string): MailMessage[] {
+    return this.sent.filter((m) => m.to === address);
+  }
+}
+
+/** argon2id with small parameters: the tests sign in hundreds of times (the real ones are tested in password.test.ts). */
+export const FAST_ARGON2 = { memory: 64, passes: 1, parallelism: 1 };
+
 export interface ConsoleApp {
   sql: Sql;
   s: Services;
   app: ReturnType<typeof createApp>;
   tenantId: string;
   adminKey: string;
+  mail: TestMailer;
+  passwords: PasswordHasher;
   /** Calls the admin API with a bearer token (an admin key or a console session). */
   call: (token: string, method: string, path: string, body?: unknown) => Promise<{ status: number; body: any; headers: Headers }>;
   admin: (method: string, path: string, body?: unknown) => Promise<{ status: number; body: any; headers: Headers }>;
   /** Calls a public /auth route as the console on PUBLIC_BASE_URL does, from `ip`. */
-  auth: (path: string, body?: unknown, opts?: { ip?: string; origin?: string | null; contentType?: string; raw?: string }) => Promise<{ status: number; body: any; headers: Headers }>;
+  auth: (path: string, body?: unknown, opts?: { ip?: string; origin?: string | null; contentType?: string; raw?: string; userAgent?: string }) => Promise<{ status: number; body: any; headers: Headers }>;
   /** A console user with this role and a session for them (as single sign-on would open one). */
   user: (role: Role, email?: string, tenantId?: string) => Promise<{ id: string; email: string; token: string }>;
   close: () => Promise<void>;
 }
 
-export async function consoleApp(db: string, env: Record<string, string> = {}): Promise<ConsoleApp> {
+export async function consoleApp(db: string, env: Record<string, string> = {}, opts: { mail?: TestMailer; passwords?: PasswordHasher } = {}): Promise<ConsoleApp> {
   const sql = createSql(db, 8);
   await sql.unsafe("DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;");
   await migrate(sql);
@@ -49,7 +77,9 @@ export async function consoleApp(db: string, env: Record<string, string> = {}): 
     ...env,
   });
   const models = new ModelRegistry({ deployments: [{ id: "extractive", provider: "builtin-extractive" }], aliases: { standard: ["extractive"] } });
-  const s = createServices(cfg, { sql, log: createLogger("silent"), models });
+  const mail = opts.mail ?? new TestMailer();
+  const passwords = opts.passwords ?? new PasswordHasher({ params: FAST_ARGON2 });
+  const s = createServices(cfg, { sql, log: createLogger("silent"), models, mailer: mail, passwords });
   const app = createApp(s);
   const tenantId = await createTenant(sql, "Acme");
   const k = generateAdminKey();
@@ -73,7 +103,7 @@ export async function consoleApp(db: string, env: Record<string, string> = {}): 
       }),
     );
   const auth: ConsoleApp["auth"] = async (path, body, o = {}) => {
-    const headers: Record<string, string> = { "x-forwarded-for": o.ip ?? "203.0.113.10", "content-type": o.contentType ?? "application/json", "user-agent": "vitest" };
+    const headers: Record<string, string> = { "x-forwarded-for": o.ip ?? "203.0.113.10", "content-type": o.contentType ?? "application/json", "user-agent": o.userAgent ?? "vitest" };
     if (o.origin !== null) headers.origin = o.origin ?? ORIGIN;
     return parse(await app.request(path, { method: body === undefined && o.raw === undefined ? "GET" : "POST", headers, body: o.raw ?? (body === undefined ? undefined : JSON.stringify(body)) }));
   };
@@ -90,11 +120,14 @@ export async function consoleApp(db: string, env: Record<string, string> = {}): 
     app,
     tenantId,
     adminKey: k.key,
+    mail,
+    passwords,
     call,
     admin: (method, path, body) => call(k.key, method, path, body),
     auth,
     user,
     close: async () => {
+      await passwords.close();
       await s.executor.shutdown(1000);
       await sql.end({ timeout: 5 });
     },

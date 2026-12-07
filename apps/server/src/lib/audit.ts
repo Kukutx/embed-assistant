@@ -47,6 +47,8 @@ const NAMED: Record<string, string | [string, string]> = {
   // A person confirms a readiness item of the widget, or withdraws it (the check is in the body).
   "POST /widgets/:id/readiness/confirm": ["readiness.confirm", "id"],
   "POST /widgets/:id/readiness/withdraw": ["readiness.withdraw", "id"],
+  // Console accounts: the target is the person.
+  "POST /users/:id/unlock": ["users.unlocked", "id"],
 };
 
 /**

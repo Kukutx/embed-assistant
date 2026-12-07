@@ -4,9 +4,22 @@ All notable changes are documented here. The project follows [Semantic Versionin
 
 ## 1.0.44 (Unreleased)
 
+### Before you upgrade
+
+- **Migration 044** adds the console's own accounts: password and second-factor columns on `console_users`, the tables `console_sign_in_holds`, `console_passkeys`, `console_recovery_codes`, `console_password_links` and `console_pending_sign_ins`, the sign-in method of each console session, `tenants.local_passwords` and `sso_configs.passwords_off_at`. Organizations with single sign-on switched on when it runs get local passwords off, so nobody gains a way in they did not have.
+- **The sign-in page shows e-mail and password first** where an organization allows passwords (all of them, until single sign-on is set up). The admin key form moved under **Other ways to sign in**.
+
+### New
+
+- **Console accounts with a password, next to single sign-on.** Owners and admins send a person a set-password link from **Team and sign-in** (`POST /v1/admin/users/{id}/password-link`): e-mailed when the server can send e-mail (`SMTP_URL`, `MAIL_FROM`), otherwise shown once to copy and hand over. An invitation lasts 72 hours, a reset 30 minutes; each works once and a new one ends the older ones. People sign in with e-mail and password (`POST /auth/password`; `GET /auth/methods` says what the server offers); with mail set up, **Forgot password?** e-mails a reset link to accounts that have a password. Passwords are 15 to 128 characters, compared after Unicode normalization, refused when common or containing the e-mail or the organization's name, and stored as argon2id (Node's own `crypto.argon2`, or a WebAssembly implementation in a worker thread on Node 22: both write the same PHC string). Every failure gets the same answer, in the same time: attempts are counted per e-mail and address before anything is checked, alike for e-mails without an account, so requests sent at once cannot get past the count. After 10 attempts without a completed sign-in, that address waits 15 minutes; over 100 attempts an hour for one e-mail slow every address to one try a minute (never a lock); the person is told by e-mail at most once a day, and **Unlock** (`POST /v1/admin/users/{id}/unlock`) lets attempts through again. One known difference remains: an e-mail with a password in several organizations takes one hash per organization (up to 5). Successful sign-ins are audited with their method, in the same transaction as the session.
+
 ### Fixes
 
 - **An organization always keeps an enabled owner.** Demoting, disabling or removing its last enabled owner is refused (`409`, `details.reason: "last_owner"`), also with an admin key (which acts as owner) and when two owners demote or remove each other at the same moment: such changes run one at a time per organization, and the second one sees the first. Before, either way could leave an organization with no owner, so nobody could change its owner-only settings from the console.
+
+### Rolling back to 1.0.43
+
+The previous version ignores the columns and tables of migration 044. People who have only a password cannot sign in there until the upgrade is redone; single sign-on and admin keys keep working.
 
 ## 1.0.43 (Unreleased)
 

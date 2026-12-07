@@ -44,6 +44,8 @@ import { activeTraceIds } from "../../lib/telemetry.js";
 import { param, route } from "../define.js";
 import type { AppEnv, Services } from "../env.js";
 import { matchesEtag } from "../middleware.js";
+import { manageable } from "./accounts.js";
+import { signIns } from "./signIn.js";
 
 const STATE_COOKIE = "ea_oidc";
 const STATE_PATH = "/auth/oidc";
@@ -217,11 +219,17 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
 
   // ------------------------------------------------------------------ users
   route(app, { method: "get", path: "/v1/admin/users", tag: A, summary: "List console users", auth: "admin", response: { status: 200, schema: z.array(ConsoleUser) } },
-    async (c) => c.json((await listUsers(sql, c.get("tenantId"))).map(toConsoleUser)));
+    async (c) => {
+      const users = await listUsers(sql, c.get("tenantId"));
+      const held = await signIns(s).heldEmails(users.map((u) => u.email));
+      return c.json(users.map((u) => toConsoleUser({ ...u, held: held.has(u.email.toLowerCase()) })));
+    });
 
   route(app, {
       method: "post", path: "/v1/admin/users", tag: A, summary: "Invite a console user",
-      description: "The person signs in with single sign-on using this e-mail address.",
+      description:
+        "The person signs in with single sign-on using this e-mail address, or, where the organization allows passwords, with a password set " +
+        "through a link (POST /v1/admin/users/{id}/password-link).",
       auth: "admin", body: ConsoleUserInput, response: { status: 201, schema: ConsoleUser },
     },
     async (c, { body }) => {
@@ -231,15 +239,6 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
       return c.json(toConsoleUser(u), 201);
     });
 
-  const manageable = async (c: Context<AppEnv>) => {
-    const actor = c.get("actor");
-    const u = await getUser(sql, c.get("tenantId"), param(c, "id"));
-    if (!u) throw notFound("user");
-    if (actor.type === "user" && u.id === actor.id) throw badRequest("you cannot change or remove yourself; ask another administrator");
-    if (!canManageRole(actor.role, u.role)) throw forbidden("only owners can manage owners");
-    return u;
-  };
-
   const LAST_OWNER = "the organization needs an enabled owner: make someone else an owner first";
 
   route(app, {
@@ -248,7 +247,7 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
       auth: "admin", body: ConsoleUserPatch, response: { status: 200, schema: ConsoleUser },
     },
     async (c, { body }) => {
-      const u = await manageable(c);
+      const u = await manageable(c, sql);
       if (body.role && !canManageRole(c.get("actor").role, body.role)) throw forbidden("only owners can grant the owner role");
       const tenantId = c.get("tenantId");
       const updated = await sql.begin(async (tx) => {
@@ -270,7 +269,7 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
       auth: "admin", response: { status: 204 },
     },
     async (c) => {
-      const u = await manageable(c);
+      const u = await manageable(c, sql);
       const tenantId = c.get("tenantId");
       await sql.begin(async (tx) => {
         await lockTenantUsers(tx, tenantId);

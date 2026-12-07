@@ -11,6 +11,8 @@ import type { AppEnv, Services } from "./env.js";
 import { adminAuth, publicCors, requestContext, sessionAuth, WidgetCache } from "./middleware.js";
 import { adminRoutes } from "./routes/admin.js";
 import { authRoutes } from "./routes/auth.js";
+import { accountRoutes } from "./routes/accounts.js";
+import { signInRoutes } from "./routes/signIn.js";
 import { inboxRoutes } from "./routes/inbox.js";
 import { readinessRoutes } from "./routes/readiness.js";
 import { evalRoutes } from "./routes/evals.js";
@@ -44,6 +46,8 @@ export function registerRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCa
   adminMcpRoutes(app, s);
   adminModelRoutes(app, s);
   authRoutes(app, s);
+  signInRoutes(app, s);
+  accountRoutes(app, s);
   inboxRoutes(app, s);
   evalRoutes(app, s);
   readinessRoutes(app, s);

@@ -201,7 +201,9 @@ A used-up budget, a budget that at today's pace runs out before midnight UTC, an
 | Variable | Default | |
 |---|---|---|
 | `DEFAULT_RETENTION_DAYS` | `0` | Delete conversations older than this many days (checked hourly); `0` keeps them. Each tenant can override it in the console under *Settings*. |
-| `CONSOLE_SESSION_HOURS` | `12` | How long a single sign-on console session lasts. See [access.md](access.md). |
+| `CONSOLE_SESSION_HOURS` | `12` | How long a console session lasts, after single sign-on or a password. See [access.md](access.md). |
+| `SMTP_URL` | unset | The mail server for console e-mails: set-password links, "Forgot password?" and notices to people about their own account, e.g. `smtps://user:password@mail.example.com:465` (`smtp://` uses STARTTLS when the server offers it). A secret: keep it with `SECRET_KEY`. Set together with `MAIL_FROM` (the server refuses to start with one of them alone). Unset: no e-mail; admins copy set-password links and hand them over, and the sign-in page has no "Forgot password?". The server's health checks do not depend on it. |
+| `MAIL_FROM` | unset | The sender of console e-mails, e.g. `Assistant console <no-reply@example.com>`. |
 | `AUDIT_RETENTION_DAYS` | `400` | Delete audit log entries older than this many days; `0` keeps them forever. |
 | `MODEL_EXPIRY_WARNING_DAYS` | `60` | Days before a model connection's *Available until* date when the console, the overview and the [readiness check](operations.md#readiness-check) start warning. |
 | `READINESS_EVAL_PASS_PERCENT` | `80` | Share of questions (percent) the last quality-test run of an assistant must pass for the readiness check to count it as passed. |

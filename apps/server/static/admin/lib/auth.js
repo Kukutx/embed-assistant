@@ -1,8 +1,9 @@
-// Who is signed in, what they may open, and the sign-in page (admin key or single sign-on).
+// Who is signed in, what they may open, and the sign-in page (password, single sign-on or admin key).
 import { cachedBrand, currentBrand, pageTitle } from "./brand.js";
 import { tx } from "./i18n.js";
 import { render, route } from "./nav.js";
 import { VIEWS } from "./pages.js";
+import { passwordForm } from "./signin.js";
 import { KEY, announce, api, brand, busySubmit, errorNotice, field, getKey, h, hasUnsaved, langSelect, mayLeave, modal, notice, onSessionEnd, setBrand, supportLine } from "./ui.js";
 
 export let me = null;
@@ -71,37 +72,49 @@ function keyForm({ submitLabel, onKey }) {
   return { form, input };
 }
 
+/**
+ * The sign-in page: e-mail and password first where the organization allows them, single sign-on below,
+ * the admin key folded under "Other ways to sign in" (it is for automation and emergencies). With no
+ * other way set up, the key form is the page.
+ */
 export function loginView(error) {
   signInBrand();
   const msg = h("div", {}, error ? notice(error, true) : null);
-  const sso = h("div");
-  fetch("/auth/sso")
-    .then((r) => r.json())
-    .then((o) => {
-      if (!o.enabled) return;
-      const tenant = h("input", { placeholder: "ten_…", "aria-label": tx("Organization id") });
-      sso.replaceChildren(
-        h(
-          "form",
-          {
-            onsubmit: (e) => {
-              e.preventDefault();
-              location.href = `/auth/oidc/start${o.tenantRequired ? `?tenant=${encodeURIComponent(tenant.value.trim())}` : ""}`;
-            },
-          },
-          o.tenantRequired ? field(tx("Organization id"), tenant, tx("Ask your administrator.")) : null,
-          h("button", { class: "btn primary", type: "submit", text: tx("Sign in with single sign-on") }),
-        ),
-        h("p", { class: "muted small", style: "text-align:center;margin:14px 0 4px", text: tx("or with an admin API key") }),
-      );
-    })
-    .catch(() => {});
+  const methods = h("div");
+  const keys = h("div", { class: "loading", role: "status" }, h("span", { class: "spinner" }), tx("Loading…"));
   const { form } = keyForm({ submitLabel: tx("Sign in with key"), onKey: () => (msg.replaceChildren(), signedIn()) });
+  fetch("/auth/methods")
+    .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+    .then((o) => {
+      const parts = [];
+      if (o.password?.enabled) parts.push(passwordForm({ forgotPassword: o.password.forgotPassword }));
+      if (o.sso?.enabled) parts.push(ssoForm(o.sso, { primary: !parts.length }));
+      methods.replaceChildren(...parts.flatMap((p, i) => (i ? [h("p", { class: "or", text: tx("or") }), p] : [p])));
+      keys.replaceWith(parts.length ? h("details", { class: "fold other-ways" }, h("summary", { text: tx("Other ways to sign in") }), form) : form);
+      methods.querySelector("input")?.focus();
+    })
+    .catch(() => keys.replaceWith(form));
   return h(
     "div",
     { class: "login" },
-    h("div", { class: "card" }, brand(tx("Admin console")), msg, sso, form),
+    h("div", { class: "card" }, brand(tx("Admin console")), msg, methods, keys),
     h("div", { class: "login-lang" }, supportLine(), langSelect()),
+  );
+}
+
+/** Single sign-on: one button, and the organization id when several organizations use it. */
+function ssoForm(o, { primary }) {
+  const tenant = h("input", { placeholder: "ten_…", "aria-label": tx("Organization id") });
+  return h(
+    "form",
+    {
+      onsubmit: (e) => {
+        e.preventDefault();
+        location.href = `/auth/oidc/start${o.tenantRequired ? `?tenant=${encodeURIComponent(tenant.value.trim())}` : ""}`;
+      },
+    },
+    o.tenantRequired ? field(tx("Organization id"), tenant, tx("Ask your administrator.")) : null,
+    h("button", { class: `btn${primary ? " primary" : ""} block`, type: "submit", text: tx("Sign in with single sign-on") }),
   );
 }
 
@@ -173,7 +186,7 @@ function signInAgain() {
       {},
       notice(tx("Your session ended or the key was revoked. Sign in again to go on: what you typed is kept."), true),
       form,
-      h("p", { class: "small muted", style: "margin-top:14px", text: tx("To sign in with single sign-on or as someone else, go to the sign-in page. Changes not saved yet are lost.") }),
+      h("p", { class: "small muted", style: "margin-top:14px", text: tx("To sign in with single sign-on, a password or as someone else, go to the sign-in page. Changes not saved yet are lost.") }),
       h("button", { class: "btn ghost", type: "button", text: tx("Go to the sign-in page"), onclick: () => toSignInPage(tx("Your session ended or the key was revoked: sign in again.")) }),
     ),
   );

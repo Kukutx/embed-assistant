@@ -6,6 +6,7 @@ import { isUnreadable, readSecret } from "../lib/storedSecrets.js";
 import { OidcError } from "./oidc.js";
 import { newId, randomToken } from "../lib/ids.js";
 import { iso, isoOrNull } from "../lib/time.js";
+import { HOLD_KEEP_DAYS } from "./limits.js";
 
 type Tx = Sql | import("postgres").TransactionSql<{}>;
 
@@ -23,7 +24,28 @@ export interface UserRow {
   created_at: Date;
   updated_at: Date;
   last_login_at: Date | null;
+  /** argon2id PHC string; null: no password (single sign-on only, or an invitation not taken up). */
+  password_hash: string | null;
+  password_changed_at: Date | null;
+  /** An owner or admin without a second factor must set one up from then on (null: at once). */
+  second_factor_due_at: Date | null;
+  totp_secret_enc: string | null;
+  totp_pending_enc: string | null;
+  totp_last_step: string | null;
+  totp_confirmed_at: Date | null;
+  lock_notice_at: Date | null;
+  code_notice_at: Date | null;
+  /** Read with userExtras(): the user has a passkey. */
+  has_passkey?: boolean;
+  /** Set by the caller (SignIns.heldEmails): sign-in attempts are held off or slowed down. */
+  held?: boolean;
 }
+
+/** Columns computed for a user row (alias `t`): has_passkey. */
+export const userExtras = (sql: Tx, t: string) => sql`EXISTS (SELECT 1 FROM console_passkeys p WHERE p.user_id = ${sql(t)}.id) AS has_passkey`;
+
+/** The second factors a user has (recovery codes are a way back in, not a factor). */
+export const secondFactors = (r: UserRow): ("totp" | "passkey")[] => [...(r.totp_secret_enc ? (["totp"] as const) : []), ...(r.has_passkey ? (["passkey"] as const) : [])];
 
 export const toConsoleUser = (r: UserRow): ConsoleUser => ({
   id: r.id,
@@ -34,14 +56,19 @@ export const toConsoleUser = (r: UserRow): ConsoleUser => ({
   lastLoginAt: isoOrNull(r.last_login_at),
   createdAt: iso(r.created_at),
   updatedAt: iso(r.updated_at),
+  password: r.password_hash !== null,
+  sso: r.oidc_subject !== null,
+  secondFactors: secondFactors(r),
+  secondFactorDueAt: isoOrNull(r.second_factor_due_at),
+  ...(r.held !== undefined ? { signInHeld: r.held } : {}),
 });
 
 export async function listUsers(sql: Tx, tenantId: string): Promise<UserRow[]> {
-  return sql<UserRow[]>`SELECT * FROM console_users WHERE tenant_id = ${tenantId} ORDER BY lower(email)`;
+  return sql<UserRow[]>`SELECT u.*, ${userExtras(sql, "u")} FROM console_users u WHERE tenant_id = ${tenantId} ORDER BY lower(email)`;
 }
 
 export async function getUser(sql: Tx, tenantId: string, id: string): Promise<UserRow | null> {
-  const [r] = await sql<UserRow[]>`SELECT * FROM console_users WHERE tenant_id = ${tenantId} AND id = ${id}`;
+  const [r] = await sql<UserRow[]>`SELECT u.*, ${userExtras(sql, "u")} FROM console_users u WHERE tenant_id = ${tenantId} AND id = ${id}`;
   return r ?? null;
 }
 
@@ -60,7 +87,7 @@ export async function updateUser(sql: Tx, tenantId: string, id: string, p: { nam
       role = ${p.role ?? sql`role`},
       disabled = ${p.disabled ?? sql`disabled`},
       updated_at = now()
-    WHERE tenant_id = ${tenantId} AND id = ${id} RETURNING *`;
+    WHERE tenant_id = ${tenantId} AND id = ${id} RETURNING *, ${userExtras(sql, "console_users")}`;
   // A disabled user or a role change takes effect now: end their sessions.
   if (r && (p.disabled || p.role)) await sql`DELETE FROM console_sessions WHERE user_id = ${id}`;
   return r ?? null;
@@ -252,15 +279,30 @@ export async function redeemLoginCode(
     const [c] = await tx<{ user_id: string }[]>`
       DELETE FROM console_login_codes WHERE code_hash = ${sha256(code)} AND expires_at > now() RETURNING user_id`;
     if (!c) return null;
-    const [user] = await tx<UserRow[]>`SELECT * FROM console_users WHERE id = ${c.user_id} AND NOT disabled`;
+    const [user] = await tx<UserRow[]>`SELECT u.*, ${userExtras(tx, "u")} FROM console_users u WHERE id = ${c.user_id} AND NOT disabled`;
     if (!user) return null;
-    const token = CONSOLE_SESSION_PREFIX + randomToken(32);
-    const [s] = await tx<{ expires_at: Date }[]>`
-      INSERT INTO console_sessions (token_hash, user_id, expires_at, ip, user_agent)
-      VALUES (${sha256(token)}, ${user.id}, now() + make_interval(hours => ${hours}), ${meta.ip}, ${meta.userAgent?.slice(0, 300) ?? null})
-      RETURNING expires_at`;
-    return { token, expiresAt: s!.expires_at, user };
+    return { ...(await createSession(tx, user.id, hours, meta, "sso", null)), user };
   });
+}
+
+export type SignInMethod = "sso" | "password";
+export type SecondFactor = "totp" | "passkey" | "recovery";
+
+/** A new console session token (shown once; only its hash is stored), with how the user signed in. */
+export async function createSession(
+  tx: Tx,
+  userId: string,
+  hours: number,
+  meta: { ip: string | null; userAgent: string | null },
+  method: SignInMethod,
+  factor: SecondFactor | null,
+): Promise<{ token: string; expiresAt: Date }> {
+  const token = CONSOLE_SESSION_PREFIX + randomToken(32);
+  const [s] = await tx<{ expires_at: Date }[]>`
+    INSERT INTO console_sessions (token_hash, user_id, expires_at, ip, user_agent, method, factor)
+    VALUES (${sha256(token)}, ${userId}, now() + make_interval(hours => ${hours}), ${meta.ip}, ${meta.userAgent?.slice(0, 300) ?? null}, ${method}, ${factor})
+    RETURNING expires_at`;
+  return { token, expiresAt: s!.expires_at };
 }
 
 /** The active, enabled user behind a console session token. */
@@ -283,4 +325,8 @@ export async function endSession(sql: Tx, token: string): Promise<void> {
 export async function purgeSessions(sql: Tx): Promise<void> {
   await sql`DELETE FROM console_sessions WHERE expires_at < now()`;
   await sql`DELETE FROM console_login_codes WHERE expires_at < now()`;
+  await sql`DELETE FROM console_password_links WHERE expires_at < now() OR used_at IS NOT NULL`;
+  await sql`DELETE FROM console_pending_sign_ins WHERE expires_at < now()`;
+  // Holds untouched for longer than the longest hold.
+  await sql`DELETE FROM console_sign_in_holds WHERE updated_at < now() - make_interval(days => ${HOLD_KEEP_DAYS}) AND (held_until IS NULL OR held_until < now())`;
 }

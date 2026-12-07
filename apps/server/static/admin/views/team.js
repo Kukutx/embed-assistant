@@ -1,7 +1,7 @@
 // ------------------------------------------------------------------ team and sign-in
 import { isOwner, me } from "../lib/auth.js";
 import { tx } from "../lib/i18n.js";
-import { address, announce, api, busySubmit, confirmAction, copyButton, csv, errorNotice, field, fmtDate, guardUnsaved, h, headRow, notice, ownerNote, readOnly, roleName, safely, showError } from "../lib/ui.js";
+import { address, announce, api, busySubmit, confirmAction, copyButton, csv, errorNotice, field, fmtDate, guardUnsaved, h, headRow, modal, notice, ownerNote, readOnly, roleName, safely, showError } from "../lib/ui.js";
 import { route } from "../lib/nav.js";
 
 const ROLES = [
@@ -15,8 +15,47 @@ const ROLES = [
 const roleSelect = (value, { owner = me?.role === "owner", exclude = [] } = {}) =>
   h("select", { name: "role" }, ROLES.filter(([r]) => (owner || r !== "owner") && !exclude.includes(r)).map(([r, label]) => h("option", { value: r, text: label, selected: r === value })));
 
+/** How a person signs in: single sign-on, a password, both, or not yet. */
+const signInWay = (u) =>
+  u.sso && u.password ? tx("Single sign-on and password") : u.sso ? tx("Single sign-on") : u.password ? tx("Password") : tx("Invitation pending");
+
+/**
+ * A set-password link for `u`: e-mailed when the server can send e-mail, otherwise (or when sending
+ * failed) shown once here to copy and hand over. A new link ends the person's older ones.
+ */
+async function passwordLink(u, mail) {
+  const who = u.name ?? u.email;
+  const purpose = u.password ? "reset" : "invite";
+  const r = await api("POST", `/users/${u.id}/password-link`, { purpose, send: mail });
+  if (r.sent) {
+    announce(tx("Link sent to {0}.", u.email));
+    return;
+  }
+  const dlg = modal(
+    tx("Set-password link"),
+    h(
+      "div",
+      {},
+      notice(mail ? tx("The e-mail could not be sent: copy the link and give it to the person yourself.") : tx("E-mail is not set up on this server: copy the link and give it to the person yourself.")),
+      h("p", { class: "small", text: tx("For {0}. It works once, until {1}. A new link ends this one.", who, fmtDate(r.expiresAt)) }),
+      h("div", { class: "row" }, h("code", { class: "mono", style: "overflow-wrap:anywhere", text: r.url }), copyButton(r.url)),
+      h("div", { class: "row end" }, h("button", { class: "btn", type: "button", text: tx("Close"), onclick: () => dlg.close() })),
+    ),
+  );
+  dlg.classList.add("narrow");
+}
+
 export async function team(main) {
-  const [users, sso] = await Promise.all([api("GET", "/users"), api("GET", "/sso")]);
+  const [users, sso, methods, settings] = await Promise.all([
+    api("GET", "/users"),
+    api("GET", "/sso"),
+    fetch("/auth/methods").then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    api("GET", "/settings").catch(() => null),
+  ]);
+  // Mail set up on the server: links are e-mailed; otherwise they are copied and handed over.
+  const mail = methods?.password?.forgotPassword === true;
+  // Whether this organization allows passwords (a server before 1.0.44 has none to offer).
+  const passwords = settings?.localPasswords === true;
   const rows = h("tbody");
   for (const u of users) {
     const self = me.type === "user" && me.id === u.id;
@@ -49,7 +88,13 @@ export async function team(main) {
         {},
         h("td", { "data-label": tx("Person") }, h("strong", { dir: "auto", text: who }), h("div", { class: "small muted" }, address(u.email)), self ? h("span", { class: "badge", text: tx("you") }) : null),
         h("td", { "data-label": tx("Role") }, role),
-        h("td", { "data-label": tx("Status") }, u.disabled ? h("span", { class: "badge bad", text: tx("disabled") }) : u.lastLoginAt ? h("span", { class: "badge ok", text: tx("active") }) : h("span", { class: "badge warn", text: tx("invited") })),
+        h(
+          "td",
+          { "data-label": tx("Status") },
+          u.disabled ? h("span", { class: "badge bad", text: tx("disabled") }) : u.lastLoginAt ? h("span", { class: "badge ok", text: tx("active") }) : h("span", { class: "badge warn", text: tx("invited") }),
+          u.signInHeld ? h("span", { class: "badge warn", title: tx("Several sign-ins failed, so attempts have to wait. Unlock lets them through again."), text: tx("sign-in held") }) : null,
+        ),
+        h("td", { class: "small", "data-label": tx("Sign-in"), text: signInWay(u) }),
         h("td", { class: "small", "data-label": tx("Last sign-in"), text: u.lastLoginAt ? fmtDate(u.lastLoginAt) : tx("never") }),
         h(
           "td",
@@ -57,6 +102,21 @@ export async function team(main) {
           locked
             ? null
             : [
+                passwords && !u.disabled
+                  ? h("button", { class: "btn", type: "button", text: mail ? tx("Send set-password link") : tx("Copy link"), onclick: safely(() => passwordLink(u, mail)) })
+                  : null,
+                u.signInHeld
+                  ? h("button", {
+                      class: "btn",
+                      type: "button",
+                      text: tx("Unlock"),
+                      onclick: safely(async () => {
+                        await api("POST", `/users/${u.id}/unlock`);
+                        announce(tx("Sign-in attempts of {0} are let through again.", who));
+                        route();
+                      }),
+                    })
+                  : null,
                 h("button", {
                   class: "btn",
                   type: "button",
@@ -81,16 +141,16 @@ export async function team(main) {
       ),
     );
   }
-  if (!users.length) rows.append(h("tr", {}, h("td", { colspan: 5, class: "muted", text: tx("No console users yet. Invite people below; they sign in with single sign-on.") })));
+  if (!users.length) rows.append(h("tr", {}, h("td", { colspan: 6, class: "muted", text: tx("No console users yet. Invite people below.") })));
 
   main.append(
-    h("div", { class: "card" }, h("h2", { text: tx("People") }), h("table", { class: "stacked" }, headRow(tx("Person"), tx("Role"), tx("Status"), tx("Last sign-in"), ""), rows)),
-    h("div", { class: "card" }, h("h2", { text: tx("Invite") }), inviteForm()),
+    h("div", { class: "card" }, h("h2", { text: tx("People") }), h("table", { class: "stacked" }, headRow(tx("Person"), tx("Role"), tx("Status"), tx("Sign-in"), tx("Last sign-in"), ""), rows)),
+    h("div", { class: "card" }, h("h2", { text: tx("Invite") }), inviteForm({ mail, passwords, sso: sso.enabled })),
     ssoCard(sso),
   );
 }
 
-function inviteForm() {
+function inviteForm({ mail, passwords, sso }) {
   const email = h("input", { name: "email", type: "email", required: true, maxlength: 320, placeholder: tx("name@company.com") });
   const name = h("input", { name: "name", maxlength: 100, placeholder: tx("Optional") });
   const role = roleSelect("editor");
@@ -101,15 +161,32 @@ function inviteForm() {
       onsubmit: (e) =>
         busySubmit(e, async () => {
           try {
-            await api("POST", "/users", { email: email.value.trim(), name: name.value.trim() || null, role: role.value });
+            const u = await api("POST", "/users", { email: email.value.trim(), name: name.value.trim() || null, role: role.value });
             saved();
             route();
+            // Where passwords are allowed, the invited person gets a link to set one.
+            if (passwords) await passwordLink(u, mail).catch(showError);
           } catch (err) {
             msg.replaceChildren(errorNotice(err, form));
           }
         }),
     },
-    h("div", { class: "two" }, field(tx("E-mail"), email, tx("They sign in with single sign-on using this address.")), field(tx("Name"), name)),
+    h(
+      "div",
+      { class: "two" },
+      field(
+        tx("E-mail"),
+        email,
+        passwords && sso
+          ? tx("They sign in with single sign-on using this address, or with a password they set through a link.")
+          : passwords
+            ? mail
+              ? tx("They get an e-mail with a link to set their password.")
+              : tx("You get a link to give them, to set their password.")
+            : tx("They sign in with single sign-on using this address."),
+      ),
+      field(tx("Name"), name),
+    ),
     field(tx("Role"), role, tx("Reserved to owners: managing owners and full-access API keys, single sign-on, the retention period, deleting an assistant or a widget (with their conversations).")),
     msg,
     h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit", text: tx("Invite") })),

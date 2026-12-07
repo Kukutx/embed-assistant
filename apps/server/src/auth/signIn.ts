@@ -1,0 +1,363 @@
+/**
+ * Console sign-in with a password, next to single sign-on.
+ *
+ * - Accounts that qualify for a password: they have one, are not disabled, and their organization is
+ *   active and allows passwords. Forgot-password uses the same test. One e-mail may have accounts in up
+ *   to 5 organizations; each is checked.
+ * - Every failure looks the same to the client (401 sign_in_failed); an unknown e-mail runs one hash
+ *   against a fixed value, and the database work before the answer is the same for every e-mail, so the
+ *   time taken does not tell accounts apart either.
+ * - Holds per e-mail and client address, counted before anything is checked (a burst of requests at once
+ *   cannot get past them): after 10 attempts without a completed sign-in, that address waits 15 minutes
+ *   (after wrong codes: doubling, up to 24 hours). Someone who knows an e-mail cannot lock its owner out
+ *   from elsewhere. Over 100 attempts in an hour for one e-mail, every address may try once a minute (a
+ *   slow-down, never a lock). Holds live in console_sign_in_holds, keyed by HMACs of the e-mail and the
+ *   address; the row with address '*' counts the e-mail's attempts in the current hour.
+ * - A sign-in ends in the same `ea_cs_` session as single sign-on; its `auth.login` audit entry is
+ *   written in the session's transaction, so there is no session without its entry.
+ */
+import { createHmac } from "node:crypto";
+import type { Context } from "hono";
+import { ErrorCode, type SignInStep } from "@embed-assistant/protocol";
+import type { Sql } from "../db/pool.js";
+import type { AppEnv, Services } from "../http/env.js";
+import { recordAudit } from "../lib/audit.js";
+import { inBackground } from "../lib/background.js";
+import { deriveKey, sha256 } from "../lib/crypto.js";
+import { ApiError, conflictBecause } from "../lib/errors.js";
+import { randomToken } from "../lib/ids.js";
+import { trySend } from "../lib/mail.js";
+import { metrics } from "../lib/metrics.js";
+import { activeTraceIds } from "../lib/telemetry.js";
+import { iso } from "../lib/time.js";
+import { createSession, secondFactors, toConsoleUser, userExtras, type SecondFactor, type UserRow } from "./console.js";
+import {
+  BACKOFF_FAILURES_PER_HOUR,
+  BACKOFF_TRY_SECONDS,
+  CODE_HOLD_MAX_SECONDS,
+  HOLD_FAILURES,
+  HOLD_SECONDS,
+  MAX_ACCOUNTS_PER_SIGN_IN,
+  NOTICE_EVERY_SECONDS,
+  PENDING_SECONDS,
+  PER_IP,
+} from "./limits.js";
+import { approximateAddress, mailText } from "./mailTexts.js";
+
+type Tx = Sql | import("postgres").TransactionSql<{}>;
+
+/** A console user with what sign-in needs to know about their organization. */
+export interface AccountRow extends UserRow {
+  tenant_name: string;
+  tenant_active: boolean;
+  local_passwords: boolean;
+}
+
+/** The columns of an AccountRow, for a query over `console_users u JOIN tenants t`. */
+export const accountColumns = (sql: Tx) => sql`u.*, ${userExtras(sql, "u")}, t.name AS tenant_name, (t.status = 'active') AS tenant_active, t.local_passwords`;
+
+/** May sign in with a password: has one, is enabled, and the organization is active and allows passwords. */
+export const qualifies = (a: AccountRow): boolean => a.password_hash !== null && !a.disabled && a.tenant_active && a.local_passwords;
+
+/** Who is asking: for the limits, the holds, the audit log and notices. */
+export interface RequestMeta {
+  /** The full client address (audit log, notices). */
+  ip: string | null;
+  /** The per-IP limit key: an IPv4 address, or an IPv6 /64. */
+  ipKey: string;
+  userAgent: string | null;
+  requestId: string | null;
+  method: string;
+  route: string;
+}
+
+export const requestMeta = (c: Context<AppEnv>): RequestMeta => ({
+  ip: c.get("clientAddress") ?? null,
+  ipKey: c.get("clientIp") ?? "unknown",
+  userAgent: c.req.header("user-agent")?.slice(0, 300) ?? null,
+  requestId: c.get("requestId") ?? null,
+  method: c.req.method,
+  route: c.req.routePath || c.req.path,
+});
+
+/** The one answer for every failed sign-in. */
+export const signInFailed = () =>
+  new ApiError(ErrorCode.Unauthorized, "e-mail or password is wrong, or there were too many attempts; wait a few minutes and try again", { reason: "sign_in_failed" });
+
+export type FailureCause = "password" | "code";
+/** Why an attempt on a known account failed, as `auth.login-denied` records it. */
+export type DeniedReason = "password" | "second-factor" | "disabled" | "passwords_off";
+
+/** The row of console_sign_in_holds that counts an e-mail's attempts in the current hour (all addresses). */
+const ACCOUNT_ROW = "*";
+
+/** What one attempt led to: let through or refused, and what it started (for the audit log and notices). */
+export interface Attempt {
+  allowed: boolean;
+  /** A hold of this address started now, this long (seconds). */
+  holdSeconds: number | null;
+  /** The e-mail's slow-down started now. */
+  slowDown: boolean;
+  /** When refused: seconds until this address may try again. */
+  retryAfter: number;
+}
+
+export class SignIns {
+  private readonly holdKey: Buffer;
+
+  constructor(private readonly s: Services) {
+    this.holdKey = deriveKey(s.cfg.SECRET_KEY, "sign-in-address");
+  }
+
+  private mac(kind: string, value: string): string {
+    return createHmac("sha256", this.holdKey).update(`${kind}\n${value}`).digest("base64url").slice(0, 32);
+  }
+
+  /** The stored form of a client address (an IPv4 address or an IPv6 /64): an HMAC, never the address. */
+  address(meta: RequestMeta): string {
+    return this.mac("address", meta.ipKey);
+  }
+
+  /** The stored form of an e-mail for holds, whether an account has it or not: an HMAC of it in lower case. */
+  subject(email: string): string {
+    return this.mac("email", email.trim().toLowerCase());
+  }
+
+  /** Every account with this e-mail (only in `tenant` when given), the first 20 by organization. */
+  async accountsByEmail(email: string, tenant?: string): Promise<AccountRow[]> {
+    const { sql } = this.s;
+    return sql<AccountRow[]>`
+      SELECT ${accountColumns(sql)} FROM console_users u JOIN tenants t ON t.id = u.tenant_id
+      WHERE lower(u.email) = ${email.trim().toLowerCase()} ${tenant ? sql`AND u.tenant_id = ${tenant}` : sql``}
+      ORDER BY u.tenant_id LIMIT 20`;
+  }
+
+  /** The accounts that qualify for a password with this e-mail, at most 5. */
+  async qualifying(email: string, tenant?: string): Promise<AccountRow[]> {
+    return (await this.accountsByEmail(email, tenant)).filter(qualifies).slice(0, MAX_ACCOUNTS_PER_SIGN_IN);
+  }
+
+  async account(userId: string, tx: Tx = this.s.sql): Promise<AccountRow | null> {
+    const [r] = await tx<AccountRow[]>`SELECT ${accountColumns(tx)} FROM console_users u JOIN tenants t ON t.id = u.tenant_id WHERE u.id = ${userId}`;
+    return r ?? null;
+  }
+
+  // ---------------------------------------------------------------- attempts and holds
+
+  /**
+   * Takes one attempt for this e-mail from this address, before anything is checked and in the same way
+   * whether the e-mail has an account or not, so neither the answer nor its time tells them apart:
+   * - while the address is held off: refused, and not counted;
+   * - after HOLD_FAILURES attempts without a completed sign-in, the next one starts a hold of this address
+   *   (HOLD_SECONDS; after codes, doubling each time up to CODE_HOLD_MAX_SECONDS) and is refused;
+   * - over BACKOFF_FAILURES_PER_HOUR counted attempts this hour for the e-mail, each address may try once a
+   *   minute (a slow-down, never a lock).
+   * Two requests at once are counted one after the other (each statement updates one row).
+   */
+  async attempt(subject: string, address: string, cause: FailureCause): Promise<Attempt> {
+    const { sql } = this.s;
+    const [row] = await sql<{ failures: number; held: boolean; left: number }[]>`
+      INSERT INTO console_sign_in_holds (subject, address, failures) VALUES (${subject}, ${address}, 1)
+      ON CONFLICT (subject, address) DO UPDATE SET
+        failures = CASE WHEN console_sign_in_holds.held_until > now() THEN console_sign_in_holds.failures ELSE console_sign_in_holds.failures + 1 END,
+        updated_at = now()
+      RETURNING failures, coalesce(held_until > now(), false) AS held, coalesce(ceil(extract(epoch FROM held_until - now())), 0)::int AS left`;
+    if (row!.held) return { allowed: false, holdSeconds: null, slowDown: false, retryAfter: row!.left };
+    if (row!.failures > HOLD_FAILURES) {
+      const length = cause === "code" ? sql`least(${HOLD_SECONDS} * power(2, code_holds), ${CODE_HOLD_MAX_SECONDS})` : sql`${HOLD_SECONDS}`;
+      // One caller starts it: the count is reset in the same statement.
+      const [h] = await sql<{ seconds: number }[]>`
+        UPDATE console_sign_in_holds SET
+          failures = 0, code_holds = code_holds + ${cause === "code" ? 1 : 0}, held_until = now() + make_interval(secs => ${length}), updated_at = now()
+        WHERE subject = ${subject} AND address = ${address} AND failures > ${HOLD_FAILURES}
+        RETURNING round(extract(epoch FROM held_until - now()))::int AS seconds`;
+      return { allowed: false, holdSeconds: h?.seconds ?? null, slowDown: false, retryAfter: h?.seconds ?? HOLD_SECONDS };
+    }
+    const [hour] = await sql<{ failures: number }[]>`
+      INSERT INTO console_sign_in_holds (subject, address, failures) VALUES (${subject}, ${ACCOUNT_ROW}, 1)
+      ON CONFLICT (subject, address) DO UPDATE SET
+        failures = CASE WHEN console_sign_in_holds.updated_at < date_trunc('hour', now()) THEN 1 ELSE console_sign_in_holds.failures + 1 END,
+        updated_at = now()
+      RETURNING failures`;
+    const slowDown = hour!.failures === BACKOFF_FAILURES_PER_HOUR + 1;
+    if (hour!.failures > BACKOFF_FAILURES_PER_HOUR) {
+      // This address's one try for the next minute; a request at the same moment does not get it too.
+      const taken = await sql`
+        UPDATE console_sign_in_holds SET held_until = now() + make_interval(secs => ${BACKOFF_TRY_SECONDS}), updated_at = now()
+        WHERE subject = ${subject} AND address = ${address} AND (held_until IS NULL OR held_until <= now()) RETURNING 1`;
+      if (!taken.length) return { allowed: false, holdSeconds: null, slowDown, retryAfter: BACKOFF_TRY_SECONDS };
+    }
+    return { allowed: true, holdSeconds: null, slowDown, retryAfter: 0 };
+  }
+
+  /**
+   * After the answer, for the known accounts of the e-mail (any organization that is active): `auth.locked`
+   * when a hold or the slow-down started, with a notice to accounts that sign in with a password;
+   * `auth.login-denied` for an attempt that was checked and failed (`denied`). Attempts refused while
+   * held off write nothing (the metric counts them), so an attack cannot flood the log.
+   */
+  recordAttempt(accounts: AccountRow[], attempt: Attempt, meta: RequestMeta, cause: FailureCause, denied: ((a: AccountRow) => DeniedReason) | null): void {
+    const known = accounts.filter((a) => a.tenant_active);
+    if (!known.length || (attempt.holdSeconds === null && !attempt.slowDown && !(attempt.allowed && denied))) return;
+    inBackground(this.s.log, "sign-in audit", async () => {
+      for (const a of known) {
+        const write = (action: string, changes: unknown) => this.audit(this.s.sql, a, action, changes, meta).catch((err) => this.logAuditError(err));
+        if (attempt.holdSeconds !== null) await write("auth.locked", { cause, seconds: attempt.holdSeconds });
+        if (attempt.slowDown) await write("auth.locked", { cause, slowDown: true });
+        if (attempt.allowed && denied) await write("auth.login-denied", { reason: denied(a) });
+        if ((attempt.holdSeconds !== null || attempt.slowDown) && qualifies(a)) this.notice(a, "held", meta);
+      }
+    });
+  }
+
+  /** A completed sign-in from this address: its count starts again (and code holds, after a correct code). */
+  private async succeeded(tx: Tx, email: string, meta: RequestMeta, codeChecked: boolean): Promise<void> {
+    await tx`
+      UPDATE console_sign_in_holds SET failures = 0, held_until = NULL, ${codeChecked ? tx`code_holds = 0,` : tx``} updated_at = now()
+      WHERE subject = ${this.subject(email)} AND address = ${this.address(meta)}`;
+  }
+
+  /** Ends every hold and the slow-down of an e-mail (Unlock; a password set with a link). */
+  async clearHolds(tx: Tx, email: string): Promise<void> {
+    await tx`DELETE FROM console_sign_in_holds WHERE subject = ${this.subject(email)}`;
+  }
+
+  /** The e-mails among these whose sign-in attempts are held off from some address, or slowed down. */
+  async heldEmails(emails: string[]): Promise<Set<string>> {
+    const bySubject = new Map(emails.map((e) => [this.subject(e), e.trim().toLowerCase()]));
+    if (!bySubject.size) return new Set();
+    const rows = await this.s.sql<{ subject: string }[]>`
+      SELECT DISTINCT subject FROM console_sign_in_holds
+      WHERE subject IN ${this.s.sql([...bySubject.keys()])}
+        AND (held_until > now() OR (address = ${ACCOUNT_ROW} AND failures > ${BACKOFF_FAILURES_PER_HOUR} AND updated_at >= date_trunc('hour', now())))`;
+    return new Set(rows.map((r) => bySubject.get(r.subject)!));
+  }
+
+  // ---------------------------------------------------------------- sign-in
+
+  /** POST /auth/password. */
+  async signIn(input: { email: string; password: string; tenant?: string | undefined }, meta: RequestMeta): Promise<SignInStep> {
+    const { sql, passwords } = this.s;
+    await this.s.limiter.hit(`auth:password:${meta.ipKey}`, PER_IP.password.limit, PER_IP.password.seconds);
+    const all = await this.accountsByEmail(input.email, input.tenant);
+    const candidates = all.filter(qualifies).slice(0, MAX_ACCOUNTS_PER_SIGN_IN);
+    const attempt = await this.attempt(this.subject(input.email), this.address(meta), "password");
+    const accepted: AccountRow[] = [];
+    if (attempt.allowed) {
+      for (const a of candidates) if (await passwords.verify(a.password_hash!, input.password)) accepted.push(a);
+      if (!candidates.length) await passwords.dummy(input.password);
+    } else {
+      // Refused without looking, in the time the checks would take.
+      for (let i = 0; i < Math.max(1, candidates.length); i++) await passwords.dummy(input.password);
+    }
+    if (!accepted.length) {
+      // One count for every refusal: the public metrics must not tell known e-mails from unknown ones.
+      metrics.signIns.inc({ outcome: "refused" });
+      this.recordAttempt(all, attempt, meta, "password", (a) => (a.disabled ? "disabled" : !a.local_passwords ? "passwords_off" : "password"));
+      throw signInFailed();
+    }
+    this.recordAttempt(all, attempt, meta, "password", null);
+    if (accepted.length > 1) {
+      throw conflictBecause("this e-mail and password work in more than one organization: enter the organization id", "tenant_required");
+    }
+    const account = accepted[0]!;
+    if (passwords.needsRehash(account.password_hash!)) {
+      const phc = await passwords.hash(input.password);
+      await sql`UPDATE console_users SET password_hash = ${phc} WHERE id = ${account.id} AND password_hash = ${account.password_hash}`;
+    }
+    return sql.begin((tx) => this.next(tx, account, meta));
+  }
+
+  /**
+   * After a correct password (or a password set with a link): the second factor when the account has
+   * one, its setup for owners and admins without one, otherwise a session.
+   */
+  async next(tx: Tx, account: AccountRow, meta: RequestMeta): Promise<SignInStep> {
+    const factors = secondFactors(account);
+    if (factors.length) {
+      const [r] = await tx<{ n: number }[]>`SELECT count(*)::int AS n FROM console_recovery_codes WHERE user_id = ${account.id} AND used_at IS NULL`;
+      const pending = await this.createPending(tx, account.id, "second-factor", false);
+      return { next: "second-factor", pending, methods: [...factors, ...(r!.n > 0 ? (["recovery"] as const) : [])] };
+    }
+    if (secondFactorRequired(account)) {
+      const due = account.second_factor_due_at;
+      const postponable = due !== null && due.getTime() > Date.now();
+      const pending = await this.createPending(tx, account.id, "setup", postponable);
+      return { next: "setup", pending, postponable, dueAt: postponable ? iso(due) : null };
+    }
+    return this.openSession(tx, account, meta, null);
+  }
+
+  /** A pending sign-in: shown once, only its hash stored; it opens nothing but the next step of its purpose. */
+  async createPending(tx: Tx, userId: string, purpose: "second-factor" | "setup", postponable: boolean): Promise<string> {
+    const token = randomToken(32);
+    await tx`
+      INSERT INTO console_pending_sign_ins (token_hash, user_id, purpose, postponable, expires_at)
+      VALUES (${sha256(token)}, ${userId}, ${purpose}, ${postponable}, now() + make_interval(secs => ${PENDING_SECONDS}))`;
+    return token;
+  }
+
+  /**
+   * The session at the end of a password sign-in, its `auth.login` entry in the same transaction, and a
+   * fresh count for this address. `factor`: the second factor just checked (null: none needed or postponed).
+   */
+  async openSession(tx: Tx, account: AccountRow, meta: RequestMeta, factor: SecondFactor | null, extra: { recoveryCodes?: string[] } = {}): Promise<SignInStep> {
+    const s = await createSession(tx, account.id, this.s.cfg.CONSOLE_SESSION_HOURS, { ip: meta.ip, userAgent: meta.userAgent }, "password", factor);
+    await tx`UPDATE console_users SET last_login_at = now() WHERE id = ${account.id}`;
+    await this.audit(tx, account, "auth.login", { method: "password", factor }, meta);
+    await this.succeeded(tx, account.email, meta, factor === "totp" || factor === "passkey" || factor === "recovery");
+    metrics.signIns.inc({ outcome: "done" });
+    const user = (await this.account(account.id, tx))!;
+    return { next: "done", token: s.token, expiresAt: s.expiresAt.toISOString(), user: toConsoleUser(user), ...extra };
+  }
+
+  // ---------------------------------------------------------------- audit and notices
+
+  /** An audit entry for a sign-in step, filed under the account's organization. */
+  async audit(tx: Tx, account: Pick<UserRow, "id" | "tenant_id" | "email">, action: string, changes: unknown, meta: RequestMeta): Promise<void> {
+    const ids = activeTraceIds();
+    await recordAudit(tx, {
+      tenant_id: account.tenant_id,
+      actor_type: "user",
+      actor_id: account.id,
+      actor_name: account.email,
+      action,
+      method: meta.method,
+      route: meta.route,
+      target_type: "users",
+      target_id: account.id,
+      status: 200,
+      ip: meta.ip,
+      user_agent: meta.userAgent,
+      request_id: meta.requestId,
+      trace_id: "trace_id" in ids ? ids.trace_id : null,
+      changes,
+    });
+  }
+
+  logAuditError(err: unknown): void {
+    this.s.log.error({ err }, "audit log write failed");
+  }
+
+  /**
+   * A notice to the account's own address (only accounts with a password, only with mail set up), at most
+   * one a day of each kind: attempts held off, or wrong codes after a correct password. Sent after the answer.
+   */
+  notice(account: AccountRow, kind: "held" | "codes", meta: RequestMeta): void {
+    const { sql, mailer, log } = this.s;
+    if (!mailer.configured || account.password_hash === null) return;
+    const column = kind === "held" ? "lock_notice_at" : "code_notice_at";
+    inBackground(log, `${kind} notice`, async () => {
+      const [r] = await sql<{ email: string }[]>`
+        UPDATE console_users SET ${sql(column)} = now()
+        WHERE id = ${account.id} AND (${sql(column)} IS NULL OR ${sql(column)} < now() - make_interval(secs => ${NOTICE_EVERY_SECONDS}))
+        RETURNING email`;
+      if (!r) return;
+      const text = mailText({ kind, organisation: account.tenant_name, email: r.email, at: new Date(), address: approximateAddress(meta.ip), browser: meta.userAgent ?? "" });
+      await trySend(mailer, log, kind, { to: r.email, ...text });
+    });
+  }
+}
+
+/** Owners and admins who sign in with a password must use a second factor. */
+export const secondFactorRequired = (u: Pick<UserRow, "role">): boolean => u.role === "owner" || u.role === "admin";
