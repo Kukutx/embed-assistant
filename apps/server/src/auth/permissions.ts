@@ -65,6 +65,7 @@ const OWNER_ONLY_TEXT: Record<OwnerAction, string> = {
   "keys.admin": "only owners can manage API keys with the admin scope (they hold every permission)",
   "sso.issuer": "only owners can change or remove the single sign-on provider (it decides who signs in as whom)",
   "sso.disable": "only owners can switch single sign-on off (people who sign in only through it would be locked out)",
+  "sso.settings": "only owners can change single sign-on (a wrong client, secret or e-mail domain locks everyone out of signing in with it)",
 };
 
 /** Refuses an owner-only action to any other role: 403 with `reason: "owner_only"` and the action. */

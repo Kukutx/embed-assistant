@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { generateAdminKey } from "../src/auth/adminKey.js";
+import { createLoginCode, createUser, redeemLoginCode } from "../src/auth/console.js";
 import { clearOidcCaches } from "../src/auth/oidc.js";
 import { routePermission } from "../src/auth/permissions.js";
 import { loadConfig } from "../src/config.js";
@@ -47,6 +48,8 @@ describe.skipIf(!DB)("console sign-in (postgres)", () => {
   let privateKey: CryptoKey;
   let nextToken: (claims: Record<string, unknown>) => Record<string, unknown> = (c) => c;
   const codes = new Map<string, { nonce: string; challenge: string; claims: Record<string, unknown> }>();
+  /** When set, the provider holds its discovery answer until `release` resolves (and calls `reached` first). */
+  let hold: { reached: () => void; release: Promise<void> } | null = null;
 
   const call = async (token: string, method: string, path: string, body?: unknown) => {
     const r = await app.request(`/v1/admin${path}`, {
@@ -100,7 +103,11 @@ describe.skipIf(!DB)("console sign-in (postgres)", () => {
       const json = (status: number, body: unknown) => rs.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
       const url = new URL(rq.url!, issuer);
       if (url.pathname === "/.well-known/openid-configuration") {
-        return json(200, { issuer, authorization_endpoint: `${issuer}/authorize`, token_endpoint: `${issuer}/token`, jwks_uri: `${issuer}/jwks`, token_endpoint_auth_methods_supported: ["client_secret_basic"] });
+        const answer = () => json(200, { issuer, authorization_endpoint: `${issuer}/authorize`, token_endpoint: `${issuer}/token`, jwks_uri: `${issuer}/jwks`, token_endpoint_auth_methods_supported: ["client_secret_basic"] });
+        if (!hold) return answer();
+        hold.reached();
+        void hold.release.then(answer);
+        return;
       }
       if (url.pathname === "/jwks") return json(200, { keys: [jwk] });
       if (url.pathname === "/token" && rq.method === "POST") {
@@ -170,6 +177,32 @@ describe.skipIf(!DB)("console sign-in (postgres)", () => {
     // Updating without a secret keeps it.
     expect((await admin("PUT", "/sso", { issuer, clientId: "console-app" })).body.hasClientSecret).toBe(true);
     expect((await app.request("/auth/sso").then((r) => r.json()))).toEqual({ enabled: true, tenantRequired: false });
+  });
+
+  it("checks again under the lock what an owner changed while the provider was being checked", async () => {
+    const user = await createUser(sql, tenantId, { email: "race-admin@acme.example", name: null, role: "admin" });
+    const token = (await redeemLoginCode(sql, await createLoginCode(sql, user!.id), 1, { ip: null, userAgent: null }))!.token;
+    const saved = (await admin("GET", "/sso")).body;
+    const unchanged = { enabled: saved.enabled, issuer: saved.issuer, clientId: saved.clientId, allowedDomains: saved.allowedDomains, autoProvisionRole: saved.autoProvisionRole };
+    let release!: () => void;
+    const reached = new Promise<void>((r) => (hold = { reached: r, release: new Promise<void>((ok) => (release = ok)) }));
+    try {
+      // The admin sends the saved values: nothing changes, so the first check lets it through to the provider.
+      const put = call(token, "PUT", "/sso", unchanged);
+      await reached;
+      // Meanwhile an owner sets another client.
+      await sql`UPDATE sso_configs SET client_id = 'console-owner' WHERE tenant_id = ${tenantId}`;
+      release();
+      const r = await put;
+      expect(r.status, JSON.stringify(r.body)).toBe(403);
+      expect(r.body.error.details).toEqual({ role: "admin", reason: "owner_only", action: "sso.settings" });
+      expect((await sql<{ client_id: string }[]>`SELECT client_id FROM sso_configs WHERE tenant_id = ${tenantId}`)[0]?.client_id).toBe("console-owner");
+    } finally {
+      hold = null;
+      release?.();
+      await sql`UPDATE sso_configs SET client_id = ${saved.clientId} WHERE tenant_id = ${tenantId}`;
+      await sql`DELETE FROM console_users WHERE id = ${user!.id}`;
+    }
   });
 
   it("only lets invited people in, by verified e-mail", async () => {

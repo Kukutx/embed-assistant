@@ -1,4 +1,4 @@
-import { expect, expectAccessible, menuViews, openPage, seed, signIn, signInAs, test, title } from "./helpers.js";
+import { expect, expectAccessible, menuViews, openPage, seed, signIn, signInAs, test, title, withTestDatabase } from "./helpers.js";
 
 /** Fails on any refused or failed admin API call the pages make. */
 function watchApi(page) {
@@ -66,6 +66,32 @@ test("an admin is not offered the owner-only controls, and an owner is", async (
   await expect(owner.locator(".owner-note")).toHaveCount(0);
   await openPage(owner, "settings");
   await expect(owner.locator('input[name="retentionDays"]')).not.toHaveAttribute("readonly", "");
+
+  // Once set up, an admin sees single sign-on read-only: a wrong client, secret or e-mail domain locks everyone out.
+  await withTestDatabase((sql) => sql`
+    INSERT INTO sso_configs (tenant_id, enabled, issuer, client_id, allowed_domains)
+    SELECT id, true, 'https://login.example.com', 'console', '{example.com}' FROM tenants`);
+  try {
+    await openPage(page, "overview");
+    await openPage(page, "team");
+    const sso = page.locator("form", { has: page.locator('input[name="issuer"]') });
+    await expect(sso.locator('input[name="issuer"]')).toHaveValue("https://login.example.com");
+    for (const name of ["issuer", "clientId", "allowedDomains"]) await expect(sso.locator(`input[name="${name}"]`)).toHaveAttribute("readonly", "");
+    await expect(sso.locator('input[name="clientSecret"], select, input[type="checkbox"]')).toHaveCount(3);
+    for (const el of await sso.locator('input[name="clientSecret"], select, input[type="checkbox"]').all()) await expect(el).toBeDisabled();
+    await expect(sso.getByRole("button")).toHaveCount(0);
+    await expect(sso.locator(".owner-note")).toHaveText("Only an Owner can change single sign-on: a wrong setting can lock everyone out of signing in with it.");
+    await expectAccessible(page);
+    // An owner can change and remove it.
+    await openPage(owner, "team");
+    const ownerSso = owner.locator("form", { has: owner.locator('input[name="issuer"]') });
+    await expect(ownerSso.locator('input[name="clientId"]')).not.toHaveAttribute("readonly", "");
+    await expect(ownerSso.getByRole("button", { name: "Save" })).toBeVisible();
+    await expect(ownerSso.getByRole("button", { name: "Remove single sign-on" })).toBeVisible();
+  } finally {
+    await withTestDatabase((sql) => sql`DELETE FROM sso_configs`);
+  }
+  expect(failed).toEqual([]);
   await owner.close();
 });
 

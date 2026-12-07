@@ -19,7 +19,7 @@ export class ExtractiveChat implements ChatModel {
 
   async *stream(req: ChatRequest): AsyncIterable<ChatChunk> {
     // Passages that fit the question too weakly are not quoted: an unrelated question gets the "nothing found" text.
-    const fitting = quotablePassages(req.sources, req.quotesFloor ?? 0);
+    const fitting = quotablePassages(req.sources, req.quotesFloor ?? 0, req.quotesMinSimilarity ?? 0);
     const best = fitting[0];
     // A verified answer ranked first is the team's own answer to this question: quote only that.
     const top = best?.verified ? [best] : fitting.slice(0, 3);

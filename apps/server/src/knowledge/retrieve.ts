@@ -31,6 +31,8 @@ interface Candidate {
   modified_at: string | null;
   /** From an `answers` source: a verified answer written by the team. */
   verified: boolean;
+  /** Cosine distance to the question (vector search only). */
+  distance?: number;
 }
 
 const RRF_K = 60;
@@ -332,7 +334,7 @@ export async function retrieve(
               AND (${minSimilarity}::float8 = 0 OR (c.embedding::vector(${dim}) <=> ${literal}::vector(${dim})) <= 1 - ${minSimilarity}::float8)
             ORDER BY c.embedding::vector(${dim}) <=> ${literal}::vector(${dim})
             LIMIT ${PER_SOURCE_LIMIT})
-          SELECT id, document_id, source_id, title, url, heading, content, published_at, modified_at, verified FROM nearest ORDER BY distance, id`;
+          SELECT id, document_id, source_id, title, url, heading, content, published_at, modified_at, verified, distance FROM nearest ORDER BY distance, id`;
       })) as Candidate[];
     } catch (err) {
       log.warn({ err: (err as Error).message }, "vector search failed; using keyword results only");
@@ -433,8 +435,8 @@ export async function retrieve(
     const seen = new Set(picked.map((x) => x.c.id));
     for (const c of ranked) if (!seen.has(c.id) && picked.length < limit) consider(c);
   }
-  // Vector hits count as close to the question only above a similarity floor.
-  const similar = new Set(minSimilarity > 0 ? vector.map((c) => c.id) : []);
+  // How close each vector hit is to the question (answers that only quote passages use it).
+  const similarity = new Map(vector.map((c) => [c.id, 1 - Number(c.distance)]));
   return picked.map(({ c }, i) => ({
     index: i + 1,
     documentId: c.document_id,
@@ -445,7 +447,7 @@ export async function retrieve(
     published: c.published_at,
     modified: c.modified_at,
     ...(c.verified ? { verified: true } : {}),
-    match: passageMatch(p.query, c, similar.has(c.id)),
+    match: passageMatch(p.query, c, similarity.get(c.id) ?? null),
   }));
 }
 

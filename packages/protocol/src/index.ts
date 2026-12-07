@@ -259,9 +259,10 @@ export const Message = z.object({
   /** Images and files the visitor attached to this question (user messages only). */
   attachments: z.array(Attachment).optional(),
   /**
-   * Only on an answer made of quotes from the sources, without a language model (1.0.42): `quotes_budget`
-   * when the daily token budget is used up, `quotes_fallback` when no language model could answer.
-   * Absent: a normal answer.
+   * Only on an answer made without a language model (1.0.42): quotes from the sources, or the "nothing
+   * found" text when no passage fits the question (then without citations). `quotes_budget` when the
+   * daily token budget is used up, `quotes_fallback` when no language model could answer. Absent: a
+   * normal answer.
    */
   mode: z.enum(["quotes_budget", "quotes_fallback"]).optional(),
   /**

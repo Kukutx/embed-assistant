@@ -1,5 +1,5 @@
 /** Console users, single sign-on configuration, login codes and console sessions. */
-import type { ConsoleUser, Role, SsoConfig } from "@embed-assistant/protocol";
+import type { ConsoleUser, OwnerAction, Role, SsoConfig } from "@embed-assistant/protocol";
 import type { Sql } from "../db/pool.js";
 import { encrypt, sha256 } from "../lib/crypto.js";
 import { isUnreadable, readSecret } from "../lib/storedSecrets.js";
@@ -105,12 +105,43 @@ export async function getSso(sql: Tx, tenantId: string): Promise<SsoRow | null> 
   return r ?? null;
 }
 
-export async function putSso(
-  sql: Tx,
-  key: Buffer,
-  tenantId: string,
-  c: { enabled: boolean; issuer: string; clientId: string; clientSecret?: string | undefined; allowedDomains: string[]; autoProvisionRole: Role | null },
-): Promise<SsoRow> {
+/** Single sign-on settings as saved (the issuer without a final "/"); no client secret keeps the stored one. */
+export interface SsoSettings {
+  enabled: boolean;
+  issuer: string;
+  clientId: string;
+  clientSecret?: string | undefined;
+  allowedDomains: string[];
+  autoProvisionRole: Role | null;
+}
+
+/**
+ * The owner-only actions that saving `next` over `saved` takes: setting up or changing the provider
+ * (`sso.issuer`), switching single sign-on off (`sso.disable`), and changing anything else
+ * (`sso.settings`: the client id or secret, the e-mail domains, accounts on first sign-in, switching
+ * it on). Values sent as they are saved change nothing (domains in any order, the stored secret).
+ */
+export function ssoChanges(saved: SsoRow | null, next: SsoSettings, key: Buffer): OwnerAction[] {
+  if (!saved) return ["sso.issuer"];
+  const out: OwnerAction[] = [];
+  if (saved.issuer !== next.issuer) out.push("sso.issuer");
+  if (saved.enabled && !next.enabled) out.push("sso.disable");
+  const domains = (list: string[]) => [...new Set(list)].sort().join(",");
+  // Unreadable under this SECRET_KEY (null): entering it again is a change.
+  const secret = () => (saved.client_secret_enc ? readSecret(key, saved.client_secret_enc, { kind: "sso", id: saved.tenant_id }, undefined) : null);
+  if (
+    (!saved.enabled && next.enabled) ||
+    saved.client_id !== next.clientId ||
+    (next.clientSecret !== undefined && secret() !== next.clientSecret) ||
+    domains(saved.allowed_domains) !== domains(next.allowedDomains) ||
+    saved.auto_provision_role !== next.autoProvisionRole
+  ) {
+    out.push("sso.settings");
+  }
+  return out;
+}
+
+export async function putSso(sql: Tx, key: Buffer, tenantId: string, c: SsoSettings): Promise<SsoRow> {
   const secret = c.clientSecret !== undefined ? encrypt(key, c.clientSecret) : null;
   const [r] = await sql<SsoRow[]>`
     INSERT INTO sso_configs (tenant_id, enabled, issuer, client_id, client_secret_enc, allowed_domains, auto_provision_role)

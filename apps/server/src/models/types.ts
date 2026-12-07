@@ -77,6 +77,8 @@ export interface ChatRequest {
   language?: string;
   /** Answers that only quote passages (extractive) quote none whose fit is below this (0 to 1; 0 = off). */
   quotesFloor?: number;
+  /** ...except passages the vector search found at least this similar to the question (0 = none on that alone). */
+  quotesMinSimilarity?: number;
 }
 
 export type ChatChunk =

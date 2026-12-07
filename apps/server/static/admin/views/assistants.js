@@ -293,7 +293,7 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
     h("div", { class: "two" }, field(tx("Input placeholder"), f.placeholder), field(tx("Disclaimer"), f.disclaimer)),
     h("fieldset", { class: "box" }, h("legend", { text: tx("Knowledge sources") }), sourceChecks.length ? sourceChecks : h("span", { class: "muted", text: tx("No sources yet.") })),
     h("label", { class: "check" }, f.groundedOnly, tx("Answer only from knowledge sources (recommended for support)")),
-    field(tx("Answers without an AI model"), f.quotesMinRelevance, tx("Without a model the assistant answers by quoting passages. It quotes a passage only when the question's words found in it also appear in its title or heading (Strict: all of them; Balanced: at least half; Lenient: a quarter); otherwise it says nothing was found.")),
+    field(tx("Answers without an AI model"), f.quotesMinRelevance, tx("Without a model the assistant answers by quoting passages. It quotes one only when it covers enough of the question's words: a word in its title or heading counts fully, a word only in its text half, and at least one must be in the title or heading (Strict: all of them in the title or heading; Balanced: half; Lenient: a quarter). If the server allows it, a passage the search by meaning finds very close to the question is quoted too, for example for questions in other languages. Otherwise it says nothing was found.")),
     h("fieldset", { class: "box" }, h("legend", { text: tx("Playbooks") }), playbookChecks.length ? playbookChecks : h("span", { class: "muted", text: tx("No playbooks yet. Write them under Playbooks.") })),
     h("div", { class: "two" }, field(tx("Tone"), f.tone), field(tx("Answer length"), f.length)),
     field(tx("Time zone"), f.timeZone, tx("Where \"today\" is for the assistant, e.g. Europe/Rome. Empty: the visitor's own time zone.")),
@@ -572,6 +572,8 @@ const CONFIG_LABELS = {
   queryRewrite: tx("Query rewriting"), agenticSearch: tx("Extra searches"), clientTools: tx("Page tools"), redactPii: tx("Mask personal data"), guardrails: tx("Guardrails"),
   memory: tx("Memory"), playbookIds: tx("Playbooks"), style: tx("Tone, length and time zone"),
 };
+/** Labels of the changes in the version list: the server names a part of a field on its own when the field's label does not cover it. */
+const CHANGE_LABELS = { ...CONFIG_LABELS, "style.quotesMinRelevance": tx("Answers without an AI model") };
 
 /** Notes the server writes in English (an item deleted elsewhere), in the console's language; other notes as written. */
 const SERVER_NOTES = [
@@ -626,7 +628,7 @@ const CONFIG_PARTS = () => ({
 
 /** Floors offered for answers that only quote passages (style.quotesMinRelevance); null = the server's setting. */
 const QUOTES_FLOORS = () => [
-  [null, tx("Server setting (normally Balanced)")],
+  [null, tx("Server setting (normally Lenient)")],
   [0, tx("Off: quote the closest passages, even unrelated ones")],
   [0.25, tx("Lenient")],
   [0.5, tx("Balanced")],
@@ -676,7 +678,8 @@ function configDiff(before, after, refs) {
       const now = after[k]?.[p];
       if (stable(was) === stable(now)) continue;
       const [partLabel, show] = parts[k][p] ?? [p, (v) => configText(p, v, refs)];
-      rows.push([label, partLabel, show(was), show(now)]);
+      // A part with a label of its own (see CHANGE_LABELS) is not shown under the group's label.
+      rows.push([`${k}.${p}` in CHANGE_LABELS ? null : label, partLabel, show(was), show(now)]);
     }
   }
   return rows;
@@ -714,7 +717,7 @@ async function versionHistory(a, refs) {
               "td",
               { class: "small", "data-label": heads[2] },
               v.note ? h("div", { dir: "auto", text: noteText(v.note) }) : null,
-              h("div", { class: "row", style: "gap:4px;flex-wrap:wrap" }, v.changes.length ? v.changes.map((c) => h("span", { class: "badge", text: CONFIG_LABELS[c] ?? c })) : h("span", { class: "muted", text: v.version === list.items.at(-1)?.version ? tx("first recorded version") : tx("no field changed") })),
+              h("div", { class: "row", style: "gap:4px;flex-wrap:wrap" }, v.changes.length ? v.changes.map((c) => h("span", { class: "badge", text: CHANGE_LABELS[c] ?? c })) : h("span", { class: "muted", text: v.version === list.items.at(-1)?.version ? tx("first recorded version") : tx("no field changed") })),
             ),
             h(
               "td",

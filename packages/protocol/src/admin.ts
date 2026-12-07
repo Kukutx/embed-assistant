@@ -268,7 +268,10 @@ export const AssistantVersion = z.object({
   /** Who saved it (key or person name); null for versions from before 1.0.9. */
   createdBy: z.string().nullable(),
   note: z.string().nullable(),
-  /** Fields that differ from the previous version. */
+  /**
+   * Fields that differ from the previous version. `style.quotesMinRelevance` (answers without an AI
+   * model) is listed on its own; `style` then means the tone, length or time zone.
+   */
   changes: z.array(z.string()),
 });
 export type AssistantVersion = z.infer<typeof AssistantVersion>;
@@ -1870,7 +1873,7 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
  * Actions only owners may take, named like audit actions. A refusal is `403 forbidden` with
  * `details: { role, reason: "owner_only", action }`.
  */
-export const OwnerAction = z.enum(["settings.retention", "assistants.delete", "widgets.delete", "keys.admin", "sso.issuer", "sso.disable"]);
+export const OwnerAction = z.enum(["settings.retention", "assistants.delete", "widgets.delete", "keys.admin", "sso.issuer", "sso.disable", "sso.settings"]);
 export type OwnerAction = z.infer<typeof OwnerAction>;
 
 const Email = z.string().trim().toLowerCase().pipe(z.email().max(320));
@@ -1931,10 +1934,14 @@ export const SsoConfig = z.object({
   updatedAt: Timestamp.nullable(),
 });
 export type SsoConfig = z.infer<typeof SsoConfig>;
+/**
+ * Only owners change any of these (another role may send the saved values unchanged): a wrong client,
+ * secret or e-mail domain locks everyone out of signing in with single sign-on.
+ */
 export const SsoConfigInput = z.object({
-  /** Only owners switch it off (true to false): people who sign in only through it would be locked out. */
+  /** Switching it off (`sso.disable`) locks out people who sign in only through it. */
   enabled: z.boolean().default(true),
-  /** Only owners change it (another role may send the saved one unchanged): who controls it can sign in as any invited person. */
+  /** Changing it (`sso.issuer`): who controls the provider can sign in as any invited person. */
   issuer: HttpUrl,
   clientId: z.string().min(1).max(500),
   /** Omit to keep the stored secret. */

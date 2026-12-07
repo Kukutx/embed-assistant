@@ -220,7 +220,8 @@ function fillMessage(d: MessageDeps, wrap: HTMLElement, vm: ViewMessage) {
   // Under the answer or reply, from its start, so it does not jump in.
   wrap.appendChild(metaLine(env, vm));
 
-  if (done && vm.quotes) wrap.appendChild(h("div", { class: "ea-note", text: t.quotesOnly }));
+  // Only under passages: the "nothing found" answer of the same mode quotes none.
+  if (done && vm.quotes && vm.citations.length) wrap.appendChild(h("div", { class: "ea-note", text: t.quotesOnly }));
   if (stopped) wrap.appendChild(h("div", { class: "ea-note", text: t.stopped }));
   if (vm.error) {
     const err = h("div", { class: "ea-error", role: "alert" }, h("span", { text: vm.error }));

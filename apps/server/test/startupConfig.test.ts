@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ConfigError, exitOnConfigProblem, loadConfig } from "../src/config.js";
 import { createSql, type Sql } from "../src/db/pool.js";
-import { debugLevel, DatabaseStartupError, exitOnDatabaseProblem, startupProblem, targetOf } from "../src/db/startup.js";
+import { debugLevel, DatabaseStartupError, exitOnDatabaseProblem, prepareDatabase, startupProblem, targetOf } from "../src/db/startup.js";
 import { crawlerNames, parseRobots, robotsAllows } from "../src/knowledge/crawl.js";
 import { DEFAULT_USER_AGENT, fetchUserAgent, safeFetch, setFetchUserAgent } from "../src/knowledge/safeFetch.js";
 
@@ -58,13 +58,30 @@ describe("configuration errors at start-up", () => {
     expect(captured(() => exitOnConfigProblem(other)).error).toBe(other);
   });
 
-  it("stops the server the same way, without a stack trace", () => {
+  it("refuses a DATABASE_URL that is not a PostgreSQL address", () => {
+    const problem = (DATABASE_URL: string): unknown => {
+      try {
+        return loadConfig({ SECRET_KEY: SECRET, DATABASE_URL });
+      } catch (e) {
+        return e;
+      }
+    };
+    // The driver would read these as a local PostgreSQL (127.0.0.1:5432) and fail there.
+    for (const url of ["mysql://app:pw@db.example.com/assistant", "db.example.com:5432/assistant"]) {
+      expect(captured(() => exitOnConfigProblem(problem(url))).written, url).toBe(
+        "Invalid configuration: DATABASE_URL: must start with postgres:// or postgresql://, e.g. postgres://user:password@db.example.org:5432/embed_assistant\n",
+      );
+    }
+    for (const url of ["postgres://app@db/x", "postgresql://app@db/x", "POSTGRESQL://app@db/x"]) expect(loadConfig({ SECRET_KEY: SECRET, DATABASE_URL: url }).DATABASE_URL).toBe(url);
+  });
+
+  it.each(["src/main.ts", "src/cli/seed.ts"])("stops %s the same way, without a stack trace", (entry) => {
     const server = fileURLToPath(new URL("..", import.meta.url));
     const tsx = createRequire(import.meta.url).resolve("tsx/cli");
-    const r = spawnSync(process.execPath, [tsx, "src/main.ts"], {
+    const r = spawnSync(process.execPath, [tsx, entry], {
       cwd: server,
       encoding: "utf8",
-      // No .env is read by src/main.ts itself; nothing here can reach a database.
+      // No .env is read by the entry points themselves; nothing here can reach a database.
       env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, DATABASE_URL: "postgres://nobody@127.0.0.1:1/none", SECRET_KEY: "short", LOG_LEVEL: "silent", RETRIEVAL_MIN_SIMILARITY: "2" },
       timeout: 60_000,
     });
@@ -100,6 +117,17 @@ describe("unexpected database errors at start-up", () => {
     expect(loud.written).toMatch(/\n\s+at /);
     expect(loud.written).not.toContain("secret-pw");
     expect([debugLevel("debug"), debugLevel("trace"), debugLevel("info")]).toEqual([true, true, false]);
+  });
+
+  it("come out of prepareDatabase as such a problem, not as the driver's error", async () => {
+    const sql = createSql(url, 1);
+    pools.push(sql);
+    const odd = Object.assign(new Error("relation \"x\" is locked by secret-pw"), { name: "PostgresError", severity: "ERROR", code: "55P03" });
+    // A pool whose every query fails that way (it never connects).
+    const failing = Object.assign(() => Promise.reject(odd), { options: sql.options }) as unknown as Sql;
+    const err = await prepareDatabase(failing, url, () => {}).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(DatabaseStartupError);
+    expect(err).toMatchObject({ message: expect.stringMatching(/^The database could not be prepared: /), detail: 'relation "x" is locked by *** [SQLSTATE 55P03]' });
   });
 });
 

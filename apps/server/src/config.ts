@@ -17,7 +17,12 @@ const EnvSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(8787),
   /** Public URL of this server, used in embed snippets and absolute links. */
   PUBLIC_BASE_URL: z.string().url().default("http://localhost:8787"),
-  DATABASE_URL: z.string().min(1).default("postgres://postgres:postgres@localhost:5432/embed_assistant"),
+  /** postgres:// or postgresql://; the driver reads any other scheme as a local PostgreSQL (127.0.0.1:5432). */
+  DATABASE_URL: z
+    .string()
+    .min(1)
+    .refine((v) => /^postgres(ql)?:\/\//i.test(v.trim()), "must start with postgres:// or postgresql://, e.g. postgres://user:password@db.example.org:5432/embed_assistant")
+    .default("postgres://postgres:postgres@localhost:5432/embed_assistant"),
   DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(200).default(10),
   /** Root secret. Session tokens and stored widget secrets are derived from it. */
   SECRET_KEY: z.string().min(32, "SECRET_KEY must be at least 32 characters"),
@@ -142,8 +147,15 @@ const EnvSchema = z.object({
   RUN_REAPER_INTERVAL_MS: z.coerce.number().int().min(500).max(600_000).default(5_000),
   /** Vector search: drop passages less similar than this (cosine, 0-1; 0 = off). */
   RETRIEVAL_MIN_SIMILARITY: z.coerce.number().min(0).max(1).default(0),
-  /** Answers that only quote passages: how well a passage must fit the question to be quoted (0-1; 0 = off). Per assistant in its answer style. */
-  QUOTES_MIN_RELEVANCE: z.coerce.number().min(0).max(1).default(0.5),
+  /** Answers that only quote passages: how much of the question a passage must cover to be quoted (0-1; 0 = off). Per assistant in its answer style. */
+  QUOTES_MIN_RELEVANCE: z.coerce.number().min(0).max(1).default(0.25),
+  /**
+   * Answers that only quote passages: a passage the vector search finds at least this similar to the
+   * question (cosine, 0-1) is quoted whatever its words, e.g. for a question in another language than
+   * the knowledge. 0 = off: only words decide. Off by default, like RETRIEVAL_MIN_SIMILARITY: the
+   * right value depends on the embeddings model, and one too low for it quotes unrelated passages.
+   */
+  QUOTES_MIN_SIMILARITY: z.coerce.number().min(0).max(1).default(0),
   /** Vector search: HNSW candidate list size (pgvector hnsw.ef_search). */
   RETRIEVAL_HNSW_EF_SEARCH: z.coerce.number().int().min(10).max(1_000).default(100),
   /** Vector search: keep scanning the index until enough rows pass the filters (pgvector 0.8+). */

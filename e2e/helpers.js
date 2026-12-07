@@ -26,6 +26,18 @@ export async function storeUnreadableSecret(table, column, id) {
   }
 }
 
+/** Runs `fn` with a connection to the test database that e2e/start-server.mjs created (for state the API cannot set up). */
+export async function withTestDatabase(fn) {
+  const server = join(import.meta.dirname, "..", "apps", "server");
+  const postgres = (await import(pathToFileURL(createRequire(join(server, "package.json")).resolve("postgres")).href)).default;
+  const sql = postgres(process.env.E2E_DATABASE_URL ?? "postgres://postgres:postgres@localhost:5432/embed_assistant_e2e", { max: 1, onnotice: () => {} });
+  try {
+    return await fn(sql);
+  } finally {
+    await sql.end();
+  }
+}
+
 /**
  * A page that fails the test on any uncaught script error or console error, so a broken module
  * import or a runtime error in a page shows up even when the page still looks fine.

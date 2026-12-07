@@ -194,6 +194,7 @@ const OWNER_ONLY = () => ({
   "keys.admin": tx("Only an Owner can manage keys with full admin access."),
   "sso.issuer": tx("Only an Owner can change or remove the single sign-on provider."),
   "sso.disable": tx("Only an Owner can switch single sign-on off."),
+  "sso.settings": tx("Only an Owner can change single sign-on."),
 });
 /** What the console calls a value, by its API path, when the form does not say it. */
 const FIELD_LABELS = () => ({

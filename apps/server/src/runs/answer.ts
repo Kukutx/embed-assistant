@@ -167,6 +167,7 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
       question,
       sources,
       quotesFloor: styleOf(a).quotesMinRelevance ?? deps.models.quotesMinRelevance,
+      quotesMinSimilarity: deps.models.quotesMinSimilarity,
       maxOutputTokens: p.maxOutputTokens ?? 2048,
       signal,
       language,

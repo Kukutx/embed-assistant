@@ -15,8 +15,10 @@ import { createApp } from "../src/http/app.js";
 import type { Services } from "../src/http/env.js";
 import { messages } from "../src/i18n/messages.js";
 import { upsertDocument } from "../src/knowledge/ingest.js";
+import { indexedText, questionLines } from "../src/knowledge/answerText.js";
 import { passageMatch, quotable, quotablePassages } from "../src/knowledge/relevance.js";
 import { retrieve } from "../src/knowledge/retrieve.js";
+import { queryParts, queryTokens } from "../src/knowledge/tokenize.js";
 import { createLogger } from "../src/lib/log.js";
 import { ExtractiveChat } from "../src/models/extractive.js";
 import { ModelRegistry } from "../src/models/registry.js";
@@ -86,9 +88,10 @@ const passage = (title: string, heading: string | null, content: string, match?:
   ...(match ? { match } : {}),
 });
 
-async function quote(sources: SourcePassage[], quotesFloor: number, language = "it"): Promise<string> {
+async function quote(sources: SourcePassage[], quotesFloor: number, language = "it", quotesMinSimilarity = 0): Promise<string> {
   let text = "";
-  for await (const c of new ExtractiveChat().stream({ system: "", messages: [], question: "", sources, maxOutputTokens: 100, signal: new AbortController().signal, language, quotesFloor })) {
+  const req = { system: "", messages: [], question: "", sources, maxOutputTokens: 100, signal: new AbortController().signal, language, quotesFloor, quotesMinSimilarity };
+  for await (const c of new ExtractiveChat().stream(req)) {
     if (c.type === "text") text += c.text;
   }
   return text;
@@ -97,56 +100,111 @@ async function quote(sources: SourcePassage[], quotesFloor: number, language = "
 describe("quotes-only relevance", () => {
   const sad = { title: PORTAL[0]!.title, heading: `${PORTAL[0]!.title} › Cosa serve`, content: "Domanda sottoscritta dal diretto interessato con copia della Carta d'Identità e della Tessera Sanitaria." };
 
-  it("scores a passage by how many of the matched words its title or heading has", () => {
+  it("scores a passage by how much of the question it covers, in its title or heading first", () => {
     // The question's words are only in the text: the passage is about something else.
-    expect(passageMatch("carta d'identità", sad, false)).toEqual({ topic: 0, similar: false });
-    expect(passageMatch("carta d'identità", { title: IDENTITY_CARD.title, heading: null, content: IDENTITY_CARD.content }, false).topic).toBe(1);
+    expect(passageMatch("carta d'identità", sad, null)).toEqual({ topic: 0, similarity: null });
+    expect(passageMatch("carta d'identità", { title: IDENTITY_CARD.title, heading: null, content: IDENTITY_CARD.content }, null).topic).toBe(1);
     // Without accents and with another ending, as visitors type.
-    expect(passageMatch("carta d'identita", { title: IDENTITY_CARD.title, heading: null, content: "" }, false).topic).toBe(1);
-    expect(passageMatch("certificato di residenza", { title: "Certificati anagrafici", heading: null, content: "Il certificato di residenza si chiede online." }, false).topic).toBe(0.5);
-    expect(passageMatch("palestra scolastica", { title: "Concessione palestre scolastiche", heading: null, content: "" }, false).topic).toBe(1);
-    // Any language the keyword search reads: Chinese as character pairs (one pair, 理居, spans two words).
-    expect(passageMatch("如何办理居住证", { title: "居住证办理", heading: null, content: "携带身份证到窗口办理居住证。" }, false).topic).toBe(0.75);
-    expect(passageMatch("如何办理居住证", { title: "社区活动", heading: null, content: "办理居住证请先预约。" }, false).topic).toBe(0);
-    // No shared word (another language, other words): nothing to judge by the words.
-    expect(passageMatch("home care for the elderly", sad, true)).toEqual({ topic: null, similar: true });
+    expect(passageMatch("carta d'identita", { title: IDENTITY_CARD.title, heading: null, content: "" }, null).topic).toBe(1);
+    expect(passageMatch("palestra scolastica", { title: "Concessione palestre scolastiche", heading: null, content: "" }, null).topic).toBe(1);
+    // A word only in the text counts half: (1 + 0.5) / 2.
+    expect(passageMatch("certificato di residenza", { title: "Certificati anagrafici", heading: null, content: "Il certificato di residenza si chiede online." }, null).topic).toBe(0.75);
+    // Chinese by character, matched in pairs: 如何 is a stop word, the five others are in the title.
+    expect(passageMatch("如何办理居住证", { title: "居住证办理", heading: null, content: "携带身份证到窗口办理居住证。" }, null).topic).toBe(1);
+    expect(passageMatch("如何办理居住证", { title: "社区活动", heading: null, content: "办理居住证请先预约。" }, null).topic).toBe(0);
+    // Japanese too: 住民票 in the title, 取れ nowhere (はどこで…ますか are stop words): 1.5 of 2.5.
+    expect(passageMatch("住民票はどこで取れますか", { title: "住民票の写しの交付", heading: null, content: "窓口で申請してください。" }, null).topic).toBe(0.6);
+    // Another language than the passage: none of its words, whatever the vector search says.
+    expect(passageMatch("home care for the elderly", sad, 0.8)).toEqual({ topic: 0, similarity: 0.8 });
+    // Only stop words: nothing to judge by.
+    expect(passageMatch("come si fa?", sad, null).topic).toBeNull();
+  });
+
+  it("scores a verified answer by every way its question is asked", () => {
+    // As retrieve() hands a verified answer over: heading = title (first question), content = all question lines + answer.
+    const q = "Come faccio una segnalazione?\nCome segnalo un disservizio, un lampione spento, una buca in strada o un problema con i rifiuti?";
+    const va = { title: "Come faccio una segnalazione?", heading: "Come faccio una segnalazione?", content: indexedText(questionLines(q), "Puoi segnalare un disservizio con il servizio online."), verified: true };
+    const p = { verified: true, match: passageMatch("come segnalo una buca in strada?", va, null) };
+    expect(p.match.topic).toBe(1);
+    expect(quotablePassages([p], 0.5)).toEqual([p]);
+    // The question lines count as its heading only for a verified answer: a page that starts the same way is judged by its title.
+    expect(passageMatch("come segnalo una buca in strada?", { ...va, verified: false }, null).topic).toBe(0);
+  });
+
+  it("counts every content word of the question, so Strict means all of them", () => {
+    // "anagrafe" is nowhere in it; "orari" is in its heading.
+    const police = { title: "Ufficio Polizia locale", heading: "Ufficio Polizia locale › Orari di apertura", content: "Lunedì-venerdì 9-12." };
+    expect(passageMatch("orari anagrafe", police, null).topic).toBe(0.5);
+    expect(quotable(passageMatch("orari anagrafe", police, null), 1)).toBe(false);
+    expect(passageMatch("orari anagrafe", { title: "Servizi Demografici", heading: "Ufficio Anagrafe › Orari di apertura", content: "" }, null).topic).toBe(1);
+  });
+
+  it("leaves out the stop words of each language", () => {
+    // The same question about paying the waste tax: only its content words count.
+    const questions: [string, string[]][] = [
+      ["come posso pagare la tassa sui rifiuti?", ["pagare", "tassa", "rifiuti"]],
+      ["how can I pay the waste tax?", ["pay", "waste", "tax"]],
+      ["¿cómo puedo pagar la tasa de basura?", ["pagar", "tasa", "basura"]],
+      ["comment puis-je payer la taxe sur les déchets ?", ["payer", "taxe", "déchet"]],
+      ["wie kann ich die Müllgebühr bezahlen?", ["müllgebühr", "bezahlen"]],
+      ["como posso pagar a taxa do lixo?", ["pagar", "taxa", "lixo"]],
+    ];
+    for (const [q, words] of questions) expect(queryParts(q), q).toEqual({ words, cjk: [] });
+    expect(queryParts("我想给孩子报名学校食堂，怎么办？")).toEqual({ words: [], cjk: ["给孩子报名学校食堂"] });
+    expect(queryParts("住民票はどこで取れますか")).toEqual({ words: [], cjk: ["住民票", "取れ"] });
+    // The keyword search keeps its own, shorter list: "tempo" is not a stop word there.
+    expect(queryTokens("che tempo fa domani?")).toContain("tempo");
   });
 
   it("quotes a passage at or above the floor, needs a word in the title, and leaves passages without data alone", () => {
-    expect(quotable({ topic: 0.5, similar: false }, 0.5, true)).toBe(true);
-    expect(quotable({ topic: 0.5, similar: false }, 0.51, true)).toBe(false);
-    expect(quotable({ topic: 0, similar: true }, 0.01, true)).toBe(false);
-    expect(quotable({ topic: 0, similar: false }, 0, true)).toBe(true);
-    // Words shared with no passage (another language): only a vector hit above its similarity floor.
-    expect(quotable({ topic: null, similar: true }, 0.5, false)).toBe(true);
-    expect(quotable({ topic: null, similar: false }, 0.5, false)).toBe(false);
-    // When other passages share words with the question, the words decide.
-    expect(quotable({ topic: null, similar: true }, 0.5, true)).toBe(false);
-    expect(quotable(undefined, 1, true)).toBe(true);
-    const near = { match: { topic: null, similar: true } };
-    expect(quotablePassages([near], 0.5)).toEqual([near]);
-    expect(quotablePassages([near, { match: { topic: 0, similar: false } }], 0.5)).toEqual([]);
-    expect(quotablePassages([near, { match: { topic: 0, similar: false } }], 0)).toHaveLength(2);
+    expect(quotable({ topic: 0.5, similarity: null }, 0.5)).toBe(true);
+    expect(quotable({ topic: 0.5, similarity: null }, 0.51)).toBe(false);
+    expect(quotable({ topic: 0, similarity: null }, 0.01)).toBe(false);
+    expect(quotable({ topic: 0, similarity: null }, 0)).toBe(true);
+    expect(quotable({ topic: null, similarity: null }, 0.5)).toBe(false);
+    expect(quotable(undefined, 1)).toBe(true);
+    // A vector hit at least QUOTES_MIN_SIMILARITY similar passes whatever its words; off (0), only words decide.
+    expect(quotable({ topic: 0, similarity: 0.8 }, 0.5, 0.6)).toBe(true);
+    expect(quotable({ topic: 0, similarity: 0.6 }, 1, 0.6)).toBe(true);
+    expect(quotable({ topic: 0, similarity: 0.59 }, 0.5, 0.6)).toBe(false);
+    expect(quotable({ topic: 0, similarity: 0.99 }, 0.5, 0)).toBe(false);
+    const near = { match: { topic: 0, similarity: 0.8 } };
+    expect(quotablePassages([near], 0.5, 0.6)).toEqual([near]);
+    expect(quotablePassages([near, { match: { topic: 0, similarity: null } }], 0.5)).toEqual([]);
+    expect(quotablePassages([near, { match: { topic: 0, similarity: null } }], 0)).toHaveLength(2);
+  });
+
+  it("keeps a close vector hit in another language when an unrelated passage shares one word (SPID)", () => {
+    const en = { title: "Parking permits", match: passageMatch("permesso di parcheggio con SPID", { title: "Parking permits", heading: null, content: "Apply online." }, 0.8) };
+    const spid = { title: "Accesso con SPID", match: passageMatch("permesso di parcheggio con SPID", { title: "Accesso con SPID", heading: null, content: "Accedi con SPID o CIE." }, null) };
+    expect(quotablePassages([en, spid], 0.5, 0.6).map((p) => p.title)).toEqual(["Parking permits"]);
   });
 
   it("answers with the no-answer text when no passage fits, and quotes as before with the floor off", async () => {
-    const weak = passage(sad.title, sad.heading, sad.content, passageMatch("carta d'identità", sad, false));
+    const weak = passage(sad.title, sad.heading, sad.content, passageMatch("carta d'identità", sad, null));
     expect(await quote([weak], 0.5)).toBe(NOTHING_IT);
     expect(await quote([weak], 0.5, "en")).toBe(messages("en").extractiveNothing);
     expect(await quote([weak], 0)).toContain("Carta d'Identità");
     // A fitting passage after a weak one is quoted alone, with its own number.
-    const good = { ...passage(IDENTITY_CARD.title, null, IDENTITY_CARD.content, passageMatch("carta d'identità", { ...IDENTITY_CARD, heading: null }, false)), index: 2 };
+    const good = { ...passage(IDENTITY_CARD.title, null, IDENTITY_CARD.content, passageMatch("carta d'identità", { ...IDENTITY_CARD, heading: null }, null)), index: 2 };
     const text = await quote([weak, good], 0.5);
     expect(text).toContain("[2]");
     expect(text).not.toContain("[1]");
     // A verified answer that does not fit is not quoted either.
     expect(await quote([{ ...weak, verified: true }], 0.5)).toBe(NOTHING_IT);
+    // A close vector hit is, once QUOTES_MIN_SIMILARITY is set.
+    const close = passage(sad.title, sad.heading, sad.content, passageMatch("home care for the elderly", sad, 0.8));
+    expect(await quote([close], 0.5)).toBe(NOTHING_IT);
+    expect(await quote([close], 0.5, "it", 0.6)).toContain("Carta d'Identità");
   });
 });
 
-/** Two topics, so a vector search can match an English question to the Italian home-care page. */
+/**
+ * Vectors by topic, so a vector search can match an English question to the Italian home-care page:
+ * home care; any other page (a passage: heading, line break, text); any other question, unlike every page.
+ */
 const homeCare = (t: string) => /domiciliare|home care/i.test(t);
-const topics: EmbeddingModel = { id: "topics", model: "topics-2", embed: async (texts) => texts.map((t) => (homeCare(t) ? [1, 0] : [0, 1])) };
+const topics: EmbeddingModel = { id: "topics", model: "topics-3", embed: async (texts) => texts.map((t) => (homeCare(t) ? [1, 0, 0] : t.includes("\n") ? [0, 1, 0] : [0, 0, 1])) };
 
 describe.skipIf(!DB)("quotes-only relevance on a municipal portal (postgres)", () => {
   let sql: Sql;
@@ -155,9 +213,9 @@ describe.skipIf(!DB)("quotes-only relevance on a municipal portal (postgres)", (
   let embedded: string;
   let cie: string;
 
-  const ask = async (question: string, o: { sources: string[]; floor: number; embeddings?: EmbeddingModel; minSimilarity?: number }) => {
-    const found = await retrieve(sql, { embeddings: o.embeddings ?? null, ...(o.minSimilarity ? { minSimilarity: o.minSimilarity } : {}) }, log, { tenantId, sourceIds: o.sources, access: ["public"], query: question });
-    const text = await quote(found, o.floor);
+  const ask = async (question: string, o: { sources: string[]; floor: number; embeddings?: EmbeddingModel; quotesMinSimilarity?: number }) => {
+    const found = await retrieve(sql, { embeddings: o.embeddings ?? null }, log, { tenantId, sourceIds: o.sources, access: ["public"], query: question });
+    const text = await quote(found, o.floor, "it", o.quotesMinSimilarity);
     // The pages the answer quotes, by its [n] markers.
     const quoted = [...new Set([...text.matchAll(/\[(\d+)\]/g)].map((m) => found[Number(m[1]) - 1]!.title))];
     return { found, text, quoted };
@@ -183,12 +241,12 @@ describe.skipIf(!DB)("quotes-only relevance on a municipal portal (postgres)", (
     await sql?.end({ timeout: 5 });
   });
 
-  it("quotes the right page for related questions and nothing for unrelated ones (keyword search only)", async () => {
+  it.each([0.25, 0.5])("quotes the right page for related questions and nothing for unrelated ones (keyword search only, floor %s)", async (floor) => {
     for (const [q, page] of RELATED) {
-      expect((await ask(q, { sources: [plain], floor: 0.5 })).quoted, q).toEqual([page]);
+      expect((await ask(q, { sources: [plain], floor })).quoted, q).toEqual([page]);
     }
     for (const q of UNRELATED) {
-      const { found, text } = await ask(q, { sources: [plain], floor: 0.5 });
+      const { found, text } = await ask(q, { sources: [plain], floor });
       // The search finds passages with these words; none of them is about the question.
       expect(found.length, q).toBeGreaterThan(0);
       expect(text, q).toBe(NOTHING_IT);
@@ -201,13 +259,15 @@ describe.skipIf(!DB)("quotes-only relevance on a municipal portal (postgres)", (
     expect((await ask("carta d'identità", { sources: [plain, cie], floor: 0.5 })).quoted).toEqual([IDENTITY_CARD.title]);
   });
 
-  it("with embeddings, quotes a page in another language only above the similarity floor", async () => {
+  it("with embeddings, quotes a page in another language only once QUOTES_MIN_SIMILARITY is set", async () => {
     const q = "home care for my elderly father";
-    // No similarity floor: the nearest vector hit could be anything, so it is not quoted.
-    expect((await ask(q, { sources: [embedded], floor: 0.5, embeddings: topics })).text).toBe(NOTHING_IT);
-    expect((await ask(q, { sources: [embedded], floor: 0.5, embeddings: topics, minSimilarity: 0.5 })).quoted).toEqual([PORTAL[0]!.title]);
-    // Same-language questions are still judged by their words.
-    expect((await ask("carta d'identità", { sources: [embedded], floor: 0.5, embeddings: topics, minSimilarity: 0.5 })).text).toBe(NOTHING_IT);
+    // Off (the default): the nearest vector hit could be anything, so it is not quoted.
+    expect((await ask(q, { sources: [embedded], floor: 0.25, embeddings: topics })).text).toBe(NOTHING_IT);
+    expect((await ask(q, { sources: [embedded], floor: 0.25, embeddings: topics, quotesMinSimilarity: 0.6 })).quoted).toEqual([PORTAL[0]!.title]);
+    // A question no page is close to is still judged by its words.
+    const { found, text } = await ask("carta d'identità", { sources: [embedded], floor: 0.25, embeddings: topics, quotesMinSimilarity: 0.6 });
+    expect(found.some((p) => p.match?.similarity === 0)).toBe(true);
+    expect(text).toBe(NOTHING_IT);
   });
 });
 
@@ -267,8 +327,11 @@ describe.skipIf(!DB)("quotes-only relevance in runs (postgres)", () => {
     await sql.unsafe("DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;");
     await migrate(sql);
     const cfg = loadConfig({ SECRET_KEY: "test-secret-key-0123456789abcdefghijkl", DATABASE_URL: DB, LOG_LEVEL: "silent", SERVE_WIDGET: "false", SERVE_CONSOLE: "false" });
-    expect(cfg.QUOTES_MIN_RELEVANCE).toBe(0.5);
-    const models = new ModelRegistry({ deployments: [{ id: "extractive", provider: "builtin-extractive" }], aliases: { standard: ["extractive"] } }, { quotesMinRelevance: cfg.QUOTES_MIN_RELEVANCE });
+    expect(cfg.QUOTES_MIN_RELEVANCE).toBe(0.25);
+    expect(cfg.QUOTES_MIN_SIMILARITY).toBe(0);
+    // QUOTES_MIN_SIMILARITY set, with embeddings: a close vector hit in another language is quoted.
+    const models = new ModelRegistry({ deployments: [{ id: "extractive", provider: "builtin-extractive" }], aliases: { standard: ["extractive"] } }, { quotesMinRelevance: cfg.QUOTES_MIN_RELEVANCE, quotesMinSimilarity: 0.6 });
+    (models as { embeddings: EmbeddingModel | null }).embeddings = topics;
     models.register(new Counter(), ["counter"]);
     s = createServices(cfg, { sql, log: createLogger("silent"), models });
     await s.bus.listen();
@@ -297,6 +360,23 @@ describe.skipIf(!DB)("quotes-only relevance in runs (postgres)", () => {
     expect(related.source_count).toBeGreaterThan(0);
     // The preview (and the evaluations) answer the same way.
     expect((await admin("POST", "/assistants/preview", { assistantId: a.id, question: "ho perso la carta d'identità" }, 200)).answer).toBe(NOTHING_IT);
+  });
+
+  it("quotes a close vector hit in another language once QUOTES_MIN_SIMILARITY is set, in runs and in the preview", async () => {
+    const a = await admin("POST", "/assistants", { name: "Comune (vettori)", sourceIds: [sourceId], followUps: false, queryRewrite: false }, 201);
+    expect((await run(a.id, "home care for my elderly father")).content).toContain("assistenza domiciliare offre aiuto");
+    expect((await admin("POST", "/assistants/preview", { assistantId: a.id, question: "home care for my elderly father" }, 200)).answer).toContain("assistenza domiciliare offre aiuto");
+  });
+
+  it("quotes a verified answer asked in the words of one of its other questions", async () => {
+    const answers = (await admin("POST", "/sources", { name: "Risposte verificate", type: "answers" }, 201)).id;
+    await admin("PUT", `/sources/${answers}/answers`, {
+      question: "Come faccio una segnalazione?\nCome segnalo un lampione spento o una buca in strada?",
+      answer: "Usa il servizio online «Segnalazioni» o chiama l'Ufficio Tecnico.",
+    }, 200);
+    const a = await admin("POST", "/assistants", { name: "Segnalazioni", sourceIds: [answers, sourceId], followUps: false, queryRewrite: false }, 201);
+    const r = await run(a.id, "c'è un lampione spento in via Roma");
+    expect(r.content, r.content ?? "").toContain("servizio online «Segnalazioni»");
   });
 
   it("follows the assistant's own floor over the server's", async () => {

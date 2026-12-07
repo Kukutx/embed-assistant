@@ -692,6 +692,7 @@ export class RunExecutor {
           question: visitor.question,
           sources,
           quotesFloor: styleOf(a).quotesMinRelevance ?? models.quotesMinRelevance,
+          quotesMinSimilarity: models.quotesMinSimilarity,
           maxOutputTokens: 4096,
           signal,
           language,

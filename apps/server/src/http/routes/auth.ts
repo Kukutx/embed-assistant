@@ -24,6 +24,7 @@ import {
   listUsers,
   putSso,
   redeemLoginCode,
+  ssoChanges,
   resolveLogin,
   ssoClientSecret,
   ssoRedirectUri,
@@ -260,8 +261,10 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
       method: "put", path: "/v1/admin/sso", tag: A, summary: "Configure single sign-on (OpenID Connect)",
       description:
         "The issuer's discovery document is checked before saving. Register `redirectUri` with your identity provider. " +
-        "Only owners change the issuer (whoever controls it can sign in as any invited person); another role may send the saved one unchanged. " +
-        "Only owners switch it off (`enabled` from true to false: people who sign in only through it would be locked out); another role may send it unchanged or switch it on.",
+        "Only owners change anything here; another role may send the saved values unchanged (without `clientSecret`, or with the stored one). " +
+        "The action refused is `sso.issuer` for setting up or changing the provider (whoever controls it can sign in as any invited person), " +
+        "`sso.disable` for switching it off (people who sign in only through it would be locked out), and `sso.settings` for any other value " +
+        "(a wrong client, secret or e-mail domain locks everyone out of signing in with it).",
       auth: "admin", body: SsoConfigInput, response: { status: 200, schema: SsoConfig },
     },
     async (c, { body }) => {
@@ -269,9 +272,8 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
       const issuer = body.issuer.replace(/\/+$/, "");
       // Checked before the provider is called, and again under the lock when saving.
       const ownerChanges = async (tx: Parameters<typeof getSso>[0]) => {
-        const saved = await getSso(tx, tenantId);
-        if (saved?.issuer !== issuer) requireOwner(c.get("actor").role, "sso.issuer");
-        if (saved?.enabled && !body.enabled) requireOwner(c.get("actor").role, "sso.disable");
+        const [action] = ssoChanges(await getSso(tx, tenantId), { ...body, issuer }, s.secretsKey);
+        if (action) requireOwner(c.get("actor").role, action);
       };
       await ownerChanges(sql);
       try {
@@ -280,7 +282,7 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
         throw badRequest(`cannot use this issuer: ${err instanceof OidcError ? err.message : (err as Error).message}`);
       }
       const row = await sql.begin(async (tx) => {
-        // The tenant row serializes saves, so an issuer an owner set (or single sign-on switched on) meanwhile is not undone.
+        // The tenant row serializes saves, so what an owner changed meanwhile is not undone by values that were unchanged before.
         await tx`SELECT 1 FROM tenants WHERE id = ${tenantId} FOR UPDATE`;
         await ownerChanges(tx);
         return putSso(tx, s.secretsKey, tenantId, { ...body, issuer });
