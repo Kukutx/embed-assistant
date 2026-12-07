@@ -1118,7 +1118,7 @@ describe("the privacy acknowledgement: races and retries", () => {
     expect(events(s, "handoff")).toEqual([]);
   });
 
-  it("a new chat started while a request for a person is on its way: its answer is not shown in the new chat", async () => {
+  it("a new chat started while a request for a person is on its way: the page hears of it, its answer is not shown in the new chat", async () => {
     const s = setup();
     let answered = () => {};
     s.client.handoff.mockImplementationOnce(() => new Promise((done) => (answered = () => done({ message: "A person will answer here.", url: null, requestedAt: NOW }))));
@@ -1127,9 +1127,12 @@ describe("the privacy acknowledgement: races and retries", () => {
     s.chat.reset(false);
     answered();
     await asking;
+    // The person was asked for: a page that opens its own live chat on this event still gets it, once.
+    expect(events(s, "handoff")).toEqual([{ conversationId: "conv_1", trigger: "visitor", message: "A person will answer here.", url: null }]);
     expect(s.chat.messages).toEqual([]);
-    expect(events(s, "handoff")).toEqual([]);
+    expect(s.view.announce).not.toHaveBeenCalled();
     expect(s.chat.human.pending).toBe(false);
+    expect(s.client.followConversation).not.toHaveBeenCalled();
   });
 
   /** A conversation a person handles, with a message to them on its way. */

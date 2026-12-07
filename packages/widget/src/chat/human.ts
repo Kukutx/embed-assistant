@@ -292,10 +292,12 @@ export class Human {
     const left = () => chat.conversationId !== conversationId;
     if (left()) return;
     const r = await chat.withAck(conversationId, async () => (left() ? null : client.handoff(conversationId)));
-    if (!r || left()) return;
+    if (!r) return;
+    // A person was asked for: the page hears it, also when the visitor opened another chat meanwhile (then nothing shows there).
+    ctx.emit("handoff", { conversationId, trigger: "visitor", message: r.message, url: r.url });
+    if (left()) return;
     chat.append(localMessage("notice", "", { handoff: { message: r.message, url: r.url } }));
     view.announce(r.message);
-    ctx.emit("handoff", { conversationId, trigger: "visitor", message: r.message, url: r.url });
     this.asked();
     this.follow(conversationId);
   }
