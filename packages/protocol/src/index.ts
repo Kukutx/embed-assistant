@@ -632,7 +632,14 @@ export const RunEvent = z.discriminatedUnion("type", [
   z.object({
     ...base,
     type: z.literal("run.completed"),
-    data: z.object({ usage: Usage.nullable() }),
+    data: z.object({
+      usage: Usage.nullable(),
+      /**
+       * As on `message.completed` (1.0.43), for a client that did not get that event. Absent on older servers and when
+       * a stream ends a run that lost its final event.
+       */
+      answerMode: z.enum(["quotes", "model"]).nullable().optional(),
+    }),
   }),
   z.object({
     ...base,

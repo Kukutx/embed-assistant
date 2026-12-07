@@ -472,17 +472,19 @@ describe.skipIf(!DB)("suggestion sources: a feed and the verified answers visito
     expect((await sql`SELECT 1 FROM suggestion_items WHERE assistant_id = ${a.id}`).length).toBe(0);
   });
 
-  it("suggests only verified answers anyone may read, never a staff-only or signed-in one", async () => {
+  it("suggests only verified answers anyone may read (public, also with other tags), never a staff-only or signed-in one", async () => {
     // Each question is answered by a public page, so only where the answer comes from keeps it off.
     const staff = (await admin("POST", "/sources", { name: "Risposte interne", type: "answers", access: ["staff"] }, 201)).id;
     const users = (await admin("POST", "/sources", { name: "Area riservata", type: "answers", access: ["users"] }, 201)).id;
     const open = (await admin("POST", "/sources", { name: "Risposte", type: "answers" }, 201)).id;
+    const both = (await admin("POST", "/sources", { name: "Risposte anche interne", type: "answers", access: ["public", "staff"] }, 201)).id;
     const vpn = await admin("PUT", `/sources/${staff}/answers`, { question: "Iscrizione all'asilo nido da casa con la VPN dei dipendenti", answer: "Con la VPN aziendale." });
     const login = await admin("PUT", `/sources/${users}/answers`, { question: "Richiedere la carta d'identità elettronica con lo SPID", answer: "Dall'area riservata." });
     const card = await admin("PUT", `/sources/${open}/answers`, { question: "Richiedere la carta d'identità elettronica", answer: "All'anagrafe su appuntamento." });
-    const a = await admin("POST", "/assistants", { name: "Accessi", mainLanguage: "it", sourceIds: [manual, staff, users, open], suggestionSources: { feedSourceId: null, verifiedAnswers: true } }, 201);
+    const parking = await admin("PUT", `/sources/${both}/answers`, { question: STADIO, answer: "Allo sportello dello stadio." });
+    const a = await admin("POST", "/assistants", { name: "Accessi", mainLanguage: "it", sourceIds: [manual, staff, users, open, both], suggestionSources: { feedSourceId: null, verifiedAnswers: true } }, 201);
     const w = await widget(a.id, { defaultLocale: "it" });
-    for (const answer of [vpn, login, card]) {
+    for (const answer of [vpn, login, card, parking]) {
       const [doc] = await sql<{ document_id: string }[]>`SELECT document_id FROM verified_answers WHERE id = ${answer.id}`;
       for (const v of ["user:emp1", "user:emp2", "user:emp3"]) {
         const conv = newId("conv");
@@ -493,7 +495,8 @@ describe.skipIf(!DB)("suggestion sources: a feed and the verified answers visito
       }
     }
     await drain();
-    expect((await shownTexts(w.id)).main).toEqual(["Richiedere la carta d'identità elettronica"]);
+    // Both cited by as many visitors: their order is not the point.
+    expect([...(await shownTexts(w.id)).main].sort()).toEqual([STADIO, "Richiedere la carta d'identità elettronica"].sort());
     const items = (await view(a.id)).lists.flatMap((l: { items: { text: string }[] }) => l.items.map((i) => i.text));
     expect(items).not.toContain("Iscrizione all'asilo nido da casa con la VPN dei dipendenti");
     expect(items).not.toContain("Richiedere la carta d'identità elettronica con lo SPID");

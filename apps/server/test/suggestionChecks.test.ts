@@ -1,8 +1,8 @@
 /**
  * The check of suggested questions against the sources when other work happens meanwhile (1.0.43, plan row 44): a
- * question added from Insights during a check, two checks of one assistant at once (several workers), and an item
- * shown again after it was hidden. A gated embeddings model holds a check in the middle. Needs TEST_DATABASE_URL
- * (the schema is dropped and recreated); skipped otherwise.
+ * question added from Insights during a check, two checks of one assistant at once in either order (several workers),
+ * and an item shown again after it was hidden. A gated embeddings model holds a check in the middle. Needs
+ * TEST_DATABASE_URL (the schema is dropped and recreated); skipped otherwise.
  */
 import { createServer, type Server } from "node:http";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -73,7 +73,7 @@ describe.skipIf(!DB)("checks of suggested questions while other work goes on (po
     await inside;
     return async () => {
       release();
-      await running;
+      return running;
     };
   };
 
@@ -170,23 +170,46 @@ describe.skipIf(!DB)("checks of suggested questions while other work goes on (po
     expect((await config(w.id)).assistant.suggestions).toEqual(["Iscrizione mensa scolastica"]);
   });
 
-  it("checks an item again when it is shown again after a check ran while it was hidden", async () => {
+  it("lets a check that started later write when an earlier one ends first", async () => {
+    const src = (await admin("POST", "/sources", { name: "Trasporto", type: "manual" }, 201)).id;
+    const a = await admin("POST", "/assistants", { name: "Order", mainLanguage: "it", modelAlias: "quotes", sourceIds: [src], suggestions: ["Iscrizione trasporto scolastico", "Pagamento della TARI"] }, 201);
+    const w = await widget(a.id);
+    await drain();
+    // Check A searches the first question before the page exists, then waits on the second.
+    const goA = await hold(() => check(a.id), 1);
+    await admin("PUT", `/sources/${src}/documents`, { title: "Iscrizione trasporto scolastico", content: "L'iscrizione al trasporto scolastico si fa online entro luglio." });
+    // Check B starts once the page exists and waits before its first search.
+    const goB = await hold(() => check(a.id));
+    await goA();
+    // B ends last with the newer results: they are written.
+    expect(await goB()).toBeGreaterThan(0);
+    expect((await config(w.id)).assistant.suggestions).toEqual(["Iscrizione trasporto scolastico"]);
+    await drain();
+  });
+
+  it("checks an item again when it is shown again after a check ran while it was hidden, for every assistant that shows the feed", async () => {
     const src = (await admin("POST", "/sources", { name: "Nido", type: "manual" }, 201)).id;
     await admin("PUT", `/sources/${src}/documents`, { title: "Iscrizione asilo nido", content: "L'iscrizione all'asilo nido si fa online a maggio." });
     const feed = (await admin("POST", "/sources", { name: "Ricercati", type: "suggestions", url: `http://127.0.0.1:${FEED_PORT}/feed` }, 201)).id;
     await ingestSource(s.ingest, tenantId, feed);
-    const a = await admin("POST", "/assistants", { name: "Hide", mainLanguage: "it", sourceIds: [src], suggestions: ["Orari"], suggestionSources: { feedSourceId: feed, verifiedAnswers: false } }, 201);
-    const w = await widget(a.id);
+    const both = { feedSourceId: feed, verifiedAnswers: false };
+    const a = await admin("POST", "/assistants", { name: "Hide", mainLanguage: "it", sourceIds: [src], suggestions: ["Orari"], suggestionSources: both }, 201);
+    const b = await admin("POST", "/assistants", { name: "Hide too", mainLanguage: "it", sourceIds: [src], suggestions: ["Tributi"], suggestionSources: both }, 201);
+    const [wa, wb] = [await widget(a.id), await widget(b.id)];
     await drain();
-    expect((await config(w.id)).assistant.suggestions).toContain("Iscrizione asilo nido");
+    for (const w of [wa, wb]) expect((await config(w.id)).assistant.suggestions).toContain("Iscrizione asilo nido");
     const item = (await admin("GET", `/assistants/${a.id}/suggestions`)).lists[0].items.find((x: { text: string; itemId?: string }) => x.itemId);
+    // Hidden for every assistant of the feed; hiding queues no check.
     await admin("PATCH", `/assistants/${a.id}/suggestions/${item.itemId}`, { hidden: true });
-    // A check while it is hidden leaves it unchecked.
-    await admin("PATCH", `/assistants/${a.id}`, { suggestions: ["Orari", "Tributi"] });
+    expect((await config(wb.id)).assistant.suggestions).not.toContain("Iscrizione asilo nido");
+    expect([await queued(a.id), await queued(b.id)]).toEqual([0, 0]);
+    // A check of each while it is hidden leaves it unchecked.
+    await admin("PATCH", `/assistants/${a.id}`, { suggestions: ["Orari", "Anagrafe"] });
+    await admin("PATCH", `/assistants/${b.id}`, { suggestions: ["Tributi", "Anagrafe"] });
     await drain();
     await admin("PATCH", `/assistants/${a.id}/suggestions/${item.itemId}`, { hidden: false });
-    expect(await queued(a.id)).toBe(1);
+    expect([await queued(a.id), await queued(b.id)]).toEqual([1, 1]);
     await drain();
-    expect((await config(w.id)).assistant.suggestions).toContain("Iscrizione asilo nido");
+    for (const w of [wa, wb]) expect((await config(w.id)).assistant.suggestions).toContain("Iscrizione asilo nido");
   });
 });

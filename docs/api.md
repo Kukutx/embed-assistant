@@ -28,7 +28,7 @@ data: {"seq":4,"runId":"run_…","type":"message.delta","ts":"…","data":{"mess
 | `tool.completed` | `{ callId, name, isError }` |
 | `handoff.requested` | `{ message, url }` |
 | `message.suggestions` | `{ messageId, suggestions }` (follow-up questions) |
-| `run.completed` | `{ usage }` |
+| `run.completed` | `{ usage, answerMode }` (`answerMode` as on `message.completed`, 1.0.43; absent when a stream ends a run whose final event was lost) |
 | `run.failed` | `{ code, message }`: `code` is stable (`model_error`, `timeout`, `internal_error`, `executor_lost`; more may be added), `message` is safe to show and written in the answer's language |
 | `run.cancelled` | `{}` |
 
@@ -82,7 +82,7 @@ While no language model answers for a widget, answers are passages of its source
 - `answerMode: "quotes"`, absent otherwise (and on older servers). A model counts as failing from the failure that pauses it until one of its calls succeeds, so the mode does not flicker while it comes back.
 - `languages[L].quotesNotice` for each language offered: the sentence to show before the first question then ("The assistant answers with passages from its sources, without writing a summary."), from the server's language files.
 
-The config is cached for a minute and each server process judges its own models (the budget is checked at most every 30 seconds per widget), so the mode can be up to a minute late and differ between processes for a while. The widget shows the notice above the greeting (before the site's own `notice`). It also follows each answer, by the `answerMode` of `message.completed`: `quotes` brings the notice to the next start screen, `model` takes it away, `null` (a refusal) changes nothing, until the config is read again. From an older server, without the field, it follows the message's `mode`.
+The config is cached for a minute and each server process judges its own models (the budget is checked at most every 30 seconds per widget), so the mode can be up to a minute late and differ between processes for a while. The widget shows the notice above the greeting (before the site's own `notice`). It also follows each answer, by the `answerMode` of `message.completed` (or of `run.completed`): `quotes` brings the notice to the next start screen, `model` takes it away, `null` (a refusal) changes nothing, until the config is read again. From an older server, without the field, it follows the message's `mode`. An answer it only reads back from the conversation (one it could not follow) has no `answerMode`: `mode` brings the notice, an answer that cites its sources takes it away, any other changes nothing.
 
 The suggested questions follow the mode (1.0.43). `assistant.suggestions` and `texts[L].suggestions` are the lists to show now: while a model answers, the typed questions; while `answerMode` is `"quotes"`, only those the sources answer with quotes, also with the keyword search alone ([knowledge](knowledge.md#suggested-questions-and-the-sources)). `assistant.suggestionsQuotesReady` and `texts[L].suggestionsQuotesReady` hold a boolean per question, in list order: ready for quotes or not. After an answer given as quotes the widget shows only the flagged ones until the config is read again; without the flags (older servers) it shows none then.
 

@@ -78,28 +78,56 @@ test("adds a feed of suggested questions, shows it on an assistant, and hides on
   }
 });
 
-test("keeps a visitor's question saved unchanged from Insights marked as a visitor's words, capitals and all", async ({ page, baseURL }) => {
-  // The mark keeps a visitor's wording out of the suggested questions until the team rewrites it. Words no
-  // other spec's knowledge holds, so it is a knowledge gap whatever ran before.
-  const question = "Quando Vola la Mongolfiera di Borgo Fiorito?";
+/** A visitor asks `question` on the demo widget; returns once it is answered. */
+async function askAsVisitor(page, baseURL, question) {
   const visitor = { origin: baseURL };
   const post = async (path, data, token) => (await page.request.post(path, { headers: { ...visitor, ...(token ? { authorization: `Bearer ${token}` } : {}) }, data })).json();
   const session = (await post("/v1/sessions", { widgetId: seed().widgetId, anonymousId: `e2e-words-${Date.now()}-abcdefghij` })).token;
   const conv = (await post("/v1/conversations", {}, session)).id;
   const run = (await post(`/v1/conversations/${conv}/runs`, { content: question }, session)).run.id;
   await expect.poll(async () => (await (await page.request.get(`/v1/runs/${run}`, { headers: { ...visitor, authorization: `Bearer ${session}` } })).json()).status).toBe("completed");
+}
 
-  await signIn(page);
-  await openPage(page, "insights");
-  await page.locator("tr", { hasText: "Borgo Fiorito" }).first().getByRole("button", { name: "Write the answer" }).click();
-  const dialog = page.locator("dialog[open]");
-  await expect(dialog.getByText("A visitor's words: rewrite them as the team would ask.")).toBeVisible();
-  await dialog.locator('textarea[name="answer"]').fill("La mongolfiera vola la domenica mattina, col bel tempo.");
-  await dialog.getByRole("button", { name: "Save" }).click();
-  await expect(dialog).toHaveCount(0);
+/** Every verified answer of the tenant. */
+async function savedAnswers(page) {
   const headers = { authorization: `Bearer ${seed().adminKey}` };
   const sources = await (await page.request.get("/v1/admin/sources", { headers })).json();
   const answers = [];
   for (const s of sources.filter((x) => x.type === "answers")) answers.push(...(await (await page.request.get(`/v1/admin/sources/${s.id}/answers`, { headers })).json()));
-  expect(answers.find((a) => a.question === question)).toMatchObject({ questionFromVisitor: true });
+  return answers;
+}
+
+const VISITOR_WORDS = "A visitor's words: rewrite them as the team would ask.";
+
+test("keeps a visitor's question saved unchanged from Insights marked as a visitor's words, capitals and all", async ({ page, baseURL }) => {
+  // The mark keeps a visitor's wording out of the suggested questions until the team rewrites it. Words no
+  // other spec's knowledge holds, so it is a knowledge gap whatever ran before.
+  const question = "Quando Vola la Mongolfiera di Borgo Fiorito?";
+  await askAsVisitor(page, baseURL, question);
+  await signIn(page);
+  await openPage(page, "insights");
+  await page.locator("tr", { hasText: "Borgo Fiorito" }).first().getByRole("button", { name: "Write the answer" }).click();
+  const dialog = page.locator("dialog[open]");
+  await expect(dialog.getByText(VISITOR_WORDS)).toBeVisible();
+  await dialog.locator('textarea[name="answer"]').fill("La mongolfiera vola la domenica mattina, col bel tempo.");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect((await savedAnswers(page)).find((a) => a.question === question)).toMatchObject({ questionFromVisitor: true });
+});
+
+test("saves a visitor's question whose first line the team rewrote as the team's words", async ({ page, baseURL }) => {
+  await askAsVisitor(page, baseURL, "a che ora chiude il mercatino di valle serena??");
+  await signIn(page);
+  await openPage(page, "insights");
+  await page.locator("tr", { hasText: "valle serena" }).first().getByRole("button", { name: "Write the answer" }).click();
+  const dialog = page.locator("dialog[open]");
+  const mark = dialog.getByText(VISITOR_WORDS);
+  await expect(mark).toBeVisible();
+  const rewritten = "Orari del mercatino di Valle Serena";
+  await dialog.locator('textarea[name="question"]').fill(rewritten);
+  await expect(mark).toBeHidden();
+  await dialog.locator('textarea[name="answer"]').fill("Il mercatino chiude alle 19.");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect((await savedAnswers(page)).find((a) => a.question === rewritten)).toMatchObject({ questionFromVisitor: false });
 });

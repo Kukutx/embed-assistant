@@ -9,7 +9,7 @@ import type { Strings } from "../i18n/types.js";
 import { plainText } from "../markdown.js";
 import { QUESTION_MAX_CHARS, type MountContext, type PageContextInput } from "../shared.js";
 import { Human } from "./human.js";
-import { fromMessage, localMessage, quotesOnly, type PendingFile, type ViewMessage } from "./model.js";
+import { fromMessage, localMessage, quotesOnly, writtenBy, type PendingFile, type ViewMessage } from "./model.js";
 
 /** What the conversation asks of the UI. */
 export interface ChatView {
@@ -807,7 +807,8 @@ export class ChatController {
       case "run.completed":
         if (vm.status === "streaming") {
           vm.status = "complete";
-          this.answered(vm, replay);
+          // Without message.completed: as the server says here; older servers say nothing (undefined: the default).
+          this.answered(vm, replay, e.data.answerMode);
         }
         break;
       case "run.failed":
@@ -889,9 +890,10 @@ export class ChatController {
 
   /**
    * The answer's text is final: read out, the host is told, and the visitor can ask the next question. `mode`: how
-   * answers are written now, which the start screen follows; null (not known, e.g. a refusal) keeps it as it is.
+   * answers are written now, which the start screen follows (by default, as far as the message tells); null (not
+   * known, e.g. a refusal) keeps it as it is.
    */
-  private answered(vm: ViewMessage, replay = false, mode: "quotes" | "model" | null = vm.quotes ? "quotes" : null) {
+  private answered(vm: ViewMessage, replay = false, mode: "quotes" | "model" | null = writtenBy(vm)) {
     if (!replay) {
       if (mode) this.d.env.answers = mode;
       // No text (e.g. only a request for a person): its notice is read out on its own.

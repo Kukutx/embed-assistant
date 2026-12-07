@@ -794,11 +794,11 @@ export class RunExecutor {
       if (!done) throw new RunTakenOver("finished");
       // The run is stored as completed: its final event must follow, so a failed append is tried once more.
       try {
-        await send("run.completed", { usage: total });
+        await send("run.completed", { usage: total, answerMode });
       } catch (err) {
         this.log.warn({ err, run: job.runId }, "run.completed append failed; retrying");
         try {
-          await bus.appendNext(job.runId, "run.completed", { usage: total });
+          await bus.appendNext(job.runId, "run.completed", { usage: total, answerMode });
         } catch (again) {
           // The run's streams still end it (they see the run ended without a final event).
           this.log.error({ err: again, run: job.runId }, "failed to record run.completed");

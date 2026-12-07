@@ -234,6 +234,8 @@ describe.skipIf(!DB)("answerMode in the public config (postgres)", () => {
         .filter((l): l is string => !!l)
         .map((l) => JSON.parse(l.slice(6)) as { type: string; data: { message: { mode: string | null }; answerMode?: string | null } });
       const done = events.find((e) => e.type === "message.completed")!.data;
+      // run.completed says the same, for a client that did not get message.completed.
+      expect(events.find((e) => e.type === "run.completed")!.data.answerMode, "run.completed").toBe(done.answerMode);
       // The message's own mode (absent when none) and how answers are written now.
       return [done.message.mode ?? null, done.answerMode];
     };
