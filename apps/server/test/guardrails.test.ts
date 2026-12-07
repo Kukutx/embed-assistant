@@ -423,4 +423,17 @@ describe.skipIf(!DB)("guardrails and evaluations (postgres)", () => {
     expect(refused).toMatchObject({ guardrail: { kind: "term", detail: "competitorx" } });
     await admin("GET", "/conversations/cnv_missing/runs", undefined, 404);
   });
+
+  it("records the model that wrote an answer the answer check replaced", async () => {
+    // The live version blocks CompetitorX: the model names it in its answer, so the refusal is the answer check's.
+    const suite = await admin("POST", "/evals", { name: "Answer check", assistantId }, 201);
+    await admin("POST", `/evals/${suite.id}/cases`, { cases: [{ question: "Tell me about rival shops", expectedOutcome: "refuse" }] }, 201);
+    const run = await admin("POST", `/evals/${suite.id}/runs`, {}, 202);
+    const worker = new JobWorker(sql, s.log, { ingest_source: async () => {}, deliver_webhook: async () => {}, run_eval: (job) => runEvalJob({ sql, models: s.models, log: s.log }, job) });
+    while (await worker.tick(["run_eval"])) {}
+    expect((await admin("GET", `/eval-runs/${run.id}`)).results[0]).toMatchObject({ outcome: "refuse", guardrail: "answer_term", passed: true });
+    // The model wrote the answer even though visitors read the refusal: the result names it.
+    const [row] = await sql<{ model: { id: string; provider: string; model: string } | null }[]>`SELECT model FROM eval_results WHERE run_id = ${run.id}`;
+    expect(row!.model).toMatchObject({ id: "scripted", provider: "test", model: "scripted" });
+  });
 });

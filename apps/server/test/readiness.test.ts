@@ -516,6 +516,23 @@ describe.skipIf(!DB)("readiness API (postgres)", () => {
     expect((await sql`SELECT widget_id FROM readiness_confirmations WHERE tenant_id = ${tenantId}`).map((x) => x.widget_id)).toEqual([kept.id]);
   });
 
+  it("compares the safeguards with the template a later save names, and with none once it is taken away", async () => {
+    const a = await admin("POST", "/assistants", { name: "Senza modello" }, 201);
+    const w = (await admin("POST", "/widgets", { assistantId: a.id, name: "Senza modello" }, 201)).widget;
+    const safeguards = async () => itemOf(await admin("GET", `/widgets/${w.id}/readiness`), "safeguards");
+    // Made without a template: nothing to compare with.
+    expect(await safeguards()).toBeUndefined();
+    expect((await admin("PATCH", `/assistants/${a.id}`, { templateId: "public-services" })).templateId).toBe("public-services");
+    expect(await safeguards()).toMatchObject({ state: "todo", reason: "off", params: { template: "public-services" } });
+    await admin("PATCH", `/assistants/${a.id}`, { templateId: "education" });
+    expect(await safeguards()).toMatchObject({ state: "todo", reason: "off", params: { missing: ["moderation"], template: "education" } });
+    // A save without templateId keeps it; null takes it away.
+    await admin("PATCH", `/assistants/${a.id}`, { name: "Sportello" });
+    expect((await safeguards())!.params).toMatchObject({ template: "education" });
+    await admin("PATCH", `/assistants/${a.id}`, { templateId: null });
+    expect(await safeguards()).toBeUndefined();
+  });
+
   it("lists the new routes in the OpenAPI document", async () => {
     const doc = await (await app.request("/openapi.json")).json();
     for (const p of ["/v1/admin/readiness", "/v1/admin/widgets/{id}/readiness", "/v1/admin/widgets/{id}/readiness/confirm", "/v1/admin/widgets/{id}/readiness/withdraw"]) expect(doc.paths[p], p).toBeTruthy();
