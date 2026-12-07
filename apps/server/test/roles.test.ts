@@ -460,14 +460,16 @@ describe.skipIf(!DB)("owner-only actions and the viewer role (postgres)", () => 
           expect(refused.status, JSON.stringify(change)).toBe(403);
           expect(refused.body.error.details).toEqual({ role: "admin", reason: "owner_only", action: "sso.settings" });
         }
-        // The saved values, the stored secret, the domains in another order: past the check (the test provider cannot be reached, hence 400).
-        for (const change of [{}, { clientSecret: "client-secret-1" }, { allowedDomains: [...domains].reverse() }]) {
+        // The saved values, the domains in another order: past the check (the test provider cannot be reached, hence 400).
+        for (const change of [{}, { allowedDomains: [...domains].reverse() }]) {
           expect((await save("admin", change)).status, JSON.stringify(change)).toBe(400);
         }
+        // The stored secret too is refused: a different answer for the right one would confirm a guess.
+        const guessed = await save("admin", { clientSecret: "client-secret-1" });
+        expect(guessed.status).toBe(403);
+        expect(guessed.body.error.details).toEqual({ role: "admin", reason: "owner_only", action: "sso.settings" });
+        expect((await save("owner", { clientSecret: "client-secret-1" })).status).toBe(400);
         expect((await save("owner", { clientId: "console-2", clientSecret: "client-secret-2" })).status).toBe(400);
-        // A secret saved under another SECRET_KEY cannot be compared: entering one is a change.
-        await sql`UPDATE sso_configs SET client_secret_enc = 'v1.AAAA.AAAA.AAAA' WHERE tenant_id = ${tenantId}`;
-        expect((await save("admin", { clientSecret: "client-secret-1" })).status).toBe(403);
         expect((await sql<{ client_id: string }[]>`SELECT client_id FROM sso_configs WHERE tenant_id = ${tenantId}`)[0]?.client_id).toBe("console");
       } finally {
         await sql`DELETE FROM sso_configs WHERE tenant_id = ${tenantId}`;

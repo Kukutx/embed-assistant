@@ -119,20 +119,19 @@ export interface SsoSettings {
  * The owner-only actions that saving `next` over `saved` takes: setting up or changing the provider
  * (`sso.issuer`), switching single sign-on off (`sso.disable`), and changing anything else
  * (`sso.settings`: the client id or secret, the e-mail domains, accounts on first sign-in, switching
- * it on). Values sent as they are saved change nothing (domains in any order, the stored secret).
+ * it on). Values sent as they are saved change nothing (domains in any order). Any client secret sent
+ * counts as a change: comparing it with the stored one would tell another role whether a guess is right.
  */
-export function ssoChanges(saved: SsoRow | null, next: SsoSettings, key: Buffer): OwnerAction[] {
+export function ssoChanges(saved: SsoRow | null, next: SsoSettings): OwnerAction[] {
   if (!saved) return ["sso.issuer"];
   const out: OwnerAction[] = [];
   if (saved.issuer !== next.issuer) out.push("sso.issuer");
   if (saved.enabled && !next.enabled) out.push("sso.disable");
   const domains = (list: string[]) => [...new Set(list)].sort().join(",");
-  // Unreadable under this SECRET_KEY (null): entering it again is a change.
-  const secret = () => (saved.client_secret_enc ? readSecret(key, saved.client_secret_enc, { kind: "sso", id: saved.tenant_id }, undefined) : null);
   if (
     (!saved.enabled && next.enabled) ||
     saved.client_id !== next.clientId ||
-    (next.clientSecret !== undefined && secret() !== next.clientSecret) ||
+    next.clientSecret !== undefined ||
     domains(saved.allowed_domains) !== domains(next.allowedDomains) ||
     saved.auto_provision_role !== next.autoProvisionRole
   ) {

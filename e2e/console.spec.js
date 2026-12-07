@@ -172,7 +172,15 @@ test("names the floor for answers without an AI model on its own in the version 
   await signIn(page);
   await openPage(page, "assistants");
   await page.getByRole("button", { name: "Edit" }).first().click();
-  await page.locator("dialog[open]").getByRole("combobox", { name: "Answers without an AI model" }).selectOption({ label: "Strict" });
+  const floor = page.locator("dialog[open]").getByRole("combobox", { name: "Answers without an AI model" });
+  // No floor above 0.5: higher ones refuse nearly every question the sources answer.
+  expect(await floor.locator("option").evaluateAll((os) => os.map((o) => [o.value, o.textContent]))).toEqual([
+    ["", "Server setting (normally Lenient)"],
+    ["0", "Off: quote the closest passages, even unrelated ones"],
+    ["0.25", "Lenient"],
+    ["0.5", "Strict"],
+  ]);
+  await floor.selectOption({ label: "Strict" });
   await page.locator("dialog[open]").getByRole("button", { name: "Save" }).click();
   await expect(page.locator("dialog[open]")).toHaveCount(0);
   try {

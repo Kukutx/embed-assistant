@@ -21,7 +21,6 @@ import { retrieve } from "../src/knowledge/retrieve.js";
 import { queryParts, queryTokens } from "../src/knowledge/tokenize.js";
 import { createLogger } from "../src/lib/log.js";
 import { ExtractiveChat } from "../src/models/extractive.js";
-import { ModelRegistry } from "../src/models/registry.js";
 import type { ChatChunk, ChatModel, ChatRequest, EmbeddingModel, SourcePassage } from "../src/models/types.js";
 import { createServices } from "../src/services.js";
 
@@ -326,14 +325,18 @@ describe.skipIf(!DB)("quotes-only relevance in runs (postgres)", () => {
     sql = createSql(DB!, 5);
     await sql.unsafe("DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;");
     await migrate(sql);
-    const cfg = loadConfig({ SECRET_KEY: "test-secret-key-0123456789abcdefghijkl", DATABASE_URL: DB, LOG_LEVEL: "silent", SERVE_WIDGET: "false", SERVE_CONSOLE: "false" });
-    expect(cfg.QUOTES_MIN_RELEVANCE).toBe(0.25);
-    expect(cfg.QUOTES_MIN_SIMILARITY).toBe(0);
-    // QUOTES_MIN_SIMILARITY set, with embeddings: a close vector hit in another language is quoted.
-    const models = new ModelRegistry({ deployments: [{ id: "extractive", provider: "builtin-extractive" }], aliases: { standard: ["extractive"] } }, { quotesMinRelevance: cfg.QUOTES_MIN_RELEVANCE, quotesMinSimilarity: 0.6 });
-    (models as { embeddings: EmbeddingModel | null }).embeddings = topics;
-    models.register(new Counter(), ["counter"]);
-    s = createServices(cfg, { sql, log: createLogger("silent"), models });
+    const env = { SECRET_KEY: "test-secret-key-0123456789abcdefghijkl", DATABASE_URL: DB, LOG_LEVEL: "silent", SERVE_WIDGET: "false", SERVE_CONSOLE: "false" };
+    const defaults = loadConfig(env);
+    expect(defaults.QUOTES_MIN_RELEVANCE).toBe(0.25);
+    expect(defaults.QUOTES_MIN_SIMILARITY).toBe(0);
+    // QUOTES_MIN_SIMILARITY set, with embeddings: a close vector hit in another language is quoted. The
+    // models are the ones the server builds from its configuration (quotes only), with the toy
+    // embeddings model for searches and documents, and a counting language model for one test.
+    const cfg = loadConfig({ ...env, QUOTES_MIN_SIMILARITY: "0.6" });
+    s = createServices(cfg, { sql, log: createLogger("silent") });
+    (s.models as { embeddings: EmbeddingModel | null }).embeddings = topics;
+    s.ingest.embeddings = topics;
+    s.models.register(new Counter(), ["counter"]);
     await s.bus.listen();
     app = createApp(s);
     const tenantId = await createTenant(sql, "Comune");

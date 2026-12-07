@@ -272,7 +272,7 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
       const issuer = body.issuer.replace(/\/+$/, "");
       // Checked before the provider is called, and again under the lock when saving.
       const ownerChanges = async (tx: Parameters<typeof getSso>[0]) => {
-        const [action] = ssoChanges(await getSso(tx, tenantId), { ...body, issuer }, s.secretsKey);
+        const [action] = ssoChanges(await getSso(tx, tenantId), { ...body, issuer });
         if (action) requireOwner(c.get("actor").role, action);
       };
       await ownerChanges(sql);
