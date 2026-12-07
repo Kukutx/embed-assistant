@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  ackParts,
   AssistantInput,
   AssistantPatch,
   CapacityAlert,
@@ -21,6 +22,8 @@ import {
   isStorableText,
   isVisibleLine,
   normalizeOrigin,
+  MAX_TEXT_LANGUAGES,
+  textInLanguage,
   toStorableText,
   VisibleLine,
   Text,
@@ -56,6 +59,26 @@ describe("protocol", () => {
     expect(handoff({ agentName: " \n " }).success).toBe(false);
     expect(handoff({ agentName: "x".repeat(81) }).success).toBe(false);
     expect(AssistantInput.parse({ name: "A" }).handoff.agentName).toBeUndefined();
+  });
+
+  it("reads a text per language by the language of a locale, from own keys only", () => {
+    const texts = { pt: "Li", en: " Read ", zh: " ", "de-AT": "Gelesen" };
+    for (const locale of ["pt", "pt-BR", "PT_br", " pt "]) expect(textInLanguage(texts, locale), locale).toBe("Li");
+    expect(textInLanguage(texts, "en-GB")).toBe("Read");
+    // Blank, a region tag as a key, another language, nothing, or a key every object has: none.
+    for (const locale of ["zh", "de-AT", "de", "", null, undefined, "constructor", "__proto__"]) expect(textInLanguage(texts, locale), String(locale)).toBeNull();
+    expect(textInLanguage(undefined, "pt")).toBeNull();
+  });
+
+  it("keys the privacy acknowledgement's texts as the handoff message's: the language alone, lowercase, at most 30", () => {
+    const texts = (t: Record<string, string>) =>
+      WidgetInput.safeParse({ assistantId: "ast_1", name: "W", theme: { privacyUrl: "https://x.example/privacy", privacyAck: { enabled: true, texts: t } } });
+    for (const key of ["pt-BR", "it-IT", "ZH", "zh_CN", "chinese", "e", "", " en"]) expect(texts({ [key]: "Ho letto l'[informativa]" }).success, key).toBe(false);
+    for (const key of ["pt", "fil"]) expect(texts({ [key]: "Ho letto l'[informativa]" }).success, key).toBe(true);
+    const many = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`a${String.fromCharCode(97 + (i % 26))}${i < 26 ? "" : "x"}`, "Text"]));
+    expect(MAX_TEXT_LANGUAGES).toBe(30);
+    expect(texts(many(30)).success).toBe(true);
+    expect(texts(many(31)).error?.issues[0]?.message).toBe("at most 30 languages");
   });
 
   it("takes the handoff message in other languages, by language code, within limits", () => {
@@ -265,6 +288,36 @@ describe("text rules", () => {
     for (const tz of ["+02:00", "-05:00", "\u221205:00", "Not/AZone"]) expect(isTimeZone(tz), tz).toBe(false);
     const r = AssistantPatch.safeParse({ style: { timeZone: "+02:00" } });
     expect(r.error?.issues[0]).toMatchObject({ params: { reason: "time_zone" } });
+  });
+
+  it("privacy acknowledgement: links open web pages only, and addresses keep their parentheses", () => {
+    const NOTICE = "https://www.comune.example.it/privacy_(gdpr)";
+    const theme = (extra: object) => WidgetInput.safeParse({ assistantId: "ast_1", name: "W", theme: { privacyUrl: "https://www.comune.example.it/privacy", ...extra } });
+    const texts = (it: string) => theme({ privacyAck: { enabled: true, texts: { it } } });
+    // An address with parentheses in pairs is one link, as the 428's markdown writes it.
+    expect(ackParts(`Ho letto l'[informativa privacy](${NOTICE})`)).toEqual([
+      { text: "Ho letto l'", link: false, url: null },
+      { text: "informativa privacy", link: true, url: NOTICE },
+    ]);
+    expect(ackParts("[a](https://x.example/a_(b)_(c)) e [d](HTTPS://x.example/d)")).toEqual([
+      { text: "a", link: true, url: "https://x.example/a_(b)_(c)" },
+      { text: " e ", link: false, url: null },
+      { text: "d", link: true, url: "HTTPS://x.example/d" },
+    ]);
+    expect(theme({ privacyUrl: NOTICE, privacyAck: { enabled: true } }).success).toBe(true);
+    expect(texts(`Ho letto l'[informativa](${NOTICE}) e le [condizioni](https://x.example/t_(1)).`).success).toBe(true);
+    expect(texts("Ho letto l'[informativa] (art. 13)").success).toBe(true);
+    // Any other link target is refused with a reason the console says in words.
+    for (const bad of ["[informativa](javascript:alert(1))", "[informativa](mailto:dpo@example.com)", "[informativa](//x.example)", "[informativa](https://x.example/a b)", "[informativa](https://)"]) {
+      expect(texts(bad).error?.issues, bad).toMatchObject([{ path: ["theme", "privacyAck", "texts", "it"], params: { reason: "web_url" } }]);
+    }
+    expect(theme({ privacyUrl: "javascript:alert(1)" }).error?.issues).toMatchObject([{ path: ["theme", "privacyUrl"], params: { reason: "web_url" } }]);
+    expect(theme({ privacyUrl: "ftp://x.example/privacy" }).error?.issues).toMatchObject([{ params: { reason: "web_url" } }]);
+    // A notice address the acknowledgement cannot link whole: refused while the acknowledgement is on.
+    for (const odd of ["https://x.example/a)b", "https://x.example/a(b"]) {
+      expect(theme({ privacyUrl: odd }).success, odd).toBe(true);
+      expect(theme({ privacyUrl: odd, privacyAck: { enabled: true } }).error?.issues, odd).toMatchObject([{ path: ["theme", "privacyUrl"], params: { reason: "url_parentheses" } }]);
+    }
   });
 
   it("knows the 1.0.42 error codes and import fields", () => {

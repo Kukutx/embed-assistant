@@ -13,6 +13,7 @@ import type {
   MemoryList,
   MessageList,
   PageContext,
+  PrivacyAckResult,
   PublicWidgetConfig,
   RunEvent,
   SearchResponse,
@@ -69,6 +70,13 @@ export class ApiError extends Error {
 /** The server (or the client, without a user token) refused because the visitor is not signed in. */
 export const needsSignIn = (err: unknown): boolean => err instanceof ApiError && err.code === "sign_in_required";
 
+/** A question refused until the privacy notice is acknowledged (428 privacy_ack_required): the version to acknowledge, else null. */
+export function privacyAckVersion(err: unknown): string | null {
+  if (!(err instanceof ApiError) || err.code !== "privacy_ack_required") return null;
+  const v = (err.details as { version?: unknown } | null)?.version;
+  return typeof v === "string" ? v : "";
+}
+
 /** The server says the conversation is gone or not this visitor's (not a sign-in, an origin or a network matter). */
 export const notTheirs = (err: unknown): boolean => err instanceof ApiError && (err.status === 404 || err.code === "forbidden");
 
@@ -108,7 +116,7 @@ function randomId(): string {
 }
 
 /** Kept for one identity (the one `who` names): dropped when another one uses this browser. */
-const OWN = ["conversation", "handoff", "notices"];
+const OWN = ["conversation", "handoff", "notices", "privacyAck"];
 
 /** A short, stable tag for an id (the id itself is not kept). */
 const hash = (s: string) => [...s].reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) | 0, 7).toString(36);
@@ -449,6 +457,10 @@ export class Client {
     return new ApiError(res.status, code, message, Number.isFinite(ra) && ra > 0 ? ra : null, res.headers.get("x-request-id"), details);
   }
 
+  /** The visitor read the privacy notice of this version: recorded on the conversation (see PrivacyAck). */
+  privacyAck(conversationId: string, version: string): Promise<PrivacyAckResult> {
+    return this.request("POST", `/v1/conversations/${encodeURIComponent(conversationId)}/privacy-ack`, { version });
+  }
   createConversation(): Promise<Conversation> {
     return this.request("POST", "/v1/conversations", {});
   }

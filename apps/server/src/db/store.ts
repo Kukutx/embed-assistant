@@ -116,6 +116,9 @@ export interface ConversationRow {
   assignee_key_at?: Date | null;
   assignee_name: string | null;
   assigned_at?: Date | null;
+  /** The visitor's acknowledgement of the privacy notice (1.0.43): when, and which version. */
+  privacy_ack_at?: Date | null;
+  privacy_ack_version?: string | null;
   created_at: Date;
   updated_at: Date;
 }
@@ -252,6 +255,7 @@ export const toConversation = (r: ConversationRow): Conversation => ({
   handoffEnded: handoffEnded(r),
   mode: r.mode ?? "assistant",
   agentName: r.mode === "human" ? (r.assignee_name ?? null) : null,
+  privacyAcknowledgedAt: isoOrNull(r.privacy_ack_at ?? null),
   createdAt: iso(r.created_at),
   updatedAt: iso(r.updated_at),
 });
@@ -704,6 +708,7 @@ export const toAdminConversation = (r: ConversationRow & { message_count?: strin
   waitingSince: isoOrNull(waitingSince(r)),
   mode: r.mode,
   assignee: r.mode === "human" ? { id: r.assignee_id, name: r.assignee_name ?? "" } : null,
+  privacyAcknowledgedAt: isoOrNull(r.privacy_ack_at ?? null),
   createdAt: iso(r.created_at),
   updatedAt: iso(r.updated_at),
 });

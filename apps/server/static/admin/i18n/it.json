@@ -1621,5 +1621,19 @@
 "The last run of \"{0}\" does not record which model answered first: run it again.": "L'ultima esecuzione di «{0}» non registra quale modello ha risposto per primo: eseguilo di nuovo.",
 "Confirmed by {0} on {1}, but what it covered has changed since: confirm it again.": "Confermato da {0} il {1}, ma da allora è cambiato ciò che la conferma riguardava: conferma di nuovo.",
 "This item is not open any more: it changed meanwhile. Close this window to see the list as it is now.": "Questo punto non è più aperto: nel frattempo è cambiato. Chiudi questa finestra per vedere l'elenco aggiornato.",
-"You are talking to an AI assistant. It can make mistakes: check important information.": "Stai parlando con un assistente basato sull'intelligenza artificiale, che può commettere errori: verifica le informazioni importanti."
+"You are talking to an AI assistant. It can make mistakes: check important information.": "Stai parlando con un assistente basato sull'intelligenza artificiale, che può commettere errori: verifica le informazioni importanti.",
+"Add a language": "Aggiungi una lingua",
+"Language, e.g. it": "Lingua, ad es. it",
+"Language": "Lingua",
+"I have read the [privacy notice]": "Ho letto l'[informativa privacy]",
+"Text": "Testo",
+"Remove language": "Rimuovi la lingua",
+"Only when it changes": "Solo quando cambia",
+"One text per language code (it, en, pt…, without the region). Words in [square brackets] link to the privacy notice; [words](https://…) link another page, such as the terms of use. A language without a text gets the built-in one (\"I have read the privacy notice\") in the visitor's language. To add a line, for example for minors, paste the whole text approved by your data protection officer.": "Un testo per codice di lingua (it, en, pt…, senza la regione). Le parole tra [parentesi quadre] diventano il link all'informativa privacy; [parole](https://…) rimandano a un'altra pagina, come le condizioni d'uso. Una lingua senza testo usa quello predefinito («Ho letto l'informativa privacy») nella lingua del visitatore. Per aggiungere una frase, ad esempio per i minori, incolla il testo completo approvato dal responsabile della protezione dei dati (DPO).",
+"Ask again after (days)": "Chiedi di nuovo dopo (giorni)",
+"Empty: only when the notice address or the text changes.": "Vuoto: solo quando cambiano l'indirizzo dell'informativa o il testo.",
+"Ask visitors to confirm they have read the privacy notice": "Chiedi ai visitatori di confermare di aver letto l'informativa privacy",
+"Before their first question, and before they ask for or write to a person, visitors see a short text with the link to the privacy notice and an \"I have read\" button. It is an acknowledgement, not a consent. Asked once per visitor and widget, and again from every visitor when the notice address or any text, in any language, changes. Each conversation records when it started with the acknowledgement; the moment a visitor first gives it in their browser is not stored on the server. The AI notice stays visible under the input box. Needs the privacy notice address.": "Prima della prima domanda, e prima di chiedere un operatore o di scrivergli, i visitatori vedono un breve testo con il link all'informativa privacy e il pulsante «Ho letto». È una presa visione, non un consenso. Viene chiesta una volta per visitatore e widget, e di nuovo a tutti i visitatori quando cambiano l'indirizzo dell'informativa o un testo, in qualsiasi lingua. Ogni conversazione registra quando è iniziata con la presa visione; il momento in cui il visitatore la dà per la prima volta nel browser non viene salvato sul server. L'avviso sull'intelligenza artificiale resta visibile sotto la casella di testo. Richiede l'indirizzo dell'informativa privacy.",
+"{0}: only web addresses starting with https:// or http:// are accepted.": "{0}: sono accettati solo indirizzi web che iniziano con https:// o http://.",
+"{0}: parentheses in the address must come in pairs.": "{0}: le parentesi nell'indirizzo devono essere in coppia."
 }

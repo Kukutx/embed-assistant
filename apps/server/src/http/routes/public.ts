@@ -12,6 +12,7 @@ import {
 import { UserTokenError, verifyUserToken } from "../../auth/userToken.js";
 import { getAssistant, type WidgetRow } from "../../db/store.js";
 import { cachedLogo, logoHeaders, widgetLogoUrl } from "../../lib/brand.js";
+import { privacyAckOf } from "../../lib/privacyAck.js";
 import { ApiError, notFound, signInRequired } from "../../lib/errors.js";
 import { metrics } from "../../lib/metrics.js";
 import { anonymousWithoutOrigin } from "../../config.js";
@@ -73,6 +74,7 @@ export function publicRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCach
         signInMessage: widget.sign_in_message || null,
         memory: assistant.memory && models.hasLanguageModel(assistant.model_alias),
         handoff: { enabled: assistant.handoff.enabled, url: assistant.handoff.url, label: assistant.handoff.label },
+        privacyAck: privacyAckOf(widget),
         protocolVersion: PROTOCOL_VERSION,
       };
       c.header("Cache-Control", "public, max-age=60");

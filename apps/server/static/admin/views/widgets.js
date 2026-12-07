@@ -192,6 +192,109 @@ function rowHint(hint, ...inputs) {
   return h("p", { id, class: "muted small", style: "margin:0", text: hint });
 }
 
+/**
+ * The acknowledgement of the privacy notice before the first question (1.0.43): on or off, a text per language,
+ * and after how many days to ask again. It is an acknowledgement, not a consent. Fields are named after their
+ * place in the API (theme.privacyAck.…), so a refused value is marked where it is.
+ */
+function privacyAckEditor(initial) {
+  // The language alone, lowercase, as every text per language (the API takes pt, not pt-BR; a pt-BR visitor reads pt).
+  const languageOf = (v) => v.trim().toLowerCase().split(/[-_]/)[0];
+  const enabled = h("input", { type: "checkbox", checked: initial?.enabled === true, name: "theme.privacyAck.enabled" });
+  const rows = h("div", { class: "link-rows" });
+  const add = h("button", { type: "button", class: "btn", text: tx("Add a language") });
+  const row = (lang = "", text = "") => {
+    const code = h("input", { value: lang, maxlength: 35, placeholder: tx("Language, e.g. it"), "aria-label": tx("Language") });
+    const body = h("textarea", { value: text, maxlength: 500, rows: 2, placeholder: tx("I have read the [privacy notice]"), "aria-label": tx("Text") });
+    // Named after its place in the API, and labelled with its language in error messages.
+    const sync = () => {
+      const lang = languageOf(code.value);
+      body.name = `theme.privacyAck.texts.${lang}`;
+      body.dataset.label = lang ? `${tx("Text")} (${lang})` : tx("Text");
+    };
+    code.addEventListener("input", sync);
+    // Shown as it is saved: pt-BR becomes pt when the field is left.
+    code.addEventListener("change", () => (code.value = languageOf(code.value)));
+    sync();
+    const el = h(
+      "div",
+      { class: "ack-row" },
+      code,
+      body,
+      h("button", {
+        type: "button",
+        class: "btn",
+        text: "×",
+        title: tx("Remove language"),
+        "aria-label": tx("Remove language"),
+        onclick: () => {
+          el.remove();
+          rows.dispatchEvent(new Event("change", { bubbles: true }));
+        },
+      }),
+    );
+    el.ackValue = () => [languageOf(code.value), body.value.trim()];
+    el.ackCode = code;
+    return el;
+  };
+  for (const [lang, text] of Object.entries(initial?.texts ?? {})) rows.append(row(lang, text));
+  add.addEventListener("click", () => {
+    rows.append(row());
+    rows.lastElementChild?.querySelector("input")?.focus();
+  });
+  const reask = h("input", { type: "number", min: 1, max: 3650, value: initial?.reaskDays ?? "", placeholder: tx("Only when it changes"), name: "theme.privacyAck.reaskDays" });
+  const textsHint = rowHint(
+    tx("One text per language code (it, en, pt…, without the region). Words in [square brackets] link to the privacy notice; [words](https://…) link another page, such as the terms of use. A language without a text gets the built-in one (\"I have read the privacy notice\") in the visitor's language. To add a line, for example for minors, paste the whole text approved by your data protection officer."),
+  );
+  const details = h(
+    "div",
+    { class: "ack-details" },
+    rows,
+    h("div", { class: "row" }, add),
+    textsHint,
+    field(tx("Ask again after (days)"), reask, tx("Empty: only when the notice address or the text changes.")),
+  );
+  const syncShown = () => (details.hidden = !enabled.checked);
+  enabled.addEventListener("change", syncShown);
+  syncShown();
+  return {
+    el: h(
+      "div",
+      {},
+      checkWithHint(
+        enabled,
+        tx("Ask visitors to confirm they have read the privacy notice"),
+        tx("Before their first question, and before they ask for or write to a person, visitors see a short text with the link to the privacy notice and an \"I have read\" button. It is an acknowledgement, not a consent. Asked once per visitor and widget, and again from every visitor when the notice address or any text, in any language, changes. Each conversation records when it started with the acknowledgement; the moment a visitor first gives it in their browser is not stored on the server. The AI notice stays visible under the input box. Needs the privacy notice address."),
+      ),
+      details,
+    ),
+    /** False, with the row marked, when two rows have the same language (pt-BR and pt-PT are both pt): one text would be lost. */
+    check: () => {
+      const seen = new Set();
+      for (const r of rows.children) {
+        const [lang] = r.ackValue();
+        if (!lang) continue;
+        if (seen.has(lang)) {
+          // Shown even while switched off: the texts are saved all the same.
+          details.hidden = false;
+          markField(r.ackCode, tx("{0} is listed twice: keep it once.", lang));
+          r.ackCode.focus();
+          return false;
+        }
+        seen.add(lang);
+      }
+      return true;
+    },
+    /** Undefined while never set and left off, so widgets that do not use it stay as they were. */
+    value: () => {
+      const texts = Object.fromEntries([...rows.children].map((r) => r.ackValue()).filter(([lang, text]) => lang || text));
+      const reaskDays = reask.value ? Number(reask.value) : null;
+      if (!initial && !enabled.checked && !Object.keys(texts).length && reaskDays === null) return undefined;
+      return { enabled: enabled.checked, texts, reaskDays };
+    },
+  };
+}
+
 /** One row per start-screen link (label, address, optional description, icon); other keys of a saved link are kept. */
 function linksEditor(initial) {
   const rows = h("div", { class: "link-rows" });
@@ -423,6 +526,7 @@ function widgetForm(w, assistantsList, done, settings = null) {
     noticeUrl: h("input", { type: "url", value: t.noticeUrl ?? "", placeholder: "https://…" }),
     privacyUrl: h("input", { type: "url", value: t.privacyUrl ?? "", placeholder: "https://…" }),
     links: linksEditor(t.links ?? []),
+    privacyAck: privacyAckEditor(t.privacyAck),
     locale: localeSelect(w?.defaultLocale ?? null),
     budget: h("input", {
       type: "number",
@@ -466,7 +570,7 @@ function widgetForm(w, assistantsList, done, settings = null) {
       onsubmit: (e) => busySubmit(e, async () => {
         msg.replaceChildren();
         const origins = allowedSites(f.origins);
-        if (!origins) return;
+        if (!origins || !f.privacyAck.check()) return;
         const body = {
           name: f.name.value.trim(),
           assistantId: f.assistantId.value,
@@ -499,6 +603,7 @@ function widgetForm(w, assistantsList, done, settings = null) {
             notice: textOrNull(f.notice),
             noticeUrl: textOrNull(f.noticeUrl),
             privacyUrl: textOrNull(f.privacyUrl),
+            privacyAck: f.privacyAck.value(),
             links: f.links.value(),
           },
           defaultLocale: f.locale.value || null,
@@ -586,6 +691,7 @@ function widgetForm(w, assistantsList, done, settings = null) {
       rowHint(tx("Shown only with start screen headings (Institutional style, or Start screen headings: Yes). Empty: the built-in heading, in the visitor's language."), f.suggestionsTitle, f.linksTitle),
       h("div", { class: "two" }, field(tx("Notice"), f.notice, tx("Shown at the top of the start screen, e.g. a service outage or holiday opening hours.")), field(tx("Notice link (optional)"), f.noticeUrl)),
       field(tx("Privacy notice (optional)"), f.privacyUrl, tx("The address of your privacy notice. The chat links it at the bottom as \"Privacy notice\".")),
+      f.privacyAck.el,
     ),
     f.links.el,
     h(
