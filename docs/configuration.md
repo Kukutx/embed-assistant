@@ -18,7 +18,7 @@ At start (and in the CLI tools) the server checks settings that parse but cannot
 | `SECRET_KEY_PREVIOUS` | | Former `SECRET_KEY` values (space-separated) during a rotation: secrets they encrypted still decrypt and sessions they signed stay valid. |
 | `DATABASE_URL` | `postgres://postgres:postgres@localhost:5432/embed_assistant` | Postgres 15+ with the `vector` extension available; starts with `postgres://` or `postgresql://`. |
 | `DATABASE_POOL_MAX` | `10` | Connections per instance. Each instance also keeps one for live events and opens one while a maintenance task runs; see [scaling](operations.md#scaling). |
-| `PUBLIC_BASE_URL` | `http://localhost:8787` | Used in embed snippets and the OpenAPI document. |
+| `PUBLIC_BASE_URL` | `http://localhost:8787` | Used in embed snippets, the OpenAPI document and set-password links. Console passkeys belong to its host and work only on `https://` (or `localhost`): after a change of address, people add their passkeys again ([access.md](access.md#second-factor)). |
 | `HOST` / `PORT` | `0.0.0.0` / `8787` | Where the server listens. Docker Compose sets both inside the container (`0.0.0.0`, `8787`); `PORT` still sets the host side there when `PUBLISH_PORT` is not set. |
 | `PUBLISH_PORT` | `PORT`, else `8787` | Docker Compose only: where the server is reachable on this machine, e.g. `127.0.0.1:8787` for this computer only. Not read by the server, so a source run with the same `.env` is not affected. |
 | `LOG_LEVEL` | `info` | JSON logs on stdout. `debug` (or `trace`) also prints the stack of a database error at start ([startup check](#startup-check)). |
@@ -204,7 +204,7 @@ A used-up budget, a budget that at today's pace runs out before midnight UTC, an
 | `CONSOLE_SESSION_HOURS` | `12` | How long a console session lasts, after single sign-on or a password. See [access.md](access.md). |
 | `SMTP_URL` | unset | The mail server for console e-mails: set-password links, "Forgot password?" and notices to people about their own account, e.g. `smtps://user:password@mail.example.com:465` (`smtp://` uses STARTTLS when the server offers it). A secret: keep it with `SECRET_KEY`. Set together with `MAIL_FROM` (the server refuses to start with one of them alone). Unset: no e-mail; admins copy set-password links and hand them over, and the sign-in page has no "Forgot password?". The server's health checks do not depend on it. |
 | `MAIL_FROM` | unset | The sender of console e-mails, e.g. `Assistant console <no-reply@example.com>`. |
-| `AUDIT_RETENTION_DAYS` | `400` | Delete audit log entries older than this many days; `0` keeps them forever. |
+| `AUDIT_RETENTION_DAYS` | `400` | Delete audit log entries older than this many days; `0` keeps them forever. Console sign-in entries keep the person's IP address and browser this long: the default is for your data protection officer to confirm or lower. |
 | `MODEL_EXPIRY_WARNING_DAYS` | `60` | Days before a model connection's *Available until* date when the console, the overview and the [readiness check](operations.md#readiness-check) start warning. |
 | `READINESS_EVAL_PASS_PERCENT` | `80` | Share of questions (percent) the last quality-test run of an assistant must pass for the readiness check to count it as passed. |
 
@@ -266,6 +266,7 @@ node dist/cli/seed.js --new-admin-key
 node dist/cli/seed.js --demo-gallery   # add (or refresh) one example site per assistant template; safe to repeat
 node dist/cli/openapi.js > openapi.json
 node dist/cli/rotateSecrets.js [--dry-run]   # re-encrypt stored secrets with SECRET_KEY
+node dist/cli/consoleAccess.js <command> --tenant <id> [--email <e-mail>]   # let people back into a console (in a terminal; see operations.md)
 ```
 
 `seed` (first run) creates a tenant, an admin key, a demo knowledge source, an

@@ -423,29 +423,64 @@ Il ruolo **Visualizzatore** (solo statistiche) vede i valori, gli argomenti e gl
 
 ## Utenti e accesso
 
-**A che cosa serve.** Gestisce gli account personali della console, i ruoli e il single sign-on con il sistema di autenticazione della tua organizzazione (ad esempio Microsoft Entra ID, Google Workspace, Okta o Keycloak). La pagina è visibile solo a **Proprietario** e **Amministratore**.
+**A che cosa serve.** Gestisce gli account personali della console, i ruoli, il modo in cui ciascuno accede e il secondo fattore. La pagina è visibile solo a **Proprietario** e **Amministratore**.
 
-Senza single sign-on nessuno può accedere con un account personale: funzionano solo le chiavi di amministrazione, che hanno tutti i permessi. Configurarlo è il primo passo per dare a ciascuno il ruolo adatto.
+Si accede in due modi: con il **single sign-on**, tramite il sistema di autenticazione della tua organizzazione (ad esempio Microsoft Entra ID, Google Workspace, Okta o Keycloak), oppure con **una password propria della console**. Proprietari e amministratori che usano la password hanno bisogno anche di un **secondo fattore**: un'app di autenticazione sul telefono oppure una passkey (impronta, volto o PIN del dispositivo, o una chiave di sicurezza). Ogni organizzazione consente le password finché non configura il single sign-on. Le chiavi di amministrazione funzionano sempre.
+
+### Invitare una persona
+
+1. In **Invita**: **E-mail**, **Nome**, **Ruolo** → **Invita**.
+2. Se le password sono consentite, la console invia alla persona un link per impostare la password via e-mail. Se il server non può inviare e-mail, una finestra mostra il link una sola volta: **Copia** e consegnalo tu alla persona, in privato. Il link di invito vale 72 ore e si usa una sola volta.
+3. La persona apre il link e sceglie una password (da 15 a 128 caratteri: va bene una frase che ricorda). Un **Proprietario** o un **Amministratore** configura subito un secondo fattore (**App di autenticazione** o **Passkey**) e conserva i dieci **Codici di recupero** mostrati una sola volta (copia, scarica o stampa).
+4. Con il single sign-on, la persona sceglie **Accedi con single sign-on** con la stessa e-mail.
+
+La persona risulta «invitato» fino al primo accesso, poi «attivo». La colonna **Accesso** indica come accede ciascuno, **Secondo fattore** quale ha (o entro quando deve configurarlo).
+
+Solo il **Proprietario** invia il link a un Proprietario o a un Amministratore: quando un Amministratore ne invita uno, la console avvisa che il link lo invia un Proprietario.
+
+### Gestire le persone
+
+1. Per cambiare ruolo, sceglilo nella riga della persona: vale subito e chiude le sue sessioni aperte. Chi diventa Proprietario o Amministratore senza secondo fattore può rimandarlo per 7 giorni (**Più tardi**), poi deve configurarlo. Se la sua password era stata impostata con il link di un Amministratore, viene cancellata insieme al secondo fattore: invia un nuovo link.
+2. **Disattiva** blocca temporaneamente l'accesso (un'assenza lunga); **Attiva** lo ripristina. **Rimuovi** elimina l'account; le risposte già date restano nelle conversazioni.
+3. **Invia link per la password** (o **Copia link** senza e-mail): una nuova password per chi non può usare **Password dimenticata?**, oppure un nuovo invito. Per chi ha già una password il link vale 30 minuti. Un nuovo link annulla quelli precedenti.
+4. **Azzera secondo fattore**: per chi ha perso il telefono o la passkey e non ha più codici di recupero. App di autenticazione, passkey e codici di recupero vengono rimossi e la persona esce dalla console; un Proprietario o un Amministratore ne configura uno nuovo al prossimo accesso. La persona riceve un'e-mail.
+5. **Sblocca** compare quando la riga mostra **accesso sospeso** (molte password o codici sbagliati). Lascia passare subito i tentativi della persona; altrimenti la sospensione finisce da sola dopo 15 minuti (di più dopo codici sbagliati ripetuti).
+
+Per un Proprietario o un Amministratore, solo il **Proprietario** invia il link per la password o azzera il secondo fattore.
+
+### Il mio account
+
+Chi accede con la password trova **Il mio account** nel menu dell'account: **Cambia password**, configurazione o sostituzione dell'**App di autenticazione**, **Aggiungi una passkey**, **Genera nuovi codici di recupero** e **Sessioni** con **Esci dalle altre sessioni**. Proprietari e amministratori non possono rimuovere il loro ultimo secondo fattore.
 
 ### Configurare il single sign-on (con il tuo servizio informatico)
 
 Se ne occupa il **Proprietario** (anche per cambiare il provider o rimuoverlo).
 
-1. Il servizio informatico crea un'applicazione web nel sistema di autenticazione, con l'indirizzo di reindirizzamento indicato in questa pagina (**Copia**).
+1. Il servizio informatico crea un'applicazione web nel sistema di autenticazione, con l'indirizzo di reindirizzamento indicato in questa pagina (**Copia**). Chiedi di richiedere l'autenticazione a più fattori per questa applicazione: dopo il single sign-on la console non chiede un secondo fattore.
 2. Compila **URL dell'emittente**, **ID client** e **Segreto client** forniti dal servizio informatico.
 3. **Domini e-mail consentiti**: i domini della tua organizzazione.
 4. **Crea gli account al primo accesso**: **Disattivata: solo persone invitate** è la scelta più sicura.
-5. Lascia selezionato **Single sign-on attivo** e premi **Salva**. Poi esci e prova **Accedi con single sign-on**; la chiave di amministrazione continua a funzionare.
+5. Lascia selezionato **Single sign-on attivo** e premi **Salva**. Poi prova **Accedi con single sign-on** in una finestra privata del browser prima di uscire; la chiave di amministrazione continua a funzionare.
+6. Quando un Proprietario accede per la prima volta con il single sign-on, le password della tua organizzazione vengono disattivate: da quel momento tutti accedono con il single sign-on, e i Proprietari ricevono un'e-mail.
 
-### Invitare e gestire le persone
+### Password
 
-1. In **Invita**: **E-mail** (quella usata con il single sign-on), **Nome**, **Ruolo** → **Invita**. La persona risulta «invitato» fino al primo accesso, poi «attivo».
-2. Per cambiare ruolo, sceglilo nella riga della persona: vale subito e chiude le sue sessioni aperte.
-3. **Disattiva** blocca temporaneamente l'accesso (un'assenza lunga); **Attiva** lo ripristina. **Rimuovi** elimina l'account; le risposte già date restano nelle conversazioni.
+Il riquadro **Password** mostra se **Consenti le password in questa organizzazione** è selezionato. Lo cambia solo il **Proprietario**.
 
-**Errori frequenti.** Invitare un indirizzo diverso da quello registrato nel sistema di autenticazione. Rendere tutti amministratori. Dare agli operatori il ruolo **Redattore**: i redattori non possono rispondere ai visitatori. Dare il ruolo **Analista** a un responsabile a cui servono solo i numeri: l'analista legge ed esporta le conversazioni; **Visualizzatore** mostra solo le statistiche.
+- **Per consentire di nuovo le password**, selezionalo. Il riquadro elenca le persone che hanno ancora una password di prima: seleziona **Mantieni le loro password** per lasciargliela usare, altrimenti serve un nuovo link. I secondi fattori restano.
+- **Per disattivare le password**, il single sign-on deve essere attivo e un Proprietario deve avervi effettuato l'accesso dopo l'ultima modifica; se manca qualcosa, il riquadro lo dice. Chi ha effettuato l'accesso con la password esce dalla console e i link per la password smettono di funzionare.
+- **Con le password disattivate**, il single sign-on non si può disattivare, rimuovere o spostare su un altro provider, i suoi domini e-mail devono includere un Proprietario che vi accede, e l'ultimo di questi Proprietari non può essere declassato, disattivato o rimosso. Attiva prima le password. Dopo aver cambiato il segreto client, provalo in una finestra privata prima di uscire.
 
-**Che cosa non fare.** **Rimuovi il single sign-on**: tutti escono subito dalla console (le chiavi di amministrazione continuano a funzionare). Nessuno può modificare o rimuovere sé stesso, così non ci si chiude fuori per errore: mantieni almeno due proprietari. L'ultimo proprietario non disattivato non può essere declassato, disattivato o rimosso, neppure con una chiave di amministrazione: prima rendi proprietario un'altra persona. Solo il **Proprietario** cambia il periodo di conservazione, elimina un assistente o un widget e configura, cambia, attiva o disattiva e rimuove il single sign-on: chi controlla il sistema di autenticazione può accedere come qualsiasi persona invitata, un client, un segreto o un dominio e-mail sbagliato impedisce a tutti di accedere con il single sign-on, e disattivarlo lascia fuori chi accede solo tramite il single sign-on. L'**Amministratore** vede il single sign-on in sola lettura, con una riga che spiega perché.
+### Se qualcuno non riesce ad accedere
+
+- **Ha dimenticato la password**: **Password dimenticata?** nella pagina di accesso (presente quando il server può inviare e-mail), oppure inviagli un link per la password.
+- **Ha perso il telefono o la passkey**: **Usa un codice di recupero** all'accesso; se non ne ha più, **Azzera secondo fattore**.
+- **«E-mail o password errate, oppure troppi tentativi»**: controlla l'e-mail, attendi qualche minuto, oppure **Sblocca**.
+- **Nessuno riesce ad accedere** (l'unico Proprietario ha perso il secondo fattore, o il single sign-on ha smesso di funzionare con le password disattivate): accedi con una chiave di amministrazione (**Altri modi per accedere**), oppure chiedi a chi gestisce il server di usare il comando `console-access` ([documentazione tecnica](../../operations.md#console-access), in inglese).
+
+**Errori frequenti.** Invitare un indirizzo diverso da quello registrato nel sistema di autenticazione. Rendere tutti amministratori. Dare agli operatori il ruolo **Redattore**: i redattori non possono rispondere ai visitatori. Dare il ruolo **Analista** a un responsabile a cui servono solo i numeri: l'analista legge ed esporta le conversazioni; **Visualizzatore** mostra solo le statistiche. Mandare un link per la password a una casella o a un canale condiviso: chi lo apre per primo imposta la password.
+
+**Che cosa non fare.** **Rimuovi il single sign-on**: chi accede con il single sign-on esce subito dalla console (password e chiavi di amministrazione continuano a funzionare); con le password disattivate non è consentito. Nessuno può modificare o rimuovere sé stesso, così non ci si chiude fuori per errore: mantieni almeno due proprietari. L'ultimo proprietario non disattivato non può essere declassato, disattivato o rimosso, neppure con una chiave di amministrazione: prima rendi proprietario un'altra persona. Solo il **Proprietario** cambia il periodo di conservazione, elimina un assistente o un widget, attiva o disattiva le password e configura, cambia, attiva o disattiva e rimuove il single sign-on: chi controlla il sistema di autenticazione può accedere come qualsiasi persona invitata, un client, un segreto o un dominio e-mail sbagliato impedisce a tutti di accedere con il single sign-on, e disattivarlo lascia fuori chi accede solo tramite il single sign-on. L'**Amministratore** vede il single sign-on e il riquadro Password in sola lettura, con una riga che spiega perché.
 
 ## Impostazioni
 
