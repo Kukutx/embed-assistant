@@ -5,7 +5,7 @@
  */
 import { createHash } from "node:crypto";
 import { ackParts, ErrorCode, PRIVACY_ACK_TEXTS, type PrivacyAckNotice, textInLanguage } from "@embed-assistant/protocol";
-import type { ConversationRow, WidgetRow } from "../db/store.js";
+import { widgetTextsOf, type ConversationRow, type WidgetRow } from "../db/store.js";
 import { ApiError } from "./errors.js";
 import { defaultLanguage } from "../i18n/messages.js";
 
@@ -13,22 +13,28 @@ export interface PrivacyAck {
   /** Changes with the notice address and any text (also the built-in ones): visitors are asked again. */
   version: string;
   url: string;
+  /** The notice's address in other languages, where a version of the widget's texts has its own (1.0.44). */
+  urls: Record<string, string>;
   texts: Record<string, string>;
   reaskDays: number | null;
 }
 
 /** The widget's acknowledgement, or null when it asks for none. */
-export function privacyAckOf(widget: Pick<WidgetRow, "theme">): PrivacyAck | null {
+export function privacyAckOf(widget: Pick<WidgetRow, "id" | "theme" | "texts">): PrivacyAck | null {
   const a = widget.theme.privacyAck;
   const url = widget.theme.privacyUrl;
   if (!a?.enabled || !url) return null;
   const texts = a.texts ?? {};
+  const urls = Object.fromEntries(
+    Object.entries(widgetTextsOf(widget)).flatMap(([l, v]) => (v.privacyUrl && v.privacyUrl !== url ? [[l, v.privacyUrl]] : [])),
+  );
   const sorted = (r: Readonly<Record<string, string>>) => Object.keys(r).sort().map((k) => [k, r[k]]);
+  // The addresses per language count only when there are some, so a widget without them keeps its version.
   const version = createHash("sha256")
-    .update(JSON.stringify([url, sorted(texts), sorted(PRIVACY_ACK_TEXTS)]))
+    .update(JSON.stringify([url, sorted(texts), sorted(PRIVACY_ACK_TEXTS), ...(Object.keys(urls).length ? [sorted(urls)] : [])]))
     .digest("base64url")
     .slice(0, 16);
-  return { version, url, texts, reaskDays: a.reaskDays ?? null };
+  return { version, url, urls, texts, reaskDays: a.reaskDays ?? null };
 }
 
 /**
@@ -52,12 +58,14 @@ export function ackText(ack: Pick<PrivacyAck, "texts">, locale: string | null | 
 /** What a client shows before the first question, in the visitor's language (see PrivacyAckNotice). */
 export function ackNotice(ack: PrivacyAck, locale: string | null | undefined, defaultLocale: string | null | undefined): PrivacyAckNotice {
   const parts = ackParts(ackText(ack, locale, defaultLocale));
+  // The notice in the visitor's language when a version of the widget's texts has its own address.
+  const url = textInLanguage(ack.urls, locale) ?? ack.url;
   return {
     version: ack.version,
     text: parts.map((p) => p.text).join(""),
-    markdown: parts.map((p) => (p.link ? `[${p.text}](${p.url ?? ack.url})` : p.text)).join(""),
-    links: parts.filter((p) => p.link).map((p) => ({ label: p.text, url: p.url ?? ack.url })),
-    url: ack.url,
+    markdown: parts.map((p) => (p.link ? `[${p.text}](${p.url ?? url})` : p.text)).join(""),
+    links: parts.filter((p) => p.link).map((p) => ({ label: p.text, url: p.url ?? url })),
+    url,
     reaskDays: ack.reaskDays,
   };
 }

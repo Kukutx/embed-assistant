@@ -209,7 +209,8 @@ export const PublicWidgetConfig = z.object({
    * The privacy acknowledgement asked before the first question (1.0.43); absent or null = none. Texts are
    * as saved, per language (`[words]` link `url`, `[words](https://…)` another page); a language without
    * one uses the widget's built-in text. Keep `version` (and when it was given, for `reaskDays`) with the
-   * visitor's other stored data: a new version is asked again.
+   * visitor's other stored data: a new version is asked again. `url` is the main notice; a language whose `texts`
+   * version has its own `privacyUrl` (1.0.44) links that one, and the version covers it.
    */
   privacyAck: z
     .object({

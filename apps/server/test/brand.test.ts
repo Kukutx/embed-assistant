@@ -151,7 +151,8 @@ describe.skipIf(!DB)("console brand (postgres)", () => {
     expect((await admin("GET", "/me", undefined, 200)).brand).toEqual(DEFAULT_BRAND);
     const r = await app.request("/auth/brand");
     expect(r.status).toBe(200);
-    expect(await r.json()).toEqual({ ...DEFAULT_BRAND, logoUrl: null });
+    // The installation language (DEFAULT_LANGUAGE, 1.0.44) comes with it, for the console before sign-in.
+    expect(await r.json()).toEqual({ ...DEFAULT_BRAND, logoUrl: null, language: "en" });
     expect(r.headers.get("cache-control")).toBe("public, max-age=60");
   });
 
@@ -193,8 +194,9 @@ describe.skipIf(!DB)("console brand (postgres)", () => {
     const own = (await admin("GET", "/settings")).brand;
     const r = await app.request("/auth/brand");
     const body = await r.json();
-    expect(body).toEqual({ ...own, logoUrl: expect.stringMatching(/^\/auth\/brand\/logo\?v=/) });
-    expect(Object.keys(body).sort()).toEqual(["accentColor", "logo", "logoUrl", "name", "subtitle", "supportContact"]);
+    expect(body).toEqual({ ...own, logoUrl: expect.stringMatching(/^\/auth\/brand\/logo\?v=/), language: "en" });
+    // The brand and the installation language, nothing else.
+    expect(Object.keys(body).sort()).toEqual(["accentColor", "language", "logo", "logoUrl", "name", "subtitle", "supportContact"]);
     const etag = r.headers.get("etag")!;
     expect(etag).toMatch(/^W\/"/);
     expect((await app.request("/auth/brand", { headers: { "if-none-match": etag } })).status).toBe(304);
@@ -204,7 +206,7 @@ describe.skipIf(!DB)("console brand (postgres)", () => {
     expect((await changed.json()).subtitle).toBe("Back office");
     // A second organization: the sign-in page cannot know whose it is.
     await createTenant(sql, "Other");
-    expect(await (await app.request("/auth/brand")).json()).toEqual({ ...DEFAULT_BRAND, logoUrl: null });
+    expect(await (await app.request("/auth/brand")).json()).toEqual({ ...DEFAULT_BRAND, logoUrl: null, language: "en" });
     expect((await admin("GET", "/me")).brand.subtitle).toBe("Back office");
   });
 

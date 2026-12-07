@@ -26,6 +26,10 @@ import { assertOrigin, matchesEtag, type WidgetCache } from "../middleware.js";
 
 const USER_SESSION_MAX_SECONDS = 3600;
 
+/** The acknowledgement as the public config sends it: the address per language travels in `texts[L].privacyUrl`. */
+const publicAck = (a: ReturnType<typeof privacyAckOf>): PublicWidgetConfig["privacyAck"] =>
+  a && { version: a.version, url: a.url, texts: a.texts, reaskDays: a.reaskDays };
+
 export function publicRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache): void {
   /** The saved theme for visitors: `brand` becomes the address of the organization's logo, or the fallback icon without one. */
   async function publicTheme(widget: WidgetRow): Promise<PublicWidgetConfig["theme"]> {
@@ -96,7 +100,7 @@ export function publicRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCach
         signInMessage: widget.sign_in_message || null,
         memory: assistant.memory && models.hasLanguageModel(assistant.model_alias),
         handoff: { enabled: assistant.handoff.enabled, url: assistant.handoff.url, label: local.assistant.handoffLabel },
-        privacyAck: privacyAckOf(widget),
+        privacyAck: publicAck(privacyAckOf(widget)),
         protocolVersion: PROTOCOL_VERSION,
       };
       c.header("Cache-Control", "public, max-age=60");

@@ -24,11 +24,11 @@ import {
   AnswerStyle,
   AssistantTextVersion as AssistantTextVersionSchema,
   baseLanguage,
-  ByLanguage,
   DEFAULT_GUARDRAILS,
   DEFAULT_STYLE,
   GuardrailConfig,
   LanguageCode,
+  MAX_TEXT_LANGUAGES,
   WidgetTextVersion as WidgetTextVersionSchema,
 } from "@embed-assistant/protocol";
 import { storedText } from "../i18n/messages.js";
@@ -84,21 +84,28 @@ export function onUnreadableValue(report: typeof unreadable): void {
   unreadable = report;
 }
 
-const AssistantTextsSchema = ByLanguage(AssistantTextVersionSchema);
-const WidgetTextsSchema = ByLanguage(WidgetTextVersionSchema);
-
-/** Stored versions per language, or `{}` (logged) when they do not parse. */
-function readTexts<T>(schema: { safeParse(v: unknown): { success: true; data: T } | { success: false } }, value: unknown, where: { table: string; id: string }): T | Record<string, never> {
+/**
+ * Stored versions per language, each read on its own: a language whose key or version does not parse is left out
+ * (logged), the others stay. Not an object at all: none.
+ */
+function readTexts<T>(version: { safeParse(v: unknown): { success: true; data: T } | { success: false } }, value: unknown, where: { table: string; id: string }): Record<string, T> {
   if (value == null) return {};
-  const r = schema.safeParse(value);
-  if (r.success) return r.data;
-  unreadable({ ...where, column: "texts" });
-  return {};
+  const out: Record<string, T> = {};
+  let bad = typeof value !== "object" || Array.isArray(value);
+  if (!bad) {
+    for (const [code, v] of Object.entries(value as Record<string, unknown>)) {
+      const r = version.safeParse(v);
+      if (r.success && LanguageCode.safeParse(code).success && Object.keys(out).length < MAX_TEXT_LANGUAGES) out[code] = r.data;
+      else bad = true;
+    }
+  }
+  if (bad) unreadable({ ...where, column: "texts" });
+  return out;
 }
 
 /** An assistant's visitor texts per language (1.0.44): `{}` without any, or when the stored value cannot be read. */
 export const assistantTextsOf = (r: Pick<AssistantRow, "id" | "texts">): Record<string, AssistantTextVersion> =>
-  readTexts(AssistantTextsSchema, r.texts, { table: "assistants", id: r.id });
+  readTexts(AssistantTextVersionSchema, r.texts, { table: "assistants", id: r.id });
 
 /** The language of an assistant's main texts, or null (none named, or not a language code). */
 export const mainLanguageOf = (r: Pick<AssistantRow, "main_language">): string | null =>
@@ -106,7 +113,7 @@ export const mainLanguageOf = (r: Pick<AssistantRow, "main_language">): string |
 
 /** A widget's visitor texts per language (1.0.44), as assistantTextsOf. */
 export const widgetTextsOf = (r: Pick<WidgetRow, "id" | "texts">): Record<string, WidgetTextVersion> =>
-  readTexts(WidgetTextsSchema, r.texts, { table: "widgets", id: r.id });
+  readTexts(WidgetTextVersionSchema, r.texts, { table: "widgets", id: r.id });
 
 /** A widget's saved language as its language alone (`pt-BR` saved before 1.0.44 reads `pt`); null = auto. */
 export const widgetLocaleOf = (r: Pick<WidgetRow, "default_locale">): string | null =>
@@ -500,7 +507,8 @@ export async function updateAssistant(
     playbookIds: patch.playbookIds ?? current.playbook_ids,
     style: patch.style ?? styleOf(current),
     // Sent: replaces the saved versions as a whole; omitted (older clients): unchanged.
-    texts: patch.texts ? withoutEmpty(patch.texts) : assistantTextsOf(current),
+    // Omitted: written back as stored, so a version this release cannot read (a newer one's) is not lost.
+    texts: patch.texts ? withoutEmpty(patch.texts) : (current.texts ?? {}),
     mainLanguage: patch.mainLanguage !== undefined ? patch.mainLanguage : mainLanguageOf(current),
   };
   const rows = await sql<AssistantRow[]>`
@@ -604,7 +612,7 @@ export async function updateWidget(
       access = ${patch.access ?? c.access},
       sign_in_url = ${patch.signInUrl !== undefined ? patch.signInUrl : c.sign_in_url},
       sign_in_message = ${patch.signInMessage !== undefined ? patch.signInMessage : c.sign_in_message},
-      texts = ${sql.json((patch.texts ? withoutEmpty(patch.texts) : widgetTextsOf(c)) as never)},
+      texts = ${sql.json((patch.texts ? withoutEmpty(patch.texts) : (c.texts ?? {})) as never)},
       updated_at = now()
     WHERE tenant_id = ${tenantId} AND id = ${id}
     RETURNING *`;

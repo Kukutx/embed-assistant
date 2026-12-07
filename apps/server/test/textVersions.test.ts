@@ -9,7 +9,8 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DEFAULT_SUPPORT_MESSAGE, MAX_TEXT_LANGUAGES } from "@embed-assistant/protocol";
+import { createHash } from "node:crypto";
+import { DEFAULT_SUPPORT_MESSAGE, MAX_TEXT_LANGUAGES, PRIVACY_ACK_TEXTS } from "@embed-assistant/protocol";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { rowAtVersion } from "../src/assistants/versions.js";
 import { generateAdminKey } from "../src/auth/adminKey.js";
@@ -24,7 +25,7 @@ import { LANGUAGE_FILES } from "../src/i18n/languages/index.js";
 import { answerLanguage, defaultLanguage, LANGUAGES, messages, ownVersion, setDefaultLanguage, visitorLanguage } from "../src/i18n/messages.js";
 import { publicTexts, type MainAssistantTexts } from "../src/i18n/versions.js";
 import { createLogger } from "../src/lib/log.js";
-import { ackText } from "../src/lib/privacyAck.js";
+import { ackNotice, ackText, privacyAckOf } from "../src/lib/privacyAck.js";
 import { ModelRegistry } from "../src/models/registry.js";
 import { lostRunMessage } from "../src/runs/executor.js";
 import { verdict } from "../src/runs/guardrails.js";
@@ -129,6 +130,28 @@ describe("texts the server picks for the visitor", () => {
     // Without a version: as before (the admin's text as written, a built-in one in the run's language).
     expect(verdict(g, { kind: "term", detail: "x" }, "de", { assistant, visitor: { found: "de" } }).message).toBe("Mi dispiace.");
     expect(verdict(g, { kind: "harmful", detail: "self_harm" }, "de").message).toBe(messages("de").guardrailSupport);
+  });
+});
+
+describe("the privacy acknowledgement with a notice per language", () => {
+  const NOTICE = "https://www.example.org/privacy";
+  const widget = (texts: Record<string, object>) =>
+    ({ id: "wgt_1", theme: { privacyUrl: NOTICE, privacyAck: { enabled: true, texts: {}, reaskDays: null } }, texts }) as unknown as Parameters<typeof privacyAckOf>[0];
+
+  it("links the version's address for its language, and asks again when one changes", () => {
+    const plain = privacyAckOf(widget({}))!;
+    // Without addresses per language the version is computed as before 1.0.44: nobody is asked again by the upgrade.
+    const before = createHash("sha256")
+      .update(JSON.stringify([NOTICE, [], Object.keys(PRIVACY_ACK_TEXTS).sort().map((k) => [k, PRIVACY_ACK_TEXTS[k]])]))
+      .digest("base64url")
+      .slice(0, 16);
+    expect(plain.version).toBe(before);
+    expect(privacyAckOf(widget({ en: { subtitle: "Help" }, de: { privacyUrl: NOTICE } }))!.version).toBe(before);
+    const english = privacyAckOf(widget({ en: { privacyUrl: `${NOTICE}-en` } }))!;
+    expect(english.version).not.toBe(before);
+    expect(privacyAckOf(widget({ en: { privacyUrl: `${NOTICE}-en-2` } }))!.version).not.toBe(english.version);
+    expect(ackNotice(english, "en-GB", "it")).toMatchObject({ url: `${NOTICE}-en`, links: [{ url: `${NOTICE}-en` }] });
+    expect(ackNotice(english, "it", "it")).toMatchObject({ url: NOTICE, links: [{ url: NOTICE }] });
   });
 });
 
@@ -324,11 +347,20 @@ describe.skipIf(!DB)("texts per language in the admin API and the public config 
     expect((await admin("GET", `/assistants/${a.id}/versions`)).items.find((v: { version: number }) => v.version === 2).changes).toEqual(["mainLanguage", "texts"]);
   });
 
-  it("reads a value that does not parse as no versions", async () => {
+  it("leaves out a stored language it cannot read, keeps the others, and does not overwrite it on an unrelated save", async () => {
     const a = await admin("POST", "/assistants", { name: "Broken" }, 201);
-    await sql`UPDATE assistants SET texts = ${sql.json({ "pt-BR": { greeting: 5 } })}, main_language = 'Italian' WHERE id = ${a.id}`;
-    expect(await admin("GET", `/assistants/${a.id}`)).toMatchObject({ texts: {}, mainLanguage: null });
-    expect((await config((await widget(a.id)).id)).texts).toEqual({});
+    const stored = { "pt-BR": { greeting: "Olá" }, de: { greeting: 5 }, en: { greeting: "Hello" } };
+    await sql`UPDATE assistants SET texts = ${sql.json(stored)}, main_language = 'Italian' WHERE id = ${a.id}`;
+    expect(await admin("GET", `/assistants/${a.id}`)).toMatchObject({ texts: { en: { greeting: "Hello" } }, mainLanguage: null });
+    expect(Object.keys((await admin("GET", `/assistants/${a.id}`)).texts)).toEqual(["en"]);
+    expect((await config((await widget(a.id, { defaultLocale: "it" })).id)).texts).toEqual({ en: { greeting: "Hello" } });
+    await admin("PATCH", `/assistants/${a.id}`, { greeting: "Buongiorno" });
+    expect((await sql`SELECT texts FROM assistants WHERE id = ${a.id}`)[0]!.texts).toEqual(stored);
+    // Not an object: none, and still kept as stored.
+    await sql`UPDATE assistants SET texts = '"garbage"'::jsonb WHERE id = ${a.id}`;
+    expect((await admin("GET", `/assistants/${a.id}`)).texts).toEqual({});
+    // Sent: replaced.
+    expect((await admin("PATCH", `/assistants/${a.id}`, { texts: { fr: { greeting: "Bonjour" } } })).texts).toEqual({ fr: { greeting: "Bonjour" } });
   });
 
   it("saves a regional widget language as its language, and reads an old one the same way", async () => {
