@@ -615,6 +615,28 @@ export const safely = (handler) => async (event) => {
   }
 };
 
+/**
+ * The same for a button that opens a dialog after a request: one at a time and a failure shown, but the button stays
+ * enabled, so it keeps the focus and the dialog gives it back when it closes.
+ */
+export const opener = (handler) => {
+  let running = false;
+  return async (event) => {
+    if (running) return;
+    running = true;
+    const button = event?.currentTarget instanceof HTMLButtonElement ? event.currentTarget : null;
+    button?.setAttribute("aria-busy", "true");
+    try {
+      await handler(event);
+    } catch (err) {
+      showError(err);
+    } finally {
+      running = false;
+      button?.removeAttribute("aria-busy");
+    }
+  };
+};
+
 // ------------------------------------------------------------------ form fields
 /** A labelled control with an optional hint (a text, or an element such as a warning); the control remembers its label for error messages. */
 export function field(label, input, hint) {

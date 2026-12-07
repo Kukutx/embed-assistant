@@ -356,24 +356,27 @@ test("a widget form saved after someone else saved the widget asks first, as the
   const [first] = await adminApi(page, "GET", "/assistants");
   const name = "Meanwhile e2e";
   const misspelled = "https://www.example.org/it/privcy";
+  const corrected = "https://www.example.org/it/privacy";
   let widgetId = null;
   const other = await browser.newPage();
   try {
     await adminApi(page, "POST", "/widgets", { assistantId: first.id, name, texts: { it: { subtitle: "Aiuto", privacyUrl: misspelled } } });
     widgetId = (await adminApi(page, "GET", "/widgets")).find((w) => w.name === name).id;
-    /** The widget's form, on its Italian texts. */
+    const saved = async () => (await adminApi(page, "GET", `/widgets/${widgetId}`)).texts.it;
+    /** The widget's form, on its Italian texts, from the list of the Widgets page as it loads. */
     const open = async (p) => {
+      await p.goto("/admin/");
       await openPage(p, "widgets");
       await p.locator("tr", { hasText: name }).getByRole("button", { name: "Edit" }).click();
       const form = p.getByRole("dialog", { name: `Edit ${name}` });
       await form.getByRole("group", { name: "Texts for visitors" }).getByRole("tab", { name: /^Italiano/ }).click();
       return form;
     };
-    // One administrator opens the form; another, in their own, corrects the Italian privacy address and saves.
-    const mine = await open(page);
     await signIn(other);
-    const theirs = await open(other);
-    await theirs.locator('[name="texts.it.privacyUrl"]').fill("https://www.example.org/it/privacy");
+    // One administrator opens the form; another, in their own, corrects the Italian privacy address and saves.
+    let mine = await open(page);
+    let theirs = await open(other);
+    await theirs.locator('[name="texts.it.privacyUrl"]').fill(corrected);
     await theirs.getByRole("button", { name: "Save" }).click();
     await expect(theirs).toBeHidden();
     // The first changes the Italian subtitle in the form opened before: asked first; on Cancel nothing is saved.
@@ -383,15 +386,54 @@ test("a widget form saved after someone else saved the widget asks first, as the
     await expect(ask).toContainText("Someone else saved this widget meanwhile: reload to see their changes.");
     await ask.getByRole("button", { name: "Cancel" }).click();
     await expect(mine.getByText("Not saved. To see the other changes, close this window and open the widget again.")).toBeVisible();
-    expect((await adminApi(page, "GET", `/widgets/${widgetId}`)).texts).toEqual({ it: { subtitle: "Aiuto", privacyUrl: "https://www.example.org/it/privacy" } });
-    // Saved anyway: this form's version replaces the other, as the question says.
+    expect(await saved()).toEqual({ subtitle: "Aiuto", privacyUrl: corrected });
+    // As the message says: closed and opened again from the same page, the form shows the correction, and keeps it.
+    await mine.getByRole("button", { name: "Close" }).click();
+    await page.locator("dialog[open]").last().getByRole("button", { name: "Leave without saving" }).click();
+    await expect(mine).toBeHidden();
+    await page.locator("tr", { hasText: name }).getByRole("button", { name: "Edit" }).click();
+    mine = page.getByRole("dialog", { name: `Edit ${name}` });
+    await mine.getByRole("group", { name: "Texts for visitors" }).getByRole("tab", { name: /^Italiano/ }).click();
+    await expect(mine.locator('[name="texts.it.privacyUrl"]')).toHaveValue(corrected);
+    await mine.locator('[name="texts.it.subtitle"]').fill("Assistenza");
+    await mine.getByRole("button", { name: "Save" }).click();
+    await expect(mine).toBeHidden();
+    await expect.poll(saved).toEqual({ subtitle: "Assistenza", privacyUrl: corrected });
+    // Saved anyway: the form's version replaces the other's, as the question says.
+    mine = await open(page);
+    theirs = await open(other);
+    await theirs.locator('[name="texts.it.subtitle"]').fill("Supporto");
+    await theirs.getByRole("button", { name: "Save" }).click();
+    await expect(theirs).toBeHidden();
+    await mine.locator('[name="texts.it.privacyUrl"]').fill("https://www.example.org/it/privacy-policy");
     await mine.getByRole("button", { name: "Save" }).click();
     await page.locator("dialog[open]").last().getByRole("button", { name: "Save anyway" }).click();
     await expect(mine).toBeHidden();
-    expect((await adminApi(page, "GET", `/widgets/${widgetId}`)).texts).toEqual({ it: { subtitle: "Assistenza", privacyUrl: misspelled } });
+    await expect.poll(saved).toEqual({ subtitle: "Assistenza", privacyUrl: "https://www.example.org/it/privacy-policy" });
   } finally {
     await other.close();
     if (widgetId) await adminApi(page, "DELETE", `/widgets/${widgetId}`);
+  }
+});
+
+test("the assistant form opens with what someone else saved after the page loaded", async ({ page }) => {
+  await signIn(page);
+  await openPage(page, "assistants");
+  const [first] = await adminApi(page, "GET", "/assistants");
+  try {
+    // Saved by another administrator once this page has its list.
+    await adminApi(page, "PATCH", `/assistants/${first.id}`, { texts: { it: { greeting: "Buongiorno!" } } });
+    const edit = page.getByRole("button", { name: "Edit" }).first();
+    await edit.click();
+    const form = page.locator("dialog[open]");
+    await expect(form.locator('[name="texts.it.greeting"]')).toHaveValue("Buongiorno!");
+    // Read while the button keeps the focus: closed, the form gives it back.
+    await form.getByRole("button", { name: "Close" }).click();
+    await expect(form).toHaveCount(0);
+    await expect(edit).toBeFocused();
+  } finally {
+    // The other tests expect the seed's assistant as it was.
+    await adminApi(page, "PATCH", `/assistants/${first.id}`, { texts: {} });
   }
 });
 

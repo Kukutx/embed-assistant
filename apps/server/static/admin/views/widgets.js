@@ -1,7 +1,7 @@
 import { allowed, isOwner } from "../lib/auth.js";
 import { contrast, currentBrand } from "../lib/brand.js";
 import { LANG, tx } from "../lib/i18n.js";
-import { address, api, busySubmit, confirmAction, copyButton, errorNotice, field, guardUnsaved, h, hashParam, headRow, lines, markField, MAX_TOKEN_BUDGET, modal, ownerNote, readOnly, safely, savedMeanwhile, showError, THEMES } from "../lib/ui.js";
+import { address, api, busySubmit, confirmAction, copyButton, errorNotice, field, guardUnsaved, h, hashParam, headRow, lines, markField, MAX_TOKEN_BUDGET, modal, opener, ownerNote, readOnly, safely, savedMeanwhile, showError, THEMES } from "../lib/ui.js";
 import { readinessBox, showReadinessIfOpen } from "../lib/readiness.js";
 import { route } from "../lib/nav.js";
 import { siteOrigin } from "../lib/addresses.js";
@@ -20,7 +20,8 @@ export async function widgets(main) {
     // The installation's languages, for the widget's language and the texts in other languages.
     installation(),
   ]);
-  const edit = (w) => widgetForm(w, assistantsList, () => route(), settings);
+  // The form opens with the widget as saved now: another administrator may have saved it since this page loaded.
+  const edit = async (w) => widgetForm(w && (await api("GET", `/widgets/${w.id}`)), assistantsList, () => route(), settings);
   main.append(
     canWrite ? h("div", { class: "row", style: "margin-bottom:12px" }, h("button", { class: "btn primary", disabled: !assistantsList.length, onclick: () => edit(null), text: tx("New widget") })) : "",
     h(
@@ -53,7 +54,7 @@ export async function widgets(main) {
                     h("button", { class: "btn", type: "button", onclick: safely(() => showSnippet(w)), text: tx("Embed") }),
                     // In the widget's language, else the console's: the test page itself is in English.
                     h("a", { class: "btn", href: `/demo?widget=${encodeURIComponent(w.id)}&locale=${encodeURIComponent(w.defaultLocale ?? LANG)}`, target: "_blank", rel: "noopener", text: tx("Try") }),
-                    h("button", { class: "btn", type: "button", onclick: () => edit(w), text: canWrite ? tx("Edit") : tx("View") }),
+                    h("button", { class: "btn", type: "button", onclick: opener(() => edit(w)), text: canWrite ? tx("Edit") : tx("View") }),
                     canWrite
                       ? h("button", {
                           class: "btn danger",
@@ -92,7 +93,7 @@ export async function widgets(main) {
   const open = list.find((w) => w.id === hashParam("open"));
   const check = list.find((w) => w.id === hashParam("readiness"));
   if (open || check) history.replaceState(null, "", "#/widgets");
-  if (open) edit(open);
+  if (open) edit(open).catch(showError);
   else if (check) modal(tx("Readiness of {0}", check.name), readinessBox(check.id), { wide: true });
 }
 

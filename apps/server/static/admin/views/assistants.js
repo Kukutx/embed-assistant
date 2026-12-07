@@ -1,6 +1,6 @@
 import { allowed, isOwner } from "../lib/auth.js";
 import { LANG, plural, tx } from "../lib/i18n.js";
-import { api, busy, busySubmit, confirmAction, currentPage, errorNotice, errorText, field, fmtDate, fmtDuration, fmtNumber, guardUnsaved, h, hashParam, headRow, lines, markField, modal, notice, ownerNote, safely, savedMeanwhile, showError } from "../lib/ui.js";
+import { api, busy, busySubmit, confirmAction, currentPage, errorNotice, errorText, field, fmtDate, fmtDuration, fmtNumber, guardUnsaved, h, hashParam, headRow, lines, markField, modal, notice, opener, ownerNote, safely, savedMeanwhile, showError } from "../lib/ui.js";
 import { showReadinessIfOpen } from "../lib/readiness.js";
 import { route } from "../lib/nav.js";
 import { GUARDRAIL_LABELS } from "./insights.js";
@@ -36,7 +36,8 @@ export async function assistants(main) {
     // The installation's languages, and a new assistant's texts in its language.
     installation(),
   ]);
-  const edit = (a) => assistantForm(a, sources, models, actionList, mcpList, () => route(), playbookList, widgetList);
+  // The form opens with the assistant as saved now: another administrator may have saved it since this page loaded.
+  const edit = async (a) => assistantForm(a && (await api("GET", `/assistants/${a.id}`)), sources, models, actionList, mcpList, () => route(), playbookList, widgetList);
   // Read-only roles see the settings but get no buttons that would be refused.
   const canWrite = allowed("config:write");
   // Deleting an assistant deletes its conversations: only an Owner may.
@@ -73,7 +74,7 @@ export async function assistants(main) {
                   h(
                     "td",
                     { class: "row" },
-                    h("button", { class: "btn", type: "button", onclick: () => edit(a), text: canWrite ? tx("Edit") : tx("View") }),
+                    h("button", { class: "btn", type: "button", onclick: opener(() => edit(a)), text: canWrite ? tx("Edit") : tx("View") }),
                     h("button", { class: "btn", type: "button", onclick: () => versionHistory(a, { sources, actionList, mcpList, playbookList }), text: tx("History") }),
                     canDelete
                       ? h("button", {
@@ -106,7 +107,7 @@ export async function assistants(main) {
   const open = list.find((a) => a.id === hashParam("open"));
   if (open) {
     history.replaceState(null, "", "#/assistants");
-    edit(open);
+    edit(open).catch(showError);
   }
 }
 
