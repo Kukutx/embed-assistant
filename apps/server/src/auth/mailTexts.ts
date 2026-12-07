@@ -143,19 +143,19 @@ const T: Record<MailLanguage, { [K in MailKind["kind"]]: (p: Extract<MailKind, {
       `使用 ${p.email} 登录 ${p.organisation} 控制台多次失败，因此来自某一地址的尝试现在需要等待。\n\n时间：${when(p.at)}\n地址（大致）：${p.address}\n浏览器：${browserOf(p.browser)}\n\n如果是你本人，请等几分钟再试，或请所有者或管理员为你的账户解除锁定。如果不是你，可能有人在猜测你的密码：请在“我的账户”中修改密码并告知管理员。`,
     ],
     codes: (p) => [
-      `第二重验证码错误：${p.organisation} 控制台`,
-      `有人使用你的密码（${p.email}）登录了 ${p.organisation} 控制台，随后输入了错误的第二重验证码。\n\n时间：${when(p.at)}\n地址（大致）：${p.address}\n浏览器：${browserOf(p.browser)}\n\n如果不是你，说明有人知道你的密码：请立即在“我的账户”中修改密码并告知管理员。`,
+      `两步验证码错误：${p.organisation} 控制台`,
+      `有人使用你的密码（${p.email}）登录了 ${p.organisation} 控制台，随后输入了错误的两步验证码。\n\n时间：${when(p.at)}\n地址（大致）：${p.address}\n浏览器：${browserOf(p.browser)}\n\n如果不是你，说明有人知道你的密码：请立即在“我的账户”中修改密码并告知管理员。`,
     ],
     "password-changed": (p) => [
       `你的密码已修改：${p.organisation} 控制台`,
       `${p.organisation} 控制台中 ${p.email} 的密码已于 ${when(p.at)} 修改。\n\n如果不是你本人操作，请立即告知管理员。`,
     ],
     "factor-added": (p) => [
-      `已添加第二重验证：${p.organisation} 控制台`,
-      `${p.organisation} 控制台已于 ${when(p.at)} 为 ${p.email} 添加了${p.factor === "totp" ? "身份验证器应用" : "通行密钥"}作为第二重验证。\n\n如果不是你本人操作，请立即告知管理员。`,
+      `已添加两步验证：${p.organisation} 控制台`,
+      `${p.organisation} 控制台已于 ${when(p.at)} 为 ${p.email} 添加了${p.factor === "totp" ? "身份验证器应用" : "通行密钥"}作为两步验证。\n\n如果不是你本人操作，请立即告知管理员。`,
     ],
     "factor-removed": (p) => [
-      `已移除第二重验证：${p.organisation} 控制台`,
+      `已移除两步验证：${p.organisation} 控制台`,
       `${p.organisation} 控制台已于 ${when(p.at)} 从 ${p.email} 移除了${p.factor === "totp" ? "身份验证器应用" : "一个通行密钥"}。\n\n如果不是你本人操作，请立即告知管理员。`,
     ],
     "recovery-used": (p) => [
@@ -163,8 +163,8 @@ const T: Record<MailLanguage, { [K in MailKind["kind"]]: (p: Extract<MailKind, {
       `${p.email} 的一个恢复码已于 ${when(p.at)} 用于登录 ${p.organisation} 控制台。剩余 ${p.left} 个恢复码：请在“我的账户”中生成新的恢复码。\n\n如果不是你本人，请立即告知管理员。`,
     ],
     "factor-reset": (p) => [
-      `你的第二重验证已重置：${p.organisation} 控制台`,
-      `${p.by} 已于 ${when(p.at)} 移除了 ${p.email} 在 ${p.organisation} 控制台的第二重验证。下次登录时你需要重新设置。\n\n如果不是你要求的，请立即告知管理员。`,
+      `你的两步验证已重置：${p.organisation} 控制台`,
+      `${p.by} 已于 ${when(p.at)} 移除了 ${p.email} 在 ${p.organisation} 控制台的两步验证。下次登录时你需要重新设置。\n\n如果不是你要求的，请立即告知管理员。`,
     ],
     "passwords-off": (p) => [
       `密码登录已关闭：${p.organisation} 控制台`,
