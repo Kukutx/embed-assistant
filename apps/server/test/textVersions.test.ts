@@ -18,7 +18,7 @@ import { readSeedOptions } from "../src/cli/seedSetup.js";
 import { loadConfig } from "../src/config.js";
 import { createSql, type Sql } from "../src/db/pool.js";
 import { migrate } from "../src/db/migrate.js";
-import { createTenant, insertAdminKey, type AssistantRow } from "../src/db/store.js";
+import { createTenant, insertAdminKey, updateWidget, type AssistantRow } from "../src/db/store.js";
 import { createApp } from "../src/http/app.js";
 import type { Services } from "../src/http/env.js";
 import { LANGUAGE_FILES } from "../src/i18n/languages/index.js";
@@ -381,6 +381,35 @@ describe.skipIf(!DB)("texts per language in the admin API and the public config 
     expect((await admin("GET", `/assistants/${a.id}`)).texts).toEqual({});
     // Sent: replaced.
     expect((await admin("PATCH", `/assistants/${a.id}`, { texts: { fr: { greeting: "Bonjour" } } })).texts).toEqual({ fr: { greeting: "Bonjour" } });
+  });
+
+  it("keeps a widget's texts saved while another save of it waits, which sends none (two saves at once)", async () => {
+    const a = await admin("POST", "/assistants", { name: "Overlap" }, 201);
+    const w = await widget(a.id, { texts: { en: { subtitle: "Help" } } });
+    const [{ tenant_id: tenantId }] = await sql<{ tenant_id: string }[]>`SELECT tenant_id FROM widgets WHERE id = ${w.id}`;
+    // The first save changes the texts and holds its transaction open until the second one waits for the widget.
+    let release!: () => void;
+    const released = new Promise<void>((r) => (release = r));
+    let saved!: () => void;
+    const saving = new Promise<void>((r) => (saved = r));
+    const first = sql.begin(async (tx) => {
+      await updateWidget(tx, tenantId, w.id, { texts: { en: { subtitle: "Help desk" } } });
+      saved();
+      await released;
+    });
+    await saving;
+    // The second, from another tab or client, renames it and sends no texts.
+    const second = admin("PATCH", `/widgets/${w.id}`, { name: "Renamed" });
+    for (let i = 0; ; i++) {
+      const [r] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+      if (r!.n >= 1) break;
+      if (i > 300) throw new Error("the second save does not wait for the widget");
+      await new Promise((ok) => setTimeout(ok, 10));
+    }
+    release();
+    await first;
+    expect(await second).toMatchObject({ name: "Renamed", texts: { en: { subtitle: "Help desk" } } });
+    expect((await admin("GET", `/widgets/${w.id}`)).texts).toEqual({ en: { subtitle: "Help desk" } });
   });
 
   it("saves a regional widget language as its language, and reads an old one the same way", async () => {
