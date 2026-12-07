@@ -326,7 +326,14 @@ function ssoCard(sso, { passwords }) {
               autoProvisionRole: auto.value || null,
             });
             saved();
-            msg.replaceChildren(notice(tx("Saved. Sign out and use “Sign in with single sign-on” to try it; your API key keeps working.")));
+            // With passwords off, signing out before trying it could leave only admin keys.
+            msg.replaceChildren(
+              notice(
+                kept
+                  ? tx("Saved. Try it in a private window before you sign out: passwords are off, so single sign-on is the way in.")
+                  : tx("Saved. Sign out and use “Sign in with single sign-on” to try it; your API key keeps working."),
+              ),
+            );
             if (clientSecret.value) unreadable?.closest(".hint")?.remove();
             clientSecret.value = "";
           } catch (err) {

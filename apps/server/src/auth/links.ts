@@ -46,10 +46,13 @@ export async function findLink(sql: Tx, token: string): Promise<LinkRow | null> 
   return { purpose: link_purpose, expires_at: link_expires_at, account };
 }
 
-/** Uses the link up: true for exactly one caller, while it is unused and unexpired. */
-export async function useLink(tx: Tx, token: string, userId: string): Promise<boolean> {
-  const rows = await tx`
+/**
+ * Uses the link up, for exactly one caller while it is unused and unexpired: who issued it (`created_by`), or null
+ * when it cannot be used.
+ */
+export async function useLink(tx: Tx, token: string, userId: string): Promise<string | null> {
+  const [r] = await tx<{ created_by: string }[]>`
     UPDATE console_password_links SET used_at = now()
-    WHERE token_hash = ${sha256(token)} AND user_id = ${userId} AND used_at IS NULL AND expires_at > now() RETURNING 1`;
-  return rows.length === 1;
+    WHERE token_hash = ${sha256(token)} AND user_id = ${userId} AND used_at IS NULL AND expires_at > now() RETURNING created_by`;
+  return r?.created_by ?? null;
 }

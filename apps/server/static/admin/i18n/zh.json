@@ -1794,6 +1794,8 @@
 "Only an Owner can send a set-password link to an Owner or Admin, or reset their second factor.": "只有所有者才能向所有者或管理员发送设置密码链接，或重置其第二重验证。",
 "Set up and enable single sign-on first: otherwise people could sign in only with admin keys.": "请先设置并启用单点登录：否则只能使用管理密钥登录。",
 "An Owner must sign in with single sign-on first: otherwise no Owner could sign in.": "需要先有一位所有者使用单点登录登录：否则没有所有者能够登录。",
+"While passwords are off, at least one Owner must be able to sign in with single sign-on: turn passwords on first.": "密码登录关闭期间，至少要有一位所有者能够使用单点登录登录：请先开启密码登录。",
+"Saved. Try it in a private window before you sign out: passwords are off, so single sign-on is the way in.": "已保存。退出登录前请先在隐私窗口中试一下：密码登录已关闭，只能通过单点登录登录。",
 "Passwords": "密码",
 "Allow passwords in this organization": "允许本组织使用密码",
 "People can also sign in with a password of the console's own; Owners and Admins add a second factor.": "也可以使用控制台自己的密码登录；所有者和管理员还需第二重验证。",

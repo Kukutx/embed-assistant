@@ -341,7 +341,7 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
       await sql.begin(async (tx) => {
         if (body.retentionDays !== undefined) {
           // Compared under the row lock, so a value changed meanwhile by an owner is not written back.
-          const [t] = await tx<{ retention_days: number | null }[]>`SELECT retention_days FROM tenants WHERE id = ${tid(c)} FOR UPDATE`;
+          const [t] = await tx<{ retention_days: number | null }[]>`SELECT retention_days FROM tenants WHERE id = ${tid(c)} FOR NO KEY UPDATE`;
           if ((t?.retention_days ?? null) !== body.retentionDays) requireOwner(c.get("actor").role, "settings.retention");
         }
         if (body.localPasswords !== undefined) {
@@ -355,7 +355,7 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
         if (Object.keys(set).length) await tx`UPDATE tenants SET ${tx(set)} WHERE id = ${tid(c)}`;
         if (brand) {
           // The brand is merged field by field, under the row lock taken above or here.
-          await tx`SELECT 1 FROM tenants WHERE id = ${tid(c)} FOR UPDATE`;
+          await tx`SELECT 1 FROM tenants WHERE id = ${tid(c)} FOR NO KEY UPDATE`;
           await writeBrand(tx, tid(c), mergeBrand(await readBrand(tx, tid(c)), brand));
         }
       });

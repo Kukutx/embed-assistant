@@ -6,16 +6,19 @@
  *   console-access password-link --tenant <id> --email <e-mail>
  *   console-access reset-second-factor --tenant <id> --email <e-mail>
  *   console-access unlock --tenant <id> --email <e-mail>
+ *   console-access passwords-on --tenant <id> [--keep-passwords]
  *
- * It works only in a terminal (no --yes, nothing when not interactive), asks for the e-mail again before a
- * change, prints a set-password link once and never logs it, and writes `auth.recovery-cli` to the
- * organization's audit log (actor type `system`) on every run.
+ * It works only in a terminal (no --yes, nothing when not interactive), asks for the e-mail (or the organization id)
+ * again before a change, prints a set-password link once and never logs it, and writes `auth.recovery-cli` to the
+ * organization's audit log (actor type `system`) on every run for an existing organization, refused ones included.
+ * `passwords-on` is the way back in when single sign-on stops working while passwords are off.
  */
 import type { Services } from "../http/env.js";
 import { recordAudit } from "../lib/audit.js";
 import { LINK_SECONDS } from "../auth/limits.js";
 import { issueLink, linkUrl } from "../auth/links.js";
 import { secondFactors } from "../auth/console.js";
+import { setLocalPasswords } from "../auth/localPasswords.js";
 import { SecondFactors } from "../auth/secondFactor.js";
 import { accountColumns, SignIns, type AccountRow } from "../auth/signIn.js";
 
@@ -34,9 +37,10 @@ const USAGE = [
   "  console-access password-link --tenant <organization id> --email <e-mail>",
   "  console-access reset-second-factor --tenant <organization id> --email <e-mail>",
   "  console-access unlock --tenant <organization id> --email <e-mail>",
+  "  console-access passwords-on --tenant <organization id> [--keep-passwords]",
 ];
 
-const COMMANDS = new Set(["list", "password-link", "reset-second-factor", "unlock"]);
+const COMMANDS = new Set(["list", "password-link", "reset-second-factor", "unlock", "passwords-on"]);
 
 function option(argv: string[], name: string): string | null {
   const i = argv.indexOf(`--${name}`);
@@ -66,7 +70,7 @@ export async function consoleAccess(argv: string[], io: AccessIO, s: Services): 
     return 1;
   }
   const signIns = new SignIns(s);
-  const audit = (account: AccountRow | null, changes: Record<string, unknown>) =>
+  const audit = (account: AccountRow | null, changes: Record<string, unknown>, status = 200) =>
     recordAudit(s.sql, {
       tenant_id: tenant.id,
       actor_type: "system",
@@ -77,7 +81,7 @@ export async function consoleAccess(argv: string[], io: AccessIO, s: Services): 
       route: `console-access ${command}`,
       target_type: "users",
       target_id: account?.id ?? null,
-      status: 200,
+      status,
       ip: null,
       user_agent: null,
       request_id: null,
@@ -100,31 +104,45 @@ export async function consoleAccess(argv: string[], io: AccessIO, s: Services): 
     return 0;
   }
 
+  /** A refused run: said, audited, nothing changed. */
+  const refuse = async (account: AccountRow | null, why: string, changes: Record<string, unknown>, text: string) => {
+    io.print(text);
+    await audit(account, { ...changes, refused: why }, 409);
+    return 1;
+  };
+
+  if (command === "passwords-on") {
+    const keep = argv.includes("--keep-passwords");
+    const again = (await io.ask(`Type the organization id again to turn passwords on in ${tenant.name}${keep ? ", keeping the passwords people had" : ""}: `)).trim();
+    if (again !== tenant.id) return refuse(null, "not_confirmed", { keepPasswords: keep }, "The ids differ: nothing was changed.");
+    const changed = await s.sql.begin(async (tx) => {
+      await tx`SELECT 1 FROM tenants WHERE id = ${tenant.id} FOR NO KEY UPDATE`;
+      return setLocalPasswords(tx, tenant.id, true, keep);
+    });
+    await audit(null, { keepPasswords: keep, changed });
+    io.print(
+      changed
+        ? `Passwords are allowed again in ${tenant.name}.${keep ? "" : " The passwords people had were cleared: send set-password links."}`
+        : `Passwords were already allowed in ${tenant.name}.`,
+    );
+    return 0;
+  }
+
   const email = (option(argv, "email") ?? "").toLowerCase();
   if (!email) {
     USAGE.forEach((l) => io.print(l));
     return 1;
   }
   const account = (await signIns.accountsByEmail(email, tenant.id))[0] ?? null;
-  if (!account) {
-    io.print(`No console user ${email} in ${tenant.name}.`);
-    return 1;
-  }
+  if (!account) return refuse(null, "unknown_person", { email }, `No console user ${email} in ${tenant.name}.`);
   const again = (await io.ask(`Type the e-mail again to confirm (${command} for ${email} in ${tenant.name}): `)).trim().toLowerCase();
-  if (again !== email) {
-    io.print("The e-mails differ: nothing was changed.");
-    return 1;
-  }
+  if (again !== email) return refuse(account, "not_confirmed", { email }, "The e-mails differ: nothing was changed.");
 
   if (command === "password-link") {
     if (!tenant.local_passwords) {
-      io.print("This organization does not allow passwords: turn them on first (Team and sign-in, or PATCH /v1/admin/settings with an admin key).");
-      return 1;
+      return refuse(account, "passwords_off", { email }, "This organization does not allow passwords: run console-access passwords-on first.");
     }
-    if (account.disabled) {
-      io.print(`${email} is disabled: enable the account first.`);
-      return 1;
-    }
+    if (account.disabled) return refuse(account, "user_disabled", { email }, `${email} is disabled: enable the account first.`);
     const purpose = account.password_hash ? "reset" : "invite";
     const link = await issueLink(s.sql, account.id, purpose, `system:${io.who}`.slice(0, 320));
     await audit(account, { email, purpose });

@@ -139,7 +139,8 @@ export function redactForAudit(value: unknown, depth = 0, parentKey = ""): unkno
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
     // Header maps (actions, MCP servers) carry credentials under arbitrary names.
-    const hidden = SECRET_KEY.test(k) || /^headers$/i.test(parentKey);
+    // A yes or no is never a secret (`localPasswords`, `keepPasswords`).
+    const hidden = (SECRET_KEY.test(k) || /^headers$/i.test(parentKey)) && typeof v !== "boolean";
     out[k] = hidden && v !== null && v !== "" ? "[redacted]" : redactForAudit(v, depth + 1, k);
   }
   return out;

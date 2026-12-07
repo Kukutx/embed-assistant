@@ -2174,11 +2174,14 @@ export const SsoConfig = z.object({
   redirectUri: z.string(),
   updatedAt: Timestamp.nullable(),
   /**
-   * When setting it up turned the organization's passwords off (once per setup, as soon as it is enabled and an owner
-   * has signed in with it); null: not yet. Left out before 1.0.44.
+   * When setting it up turned the organization's passwords off (once per set-up, when an enabled owner first signed in
+   * with it); null: not yet. Left out before 1.0.44.
    */
   passwordsOffAt: Timestamp.nullable().optional(),
-  /** An enabled owner has signed in with this provider (needed to turn passwords off). Left out before 1.0.44. */
+  /**
+   * It is enabled and an enabled owner has signed in with it since its issuer, client, secret or e-mail domains last
+   * changed (needed to turn passwords off). Left out before 1.0.44.
+   */
   ownerLinked: z.boolean().optional(),
 });
 export type SsoConfig = z.infer<typeof SsoConfig>;

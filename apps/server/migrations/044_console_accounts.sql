@@ -5,6 +5,7 @@
 ALTER TABLE console_users
   ADD COLUMN password_hash        text,         -- argon2id, PHC string
   ADD COLUMN password_changed_at  timestamptz,
+  ADD COLUMN password_from        text,         -- who issued the link that set the password ('user:<id>', 'api_key:<id>', 'system:…', 'forgot-password')
   ADD COLUMN second_factor_due_at timestamptz,  -- owners and admins without a factor: required from then
   ADD COLUMN totp_secret_enc      text,         -- AES-256-GCM under SECRET_KEY, like other stored secrets
   ADD COLUMN totp_pending_enc     text,         -- a secret being set up, until one code confirms it
@@ -82,6 +83,14 @@ ALTER TABLE console_sessions
 
 ALTER TABLE tenants ADD COLUMN local_passwords boolean NOT NULL DEFAULT true;
 ALTER TABLE sso_configs ADD COLUMN passwords_off_at timestamptz;
+-- When an enabled owner last finished a single sign-on with this configuration; cleared when a value that
+-- decides who can sign in changes. Passwords are turned off only after that, so a wrong value cannot lock everyone out.
+ALTER TABLE sso_configs ADD COLUMN owner_signed_in_at timestamptz;
 -- Organizations that sign in with single sign-on today get no password route they did not have.
 UPDATE tenants SET local_passwords = false WHERE id IN (SELECT tenant_id FROM sso_configs WHERE enabled);
 UPDATE sso_configs SET passwords_off_at = now() WHERE enabled;
+-- Their owners already sign in with it.
+UPDATE sso_configs s SET owner_signed_in_at = now()
+WHERE enabled AND EXISTS (
+  SELECT 1 FROM console_users u
+  WHERE u.tenant_id = s.tenant_id AND u.role = 'owner' AND NOT u.disabled AND rtrim(u.oidc_issuer, '/') = rtrim(s.issuer, '/'));

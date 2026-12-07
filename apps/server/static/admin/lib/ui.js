@@ -198,6 +198,7 @@ const CONFLICTS = () => ({
   email_shared: tx("This e-mail also signs in to another organization on this server: its held attempts end on their own."),
   sso_required: tx("Set up and enable single sign-on first: otherwise people could sign in only with admin keys."),
   sso_owner_required: tx("An Owner must sign in with single sign-on first: otherwise no Owner could sign in."),
+  last_sso_owner: tx("While passwords are off, at least one Owner must be able to sign in with single sign-on: turn passwords on first."),
   name_taken: tx("This name is already in use: choose another one."),
   already_handled: tx("Someone else has already handled this. Reload the page to see the current state."),
   not_open: tx("This item is not open any more: it changed meanwhile. Close this window to see the list as it is now."),

@@ -95,6 +95,32 @@ describe.skipIf(!DB)("sign-in resets of owners and admins (postgres)", () => {
     expect((await t.auth("/auth/password-link/check", { token })).status).toBe(410);
   });
 
+  it("does not carry a password set through an admin's link, nor its factors, into an owner or admin role", async () => {
+    const admin = await t.user("admin");
+    const owner = await t.user("owner");
+    for (const by of ["admin", "owner"] as const) {
+      const viewer = await t.user("viewer");
+      const r = await t.call(by === "admin" ? admin.token : owner.token, "POST", `/users/${viewer.id}/password-link`, { purpose: "invite", send: false });
+      const token = new URL(r.body.url.replace("#/set-password", "set-password")).searchParams.get("token")!;
+      // Whoever holds the link sets the password (here: perhaps the admin who issued it), and adds a factor.
+      expect((await t.auth("/auth/password-link", { token, password: PW })).status).toBe(200);
+      await t.sql`UPDATE console_users SET totp_secret_enc = 'x' WHERE id = ${viewer.id}`;
+      const promoted = await t.call(owner.token, "PATCH", `/users/${viewer.id}`, { role: "owner" });
+      expect(promoted.status, by).toBe(200);
+      const signIn = await t.auth("/auth/password", { email: viewer.email, password: PW }, { ip: by === "admin" ? "10.50.0.1" : "10.50.0.2" });
+      if (by === "admin") {
+        expect(promoted.body.password, by).toBe(false);
+        expect(await factor(viewer.id), by).toBeNull();
+        expect(signIn.status, by).toBe(401);
+      } else {
+        // A link from an owner: the password stays (and its second factor is asked for).
+        expect(promoted.body.password, by).toBe(true);
+        expect(await factor(viewer.id), by).toBe("x");
+        expect(signIn.body.next, by).toBe("second-factor");
+      }
+    }
+  });
+
   for (const action of ["link", "reset"] as const) {
     it(`checks the role again under the person's lock (${action} during a promotion)`, async () => {
       const admin = await t.user("admin");

@@ -34,7 +34,15 @@ import {
   updateUser,
   wouldRemoveLastOwner,
 } from "../../auth/console.js";
-import { autoPasswordsOff, ownerLinked, passwordsOffRefusal, passwordsTurnedOff } from "../../auth/localPasswords.js";
+import {
+  domainsExcludeOwners,
+  lastSsoOwnerRefusal,
+  ownerSignedIn,
+  passwordsOffRefusal,
+  passwordsTurnedOff,
+  ssoReady,
+  wouldLeaveNoSsoOwner,
+} from "../../auth/localPasswords.js";
 import { authorizationUrl, completeLogin, discover, newAuthRequest, OidcError, type AuthRequest } from "../../auth/oidc.js";
 import { canManageRole, permissionsOf, requireOwner } from "../../auth/permissions.js";
 import { recordAudit } from "../../lib/audit.js";
@@ -85,12 +93,12 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
   };
 
   /**
-   * Setting up single sign-on turns the organization's passwords off once an owner is linked to it (in its own
-   * transaction, after the change that linked them). A failure is logged: the next owner sign-in tries again.
+   * An enabled owner finished a single sign-on: recorded, and the organization's passwords turned off once per set-up
+   * (in its own transaction, after the one that linked them). A failure is logged: the next owner sign-in tries again.
    */
-  const turnPasswordsOff = async (c: Context<AppEnv>, tenantId: string) => {
+  const afterOwnerSignIn = async (c: Context<AppEnv>, tenantId: string, issuer: string) => {
     try {
-      if (await sql.begin((tx) => autoPasswordsOff(tx, tenantId))) {
+      if (await sql.begin((tx) => ownerSignedIn(tx, tenantId, issuer))) {
         await passwordsTurnedOff(s, tenantId, c.req.routePath, {
           ip: c.get("clientAddress") ?? null,
           userAgent: c.req.header("user-agent") ?? null,
@@ -203,7 +211,7 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
         return fail(result.reason);
       }
       await audit(c, sso.tenant_id, "auth.login", { id: result.user.id, name: result.user.email });
-      if (result.user.role === "owner") await turnPasswordsOff(c, sso.tenant_id);
+      if (result.user.role === "owner") await afterOwnerSignIn(c, sso.tenant_id, identity.issuer);
       return c.redirect(consoleUrl({ code: await createLoginCode(sql, result.user.id) }), 302);
     } catch (err) {
       if (!(err instanceof OidcError)) s.log.error({ err }, "single sign-on failed");
@@ -277,7 +285,9 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
         if (!now) throw notFound("user");
         // The role read before the lock may have changed meanwhile (promoted to owner).
         if (!canManageRole(c.get("actor").role, now.role)) throw forbidden("only owners can manage owners");
-        if (await wouldRemoveLastOwner(tx, now, { role: body.role ?? now.role, disabled: body.disabled ?? now.disabled })) throw conflictBecause(LAST_OWNER, "last_owner");
+        const next = { role: body.role ?? now.role, disabled: body.disabled ?? now.disabled };
+        if (await wouldRemoveLastOwner(tx, now, next)) throw conflictBecause(LAST_OWNER, "last_owner");
+        if (await wouldLeaveNoSsoOwner(tx, tenantId, now.id, next)) throw lastSsoOwnerRefusal();
         return updateUser(tx, tenantId, u.id, { ...body, ...(body.role === now.role ? { role: undefined } : {}) });
       });
       return c.json(toConsoleUser(updated!));
@@ -296,6 +306,7 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
         const now = await getUser(tx, tenantId, u.id);
         if (now && !canManageRole(c.get("actor").role, now.role)) throw forbidden("only owners can manage owners");
         if (now && (await wouldRemoveLastOwner(tx, now, null))) throw conflictBecause(LAST_OWNER, "last_owner");
+        if (now && (await wouldLeaveNoSsoOwner(tx, tenantId, now.id, null))) throw lastSsoOwnerRefusal();
         await deleteUser(tx, tenantId, u.id);
       });
       return c.body(null, 204);
@@ -305,7 +316,7 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
   route(app, { method: "get", path: "/v1/admin/sso", tag: A, summary: "Single sign-on settings", auth: "admin", response: { status: 200, schema: SsoConfig } },
     async (c) => {
       const row = await getSso(sql, c.get("tenantId"));
-      return c.json(toSsoConfig(row, cfg.PUBLIC_BASE_URL, s.secretsKey, row ? await ownerLinked(sql, row.tenant_id, row.issuer) : false));
+      return c.json(toSsoConfig(row, cfg.PUBLIC_BASE_URL, s.secretsKey, row ? await ssoReady(sql, row.tenant_id) : false));
     });
 
   route(app, {
@@ -316,8 +327,10 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
         "The action refused is `sso.issuer` for setting up or changing the provider (whoever controls it can sign in as any invited person), " +
         "`sso.disable` for switching it off (people who sign in only through it would be locked out), and `sso.settings` for any other value " +
         "(a wrong client, secret or e-mail domain locks everyone out of signing in with it). " +
-        "Once it is enabled and an enabled owner has signed in with it, the organization's passwords are turned off, once per setup " +
-        "(`passwordsOffAt`; a new issuer is a new setup). While passwords are off, switching it off or changing the issuer is refused (`409 passwords_off`).",
+        "When an enabled owner first signs in with it, the organization's passwords are turned off, once per set-up " +
+        "(`passwordsOffAt`; a new issuer is a new set-up). Changing the issuer, client, secret, e-mail domains or switching it on waits for an owner's " +
+        "sign-in again (`ownerLinked`). While passwords are off, switching it off or changing the issuer is refused (`409 passwords_off`), and so are " +
+        "e-mail domains that leave out every owner who signs in with it (`409 last_sso_owner`).",
       auth: "admin", body: SsoConfigInput, response: { status: 200, schema: SsoConfig },
     },
     async (c, { body }) => {
@@ -336,19 +349,23 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
       }
       const row = await sql.begin(async (tx) => {
         // The tenant row serializes saves, so what an owner changed meanwhile is not undone by values that were unchanged before.
-        const [t] = await tx<{ local_passwords: boolean }[]>`SELECT local_passwords FROM tenants WHERE id = ${tenantId} FOR UPDATE`;
+        const [t] = await tx<{ local_passwords: boolean }[]>`SELECT local_passwords FROM tenants WHERE id = ${tenantId} FOR NO KEY UPDATE`;
         await ownerChanges(tx);
         const saved = await getSso(tx, tenantId);
-        // With passwords off, people could then only sign in with admin keys.
-        if (t && !t.local_passwords && saved && (!body.enabled || saved.issuer !== issuer)) throw passwordsOffRefusal();
+        if (t && !t.local_passwords && saved) {
+          // With passwords off, people could then only sign in with admin keys.
+          if (!body.enabled || saved.issuer !== issuer) throw passwordsOffRefusal();
+          if (await domainsExcludeOwners(tx, tenantId, issuer, body.allowedDomains)) throw lastSsoOwnerRefusal();
+        }
         const next = await putSso(tx, s.secretsKey, tenantId, { ...body, issuer });
-        // A new provider is a new setup: passwords are turned off again once an owner signs in with it.
+        // A new provider is a new set-up: passwords are turned off again once an owner signs in with it.
         if (saved && saved.issuer !== issuer) await tx`UPDATE sso_configs SET passwords_off_at = NULL WHERE tenant_id = ${tenantId}`;
+        // Who can sign in may have changed: it counts as ready again after an owner's next sign-in.
+        if (ssoChanges(saved, { ...body, issuer }).length) await tx`UPDATE sso_configs SET owner_signed_in_at = NULL WHERE tenant_id = ${tenantId}`;
         return next;
       });
-      await turnPasswordsOff(c, tenantId);
       const now = await getSso(sql, tenantId);
-      return c.json(toSsoConfig(now ?? row, cfg.PUBLIC_BASE_URL, s.secretsKey, await ownerLinked(sql, tenantId, issuer)));
+      return c.json(toSsoConfig(now ?? row, cfg.PUBLIC_BASE_URL, s.secretsKey, await ssoReady(sql, tenantId)));
     });
 
   route(app, {
@@ -361,7 +378,7 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
     async (c) => {
       const tenantId = c.get("tenantId");
       await sql.begin(async (tx) => {
-        const [t] = await tx<{ local_passwords: boolean }[]>`SELECT local_passwords FROM tenants WHERE id = ${tenantId} FOR UPDATE`;
+        const [t] = await tx<{ local_passwords: boolean }[]>`SELECT local_passwords FROM tenants WHERE id = ${tenantId} FOR NO KEY UPDATE`;
         if (t && !t.local_passwords) throw passwordsOffRefusal();
         await tx`DELETE FROM sso_configs WHERE tenant_id = ${tenantId}`;
         await tx`DELETE FROM console_sessions WHERE method = 'sso' AND user_id IN (SELECT id FROM console_users WHERE tenant_id = ${tenantId})`;

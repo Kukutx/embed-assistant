@@ -27,6 +27,8 @@ export interface UserRow {
   /** argon2id PHC string; null: no password (single sign-on only, or an invitation not taken up). */
   password_hash: string | null;
   password_changed_at: Date | null;
+  /** Who issued the set-password link that set the password: `user:<id>`, `api_key:<id>`, `system:…`, `forgot-password`. */
+  password_from: string | null;
   /** An owner or admin without a second factor must set one up from then on (null: at once). */
   second_factor_due_at: Date | null;
   totp_secret_enc: string | null;
@@ -87,7 +89,11 @@ export async function createUser(sql: Tx, tenantId: string, u: { email: string; 
   return r ?? null;
 }
 
+/** Owners and admins: what a link from someone else may not hand over. */
+const privileged = (role: Role | undefined) => role === "owner" || role === "admin";
+
 export async function updateUser(sql: Tx, tenantId: string, id: string, p: { name?: string | null; role?: Role; disabled?: boolean }): Promise<UserRow | null> {
+  const [before] = await sql<{ role: Role; password_from: string | null }[]>`SELECT role, password_from FROM console_users WHERE tenant_id = ${tenantId} AND id = ${id}`;
   const [r] = await sql<UserRow[]>`
     UPDATE console_users SET
       name = ${p.name !== undefined ? p.name : sql`name`},
@@ -105,8 +111,27 @@ export async function updateUser(sql: Tx, tenantId: string, id: string, p: { nam
   // A disabled user or a role change takes effect now: end their sessions.
   if (r && (p.disabled || p.role)) await sql`DELETE FROM console_sessions WHERE user_id = ${id}`;
   // A set-password link sent before someone became an owner or admin may have come from an admin: it ends.
-  if (r && (p.role === "owner" || p.role === "admin")) await sql`DELETE FROM console_password_links WHERE user_id = ${id}`;
+  if (r && privileged(p.role)) await sql`DELETE FROM console_password_links WHERE user_id = ${id}`;
+  // A password set through an admin's link (the admin may have used it): not carried into an owner or admin role,
+  // nor the factors added with it. An owner sends a new link.
+  if (r && before && privileged(p.role) && !privileged(before.role) && (await fromNonOwner(sql, tenantId, before.password_from))) {
+    await sql`
+      UPDATE console_users SET password_hash = NULL, password_changed_at = NULL, password_from = NULL, second_factor_due_at = NULL,
+        totp_secret_enc = NULL, totp_pending_enc = NULL, totp_confirmed_at = NULL, totp_last_step = NULL, updated_at = now()
+      WHERE id = ${id}`;
+    await sql`DELETE FROM console_passkeys WHERE user_id = ${id}`;
+    await sql`DELETE FROM console_recovery_codes WHERE user_id = ${id}`;
+    await sql`DELETE FROM console_pending_sign_ins WHERE user_id = ${id}`;
+    return getUser(sql, tenantId, id);
+  }
   return r ?? null;
+}
+
+/** Whether a password came through a link issued by a person who is not an enabled owner of the organization now. */
+async function fromNonOwner(sql: Tx, tenantId: string, from: string | null): Promise<boolean> {
+  if (!from?.startsWith("user:")) return false;
+  const [o] = await sql`SELECT 1 FROM console_users WHERE id = ${from.slice("user:".length)} AND tenant_id = ${tenantId} AND role = 'owner' AND NOT disabled`;
+  return !o;
 }
 
 export async function deleteUser(sql: Tx, tenantId: string, id: string): Promise<boolean> {

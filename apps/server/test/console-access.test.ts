@@ -129,6 +129,41 @@ describe.skipIf(!DB)("console-access (postgres)", () => {
     expect((await runs()).at(-1)).toMatchObject({ target_id: owner.id, changes: { command: "unlock", email: owner.email } });
   });
 
+  it("acts only on the named organization's account of a shared e-mail", async () => {
+    const other = await createTenant(t.sql, "Other org (shared)");
+    const here = await secured("owner", "both@acme.example");
+    const there = await secured("owner", "both@acme.example", other);
+    const factors = async () =>
+      Object.fromEntries((await t.sql<{ id: string; totp: string | null }[]>`SELECT id, totp_secret_enc AS totp FROM console_users WHERE id IN (${here.id}, ${there.id})`).map((r) => [r.id, r.totp]));
+    // Each way round: whichever organization sorts first, only the named one changes.
+    expect((await run(["reset-second-factor", "--tenant", t.tenantId, "--email", here.email], [here.email])).code).toBe(0);
+    expect(await factors()).toEqual({ [here.id]: null, [there.id]: "x" });
+    await t.sql`UPDATE console_users SET totp_secret_enc = 'x' WHERE id = ${here.id}`;
+    expect((await run(["reset-second-factor", "--tenant", other, "--email", there.email], [there.email])).code).toBe(0);
+    expect(await factors()).toEqual({ [here.id]: "x", [there.id]: null });
+  });
+
+  it("turns passwords back on, after the organization id is typed again, as a way back in", async () => {
+    const owner = await secured("owner");
+    await t.sql`UPDATE tenants SET local_passwords = false WHERE id = ${t.tenantId}`;
+    expect((await run(["passwords-on", "--tenant", t.tenantId], ["ten_other"])).code).toBe(1);
+    expect((await t.sql<{ on: boolean }[]>`SELECT local_passwords AS on FROM tenants WHERE id = ${t.tenantId}`)[0]!.on).toBe(false);
+    const r = await run(["passwords-on", "--tenant", t.tenantId], [t.tenantId]);
+    expect(r.code).toBe(0);
+    expect((await t.sql<{ on: boolean }[]>`SELECT local_passwords AS on FROM tenants WHERE id = ${t.tenantId}`)[0]!.on).toBe(true);
+    // Without --keep-passwords, old passwords are cleared: the owner then gets a link.
+    expect((await t.sql<{ hash: string | null }[]>`SELECT password_hash AS hash FROM console_users WHERE id = ${owner.id}`)[0]!.hash).toBeNull();
+    expect((await runs()).at(-1)).toMatchObject({ changes: { command: "passwords-on", keepPasswords: false, changed: true } });
+    expect((await run(["password-link", "--tenant", t.tenantId, "--email", owner.email], [owner.email])).code).toBe(0);
+  });
+
+  it("audits refused runs too", async () => {
+    const owner = await secured("owner");
+    await run(["unlock", "--tenant", t.tenantId, "--email", owner.email], ["typo@acme.example"]);
+    await run(["unlock", "--tenant", t.tenantId, "--email", "nobody@acme.example"], []);
+    expect((await runs()).slice(-2).map((r) => r.changes.refused)).toEqual(["not_confirmed", "unknown_person"]);
+  });
+
   it("explains its use and refuses unknown organizations and people", async () => {
     expect((await run([])).out[0]).toBe("Usage:");
     expect((await run(["drop-everything", "--tenant", t.tenantId])).code).toBe(1);

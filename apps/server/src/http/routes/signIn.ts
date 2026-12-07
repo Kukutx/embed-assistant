@@ -155,10 +155,12 @@ export function signInRoutes(app: Hono<AppEnv>, s: Services): void {
       const phc = await s.passwords.hash(body.password);
       const id = link.account.id;
       const step = await sql.begin(async (tx) => {
-        if (!(await useLink(tx, body.token, id))) throw linkInvalid();
-        // A first password (an invitation): owners and admins set up their second factor at once.
+        const issuedBy = await useLink(tx, body.token, id);
+        if (issuedBy === null) throw linkInvalid();
+        // A first password (an invitation): owners and admins set up their second factor at once. Who issued the link
+        // is kept: a password an admin's link set does not carry over to an owner or admin role (updateUser).
         const set = await tx`
-          UPDATE console_users SET password_hash = ${phc}, password_changed_at = now(), updated_at = now(),
+          UPDATE console_users SET password_hash = ${phc}, password_changed_at = now(), password_from = ${issuedBy}, updated_at = now(),
             second_factor_due_at = CASE WHEN password_hash IS NULL THEN NULL ELSE second_factor_due_at END
           WHERE id = ${id} AND NOT disabled RETURNING 1`;
         if (!set.length) throw linkInvalid();

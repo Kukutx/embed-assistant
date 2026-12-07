@@ -1794,6 +1794,8 @@
 "Only an Owner can send a set-password link to an Owner or Admin, or reset their second factor.": "Solo un proprietario può inviare un link per impostare la password a un proprietario o a un amministratore, o azzerarne il secondo fattore.",
 "Set up and enable single sign-on first: otherwise people could sign in only with admin keys.": "Configura e attiva prima il single sign-on: altrimenti si potrebbe accedere solo con le chiavi di amministrazione.",
 "An Owner must sign in with single sign-on first: otherwise no Owner could sign in.": "Prima un proprietario deve accedere con il single sign-on: altrimenti nessun proprietario potrebbe accedere.",
+"While passwords are off, at least one Owner must be able to sign in with single sign-on: turn passwords on first.": "Con le password disattivate, almeno un proprietario deve poter accedere con il single sign-on: attiva prima le password.",
+"Saved. Try it in a private window before you sign out: passwords are off, so single sign-on is the way in.": "Salvato. Provalo in una finestra privata prima di uscire: le password sono disattivate, quindi si accede con il single sign-on.",
 "Passwords": "Password",
 "Allow passwords in this organization": "Consenti le password in questa organizzazione",
 "People can also sign in with a password of the console's own; Owners and Admins add a second factor.": "Si può accedere anche con una password propria della console; proprietari e amministratori aggiungono un secondo fattore.",
