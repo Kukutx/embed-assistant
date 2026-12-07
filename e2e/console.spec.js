@@ -187,6 +187,8 @@ test("names the floor for answers without an AI model on its own in the version 
   ]);
   await floor.selectOption({ label: "Strict" });
   await page.locator("dialog[open]").getByRole("button", { name: "Save" }).click();
+  // After the save, the readiness check of the assistant's widget: the demo widget has blocking items open.
+  await page.getByRole("dialog", { name: /^Readiness of / }).getByRole("button", { name: "Close" }).first().click();
   await expect(page.locator("dialog[open]")).toHaveCount(0);
   try {
     await page.getByRole("button", { name: "History" }).first().click();
