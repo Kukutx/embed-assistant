@@ -26,6 +26,11 @@ export const present = (...kids) => kids.flat().filter((c) => c !== null && c !=
 /** A query parameter of the current view (`#/view?name=value`). */
 export const hashParam = (name) => new URLSearchParams(location.hash.split("?")[1] ?? "").get(name);
 export const fmtDate = (s) => (s ? new Date(s).toLocaleString(LANG) : "—");
+/** The browser's IANA time zone for the server's day counts (`tz`); UTC when it has none or gives an offset. */
+export const viewerZone = () => {
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return zone && /^[A-Za-z]/.test(zone) ? zone : "UTC";
+};
 export const getKey = () => sessionStorage.getItem(KEY);
 
 /** The server's markers for masked personal data, by type, in the console's language. */
@@ -185,6 +190,7 @@ const CONFLICTS = () => ({
   user_exists: tx("A person with this e-mail address is already in the team."),
   name_taken: tx("This name is already in use: choose another one."),
   already_handled: tx("Someone else has already handled this. Reload the page to see the current state."),
+  not_open: tx("This item is not open any more: it changed meanwhile. Close this window to see the list as it is now."),
 });
 /** Actions only an Owner may take (403 `owner_only`, by `details.action`); without one, the admin keys of 1.0.42. */
 const OWNER_ONLY = () => ({

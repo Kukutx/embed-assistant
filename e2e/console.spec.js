@@ -92,8 +92,12 @@ test("writes the handoff message in other languages, each language once, and kee
     await page.getByRole("button", { name: "Edit" }).first().click();
     return page.locator("dialog[open]").getByRole("group", { name: "Message in other languages" });
   };
-  const save = async () => {
+  // After the save, the readiness check of the assistant's widgets: shown once when something blocking is open.
+  const save = async ({ readiness = false } = {}) => {
+    const checked = page.waitForResponse((r) => r.url().includes("/v1/admin/readiness?assistantId="));
     await page.locator("dialog[open]").getByRole("button", { name: "Save" }).click();
+    await checked;
+    if (readiness) await page.getByRole("dialog", { name: /^Readiness of / }).getByRole("button", { name: "Close" }).first().click();
     await expect(page.locator("dialog[open]")).toHaveCount(0);
   };
   await signIn(page);
@@ -138,9 +142,8 @@ test("writes the handoff message in other languages, each language once, and kee
   for (let i = 0; i < 6; i++) await add.click();
   await expect(group.getByRole("combobox", { name: "Language" })).toHaveCount(8);
   await expect(add).toBeDisabled();
-  await save();
   // The demo widget is not ready yet: its readiness check shows once after the first save.
-  await page.getByRole("dialog", { name: /^Readiness of / }).getByRole("button", { name: "Close" }).first().click();
+  await save({ readiness: true });
   expect(await saved()).toEqual({ zh, en });
   // The version history shows them, by language.
   await page.getByRole("button", { name: "History" }).first().click();
@@ -522,4 +525,81 @@ test("states how a model's answers are marked, and offers to run the quality tes
 
   await page.request.delete(`/v1/admin/assistants/${a.id}`, { headers: auth });
   await page.request.delete(`/v1/admin/model-connections/${conn.id}`, { headers: auth });
+});
+
+test("shows the readiness again after a save when an item is open for another reason", async ({ page }) => {
+  const auth = { authorization: `Bearer ${seed().adminKey}` };
+  const a = await (await page.request.post("/v1/admin/assistants", { headers: auth, data: { name: "Reason e2e", followUps: false, queryRewrite: false } })).json();
+  const widgetId = (await (await page.request.post("/v1/admin/widgets", { headers: auth, data: { assistantId: a.id, name: "Reason e2e" } })).json()).widget.id;
+  await signIn(page);
+  await openPage(page, "widgets");
+  const row = page.locator("main tr", { hasText: "Reason e2e" });
+  const save = async (origins) => {
+    await row.getByRole("button", { name: "Edit" }).click();
+    if (origins !== undefined) await page.locator('dialog[open] [name="allowedOrigins"]').fill(origins);
+    const checked = page.waitForResponse((r) => r.url().includes(`/v1/admin/widgets/${widgetId}/readiness`));
+    await page.locator("dialog[open]").getByRole("button", { name: "Save" }).click();
+    await checked;
+  };
+  // No website: shown once.
+  await save();
+  const shown = page.locator("dialog[open]", { hasText: "Readiness of Reason e2e" });
+  await expect(shown.locator('[data-check="allowed_websites"]')).toContainText("To do");
+  await shown.getByRole("button", { name: "Close" }).first().click();
+  await save();
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
+  // Any website: the same item, open for another reason, is shown again.
+  await save("*");
+  await expect(shown.locator('[data-check="allowed_websites"]')).toContainText("List the addresses of your sites instead of *.");
+  await shown.getByRole("button", { name: "Close" }).first().click();
+  await page.request.delete(`/v1/admin/assistants/${a.id}`, { headers: auth });
+});
+
+test("offers the quality tests again when another model answers first: turned off, reordered, back to the usual order, disconnected", async ({ page }) => {
+  const auth = { authorization: `Bearer ${seed().adminKey}` };
+  // An alias of its own, so the other tests' assistants keep their models.
+  const connect = async (name, model) =>
+    (await page.request.post("/v1/admin/model-connections", { headers: auth, data: { name, provider: "openai-compatible", baseUrl: "https://models.example.com/v1", model, aliases: ["offer"] } })).json();
+  const first = await connect("Offer first", "offer-first");
+  const second = await connect("Offer second", "offer-second");
+  const a = await (await page.request.post("/v1/admin/assistants", { headers: auth, data: { name: "Offer e2e", modelAlias: "offer", followUps: false, queryRewrite: false } })).json();
+  const suite = await (await page.request.post("/v1/admin/evals", { headers: auth, data: { name: "Offer questions", assistantId: a.id } })).json();
+  expect((await page.request.post(`/v1/admin/evals/${suite.id}/cases`, { headers: auth, data: { cases: [{ question: "When is the office open?" }] } })).status()).toBe(201);
+  await signIn(page);
+  await openPage(page, "models");
+  const offer = page.locator("dialog[open]", { hasText: "Run the quality tests again?" });
+  const offered = async () => {
+    await expect(offer).toContainText("Offer questions · Offer e2e");
+    await offer.getByRole("button", { name: "Close" }).click();
+    await expect(offer).toHaveCount(0);
+  };
+  const edit = async (name, change) => {
+    await page.locator("main tr", { hasText: name }).getByRole("button", { name: "Edit" }).click();
+    await change(page.locator("dialog[open]"));
+    await page.locator("dialog[open]").getByRole("button", { name: "Save" }).click();
+  };
+  const useIt = (on) => (form) => form.getByLabel("Use this model (when off, the next model in the list answers)").setChecked(on);
+
+  // The first one turned off, then on again.
+  await edit("Offer first", useIt(false));
+  await offered();
+  await edit("Offer first", useIt(true));
+  await offered();
+  // A failover after the first: nothing to offer.
+  await edit("Offer second", (form) => form.locator('input[name="model"]').fill("offer-second-2"));
+  await expect(page.locator("main tr", { hasText: "Offer second" })).toContainText("offer-second-2");
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
+  // Moved up in the alias's order, then back to the usual order.
+  await page.getByRole("button", { name: "Move offer-second-2 up" }).click();
+  await offered();
+  await page.getByRole("button", { name: "Back to the usual order" }).click();
+  await offered();
+  // Disconnected.
+  await page.locator("main tr", { hasText: "Offer first" }).getByRole("button", { name: "Disconnect" }).click();
+  await page.locator("dialog[open]").getByRole("button", { name: "Disconnect" }).click();
+  await offered();
+  // Nothing ran on its own.
+  expect((await (await page.request.get(`/v1/admin/evals/${suite.id}/runs`, { headers: auth })).json()).items).toEqual([]);
+  await page.request.delete(`/v1/admin/assistants/${a.id}`, { headers: auth });
+  for (const c of [first, second]) await page.request.delete(`/v1/admin/model-connections/${c.id}`, { headers: auth });
 });

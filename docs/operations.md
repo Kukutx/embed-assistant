@@ -437,7 +437,7 @@ the platform API behind your internal network if you can (it lives under
 The product has no publish step: a widget answers as soon as a site has its code. The readiness check
 says, for each widget, what is ready and what is still missing, with the fix and a link to the console
 page where it is fixed. The console shows it under **Widgets → Embed**, after a widget or an assistant is
-saved (when something blocking is open; once for the same open items), at the end of **Quick setup**, and in **Overview → Needs
+saved (when something blocking is open; once for the same open items and reasons), at the end of **Quick setup**, and in **Overview → Needs
 attention**. Over the API: `GET /v1/admin/widgets/{id}/readiness` and `GET /v1/admin/readiness`
 ([api.md](api.md#admin-api)). It is advice: nothing stops a widget that is not ready.
 
@@ -451,38 +451,48 @@ services and education).
 | `allowed_websites` | blocking | no site listed (`none`), or `*` (`any_site`) | Widgets → Allowed websites |
 | `model` | blocking, can be confirmed | no language model answers the assistant's alias, so it answers with quotes only (`quotes_only`); confirm it when quotes only is intended | AI models |
 | `privacy_notice` | blocking | the widget links no privacy notice (`missing`) | Widgets → Privacy notice |
-| `ai_disclosure` | blocking, can be confirmed | the assistant's own notice does not say that answers come from AI or an automated assistant (`custom_text`); empty uses the widget's built-in notice, which does | Assistants → Disclaimer |
+| `ai_disclosure` | blocking, can be confirmed | the assistant's own notice does not name AI (`custom_text`): it is searched for the terms of the widget's languages (such as "artificial intelligence", "intelligenza artificiale", "chatbot", "人工智能"; `AI_TERMS` in `apps/server/src/readiness/aiNotice.ts`) and the short forms AI, IA, KI written in capitals as a word of their own. A notice that says it in other words is confirmed by a person. Empty uses the widget's built-in notice, which says it | Assistants → Disclaimer |
 | `sources` | blocking | an assistant that answers only from knowledge has none (`none`), a source failed (`failed`) or never synced (`not_synced`) | Knowledge |
 | `retention` | blocking | conversations are kept forever (`forever`) | Settings (owners) or `DEFAULT_RETENTION_DAYS` |
-| `safeguards` | blocking | a safeguard the assistant's template turns on is off (`off`: moderation, prompt-injection checks, masking of personal data) | Assistants |
+| `safeguards` | blocking, can be confirmed | a safeguard the assistant's template turns on is off (`off`: moderation, prompt-injection checks, masking of personal data); confirm a deliberate difference, with a note on why | Assistants |
 | `handoff` | blocking | handoff is on and nobody receives the requests: no contact page, nobody who answers in the Inbox, no webhook for `handoff.requested` (`nobody`) | Assistants → Human handoff, Team, Webhooks |
 | `model_expiry` | advice; blocking once a date has passed | a model connection that may answer the assistant is near its *Available until* date (`expiring`) or past it (`expired`) | AI models |
 | `output_marking` | advice | a model that may write the assistant's answers (failovers included) marks nothing (`none`), or nobody stated how (`not_stated`); `params.models` lists them, `connected: false` for the server's own. Only while a language model answers and answers may be longer than 200 tokens (the threshold of the AI Act's Code of Practice; they may be up to 4096) | AI models → How answers are marked; the server's own: `outputMarking` in `models.json` or `*_OUTPUT_MARKING` |
-| `quality_tests` | advice | no quality test with questions (`no_suite`), never run (`never_run`), running (`running`), last run not finished (`run_failed`), fewer than `READINESS_EVAL_PASS_PERCENT` of the questions passed (`below`), the assistant had another model alias at the last run (`alias_changed`), or what answers through the connection tried first changed after it (`model_changed`) | Quality tests |
-| `privacy_review` | blocking, manual | until a person confirms that the data-protection officer has reviewed the privacy notice and the processing of this chat | Confirm in the readiness list |
-| `minors_safeguards` (tag `minors`) | advice, manual | until a person confirms that the safeguards are on and that the AI model's terms allow these users | Confirm in the readiness list |
+| `quality_tests` | advice | no quality test with questions (`no_suite`), never run (`never_run`), running (`running`), last run not finished (`run_failed`), fewer than `READINESS_EVAL_PASS_PERCENT` of the questions passed (`below`), the assistant had another model alias at the last run (`alias_changed`), the last run did not record which model answered first (`model_not_recorded`: runs before 1.0.43), or another model answers first now (`model_changed`: another connection or order, the first one turned off or removed, or calling another provider, address or model; failovers after it do not count) | Quality tests |
+| `privacy_review` | blocking, manual | until a person confirms that the data-protection officer has reviewed the privacy notice and the processing of this chat; open again when the privacy notice's address, the assistant (any saved change of its settings) or the retention period changes | Confirm in the readiness list |
+| `minors_safeguards` (tag `minors`) | advice, manual | until a person confirms that the safeguards are on and that the AI model's terms allow these users; open again when the safeguards or the models that may write the answers change | Confirm in the readiness list |
 
-Manual items are never decided by the server. A person with `config:write` confirms them, with an
-optional note (who decided, on which document); the confirmation records who and when, is in the audit
-log (`readiness.confirm`, `readiness.withdraw`) and can be withdrawn. Deleting a widget, or its
-assistant, deletes its confirmations.
+Manual items are never decided by the server. A person with `config:write` confirms them, and the open items
+that can be confirmed, with an optional note (who decided, on which document); the confirmation records who
+and when, is in the audit log (`readiness.confirm`, `readiness.withdraw`) and can be withdrawn. Deleting a
+widget, or its assistant, deletes its confirmations.
+
+A confirmation holds for what the item judged when it was given (its `covers` in `checks.ts`, kept as a
+fingerprint): the notice's text, the assistant and alias for quotes only, the safeguard settings and the
+template's, and for the manual items what the table says. When that changes, the item is open again and shows
+the earlier confirmation as outdated (`confirmation.outdated: true`), to be confirmed again. Only an open item
+can be confirmed: otherwise the API answers `409` with `reason: "not_open"`. Confirmations given before 1.0.43
+have no fingerprint and are open again once.
 
 A new check is one entry in `apps/server/src/readiness/checks.ts` (id, severity, optional tags, fix page,
 rule or manual), its words in `static/admin/lib/readiness.js` and a row here.
 
 ### Model end dates in the status report
 
-Hosted models are retired and keys expire. A status report that reads the database (as the delivery
-package's status script does) can list the connections near their date with:
+Hosted models are retired and keys expire. `deploy/single-server/status.sh` lists the connections near their
+date (section *model end dates*). Days count from today in the time zone of whoever reads them: the console
+uses the viewer's (the browser's), like the overview; `status.sh` the server's local date. Another status
+report that reads the database can use:
 
 ```sql
-SELECT t.name AS tenant, m.name, m.model, m.available_until
+SET TIME ZONE 'Europe/Rome';  -- the zone whose today counts; without it, the database's
+SELECT t.name AS tenant, m.name, m.model, m.available_until, m.available_until - current_date AS days_left
 FROM model_connections m JOIN tenants t ON t.id = m.tenant_id
 WHERE m.enabled AND m.available_until IS NOT NULL AND m.available_until <= current_date + 60
 ORDER BY m.available_until;
 ```
 
-(60 is `MODEL_EXPIRY_WARNING_DAYS`.) It holds no personal data and no secret.
+(60 is `MODEL_EXPIRY_WARNING_DAYS`; a negative `days_left` has passed.) It holds no personal data and no secret.
 
 ## Monitoring
 

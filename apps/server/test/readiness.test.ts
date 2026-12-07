@@ -14,11 +14,10 @@ import { createTenant, insertAdminKey } from "../src/db/store.js";
 import { createApp } from "../src/http/app.js";
 import type { Services } from "../src/http/env.js";
 import { createLogger } from "../src/lib/log.js";
-import { modelChanged } from "../src/models/connections.js";
 import { availabilityOf, dayOf, daysUntil } from "../src/models/expiry.js";
 import { AnthropicChat } from "../src/models/anthropic.js";
 import { defaultModelsFile, ModelRegistry } from "../src/models/registry.js";
-import { applies, CHECKS, evaluate, MARKING_FROM_TOKENS, type CheckDef, type ReadinessContext } from "../src/readiness/checks.js";
+import { applies, checkById, CHECKS, evaluate, fingerprint, MARKING_FROM_TOKENS, type CheckDef, type ReadinessContext } from "../src/readiness/checks.js";
 import { confirmProblem } from "../src/readiness/readiness.js";
 import { createServices } from "../src/services.js";
 import { listTemplates, MINORS_TAG, minorsLine, TEMPLATES, templateFor } from "../src/templates/assistants.js";
@@ -32,6 +31,7 @@ function ready(over: Partial<ReadinessContext> = {}): ReadinessContext {
     widget: { id: "wgt_1", allowedOrigins: [ORIGIN], privacyUrl: "https://www.comune.example/privacy" },
     assistant: {
       id: "ast_1",
+      version: 1,
       modelAlias: "standard",
       disclaimer: null,
       sourceIds: ["src_1"],
@@ -46,10 +46,11 @@ function ready(over: Partial<ReadinessContext> = {}): ReadinessContext {
     retentionDays: 90,
     sources: [{ id: "src_1", name: "Sito", status: "succeeded", lastIngestedAt: new Date() }],
     languageModel: true,
-    writers: [{ id: "mdl_1", name: "Main", connected: true, marking: "upstream" }],
-    connections: [{ id: "mdl_1", name: "Main", model: "m", enabled: true, availableUntil: null, availability: "ok", daysLeft: null, modelChangedAt: null }],
+    writers: [{ id: "mdl_1", name: "Main", connected: true, marking: "upstream", key: "k-main" }],
+    firstModel: { key: "k-main", name: "Main" },
+    connections: [{ id: "mdl_1", name: "Main", model: "m", enabled: true, availableUntil: null, availability: "ok", daysLeft: null }],
     answerMaxTokens: 4096,
-    suites: [{ id: "evs_1", name: "Orari", caseCount: 3, lastRun: { status: "completed", total: 10, passed: 9, createdAt: new Date(), modelAlias: "standard" } }],
+    suites: [{ id: "evs_1", name: "Orari", caseCount: 3, lastRun: { status: "completed", total: 10, passed: 9, createdAt: new Date(), modelAlias: "standard", firstModel: { key: "k-main", name: "Main" } } }],
     operators: 1,
     handoffWebhooks: 0,
     evalPassPercent: 80,
@@ -90,9 +91,9 @@ describe("readiness checks", () => {
     const ctx = ready({ languageModel: false });
     const open = item(ctx, "model")!;
     expect([open.state, open.reason, open.confirmable, open.params]).toEqual(["todo", "quotes_only", true, { alias: "standard" }]);
-    const confirmation = { by: "Anna", at: "2026-12-04T10:00:00.000Z", note: "no GPU yet", scope: "widget" as const };
+    const confirmation = { by: "Anna", at: "2026-12-04T10:00:00.000Z", note: "no GPU yet", scope: "widget" as const, fingerprint: fingerprint(checkById("model")!, ctx, "quotes_only") };
     const done = item(ctx, "model", new Map([["model", confirmation]]))!;
-    expect([done.state, done.confirmable, done.confirmation]).toEqual(["confirmed", true, confirmation]);
+    expect([done.state, done.confirmable, done.confirmation]).toEqual(["confirmed", true, { by: "Anna", at: confirmation.at, note: "no GPU yet", scope: "widget", outdated: false }]);
     // A confirmation of a computed, not confirmable check is ignored.
     expect(item(ready({ retentionDays: null }), "retention", new Map([["retention", confirmation]]))!.state).toBe("todo");
   });
@@ -106,8 +107,9 @@ describe("readiness checks", () => {
   it("AI notice: built-in, one that says AI in several languages, or one to confirm", () => {
     const withText = (disclaimer: string | null) => ready({ assistant: { ...ready().assistant, disclaimer } });
     expect(state(withText(null), "ai_disclosure")).toBe("ok:builtin");
-    for (const t of ["AI answers can be wrong.", "Risposte generate dall'intelligenza artificiale", "Stai parlando con un assistente automatico", "AI 的回答可能有误", "Antworten der KI prüfen"]) expect(state(withText(t), "ai_disclosure")).toBe("ok:says_ai");
-    for (const t of ["Check important information.", "Paid support via email"]) expect(state(withText(t), "ai_disclosure")).toBe("todo:custom_text");
+    for (const t of ["AI answers can be wrong.", "Risposte generate dall'intelligenza artificiale", "AI 的回答可能有误", "Antworten der KI prüfen"]) expect(state(withText(t), "ai_disclosure")).toBe("ok:says_ai");
+    // An automatic process is not an AI: a person reads and confirms such a notice.
+    for (const t of ["Check important information.", "Paid support via email", "Stai parlando con un assistente automatico"]) expect(state(withText(t), "ai_disclosure")).toBe("todo:custom_text");
   });
 
   it("sources: none, failed, never synced, not needed", () => {
@@ -170,9 +172,10 @@ describe("readiness checks", () => {
     expect(state(ready({ answerMaxTokens: MARKING_FROM_TOKENS + 1, writers: [{ ...main, marking: null }] }), "output_marking")).toBe("todo:not_stated");
   });
 
-  it("quality tests: missing, never run, running, failed, below the share, model changed after the run", () => {
+  it("quality tests: missing, never run, running, failed, below the share, another model or alias than at the run", () => {
     const suite = (lastRun: ReadinessContext["suites"][number]["lastRun"], caseCount = 3) => ready({ suites: [{ id: "evs_1", name: "Orari", caseCount, lastRun }] });
-    const run = (status: string, passed: number, total = 10, createdAt = new Date(), modelAlias: string | null = "standard") => ({ status, passed, total, createdAt, modelAlias });
+    const main = { key: "k-main", name: "Main" };
+    const run = (status: string, passed: number, total = 10, createdAt = new Date(), modelAlias: string | null = "standard", firstModel: { key: string; name: string | null } | null = main) => ({ status, passed, total, createdAt, modelAlias, firstModel });
     expect(state(ready({ suites: [] }), "quality_tests")).toBe("todo:no_suite");
     expect(state(suite(null, 0), "quality_tests")).toBe("todo:no_suite");
     expect(state(suite(null), "quality_tests")).toBe("todo:never_run");
@@ -184,25 +187,19 @@ describe("readiness checks", () => {
     // The pass mark is inclusive: 80 of 100 passes, 79 does not.
     expect(state(suite(run("completed", 80, 100)), "quality_tests")).toBe("ok:");
     expect(state(suite(run("completed", 79, 100)), "quality_tests")).toBe("todo:below");
-    const before = new Date(Date.now() - 60_000);
-    const changed = ready({ suites: [{ id: "evs_1", name: "Orari", caseCount: 3, lastRun: run("completed", 10, 10, before) }], connections: [{ ...ready().connections[0]!, modelChangedAt: new Date() }] });
+    // Another model answers first than at the run: the results say nothing about it.
+    const changed = ready({ firstModel: { key: "k-other", name: "Riserva" } });
     expect(state(changed, "quality_tests")).toBe("todo:model_changed");
     expect(item(changed, "quality_tests")!.fix).toEqual({ page: "evals", id: "evs_1" });
-    expect(item(changed, "quality_tests")!.params).toEqual({ suite: "Orari", model: "Main" });
-    // A change before the run, or of a failover that does not answer first, leaves the results valid.
-    expect(state(ready({ suites: [{ id: "evs_1", name: "Orari", caseCount: 3, lastRun: run("completed", 10, 10) }], connections: [{ ...ready().connections[0]!, modelChangedAt: before }] }), "quality_tests")).toBe("ok:");
-    const failover = ready({
-      suites: [{ id: "evs_1", name: "Orari", caseCount: 3, lastRun: run("completed", 10, 10, before) }],
-      writers: [{ id: "anthropic", name: "claude", connected: false, marking: "upstream" }, ready().writers[0]!],
-      connections: [{ ...ready().connections[0]!, modelChangedAt: new Date() }],
-    });
+    expect(item(changed, "quality_tests")!.params).toEqual({ suite: "Orari", model: "Riserva", from: "Main" });
+    // Quotes only now (null name), or nothing at all.
+    expect(item(ready({ firstModel: { key: "k-quotes", name: null } }), "quality_tests")!.params).toEqual({ suite: "Orari", model: null, from: "Main" });
+    expect(state(ready({ firstModel: null }), "quality_tests")).toBe("todo:model_changed");
+    // A failover after it may change: the model tried first is the same.
+    const failover = ready({ writers: [ready().writers[0]!, { id: "mdl_2", name: "Riserva", connected: true, marking: "upstream", key: "k-2" }] });
     expect(state(failover, "quality_tests")).toBe("ok:");
-    const second = ready({
-      suites: [{ id: "evs_1", name: "Orari", caseCount: 3, lastRun: run("completed", 10, 10, before) }],
-      writers: [ready().writers[0]!, { id: "mdl_2", name: "Riserva", connected: true, marking: "upstream" }],
-      connections: [ready().connections[0]!, { ...ready().connections[0]!, id: "mdl_2", name: "Riserva", modelChangedAt: new Date() }],
-    });
-    expect(state(second, "quality_tests")).toBe("ok:");
+    // A run before 1.0.43 did not record it: run it again once.
+    expect(state(suite(run("completed", 10, 10, new Date(), "standard", null)), "quality_tests")).toBe("todo:model_not_recorded");
     // The assistant answers with another alias than at the run; unknown at the run (version gone) counts as unchanged.
     const alias = item(suite(run("completed", 10, 10, new Date(), "fast")), "quality_tests")!;
     expect([alias.state, alias.reason, alias.params]).toEqual(["todo", "alias_changed", { suite: "Orari", from: "fast", to: "standard" }]);
@@ -213,8 +210,8 @@ describe("readiness checks", () => {
     const minors = ready({ tags: new Set([MINORS_TAG]) });
     const m = item(minors, "minors_safeguards")!;
     expect([m.state, m.manual, m.severity, m.tags]).toEqual(["todo", true, "advice", ["minors"]]);
-    const c = { by: "DPO office", at: "2026-12-04T10:00:00.000Z", note: "opinion 12/2026", scope: "widget" as const };
-    expect(item(minors, "privacy_review", new Map([["privacy_review", c]]))).toMatchObject({ state: "confirmed", confirmation: c });
+    const c = { by: "DPO office", at: "2026-12-04T10:00:00.000Z", note: "opinion 12/2026", scope: "widget" as const, fingerprint: fingerprint(checkById("privacy_review")!, minors, null) };
+    expect(item(minors, "privacy_review", new Map([["privacy_review", c]]))).toMatchObject({ state: "confirmed", confirmation: { by: "DPO office", note: "opinion 12/2026", outdated: false } });
     expect(confirmProblem("privacy_review")).toBeNull();
     expect(confirmProblem("model")).toBeNull();
     expect(confirmProblem("retention")).toBe("not_confirmable");
@@ -272,7 +269,7 @@ describe("model end dates", () => {
       aliases: { standard: ["claude", "nokey", "local", "extractive"] },
     });
     // In the order tried; one without its key never answers; the quotes-only mode writes nothing.
-    expect(registry.writers("standard")).toEqual([
+    expect(registry.writers("standard").map(({ key: _k, ...w }) => w)).toEqual([
       { id: "claude", model: "claude-x", connected: false, outputMarking: "upstream" },
       { id: "local", model: "llama", connected: false, outputMarking: null },
     ]);
@@ -280,7 +277,7 @@ describe("model end dates", () => {
     expect(registry.writers("other").map((w) => w.id)).toEqual(["claude", "local"]);
     // A console connection comes first, for its tenant only; its marking is the connection's (read from the database).
     registry.setTenantDeployments("ten_1", [{ model: new AnthropicChat({ id: "mdl_1", model: "claude-z", apiKey: "k" }), aliases: ["standard"] }]);
-    expect(registry.forTenant("ten_1").writers("standard")).toEqual([
+    expect(registry.forTenant("ten_1").writers("standard").map(({ key: _k, ...w }) => w)).toEqual([
       { id: "mdl_1", model: "claude-z", connected: true, outputMarking: null },
       { id: "claude", model: "claude-x", connected: false, outputMarking: "upstream" },
       { id: "local", model: "llama", connected: false, outputMarking: null },
@@ -288,22 +285,6 @@ describe("model end dates", () => {
     expect(registry.forTenant("ten_2").writers("standard").map((w) => w.id)).toEqual(["claude", "local"]);
   });
 
-  it("knows when a change concerns what the connection calls", () => {
-    const cur = { provider: "openai-compatible" as const, base_url: "https://a.example/v1", model: "m1", enabled: true, aliases: ["standard", "fast"] };
-    expect(modelChanged(cur, { name: "renamed", availableUntil: "2027-01-01" })).toBe(false);
-    expect(modelChanged(cur, { model: "m1", baseUrl: "https://a.example/v1", provider: "openai-compatible" })).toBe(false);
-    expect(modelChanged(cur, { model: "m2" })).toBe(true);
-    expect(modelChanged(cur, { baseUrl: "https://b.example/v1" })).toBe(true);
-    expect(modelChanged(cur, { provider: "anthropic" })).toBe(true);
-    expect(modelChanged(cur, { apiKey: "k" })).toBe(false);
-    // Where it answers: turned on again, or other aliases (the same ones in another order are no change).
-    expect(modelChanged({ ...cur, enabled: false }, { enabled: true })).toBe(true);
-    expect(modelChanged(cur, { enabled: true })).toBe(false);
-    expect(modelChanged(cur, { enabled: false })).toBe(false);
-    expect(modelChanged(cur, { aliases: ["fast", "standard"] })).toBe(false);
-    expect(modelChanged(cur, { aliases: ["standard"] })).toBe(true);
-    expect(modelChanged(cur, { aliases: ["standard", "fast", "private"] })).toBe(true);
-  });
 });
 
 describe("templates for sites minors use", () => {
@@ -403,7 +384,8 @@ describe.skipIf(!DB)("readiness API (postgres)", () => {
     const cases = await admin("POST", `/evals/${suite.id}/cases`, { cases: [{ question: "Come rinnovo la carta?" }] }, 201);
     const caseId = (cases.items ?? cases)[0].id;
     const runAt = new Date(Date.now() - 60_000);
-    await sql`INSERT INTO eval_runs (id, tenant_id, suite_id, assistant_id, assistant_version, status, total, created_at) VALUES ('evr_t1', ${tenantId}, ${suite.id}, ${a.id}, 1, 'completed', 1, ${runAt})`;
+    const firstNow = () => sql.json(s.models.forTenant(tenantId).firstModel("standard") as never);
+    await sql`INSERT INTO eval_runs (id, tenant_id, suite_id, assistant_id, assistant_version, status, total, created_at, first_model) VALUES ('evr_t1', ${tenantId}, ${suite.id}, ${a.id}, 1, 'completed', 1, ${runAt}, ${firstNow()})`;
     await sql`INSERT INTO eval_results (run_id, case_id, question, answer, outcome, passed, score) VALUES ('evr_t1', ${caseId}, 'q', 'a', 'answer', true, 1)`;
     r = await admin("GET", `/widgets/${w.id}/readiness`);
     for (const id of ["allowed_websites", "privacy_notice", "sources", "retention", "safeguards", "handoff", "quality_tests"]) expect(itemOf(r, id)!.state, id).toBe("ok");
@@ -449,7 +431,7 @@ describe.skipIf(!DB)("readiness API (postgres)", () => {
     expect((await sql`SELECT 1 FROM readiness_confirmations WHERE widget_id = ${w.id}`).length).toBe(0);
   });
 
-  it("dates model connections, warns in the overview and the readiness check, and dates a change of model", async () => {
+  it("dates model connections, warns in the overview and the readiness check, and sees another model answering first", async () => {
     const a = await admin("POST", "/assistants", { name: "Supporto", modelAlias: "standard" }, 201);
     const w = (await admin("POST", "/widgets", { assistantId: a.id, name: "Supporto", allowedOrigins: [ORIGIN] }, 201)).widget;
     const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
@@ -471,23 +453,23 @@ describe.skipIf(!DB)("readiness API (postgres)", () => {
     expect(itemOf(r, "output_marking")).toMatchObject({ state: "todo", reason: "not_stated", severity: "advice" });
     expect(itemOf(r, "model")!.state).toBe("ok");
 
-    // Renaming it, dating it or a new key is no change of model; another model is.
-    const before = (await sql<{ model_changed_at: Date }[]>`SELECT model_changed_at FROM model_connections WHERE id = ${far.id}`)[0]!.model_changed_at;
-    await admin("PATCH", `/model-connections/${far.id}`, { name: "Lontano 2", availableUntil: null, model: "m1", apiKey: "sk-test-new-key-0123456789" });
-    expect((await sql<{ model_changed_at: Date }[]>`SELECT model_changed_at FROM model_connections WHERE id = ${far.id}`)[0]!.model_changed_at).toEqual(before);
-    await admin("PATCH", `/model-connections/${far.id}`, { model: "m3", outputMarking: "none" });
-    expect((await sql<{ model_changed_at: Date }[]>`SELECT model_changed_at FROM model_connections WHERE id = ${far.id}`)[0]!.model_changed_at.getTime()).toBeGreaterThan(before.getTime());
-    r = await admin("GET", `/widgets/${w.id}/readiness`);
-    expect(itemOf(r, "output_marking")!.reason).toBe("none");
-    expect((await admin("GET", "/model-connections")).find((m: { id: string }) => m.id === far.id).modelChangedAt).toBeTruthy();
-    // A run from before the change is out of date: the check names the model; nothing runs on its own.
+    // A run with the model that answers first now holds; renaming it, dating it or a new key changes nothing.
     const suite = await admin("POST", "/evals", { name: "Supporto", assistantId: a.id }, 201);
     const cases = await admin("POST", `/evals/${suite.id}/cases`, { cases: [{ question: "Come accedo?" }] }, 201);
-    await sql`INSERT INTO eval_runs (id, tenant_id, suite_id, assistant_id, assistant_version, status, total, created_at) VALUES ('evr_t2', ${tenantId}, ${suite.id}, ${a.id}, 1, 'completed', 1, ${new Date(Date.now() - 3_600_000)})`;
+    const first = s.models.forTenant(tenantId).firstModel("standard")!;
+    expect(first).toMatchObject({ id: far.id, model: "m1" });
+    await sql`INSERT INTO eval_runs (id, tenant_id, suite_id, assistant_id, assistant_version, status, total, created_at, first_model) VALUES ('evr_t2', ${tenantId}, ${suite.id}, ${a.id}, 1, 'completed', 1, ${new Date(Date.now() - 3_600_000)}, ${sql.json(first as never)})`;
     await sql`INSERT INTO eval_results (run_id, case_id, question, answer, outcome, passed, score) VALUES ('evr_t2', ${(cases.items ?? cases)[0].id}, 'q', 'a', 'answer', true, 1)`;
+    expect(itemOf(await admin("GET", `/widgets/${w.id}/readiness`), "quality_tests")!.state).toBe("ok");
+    await admin("PATCH", `/model-connections/${far.id}`, { name: "Lontano 2", availableUntil: null, model: "m1", apiKey: "sk-test-new-key-0123456789" });
+    await s.connections.refresh();
+    expect(itemOf(await admin("GET", `/widgets/${w.id}/readiness`), "quality_tests")!.state).toBe("ok");
+    // Another model on the same connection: the run is out of date; the check names the model; nothing runs on its own.
+    await admin("PATCH", `/model-connections/${far.id}`, { model: "m3", outputMarking: "none" });
     await s.connections.refresh();
     r = await admin("GET", `/widgets/${w.id}/readiness`);
-    expect(itemOf(r, "quality_tests")).toMatchObject({ state: "todo", reason: "model_changed", params: { suite: "Supporto", model: "Lontano 2" } });
+    expect(itemOf(r, "output_marking")!.reason).toBe("none");
+    expect(itemOf(r, "quality_tests")).toMatchObject({ state: "todo", reason: "model_changed", params: { suite: "Supporto", model: "Lontano 2", from: "Lontano 2" } });
     expect((await sql`SELECT 1 FROM eval_runs WHERE suite_id = ${suite.id}`).length).toBe(1);
 
     // The values offered, from the one list; others are refused.

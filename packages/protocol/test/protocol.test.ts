@@ -11,7 +11,10 @@ import {
   isTimeZone,
   ModelConnectionInput,
   ModelConnectionPatch,
+  ModelConnectionListQuery,
   PublicWidgetConfig,
+  ReadinessConfirmInput,
+  ReadinessQuery,
   RunEvent,
   WidgetInput,
   WidgetPatch,
@@ -207,6 +210,15 @@ describe("protocol", () => {
     expect(CapacityAlert.parse(alert).code).toBe("budget_used_up");
     expect(CapacityAlert.safeParse({ ...alert, code: "something_else" }).success).toBe(false);
     expect(CapacityAlert.safeParse({ ...alert, params: { list: [1] } }).success).toBe(false);
+  });
+
+  it("takes a readiness confirmation with a note of at most 500 characters, and a viewer's time zone", () => {
+    expect(ReadinessConfirmInput.parse({ check: "privacy_review" })).toEqual({ check: "privacy_review", note: null });
+    expect(ReadinessConfirmInput.parse({ check: "privacy_review", note: ` ${"x".repeat(500)} ` }).note).toHaveLength(500);
+    expect(ReadinessConfirmInput.safeParse({ check: "privacy_review", note: "x".repeat(501) }).success).toBe(false);
+    expect(ReadinessConfirmInput.safeParse({ check: "Privacy Review" }).success).toBe(false);
+    expect(ReadinessQuery.parse({ tz: "Europe/Rome" })).toEqual({ tz: "Europe/Rome" });
+    expect(ModelConnectionListQuery.safeParse({ tz: "x".repeat(65) }).success).toBe(false);
   });
 });
 

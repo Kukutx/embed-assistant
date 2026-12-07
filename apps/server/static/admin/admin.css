@@ -426,6 +426,8 @@ label.choice > span{display:flex;flex-direction:column;gap:2px}
 .rd-summary.ok strong{color:var(--ok)}
 .rd-summary.bad strong{color:var(--danger)}
 .rd-note{color:var(--muted)}
+.rd-who{white-space:nowrap;margin-inline-start:.3em}
+.rd-outdated{color:var(--warn)}
 .rd-list{list-style:none;margin:0;padding:0;display:grid;gap:0;border:1px solid var(--border);border-radius:8px;overflow:hidden}
 .rd-item{display:grid;grid-template-columns:6rem 1fr;gap:12px;align-items:start;padding:10px 12px;border-top:1px solid var(--border)}
 .rd-item:first-child{border-top:0}

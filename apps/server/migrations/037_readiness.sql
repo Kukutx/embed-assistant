@@ -3,9 +3,6 @@
 
 -- Last day a connected model or its key may be used (the provider retires the model, the key expires).
 ALTER TABLE model_connections ADD COLUMN IF NOT EXISTS available_until date;
--- When what answers through the connection last changed (provider, address, model, turned on again, aliases):
--- quality tests run before it are out of date.
-ALTER TABLE model_connections ADD COLUMN IF NOT EXISTS model_changed_at timestamptz;
 
 -- How the connection's answers are marked as AI-generated (AI Act art. 50(2)), as the admin states it (OUTPUT_MARKINGS
 -- in the protocol); null = not stated.

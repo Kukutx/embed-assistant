@@ -21,7 +21,7 @@ The script prints the console URL and the first admin key (also saved in `/opt/e
 | Task | Command (in `/opt/embed-assistant`) |
 | --- | --- |
 | Logs | `docker compose logs -f server` |
-| Status | `./status.sh`: version and health, containers, memory, disk and the latest backups (exits 1 when the server does not answer). From GitHub: the Operations workflow, see [`../ssh-deploy`](../ssh-deploy/) |
+| Status | `./status.sh`: version and health, containers, memory, disk, the latest backups and the AI models near their *Available until* date (exits 1 when the server does not answer). From GitHub: the Operations workflow, see [`../ssh-deploy`](../ssh-deploy/) |
 | Upgrade | `./upgrade.sh 1.0.32` (or `latest`): pulls it, waits until it is ready and checks the version, then runs your `after-upgrade.sh` if there is one. To upgrade from GitHub Actions after each release, see [`../ssh-deploy`](../ssh-deploy/) |
 | Change settings | edit `.env`, then `docker compose up -d` |
 | Serve another site | add `sites/<name>.caddy` (for example `www.example.com { reverse_proxy app:8080 }`), then `docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile` |

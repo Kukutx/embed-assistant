@@ -1,0 +1,45 @@
+/**
+ * Whether an assistant's own notice tells visitors that the answers come from AI (the readiness item
+ * ai_disclosure). The words are data, by language (the widget's languages): a language or a term is one more
+ * entry. A notice without them may still say so in other words: an admin then confirms it.
+ */
+
+/**
+ * Full terms for artificial intelligence and for AI assistants. Latin-script phrases match as whole words in any
+ * case (any spacing between their words); Chinese and Japanese ones anywhere in the text.
+ */
+export const AI_TERMS: Readonly<Record<string, readonly string[]>> = {
+  en: ["artificial intelligence", "virtual assistant", "virtual assistants", "chatbot", "chatbots", "chat bot", "language model", "language models"],
+  it: ["intelligenza artificiale", "intelligenze artificiali", "assistente virtuale", "assistenti virtuali", "chatbot", "chat bot", "modello linguistico", "modelli linguistici"],
+  es: ["inteligencia artificial", "asistente virtual", "asistentes virtuales", "chatbot", "chatbots", "chat bot", "modelo de lenguaje", "modelos de lenguaje"],
+  fr: ["intelligence artificielle", "assistant virtuel", "assistante virtuelle", "assistants virtuels", "agent conversationnel", "chatbot", "chatbots", "chat bot", "modèle de langage", "modèles de langage"],
+  de: ["künstliche intelligenz", "künstlicher intelligenz", "künstlichen intelligenz", "virtueller assistent", "virtuelle assistentin", "virtuellen assistenten", "chatbot", "chatbots", "sprachmodell", "sprachmodelle"],
+  pt: ["inteligência artificial", "assistente virtual", "assistentes virtuais", "chatbot", "chatbots", "modelo de linguagem", "modelos de linguagem"],
+  zh: ["人工智能", "人工智慧", "智能助手", "虚拟助手", "聊天机器人", "智能客服", "语言模型", "大模型"],
+  ja: ["人工知能", "チャットボット", "バーチャルアシスタント", "言語モデル"],
+};
+
+/**
+ * Short forms that count only as a word of their own written in capitals: "AI", never the Italian preposition
+ * "ai"; nor in a text written all in capitals ("RIVOLGERSI AI SERVIZI"), where capitals say nothing.
+ */
+export const AI_SHORT_FORMS: readonly string[] = ["AI", "IA", "KI"];
+
+const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** Not next to another Latin letter or a digit (a Chinese or Japanese character may touch it: "AI助手"). */
+const EDGE_BEFORE = "(?<![\\p{Script=Latin}\\p{N}])";
+const EDGE_AFTER = "(?![\\p{Script=Latin}\\p{N}])";
+const phrase = (t: string) => (/\p{Script=Latin}/u.test(t) ? `${EDGE_BEFORE}${escape(t).replace(/ /g, "\\s+")}${EDGE_AFTER}` : escape(t));
+const TERMS = new RegExp(Object.values(AI_TERMS).flat().map(phrase).join("|"), "iu");
+const SHORT = new RegExp(`${EDGE_BEFORE}(?:${AI_SHORT_FORMS.map(escape).join("|")})${EDGE_AFTER}`, "gu");
+
+/** True when the text says it comes from AI or an AI assistant, by AI_TERMS or AI_SHORT_FORMS. */
+export function saysAi(text: string): boolean {
+  // Full-width letters (ＡＩ) and other compatibility forms read as the plain ones.
+  const t = text.normalize("NFKC");
+  if (TERMS.test(t)) return true;
+  const rest = t.replace(SHORT, " ");
+  if (rest === t) return false;
+  // The rest of the text is in capitals too: the short form may be any word ("AI" for "ai").
+  return !(/\p{Script=Latin}/u.test(rest) && !/\p{Ll}/u.test(rest));
+}

@@ -153,8 +153,8 @@ async function create(t, s, name, made) {
         }
       : {
           greeting: tx("Hi! How can I help you today?"),
-          // Say that visitors talk to an automated assistant (AI Act art. 50); editable later.
-          disclaimer: tx("You are talking to an automated assistant. It can make mistakes: check important information."),
+          // Say that visitors talk to an AI assistant (AI Act art. 50), in words the readiness check knows; editable later.
+          disclaimer: tx("You are talking to an AI assistant. It can make mistakes: check important information."),
           handoff: { enabled: false, message: STANDARD_TEXTS.handoff, url: null, label: null },
           guardrails: { refusalMessage },
         }),

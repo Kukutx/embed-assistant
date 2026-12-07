@@ -1,8 +1,8 @@
 import type { Context, Hono } from "hono";
-import { ReadinessConfirmation, ReadinessConfirmInput, ReadinessList, ReadinessQuery, ReadinessWithdrawInput, WidgetReadiness } from "@embed-assistant/protocol";
-import { badRequest, notFound } from "../../lib/errors.js";
+import { ReadinessConfirmation, ReadinessConfirmInput, ReadinessList, ReadinessQuery, ReadinessWithdrawInput, WidgetReadiness, WidgetReadinessQuery } from "@embed-assistant/protocol";
+import { badRequest, conflictBecause, notFound } from "../../lib/errors.js";
 import { getWidget } from "../../db/store.js";
-import { confirmItem, confirmProblem, widgetReadiness, withdrawItem, type ReadinessDeps } from "../../readiness/readiness.js";
+import { confirmItem, confirmProblem, readinessItem, widgetReadiness, withdrawItem, type ReadinessDeps } from "../../readiness/readiness.js";
 import { actorName, param, route } from "../define.js";
 import type { AppEnv, Services } from "../env.js";
 
@@ -12,30 +12,33 @@ const tid = (c: Context<AppEnv>) => c.get("tenantId");
 export function readinessRoutes(app: Hono<AppEnv>, s: Services): void {
   const { sql } = s;
   const A = "Admin";
-  const deps = (): ReadinessDeps => ({
+  const deps = (timeZone?: string): ReadinessDeps => ({
     sql,
     models: s.models,
     defaultRetentionDays: s.cfg.DEFAULT_RETENTION_DAYS,
     warnDays: s.cfg.MODEL_EXPIRY_WARNING_DAYS,
     evalPassPercent: s.cfg.READINESS_EVAL_PASS_PERCENT,
+    timeZone,
   });
   const describeChecks =
     "Each item has a stable `id`, a `severity` (`blocking` or `advice`), a `state` (`ok`, `todo`, `confirmed`), a `reason` code with `params`, " +
     "and `fix` (the console page and item where it is fixed). Manual items are never decided by the server: they stay `todo` until an admin confirms them. " +
+    "A confirmation holds while what it covered stays the same; after a change it comes back with `outdated: true` and the item is `todo` again. " +
+    "`tz`: the viewer's time zone (IANA), in which the days to a model's end date are counted; absent or unknown: UTC. " +
     "The checks and their reasons are listed in docs/operations.md (Readiness check). It is advice: nothing stops a widget that is not ready.";
 
   route(app, {
       method: "get", path: "/v1/admin/readiness", tag: A, summary: "Readiness of every widget (or of one assistant's widgets)",
       description: describeChecks, auth: "admin", query: ReadinessQuery, response: { status: 200, schema: ReadinessList },
     },
-    async (c, { query }) => c.json({ items: await widgetReadiness(deps(), tid(c), query.assistantId ? { assistantId: query.assistantId } : {}) }));
+    async (c, { query }) => c.json({ items: await widgetReadiness(deps(query.tz), tid(c), query.assistantId ? { assistantId: query.assistantId } : {}) }));
 
   route(app, {
       method: "get", path: "/v1/admin/widgets/{id}/readiness", tag: A, summary: "Readiness of a widget",
-      description: describeChecks, auth: "admin", response: { status: 200, schema: WidgetReadiness },
+      description: describeChecks, auth: "admin", query: WidgetReadinessQuery, response: { status: 200, schema: WidgetReadiness },
     },
-    async (c) => {
-      const [r] = await widgetReadiness(deps(), tid(c), { widgetId: param(c, "id") });
+    async (c, { query }) => {
+      const [r] = await widgetReadiness(deps(query.tz), tid(c), { widgetId: param(c, "id") });
       if (!r) throw notFound("widget");
       return c.json(r);
     });
@@ -51,12 +54,19 @@ export function readinessRoutes(app: Hono<AppEnv>, s: Services): void {
       method: "post", path: "/v1/admin/widgets/{id}/readiness/confirm", tag: A, summary: "Confirm a readiness item by hand",
       description:
         "For manual items (decided by a person, such as the data-protection officer's review) and open items an admin accepts as intended (such as answers with quotes only). " +
-        "Records who confirmed it and when, with an optional note; confirming again replaces it. A computed item answers 400 with `reason: not_confirmable`, an unknown one `unknown_check`.",
+        "Records who confirmed it and when, with an optional note, for what the item covers now (such as the notice's text or the assistant's version): " +
+        "when that changes, the item is open again. Confirming an outdated confirmation again replaces it. " +
+        "A computed item answers 400 with `reason: not_confirmable`, an unknown one `unknown_check`; an item that is not open now (done, already confirmed, " +
+        "or not on this widget's list) 409 with `reason: not_open` and `state` (`ok`, `confirmed` or `not_applicable`).",
       auth: "admin", body: ReadinessConfirmInput, response: { status: 200, schema: ReadinessConfirmation },
     },
     async (c, { body }) => {
       await checkTarget(c, body.check);
-      return c.json(await confirmItem(sql, tid(c), param(c, "id"), body.check, actorName(c), body.note));
+      const now = await readinessItem(deps(), tid(c), param(c, "id"), body.check);
+      if (!now || now.item.state !== "todo" || !now.fingerprint) {
+        throw conflictBecause(`readiness item "${body.check}" is not open for this widget`, "not_open", { state: now?.item.state ?? "not_applicable" });
+      }
+      return c.json(await confirmItem(sql, tid(c), param(c, "id"), body.check, actorName(c), body.note, now.fingerprint));
     });
 
   route(app, {

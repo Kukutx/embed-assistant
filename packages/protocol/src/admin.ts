@@ -945,6 +945,13 @@ export const ModelAliasInfo = z.object({
   problems: z.array(ModelAliasProblem).optional(),
   /** The search models of this server and whether this alias uses them. */
   search: z.object({ embeddings: SearchModelInfo.nullable(), reranker: SearchModelInfo.nullable() }).optional(),
+  /**
+   * Stands for the model that answers the alias first (the quotes-only mode when no language model can): it
+   * changes when another model comes first, or the same connection calls another provider, address or model.
+   * Quality-test runs record it, and the readiness check asks for a new run when it differs. Compare it before
+   * and after a change; it means nothing else. null when nothing answers. Absent before 1.0.43.
+   */
+  firstModelKey: z.string().nullable().optional(),
 });
 export type ModelAliasInfo = z.infer<typeof ModelAliasInfo>;
 
@@ -1051,15 +1058,10 @@ export const ModelConnection = z.object({
    * without a date. Only a warning: the model keeps being used. Absent before 1.0.43.
    */
   availability: ModelAvailability.optional(),
-  /** Whole days from today (UTC) to `availableUntil`, negative once passed; null without a date. */
+  /** Whole days from today (in the `tz` asked for, UTC by default) to `availableUntil`, negative once passed; null without a date. */
   daysLeft: z.number().int().nullable().optional(),
   /** How its answers are marked as AI-generated (an id of OUTPUT_MARKINGS); null = not stated. Absent before 1.0.43. */
   outputMarking: z.string().nullable().optional(),
-  /**
-   * When what answers through it last changed (provider, address, model, turned on again, aliases): quality
-   * tests run before it are out of date. null before 1.0.43 and until such a change.
-   */
-  modelChangedAt: Timestamp.nullable().optional(),
   createdAt: Timestamp,
   updatedAt: Timestamp,
 });
@@ -1126,6 +1128,13 @@ export const ModelLocationQuery = z.object({
   baseUrl: z.string().max(2048).optional(),
 });
 export type ModelLocationQuery = z.infer<typeof ModelLocationQuery>;
+
+/**
+ * The viewer's time zone (an IANA name such as Europe/Rome), in which the days to a model's end date are counted,
+ * as the overview counts its days. Absent, or a zone the server does not know: UTC.
+ */
+const ViewerTimeZone = z.string().max(64).optional();
+export const ModelConnectionListQuery = z.object({ tz: ViewerTimeZone });
 export const ModelLocation = z.object({ location: DataLocation });
 export type ModelLocation = z.infer<typeof ModelLocation>;
 export const ModelConnectionTestResult = z.object({
@@ -2371,6 +2380,12 @@ export const ReadinessConfirmation = z.object({
   note: z.string().nullable(),
   /** `widget`: for this widget only; `tenant`: for every widget of the organization. */
   scope: z.enum(["widget", "tenant"]),
+  /**
+   * True when what it confirmed has changed since (the notice's text, the privacy address, the assistant's
+   * version…, as each check lists in docs/operations.md): the item is open again until a person confirms it
+   * again. Absent before 1.0.43.
+   */
+  outdated: z.boolean().optional(),
 });
 export type ReadinessConfirmation = z.infer<typeof ReadinessConfirmation>;
 
@@ -2391,6 +2406,7 @@ export const ReadinessItem = z.object({
   params: z.record(z.string(), z.unknown()),
   /** Where it is fixed: a console page (`#/<page>`) and the item to open there, if any. */
   fix: z.object({ page: z.string(), id: z.string().nullable() }),
+  /** The confirmation that holds (state `confirmed`), or one that no longer does (`outdated: true`, state `todo`); null otherwise. */
   confirmation: ReadinessConfirmation.nullable(),
 });
 export type ReadinessItem = z.infer<typeof ReadinessItem>;
@@ -2412,7 +2428,9 @@ export const ReadinessList = z.object({ items: z.array(WidgetReadiness) });
 export const ReadinessQuery = z.object({
   /** Only the widgets of this assistant. */
   assistantId: Id.optional(),
+  tz: ViewerTimeZone,
 });
+export const WidgetReadinessQuery = z.object({ tz: ViewerTimeZone });
 const ReadinessCheckId = z.string().regex(/^[a-z][a-z0-9_]{0,63}$/, "a readiness check id such as privacy_review");
 export const ReadinessConfirmInput = z.object({
   check: ReadinessCheckId,

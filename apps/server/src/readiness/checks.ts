@@ -5,9 +5,12 @@
  *
  * Manual checks are decided by a person only: they stay open until an admin confirms them, and the
  * confirmation records who and when. Confirmable checks are computed, but an admin may accept the open
- * state as intended (for example answers with quotes only).
+ * state as intended (for example answers with quotes only). A confirmation covers what the check read when it
+ * was given (its `covers`, kept as a fingerprint): when that changes, the item opens again.
  */
+import { createHash } from "node:crypto";
 import { marksOutput, type ModelAvailability, type ReadinessConfirmation, type ReadinessItem, type ReadinessSeverity } from "@embed-assistant/protocol";
+import { saysAi } from "./aiNotice.js";
 
 export interface ReadinessSource {
   id: string;
@@ -25,8 +28,6 @@ export interface ReadinessConnection {
   availableUntil: string | null;
   availability: ModelAvailability;
   daysLeft: number | null;
-  /** When what answers through it last changed (models/connections.ts modelChanged). */
-  modelChangedAt: Date | null;
 }
 
 /** A language model that may write the assistant's answers, in the order they are tried (models/registry.ts writers). */
@@ -38,6 +39,15 @@ export interface ReadinessWriter {
   connected: boolean;
   /** How it marks its answers as AI-generated (OUTPUT_MARKINGS), as stated; null = not stated. */
   marking: string | null;
+  /** What it calls (models/registry.ts modelKey): changes with another provider, address or model. */
+  key: string;
+}
+
+/** The model that answers an assistant first (models/registry.ts firstModel), as the readiness check names it. */
+export interface ReadinessFirstModel {
+  key: string;
+  /** The connection's name, or the model of a deployment in the server's configuration; null for quotes only. */
+  name: string | null;
 }
 
 export interface ReadinessSuite {
@@ -46,9 +56,10 @@ export interface ReadinessSuite {
   caseCount: number;
   /**
    * The latest run of the suite on this assistant's current configuration (not a pinned version), with the
-   * model alias the assistant had at that run (null when its version is no longer known).
+   * model alias the assistant had at that run (null when its version is no longer known) and the model that
+   * answered it first (null for a run before 1.0.43, which did not record it).
    */
-  lastRun: { status: string; total: number; passed: number; createdAt: Date; modelAlias: string | null } | null;
+  lastRun: { status: string; total: number; passed: number; createdAt: Date; modelAlias: string | null; firstModel: ReadinessFirstModel | null } | null;
 }
 
 /** What the checks read about one widget. */
@@ -56,6 +67,8 @@ export interface ReadinessContext {
   widget: { id: string; allowedOrigins: string[]; privacyUrl: string | null };
   assistant: {
     id: string;
+    /** Its version: a change of any setting gives a new one. */
+    version: number;
     modelAlias: string;
     disclaimer: string | null;
     sourceIds: string[];
@@ -77,6 +90,8 @@ export interface ReadinessContext {
   languageModel: boolean;
   /** The language models that may write its answers, first one first (empty with quotes only). */
   writers: ReadinessWriter[];
+  /** The model that answers its alias first now (quotes only included); null when nothing answers. */
+  firstModel: ReadinessFirstModel | null;
   /** The console connections among them. */
   connections: ReadinessConnection[];
   /** The longest answer a model may write to a visitor, in tokens (ANSWER_MAX_OUTPUT_TOKENS). */
@@ -109,6 +124,11 @@ export interface CheckDef {
   manual?: boolean;
   /** An open result an admin may accept as intended. */
   confirmable?: boolean;
+  /**
+   * What a person's confirmation covers (manual and confirmable checks): the values the item judges. The
+   * confirmation holds while they stay the same; when they change, the item is open again.
+   */
+  covers?: (ctx: ReadinessContext) => unknown;
   /** What one confirmation covers. */
   scope?: "widget" | "tenant";
   /** Console page where it is fixed (`#/<page>`). */
@@ -126,14 +146,17 @@ const todo = (reason: string, params: Record<string, unknown> = {}, extra: Parti
 const widgetId = (ctx: ReadinessContext) => ctx.widget.id;
 const assistantId = (ctx: ReadinessContext) => ctx.assistant.id;
 
-/**
- * Words that tell a visitor the text comes from AI or an automated assistant, in common languages. A notice
- * without them may still say so: an admin then confirms it.
- */
-const SAYS_AI = /(^|[^\p{L}])(ai|a\.i\.|ia|i\.a\.|ki)($|[^\p{L}])|artificial|artificiel|artificiale|künstlich|automat|chatbot|virtual assistant|assistente virtuale|人工智能|自动/iu;
-
 /** Safeguards a template turns on, by the name the console shows. */
 const SAFEGUARDS = ["moderation", "promptInjection", "redactPii"] as const;
+
+/** The assistant's safeguards as they are now, with the template they are compared with. */
+const safeguardSettings = (ctx: ReadinessContext) => ({
+  // The template and what it asks for.
+  template: ctx.template ? { id: ctx.template.id, moderation: ctx.template.moderation, promptInjection: ctx.template.promptInjection, redactPii: ctx.template.redactPii } : null,
+  moderation: ctx.assistant.moderation,
+  promptInjection: ctx.assistant.promptInjection,
+  redactPii: ctx.assistant.redactPii,
+});
 
 /**
  * AI Act art. 50(2) and the Code of Practice on marking (measure 1.1): generated text longer than this many
@@ -160,6 +183,8 @@ export const CHECKS: CheckDef[] = [
     severity: "blocking",
     confirmable: true,
     page: "models",
+    // Quotes only, intended for this assistant on this alias.
+    covers: (ctx) => ({ assistant: ctx.assistant.id, alias: ctx.assistant.modelAlias }),
     evaluate: (ctx) => (ctx.languageModel ? ok() : todo("quotes_only", { alias: ctx.assistant.modelAlias })),
   },
   {
@@ -175,11 +200,13 @@ export const CHECKS: CheckDef[] = [
     confirmable: true,
     page: "assistants",
     fixId: assistantId,
+    // The text a person read.
+    covers: (ctx) => ({ text: ctx.assistant.disclaimer?.trim() ?? null }),
     evaluate: (ctx) => {
       const text = ctx.assistant.disclaimer?.trim();
       // Empty: the widget shows its own notice, which says so in the visitor's language.
       if (!text) return ok("builtin");
-      if (SAYS_AI.test(text)) return ok("says_ai");
+      if (saysAi(text)) return ok("says_ai");
       return todo("custom_text", { text });
     },
   },
@@ -205,6 +232,9 @@ export const CHECKS: CheckDef[] = [
   {
     id: "safeguards",
     severity: "blocking",
+    // A deliberate deviation from the template, accepted by an admin for these settings.
+    confirmable: true,
+    covers: safeguardSettings,
     page: "assistants",
     fixId: assistantId,
     applies: (ctx) => !!ctx.template && SAFEGUARDS.some((k) => ctx.template![k] === true),
@@ -273,21 +303,42 @@ export const CHECKS: CheckDef[] = [
         if (percent < ctx.evalPassPercent) return todo("below", { suite: suite.name, passed: run!.passed, total: run!.total, percent, threshold: ctx.evalPassPercent }, { fixId: suite.id });
       }
       // The results say nothing about a model that answers now and did not then: the assistant's alias changed
-      // since the run, or what answers through the connection tried first changed after it.
+      // since the run, or another model answers it first (another connection or order, one turned off or
+      // removed, or the same connection calling another provider, address or model).
       const otherAlias = runs.find((r) => r.run!.modelAlias !== null && r.run!.modelAlias !== ctx.assistant.modelAlias);
       if (otherAlias) return todo("alias_changed", { suite: otherAlias.suite.name, from: otherAlias.run!.modelAlias, to: ctx.assistant.modelAlias }, { fixId: otherAlias.suite.id });
-      // Only the model tried first: a server model is never in `connections`.
-      const first = ctx.writers[0];
-      const changedAt = first && ctx.connections.find((c) => c.id === first.id)?.modelChangedAt;
-      const stale = changedAt && runs.find((r) => r.run!.createdAt.getTime() < changedAt.getTime());
-      if (stale) return todo("model_changed", { suite: stale.suite.name, model: first!.name }, { fixId: stale.suite.id });
+      // A run before 1.0.43 did not record which model answered it.
+      const unknown = runs.find((r) => !r.run!.firstModel);
+      if (unknown) return todo("model_not_recorded", { suite: unknown.suite.name }, { fixId: unknown.suite.id });
+      const now = ctx.firstModel;
+      const other = runs.find((r) => r.run!.firstModel!.key !== (now?.key ?? null));
+      if (other) return todo("model_changed", { suite: other.suite.name, model: now?.name ?? null, from: other.run!.firstModel!.name }, { fixId: other.suite.id });
       return ok(null, { suites: suites.length });
     },
   },
-  // D13 item 7: the data-protection officer has reviewed what this site does with visitors' data. A person decides.
-  { id: "privacy_review", severity: "blocking", manual: true, scope: "widget", page: "widgets", fixId: widgetId },
-  // Sites that minors may use: safeguards on, and the model's terms allow these users. A person decides.
-  { id: "minors_safeguards", severity: "advice", manual: true, tags: ["minors"], scope: "widget", page: "assistants", fixId: assistantId },
+  // D13 item 7: the data-protection officer has reviewed what this site does with visitors' data. A person decides,
+  // for the privacy notice's address, the assistant's version (any change of its settings) and the retention period.
+  {
+    id: "privacy_review",
+    severity: "blocking",
+    manual: true,
+    scope: "widget",
+    page: "widgets",
+    fixId: widgetId,
+    covers: (ctx) => ({ privacyUrl: ctx.widget.privacyUrl, assistant: ctx.assistant.id, version: ctx.assistant.version, retentionDays: ctx.retentionDays }),
+  },
+  // Sites that minors may use: safeguards on, and the model's terms allow these users. A person decides, for these
+  // safeguards and the models that may write the answers.
+  {
+    id: "minors_safeguards",
+    severity: "advice",
+    manual: true,
+    tags: ["minors"],
+    scope: "widget",
+    page: "assistants",
+    fixId: assistantId,
+    covers: (ctx) => ({ ...safeguardSettings(ctx), models: ctx.writers.map((w) => w.key) }),
+  },
 ];
 
 /** The check with this id, or null. */
@@ -299,31 +350,47 @@ export function applies(def: CheckDef, ctx: ReadinessContext): boolean {
   return def.applies ? def.applies(ctx) : true;
 }
 
+/** A confirmation as stored: what the protocol shows, and the fingerprint of what it covered (null before 1.0.43). */
+export type StoredConfirmation = Omit<ReadinessConfirmation, "outdated"> & { fingerprint: string | null };
+
 /** Confirmations by check id: the widget's own, else the tenant's. */
-export type Confirmations = Map<string, ReadinessConfirmation>;
+export type Confirmations = Map<string, StoredConfirmation>;
+
+/** What a confirmation of this open result covers now: the check, the reason it is open and its `covers`. */
+export function fingerprint(def: CheckDef, ctx: ReadinessContext, reason: string | null): string {
+  return createHash("sha256").update(JSON.stringify([def.id, reason, def.covers?.(ctx) ?? null])).digest("base64url");
+}
+
+/**
+ * One check's item for this widget, and the fingerprint a confirmation given now would store (null when the
+ * item is not open, or no person confirms it).
+ */
+export function assess(def: CheckDef, ctx: ReadinessContext, confirmations: Confirmations): { item: ReadinessItem; fingerprint: string | null } {
+  const r: CheckResult = def.manual ? { state: "todo", reason: null } : def.evaluate!(ctx);
+  const byPerson = def.manual === true || def.confirmable === true;
+  const current = byPerson && r.state === "todo" ? fingerprint(def, ctx, r.reason ?? null) : null;
+  // A confirmation counts while the item is open for what it covered; once that changed it is outdated.
+  const stored = current ? (confirmations.get(def.id) ?? null) : null;
+  const holds = !!stored && stored.fingerprint === current;
+  const confirmation = stored ? { by: stored.by, at: stored.at, note: stored.note, scope: stored.scope, outdated: !holds } : null;
+  const item: ReadinessItem = {
+    id: def.id,
+    severity: r.severity ?? def.severity,
+    state: holds ? "confirmed" : r.state,
+    manual: def.manual === true,
+    confirmable: def.confirmable === true && r.state === "todo",
+    tags: def.tags?.filter((t) => ctx.tags.has(t)) ?? [],
+    reason: r.reason ?? null,
+    params: r.params ?? {},
+    fix: { page: def.page, id: r.fixId !== undefined ? r.fixId : (def.fixId?.(ctx) ?? null) },
+    confirmation,
+  };
+  return { item, fingerprint: current };
+}
 
 /** The items of the checks that apply, open blocking first, then open advice, then the rest. */
 export function evaluate(ctx: ReadinessContext, confirmations: Confirmations, checks: CheckDef[] = CHECKS): ReadinessItem[] {
-  const items: ReadinessItem[] = [];
-  for (const def of checks) {
-    if (!applies(def, ctx)) continue;
-    const r: CheckResult = def.manual ? { state: "todo", reason: null } : def.evaluate!(ctx);
-    const confirmation = def.manual || def.confirmable ? (confirmations.get(def.id) ?? null) : null;
-    const state = r.state === "todo" && confirmation ? "confirmed" : r.state;
-    items.push({
-      id: def.id,
-      severity: r.severity ?? def.severity,
-      state,
-      manual: def.manual === true,
-      confirmable: def.confirmable === true && r.state === "todo",
-      tags: def.tags?.filter((t) => ctx.tags.has(t)) ?? [],
-      reason: r.reason ?? null,
-      params: r.params ?? {},
-      fix: { page: def.page, id: r.fixId !== undefined ? r.fixId : (def.fixId?.(ctx) ?? null) },
-      // Shown only where it counts: on a manual item, or an open item it accepts.
-      confirmation: state === "confirmed" || def.manual ? confirmation : null,
-    });
-  }
+  const items = checks.filter((def) => applies(def, ctx)).map((def) => assess(def, ctx, confirmations).item);
   const rank = (i: ReadinessItem) => (i.state !== "todo" ? 2 : i.severity === "blocking" ? 0 : 1);
   return items.map((item, n) => ({ item, n })).sort((a, b) => rank(a.item) - rank(b.item) || a.n - b.n).map((x) => x.item);
 }

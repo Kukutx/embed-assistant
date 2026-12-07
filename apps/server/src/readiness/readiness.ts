@@ -1,5 +1,5 @@
 /** Loads what the readiness checks read, for the widgets of one tenant, and keeps the confirmations by hand. */
-import { ROLE_PERMISSIONS, type ReadinessConfirmation, type Role, type WidgetReadiness } from "@embed-assistant/protocol";
+import { ROLE_PERMISSIONS, type ReadinessConfirmation, type ReadinessItem, type Role, type WidgetReadiness } from "@embed-assistant/protocol";
 import type { Sql } from "../db/pool.js";
 import { guardrailsOf, listAssistants, listSources, listWidgets, type AssistantRow, type WidgetRow } from "../db/store.js";
 import { fewAtATime, REPORT_QUERY_WIDTH } from "../insights/fewAtATime.js";
@@ -9,7 +9,19 @@ import { availabilityOf, dayOf } from "../models/expiry.js";
 import type { ModelRegistry } from "../models/registry.js";
 import { ANSWER_MAX_OUTPUT_TOKENS } from "../runs/executor.js";
 import { templateById } from "../templates/assistants.js";
-import { checkById, evaluate, type CheckDef, type Confirmations, type ReadinessConnection, type ReadinessContext, type ReadinessSuite } from "./checks.js";
+import {
+  applies,
+  assess,
+  checkById,
+  evaluate,
+  type CheckDef,
+  type Confirmations,
+  type ReadinessConnection,
+  type ReadinessContext,
+  type ReadinessFirstModel,
+  type ReadinessSuite,
+  type StoredConfirmation,
+} from "./checks.js";
 
 export interface ReadinessDeps {
   sql: Sql;
@@ -20,6 +32,8 @@ export interface ReadinessDeps {
   warnDays: number;
   /** READINESS_EVAL_PASS_PERCENT. */
   evalPassPercent: number;
+  /** The viewer's time zone, in which the days to a model's end date are counted (models/expiry.ts); UTC by default. */
+  timeZone?: string | undefined;
 }
 
 /** Roles that may answer visitors in the inbox. */
@@ -31,22 +45,33 @@ interface ConfirmationRow {
   confirmed_by: string | null;
   note: string | null;
   confirmed_at: Date;
+  /** 038: what it covered (checks.ts fingerprint); null before 1.0.43. */
+  fingerprint: string | null;
 }
 
-const toConfirmation = (r: ConfirmationRow): ReadinessConfirmation => ({
+const toConfirmation = (r: ConfirmationRow): StoredConfirmation => ({
   by: r.confirmed_by,
   at: iso(r.confirmed_at),
   note: r.note,
   scope: r.widget_id === "" ? "tenant" : "widget",
+  fingerprint: r.fingerprint ?? null,
 });
 
-/** The readiness of the tenant's widgets: all of them, those of one assistant, or one widget. */
-export async function widgetReadiness(d: ReadinessDeps, tenantId: string, filter: { widgetId?: string; assistantId?: string } = {}): Promise<WidgetReadiness[]> {
+/** The model that answered a run, or answers an alias, first (models/registry.ts FirstModel; eval_runs.first_model). */
+interface RecordedModel {
+  id: string;
+  provider: string;
+  model: string;
+  key: string;
+}
+
+/** What the checks read about each of the tenant's widgets (all, one assistant's, or one), with its confirmations. */
+async function contexts(d: ReadinessDeps, tenantId: string, filter: { widgetId?: string; assistantId?: string }): Promise<{ w: WidgetRow; a: AssistantRow; ctx: ReadinessContext; confirmations: Confirmations }[]> {
   const { sql } = d;
   const widgets = (await listWidgets(sql, tenantId)).filter((w) => (!filter.widgetId || w.id === filter.widgetId) && (!filter.assistantId || w.assistant_id === filter.assistantId));
   if (!widgets.length) return [];
   // A few at a time: the console asks for it on every save, and shares the pool with visitors.
-  const [assistants, sources, connections, tenant, people, hooks, suites, confirmations] = await fewAtATime(REPORT_QUERY_WIDTH, [
+  const [assistants, sources, connections, tenant, people, hooks, suiteRows, confirmations] = await fewAtATime(REPORT_QUERY_WIDTH, [
     () => listAssistants(sql, tenantId),
     () => listSources(sql, tenantId),
     () => listConnections(sql, tenantId),
@@ -54,7 +79,7 @@ export async function widgetReadiness(d: ReadinessDeps, tenantId: string, filter
     () => sql<{ n: number }[]>`SELECT count(*)::int AS n FROM console_users WHERE tenant_id = ${tenantId} AND NOT disabled AND role = ANY(${REPLY_ROLES})`,
     () => sql<{ n: number }[]>`SELECT count(*)::int AS n FROM webhooks WHERE tenant_id = ${tenantId} AND enabled AND 'handoff.requested' = ANY(events)`,
     () => suitesOf(sql, tenantId),
-    () => sql<ConfirmationRow[]>`SELECT widget_id, check_id, confirmed_by, note, confirmed_at FROM readiness_confirmations WHERE tenant_id = ${tenantId}`,
+    () => sql<ConfirmationRow[]>`SELECT widget_id, check_id, confirmed_by, note, confirmed_at, fingerprint FROM readiness_confirmations WHERE tenant_id = ${tenantId}`,
   ] as const);
   const byAssistant = new Map(assistants.map((a) => [a.id, a]));
   const retention = tenant[0]?.retention_days ?? (d.defaultRetentionDays > 0 ? d.defaultRetentionDays : null);
@@ -62,33 +87,46 @@ export async function widgetReadiness(d: ReadinessDeps, tenantId: string, filter
   const conns = new Map(
     connections.map((c) => {
       const day = dayOf(c.available_until);
-      const conn: ReadinessConnection = { id: c.id, name: c.name, model: c.model, enabled: c.enabled, availableUntil: day, ...availabilityOf(day, d.warnDays), modelChangedAt: c.model_changed_at ?? null };
+      const conn: ReadinessConnection = { id: c.id, name: c.name, model: c.model, enabled: c.enabled, availableUntil: day, ...availabilityOf(day, d.warnDays, new Date(), d.timeZone) };
       return [c.id, { conn, marking: c.output_marking ?? null }] as const;
     }),
   );
-  const out: WidgetReadiness[] = [];
+  // A connection by its current name (also for a run's model), a server deployment by its model, quotes only unnamed.
+  const named = (m: RecordedModel | null): ReadinessFirstModel | null =>
+    m ? { key: m.key, name: m.provider === "builtin" ? null : (conns.get(m.id)?.conn.name ?? m.model) } : null;
+  const suites = new Map([...suiteRows].map(([id, list]) => [id, list.map((s) => ({ ...s, lastRun: s.lastRun ? { ...s.lastRun, firstModel: named(s.lastRun.firstModel) } : null }))]));
+  const out: { w: WidgetRow; a: AssistantRow; ctx: ReadinessContext; confirmations: Confirmations }[] = [];
   for (const w of widgets) {
     const a = byAssistant.get(w.assistant_id);
     if (!a) continue;
     // The models that may write its answers: console connections (as saved) and the server's own.
     const writers = models.writers(a.model_alias).map((m) => {
       const own = m.connected ? conns.get(m.id) : undefined;
-      return { id: m.id, name: own?.conn.name ?? m.model, connected: m.connected, marking: own ? own.marking : m.outputMarking };
+      return { id: m.id, name: own?.conn.name ?? m.model, connected: m.connected, marking: own ? own.marking : m.outputMarking, key: m.key };
     });
     const ctx = contextOf(w, a, {
       retention,
       sources: sources.filter((x) => a.source_ids.includes(x.id)).map((x) => ({ id: x.id, name: x.name, status: x.status, lastIngestedAt: x.last_ingested_at })),
       languageModel: models.hasLanguageModel(a.model_alias),
       writers,
+      firstModel: named(models.firstModel(a.model_alias)),
       connections: writers.flatMap((m) => (m.connected && conns.has(m.id) ? [conns.get(m.id)!.conn] : [])),
       suites: suites.get(a.id) ?? [],
       operators: people[0]?.n ?? 0,
       handoffWebhooks: hooks[0]?.n ?? 0,
       evalPassPercent: d.evalPassPercent,
     });
-    const items = evaluate(ctx, confirmationsFor(confirmations, w.id));
+    out.push({ w, a, ctx, confirmations: confirmationsFor(confirmations, w.id) });
+  }
+  return out;
+}
+
+/** The readiness of the tenant's widgets: all of them, those of one assistant, or one widget. */
+export async function widgetReadiness(d: ReadinessDeps, tenantId: string, filter: { widgetId?: string; assistantId?: string } = {}): Promise<WidgetReadiness[]> {
+  return (await contexts(d, tenantId, filter)).map(({ w, a, ctx, confirmations }) => {
+    const items = evaluate(ctx, confirmations);
     const open = (sev: string) => items.filter((i) => i.state === "todo" && i.severity === sev).length;
-    out.push({
+    return {
       widgetId: w.id,
       widgetName: w.name,
       assistantId: a.id,
@@ -97,9 +135,19 @@ export async function widgetReadiness(d: ReadinessDeps, tenantId: string, filter
       open: { blocking: open("blocking"), advice: open("advice") },
       items,
       checkedAt: iso(new Date()),
-    });
-  }
-  return out;
+    };
+  });
+}
+
+/**
+ * One item of a widget now, and the fingerprint a confirmation given now would store: null when the widget is
+ * not found, or the check does not apply to it.
+ */
+export async function readinessItem(d: ReadinessDeps, tenantId: string, widgetId: string, checkId: string): Promise<{ item: ReadinessItem; fingerprint: string | null } | null> {
+  const def = checkById(checkId);
+  const [one] = await contexts(d, tenantId, { widgetId });
+  if (!def || !one || !applies(def, one.ctx)) return null;
+  return assess(def, one.ctx, one.confirmations);
 }
 
 function contextOf(
@@ -110,6 +158,7 @@ function contextOf(
     sources: ReadinessContext["sources"];
     languageModel: boolean;
     writers: ReadinessContext["writers"];
+    firstModel: ReadinessContext["firstModel"];
     connections: ReadinessContext["connections"];
     suites: ReadinessSuite[];
     operators: number;
@@ -123,6 +172,7 @@ function contextOf(
     widget: { id: w.id, allowedOrigins: w.allowed_origins, privacyUrl: w.theme.privacyUrl ?? null },
     assistant: {
       id: a.id,
+      version: a.version,
       modelAlias: a.model_alias,
       disclaimer: a.disclaimer,
       sourceIds: a.source_ids,
@@ -138,6 +188,7 @@ function contextOf(
     sources: x.sources,
     languageModel: x.languageModel,
     writers: x.writers,
+    firstModel: x.firstModel,
     connections: x.connections,
     answerMaxTokens: ANSWER_MAX_OUTPUT_TOKENS,
     suites: x.suites,
@@ -155,15 +206,17 @@ function confirmationsFor(rows: ConfirmationRow[], widgetId: string): Confirmati
   return out;
 }
 
+type SuiteRow = Omit<ReadinessSuite, "lastRun"> & { lastRun: (Omit<NonNullable<ReadinessSuite["lastRun"]>, "firstModel"> & { firstModel: RecordedModel | null }) | null };
+
 /** Each assistant's suites, with the latest run on its current configuration (runs of a pinned version or of another assistant are comparisons). */
-async function suitesOf(sql: Sql, tenantId: string): Promise<Map<string, ReadinessSuite[]>> {
-  const rows = await sql<{ id: string; name: string; assistant_id: string; case_count: number; status: string | null; total: number | null; passed: number | null; run_at: Date | null; run_alias: string | null }[]>`
+async function suitesOf(sql: Sql, tenantId: string): Promise<Map<string, SuiteRow[]>> {
+  const rows = await sql<{ id: string; name: string; assistant_id: string; case_count: number; status: string | null; total: number | null; passed: number | null; run_at: Date | null; run_alias: string | null; first_model: RecordedModel | null }[]>`
     SELECT s.id, s.name, s.assistant_id,
       (SELECT count(*)::int FROM eval_cases c WHERE c.suite_id = s.id) AS case_count,
-      r.status, r.total, r.passed, r.created_at AS run_at, r.run_alias
+      r.status, r.total, r.passed, r.created_at AS run_at, r.run_alias, r.first_model
     FROM eval_suites s
     LEFT JOIN LATERAL (
-      SELECT x.status, x.total, x.created_at,
+      SELECT x.status, x.total, x.created_at, x.first_model,
         (SELECT count(*)::int FROM eval_results e WHERE e.run_id = x.id AND e.passed) AS passed,
         (SELECT v.config->>'modelAlias' FROM assistant_versions v WHERE v.assistant_id = x.assistant_id AND v.version = x.assistant_version) AS run_alias
       FROM eval_runs x WHERE x.suite_id = s.id AND x.assistant_id = s.assistant_id AND NOT x.pinned_version
@@ -171,14 +224,14 @@ async function suitesOf(sql: Sql, tenantId: string): Promise<Map<string, Readine
     ) r ON true
     WHERE s.tenant_id = ${tenantId}
     ORDER BY s.created_at, s.id`;
-  const out = new Map<string, ReadinessSuite[]>();
+  const out = new Map<string, SuiteRow[]>();
   for (const r of rows) {
     const list = out.get(r.assistant_id) ?? [];
     list.push({
       id: r.id,
       name: r.name,
       caseCount: r.case_count,
-      lastRun: r.status ? { status: r.status, total: r.total ?? 0, passed: r.passed ?? 0, createdAt: r.run_at!, modelAlias: r.run_alias } : null,
+      lastRun: r.status ? { status: r.status, total: r.total ?? 0, passed: r.passed ?? 0, createdAt: r.run_at!, modelAlias: r.run_alias, firstModel: r.first_model?.key ? r.first_model : null } : null,
     });
     out.set(r.assistant_id, list);
   }
@@ -195,15 +248,19 @@ export function confirmProblem(checkId: string): "unknown_check" | "not_confirma
 /** The widget id a confirmation is stored under: '' for a check confirmed for the whole tenant. */
 const keyOf = (def: CheckDef, widgetId: string) => (def.scope === "tenant" ? "" : widgetId);
 
-/** Record that a person confirmed the item (again: the newest confirmation counts). */
-export async function confirmItem(sql: Sql, tenantId: string, widgetId: string, checkId: string, by: string | null, note: string | null): Promise<ReadinessConfirmation> {
+/**
+ * Record that a person confirmed the open item, with the fingerprint of what it covers now (readinessItem): the
+ * newest confirmation counts.
+ */
+export async function confirmItem(sql: Sql, tenantId: string, widgetId: string, checkId: string, by: string | null, note: string | null, fingerprint: string): Promise<ReadinessConfirmation> {
   const def = checkById(checkId)!;
   const [row] = await sql<ConfirmationRow[]>`
-    INSERT INTO readiness_confirmations (tenant_id, widget_id, check_id, confirmed_by, note)
-    VALUES (${tenantId}, ${keyOf(def, widgetId)}, ${checkId}, ${by}, ${note})
-    ON CONFLICT (tenant_id, widget_id, check_id) DO UPDATE SET confirmed_by = EXCLUDED.confirmed_by, note = EXCLUDED.note, confirmed_at = now()
-    RETURNING widget_id, check_id, confirmed_by, note, confirmed_at`;
-  return toConfirmation(row!);
+    INSERT INTO readiness_confirmations (tenant_id, widget_id, check_id, confirmed_by, note, fingerprint)
+    VALUES (${tenantId}, ${keyOf(def, widgetId)}, ${checkId}, ${by}, ${note}, ${fingerprint})
+    ON CONFLICT (tenant_id, widget_id, check_id) DO UPDATE SET confirmed_by = EXCLUDED.confirmed_by, note = EXCLUDED.note, fingerprint = EXCLUDED.fingerprint, confirmed_at = now()
+    RETURNING widget_id, check_id, confirmed_by, note, confirmed_at, fingerprint`;
+  const { fingerprint: _f, ...shown } = toConfirmation(row!);
+  return { ...shown, outdated: false };
 }
 
 /** Withdraw a confirmation; false when there was none. */

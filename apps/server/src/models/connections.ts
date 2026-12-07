@@ -49,8 +49,6 @@ export interface ModelConnectionRow {
   output_price_per_mtok: number | null;
   /** 037: last day of use, or null. */
   available_until?: Date | string | null;
-  /** 037: when what answers through it last changed (modelChanged; null before 1.0.43). */
-  model_changed_at?: Date | null;
   /** 037: how its output is marked as AI-generated, or null. */
   output_marking?: string | null;
   created_at: Date;
@@ -76,8 +74,11 @@ export function connectionLocation(t: { provider: string; baseUrl: string | null
   return dataLocation({ ...t, outside: !allowPrivate });
 }
 
-/** `key` reads the stored key, to say when it cannot be read; `warnDays`: MODEL_EXPIRY_WARNING_DAYS. */
-export const toModelConnection = (r: ModelConnectionRow, allowPrivate: boolean, key: Buffer, warnDays = 60): ModelConnection => ({
+/**
+ * `key` reads the stored key, to say when it cannot be read; `warnDays`: MODEL_EXPIRY_WARNING_DAYS; `timeZone`: the viewer's,
+ * in which the days to `availableUntil` are counted.
+ */
+export const toModelConnection = (r: ModelConnectionRow, allowPrivate: boolean, key: Buffer, warnDays = 60, timeZone = "UTC"): ModelConnection => ({
   id: r.id,
   name: r.name,
   provider: r.provider,
@@ -95,9 +96,8 @@ export const toModelConnection = (r: ModelConnectionRow, allowPrivate: boolean, 
   inputPricePerMillion: r.input_price_per_mtok,
   outputPricePerMillion: r.output_price_per_mtok,
   availableUntil: dayOf(r.available_until),
-  ...availabilityOf(dayOf(r.available_until), warnDays),
+  ...availabilityOf(dayOf(r.available_until), warnDays, new Date(), timeZone),
   outputMarking: r.output_marking ?? null,
-  modelChangedAt: r.model_changed_at ? iso(r.model_changed_at) : null,
   createdAt: iso(r.created_at),
   updatedAt: iso(r.updated_at),
 });
@@ -116,12 +116,12 @@ export async function getConnection(sql: Sql, tenantId: string, id: string): Pro
 export async function createConnection(d: ConnectionDeps, tenantId: string, input: ModelConnectionInput): Promise<ModelConnectionRow> {
   const [row] = await d.sql<ModelConnectionRow[]>`
     INSERT INTO model_connections (id, tenant_id, name, provider, base_url, model, api_key_enc, api_key_hint, aliases, vision, context_tokens, enabled,
-      trusted_private, input_price_per_mtok, output_price_per_mtok, available_until, model_changed_at, output_marking)
+      trusted_private, input_price_per_mtok, output_price_per_mtok, available_until, output_marking)
     VALUES (${newId("mdl")}, ${tenantId}, ${input.name}, ${input.provider}, ${input.baseUrl}, ${input.model},
       ${input.apiKey ? encrypt(d.key, input.apiKey) : null}, ${input.apiKey ? hint(input.apiKey) : null},
       ${[...new Set(input.aliases)]}, ${input.vision}, ${input.contextTokens}, ${input.enabled},
       ${input.trustedPrivate ?? false}, ${input.inputPricePerMillion ?? null}, ${input.outputPricePerMillion ?? null},
-      ${input.availableUntil ?? null}, now(), ${input.outputMarking ?? null})
+      ${input.availableUntil ?? null}, ${input.outputMarking ?? null})
     RETURNING *`;
   return row!;
 }
@@ -146,29 +146,10 @@ export async function updateConnection(d: ConnectionDeps, tenantId: string, id: 
   if (patch.availableUntil !== undefined) set.available_until = patch.availableUntil;
   if (patch.outputMarking !== undefined) set.output_marking = patch.outputMarking;
   if (!Object.keys(set).length) return getConnection(d.sql, tenantId, id);
-  const current = await getConnection(d.sql, tenantId, id);
-  if (!current) return null;
-  // What answers changed: quality tests run before are out of date.
-  if (modelChanged(current, patch)) set.model_changed_at = new Date();
   const [row] = await d.sql<ModelConnectionRow[]>`
     UPDATE model_connections SET ${d.sql(set)}, updated_at = now()
     WHERE tenant_id = ${tenantId} AND id = ${id} RETURNING *`;
   return row ?? null;
-}
-
-/**
- * True when the patch changes what answers through the connection: its provider, address or model, or where it
- * answers: turned on again, or other aliases. A new key alone is no change of model.
- */
-export function modelChanged(current: Pick<ModelConnectionRow, "provider" | "base_url" | "model" | "enabled" | "aliases">, patch: ModelConnectionPatch): boolean {
-  const sameAliases = (a: string[], b: string[]) => new Set(a).size === new Set(b).size && a.every((x) => b.includes(x));
-  return (
-    (patch.provider !== undefined && patch.provider !== current.provider) ||
-    (patch.baseUrl !== undefined && patch.baseUrl !== current.base_url) ||
-    (patch.model !== undefined && patch.model !== current.model) ||
-    (patch.enabled === true && !current.enabled) ||
-    (patch.aliases !== undefined && !sameAliases(patch.aliases, current.aliases))
-  );
 }
 
 export async function deleteConnection(sql: Sql, tenantId: string, id: string): Promise<boolean> {

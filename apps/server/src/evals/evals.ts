@@ -512,12 +512,15 @@ export async function runEvalJob(deps: EvalDeps, job: JobRow): Promise<void> {
       if (!saved) throw new Error(`version ${run.assistant_version} is not in the assistant's history`);
       assistant = rowAtVersion(current, saved.config, saved.version);
     }
-    await sql`UPDATE eval_runs SET status = 'running', started_at = coalesce(started_at, now()), assistant_version = ${assistant.version} WHERE id = ${runId}`;
+    const models = deps.models.forTenant(run.tenant_id);
+    // The model that answers the alias first as the run starts: the readiness check asks for a new run once another does.
+    const first = models.firstModel(assistant.model_alias);
+    await sql`UPDATE eval_runs SET status = 'running', started_at = coalesce(started_at, now()), assistant_version = ${assistant.version},
+      first_model = ${first ? sql.json(first as never) : null} WHERE id = ${runId}`;
     const cases = await sql<CaseRow[]>`
       SELECT * FROM eval_cases WHERE suite_id = ${run.suite_id} AND created_at <= ${run.created_at}
         AND id NOT IN (SELECT case_id FROM eval_results WHERE run_id = ${runId})
       ORDER BY created_at, id`;
-    const models = deps.models.forTenant(run.tenant_id);
     const env = evalLimits();
     const concurrency = deps.limits?.concurrency ?? env.EVAL_CONCURRENCY;
     const caseTimeoutMs = deps.limits?.caseTimeoutMs ?? env.EVAL_CASE_TIMEOUT_MS;

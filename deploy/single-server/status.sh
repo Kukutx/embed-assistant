@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# How the server is doing: version and health, containers, memory, disk and the latest backups.
+# How the server is doing: version and health, containers, memory, disk, the latest backups and model end dates.
 #
 #   sudo /opt/embed-assistant/status.sh
 #
@@ -19,4 +19,28 @@ df -h . | awk 'NR==2 { print $4 " free of " $2 " (" $5 " used)" }'
 echo "== backups"
 ls -t backups/*.dump 2>/dev/null | head -3 | while read -r f; do echo "$(basename "$f")  $(du -h "$f" | cut -f1)"; done
 [ -f /var/log/embed-assistant-backup.log ] && tail -1 /var/log/embed-assistant-backup.log
+echo "== model end dates"
+# Connected models near or past their "available until" day, from MODEL_EXPIRY_WARNING_DAYS before it (60 unless
+# .env sets it). Days count from today on this machine (its time zone), as the console counts from the viewer's.
+today=$(date +%F)
+warn=$(sed -n 's/^MODEL_EXPIRY_WARNING_DAYS=//p' .env 2>/dev/null | tail -1 | tr -dc '0-9')
+warn=${warn:-60}
+if ends=$(docker compose exec -T db psql -U postgres -d embed_assistant -X -A -t -F $'\t' -v ON_ERROR_STOP=1 -c "
+    SELECT t.name, m.name, m.model, m.available_until, m.available_until - DATE '$today'
+    FROM model_connections m JOIN tenants t ON t.id = m.tenant_id
+    WHERE m.enabled AND m.available_until IS NOT NULL AND m.available_until <= DATE '$today' + $warn
+    ORDER BY m.available_until, t.name, m.name" 2>/dev/null); then
+  if [ -z "$ends" ]; then
+    echo "none within $warn days"
+  else
+    printf '%s\n' "$ends" | awk -F '\t' '{
+      if ($5 < 0) when = "ended " (-$5) " day" (-$5 == 1 ? "" : "s") " ago"
+      else if ($5 == 0) when = "last day today"
+      else when = $5 " day" ($5 == 1 ? "" : "s") " left"
+      print $1 ": " $2 " (" $3 ") available until " $4 ", " when
+    }'
+  fi
+else
+  echo "not read (this script reads the bundled database only)"
+fi
 exit "$healthy"

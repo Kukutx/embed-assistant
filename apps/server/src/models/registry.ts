@@ -1,4 +1,5 @@
 import { recordError, SpanKind, tracer } from "../lib/telemetry.js";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { z } from "zod";
 import { OutputMarking, type ModelAliasInfo, type ModelAliasProblem, type SearchModelInfo } from "@embed-assistant/protocol";
@@ -377,6 +378,19 @@ interface Circuit {
 
 /** Stands in when an alias has no extractive deployment of its own (extractive-only views). */
 const FALLBACK_EXTRACTIVE = new ExtractiveChat("extractive");
+
+/** The model that answers an alias first (ModelRegistry.firstModel). */
+export interface FirstModel {
+  id: string;
+  provider: string;
+  model: string;
+  /** Changes when another deployment comes first, or the same one calls another provider, address or model (a new key does not). */
+  key: string;
+}
+
+/** What a deployment calls, as a short key: its id, provider, address and model (never its key). */
+export const modelKey = (d: Pick<ChatModel, "id" | "provider" | "model" | "baseUrl">): string =>
+  createHash("sha256").update(JSON.stringify([d.id, d.provider, d.baseUrl ?? null, d.model])).digest("base64url").slice(0, 22);
 
 /** An alias's entry, ignoring inherited names such as "constructor" (aliases are user input). */
 const ownEntry = (rec: Record<string, string[]>, alias: string): string[] | undefined => (Object.hasOwn(rec, alias) ? rec[alias] : undefined);
@@ -805,6 +819,7 @@ export class ModelRegistry {
         ...(c.dropped.length ? { dropped: c.dropped.map(info) } : {}),
         ...(problems.length ? { problems } : {}),
         search: { embeddings: search(this.embeddings, limit), reranker: search(this.reranker, limit) },
+        firstModelKey: this.firstModel(alias)?.key ?? null,
       };
     });
   }
@@ -820,16 +835,26 @@ export class ModelRegistry {
   }
 
   /**
+   * The model that answers the alias first for this tenant, as the quality tests see it: the first deployment that
+   * can be called (the quotes-only mode when no language model can), with the key quality-test runs record
+   * (eval_runs.first_model) and the readiness check compares. Null when nothing answers.
+   */
+  firstModel(alias: string): FirstModel | null {
+    const d = this.firstAvailable(alias);
+    return d ? { id: d.id, provider: d.provider, model: d.model, key: modelKey(d) } : null;
+  }
+
+  /**
    * The language models that may write the alias's answers for this tenant, in the order they are tried
    * (failovers included, the quotes-only mode left out): those with what they need and an address this
    * server may call. `connected`: a console connection (its id is the connection's); otherwise one of the
-   * server's own, with the `outputMarking` its configuration states (null = not stated).
+   * server's own, with the `outputMarking` its configuration states (null = not stated). `key`: modelKey.
    */
-  writers(alias: string): { id: string; model: string; connected: boolean; outputMarking: string | null }[] {
+  writers(alias: string): { id: string; model: string; connected: boolean; outputMarking: string | null; key: string }[] {
     const own = new Set(this.tenantId ? (this.tenantDeploymentIds.get(this.tenantId) ?? []) : []);
     return this.serve(alias, true)
       .filter((d) => d.provider !== "builtin" && d.available() && !this.cannotCall(d))
-      .map((d) => ({ id: d.id, model: d.model, connected: own.has(d.id), outputMarking: own.has(d.id) ? null : (this.root.markings.get(d.id) ?? null) }));
+      .map((d) => ({ id: d.id, model: d.model, connected: own.has(d.id), outputMarking: own.has(d.id) ? null : (this.root.markings.get(d.id) ?? null), key: modelKey(d) }));
   }
 
   /** True when the alias is served by a real language model (not the offline quoting mode). */

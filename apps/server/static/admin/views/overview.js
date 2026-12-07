@@ -1,6 +1,6 @@
 import { allowed } from "../lib/auth.js";
 import { LANG, plural, tx } from "../lib/i18n.js";
-import { api, errorNotice, fmtBytes, fmtDuration, fmtNumber, h, hashParam, headRow, present, technicalDetails } from "../lib/ui.js";
+import { api, errorNotice, fmtBytes, fmtDuration, fmtNumber, h, hashParam, headRow, present, technicalDetails, viewerZone } from "../lib/ui.js";
 import { fmtDay } from "../lib/readiness.js";
 import { aliasName } from "./models.js";
 import { quickStart } from "./quickstart.js";
@@ -24,7 +24,7 @@ export async function overview(main) {
     : await load("UTC");
   const setup = allowed("config:read") ? await setupCard(models).catch(() => null) : null;
   // Widgets with a blocking readiness item open (none listed when it cannot be read).
-  const notReady = allowed("config:read") ? await api("GET", "/readiness").then((r) => r.items.filter((w) => !w.ready), () => []) : [];
+  const notReady = allowed("config:read") ? await api("GET", `/readiness?tz=${encodeURIComponent(viewerZone())}`).then((r) => r.items.filter((w) => !w.ready), () => []) : [];
   const { current: cur, previous: prev } = ov;
   const rate = (n, d) => (d ? n / d : null);
   const pct = (r) => (r === null ? "—" : new Intl.NumberFormat(LANG, { style: "percent", maximumFractionDigits: 0 }).format(r));

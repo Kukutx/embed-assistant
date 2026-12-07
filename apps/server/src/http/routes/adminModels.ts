@@ -10,6 +10,7 @@ import {
   ModelConnectionTestResult,
   ModelList,
   ModelLocation,
+  ModelConnectionListQuery,
   ModelLocationQuery,
   ModelOrder,
   ModelOrderInput,
@@ -51,8 +52,12 @@ export function adminModelRoutes(app: Hono<AppEnv>, s: Services): void {
       { path: "aliases", message: "remove private, or mark the model as trusted with private data", code: "custom", reason: "private_external" },
     ]);
 
-  route(app, { method: "get", path: "/v1/admin/model-connections", tag: A, summary: "List the AI models connected in the console", auth: "admin", response: { status: 200, schema: z.array(ModelConnection) } },
-    async (c) => c.json((await listConnections(sql, tid(c))).map((r) => toModelConnection(r, deps.allowPrivate, deps.key, s.cfg.MODEL_EXPIRY_WARNING_DAYS))));
+  route(app, {
+      method: "get", path: "/v1/admin/model-connections", tag: A, summary: "List the AI models connected in the console",
+      description: "`tz`: the viewer's time zone (IANA), in which `daysLeft` and `availability` count the days to `availableUntil`; absent or unknown: UTC.",
+      auth: "admin", query: ModelConnectionListQuery, response: { status: 200, schema: z.array(ModelConnection) },
+    },
+    async (c, { query }) => c.json((await listConnections(sql, tid(c))).map((r) => toModelConnection(r, deps.allowPrivate, deps.key, s.cfg.MODEL_EXPIRY_WARNING_DAYS, query.tz))));
 
   route(app, {
       method: "get", path: "/v1/admin/model-connections/output-markings", tag: A, summary: "Ways a model's answers can be marked as AI-generated",

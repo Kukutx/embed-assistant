@@ -101,8 +101,8 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
     greeting: h("input", { value: a?.greeting ?? tx("Hi! How can I help you today?"), maxlength: 500, dir: "auto" }),
     suggestions: h("textarea", { value: (a?.suggestions ?? []).join("\n"), rows: 3, dir: "auto" }),
     placeholder: h("input", { value: a?.placeholder ?? "", maxlength: 120, dir: "auto" }),
-    // New assistants say that visitors talk to an automated assistant (AI Act art. 50); editable.
-    disclaimer: h("input", { value: a ? (a.disclaimer ?? "") : tx("You are talking to an automated assistant. It can make mistakes: check important information."), maxlength: 300, dir: "auto" }),
+    // New assistants say that visitors talk to an AI assistant (AI Act art. 50), in words the readiness check knows; editable.
+    disclaimer: h("input", { value: a ? (a.disclaimer ?? "") : tx("You are talking to an AI assistant. It can make mistakes: check important information."), maxlength: 300, dir: "auto" }),
     groundedOnly: h("input", { type: "checkbox", checked: a ? a.groundedOnly : true }),
     followUps: h("input", { type: "checkbox", checked: a ? a.followUps : true }),
     queryRewrite: h("input", { type: "checkbox", checked: a ? a.queryRewrite : true }),

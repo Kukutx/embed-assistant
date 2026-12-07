@@ -122,7 +122,7 @@ export async function overview(sql: Sql, tenantId: string, days: number, timeZon
   const expiringModels = ending
     .map((m) => {
       const day = dayOf(m.available_until)!;
-      const a = availabilityOf(day, warnDays);
+      const a = availabilityOf(day, warnDays, new Date(), tz);
       return { id: m.id, name: m.name, model: m.model, availableUntil: day, daysLeft: a.daysLeft!, availability: a.availability };
     })
     .filter((m) => m.availability !== "ok");
