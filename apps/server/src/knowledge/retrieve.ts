@@ -30,6 +30,8 @@ interface Candidate {
   modified_at: string | null;
   /** From an `answers` source: a verified answer written by the team. */
   verified: boolean;
+  /** Cosine distance to the question (vector search only). */
+  distance?: number;
 }
 
 const RRF_K = 60;
@@ -331,7 +333,7 @@ export async function retrieve(
               AND (${minSimilarity}::float8 = 0 OR (c.embedding::vector(${dim}) <=> ${literal}::vector(${dim})) <= 1 - ${minSimilarity}::float8)
             ORDER BY c.embedding::vector(${dim}) <=> ${literal}::vector(${dim})
             LIMIT ${PER_SOURCE_LIMIT})
-          SELECT id, document_id, source_id, title, url, heading, content, published_at, modified_at, verified FROM nearest ORDER BY distance, id`;
+          SELECT id, document_id, source_id, title, url, heading, content, published_at, modified_at, verified, distance FROM nearest ORDER BY distance, id`;
       })) as Candidate[];
     } catch (err) {
       log.warn({ err: (err as Error).message }, "vector search failed; using keyword results only");
@@ -400,6 +402,17 @@ export async function retrieve(
   const picked: Copy[] = [];
   const named = namedDocuments(ranked);
   const count = (doc: string, delta: number) => perDoc.set(doc, (perDoc.get(doc) ?? 0) + delta);
+  // A copy left out for a picked passage stays with it (a few, best first): answers that only quote
+  // passages may quote it instead, when its page is about the question and the picked one's is not.
+  // With one passage only, so it cannot be quoted twice (the round below reads it again).
+  const held = new Set<string>();
+  const leftOut = (kept: Copy, ...others: Candidate[]) => {
+    for (const o of others) {
+      if (kept.alike.length >= COPIES_KEPT || o.id === kept.c.id || held.has(o.id)) continue;
+      kept.alike.push(o);
+      held.add(o.id);
+    }
+  };
   // Candidates past the limit are still read: a fuller copy of a picked passage can replace it.
   const consider = (c: Candidate) => {
     // Up to two passages of a document; one of a verified answer (it carries the whole answer).
@@ -412,10 +425,14 @@ export async function retrieve(
     // Same-named sections of other pages are kept next to each other, up to a bound, so a section
     // repeated on many pages ("Contacts") cannot fill every slot.
     const dups = copies.filter((i) => !parallelSections(picked[i]!.c, c));
-    if (!dups.length && copies.length > SECTION_COPIES) return;
+    if (!dups.length && copies.length > SECTION_COPIES) return leftOut(picked[copies[0]!]!, c);
     if (dups.length) {
-      const next = { c, tokens, named: named.has(c.document_id) };
-      if (!preferred(next, dups.map((i) => picked[i]!))) return;
+      const next: Copy = { c, tokens, named: named.has(c.document_id), alike: [] };
+      if (!preferred(next, dups.map((i) => picked[i]!))) return leftOut(picked[dups[0]!]!, c);
+      // The passages it replaces, and their copies, are its copies now.
+      const replaced = dups.flatMap((i) => [picked[i]!.c, ...picked[i]!.alike]);
+      for (const x of replaced) held.delete(x.id);
+      leftOut(next, ...replaced);
       for (const i of dups) count(picked[i]!.c.document_id, -1);
       for (const i of dups.slice(1).reverse()) picked.splice(i, 1);
       picked[dups[0]!] = next;
@@ -424,7 +441,7 @@ export async function retrieve(
     }
     if (picked.length >= limit) return;
     count(c.document_id, 1);
-    picked.push({ c, tokens, named: named.has(c.document_id) });
+    picked.push({ c, tokens, named: named.has(c.document_id), alike: [] });
   };
   for (const c of ranked) consider(c);
   // One passage can replace several copies and free slots: fill them with candidates passed over.
@@ -432,8 +449,10 @@ export async function retrieve(
     const seen = new Set(picked.map((x) => x.c.id));
     for (const c of ranked) if (!seen.has(c.id) && picked.length < limit) consider(c);
   }
-  return picked.map(({ c }, i) => ({
-    index: i + 1,
+  // How close each vector hit is to the question (answers that only quote passages use it).
+  const similarity = new Map(vector.map((c) => [c.id, 1 - Number(c.distance)]));
+  const passage = (c: Candidate, index: number): SourcePassage => ({
+    index,
     documentId: c.document_id,
     title: c.title,
     url: c.url,
@@ -442,7 +461,14 @@ export async function retrieve(
     published: c.published_at,
     modified: c.modified_at,
     ...(c.verified ? { verified: true } : {}),
-  }));
+    ...(similarity.has(c.id) ? { similarity: similarity.get(c.id)! } : {}),
+  });
+  const pickedIds = new Set(picked.map((x) => x.c.id));
+  return picked.map(({ c, alike }, i) => {
+    // A copy that was picked after all (slots freed above) is quoted on its own.
+    const copies = alike.filter((x) => !pickedIds.has(x.id)).map((x) => passage(x, i + 1));
+    return { ...passage(c, i + 1), ...(copies.length ? { copies } : {}) };
+  });
 }
 
 /**
@@ -473,8 +499,10 @@ export function nearDuplicate(a: Set<string>, b: Set<string>, threshold = DUPLIC
   return shared / small.size >= threshold;
 }
 
-/** A picked passage; `named` when some candidate is a card for its page. */
-type Copy = { c: Candidate; tokens: Set<string>; named?: boolean };
+/** A picked passage; `named` when some candidate is a card for its page; `alike`: copies of its text left out for it. */
+type Copy = { c: Candidate; tokens: Set<string>; named?: boolean; alike: Candidate[] };
+/** Copies of a picked passage's text kept with it, at most. */
+const COPIES_KEPT = 3;
 const norm = (text: string) => searchTokens(text).join(" ");
 
 /**
@@ -535,7 +563,7 @@ export function parallelSections(a: Pick<Candidate, "title" | "heading">, b: Pic
   return !within(titleA, titleB) && !within(titleB, titleA) && !namesPage(a, b) && !namesPage(b, a);
 }
 
-function sameText(a: Copy, b: Copy): boolean {
+function sameText(a: Pick<Copy, "c" | "tokens">, b: Pick<Copy, "c" | "tokens">): boolean {
   const card = isCardFor(a.c, b.c) || isCardFor(b.c, a.c);
   return nearDuplicate(a.tokens, b.tokens, card ? CARD_CONTAINMENT : DUPLICATE_CONTAINMENT);
 }

@@ -4,59 +4,77 @@
  * spaces) become overlapping bigrams, the standard trick for CJK search
  * without a segmentation dictionary.
  */
-const CJK = /[぀-ヿ㐀-䶿一-鿿豈-﫿가-힯]/u;
+import { CJK_STOP, SEARCH_CJK_STOP, SEARCH_STOP_WORDS, STOP_WORDS } from "./stopwords.js";
+
+const CJK = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]/u;
+/** Hiragana and katakana: a run with them is Japanese. */
+const KANA = /[\u3040-\u30ff]/u;
 const WORD = /[\p{L}\p{N}]+/gu;
 
-// Small multilingual stoplist applied to QUERIES only (documents keep every token).
-const STOP = new Set(
-  (
-    "a an and are as at be but by can could did do does for from had has have how i if in into is it its me my " +
-    "no not of on or our please should so that the their them then there these they this to us was we were what " +
-    "when where which who why will with would you your " +
-    // Question words, modal verbs and articles: they carry no topic, and as query terms they make a
-    // focused question ("Come posso cambiare la password?") look like a weak match.
-    "il lo la le gli i un una uno di da del della dei delle e è che per con su come cosa sono non " +
-    "al allo alla ai agli alle dal dalla dai nel nella nei nelle sul sulla ci mi ti si vi ne ho hai ha " +
-    "posso puoi può possiamo potete possono devo devi deve dobbiamo vorrei voglio quale quali quando dove chi " +
-    "quanto quanta quanti quante perché qual sei siamo c l " +
-    "der die das und ist ein eine zu den mit wie was ich kann kannst können möchte welche welcher welches " +
-    "wann wo wer im am von für " +
-    "el los las de y en que un una por para como es del al lo mi se puedo puede puedes podemos quiero " +
-    "cuál cuáles cuándo dónde quién qué hay " +
-    "le les des du et est une pour dans comment je nous vous puis peux peut pouvons veux voudrais " +
-    "quel quelle quels quelles quand où qui au aux " +
-    "do da dos das no na nos nas em um uma os as ao pode quero qual quais onde quem"
-  ).split(" "),
-);
-const CJK_STOP = new Set(["的", "了", "吗", "呢", "是", "我", "你", "怎么", "如何", "什么", "可以", "一个", "请问"]);
+/** Without accents, as visitors often type ("perche" for "perché"). */
+export const stripAccents = (w: string): string => w.normalize("NFD").replace(/\p{M}+/gu, "").normalize("NFC");
+
+// Applied to QUERIES only (documents keep every token): see stopwords.ts.
+const SEARCH_STOP = new Set([...SEARCH_STOP_WORDS, ...SEARCH_CJK_STOP]);
+const TOPIC_STOP = new Set(Object.values(STOP_WORDS).flatMap((list) => list.flatMap((w) => [w, stripAccents(w)])));
+/** Per CJK language: stop sequences, longest first, and single stop characters. */
+const CJK_CUT = Object.fromEntries(
+  Object.entries(CJK_STOP).map(([lang, s]) => [lang, { sequences: s.sequences.map((x) => Array.from(x)).sort((a, b) => b.length - a.length), characters: new Set(s.characters) }]),
+) as Record<keyof typeof CJK_STOP, { sequences: string[][]; characters: Set<string> }>;
+
+/** A run of CJK characters without its stop sequences and characters: the pieces left, in order. */
+export function cjkSegments(run: string): string[] {
+  const stop = KANA.test(run) ? CJK_CUT.ja : CJK_CUT.zh;
+  const chars = Array.from(run);
+  const out: string[] = [];
+  let piece = "";
+  for (let i = 0; i < chars.length; ) {
+    const seq = stop.sequences.find((s) => s.every((c, j) => chars[i + j] === c));
+    const len = seq ? seq.length : stop.characters.has(chars[i]!) ? 1 : 0;
+    if (len) {
+      if (piece) out.push(piece);
+      piece = "";
+      i += len;
+    } else {
+      piece += chars[i++];
+    }
+  }
+  if (piece) out.push(piece);
+  return out;
+}
+
+/** Character pairs of a CJK run (the run itself when it is one character). */
+export function cjkPairs(run: string): string[] {
+  const chars = Array.from(run);
+  if (chars.length === 1) return [chars[0]!];
+  const out: string[] = [];
+  for (let i = 0; i < chars.length - 1; i++) out.push(chars[i]! + chars[i + 1]!);
+  return out;
+}
+
+/** Words and CJK runs of a text, in order, lowercased (NFKC). */
+function* pieces(text: string): Generator<{ cjk: boolean; text: string }> {
+  for (const match of text.normalize("NFKC").toLowerCase().matchAll(WORD)) {
+    let run = "";
+    let kind = false;
+    for (const ch of match[0]) {
+      const cjk = CJK.test(ch);
+      if (run && cjk !== kind) {
+        yield { cjk: kind, text: run };
+        run = "";
+      }
+      kind = cjk;
+      run += ch;
+    }
+    if (run) yield { cjk: kind, text: run };
+  }
+}
 
 export function searchTokens(text: string): string[] {
   const out: string[] = [];
-  const normalized = text.normalize("NFKC").toLowerCase();
-  for (const match of normalized.matchAll(WORD)) {
-    const word = match[0];
-    let run = "";
-    let kind: "cjk" | "other" | null = null;
-    const flush = () => {
-      if (!run) return;
-      if (kind === "cjk") {
-        const chars = Array.from(run);
-        if (chars.length === 1) out.push(chars[0]!);
-        else for (let i = 0; i < chars.length - 1; i++) out.push(chars[i]! + chars[i + 1]!);
-      } else {
-        out.push(run);
-      }
-      run = "";
-    };
-    for (const ch of word) {
-      const k = CJK.test(ch) ? "cjk" : "other";
-      if (k !== kind) {
-        flush();
-        kind = k;
-      }
-      run += ch;
-    }
-    flush();
+  for (const p of pieces(text)) {
+    if (p.cjk) out.push(...cjkPairs(p.text));
+    else out.push(p.text);
   }
   return out;
 }
@@ -83,11 +101,28 @@ export function stem(token: string): string {
 /** Whether a query term should match by prefix (non-CJK words of 3+ chars). */
 export const isPrefixTerm = (t: string): boolean => !CJK.test(t) && t.length >= 3;
 
-/** Distinct, meaningful, folded query terms (max 32). */
+/** The content of a question: folded words without stop words, and CJK pieces without stop characters (each as it was written). */
+export interface QueryParts {
+  words: string[];
+  cjk: string[];
+}
+
+/** What a question is about, for judging how well a passage fits it (the stop lists of every language, see stopwords.ts). */
+export function queryParts(question: string): QueryParts {
+  const words: string[] = [];
+  const cjk: string[] = [];
+  for (const p of pieces(question)) {
+    if (p.cjk) cjk.push(...cjkSegments(p.text));
+    else if (!TOPIC_STOP.has(p.text) && !TOPIC_STOP.has(stripAccents(p.text)) && (p.text.length >= 2 || /\d/.test(p.text))) words.push(stem(p.text));
+  }
+  return { words, cjk };
+}
+
+/** Distinct, meaningful, folded query terms for the keyword search (max 32). */
 export function queryTokens(question: string): string[] {
   const seen = new Set<string>();
   for (const t of searchTokens(question)) {
-    if (STOP.has(t) || CJK_STOP.has(t)) continue;
+    if (SEARCH_STOP.has(t)) continue;
     if (t.length < 2 && !CJK.test(t) && !/\d/.test(t)) continue;
     seen.add(stem(t));
     if (seen.size >= 32) break;
