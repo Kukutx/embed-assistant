@@ -107,6 +107,11 @@ button:focus-visible,a:focus-visible,textarea:focus-visible,[tabindex="0"]:focus
 .ea-menu-item:hover,.ea-menu-item:focus{background:var(--ea-surface)}
 .ea-menu-item:focus-visible{outline-offset:-2px}
 .ea-menu-item svg{flex:none;color:var(--ea-muted)}
+/* The language choices: a heading like the other small labels, a check on the one in use */
+.ea-menu-item:not([hidden])~.ea-menu-group{margin-top:4px;padding-top:4px;border-top:1px solid var(--ea-border)}
+.ea-menu-label{padding:6px 10px 2px;font-size:var(--ea-font-size-xs);line-height:1.4;font-weight:var(--ea-label-weight);color:var(--ea-label-color);text-transform:uppercase;letter-spacing:.04em}
+.ea-menu-item[role=menuitemradio] svg{visibility:hidden}
+.ea-menu-item[aria-checked=true] svg{visibility:visible;color:inherit}
 
 /* body */
 .ea-body{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scroll-behavior:smooth;padding:16px 16px 8px}

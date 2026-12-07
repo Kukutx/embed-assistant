@@ -5,7 +5,7 @@
 import type { ClientToolDef, PageContext, RunEvent } from "@embed-assistant/protocol";
 import { ApiError, needsSignIn, pause, privacyAckVersion, type Client } from "../client.js";
 import { errorText, maskedData, uploadCode, uploadErrorText } from "../format.js";
-import type { Strings } from "../i18n.js";
+import type { Strings } from "../i18n/types.js";
 import { plainText } from "../markdown.js";
 import { QUESTION_MAX_CHARS, type MountContext, type PageContextInput } from "../shared.js";
 import { Human } from "./human.js";
@@ -73,6 +73,8 @@ export interface ChatDeps {
   view: ChatView;
   /** The visitor's language, sent with each question unless the page sets one (default: the browser's). */
   locale?(): string | undefined;
+  /** The language the visitor chose in the menu, sent with each question over the page's. */
+  chosen?(): string | undefined;
 }
 
 /** Longest wait for the answer before a question (one at a time per conversation; a run lasts at most 6 minutes). */
@@ -1049,7 +1051,7 @@ export class ChatController {
   private pageContext(): PageContext | undefined {
     // Without the query string: on many portals it carries ids and tokens.
     const auto: PageContextInput = this.d.ctx.options.pageContext ? { url: location.origin + location.pathname, title: document.title } : {};
-    const merged: PageContextInput = { ...auto, ...this.context, locale: this.context.locale ?? this.d.locale?.() ?? navigator.language };
+    const merged: PageContextInput = { ...auto, ...this.context, locale: this.d.chosen?.() ?? this.context.locale ?? this.d.locale?.() ?? navigator.language };
     const clip = (s: string | undefined, n: number) => (s ? s.slice(0, n) : undefined);
     const ctx: PageContext = {};
     if (merged.url) ctx.url = clip(merged.url, 2048);

@@ -7,7 +7,7 @@ import type { Citation } from "@embed-assistant/protocol";
 import type { Client } from "../client.js";
 import { DOTS, I, fileLabel, h, link, markdownOptions } from "../dom.js";
 import { clock, formatDate, maskedData } from "../format.js";
-import type { Strings } from "../i18n.js";
+import type { Strings } from "../i18n/types.js";
 import { webUrl } from "../links.js";
 import { citationNumbers, plainText, renderMarkdown, safeUrl } from "../markdown.js";
 import type { MountContext } from "../shared.js";

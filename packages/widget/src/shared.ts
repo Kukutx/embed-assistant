@@ -153,6 +153,8 @@ export interface MountContext {
   initial: { context: PageContextInput; identify: UserTokenProvider | null };
   /** Page tools, shared with the loader (registrations made before the app loaded included). */
   tools: Map<string, ToolRegistration>;
+  /** The texts of the language the loader chose, fetched beside the chat UI: [code, the file's content or a falsy value]. */
+  strings?: [string, unknown];
 }
 
 export interface AppHandle {
@@ -171,9 +173,9 @@ export interface AppHandle {
 export const DEFAULT_ACCENT = "#2563eb";
 
 /**
- * The languages asked for, in this order everywhere (button, chat, dictation, session, questions): the embed
- * option (data-locale), the widget's default language (the console's texts are written in it), the page's
- * <html lang>, the browser's.
+ * The languages asked for, in this order everywhere (button, chat, dictation, session, questions) while the widget
+ * offers one language: the embed option (data-locale), the widget's default language (the console's texts are written
+ * in it), the page's <html lang>, the browser's. With versions in other languages: chooseLanguage.
  */
 export const languages = (locale: string | null | undefined, widgetDefault?: string | null): (string | null | undefined)[] => [
   locale,
@@ -181,6 +183,43 @@ export const languages = (locale: string | null | undefined, widgetDefault?: str
   document.documentElement.lang,
   navigator.language,
 ];
+
+/** A locale's language alone, lowercase ("pt-BR" reads "pt"); "" for none. */
+export const baseLanguage = (locale: string | null | undefined): string => (locale ?? "").trim().toLowerCase().split(/[-_]/)[0]!;
+
+/** What the choice of language reads from the public config (the last two are absent on older servers). */
+export interface LanguageConfig {
+  defaultLocale?: string | null | undefined;
+  mainLocale?: string | undefined;
+  texts?: Record<string, unknown> | undefined;
+}
+
+/** The languages a visitor can choose: the main texts' language and each language with a version, those the widget ships. */
+export const offeredLanguages = (cfg: LanguageConfig, ships: (code: string) => boolean): string[] =>
+  [...new Set([cfg.mainLocale, ...Object.keys(cfg.texts || {})].map(baseLanguage))].filter(ships);
+
+/**
+ * The visitor's language, for the button, the chat and its texts, by base language. With one language offered (no
+ * versions), the first the widget ships of the order above (`languages`), then the main texts' language, then English.
+ * With two or more, the first offered of: the visitor's choice (`choice`), data-locale, the page's <html lang>, the
+ * browser's languages, the main texts' language. `page` and `browser` default to the page's and the browser's.
+ */
+export function chooseLanguage(
+  locale: string | null | undefined,
+  cfg: LanguageConfig = {},
+  choice: string | null | undefined,
+  ships: (code: string) => boolean,
+  page = document.documentElement.lang,
+  browser: readonly string[] = [navigator.language, ...navigator.languages],
+): string {
+  const offer = offeredLanguages(cfg, ships);
+  const many = offer[1];
+  return (
+    [...(many ? [choice, locale, page, ...browser] : [locale, cfg.defaultLocale, page, browser[0]]), cfg.mainLocale, "en"]
+      .map(baseLanguage)
+      .find((l) => (many ? offer.includes(l) : ships(l))) ?? offer[0]!
+  );
+}
 
 /** Readable text colour on a background, and the accent darkened for white text (Institutional style): see color.ts. */
 export { accessibleAccent, contrastText } from "./color.js";

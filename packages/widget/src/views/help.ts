@@ -2,7 +2,7 @@
 import type { HelpArticleSummary, HelpCollection } from "@embed-assistant/protocol";
 import { I, h, link, loading, markdownOptions } from "../dom.js";
 import { errorText, formatDate } from "../format.js";
-import type { Strings } from "../i18n.js";
+import type { Strings } from "../i18n/types.js";
 import { webUrl } from "../links.js";
 import { renderMarkdown } from "../markdown.js";
 import type { Screen } from "../state.js";

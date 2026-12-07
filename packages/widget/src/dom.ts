@@ -1,6 +1,6 @@
 /** DOM helpers, links that open like the site's own, and the chat UI's icons (static strings, safe for innerHTML). */
 import { fileKind, fileSize } from "./format.js";
-import type { Strings } from "./i18n.js";
+import type { Strings } from "./i18n/types.js";
 import { opensNewTab } from "./links.js";
 import type { RenderOptions } from "./markdown.js";
 
@@ -33,6 +33,8 @@ export const I = {
   collapse: svg('<path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/>'),
   copy: svg('<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>', 16),
   check: svg(P.check, 16),
+  /** The chosen item of a group in the menu (the language). */
+  selected: svg(P.check),
   up: svg('<path d="M7 10v12M15 5.9 14 10h5.8a2 2 0 0 1 2 2.3l-1.4 8A2 2 0 0 1 18.4 22H7V10l4-8a3 3 0 0 1 4 3.9z"/>', 16),
   down: svg('<path d="M17 14V2M9 18.1 10 14H4.2a2 2 0 0 1-2-2.3l1.4-8A2 2 0 0 1 5.6 2H17v12l-4 8a3 3 0 0 1-4-3.9z"/>', 16),
   trash: svg('<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>', 16),

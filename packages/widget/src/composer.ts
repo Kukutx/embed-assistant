@@ -2,7 +2,7 @@
 import type { ChatController } from "./chat/controller.js";
 import type { PendingFile } from "./chat/model.js";
 import { I, fileLabel, h, label, link } from "./dom.js";
-import type { Strings } from "./i18n.js";
+import type { Strings } from "./i18n/types.js";
 import { webUrl } from "./links.js";
 import type { PrivacyAck } from "./privacy-ack.js";
 import {

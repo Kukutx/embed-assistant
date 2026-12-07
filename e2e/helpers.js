@@ -134,3 +134,44 @@ export async function addOverlays(page, boxes) {
 
 /** Whether the widget is the topmost element at that point (its Shadow DOM shows as the host). */
 export const widgetOnTop = (page, { x, y }) => page.evaluate(([px, py]) => document.elementFromPoint(px, py)?.hasAttribute("data-embed-assistant") ?? false, [x, y]);
+
+/**
+ * A widget with texts in more than one language (1.0.44): Italian main texts and an English version, on an assistant
+ * and a widget of their own, so the other tests keep the seeded ones as they are. `remove()` deletes both.
+ */
+export async function bilingualWidget(request) {
+  const origin = `http://localhost:${process.env.E2E_PORT ?? 8788}`;
+  const headers = { authorization: `Bearer ${seed().adminKey}` };
+  const made = await request.post("/v1/admin/assistants", {
+    headers,
+    data: {
+      name: "Assistente del Comune",
+      greeting: "Buongiorno, come posso aiutarti?",
+      suggestions: ["Come si rinnova la carta d'identità?"],
+      mainLanguage: "it",
+      texts: { en: { name: "Town assistant", greeting: "Good morning, how can I help?", suggestions: ["How do I renew my identity card?"] } },
+    },
+  });
+  expect(made.status(), await made.text()).toBe(201);
+  const assistant = await made.json();
+  const created = await request.post("/v1/admin/widgets", {
+    headers,
+    data: {
+      name: "Languages test",
+      assistantId: assistant.id,
+      allowedOrigins: [origin],
+      defaultLocale: "it",
+      theme: { preset: "institutional", subtitle: "Servizi al cittadino" },
+      texts: { en: { subtitle: "Services for residents" } },
+    },
+  });
+  expect(created.status(), await created.text()).toBe(201);
+  const { widget } = await created.json();
+  return {
+    widget,
+    remove: async () => {
+      await request.delete(`/v1/admin/widgets/${widget.id}`, { headers });
+      await request.delete(`/v1/admin/assistants/${assistant.id}`, { headers });
+    },
+  };
+}

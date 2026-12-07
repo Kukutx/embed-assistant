@@ -1,6 +1,6 @@
 /** Dates, sizes and error messages, in the widget's language. */
 import { ApiError } from "./client.js";
-import type { Strings } from "./i18n.js";
+import type { Strings } from "./i18n/types.js";
 
 /** A source's date in the visitor's language ("20 nov 2026"); date-only values stay on their calendar day. */
 export function formatDate(lang: string, iso: string): string | null {

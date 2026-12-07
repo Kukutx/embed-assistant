@@ -4,6 +4,7 @@
 // Found by an independent review (rv-o, second round).
 import { afterEach, describe, expect, it, vi } from "vitest";
 import "../src/app.js";
+import { languageFile } from "./language-files.js";
 
 type Json = Record<string, unknown>;
 const NOTICE = "https://www.example.org/privacy";
@@ -43,6 +44,8 @@ function server(ack: Json | null, version = (ack?.version as string) ?? "") {
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
       const path = new URL(url).pathname;
+      const file = languageFile(path);
+      if (file) return file;
       const method = init?.method ?? "GET";
       const body: unknown = init?.body ? JSON.parse(String(init.body)) : undefined;
       state.sent.push({ method, path, body });

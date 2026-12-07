@@ -10,6 +10,7 @@
  *   views/home.ts, help.ts, history.ts  start screen, help center, conversation list
  *   views/signin.ts                     sign-in screen (widgets for signed-in users only)
  */
+import type { PublicWidgetConfig } from "@embed-assistant/protocol";
 import { ApiError, Client, notTheirs } from "./client.js";
 import { ChatController, type ChatView } from "./chat/controller.js";
 import { MessageView } from "./chat/message-view.js";
@@ -17,8 +18,27 @@ import { Composer } from "./composer.js";
 import { PrivacyAck } from "./privacy-ack.js";
 import { I, h, label } from "./dom.js";
 import { errorText } from "./format.js";
-import { stringsFor, type Strings } from "./i18n.js";
-import { DEFAULT_ACCENT, languages, lookIcon, renderLauncher, resolveLook, safeImageUrl, type AppHandle, type MountContext, type UserTokenProvider, type WidgetOptions } from "./shared.js";
+import en from "./i18n/en.js";
+import { LAUNCHER_TEXTS, ships } from "./i18n/launcher.js";
+import { StringsStore } from "./i18n/load.js";
+import type { Locale } from "./i18n/index.js";
+import type { Strings } from "./i18n/types.js";
+import { localized } from "./i18n/versions.js";
+import {
+  DEFAULT_ACCENT,
+  baseLanguage,
+  chooseLanguage,
+  languages,
+  lookIcon,
+  offeredLanguages,
+  renderLauncher,
+  resolveLook,
+  safeImageUrl,
+  type AppHandle,
+  type MountContext,
+  type UserTokenProvider,
+  type WidgetOptions,
+} from "./shared.js";
 import { Nav, tabsOn, type Env, type Screen, type Tab } from "./state.js";
 import { STYLES, UNREAD_STYLES } from "./styles.js";
 import { applyTheme, resolveTheme, setStyle } from "./theme.js";
@@ -33,21 +53,27 @@ const RTL = new Set(["ar", "he", "fa", "ur", "yi", "ps", "ckb", "dv", "sd", "ug"
 const FULLSCREEN = "(max-width: 640px), (max-height: 500px)";
 /** Key of the history entry added while the full-screen chat is open (Back closes the chat). */
 const HISTORY_KEY = "embedAssistantChat";
+/**
+ * The folder this file was loaded from, as the loader loads it (the language files are in its `i18n/`); null when no
+ * script element loaded it. Only a real script element: a page element named "currentScript" must not choose it.
+ */
+const SELF = document.currentScript;
+const HOME = SELF instanceof HTMLScriptElement && SELF.src ? SELF.src.replace(/[^/]*$/, "") : null;
 
 /**
- * The texts for the first language the widget ships, with the host's own wording on top.
+ * The texts of a language the widget ships (`lang`), with the host's own wording on top.
  * With your own wording for a language it does not ship, that language is the one used,
- * except for the AI notice (aiLang: the language of its texts).
+ * except for the AI notice (aiLang: the language of its texts), and except when the visitor chose another
+ * language in the menu (`chosen`): the panel then names that one.
  */
-function texts(o: WidgetOptions, ...candidates: (string | null | undefined)[]): { t: Strings; lang: string; aiLang: string } {
-  const base = stringsFor(...candidates);
+function texts(o: WidgetOptions, base: Strings, lang: string, chosen = false): { t: Strings; lang: string; aiLang: string } {
   const own = o.strings;
-  if (!own) return { ...base, aiLang: base.lang };
-  const t = { ...base.t };
+  if (!own) return { t: base, lang, aiLang: lang };
+  const t = { ...base };
   // The AI notice stays the widget's own (it must not be renamed or blanked).
   for (const [k, v] of Object.entries(own)) if (k in t && k !== "aiTag" && k !== "aiAssistant" && typeof v === "string" && v.trim()) (t as unknown as Record<string, string>)[k] = v.slice(0, 500);
   const asked = o.locale?.toLowerCase().split(/[-_]/)[0];
-  return { t, lang: asked && /^[a-z]{2,3}$/.test(asked) ? asked : base.lang, aiLang: base.lang };
+  return { t, lang: !chosen && asked && /^[a-z]{2,3}$/.test(asked) ? asked : lang, aiLang: lang };
 }
 
 class App {
@@ -72,6 +98,14 @@ class App {
   private bannerMoves = -1;
   /** Counts access checks, so only the latest one decides the view. */
   private accessSeq = 0;
+  /** The settings as the server sent them; env.cfg holds them in the language in use (i18n/versions.ts). */
+  private raw: PublicWidgetConfig | null = null;
+  /** Interface texts by language (English here, the others fetched when first used). */
+  private readonly langs: StringsStore;
+  /** The language in use (shared.ts chooseLanguage), a code the widget ships. */
+  private lang = "en";
+  /** The visitor's choice from the menu on this page (also kept in the browser: "lang"). */
+  private choice: string | null = null;
 
   // Built on first open
   private composer!: Composer;
@@ -95,6 +129,8 @@ class App {
   private menu!: HTMLDivElement;
   private newBtn!: HTMLButtonElement;
   private historyBtn!: HTMLButtonElement;
+  /** The language choices in the menu (two or more languages offered). */
+  private langGroup!: HTMLDivElement;
   private expandBtn!: HTMLButtonElement;
   private closeBtn!: HTMLButtonElement;
   private bannerSlot!: HTMLDivElement;
@@ -105,13 +141,19 @@ class App {
   constructor(private readonly ctx: MountContext) {
     const o = ctx.options;
     const client = (this.client = new Client(o.apiBase, o.widgetId, this.asked(), o.storage));
-    this.env = { ...texts(o, ...languages(o.locale)), cfg: null, vars: null };
+    this.langs = new StringsStore(`${HOME ?? `${o.apiBase}/widget/`}i18n/`);
+    // The language the loader chose with the settings, its texts fetched meanwhile; else the page's, until the settings arrive.
+    const [first, data] = ctx.strings ?? [chooseLanguage(o.locale, undefined, null, ships)];
+    this.langs.put(first, data);
+    const t = this.langs.now(first);
+    if (t) this.lang = first;
+    this.env = { ...texts(o, t ?? en, t ? first : "en"), cfg: null, vars: null };
     if (ctx.initial.identify) client.setTokenProvider(ctx.initial.identify);
     // Any request or stream refused because the visitor must sign in shows the sign-in screen,
     // after the view that made it has handled its own error.
     client.onSignInRequired = () => setTimeout(() => this.nav.view !== "signin" && this.showSignIn());
     this.chat = new ChatController(
-      { client, ctx, env: this.env, ready: () => this.ready(), view: this.chatView(), locale: () => this.asked() },
+      { client, ctx, env: this.env, ready: () => this.ready(), view: this.chatView(), locale: () => this.asked(), chosen: () => this.chosen() },
       ctx.initial.context,
     );
     // The browser's state was someone else's (see Client.own): nothing of it is shown, or still loading. A
@@ -123,9 +165,61 @@ class App {
     setTimeout(() => this.watchHandoff());
   }
 
-  /** The language asked for: the first of `languages` that is set (the widget's default once its settings are in). */
+  /**
+   * The language asked for. With texts in more than one language, the one in use; otherwise the first of `languages`
+   * that is set (the widget's default once its settings are in), also one the widget does not ship.
+   */
   private asked(): string | undefined {
-    return languages(this.ctx.options.locale, this.env?.cfg?.defaultLocale).find((l): l is string => !!l?.trim())?.trim();
+    if (this.offered().length > 1) return this.lang;
+    return languages(this.ctx.options.locale, this.raw?.defaultLocale).find((l): l is string => !!l?.trim())?.trim();
+  }
+
+  /** The languages the visitor can choose (one or none: no choice). */
+  private offered(): string[] {
+    return offeredLanguages(this.raw ?? {}, ships);
+  }
+
+  /** The language for the visitor now: the settings, the visitor's choice, the page and the browser (shared.ts). */
+  private language(): string {
+    return chooseLanguage(this.ctx.options.locale, this.raw ?? undefined, this.choice ?? this.client.get("lang"), ships);
+  }
+
+  /** The visitor's own choice from the menu, while it is one of the languages offered. */
+  private chosen(): string | undefined {
+    const offer = this.offered();
+    const c = baseLanguage(this.choice ?? this.client.get("lang"));
+    return offer.length > 1 && offer.includes(c) ? c : undefined;
+  }
+
+  /**
+   * Uses the language for the visitor now: its texts (its file, fetched once; English when it cannot be read), the
+   * settings' texts in it, the session's language. `draw`: the panel and the start screen show it at once.
+   */
+  private async relang(draw: boolean): Promise<void> {
+    const lang = this.language();
+    const t = await this.langs.get(lang);
+    // Chosen again meanwhile: the later call applies its own.
+    if (lang !== this.language()) return;
+    this.lang = lang;
+    // The button's name and the host's language follow (the loader set them in the language it chose).
+    this.ctx.host.lang = lang;
+    this.ctx.launcher?.setAttribute("data-ea-name", LAUNCHER_TEXTS[lang as Locale][0]);
+    this.env.cfg = this.raw && localized(this.raw, lang);
+    Object.assign(this.env, texts(this.ctx.options, t ?? en, t ? lang : "en", this.chosen() !== undefined));
+    this.client.setLocale(this.asked());
+    if (!draw || !this.built) return;
+    this.applyConfig();
+    // A conversation on screen stays as it is; the start screen is drawn again.
+    if (this.nav.view === "home") this.showHome();
+    else if (this.nav.view === "chat" && !this.chat.messages.length && !this.chat.running) this.renderChat();
+  }
+
+  /** The visitor chose a language in the menu: kept (with the visitor's other data) and used. */
+  private pick(lang: string) {
+    this.closeMenu(true);
+    this.choice = lang;
+    this.client.set("lang", lang);
+    void this.relang(true);
   }
 
   // ---------------------------------------------------------------- public handle
@@ -233,6 +327,9 @@ class App {
     this.setUnread(0);
     this.chat.human.clearNote();
     this.chat.forget();
+    // The previous visitor's choice of language went with their other data (Client.own): the language follows.
+    this.choice = null;
+    if (this.raw && this.lang !== this.language()) void this.relang(true);
     if (this.built && !asking) {
       // Signed-in visitors may read more of the knowledge.
       this.help.reset();
@@ -271,13 +368,13 @@ class App {
   private ready(): Promise<void> {
     this.configPromise ??= this.client
       .config()
-      .then((cfg) => {
-        this.env.cfg = cfg;
+      .then(async (cfg) => {
+        this.raw = cfg;
+        this.env.cfg = localized(cfg, this.lang);
         // The widget's storage setting (session or local) applies from here: the conversation is read again.
         this.chat.reread();
-        Object.assign(this.env, texts(this.ctx.options, ...languages(this.ctx.options.locale, cfg.defaultLocale)));
-        // The session speaks the language asked for (the widget's default may now decide it).
-        this.client.setLocale(this.asked());
+        // Its texts and the session in the language for the visitor (the settings may now decide it).
+        await this.relang(false);
         if (this.built) this.applyConfig();
       })
       .catch((err) => {
@@ -519,10 +616,11 @@ class App {
     this.avatar = h("div", { class: "ea-avatar" });
     this.backBtn = h("button", { class: "ea-icon-btn", type: "button", html: I.back, hidden: true, "data-role": "back" });
     this.handoffBtn = h("button", { class: "ea-icon-btn", type: "button", html: I.person, hidden: true });
-    // "More" menu: new conversation and history, so the title keeps its room.
+    // "More" menu: new conversation, history and the language, so the title keeps its room.
     this.newBtn = h("button", { class: "ea-menu-item", type: "button", role: "menuitem", tabindex: "-1", html: I.compose }, h("span"));
     this.historyBtn = h("button", { class: "ea-menu-item", type: "button", role: "menuitem", tabindex: "-1", html: I.history }, h("span"));
-    this.menu = h("div", { class: "ea-menu", role: "menu", id: "ea-menu", hidden: true }, this.newBtn, this.historyBtn);
+    this.langGroup = h("div", { class: "ea-menu-group", role: "group", hidden: true });
+    this.menu = h("div", { class: "ea-menu", role: "menu", id: "ea-menu", hidden: true }, this.newBtn, this.historyBtn, this.langGroup);
     this.menuBtn = h("button", { class: "ea-icon-btn", type: "button", html: I.more, "aria-haspopup": "menu", "aria-expanded": "false", "aria-controls": "ea-menu" });
     this.expandBtn = h("button", { class: "ea-icon-btn ea-expand", type: "button", html: I.expand });
     const closeBtn = (this.closeBtn = h("button", { class: "ea-icon-btn", type: "button", html: I.close }));
@@ -653,7 +751,40 @@ class App {
 
   // ---------------------------------------------------------------- "more" menu (menu button pattern)
   private menuItems(): HTMLButtonElement[] {
-    return [...this.menu.querySelectorAll<HTMLButtonElement>("[role=menuitem]")].filter((b) => !b.hidden);
+    return [...this.menu.querySelectorAll<HTMLButtonElement>("[role=menuitem],[role=menuitemradio]")].filter((b) => !b.hidden);
+  }
+
+  /**
+   * The languages in the menu, by their own names, with two or more offered (shared.ts offeredLanguages); none
+   * otherwise, so switching never mixes languages. Drawn again only when the list changes (the focus stays on an item).
+   */
+  private syncLanguages() {
+    const offer = this.offered();
+    const many = offer.length > 1;
+    const group = this.langGroup;
+    const items = () => [...group.querySelectorAll<HTMLButtonElement>("[role=menuitemradio]")];
+    if ((many ? offer.join() : "") !== items().map((b) => b.lang).join()) {
+      group.replaceChildren(
+        ...(many
+          ? [
+              h("div", { class: "ea-menu-label", "aria-hidden": "true" }),
+              ...offer.map((l) => {
+                const b = h("button", { class: "ea-menu-item", type: "button", role: "menuitemradio", tabindex: "-1", lang: l, html: I.selected }, h("span"));
+                b.addEventListener("click", () => this.pick(l));
+                return b;
+              }),
+            ]
+          : []),
+      );
+    }
+    group.hidden = !many;
+    group.setAttribute("aria-label", this.env.t.language);
+    const head = group.firstElementChild;
+    if (head) head.textContent = this.env.t.language;
+    for (const b of items()) {
+      b.setAttribute("aria-checked", String(b.lang === this.lang));
+      b.lastElementChild!.textContent = this.raw?.languages?.[b.lang]?.name ?? b.lang;
+    }
   }
 
   private openMenu(last = false) {
@@ -761,6 +892,7 @@ class App {
     label(this.backBtn, t.back);
     this.historyBtn.lastElementChild!.textContent = t.history;
     this.newBtn.lastElementChild!.textContent = t.newChat;
+    this.syncLanguages();
     label(this.menuBtn, t.moreActions);
     this.syncHandoff();
     label(this.expandBtn, this.expanded ? t.collapse : t.expand);

@@ -3,13 +3,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as protocol from "@embed-assistant/protocol";
 import "../src/app.js";
-import { stringsFor } from "../src/i18n.js";
+import { languageFile } from "./language-files.js";
+import { STRINGS, type Locale } from "../src/i18n/index.js";
 import { ackParts, textFor } from "../src/privacy-ack.js";
 
 type Json = Record<string, unknown>;
 const NOTICE = "https://www.example.org/privacy";
 const OLD = "2025-11-20T10:39:00.000Z";
-const IT = stringsFor("it").t;
+const IT = STRINGS.it;
 
 const json = (body: unknown, status = 200) =>
   ({ ok: status < 400, status, statusText: "", headers: new Headers(), json: async () => body, blob: async () => new Blob() }) as unknown as Response;
@@ -34,7 +35,7 @@ function sse(text: string): Response {
  * The server: `ack` as in the public config (null = off); `version`: what it holds as current (a newer one than the
  * config's, after a change); `handoff`: the assistant offers a person.
  */
-function server(ack: Json | null, version = (ack?.version as string) ?? "", o: { handoff?: boolean } = {}) {
+function server(ack: Json | null, version = (ack?.version as string) ?? "", o: { handoff?: boolean; texts?: Json } = {}) {
   const state = { acked: null as string | null, sent: [] as { method: string; path: string; body: unknown }[] };
   const notice = (v: string) => ({
     version: v,
@@ -48,6 +49,8 @@ function server(ack: Json | null, version = (ack?.version as string) ?? "", o: {
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
       const path = new URL(url).pathname;
+      const file = languageFile(path);
+      if (file) return file;
       const method = init?.method ?? "GET";
       const body: unknown = init?.body ? JSON.parse(String(init.body)) : undefined;
       state.sent.push({ method, path, body });
@@ -59,6 +62,7 @@ function server(ack: Json | null, version = (ack?.version as string) ?? "", o: {
           defaultLocale: "it",
           features: { feedback: true, sources: true, history: true },
           privacyAck: ack,
+          ...(o.texts ? { mainLocale: "it", texts: o.texts } : {}),
           ...(o.handoff ? { handoff: { enabled: true, url: null, label: null } } : {}),
           protocolVersion: "1",
         });
@@ -266,6 +270,15 @@ describe("acknowledgement of the privacy notice", () => {
     expect(w.$(".ea-ack-btn")!.textContent).toBe("I have read");
   });
 
+  it("links the notice of the language shown, when that language's texts have their own address", async () => {
+    const english = "https://www.example.org/privacy-en";
+    server(ACK, "v1", { texts: { en: { privacyUrl: english } } });
+    const w = mount("en");
+    w.handle.open();
+    await until(() => w.$(".ea-ack") && shown(w));
+    expect([...w.root.querySelectorAll<HTMLAnchorElement>(".ea-ack a")].map((a) => a.href)).toEqual([english]);
+  });
+
   it("picks the text by the language of the page's locale, as every text per language (pt-BR reads pt)", async () => {
     server({ ...ACK, texts: { pt: "Li o [aviso de privacidade] da Prefeitura." } });
     const w = mount("pt-BR");
@@ -366,7 +379,7 @@ describe("acknowledgement of the privacy notice", () => {
 describe("acknowledgement texts", () => {
   it("are the protocol's in every language of the widget, split the same way", () => {
     for (const lang of ["en", "zh", "it", "es", "fr", "de", "ja", "pt"]) {
-      expect(stringsFor(lang).t.privacyAckText, lang).toBe(protocol.PRIVACY_ACK_TEXTS[lang]);
+      expect(STRINGS[lang as Locale].privacyAckText, lang).toBe(protocol.PRIVACY_ACK_TEXTS[lang]);
     }
     for (const text of [
       "a [b] c [d](https://x.example/y) e",

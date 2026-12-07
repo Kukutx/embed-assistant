@@ -77,10 +77,12 @@ export class PrivacyAck {
     const a = cfg?.privacyAck;
     if (!a) return null;
     const asked = this.locale() ?? lang;
-    // The widget's own text in the visitor's language, then the built-in one when the widget speaks it, then the widget's default language's.
+    // The widget's own text in the visitor's language, then the built-in one when the widget speaks it, then the main
+    // texts' language's (the widget's default language on servers before 1.0.44).
     const speaks = asked.toLowerCase().split(/[-_]/)[0] === lang;
-    const text = textFor(a.texts, asked) ?? (speaks ? t.privacyAckText : null) ?? textFor(a.texts, cfg.defaultLocale) ?? t.privacyAckText;
-    return { version: a.version, text, url: a.url, reaskDays: a.reaskDays };
+    const text = textFor(a.texts, asked) ?? (speaks ? t.privacyAckText : null) ?? textFor(a.texts, cfg.mainLocale ?? cfg.defaultLocale) ?? t.privacyAckText;
+    // The notice in the language shown, when that language's texts have an address of their own.
+    return { version: a.version, text, url: cfg.theme.privacyUrl || a.url, reaskDays: a.reaskDays };
   }
 
   /** The visitor acknowledged this version here, recently enough. */

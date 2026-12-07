@@ -41,7 +41,8 @@ style-src   'self'
   server. With nonces instead of hosts, put the nonce on the loader's `<script>`: the loader gives it to the script
   it adds (with `'strict-dynamic'` that script is trusted anyway). An inline `window.EmbedAssistantConfig = …`
   needs the nonce too, or use `data-*` attributes.
-- `connect-src`: the API and the streamed answers (`fetch`, no WebSocket).
+- `connect-src`: the API and the streamed answers (`fetch`, no WebSocket), and the widget's texts in the visitor's
+  language (`i18n/<code>.json`, next to `loader.js`). Blocked, the widget's own texts show in English.
 - `img-src`: `blob:` for images the visitor attaches (and attachments shown again), plus the host of the widget's
   own icon (`iconUrl`), if it has one: the assistant server itself when the icon is the organization's logo
   (`GET /v1/widgets/{id}/logo`). Built-in icons are inline SVG; a blocked image falls back to one.
