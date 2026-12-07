@@ -63,8 +63,9 @@ test("adds a feed of suggested questions, shows it on an assistant, and hides on
 });
 
 test("keeps a visitor's question saved unchanged from Insights marked as a visitor's words, capitals and all", async ({ page, baseURL }) => {
-  // The mark keeps a visitor's wording out of the suggested questions until the team rewrites it.
-  const question = "Quando Apre lo Sportello Anagrafe di Borgo Fiorito?";
+  // The mark keeps a visitor's wording out of the suggested questions until the team rewrites it. Words no
+  // other spec's knowledge holds, so it is a knowledge gap whatever ran before.
+  const question = "Quando Vola la Mongolfiera di Borgo Fiorito?";
   const visitor = { origin: baseURL };
   const post = async (path, data, token) => (await page.request.post(path, { headers: { ...visitor, ...(token ? { authorization: `Bearer ${token}` } : {}) }, data })).json();
   const session = (await post("/v1/sessions", { widgetId: seed().widgetId, anonymousId: `e2e-words-${Date.now()}-abcdefghij` })).token;
@@ -77,7 +78,7 @@ test("keeps a visitor's question saved unchanged from Insights marked as a visit
   await page.locator("tr", { hasText: "Borgo Fiorito" }).first().getByRole("button", { name: "Write the answer" }).click();
   const dialog = page.locator("dialog[open]");
   await expect(dialog.getByText("A visitor's words: rewrite them as the team would ask.")).toBeVisible();
-  await dialog.locator('textarea[name="answer"]').fill("Lo sportello apre dal lunedì al venerdì, dalle 9 alle 12.");
+  await dialog.locator('textarea[name="answer"]').fill("La mongolfiera vola la domenica mattina, col bel tempo.");
   await dialog.getByRole("button", { name: "Save" }).click();
   await expect(dialog).toHaveCount(0);
   const headers = { authorization: `Bearer ${seed().adminKey}` };
