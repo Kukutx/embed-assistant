@@ -401,16 +401,22 @@ describe.skipIf(!DB)("texts per language in the admin API and the public config 
       saved();
       await released;
     });
-    await saving;
-    // The second, from another tab or client, renames it and sends no texts.
-    const second = admin("PATCH", `/widgets/${w.id}`, { name: "Renamed" });
-    for (let i = 0; ; i++) {
-      const [r] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`;
-      if (r!.n >= 1) break;
-      if (i > 300) throw new Error("the second save does not wait for the widget");
-      await new Promise((ok) => setTimeout(ok, 10));
+    let second!: Promise<{ name: string; texts: unknown }>;
+    try {
+      await Promise.race([saving, first]);
+      // The second, from another tab or client, renames it and sends no texts.
+      second = admin("PATCH", `/widgets/${w.id}`, { name: "Renamed" });
+      for (let i = 0; ; i++) {
+        const [r] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+        if (r!.n >= 1) break;
+        if (i > 300) throw new Error("the second save does not wait for the widget");
+        await new Promise((ok) => setTimeout(ok, 10));
+      }
+    } finally {
+      // Also when the wait failed: the first save ends, and both are over before the test is.
+      release();
+      await Promise.allSettled([first, second]);
     }
-    release();
     await first;
     expect(await second).toMatchObject({ name: "Renamed", texts: { en: { subtitle: "Help desk" } } });
     expect((await admin("GET", `/widgets/${w.id}`)).texts).toEqual({ en: { subtitle: "Help desk" } });

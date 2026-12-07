@@ -982,6 +982,49 @@ describe("texts in more than one language (1.0.43)", () => {
     await tick();
     expect(c.root.activeElement).toBe(menu(c));
   });
+
+  it("a conversation list asked for before a language change and answered after it neither brings back a conversation deleted meanwhile nor an error", async () => {
+    document.documentElement.lang = "en";
+    for (const late of ["the list as it was", "an error"]) {
+      const conversations = [
+        { id: "conv_8", title: "Tari", createdAt: OLD, updatedAt: OLD },
+        { id: "conv_9", title: "Orari", createdAt: OLD, updatedAt: OLD },
+      ];
+      let answer!: () => void;
+      let lists = 0;
+      const route: Route = (path, method) => {
+        if (path === "/v1/conversations" && method === "GET") {
+          const page = json({ items: [...conversations], nextCursor: null });
+          // The first list comes late, with what was there when it was asked for, or fails late.
+          if (++lists > 1) return page;
+          return new Promise<Response>((r) => (answer = () => r(late === "an error" ? json({ error: { code: "internal_error", message: "x" } }, 500) : page)));
+        }
+        if (path === "/v1/conversations/conv_9" && method === "DELETE") {
+          conversations.pop();
+          return json(undefined, 204);
+        }
+        return versions()(path, method);
+      };
+      const w = mount(undefined, {}, route, { locale: undefined });
+      w.handle.open();
+      await until(() => w.$(".ea-suggestion"));
+      w.$$("[role=menuitem]")[1]!.click(); // History
+      await until(() => lists === 1);
+      // Italiano: the list is asked for again, comes first, and a conversation is deleted from it.
+      menu(w).click();
+      radios(w)[0]!.click();
+      const titles = () => w.$$(".ea-history-open span").map((e) => e.textContent);
+      await until(() => titles().length === 2);
+      w.$$(".ea-history-item .ea-icon-btn")[1]!.click();
+      await until(() => titles().length === 1);
+      answer();
+      await tick();
+      expect(titles(), late).toEqual(["Tari"]);
+      expect(w.$(".ea-banner"), late).toBeNull();
+      w.handle.destroy();
+      window.localStorage.clear();
+    }
+  });
 });
 
 describe("footer notice", () => {

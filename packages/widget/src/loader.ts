@@ -236,6 +236,16 @@ box-shadow:0 0 0 2px var(--ea-focus-halo,#fff),0 0 0 7px var(--ea-focus-halo,#ff
   let failed: ((err: Error) => void)[] = [];
   let loading: Promise<void> | null = null;
 
+  /** A language's file next to the chat UI; 0 when it cannot be read within 3 seconds (the request is then stopped). */
+  function languageFile(l: string): Promise<unknown> {
+    const stop = new AbortController();
+    const timer = setTimeout(() => stop.abort(), 3e3);
+    return fetch(`${assetBase}i18n/${l}.json`, { signal: stop.signal })
+      .then((r) => r.json())
+      .catch(() => 0)
+      .finally(() => clearTimeout(timer));
+  }
+
   function loadApp(): Promise<void> {
     const l = lang;
     loading ??= Promise.all([
@@ -252,9 +262,9 @@ box-shadow:0 0 0 2px var(--ea-focus-halo,#fff),0 0 0 7px var(--ea-focus-halo,#ff
         document.head.appendChild(s);
       }),
       // The texts of the language in use, beside the chat UI (which holds English), so it opens in that language.
-      // Bounded by a timer (browsers without AbortSignal.timeout too), so a stalled request does not hold the chat
-      // up: English then, and the chat UI asks again.
-      l != "en" && Promise.race([fetch(`${assetBase}i18n/${l}.json`).then((r) => r.json()), new Promise((r) => setTimeout(r, 3e3, 0))]).catch(() => 0),
+      // A request still running after 3 seconds is stopped by a timer (browsers without AbortSignal.timeout too), so
+      // it does not hold the chat up: English then, and the chat UI asks again.
+      l != "en" && languageFile(l),
     ])
       .then(([, t]) => {
         if (app || !window.__embedAssistantMount) return;

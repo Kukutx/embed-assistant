@@ -8,6 +8,9 @@ import { tabsOn, type Screen } from "../state.js";
 export async function showHistory(s: Screen, chat: ChatController, focus = true) {
   const { env, nav, client } = s;
   nav.view = "history";
+  // A list asked for earlier and answered after a newer one (the language changed, History opened again) is dropped,
+  // its error too: it may hold a conversation deleted meanwhile.
+  const moves = nav.moves;
   if (tabsOn(env)) nav.tab = "messages";
   s.chrome();
   const list = h("div", { class: "ea-history" });
@@ -19,7 +22,7 @@ export async function showHistory(s: Screen, chat: ChatController, focus = true)
   s.body.replaceChildren(loading());
   try {
     const page = await client.listConversations();
-    if (nav.view !== "history") return;
+    if (nav.moves !== moves) return;
     const t = env.t;
     if (!page.items.length) list.appendChild(h("div", { class: "ea-empty", text: t.noConversations }));
     for (const conv of page.items) {
@@ -47,6 +50,7 @@ export async function showHistory(s: Screen, chat: ChatController, focus = true)
     if (client.subjectKind === "user") void memories(s, list);
     if (focus) list.querySelector<HTMLButtonElement>("button")?.focus();
   } catch (err) {
+    if (nav.moves !== moves) return;
     s.body.replaceChildren();
     s.banner(errorText(env.t, err));
   }

@@ -369,7 +369,7 @@ describe("loader, texts in more than one language (1.0.43)", () => {
     expect(app.ctx().strings).toEqual(["de", 0]);
   });
 
-  it("a language file that never comes holds the chat UI up 3 seconds at most, also without AbortSignal.timeout (Safari 15)", async () => {
+  it("a language file that never comes holds the chat UI up 3 seconds at most, then its request is stopped, also without AbortSignal.timeout (Safari 15)", async () => {
     config = { ...config, defaultLocale: "de" };
     const app = fakeApp();
     await load({ "data-widget-id": "wgt_1" });
@@ -377,15 +377,46 @@ describe("loader, texts in more than one language (1.0.43)", () => {
     Object.defineProperty(AbortSignal, "timeout", { value: undefined, configurable: true });
     vi.useFakeTimers();
     try {
-      fetchMock.mockImplementationOnce(() => new Promise<Response>(() => {}));
+      let signal: AbortSignal | null | undefined;
+      // As in browsers: a request stopped fails.
+      fetchMock.mockImplementationOnce(
+        (_url: string, init?: RequestInit) =>
+          new Promise<Response>((_, fail) => {
+            signal = init?.signal;
+            signal?.addEventListener("abort", () => fail(new DOMException("stopped", "AbortError")));
+          }),
+      );
       api().open();
       await vi.advanceTimersByTimeAsync(2900);
       expect(app.ctx()).toBeUndefined();
+      expect(signal?.aborted).toBe(false);
       await vi.advanceTimersByTimeAsync(100);
+      expect(signal?.aborted).toBe(true);
       expect(app.ctx()?.strings).toEqual(["de", 0]);
     } finally {
       vi.useRealTimers();
       if (timeout) Object.defineProperty(AbortSignal, "timeout", timeout);
+    }
+  });
+
+  it("a language file that comes in time is not stopped later: its timer is cleared", async () => {
+    config = { ...config, defaultLocale: "de" };
+    const app = fakeApp();
+    await load({ "data-widget-id": "wgt_1" });
+    vi.useFakeTimers();
+    try {
+      let signal: AbortSignal | null | undefined;
+      fetchMock.mockImplementationOnce(async (_url: string, init?: RequestInit) => {
+        signal = init?.signal;
+        return { ok: true, status: 200, json: async () => STRINGS.de } as unknown as Response;
+      });
+      api().open();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(app.ctx()?.strings).toEqual(["de", STRINGS.de]);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(signal?.aborted).toBe(false);
+    } finally {
+      vi.useRealTimers();
     }
   });
 });
