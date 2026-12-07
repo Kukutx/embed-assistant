@@ -141,7 +141,8 @@ The chat sets **no cookies**. In the browser's local storage, under one key per 
 
 - a random visitor id;
 - a short-lived session token;
-- the id of the open conversation.
+- the id of the open conversation;
+- if the widget asks visitors to confirm they have read the privacy notice, which version of the notice they confirmed and when.
 
 They are needed for the service the visitor asks for (finding their conversation again), so most sites list them as strictly necessary in their cookie policy rather than asking for consent. Rules on cookies also cover local storage: decide it according to your own policy. If the widget is set to **Only in the open tab**, these items are deleted when the tab is closed (advisable on shared computers).
 
@@ -153,6 +154,7 @@ Visitors must know they are talking to an AI system: the EU AI Act (Regulation (
 - The chat always shows **AI** in the visitor's language (IA, KI…) under every answer of the assistant ("Virtual assistant · AI · 11:39"); screen readers read "Assistant powered by artificial intelligence", also when the chat opens. The header has no tag, because a person on your team may be the one answering. It cannot be turned off. Replies written by people on your team show their name, without the tag.
 - The chat's title is the assistant's name: a name such as "Virtual assistant" helps.
 - **Privacy notice** (**Widgets → Edit**) adds a link to your notice at the bottom of the chat.
+- **Ask visitors to confirm they have read the privacy notice** (same place, off by default) shows a short text with the link and an **I have read** button before the first question: once per visitor and widget, again from every visitor when the notice address or any text (in any language) changes, or after a number of days you choose. Until then nothing the visitor writes is accepted: questions, requests for a person and messages to them. Each conversation records when it started with the acknowledgement; the moment the visitor first gave it in their browser is not stored on the server. It is an acknowledgement, not a consent, and no legal basis for processing. The default text is "I have read the privacy notice" in the visitor's language; you can write your own per language, with links to more pages, or a variant for minors that your DPO approves. The AI notice stays visible outside it.
 - Answers show their sources, and those based on answers checked by your team are marked "Verified by the team".
 
 ## Checklist for the DPO

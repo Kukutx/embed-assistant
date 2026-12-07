@@ -140,6 +140,7 @@ function setup(o: Setup = {}) {
     sendMessage: vi.fn(async (_c: string, content: string) => msg({ id: "msg_p", role: "user", content })),
     attachmentBlob: vi.fn(async (_c: string, _id: string) => new Blob(["png"], { type: "image/png" })),
     handoff: vi.fn(async (_c: string) => ({ message: "A person will answer here.", url: null, requestedAt: NOW })),
+    privacyAck: vi.fn(async (_c: string, version: string) => ({ required: true, version, acknowledgedAt: NOW })),
     followConversation: vi.fn(async (_id: string, onEvent: (e: ConversationEvent) => void, _signal: AbortSignal) => {
       conversation.push = onEvent;
     }),
@@ -161,6 +162,10 @@ function setup(o: Setup = {}) {
     modeChanged: vi.fn(),
     cleared: vi.fn(),
     signIn: vi.fn(),
+    ackNeeded: vi.fn(() => false),
+    ackGiven: vi.fn((_version: string) => false),
+    ackVersion: vi.fn((): string | null => null),
+    askAck: vi.fn(),
     unread: vi.fn(),
     filesBack: vi.fn(),
   } satisfies ChatView;
@@ -951,6 +956,98 @@ describe("a person on the team", () => {
     expect(s.chat.human.mode).toBe("human");
     expect(s.client.followConversation).toHaveBeenCalledOnce();
     await vi.waitFor(() => expect(s.chat.messages.map((m) => [m.role, m.id])).toEqual([["notice", null], ["user", "msg_p"]]));
+  });
+});
+
+describe("the privacy acknowledgement before anything goes to a person", () => {
+  const refused = (version: string) =>
+    new ApiError(428, "privacy_ack_required", "ack", null, null, { version, text: "x", markdown: "[x]", links: [], url: "https://example.org/privacy", reaskDays: null });
+  const inHumanMode = () => {
+    const s = setup();
+    s.chat.setConversation("conv_1");
+    s.chat.human.setMode("human", "Maria", false);
+    return s;
+  };
+
+  it("not acknowledged: a message to the person waits in the box behind the notice", async () => {
+    const s = inHumanMode();
+    s.view.ackNeeded.mockReturnValue(true);
+    await s.chat.send("My tax code is RSSMRA80A01H501U");
+    expect(s.client.sendMessage).not.toHaveBeenCalled();
+    expect(s.client.privacyAck).not.toHaveBeenCalled();
+    expect(s.view.askAck).toHaveBeenCalledOnce();
+    expect(s.view.restore).toHaveBeenCalledWith("My tax code is RSSMRA80A01H501U");
+    expect(s.chat.messages).toEqual([]);
+  });
+
+  it("acknowledged in this browser: told to the conversation once, before the first message", async () => {
+    const s = inHumanMode();
+    s.view.ackVersion.mockReturnValue("v1");
+    await s.chat.send("Hello");
+    await s.chat.send("Are you there?");
+    expect(s.client.privacyAck.mock.calls).toEqual([["conv_1", "v1"]]);
+    expect(s.client.privacyAck.mock.invocationCallOrder[0]).toBeLessThan(s.client.sendMessage.mock.invocationCallOrder[0]!);
+    expect(s.client.sendMessage).toHaveBeenCalledTimes(2);
+  });
+
+  it("refused for a notice this browser acknowledged: told, and the message sent again", async () => {
+    const s = inHumanMode();
+    s.view.ackGiven.mockImplementation((v) => v === "v2");
+    s.client.sendMessage.mockRejectedValueOnce(refused("v2"));
+    await s.chat.send("Hello");
+    expect(s.client.privacyAck.mock.calls).toEqual([["conv_1", "v2"]]);
+    expect(s.client.sendMessage).toHaveBeenCalledTimes(2);
+    expect(s.chat.messages.map((m) => [m.role, m.id])).toEqual([["user", "msg_p"]]);
+    expect(s.view.askAck).not.toHaveBeenCalled();
+  });
+
+  it("refused for a notice not acknowledged here: the notice shows, the message goes back to the box", async () => {
+    const s = inHumanMode();
+    s.client.sendMessage.mockRejectedValueOnce(refused("v2"));
+    await s.chat.send("Hello");
+    expect(s.view.askAck).toHaveBeenCalledWith(expect.objectContaining({ version: "v2" }));
+    expect(s.view.putBack).toHaveBeenCalledWith("Hello");
+    expect(s.view.banner).not.toHaveBeenCalled();
+    expect(s.chat.messages).toEqual([]);
+  });
+
+  it("asking for a person: not before the acknowledgement, and the acknowledgement goes first", async () => {
+    const s = setup();
+    s.view.ackNeeded.mockReturnValue(true);
+    await s.chat.human.request();
+    expect(s.client.createConversation).not.toHaveBeenCalled();
+    expect(s.client.handoff).not.toHaveBeenCalled();
+    expect(s.view.askAck).toHaveBeenCalledOnce();
+
+    s.view.ackNeeded.mockReturnValue(false);
+    s.view.ackVersion.mockReturnValue("v1");
+    await s.chat.human.request();
+    expect(s.client.privacyAck.mock.calls).toEqual([["conv_1", "v1"]]);
+    expect(s.client.privacyAck.mock.invocationCallOrder[0]).toBeLessThan(s.client.handoff.mock.invocationCallOrder[0]!);
+  });
+
+  it("a request for a person refused for the acknowledgement rejects with that refusal (the panel shows the notice)", async () => {
+    const s = setup();
+    s.client.handoff.mockRejectedValueOnce(refused("v2"));
+    const err = await s.chat.human.request().catch((e: unknown) => e);
+    expect(s.chat.ackRefused(err)).toBe(true);
+    expect(s.view.askAck).toHaveBeenCalledWith(expect.objectContaining({ version: "v2" }));
+    expect(s.chat.human.pending).toBe(false);
+  });
+
+  it("a question stopped while its acknowledgement is told is not asked again", async () => {
+    const s = setup();
+    s.view.ackGiven.mockImplementation((v) => v === "v2");
+    s.client.createRun.mockRejectedValueOnce(refused("v2"));
+    let told = () => {};
+    s.client.privacyAck.mockImplementationOnce((_c, version) => new Promise((done) => (told = () => done({ required: true, version, acknowledgedAt: NOW }))));
+    const asking = s.chat.send("Q");
+    await vi.waitFor(() => expect(s.client.privacyAck).toHaveBeenCalledWith("conv_1", "v2"));
+    await s.chat.stop();
+    told();
+    await asking;
+    expect(s.client.createRun).toHaveBeenCalledOnce();
+    expect(s.chat.messages.map((m) => [m.role, m.status])).toEqual([["user", "complete"], ["assistant", "cancelled"]]);
   });
 });
 
