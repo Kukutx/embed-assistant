@@ -5,6 +5,7 @@
 import { LANG, tx } from "../lib/i18n.js";
 import { api, busySubmit, copyButton, errorNotice, field, guardUnsaved, h, modal, notice } from "../lib/ui.js";
 import { route } from "../lib/nav.js";
+import { readinessBox } from "../lib/readiness.js";
 
 /**
  * Visitor texts with a built-in wording. Stored in English, the server shows them to each visitor in their
@@ -144,8 +145,11 @@ async function create(t, s, name, made) {
           guardrails: {
             blockedTopics: x.blockedTopics,
             ...(x.promptInjection !== undefined ? { promptInjection: x.promptInjection } : {}),
+            ...(x.moderation !== undefined ? { moderation: x.moderation } : {}),
             refusalMessage,
           },
+          // The readiness check compares the assistant's safeguards with the template's.
+          templateId: t.id,
         }
       : {
           greeting: tx("Hi! How can I help you today?"),
@@ -196,5 +200,7 @@ function done(r, s) {
       h("a", { class: "btn", href: demo, target: "_blank", rel: "noopener", text: tx("Try it on a sample page") }),
       h("a", { class: "btn", href: "#/assistants", onclick: () => document.querySelector("dialog[open]")?.close(), text: tx("Fine-tune the assistant") }),
     ),
+    h("h3", { text: tx("Readiness check") }),
+    readinessBox(r.widget.id),
   );
 }

@@ -8,6 +8,7 @@ import { isTimeZone, type Overview, type OverviewPeriod } from "@embed-assistant
 import type { Sql } from "../db/pool.js";
 import { iso } from "../lib/time.js";
 import { fewAtATime, REPORT_QUERY_WIDTH } from "./fewAtATime.js";
+import { availabilityOf, dayOf } from "../models/expiry.js";
 
 /**
  * True for an IANA zone name (or UTC); otherwise the caller falls back to UTC. UTC offsets are refused:
@@ -84,10 +85,11 @@ export async function periodBounds(sql: Sql, days: number, tz: string): Promise<
   return { from: b!.from, to: b!.to, prevFrom: b!.prev_from, prevTo: b!.prev_to };
 }
 
-export async function overview(sql: Sql, tenantId: string, days: number, timeZone: string): Promise<Overview> {
+/** `warnDays`: MODEL_EXPIRY_WARNING_DAYS, from when a model connection's end date is shown. */
+export async function overview(sql: Sql, tenantId: string, days: number, timeZone: string, warnDays = 60): Promise<Overview> {
   const tz = validTimeZone(timeZone) ? timeZone : "UTC";
   const { from, to, prevFrom, prevTo } = await periodBounds(sql, days, tz);
-  const [current, previous, daily, [attention], failedSources, failedMcpServers] = await fewAtATime(REPORT_QUERY_WIDTH, [
+  const [current, previous, daily, [attention], failedSources, failedMcpServers, ending] = await fewAtATime(REPORT_QUERY_WIDTH, [
     () => period(sql, tenantId, from, to),
     () => period(sql, tenantId, prevFrom, prevTo),
     () => sql<{ date: string; conversations: number; resolved: number; handoffs: number }[]>`
@@ -113,7 +115,17 @@ export async function overview(sql: Sql, tenantId: string, days: number, timeZon
     () => sql<{ id: string; name: string; error: string | null }[]>`
       SELECT id, title AS name, last_error AS error FROM mcp_servers
       WHERE tenant_id = ${tenantId} AND enabled AND last_error IS NOT NULL ORDER BY title`,
+    () => sql<{ id: string; name: string; model: string; available_until: Date | string }[]>`
+      SELECT id, name, model, available_until FROM model_connections
+      WHERE tenant_id = ${tenantId} AND enabled AND available_until IS NOT NULL ORDER BY available_until, name`,
   ]);
+  const expiringModels = ending
+    .map((m) => {
+      const day = dayOf(m.available_until)!;
+      const a = availabilityOf(day, warnDays);
+      return { id: m.id, name: m.name, model: m.model, availableUntil: day, daysLeft: a.daysLeft!, availability: a.availability };
+    })
+    .filter((m) => m.availability !== "ok");
   return {
     current,
     previous,
@@ -125,6 +137,7 @@ export async function overview(sql: Sql, tenantId: string, days: number, timeZon
       failedAnswers: attention!.failed,
       failedSources,
       failedMcpServers,
+      expiringModels,
     },
   };
 }

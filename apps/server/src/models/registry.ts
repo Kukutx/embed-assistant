@@ -1,7 +1,7 @@
 import { recordError, SpanKind, tracer } from "../lib/telemetry.js";
 import { readFileSync } from "node:fs";
 import { z } from "zod";
-import type { ModelAliasInfo, ModelAliasProblem, SearchModelInfo } from "@embed-assistant/protocol";
+import { OutputMarking, type ModelAliasInfo, type ModelAliasProblem, type SearchModelInfo } from "@embed-assistant/protocol";
 import type { Config } from "../config.js";
 import { AnthropicChat } from "./anthropic.js";
 import { ExtractiveChat } from "./extractive.js";
@@ -40,6 +40,8 @@ const DeploymentSchema = z.discriminatedUnion("provider", [
     stallTimeoutMs: z.number().int().min(1000).max(300_000).optional(),
     /** Calls in progress at most; more go to the next deployment of the alias. */
     maxConcurrent: z.number().int().min(1).max(10_000).optional(),
+    /** How its answers are marked as AI-generated (OUTPUT_MARKINGS), as the operator knows it; unset = not stated. */
+    outputMarking: OutputMarking.optional(),
   }),
   z.object({
     id: z.string(),
@@ -62,6 +64,8 @@ const DeploymentSchema = z.discriminatedUnion("provider", [
     stallTimeoutMs: z.number().int().min(1000).max(300_000).optional(),
     /** Calls in progress at most; more go to the next deployment of the alias. */
     maxConcurrent: z.number().int().min(1).max(10_000).optional(),
+    /** How its answers are marked as AI-generated (OUTPUT_MARKINGS), as the operator knows it; unset = not stated. */
+    outputMarking: OutputMarking.optional(),
   }),
   z.object({ id: z.string(), provider: z.literal("builtin-extractive") }),
 ]);
@@ -191,8 +195,8 @@ export function defaultModelsFile(cfg: Config): ModelsFile {
   const fast: string[] = [];
   if (cfg.ANTHROPIC_API_KEY) {
     deployments.push(
-      { id: "anthropic", provider: "anthropic", model: cfg.ANTHROPIC_MODEL, apiKey: cfg.ANTHROPIC_API_KEY, effort: cfg.ANTHROPIC_EFFORT, timeoutMs: cfg.ANTHROPIC_TIMEOUT_MS, private: cfg.ANTHROPIC_PRIVATE },
-      { id: "anthropic-fast", provider: "anthropic", model: cfg.ANTHROPIC_FAST_MODEL, apiKey: cfg.ANTHROPIC_API_KEY, effort: cfg.ANTHROPIC_EFFORT, timeoutMs: cfg.ANTHROPIC_TIMEOUT_MS, private: cfg.ANTHROPIC_PRIVATE },
+      { id: "anthropic", provider: "anthropic", model: cfg.ANTHROPIC_MODEL, apiKey: cfg.ANTHROPIC_API_KEY, effort: cfg.ANTHROPIC_EFFORT, timeoutMs: cfg.ANTHROPIC_TIMEOUT_MS, private: cfg.ANTHROPIC_PRIVATE, outputMarking: cfg.ANTHROPIC_OUTPUT_MARKING },
+      { id: "anthropic-fast", provider: "anthropic", model: cfg.ANTHROPIC_FAST_MODEL, apiKey: cfg.ANTHROPIC_API_KEY, effort: cfg.ANTHROPIC_EFFORT, timeoutMs: cfg.ANTHROPIC_TIMEOUT_MS, private: cfg.ANTHROPIC_PRIVATE, outputMarking: cfg.ANTHROPIC_OUTPUT_MARKING },
     );
     standard.push("anthropic");
     fast.push("anthropic-fast");
@@ -208,6 +212,7 @@ export function defaultModelsFile(cfg: Config): ModelsFile {
       vision: cfg.OPENAI_VISION,
       timeoutMs: cfg.OPENAI_TIMEOUT_MS,
       private: cfg.OPENAI_PRIVATE,
+      outputMarking: cfg.OPENAI_OUTPUT_MARKING,
     });
     standard.push("openai");
     fast.push("openai");
@@ -225,6 +230,7 @@ export function defaultModelsFile(cfg: Config): ModelsFile {
       // A CPU-only server queues parallel requests: the first token may take most of the answer's time.
       firstTokenTimeoutMs: cfg.MODEL_FIRST_TOKEN_TIMEOUT_MS ?? cfg.OLLAMA_TIMEOUT_MS,
       private: cfg.OLLAMA_PRIVATE,
+      outputMarking: cfg.OLLAMA_OUTPUT_MARKING,
     });
     standard.push("ollama");
     fast.push("ollama");
@@ -393,6 +399,8 @@ export class ModelRegistry {
   private readonly circuits = new Map<string, Circuit>();
   /** Console connections' targets (TenantDeployment.target), by deployment id. */
   private readonly targets = new Map<string, string>();
+  /** How the server's own deployments mark their answers (models.json `outputMarking`), by id. */
+  private readonly markings = new Map<string, string>();
   /** Last probe token given out. */
   private probes = 0;
   private readonly inFlight = new Map<string, number>();
@@ -415,6 +423,7 @@ export class ModelRegistry {
       if (this.deployments.has(d.id)) throw new Error(`duplicate deployment id ${d.id}`);
       this.deployments.set(d.id, buildDeployment(d));
       if (d.provider !== "builtin-extractive" && d.maxConcurrent) this.limits.set(d.id, d.maxConcurrent);
+      if (d.provider !== "builtin-extractive" && d.outputMarking) this.markings.set(d.id, d.outputMarking);
     }
     for (const [alias, ids] of Object.entries(file.aliases)) {
       for (const id of ids) if (!this.deployments.has(id)) throw new Error(`alias ${alias} references unknown deployment ${id}`);
@@ -808,6 +817,19 @@ export class ModelRegistry {
   /** The deployment that would serve the alias first, or null. */
   firstAvailable(alias: string): ChatModel | null {
     return this.serve(alias).find((d) => d.available() && !this.cannotCall(d)) ?? null;
+  }
+
+  /**
+   * The language models that may write the alias's answers for this tenant, in the order they are tried
+   * (failovers included, the quotes-only mode left out): those with what they need and an address this
+   * server may call. `connected`: a console connection (its id is the connection's); otherwise one of the
+   * server's own, with the `outputMarking` its configuration states (null = not stated).
+   */
+  writers(alias: string): { id: string; model: string; connected: boolean; outputMarking: string | null }[] {
+    const own = new Set(this.tenantId ? (this.tenantDeploymentIds.get(this.tenantId) ?? []) : []);
+    return this.serve(alias, true)
+      .filter((d) => d.provider !== "builtin" && d.available() && !this.cannotCall(d))
+      .map((d) => ({ id: d.id, model: d.model, connected: own.has(d.id), outputMarking: own.has(d.id) ? null : (this.root.markings.get(d.id) ?? null) }));
   }
 
   /** True when the alias is served by a real language model (not the offline quoting mode). */

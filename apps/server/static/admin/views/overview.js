@@ -1,6 +1,7 @@
 import { allowed } from "../lib/auth.js";
 import { LANG, plural, tx } from "../lib/i18n.js";
 import { api, errorNotice, fmtBytes, fmtDuration, fmtNumber, h, hashParam, headRow, present, technicalDetails } from "../lib/ui.js";
+import { fmtDay } from "../lib/readiness.js";
 import { aliasName } from "./models.js";
 import { quickStart } from "./quickstart.js";
 
@@ -22,6 +23,8 @@ export async function overview(main) {
     ? await load(zone).catch((err) => (unknownZone(err) ? load("UTC") : Promise.reject(err)))
     : await load("UTC");
   const setup = allowed("config:read") ? await setupCard(models).catch(() => null) : null;
+  // Widgets with a blocking readiness item open (none listed when it cannot be read).
+  const notReady = allowed("config:read") ? await api("GET", "/readiness").then((r) => r.items.filter((w) => !w.ready), () => []) : [];
   const { current: cur, previous: prev } = ov;
   const rate = (n, d) => (d ? n / d : null);
   const pct = (r) => (r === null ? "—" : new Intl.NumberFormat(LANG, { style: "percent", maximumFractionDigits: 0 }).format(r));
@@ -86,7 +89,7 @@ export async function overview(main) {
         ),
         kpi(tx("Helpful ratings"), pct(sat(cur)), `${fmtNumber(cur.feedbackUp)} 👍 · ${fmtNumber(cur.feedbackDown)} 👎`, delta(sat(cur), sat(prev), { points: true, better: 1 }), `#/insights?days=${days}`),
       ),
-      h("div", { class: "split" }, dailyChart(ov.daily), attentionCard(ov.attention, days)),
+      h("div", { class: "split" }, dailyChart(ov.daily), attentionCard(ov.attention, days, notReady)),
       cap?.error ? healthError(cap.error) : cap ? healthSection(cap, days) : null,
       usageDetails(usage, models, days),
     ),
@@ -143,7 +146,7 @@ function roundedTop(x, base, w, hgt, r) {
   return `M${x},${base}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${base}Z`;
 }
 
-function attentionCard(a, days) {
+function attentionCard(a, days, notReady = []) {
   const item = (n, text, href, detail) => h("li", {}, h("span", { class: "badge warn", text: String(n) }), " ", href ? h("a", { href, text }) : h("span", { text }), detail ? h("div", { class: "small muted clamp", text: detail }) : null);
   const rows = [
     a.waitingHandoffs && allowed("conversations:read") ? item(a.waitingHandoffs, tx("visitors waiting for a person"), "#/inbox") : null,
@@ -161,6 +164,16 @@ function attentionCard(a, days) {
     a.failedAnswers ? item(a.failedAnswers, tx("answers failed with an error"), allowed("conversations:read") ? "#/conversations" : null) : null,
     ...a.failedSources.map((x) => item("!", tx("Knowledge sync failed: {0}", x.name), "#/knowledge", x.error)),
     ...a.failedMcpServers.map((x) => item("!", tx("MCP server not reachable: {0}", x.name), "#/mcp", x.error)),
+    // A model that retires or a key that expires: connect the next one before the day.
+    ...(a.expiringModels ?? []).map((x) =>
+      item(
+        "!",
+        x.availability === "expired" ? tx("AI model past its end date: {0} ({1})", x.name, fmtDay(x.availableUntil)) : tx("AI model available until {1}: {0}", x.name, fmtDay(x.availableUntil)),
+        "#/models",
+        tx("Connect the next model before that date, then run the quality tests."),
+      ),
+    ),
+    ...notReady.map((w) => item(w.open.blocking, tx("readiness items to complete for the widget {0}", w.widgetName), `#/widgets?readiness=${encodeURIComponent(w.widgetId)}`)),
   ].filter(Boolean);
   return h(
     "div",

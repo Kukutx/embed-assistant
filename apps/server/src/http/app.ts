@@ -12,6 +12,7 @@ import { adminAuth, publicCors, requestContext, sessionAuth, WidgetCache } from 
 import { adminRoutes } from "./routes/admin.js";
 import { authRoutes } from "./routes/auth.js";
 import { inboxRoutes } from "./routes/inbox.js";
+import { readinessRoutes } from "./routes/readiness.js";
 import { evalRoutes } from "./routes/evals.js";
 import { platformAuth, platformRoutes } from "./routes/platform.js";
 import { adminAgentRoutes } from "./routes/adminAgent.js";
@@ -45,6 +46,7 @@ export function registerRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCa
   authRoutes(app, s);
   inboxRoutes(app, s);
   evalRoutes(app, s);
+  readinessRoutes(app, s);
   playbookRoutes(app, s);
   platformRoutes(app, s);
   mcpRoutes(app, s);

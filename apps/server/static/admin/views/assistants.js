@@ -1,8 +1,10 @@
 import { allowed, isOwner } from "../lib/auth.js";
 import { LANG, plural, tx } from "../lib/i18n.js";
-import { api, busy, busySubmit, confirmAction, errorNotice, errorText, field, fmtDate, fmtDuration, fmtNumber, guardUnsaved, h, headRow, lines, markField, modal, notice, ownerNote, safely, showError, unmarkField } from "../lib/ui.js";
+import { api, busy, busySubmit, confirmAction, errorNotice, errorText, field, fmtDate, fmtDuration, fmtNumber, guardUnsaved, h, hashParam, headRow, lines, markField, modal, notice, ownerNote, safely, showError, unmarkField } from "../lib/ui.js";
+import { showReadinessIfOpen } from "../lib/readiness.js";
 import { route } from "../lib/nav.js";
 import { GUARDRAIL_LABELS } from "./insights.js";
+import { offerQualityRuns } from "./evals.js";
 import { isStandardText, quickStart, shownText, STANDARD_TEXTS, standardShown } from "./quickstart.js";
 import { choice, WIDGET_LOCALES } from "./widgets.js";
 
@@ -81,6 +83,12 @@ export async function assistants(main) {
       list.length > 0 && canWrite && !canDelete ? ownerNote(tx("Only an Owner can delete an assistant: its widgets and all their conversations are deleted with it.")) : null,
     ),
   );
+  // A link from the readiness check opens the assistant (#/assistants?open=<id>), once.
+  const open = list.find((a) => a.id === hashParam("open"));
+  if (open) {
+    history.replaceState(null, "", "#/assistants");
+    edit(open);
+  }
 }
 
 function assistantForm(a, sources, models, actionList, mcpList, done, playbookList = []) {
@@ -142,7 +150,7 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
       name: f.name.value, instructions: f.instructions.value, greeting: f.greeting.value, suggestions: f.suggestions.value,
       placeholder: f.placeholder.value, disclaimer: f.disclaimer.value, handoffEnabled: f.handoffEnabled.checked,
       handoffMessage: f.handoffMessage.value, handoffAgentName: f.handoffAgentName.value, tone: f.tone.value, length: f.length.value, blockedTopics: f.blockedTopics.value,
-      refusalMessage: f.refusalMessage.value, redactPii: f.redactPii.checked, promptInjection: f.promptInjection.checked,
+      refusalMessage: f.refusalMessage.value, redactPii: f.redactPii.checked, promptInjection: f.promptInjection.checked, moderation: f.moderation.checked,
       hint: templateHint.textContent,
     };
     api("GET", `/assistant-templates?locale=${LANG}`)
@@ -152,7 +160,7 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
           const t = list.find((x) => x.id === templatePick.value);
           if (!t) {
             for (const k of ["instructions", "greeting", "suggestions", "placeholder", "disclaimer", "handoffMessage", "handoffAgentName", "tone", "length", "blockedTopics", "refusalMessage"]) f[k].value = blank[k];
-            for (const k of ["handoffEnabled", "redactPii", "promptInjection"]) f[k].checked = blank[k];
+            for (const k of ["handoffEnabled", "redactPii", "promptInjection", "moderation"]) f[k].checked = blank[k];
             if (list.some((o) => o.name === f.name.value)) f.name.value = blank.name;
             templateHint.textContent = blank.hint;
             return;
@@ -174,6 +182,7 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
           f.refusalMessage.value = x.refusalMessage ?? blank.refusalMessage;
           f.redactPii.checked = x.redactPii ?? blank.redactPii;
           f.promptInjection.checked = x.promptInjection ?? blank.promptInjection;
+          f.moderation.checked = x.moderation ?? blank.moderation;
           templateHint.textContent = `${t.description} ${tx("Fits: {0}.", t.fitsFor)}`;
         };
       })
@@ -265,7 +274,12 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
         busySubmit(e, async () => {
           msg.replaceChildren();
           if (!f.handoffMessages.check()) return;
-          const body = { ...collect(), ...(f.changeNote.value.trim() ? { changeNote: f.changeNote.value.trim() } : {}) };
+          const body = {
+            ...collect(),
+            ...(f.changeNote.value.trim() ? { changeNote: f.changeNote.value.trim() } : {}),
+            // The template it starts from: the readiness check compares its safeguards with the template's.
+            ...(templatePick?.value ? { templateId: templatePick.value } : {}),
+          };
           try {
             if (a) {
               const now = await api("GET", `/assistants/${a.id}`);
@@ -275,10 +289,18 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
                 baseVersion = now.version;
               }
             }
-            await api(a ? "PATCH" : "POST", a ? `/assistants/${a.id}` : "/assistants", body);
+            const out = await api(a ? "PATCH" : "POST", a ? `/assistants/${a.id}` : "/assistants", body);
             saved?.();
             dlg.close();
             done();
+            // Another model alias: offer to run its quality tests again. Then what its widgets still need, when
+            // something blocking is open (a new assistant has no widgets yet).
+            if (a) {
+              const rerun = out.modelAlias !== a.modelAlias
+                ? offerQualityRuns([out.id], tx("This assistant now answers with the alias {0}, so its answers may change. Run its quality tests to compare with the last results.", out.modelAlias))
+                : Promise.resolve();
+              rerun.then(() => showReadinessIfOpen({ assistantId: out.id })).catch(showError);
+            }
           } catch (err) {
             msg.replaceChildren(errorNotice(err, form));
           }

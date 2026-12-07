@@ -169,6 +169,15 @@ Scegli la seconda opzione per gli assistenti che trattano dati personali o servi
 
 **Che cosa dovresti vedere.** Ogni widget pubblicato ha almeno un sito autorizzato; **Prova** mostra la chat con l'aspetto scelto e risposte corredate di fonti.
 
+### Verifica prima della pubblicazione
+
+Non esiste un pulsante «pubblica»: la chat funziona appena il codice è nel sito. Per questo **Incorpora** mostra anche la **Verifica prima della pubblicazione**: che cosa è pronto e che cosa manca, ciascun punto con l'indicazione di che cosa fare e un pulsante che apre la pagina in cui farlo. La verifica compare anche dopo il salvataggio di un widget o di un assistente, se resta aperto qualcosa di bloccante (una volta sola: di nuovo solo se manca qualcos'altro), al termine della **Configurazione rapida** e nella **Panoramica**.
+
+- **Da fare** (in rosso): non pubblicare la chat senza averlo completato. Per esempio: nessun sito autorizzato, nessun indirizzo dell'informativa privacy, conversazioni conservate senza limiti di tempo, passaggio a un operatore attivo senza nessuno che riceva le richieste, base di conoscenza non aggiornata.
+- **Consiglio** (in arancione): è opportuno farlo. Per esempio: nessun test di qualità, oppure l'ultima esecuzione sotto la soglia; un modello di IA vicino alla data di fine; non indicato come il modello contrassegna le risposte generate dall'IA.
+- **Decide una persona**: il server non può saperlo, quindi non li segna mai come completati. La verifica del responsabile della protezione dei dati (DPO) sull'informativa privacy e sul trattamento dei dati degli utenti e, per i siti che possono usare anche i minorenni (servizi pubblici, scuole), la conferma che le protezioni sono attive e che le condizioni d'uso del modello di IA consentono questi utenti. Chi ha la risposta preme **Conferma…** e indica chi ha deciso e in base a quale documento; la console registra il nome e la data, e **Annulla la conferma** riapre il punto.
+- **Conferma che è voluto…** compare su alcuni punti calcolati che possono essere una scelta: le risposte con sole citazioni (nessun modello di IA), oppure un avviso scritto da te che non usa le parole «IA», «intelligenza artificiale» o «automatico».
+
 **Errori frequenti.**
 
 - Un indirizzo con il protocollo sbagliato (`http` invece di `https`): la chat non compare nel sito. Il percorso (`/servizi` in `https://www.example.com/servizi`) invece viene tolto da solo al salvataggio, e `https://` viene aggiunto se manca.
@@ -301,6 +310,9 @@ A ogni aggiornamento delle fonti, i tuoi contenuti (pagine, documenti) vanno al 
 
 - **Nuova chiave** (scaduta, revocata, cambio di account): **Modifica**, incollala in **Chiave API** (se lasci vuoto resta quella vecchia), **Prova la connessione**, **Salva**.
 - **Prova** nell'elenco verifica con un clic un modello già salvato. Usalo dopo ogni avviso della Panoramica.
+- **Utilizzabile fino al** (facoltativo): l'ultimo giorno in cui si possono usare il modello o la sua chiave, quando il fornitore ha annunciato il ritiro del modello o la chiave ha una scadenza. Da 60 giorni prima l'elenco mostra **in scadenza**, e la Panoramica e la verifica prima della pubblicazione lo segnalano. Il modello continua a rispondere: collega per tempo quello successivo.
+- **Come le risposte sono contrassegnate come generate dall'IA**: secondo quanto dichiarano il fornitore o chi gestisce il tuo server del modello: **Dal fornitore del modello (upstream)**, **Filigrana di vLLM (vllm-gumbel)** oppure **Nessun contrassegno (none)**. Con **Non indicato**, o con un modello che non le contrassegna, la verifica prima della pubblicazione dà un consiglio. È una tua dichiarazione: la console non la controlla. Per i modelli della configurazione del server lo indica chi gestisce il server.
+- **Dopo un cambio di modello** (un modello nuovo; un altro indirizzo o modello; un modello riattivato o con altri alias), e dopo che hai cambiato l'**Alias del modello** di un assistente, la console propone di eseguire di nuovo i test di qualità degli assistenti interessati: premi **Esegui** o **Esegui tutti** (ogni esecuzione consuma token del modello, quindi non parte nulla da sola), poi confronta con gli ultimi risultati.
 
 ### Il subentro automatico
 

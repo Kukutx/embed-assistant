@@ -611,3 +611,42 @@ async function evalRunDialog(runId) {
     { wide: true },
   );
 }
+
+/**
+ * After the model that answers some assistants changed: their quality tests, to run again with a click each
+ * (runs use model tokens, so nothing starts on its own). Resolves once the dialog is closed, or at once when
+ * these assistants have no test with questions.
+ */
+export async function offerQualityRuns(assistantIds, intro) {
+  const [assistants, suites] = await Promise.all([api("GET", "/assistants"), api("GET", "/evals").then((r) => r.items)]);
+  const wanted = new Set(assistantIds);
+  const list = suites.filter((s) => wanted.has(s.assistantId) && s.caseCount > 0);
+  if (!list.length) return;
+  const names = new Map(assistants.map((a) => [a.id, a.name]));
+  const start = async (s, button) => {
+    await api("POST", `/evals/${s.id}/runs`, {});
+    button.replaceWith(h("a", { class: "btn", href: `#/evals/${encodeURIComponent(s.id)}`, text: tx("Started: open") }));
+  };
+  const rows = list.map((s) => {
+    const button = h("button", { class: "btn", type: "button", text: tx("Run") });
+    button.onclick = safely(() => start(s, button));
+    return { s, button, li: h("li", { class: "row" }, h("span", { dir: "auto", text: `${s.name} · ${names.get(s.assistantId) ?? ""}` }), button) };
+  });
+  const all = h("button", { class: "btn primary", type: "button", text: tx("Run all") });
+  all.onclick = safely(async () => {
+    all.disabled = true;
+    for (const r of rows) if (r.button.isConnected) await start(r.s, r.button);
+  });
+  const dlg = modal(
+    tx("Run the quality tests again?"),
+    h(
+      "div",
+      { class: "rerun" },
+      h("p", { text: intro }),
+      h("p", { class: "small muted", text: tx("Each run uses model tokens: nothing starts until you click.") }),
+      h("ul", {}, rows.map((r) => r.li)),
+      h("div", { class: "row end" }, all),
+    ),
+  );
+  await new Promise((resolve) => dlg.addEventListener("close", resolve, { once: true }));
+}

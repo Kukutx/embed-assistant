@@ -139,6 +139,8 @@ test("writes the handoff message in other languages, each language once, and kee
   await expect(group.getByRole("combobox", { name: "Language" })).toHaveCount(8);
   await expect(add).toBeDisabled();
   await save();
+  // The demo widget is not ready yet: its readiness check shows once after the first save.
+  await page.getByRole("dialog", { name: /^Readiness of / }).getByRole("button", { name: "Close" }).first().click();
   expect(await saved()).toEqual({ zh, en });
   // The version history shows them, by language.
   await page.getByRole("button", { name: "History" }).first().click();
@@ -424,4 +426,100 @@ test("says which saved key cannot be read and where to enter it again", async ({
   await row.getByRole("button", { name: "Disconnect" }).click();
   await page.locator("dialog[open]").getByRole("button", { name: "Disconnect" }).click();
   await expect(main).not.toContainText("Restored model");
+});
+
+test("shows the readiness check on Embed and after a save, and records a confirmation by hand", async ({ page }) => {
+  const auth = { authorization: `Bearer ${seed().adminKey}` };
+  const a = await (await page.request.post("/v1/admin/assistants", { headers: auth, data: { name: "Readiness e2e", followUps: false, queryRewrite: false } })).json();
+  const created = await page.request.post("/v1/admin/widgets", { headers: auth, data: { assistantId: a.id, name: "Readiness e2e" } });
+  expect(created.status()).toBe(201);
+  const widgetId = (await created.json()).widget.id;
+  await signIn(page);
+  await openPage(page, "widgets");
+  const row = page.locator("main tr", { hasText: "Readiness e2e" });
+  await row.getByRole("button", { name: "Embed" }).click();
+  const dialog = page.locator("dialog[open]");
+  const panel = dialog.locator("section.readiness");
+  await expect(panel).toContainText("Not ready");
+  await expect(panel.locator('[data-check="allowed_websites"]')).toContainText("To do");
+  await expect(panel.locator('[data-check="privacy_notice"]')).toContainText("Open Widgets");
+  await expectAccessible(page, { include: "dialog[open]" });
+
+  // A person confirms the review; the name and date are kept, and it can be withdrawn.
+  await panel.locator('[data-check="privacy_review"]').getByRole("button", { name: "Confirm…" }).click();
+  const confirm = page.locator("dialog[open]").last();
+  await confirm.getByLabel(/^Note/).fill("DPO opinion of 3 December");
+  await confirm.getByRole("button", { name: "Confirm", exact: true }).click();
+  const review = panel.locator('[data-check="privacy_review"]');
+  await expect(review).toContainText("Confirmed by");
+  await expect(review).toContainText("DPO opinion of 3 December");
+  await review.getByRole("button", { name: "Withdraw" }).click();
+  await expect(panel.locator('[data-check="privacy_review"]')).toContainText("To do");
+  await dialog.getByRole("button", { name: "Close" }).first().click();
+
+  // Saving a widget with something blocking open shows what is missing, with a link to the fix.
+  await row.getByRole("button", { name: "Edit" }).click();
+  await page.locator("dialog[open]").getByRole("button", { name: "Save" }).click();
+  const after = page.locator("dialog[open]");
+  await expect(after.locator("h2")).toContainText("Readiness of Readiness e2e");
+  await after.locator('[data-check="allowed_websites"]').getByRole("link", { name: "Open Widgets" }).click();
+  await expect(page.locator("dialog[open] h2")).toContainText("Edit Readiness e2e");
+  await page.locator("dialog[open]").getByRole("button", { name: "Close" }).first().click();
+
+  // Saving the assistant: the same open items are not shown again; something new missing is.
+  await openPage(page, "assistants");
+  const assistantRow = page.locator("main tr", { hasText: "Readiness e2e" });
+  await assistantRow.getByRole("button", { name: "Edit" }).click();
+  const checked = page.waitForResponse((r) => r.url().includes(`/v1/admin/readiness?assistantId=${a.id}`));
+  await page.locator("dialog[open]").getByRole("button", { name: "Save" }).click();
+  await checked;
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
+  await assistantRow.getByRole("button", { name: "Edit" }).click();
+  await page.locator('dialog[open] [name="disclaimer"]').fill("Replies from the front office.");
+  await page.locator("dialog[open]").getByRole("button", { name: "Save" }).click();
+  await expect(page.locator("dialog[open] section.readiness")).toContainText("Not ready");
+  await expect(page.locator('dialog[open] [data-check="ai_disclosure"]')).toContainText("To do");
+  await page.request.delete(`/v1/admin/widgets/${widgetId}`, { headers: auth });
+});
+
+test("states how a model's answers are marked, and offers to run the quality tests again after a change of model", async ({ page }) => {
+  const auth = { authorization: `Bearer ${seed().adminKey}` };
+  // Its own alias, so the other tests' assistants keep their models.
+  const conn = await (await page.request.post("/v1/admin/model-connections", {
+    headers: auth,
+    data: { name: "Marking e2e", provider: "openai-compatible", baseUrl: "https://models.example.com/v1", model: "m1", aliases: ["rerun"] },
+  })).json();
+  const a = await (await page.request.post("/v1/admin/assistants", { headers: auth, data: { name: "Rerun e2e", modelAlias: "rerun", followUps: false, queryRewrite: false } })).json();
+  const suite = await (await page.request.post("/v1/admin/evals", { headers: auth, data: { name: "Rerun questions", assistantId: a.id } })).json();
+  expect((await page.request.post(`/v1/admin/evals/${suite.id}/cases`, { headers: auth, data: { cases: [{ question: "When is the office open?" }] } })).status()).toBe(201);
+  await signIn(page);
+  await openPage(page, "models");
+  const row = page.locator("main tr", { hasText: "Marking e2e" });
+  await expect(row).toContainText("AI marking: Not stated");
+
+  // The choices come from the server's list; a change of model offers the runs, and none starts on its own.
+  await row.getByRole("button", { name: "Edit" }).click();
+  const form = page.locator("dialog[open]");
+  const marking = form.getByLabel("How answers are marked as AI-generated");
+  await expect(marking.locator("option")).toHaveText(["Not stated", "By the model's provider (upstream)", "vLLM watermark (vllm-gumbel)", "Not marked (none)"]);
+  await marking.selectOption("upstream");
+  await form.locator('input[name="model"]').fill("m2");
+  await expectAccessible(page, { include: "dialog[open]" });
+  await form.getByRole("button", { name: "Save" }).click();
+  const offer = page.locator("dialog[open]", { hasText: "Run the quality tests again?" });
+  await expect(offer).toContainText("Rerun questions · Rerun e2e");
+  await expect(offer.getByRole("button", { name: "Run", exact: true })).toBeVisible();
+  await offer.getByRole("button", { name: "Close" }).click();
+  await expect(row).toContainText("AI marking: By the model's provider (upstream)");
+  expect((await (await page.request.get(`/v1/admin/evals/${suite.id}/runs`, { headers: auth })).json()).items).toEqual([]);
+
+  // A new name is no change of model: nothing is offered.
+  await row.getByRole("button", { name: "Edit" }).click();
+  await page.locator('dialog[open] input[name="name"]').fill("Marking e2e renamed");
+  await page.locator("dialog[open]").getByRole("button", { name: "Save" }).click();
+  await expect(page.locator("main tr", { hasText: "Marking e2e renamed" })).toBeVisible();
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
+
+  await page.request.delete(`/v1/admin/assistants/${a.id}`, { headers: auth });
+  await page.request.delete(`/v1/admin/model-connections/${conn.id}`, { headers: auth });
 });

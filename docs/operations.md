@@ -432,6 +432,58 @@ Keep the platform token out of tenant hands: it controls every tenant. Put
 the platform API behind your internal network if you can (it lives under
 `/v1/platform/`).
 
+## Readiness check
+
+The product has no publish step: a widget answers as soon as a site has its code. The readiness check
+says, for each widget, what is ready and what is still missing, with the fix and a link to the console
+page where it is fixed. The console shows it under **Widgets → Embed**, after a widget or an assistant is
+saved (when something blocking is open; once for the same open items), at the end of **Quick setup**, and in **Overview → Needs
+attention**. Over the API: `GET /v1/admin/widgets/{id}/readiness` and `GET /v1/admin/readiness`
+([api.md](api.md#admin-api)). It is advice: nothing stops a widget that is not ready.
+
+Each item has a stable id, a severity (`blocking`: do not go live without it; `advice`: worth doing) and
+a state (`ok`, `todo`, or `confirmed` by a person). Some apply only to some audiences: a check with a tag
+applies only to widgets whose assistant was created from a template with that tag (`minors` for public
+services and education).
+
+| Check | Severity | Open when (`reason`) | Fix |
+|---|---|---|---|
+| `allowed_websites` | blocking | no site listed (`none`), or `*` (`any_site`) | Widgets → Allowed websites |
+| `model` | blocking, can be confirmed | no language model answers the assistant's alias, so it answers with quotes only (`quotes_only`); confirm it when quotes only is intended | AI models |
+| `privacy_notice` | blocking | the widget links no privacy notice (`missing`) | Widgets → Privacy notice |
+| `ai_disclosure` | blocking, can be confirmed | the assistant's own notice does not say that answers come from AI or an automated assistant (`custom_text`); empty uses the widget's built-in notice, which does | Assistants → Disclaimer |
+| `sources` | blocking | an assistant that answers only from knowledge has none (`none`), a source failed (`failed`) or never synced (`not_synced`) | Knowledge |
+| `retention` | blocking | conversations are kept forever (`forever`) | Settings (owners) or `DEFAULT_RETENTION_DAYS` |
+| `safeguards` | blocking | a safeguard the assistant's template turns on is off (`off`: moderation, prompt-injection checks, masking of personal data) | Assistants |
+| `handoff` | blocking | handoff is on and nobody receives the requests: no contact page, nobody who answers in the Inbox, no webhook for `handoff.requested` (`nobody`) | Assistants → Human handoff, Team, Webhooks |
+| `model_expiry` | advice; blocking once a date has passed | a model connection that may answer the assistant is near its *Available until* date (`expiring`) or past it (`expired`) | AI models |
+| `output_marking` | advice | a model that may write the assistant's answers (failovers included) marks nothing (`none`), or nobody stated how (`not_stated`); `params.models` lists them, `connected: false` for the server's own. Only while a language model answers and answers may be longer than 200 tokens (the threshold of the AI Act's Code of Practice; they may be up to 4096) | AI models → How answers are marked; the server's own: `outputMarking` in `models.json` or `*_OUTPUT_MARKING` |
+| `quality_tests` | advice | no quality test with questions (`no_suite`), never run (`never_run`), running (`running`), last run not finished (`run_failed`), fewer than `READINESS_EVAL_PASS_PERCENT` of the questions passed (`below`), the assistant had another model alias at the last run (`alias_changed`), or what answers through the connection tried first changed after it (`model_changed`) | Quality tests |
+| `privacy_review` | blocking, manual | until a person confirms that the data-protection officer has reviewed the privacy notice and the processing of this chat | Confirm in the readiness list |
+| `minors_safeguards` (tag `minors`) | advice, manual | until a person confirms that the safeguards are on and that the AI model's terms allow these users | Confirm in the readiness list |
+
+Manual items are never decided by the server. A person with `config:write` confirms them, with an
+optional note (who decided, on which document); the confirmation records who and when, is in the audit
+log (`readiness.confirm`, `readiness.withdraw`) and can be withdrawn. Deleting a widget, or its
+assistant, deletes its confirmations.
+
+A new check is one entry in `apps/server/src/readiness/checks.ts` (id, severity, optional tags, fix page,
+rule or manual), its words in `static/admin/lib/readiness.js` and a row here.
+
+### Model end dates in the status report
+
+Hosted models are retired and keys expire. A status report that reads the database (as the delivery
+package's status script does) can list the connections near their date with:
+
+```sql
+SELECT t.name AS tenant, m.name, m.model, m.available_until
+FROM model_connections m JOIN tenants t ON t.id = m.tenant_id
+WHERE m.enabled AND m.available_until IS NOT NULL AND m.available_until <= current_date + 60
+ORDER BY m.available_until;
+```
+
+(60 is `MODEL_EXPIRY_WARNING_DAYS`.) It holds no personal data and no secret.
+
 ## Monitoring
 
 `/healthz` (process alive) and `/readyz` (database reachable, and not

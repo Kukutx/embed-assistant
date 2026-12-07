@@ -2,9 +2,11 @@
 // Models this tenant connects itself (a cloud API key or its own model server), and which model
 // serves each alias. Models from the server's configuration are listed but changed there.
 import { LANG, plural, tx } from "../lib/i18n.js";
-import { address, api, busy, busySubmit, confirmAction, errorNotice, explainPattern, field, fmtDuration, guardUnsaved, h, headRow, modal, notice, present, safely, technicalDetails } from "../lib/ui.js";
+import { address, api, busy, busySubmit, confirmAction, errorNotice, explainPattern, field, fmtDuration, guardUnsaved, h, headRow, modal, notice, present, safely, showError, technicalDetails } from "../lib/ui.js";
 import { allowed } from "../lib/auth.js";
 import { route } from "../lib/nav.js";
+import { fmtDay } from "../lib/readiness.js";
+import { offerQualityRuns } from "./evals.js";
 
 /** Ready-made settings for the usual kinds of model server; the API only knows two protocols. `example`: a model name, for the hint. */
 const PRESETS = [
@@ -33,14 +35,26 @@ const MAX_PRICE = 1_000_000;
 const MIN_CONTEXT = 1024;
 const MAX_CONTEXT = 10_000_000;
 
+/** How answers can be marked as AI-generated, by the id the server lists (GET /model-connections/output-markings); other ids show as they are. */
+const MARKING_LABELS = () => ({
+  upstream: tx("By the model's provider (upstream)"),
+  "vllm-gumbel": tx("vLLM watermark (vllm-gumbel)"),
+  none: tx("Not marked (none)"),
+});
+const markingLabel = (id) => (id ? (MARKING_LABELS()[id] ?? id) : tx("Not stated"));
+
 export async function models(main) {
-  const [list, aliases] = await Promise.all([api("GET", "/model-connections"), api("GET", "/models")]);
+  const [list, aliases, markings] = await Promise.all([
+    api("GET", "/model-connections"),
+    api("GET", "/models"),
+    api("GET", "/model-connections/output-markings").then((r) => r.items),
+  ]);
   // Connecting, changing and testing models needs config:write; other roles see the list.
   const write = allowed("config:write");
   const names = aliasNames(aliases);
   main.append(
     h("p", { class: "muted", text: tx("Assistants ask for a model by alias (standard, fast…). Connect a cloud model with your API key, or a model server on your own hardware, and choose which aliases it answers. If it cannot be reached, the next model in the list takes over.") }),
-    write ? h("div", { class: "row", style: "margin-bottom:12px" }, h("button", { class: "btn primary", type: "button", onclick: () => modelForm(null, names), text: tx("Connect a model") })) : null,
+    write ? h("div", { class: "row", style: "margin-bottom:12px" }, h("button", { class: "btn primary", type: "button", onclick: () => modelForm(null, names, markings), text: tx("Connect a model") })) : null,
     h(
       "div",
       { class: "card" },
@@ -74,12 +88,14 @@ export async function models(main) {
                     x.inputPricePerMillion != null || x.outputPricePerMillion != null
                       ? h("div", { class: "muted", text: tx("Price per million tokens: {0} in, {1} out", price(x.inputPricePerMillion), price(x.outputPricePerMillion)) })
                       : null,
+                    endDate(x),
+                    h("div", { class: "muted", text: tx("AI marking: {0}", markingLabel(x.outputMarking)) }),
                   ),
                   h(
                     "td",
                     { class: "row" },
                     write ? h("button", { class: "btn", type: "button", onclick: () => testDialog(x), text: tx("Test") }) : null,
-                    write ? h("button", { class: "btn", type: "button", onclick: () => modelForm(x, names), text: tx("Edit") }) : null,
+                    write ? h("button", { class: "btn", type: "button", onclick: () => modelForm(x, names, markings), text: tx("Edit") }) : null,
                     write
                       ? h("button", {
                           class: "btn danger",
@@ -340,7 +356,26 @@ function requestProblem(err, form) {
   return why ? h("div", { class: "notice error", role: "alert" }, why, technicalDetails(err.message)) : errorNotice(err, form);
 }
 
-function modelForm(x, names) {
+/** The "available until" date: plain while far, a warning when near, an error once passed. */
+function endDate(x) {
+  if (!x.availableUntil) return null;
+  if (x.availability === "expired") return h("div", { class: "bad", text: tx("Was available until {0}: connect another model.", fmtDay(x.availableUntil)) });
+  if (x.availability === "expiring") return h("div", {}, h("span", { class: "badge warn", text: tx("ending soon") }), " ", tx("Available until {0}", fmtDay(x.availableUntil)));
+  return h("div", { class: "muted", text: tx("Available until {0}", fmtDay(x.availableUntil)) });
+}
+
+/**
+ * After a save that changed what answers through the connection (the server dates it: modelChangedAt): the
+ * quality tests of the assistants whose alias it serves, to run again.
+ */
+async function offerRunsAfter(saved, before) {
+  if (!saved.enabled || (before && saved.modelChangedAt === before.modelChangedAt)) return;
+  const assistants = await api("GET", "/assistants");
+  const served = assistants.filter((a) => saved.aliases.includes(a.modelAlias)).map((a) => a.id);
+  if (served.length) await offerQualityRuns(served, tx("The model that answers these assistants changed, so their answers may change too. Run their quality tests to compare with the last results."));
+}
+
+function modelForm(x, names, markings = []) {
   let preset = x ? presetOf(x) : PRESETS[0];
   const f = {
     preset: h("select", { name: "provider" }, PRESETS.map((p) => h("option", { value: p.id, text: presetLabel(p), selected: p === preset }))),
@@ -354,6 +389,14 @@ function modelForm(x, names) {
     trusted: h("input", { type: "checkbox", checked: x?.trustedPrivate ?? false }),
     inPrice: h("input", { name: "inputPricePerMillion", type: "number", min: 0, max: MAX_PRICE, step: "any", inputmode: "decimal", value: x?.inputPricePerMillion ?? "" }),
     outPrice: h("input", { name: "outputPricePerMillion", type: "number", min: 0, max: MAX_PRICE, step: "any", inputmode: "decimal", value: x?.outputPricePerMillion ?? "" }),
+    availableUntil: h("input", { name: "availableUntil", type: "date", value: x?.availableUntil ?? "" }),
+    // The server's list (OUTPUT_MARKINGS in the protocol), and the saved value should this console not know it.
+    outputMarking: h(
+      "select",
+      { name: "outputMarking" },
+      h("option", { value: "", text: markingLabel(null) }),
+      [...new Set([...markings.map((m) => m.id), ...(x?.outputMarking ? [x.outputMarking] : [])])].map((id) => h("option", { value: id, text: markingLabel(id), selected: id === x?.outputMarking })),
+    ),
   };
   const options = h("datalist", { id: "ea-model-names" });
   const aliasBoxes = [...new Set([...names, ...(x?.aliases ?? [])])].map((n) => h("input", { type: "checkbox", value: n, checked: x ? x.aliases.includes(n) : n === "standard" }));
@@ -518,13 +561,16 @@ function modelForm(x, names) {
             trustedPrivate: outside() && f.trusted.checked,
             inputPricePerMillion: f.inPrice.value === "" ? null : Number(f.inPrice.value),
             outputPricePerMillion: f.outPrice.value === "" ? null : Number(f.outPrice.value),
+            availableUntil: f.availableUntil.value || null,
+            outputMarking: f.outputMarking.value || null,
           };
           if (f.apiKey.value.trim()) body.apiKey = f.apiKey.value.trim();
           msg.replaceChildren();
           try {
-            await api(x ? "PATCH" : "POST", x ? `/model-connections/${x.id}` : "/model-connections", body);
+            const saved = await api(x ? "PATCH" : "POST", x ? `/model-connections/${x.id}` : "/model-connections", body);
             dlg.close();
             route();
+            offerRunsAfter(saved, x).catch(showError);
           } catch (err) {
             msg.replaceChildren(errorNotice(err, form));
           }
@@ -554,6 +600,20 @@ function modelForm(x, names) {
       { class: "two" },
       field(tx("Price per million input tokens"), f.inPrice, tx("Optional; used only to estimate costs.")),
       field(tx("Price per million output tokens"), f.outPrice, tx("Optional; used only to estimate costs.")),
+    ),
+    h(
+      "div",
+      { class: "two" },
+      field(
+        tx("How answers are marked as AI-generated"),
+        f.outputMarking,
+        tx("As the provider or whoever runs your model server states it. AI Act art. 50(2) asks for a machine-readable mark on generated answers: the readiness check gives advice when a model is not marked or this is not stated."),
+      ),
+      field(
+        tx("Available until (optional)"),
+        f.availableUntil,
+        tx("The last day this model or its key can be used: the provider retires the model, or the key expires. The overview and the readiness check warn ahead of it (60 days before, unless the server sets otherwise)."),
+      ),
     ),
     visionLabel,
     h("label", { class: "check" }, f.enabled, tx("Use this model (when off, the next model in the list answers)")),

@@ -169,6 +169,15 @@ Choose the second option for assistants that deal with personal data or reserved
 
 **What you should see.** Every live widget has at least one allowed website; **Try** shows the chat with your look and answers with sources.
 
+### Readiness check
+
+There is no "publish" button: the chat works as soon as the site has the code. So **Embed** also shows the **Readiness check**: what is ready and what is still missing, each with what to do and a button to the page where you do it. It also appears after you save a widget or an assistant when something blocking is still open (once: again only when something else is missing), at the end of **Quick setup**, and on the **Overview**.
+
+- **To do** (red): do not put the chat on the site without it. Examples: no allowed website, no privacy notice address, conversations kept forever, handoff on with nobody to receive the requests, knowledge not synced.
+- **Advice** (amber): worth doing. Examples: no quality test, or its last run below the pass mark; an AI model near its end date; how the model marks its answers as AI-generated not stated.
+- **Decided by a person**: the server cannot know these, so it never ticks them. The data protection officer's review of the privacy notice and of how the chat uses visitors' data, and, for sites that minors may use (public services, schools), that the safeguards are on and that the AI model's terms allow these users. Whoever has the answer presses **Confirm…** and writes who decided and on which document; the console records the name and the date, and **Withdraw** opens the item again.
+- **Confirm as intended…** appears on a few computed items you may want on purpose: answers with quotes only (no AI model), or your own notice that does not use the words "AI" or "automated".
+
 **Common mistakes.**
 
 - An address with the wrong protocol (`http` instead of `https`): the chat does not appear on the site. A path (`/help` in `https://www.example.com/help`) is removed on save, and `https://` is added when missing.
@@ -301,6 +310,9 @@ When sources are synced, your knowledge (pages, documents) goes to the search mo
 
 - **New key** (expired, revoked, moved to another account): **Edit**, paste it in **API key** (empty keeps the old one), **Test the connection**, **Save**.
 - **Test** in the list checks a saved model in one click. Use it after every alert on the Overview.
+- **Available until** (optional): the last day the model or its key can be used, when the provider has announced the model's retirement or the key has an expiry date. From 60 days before, the list shows **ending soon** and the Overview and the readiness check warn you. The model keeps answering: connect the next one in time.
+- **How answers are marked as AI-generated**: as the provider or whoever runs your model server states it: **By the model's provider (upstream)**, **vLLM watermark (vllm-gumbel)** or **Not marked (none)**. With **Not stated**, or a model that does not mark them, the readiness check gives advice. It is your statement: the console does not check it. For the models of the server's configuration, whoever runs the server states it there.
+- **After a change of model** (a new model; another address or model; a model turned on again or given other aliases), and after you change an assistant's **Model alias**, the console offers to run again the quality tests of the assistants concerned: press **Run** or **Run all** (each run uses model tokens, so nothing starts on its own), then compare with the last results.
 
 ### Automatic fallback
 
