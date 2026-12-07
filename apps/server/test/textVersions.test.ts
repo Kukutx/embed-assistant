@@ -18,7 +18,7 @@ import { readSeedOptions } from "../src/cli/seedSetup.js";
 import { loadConfig } from "../src/config.js";
 import { createSql, type Sql } from "../src/db/pool.js";
 import { migrate } from "../src/db/migrate.js";
-import { createTenant, insertAdminKey, updateWidget, type AssistantRow } from "../src/db/store.js";
+import { createConversation, createTenant, insertAdminKey, updateWidget, type AssistantRow } from "../src/db/store.js";
 import { createApp } from "../src/http/app.js";
 import type { Services } from "../src/http/env.js";
 import { LANGUAGE_FILES } from "../src/i18n/languages/index.js";
@@ -420,6 +420,48 @@ describe.skipIf(!DB)("texts per language in the admin API and the public config 
     await first;
     expect(await second).toMatchObject({ name: "Renamed", texts: { en: { subtitle: "Help desk" } } });
     expect((await admin("GET", `/widgets/${w.id}`)).texts).toEqual({ en: { subtitle: "Help desk" } });
+  });
+
+  it("keeps the texts of a save sent together with renames of the same widget, in any order", async () => {
+    const a = await admin("POST", "/assistants", { name: "Burst" }, 201);
+    const w = await widget(a.id, { texts: { en: { subtitle: "Help" } } });
+    for (let round = 0; round < 10; round++) {
+      const texts = { en: { subtitle: `Help ${round}` } };
+      // Seven saves at once, one of them with texts, at another place each round; the others rename it and send none.
+      const saves = Array.from({ length: 7 }, (_, i) =>
+        admin("PATCH", `/widgets/${w.id}`, i === round % 7 ? { texts } : { name: `Site ${round}.${i}` }),
+      );
+      await Promise.all(saves);
+      expect((await admin("GET", `/widgets/${w.id}`)).texts, `round ${round}`).toEqual(texts);
+    }
+  });
+
+  it("lets a new conversation of a widget start while a save of the widget waits to end", async () => {
+    const a = await admin("POST", "/assistants", { name: "Busy" }, 201);
+    const w = await widget(a.id);
+    const [{ tenant_id: tenantId }] = await sql<{ tenant_id: string }[]>`SELECT tenant_id FROM widgets WHERE id = ${w.id}`;
+    let release!: () => void;
+    const released = new Promise<void>((r) => (release = r));
+    let saved!: () => void;
+    const saving = new Promise<void>((r) => (saved = r));
+    const save = sql.begin(async (tx) => {
+      await updateWidget(tx, tenantId, w.id, { name: "Saving" });
+      saved();
+      await released;
+    });
+    let started: Promise<unknown> | undefined;
+    try {
+      await Promise.race([saving, save]);
+      // A visitor's first question meanwhile: the conversation refers to the widget, which the save holds.
+      started = createConversation(sql, { tenantId, widgetId: w.id, assistantId: a.id, subjectId: "visitor-busy", subjectKind: "anonymous" }, null);
+      const waited = await Promise.race([started.then(() => false), new Promise<boolean>((ok) => setTimeout(() => ok(true), 2000))]);
+      expect(waited, "the new conversation waits for the save to end").toBe(false);
+    } finally {
+      // Also when it waited: the save ends, and both are over before the test is.
+      release();
+      await Promise.allSettled([save, started]);
+    }
+    await save;
   });
 
   it("saves a regional widget language as its language, and reads an old one the same way", async () => {
