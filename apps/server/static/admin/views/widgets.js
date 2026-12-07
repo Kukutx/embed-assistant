@@ -1,7 +1,7 @@
 import { allowed, isOwner } from "../lib/auth.js";
 import { contrast, currentBrand } from "../lib/brand.js";
 import { LANG, tx } from "../lib/i18n.js";
-import { address, api, busySubmit, confirmAction, copyButton, errorNotice, field, guardUnsaved, h, hashParam, headRow, lines, markField, MAX_TOKEN_BUDGET, modal, opener, ownerNote, readOnly, safely, savedMeanwhile, showError, THEMES } from "../lib/ui.js";
+import { address, api, busySubmit, confirmAction, copyButton, currentPage, errorNotice, field, guardUnsaved, h, hashParam, headRow, lines, markField, MAX_TOKEN_BUDGET, modal, opener, ownerNote, readOnly, safely, savedMeanwhile, showError, THEMES } from "../lib/ui.js";
 import { readinessBox, showReadinessIfOpen } from "../lib/readiness.js";
 import { route } from "../lib/nav.js";
 import { siteOrigin } from "../lib/addresses.js";
@@ -20,8 +20,13 @@ export async function widgets(main) {
     // The installation's languages, for the widget's language and the texts in other languages.
     installation(),
   ]);
-  // The form opens with the widget as saved now: another administrator may have saved it since this page loaded.
-  const edit = async (w) => widgetForm(w && (await api("GET", `/widgets/${w.id}`)), assistantsList, () => route(), settings);
+  // The form opens with the widget as saved now: another administrator may have saved it since this page loaded. Not
+  // when the person has left this page meanwhile: the form belongs to the page it was asked on.
+  const edit = async (w) => {
+    const page = currentPage();
+    const now = w && (await api("GET", `/widgets/${w.id}`));
+    if (currentPage() === page) widgetForm(now, assistantsList, () => route(), settings);
+  };
   main.append(
     canWrite ? h("div", { class: "row", style: "margin-bottom:12px" }, h("button", { class: "btn primary", disabled: !assistantsList.length, onclick: () => edit(null), text: tx("New widget") })) : "",
     h(

@@ -431,9 +431,125 @@ test("the assistant form opens with what someone else saved after the page loade
     await form.getByRole("button", { name: "Close" }).click();
     await expect(form).toHaveCount(0);
     await expect(edit).toBeFocused();
+    // Saved again by the other while the form is open: asked first; on Cancel nothing is saved, and the form says how
+    // to see the other changes.
+    await edit.click();
+    const again = page.locator("dialog[open]").first();
+    await expect(again.locator('[name="texts.it.greeting"]')).toHaveValue("Buongiorno!");
+    await adminApi(page, "PATCH", `/assistants/${first.id}`, { texts: { it: { greeting: "Salve!" } } });
+    await again.locator('[name="name"]').fill(`${first.name} renamed`);
+    await again.getByRole("button", { name: "Save" }).click();
+    await page.locator("dialog[open]").last().getByRole("button", { name: "Cancel" }).click();
+    await expect(again.getByText("Not saved. To see the other changes, close this window and open the assistant again.")).toBeVisible();
+    expect((await adminApi(page, "GET", `/assistants/${first.id}`)).name).toBe(first.name);
+    await again.getByRole("button", { name: "Close" }).click();
+    await page.locator("dialog[open]").last().getByRole("button", { name: "Leave without saving" }).click();
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
   } finally {
     // The other tests expect the seed's assistant as it was.
-    await adminApi(page, "PATCH", `/assistants/${first.id}`, { texts: {} });
+    await adminApi(page, "PATCH", `/assistants/${first.id}`, { name: first.name, texts: {} });
+  }
+});
+
+test("Edit reads the item first: one form for a double click, the error when the read fails, none on a page left meanwhile", async ({ page }) => {
+  await signIn(page);
+  const [first] = await adminApi(page, "GET", "/assistants");
+  const name = "Read e2e";
+  await adminApi(page, "POST", "/widgets", { assistantId: first.id, name });
+  const widgetId = (await adminApi(page, "GET", "/widgets")).find((w) => w.name === name).id;
+  /** Holds the reads of an item until go() answers them all (with an error when `fail`). */
+  const held = [];
+  const hold = (path, fail = false) =>
+    page.route(`**/v1/admin${path}`, async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      await new Promise((r) => held.push(r));
+      if (!fail) return route.fallback();
+      return route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: { code: "internal", message: "the widget could not be read" } }) });
+    });
+  const go = () => held.splice(0).forEach((r) => r());
+  const widgetEdit = () => page.locator("tr", { hasText: name }).getByRole("button", { name: "Edit" });
+  const form = page.getByRole("dialog", { name: `Edit ${name}` });
+  try {
+    await openPage(page, "widgets");
+    // A double click while the widget is read: one read, one form; the button shows it is at work, still enabled.
+    await hold(`/widgets/${widgetId}`);
+    await widgetEdit().dblclick();
+    await expect(widgetEdit()).toHaveAttribute("aria-busy", "true");
+    await expect(widgetEdit()).toBeEnabled();
+    await expect(widgetEdit()).toHaveCSS("cursor", "progress");
+    // Time for a second read, if the second click asked for one.
+    await page.waitForTimeout(500);
+    expect(held.length).toBe(1);
+    go();
+    await expect(form).toBeVisible();
+    await expect(page.locator("dialog[open]")).toHaveCount(1);
+    await form.getByRole("button", { name: "Close" }).click();
+    await expect(form).toBeHidden();
+    await expect(widgetEdit()).not.toHaveAttribute("aria-busy", "true");
+    await page.unroute(`**/v1/admin/widgets/${widgetId}`);
+
+    // A read that fails: its error, and no form.
+    allowConsoleError(page, /status of 500 .*\/v1\/admin\/widgets\/wgt_\w+$/);
+    await hold(`/widgets/${widgetId}`, true);
+    await widgetEdit().click();
+    await expect.poll(() => held.length).toBe(1);
+    go();
+    const error = page.getByRole("dialog", { name: "Something went wrong" });
+    await expect(error).toBeVisible();
+    await expect(form).toHaveCount(0);
+    await error.getByRole("button", { name: "Close" }).first().click();
+    await page.unroute(`**/v1/admin/widgets/${widgetId}`);
+
+    // Left meanwhile: the read comes back on another page, where no form opens.
+    for (const [view, path, edit, elsewhere] of [
+      ["widgets", `/widgets/${widgetId}`, widgetEdit, "assistants"],
+      ["assistants", `/assistants/${first.id}`, () => page.locator("tr", { hasText: first.name }).first().getByRole("button", { name: "Edit" }), "widgets"],
+    ]) {
+      await openPage(page, view);
+      await hold(path);
+      await edit().click();
+      await expect.poll(() => held.length).toBe(1);
+      await openPage(page, elsewhere);
+      const read = page.waitForResponse((r) => r.url().endsWith(`/v1/admin${path}`) && r.request().method() === "GET");
+      go();
+      await read;
+      // Time for a form to open, if it would.
+      await page.waitForTimeout(500);
+      await expect(page.locator("dialog[open]"), view).toHaveCount(0);
+      await page.unroute(`**/v1/admin${path}`);
+    }
+  } finally {
+    go();
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await adminApi(page, "DELETE", `/widgets/${widgetId}`);
+  }
+});
+
+test("the widget form asks once: refused by the server after Save anyway, the corrected save goes without asking again", async ({ page }) => {
+  await signIn(page);
+  const [first] = await adminApi(page, "GET", "/assistants");
+  const name = "Once e2e";
+  await adminApi(page, "POST", "/widgets", { assistantId: first.id, name, texts: { it: { subtitle: "Aiuto" } } });
+  const widgetId = (await adminApi(page, "GET", "/widgets")).find((w) => w.name === name).id;
+  try {
+    await openPage(page, "widgets");
+    await page.locator("tr", { hasText: name }).getByRole("button", { name: "Edit" }).click();
+    const form = page.getByRole("dialog", { name: `Edit ${name}` });
+    await form.getByRole("group", { name: "Texts for visitors" }).getByRole("tab", { name: /^Italiano/ }).click();
+    // Saved by someone else meanwhile; this form saves anyway an address the server refuses.
+    await adminApi(page, "PATCH", `/widgets/${widgetId}`, { texts: { it: { subtitle: "Supporto" } } });
+    allowConsoleError(page, /status of 400 .*\/v1\/admin\/widgets\/wgt_\w+$/);
+    await form.locator('[name="texts.it.privacyUrl"]').fill("javascript:alert(1)");
+    await form.getByRole("button", { name: "Save" }).click();
+    await page.locator("dialog[open]").last().getByRole("button", { name: "Save anyway" }).click();
+    await expect(form.getByRole("alert")).toBeVisible();
+    // Corrected: saved without asking again, as the form already took the other save in.
+    await form.locator('[name="texts.it.privacyUrl"]').fill("https://www.example.org/it/privacy");
+    await form.getByRole("button", { name: "Save" }).click();
+    await expect(form).toBeHidden();
+    expect((await adminApi(page, "GET", `/widgets/${widgetId}`)).texts.it).toEqual({ subtitle: "Aiuto", privacyUrl: "https://www.example.org/it/privacy" });
+  } finally {
+    await adminApi(page, "DELETE", `/widgets/${widgetId}`);
   }
 });
 

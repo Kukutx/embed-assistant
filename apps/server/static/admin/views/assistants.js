@@ -37,7 +37,12 @@ export async function assistants(main) {
     installation(),
   ]);
   // The form opens with the assistant as saved now: another administrator may have saved it since this page loaded.
-  const edit = async (a) => assistantForm(a && (await api("GET", `/assistants/${a.id}`)), sources, models, actionList, mcpList, () => route(), playbookList, widgetList);
+  // Not when the person has left this page meanwhile: the form belongs to the page it was asked on.
+  const edit = async (a) => {
+    const page = currentPage();
+    const now = a && (await api("GET", `/assistants/${a.id}`));
+    if (currentPage() === page) assistantForm(now, sources, models, actionList, mcpList, () => route(), playbookList, widgetList);
+  };
   // Read-only roles see the settings but get no buttons that would be refused.
   const canWrite = allowed("config:write");
   // Deleting an assistant deletes its conversations: only an Owner may.
