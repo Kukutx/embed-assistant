@@ -3,7 +3,7 @@
 // The server decides the items; this file words them by check id and reason.
 import { allowed } from "./auth.js";
 import { LANG, plural, tx } from "./i18n.js";
-import { api, busySubmit, errorNotice, field, fmtDate, h, modal, notice, safely, viewerZone } from "./ui.js";
+import { api, busySubmit, currentPage, errorNotice, field, fmtDate, h, modal, notice, safely, viewerZone } from "./ui.js";
 
 /** A calendar day (YYYY-MM-DD) in the console's language. */
 export const fmtDay = (day) => (day ? new Date(`${day}T00:00:00Z`).toLocaleDateString(LANG, { timeZone: "UTC", day: "numeric", month: "long", year: "numeric" }) : "—");
@@ -277,13 +277,14 @@ export function readinessBox(widgetId) {
  * After a save: the readiness of these widgets (an assistant's, or one), in a dialog, when one of them has a
  * blocking item open. Shown once for the same open items, each by its check and reason: a save that leaves them
  * as they were does not show them again, an item open for another reason does, and so does one open again after
- * the widget was ready (Embed and the overview always show them). Nothing is shown when they are ready, or for
- * roles that cannot read it.
+ * the widget was ready (Embed and the overview always show them). Nothing is shown when they are ready, for
+ * roles that cannot read it, or once the person has left `page`, the page of the save (it stays to show later).
  */
-export async function showReadinessIfOpen({ widgetId, assistantId }) {
+export async function showReadinessIfOpen({ widgetId, assistantId, page = currentPage() }) {
   const list = widgetId
     ? [await readinessOf(widgetId)]
     : (await api("GET", `/readiness?assistantId=${encodeURIComponent(assistantId)}&tz=${encodeURIComponent(viewerZone())}`)).items;
+  if (currentPage() !== page) return;
   const shown = shownAfterSave();
   const blocking = (r) => r.items.filter((i) => i.state === "todo" && i.severity === "blocking").map((i) => `${i.id}:${i.reason ?? ""}`).sort().join(" ");
   const open = list.filter((r) => !r.ready && shown[r.widgetId] !== blocking(r));

@@ -786,6 +786,68 @@ test("Run all starts the other quality tests when one is already running or fail
   }
 });
 
+/** An assistant with a widget that has a blocking item open (no website allowed) and a quality test of one question. */
+async function assistantWithOffer(page, name) {
+  const auth = { authorization: `Bearer ${seed().adminKey}` };
+  const a = await (await page.request.post("/v1/admin/assistants", { headers: auth, data: { name, followUps: false, queryRewrite: false } })).json();
+  expect((await page.request.post("/v1/admin/widgets", { headers: auth, data: { assistantId: a.id, name } })).status()).toBe(201);
+  const suite = await (await page.request.post("/v1/admin/evals", { headers: auth, data: { name: `${name} questions`, assistantId: a.id } })).json();
+  expect((await page.request.post(`/v1/admin/evals/${suite.id}/cases`, { headers: auth, data: { cases: [{ question: "When is the office open?" }] } })).status()).toBe(201);
+  return { a, remove: () => page.request.delete(`/v1/admin/assistants/${a.id}`, { headers: auth }) };
+}
+
+/** Edits the assistant on the Assistants page to answer with another alias, and saves. */
+async function changeAlias(page, name, alias) {
+  await page.locator("main tr", { hasText: name }).getByRole("button", { name: "Edit" }).click();
+  await page.locator("dialog[open]").getByLabel("Model alias").selectOption(alias);
+  await page.locator("dialog[open]").getByRole("button", { name: "Save" }).click();
+}
+
+test("opens the readiness after the quality-test offer only on the page of the save, not after a link in the offer", async ({ page }) => {
+  const name = "Offer link e2e";
+  const { remove } = await assistantWithOffer(page, name);
+  try {
+    await signIn(page);
+    await openPage(page, "assistants");
+    await changeAlias(page, name, "fast");
+    const offer = page.locator("dialog[open]", { hasText: "Run the quality tests again?" });
+    await offer.getByRole("button", { name: "Run", exact: true }).click();
+    // Following the run's link leaves the page: the readiness, read meanwhile, is not shown over the run.
+    const checked = page.waitForResponse((r) => r.url().includes("/v1/admin/readiness?assistantId="));
+    await offer.getByRole("link", { name: "Started: open" }).click();
+    await expect(page).toHaveURL(/#\/evals\//);
+    await checked;
+    await page.evaluate(() => new Promise((done) => setTimeout(done, 300)));
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
+
+    // Closing the offer on the page still shows it, also after it was left out above.
+    await openPage(page, "assistants");
+    await changeAlias(page, name, "standard");
+    await page.locator("dialog[open]", { hasText: "Run the quality tests again?" }).getByRole("button", { name: "Close" }).click();
+    await expect(page.getByRole("dialog", { name: `Readiness of ${name}` })).toBeVisible();
+  } finally {
+    await remove();
+  }
+});
+
+test("still shows the readiness after a save when the quality-test offer cannot load, after saying why", async ({ page }) => {
+  const name = "Offer failure e2e";
+  const { remove } = await assistantWithOffer(page, name);
+  try {
+    await signIn(page);
+    await openPage(page, "assistants");
+    allowConsoleError(page, /status of 500 .*\/v1\/admin\/evals$/);
+    await page.route("**/v1/admin/evals", (route) => route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: { code: "internal", message: "the quality tests could not be read" } }) }), { times: 1 });
+    await changeAlias(page, name, "fast");
+    const error = page.getByRole("dialog", { name: "Something went wrong" });
+    await expect(error).toContainText("the quality tests could not be read");
+    await error.getByRole("button", { name: "Close" }).first().click();
+    await expect(page.getByRole("dialog", { name: `Readiness of ${name}` })).toBeVisible();
+  } finally {
+    await remove();
+  }
+});
+
 test("offers the quality tests again when another model answers first: turned off, reordered, back to the usual order, disconnected", async ({ page }) => {
   const auth = { authorization: `Bearer ${seed().adminKey}` };
   // An alias of its own, so the other tests' assistants keep their models.

@@ -1,6 +1,6 @@
 import { allowed, isOwner } from "../lib/auth.js";
 import { LANG, plural, tx } from "../lib/i18n.js";
-import { api, busy, busySubmit, confirmAction, errorNotice, errorText, field, fmtDate, fmtDuration, fmtNumber, guardUnsaved, h, hashParam, headRow, lines, markField, modal, notice, ownerNote, safely, showError, unmarkField } from "../lib/ui.js";
+import { api, busy, busySubmit, confirmAction, currentPage, errorNotice, errorText, field, fmtDate, fmtDuration, fmtNumber, guardUnsaved, h, hashParam, headRow, lines, markField, modal, notice, ownerNote, safely, showError, unmarkField } from "../lib/ui.js";
 import { showReadinessIfOpen } from "../lib/readiness.js";
 import { route } from "../lib/nav.js";
 import { GUARDRAIL_LABELS } from "./insights.js";
@@ -295,12 +295,15 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
             dlg.close();
             done();
             // Another model alias: offer to run its quality tests again. Then what its widgets still need, when
-            // something blocking is open (a new assistant has no widgets yet).
+            // something blocking is open (a new assistant has no widgets yet), unless the person has left this
+            // page meanwhile (a link in the offer opens a test run). An offer that cannot load says why first.
             if (a) {
+              const page = currentPage();
+              const failed = (err) => new Promise((closed) => showError(err).addEventListener("close", closed, { once: true }));
               const rerun = out.modelAlias !== a.modelAlias
-                ? offerQualityRuns([out.id], tx("This assistant now answers with the alias {0}, so its answers may change. Run its quality tests to compare with the last results.", out.modelAlias))
+                ? offerQualityRuns([out.id], tx("This assistant now answers with the alias {0}, so its answers may change. Run its quality tests to compare with the last results.", out.modelAlias)).catch(failed)
                 : Promise.resolve();
-              rerun.then(() => showReadinessIfOpen({ assistantId: out.id })).catch(showError);
+              rerun.then(() => showReadinessIfOpen({ assistantId: out.id, page })).catch(showError);
             }
           } catch (err) {
             msg.replaceChildren(errorNotice(err, form));

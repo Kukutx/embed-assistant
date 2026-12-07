@@ -25,6 +25,8 @@ export function h(tag, props = {}, ...children) {
 export const present = (...kids) => kids.flat().filter((c) => c !== null && c !== undefined && c !== false);
 /** A query parameter of the current view (`#/view?name=value`). */
 export const hashParam = (name) => new URLSearchParams(location.hash.split("?")[1] ?? "").get(name);
+/** The page open now (`#/view/…?…`), as the shell names it. */
+export const currentPage = () => (location.hash.replace(/^#\//, "") || "overview").split(/[/?]/)[0];
 export const fmtDate = (s) => (s ? new Date(s).toLocaleString(LANG) : "—");
 /** The browser's IANA time zone for the server's day counts (`tz`); UTC when it has none or gives an offset. */
 export const viewerZone = () => {
@@ -551,7 +553,10 @@ export function confirmAction(message, actionLabel, { danger = true } = {}) {
   });
 }
 
-/** Shows an error that has no form to appear in (a failed row action, a failed download): a text, or the error itself. */
+/**
+ * Shows an error that has no form to appear in (a failed row action, a failed download): a text, or the error itself.
+ * Returns its dialog.
+ */
 export function showError(what) {
   const id = `dlg-msg-${++dialogMessages}`;
   const body = what instanceof Error ? errorNotice(what) : h("p", { class: "notice error pre", text: what });
@@ -559,6 +564,7 @@ export function showError(what) {
   const dlg = modal(tx("Something went wrong"), h("div", {}, body, h("div", { class: "row end" }, h("button", { class: "btn", type: "button", text: tx("Close"), onclick: () => dlg.close() }))));
   dlg.setAttribute("aria-describedby", id);
   dlg.classList.add("narrow");
+  return dlg;
 }
 
 /**
