@@ -134,12 +134,18 @@ test("the console switches it on, with a text per language", async ({ page, requ
     await expect(dialog.getByRole("alert")).toHaveText("Text (en): only web addresses starting with https:// or http:// are accepted.");
     await expect(text).toHaveAttribute("aria-invalid", "true");
     await text.fill("I have read the [privacy notice] and the [terms of use](https://www.example.org/terms).");
-    // Two rows of the same language (en-US is en too): refused under the row, nothing saved, the dialog stays.
+    // Two rows of the same language (en-US is en too): refused under the row, nothing saved, the dialog stays. Saved
+    // from another language's tab, the main texts' tab is shown with the row.
     await dialog.getByRole("button", { name: "Add a language", exact: true }).click();
     const second = dialog.getByLabel("Language", { exact: true }).last();
     await second.fill("en-US");
     await dialog.getByLabel("Text", { exact: true }).last().fill("Another text");
+    const group = dialog.getByRole("group", { name: "Texts for visitors" });
+    await group.getByRole("button", { name: "+ Add a language" }).click();
+    await group.locator(".lang-add").getByRole("button").first().click();
+    await expect(second).toBeHidden();
     await dialog.getByRole("button", { name: "Save" }).click();
+    await expect(group.getByRole("tab").first()).toHaveAttribute("aria-selected", "true");
     await expect(second).toHaveValue("en");
     await expect(second).toHaveAttribute("aria-invalid", "true");
     await expect(second).toHaveAccessibleDescription("en is listed twice: keep it once.");

@@ -705,7 +705,9 @@ function widgetForm(w, assistantsList, done, settings = null) {
       onsubmit: (e) => busySubmit(e, async () => {
         msg.replaceChildren();
         const origins = allowedSites(f.origins);
-        if (!origins || !f.privacyAck.check()) return;
+        if (!origins) return;
+        // A language listed twice is marked on the main texts' tab: shown, also when another language's tab is open.
+        if (!f.privacyAck.check()) return texts.bar.reveal(f.privacyAck.el.querySelector('[aria-invalid="true"]'));
         const body = {
           name: f.name.value.trim(),
           assistantId: f.assistantId.value,

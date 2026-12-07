@@ -273,6 +273,30 @@ test("counts in the notes above Save only the texts in other languages that the 
   }
 });
 
+test("Blank assistant puts back the texts a template replaced and the language they are in", async ({ page }) => {
+  await signIn(page);
+  const defaults = await adminApi(page, "GET", "/defaults");
+  await openPage(page, "assistants");
+  await page.getByRole("button", { name: "New assistant" }).click();
+  const dialog = page.locator("dialog[open]");
+  const mainLanguage = dialog.getByRole("combobox", { name: /^Language of the main texts/ });
+  const start = dialog.getByRole("combobox", { name: /^Start from/ });
+  const greeting = dialog.locator('[name="greeting"]');
+  await expect(mainLanguage).toHaveValue(defaults.language);
+  const blank = await greeting.inputValue();
+  // Main texts in another language the templates are written in: the template fills them in it.
+  const other = defaults.language === "it" ? "en" : "it";
+  await mainLanguage.selectOption(other);
+  const [template] = await adminApi(page, "GET", `/assistant-templates?locale=${other}`);
+  await start.selectOption(template.id);
+  await expect(greeting).toHaveValue(template.assistant.greeting);
+  await expect(mainLanguage).toHaveValue(other);
+  // Blank: the texts the form started with, in the language they are written in.
+  await start.selectOption("");
+  await expect(greeting).toHaveValue(blank);
+  await expect(mainLanguage).toHaveValue(defaults.language);
+});
+
 test("starts a new widget in the installation's language and keeps its texts in another language", async ({ page }) => {
   await signIn(page);
   const defaults = await adminApi(page, "GET", "/defaults");
