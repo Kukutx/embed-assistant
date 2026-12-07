@@ -798,7 +798,9 @@ export class ChatController {
       case "message.completed": {
         const m = e.data.message;
         Object.assign(vm, { id: m.id, content: m.content, citations: m.citations, status: m.status, phase: null, createdAt: m.createdAt, quotes: quotesOnly(m) });
-        if (vm.status === "complete") this.answered(vm, replay);
+        // How answers are written now, as the server says; older servers say it only through the message.
+        const mode = e.data.answerMode === undefined ? (vm.quotes ? "quotes" : "model") : e.data.answerMode;
+        if (vm.status === "complete") this.answered(vm, replay, mode);
         if (vm.handoff && vm.id) this.keepNote({ a: vm.id, h: vm.handoff, m: 1 });
         break;
       }
@@ -885,11 +887,13 @@ export class ChatController {
     view.changed(vm);
   }
 
-  /** The answer's text is final: read out, the host is told, and the visitor can ask the next question. */
-  private answered(vm: ViewMessage, replay = false) {
+  /**
+   * The answer's text is final: read out, the host is told, and the visitor can ask the next question. `mode`: how
+   * answers are written now, which the start screen follows; null (not known, e.g. a refusal) keeps it as it is.
+   */
+  private answered(vm: ViewMessage, replay = false, mode: "quotes" | "model" | null = vm.quotes ? "quotes" : null) {
     if (!replay) {
-      // Quotes only, or written by a model: the start screen follows the latest answer.
-      this.d.env.answers = vm.quotes ? "quotes" : "model";
+      if (mode) this.d.env.answers = mode;
       // No text (e.g. only a request for a person): its notice is read out on its own.
       if (vm.content) this.d.view.announce(`${this.d.env.t.answerReady}. ${plainText(maskedData(this.d.env.t, vm.content))}`);
       this.emitMessage({ conversationId: this.conversationId, messageId: vm.id, content: vm.content, citations: vm.citations });

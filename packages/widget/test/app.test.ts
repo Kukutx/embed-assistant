@@ -1720,14 +1720,14 @@ describe("answers only as quotes (1.0.43)", () => {
   const SITE_NOTICE = "Uffici chiusi il 24 dicembre.";
   /** While answers are only quotes the server sends only suggestions ready for quotes, each flagged. */
   const READY = { assistant: { ...(config().assistant as Json), suggestionsQuotesReady: [true] } };
-  /** The config with `extra`; answers with `mode` (`""`: written by a model). */
+  /** The config with `extra`; answers with `mode` (`""`: none) and the event's `answerMode` (absent: an older server). */
   const withConfig =
-    (extra: Json, mode?: string): Route =>
+    (extra: Json, mode?: string, answerMode?: string | null): Route =>
     (path) => {
       if (path.endsWith("/config")) return json({ ...config({ notice: SITE_NOTICE }), ...extra });
       if (path !== "/v1/runs/run_1/events" || mode === undefined) return undefined;
       const message = { id: "msg_a", conversationId: "conv_1", role: "assistant", content: "Testo [1]", citations: [{ index: 1, documentId: "d1", title: "Orari", url: null, snippet: "" }], status: "complete", feedback: null, createdAt: OLD, mode: mode || null };
-      return sse([["message.started", { messageId: "msg_a" }], ["message.completed", { message }], ["run.completed", { usage: null }]]);
+      return sse([["message.started", { messageId: "msg_a" }], ["message.completed", { message, ...(answerMode === undefined ? {} : { answerMode }) }], ["run.completed", { usage: null }]]);
     };
   const notes = (w: ReturnType<typeof mount>) => w.$$(".ea-welcome [role=note]").map((e) => e.textContent);
   const newChat = (w: ReturnType<typeof mount>) => {
@@ -1768,6 +1768,26 @@ describe("answers only as quotes (1.0.43)", () => {
     newChat(m);
     await until(() => m.$(".ea-welcome"));
     expect(notes(m)).toEqual([SITE_NOTICE]);
+  });
+
+  it("follows how the server says each answer was written; an answer for which no model was asked (a refusal) changes nothing", async () => {
+    const QUOTES = { ...LANGS, ...READY, answerMode: "quotes" };
+    const cases: [Json, string | null, (string | null)[]][] = [
+      // A refusal by a guardrail while answers are quotes, then while a model answers.
+      [QUOTES, null, [NOTICE_IT, SITE_NOTICE]],
+      [LANGS, null, [SITE_NOTICE]],
+      // A request for a person answered while only quotes answer: the message has no mode of its own.
+      [LANGS, "quotes", [NOTICE_IT, SITE_NOTICE]],
+      [QUOTES, "model", [SITE_NOTICE]],
+    ];
+    for (const [extra, answerMode, expected] of cases) {
+      const w = mount(undefined, {}, withConfig(extra, "", answerMode));
+      await ask(w);
+      newChat(w);
+      await until(() => w.$(".ea-welcome"));
+      expect(notes(w), String(answerMode)).toEqual(expected);
+      w.handle.destroy();
+    }
   });
 
   it("then shows only the suggestions ready for quotes, by each language's flags; none when the server sends no flags", async () => {

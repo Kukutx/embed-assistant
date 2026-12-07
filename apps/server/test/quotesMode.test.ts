@@ -213,6 +213,43 @@ describe.skipIf(!DB)("answerMode in the public config (postgres)", () => {
     expect((await config(other.id)).answerMode).toBeUndefined();
   });
 
+  it("tells the client how each answer was written: by a model, as quotes (a request for a person too), or not at all (a refusal)", async () => {
+    const a = await admin(
+      "POST",
+      "/assistants",
+      { name: "Modi", mainLanguage: "it", followUps: false, queryRewrite: false, handoff: { enabled: true, message: "Un operatore arriva.", url: null, label: null }, guardrails: { blockedTerms: ["parolaccia"] } },
+      201,
+    );
+    const w = await widget(a.id, { defaultLocale: "it" });
+    const token = (await json(req("POST", "/v1/sessions", { widgetId: w.id, anonymousId: "anon-modes-abcdefghijklmnop" }, false), 201)).token as string;
+    const visitor = (method: string, path: string, body?: unknown) =>
+      app.request(path, { method, headers: { origin: SITE, authorization: `Bearer ${token}`, ...(body !== undefined ? { "content-type": "application/json" } : {}) }, body: body !== undefined ? JSON.stringify(body) : undefined });
+    const completed = async (content: string) => {
+      const conv = (await json(visitor("POST", "/v1/conversations", {}), 201)).id;
+      const run = (await json(visitor("POST", `/v1/conversations/${conv}/runs`, { content }), 202)).run.id;
+      const text = await (await visitor("GET", `/v1/runs/${run}/events`)).text();
+      const events = text
+        .split("\n\n")
+        .map((f) => f.split("\n").find((l) => l.startsWith("data: ")))
+        .filter((l): l is string => !!l)
+        .map((l) => JSON.parse(l.slice(6)) as { type: string; data: { message: { mode: string | null }; answerMode?: string | null } });
+      const done = events.find((e) => e.type === "message.completed")!.data;
+      // The message's own mode (absent when none) and how answers are written now.
+      return [done.message.mode ?? null, done.answerMode];
+    };
+    gpu.healthy = true;
+    await sleep(30);
+    await call(s.models);
+    expect(await completed("Quali sono gli orari dello sportello?")).toEqual([null, "model"]);
+    gpu.healthy = false;
+    expect(await completed("Quali sono gli orari dello sportello?")).toEqual(["quotes_fallback", "quotes"]);
+    // Handed to a person by the quoting mode: the message has no mode of its own, answers are still quotes.
+    expect(await completed("Voglio parlare con un operatore")).toEqual([null, "quotes"]);
+    // Refused before any model was asked: it says nothing of how answers are written now.
+    expect(await completed("Posso scrivere una parolaccia nella domanda?")).toEqual([null, null]);
+    gpu.healthy = true;
+  });
+
   it("is quotes for a private assistant without a private model", async () => {
     gpu.healthy = true;
     await sleep(30);
