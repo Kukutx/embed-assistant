@@ -665,6 +665,7 @@
 "Not found: it may have been deleted in the meantime. Reload the page.": "未找到：可能已被删除。请刷新页面。",
 "This clashes with something that already exists or is in progress.": "与已存在或正在进行的内容冲突。",
 "A person with this e-mail address is already in the team.": "使用此电子邮件地址的成员已在团队中。",
+"The team needs at least one Owner who is not disabled: make someone else an Owner first.": "团队至少需要一位未停用的所有者：请先将其他人设为所有者。",
 "This name is already in use: choose another one.": "此名称已被使用，请换一个。",
 "Someone else has already handled this. Reload the page to see the current state.": "已有其他人处理过此项。请重新加载页面查看当前状态。",
 "Too many requests. Wait a moment and try again.": "请求过多。请稍候再试。",

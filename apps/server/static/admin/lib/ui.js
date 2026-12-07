@@ -190,6 +190,7 @@ const ERROR_TEXTS = () => ({
 /** Why something clashed (409 `details.reason`). */
 const CONFLICTS = () => ({
   user_exists: tx("A person with this e-mail address is already in the team."),
+  last_owner: tx("The team needs at least one Owner who is not disabled: make someone else an Owner first."),
   name_taken: tx("This name is already in use: choose another one."),
   already_handled: tx("Someone else has already handled this. Reload the page to see the current state."),
   not_open: tx("This item is not open any more: it changed meanwhile. Close this window to see the list as it is now."),

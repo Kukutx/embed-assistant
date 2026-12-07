@@ -70,6 +70,26 @@ export async function deleteUser(sql: Tx, tenantId: string, id: string): Promise
   return (await sql`DELETE FROM console_users WHERE tenant_id = ${tenantId} AND id = ${id} RETURNING id`).length > 0;
 }
 
+/**
+ * Locks the organization's row for a change to its users: changes that could leave it without an enabled
+ * owner run one at a time. NO KEY UPDATE: rows that only reference the organization are not held up.
+ */
+export async function lockTenantUsers(tx: Tx, tenantId: string): Promise<void> {
+  await tx`SELECT 1 FROM tenants WHERE id = ${tenantId} FOR NO KEY UPDATE`;
+}
+
+/**
+ * Whether changing `user` to `next` (null: removing it) would leave the organization without an enabled
+ * owner. Call it under lockTenantUsers, with the user read under the same lock.
+ */
+export async function wouldRemoveLastOwner(tx: Tx, user: UserRow, next: { role: Role; disabled: boolean } | null): Promise<boolean> {
+  if (user.role !== "owner" || user.disabled) return false;
+  if (next && next.role === "owner" && !next.disabled) return false;
+  const [r] = await tx<{ n: number }[]>`
+    SELECT count(*)::int AS n FROM console_users WHERE tenant_id = ${user.tenant_id} AND role = 'owner' AND NOT disabled AND id <> ${user.id}`;
+  return r!.n === 0;
+}
+
 // ------------------------------------------------------------------ SSO config
 
 export interface SsoRow {

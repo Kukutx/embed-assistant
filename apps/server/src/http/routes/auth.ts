@@ -22,6 +22,7 @@ import {
   getSso,
   getUser,
   listUsers,
+  lockTenantUsers,
   putSso,
   redeemLoginCode,
   ssoChanges,
@@ -31,6 +32,7 @@ import {
   toConsoleUser,
   toSsoConfig,
   updateUser,
+  wouldRemoveLastOwner,
 } from "../../auth/console.js";
 import { authorizationUrl, completeLogin, discover, newAuthRequest, OidcError, type AuthRequest } from "../../auth/oidc.js";
 import { canManageRole, permissionsOf, requireOwner } from "../../auth/permissions.js";
@@ -238,18 +240,45 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
     return u;
   };
 
-  route(app, { method: "patch", path: "/v1/admin/users/{id}", tag: A, summary: "Change a user's name, role or status", description: "Changing the role or disabling ends the user's sessions.", auth: "admin", body: ConsoleUserPatch, response: { status: 200, schema: ConsoleUser } },
+  const LAST_OWNER = "the organization needs an enabled owner: make someone else an owner first";
+
+  route(app, {
+      method: "patch", path: "/v1/admin/users/{id}", tag: A, summary: "Change a user's name, role or status",
+      description: "Changing the role or disabling ends the user's sessions. A change that would leave the organization without an enabled owner is refused (409, `reason: last_owner`).",
+      auth: "admin", body: ConsoleUserPatch, response: { status: 200, schema: ConsoleUser },
+    },
     async (c, { body }) => {
       const u = await manageable(c);
       if (body.role && !canManageRole(c.get("actor").role, body.role)) throw forbidden("only owners can grant the owner role");
-      const updated = await updateUser(sql, c.get("tenantId"), u.id, { ...body, ...(body.role === u.role ? { role: undefined } : {}) });
+      const tenantId = c.get("tenantId");
+      const updated = await sql.begin(async (tx) => {
+        // Two owners demoting each other at once: the second sees the first one's change.
+        await lockTenantUsers(tx, tenantId);
+        const now = await getUser(tx, tenantId, u.id);
+        if (!now) throw notFound("user");
+        // The role read before the lock may have changed meanwhile (promoted to owner).
+        if (!canManageRole(c.get("actor").role, now.role)) throw forbidden("only owners can manage owners");
+        if (await wouldRemoveLastOwner(tx, now, { role: body.role ?? now.role, disabled: body.disabled ?? now.disabled })) throw conflictBecause(LAST_OWNER, "last_owner");
+        return updateUser(tx, tenantId, u.id, { ...body, ...(body.role === now.role ? { role: undefined } : {}) });
+      });
       return c.json(toConsoleUser(updated!));
     });
 
-  route(app, { method: "delete", path: "/v1/admin/users/{id}", tag: A, summary: "Remove a console user", auth: "admin", response: { status: 204 } },
+  route(app, {
+      method: "delete", path: "/v1/admin/users/{id}", tag: A, summary: "Remove a console user",
+      description: "Removing the organization's last enabled owner is refused (409, `reason: last_owner`).",
+      auth: "admin", response: { status: 204 },
+    },
     async (c) => {
       const u = await manageable(c);
-      await deleteUser(sql, c.get("tenantId"), u.id);
+      const tenantId = c.get("tenantId");
+      await sql.begin(async (tx) => {
+        await lockTenantUsers(tx, tenantId);
+        const now = await getUser(tx, tenantId, u.id);
+        if (now && !canManageRole(c.get("actor").role, now.role)) throw forbidden("only owners can manage owners");
+        if (now && (await wouldRemoveLastOwner(tx, now, null))) throw conflictBecause(LAST_OWNER, "last_owner");
+        await deleteUser(tx, tenantId, u.id);
+      });
       return c.body(null, 204);
     });
 

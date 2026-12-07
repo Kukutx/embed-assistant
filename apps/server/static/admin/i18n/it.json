@@ -665,6 +665,7 @@
 "Not found: it may have been deleted in the meantime. Reload the page.": "Elemento non trovato: potrebbe essere stato eliminato nel frattempo. Ricarica la pagina.",
 "This clashes with something that already exists or is in progress.": "È in conflitto con qualcosa che esiste già o che è in corso.",
 "A person with this e-mail address is already in the team.": "Una persona con questo indirizzo e-mail fa già parte del team.",
+"The team needs at least one Owner who is not disabled: make someone else an Owner first.": "Il team deve avere almeno un Proprietario non disattivato: prima rendi Proprietario un'altra persona.",
 "This name is already in use: choose another one.": "Questo nome è già in uso: scegline un altro.",
 "Someone else has already handled this. Reload the page to see the current state.": "Qualcun altro se n'è già occupato. Ricarica la pagina per vedere lo stato attuale.",
 "Too many requests. Wait a moment and try again.": "Troppe richieste. Attendi un momento e riprova.",

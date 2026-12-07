@@ -2,6 +2,12 @@
 
 All notable changes are documented here. The project follows [Semantic Versioning](https://semver.org/); the `/v1` HTTP protocol is backward compatible across 1.x.
 
+## 1.0.44 (Unreleased)
+
+### Fixes
+
+- **An organization always keeps an enabled owner.** Demoting, disabling or removing its last enabled owner is refused (`409`, `details.reason: "last_owner"`), also with an admin key (which acts as owner) and when two owners demote or remove each other at the same moment: such changes run one at a time per organization, and the second one sees the first. Before, either way could leave an organization with no owner, so nobody could change its owner-only settings from the console.
+
 ## 1.0.43 (Unreleased)
 
 ### Before you upgrade
