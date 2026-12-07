@@ -20,6 +20,8 @@ const fitsWidth = async (page) => {
 };
 const check = async (page) => {
   await fitsWidth(page);
+  // No stray "null" or "undefined" printed where a part was left out.
+  expect(await page.locator("body").innerText()).not.toMatch(/\b(null|undefined)\b/);
   await expectAccessible(page);
 };
 

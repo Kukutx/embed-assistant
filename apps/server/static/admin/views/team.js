@@ -82,6 +82,8 @@ export async function team(main) {
     const role = roleSelect(u.role, { short: true });
     role.setAttribute("aria-label", tx("Role of {0}", who));
     role.title = ROLES.find(([r]) => r === u.role)?.[1] ?? "";
+    // As wide as its longest name: the table does not squeeze it.
+    role.style.width = "auto";
     role.disabled = locked;
     role.onchange = async () => {
       // Signs the person out of the console too: ask first, and put the menu back if not.
@@ -181,9 +183,9 @@ export async function team(main) {
     h("div", { class: "card" }, h("h2", { text: tx("People") }), h("table", { class: "stacked" }, headRow(tx("Person"), tx("Role"), tx("Status"), tx("Sign-in"), tx("Second factor"), tx("Last sign-in"), ""), rows)),
     h("div", { class: "card" }, h("h2", { text: tx("Invite") }), inviteForm({ mail, passwords, sso: sso.enabled })),
     ssoCard(sso, { passwords }),
-    // A server before 1.0.44 has no switch; without single sign-on there is nothing to switch.
-    settings?.localPasswords !== undefined && (sso.updatedAt || !passwords) ? passwordsCard(sso, { on: passwords, users }) : null,
   );
+  // A server before 1.0.44 has no switch; without single sign-on there is nothing to switch.
+  if (settings?.localPasswords !== undefined && (sso.updatedAt || !passwords)) main.append(passwordsCard(sso, { on: passwords, users }));
 }
 
 /**
