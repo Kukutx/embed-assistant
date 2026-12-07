@@ -191,11 +191,14 @@ console.log(`widget ${pkg.version}: loader.js ${kb(loader.outputFiles[0].content
 // shows as a button too, on a line of its own, with its source numbers beside it; no link inside a list item does.
 // 200 KB (2026-12-04, 1.0.43; measured 204,467 B, 6,068 B more): the acknowledgement of the privacy notice before the
 // first question, with its texts in the eight languages of the widget (1.75 KB; non-Latin letters as \u escapes).
-// Measured 162,802 B (2026-12-07, 1.0.44; 41,939 B less than the 204,741 B before), budget kept: the chat UI holds
-// English only; the other seven languages are files of their own (dist/i18n/<code>.json, 4.9-6.6 KB, 2.3-2.9 KB gzip),
-// fetched for the language in use. Where the language files are written, a check fails the build if the texts of more
-// languages come back into the chat UI.
-const BUDGET = { loader: 18.5 * 1024, loaderGzip: 7.7 * 1024, app: 200 * 1024 };
+// 170 KB (2026-12-07, 1.0.44; measured 162,920 B, 41,821 B less than the 204,741 B before), lowered so the saving is
+// not used up unseen: the chat UI holds English only; the other seven languages are files of their own
+// (dist/i18n/<code>.json, 4.9-6.6 KB, 2.3-2.9 KB gzip), fetched for the language in use. Where the language files are
+// written, a check fails the build if the texts of more languages come back into the chat UI.
+// Loader 19.0 / 7.9 KB (2026-12-07, 1.0.44; measured 19,342 / 8,045 B, 491 / 255 B more than 18,851 / 7,790): the
+// language choice shared with the chat UI (the button's label and teaser follow the visitor's language), the language
+// file fetched beside the chat UI so it opens in that language, and a 3-second limit on that fetch.
+const BUDGET = { loader: 19 * 1024, loaderGzip: 7.9 * 1024, app: 170 * 1024 };
 const loaderGzip = gzipSync(loader.outputFiles[0].contents).length;
 if (loader.outputFiles[0].contents.length > BUDGET.loader || loaderGzip > BUDGET.loaderGzip || appCode.length > BUDGET.app) {
   const limit = (n) => `${(n / 1024).toFixed(1)} KB`;
