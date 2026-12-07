@@ -126,7 +126,7 @@ const T: Record<MailLanguage, { [K in MailKind["kind"]]: (p: Extract<MailKind, {
     ],
     "passwords-off": (p) => [
       `Password disattivate: console di ${p.organisation}`,
-      `Per ${p.organisation} è configurato il single sign-on, perciò l'accesso alla console con la password è stato disattivato il ${when(p.at)}. Tutti accedono con il single sign-on. Un proprietario può riattivare le password in Team e accesso.`,
+      `Per ${p.organisation} è configurato il single sign-on, perciò l'accesso alla console con la password è stato disattivato il ${when(p.at)}. Tutti accedono con il single sign-on. Un proprietario può riattivare le password in Utenti e accesso.`,
     ],
   },
   zh: {
@@ -168,7 +168,7 @@ const T: Record<MailLanguage, { [K in MailKind["kind"]]: (p: Extract<MailKind, {
     ],
     "passwords-off": (p) => [
       `密码登录已关闭：${p.organisation} 控制台`,
-      `${p.organisation} 已设置单点登录，因此已于 ${when(p.at)} 关闭使用密码登录控制台。所有人均使用单点登录。所有者可以在“团队与登录”中重新开启密码登录。`,
+      `${p.organisation} 已设置单点登录，因此已于 ${when(p.at)} 关闭使用密码登录控制台。所有人均使用单点登录。所有者可以在“用户与登录”中重新开启密码登录。`,
     ],
   },
 };

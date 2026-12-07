@@ -62,12 +62,16 @@ export function accountRoutes(app: Hono<AppEnv>, s: Services): void {
 
   route(app, {
       method: "post", path: "/v1/admin/users/{id}/unlock", tag: A, summary: "Let a person's sign-in attempts through again",
-      description: "Ends every hold on the person's password sign-ins, from any address, and the slow-down of their account.",
+      description:
+        "Ends every hold on the person's password sign-ins, from any address, and the slow-down of their e-mail. `409 email_shared` when the " +
+        "e-mail also has an account in another organization on this server: holds count across organizations, so they end on their own.",
       auth: "admin", response: { status: 204 },
     },
     async (c) => {
       const u = await manageable(c, sql);
-      await accounts.clearHolds(sql, u.email);
+      if (!(await accounts.clearHolds(sql, u.email, u.tenant_id))) {
+        throw conflictBecause("this e-mail also signs in to another organization on this server: its held attempts end on their own", "email_shared");
+      }
       return c.body(null, 204);
     });
 }

@@ -164,7 +164,7 @@ export function signInRoutes(app: Hono<AppEnv>, s: Services): void {
         if (!set.length) throw linkInvalid();
         await tx`DELETE FROM console_sessions WHERE user_id = ${id}`;
         await tx`DELETE FROM console_pending_sign_ins WHERE user_id = ${id}`;
-        await accounts.clearHolds(tx, link.account.email);
+        await accounts.clearHolds(tx, link.account.email, link.account.tenant_id);
         await accounts.audit(tx, link.account, "auth.password-set", { purpose: link.purpose }, meta);
         const account: AccountRow | null = await accounts.account(id, tx);
         if (!account || !qualifies(account)) throw linkInvalid();

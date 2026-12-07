@@ -221,7 +221,7 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
   route(app, { method: "get", path: "/v1/admin/users", tag: A, summary: "List console users", auth: "admin", response: { status: 200, schema: z.array(ConsoleUser) } },
     async (c) => {
       const users = await listUsers(sql, c.get("tenantId"));
-      const held = await signIns(s).heldEmails(users.map((u) => u.email));
+      const held = await signIns(s).heldEmails(c.get("tenantId"), users.map((u) => u.email));
       return c.json(users.map((u) => toConsoleUser({ ...u, held: held.has(u.email.toLowerCase()) })));
     });
 

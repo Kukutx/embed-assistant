@@ -195,6 +195,7 @@ const CONFLICTS = () => ({
   has_password: tx("This person already has a password: send them a link to set a new one."),
   passwords_off: tx("This organization does not allow passwords: people sign in with single sign-on."),
   user_disabled: tx("This person is disabled: enable them first."),
+  email_shared: tx("This e-mail also signs in to another organization on this server: its held attempts end on their own."),
   name_taken: tx("This name is already in use: choose another one."),
   already_handled: tx("Someone else has already handled this. Reload the page to see the current state."),
   not_open: tx("This item is not open any more: it changed meanwhile. Close this window to see the list as it is now."),

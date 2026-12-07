@@ -301,6 +301,47 @@ describe.skipIf(!DB)("password sign-in (postgres)", () => {
       expect((await signIn(u.email, PW, ip())).body.next).toBe("done");
     });
 
+    it("does not count attempts refused while held off", async () => {
+      const u = await account("editor");
+      const a = ip();
+      for (let i = 0; i < 11; i++) await signIn(u.email, OTHER, a);
+      for (let i = 0; i < 5; i++) await signIn(u.email, OTHER, a);
+      // The hold ends: the address has its 10 attempts again, the refused ones not counted.
+      await t.sql`UPDATE console_sign_in_holds SET held_until = now() - interval '1 second' WHERE held_until IS NOT NULL`;
+      for (let i = 0; i < 9; i++) await signIn(u.email, OTHER, a);
+      expect((await signIn(u.email, PW, a)).body.next).toBe("done");
+    });
+
+    it("runs as many hashes when held off as a check would, for an e-mail in two organizations too", async () => {
+      const email = "held-twice@shared.example";
+      await account("editor", PW, t.tenantId, email);
+      await account("editor", PW, await createTenant(t.sql, "Gamma"), email);
+      const a = ip();
+      for (let i = 0; i < 11; i++) await signIn(email, OTHER, a);
+      const before = t.passwords.count;
+      expect((await signIn(email, PW, a)).status).toBe(401);
+      expect(t.passwords.count - before).toBe(2);
+    });
+
+    it("does not let another organization see or clear the holds of an e-mail it shares", async () => {
+      const email = "shared-holds@victim.example";
+      const victimOrg = await createTenant(t.sql, "Victim");
+      await account("editor", PW, victimOrg, email);
+      const a = ip();
+      for (let i = 0; i < 11; i++) await signIn(email, OTHER, a);
+      // Acme invites someone with the same e-mail.
+      const mine = await account("editor", "another long sentence nobody guesses", t.tenantId, email);
+      const listed = (await t.admin("GET", "/users")).body.find((x: { id: string }) => x.id === mine.id);
+      expect(listed.signInHeld).toBe(false);
+      const unlock = await t.admin("POST", `/users/${mine.id}/unlock`);
+      expect(unlock.status).toBe(409);
+      expect(unlock.body.error.details.reason).toBe("email_shared");
+      // A password set with a link in Acme does not clear them either.
+      const { token } = await issueLink(t.sql, mine.id, "reset", "test");
+      expect((await t.auth("/auth/password-link", { token, password: "a third sentence for the shared e-mail" }, { ip: ip() })).status).toBe(200);
+      expect((await signIn(email, PW, a)).status).toBe(401);
+    });
+
     it("writes nothing for attempts refused while held off", async () => {
       const u = await account("editor");
       const a = ip();
@@ -427,6 +468,14 @@ describe.skipIf(!DB)("password sign-in (postgres)", () => {
       }
       await holder;
       expect([(await one).status, (await two).status].sort()).toEqual([200, 410]);
+    });
+
+    it("gives a working link after one that was used", async () => {
+      const u = await t.user("editor");
+      const first = await issueLink(t.sql, u.id, "invite", "test");
+      expect((await t.auth("/auth/password-link", { token: first.token, password: PW }, { ip: ip() })).status).toBe(200);
+      const second = await issueLink(t.sql, u.id, "reset", "test");
+      expect((await t.auth("/auth/password-link/check", { token: second.token }, { ip: ip() })).status).toBe(200);
     });
 
     it("ends older links, and refuses expired ones", async () => {
@@ -604,6 +653,15 @@ describe.skipIf(!DB)("password sign-in (postgres)", () => {
       }
       await holder;
       expect((await r).status).toBe(202);
+    });
+
+    it("mails at most 10 times an hour for one address", async () => {
+      const from = ip();
+      const people = [];
+      for (let i = 0; i < 11; i++) people.push(await account("editor", PW, t.tenantId, `forgot-${i}@acme.example`));
+      for (const p of people) expect((await forgot(p.email, from)).status).toBe(202);
+      await backgroundIdle();
+      expect(people.filter((p) => t.mail.to(p.email).length > 0)).toHaveLength(10);
     });
 
     it("mails one account at most 3 times an hour", async () => {

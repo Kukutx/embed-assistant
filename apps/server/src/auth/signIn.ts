@@ -217,14 +217,33 @@ export class SignIns {
       WHERE subject = ${this.subject(email)} AND address = ${this.address(meta)}`;
   }
 
-  /** Ends every hold and the slow-down of an e-mail (Unlock; a password set with a link). */
-  async clearHolds(tx: Tx, email: string): Promise<void> {
-    await tx`DELETE FROM console_sign_in_holds WHERE subject = ${this.subject(email)}`;
+  /**
+   * The e-mails among these that also have an account in another organization. Holds count per e-mail
+   * across organizations, so one organization neither sees nor clears them for such an e-mail: they end
+   * on their own.
+   */
+  async sharedEmails(tx: Tx, tenantId: string, emails: string[]): Promise<Set<string>> {
+    const list = [...new Set(emails.map((e) => e.trim().toLowerCase()))];
+    if (!list.length) return new Set();
+    const rows = await tx<{ email: string }[]>`
+      SELECT DISTINCT lower(email) AS email FROM console_users WHERE lower(email) IN ${tx(list)} AND tenant_id <> ${tenantId}`;
+    return new Set(rows.map((r) => r.email));
   }
 
-  /** The e-mails among these whose sign-in attempts are held off from some address, or slowed down. */
-  async heldEmails(emails: string[]): Promise<Set<string>> {
-    const bySubject = new Map(emails.map((e) => [this.subject(e), e.trim().toLowerCase()]));
+  /**
+   * Ends every hold and the slow-down of an e-mail (Unlock; a password set with a link), when all its
+   * accounts are in `tenantId`. Returns false, and clears nothing, for an e-mail shared with another organization.
+   */
+  async clearHolds(tx: Tx, email: string, tenantId: string): Promise<boolean> {
+    if ((await this.sharedEmails(tx, tenantId, [email])).size) return false;
+    await tx`DELETE FROM console_sign_in_holds WHERE subject = ${this.subject(email)}`;
+    return true;
+  }
+
+  /** The e-mails among these, all of whose accounts are in `tenantId`, whose sign-in attempts are held off or slowed down. */
+  async heldEmails(tenantId: string, emails: string[]): Promise<Set<string>> {
+    const shared = await this.sharedEmails(this.s.sql, tenantId, emails);
+    const bySubject = new Map(emails.filter((e) => !shared.has(e.trim().toLowerCase())).map((e) => [this.subject(e), e.trim().toLowerCase()]));
     if (!bySubject.size) return new Set();
     const rows = await this.s.sql<{ subject: string }[]>`
       SELECT DISTINCT subject FROM console_sign_in_holds

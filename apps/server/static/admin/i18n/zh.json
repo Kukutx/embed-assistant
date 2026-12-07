@@ -668,6 +668,7 @@
 "This person already has a password: send them a link to set a new one.": "此人已有密码：请发送设置新密码的链接。",
 "This organization does not allow passwords: people sign in with single sign-on.": "本组织不允许使用密码：成员通过单点登录登录。",
 "This person is disabled: enable them first.": "此人已停用：请先启用。",
+"This e-mail also signs in to another organization on this server: its held attempts end on their own.": "此邮箱也用于登录本服务器上的其他组织：其被暂缓的尝试会自动恢复。",
 "or": "或",
 "Other ways to sign in": "其他登录方式",
 "To sign in with single sign-on, a password or as someone else, go to the sign-in page. Changes not saved yet are lost.": "如需使用单点登录、密码或以其他身份登录，请前往登录页面。尚未保存的更改将丢失。",

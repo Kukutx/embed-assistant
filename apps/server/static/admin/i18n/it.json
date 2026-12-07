@@ -668,6 +668,7 @@
 "This person already has a password: send them a link to set a new one.": "Questa persona ha già una password: inviale un link per impostarne una nuova.",
 "This organization does not allow passwords: people sign in with single sign-on.": "Questa organizzazione non consente le password: si accede con il single sign-on.",
 "This person is disabled: enable them first.": "Questa persona è disattivata: prima riattivala.",
+"This e-mail also signs in to another organization on this server: its held attempts end on their own.": "Questo indirizzo e-mail accede anche a un'altra organizzazione su questo server: i suoi tentativi sospesi riprendono da soli.",
 "or": "oppure",
 "Other ways to sign in": "Altri modi per accedere",
 "To sign in with single sign-on, a password or as someone else, go to the sign-in page. Changes not saved yet are lost.": "Per accedere con single sign-on, con la password o come un'altra persona, vai alla pagina di accesso. Le modifiche non salvate vanno perse.",
