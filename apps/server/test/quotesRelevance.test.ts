@@ -581,6 +581,21 @@ describe.skipIf(!DB)("quotes-only relevance in runs (postgres)", () => {
     await admin("POST", "/assistants", { name: "Fuori scala", sourceIds: [h.sourceId], style: { quotesMinRelevance: 1.5 } }, 400);
   });
 
+  it("keeps the saved floor when an update sends a style without it (older clients); null sets the server's", async () => {
+    const older = { tone: "formal", length: "short", timeZone: "Europe/Rome" };
+    const strict = await admin("POST", "/assistants", { name: "Rigoroso", sourceIds: [h.sourceId], style: { quotesMinRelevance: 0.5 } }, 201);
+    expect((await admin("PATCH", `/assistants/${strict.id}`, { style: older }, 200)).style).toEqual({ ...older, quotesMinRelevance: 0.5 });
+    expect((await admin("GET", `/assistants/${strict.id}`, undefined, 200)).style.quotesMinRelevance).toBe(0.5);
+    expect((await admin("PATCH", `/assistants/${strict.id}`, { style: { ...older, quotesMinRelevance: null } }, 200)).style.quotesMinRelevance).toBeNull();
+    expect((await admin("GET", `/assistants/${strict.id}`, undefined, 200)).style.quotesMinRelevance).toBeNull();
+
+    // The preview takes its draft as an update: the saved floor (off) still quotes, null refuses.
+    const off = await admin("POST", "/assistants", { name: "Senza soglia (anteprima)", sourceIds: [h.sourceId], followUps: false, queryRewrite: false, style: { quotesMinRelevance: 0 } }, 201);
+    const preview = (style: object) => admin("POST", "/assistants/preview", { assistantId: off.id, draft: { style }, question: "ho perso la carta d'identità" }, 200);
+    expect((await preview(older)).answer).toContain("Carta d'Identità");
+    expect((await preview({ ...older, quotesMinRelevance: null })).answer).toBe(NOTHING_IT);
+  });
+
   it("leaves answers with a language model as they were: the model gets the passages", async () => {
     const a = await admin("POST", "/assistants", { name: "Con modello", modelAlias: "counter", sourceIds: [h.sourceId], followUps: false, queryRewrite: false }, 201);
     const r = await run(a.id, "ho perso la carta d'identità");

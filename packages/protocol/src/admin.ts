@@ -23,6 +23,9 @@ export const DEFAULT_HANDOFF_MESSAGE =
 /** Validation message for a time zone (see isTimeZone). */
 export const TIME_ZONE_HINT = "must be an IANA time zone such as Europe/Rome, or UTC (not an offset such as +02:00)";
 
+/** See AnswerStyle.quotesMinRelevance. */
+const QuotesFloor = z.number().min(0).max(1).nullable();
+
 /** "Talk to a person". The handoff itself is delivered through the `handoff.requested` webhook. */
 /** How answers sound. Applied as rules in the system prompt, on top of the instructions. */
 export const AnswerStyle = z.object({
@@ -45,10 +48,16 @@ export const AnswerStyle = z.object({
    * below it for every passage, the answer says nothing was found. 0 = quote the best matches whatever
    * they are; null = the server's QUOTES_MIN_RELEVANCE.
    */
-  quotesMinRelevance: z.number().min(0).max(1).nullable().default(null),
+  quotesMinRelevance: QuotesFloor.default(null),
 });
 export type AnswerStyle = z.infer<typeof AnswerStyle>;
 export const DEFAULT_STYLE: AnswerStyle = { tone: "neutral", length: "medium", timeZone: null, quotesMinRelevance: null };
+/**
+ * `style` on update (PATCH, preview drafts). `quotesMinRelevance` omitted, as by clients written before it,
+ * is unchanged; null is the server's.
+ */
+export const AnswerStyleUpdate = AnswerStyle.extend({ quotesMinRelevance: QuotesFloor.optional() });
+export type AnswerStyleUpdate = z.infer<typeof AnswerStyleUpdate>;
 
 /**
  * True for a time zone name the runtime knows (IANA, e.g. Europe/Rome, or UTC). UTC offsets such as
@@ -235,8 +244,10 @@ export const AssistantInput = z.object({
   changeNote: z.string().trim().max(300).optional(),
 });
 export type AssistantInput = z.infer<typeof AssistantInput>;
+/** Fields as an update takes them (PATCH, preview drafts). */
+const UpdateFields = { ...AssistantFields, style: AnswerStyleUpdate };
 /** PATCH body: only the fields present are changed (no defaults are applied). */
-export const AssistantPatch = z.object(AssistantFields).partial().extend({
+export const AssistantPatch = z.object(UpdateFields).partial().extend({
   /** Why it changed; kept in the version history. */
   changeNote: z.string().trim().max(300).optional(),
 });
@@ -249,7 +260,7 @@ export const AssistantPreviewInput = z.object({
   /** The assistant to start from; omit it to try a new assistant. */
   assistantId: Id.optional(),
   /** Unsaved changes, as in PATCH; a new assistant needs at least its sources here. */
-  draft: z.object(AssistantFields).partial().default({}),
+  draft: z.object(UpdateFields).partial().default({}),
   question: z.string().trim().min(1).max(4000),
   /** Earlier turns of this preview, oldest first. */
   history: z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().trim().min(1).max(8000) })).max(20).default([]),

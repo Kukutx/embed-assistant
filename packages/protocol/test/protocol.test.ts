@@ -3,6 +3,7 @@ import {
   ackParts,
   AssistantInput,
   AssistantPatch,
+  AssistantPreviewInput,
   CapacityAlert,
   ConversationEvent,
   CreateRunRequest,
@@ -207,6 +208,15 @@ describe("protocol", () => {
     const style = AssistantPatch.safeParse({ style: { timeZone: "+02:00" } });
     expect(style.success).toBe(false);
     expect(style.error?.issues[0]?.message).toContain("IANA time zone such as Europe/Rome, or UTC");
+  });
+
+  it("leaves out a quotes floor an update does not send, so the saved one stays (older clients)", () => {
+    const older = { tone: "formal", length: "short", timeZone: null } as const;
+    expect(AssistantPatch.parse({ style: older }).style).toEqual(older);
+    expect(AssistantPatch.parse({ style: { ...older, quotesMinRelevance: null } }).style).toEqual({ ...older, quotesMinRelevance: null });
+    expect(AssistantPreviewInput.parse({ question: "q", draft: { style: older } }).draft.style).toEqual(older);
+    expect(AssistantInput.parse({ name: "A", style: older }).style.quotesMinRelevance).toBeNull();
+    expect(AssistantPatch.safeParse({ style: { quotesMinRelevance: 1.5 } }).success).toBe(false);
   });
 
   it("parses events and knows terminal types", () => {
