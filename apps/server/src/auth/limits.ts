@@ -32,6 +32,13 @@ export const CODE_HOLD_MAX_SECONDS = 24 * HOUR;
 export const BACKOFF_FAILURES_PER_HOUR = 100;
 export const BACKOFF_TRY_SECONDS = MINUTE;
 
+/**
+ * Wrong second-factor codes for one e-mail from all addresses since its last completed sign-in: past this,
+ * the code step waits for the whole account (HOLD_SECONDS, doubling up to CODE_HOLD_MAX_SECONDS). Only
+ * someone who knows the password gets this far (NIST SP 800-63B: at most 100 failures in a row per account).
+ */
+export const CODE_FAILURES_PER_ACCOUNT = 20;
+
 /** A notice e-mail about held attempts or wrong codes goes to an account at most once a day. */
 export const NOTICE_EVERY_SECONDS = 24 * HOUR;
 

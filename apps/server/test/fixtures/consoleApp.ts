@@ -62,10 +62,12 @@ export interface ConsoleApp {
   close: () => Promise<void>;
 }
 
-export async function consoleApp(db: string, env: Record<string, string> = {}, opts: { mail?: TestMailer; passwords?: PasswordHasher } = {}): Promise<ConsoleApp> {
+export async function consoleApp(db: string, env: Record<string, string> = {}, opts: { mail?: TestMailer; passwords?: PasswordHasher; keepSchema?: boolean } = {}): Promise<ConsoleApp> {
   const sql = createSql(db, 8);
-  await sql.unsafe("DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;");
-  await migrate(sql);
+  if (!opts.keepSchema) {
+    await sql.unsafe("DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;");
+    await migrate(sql);
+  }
   const cfg = loadConfig({
     SECRET_KEY: "test-secret-key-0123456789abcdefghijkl",
     DATABASE_URL: db,

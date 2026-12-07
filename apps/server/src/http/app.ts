@@ -13,6 +13,7 @@ import { adminRoutes } from "./routes/admin.js";
 import { authRoutes } from "./routes/auth.js";
 import { accountRoutes } from "./routes/accounts.js";
 import { signInRoutes } from "./routes/signIn.js";
+import { secondFactorRoutes } from "./routes/secondFactor.js";
 import { inboxRoutes } from "./routes/inbox.js";
 import { readinessRoutes } from "./routes/readiness.js";
 import { evalRoutes } from "./routes/evals.js";
@@ -47,6 +48,7 @@ export function registerRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCa
   adminModelRoutes(app, s);
   authRoutes(app, s);
   signInRoutes(app, s);
+  secondFactorRoutes(app, s);
   accountRoutes(app, s);
   inboxRoutes(app, s);
   evalRoutes(app, s);

@@ -34,6 +34,7 @@ import { createSession, secondFactors, toConsoleUser, userExtras, type SecondFac
 import {
   BACKOFF_FAILURES_PER_HOUR,
   BACKOFF_TRY_SECONDS,
+  CODE_FAILURES_PER_ACCOUNT,
   CODE_HOLD_MAX_SECONDS,
   HOLD_FAILURES,
   HOLD_SECONDS,
@@ -43,6 +44,7 @@ import {
   PER_IP,
 } from "./limits.js";
 import { approximateAddress, mailText } from "./mailTexts.js";
+import { recoveryCodesLeft, recoveryKeys, type RecoveryKey } from "./recoveryCodes.js";
 
 type Tx = Sql | import("postgres").TransactionSql<{}>;
 
@@ -90,6 +92,8 @@ export type DeniedReason = "password" | "second-factor" | "disabled" | "password
 
 /** The row of console_sign_in_holds that counts an e-mail's attempts in the current hour (all addresses). */
 const ACCOUNT_ROW = "*";
+/** The row that counts an e-mail's wrong second-factor codes since its last completed sign-in (all addresses). */
+const CODES_ROW = "codes";
 
 /** What one attempt led to: let through or refused, and what it started (for the audit log and notices). */
 export interface Attempt {
@@ -104,9 +108,11 @@ export interface Attempt {
 
 export class SignIns {
   private readonly holdKey: Buffer;
+  readonly recoveryKeys: RecoveryKey[];
 
   constructor(private readonly s: Services) {
     this.holdKey = deriveKey(s.cfg.SECRET_KEY, "sign-in-address");
+    this.recoveryKeys = recoveryKeys(s.cfg);
   }
 
   private mac(kind: string, value: string): string {
@@ -210,11 +216,48 @@ export class SignIns {
     });
   }
 
-  /** A completed sign-in from this address: its count starts again (and code holds, after a correct code). */
+  /** Seconds the code step of this e-mail still waits for, from every address (0: it does not). */
+  async codeStepHeld(subject: string): Promise<number> {
+    const [r] = await this.s.sql<{ left: number }[]>`
+      SELECT coalesce(ceil(extract(epoch FROM held_until - now())), 0)::int AS left FROM console_sign_in_holds
+      WHERE subject = ${subject} AND address = ${CODES_ROW} AND held_until > now()`;
+    return r?.left ?? 0;
+  }
+
+  /**
+   * Takes one second-factor code check for the e-mail from all addresses, before the code is looked at (a
+   * burst of requests cannot get past it): refused while the code step waits; the check after
+   * CODE_FAILURES_PER_ACCOUNT without a completed sign-in starts the wait (each time twice as long) and is
+   * refused. A correct code ends the count (see succeeded).
+   */
+  async takeCodeCheck(subject: string): Promise<{ allowed: boolean; retryAfter: number; holdSeconds: number | null }> {
+    const { sql } = this.s;
+    const [row] = await sql<{ failures: number }[]>`
+      INSERT INTO console_sign_in_holds (subject, address, failures) VALUES (${subject}, ${CODES_ROW}, 1)
+      ON CONFLICT (subject, address) DO UPDATE SET failures = console_sign_in_holds.failures + 1, updated_at = now()
+        WHERE console_sign_in_holds.held_until IS NULL OR console_sign_in_holds.held_until <= now()
+      RETURNING failures`;
+    if (!row) return { allowed: false, retryAfter: Math.max(1, await this.codeStepHeld(subject)), holdSeconds: null };
+    if (row.failures <= CODE_FAILURES_PER_ACCOUNT) return { allowed: true, retryAfter: 0, holdSeconds: null };
+    // One caller starts it: the count is reset in the same statement.
+    const [h] = await sql<{ seconds: number }[]>`
+      UPDATE console_sign_in_holds SET
+        failures = 0, code_holds = code_holds + 1,
+        held_until = now() + make_interval(secs => least(${HOLD_SECONDS} * power(2, code_holds), ${CODE_HOLD_MAX_SECONDS})), updated_at = now()
+      WHERE subject = ${subject} AND address = ${CODES_ROW} AND failures > ${CODE_FAILURES_PER_ACCOUNT}
+      RETURNING round(extract(epoch FROM held_until - now()))::int AS seconds`;
+    return { allowed: false, retryAfter: h?.seconds ?? Math.max(1, await this.codeStepHeld(subject)), holdSeconds: h?.seconds ?? null };
+  }
+
+  /**
+   * A completed sign-in from this address: its count starts again; after a correct code, the code holds of
+   * this address and the e-mail's count of wrong codes too.
+   */
   private async succeeded(tx: Tx, email: string, meta: RequestMeta, codeChecked: boolean): Promise<void> {
     await tx`
       UPDATE console_sign_in_holds SET failures = 0, held_until = NULL, ${codeChecked ? tx`code_holds = 0,` : tx``} updated_at = now()
       WHERE subject = ${this.subject(email)} AND address = ${this.address(meta)}`;
+    if (codeChecked) await tx`DELETE FROM console_sign_in_holds WHERE subject = ${this.subject(email)} AND address = ${CODES_ROW}`;
   }
 
   /**
@@ -294,9 +337,9 @@ export class SignIns {
   async next(tx: Tx, account: AccountRow, meta: RequestMeta): Promise<SignInStep> {
     const factors = secondFactors(account);
     if (factors.length) {
-      const [r] = await tx<{ n: number }[]>`SELECT count(*)::int AS n FROM console_recovery_codes WHERE user_id = ${account.id} AND used_at IS NULL`;
+      const left = await recoveryCodesLeft(tx, this.recoveryKeys, account.id);
       const pending = await this.createPending(tx, account.id, "second-factor", false);
-      return { next: "second-factor", pending, methods: [...factors, ...(r!.n > 0 ? (["recovery"] as const) : [])] };
+      return { next: "second-factor", pending, methods: [...factors, ...(left > 0 ? (["recovery"] as const) : [])] };
     }
     if (secondFactorRequired(account)) {
       const due = account.second_factor_due_at;

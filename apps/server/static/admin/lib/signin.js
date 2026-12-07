@@ -3,7 +3,7 @@
 import { signedIn } from "./auth.js";
 import { tx } from "./i18n.js";
 import { render } from "./nav.js";
-import { ApiError, KEY, announce, brand, busySubmit, errorNotice, field, h, langSelect, notice, supportLine } from "./ui.js";
+import { ApiError, KEY, announce, brand, busy, busySubmit, copyButton, errorNotice, field, fmtDate, h, langSelect, notice, supportLine } from "./ui.js";
 
 /** Where a set-password link's token is kept in this tab once it is out of the address bar. */
 const LINK_KEY = "embed-assistant-set-password";
@@ -35,6 +35,14 @@ export function signInErrorText(err) {
       return RULES()[err.details.rule] ?? tx("This password cannot be used: choose another one.");
     case "pending_expired":
       return tx("This sign-in has expired. Start again.");
+    case "code_wrong":
+      return tx("The code is wrong. Check that your phone's time is correct.");
+    case "held":
+      return tx("Too many wrong codes. Wait {0} minutes and try again.", Math.max(1, Math.ceil((err.retryAfter ?? 60) / 60)));
+    case "not_postponable":
+      return tx("A second factor is required now: set one up.");
+    case "secret_unreadable":
+      return tx("Your authenticator app cannot be checked on this server. Use a recovery code, or ask an administrator to reset your second factor.");
     default:
       if (err instanceof ApiError && err.status === 429) return tx("Too many attempts from this network. Wait a few minutes and try again.");
       return null;
@@ -73,12 +81,182 @@ export async function continueSignIn(step) {
   if (step.next === "done") {
     sessionStorage.setItem(KEY, step.token);
     history.replaceState(null, "", "/admin/#/");
-    await signedIn();
-    announce(tx("Signed in."));
-    return;
+    const finish = async () => {
+      await signedIn();
+      announce(tx("Signed in."));
+    };
+    // Right after setting up a second factor: the recovery codes first, shown this once.
+    if (step.recoveryCodes?.length) return show(signInCard(recoveryCodesPanel(step.recoveryCodes, step.user?.email, finish)));
+    return finish();
   }
-  // The second factor and its setup come with the next part of this work.
-  throw new ApiError(400, { error: { code: "bad_request", message: tx("Owners and admins must use a second factor when they sign in with a password."), details: { reason: "second_factor_required" } } });
+  if (step.next === "second-factor") return secondFactorView(step);
+  return setupView(step);
+}
+
+const show = (card) => document.getElementById("app").replaceChildren(card);
+const backButton = () => h("button", { class: "btn ghost block", type: "button", text: tx("Back to sign-in"), onclick: () => render() });
+
+/** The code of a sign-in's second factor: the authenticator app, or a recovery code. */
+function secondFactorView(step) {
+  const code = h("input", { name: "code", autocomplete: "one-time-code", inputmode: "numeric", maxlength: 7, required: true, spellcheck: "false" });
+  const codeField = field(tx("Code from your authenticator app"), code);
+  const recovery = h("input", { name: "recovery", autocomplete: "off", maxlength: 20, spellcheck: "false", autocapitalize: "characters" });
+  const recoveryField = field(tx("Recovery code"), recovery, tx("One of the codes you saved when you set up the second factor. Each works once."));
+  let useRecovery = !step.methods.includes("totp");
+  const toggle = h("button", { class: "btn ghost block", type: "button" });
+  const showMode = () => {
+    codeField.hidden = useRecovery;
+    recoveryField.hidden = !useRecovery;
+    code.required = !useRecovery;
+    recovery.required = useRecovery;
+    toggle.textContent = useRecovery ? tx("Use the authenticator app") : tx("Use a recovery code");
+    toggle.hidden = !(step.methods.includes("totp") && step.methods.includes("recovery"));
+  };
+  toggle.onclick = () => {
+    useRecovery = !useRecovery;
+    showMode();
+    (useRecovery ? recovery : code).focus();
+  };
+  showMode();
+  const msg = h("div");
+  const form = h(
+    "form",
+    {
+      onsubmit: (e) =>
+        busySubmit(e, async () => {
+          msg.replaceChildren();
+          try {
+            await continueSignIn(await authPost("/auth/second-factor", { pending: step.pending, code: (useRecovery ? recovery : code).value.trim() }));
+          } catch (err) {
+            const r = reason(err);
+            msg.replaceChildren(r === "code_wrong" && useRecovery ? notice(tx("This recovery code is wrong or was already used."), true) : failure(err));
+            if (r === "pending_expired") form.querySelector('[type="submit"]').disabled = true;
+            const input = useRecovery ? recovery : code;
+            input.select();
+            input.focus();
+          }
+        }),
+    },
+    codeField,
+    recoveryField,
+    msg,
+    h("button", { class: "btn primary block", type: "submit", text: tx("Sign in") }),
+    toggle,
+  );
+  show(signInCard(h("h2", { text: tx("Second factor") }), form, backButton()));
+  (useRecovery ? recovery : code).focus();
+}
+
+/** Owners and admins without a second factor set one up before they get in (or later, within their 7 days). */
+function setupView(step) {
+  const msg = h("div");
+  const later = step.postponable
+    ? h("button", {
+        class: "btn ghost block",
+        type: "button",
+        text: tx("Later (required from {0})", fmtDate(step.dueAt)),
+        onclick: (e) =>
+          busy(e.currentTarget, async () => {
+            try {
+              await continueSignIn(await authPost("/auth/setup/postpone", { pending: step.pending }));
+            } catch (err) {
+              msg.replaceChildren(failure(err));
+            }
+          }),
+      })
+    : null;
+  show(
+    signInCard(
+      h("h2", { text: tx("Set up a second factor") }),
+      h("p", { class: "muted", text: tx("Owners and admins must use a second factor when they sign in with a password.") }),
+      msg,
+      h(
+        "button",
+        {
+          class: "btn primary block",
+          type: "button",
+          text: tx("Authenticator app"),
+          onclick: (e) =>
+            busy(e.currentTarget, async () => {
+              try {
+                totpSetupView(step, await authPost("/auth/setup/totp", { pending: step.pending }));
+              } catch (err) {
+                msg.replaceChildren(failure(err));
+              }
+            }),
+        },
+      ),
+      h("p", { class: "small muted", text: tx("An app on your phone that shows a new 6-digit code every 30 seconds.") }),
+      later,
+      backButton(),
+    ),
+  );
+}
+
+/** The QR code and key of a new authenticator, and the code that confirms it. */
+export function totpSetupPanel(setup, onCode) {
+  const code = h("input", { name: "code", autocomplete: "one-time-code", inputmode: "numeric", maxlength: 7, required: true, spellcheck: "false" });
+  const msg = h("div");
+  const form = h(
+    "form",
+    {
+      onsubmit: (e) =>
+        busySubmit(e, async () => {
+          msg.replaceChildren();
+          try {
+            await onCode(code.value.trim());
+          } catch (err) {
+            msg.replaceChildren(failure(err));
+            code.select();
+            code.focus();
+          }
+        }),
+    },
+    field(tx("Enter the 6-digit code it shows"), code),
+    msg,
+    h("button", { class: "btn primary block", type: "submit", text: tx("Confirm") }),
+  );
+  const panel = h(
+    "div",
+    { class: "totp-setup" },
+    h("p", { text: tx("Scan the QR code with your authenticator app, or type this key:") }),
+    h("img", { class: "qr", src: setup.qrSvg, alt: tx("QR code for the authenticator app"), width: 200, height: 200 }),
+    h("div", { class: "row" }, h("code", { class: "mono key", text: setup.secret }), copyButton(setup.secret.replace(/\s/g, ""))),
+    form,
+  );
+  return { panel, focus: () => code.focus() };
+}
+
+function totpSetupView(step, setup) {
+  const { panel, focus } = totpSetupPanel(setup, async (code) => continueSignIn(await authPost("/auth/setup/totp/confirm", { pending: step.pending, code })));
+  show(signInCard(h("h2", { text: tx("Authenticator app") }), panel, backButton()));
+  focus();
+}
+
+/** Recovery codes, shown once: copy, download or print them, and say they are saved before going on. */
+export function recoveryCodesPanel(codes, email, onDone) {
+  const text = [tx("Recovery codes for {0}", email ?? ""), ...codes, ""].join("\n");
+  const saved = h("input", { type: "checkbox" });
+  const go = h("button", { class: "btn primary block", type: "button", text: tx("Continue"), disabled: true, onclick: (e) => busy(e.currentTarget, onDone) });
+  saved.onchange = () => (go.disabled = !saved.checked);
+  const download = () => {
+    const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+    const a = h("a", { href: url, download: "recovery-codes.txt" });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  return h(
+    "div",
+    { class: "recovery-codes" },
+    h("h2", { text: tx("Recovery codes") }),
+    h("p", { text: tx("Each code works once. Keep them somewhere safe: they are shown only now.") }),
+    h("ol", { class: "mono codes" }, codes.map((c) => h("li", { text: c }))),
+    h("div", { class: "row" }, copyButton(codes.join("\n")), h("button", { class: "btn", type: "button", text: tx("Download"), onclick: download }), h("button", { class: "btn", type: "button", text: tx("Print"), onclick: () => window.print() })),
+    h("label", { class: "check" }, saved, tx("I have saved them")),
+    go,
+  );
 }
 
 /** The e-mail and password form of the sign-in page. */

@@ -157,6 +157,9 @@ function render(error) {
             { class: "account-menu" },
             field(tx("Language"), langSelect()),
             field(tx("Theme"), themeSelect()),
+            me.type === "user"
+              ? h("button", { class: "btn ghost", type: "button", onclick: () => (document.querySelector("details.account")?.removeAttribute("open"), (location.hash = "#/account")) }, icon("account"), tx("My account"))
+              : null,
             h("a", { class: "btn ghost", href: "/openapi.json", target: "_blank", rel: "noopener" }, icon("external"), tx("API reference (OpenAPI)")),
             h("button", { class: "btn ghost", type: "button", onclick: signOut }, icon("signout"), tx("Sign out")),
             supportLine(),

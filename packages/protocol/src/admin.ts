@@ -2229,6 +2229,47 @@ export const PasswordLinkInput = z.object({ purpose: z.enum(["invite", "reset"])
 /** `url` only when the link was not e-mailed (no mail set up, `send: false`, or the send failed). */
 export const PasswordLinkResult = z.object({ expiresAt: Timestamp, sent: z.boolean(), url: z.string().optional() });
 export type PasswordLinkResult = z.infer<typeof PasswordLinkResult>;
+/** A pending sign-in's token (from `next: second-factor` or `next: setup`). */
+export const SetupPending = z.object({ pending: z.string().min(20).max(200) });
+/** `code`: 6 digits from the authenticator app, or a recovery code (`xxxx-xxxx-xxxx`, any case, separators ignored). */
+export const SecondFactorCode = z.object({ pending: z.string().min(20).max(200), code: z.string().trim().min(6).max(40) });
+/** A new authenticator: the secret in groups of four (for typing), its `otpauth://` address, its QR code (SVG data URL). */
+export const TotpSetup = z.object({ secret: z.string(), uri: z.string(), qrSvg: z.string() });
+export type TotpSetup = z.infer<typeof TotpSetup>;
+export const TotpConfirm = z.object({ code: z.string().trim().min(6).max(12) });
+/** Confirms a change to the second factor: the current password, or a current code from the authenticator app. */
+export const StepUpInput = z.object({ current: PasswordText.optional(), code: z.string().trim().max(40).optional() });
+export const PasswordChange = z.object({ current: PasswordText, password: PasswordText });
+/** Recovery codes, shown once. */
+export const RecoveryCodes = z.object({ codes: z.array(z.string()) });
+
+/** GET /v1/admin/me/security: how the signed-in person signs in. */
+export const MySecurity = z.object({
+  password: z.boolean(),
+  passwordChangedAt: Timestamp.nullable(),
+  sso: z.boolean(),
+  /** The organization allows passwords. */
+  localPasswords: z.boolean(),
+  /** An owner or admin with a password must use a second factor. */
+  secondFactorRequired: z.boolean(),
+  secondFactorDueAt: Timestamp.nullable(),
+  totp: z.object({ confirmedAt: Timestamp.nullable() }).nullable(),
+  secondFactors: z.array(z.enum(["totp", "passkey"])),
+  recoveryCodesLeft: z.number().int(),
+  sessions: z.array(
+    z.object({
+      method: z.enum(["sso", "password"]),
+      factor: SecondFactorMethod.nullable(),
+      createdAt: Timestamp,
+      lastSeenAt: Timestamp,
+      ip: z.string().nullable(),
+      userAgent: z.string().nullable(),
+      /** The session making this request. */
+      current: z.boolean(),
+    }),
+  ),
+});
+export type MySecurity = z.infer<typeof MySecurity>;
 
 // ---------------------------------------------------------------------------
 // Evaluations: test suites of questions with expectations, run against an

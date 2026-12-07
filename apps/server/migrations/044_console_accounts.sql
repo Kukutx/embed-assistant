@@ -41,10 +41,12 @@ CREATE TABLE console_passkeys (
 );
 CREATE INDEX console_passkeys_user ON console_passkeys (user_id);
 
--- Keyed HMAC of each code (key derived from SECRET_KEY, outside the database).
+-- Keyed HMAC of each code (key derived from SECRET_KEY, outside the database); `key_id` names that key
+-- (a hash of it), so codes made under a key no longer configured are not counted as left.
 CREATE TABLE console_recovery_codes (
   user_id    text NOT NULL REFERENCES console_users(id) ON DELETE CASCADE,
   code_mac   bytea NOT NULL,
+  key_id     text NOT NULL,
   used_at    timestamptz,
   created_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (user_id, code_mac)

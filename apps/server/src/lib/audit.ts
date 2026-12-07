@@ -49,13 +49,28 @@ const NAMED: Record<string, string | [string, string]> = {
   "POST /widgets/:id/readiness/withdraw": ["readiness.withdraw", "id"],
   // Console accounts: the target is the person.
   "POST /users/:id/unlock": ["users.unlocked", "id"],
+  "DELETE /users/:id/second-factors": ["users.second-factor-reset", "id"],
+  "PUT /me/password": "auth.password-changed",
+  "POST /me/totp": "auth.second-factor-setup",
+  "POST /me/totp/confirm": "auth.second-factor-added",
+  "DELETE /me/totp": "auth.second-factor-removed",
+  "POST /me/recovery-codes": "auth.recovery-codes-generated",
+  "DELETE /me/sessions": "auth.sessions-ended",
 };
 
 /**
  * Requests that change nothing but are recorded because they run a model: who ran them and when is
  * kept, not the request body, which holds questions the route itself never stores.
  */
-const BODY_NOT_RECORDED = new Set(["POST /assistants/preview"]);
+const BODY_NOT_RECORDED = new Set([
+  "POST /assistants/preview",
+  // A person's own sign-in: passwords and codes.
+  "PUT /me/password",
+  "POST /me/totp",
+  "POST /me/totp/confirm",
+  "DELETE /me/totp",
+  "POST /me/recovery-codes",
+]);
 
 /** Sensitive reads that are audited like changes. */
 const AUDITED_READS = new Set(["GET /conversations/export"]);
@@ -99,7 +114,7 @@ export function auditAction(method: string, routePath: string): AuditAction | nu
   return { action: `${resource}.${verb}`, targetType: resource, targetParam: last.startsWith(":") ? last.slice(1) : null };
 }
 
-const SECRET_KEY = /secret|token|password|passwd|authorization|api[-_]?key|credential|cookie|private[-_]?key/i;
+const SECRET_KEY = /secret|token|password|passwd|authorization|api[-_]?key|credential|cookie|private[-_]?key|^current$/i;
 const MAX_STRING = 500;
 const MAX_ITEMS = 50;
 const MAX_JSON = 16 * 1024;

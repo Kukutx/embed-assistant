@@ -15,6 +15,15 @@ const ROLES = [
 const roleSelect = (value, { owner = me?.role === "owner", exclude = [] } = {}) =>
   h("select", { name: "role" }, ROLES.filter(([r]) => (owner || r !== "owner") && !exclude.includes(r)).map(([r, label]) => h("option", { value: r, text: label, selected: r === value })));
 
+/** A person's second factor for password sign-ins: which, due by a date, or none. */
+function secondFactorCell(u) {
+  const names = { totp: tx("authenticator app"), passkey: tx("passkey") };
+  if (u.secondFactors?.length) return u.secondFactors.map((f) => names[f] ?? f).join(", ");
+  if (!u.password) return "—";
+  if (u.secondFactorDueAt) return tx("due by {0}", fmtDate(u.secondFactorDueAt));
+  return u.role === "owner" || u.role === "admin" ? tx("required at next sign-in") : tx("none");
+}
+
 /** How a person signs in: single sign-on, a password, both, or not yet. */
 const signInWay = (u) =>
   u.sso && u.password ? tx("Single sign-on and password") : u.sso ? tx("Single sign-on") : u.password ? tx("Password") : tx("Invitation pending");
@@ -95,6 +104,7 @@ export async function team(main) {
           u.signInHeld ? h("span", { class: "badge warn", title: tx("Several sign-ins failed, so attempts have to wait. Unlock lets them through again."), text: tx("sign-in held") }) : null,
         ),
         h("td", { class: "small", "data-label": tx("Sign-in"), text: signInWay(u) }),
+        h("td", { class: "small", "data-label": tx("Second factor"), text: secondFactorCell(u) }),
         h("td", { class: "small", "data-label": tx("Last sign-in"), text: u.lastLoginAt ? fmtDate(u.lastLoginAt) : tx("never") }),
         h(
           "td",
@@ -104,6 +114,20 @@ export async function team(main) {
             : [
                 passwords && !u.disabled
                   ? h("button", { class: "btn", type: "button", text: mail ? tx("Send set-password link") : tx("Copy link"), onclick: safely(() => passwordLink(u, mail)) })
+                  : null,
+                u.secondFactors?.length
+                  ? h("button", {
+                      class: "btn",
+                      type: "button",
+                      text: tx("Reset second factor"),
+                      onclick: safely(async () => {
+                        const text = tx("Reset the second factor of {0}? Their authenticator app, passkeys and recovery codes are removed and they are signed out. They set one up again at their next sign-in.", who);
+                        if (!(await confirmAction(text, tx("Reset second factor")))) return;
+                        await api("DELETE", `/users/${u.id}/second-factors`);
+                        announce(tx("Second factor of {0} reset.", who));
+                        route();
+                      }),
+                    })
                   : null,
                 u.signInHeld
                   ? h("button", {
@@ -141,10 +165,10 @@ export async function team(main) {
       ),
     );
   }
-  if (!users.length) rows.append(h("tr", {}, h("td", { colspan: 6, class: "muted", text: tx("No console users yet. Invite people below.") })));
+  if (!users.length) rows.append(h("tr", {}, h("td", { colspan: 7, class: "muted", text: tx("No console users yet. Invite people below.") })));
 
   main.append(
-    h("div", { class: "card" }, h("h2", { text: tx("People") }), h("table", { class: "stacked" }, headRow(tx("Person"), tx("Role"), tx("Status"), tx("Sign-in"), tx("Last sign-in"), ""), rows)),
+    h("div", { class: "card" }, h("h2", { text: tx("People") }), h("table", { class: "stacked" }, headRow(tx("Person"), tx("Role"), tx("Status"), tx("Sign-in"), tx("Second factor"), tx("Last sign-in"), ""), rows)),
     h("div", { class: "card" }, h("h2", { text: tx("Invite") }), inviteForm({ mail, passwords, sso: sso.enabled })),
     ssoCard(sso),
   );

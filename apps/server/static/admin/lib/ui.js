@@ -683,6 +683,7 @@ const ICONS = {
   close: "M6 6l12 12M18 6L6 18",
   external: "M14 4h6v6M20 4l-9 9M18 14v6H4V6h6",
   signout: "M15 4h4v16h-4M10 8l-4 4 4 4M6 12h11",
+  account: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 21a7.5 7.5 0 0 1 15 0",
   logo: "M5 5h14v10H10l-5 4z",
   chevron: "M7 14l5-5 5 5",
 };
