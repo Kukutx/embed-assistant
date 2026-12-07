@@ -127,7 +127,7 @@ test("offers to confirm or withdraw a readiness item only to those who may chang
   const a = await (await page.request.post("/v1/admin/assistants", { headers: auth, data: { name: "Readiness roles e2e", disclaimer: "Replies from the front office.", followUps: false, queryRewrite: false } })).json();
   const widgetId = (await (await page.request.post("/v1/admin/widgets", { headers: auth, data: { assistantId: a.id, name: "Readiness roles e2e" } })).json()).widget.id;
   const shown = (await (await page.request.get(`/v1/admin/widgets/${widgetId}/readiness`, { headers: auth })).json()).items.find((i) => i.id === "privacy_review");
-  expect((await page.request.post(`/v1/admin/widgets/${widgetId}/readiness/confirm`, { headers: auth, data: { check: "privacy_review", note: "DPO", fingerprint: shown.fingerprint } })).status()).toBe(200);
+  expect((await page.request.post(`/v1/admin/widgets/${widgetId}/readiness/confirm`, { headers: auth, data: { check: "privacy_review", note: "DPO", fingerprint: shown.fingerprint, revision: shown.revision } })).status()).toBe(200);
   const panelOf = async (p) => {
     await p.goto(`/admin/#/widgets?readiness=${widgetId}`);
     const panel = p.locator("dialog[open] section.readiness");

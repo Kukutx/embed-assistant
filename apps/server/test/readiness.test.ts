@@ -346,9 +346,11 @@ describe.skipIf(!DB)("readiness API (postgres)", () => {
     return r.body;
   };
   const itemOf = (r: { items: ReadinessItem[] }, id: string) => r.items.find((i) => i.id === id);
-  /** Confirms the item as the panel does: with the fingerprint of what it shows. */
-  const confirm = async (widgetId: string, check: string, note: string | null = null) =>
-    admin("POST", `/widgets/${widgetId}/readiness/confirm`, { check, note, fingerprint: itemOf(await admin("GET", `/widgets/${widgetId}/readiness`), check)?.fingerprint ?? "none" });
+  /** Confirms the item as the panel does: with the fingerprint and revision of what it shows. */
+  const confirm = async (widgetId: string, check: string, note: string | null = null) => {
+    const shown = itemOf(await admin("GET", `/widgets/${widgetId}/readiness`), check);
+    return admin("POST", `/widgets/${widgetId}/readiness/confirm`, { check, note, fingerprint: shown?.fingerprint ?? "none", revision: shown?.revision ?? 0 });
+  };
 
   beforeAll(async () => {
     sql = createSql(DB!, 5);
@@ -411,10 +413,10 @@ describe.skipIf(!DB)("readiness API (postgres)", () => {
     expect(itemOf(await admin("GET", `/widgets/${w.id}/readiness`), "quality_tests")!.state).toBe("ok");
 
     // Computed items are not confirmed by hand; unknown ones are refused.
-    expect((await call(adminKey, "POST", `/widgets/${w.id}/readiness/confirm`, { check: "retention", fingerprint: "x" })).body.error.details.reason).toBe("not_confirmable");
-    expect((await call(adminKey, "POST", `/widgets/${w.id}/readiness/confirm`, { check: "nope", fingerprint: "x" })).body.error.details.reason).toBe("unknown_check");
-    expect((await call(viewer, "POST", `/widgets/${w.id}/readiness/confirm`, { check: "privacy_review", fingerprint: "x" })).status).toBe(403);
-    expect((await call(adminKey, "POST", "/widgets/wgt_missing/readiness/confirm", { check: "privacy_review", fingerprint: "x" })).status).toBe(404);
+    expect((await call(adminKey, "POST", `/widgets/${w.id}/readiness/confirm`, { check: "retention", fingerprint: "x", revision: 0 })).body.error.details.reason).toBe("not_confirmable");
+    expect((await call(adminKey, "POST", `/widgets/${w.id}/readiness/confirm`, { check: "nope", fingerprint: "x", revision: 0 })).body.error.details.reason).toBe("unknown_check");
+    expect((await call(viewer, "POST", `/widgets/${w.id}/readiness/confirm`, { check: "privacy_review", fingerprint: "x", revision: 0 })).status).toBe(403);
+    expect((await call(adminKey, "POST", "/widgets/wgt_missing/readiness/confirm", { check: "privacy_review", fingerprint: "x", revision: 0 })).status).toBe(404);
 
     const c = await confirm(w.id, "privacy_review", "Parere DPO del 3/12");
     expect(c).toMatchObject({ by: "test", note: "Parere DPO del 3/12", scope: "widget" });
@@ -434,8 +436,9 @@ describe.skipIf(!DB)("readiness API (postgres)", () => {
     expect(log.items[0]).toMatchObject({ action: "readiness.confirm", target: { type: "readiness", id: w.id }, changes: { check: "minors_safeguards" } });
 
     // Withdrawn: open again; a second withdraw finds nothing.
-    await admin("POST", `/widgets/${w.id}/readiness/withdraw`, { check: "privacy_review" }, 204);
-    await admin("POST", `/widgets/${w.id}/readiness/withdraw`, { check: "privacy_review" }, 404);
+    const revision = itemOf(r, "privacy_review")!.revision;
+    await admin("POST", `/widgets/${w.id}/readiness/withdraw`, { check: "privacy_review", revision }, 204);
+    await admin("POST", `/widgets/${w.id}/readiness/withdraw`, { check: "privacy_review", revision }, 404);
     r = await admin("GET", `/widgets/${w.id}/readiness`);
     expect([itemOf(r, "privacy_review")!.state, r.ready]).toEqual(["todo", false]);
 

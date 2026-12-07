@@ -1,10 +1,17 @@
 #!/usr/bin/env bash
 # How the server is doing: version and health, containers, memory, disk, the latest backups and model end dates.
 #
-#   sudo /opt/embed-assistant/status.sh
+#   sudo /opt/embed-assistant/status.sh            names no tenant, connection or model (what the Operations workflow runs)
+#   sudo /opt/embed-assistant/status.sh --names    on the server: also which connections near their end date
 #
 # Read-only. Exits 1 when the server does not answer its health check, so it also works in monitoring.
 set -uo pipefail
+names=0
+case "$*" in
+  "") ;;
+  --names) names=1 ;;
+  *) echo "usage: status.sh [--names]" >&2; exit 2 ;;
+esac
 cd "$(dirname "$0")"
 healthy=0
 echo "== server"
@@ -22,6 +29,8 @@ ls -t backups/*.dump 2>/dev/null | head -3 | while read -r f; do echo "$(basenam
 echo "== model end dates"
 # Connected models near or past their "available until" day, from MODEL_EXPIRY_WARNING_DAYS before it (60 unless
 # .env sets it). Days count from today on this machine (its time zone), as the console counts from the viewer's.
+# By default counts and the earliest day only: this output reaches the Operations workflow's log, which anyone can
+# read when the repository is public. Tenant, connection and model names only with --names.
 today=$(date +%F)
 warn=$(sed -n 's/^MODEL_EXPIRY_WARNING_DAYS=//p' .env 2>/dev/null | tail -1 | tr -dc '0-9')
 warn=${warn:-60}
@@ -39,12 +48,18 @@ elif ends=$(docker compose exec -T db psql -U postgres -d embed_assistant -X -A 
   if [ -z "$ends" ]; then
     echo "none within $warn days"
   else
-    printf '%s\n' "$ends" | awk -F '\t' '{
-      if ($5 < 0) when = "ended " (-$5) " day" (-$5 == 1 ? "" : "s") " ago"
-      else if ($5 == 0) when = "last day today"
-      else when = $5 " day" ($5 == 1 ? "" : "s") " left"
-      print $1 ": " $2 " (" $3 ") available until " $4 ", " when
-    }'
+    printf '%s\n' "$ends" | awk -F '\t' -v warn="$warn" -v names="$names" '
+      function when(d) {
+        if (d < 0) return "ended " (-d) " day" (-d == 1 ? "" : "s") " ago"
+        if (d == 0) return "last day today"
+        return d " day" (d == 1 ? "" : "s") " left"
+      }
+      { n++; if ($5 < 0) ended++; if (n == 1) first = $4 ", " when($5); line[n] = $1 ": " $2 " (" $3 ") available until " $4 ", " when($5) }
+      END {
+        print n " within " warn " days" (ended ? " (" ended " ended)" : "") "; the earliest: " first
+        if (names) for (i = 1; i <= n; i++) print line[i]
+        else print "which ones: status.sh --names on the server, or Needs attention on the console overview"
+      }'
   fi
 else
   echo "not read (this script reads the bundled database only)"

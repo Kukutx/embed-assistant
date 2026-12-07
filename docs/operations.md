@@ -476,7 +476,11 @@ read: each open item that can be confirmed carries its `fingerprint`, sent back 
 item changed meanwhile (another tab or admin saved another text), nothing is recorded, the API answers `409` with
 `reason: "changed"` and the console shows the item again as it is now. A confirmation stored by someone else after
 the item was read is kept, never replaced (`409`: `not_open` when it covers the same, else `changed`); one sent
-while the widget is being deleted is not stored. Confirmations given before 1.0.43 have no fingerprint and are
+while the widget is being deleted is not stored. Each item also carries a `revision`, which counts its
+confirmations and withdrawals and is sent back with both: once another one was recorded since the item was read
+(also one confirmed and withdrawn again, which looks the same), nothing is recorded (`409 changed`), so a
+confirmation read before a withdrawal does not bring it back and a withdrawal removes only the confirmation it
+showed. A withdrawn confirmation keeps its row for the revision only, without who, the note or what it covered. Confirmations given before 1.0.43 have no fingerprint and are
 open again once.
 
 The data-protection officer's review (`privacy_review`) covers the settings that change how visitors' personal
@@ -522,8 +526,10 @@ rule or manual), its words in `static/admin/lib/readiness.js` and a row here.
 
 ### Model end dates in the status report
 
-Hosted models are retired and keys expire. `deploy/single-server/status.sh` lists the connections near their
-date (section *model end dates*). Days count from today in the time zone of whoever reads them: the console
+Hosted models are retired and keys expire. `deploy/single-server/status.sh` counts the connections near their
+date and gives the earliest (section *model end dates*). Which ones (tenant, connection, model) only with
+`status.sh --names` in a terminal on the server: the Operations workflow runs it without, since anyone can read the
+Actions logs of a public repository. Days count from today in the time zone of whoever reads them: the console
 uses the viewer's (the browser's), like the overview; `status.sh` the server's local date. `status.sh` reads
 the bundled database only: with `DATABASE_URL` set in `.env` to another host it says *not read*, and the console
 shows them. Another status report that reads the database can use:
@@ -536,7 +542,8 @@ WHERE m.enabled AND m.available_until IS NOT NULL AND m.available_until <= curre
 ORDER BY m.available_until;
 ```
 
-(60 is `MODEL_EXPIRY_WARNING_DAYS`; a negative `days_left` has passed.) It holds no personal data and no secret.
+(60 is `MODEL_EXPIRY_WARNING_DAYS`; a negative `days_left` has passed.) It holds no personal data and no secret, but it
+names tenants and connections: keep its output out of logs that others can read.
 
 ## Monitoring
 

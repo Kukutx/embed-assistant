@@ -181,7 +181,7 @@ function confirmDialog(widgetId, item) {
         onsubmit: (e) =>
           busySubmit(e, async () => {
             try {
-              await api("POST", `/widgets/${widgetId}/readiness/confirm`, { check: shown.id, note: note.value.trim() || null, fingerprint: shown.fingerprint });
+              await api("POST", `/widgets/${widgetId}/readiness/confirm`, { check: shown.id, note: note.value.trim() || null, fingerprint: shown.fingerprint, revision: shown.revision });
               done = true;
               dlg.close();
             } catch (err) {
@@ -229,7 +229,20 @@ export function readinessPanel(r, refresh) {
       actions.push(h("button", { class: "btn", type: "button", text: item.manual ? tx("Confirm…") : tx("Confirm as intended…"), onclick: safely(async () => (await confirmDialog(r.widgetId, item)) && refresh()) }));
     }
     if (canWrite && c && item.state === "confirmed") {
-      actions.push(h("button", { class: "btn", type: "button", text: tx("Withdraw"), onclick: safely(async () => { await api("POST", `/widgets/${r.widgetId}/readiness/withdraw`, { check: item.id }); await refresh(); }) }));
+      const withdraw = async () => {
+        try {
+          // The confirmation shown: one given since is kept (409), and the list is shown as it is now.
+          await api("POST", `/widgets/${r.widgetId}/readiness/withdraw`, { check: item.id, revision: item.revision });
+        } catch (err) {
+          if (err?.status !== 409 && err?.status !== 404) throw err;
+          await refresh();
+          // Withdrawn already (404): as wanted.
+          if (err.status === 409) throw err;
+          return;
+        }
+        await refresh();
+      };
+      actions.push(h("button", { class: "btn", type: "button", text: tx("Withdraw"), onclick: safely(withdraw) }));
     }
     return h(
       "li",

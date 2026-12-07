@@ -43,6 +43,8 @@ export function readinessRoutes(app: Hono<AppEnv>, s: Services): void {
       return c.json(r);
     });
 
+  const changed = (check: string, state: string) => conflictBecause(`readiness item "${check}" changed since it was shown: read it again`, "changed", { state });
+
   /** 404 without the widget; 400 with `reason: unknown_check | not_confirmable` for a check no person confirms. */
   async function checkTarget(c: Context<AppEnv>, checkId: string): Promise<void> {
     if (!(await getWidget(sql, tid(c), param(c, "id")))) throw notFound("widget");
@@ -55,8 +57,9 @@ export function readinessRoutes(app: Hono<AppEnv>, s: Services): void {
       description:
         "For manual items (decided by a person, such as the data-protection officer's review) and open items an admin accepts as intended (such as answers with quotes only). " +
         "Records who confirmed it and when, with an optional note, for what the item covers (such as the notice's text): when that changes, the item is open again. " +
-        "Send the item's `fingerprint` as it was shown: when the item changed since (another text saved meanwhile), 409 with `reason: changed` and nothing is recorded, " +
-        "so a confirmation never covers what the person did not see; the same when another confirmation was stored meanwhile (it is kept). Confirming an outdated confirmation again replaces it. " +
+        "Send the item's `fingerprint` and `revision` as they were shown: when the item changed since (another text saved meanwhile), 409 with `reason: changed` and nothing is recorded, " +
+        "so a confirmation never covers what the person did not see; the same when another confirmation or a withdrawal was recorded meanwhile (also one confirmed and withdrawn again): what is there is kept. " +
+        "Confirming an outdated confirmation again replaces it. " +
         "A computed item answers 400 with `reason: not_confirmable`, an unknown one `unknown_check`; an item that is not open now (done, already confirmed, " +
         "or not on this widget's list) 409 with `reason: not_open` and `state` (`ok`, `confirmed` or `not_applicable`).",
       auth: "admin", body: ReadinessConfirmInput, response: { status: 200, schema: ReadinessConfirmation },
@@ -65,25 +68,29 @@ export function readinessRoutes(app: Hono<AppEnv>, s: Services): void {
       await checkTarget(c, body.check);
       const notOpen = (x: Awaited<ReturnType<typeof readinessItem>>) =>
         conflictBecause(`readiness item "${body.check}" is not open for this widget`, "not_open", { state: x?.item.state ?? "not_applicable" });
-      const changed = (state: string) => conflictBecause(`readiness item "${body.check}" changed since it was shown: read it again`, "changed", { state });
       const now = await readinessItem(deps(), tid(c), param(c, "id"), body.check);
       if (!now || now.item.state !== "todo" || !now.fingerprint) throw notOpen(now);
-      // Changed since it was shown: the person confirms what they read, never what was saved meanwhile.
-      if (body.fingerprint !== now.fingerprint) throw changed(now.item.state);
-      const saved = await confirmItem(sql, tid(c), param(c, "id"), body.check, actorName(c), body.note, now.fingerprint, now.stored, now.recipients);
+      // Changed, confirmed or withdrawn since it was shown: the person confirms what they read, never what was saved meanwhile.
+      if (body.fingerprint !== now.fingerprint || body.revision !== now.item.revision) throw changed(body.check, now.item.state);
+      const saved = await confirmItem(sql, tid(c), param(c, "id"), body.check, actorName(c), body.note, now.fingerprint, body.revision, now.recipients);
       if (saved) return c.json(saved);
-      // Another confirmation was stored, or the widget deleted, since it was read: kept as it is.
+      // A confirmation or a withdrawal was recorded, or the widget deleted, since it was read: kept as it is.
       const after = await readinessItem(deps(), tid(c), param(c, "id"), body.check);
-      throw !after || after.item.state !== "todo" ? notOpen(after) : changed(after.item.state);
+      throw !after || after.item.state !== "todo" ? notOpen(after) : changed(body.check, after.item.state);
     });
 
   route(app, {
       method: "post", path: "/v1/admin/widgets/{id}/readiness/withdraw", tag: A, summary: "Withdraw a confirmation",
-      description: "The item is open again. 404 when it was not confirmed.", auth: "admin", body: ReadinessWithdrawInput, response: { status: 204 },
+      description:
+        "The item is open again. Send the item's `revision` as it was shown: when another confirmation was recorded since, 409 with `reason: changed` and `state`, " +
+        "and that one is kept. 404 when the item is not confirmed (never, or withdrawn already).",
+      auth: "admin", body: ReadinessWithdrawInput, response: { status: 204 },
     },
     async (c, { body }) => {
       await checkTarget(c, body.check);
-      if (!(await withdrawItem(sql, tid(c), param(c, "id"), body.check))) throw notFound("confirmation");
+      const done = await withdrawItem(sql, tid(c), param(c, "id"), body.check, body.revision);
+      if (done === "none") throw notFound("confirmation");
+      if (done === "changed") throw changed(body.check, (await readinessItem(deps(), tid(c), param(c, "id"), body.check))?.item.state ?? "not_applicable");
       return c.body(null, 204);
     });
 }

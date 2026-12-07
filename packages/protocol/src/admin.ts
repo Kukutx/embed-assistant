@@ -2540,6 +2540,11 @@ export const ReadinessItem = z.object({
    * confirmable); null otherwise. Send it back with the confirmation: it then covers what was shown.
    */
   fingerprint: z.string().nullable(),
+  /**
+   * How many times the item was confirmed or withdrawn (0: never). Send it back with a confirmation or a
+   * withdrawal: once another one was recorded since, nothing is recorded (409 `changed`).
+   */
+  revision: z.number().int().min(0),
 });
 export type ReadinessItem = z.infer<typeof ReadinessItem>;
 
@@ -2564,12 +2569,20 @@ export const ReadinessQuery = z.object({
 });
 export const WidgetReadinessQuery = z.object({ tz: ViewerTimeZone });
 const ReadinessCheckId = z.string().regex(/^[a-z][a-z0-9_]{0,63}$/, "a readiness check id such as privacy_review");
+/** The item's `revision` as it was shown. */
+const ReadinessRevision = z.number().int().min(0).max(2_147_483_647);
 export const ReadinessConfirmInput = z.object({
   check: ReadinessCheckId,
   /** The item's `fingerprint` as it was shown: when the item changed since, 409 `changed` and nothing is recorded. */
   fingerprint: z.string().min(1).max(128),
+  /** The item's `revision` as it was shown: once a confirmation or a withdrawal was recorded since, 409 `changed` and nothing is recorded. */
+  revision: ReadinessRevision,
   /** For example who decided and on which document ("DPO, opinion of 2027-01-10"). */
   note: z.string().trim().max(500).nullable().default(null),
 });
 export type ReadinessConfirmInput = z.infer<typeof ReadinessConfirmInput>;
-export const ReadinessWithdrawInput = z.object({ check: ReadinessCheckId });
+export const ReadinessWithdrawInput = z.object({
+  check: ReadinessCheckId,
+  /** The item's `revision` as it was shown: when another confirmation was recorded since, 409 `changed` and that one is kept. */
+  revision: ReadinessRevision,
+});

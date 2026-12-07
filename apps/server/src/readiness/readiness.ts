@@ -26,6 +26,7 @@ import {
   type ReadinessDataFlows,
   type ReadinessFirstModel,
   type ReadinessSuite,
+  type Revisions,
   type StoredConfirmation,
   VISITOR_DATA_FREE_EVENTS,
 } from "./checks.js";
@@ -56,6 +57,10 @@ interface ConfirmationRow {
   fingerprint: string | null;
   /** 040: the recipients it covered (CheckDef.recipients); null for a check without, or before 1.0.43. */
   recipients: string[] | null;
+  /** 041: the item's confirmations and withdrawals so far (ReadinessItem.revision). */
+  revision: number;
+  /** 041: withdrawn: kept for its revision only, no confirmation. */
+  withdrawn: boolean;
 }
 
 const toConfirmation = (r: ConfirmationRow): StoredConfirmation => ({
@@ -76,7 +81,11 @@ interface RecordedModel {
 }
 
 /** What the checks read about each of the tenant's widgets (all, one assistant's, or one), with its confirmations. */
-async function contexts(d: ReadinessDeps, tenantId: string, filter: { widgetId?: string; assistantId?: string }): Promise<{ w: WidgetRow; a: AssistantRow; ctx: ReadinessContext; confirmations: Confirmations }[]> {
+async function contexts(
+  d: ReadinessDeps,
+  tenantId: string,
+  filter: { widgetId?: string; assistantId?: string },
+): Promise<{ w: WidgetRow; a: AssistantRow; ctx: ReadinessContext; confirmations: Confirmations; revisions: Revisions }[]> {
   const { sql } = d;
   const widgets = (await listWidgets(sql, tenantId)).filter((w) => (!filter.widgetId || w.id === filter.widgetId) && (!filter.assistantId || w.assistant_id === filter.assistantId));
   if (!widgets.length) return [];
@@ -89,7 +98,7 @@ async function contexts(d: ReadinessDeps, tenantId: string, filter: { widgetId?:
     () => sql<{ n: number }[]>`SELECT count(*)::int AS n FROM console_users WHERE tenant_id = ${tenantId} AND NOT disabled AND role = ANY(${REPLY_ROLES})`,
     () => sql<{ n: number }[]>`SELECT count(*)::int AS n FROM webhooks WHERE tenant_id = ${tenantId} AND enabled AND 'handoff.requested' = ANY(events)`,
     () => suitesOf(sql, tenantId),
-    () => sql<ConfirmationRow[]>`SELECT widget_id, check_id, confirmed_by, note, confirmed_at, fingerprint, recipients FROM readiness_confirmations WHERE tenant_id = ${tenantId}`,
+    () => sql<ConfirmationRow[]>`SELECT widget_id, check_id, confirmed_by, note, confirmed_at, fingerprint, recipients, revision, withdrawn FROM readiness_confirmations WHERE tenant_id = ${tenantId}`,
     () => listActions(sql, tenantId),
     () => listMcpServers(sql, tenantId),
     () => listWebhooks(sql, tenantId),
@@ -125,7 +134,7 @@ async function contexts(d: ReadinessDeps, tenantId: string, filter: { widgetId?:
   const named = (m: RecordedModel | null): ReadinessFirstModel | null =>
     m ? { key: m.key, name: m.provider === "builtin" ? null : (conns.get(m.id)?.conn.name ?? m.model) } : null;
   const suites = new Map([...suiteRows].map(([id, list]) => [id, list.map((s) => ({ ...s, lastRun: s.lastRun ? { ...s.lastRun, firstModel: named(s.lastRun.firstModel) } : null }))]));
-  const out: { w: WidgetRow; a: AssistantRow; ctx: ReadinessContext; confirmations: Confirmations }[] = [];
+  const out: { w: WidgetRow; a: AssistantRow; ctx: ReadinessContext; confirmations: Confirmations; revisions: Revisions }[] = [];
   for (const w of widgets) {
     const a = byAssistant.get(w.assistant_id);
     if (!a) continue;
@@ -154,7 +163,7 @@ async function contexts(d: ReadinessDeps, tenantId: string, filter: { widgetId?:
         weeklyDigest,
       },
     });
-    out.push({ w, a, ctx, confirmations: confirmationsFor(confirmations, w.id) });
+    out.push({ w, a, ctx, confirmations: confirmationsFor(confirmations, w.id), revisions: revisionsFor(confirmations, w.id) });
   }
   return out;
 }
@@ -177,8 +186,8 @@ export function receivingModels(models: ModelRegistry, alias: string, reportAlia
 
 /** The readiness of the tenant's widgets: all of them, those of one assistant, or one widget. */
 export async function widgetReadiness(d: ReadinessDeps, tenantId: string, filter: { widgetId?: string; assistantId?: string } = {}): Promise<WidgetReadiness[]> {
-  return (await contexts(d, tenantId, filter)).map(({ w, a, ctx, confirmations }) => {
-    const items = evaluate(ctx, confirmations);
+  return (await contexts(d, tenantId, filter)).map(({ w, a, ctx, confirmations, revisions }) => {
+    const items = evaluate(ctx, confirmations, undefined, revisions);
     const open = (sev: string) => items.filter((i) => i.state === "todo" && i.severity === sev).length;
     return {
       widgetId: w.id,
@@ -194,19 +203,19 @@ export async function widgetReadiness(d: ReadinessDeps, tenantId: string, filter
 }
 
 /**
- * One item of a widget now, the fingerprint and recipients a confirmation given now would store, and the
- * confirmation stored (`stored`, for confirmItem): null when the widget is not found, or the check does not apply.
+ * One item of a widget now, with the fingerprint and recipients a confirmation given now would store: null when
+ * the widget is not found, or the check does not apply.
  */
 export async function readinessItem(
   d: ReadinessDeps,
   tenantId: string,
   widgetId: string,
   checkId: string,
-): Promise<{ item: ReadinessItem; fingerprint: string | null; recipients: string[] | null; stored: StoredConfirmation | null } | null> {
+): Promise<{ item: ReadinessItem; fingerprint: string | null; recipients: string[] | null } | null> {
   const def = checkById(checkId);
   const [one] = await contexts(d, tenantId, { widgetId });
   if (!def || !one || !applies(def, one.ctx)) return null;
-  return { ...assess(def, one.ctx, one.confirmations), stored: one.confirmations.get(def.id) ?? null };
+  return assess(def, one.ctx, one.confirmations, one.revisions);
 }
 
 function contextOf(
@@ -269,11 +278,21 @@ function contextOf(
   };
 }
 
-/** The widget's confirmations, with the tenant-wide ones where the widget has none. */
+/** The widget's confirmations, with the tenant-wide ones where the widget has none; withdrawn ones are none. */
 function confirmationsFor(rows: ConfirmationRow[], widgetId: string): Confirmations {
   const out: Confirmations = new Map();
-  for (const r of rows) if (r.widget_id === "") out.set(r.check_id, toConfirmation(r));
-  for (const r of rows) if (r.widget_id === widgetId) out.set(r.check_id, toConfirmation(r));
+  for (const r of rows) if (r.widget_id === "" && !r.withdrawn) out.set(r.check_id, toConfirmation(r));
+  for (const r of rows) if (r.widget_id === widgetId && !r.withdrawn) out.set(r.check_id, toConfirmation(r));
+  return out;
+}
+
+/** The revision of each item of the widget: of the row a confirmation of it is stored in now (keyOf). */
+function revisionsFor(rows: ConfirmationRow[], widgetId: string): Revisions {
+  const out: Revisions = new Map();
+  for (const r of rows) {
+    const def = checkById(r.check_id);
+    if (def && (r.widget_id === "" || r.widget_id === widgetId) && keyOf(def, widgetId) === r.widget_id) out.set(r.check_id, r.revision);
+  }
   return out;
 }
 
@@ -321,8 +340,8 @@ const keyOf = (def: CheckDef, widgetId: string) => (def.scope === "tenant" ? "" 
 
 /**
  * Record that a person confirmed the open item, with the fingerprint and recipients of what it covers now
- * (readinessItem), in place of the confirmation `read` with it (null: none). Null when nothing was recorded: the
- * widget was deleted, or another confirmation was stored since it was read (it is kept).
+ * (readinessItem), if the item's revision is still the one they were shown (ReadinessItem.revision). Null when
+ * nothing was recorded: the widget was deleted, or a confirmation or withdrawal was recorded since (it is kept).
  */
 export async function confirmItem(
   sql: Sql,
@@ -332,26 +351,37 @@ export async function confirmItem(
   by: string | null,
   note: string | null,
   fingerprint: string,
-  read: StoredConfirmation | null,
+  revision: number,
   recipients: string[] | null = null,
 ): Promise<ReadinessConfirmation | null> {
   const key = keyOf(checkById(checkId)!, widgetId);
   // The widget's row is locked while this runs: a delete waits, or this finds it gone (store.ts deleteWidget).
+  // A withdrawal keeps the row with the next revision, so a confirmation read before it finds that revision.
   const [row] = await sql<ConfirmationRow[]>`
-    INSERT INTO readiness_confirmations (tenant_id, widget_id, check_id, confirmed_by, note, fingerprint, recipients)
-    SELECT ${tenantId}, ${key}, ${checkId}, ${by}, ${note}, ${fingerprint}, ${recipients ? sql.json(recipients) : null}
+    INSERT INTO readiness_confirmations (tenant_id, widget_id, check_id, confirmed_by, note, fingerprint, recipients, revision)
+    SELECT ${tenantId}, ${key}, ${checkId}, ${by}, ${note}, ${fingerprint}, ${recipients ? sql.json(recipients) : null}, ${revision + 1}
     WHERE ${key}::text = '' OR EXISTS (SELECT 1 FROM widgets WHERE tenant_id = ${tenantId} AND id = ${key} FOR KEY SHARE)
-    ON CONFLICT (tenant_id, widget_id, check_id) DO UPDATE SET confirmed_by = EXCLUDED.confirmed_by, note = EXCLUDED.note, fingerprint = EXCLUDED.fingerprint, recipients = EXCLUDED.recipients, confirmed_at = now()
-      WHERE ${read !== null} AND readiness_confirmations.fingerprint IS NOT DISTINCT FROM ${read?.fingerprint ?? null}::text
-    RETURNING widget_id, check_id, confirmed_by, note, confirmed_at, fingerprint, recipients`;
+    ON CONFLICT (tenant_id, widget_id, check_id) DO UPDATE SET confirmed_by = EXCLUDED.confirmed_by, note = EXCLUDED.note, fingerprint = EXCLUDED.fingerprint,
+        recipients = EXCLUDED.recipients, confirmed_at = now(), withdrawn = false, revision = readiness_confirmations.revision + 1
+      WHERE readiness_confirmations.revision = ${revision}
+    RETURNING widget_id, check_id, confirmed_by, note, confirmed_at, fingerprint, recipients, revision, withdrawn`;
   if (!row) return null;
   const { fingerprint: _f, recipients: _r, ...shown } = toConfirmation(row);
   return { ...shown, outdated: false };
 }
 
-/** Withdraw a confirmation; false when there was none. */
-export async function withdrawItem(sql: Sql, tenantId: string, widgetId: string, checkId: string): Promise<boolean> {
-  const def = checkById(checkId)!;
-  const rows = await sql`DELETE FROM readiness_confirmations WHERE tenant_id = ${tenantId} AND widget_id = ${keyOf(def, widgetId)} AND check_id = ${checkId} RETURNING check_id`;
-  return rows.length > 0;
+/**
+ * Withdraw the confirmation the person was shown (`revision`: ReadinessItem.revision). `changed`: another one was
+ * recorded since, and is kept; `none`: there is none (withdrawn already, or never confirmed).
+ */
+export async function withdrawItem(sql: Sql, tenantId: string, widgetId: string, checkId: string, revision: number): Promise<"withdrawn" | "changed" | "none"> {
+  const key = keyOf(checkById(checkId)!, widgetId);
+  // Kept with the next revision, without who, the note or what it covered: a confirmation read before cannot bring it back.
+  const done = await sql`UPDATE readiness_confirmations
+    SET withdrawn = true, confirmed_by = NULL, note = NULL, fingerprint = NULL, recipients = NULL, revision = revision + 1
+    WHERE tenant_id = ${tenantId} AND widget_id = ${key} AND check_id = ${checkId} AND NOT withdrawn AND revision = ${revision}
+    RETURNING check_id`;
+  if (done.length) return "withdrawn";
+  const [now] = await sql<{ withdrawn: boolean }[]>`SELECT withdrawn FROM readiness_confirmations WHERE tenant_id = ${tenantId} AND widget_id = ${key} AND check_id = ${checkId}`;
+  return now && !now.withdrawn ? "changed" : "none";
 }

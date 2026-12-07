@@ -604,7 +604,7 @@ async function readyButTheNotice(page, name) {
   for (const i of (await get(`/widgets/${widget.id}/readiness`)).items) {
     if (i.state !== "todo" || i.severity !== "blocking" || i.id === "ai_disclosure") continue;
     expect(i.fingerprint, `${i.id}:${i.reason}`).toBeTruthy();
-    expect((await page.request.post(`/v1/admin/widgets/${widget.id}/readiness/confirm`, { headers: auth, data: { check: i.id, fingerprint: i.fingerprint } })).status()).toBe(200);
+    expect((await page.request.post(`/v1/admin/widgets/${widget.id}/readiness/confirm`, { headers: auth, data: { check: i.id, fingerprint: i.fingerprint, revision: i.revision } })).status()).toBe(200);
   }
   const open = (await get(`/widgets/${widget.id}/readiness`)).items.filter((i) => i.state === "todo" && i.severity === "blocking").map((i) => i.id);
   expect(open).toEqual(["ai_disclosure"]);
@@ -674,6 +674,33 @@ test("a confirmation covers what the dialog showed: a text saved meanwhile is sh
     await confirm.getByRole("button", { name: "Confirm", exact: true }).click();
     await expect(panel.locator('[data-check="ai_disclosure"]')).toContainText("Confirmed by");
     expect(await item()).toMatchObject({ state: "confirmed", params: { text: "Le risposte sono indicative." } });
+  } finally {
+    await done();
+  }
+});
+
+test("withdraws only the confirmation shown: one given meanwhile is kept, and the list shows it", async ({ page }) => {
+  const auth = { authorization: `Bearer ${seed().adminKey}` };
+  const { widget, done } = await readyButTheNotice(page, "Withdraw shown e2e");
+  try {
+    await signIn(page);
+    await page.goto(`/admin/#/widgets?readiness=${widget.id}`);
+    const panel = page.locator("dialog[open] section.readiness");
+    const review = panel.locator('[data-check="privacy_review"]');
+    await expect(review).toContainText("Confirmed by");
+    // Meanwhile another admin withdraws it and confirms it again with another note.
+    const item = async () => (await (await page.request.get(`/v1/admin/widgets/${widget.id}/readiness`, { headers: auth })).json()).items.find((i) => i.id === "privacy_review");
+    expect((await page.request.post(`/v1/admin/widgets/${widget.id}/readiness/withdraw`, { headers: auth, data: { check: "privacy_review", revision: (await item()).revision } })).status()).toBe(204);
+    const open = await item();
+    expect((await page.request.post(`/v1/admin/widgets/${widget.id}/readiness/confirm`, { headers: auth, data: { check: "privacy_review", note: "Second opinion", fingerprint: open.fingerprint, revision: open.revision } })).status()).toBe(200);
+    // Withdraw on what this page shows: refused (409 changed), said, and the list shows the new confirmation.
+    allowConsoleError(page, /status of 409 .*\/readiness\/withdraw/);
+    await review.getByRole("button", { name: "Withdraw" }).click();
+    const error = page.locator("dialog[open]", { hasText: "Something went wrong" });
+    await expect(error).toContainText("This item changed while you were reading it. Close this window to see the list as it is now.");
+    await error.getByRole("button", { name: "Close" }).click();
+    await expect(review).toContainText("Second opinion");
+    expect(await item()).toMatchObject({ state: "confirmed", confirmation: { note: "Second opinion" } });
   } finally {
     await done();
   }

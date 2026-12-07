@@ -462,6 +462,9 @@ export type StoredConfirmation = Omit<ReadinessConfirmation, "outdated"> & { fin
 /** Confirmations by check id: the widget's own, else the tenant's. */
 export type Confirmations = Map<string, StoredConfirmation>;
 
+/** Each item's revision by check id (ReadinessItem.revision); absent: 0, never confirmed. */
+export type Revisions = Map<string, number>;
+
 /** What a confirmation of this open result covers now: the check, the reason it is open and its `covers`. */
 export function fingerprint(def: CheckDef, ctx: ReadinessContext, reason: string | null): string {
   return createHash("sha256").update(JSON.stringify([def.id, reason, def.covers?.(ctx) ?? null])).digest("base64url");
@@ -478,7 +481,7 @@ function fewerRecipients(def: CheckDef, ctx: ReadinessContext, reason: string | 
  * One check's item for this widget, and what a confirmation given now would store: its fingerprint (null when
  * the item is not open, or no person confirms it) and recipients (CheckDef.recipients, sorted; null without).
  */
-export function assess(def: CheckDef, ctx: ReadinessContext, confirmations: Confirmations): { item: ReadinessItem; fingerprint: string | null; recipients: string[] | null } {
+export function assess(def: CheckDef, ctx: ReadinessContext, confirmations: Confirmations, revisions: Revisions = new Map()): { item: ReadinessItem; fingerprint: string | null; recipients: string[] | null } {
   const r: CheckResult = def.manual ? { state: "todo", reason: null } : def.evaluate!(ctx);
   const byPerson = def.manual === true || def.confirmable === true;
   const current = byPerson && r.state === "todo" ? fingerprint(def, ctx, r.reason ?? null) : null;
@@ -498,13 +501,14 @@ export function assess(def: CheckDef, ctx: ReadinessContext, confirmations: Conf
     fix: { page: def.page, id: r.fixId !== undefined ? r.fixId : (def.fixId?.(ctx) ?? null) },
     confirmation,
     fingerprint: holds ? null : current,
+    revision: revisions.get(def.id) ?? 0,
   };
   return { item, fingerprint: current, recipients: current && def.recipients ? [...def.recipients.of(ctx)].sort() : null };
 }
 
 /** The items of the checks that apply, open blocking first, then open advice, then the rest. */
-export function evaluate(ctx: ReadinessContext, confirmations: Confirmations, checks: CheckDef[] = CHECKS): ReadinessItem[] {
-  const items = checks.filter((def) => applies(def, ctx)).map((def) => assess(def, ctx, confirmations).item);
+export function evaluate(ctx: ReadinessContext, confirmations: Confirmations, checks: CheckDef[] = CHECKS, revisions: Revisions = new Map()): ReadinessItem[] {
+  const items = checks.filter((def) => applies(def, ctx)).map((def) => assess(def, ctx, confirmations, revisions).item);
   const rank = (i: ReadinessItem) => (i.state !== "todo" ? 2 : i.severity === "blocking" ? 0 : 1);
   return items.map((item, n) => ({ item, n })).sort((a, b) => rank(a.item) - rank(b.item) || a.n - b.n).map((x) => x.item);
 }

@@ -139,8 +139,14 @@ describe.skipIf(!DB)("second readiness review: API (postgres)", () => {
     return r.body;
   };
   const item = async (widgetId: string, id: string): Promise<ReadinessItem> => (await admin("GET", `/widgets/${widgetId}/readiness`)).items.find((i: ReadinessItem) => i.id === id);
-  /** Confirms the item as the panel does: with the fingerprint of what it shows. */
-  const confirm = async (widgetId: string, check: string, note: string | null = null) => admin("POST", `/widgets/${widgetId}/readiness/confirm`, { check, note, fingerprint: (await item(widgetId, check)).fingerprint });
+  /** Confirms the item as the panel does: with the fingerprint and revision of what it shows. */
+  const confirm = async (widgetId: string, check: string, note: string | null = null) => {
+    const shown = await item(widgetId, check);
+    return admin("POST", `/widgets/${widgetId}/readiness/confirm`, { check, note, fingerprint: shown.fingerprint, revision: shown.revision });
+  };
+  /** Withdraws the confirmation the item shows now, or the one of `shown`. */
+  const withdraw = async (widgetId: string, check: string, shown?: ReadinessItem) =>
+    call("POST", `/widgets/${widgetId}/readiness/withdraw`, { check, revision: (shown ?? (await item(widgetId, check))).revision });
   const widget = async (assistant: Record<string, unknown>) => {
     const a = await admin("POST", "/assistants", assistant, 201);
     return { a, w: (await admin("POST", "/widgets", { assistantId: a.id, name: String(assistant.name), allowedOrigins: [ORIGIN] }, 201)).widget };
@@ -202,12 +208,12 @@ describe.skipIf(!DB)("second readiness review: API (postgres)", () => {
     // Meanwhile, another tab or another admin saves another text without AI words.
     await admin("PATCH", `/assistants/${a.id}`, { disclaimer: "Le risposte sono indicative." });
     // The confirmation of what was shown is refused: nothing is recorded.
-    const r = await call("POST", `/widgets/${w.id}/readiness/confirm`, { check: "ai_disclosure", note: "Testo verificato", fingerprint: shown.fingerprint });
+    const r = await call("POST", `/widgets/${w.id}/readiness/confirm`, { check: "ai_disclosure", note: "Testo verificato", fingerprint: shown.fingerprint, revision: shown.revision });
     expect([r.status, r.body.error.details]).toEqual([409, { reason: "changed", state: "todo" }]);
     const after = await item(w.id, "ai_disclosure");
     expect(after, `confirmed for "${after.params.text}", which the person never saw`).toMatchObject({ state: "todo", confirmation: null, params: { text: "Le risposte sono indicative." } });
     // Without what was shown, nothing is confirmed either.
-    expect((await call("POST", `/widgets/${w.id}/readiness/confirm`, { check: "ai_disclosure", note: "x" })).status).toBe(400);
+    expect((await call("POST", `/widgets/${w.id}/readiness/confirm`, { check: "ai_disclosure", note: "x", revision: shown.revision })).status).toBe(400);
     // Read again, it is confirmed for the text now shown.
     await confirm(w.id, "ai_disclosure", "Testo verificato");
     expect(await item(w.id, "ai_disclosure")).toMatchObject({ state: "confirmed", fingerprint: null });
@@ -316,18 +322,73 @@ describe.skipIf(!DB)("second readiness review: API (postgres)", () => {
   it("a confirmation never replaces one stored after the item was read", async () => {
     const { w } = await widget({ name: "Ultima" });
     const read = await item(w.id, "privacy_review");
+    expect(read.revision).toBe(0);
     // Another admin confirms meanwhile.
-    expect(await confirmItem(sql, tenantId, w.id, "privacy_review", "Altro", "Parere DPO", read.fingerprint!, null)).toMatchObject({ by: "Altro" });
+    expect(await confirmItem(sql, tenantId, w.id, "privacy_review", "Altro", "Parere DPO", read.fingerprint!, read.revision)).toMatchObject({ by: "Altro" });
     // This one read none: kept as stored.
-    expect(await confirmItem(sql, tenantId, w.id, "privacy_review", "Io", null, read.fingerprint!, null)).toBeNull();
-    expect(await item(w.id, "privacy_review")).toMatchObject({ state: "confirmed", confirmation: { by: "Altro", note: "Parere DPO" } });
+    expect(await confirmItem(sql, tenantId, w.id, "privacy_review", "Io", null, read.fingerprint!, read.revision)).toBeNull();
+    expect(await item(w.id, "privacy_review")).toMatchObject({ state: "confirmed", confirmation: { by: "Altro", note: "Parere DPO" }, revision: 1 });
     // Through the API: what was shown is confirmed already.
-    expect((await call("POST", `/widgets/${w.id}/readiness/confirm`, { check: "privacy_review", fingerprint: read.fingerprint })).body.error.details).toEqual({ reason: "not_open", state: "confirmed" });
-    // An outdated one read as it was: replaced; read before another replaced it: kept.
-    const stored = (await sql<{ fingerprint: string }[]>`SELECT fingerprint FROM readiness_confirmations WHERE widget_id = ${w.id}`)[0]!;
-    const asRead = { by: "Altro", at: "", note: null, scope: "widget" as const, fingerprint: stored.fingerprint };
-    expect(await confirmItem(sql, tenantId, w.id, "privacy_review", "Io", null, "fp-nuovo", asRead)).toMatchObject({ by: "Io" });
-    expect(await confirmItem(sql, tenantId, w.id, "privacy_review", "Tardi", null, "fp-tardi", asRead)).toBeNull();
+    expect((await call("POST", `/widgets/${w.id}/readiness/confirm`, { check: "privacy_review", fingerprint: read.fingerprint, revision: read.revision })).body.error.details).toEqual({ reason: "not_open", state: "confirmed" });
+    // One read as it is now: replaced; read before another replaced it: kept.
+    expect(await confirmItem(sql, tenantId, w.id, "privacy_review", "Io", null, "fp-nuovo", 1)).toMatchObject({ by: "Io" });
+    expect(await confirmItem(sql, tenantId, w.id, "privacy_review", "Tardi", null, "fp-tardi", 1)).toBeNull();
+  });
+
+  it("a confirmation read before a withdrawal does not bring it back", async () => {
+    const { w } = await widget({ name: "Ritiro" });
+    // A revision that was never shown: refused, nothing recorded.
+    const first = await item(w.id, "privacy_review");
+    const made = await call("POST", `/widgets/${w.id}/readiness/confirm`, { check: "privacy_review", fingerprint: first.fingerprint, revision: first.revision + 7 });
+    expect([made.status, made.body.error.details]).toEqual([409, { reason: "changed", state: "todo" }]);
+    expect(await confirmations(w.id)).toBe(0);
+    await confirm(w.id, "privacy_review", "Parere DPO");
+    // Another site: the confirmation is outdated, and one admin opens the dialog to confirm it again.
+    await admin("PATCH", `/widgets/${w.id}`, { allowedOrigins: [ORIGIN, "https://www.altro-ente.example"] });
+    const read = await item(w.id, "privacy_review");
+    expect(read).toMatchObject({ state: "todo", confirmation: { note: "Parere DPO", outdated: true }, revision: 1 });
+    // Meanwhile another admin withdraws it.
+    expect((await withdraw(w.id, "privacy_review")).status).toBe(204);
+    // The confirmation sent for what was read: refused, nothing recorded.
+    const late = await call("POST", `/widgets/${w.id}/readiness/confirm`, { check: "privacy_review", note: "Parere DPO", fingerprint: read.fingerprint, revision: read.revision });
+    expect([late.status, late.body.error.details]).toEqual([409, { reason: "changed", state: "todo" }]);
+    expect(await item(w.id, "privacy_review")).toMatchObject({ state: "todo", confirmation: null, revision: 2 });
+
+    // Read with none, then confirmed and withdrawn again by someone else: it looks as it was read, the revision tells.
+    const none = await item(w.id, "privacy_review");
+    await confirm(w.id, "privacy_review", "Altro parere");
+    expect((await withdraw(w.id, "privacy_review")).status).toBe(204);
+    expect(await item(w.id, "privacy_review")).toMatchObject({ state: "todo", confirmation: null, fingerprint: none.fingerprint, revision: 4 });
+    const again = await call("POST", `/widgets/${w.id}/readiness/confirm`, { check: "privacy_review", fingerprint: none.fingerprint, revision: none.revision });
+    expect([again.status, again.body.error.details]).toEqual([409, { reason: "changed", state: "todo" }]);
+
+    // Within one request: checked as read, then withdrawn, then written: not stored either.
+    expect(await confirmItem(sql, tenantId, w.id, "privacy_review", "Io", null, none.fingerprint!, none.revision)).toBeNull();
+    expect(await item(w.id, "privacy_review")).toMatchObject({ state: "todo", confirmation: null, revision: 4 });
+    // Read again: confirmed.
+    await confirm(w.id, "privacy_review", "Parere DPO");
+    expect(await item(w.id, "privacy_review")).toMatchObject({ state: "confirmed", confirmation: { note: "Parere DPO" }, revision: 5 });
+  });
+
+  it("a withdrawal withdraws the confirmation that was shown, not one given since", async () => {
+    const { w } = await widget({ name: "Mostrata" });
+    await confirm(w.id, "privacy_review", "Parere A");
+    const shown = await item(w.id, "privacy_review");
+    expect(shown).toMatchObject({ state: "confirmed", confirmation: { note: "Parere A" } });
+    // Meanwhile another admin withdraws it and confirms it with another opinion.
+    expect((await withdraw(w.id, "privacy_review")).status).toBe(204);
+    await confirm(w.id, "privacy_review", "Parere B");
+    // The withdrawal of what was shown: refused, the confirmation given since is kept.
+    const stale = await withdraw(w.id, "privacy_review", shown);
+    expect([stale.status, stale.body.error.details]).toEqual([409, { reason: "changed", state: "confirmed" }]);
+    expect(await item(w.id, "privacy_review")).toMatchObject({ state: "confirmed", confirmation: { note: "Parere B" } });
+    // Read again: withdrawn; withdrawn already: nothing to withdraw.
+    const now = await item(w.id, "privacy_review");
+    expect((await withdraw(w.id, "privacy_review", now)).status).toBe(204);
+    expect((await withdraw(w.id, "privacy_review", now)).status).toBe(404);
+    // What is kept of a withdrawn confirmation: its revision, not who or the note.
+    const rows = await sql`SELECT confirmed_by, note, fingerprint, recipients, withdrawn, revision FROM readiness_confirmations WHERE widget_id = ${w.id}`;
+    expect(rows.map((r) => ({ ...r }))).toEqual([{ confirmed_by: null, note: null, fingerprint: null, recipients: null, withdrawn: true, revision: 4 }]);
   });
 
   it("a confirmation that waits for a widget being deleted is not stored for it", async () => {
@@ -343,7 +404,7 @@ describe.skipIf(!DB)("second readiness review: API (postgres)", () => {
       await hold;
     });
     await isDeleted;
-    const confirming = confirmItem(sql, tenantId, w.id, "privacy_review", "Io", null, shown.fingerprint!, null);
+    const confirming = confirmItem(sql, tenantId, w.id, "privacy_review", "Io", null, shown.fingerprint!, shown.revision);
     // It waits for the delete (without the lock it would store at once).
     const waits = async () => {
       for (let i = 0; i < 150; i++) {
