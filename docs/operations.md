@@ -464,8 +464,9 @@ services and education).
 
 Manual items are never decided by the server. A person with `config:write` confirms them, and the open items
 that can be confirmed, with an optional note (who decided, on which document); the confirmation records who
-and when, is in the audit log (`readiness.confirm`, `readiness.withdraw`) and can be withdrawn. Deleting a
-widget, or its assistant, deletes its confirmations.
+and when, is in the audit log (`readiness.confirm`, `readiness.withdraw`) and can be withdrawn. The note is
+stored in the audit event and goes out with the `audit.recorded` webhook event. Deleting a widget, or its
+assistant, deletes its confirmations.
 
 A confirmation holds for what the item judged when it was given (its `covers` in `checks.ts`, kept as a
 fingerprint): the notice's text, the assistant and alias for quotes only, the safeguard settings and the
