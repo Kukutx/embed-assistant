@@ -284,4 +284,33 @@ describe.skipIf(!DB)("privacy acknowledgement over the public API (postgres)", (
     const conv = await newConversation(token);
     await json(ask(token, conv), 202);
   });
+
+  it("links a language's own notice only where the chat offers that language, and asks nobody again for the others", async () => {
+    await setAck({ enabled: true });
+    const plain = (await json(req("GET", `/v1/widgets/${widgetId}/config`), 200)).privacyAck.version;
+    const ITALIAN = `${NOTICE}-it-versione`;
+    const patch = (body: object) => json(req("PATCH", `/v1/admin/widgets/${widgetId}`, { admin: true, body }), 200);
+    const config = () => json(req("GET", `/v1/widgets/${widgetId}/config`), 200);
+    const refusal = async (locale: string) => {
+      const token = await session(locale);
+      return (await json(ask(token, await newConversation(token)), 428)).error.details;
+    };
+    try {
+      // An English widget offers its Italian version, and links its Italian notice for Italian visitors.
+      await patch({ defaultLocale: "en", texts: { it: { subtitle: "Comune", privacyUrl: ITALIAN } } });
+      expect((await config()).texts.it.privacyUrl).toBe(ITALIAN);
+      expect((await refusal("it-IT")).url).toBe(ITALIAN);
+      expect((await refusal("en-GB")).url).toBe(NOTICE);
+      // Switched to Italian: its main texts are the Italian ones, so the version and its address are not shown.
+      await patch({ defaultLocale: "it" });
+      const cfg = await config();
+      expect([cfg.texts.it, cfg.privacyAck.version]).toEqual([undefined, plain]);
+      expect(await refusal("it-IT")).toMatchObject({ url: NOTICE, version: plain });
+      // A version in a language the chat has no interface for is never shown: nobody is asked again for its address.
+      await patch({ texts: { it: { subtitle: "Comune", privacyUrl: ITALIAN }, ru: { subtitle: "Мэрия", privacyUrl: `${NOTICE}-ru` } } });
+      expect(await refusal("ru-RU")).toMatchObject({ url: NOTICE, version: plain });
+    } finally {
+      await patch({ defaultLocale: "it", texts: {} });
+    }
+  });
 });

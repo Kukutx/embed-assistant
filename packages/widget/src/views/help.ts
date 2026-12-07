@@ -2,7 +2,7 @@
 import type { HelpArticleSummary, HelpCollection } from "@embed-assistant/protocol";
 import { I, h, link, loading, markdownOptions } from "../dom.js";
 import { errorText, formatDate } from "../format.js";
-import type { Strings } from "../i18n.js";
+import type { Strings } from "../i18n/types.js";
 import { webUrl } from "../links.js";
 import { renderMarkdown } from "../markdown.js";
 import type { Screen } from "../state.js";
@@ -36,6 +36,8 @@ export class HelpView {
   st: HelpState = { collections: null, collection: null, q: "", seq: 0 };
   /** Where Back leaves an article: the Help tab, or the answer that cited it. */
   from: "help" | "chat" = "help";
+  /** The article shown last (see article). */
+  shown = "";
 
   constructor(private readonly s: Screen) {}
 
@@ -145,11 +147,12 @@ export class HelpView {
     return b;
   }
 
-  /** One article, from the Help tab or from a source of an answer (`from`: where Back goes). */
-  async article(id: string, from: "help" | "chat") {
+  /** One article, from the Help tab or from a source of an answer (`from`: where Back goes); `focus`: its title takes it. */
+  async article(id: string, from: "help" | "chat", focus = true) {
     const { s } = this;
     s.nav.view = "article";
     this.from = from;
+    this.shown = id;
     const seq = ++this.st.seq;
     s.body.replaceChildren(loading());
     s.body.scrollTop = 0;
@@ -173,7 +176,7 @@ export class HelpView {
       art.appendChild(h("div", { class: "ea-article-ask" }, h("span", { text: t.stillNeedHelp }), ask));
       s.body.replaceChildren(art);
       art.querySelector("h2")?.setAttribute("tabindex", "-1");
-      art.querySelector<HTMLElement>("h2")?.focus({ preventScroll: true });
+      if (focus) art.querySelector<HTMLElement>("h2")?.focus({ preventScroll: true });
     } catch (err) {
       if (seq !== this.st.seq) return;
       s.body.replaceChildren();

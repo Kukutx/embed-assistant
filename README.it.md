@@ -129,7 +129,7 @@ EmbedAssistant.registerTool({
 
 Le single-page application (React, Vue, Svelte, Angular…) possono impostare `window.EmbedAssistantConfig = { widgetId: "wgt_…" }` e inserire lo script una sola volta. Vedi [examples/](examples/).
 
-`EmbedAssistantConfig.strings` sostituisce qualsiasi testo del widget, per una lingua non inclusa o per usare una formulazione tua, ad esempio `{ locale: "ar", strings: { askQuestion: "اطرح سؤالاً", searchHelp: "ابحث في المساعدة" } }`. Le chiavi sono quelle dei testi inglesi integrati ([packages/widget/src/i18n.ts](packages/widget/src/i18n.ts)); quelle mancanti vengono prese dalla prima lingua inclusa nello stesso ordine (`data-locale`, lingua predefinita del widget, pagina, browser), altrimenti dall'inglese. L'etichetta IA sotto ogni risposta non si può modificare. Messaggio di benvenuto, domande suggerite, testo segnaposto e avvertenza si impostano per ciascun assistente nella console.
+`EmbedAssistantConfig.strings` sostituisce qualsiasi testo del widget, per una lingua non inclusa o per usare una formulazione tua, ad esempio `{ locale: "ar", strings: { askQuestion: "اطرح سؤالاً", searchHelp: "ابحث في المساعدة" } }`. Le chiavi sono quelle dei testi inglesi integrati ([packages/widget/src/i18n/en.ts](packages/widget/src/i18n/en.ts)); quelle mancanti vengono prese dalla prima lingua inclusa nello stesso ordine (`data-locale`, lingua predefinita del widget, pagina, browser), altrimenti dalla lingua dei testi del widget, altrimenti dall'inglese. L'etichetta IA sotto ogni risposta non si può modificare. Messaggio di benvenuto, domande suggerite, testo segnaposto e avvertenza si impostano per ciascun assistente nella console.
 
 ## Utenti autenticati
 

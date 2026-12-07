@@ -124,6 +124,8 @@ tr:last-child td{border-bottom:0}
 .btn.ghost{border-color:transparent;background:transparent;color:var(--muted)}
 .btn.ghost:hover{background:var(--hover);color:var(--fg)}
 .btn:disabled{opacity:.5;cursor:default}
+/* Working, still enabled (it keeps the focus, see opener in ui.js): dimmed a little, with the progress cursor. */
+.btn[aria-busy="true"]:not(:disabled){opacity:.7;cursor:progress}
 form{display:grid;gap:14px}
 label{display:grid;gap:5px;font-weight:550;font-size:13px;align-content:start}
 /* Classes that set display (label, .btn, .row…) would otherwise show hidden elements. */
@@ -168,9 +170,14 @@ fieldset.field>legend{padding:0;margin-bottom:5px;font-weight:550;font-size:13px
 .link-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr) minmax(0,1.4fr) minmax(0,.9fr) auto;gap:8px;align-items:center}
 .ack-row{display:grid;grid-template-columns:minmax(0,9em) minmax(0,1fr) auto;gap:8px;align-items:start}.ack-row>button{grid-row:1;grid-column:3}.ack-row>[data-field-error]{grid-column:2}.ack-row>input+[data-field-error]{grid-row:2;grid-column:1/-1}
 .ack-details{display:grid;gap:8px;margin:4px 0 0 26px}
-/* A text per language: language, text, remove; a field's error on its own line under them. */
-.lang-row{display:grid;grid-template-columns:minmax(0,12rem) minmax(0,1fr) auto;grid-auto-flow:row dense;gap:8px;align-items:center}
-.lang-row>.hint{grid-column:1/-1}
+/* Visitor texts per language: a tab per language (styled as the Inbox's), the list of languages to add, notes above Save. */
+.lang-bar,.lang-tabs{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.lang-tabs .badge{margin-left:2px}
+.lang-add{display:grid;gap:8px;padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--bg)}
+.lang-add p,.lang-note{margin:0}
+.notice.lines{margin:0}
+.notice.lines p{margin:0}
+.notice.lines ul{margin:4px 0 0;padding-left:20px}
 .clamp{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 td.bad,.bad{color:var(--danger)}
 td.row{display:table-cell;white-space:nowrap;text-align:right}td.row>*{margin:0 0 4px 6px}
@@ -392,9 +399,6 @@ details.fold.box{border:1px solid var(--border);border-radius:10px;padding:12px}
   table.stacked>tbody>tr>td[data-label]:not([data-label=""])::before{content:attr(data-label);display:block;font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
   table.stacked td.row:last-child{position:static;text-align:start;white-space:normal;background:none;box-shadow:none}
   table.stacked td.row>*{margin:6px 6px 0 0}
-  .lang-row{grid-template-columns:minmax(0,1fr) auto;padding-bottom:8px;border-bottom:1px solid var(--border)}
-  .lang-row:last-child{padding-bottom:0;border-bottom:0}
-  .lang-row>select,.lang-row>input{grid-column:1}.lang-row>button{grid-column:2;grid-row:1}
 }
 @media (prefers-reduced-motion:reduce){.side{transition:none}}
 /* Confirmation and error dialogs */

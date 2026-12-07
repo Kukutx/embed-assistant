@@ -51,6 +51,21 @@ const look = await build({ ...common, format: "esm", entryPoints: ["src/shared.t
 await writeFile("dist/look.js", look.outputFiles[0].contents);
 await writeFile("dist/manifest.json", JSON.stringify({ version: pkg.version, loader: "loader.js", app: appFile }, null, 2));
 
+// The interface texts of each language but English (which the chat UI holds): dist/i18n/<code>.json, fetched only for
+// the language in use (src/i18n/load.ts). UTF-8 JSON: fetch reads it as UTF-8 whatever the charset, so letters stay unescaped.
+const i18n = await build({ ...common, format: "esm", entryPoints: ["src/i18n/index.ts"] });
+const { STRINGS } = await import(`data:text/javascript;base64,${Buffer.from(i18n.outputFiles[0].contents).toString("base64")}`);
+await mkdir("dist/i18n", { recursive: true });
+const langFiles = Object.entries(STRINGS)
+  .filter(([code]) => code !== "en")
+  .map(([code, t]) => [`i18n/${code}.json`, Buffer.from(JSON.stringify(t))]);
+for (const [name, body] of langFiles) await writeFile(`dist/${name}`, body);
+// One language in the chat UI: the texts of every language in it mean that index.ts was imported there.
+if (app.outputFiles[0].text.match(/\bcloseChat:/g)?.length !== 1) {
+  console.error("widget: the chat UI holds the texts of more than one language (import i18n/en.ts, not i18n/index.ts)");
+  process.exit(1);
+}
+
 // Type declarations for sites written in TypeScript: served as /widget/embed-assistant.d.ts.
 // Built from the public types in shared.ts so they cannot drift from the code.
 const shared = await readFile(new URL("./src/shared.ts", import.meta.url), "utf8");
@@ -132,7 +147,7 @@ for (const [name, out] of [["loader.js", loader], [appFile, app], ["markdown.js"
 }
 
 const kb = (b) => `${(b.length / 1024).toFixed(1)} KB`;
-console.log(`widget ${pkg.version}: loader.js ${kb(loader.outputFiles[0].contents)}, ${appFile} ${kb(appCode)}`);
+console.log(`widget ${pkg.version}: loader.js ${kb(loader.outputFiles[0].contents)}, ${appFile} ${kb(appCode)}, ${langFiles.map(([n, b]) => `${n} ${kb(b)}`).join(", ")}`);
 
 // Size budget: catches a runtime import that drags a library (e.g. zod from the protocol package) into the bundle.
 // The loader runs on every page view, so it also has a gzip budget (what visitors actually download).
@@ -176,7 +191,14 @@ console.log(`widget ${pkg.version}: loader.js ${kb(loader.outputFiles[0].content
 // shows as a button too, on a line of its own, with its source numbers beside it; no link inside a list item does.
 // 200 KB (2026-12-04, 1.0.43; measured 204,467 B, 6,068 B more): the acknowledgement of the privacy notice before the
 // first question, with its texts in the eight languages of the widget (1.75 KB; non-Latin letters as \u escapes).
-const BUDGET = { loader: 18.5 * 1024, loaderGzip: 7.7 * 1024, app: 200 * 1024 };
+// 170 KB (2026-12-07, 1.0.43; measured 162,920 B, 41,821 B less than the 204,741 B before), lowered so the saving is
+// not used up unseen: the chat UI holds English only; the other seven languages are files of their own
+// (dist/i18n/<code>.json, 4.9-6.6 KB, 2.3-2.9 KB gzip), fetched for the language in use. Where the language files are
+// written, a check fails the build if the texts of more languages come back into the chat UI.
+// Loader 19.0 / 7.9 KB (2026-12-07, 1.0.43; measured 19,342 / 8,045 B, 491 / 255 B more than 18,851 / 7,790): the
+// language choice shared with the chat UI (the button's label and teaser follow the visitor's language), the language
+// file fetched beside the chat UI so it opens in that language, and a 3-second limit on that fetch.
+const BUDGET = { loader: 19 * 1024, loaderGzip: 7.9 * 1024, app: 170 * 1024 };
 const loaderGzip = gzipSync(loader.outputFiles[0].contents).length;
 if (loader.outputFiles[0].contents.length > BUDGET.loader || loaderGzip > BUDGET.loaderGzip || appCode.length > BUDGET.app) {
   const limit = (n) => `${(n / 1024).toFixed(1)} KB`;

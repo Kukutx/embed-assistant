@@ -5,38 +5,57 @@
  */
 import { createHash } from "node:crypto";
 import { ackParts, ErrorCode, PRIVACY_ACK_TEXTS, type PrivacyAckNotice, textInLanguage } from "@embed-assistant/protocol";
-import type { ConversationRow, WidgetRow } from "../db/store.js";
+import { widgetTextsOf, type ConversationRow, type WidgetRow } from "../db/store.js";
 import { ApiError } from "./errors.js";
+import { defaultLanguage } from "../i18n/messages.js";
+import { offersLanguage, widgetLanguage } from "../i18n/versions.js";
 
 export interface PrivacyAck {
   /** Changes with the notice address and any text (also the built-in ones): visitors are asked again. */
   version: string;
   url: string;
+  /** The notice's address in other languages, where a version of the widget's texts has its own (1.0.43). */
+  urls: Record<string, string>;
   texts: Record<string, string>;
   reaskDays: number | null;
 }
 
+/**
+ * The notice's address in other languages, where a version of the widget's texts has its own (1.0.43): only in the
+ * languages the public config offers (i18n/versions.ts), so never one in the widget's own language or one the chat
+ * has no interface for.
+ */
+export function languagePrivacyUrls(widget: Pick<WidgetRow, "id" | "theme" | "texts" | "default_locale">): Record<string, string> {
+  const url = widget.theme.privacyUrl;
+  const W = widgetLanguage(widget.default_locale);
+  return Object.fromEntries(Object.entries(widgetTextsOf(widget)).flatMap(([l, v]) => (offersLanguage(l, W) && v.privacyUrl && v.privacyUrl !== url ? [[l, v.privacyUrl]] : [])));
+}
+
 /** The widget's acknowledgement, or null when it asks for none. */
-export function privacyAckOf(widget: Pick<WidgetRow, "theme">): PrivacyAck | null {
+export function privacyAckOf(widget: Pick<WidgetRow, "id" | "theme" | "texts" | "default_locale">): PrivacyAck | null {
   const a = widget.theme.privacyAck;
   const url = widget.theme.privacyUrl;
   if (!a?.enabled || !url) return null;
   const texts = a.texts ?? {};
+  const urls = languagePrivacyUrls(widget);
   const sorted = (r: Readonly<Record<string, string>>) => Object.keys(r).sort().map((k) => [k, r[k]]);
+  // The addresses per language count only when there are some, so a widget without them keeps its version.
   const version = createHash("sha256")
-    .update(JSON.stringify([url, sorted(texts), sorted(PRIVACY_ACK_TEXTS)]))
+    .update(JSON.stringify([url, sorted(texts), sorted(PRIVACY_ACK_TEXTS), ...(Object.keys(urls).length ? [sorted(urls)] : [])]))
     .digest("base64url")
     .slice(0, 16);
-  return { version, url, texts, reaskDays: a.reaskDays ?? null };
+  return { version, url, urls, texts, reaskDays: a.reaskDays ?? null };
 }
 
 /**
  * The text a visitor reads, by the language of their locale as every text per language (`pt-BR` reads `pt`): the
  * widget's text in their language, else the built-in one in their language, else the widget's text in its default
- * language, else the built-in one in it, else the English one. Not the language of what they write, as the handoff
- * message: the browser shows this text before anything is written, and a refusal shows the same one.
+ * language (the installation's when the widget has none), else the built-in one in it, else the English one. Not the
+ * language of what they write, as the handoff message: the browser shows this text before anything is written, and
+ * a refusal shows the same one.
  */
-export function ackText(ack: Pick<PrivacyAck, "texts">, locale: string | null | undefined, defaultLocale: string | null | undefined): string {
+export function ackText(ack: Pick<PrivacyAck, "texts">, locale: string | null | undefined, widgetLocale: string | null | undefined): string {
+  const defaultLocale = widgetLocale || defaultLanguage();
   return (
     textInLanguage(ack.texts, locale) ??
     textInLanguage(PRIVACY_ACK_TEXTS, locale) ??
@@ -49,12 +68,14 @@ export function ackText(ack: Pick<PrivacyAck, "texts">, locale: string | null | 
 /** What a client shows before the first question, in the visitor's language (see PrivacyAckNotice). */
 export function ackNotice(ack: PrivacyAck, locale: string | null | undefined, defaultLocale: string | null | undefined): PrivacyAckNotice {
   const parts = ackParts(ackText(ack, locale, defaultLocale));
+  // The notice in the visitor's language when a version of the widget's texts has its own address.
+  const url = textInLanguage(ack.urls, locale) ?? ack.url;
   return {
     version: ack.version,
     text: parts.map((p) => p.text).join(""),
-    markdown: parts.map((p) => (p.link ? `[${p.text}](${p.url ?? ack.url})` : p.text)).join(""),
-    links: parts.filter((p) => p.link).map((p) => ({ label: p.text, url: p.url ?? ack.url })),
-    url: ack.url,
+    markdown: parts.map((p) => (p.link ? `[${p.text}](${p.url ?? url})` : p.text)).join(""),
+    links: parts.filter((p) => p.link).map((p) => ({ label: p.text, url: p.url ?? url })),
+    url,
     reaskDays: ack.reaskDays,
   };
 }

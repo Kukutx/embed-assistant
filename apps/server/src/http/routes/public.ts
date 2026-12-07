@@ -10,7 +10,8 @@ import {
   Session,
 } from "@embed-assistant/protocol";
 import { UserTokenError, verifyUserToken } from "../../auth/userToken.js";
-import { getAssistant, type WidgetRow } from "../../db/store.js";
+import { getAssistant, widgetLocaleOf, type WidgetRow } from "../../db/store.js";
+import { publicTextsOf } from "../../i18n/versions.js";
 import { cachedLogo, logoHeaders, widgetLogoUrl } from "../../lib/brand.js";
 import { privacyAckOf } from "../../lib/privacyAck.js";
 import { ApiError, notFound, signInRequired } from "../../lib/errors.js";
@@ -23,6 +24,10 @@ import type { AppEnv, Services } from "../env.js";
 import { assertOrigin, matchesEtag, type WidgetCache } from "../middleware.js";
 
 const USER_SESSION_MAX_SECONDS = 3600;
+
+/** The acknowledgement as the public config sends it: the address per language travels in `texts[L].privacyUrl`. */
+const publicAck = (a: ReturnType<typeof privacyAckOf>): PublicWidgetConfig["privacyAck"] =>
+  a && { version: a.version, url: a.url, texts: a.texts, reaskDays: a.reaskDays };
 
 export function publicRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache): void {
   /** The saved theme for visitors: `brand` becomes the address of the organization's logo, or the fallback icon without one. */
@@ -51,17 +56,22 @@ export function publicRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCach
       const assistant = await getAssistant(s.sql, widget.tenant_id, widget.assistant_id);
       if (!assistant) throw notFound("widget");
       const models = s.models.forTenant(widget.tenant_id);
+      // The main texts in the widget's language, and the versions of the other languages it can offer.
+      const local = publicTextsOf(assistant, widget);
       const body: PublicWidgetConfig = {
         widgetId: widget.id,
         assistant: {
-          name: assistant.name,
-          greeting: assistant.greeting,
-          suggestions: assistant.suggestions,
-          placeholder: assistant.placeholder,
-          disclaimer: assistant.disclaimer,
+          name: local.assistant.name,
+          greeting: local.assistant.greeting,
+          suggestions: local.assistant.suggestions,
+          placeholder: local.assistant.placeholder,
+          disclaimer: local.assistant.disclaimer,
         },
         theme: await publicTheme(widget),
-        defaultLocale: widget.default_locale,
+        defaultLocale: widgetLocaleOf(widget),
+        mainLocale: local.mainLocale,
+        texts: local.texts,
+        languages: local.languages,
         features: {
           ...widget.features,
           voice: widget.features.voice ?? false,
@@ -73,8 +83,8 @@ export function publicRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCach
         signInUrl: widget.sign_in_url,
         signInMessage: widget.sign_in_message || null,
         memory: assistant.memory && models.hasLanguageModel(assistant.model_alias),
-        handoff: { enabled: assistant.handoff.enabled, url: assistant.handoff.url, label: assistant.handoff.label },
-        privacyAck: privacyAckOf(widget),
+        handoff: { enabled: assistant.handoff.enabled, url: assistant.handoff.url, label: local.assistant.handoffLabel },
+        privacyAck: publicAck(privacyAckOf(widget)),
         protocolVersion: PROTOCOL_VERSION,
       };
       c.header("Cache-Control", "public, max-age=60");

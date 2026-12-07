@@ -57,7 +57,7 @@ Personal accounts need **single sign-on** with your organization's identity prov
 1. Open the console address in your browser, for example `https://assistant.example.com/admin/` (technical support gives you the real one).
 2. If your organization uses single sign-on, press **Sign in with single sign-on** and use your usual work account.
 3. Otherwise paste the admin key in **Admin key** and press **Sign in with key**. The key is kept only in that browser tab: closing the tab signs you out.
-4. To change the console language or switch between light and dark, open the menu with your name at the bottom left: **Language**, **Theme**. The same menu has **Sign out**.
+4. To change the console language or switch between light and dark, open the menu with your name at the bottom left: **Language**, **Theme**. The same menu has **Sign out**. Until you choose one, the console speaks your browser's language if it has it (English, Italian or Chinese), else the installation's, else English.
 
 The menu on the left groups the pages: **Overview**; **Activity** (Inbox, Conversations, Insights); **Build** (Assistants, AI models, Knowledge, Actions, Playbooks, MCP servers, Quality tests); **Deploy** (Widgets, Webhooks); **Administration** (Team and sign-in, Audit log, Settings).
 

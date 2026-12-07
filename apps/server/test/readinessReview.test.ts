@@ -16,6 +16,7 @@ import { createTenant, insertAdminKey } from "../src/db/store.js";
 import { runEvalJob } from "../src/evals/evals.js";
 import { createApp } from "../src/http/app.js";
 import type { Services } from "../src/http/env.js";
+import { LANGUAGE_FILES, LANGUAGES } from "../src/i18n/languages/index.js";
 import { JobWorker } from "../src/knowledge/jobs.js";
 import { createLogger } from "../src/lib/log.js";
 import { availabilityOf, daysUntil, todayIn } from "../src/models/expiry.js";
@@ -24,6 +25,7 @@ import { AI_SHORT_FORMS, AI_TERMS, saysAi } from "../src/readiness/aiNotice.js";
 import { checkById, evaluate, fingerprint, PRIVACY_REVIEW_COVERS, type ReadinessContext, type StoredConfirmation } from "../src/readiness/checks.js";
 import { createServices } from "../src/services.js";
 import { listTemplates } from "../src/templates/assistants.js";
+import { LOCALES, STRINGS } from "../../../packages/widget/src/i18n/index.js";
 
 const DB = process.env.TEST_DATABASE_URL;
 const ORIGIN = "https://www.comune.example";
@@ -35,11 +37,12 @@ function ready(over: Partial<ReadinessContext> = {}): ReadinessContext {
       id: "wgt_1",
       allowedOrigins: [ORIGIN],
       privacyUrl: "https://www.comune.example/privacy",
+      privacyUrls: {},
       privacyAck: { enabled: true, texts: { it: "Ho letto l'[informativa privacy] del Comune" }, reaskDays: null },
       features: { history: true, storage: "local", voice: false, attachments: false, feedback: true },
       access: "everyone",
     },
-    assistant: { id: "ast_1", modelAlias: "standard", disclaimer: null, sourceIds: [], groundedOnly: false, handoff: { enabled: false, url: null }, moderation: true, promptInjection: true, redactPii: true, memory: false, clientTools: false },
+    assistant: { id: "ast_1", modelAlias: "standard", disclaimer: null, disclaimers: {}, sourceIds: [], groundedOnly: false, handoff: { enabled: false, url: null }, moderation: true, promptInjection: true, redactPii: true, memory: false, clientTools: false },
     dataFlows: { models: ["k-main", "k-search"], actions: [], mcpServers: [], webhooks: [], weeklyDigest: false },
     template: { id: "public-services", moderation: true, promptInjection: true, redactPii: true },
     tags: new Set(["minors"]),
@@ -55,6 +58,8 @@ function ready(over: Partial<ReadinessContext> = {}): ReadinessContext {
     operators: 1,
     handoffWebhooks: 0,
     evalPassPercent: 80,
+    // One language: the items on texts in other languages do not apply.
+    languages: { widget: "it", installation: "en", assistant: null, interfaces: ["it", "en"], assistantVersions: {}, widgetVersions: {} },
     ...over,
   };
 }
@@ -112,14 +117,16 @@ describe("AI notice: says the answers come from AI", () => {
     expect(saysAi("FAI DA TE")).toBe(false);
   });
 
-  it("passes the product's own notices: the widget's built-in one in every language, the templates' and the console's default", () => {
+  it("passes the product's own notices: the widget's built-in one in every language, the templates', the installation's and the console's default", () => {
     const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
     const quoted = String.raw`("(?:[^"\\]|\\.)*")`;
-    const builtIn = [...read("../../../packages/widget/src/i18n.ts").matchAll(new RegExp(`disclaimerDefault: ${quoted}`, "g"))].map((m) => JSON.parse(m[1]!) as string);
+    const builtIn = LOCALES.map((l) => STRINGS[l].disclaimerDefault);
     expect(builtIn.length).toBeGreaterThanOrEqual(8);
     for (const t of builtIn) expect(saysAi(t), t).toBe(true);
     for (const lang of ["en", "it", "zh"] as const) for (const t of listTemplates(lang)) if (t.assistant.disclaimer) expect(saysAi(t.assistant.disclaimer), `${t.id} ${lang}`).toBe(true);
-    // New assistants and Quick setup start with this one, in the console's languages.
+    // New assistants and Quick setup start with the installation's language file, and the seed's assistant with its own.
+    for (const l of LANGUAGES) for (const t of [LANGUAGE_FILES[l].newAssistant.disclaimer, LANGUAGE_FILES[l].seed.disclaimer]) expect(saysAi(t), `${l}: ${t}`).toBe(true);
+    // Before GET /defaults answers, the console's own, in its languages.
     const defaults = ["../static/admin/views/assistants.js", "../static/admin/views/quickstart.js"].map((f) => JSON.parse(new RegExp(`disclaimer: [^\\n]*?tx\\(${quoted}\\)`).exec(read(f))![1]!) as string);
     expect(new Set(defaults).size).toBe(1);
     const translated = ["it", "zh"].map((l) => JSON.parse(read(`../static/admin/i18n/${l}.json`))[defaults[0]!] as string);
@@ -127,10 +134,8 @@ describe("AI notice: says the answers come from AI", () => {
   });
 
   it("has words for every language the widget speaks", () => {
-    const table = /const TABLE[^=]*=\s*\{([^}]*)\}/.exec(readFileSync(new URL("../../../packages/widget/src/i18n.ts", import.meta.url), "utf8"))![1]!;
-    const languages = table.split(",").map((x) => x.trim()).filter(Boolean);
-    expect(languages.length).toBeGreaterThanOrEqual(8);
-    for (const lang of languages) expect(AI_TERMS[lang]?.length ?? 0, lang).toBeGreaterThan(0);
+    expect(LOCALES.length).toBeGreaterThanOrEqual(8);
+    for (const lang of LOCALES) expect(AI_TERMS[lang]?.length ?? 0, lang).toBeGreaterThan(0);
   });
 });
 

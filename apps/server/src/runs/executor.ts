@@ -36,7 +36,7 @@ import {
 } from "./tools.js";
 import type { RunEventBus, SendRunEvent } from "./events.js";
 import { listMcpServers, mcpRunTools } from "../mcp/servers.js";
-import { answerLanguage, localizedDefault, messages, statedLanguage, visitorLanguage, type FailureCode } from "../i18n/messages.js";
+import { answerLanguage, localizedDefault, messages, ownVersion, statedLanguage, visitorLanguage, type FailureCode } from "../i18n/messages.js";
 import { helperTotals, newTimings, timedReranker, timeInto, withRunTimings, type RunTimings } from "./timings.js";
 import { maskSecrets } from "../lib/secrets.js";
 
@@ -473,7 +473,7 @@ export class RunExecutor {
         FROM messages
         WHERE conversation_id = ${job.conversationId} AND id <> ${job.userMessage.id} AND status = 'complete'
         ORDER BY created_at DESC, id DESC LIMIT 40`;
-      // For texts written per language (the handoff message): the language of the visitor's latest messages, as for the handoff button.
+      // For texts written per language (handoff message, refusals): the language of the visitor's latest messages, as for the handoff button.
       const latest = [job.userMessage.content, ...historyRows.filter((r) => r.role === "user").slice(0, 2).map((r) => r.content)];
       const spoken = { language, found: visitorLanguage(latest, job.context?.locale, job.locale).found };
       // What the models see of what people wrote (the visitor, the team): masked when the assistant masks personal data.
@@ -500,7 +500,7 @@ export class RunExecutor {
       const termHit = terms.find(job.userMessage.content) !== null;
       const guard = checkQuestion(
         { models: helpers, log: this.log },
-        { alias: aux, question: visitor.question, previous: [...history].reverse().find((t) => t.role === "user")?.content, guardrails: g, terms, signal, language },
+        { alias: aux, question: visitor.question, previous: [...history].reverse().find((t) => t.role === "user")?.content, guardrails: g, terms, signal, language, own: { assistant: a, visitor: spoken } },
       );
 
       // Playbooks the model may open, loaded while retrieval runs.
@@ -747,7 +747,7 @@ export class RunExecutor {
       else if (answerTerm) {
         // Text already streamed is replaced: message.completed carries the final content.
         pending = "";
-        text = localizedDefault(g.refusalMessage, language, "guardrailRefusal");
+        text = ownVersion(a, "refusalMessage", spoken) ?? localizedDefault(g.refusalMessage, language, "guardrailRefusal");
         sources.length = 0;
         await sql`UPDATE runs SET guardrail = 'answer_term', guardrail_detail = ${answerTerm} WHERE id = ${job.runId}`;
         metrics.guardrails.inc({ result: "blocked", rule: "answer_term" });

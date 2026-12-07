@@ -39,6 +39,7 @@ import { brandEtag, DEFAULT_BRAND, logoHeaders, logoImage, readBrand, signInLogo
 import { deriveKey } from "../../lib/crypto.js";
 import { badRequest, conflictBecause, forbidden, notFound, unauthorized } from "../../lib/errors.js";
 import { activeTraceIds } from "../../lib/telemetry.js";
+import { defaultLanguage } from "../../i18n/messages.js";
 import { param, route } from "../define.js";
 import type { AppEnv, Services } from "../env.js";
 import { matchesEtag } from "../middleware.js";
@@ -94,14 +95,15 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
       method: "get", path: "/auth/brand", tag: "Console sign-in", summary: "How the sign-in page looks",
       description:
         "Name, subtitle, logo address (`logoUrl`), accent colour and support contact for the console's sign-in page: the organization's own when " +
-        "the installation has exactly one active organization, otherwise the product default (all null). Nothing else is returned. Supports If-None-Match.",
+        "the installation has exactly one active organization, otherwise the product default (all null); and the installation's language " +
+        "(`language`, DEFAULT_LANGUAGE), which the console uses when neither a saved choice nor the browser gives one it has. Nothing else is returned. Supports If-None-Match.",
       auth: "none", response: { status: 200, schema: SignInBrand },
     },
     async (c) => {
       const brand = (await signInTenant(sql))?.brand ?? { ...DEFAULT_BRAND };
       const logo = logoImage(brand.logo);
       // `logo` (inline) stays for consoles that do not read logoUrl yet.
-      const body: SignInBrand = { ...brand, logoUrl: logo ? signInLogoUrl(logo) : null };
+      const body: SignInBrand = { ...brand, logoUrl: logo ? signInLogoUrl(logo) : null, language: defaultLanguage() };
       const etag = brandEtag(body);
       c.header("Cache-Control", "public, max-age=60");
       c.header("ETag", etag);

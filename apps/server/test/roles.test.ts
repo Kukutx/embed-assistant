@@ -52,6 +52,8 @@ const VIEWER_ROUTES = [
   "GET /v1/admin/assistants/{id}/versions",
   "GET /v1/admin/assistants/{id}/versions/{version}",
   "GET /v1/admin/capacity",
+  // No visitor text: the installation language, interface languages and a new assistant's built-in texts.
+  "GET /v1/admin/defaults",
   "GET /v1/admin/eval-runs/{id}",
   "GET /v1/admin/evals",
   "GET /v1/admin/evals/{id}",

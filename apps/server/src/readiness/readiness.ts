@@ -1,10 +1,25 @@
 /** Loads what the readiness checks read, for the widgets of one tenant, and keeps the confirmations by hand. */
-import { ROLE_PERMISSIONS, TOPIC_REPORT_MAX_DAYS, type ReadinessConfirmation, type ReadinessItem, type Role, type WidgetReadiness } from "@embed-assistant/protocol";
+import { ROLE_PERMISSIONS, TOPIC_REPORT_MAX_DAYS, type AssistantTextVersion, type ReadinessConfirmation, type ReadinessItem, type Role, type WidgetReadiness, type WidgetTextVersion } from "@embed-assistant/protocol";
 import { listActions } from "../actions/actions.js";
 import type { Sql } from "../db/pool.js";
-import { guardrailsOf, listAssistants, listSources, listWidgets, type AssistantRow, type WidgetRow } from "../db/store.js";
+import {
+  assistantTextsOf,
+  guardrailsOf,
+  listAssistants,
+  listSources,
+  listWidgets,
+  mainLanguageOf,
+  widgetLocaleOf,
+  widgetTextsOf,
+  type AssistantRow,
+  type WidgetRow,
+} from "../db/store.js";
+import { LANGUAGES } from "../i18n/languages/index.js";
+import { defaultLanguage, translatesItself } from "../i18n/messages.js";
+import { ASSISTANT_FIELDS, holds, publicTextsOf } from "../i18n/versions.js";
 import { fewAtATime, REPORT_QUERY_WIDTH } from "../insights/fewAtATime.js";
 import { analysisAliases } from "../insights/topics.js";
+import { languagePrivacyUrls } from "../lib/privacyAck.js";
 import { iso } from "../lib/time.js";
 import { listMcpServers } from "../mcp/servers.js";
 import { listConnections } from "../models/connections.js";
@@ -26,6 +41,7 @@ import {
   type ReadinessDataFlows,
   type ReadinessFirstModel,
   type ReadinessSuite,
+  type ReadinessVersion,
   type Revisions,
   type StoredConfirmation,
   VISITOR_DATA_FREE_EVENTS,
@@ -238,11 +254,16 @@ function contextOf(
 ): ReadinessContext {
   const g = guardrailsOf(a);
   const def = a.template_id ? templateById(a.template_id) : null;
+  // The AI notice of each language the widget shows, as the public config gives them.
+  const shown = publicTextsOf(a, w);
+  const notice = shown.assistant.disclaimer;
+  const disclaimers = Object.fromEntries(Object.entries(shown.texts).flatMap(([l, v]) => (v.disclaimer && v.disclaimer.trim() !== (notice?.trim() ?? "") ? [[l, v.disclaimer]] : [])));
   return {
     widget: {
       id: w.id,
       allowedOrigins: w.allowed_origins,
       privacyUrl: w.theme.privacyUrl ?? null,
+      privacyUrls: languagePrivacyUrls(w),
       privacyAck: { enabled: w.theme.privacyAck?.enabled ?? false, texts: w.theme.privacyAck?.texts ?? {}, reaskDays: w.theme.privacyAck?.reaskDays ?? null },
       features: { history: w.features.history, storage: w.features.storage ?? "local", voice: w.features.voice ?? false, attachments: w.features.attachments ?? false, feedback: w.features.feedback },
       access: w.access,
@@ -250,7 +271,8 @@ function contextOf(
     assistant: {
       id: a.id,
       modelAlias: a.model_alias,
-      disclaimer: a.disclaimer,
+      disclaimer: notice,
+      disclaimers,
       sourceIds: a.source_ids,
       groundedOnly: a.grounded_only,
       handoff: { enabled: a.handoff.enabled, url: a.handoff.url },
@@ -275,7 +297,74 @@ function contextOf(
     operators: x.operators,
     handoffWebhooks: x.handoffWebhooks,
     evalPassPercent: x.evalPassPercent,
+    languages: {
+      widget: widgetLocaleOf(w),
+      installation: defaultLanguage(),
+      assistant: mainLanguageOf(a),
+      interfaces: LANGUAGES,
+      assistantVersions: assistantVersions(a),
+      widgetVersions: widgetVersions(w),
+    },
   };
+}
+
+/** A main text is set. */
+const filled = (text: string | null | undefined) => !!text?.trim();
+
+/**
+ * The assistant's versions (its texts and handoff messages in other languages), each with the main texts it has none
+ * of, as the console counts them: those set (the handoff texts while handoff is on), but the refusal and handoff
+ * messages only when written by an admin (a built-in or template text reaches each visitor in their language).
+ */
+export function assistantVersions(a: AssistantRow): Record<string, ReadinessVersion> {
+  const texts = assistantTextsOf(a);
+  const messages = Object.fromEntries(Object.entries(a.handoff.messages ?? {}).filter(([, m]) => filled(m)));
+  const handoff = a.handoff.enabled;
+  const needed: [string, boolean, (v: AssistantTextVersion, language: string) => boolean][] = [
+    ["name", filled(a.name), (v) => holds(v.name)],
+    ["greeting", filled(a.greeting), (v) => holds(v.greeting)],
+    ["suggestions", a.suggestions.length > 0, (v) => holds(v.suggestions)],
+    ["placeholder", filled(a.placeholder), (v) => holds(v.placeholder)],
+    ["disclaimer", filled(a.disclaimer), (v) => holds(v.disclaimer)],
+    ["handoffLabel", handoff && filled(a.handoff.label), (v) => holds(v.handoffLabel)],
+    ["teamName", handoff && filled(a.handoff.agentName), (v) => holds(v.teamName)],
+    ["refusalMessage", !translatesItself(guardrailsOf(a).refusalMessage, "guardrailRefusal"), (v) => holds(v.refusalMessage)],
+    ["handoffMessage", handoff && !translatesItself(a.handoff.message, "handoff"), (_, l) => Object.hasOwn(messages, l)],
+  ];
+  const out: Record<string, ReadinessVersion> = {};
+  for (const l of [...new Set([...Object.keys(texts), ...Object.keys(messages)])].sort()) {
+    const v = Object.hasOwn(texts, l) ? texts[l]! : {};
+    out[l] = { missing: needed.filter(([, main, has]) => main && !has(v, l)).map(([key]) => key), onScreen: ASSISTANT_FIELDS.some((k) => holds(v[k])) };
+  }
+  return out;
+}
+
+/** The main texts of a widget a version may have its own of, in the console's order (addresses are not texts). */
+const WIDGET_TEXTS = ["launcherLabel", "teaser", "subtitle", "intro", "suggestionsTitle", "linksTitle", "notice", "links", "signInMessage"] as const satisfies readonly (keyof WidgetTextVersion)[];
+
+/** The widget's versions, each with the main texts it has none of: those set, the sign-in message only for signed-in visitors. */
+export function widgetVersions(w: WidgetRow): Record<string, ReadinessVersion> {
+  const texts = widgetTextsOf(w);
+  const t = w.theme;
+  const main: Record<(typeof WIDGET_TEXTS)[number], boolean> = {
+    launcherLabel: filled(t.launcherLabel),
+    teaser: filled(t.teaser),
+    subtitle: filled(t.subtitle),
+    intro: filled(t.intro),
+    suggestionsTitle: filled(t.suggestionsTitle),
+    linksTitle: filled(t.linksTitle),
+    notice: filled(t.notice),
+    links: (t.links?.length ?? 0) > 0,
+    signInMessage: w.access === "signed-in" && filled(w.sign_in_message),
+  };
+  return Object.fromEntries(
+    Object.keys(texts)
+      .sort()
+      .map((l) => {
+        const v = texts[l]!;
+        return [l, { missing: WIDGET_TEXTS.filter((k) => main[k] && !holds(v[k])), onScreen: Object.values(v).some(holds) }];
+      }),
+  );
 }
 
 /** The widget's confirmations, with the tenant-wide ones where the widget has none; withdrawn ones are none. */

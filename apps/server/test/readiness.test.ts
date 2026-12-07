@@ -32,6 +32,7 @@ function ready(over: Partial<ReadinessContext> = {}): ReadinessContext {
       id: "wgt_1",
       allowedOrigins: [ORIGIN],
       privacyUrl: "https://www.comune.example/privacy",
+      privacyUrls: {},
       privacyAck: { enabled: false, texts: {}, reaskDays: null },
       features: { history: true, storage: "local", voice: false, attachments: false, feedback: true },
       access: "everyone",
@@ -40,6 +41,7 @@ function ready(over: Partial<ReadinessContext> = {}): ReadinessContext {
       id: "ast_1",
       modelAlias: "standard",
       disclaimer: null,
+      disclaimers: {},
       sourceIds: ["src_1"],
       groundedOnly: true,
       handoff: { enabled: true, url: null },
@@ -64,6 +66,8 @@ function ready(over: Partial<ReadinessContext> = {}): ReadinessContext {
     operators: 1,
     handoffWebhooks: 0,
     evalPassPercent: 80,
+    // One language: the items on texts in other languages do not apply.
+    languages: { widget: "it", installation: "en", assistant: null, interfaces: ["it", "en"], assistantVersions: {}, widgetVersions: {} },
     ...over,
   };
 }
@@ -510,6 +514,23 @@ describe.skipIf(!DB)("readiness API (postgres)", () => {
     await confirm(kept.id, "privacy_review", "ok");
     await admin("DELETE", `/assistants/${a.id}`, undefined, 204);
     expect((await sql`SELECT widget_id FROM readiness_confirmations WHERE tenant_id = ${tenantId}`).map((x) => x.widget_id)).toEqual([kept.id]);
+  });
+
+  it("compares the safeguards with the template a later save names, and with none once it is taken away", async () => {
+    const a = await admin("POST", "/assistants", { name: "Senza modello" }, 201);
+    const w = (await admin("POST", "/widgets", { assistantId: a.id, name: "Senza modello" }, 201)).widget;
+    const safeguards = async () => itemOf(await admin("GET", `/widgets/${w.id}/readiness`), "safeguards");
+    // Made without a template: nothing to compare with.
+    expect(await safeguards()).toBeUndefined();
+    expect((await admin("PATCH", `/assistants/${a.id}`, { templateId: "public-services" })).templateId).toBe("public-services");
+    expect(await safeguards()).toMatchObject({ state: "todo", reason: "off", params: { template: "public-services" } });
+    await admin("PATCH", `/assistants/${a.id}`, { templateId: "education" });
+    expect(await safeguards()).toMatchObject({ state: "todo", reason: "off", params: { missing: ["moderation"], template: "education" } });
+    // A save without templateId keeps it; null takes it away.
+    await admin("PATCH", `/assistants/${a.id}`, { name: "Sportello" });
+    expect((await safeguards())!.params).toMatchObject({ template: "education" });
+    await admin("PATCH", `/assistants/${a.id}`, { templateId: null });
+    expect(await safeguards()).toBeUndefined();
   });
 
   it("lists the new routes in the OpenAPI document", async () => {

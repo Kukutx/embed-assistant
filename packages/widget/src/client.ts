@@ -115,8 +115,8 @@ function randomId(): string {
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-/** Kept for one identity (the one `who` names): dropped when another one uses this browser. */
-const OWN = ["conversation", "handoff", "notices", "privacyAck"];
+/** Kept for one identity (the one `who` names): dropped when another one uses this browser. "lang": the language chosen in the menu. */
+const OWN = ["conversation", "handoff", "notices", "privacyAck", "lang"];
 
 /** A short, stable tag for an id (the id itself is not kept). */
 const hash = (s: string) => [...s].reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) | 0, 7).toString(36);
@@ -171,7 +171,9 @@ export class Client {
   setLocale(locale: string | undefined) {
     if (locale === this.locale) return;
     this.locale = locale;
+    // One being started in the previous language is dropped when it comes (see startSession).
     this.session = null;
+    this.sessionPromise = null;
   }
 
   /**
@@ -337,9 +339,11 @@ export class Client {
   }
 
   private async startSession(): Promise<Session> {
-    // identify() called meanwhile: what was started for the earlier identity is dropped, the new one starts.
+    // identify() or setLocale() called meanwhile: what was started for the earlier identity or language is dropped,
+    // the new one starts.
     const gen = this.gen;
-    const stale = () => gen !== this.gen;
+    const locale = this.locale;
+    const stale = () => gen !== this.gen || locale !== this.locale;
     // Signed in on an earlier page: identify() may come a moment after this page loaded.
     if (!this.tokenProvider && this.get("who")?.[0] === "u")
       await (this.grace ??= new Promise<void>((r) => setTimeout((this.identified = r), IDENTIFY_GRACE_MS)));
@@ -352,7 +356,7 @@ export class Client {
       try {
         const cached = JSON.parse(this.get("session") ?? "null") as (Session & { locale?: string | null }) | null;
         // Started in the same language: the session's language is the one the server writes in.
-        if (this.fresh(cached) && cached.subject.kind === "anonymous" && (cached.locale ?? null) === (this.locale ?? null)) {
+        if (this.fresh(cached) && cached.subject.kind === "anonymous" && (cached.locale ?? null) === (locale ?? null)) {
           this.own(cached);
           return (this.session = cached);
         }
@@ -375,7 +379,7 @@ export class Client {
       this.request<Session>(
         "POST",
         "/v1/sessions",
-        { widgetId: this.widgetId, ...(token ? { userToken: token } : { anonymousId: this.anonymousId() }), ...(this.locale ? { locale: this.locale } : {}) },
+        { widgetId: this.widgetId, ...(token ? { userToken: token } : { anonymousId: this.anonymousId() }), ...(locale ? { locale } : {}) },
         false,
       );
     let s: Session;
@@ -402,7 +406,7 @@ export class Client {
     if (stale()) return this.ensureSession();
     this.own(s, refused);
     this.session = s;
-    this.set("session", s.subject.kind === "anonymous" ? JSON.stringify({ ...s, locale: this.locale ?? null }) : null);
+    this.set("session", s.subject.kind === "anonymous" ? JSON.stringify({ ...s, locale: locale ?? null }) : null);
     return s;
   }
 

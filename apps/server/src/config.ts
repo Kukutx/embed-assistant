@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { OutputMarking } from "@embed-assistant/protocol";
+import { LANGUAGES, type Language } from "./i18n/languages/index.js";
 import { readModelsFile } from "./models/registry.js";
 
 const bool = z
@@ -18,6 +19,16 @@ const EnvSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(8787),
   /** Public URL of this server, used in embed snippets and absolute links. */
   PUBLIC_BASE_URL: z.string().url().default("http://localhost:8787"),
+  /**
+   * The installation's language for visitors: the seed's texts, new widgets and assistants in the console, and the
+   * last fallback of every text instead of English. One of the languages both the widget and the server speak.
+   */
+  DEFAULT_LANGUAGE: z
+    .string()
+    .trim()
+    .refine((v): v is Language => (LANGUAGES as readonly string[]).includes(v), `must be one of ${LANGUAGES.join(", ")}`)
+    .transform((v) => v as Language)
+    .default("en"),
   /** postgres:// or postgresql://; the driver reads any other scheme as a local PostgreSQL (127.0.0.1:5432). */
   DATABASE_URL: z
     .string()

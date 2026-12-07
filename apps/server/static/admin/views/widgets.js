@@ -1,10 +1,12 @@
 import { allowed, isOwner } from "../lib/auth.js";
 import { contrast, currentBrand } from "../lib/brand.js";
 import { LANG, tx } from "../lib/i18n.js";
-import { address, api, busySubmit, confirmAction, copyButton, errorNotice, field, guardUnsaved, h, hashParam, headRow, lines, markField, MAX_TOKEN_BUDGET, modal, ownerNote, readOnly, safely, showError, THEMES } from "../lib/ui.js";
+import { address, api, busySubmit, confirmAction, copyButton, currentPage, errorNotice, field, guardUnsaved, h, hashParam, headRow, lines, markField, MAX_TOKEN_BUDGET, modal, opener, ownerNote, readOnly, safely, savedMeanwhile, showError, THEMES } from "../lib/ui.js";
 import { readinessBox, showReadinessIfOpen } from "../lib/readiness.js";
 import { route } from "../lib/nav.js";
 import { siteOrigin } from "../lib/addresses.js";
+import { installation, installationLanguage, interfaceLanguages, languageBar, languageName, saveNotes, versionField, versionNotes, versionTexts, versionValue } from "../lib/languages.js";
+import { showsAssistantTexts, showsWidgetTexts } from "../lib/versionRules.js";
 
 export async function widgets(main) {
   const canWrite = allowed("config:write");
@@ -15,10 +17,19 @@ export async function widgets(main) {
     api("GET", "/assistants"),
     // The budget that applies to widgets without their own; only roles that manage Settings may read it.
     allowed("security:manage") ? api("GET", "/settings").catch(() => null) : null,
+    // The installation's languages, for the widget's language and the texts in other languages.
+    installation(),
   ]);
-  const edit = (w) => widgetForm(w, assistantsList, () => route(), settings);
+  // The form opens with the widget, and the assistants it offers, as saved now: another administrator may have saved
+  // them since this page loaded (an assistant made and chosen since then shows, so a save keeps it). Not when the
+  // person has left this page meanwhile: the form belongs to the page it was asked on.
+  const edit = async (w) => {
+    const page = currentPage();
+    const [now, assistantsNow] = await Promise.all([w && api("GET", `/widgets/${w.id}`), api("GET", "/assistants")]);
+    if (currentPage() === page) widgetForm(now, assistantsNow, () => route(), settings);
+  };
   main.append(
-    canWrite ? h("div", { class: "row", style: "margin-bottom:12px" }, h("button", { class: "btn primary", disabled: !assistantsList.length, onclick: () => edit(null), text: tx("New widget") })) : "",
+    canWrite ? h("div", { class: "row", style: "margin-bottom:12px" }, h("button", { class: "btn primary", disabled: !assistantsList.length, onclick: opener(() => edit(null)), text: tx("New widget") })) : "",
     h(
       "div",
       { class: "card" },
@@ -49,7 +60,7 @@ export async function widgets(main) {
                     h("button", { class: "btn", type: "button", onclick: safely(() => showSnippet(w)), text: tx("Embed") }),
                     // In the widget's language, else the console's: the test page itself is in English.
                     h("a", { class: "btn", href: `/demo?widget=${encodeURIComponent(w.id)}&locale=${encodeURIComponent(w.defaultLocale ?? LANG)}`, target: "_blank", rel: "noopener", text: tx("Try") }),
-                    h("button", { class: "btn", type: "button", onclick: () => edit(w), text: canWrite ? tx("Edit") : tx("View") }),
+                    h("button", { class: "btn", type: "button", onclick: opener(() => edit(w)), text: canWrite ? tx("Edit") : tx("View") }),
                     canWrite
                       ? h("button", {
                           class: "btn danger",
@@ -88,7 +99,7 @@ export async function widgets(main) {
   const open = list.find((w) => w.id === hashParam("open"));
   const check = list.find((w) => w.id === hashParam("readiness"));
   if (open || check) history.replaceState(null, "", "#/widgets");
-  if (open) edit(open);
+  if (open) edit(open).catch(showError);
   else if (check) modal(tx("Readiness of {0}", check.name), readinessBox(check.id), { wide: true });
 }
 
@@ -132,18 +143,6 @@ const PRESETS = () => [
   ["rounded", tx("Rounded")],
 ];
 
-/** Languages the widget ships (packages/widget/src/i18n.ts), named in their own language. */
-export const WIDGET_LOCALES = [
-  ["it", "Italiano"],
-  ["en", "English"],
-  ["de", "Deutsch"],
-  ["fr", "Français"],
-  ["es", "Español"],
-  ["pt", "Português"],
-  ["zh", "中文"],
-  ["ja", "日本語"],
-];
-
 /** Icons of a start-screen link (LinkIcon); "" = none chosen, the widget shows the generic link icon. */
 const LINK_ICONS = () => [
   ["", tx("Default (link)")],
@@ -174,8 +173,8 @@ export function choice(options, current) {
 const numberOrNull = (input) => (input.value.trim() === "" ? null : Number(input.value));
 const textOrNull = (input) => input.value.trim() || null;
 
-/** A select of the widget languages; a saved value outside the list is kept as an option. */
-const localeSelect = (current) => choice([["", tx("auto (visitor's browser)")], ...WIDGET_LOCALES], current ?? "");
+/** A select of the languages the widget has an interface for (the server's); a saved value outside the list is kept as an option. */
+const localeSelect = (current) => choice([["", tx("auto (visitor's browser)")], ...interfaceLanguages()], current ?? "");
 
 let hintIds = 0;
 /** A checkbox with its explanation visible under it (and read with it by screen readers). */
@@ -270,8 +269,8 @@ function privacyAckEditor(initial) {
     ),
     /** The switch: the notice address is needed while it is on. */
     toggle: enabled,
-    /** False, with the row marked, when two rows have the same language (pt-BR and pt-PT are both pt): one text would be lost. */
-    check: () => {
+    /** The language field of a row whose language another row has (pt-BR and pt-PT are both pt), marked: one text would be lost. Else null. */
+    listedTwice: () => {
       const seen = new Set();
       for (const r of rows.children) {
         const [lang] = r.ackValue();
@@ -281,11 +280,11 @@ function privacyAckEditor(initial) {
           details.hidden = false;
           markField(r.ackCode, tx("{0} is listed twice: keep it once.", lang));
           r.ackCode.focus();
-          return false;
+          return r.ackCode;
         }
         seen.add(lang);
       }
-      return true;
+      return null;
     },
     /** Undefined while never set and left off, so widgets that do not use it stay as they were. */
     value: () => {
@@ -297,17 +296,21 @@ function privacyAckEditor(initial) {
   };
 }
 
-/** One row per start-screen link (label, address, optional description, icon); other keys of a saved link are kept. */
-function linksEditor(initial) {
+/**
+ * One row per start-screen link (label, address, optional description, icon); other keys of a saved link are kept.
+ * A version's links (`language`) are named under texts.<language>.links and have their own hint.
+ */
+function linksEditor(initial, { language = null, hint = tx("Up to 6, e.g. your help center, status page or contact form. Empty rows are ignored.") } = {}) {
+  const prefix = language ? `texts.${language}.links` : "theme.links";
   const rows = h("div", { class: "link-rows" });
   const add = h("button", { type: "button", class: "btn", text: tx("Add link") });
   const sync = () => {
     add.disabled = rows.children.length >= MAX_START_LINKS;
   };
   const row = (l = {}) => {
-    const label = h("input", { value: l.label ?? "", maxlength: 60, placeholder: tx("Label"), "aria-label": tx("Label") });
+    const label = h("input", { value: l.label ?? "", maxlength: 60, placeholder: tx("Label"), "aria-label": tx("Label"), dir: "auto", lang: language ?? undefined });
     const url = h("input", { type: "url", value: l.url ?? "", placeholder: "https://…", "aria-label": tx("Address") });
-    const description = h("input", { value: l.description ?? "", maxlength: 140, placeholder: tx("Short description (optional)"), "aria-label": tx("Short description (optional)") });
+    const description = h("input", { value: l.description ?? "", maxlength: 140, placeholder: tx("Short description (optional)"), "aria-label": tx("Short description (optional)"), dir: "auto", lang: language ?? undefined });
     const icon = choice(LINK_ICONS(), l.icon ?? "");
     icon.setAttribute("aria-label", tx("Icon"));
     const el = h(
@@ -349,8 +352,10 @@ function linksEditor(initial) {
       h("legend", { text: tx("Links on the start screen") }),
       rows,
       h("div", { class: "row" }, add),
-      h("span", { class: "hint", text: tx("Up to 6, e.g. your help center, status page or contact form. Empty rows are ignored.") }),
+      h("span", { class: "hint" }, hint),
     ),
+    /** The labels of the links filled in, for the hint of a version. */
+    labels: () => [...rows.children].map((r) => r.linkValue()).filter((l) => l.label || l.url).map((l) => l.label || l.url),
     /**
      * Rows with neither a label nor an address are dropped; half-filled rows reach the API and fail
      * validation there. Each kept row's fields are named after their place in the list (theme.links.N.…), so errors land on them.
@@ -360,7 +365,18 @@ function linksEditor(initial) {
         const l = r.linkValue();
         return l.label || l.url;
       });
-      kept.forEach((r, i) => r.querySelectorAll("input, select").forEach((el, j) => (el.name = `theme.links.${i}.${["label", "url", "description", "icon"][j]}`)));
+      kept.forEach((r, i) =>
+        r.querySelectorAll("input, select").forEach((el, j) => {
+          const part = ["label", "url", "description", "icon"][j];
+          el.name = `${prefix}.${i}.${part}`;
+          // A version's fields say their language in error messages.
+          if (language) {
+            const n = i + 1;
+            const what = part === "url" ? tx("Start screen link {0}: address", n) : part === "label" ? tx("Start screen link {0}: label", n) : tx("Start screen link {0}", n);
+            el.dataset.label = tx("{0} ({1})", what, languageName(language));
+          }
+        }),
+      );
       return kept.map((r) => r.linkValue());
     },
   };
@@ -490,6 +506,107 @@ function widgetLook(f, t, assistantsList) {
   };
 }
 
+/** What the hint of a version's field says when the main text is empty and visitors read a built-in one. */
+const BUILT_IN = () => tx("Main text: the built-in one, in the visitor's language.");
+
+/**
+ * The widget's texts in other languages: the language bar over the main texts (`main`), a tab per version with
+ * the same texts, and the notes for Save. Fields are named after their place in the API (texts.<language>.…).
+ */
+function widgetTexts(f, w, assistantsList, main) {
+  const saved = w?.texts ?? {};
+  const version = (code) => {
+    const s = saved[code] ?? {};
+    // A text of the version, with the main field it stands for; addresses are not texts a version must have.
+    const text = (key, label, mainInput, { max, area = false, address = false, builtIn = null, counts } = {}) => {
+      const control = area
+        ? h("textarea", { value: s[key] ?? "", maxlength: max, rows: 2 })
+        : h("input", { value: s[key] ?? "", ...(address ? { type: "url", placeholder: "https://…" } : { maxlength: max }) });
+      return versionField(code, {
+        label,
+        control,
+        path: `texts.${code}.${key}`,
+        value: () => control.value.trim() || undefined,
+        main: () => mainInput.value.trim(),
+        builtIn,
+        ...(address ? { lead: tx("Main address:"), none: tx("Main address: none."), counts: () => false } : { counts }),
+      });
+    };
+    const signedIn = () => f.access.value === "signed-in";
+    const fields = {
+      launcherLabel: text("launcherLabel", tx("Button text"), f.launcherLabel, { max: 40 }),
+      teaser: text("teaser", tx("Hint message"), f.teaser, { max: 140 }),
+      subtitle: text("subtitle", tx("Subtitle"), f.subtitle, { max: 80 }),
+      intro: text("intro", tx("Introduction"), f.intro, { max: 300, area: true }),
+      suggestionsTitle: text("suggestionsTitle", tx("Heading of the suggested questions"), f.suggestionsTitle, { max: 60, builtIn: BUILT_IN() }),
+      linksTitle: text("linksTitle", tx("Heading of the links"), f.linksTitle, { max: 60, builtIn: BUILT_IN() }),
+      notice: text("notice", tx("Notice"), f.notice, { max: 200 }),
+      noticeUrl: text("noticeUrl", tx("Notice link (optional)"), f.noticeUrl, { address: true }),
+      privacyUrl: text("privacyUrl", tx("Privacy notice (optional)"), f.privacyUrl, { address: true }),
+      signInUrl: text("signInUrl", tx("Sign-in page address"), f.signInUrl, { address: true }),
+      signInMessage: text("signInMessage", tx("Message for visitors who are not signed in"), f.signInMessage, { max: 200, builtIn: BUILT_IN(), counts: () => signedIn() && !!f.signInMessage.value.trim() }),
+    };
+    // Links: the version's list replaces the main one; empty, the main links are shown.
+    const linkHint = h("span", {});
+    const linkList = linksEditor(s.links ?? [], { language: code, hint: linkHint });
+    fields.links = {
+      value: () => {
+        const links = linkList.value();
+        return links.length ? links : undefined;
+      },
+      missing: () => f.links.labels().length > 0 && !linkList.labels().length,
+      refresh: () => {
+        const labels = f.links.labels();
+        linkHint.textContent = labels.length ? tx("Empty: the main links are shown ({0}).", labels.join(", ")) : tx("Main links: none.");
+      },
+    };
+    const signIn = h("div", { class: "two" }, fields.signInUrl.el, fields.signInMessage.el);
+    return {
+      el: [
+        h("div", { class: "two" }, fields.launcherLabel.el, fields.teaser.el),
+        fields.subtitle.el,
+        fields.intro.el,
+        h("div", { class: "two" }, fields.suggestionsTitle.el, fields.linksTitle.el),
+        h("div", { class: "two" }, fields.notice.el, fields.noticeUrl.el),
+        fields.privacyUrl.el,
+        linkList.el,
+        signIn,
+      ],
+      missing: () => Object.values(fields).filter((x) => x.missing()).length,
+      onScreen: () => showsWidgetTexts(versionValue(s, fields)),
+      refresh: (lang) => {
+        for (const x of Object.values(fields)) x.refresh(lang);
+        // As in the main texts: the sign-in texts matter only for a widget for signed-in people.
+        signIn.hidden = !signedIn();
+      },
+      value: () => versionValue(s, fields),
+    };
+  };
+  const bar = languageBar({
+    legend: tx("Texts for visitors"),
+    main,
+    codes: Object.keys(saved),
+    mainLanguage: () => f.locale.value || null,
+    version,
+  });
+  /** What to check before saving, in the form as it is now (the readiness check says the same of what is saved, as advice). */
+  const notes = () => {
+    const lang = f.locale.value || null;
+    const versions = bar.versions();
+    const assistant = assistantsList.find((a) => a.id === f.assistantId.value);
+    const out = [];
+    if (!lang && ([...versions.values()].some((v) => v.onScreen()) || Object.values(assistant?.texts ?? {}).some(showsAssistantTexts))) out.push(tx("Choose the Default UI language: with texts in other languages, “auto” cannot say which language the main texts are in."));
+    if (lang && versions.has(lang)) out.push(tx("{0} is the language of the main texts, so its own texts are not used.", languageName(lang)));
+    out.push(...versionNotes([...versions].filter(([code]) => code !== lang)));
+    // The assistant's main texts in another language, and no version in this widget's: they show under its interface.
+    const W = lang ?? installationLanguage();
+    const A = assistant?.mainLanguage;
+    if (A && W && A !== W && !showsAssistantTexts(assistant.texts?.[W])) out.push(tx("The assistant's texts are in {0} and it has none in {1}: this widget shows them in {0}.", languageName(A), languageName(W)));
+    return out;
+  };
+  return { bar, notes };
+}
+
 function widgetForm(w, assistantsList, done, settings = null) {
   const canWrite = allowed("config:write");
   const t = w?.theme ?? {};
@@ -529,7 +646,8 @@ function widgetForm(w, assistantsList, done, settings = null) {
     privacyUrl: h("input", { type: "url", value: t.privacyUrl ?? "", placeholder: "https://…" }),
     links: linksEditor(t.links ?? []),
     privacyAck: privacyAckEditor(t.privacyAck),
-    locale: localeSelect(w?.defaultLocale ?? null),
+    // A new widget speaks the installation's language (the API's default stays "auto").
+    locale: localeSelect(w ? w.defaultLocale : installationLanguage()),
     budget: h("input", {
       type: "number",
       min: 1,
@@ -546,6 +664,8 @@ function widgetForm(w, assistantsList, done, settings = null) {
     attachments: h("input", { type: "checkbox", checked: w ? w.features.attachments : false }),
     helpCenter: h("input", { type: "checkbox", checked: w ? w.features.helpCenter : false }),
   };
+  // An assistant the list lacks (chosen since it was read): offered by its id, so a save keeps it, not the first one.
+  if (w && !assistantsList.some((a) => a.id === w.assistantId)) f.assistantId.append(h("option", { value: w.assistantId, text: w.assistantId }));
   f.assistantId.value = w?.assistantId ?? assistantsList[0]?.id;
   const look = widgetLook(f, t, assistantsList);
   // The sign-in page and message matter only when the assistant is for signed-in people.
@@ -574,6 +694,24 @@ function widgetForm(w, assistantsList, done, settings = null) {
   for (const [k, el] of Object.entries(f)) {
     if (el instanceof HTMLElement) el.name = PATHS[k] ?? (TOP.includes(k) ? k : FEATURES.includes(k) ? `features.${k}` : `theme.${k}`);
   }
+  // The visitor texts of the start screen and header in the widget's language, then a tab per other language.
+  const texts = widgetTexts(f, w, assistantsList, [
+    h("div", { class: "two" }, field(tx("Default UI language"), f.locale, tx("The chat's language when the site does not set one, and the language of the texts below."))),
+    field(tx("Subtitle"), f.subtitle, tx("A line under the chat title, e.g. the name of your organization.")),
+    field(tx("Introduction"), f.intro, tx("A paragraph under the greeting, e.g. what the assistant can help with.")),
+    h("div", { class: "two" }, field(tx("Heading of the suggested questions"), f.suggestionsTitle), field(tx("Heading of the links"), f.linksTitle)),
+    rowHint(tx("Shown only with start screen headings (Institutional style, or Start screen headings: Yes). Empty: the built-in heading, in the visitor's language."), f.suggestionsTitle, f.linksTitle),
+    h("div", { class: "two" }, field(tx("Notice"), f.notice, tx("Shown at the top of the start screen, e.g. a service outage or holiday opening hours.")), field(tx("Notice link (optional)"), f.noticeUrl)),
+    privacyNotice,
+    f.privacyAck.el,
+    f.links.el,
+  ]);
+  // The texts in other languages as the form opened them. Left so, a save does not send them: versions someone else
+  // saved meanwhile are kept (the API keeps what is not sent).
+  const openedTexts = w && JSON.stringify(versionTexts(texts.bar.versions()));
+  // The widget as this form started from it: a save over a newer one asks first (the API keeps the last save).
+  let baseUpdated = w?.updatedAt;
+  const notes = saveNotes();
   const msg = h("div");
   const form = h(
     "form",
@@ -581,7 +719,10 @@ function widgetForm(w, assistantsList, done, settings = null) {
       onsubmit: (e) => busySubmit(e, async () => {
         msg.replaceChildren();
         const origins = allowedSites(f.origins);
-        if (!origins || !f.privacyAck.check()) return;
+        if (!origins) return;
+        // A language listed twice is marked on the main texts' tab: shown, also when another language's tab is open.
+        const twice = f.privacyAck.listedTwice();
+        if (twice) return texts.bar.reveal(twice);
         const body = {
           name: f.name.value.trim(),
           assistantId: f.assistantId.value,
@@ -618,6 +759,7 @@ function widgetForm(w, assistantsList, done, settings = null) {
             links: f.links.value(),
           },
           defaultLocale: f.locale.value || null,
+          texts: versionTexts(texts.bar.versions()),
           dailyTokenBudget: f.budget.value ? Number(f.budget.value) : null,
           access: f.access.value,
           signInUrl: textOrNull(f.signInUrl),
@@ -633,7 +775,16 @@ function widgetForm(w, assistantsList, done, settings = null) {
             helpCenter: f.helpCenter.checked,
           },
         };
+        if (JSON.stringify(body.texts) === openedTexts) delete body.texts;
         try {
+          if (w) {
+            const now = await savedMeanwhile(`/widgets/${w.id}`, (n) => n.updatedAt === baseUpdated, {
+              ask: tx("Someone else saved this widget meanwhile: reload to see their changes. If you save now, your version replaces theirs."),
+              notSaved: tx("Not saved. To see the other changes, close this window and open the widget again."),
+            }, msg);
+            if (!now) return;
+            baseUpdated = now.updatedAt;
+          }
           const r = await api(w ? "PATCH" : "POST", w ? `/widgets/${w.id}` : "/widgets", body);
           dlg.close();
           done();
@@ -646,6 +797,8 @@ function widgetForm(w, assistantsList, done, settings = null) {
           } else showReadinessIfOpen({ widgetId: w.id }).catch(showError);
         } catch (err) {
           msg.replaceChildren(errorNotice(err, form));
+          // A refused text of another language: its tab is shown.
+          texts.bar.reveal(form.querySelector('[aria-invalid="true"]'));
         }
       }),
     },
@@ -692,23 +845,10 @@ function widgetForm(w, assistantsList, done, settings = null) {
       h("div", { class: "two" }, field(tx("Distance from the side (px)"), f.offsetX), field(tx("Distance from the bottom (px)"), f.offsetY)),
       rowHint(tx("0 to 400 px from the side and the bottom of the window, to move the button away from other floating buttons, such as accessibility tools or \"back to top\". Empty: the style's value."), f.offsetX, f.offsetY),
     ),
-    h(
-      "fieldset",
-      { class: "box" },
-      h("legend", { text: tx("Start screen and header") }),
-      field(tx("Subtitle"), f.subtitle, tx("A line under the chat title, e.g. the name of your organization.")),
-      field(tx("Introduction"), f.intro, tx("A paragraph under the greeting, e.g. what the assistant can help with.")),
-      h("div", { class: "two" }, field(tx("Heading of the suggested questions"), f.suggestionsTitle), field(tx("Heading of the links"), f.linksTitle)),
-      rowHint(tx("Shown only with start screen headings (Institutional style, or Start screen headings: Yes). Empty: the built-in heading, in the visitor's language."), f.suggestionsTitle, f.linksTitle),
-      h("div", { class: "two" }, field(tx("Notice"), f.notice, tx("Shown at the top of the start screen, e.g. a service outage or holiday opening hours.")), field(tx("Notice link (optional)"), f.noticeUrl)),
-      privacyNotice,
-      f.privacyAck.el,
-    ),
-    f.links.el,
+    texts.bar.el,
     h(
       "div",
       { class: "two" },
-      field(tx("Default UI language"), f.locale),
       field(
         tx("Daily token budget"),
         f.budget,
@@ -720,9 +860,18 @@ function widgetForm(w, assistantsList, done, settings = null) {
     checkWithHint(f.voice, tx("Voice input"), tx("Voice input uses the browser's speech recognition; Chrome and Edge send the audio to their vendor's speech service, Safari may process it on the device.")),
     checkWithHint(f.attachments, tx("Attachments"), tx("Visitors can attach files (PDF, Word, text) and screenshots. Files work with any language model; images need a model that can see them (see AI models).")),
     checkWithHint(f.helpCenter, tx("Help center tabs"), tx("Home, Messages and Help tabs at the bottom of the panel. Help lists the knowledge as articles visitors can browse, search and read.")),
+    notes.el,
     msg,
-    canWrite ? h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit", text: w ? tx("Save") : tx("Create") })) : null,
+    canWrite ? h("div", { class: "row" }, notes.for(h("button", { class: "btn primary", type: "submit", text: w ? tx("Save") : tx("Create") }))) : null,
   );
+  // Tab names, counts and the notes follow the form.
+  const sync = () => {
+    texts.bar.refresh();
+    notes.show(texts.notes());
+  };
+  form.addEventListener("input", sync);
+  form.addEventListener("change", sync);
+  sync();
   // Read-only roles see the settings without being able to change them.
   if (canWrite) guardUnsaved(form);
   else readOnly(form);

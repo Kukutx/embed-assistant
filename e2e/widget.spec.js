@@ -1,4 +1,4 @@
-import { addOverlays, expect, expectAccessible, seed, test, widgetOnTop } from "./helpers.js";
+import { addOverlays, bilingualWidget, expect, expectAccessible, seed, test, widgetOnTop } from "./helpers.js";
 
 // The widget as a visitor meets it on a website: the demo page embeds the seeded widget with the
 // real loader. The server has no model provider, so answers quote the seeded knowledge.
@@ -66,4 +66,58 @@ test("the open chat stacks above overlays that cover the button", async ({ page 
   await panel.getByRole("button", { name: "Close chat" }).click();
   await expect(panel).not.toHaveClass(/ea-open/);
   expect(await widgetOnTop(page, tooltip)).toBe(false);
+});
+
+test("an English page gets the English version; Italiano in the menu switches the interface and the texts, also after a reload", async ({ page, request }) => {
+  const { widget, remove } = await bilingualWidget(request);
+  try {
+    // The demo page is in English (<html lang="en">); the widget's own language is Italian.
+    await page.goto(`/demo?widget=${widget.id}`);
+    await page.getByRole("button", { name: "Virtual assistant" }).click();
+    const panel = page.locator(".ea-panel");
+    await expect(panel.locator(".ea-welcome h2")).toHaveText("Good morning, how can I help?");
+    await expect(panel.locator(".ea-suggestion")).toHaveText(["How do I renew my identity card?"]);
+    await expect(panel.locator(".ea-subtitle")).toHaveText("Services for residents");
+    await expect(panel.getByRole("textbox")).toHaveAttribute("placeholder", "Ask a question…");
+    await expect(panel).toHaveAttribute("lang", "en");
+
+    // The languages in the header menu, each by its own name.
+    await panel.getByRole("button", { name: "More actions" }).click();
+    const group = panel.getByRole("group", { name: "Language" });
+    await expect(group.getByRole("menuitemradio")).toHaveText(["Italiano", "English"]);
+    await expect(group.getByRole("menuitemradio", { name: "English" })).toHaveAttribute("aria-checked", "true");
+    await expectAccessible(page);
+    await group.getByRole("menuitemradio", { name: "Italiano" }).click();
+    await expect(panel.locator(".ea-welcome h2")).toHaveText("Buongiorno, come posso aiutarti?");
+    await expect(panel.locator(".ea-suggestion")).toHaveText(["Come si rinnova la carta d'identità?"]);
+    await expect(panel.locator(".ea-subtitle")).toHaveText("Servizi al cittadino");
+    await expect(panel.getByRole("textbox")).toHaveAttribute("placeholder", "Scrivi la tua domanda…");
+    await expect(panel).toHaveAttribute("lang", "it");
+    await expect(panel.getByRole("button", { name: "Altre azioni" })).toBeFocused();
+    await expectAccessible(page);
+
+    // Still chosen on the next page view, the button included.
+    await page.reload();
+    await page.getByRole("button", { name: "Assistente virtuale" }).click();
+    await expect(panel.locator(".ea-welcome h2")).toHaveText("Buongiorno, come posso aiutarti?");
+    await panel.getByRole("button", { name: "Altre azioni" }).click();
+    await expect(panel.getByRole("group", { name: "Lingua" }).getByRole("menuitemradio", { name: "Italiano" })).toHaveAttribute("aria-checked", "true");
+    // Keyboard: Escape closes the menu, not the chat.
+    await page.keyboard.press("Escape");
+    await expect(panel.getByRole("group", { name: "Lingua" })).toBeHidden();
+    await expect(panel).toHaveClass(/ea-open/);
+  } finally {
+    await remove();
+  }
+});
+
+test("a widget without versions offers no language", async ({ page }) => {
+  await page.goto(`/demo?widget=${seed().widgetId}`);
+  await page.getByRole("button", { name: "Virtual assistant" }).click();
+  const panel = page.locator(".ea-panel");
+  await expect(panel.getByRole("textbox")).toBeVisible();
+  await panel.getByRole("button", { name: "More actions" }).click();
+  await expect(panel.getByRole("menuitem").first()).toBeVisible();
+  await expect(panel.getByRole("menuitemradio")).toHaveCount(0);
+  await expect(panel.getByRole("group", { name: "Language" })).toHaveCount(0);
 });

@@ -57,7 +57,7 @@ Per avere account personali serve il **single sign-on** con il sistema di autent
 1. Apri nel browser l'indirizzo della console, ad esempio `https://assistente.example.com/admin/` (l'indirizzo esatto te lo comunica l'assistenza tecnica).
 2. Se la tua organizzazione usa il single sign-on, premi **Accedi con single sign-on** ed entra con il tuo solito account di lavoro.
 3. Altrimenti incolla la chiave nel campo **Chiave di amministrazione** e premi **Accedi con la chiave**. La chiave resta salvata solo in quella scheda del browser: chiudendo la scheda esci dalla console.
-4. Per cambiare la lingua della console o passare dal tema chiaro a quello scuro, apri il menu con il tuo nome in basso a sinistra: **Lingua**, **Tema**. Nello stesso menu trovi **Esci**.
+4. Per cambiare la lingua della console o passare dal tema chiaro a quello scuro, apri il menu con il tuo nome in basso a sinistra: **Lingua**, **Tema**. Nello stesso menu trovi **Esci**. Finché non ne scegli una, la console usa la lingua del browser se la conosce (italiano, inglese o cinese), altrimenti quella dell'installazione, altrimenti l'inglese.
 
 Il menu a sinistra raggruppa le pagine: **Panoramica**; **Attività** (Richieste all'operatore, Conversazioni, Analisi); **Configurazione** (Assistenti, Modelli di IA, Base di conoscenza, Azioni, Procedure, Server MCP, Test di qualità); **Pubblicazione** (Widget, Webhook); **Amministrazione** (Utenti e accesso, Registro delle attività, Impostazioni).
 

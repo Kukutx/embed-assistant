@@ -4,10 +4,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatController, type ChatDeps, type ChatView } from "../src/chat/controller.js";
 import { HANDOFF_NOTE_MAX_MS } from "../src/chat/human.js";
 import { ApiError, type Client } from "../src/client.js";
-import { stringsFor } from "../src/i18n.js";
+import { STRINGS } from "../src/i18n/index.js";
 import type { ToolRegistration } from "../src/shared.js";
 
-const T = stringsFor("en").t;
+const T = STRINGS.en;
 const NOW = "2026-11-30T10:39:00.000Z";
 const TEXT = "The office is open **Monday to Friday** [1].";
 const CITATIONS = [{ index: 1, documentId: "doc_1", title: "Opening hours", url: "https://example.org/hours", snippet: "" }];
