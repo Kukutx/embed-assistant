@@ -41,8 +41,15 @@ export interface UserRow {
   held?: boolean;
 }
 
-/** Columns computed for a user row (alias `t`): has_passkey. */
-export const userExtras = (sql: Tx, t: string) => sql`EXISTS (SELECT 1 FROM console_passkeys p WHERE p.user_id = ${sql(t)}.id) AS has_passkey`;
+/** The host passkeys are made for (PUBLIC_BASE_URL's), set when the services start; passkeys of another host do not count. */
+let passkeyHost: string | null = null;
+export const setPasskeyHost = (host: string): void => {
+  passkeyHost = host;
+};
+
+/** Columns computed for a user row (alias `t`): has_passkey (a passkey for this host). */
+export const userExtras = (sql: Tx, t: string) =>
+  sql`EXISTS (SELECT 1 FROM console_passkeys p WHERE p.user_id = ${sql(t)}.id ${passkeyHost ? sql`AND p.rp_id = ${passkeyHost}` : sql``}) AS has_passkey`;
 
 /** The second factors a user has (recovery codes are a way back in, not a factor). */
 export const secondFactors = (r: UserRow): ("totp" | "passkey")[] => [...(r.totp_secret_enc ? (["totp"] as const) : []), ...(r.has_passkey ? (["passkey"] as const) : [])];

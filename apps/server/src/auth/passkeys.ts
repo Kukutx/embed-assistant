@@ -8,7 +8,8 @@
  *   person has, after something they know.
  * - A challenge works once: it is taken (cleared) before the response is checked, whatever the outcome.
  * - A credential is looked up for the person signing in only, and its signature counter must grow (when
- *   the authenticator keeps one); the new value is saved in the same conditional update.
+ *   the authenticator keeps one); the new value is saved in the same conditional update, and once it has
+ *   grown it never goes back to 0 (that would turn off the detection of cloned authenticators).
  */
 import {
   generateAuthenticationOptions,
@@ -125,7 +126,7 @@ export class Passkeys {
     }
     const [used] = await tx<PasskeyRow[]>`
       UPDATE console_passkeys SET counter = ${newCounter}, last_used_at = now()
-      WHERE id = ${key.id} AND (counter < ${newCounter} OR ${newCounter} = 0) RETURNING *`;
+      WHERE id = ${key.id} AND (counter < ${newCounter} OR (counter = 0 AND ${newCounter} = 0)) RETURNING *`;
     return used ?? null;
   }
 }

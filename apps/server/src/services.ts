@@ -11,6 +11,7 @@ import { metrics } from "./lib/metrics.js";
 import { RateLimiter } from "./lib/rateLimit.js";
 import { createMailer, type Mailer } from "./lib/mail.js";
 import { commonPasswords, PasswordHasher } from "./auth/password.js";
+import { setPasskeyHost } from "./auth/console.js";
 import { ConnectionSync } from "./models/connections.js";
 import { ModelError } from "./models/types.js";
 import { loadModelsFile, ModelRegistry } from "./models/registry.js";
@@ -38,6 +39,7 @@ export function createServices(cfg: Config, overrides: { sql?: Sql; log?: Logger
   setFetchUserAgent(cfg.FETCH_USER_AGENT);
   // A package without the common-password list fails here, not at someone's first password.
   commonPasswords();
+  setPasskeyHost(new URL(cfg.PUBLIC_BASE_URL).hostname);
   const models =
     overrides.models ??
     new ModelRegistry(loadModelsFile(cfg), {

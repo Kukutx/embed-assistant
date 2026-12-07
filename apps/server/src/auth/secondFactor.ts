@@ -27,7 +27,7 @@ import { secondFactors, type UserRow } from "./console.js";
 import { CODE_CHECKS_PER_ACCOUNT, PENDING_SECONDS, PENDING_WRONG_CODES, PER_IP } from "./limits.js";
 import { mailText, type MailKind } from "./mailTexts.js";
 import { normalizeRecoveryCode, recoveryCodesLeft, replaceRecoveryCodes, useRecoveryCode, type RecoveryKey } from "./recoveryCodes.js";
-import { qualifies, secondFactorRequired, type AccountRow, type RequestMeta, type SignIns } from "./signIn.js";
+import { qualifies, secondFactorRequired, type AccountRow, type Attempt, type RequestMeta, type SignIns } from "./signIn.js";
 import { claimTotpStep, newTotpSecret, totpSetup, totpStep } from "./totp.js";
 import { Passkeys, type PasskeyRow } from "./passkeys.js";
 import type { AuthenticationResponseJSON, PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequestOptionsJSON, RegistrationResponseJSON } from "@simplewebauthn/server";
@@ -165,10 +165,12 @@ export class SecondFactors {
 
   // ---------------------------------------------------------------- at sign-in
 
-  /** POST /auth/second-factor: an authenticator code or a recovery code (told apart by shape). */
-  async secondFactor(token: string, code: string, meta: RequestMeta): Promise<SignInStep> {
-    await this.s.limiter.hit(`auth:codes:${meta.ipKey}`, PER_IP.codes.limit, PER_IP.codes.seconds);
-    const { account } = await this.pendingAccount(token, "second-factor");
+  /**
+   * Counts a code check (a code or a passkey answer) before it is looked at: for the e-mail and address,
+   * and for the account from all addresses. Refused (429 held) while either waits; a hold that starts here
+   * is audited (`auth.locked`) and the person is told.
+   */
+  private async countCodeCheck(account: AccountRow, meta: RequestMeta): Promise<Attempt> {
     const subject = this.signIns.subject(account.email);
     const attempt = await this.signIns.attempt(subject, this.signIns.address(meta), "code");
     if (!attempt.allowed) {
@@ -184,6 +186,14 @@ export class SecondFactors {
       }
       throw held(accountCheck.retryAfter);
     }
+    return attempt;
+  }
+
+  /** POST /auth/second-factor: an authenticator code or a recovery code (told apart by shape). */
+  async secondFactor(token: string, code: string, meta: RequestMeta): Promise<SignInStep> {
+    await this.s.limiter.hit(`auth:codes:${meta.ipKey}`, PER_IP.codes.limit, PER_IP.codes.seconds);
+    const { account } = await this.pendingAccount(token, "second-factor");
+    const attempt = await this.countCodeCheck(account, meta);
     const checks = await this.reserveCheck(token, "second-factor");
     if (checks === null) throw pendingExpired();
     let used: { factor: "totp" | "recovery"; left?: number } | null = null;
@@ -352,14 +362,31 @@ export class SecondFactors {
     return out;
   }
 
-  /** DELETE /v1/admin/me/totp: owners and admins keep at least one factor (refused before the step-up is used). */
+  /**
+   * Whether removing one factor would leave an owner or admin with none, counted under the person's row
+   * lock in `tx` (two removals at once cannot both pass). `removing`: the factor going.
+   */
+  private async wouldLeaveNoFactor(tx: Tx, account: AccountRow, removing: "totp" | "passkey"): Promise<boolean> {
+    if (!secondFactorRequired(account)) return false;
+    // The lock first, then the count in a statement of its own: it sees what a removal before it committed.
+    await tx`SELECT 1 FROM console_users WHERE id = ${account.id} FOR UPDATE`;
+    const [r] = await tx<{ totp: boolean; passkeys: number }[]>`
+      SELECT totp_secret_enc IS NOT NULL AS totp,
+        (SELECT count(*)::int FROM console_passkeys p WHERE p.user_id = u.id AND p.rp_id = ${this.passkeys.rpID}) AS passkeys
+      FROM console_users u WHERE u.id = ${account.id}`;
+    const left = (r!.totp ? 1 : 0) + r!.passkeys - 1;
+    return left < 1 && (removing === "totp" ? r!.totp : r!.passkeys > 0);
+  }
+
+  private lastFactor = () => conflictBecause("owners and admins keep at least one second factor: add another one first", "second_factor_required");
+
+  /** DELETE /v1/admin/me/totp: owners and admins keep at least one factor (refused before the step-up is used, and again under the lock). */
   async removeTotp(account: AccountRow, input: StepUp, currentToken: string | undefined, meta: RequestMeta): Promise<void> {
-    if (account.totp_secret_enc && secondFactorRequired(account) && secondFactors(account).length === 1) {
-      throw conflictBecause("owners and admins keep at least one second factor: add another one first", "second_factor_required");
-    }
+    if (account.totp_secret_enc && (await this.wouldLeaveNoFactor(this.s.sql, account, "totp"))) throw this.lastFactor();
     await this.stepUp(account, input, "totp.remove", meta);
     if (!account.totp_secret_enc) return;
     await this.s.sql.begin(async (tx) => {
+      if (await this.wouldLeaveNoFactor(tx, account, "totp")) throw this.lastFactor();
       await tx`UPDATE console_users SET totp_secret_enc = NULL, totp_pending_enc = NULL, totp_confirmed_at = NULL, updated_at = now() WHERE id = ${account.id}`;
       await this.endOtherSessions(tx, account.id, currentToken);
       await this.endPending(tx, account.id);
@@ -431,11 +458,7 @@ export class SecondFactors {
   async passkeySignIn(token: string, response: AuthenticationResponseJSON, meta: RequestMeta): Promise<SignInStep> {
     await this.s.limiter.hit(`auth:codes:${meta.ipKey}`, PER_IP.codes.limit, PER_IP.codes.seconds);
     const { account } = await this.pendingAccount(token, "second-factor");
-    const subject = this.signIns.subject(account.email);
-    const attempt = await this.signIns.attempt(subject, this.signIns.address(meta), "code");
-    if (!attempt.allowed) throw held(attempt.retryAfter);
-    const accountCheck = await this.signIns.takeCodeCheck(subject);
-    if (!accountCheck.allowed) throw held(accountCheck.retryAfter);
+    const attempt = await this.countCodeCheck(account, meta);
     const checks = await this.reserveCheck(token, "second-factor");
     if (checks === null) throw pendingExpired();
     const challenge = await this.takeChallenge(token, "second-factor");
@@ -529,12 +552,12 @@ export class SecondFactors {
   async removePasskey(account: AccountRow, id: string, input: StepUp, currentToken: string | undefined, meta: RequestMeta): Promise<boolean> {
     const [key] = await this.s.sql<PasskeyRow[]>`SELECT * FROM console_passkeys WHERE id = ${id} AND user_id = ${account.id}`;
     if (!key) return false;
-    const [n] = await this.s.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM console_passkeys WHERE user_id = ${account.id}`;
-    if (secondFactorRequired(account) && (account.totp_secret_enc ? 1 : 0) + n!.n === 1) {
-      throw conflictBecause("owners and admins keep at least one second factor: add another one first", "second_factor_required");
-    }
+    // A passkey of another host is not a factor here: removing it is always allowed.
+    const counts = key.rp_id === this.passkeys.rpID;
+    if (counts && (await this.wouldLeaveNoFactor(this.s.sql, account, "passkey"))) throw this.lastFactor();
     await this.stepUp(account, input, "passkey.remove", meta);
     await this.s.sql.begin(async (tx) => {
+      if (counts && (await this.wouldLeaveNoFactor(tx, account, "passkey"))) throw this.lastFactor();
       await tx`DELETE FROM console_passkeys WHERE id = ${id} AND user_id = ${account.id}`;
       await this.endOtherSessions(tx, account.id, currentToken);
       await this.endPending(tx, account.id);
