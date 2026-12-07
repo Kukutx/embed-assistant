@@ -252,8 +252,9 @@ box-shadow:0 0 0 2px var(--ea-focus-halo,#fff),0 0 0 7px var(--ea-focus-halo,#ff
         document.head.appendChild(s);
       }),
       // The texts of the language in use, beside the chat UI (which holds English), so it opens in that language.
-      // Bounded, so a stalled request does not hold the chat up (English then, and the chat UI asks again).
-      l != "en" && fetch(`${assetBase}i18n/${l}.json`, { signal: AbortSignal.timeout?.(3e3) }).then((r) => r.json()).catch(() => 0),
+      // Bounded by a timer (browsers without AbortSignal.timeout too), so a stalled request does not hold the chat
+      // up: English then, and the chat UI asks again.
+      l != "en" && Promise.race([fetch(`${assetBase}i18n/${l}.json`).then((r) => r.json()), new Promise((r) => setTimeout(r, 3e3, 0))]).catch(() => 0),
     ])
       .then(([, t]) => {
         if (app || !window.__embedAssistantMount) return;

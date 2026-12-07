@@ -606,6 +606,18 @@ test("speaks the installation's language when neither a saved choice nor the bro
   await context.close();
 });
 
+test("starts in English when the installation's language does not come within 3 seconds", async ({ browser }) => {
+  // A first visit from a browser in a language the console does not have, and the request for the installation's
+  // language never answered: the sign-in page still shows.
+  const context = await browser.newContext({ locale: "de-DE" });
+  const page = await context.newPage();
+  await page.route("**/auth/brand", () => {});
+  await page.goto("/admin/");
+  await expect(page.locator('form button[type="submit"]').last()).toHaveText("Sign in with key", { timeout: 6000 });
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  await context.close();
+});
+
 test("signs out", async ({ page }) => {
   await signIn(page);
   await page.locator("summary.who").click();

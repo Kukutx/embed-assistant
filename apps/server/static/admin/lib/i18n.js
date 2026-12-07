@@ -37,6 +37,9 @@ export function readSignInBrand() {
   return early ?? requestBrand();
 }
 
+/** How long a first visit waits for the installation's language before the console starts in English. */
+const BRAND_WAIT_MS = 3000;
+
 /** Saved choice, then the browser's languages, then the installation's language, then English. */
 export const LANG = await (async () => {
   const saved = consoleLanguage(stored(LANG_KEY));
@@ -49,7 +52,9 @@ export const LANG = await (async () => {
   const known = stored(INSTALL_KEY);
   if (known) return consoleLanguage(known) ?? "en";
   brandRequest = requestBrand();
-  return consoleLanguage((await brandRequest)?.language) ?? "en";
+  // Bounded, so a stalled request never leaves the page blank: English then (the language is remembered when it comes).
+  const brand = await Promise.race([brandRequest, new Promise((r) => setTimeout(r, BRAND_WAIT_MS, null))]);
+  return consoleLanguage(brand?.language) ?? "en";
 })();
 const CATALOG = LANG === "en" ? {} : await fetch(`./i18n/${LANG}.json`).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
 document.documentElement.lang = LANG;

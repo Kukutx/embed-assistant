@@ -368,4 +368,24 @@ describe("loader, texts in more than one language (1.0.43)", () => {
     await vi.waitFor(() => expect(app.ctx()).toBeDefined());
     expect(app.ctx().strings).toEqual(["de", 0]);
   });
+
+  it("a language file that never comes holds the chat UI up 3 seconds at most, also without AbortSignal.timeout (Safari 15)", async () => {
+    config = { ...config, defaultLocale: "de" };
+    const app = fakeApp();
+    await load({ "data-widget-id": "wgt_1" });
+    const timeout = Object.getOwnPropertyDescriptor(AbortSignal, "timeout");
+    Object.defineProperty(AbortSignal, "timeout", { value: undefined, configurable: true });
+    vi.useFakeTimers();
+    try {
+      fetchMock.mockImplementationOnce(() => new Promise<Response>(() => {}));
+      api().open();
+      await vi.advanceTimersByTimeAsync(2900);
+      expect(app.ctx()).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(app.ctx()?.strings).toEqual(["de", 0]);
+    } finally {
+      vi.useRealTimers();
+      if (timeout) Object.defineProperty(AbortSignal, "timeout", timeout);
+    }
+  });
 });
