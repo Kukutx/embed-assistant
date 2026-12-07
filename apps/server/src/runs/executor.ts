@@ -9,6 +9,7 @@ import { readSecret } from "../lib/storedSecrets.js";
 import { newId } from "../lib/ids.js";
 import { validateArguments } from "../lib/jsonSchema.js";
 import { metrics } from "../lib/metrics.js";
+import { quoteSettingsOf } from "../models/extractive.js";
 import type { ModelRegistry } from "../models/registry.js";
 import { ModelError, type ChatTurn, type SourcePassage, type ToolCall, type ToolResult } from "../models/types.js";
 import { emitWebhook } from "../webhooks/webhooks.js";
@@ -691,8 +692,7 @@ export class RunExecutor {
           messages: transcript,
           question: visitor.question,
           sources,
-          quotesFloor: styleOf(a).quotesMinRelevance ?? models.quotesMinRelevance,
-          quotesMinSimilarity: models.quotesMinSimilarity,
+          ...quoteSettingsOf(styleOf(a), models),
           quotesQuery: query,
           maxOutputTokens: 4096,
           signal,

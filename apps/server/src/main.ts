@@ -16,6 +16,8 @@ import { deliverWebhook } from "./webhooks/webhooks.js";
 import { runEvalJob } from "./evals/evals.js";
 import { analyzeTopicsJob, scheduleDigests } from "./insights/topics.js";
 import { logUnreadableSecrets } from "./ops/rotateSecrets.js";
+import { checkSuggestionsJob } from "./suggestions/check.js";
+import { scheduleSuggestionChecks } from "./suggestions/queue.js";
 
 // A setting that cannot work stops the server with one line per problem.
 const cfg = loadConfigOrExit();
@@ -48,6 +50,7 @@ const worker = cfg.RUN_WORKER
         ),
       run_eval: (job) => runEvalJob({ sql, models: s.models, log, limits: { concurrency: cfg.EVAL_CONCURRENCY, caseTimeoutMs: cfg.EVAL_CASE_TIMEOUT_MS } }, job),
       analyze_topics: (job) => analyzeTopicsJob({ sql, models: s.models, log, publicBaseUrl: cfg.PUBLIC_BASE_URL }, job),
+      check_suggestions: (job) => checkSuggestionsJob({ sql, models: s.models, log }, job),
     })
   : null;
 worker?.start();
@@ -74,6 +77,9 @@ const backfill = () => {
     .finally(() => (backfilling = false));
 };
 backfill();
+// Suggested questions not checked in the last day (or never, after an upgrade): at start, then every hour.
+const suggestionChecks = () => withMaintenanceLock(sql, "suggestion-checks", () => scheduleSuggestionChecks(sql));
+if (worker) void suggestionChecks().catch((err) => log.warn({ err }, "suggestion checks could not be scheduled"));
 
 const timers = [
   // Every instance looks for lost runs: each run is ended by one UPDATE, so they never clash.
@@ -92,6 +98,7 @@ const timers = [
   // Weekly insights digests (tenants with weeklyDigest); it takes its own lock.
   setInterval(() => void scheduleDigests(sql).catch((err) => log.warn({ err }, "digest scheduler failed")), 15 * 60_000),
   maintenance("session-purge", 3600_000, () => purgeSessions(sql)),
+  maintenance("suggestion-checks", 3600_000, () => scheduleSuggestionChecks(sql)),
 ];
 
 if (!cfg.METRICS_TOKEN && cfg.NODE_ENV === "production") {

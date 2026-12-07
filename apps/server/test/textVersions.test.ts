@@ -275,6 +275,8 @@ describe.skipIf(!DB)("texts per language in the admin API and the public config 
     await migrate(sql);
     const cfg = loadConfig({ SECRET_KEY: "test-secret-key-0123456789abcdefghijkl", DATABASE_URL: DB, LOG_LEVEL: "silent", SERVE_WIDGET: "false", SERVE_CONSOLE: "false" });
     const models = new ModelRegistry({ deployments: [{ id: "extractive", provider: "builtin-extractive" }], aliases: { standard: ["extractive"] } });
+    // A language model answers: the config sends every typed suggestion (only quotes would send those ready for quotes).
+    models.register({ id: "writer", provider: "test", model: "writer", available: () => true, async *stream() { yield { type: "text" as const, text: "ok" }; } }, ["standard"]);
     s = createServices(cfg, { sql, log: createLogger("silent"), models });
     app = createApp(s);
     const tenantId = await createTenant(sql, "Org");
@@ -383,7 +385,7 @@ describe.skipIf(!DB)("texts per language in the admin API and the public config 
     expect(c.assistant).toMatchObject({ name: "Sportello", greeting: "Buongiorno!", suggestions: ["Orari?"] });
     expect(c.mainLocale).toBe("it");
     // Russian: kept in the admin API, not sent (the widget has no Russian interface).
-    expect(c.texts).toEqual({ en: { name: "Front desk", greeting: "Good morning!", suggestions: ["Opening hours?"], subtitle: "Municipality" } });
+    expect(c.texts).toEqual({ en: { name: "Front desk", greeting: "Good morning!", suggestions: ["Opening hours?"], suggestionsQuotesReady: [false], subtitle: "Municipality" } });
     expect(c.languages).toEqual({ it: { name: "Italiano", quotesNotice: expect.any(String) }, en: { name: "English", quotesNotice: expect.any(String) } });
     expect((await admin("GET", `/assistants/${a.id}`)).texts.ru).toEqual({ greeting: "Здравствуйте" });
     // Without versions: one language, as before.
@@ -401,7 +403,7 @@ describe.skipIf(!DB)("texts per language in the admin API and the public config 
     expect(c.mainLocale).toBe("en");
     expect(c.assistant).toMatchObject({ name: "Front desk", greeting: "Good morning!", suggestions: ["Opening hours?"] });
     expect(c.handoff.label).toBe("Talk to us");
-    expect(c.texts).toEqual({ it: { name: "Sportello", greeting: "Buongiorno!", suggestions: ["Orari?"], handoffLabel: "Parla con noi" } });
+    expect(c.texts).toEqual({ it: { name: "Sportello", greeting: "Buongiorno!", suggestions: ["Orari?"], suggestionsQuotesReady: [false], handoffLabel: "Parla con noi" } });
     expect(Object.keys(c.languages)).toEqual(["en", "it"]);
   });
 

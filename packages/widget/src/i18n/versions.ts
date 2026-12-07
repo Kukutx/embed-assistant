@@ -24,6 +24,7 @@ export function localized(cfg: PublicWidgetConfig, lang: string): PublicWidgetCo
       placeholder: v.placeholder ?? a.placeholder,
       disclaimer: v.disclaimer ?? a.disclaimer,
       suggestions: v.suggestions ?? [],
+      ...(v.suggestionsQuotesReady ? { suggestionsQuotesReady: v.suggestionsQuotesReady } : {}),
     },
     theme,
     signInMessage: v.signInMessage ?? cfg.signInMessage,

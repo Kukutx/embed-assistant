@@ -134,6 +134,8 @@ Admins can also connect chat models themselves, without a restart, under *Build 
 
 Answers are only quotes from the sources while no language model answers: none is set up for the assistant's alias, every one is failing (from the failure that pauses it, see `MODEL_CIRCUIT_FAILURES`, until one of its calls succeeds) or cannot be called, the assistant is on `private` without a model of its own, or the widget's daily token budget is used up. The widget then says so on its start screen, above the greeting and the site's own notice: "The assistant answers with passages from its sources, without writing a summary." (in each of the eight languages, from `apps/server/src/i18n/languages/`). The public config carries it (`answerMode`, [API](api.md#answers-only-as-quotes)); it is cached for a minute, the budget is checked at most every 30 seconds per widget, and each process judges its own models ("Per process, not per installation" below), so the notice can be up to a minute late and differ between replicas for a while. An answer given as quotes shows the notice at once on the next start screen.
 
+The start screen then shows only the suggested questions the sources answer with quotes, also with the keyword search alone; a question not checked yet is left out ([how they are checked](knowledge.md#suggested-questions-and-the-sources)).
+
 ## Limits
 
 Per-IP limits count an IPv6 client by its /64 network (one subscriber gets a whole /64, and could otherwise use a new address per request) and an IPv4-mapped address (`::ffff:192.0.2.1`) as the IPv4 address it is. Logs and the audit log keep the full address.

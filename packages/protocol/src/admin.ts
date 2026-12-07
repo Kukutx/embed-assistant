@@ -315,6 +315,54 @@ export const AssistantPatch = z.object(UpdateFields).partial().extend({
   changeNote: z.string().trim().max(300).optional(),
 });
 
+/** Where a suggested question comes from (1.0.43): typed in the console, copied from visitors' top questions in Insights. */
+export const SuggestionOrigin = z.enum(["typed", "top-question"]);
+export type SuggestionOrigin = z.infer<typeof SuggestionOrigin>;
+
+/** One suggested question of an assistant and what the last check of its sources found (1.0.43). */
+export const SuggestionStatus = z.object({
+  text: z.string(),
+  origin: SuggestionOrigin,
+  /** The sources answer it now (answers that only quote them would quote something); null = not checked yet. */
+  answered: z.boolean().nullable(),
+  /** ...also with the keyword search alone, as when the embeddings provider is down; null = not checked yet. */
+  quotesReady: z.boolean().nullable(),
+  /** Shown to visitors while a language model answers, and while answers are only quotes. */
+  shown: z.object({ model: z.boolean(), quotes: z.boolean() }),
+});
+export type SuggestionStatus = z.infer<typeof SuggestionStatus>;
+
+/** What visitors see now (1.0.43): each list of an assistant's suggested questions, by language. */
+export const AssistantSuggestions = z.object({
+  lists: z.array(
+    z.object({
+      /** The language of the list; null = the main texts of an assistant that names no language (the widget's). */
+      language: z.string().nullable(),
+      /** The main texts' list (`suggestions`), else the version's (`texts[language].suggestions`). */
+      main: z.boolean(),
+      items: z.array(SuggestionStatus),
+    }),
+  ),
+  /** When the sources were last checked; null = never. */
+  checkedAt: Timestamp.nullable(),
+  /** A check is waiting or running: the marks may change in a moment. */
+  checking: z.boolean(),
+});
+export type AssistantSuggestions = z.infer<typeof AssistantSuggestions>;
+
+/**
+ * Add a question to an assistant's typed suggestions from Insights' top questions (1.0.43). Personal data in it is
+ * masked. `fromVisitor`: the text is a visitor's words as Insights shows them (not rewritten): where it came from
+ * is kept and shown while it stays unchanged.
+ */
+export const AddSuggestion = z.object({
+  /** The list to add it to: a version's language, or omitted / null / the main language for the main list. */
+  language: LanguageCode.nullable().optional(),
+  text: z.string().trim().min(1).max(120),
+  fromVisitor: z.boolean().optional(),
+});
+export type AddSuggestion = z.infer<typeof AddSuggestion>;
+
 /**
  * Try a configuration before saving it: the question is answered with the saved assistant (or a new one's
  * defaults) changed by `draft`, without a conversation and without side effects.
@@ -1009,6 +1057,11 @@ export const VerifiedAnswer = z.object({
   answer: z.string(),
   /** The indexed document search reads. */
   documentId: Id.nullable(),
+  /**
+   * The first question line is still a visitor's words, as copied from Insights or a conversation (1.0.43): it is
+   * not offered as a suggested question until a person rewrites it. Cleared when the first line is edited.
+   */
+  questionFromVisitor: z.boolean(),
   updatedBy: z.string().nullable(),
   createdAt: Timestamp,
   updatedAt: Timestamp,
@@ -1028,6 +1081,11 @@ export const VerifiedAnswerInput = z.object({
    * (e-mail addresses, tax codes, IBAN, VAT, card and phone numbers) is masked before saving.
    */
   fromVisitor: z.boolean().optional(),
+  /**
+   * Whether the first question line is a visitor's words (1.0.43; see VerifiedAnswer.questionFromVisitor). Omitted:
+   * kept while the first line is unchanged, else set by `fromVisitor`.
+   */
+  questionFromVisitor: z.boolean().optional(),
 });
 export type VerifiedAnswerInput = z.infer<typeof VerifiedAnswerInput>;
 

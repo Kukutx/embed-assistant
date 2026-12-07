@@ -1,7 +1,9 @@
 import type { Context, Hono } from "hono";
 import { z } from "zod";
 import {
+  AddSuggestion,
   AdminConversation,
+  AssistantSuggestions,
   ErrorCode,
   KNOWLEDGE_FILE_MAX_BYTES,
   type FileUploadCode,
@@ -61,6 +63,8 @@ import {
   assistantConfig,
   getAssistant,
   type AssistantRow,
+  assistantTextsOf,
+  mainLanguageOf,
   getSource,
   getWidget,
   isPushedSource,
@@ -92,6 +96,9 @@ import { ApiPageError, ApiThrottled, openHeaders, previewApi, sealHeaders, store
 import { ApiError, badRequest, forbidden, notFound } from "../../lib/errors.js";
 import { randomToken } from "../../lib/ids.js";
 import { redactPii } from "../../lib/pii.js";
+import { MAX_SUGGESTIONS, suggestionKey, textHash } from "../../suggestions/choose.js";
+import { suggestionsView } from "../../suggestions/lists.js";
+import { sourceChanged } from "../../suggestions/queue.js";
 import { actorName, param, route } from "../define.js";
 import type { AppEnv, Services } from "../env.js";
 import type { WidgetCache } from "../middleware.js";
@@ -288,6 +295,55 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
     });
 
   route(app, {
+      method: "get", path: "/v1/admin/assistants/{id}/suggestions", tag: A, summary: "What visitors see of an assistant's suggested questions",
+      description:
+        "Each list of suggested questions (the main one, then each language version's), with where each question came from and what the last check of the sources found: " +
+        "`answered` (answers that only quote the sources would quote something), `quotesReady` (also with the keyword search alone), and whether it shows while a language model answers and while answers are only quotes.",
+      auth: "admin", response: { status: 200, schema: AssistantSuggestions },
+    },
+    async (c) => {
+      const a = await getAssistant(sql, tid(c), param(c, "id"));
+      if (!a) throw notFound("assistant");
+      return c.json(await suggestionsView(sql, a));
+    });
+
+  route(app, {
+      method: "post", path: "/v1/admin/assistants/{id}/suggestions", tag: A, summary: "Add a visitor's question to the suggested questions",
+      description:
+        "For Insights' top questions: adds the text to the typed suggestions of the main list or of a language version, with personal data masked, and saves a new version. " +
+        "With `fromVisitor` (the text as the visitor wrote it) where it came from is kept and shown while the text is unchanged. " +
+        "Already in the list: nothing changes. A full list (6) is refused with 400 `suggestions_full`; a language without a version with 400 `language_no_version`.",
+      auth: "admin", body: AddSuggestion, response: { status: 200, schema: AssistantSuggestions },
+    },
+    async (c, { body }) => {
+      // Copied from what a visitor wrote: masked, as a verified answer's question copied from Insights.
+      const text = redactPii(body.text).trim();
+      if (text.length > 120) throw badRequest("the question is longer than 120 characters once personal data is masked", { reason: "suggestion_too_long" });
+      const a = await sql.begin(async (tx) => {
+        const [locked] = await tx<AssistantRow[]>`SELECT * FROM assistants WHERE tenant_id = ${tid(c)} AND id = ${param(c, "id")} FOR UPDATE`;
+        if (!locked) return null;
+        const main = mainLanguageOf(locked);
+        const version = body.language && body.language !== main ? body.language : null;
+        const stored = (locked.texts ?? {}) as Record<string, { suggestions?: string[] }>;
+        if (version && !assistantTextsOf(locked)[version]) throw badRequest(`the assistant has no version in "${version}"`, { reason: "language_no_version" });
+        const list = version ? (assistantTextsOf(locked)[version]!.suggestions ?? []) : locked.suggestions;
+        if (list.some((x) => suggestionKey(x) === suggestionKey(text))) return locked;
+        if (list.length >= MAX_SUGGESTIONS) throw badRequest(`the list has ${MAX_SUGGESTIONS} suggested questions already: remove one first`, { reason: "suggestions_full" });
+        const patch = version ? { texts: { ...stored, [version]: { ...stored[version], suggestions: [...list, text] } } } : { suggestions: [...list, text] };
+        const saved = await updateAssistant(tx, tid(c), locked.id, patch as Parameters<typeof updateAssistant>[3], { by: actorName(c), note: "Added a suggested question from Insights" });
+        if (body.fromVisitor) {
+          await tx`
+            INSERT INTO suggestion_origins (assistant_id, tenant_id, language, text_hash, origin, created_by)
+            VALUES (${locked.id}, ${tid(c)}, ${version ?? main ?? ""}, ${textHash(text)}, 'top-question', ${actorName(c)})
+            ON CONFLICT (assistant_id, language, text_hash) DO NOTHING`;
+        }
+        return saved;
+      });
+      if (!a) throw notFound("assistant");
+      return c.json(await suggestionsView(sql, a));
+    });
+
+  route(app, {
       method: "get", path: "/v1/admin/assistants/{id}/versions", tag: A, summary: "Version history of an assistant (newest first)",
       description: "Every saved configuration, who saved it, the note given, and which fields changed.",
       auth: "admin", response: { status: 200, schema: AssistantVersionList },
@@ -463,6 +519,8 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       const src = await updateSource(sql, tid(c), param(c, "id"), patch);
       if (!src) throw notFound("source");
       if (src.description && src.description !== before.description) await embedSourceDescriptions(s.ingest, { tenantId: tid(c), sourceId: src.id });
+      // Who may read it, or its description, can change what answers suggested questions.
+      await sourceChanged(sql, tid(c), src.id);
       return c.json(toSource(src, s.secretsKey));
     });
 
@@ -542,6 +600,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
         }
       }
       if (results.some((x) => x.documentId)) await setSourceStatus(sql, tid(c), src.id, "succeeded");
+      if (results.some((x) => x.changed)) await sourceChanged(sql, tid(c), src.id);
       return c.json({ results });
     });
 
@@ -578,6 +637,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
         modified: body.modifiedAt ? normalizeDate(body.modifiedAt) : null,
       });
       await setSourceStatus(sql, tid(c), src.id, "succeeded");
+      if (result.changed) await sourceChanged(sql, tid(c), src.id);
       return c.json(result);
     });
 
@@ -589,12 +649,14 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
     async (c, { query }) => {
       if (!(await getSource(sql, tid(c), param(c, "id")))) throw notFound("source");
       if (!(await deleteDocumentByExternalId(sql, tid(c), param(c, "id"), query.externalId))) throw notFound("document");
+      await sourceChanged(sql, tid(c), param(c, "id"));
       return c.body(null, 204);
     });
 
   route(app, { method: "delete", path: "/v1/admin/sources/{id}/documents/{docId}", tag: A, summary: "Delete a document", auth: "admin", response: { status: 204 } },
     async (c) => {
       if (!(await deleteDocument(sql, tid(c), param(c, "id"), param(c, "docId")))) throw notFound("document");
+      await sourceChanged(sql, tid(c), param(c, "id"));
       return c.body(null, 204);
     });
 
@@ -620,9 +682,10 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       const src = await answersSource(c);
       // A question copied from a visitor is masked: roles that only read configuration see answers.
       const { fromVisitor, ...input } = body;
-      const r = await saveAnswer(s.ingest, src, fromVisitor ? { ...input, question: redactPii(input.question) } : input, actorName(c));
+      const r = await saveAnswer(s.ingest, src, fromVisitor ? { ...input, question: redactPii(input.question), fromVisitor } : input, actorName(c));
       if (!r) throw notFound("answer");
       await setSourceStatus(sql, tid(c), src.id, "succeeded");
+      await sourceChanged(sql, tid(c), src.id);
       return c.json(r.answer);
     });
 
@@ -644,12 +707,15 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       const { rows, errors } = checkImportRows(body.items, body.firstLine);
       const r = rows.length ? await importAnswers(s.ingest, src, rows, actorName(c)) : { created: 0, updated: 0, unchanged: 0 };
       if (rows.length) await setSourceStatus(sql, tid(c), src.id, "succeeded");
+      if (r.created || r.updated) await sourceChanged(sql, tid(c), src.id);
       return c.json({ ...r, skipped: errors.length, errors });
     });
 
   route(app, { method: "delete", path: "/v1/admin/sources/{id}/answers/{answerId}", tag: A, summary: "Delete a verified answer", auth: "admin", response: { status: 204 } },
     async (c) => {
-      if (!(await deleteAnswer(s.ingest, tid(c), (await answersSource(c)).id, param(c, "answerId")))) throw notFound("answer");
+      const src = await answersSource(c);
+      if (!(await deleteAnswer(s.ingest, tid(c), src.id, param(c, "answerId")))) throw notFound("answer");
+      await sourceChanged(sql, tid(c), src.id);
       return c.body(null, 204);
     });
 

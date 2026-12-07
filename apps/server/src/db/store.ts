@@ -36,6 +36,7 @@ import { storedText } from "../i18n/messages.js";
 import { iso, isoOrNull } from "../lib/time.js";
 import { newId } from "../lib/ids.js";
 import { isUnreadable } from "../lib/storedSecrets.js";
+import { checkedFields, requestSuggestionCheck } from "../suggestions/queue.js";
 import type { Sql } from "./pool.js";
 
 type Tx = Sql | import("postgres").TransactionSql<{}>;
@@ -453,6 +454,9 @@ const storedGuardrails = (g: GuardrailConfig): GuardrailConfig => ({
   supportMessage: storedText(g.supportMessage, "guardrailSupport"),
 });
 
+/** Whether an assistant has suggested questions to check (1.0.43). */
+const suggestsAny = (r: AssistantRow) => r.suggestions.length > 0 || Object.values(r.texts ?? {}).some((v) => !!v?.suggestions?.length);
+
 export async function createAssistant(sql: Tx, tenantId: string, given: AssistantInput, meta: ChangeMeta = {}): Promise<AssistantRow> {
   const input = { ...given, handoff: storedHandoff(given.handoff), guardrails: storedGuardrails(given.guardrails) };
   const id = newId("ast");
@@ -469,6 +473,7 @@ export async function createAssistant(sql: Tx, tenantId: string, given: Assistan
             ${input.playbookIds}, ${sql.json(input.style as never)}, ${sql.json(withoutEmpty(input.texts ?? {}) as never)}, ${input.mainLanguage ?? null})
     RETURNING *`;
   await recordVersion(sql, rows[0]!, meta);
+  if (suggestsAny(rows[0]!)) await requestSuggestionCheck(sql, tenantId, id);
   return rows[0]!;
 }
 
@@ -532,6 +537,8 @@ export async function updateAssistant(
     WHERE tenant_id = ${tenantId} AND id = ${id}
     RETURNING *`;
   if (rows[0]) await recordVersion(sql, rows[0], meta);
+  // What its suggested questions' answers depend on changed: they are checked again.
+  if (rows[0] && suggestsAny(rows[0]) && checkedFields(rows[0]) !== checkedFields(current)) await requestSuggestionCheck(sql, tenantId, id);
   return rows[0] ?? null;
 }
 
@@ -551,7 +558,10 @@ export async function detachFromAssistants(sql: Tx, tenantId: string, field: Ass
     UPDATE assistants SET ${sql(field)} = array_remove(${sql(field)}, ${id}), version = version + 1, updated_at = now()
     WHERE tenant_id = ${tenantId} AND ${id} = ANY(${sql(field)})
     RETURNING *`;
-  for (const r of rows) await recordVersion(sql, r, meta);
+  for (const r of rows) {
+    await recordVersion(sql, r, meta);
+    if (field === "source_ids" && suggestsAny(r)) await requestSuggestionCheck(sql, tenantId, r.id);
+  }
 }
 
 export async function deleteAssistant(sql: Tx, tenantId: string, id: string): Promise<boolean> {

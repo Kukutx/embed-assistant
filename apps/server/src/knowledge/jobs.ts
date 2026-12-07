@@ -4,7 +4,7 @@ import type { Sql } from "../db/pool.js";
 import { newId } from "../lib/ids.js";
 import { withSpan } from "../lib/telemetry.js";
 
-export type JobType = "ingest_source" | "deliver_webhook" | "run_eval" | "analyze_topics";
+export type JobType = "ingest_source" | "deliver_webhook" | "run_eval" | "analyze_topics" | "check_suggestions";
 export interface JobRow {
   id: string;
   tenant_id: string;
@@ -14,7 +14,7 @@ export interface JobRow {
 }
 
 /** Webhooks retry for about 4 hours (30s, 1m, 2m ... 64m); ingestion three times. */
-const MAX_ATTEMPTS: Record<JobType, number> = { ingest_source: 3, deliver_webhook: 9, run_eval: 2, analyze_topics: 2 };
+const MAX_ATTEMPTS: Record<JobType, number> = { ingest_source: 3, deliver_webhook: 9, run_eval: 2, analyze_topics: 2, check_suggestions: 2 };
 const STALE_AFTER = "15 minutes";
 
 export async function enqueueJob(sql: Sql, tenantId: string, type: JobType, payload: Record<string, unknown>): Promise<string> {
@@ -25,9 +25,9 @@ export async function enqueueJob(sql: Sql, tenantId: string, type: JobType, payl
 
 /**
  * Lanes run independently, so slow work (a crawl, an evaluation run) never
- * delays webhook deliveries.
+ * delays webhook deliveries, nor the checks of suggested questions.
  */
-export const DEFAULT_LANES: JobType[][] = [["deliver_webhook"], ["ingest_source"], ["run_eval", "analyze_topics"]];
+export const DEFAULT_LANES: JobType[][] = [["deliver_webhook"], ["ingest_source"], ["run_eval", "analyze_topics"], ["check_suggestions"]];
 
 /**
  * Postgres-backed job queue (FOR UPDATE SKIP LOCKED): safe with many workers,

@@ -10,6 +10,7 @@ import { guardrailsOf, styleOf, type AssistantRow } from "../db/store.js";
 import type { Sql } from "../db/pool.js";
 import { coversPassage, retrieve } from "../knowledge/retrieve.js";
 import { metrics } from "../lib/metrics.js";
+import { quoteSettingsOf } from "../models/extractive.js";
 import type { ModelRegistry } from "../models/registry.js";
 import type { ChatTurn, SourcePassage, TextTurn, ToolCall, ToolResult } from "../models/types.js";
 import { auxAlias, contextualQuery, helperModels } from "./assist.js";
@@ -171,8 +172,7 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
       messages: transcript,
       question,
       sources,
-      quotesFloor: styleOf(a).quotesMinRelevance ?? deps.models.quotesMinRelevance,
-      quotesMinSimilarity: deps.models.quotesMinSimilarity,
+      ...quoteSettingsOf(styleOf(a), deps.models),
       quotesQuery: searched,
       maxOutputTokens: p.maxOutputTokens ?? 2048,
       signal,

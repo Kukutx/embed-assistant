@@ -14,6 +14,7 @@ import { API_READER_VERSION, bodyFieldsLabel, openHeaders, syncApi, type ApiPage
 import { parseSitemap } from "./html.js";
 import { blockedBy, conditionalHeaders, safeFetch } from "./safeFetch.js";
 import { privateNetworkMessage } from "../lib/outbound.js";
+import { sourceChanged, sourceSuggests } from "../suggestions/queue.js";
 import { toSearchText } from "./tokenize.js";
 
 export interface IngestDeps {
@@ -408,7 +409,12 @@ export async function ingestSource(deps: IngestDeps, tenantId: string, sourceId:
     },
   };
   try {
+    // Suggested questions of the assistants that search it are checked again when the sync changed its documents.
+    const before = (await sourceSuggests(deps.sql, tenantId, sourceId)) ? await documentsPrint(deps.sql, sourceId) : null;
     await ingestSourceLocked(deps, tenantId, sourceId, guard);
+    if (before !== null && (await documentsPrint(deps.sql, sourceId)) !== before) {
+      await sourceChanged(deps.sql, tenantId, sourceId).catch((err: unknown) => deps.log.warn({ err, sourceId }, "ingest: could not ask for a check of suggested questions"));
+    }
   } catch (err) {
     // Lost before the run's own error handling (e.g. on the first status write): stop quietly too.
     if (!(err instanceof SyncLeaseLost)) throw err;
@@ -417,6 +423,13 @@ export async function ingestSource(deps: IngestDeps, tenantId: string, sourceId:
     clearInterval(renew);
     await deps.sql`DELETE FROM source_sync_leases WHERE source_id = ${sourceId} AND holder = ${holder}`.catch(() => {});
   }
+}
+
+/** A source's documents and their content, in one value: it differs after a sync that changed any. */
+async function documentsPrint(sql: Sql, sourceId: string): Promise<string> {
+  const [r] = await sql<{ n: number; h: string | null }[]>`
+    SELECT count(*)::int AS n, md5(string_agg(id || ':' || content_hash, ',' ORDER BY id)) AS h FROM documents WHERE source_id = ${sourceId}`;
+  return `${r?.n ?? 0}:${r?.h ?? ""}`;
 }
 
 async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: string, lease: LeaseGuard): Promise<void> {

@@ -12,6 +12,8 @@ const MAX_ANSWER = 20000;
 const IMPORT_BATCH = 1000;
 
 const firstLine = (text) => text.split("\n")[0].trim();
+/** The mark of a question line copied from a visitor and not yet rewritten. */
+const VISITOR_WORDS = () => tx("A visitor's words: rewrite them as the team would ask. Until then the answer is not offered as a suggested question.");
 /** One question line as the server stores it (a leading "#" would make it a heading), and the key two wordings match on. */
 const questionText = (line) => line.trim().replace(/^#+\s*/, "");
 const questionKey = (line) => questionText(line).toLowerCase().replace(/\s+/g, " ");
@@ -37,11 +39,19 @@ export async function answersDialog(s) {
   const save = h("button", { class: "btn primary", type: "submit", text: tx("Save answer") });
   const cancel = h("button", { class: "btn", type: "button", hidden: true, text: tx("Cancel"), onclick: () => edit(null) });
   const formTitle = h("h2", { style: "margin-top:20px", text: tx("Add an answer") });
+  /** Said while the first question line of the answer being edited is still a visitor's words. */
+  const visitorMark = h("span", { class: "visitor-words", role: "status" });
+  const showMark = () => {
+    const still = editing?.questionFromVisitor && firstLine(f.question.value) === firstLine(editing.question);
+    visitorMark.textContent = still ? VISITOR_WORDS() : "";
+  };
+  f.question.addEventListener("input", showMark);
   const edit = (a) => {
     editing = a;
     session += 1;
     f.question.value = a?.question ?? "";
     f.answer.value = a?.answer ?? "";
+    showMark();
     formTitle.textContent = a ? tx("Edit answer") : tx("Add an answer");
     cancel.hidden = !a;
     msg.replaceChildren();
@@ -65,6 +75,7 @@ export async function answersDialog(s) {
             "td",
             { "data-label": tx("Question and answer") },
             h("strong", { class: "clamp", dir: "auto", title: main, text: main }),
+            a.questionFromVisitor ? h("span", { class: "badge warn", text: tx("A visitor's words") }) : null,
             more.length ? h("div", { class: "small muted", dir: "auto", text: tx("Also asked as: {0}", more.join(" · ")) }) : null,
             h("div", { class: "small clamp", dir: "auto", title: a.answer.slice(0, 1000), text: a.answer }),
           ),
@@ -200,7 +211,7 @@ export async function answersDialog(s) {
           }
         }),
     },
-    field(tx("Question"), f.question, tx("One question per line: the first is shown, the others are more ways visitors ask it.")),
+    field(tx("Question"), f.question, [tx("One question per line: the first is shown, the others are more ways visitors ask it."), visitorMark]),
     field(tx("Answer"), f.answer),
     msg,
     h("div", { class: "row" }, save, cancel),
@@ -249,6 +260,13 @@ export async function verifyAnswerDialog({ question, answer = "", assistantId = 
     question: h("textarea", { name: "question", value: question, rows: 2, required: true, maxlength: MAX_QUESTION, dir: "auto" }),
     answer: h("textarea", { name: "answer", value: answer, rows: 8, required: true, maxlength: MAX_ANSWER, dir: "auto", placeholder: tx("The answer, as the assistant should give it. Markdown is fine.") }),
   };
+  // A visitor's words stay marked until the first line is rewritten: not offered as a suggested question until then.
+  const asked = firstLine(question);
+  const stillAsked = () => fromVisitor && firstLine(f.question.value) === asked;
+  const visitorMark = h("span", { class: "visitor-words", role: "status" });
+  const showMark = () => (visitorMark.textContent = stillAsked() ? VISITOR_WORDS() : "");
+  f.question.addEventListener("input", showMark);
+  showMark();
   // Assistants that should use the answer: the ones already reading the source, plus this
   // conversation's assistant (or every assistant, for a new source with no conversation behind it).
   const useIn = assistantsList.map((a) => ({ a, box: h("input", { type: "checkbox", value: a.id }) }));
@@ -294,7 +312,9 @@ export async function verifyAnswerDialog({ question, answer = "", assistantId = 
             const merged = existing ? mergeLines(existing.question, question) : question;
             if (merged.length > 2000) throw new Error(tx("The question lines are too long together ({0} of 2000 characters): remove some.", merged.length));
             // A question copied from a visitor is masked by the server: roles that only read configuration see answers.
-            const saved = await api("PUT", `/sources/${sourceId}/answers`, { ...(existing ? { id: existing.id } : {}), question: merged, answer, ...(fromVisitor ? { fromVisitor } : {}) });
+            // Added to an answer the source has: its first line stays, and so does its mark.
+            const mark = fromVisitor && !existing ? { questionFromVisitor: firstLine(question) === asked } : {};
+            const saved = await api("PUT", `/sources/${sourceId}/answers`, { ...(existing ? { id: existing.id } : {}), question: merged, answer, ...(fromVisitor ? { fromVisitor } : {}), ...mark });
             savedAnswer = saved;
             for (const { a, box } of useIn) {
               if (box.checked && !a.sourceIds.includes(sourceId)) {
@@ -314,7 +334,7 @@ export async function verifyAnswerDialog({ question, answer = "", assistantId = 
         }),
       },
       field(tx("Save in"), pick),
-      field(tx("Question"), f.question, tx("One question per line: the first is shown, the others are more ways visitors ask it.")),
+      field(tx("Question"), f.question, [tx("One question per line: the first is shown, the others are more ways visitors ask it."), visitorMark]),
       field(tx("Answer"), f.answer),
       useIn.length
         ? h("fieldset", { class: "box" }, h("legend", { text: tx("Used by") }), useIn.map(({ a, box }) => h("label", { class: "check" }, box, a.name)))

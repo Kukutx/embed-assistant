@@ -1718,6 +1718,8 @@ describe("answers only as quotes (1.0.43)", () => {
   };
   const NOTICE_IT = LANGS.languages.it.quotesNotice;
   const SITE_NOTICE = "Uffici chiusi il 24 dicembre.";
+  /** While answers are only quotes the server sends only suggestions ready for quotes, each flagged. */
+  const READY = { assistant: { ...(config().assistant as Json), suggestionsQuotesReady: [true] } };
   /** The config with `extra`; answers with `mode` (`""`: written by a model). */
   const withConfig =
     (extra: Json, mode?: string): Route =>
@@ -1734,7 +1736,7 @@ describe("answers only as quotes (1.0.43)", () => {
   };
 
   it("says so first on the start screen, in the language shown, and not while a model answers", async () => {
-    const w = mount(undefined, {}, withConfig({ ...LANGS, answerMode: "quotes" }));
+    const w = mount(undefined, {}, withConfig({ ...LANGS, ...READY, answerMode: "quotes" }));
     w.handle.open();
     await until(() => w.$(".ea-suggestion"));
     // Before the site's own announcement.
@@ -1761,10 +1763,39 @@ describe("answers only as quotes (1.0.43)", () => {
     await until(() => w.$(".ea-welcome"));
     expect(notes(w)).toEqual([NOTICE_IT, SITE_NOTICE]);
     w.handle.destroy();
-    const m = mount(undefined, {}, withConfig({ ...LANGS, answerMode: "quotes" }, ""));
+    const m = mount(undefined, {}, withConfig({ ...LANGS, ...READY, answerMode: "quotes" }, ""));
     await ask(m);
     newChat(m);
     await until(() => m.$(".ea-welcome"));
     expect(notes(m)).toEqual([SITE_NOTICE]);
+  });
+
+  it("then shows only the suggestions ready for quotes, by each language's flags; none when the server sends no flags", async () => {
+    const assistant = { ...(config().assistant as Json), suggestions: ["Orari dell'anagrafe", "Costo della carta", "Cambio di residenza"], suggestionsQuotesReady: [true, false, true] };
+    const texts = { en: { greeting: "Good morning", suggestions: ["Registry office hours", "Card fee"], suggestionsQuotesReady: [false, true] } };
+    const shown = (x: ReturnType<typeof mount>) => x.$$(".ea-suggestion").map((b) => b.textContent);
+    const w = mount(undefined, {}, withConfig({ ...LANGS, assistant, texts }, "quotes_fallback"));
+    w.handle.open();
+    await until(() => w.$(".ea-suggestion"));
+    // A model answers: every one.
+    expect(shown(w)).toEqual(assistant.suggestions);
+    await ask(w);
+    newChat(w);
+    await until(() => w.$(".ea-welcome"));
+    expect(shown(w)).toEqual(["Orari dell'anagrafe", "Cambio di residenza"]);
+    w.$<HTMLButtonElement>("[aria-haspopup=menu]")!.click();
+    w.$$("[role=menuitemradio]").find((b) => b.lang === "en")!.click();
+    await until(() => w.$(".ea-welcome h2")?.textContent === "Good morning");
+    expect(shown(w)).toEqual(["Card fee"]);
+    w.handle.destroy();
+    // An older server: no flags, so after an answer given as quotes it cannot tell which ones quotes answer.
+    const old = mount(undefined, {}, withConfig({}, "quotes_fallback"));
+    old.handle.open();
+    await until(() => old.$(".ea-suggestion"));
+    expect(shown(old)).toEqual(["Orari dell'anagrafe"]);
+    await ask(old);
+    newChat(old);
+    await until(() => old.$(".ea-welcome"));
+    expect(shown(old)).toEqual([]);
   });
 });

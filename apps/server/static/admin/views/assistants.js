@@ -431,6 +431,7 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
     field(tx("Instructions"), f.instructions, tx("Added to the system prompt. Safety and citation rules are always applied.")),
     h("div", { class: "two" }, field(tx("Model alias"), f.modelAlias, tx("Only \"private\" also keeps helper tasks and search on your network."))),
     bar.el,
+    a ? suggestionsSeen(a) : null,
     h("fieldset", { class: "box" }, h("legend", { text: tx("Knowledge sources") }), sourceChecks.length ? sourceChecks : h("span", { class: "muted", text: tx("No sources yet.") })),
     h("label", { class: "check" }, f.groundedOnly, tx("Answer only from knowledge sources (recommended for support)")),
     field(tx("Answers without an AI model"), f.quotesMinRelevance, tx("Without a model the assistant answers by quoting passages. It quotes one only when it covers enough of the question's words: a word in its title or heading counts fully, a word only in its text half, and at least one must be in the title or heading (Lenient: a quarter; Strict: half). If the server allows it, a passage the search by meaning finds very close to the question is quoted too, for example for questions in other languages. Otherwise it says nothing was found.")),
@@ -514,6 +515,58 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
     : null;
   const dlg = modal(a ? (canWrite ? tx("Edit {0}", a.name) : a.name) : tx("New assistant"), pane ? h("div", { class: "with-preview" }, form, pane) : form, { wide: !pane });
   if (pane) dlg.classList.add("xwide");
+}
+
+/**
+ * What visitors see now of the saved suggested questions: each list, where each question came from, whether the
+ * sources answer it, and whether it shows while no AI model answers. Read when opened.
+ */
+function suggestionsSeen(a) {
+  const body = h("div", {});
+  const box = h("details", { class: "fold box" }, h("summary", {}, h("strong", { text: tx("What visitors see now") })), body);
+  let loaded = false;
+  box.addEventListener("toggle", () => {
+    if (!box.open || loaded) return;
+    loaded = true;
+    body.replaceChildren(h("p", { class: "muted", text: tx("Loading…") }));
+    api("GET", `/assistants/${a.id}/suggestions`).then(
+      (v) => body.replaceChildren(...suggestionsShown(v)),
+      (err) => {
+        loaded = false;
+        body.replaceChildren(notice(errorText(err), true));
+      },
+    );
+  });
+  return box;
+}
+
+function suggestionsShown(v) {
+  const when = v.checkedAt ? tx("Checked against the sources on {0}.", fmtDate(v.checkedAt)) : tx("Not checked against the sources yet.");
+  const head = [tx("As saved."), when, v.checking ? tx("A check is under way: the marks may change in a moment.") : ""].filter(Boolean).join(" ");
+  const badge = (kind, text) => h("span", { class: `badge${kind ? ` ${kind}` : ""}`, text });
+  const row = (x) =>
+    h(
+      "tr",
+      {},
+      h("td", { dir: "auto", "data-label": tx("Suggested question"), text: x.text }),
+      h("td", { class: "small muted", "data-label": tx("Comes from"), text: x.origin === "top-question" ? tx("Visitors' questions (Insights)") : tx("Typed") }),
+      h(
+        "td",
+        { class: "row" },
+        x.answered === null ? badge("", tx("Not checked yet")) : x.answered ? badge("ok", tx("Answered by the sources")) : badge("warn", tx("No answer in the sources")),
+        badge("", x.shown.quotes ? tx("Shown when no AI model answers") : tx("Hidden when no AI model answers")),
+      ),
+    );
+  const lists = v.lists.filter((l) => l.items.length);
+  return [
+    h("p", { class: "muted small", text: head }),
+    ...lists.flatMap((l) => [
+      h("p", { class: "small", style: "margin:12px 0 4px" }, h("strong", { text: l.language ? languageName(l.language) : tx("Main texts") })),
+      h("table", { class: "stacked" }, h("tbody", {}, l.items.map(row))),
+    ]),
+    lists.length ? null : h("p", { class: "muted", text: tx("No suggested questions.") }),
+    h("p", { class: "muted small", text: tx("While an AI model answers, typed questions always show. While answers are only quotes from the sources, only the questions they answer show, also when searching by words alone.") }),
+  ].filter(Boolean);
 }
 
 /**

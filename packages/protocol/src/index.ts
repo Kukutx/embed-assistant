@@ -119,6 +119,8 @@ export const PublicTextVersion = z
     placeholder: z.string(),
     disclaimer: z.string(),
     suggestions: z.array(z.string()).max(6),
+    /** For each of `suggestions`, in order: as `assistant.suggestionsQuotesReady` (1.0.43). */
+    suggestionsQuotesReady: z.array(z.boolean()).max(6),
     /** The handoff button's label. */
     handoffLabel: z.string(),
     subtitle: z.string(),
@@ -155,7 +157,17 @@ export const PublicWidgetConfig = z.object({
   assistant: z.object({
     name: z.string(),
     greeting: z.string(),
+    /**
+     * The suggested questions shown now (1.0.43): typed ones always while a language model answers, the others only
+     * when the sources answer them; only those ready for quotes while `answerMode` is `"quotes"`.
+     */
     suggestions: z.array(z.string()).max(6),
+    /**
+     * For each of `suggestions`, in order (1.0.43): whether answers that only quote the sources would quote something
+     * for it, also with the keyword search alone. A client that learns from an answer given as quotes shows only the
+     * flagged ones. Absent on older servers.
+     */
+    suggestionsQuotesReady: z.array(z.boolean()).max(6).optional(),
     placeholder: z.string().nullable(),
     disclaimer: z.string().nullable(),
   }),

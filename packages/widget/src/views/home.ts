@@ -64,7 +64,9 @@ export function welcome(d: HomeDeps, home = false): HTMLElement {
   // With sections, each list gets a heading ("Frequently asked questions", "Online services").
   const section = (title: string, list: HTMLElement) =>
     sections ? h("div", { class: "ea-section" }, h("h3", { class: "ea-section-title", text: title }), list) : list;
-  const sugg = cfg?.assistant.suggestions ?? [];
+  // While answers are only quotes, only the questions the sources answer that way (none when the server does not say).
+  const ready = cfg?.assistant.suggestionsQuotesReady;
+  const sugg = (cfg?.assistant.suggestions ?? []).filter((_, i) => !quotes || ready?.[i] === true);
   if (sugg.length) {
     const list = h("div", { class: "ea-suggestions" });
     for (const s of sugg) {

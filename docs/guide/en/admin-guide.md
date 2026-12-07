@@ -112,6 +112,10 @@ Above **Texts for visitors** there is a bar with one tab per language. The first
 
 Visitors read the texts of their language when it has its own, and the main texts otherwise. Above **Save**, **Before saving, check:** lists what may not show as you expect: texts only in the main language, a language the chat has no interface for (its texts are kept but not shown), no language chosen for the main texts, texts in the main texts' own language (not used), or a widget in another language with no texts in it. Saving still works.
 
+### Suggested questions and the sources
+
+The server checks every suggested question against the assistant's sources in the background: after a change of the questions, of the sources or of their content, and once a day. Open **What visitors see now**, under **Texts for visitors**, to see for each language which questions the sources answer (**Answered by the sources**, or **No answer in the sources**: rewrite the question or add the content) and which show while no AI model answers (**Shown** or **Hidden when no AI model answers**). While a model answers, visitors see all of them; while answers are only quotes from the sources, only those the sources answer, also when searching by words alone. It shows the assistant as saved: after a change, the marks follow within a few minutes.
+
 ### Try a change before saving
 
 Next to the form, the **Try it** panel answers with the settings in the form, saved or not. Ask what visitors ask and press **Ask**; **Start over** clears it. Nothing is stored and actions do not run, but it uses model tokens. Under each answer you see the sources, and badges such as **Refused** or **Asked for a person**.
@@ -411,10 +415,11 @@ Click its title. You see who wrote each message (**Visitor**, **Assistant** or t
 
 - **Figures**: **Conversations**, **Resolved by the assistant**, **Questions**, **Answered from knowledge**, **Handoffs to people**, **Satisfaction**, **Ratings**.
 - **Topics**: press **Analyze the last … days** to group the questions by what people need. The groups that go worst come first, with the share of problems and a **Suggested article** to write or update, with an outline. It runs in the background and sends the questions to the AI model.
-- **Knowledge gaps**: questions that found no knowledge, most frequent first. **Write the answer** saves a verified answer; **Add to a test set** makes it a test question.
+- **Knowledge gaps**: questions that found no knowledge, most frequent first. **Write the answer** saves a verified answer; **Add to a test set** makes it a test question. A question copied from a visitor stays marked *A visitor's words* until you rewrite its first line, and until then it is not offered as a suggested question.
 - **Searches without results**: searches typed in a search box connected to the assistant that found nothing.
 - **Answers rated not helpful**, with the visitor's comment, and **Correct this answer**.
-- **Top questions**, **Tools** used, **Guardrails** (refused questions and replaced answers).
+- **Top questions**: **Add to suggested questions** puts one into an assistant's suggested questions, in the language you choose, with personal data masked. Rewrite it as your team would ask it: until you do, it is marked as a visitor's words.
+- **Tools** used, **Guardrails** (refused questions and replaced answers).
 
 The **Viewer** role (statistics only) sees the figures, the topics and the tools, but not what visitors wrote: instead of knowledge gaps, searches without results, rated answers and top questions it sees one box, **What visitors wrote**, that says why. Its figures still count everything. Topics grouped by shared words (when no AI model could group them) are named after a visitor's question, so the viewer sees them as **Group 1**, **Group 2**…, without a suggested article; so are all topics of analyses made before this version. A viewer does read verified answers and test questions: questions copied there from a visitor are saved with e-mail addresses, tax codes, IBAN, VAT, card and phone numbers masked.
 
