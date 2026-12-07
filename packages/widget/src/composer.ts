@@ -4,6 +4,7 @@ import type { PendingFile } from "./chat/model.js";
 import { I, fileLabel, h, label, link } from "./dom.js";
 import type { Strings } from "./i18n.js";
 import { webUrl } from "./links.js";
+import type { PrivacyAck } from "./privacy-ack.js";
 import {
   ATTACHMENT_FILE_EXTENSIONS,
   ATTACHMENT_FILE_MAX_BYTES,
@@ -90,6 +91,8 @@ export interface ComposerDeps {
   env: Env;
   nav: Nav;
   chat: ChatController;
+  /** The acknowledgement of the privacy notice, shown above the input box until given. */
+  ack: PrivacyAck;
   /** Language for dictation (the language asked for, see `languages`). */
   locale(): string | undefined;
   banner(text: string): void;
@@ -136,6 +139,7 @@ export class Composer {
       { class: "ea-footer" },
       this.tray,
       this.attachHint,
+      d.ack.el,
       h("div", { class: "ea-composer" }, this.attachBtn, this.fileInput, input, this.micBtn, this.notesBtn, this.sendBtn),
       this.count,
       this.disclaimer,
@@ -195,6 +199,7 @@ export class Composer {
   /** The widget's settings: footer notice, dictation, attachments. */
   configure() {
     this.renderDisclaimer();
+    this.d.ack.render();
     this.micBtn.hidden = !(this.d.env.cfg?.features.voice && speechRecognition());
     this.syncAttach();
   }

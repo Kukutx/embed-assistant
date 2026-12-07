@@ -65,6 +65,11 @@ export const ErrorCode = {
   InvalidKey: "invalid_key",
   /** An imported file is not text (NUL or other control characters): 400. */
   FileBinary: "file_binary",
+  /**
+   * 428 (1.0.43): the widget asks visitors to acknowledge its privacy notice first. `details` (PrivacyAckNotice)
+   * has the text and the links; send POST /v1/conversations/{id}/privacy-ack with its `version`, then ask again.
+   */
+  PrivacyAckRequired: "privacy_ack_required",
 } as const;
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
 
@@ -148,6 +153,22 @@ export const PublicWidgetConfig = z.object({
       url: z.string().nullable(),
       label: z.string().nullable(),
     })
+    .optional(),
+  /**
+   * The privacy acknowledgement asked before the first question (1.0.43); absent or null = none. Texts are
+   * as saved, per language (`[words]` link `url`, `[words](https://…)` another page); a language without
+   * one uses the widget's built-in text. Keep `version` (and when it was given, for `reaskDays`) with the
+   * visitor's other stored data: a new version is asked again.
+   */
+  privacyAck: z
+    .object({
+      version: z.string(),
+      url: z.string(),
+      texts: z.record(z.string(), z.string()),
+      /** Ask again after this many days; null = only when the version changes. */
+      reaskDays: z.number().int().nullable(),
+    })
+    .nullable()
     .optional(),
   protocolVersion: z.literal(PROTOCOL_VERSION),
 });
@@ -298,6 +319,8 @@ export const Conversation = z.object({
    * after the last event seen with `Last-Event-ID`.
    */
   activeRunId: Id.nullable().optional(),
+  /** When the visitor acknowledged the widget's privacy notice in this conversation (1.0.43); null = not (yet). */
+  privacyAcknowledgedAt: Timestamp.nullable().optional(),
   createdAt: Timestamp,
   updatedAt: Timestamp,
 });
@@ -624,3 +647,40 @@ export const Memory = z.object({
 export type Memory = z.infer<typeof Memory>;
 export const MemoryList = z.object({ items: z.array(Memory) });
 export type MemoryList = z.infer<typeof MemoryList>;
+
+// ---------------------------------------------------------------------------
+// Privacy acknowledgement (1.0.43)
+// ---------------------------------------------------------------------------
+
+/**
+ * `details` of a 428 `privacy_ack_required`: what to show before the first question, in the session's
+ * language. A text-only client shows `text` and the `links`, then acknowledges with `version`.
+ */
+export const PrivacyAckNotice = z.object({
+  version: z.string(),
+  /** The text without link markup. */
+  text: z.string(),
+  /** The same text with Markdown links. */
+  markdown: z.string(),
+  /** The pages the text links, in order (the privacy notice first when the text links it). */
+  links: z.array(z.object({ label: z.string(), url: z.string() })),
+  /** The privacy notice. */
+  url: z.string(),
+  /** Asked again after this many days; null = only when the notice or the text changes. */
+  reaskDays: z.number().int().nullable(),
+});
+export type PrivacyAckNotice = z.infer<typeof PrivacyAckNotice>;
+
+export const PrivacyAckRequest = z.object({
+  /** The `version` the visitor saw (from the public config or the 428). */
+  version: z.string().min(1).max(64),
+});
+export type PrivacyAckRequest = z.infer<typeof PrivacyAckRequest>;
+
+export const PrivacyAckResult = z.object({
+  /** false: the widget asks for no acknowledgement (nothing was recorded). */
+  required: z.boolean(),
+  version: z.string().nullable(),
+  acknowledgedAt: Timestamp.nullable(),
+});
+export type PrivacyAckResult = z.infer<typeof PrivacyAckResult>;

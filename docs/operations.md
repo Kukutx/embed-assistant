@@ -77,7 +77,13 @@ It creates test conversations and deletes them at once, without calling the
 AI model.
 `--ask "a question"` also asks one real question, which **costs one model
 call**, and reports the time to the first text and to the end, the model
-alias, the sources and the start of the answer. A widget for signed-in users
+alias, the sources and the start of the answer. Without a language model the
+server answers with passages from the sources (quotes-only mode), which is
+supported: the line is a `WARN` that starts with `quotes-only mode: no AI
+model connected` and always ends with
+`[no AI model answered, only quotes from the sources]`, in that wording, for
+scripts that look for it. Each hint names the setting or the console page to
+change, so the check needs no other file. A widget for signed-in users
 only needs `--user-token` with a token signed for a test user
 ([identity](identity.md)). The options can also be set as environment
 variables: `SMOKE_URL`, `SMOKE_WIDGET`, `SMOKE_ORIGIN`, `SMOKE_ASK`,

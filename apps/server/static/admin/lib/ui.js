@@ -236,6 +236,8 @@ const REASONS = {
   sort_needs_waiting: () => tx("The oldest-first order is only for requests that are waiting."),
   text_unstorable: (f) => tx("{0}: contains characters that cannot be saved.", f),
   text_not_visible: (f) => tx("{0}: contains invisible characters, or nothing visible.", f),
+  web_url: (f) => tx("{0}: only web addresses starting with https:// or http:// are accepted.", f),
+  url_parentheses: (f) => tx("{0}: parentheses in the address must come in pairs.", f),
 };
 
 /** The form control for an API path ("theme.links.2.url"), by its name; the nearest named parent otherwise. */

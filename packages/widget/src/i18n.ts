@@ -112,6 +112,12 @@ export interface Strings {
   newTab: string;
   /** Privacy link in the footer. */
   privacy: string;
+  /** Built-in acknowledgement of the privacy notice (same as the protocol's PRIVACY_ACK_TEXTS): `[words]` link the notice. */
+  privacyAckText: string;
+  /** Its button. */
+  privacyAckButton: string;
+  /** Said when a question is sent before the acknowledgement. */
+  privacyAckRequired: string;
   /** Names of scrollable tables and code blocks in answers. */
   tableLabel: string;
   codeLabel: string;
@@ -262,6 +268,9 @@ const en: Strings = {
   no: "No",
   newTab: "(opens in a new tab)",
   privacy: "Privacy notice",
+  privacyAckText: "I have read the [privacy notice]",
+  privacyAckButton: "I have read",
+  privacyAckRequired: "Before your first question, please confirm that you have read the privacy notice.",
   tableLabel: "Table",
   codeLabel: "Code",
   tabsLabel: "Sections",
@@ -388,6 +397,9 @@ const zh: Strings = {
   no: "没有",
   newTab: "（在新标签页中打开）",
   privacy: "隐私声明",
+  privacyAckText: "我已阅读[隐私声明]",
+  privacyAckButton: "我已阅读",
+  privacyAckRequired: "提问前，请确认您已阅读隐私声明。",
   tableLabel: "表格",
   codeLabel: "代码",
   tabsLabel: "版块",
@@ -514,6 +526,9 @@ const it: Strings = {
   no: "No",
   newTab: "(si apre in una nuova scheda)",
   privacy: "Informativa privacy",
+  privacyAckText: "Ho letto l'[informativa privacy]",
+  privacyAckButton: "Ho letto",
+  privacyAckRequired: "Prima della prima domanda, conferma di aver letto l'informativa privacy.",
   tableLabel: "Tabella",
   codeLabel: "Codice",
   tabsLabel: "Sezioni",
@@ -640,6 +655,9 @@ const es: Strings = {
   no: "No",
   newTab: "(se abre en una pestaña nueva)",
   privacy: "Política de privacidad",
+  privacyAckText: "He leído la [política de privacidad]",
+  privacyAckButton: "He leído",
+  privacyAckRequired: "Antes de tu primera pregunta, confirma que has leído la política de privacidad.",
   tableLabel: "Tabla",
   codeLabel: "Código",
   tabsLabel: "Secciones",
@@ -766,6 +784,9 @@ const fr: Strings = {
   no: "Non",
   newTab: "(s’ouvre dans un nouvel onglet)",
   privacy: "Politique de confidentialité",
+  privacyAckText: "J'ai lu la [politique de confidentialité]",
+  privacyAckButton: "J'ai lu",
+  privacyAckRequired: "Avant votre première question, confirmez que vous avez lu la politique de confidentialité.",
   tableLabel: "Tableau",
   codeLabel: "Code",
   tabsLabel: "Sections",
@@ -892,6 +913,9 @@ const de: Strings = {
   no: "Nein",
   newTab: "(öffnet in einem neuen Tab)",
   privacy: "Datenschutzhinweise",
+  privacyAckText: "Ich habe die [Datenschutzhinweise] gelesen",
+  privacyAckButton: "Gelesen",
+  privacyAckRequired: "Bitte bestätigen Sie vor Ihrer ersten Frage, dass Sie die Datenschutzhinweise gelesen haben.",
   tableLabel: "Tabelle",
   codeLabel: "Code",
   tabsLabel: "Bereiche",
@@ -1018,6 +1042,9 @@ const ja: Strings = {
   no: "いいえ",
   newTab: "（新しいタブで開きます）",
   privacy: "プライバシーポリシー",
+  privacyAckText: "[プライバシーポリシー]を読みました",
+  privacyAckButton: "読みました",
+  privacyAckRequired: "最初の質問の前に、プライバシーポリシーを読んだことを確認してください。",
   tableLabel: "表",
   codeLabel: "コード",
   tabsLabel: "セクション",
@@ -1144,6 +1171,9 @@ const pt: Strings = {
   no: "Não",
   newTab: "(abre em uma nova aba)",
   privacy: "Aviso de privacidade",
+  privacyAckText: "Li o [aviso de privacidade]",
+  privacyAckButton: "Li",
+  privacyAckRequired: "Antes da primeira pergunta, confirme que leu o aviso de privacidade.",
   tableLabel: "Tabela",
   codeLabel: "Código",
   tabsLabel: "Seções",

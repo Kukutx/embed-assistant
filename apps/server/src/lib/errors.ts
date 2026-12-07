@@ -21,6 +21,7 @@ const STATUS: Record<ErrorCode, number> = {
   files_unavailable: 400,
   invalid_key: 401,
   file_binary: 400,
+  privacy_ack_required: 428,
 };
 
 export class ApiError extends Error {

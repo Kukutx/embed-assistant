@@ -14,6 +14,7 @@ import { ApiError, Client, notTheirs } from "./client.js";
 import { ChatController, type ChatView } from "./chat/controller.js";
 import { MessageView } from "./chat/message-view.js";
 import { Composer } from "./composer.js";
+import { PrivacyAck } from "./privacy-ack.js";
 import { I, h, label } from "./dom.js";
 import { errorText } from "./format.js";
 import { stringsFor, type Strings } from "./i18n.js";
@@ -74,6 +75,8 @@ class App {
 
   // Built on first open
   private composer!: Composer;
+  /** The acknowledgement of the privacy notice above the input box. */
+  private ack!: PrivacyAck;
   // The messages on screen
   private list!: MessageView;
   private help!: HelpView;
@@ -161,6 +164,7 @@ class App {
       this.chat.human.look(false);
       this.chat.human.unfollow();
       window.removeEventListener("popstate", this.onPopState);
+      window.removeEventListener("storage", this.onStorage);
       document.removeEventListener("visibilitychange", this.onVisibility);
       this.panel?.remove();
     },
@@ -192,6 +196,14 @@ class App {
         this.composer.syncAttach();
       },
       signIn: () => this.showSignIn(),
+      ackNeeded: () => this.built && this.ack.needed(),
+      ackGiven: (version) => this.built && this.ack.given(version),
+      ackVersion: () => (this.built ? this.ack.acknowledged() : null),
+      askAck: (details) => {
+        if (!this.built) return;
+        this.ack.require(details);
+        this.announce(this.env.t.privacyAckRequired);
+      },
       unread: () => this.addUnread(),
       filesBack: (files, text, off) => this.composer.filesBack(files, text, off),
       cleared: (focus) => {
@@ -384,6 +396,8 @@ class App {
 
   /** A hidden page does not look at the chat (see Human.look). */
   private readonly onVisibility = () => this.opened && this.chat.human.look(!document.hidden);
+  /** The privacy notice acknowledged (or the record dropped) in another tab: the block follows. */
+  private readonly onStorage = (e: StorageEvent) => e.key === this.client.key("privacyAck") && this.ack.render();
 
   private readonly onPopState = () => {
     if (!this.historyMark || (history.state as Record<string, unknown> | null)?.[HISTORY_KEY] === this.historyMark) return;
@@ -516,10 +530,14 @@ class App {
 
     const body = (this.body = h("div", { class: "ea-body", role: "log", "aria-live": "off", tabindex: "-1" }));
     this.bannerSlot = h("div");
+    this.ack = new PrivacyAck(env, client, () => this.asked(), () => {
+      if (this.nav.view === "chat") this.composer.input.focus();
+    });
     const composer = (this.composer = new Composer({
       env,
       nav,
       chat,
+      ack: this.ack,
       locale: () => this.asked(),
       banner: (text) => this.showBanner(text),
       clearBanner: () => this.clearBanner(),
@@ -586,6 +604,7 @@ class App {
     ctx.root.addEventListener("pointerdown", () => (this.pointerInput = true), true);
     ctx.root.addEventListener("keydown", () => (this.pointerInput = false), true);
     window.addEventListener("popstate", this.onPopState);
+    window.addEventListener("storage", this.onStorage);
     document.addEventListener("visibilitychange", this.onVisibility);
     closeBtn.addEventListener("click", () => this.close());
     this.newBtn.addEventListener("click", () => {
@@ -892,7 +911,7 @@ class App {
     try {
       await this.chat.human.request();
     } catch (err) {
-      this.showBanner(err instanceof ApiError && err.code === "rate_limited" ? errorText(this.env.t, err) : this.env.t.handoffFailed);
+      if (!this.chat.ackRefused(err)) this.showBanner(err instanceof ApiError && err.code === "rate_limited" ? errorText(this.env.t, err) : this.env.t.handoffFailed);
     } finally {
       this.syncHandoff();
     }
