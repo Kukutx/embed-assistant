@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { emitWebhook } from "../webhooks/webhooks.js";
 import type { Logger } from "pino";
 import type { Sql } from "../db/pool.js";
-import { dueSources, getSource, isPushedSource, setSourceStatus, type SourceRow } from "../db/store.js";
+import { dueSources, feedSettingsOf, getSource, isPushedSource, setSourceStatus, type SourceRow } from "../db/store.js";
 import { enqueueJob } from "./jobs.js";
 import { sha256Hex } from "../lib/crypto.js";
 import { newId } from "../lib/ids.js";
@@ -15,6 +15,7 @@ import { parseSitemap } from "./html.js";
 import { blockedBy, conditionalHeaders, safeFetch } from "./safeFetch.js";
 import { privateNetworkMessage } from "../lib/outbound.js";
 import { sourceChanged, sourceSuggests } from "../suggestions/queue.js";
+import { dropStaleItems, FEED_MAX_ITEMS, feedChanged, feedItems, readFeed, shownPrint, skippedNote, storeFeedItems, touchFeedItems } from "../suggestions/feed.js";
 import { toSearchText } from "./tokenize.js";
 
 export interface IngestDeps {
@@ -439,6 +440,7 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
     await lease.write((tx) => setSourceStatus(tx, tenantId, sourceId, "succeeded"));
     return;
   }
+  if (source.type === "suggestions") return syncFeed(deps, source, lease);
   await lease.write((tx) => setSourceStatus(tx, tenantId, sourceId, "running"));
   const fetchOpts = { allowPrivate: deps.allowPrivate };
   try {
@@ -666,6 +668,78 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
       if (fenceErr instanceof SyncLeaseLost) return stop(fenceErr);
       throw fenceErr;
     }
+    await emitWebhook(deps.sql, tenantId, "source.synced", { sourceId, status: "failed", error: message }).catch(() => {});
+    throw err;
+  }
+}
+
+/** What a feed of suggested questions remembers between reads (knowledge_sources.sync_state). */
+interface FeedSyncState {
+  /** Hash of the address and settings the validators belong to. */
+  key: string;
+  pages: ApiPageRecord[];
+  /** Items that could show after that read: validators count only while they are the same. */
+  shown: number;
+  /** The skipped items of that read (kept as the status note when nothing changed). */
+  note: string | null;
+}
+
+/**
+ * A `suggestions` source (1.0.43): its items become suggestion items, never documents. A feed that cannot be read,
+ * answers with an empty list or with no usable item counts as down: its last items stay for FEED_KEEP_DAYS, then go.
+ */
+async function syncFeed(deps: IngestDeps, source: SourceRow, lease: LeaseGuard): Promise<void> {
+  const { tenant_id: tenantId, id: sourceId } = source;
+  await lease.write((tx) => setSourceStatus(tx, tenantId, sourceId, "running"));
+  let changed = false;
+  try {
+    const settings = feedSettingsOf(source);
+    if (!settings || !source.url) throw new Error("the feed has no address or settings");
+    const key = sha256Hex(JSON.stringify([source.url, settings, Math.min(source.max_pages, FEED_MAX_ITEMS)]));
+    const state = source.sync_state as FeedSyncState | null;
+    // Validators only while the items they stand for are all still there (none hidden or dropped since).
+    const known = state?.key === key && state.shown === (await shownPrint(deps.sql, sourceId)).count ? state.pages : undefined;
+    const read = await readFeed(source.url, settings, {
+      allowPrivate: deps.allowPrivate,
+      headers: openHeaders(deps.secretsKey, source.secret_headers_enc, { kind: "source", id: sourceId, tenantId }, deps.log),
+      maxItems: source.max_pages,
+      known,
+      pageDelayMs: deps.apiPageDelayMs ?? 250,
+      check: lease.check,
+    });
+    lease.check();
+    if (read.unchanged) {
+      await lease.write(async (tx) => {
+        await touchFeedItems(tx, sourceId);
+        await setSourceStatus(tx, tenantId, sourceId, "succeeded", state?.note ?? null);
+      });
+    } else {
+      // A popular list does not empty by itself: an empty one, or one with nothing usable, is a feed that is down.
+      if (!read.raw.length) throw new Error("the feed returned no items, so its last items were kept");
+      const items = feedItems(read.raw, settings);
+      const used = items.filter((i) => !i.skipped);
+      if (!used.length) throw new Error(`none of the ${items.length} items has a usable text at "${settings.fields.text}" (${skippedNote(items)}), so the last items were kept`);
+      const note = skippedNote(items);
+      await lease.write(async (tx) => {
+        const stored = await storeFeedItems(tx, tenantId, sourceId, used);
+        changed = stored.changed;
+        const useful = read.pages.some((p) => p.etag || p.lastModified);
+        const saved: FeedSyncState | null = useful ? { key, pages: read.pages, shown: stored.shown, note } : null;
+        await tx`UPDATE knowledge_sources SET sync_state = ${saved ? tx.json(saved as never) : null} WHERE id = ${sourceId}`;
+        await setSourceStatus(tx, tenantId, sourceId, "succeeded", note);
+      });
+    }
+    if (changed) await feedChanged(deps.sql, tenantId, sourceId);
+    await emitWebhook(deps.sql, tenantId, "source.synced", { sourceId, status: "succeeded", unchanged: read.unchanged, failures: 0, skipped: 0 }).catch(() => {});
+  } catch (err) {
+    if (err instanceof SyncLeaseLost) throw err;
+    const message = (isPrivateRefusal(err) ? privateNetworkMessage("INGEST_ALLOW_PRIVATE_NETWORKS") : (err as Error).message).slice(0, 500);
+    let dropped = false;
+    await lease.write(async (tx) => {
+      dropped = await dropStaleItems(tx, sourceId);
+      await setSourceStatus(tx, tenantId, sourceId, "failed", message);
+    });
+    if (dropped) await feedChanged(deps.sql, tenantId, sourceId);
     await emitWebhook(deps.sql, tenantId, "source.synced", { sourceId, status: "failed", error: message }).catch(() => {});
     throw err;
   }

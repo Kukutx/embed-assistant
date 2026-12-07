@@ -21,7 +21,7 @@ import { anonymousWithoutOrigin } from "../../config.js";
 import { randomToken } from "../../lib/ids.js";
 import { budgetUsedUp } from "../../lib/rateLimit.js";
 import { readSecret, SECRET_UNREADABLE } from "../../lib/storedSecrets.js";
-import { chosenLists, loadChecks } from "../../suggestions/lists.js";
+import { chosenLists, loadChecks, loadItems } from "../../suggestions/lists.js";
 import { param, route } from "../define.js";
 import type { AppEnv, Services } from "../env.js";
 import { assertOrigin, matchesEtag, type WidgetCache } from "../middleware.js";
@@ -93,9 +93,10 @@ export function publicRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCach
       // No language model answers now (none, all failing, or the budget used up): answers are only quotes.
       const quotes = !models.answersNow(assistant.model_alias) || (await budgetGone(widget));
       // The suggested questions for that mode, by what the last check of the sources found.
-      const anyListed = local.assistant.suggestions.length > 0 || Object.values(local.texts).some((v) => v.suggestions?.length);
+      const items = await loadItems(s.sql, assistant);
+      const anyListed = items.length > 0 || local.assistant.suggestions.length > 0 || Object.values(local.texts).some((v) => v.suggestions?.length);
       const checks = anyListed ? await loadChecks(s.sql, assistant.tenant_id, assistant.id) : { get: () => undefined };
-      const lists = chosenLists(local.assistant.suggestions, local.texts, checks, quotes ? "quotes" : "model");
+      const lists = chosenLists(local.mainLocale, local.assistant.suggestions, local.texts, checks, quotes ? "quotes" : "model", items);
       const body: PublicWidgetConfig = {
         widgetId: widget.id,
         assistant: {

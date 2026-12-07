@@ -2,6 +2,10 @@ import type { Context, Hono } from "hono";
 import { z } from "zod";
 import {
   AddSuggestion,
+  SuggestionFeedConfig,
+  SuggestionFeedTestInput,
+  SuggestionFeedTestResult,
+  SuggestionItemPatch,
   AdminConversation,
   AssistantSuggestions,
   ErrorCode,
@@ -65,6 +69,11 @@ import {
   type AssistantRow,
   assistantTextsOf,
   mainLanguageOf,
+  feedSettingsOf,
+  readsWithHeaders,
+  suggestionSourcesOf,
+  type SourceRow,
+  type StoredFeedSettings,
   getSource,
   getWidget,
   isPushedSource,
@@ -97,6 +106,7 @@ import { ApiError, badRequest, forbidden, notFound } from "../../lib/errors.js";
 import { randomToken } from "../../lib/ids.js";
 import { redactPii } from "../../lib/pii.js";
 import { MAX_SUGGESTIONS, suggestionKey, textHash } from "../../suggestions/choose.js";
+import { FEED_PREVIEW_ITEMS, feedItems, readFeed } from "../../suggestions/feed.js";
 import { suggestionsView } from "../../suggestions/lists.js";
 import { sourceChanged } from "../../suggestions/queue.js";
 import { actorName, param, route } from "../define.js";
@@ -125,7 +135,12 @@ function refusePublicSuffix(origins: string[] | undefined): void {
  */
 function assertApiSourceWrite(c: Context<AppEnv>): void {
   const role = c.get("actor").role;
-  if (!can(role, "config:write")) throw forbidden(`your role (${role}) does not allow this (api sources need config:write)`);
+  if (!can(role, "config:write")) throw forbidden(`your role (${role}) does not allow this (api and suggestions sources need config:write)`);
+}
+
+/** A feed's settings as stored and returned: header values left out, their names kept. */
+function storedFeed(feed: SuggestionFeedConfig, headerNames: string[]): StoredFeedSettings {
+  return { itemsPath: feed.itemsPath, fields: feed.fields, ...(feed.language ? { language: feed.language } : {}), pagination: feed.pagination, headerNames };
 }
 
 const AttachSource = z.object({ sourceId: z.string().min(1).max(64), changeNote: z.string().trim().max(300).optional() });
@@ -148,7 +163,16 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
   const { sql } = s;
   const A = "Admin";
 
-  async function validateAssistantRefs(tenantId: string, input: { modelAlias?: string; sourceIds?: string[]; actionIds?: string[]; mcpServerIds?: string[]; playbookIds?: string[] }) {
+  async function validateAssistantRefs(
+    tenantId: string,
+    input: { modelAlias?: string; sourceIds?: string[]; actionIds?: string[]; mcpServerIds?: string[]; playbookIds?: string[]; suggestionSources?: { feedSourceId: string | null } },
+  ) {
+    const feedId = input.suggestionSources?.feedSourceId;
+    if (feedId) {
+      const [feed] = await sql<{ type: string }[]>`SELECT type FROM knowledge_sources WHERE tenant_id = ${tenantId} AND id = ${feedId}`;
+      if (!feed) throw badRequest("unknown suggestions source", { missing: [feedId] });
+      if (feed.type !== "suggestions") throw badRequest("suggestionSources.feedSourceId must be a source of type suggestions", { reason: "not_a_feed" });
+    }
     if (input.playbookIds?.length) {
       const rows = await sql<{ id: string }[]>`
         SELECT id FROM playbooks WHERE tenant_id = ${tenantId} AND id = ANY(${input.playbookIds})`;
@@ -180,7 +204,14 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       const found = new Set(rows.map((r) => r.id));
       const missing = input.sourceIds.filter((id) => !found.has(id));
       if (missing.length) throw badRequest("unknown knowledge sources", { missing });
+      await refuseFeedsAsKnowledge(tenantId, input.sourceIds);
     }
+  }
+
+  /** A suggestions source holds no knowledge: an assistant shows it through suggestionSources.feedSourceId. */
+  async function refuseFeedsAsKnowledge(tenantId: string, ids: string[]) {
+    const feeds = await sql<{ id: string }[]>`SELECT id FROM knowledge_sources WHERE tenant_id = ${tenantId} AND id = ANY(${ids}) AND type = 'suggestions'`;
+    if (feeds.length) throw badRequest("suggestions sources are not searched: link one through suggestionSources.feedSourceId", { reason: "feed_as_knowledge", feeds: feeds.map((f) => f.id) });
   }
 
   const newSecret = () => `ea_whs_${randomToken(32)}`;
@@ -282,6 +313,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
     },
     async (c, { body }) => {
       if (!(await getSource(sql, tid(c), body.sourceId))) throw notFound("source");
+      await refuseFeedsAsKnowledge(tid(c), [body.sourceId]);
       const a = await sql.begin(async (tx) => {
         // The row lock makes concurrent edits of this assistant wait, so the list read here is current.
         const [locked] = await tx<{ source_ids: string[] }[]>`
@@ -344,6 +376,25 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
     });
 
   route(app, {
+      method: "patch", path: "/v1/admin/assistants/{id}/suggestions/{itemId}", tag: A, summary: "Hide a suggested question from a feed or the verified answers, or show it again",
+      description:
+        "For feed and verified-answer items (`itemId` in GET .../suggestions). A hidden item never shows, also when later reads bring it back. " +
+        "A feed's item is hidden for every assistant that shows the feed.",
+      auth: "admin", body: SuggestionItemPatch, response: { status: 200, schema: AssistantSuggestions },
+    },
+    async (c, { body }) => {
+      const a = await getAssistant(sql, tid(c), param(c, "id"));
+      if (!a) throw notFound("assistant");
+      const feedId = suggestionSourcesOf(a).feedSourceId ?? "";
+      const [item] = await sql`
+        UPDATE suggestion_items SET hidden = ${body.hidden}
+        WHERE tenant_id = ${tid(c)} AND id = ${param(c, "itemId")} AND ((origin = 'feed' AND source_id = ${feedId}) OR (origin = 'answers' AND assistant_id = ${a.id}))
+        RETURNING id`;
+      if (!item) throw notFound("suggestion item");
+      return c.json(await suggestionsView(sql, a));
+    });
+
+  route(app, {
       method: "get", path: "/v1/admin/assistants/{id}/versions", tag: A, summary: "Version history of an assistant (newest first)",
       description: "Every saved configuration, who saved it, the note given, and which fields changed.",
       auth: "admin", response: { status: 200, schema: AssistantVersionList },
@@ -380,15 +431,18 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       const [srcs, acts, mcps, pbks] = await Promise.all([
         existing("knowledge_sources", cfg.sourceIds), existing("actions", cfg.actionIds), existing("mcp_servers", cfg.mcpServerIds), existing("playbooks", cfg.playbookIds),
       ]);
+      const feedId = cfg.suggestionSources.feedSourceId;
+      const feedKept = !!feedId && (await existing("knowledge_sources", [feedId])).has(feedId);
       const next = {
         ...cfg,
+        suggestionSources: { ...cfg.suggestionSources, feedSourceId: feedKept ? feedId : null },
         sourceIds: cfg.sourceIds.filter((x) => srcs.has(x)),
         actionIds: cfg.actionIds.filter((x) => acts.has(x)),
         mcpServerIds: cfg.mcpServerIds.filter((x) => mcps.has(x)),
         playbookIds: cfg.playbookIds.filter((x) => pbks.has(x)),
       };
       const count = (x: typeof cfg) => x.sourceIds.length + x.actionIds.length + x.mcpServerIds.length + x.playbookIds.length;
-      const dropped = count(cfg) - count(next);
+      const dropped = count(cfg) - count(next) + (feedId && !feedKept ? 1 : 0);
       const note = body.note ?? `Restored version ${n}${dropped ? ` (left out ${dropped} deleted reference${dropped > 1 ? "s" : ""})` : ""}`;
       const a = await updateAssistant(sql, tid(c), param(c, "id"), next, { by: actorName(c), note });
       if (!a) throw notFound("assistant");
@@ -466,14 +520,17 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       description:
         "url and sitemap sources are crawled in the background right away (a sitemap URL ending in /llms.txt is read as an llms.txt index). " +
         "manual sources are filled with PUT .../documents or by uploading files; answers sources with PUT .../answers. " +
-        "api sources read the JSON API at url with `config` (items path, field mapping, pagination); request headers are stored encrypted and never returned.",
+        "api sources read the JSON API at url with `config` (items path, field mapping, pagination); request headers are stored encrypted and never returned. " +
+        "suggestions sources read a JSON list of suggested questions at url with `feed` (defaults: a content_feed feed), every 24 hours unless syncIntervalHours says otherwise; they are never indexed.",
       auth: "admin", body: KnowledgeSourceInput, response: { status: 201, schema: KnowledgeSource },
     },
     async (c, { body }) => {
-      if (body.type === "api") assertApiSourceWrite(c);
-      const { config, ...input } = body;
+      if (readsWithHeaders(body.type)) assertApiSourceWrite(c);
+      const { config, feed: feedInput, ...input } = body;
+      const feed = body.type === "suggestions" ? (feedInput ?? SuggestionFeedConfig.parse({})) : null;
       const api = body.type === "api" && config ? { config: storedSettings(config, Object.keys(config.headers ?? {})), secretHeadersEnc: sealHeaders(s.secretsKey, config.headers ?? {}) } : {};
-      const src = await createSource(sql, tid(c), { ...input, ...api });
+      const fed = feed ? { config: storedFeed(feed, Object.keys(feed.headers ?? {})), secretHeadersEnc: sealHeaders(s.secretsKey, feed.headers ?? {}), syncIntervalHours: input.syncIntervalHours ?? 24 } : {};
+      const src = await createSource(sql, tid(c), { ...input, ...api, ...fed });
       if (src.description) await embedSourceDescriptions(s.ingest, { tenantId: tid(c), sourceId: src.id });
       if (!isPushedSource(src.type)) {
         await setSourceStatus(sql, tid(c), src.id, "queued");
@@ -505,12 +562,17 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
 
   route(app, { method: "patch", path: "/v1/admin/sources/{id}", tag: A, summary: "Update a knowledge source", auth: "admin", body: KnowledgeSourcePatch, response: { status: 200, schema: KnowledgeSource } },
     async (c, { body }) => {
-      const { config, ...rest } = body;
+      const { config, feed, ...rest } = body;
       const before = await getSource(sql, tid(c), param(c, "id"));
       if (!before) throw notFound("source");
-      if (before.type === "api") assertApiSourceWrite(c);
+      if (readsWithHeaders(before.type)) assertApiSourceWrite(c);
       const patch: Parameters<typeof updateSource>[3] = Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined));
-      if (config) {
+      if (feed && before.type === "suggestions") {
+        // Without headers in the new settings, the stored ones (and their names) stay.
+        patch.config = storedFeed(feed, feed.headers !== undefined ? Object.keys(feed.headers) : (feedSettingsOf(before)?.headerNames ?? []));
+        if (feed.headers !== undefined) patch.secretHeadersEnc = sealHeaders(s.secretsKey, feed.headers);
+      }
+      if (config && before.type === "api") {
         // Without headers in the new settings, the stored ones (and their names) stay.
         const current = config.headers === undefined ? before : null;
         patch.config = storedSettings(config, config.headers !== undefined ? Object.keys(config.headers) : (current?.config?.headerNames ?? []));
@@ -532,26 +594,53 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       auth: "admin", body: ApiSourceTestInput, response: { status: 200, schema: ApiSourceTestResult },
     },
     async (c, { body }) => {
-      let headers = body.config.headers;
-      if (headers === undefined && body.sourceId) {
-        const src = await getSource(sql, tid(c), body.sourceId);
-        if (!src) throw notFound("source");
-        // Stored headers (API keys) only ever go to the origin of the source they were saved for.
-        const origin = src.url ? originOf(src.url) : null;
-        if (src.secret_headers_enc && (!origin || originOf(body.url) !== origin)) {
-          throw badRequest(`the stored headers of this source are only sent to ${origin ?? "its own address"}; send the headers again to test another address`);
-        }
-        // Headers saved under another SECRET_KEY: a 400 with `reason: "secret_unreadable"` (app.ts).
-        headers = openHeaders(s.secretsKey, src.secret_headers_enc, { kind: "source", id: src.id, tenantId: src.tenant_id }, s.log);
-      }
+      const headers = await testHeaders(c, body.config.headers, body.sourceId, body.url);
       try {
-        const r = await previewApi(body.url, body.config, { allowPrivate: s.ingest.allowPrivate, headers: headers ?? {} });
+        const r = await previewApi(body.url, body.config, { allowPrivate: s.ingest.allowPrivate, headers });
         return c.json({ itemCount: r.itemCount, documents: r.documents.map((d) => ({ externalId: d.externalId, title: d.title, url: d.url, published: d.published, modified: d.modified, content: d.content })) });
       } catch (err) {
         // A stable `details.reason` (and `details.status` for http_error) when the cause is known.
         const reason = err instanceof ApiPageError ? err.reason : err instanceof ApiThrottled ? "http_error" : undefined;
         const status = err instanceof ApiPageError || err instanceof ApiThrottled ? err.status : undefined;
         throw new ApiError(ErrorCode.BadRequest, `could not read the API: ${(err as Error).message}`, reason ? { reason, ...(status ? { status } : {}) } : undefined);
+      }
+    });
+
+  /** The headers a test sends: those given, else those stored for `sourceId`, only to that source's own origin. */
+  async function testHeaders(c: Context<AppEnv>, given: Record<string, string> | undefined, sourceId: string | undefined, url: string): Promise<Record<string, string>> {
+    if (given !== undefined || !sourceId) return given ?? {};
+    const src: SourceRow | null = await getSource(sql, tid(c), sourceId);
+    if (!src) throw notFound("source");
+    // Stored headers (API keys) only ever go to the origin of the source they were saved for.
+    const origin = src.url ? originOf(src.url) : null;
+    if (src.secret_headers_enc && (!origin || originOf(url) !== origin)) {
+      throw badRequest(`the stored headers of this source are only sent to ${origin ?? "its own address"}; send the headers again to test another address`);
+    }
+    // Headers saved under another SECRET_KEY: a 400 with `reason: "secret_unreadable"` (app.ts).
+    return openHeaders(s.secretsKey, src.secret_headers_enc, { kind: "source", id: src.id, tenantId: src.tenant_id }, s.log);
+  }
+
+  route(app, {
+      method: "post", path: "/v1/admin/sources/test-feed", tag: A, summary: "Try the settings of a suggestions source",
+      description:
+        "Reads the feed with these settings (100 items at most) and returns how many items it has and the first 10 by rank, each with why it would be skipped " +
+        "(`no_text`, `too_short`, `too_long`, `personal_data`, its text masked; `duplicate`). Nothing is saved. Without feed.headers, the headers stored for sourceId are used.",
+      auth: "admin", body: SuggestionFeedTestInput, response: { status: 200, schema: SuggestionFeedTestResult },
+    },
+    async (c, { body }) => {
+      const headers = await testHeaders(c, body.feed.headers, body.sourceId, body.url);
+      try {
+        const read = await readFeed(body.url, body.feed, { allowPrivate: s.ingest.allowPrivate, headers });
+        const items = feedItems(read.raw, body.feed).slice(0, FEED_PREVIEW_ITEMS);
+        return c.json({
+          itemCount: read.raw.length,
+          // An item skipped for personal data is shown masked, as everywhere in the console.
+          items: items.map((i) => ({ text: i.skipped === "personal_data" ? redactPii(i.text) : i.text, language: i.language, rank: i.rank, url: i.targetUrl, externalId: i.externalId, skipped: i.skipped })),
+        });
+      } catch (err) {
+        const reason = err instanceof ApiPageError ? err.reason : err instanceof ApiThrottled ? "http_error" : undefined;
+        const status = err instanceof ApiPageError || err instanceof ApiThrottled ? err.status : undefined;
+        throw new ApiError(ErrorCode.BadRequest, `could not read the feed: ${(err as Error).message}`, reason ? { reason, ...(status ? { status } : {}) } : undefined);
       }
     });
 

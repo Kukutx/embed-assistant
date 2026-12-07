@@ -75,10 +75,10 @@ describe("choosing the suggested questions", () => {
   it("chooses each language from its own list, never another's, with flags in list order", () => {
     const check = { get: checked({ Orari: READY, Costi: ANSWERED, Hours: NONE }) };
     const versions = { en: { greeting: "Hello", suggestions: ["Hours"] }, fr: { greeting: "Bonjour" } };
-    const model = chosenLists(["Orari", "Costi"], versions, check, "model");
+    const model = chosenLists("it", ["Orari", "Costi"], versions, check, "model");
     expect(model.main).toEqual({ suggestions: ["Orari", "Costi"], suggestionsQuotesReady: [true, false] });
     expect(model.texts.en).toEqual({ greeting: "Hello", suggestions: ["Hours"], suggestionsQuotesReady: [false] });
-    const quotes = chosenLists(["Orari", "Costi"], versions, check, "quotes");
+    const quotes = chosenLists("it", ["Orari", "Costi"], versions, check, "quotes");
     expect(quotes.main).toEqual({ suggestions: ["Orari"], suggestionsQuotesReady: [true] });
     // English has nothing ready: none, not the Italian list. A language with no list of its own gets none.
     expect(quotes.texts.en).toEqual({ greeting: "Hello", suggestions: [], suggestionsQuotesReady: [] });
@@ -372,7 +372,7 @@ describe.skipIf(!DB)("checks of suggested questions (postgres)", () => {
     const a = await admin("POST", "/assistants", { name: "Daily", sourceIds: [manual], suggestions: [FLOOR_Q] }, 201);
     expect(await drain()).toBe(1);
     expect(await scheduleSuggestionChecks(sql)).toBe(0);
-    await sql`UPDATE suggestion_checks SET checked_at = now() - interval '25 hours' WHERE assistant_id = ${a.id}`;
+    await sql`UPDATE suggestion_runs SET checked_at = now() - interval '25 hours' WHERE assistant_id = ${a.id}`;
     expect(await scheduleSuggestionChecks(sql)).toBe(1);
     // Asked twice, queued once.
     expect(await scheduleSuggestionChecks(sql)).toBe(1);

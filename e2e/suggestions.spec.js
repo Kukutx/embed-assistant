@@ -1,0 +1,63 @@
+import { expect, openPage, seed, signIn, test, withTestDatabase } from "./helpers.js";
+
+test("adds a feed of suggested questions, shows it on an assistant, and hides one of its items", async ({ page, request }) => {
+  const headers = { authorization: `Bearer ${seed().adminKey}` };
+  const stamp = Date.now();
+  const name = `Most searched ${stamp}`;
+  const made = await request.post("/v1/admin/assistants", { headers, data: { name: `Feed test ${stamp}`, greeting: "Hello", mainLanguage: "en" } });
+  expect(made.status(), await made.text()).toBe(201);
+  const assistant = await made.json();
+  let feedId = null;
+  try {
+    await signIn(page);
+    await openPage(page, "knowledge");
+    await page.getByRole("button", { name: "Add knowledge" }).click();
+    const add = page.locator("dialog[open]");
+    await add.getByLabel("Name").fill(name);
+    await add.getByLabel("Type").selectOption("suggestions");
+    // The defaults read a content_feed feed; a feed's items are public suggestions, with no access tags.
+    await expect(add.getByLabel("Text field")).toHaveValue("title");
+    await expect(add.getByLabel("Rank field")).toHaveValue("data.rank");
+    await expect(add.getByLabel("Access tags")).toBeHidden();
+    await add.getByRole("textbox", { name: "URL", exact: true }).fill("https://feed.example.invalid/ricerche_popolari");
+    await add.getByRole("button", { name: "Add", exact: true }).click();
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
+    const row = page.locator("tr", { hasText: name });
+    await expect(row).toContainText("suggested questions");
+    await expect(row.getByRole("button", { name: "Documents" })).toHaveCount(0);
+
+    // An item as a read would store it (the address above is never reached).
+    const sources = await (await request.get("/v1/admin/sources", { headers })).json();
+    feedId = sources.find((s) => s.name === name).id;
+    await withTestDatabase(
+      (sql) => sql`
+        INSERT INTO suggestion_items (id, tenant_id, origin, source_id, external_id, language, text, rank)
+        SELECT ${`sgi_e2e${stamp}`}, tenant_id, 'feed', id, 'node/1', 'en', 'How do I renew my identity card?', 1 FROM knowledge_sources WHERE id = ${feedId}`,
+    );
+
+    await openPage(page, "assistants");
+    await page.locator("tr", { hasText: assistant.name }).getByRole("button", { name: "Edit" }).click();
+    const form = page.locator("dialog[open]");
+    // Not a knowledge source: it is chosen under "Also show".
+    await expect(form.getByRole("checkbox", { name })).toHaveCount(0);
+    await form.getByLabel("Feed of suggested questions").selectOption({ label: name });
+    await form.getByRole("button", { name: "Save" }).click();
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
+    const saved = await (await request.get(`/v1/admin/assistants/${assistant.id}`, { headers })).json();
+    expect(saved.suggestionSources).toEqual({ feedSourceId: feedId, verifiedAnswers: false });
+
+    await page.locator("tr", { hasText: assistant.name }).getByRole("button", { name: "Edit" }).click();
+    await expect(form.getByLabel("Feed of suggested questions")).toHaveValue(feedId);
+    await form.getByText("What visitors see now").click();
+    const item = form.getByRole("row", { name: /How do I renew my identity card/ });
+    await expect(item).toContainText("Feed");
+    await item.getByRole("button", { name: "Hide" }).click();
+    await expect(item).toContainText("Hidden by the team");
+    await item.getByRole("button", { name: "Show again" }).click();
+    await expect(item.getByRole("button", { name: "Hide" })).toBeVisible();
+    await expect(item).not.toContainText("Hidden by the team");
+  } finally {
+    await request.delete(`/v1/admin/assistants/${assistant.id}`, { headers });
+    if (feedId) await request.delete(`/v1/admin/sources/${feedId}`, { headers });
+  }
+});

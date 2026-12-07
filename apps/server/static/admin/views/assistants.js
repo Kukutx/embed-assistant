@@ -144,7 +144,11 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
     length: h("select", {}, [["short", tx("Short")], ["medium", tx("Medium")], ["detailed", tx("Detailed")]].map(([v, t]) => h("option", { value: v, text: t }))),
     timeZone: h("input", { value: a?.style?.timeZone ?? "", maxlength: 64, placeholder: tx("visitor's time zone"), list: "ea-timezones" }),
     quotesMinRelevance: h("select", {}, quotesFloorOptions(a?.style?.quotesMinRelevance ?? null)),
+    // Suggested questions besides the typed ones: a feed (a source of type suggestions), the verified answers used most.
+    feedSource: h("select", {}, [["", tx("None")], ...sources.filter((s) => s.type === "suggestions").map((s) => [s.id, s.name])].map(([v, t]) => h("option", { value: v, text: t }))),
+    verifiedAnswersSuggested: h("input", { type: "checkbox", checked: a?.suggestionSources?.verifiedAnswers ?? false }),
   };
+  f.feedSource.value = a?.suggestionSources?.feedSourceId ?? "";
   f.tone.value = a?.style?.tone ?? "neutral";
   f.length.value = a?.style?.length ?? "medium";
   // The visitor texts as the form first showed them: left so, the stored text is sent back as it is.
@@ -155,6 +159,7 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
     handoffMessage: "handoff.message", handoffUrl: "handoff.url", handoffLabel: "handoff.label", handoffAgentName: "handoff.agentName",
     blockedTerms: "guardrails.blockedTerms", blockedTopics: "guardrails.blockedTopics", refusalMessage: "guardrails.refusalMessage",
     tone: "style.tone", length: "style.length", timeZone: "style.timeZone", quotesMinRelevance: "style.quotesMinRelevance", changeNote: "changeNote",
+    feedSource: "suggestionSources.feedSourceId",
   };
   for (const [k, path] of Object.entries(PATHS)) f[k].name = path;
   // New assistants can start from a template for a common use; it only fills the fields below.
@@ -235,7 +240,8 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
     return h("label", { class: "check" }, c, `${x.title} `, h("span", { class: "muted small", text: plural(x.tools.length, tx("{0} tool", fmtNumber(x.tools.length)), tx("{0} tools", fmtNumber(x.tools.length))) }), x.lastError ? h("span", { class: "badge bad", text: tx("error") }) : null, x.enabled ? null : h("span", { class: "badge", text: tx("disabled") }));
   });
   f.modelAlias.value = a?.modelAlias ?? "standard";
-  const sourceChecks = sources.map((s) => {
+  // A feed of suggested questions holds no knowledge: it is chosen under "Also show".
+  const sourceChecks = sources.filter((s) => s.type !== "suggestions").map((s) => {
     const c = h("input", { type: "checkbox", value: s.id, checked: a?.sourceIds.includes(s.id) });
     return h("label", { class: "check" }, c, `${s.name} `, h("span", { class: "badge", text: s.access.join(", ") }));
   });
@@ -370,6 +376,7 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
     placeholder: f.placeholder.value.trim() || null,
     disclaimer: f.disclaimer.value.trim() || null,
     sourceIds: sourceChecks.map((l) => l.querySelector("input")).filter((c) => c.checked).map((c) => c.value),
+    suggestionSources: { feedSourceId: f.feedSource.value || null, verifiedAnswers: f.verifiedAnswersSuggested.checked },
     groundedOnly: f.groundedOnly.checked,
     mcpServerIds: mcpChecks.map((l) => l.querySelector("input")).filter((c) => c.checked).map((c) => c.value),
     actionIds: actionChecks.map((l) => l.querySelector("input")).filter((c) => c.checked).map((c) => c.value),
@@ -431,6 +438,14 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
     field(tx("Instructions"), f.instructions, tx("Added to the system prompt. Safety and citation rules are always applied.")),
     h("div", { class: "two" }, field(tx("Model alias"), f.modelAlias, tx("Only \"private\" also keeps helper tasks and search on your network."))),
     bar.el,
+    h(
+      "fieldset",
+      { class: "box" },
+      h("legend", { text: tx("Suggested questions: also show") }),
+      field(tx("Feed of suggested questions"), f.feedSource, tx("Its items in each language come after the typed questions. Add a feed under Knowledge, as Suggested questions (feed).")),
+      h("label", { class: "check" }, f.verifiedAnswersSuggested, tx("The verified answers visitors use most (cited for at least 3 visitors in the last 30 days), as the team wrote their question")),
+      h("p", { class: "muted small", style: "margin:0", text: tx("These show only when the sources answer them, up to 6 suggested questions in all.") }),
+    ),
     a ? suggestionsSeen(a) : null,
     h("fieldset", { class: "box" }, h("legend", { text: tx("Knowledge sources") }), sourceChecks.length ? sourceChecks : h("span", { class: "muted", text: tx("No sources yet.") })),
     h("label", { class: "check" }, f.groundedOnly, tx("Answer only from knowledge sources (recommended for support)")),
@@ -529,8 +544,9 @@ function suggestionsSeen(a) {
     if (!box.open || loaded) return;
     loaded = true;
     body.replaceChildren(h("p", { class: "muted", text: tx("Loading…") }));
+    const show = (v) => body.replaceChildren(...suggestionsShown(v, a, show));
     api("GET", `/assistants/${a.id}/suggestions`).then(
-      (v) => body.replaceChildren(...suggestionsShown(v)),
+      show,
       (err) => {
         loaded = false;
         body.replaceChildren(notice(errorText(err), true));
@@ -540,7 +556,15 @@ function suggestionsSeen(a) {
   return box;
 }
 
-function suggestionsShown(v) {
+const SUGGESTION_ORIGINS = {
+  typed: tx("Typed"),
+  "top-question": tx("Visitors' questions (Insights)"),
+  feed: tx("Feed"),
+  answers: tx("Verified answers visitors use most"),
+};
+
+/** The lists of "What visitors see now"; `show` draws them again after Hide or Show again. */
+function suggestionsShown(v, a, show) {
   const when = v.checkedAt ? tx("Checked against the sources on {0}.", fmtDate(v.checkedAt)) : tx("Not checked against the sources yet.");
   const head = [tx("As saved."), when, v.checking ? tx("A check is under way: the marks may change in a moment.") : ""].filter(Boolean).join(" ");
   const badge = (kind, text) => h("span", { class: `badge${kind ? ` ${kind}` : ""}`, text });
@@ -549,12 +573,25 @@ function suggestionsShown(v) {
       "tr",
       {},
       h("td", { dir: "auto", "data-label": tx("Suggested question"), text: x.text }),
-      h("td", { class: "small muted", "data-label": tx("Comes from"), text: x.origin === "top-question" ? tx("Visitors' questions (Insights)") : tx("Typed") }),
+      h("td", { class: "small muted", "data-label": tx("Comes from"), text: SUGGESTION_ORIGINS[x.origin] ?? x.origin }),
       h(
         "td",
         { class: "row" },
-        x.answered === null ? badge("", tx("Not checked yet")) : x.answered ? badge("ok", tx("Answered by the sources")) : badge("warn", tx("No answer in the sources")),
-        badge("", x.shown.quotes ? tx("Shown when no AI model answers") : tx("Hidden when no AI model answers")),
+        x.hidden
+          ? badge("", tx("Hidden by the team"))
+          : [
+              x.answered === null ? badge("", tx("Not checked yet")) : x.answered ? badge("ok", tx("Answered by the sources")) : badge("warn", tx("No answer in the sources")),
+              badge("", x.shown.quotes ? tx("Shown when no AI model answers") : tx("Hidden when no AI model answers")),
+            ],
+        // Feed and verified-answer items: a person may hide one, also from later reads.
+        x.itemId && allowed("config:write")
+          ? h("button", {
+              class: "btn",
+              type: "button",
+              text: x.hidden ? tx("Show again") : tx("Hide"),
+              onclick: safely(async () => show(await api("PATCH", `/assistants/${a.id}/suggestions/${x.itemId}`, { hidden: !x.hidden }))),
+            })
+          : null,
       ),
     );
   const lists = v.lists.filter((l) => l.items.length);
@@ -566,6 +603,7 @@ function suggestionsShown(v) {
     ]),
     lists.length ? null : h("p", { class: "muted", text: tx("No suggested questions.") }),
     h("p", { class: "muted small", text: tx("While an AI model answers, typed questions always show. While answers are only quotes from the sources, only the questions they answer show, also when searching by words alone.") }),
+    lists.some((l) => l.items.some((x) => x.itemId)) ? h("p", { class: "muted small", text: tx("Feed items and verified answers show only when the sources answer them. Hiding a feed's item hides it for every assistant that shows the feed.") }) : null,
   ].filter(Boolean);
 }
 
@@ -670,6 +708,7 @@ const CONFIG_LABELS = {
   queryRewrite: tx("Query rewriting"), agenticSearch: tx("Extra searches"), clientTools: tx("Page tools"), redactPii: tx("Mask personal data"), guardrails: tx("Guardrails"),
   memory: tx("Memory"), playbookIds: tx("Playbooks"), style: tx("Tone, length and time zone"),
   mainLanguage: tx("Language of the main texts"), texts: tx("Texts in other languages"),
+  suggestionSources: tx("Suggested questions: also show"),
 };
 /** Labels of the changes in the version list: the server names a part of a field on its own when the field's label does not cover it. */
 const CHANGE_LABELS = { ...CONFIG_LABELS, "style.quotesMinRelevance": tx("Answers without an AI model") };

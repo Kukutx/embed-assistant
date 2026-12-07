@@ -116,6 +116,8 @@ I visitatori leggono i testi della loro lingua quando ne ha di propri, altriment
 
 Il server verifica in background ogni domanda suggerita sulle fonti dell'assistente: dopo una modifica delle domande, delle fonti o dei loro contenuti, e una volta al giorno. Apri **Cosa vedono ora i visitatori**, sotto **Testi per i visitatori**, per vedere per ogni lingua a quali domande rispondono le fonti (**Le fonti rispondono**, oppure **Nessuna risposta nelle fonti**: riformula la domanda o aggiungi il contenuto) e quali si vedono quando nessun modello di IA risponde (**Mostrata** o **Nascosta quando nessun modello di IA risponde**). Quando risponde un modello, i visitatori le vedono tutte; quando le risposte sono solo citazioni delle fonti, solo quelle a cui le fonti rispondono, anche cercando soltanto per parole. Mostra l'assistente come è salvato: dopo una modifica, le indicazioni si aggiornano entro pochi minuti.
 
+In **Domande suggerite: mostra anche** l'assistente può aggiungere, dopo le domande scritte dal team: gli elementi di un **Feed di domande suggerite** (una fonte aggiunta in Base di conoscenza, vedi [Feed di domande suggerite](#feed-di-domande-suggerite)) e **Le risposte verificate più usate dai visitatori** (citate per almeno 3 visitatori negli ultimi 30 giorni, con la domanda come l'ha scritta il team). Si vedono solo se le fonti vi rispondono, fino a 6 domande suggerite in tutto. In **Cosa vedono ora i visitatori**, **Nascondi** ne toglie una definitivamente, anche quando il feed la riporta; **Mostra di nuovo** la ripristina. Nascondere un elemento del feed lo nasconde per tutti gli assistenti che mostrano quel feed.
+
 ### Provare una modifica prima di salvarla
 
 Accanto al modulo, il riquadro **Prova** risponde con le impostazioni presenti nel modulo, salvate o no. Fai le domande dei visitatori e premi **Chiedi**; **Ricomincia** azzera la prova. Non viene salvato nulla e le azioni non vengono eseguite, ma si consumano token del modello. Sotto ogni risposta trovi le fonti ed eventuali indicazioni come **Rifiutata** o **Ha chiesto un operatore**.
@@ -209,6 +211,7 @@ Scegli la seconda opzione per gli assistenti che trattano dati personali o servi
 | **Sitemap o llms.txt** | Tutte le pagine elencate in un file `sitemap.xml` o `llms.txt` | Come sopra |
 | **Pagina singola** | Una sola pagina | Come sopra |
 | **API (JSON)** | Un elenco pubblicato da un vostro sistema (notizie, eventi, servizi, prodotti): ogni elemento diventa un documento | Come sopra |
+| **Domande suggerite (feed)** | Un elenco di domande suggerite pubblicato da un vostro sistema, come i contenuti più ricercati di un portale. Non viene mai cercato: gli assistenti ne mostrano gli elementi come domande suggerite | Come sopra (ogni giorno, per impostazione predefinita) |
 | **Caricamento manuale o tramite API** | I file che carichi (PDF, Word `.docx`, Markdown, HTML, testo, CSV o JSON; fino a 20 MB ciascuno) e i documenti inviati dai vostri sistemi | Quando carichi |
 | **Risposte verificate** | Domande con la risposta scritta dalla redazione | Quando salvi |
 
@@ -253,6 +256,17 @@ Servono per gli elenchi che i vostri sistemi già pubblicano (notizie, eventi, s
 4. Premi **Aggiungi**.
 
 Se l'API cambia (un campo rinominato, un elenco molto più corto), la fonte protegge ciò che ha già: non elimina nulla e l'errore sotto lo **Stato** (apri **Dettagli tecnici**) indica quale campo o quale conteggio controllare. Mostra il messaggio a chi gestisce quel sistema.
+
+### Feed di domande suggerite
+
+Un elenco pubblicato dai vostri sistemi con ciò che cercano i visitatori, come i contenuti più ricercati di un portale, può diventare domande suggerite. Solo **Proprietario** e **Amministratore** possono aggiungere, modificare o provare un feed, come per le fonti API: i suoi elementi arrivano a ogni visitatore.
+
+1. **Aggiungi una fonte**, tipo **Domande suggerite (feed)**, **URL** dell'elenco.
+2. In **Impostazioni del feed** i valori predefiniti leggono un feed `content_feed`; per un altro elenco modifica **Percorso degli elementi**, **Campo del testo** (la frase che vedono i visitatori), **Campo della lingua**, **Campo della posizione** e gli eventuali **Campo della pagina (facoltativo)** e **Campo ID (facoltativo)**. **Lingua degli elementi che non la indicano**: vuoto vuol dire la lingua dell'installazione. **Intestazioni (JSON, salvate cifrate)** se l'elenco richiede una chiave di accesso.
+3. Premi **Prova**: vedi quanti elementi sono stati letti e i primi dieci per posizione, ciascuno indicato come **Usato** o **Scartato** con il motivo (nessun testo, meno di 3 o più di 120 caratteri, sembra un dato personale, già presente).
+4. Premi **Aggiungi**, poi scegli il feed in ogni assistente che deve mostrarlo (**Assistenti → Modifica → Domande suggerite: mostra anche**).
+
+Si leggono al massimo 100 elementi. Un elemento si vede solo finché le fonti dell'assistente vi rispondono. Un feed che non risponde o restituisce un elenco vuoto conserva i suoi ultimi elementi per 7 giorni; il suo **Stato** dice perché la lettura non è riuscita.
 
 ### Risposte verificate
 

@@ -31,21 +31,29 @@ export async function knowledge(main) {
                     h("strong", { dir: "auto", text: s.name }),
                     h("div", { class: "muted small" }, s.url ? address(`${SOURCE_TYPES[s.type] ?? s.type}: ${s.url}`) : (SOURCE_TYPES[s.type] ?? s.type)),
                     s.syncIntervalHours ? h("div", { class: "muted small", text: plural(s.syncIntervalHours, tx("Re-syncs every hour"), tx("Re-syncs every {0} hours", s.syncIntervalHours)) }) : null,
-                    s.type === "api" && !canEditApi() ? h("div", { class: "muted small", text: tx("Only the Owner and Admin roles can change it.") }) : null,
-                    s.config?.headersUnreadable ? h("div", { class: "small bad", text: tx("Headers not readable: enter them again.") }) : null,
+                    readsWithHeaders(s) && !canEditApi() ? h("div", { class: "muted small", text: tx("Only the Owner and Admin roles can change it.") }) : null,
+                    (s.config ?? s.feed)?.headersUnreadable ? h("div", { class: "small bad", text: tx("Headers not readable: enter them again.") }) : null,
                   ),
                   h("td", { "data-label": tx("Access") }, s.access.map((a) => h("span", { class: "badge", text: accessLabel(a) }))),
                   h("td", { "data-label": tx("Status") }, badge(s.status), s.lastError ? h("div", { class: "small muted" }, technicalDetails(s.lastError)) : null),
-                  h("td", { "data-label": tx("Documents"), text: fmtNumber(s.documentCount) }),
+                  h(
+                    "td",
+                    { "data-label": tx("Documents") },
+                    fmtNumber(s.documentCount),
+                    // A feed's items are suggested questions, not documents.
+                    s.type === "suggestions" ? h("div", { class: "muted small", text: tx("suggested questions") }) : null,
+                  ),
                   h("td", { class: "small", "data-label": tx("Last update"), text: fmtDate(s.lastIngestedAt) }),
                   h(
                     "td",
                     { class: "row" },
                     s.type === "answers"
                       ? h("button", { class: "btn", type: "button", onclick: () => answersDialog(s), text: tx("Answers") })
-                      : h("button", { class: "btn", type: "button", onclick: () => documentsDialog(s), text: tx("Documents") }),
+                      : s.type === "suggestions"
+                        ? null
+                        : h("button", { class: "btn", type: "button", onclick: () => documentsDialog(s), text: tx("Documents") }),
                     s.type === "manual" && canEdit() ? h("button", { class: "btn", type: "button", onclick: () => uploadDialog(s), text: tx("Upload files") }) : null,
-                    !canEdit() || (s.type === "api" && !canEditApi()) ? null : h("button", { class: "btn", type: "button", onclick: () => sourceEdit(s), text: tx("Edit") }),
+                    !canEdit() || (readsWithHeaders(s) && !canEditApi()) ? null : h("button", { class: "btn", type: "button", onclick: () => sourceEdit(s), text: tx("Edit") }),
                     !isPushed(s) && canEdit()
                       ? h("button", {
                           class: "btn",
@@ -239,12 +247,15 @@ const isPushed = (s) => s.type === "manual" || s.type === "answers";
 const canEdit = () => allowed("knowledge:write");
 /** API sources keep credentials and the server calls them: adding, changing and testing one needs config:write (sync and delete do not). */
 const canEditApi = () => allowed("config:write");
+/** Sources the server reads with stored request headers: API sources and feeds of suggested questions (same roles). */
+const readsWithHeaders = (s) => s.type === "api" || s.type === "suggestions";
 const SOURCE_STATUS = { idle: tx("ready"), queued: tx("queued"), running: tx("updating"), succeeded: tx("up to date"), failed: tx("update failed") };
 const SOURCE_TYPES = {
   website: tx("Website (follow links)"),
   sitemap: tx("Sitemap or llms.txt"),
   url: tx("Single page"),
   api: tx("API (JSON)"),
+  suggestions: tx("Suggested questions (feed)"),
   manual: tx("Manual / API push"),
   answers: tx("Verified answers"),
 };
@@ -258,7 +269,7 @@ function sourceForm(done) {
   const f = {
     name: h("input", { name: "name", required: true, maxlength: 200, placeholder: tx("Help center") }),
     description: descriptionInput(null),
-    type: h("select", { name: "type" }, Object.entries(SOURCE_TYPES).map(([value, text]) => h("option", { value, text, disabled: value === "api" && !canEditApi() }))),
+    type: h("select", { name: "type" }, Object.entries(SOURCE_TYPES).map(([value, text]) => h("option", { value, text, disabled: readsWithHeaders({ type: value }) && !canEditApi() }))),
     url: h("input", { name: "url", type: "url", maxlength: 2048, placeholder: "https://example.com/help/" }),
     access: h("input", { name: "access", value: "public" }),
     maxPages: h("input", { name: "maxPages", type: "number", min: 1, max: 5000, step: 1, value: "200" }),
@@ -271,26 +282,46 @@ function sourceForm(done) {
   const syncField = field(tx("Keep in sync"), f.sync);
   const typeHint = h("p", { class: "muted small" });
   // Why the API type is unavailable, read with the type list.
-  const apiNote = canEditApi() ? null : h("p", { id: "source-api-note", class: "muted small", style: "margin:0", text: tx("API (JSON) sources keep the credentials of another service, which the server then calls: only the Owner and Admin roles can add, change or test them.") });
+  const apiNote = canEditApi()
+    ? null
+    : h(
+        "p",
+        { id: "source-api-note", class: "muted small", style: "margin:0" },
+        tx("API (JSON) sources keep the credentials of another service, which the server then calls: only the Owner and Admin roles can add, change or test them."),
+        " ",
+        tx("The same holds for feeds of suggested questions, whose items every visitor sees."),
+      );
   if (apiNote) f.type.setAttribute("aria-describedby", apiNote.id);
   const apiBox = apiSettings(null, () => f.url.value.trim());
+  const feedBox = feedSettings(null, () => f.url.value.trim());
+  const accessField = field(tx("Access tags"), f.access, ACCESS_HINT());
+  const descriptionField = field(tx("Description"), f.description, DESCRIPTION_HINT());
   const PUSHED_HINTS = {
     manual: tx("Upload files or push documents through the API after adding the source."),
     answers: tx("Questions with the answer your team checked. Assistants follow them over other sources."),
     api: tx("The address of a JSON API (GET). Each item of the list it returns becomes a document; items removed from the API are removed here at the next sync."),
+    suggestions: tx("The address of a JSON list of suggested questions, such as a portal's most searched pages. Its items are never searched: an assistant shows them under Suggested questions, Also show, when its sources answer them."),
   };
   // Crawl settings only for crawled sources.
   const showType = () => {
     const pushed = isPushed({ type: f.type.value });
     const isApi = f.type.value === "api";
+    const isFeed = f.type.value === "suggestions";
     for (const el of [urlField, pagesField, syncField]) el.hidden = pushed;
+    // A feed's items are public suggestions: no access tags, and no description for search.
+    accessField.hidden = isFeed;
+    descriptionField.hidden = isFeed;
     f.url.required = !pushed;
-    f.url.placeholder = isApi ? "https://example.com/api/v1/news" : "https://example.com/help/";
-    urlField.querySelector(".hint").hidden = isApi;
-    pagesField.firstChild.textContent = isApi ? tx("Max items") : tx("Max pages");
+    f.url.placeholder = isApi ? "https://example.com/api/v1/news" : isFeed ? "https://example.com/api/content-feed/v1/ricerche_popolari" : "https://example.com/help/";
+    urlField.querySelector(".hint").hidden = isApi || isFeed;
+    pagesField.firstChild.textContent = isApi || isFeed ? tx("Max items") : tx("Max pages");
+    // At most 100 items of a feed are read: the top of the list.
+    f.maxPages.max = isFeed ? 100 : 5000;
+    if (isFeed && Number(f.maxPages.value) > 100) f.maxPages.value = "100";
     apiBox.show(isApi);
+    feedBox.show(isFeed);
     typeHint.textContent = PUSHED_HINTS[f.type.value] ?? "";
-    typeHint.hidden = !pushed && !isApi;
+    typeHint.hidden = !pushed && !isApi && !isFeed;
   };
   f.type.addEventListener("change", showType);
   showType();
@@ -311,6 +342,7 @@ function sourceForm(done) {
               maxPages: Number(f.maxPages.value),
               syncIntervalHours: pushed ? null : Number(f.sync.value) || null,
               ...(f.type.value === "api" ? { config: apiBox.value() } : {}),
+              ...(f.type.value === "suggestions" ? { feed: feedBox.value() } : {}),
             });
             dlg.close();
             // A new answers source opens straight on its (empty) list of answers.
@@ -324,10 +356,11 @@ function sourceForm(done) {
     h("div", { class: "two" }, field(tx("Name"), f.name), field(tx("Type"), f.type)),
     apiNote,
     typeHint,
-    field(tx("Description"), f.description, DESCRIPTION_HINT()),
+    descriptionField,
     urlField,
     apiBox.el,
-    h("div", { class: "two" }, field(tx("Access tags"), f.access, ACCESS_HINT()), pagesField),
+    feedBox.el,
+    h("div", { class: "two" }, accessField, pagesField),
     syncField,
     msg,
     h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit", text: tx("Add") })),
@@ -355,7 +388,7 @@ function sourceEdit(s) {
   };
   const msg = h("div");
   const crawled = !isPushed(s);
-  const apiBox = s.type === "api" ? apiSettings(s, () => f.url.value.trim()) : null;
+  const apiBox = s.type === "api" ? apiSettings(s, () => f.url.value.trim()) : s.type === "suggestions" ? feedSettings(s, () => f.url.value.trim()) : null;
   apiBox?.show(true);
   const form = h(
     "form",
@@ -366,7 +399,7 @@ function sourceEdit(s) {
           try {
             const body = { name: f.name.value.trim(), description: f.description.value.trim() || null, access: csv(f.access.value) };
             if (crawled) Object.assign(body, { url: f.url.value.trim(), maxPages: Number(f.maxPages.value), syncIntervalHours: Number(f.sync.value) || null });
-            if (apiBox) body.config = apiBox.value();
+            if (apiBox) body[s.type === "suggestions" ? "feed" : "config"] = apiBox.value();
             await api("PATCH", `/sources/${s.id}`, body);
             dlg.close();
             route();
@@ -376,10 +409,11 @@ function sourceEdit(s) {
         }),
     },
     field(tx("Name"), f.name),
-    field(tx("Description"), f.description, DESCRIPTION_HINT()),
+    // A feed's items are public suggestions: no description for search, no access tags.
+    s.type === "suggestions" ? null : field(tx("Description"), f.description, DESCRIPTION_HINT()),
     crawled ? field(tx("URL"), f.url) : null,
     apiBox?.el,
-    field(tx("Access tags"), f.access, tx("Changing tags applies to all stored documents immediately.")),
+    s.type === "suggestions" ? null : field(tx("Access tags"), f.access, tx("Changing tags applies to all stored documents immediately.")),
     crawled ? h("div", { class: "two" }, field(apiBox ? tx("Max items") : tx("Max pages"), f.maxPages), field(tx("Keep in sync"), f.sync)) : null,
     msg,
     h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit", text: tx("Save") })),
@@ -565,6 +599,116 @@ function apiSettings(s, currentUrl) {
       f.body.required = on;
       f.cursorPath.required = on && f.pagination.value === "cursor";
       f.nextPath.required = on && f.pagination.value === "nextUrl";
+    },
+  };
+}
+
+/** Why an item of a feed is not used, by the API's code. */
+const FEED_SKIPS = {
+  no_text: tx("no text"),
+  too_short: tx("shorter than 3 characters"),
+  too_long: tx("longer than 120 characters"),
+  personal_data: tx("looks like personal data"),
+  duplicate: tx("listed already"),
+};
+
+/**
+ * Settings of a feed of suggested questions: headers (write-only), where the items are, which fields hold the
+ * text, language, rank, page and id, the language of items without one, the next page; with a test that shows
+ * the first items by rank and why any would be skipped. Defaults read a content_feed feed.
+ */
+function feedSettings(s, currentUrl) {
+  const c = s?.feed ?? {};
+  const fields = c.fields ?? {};
+  const next = c.pagination?.type === "nextUrl" ? (c.pagination.nextPath ?? "") : s ? "" : "next";
+  const input = (name, value, placeholder) => h("input", { name, class: "mono", value: value ?? "", placeholder });
+  const f = {
+    headers: h("textarea", { name: "feed.headers", class: "mono", rows: 2, value: "", placeholder: c.headerNames?.length ? tx("Configured: {0}. Leave empty to keep.", c.headerNames.join(", ")) : '{ "X-Content-Feed-Key": "…" }' }),
+    itemsPath: input("feed.itemsPath", c.itemsPath ?? "items", tx("empty = the response is the list")),
+    text: input("feed.fields.text", fields.text ?? "title", "title"),
+    language: input("feed.fields.language", fields.language ?? "lang", "lang"),
+    rank: input("feed.fields.rank", fields.rank ?? "data.rank", "data.rank"),
+    url: input("feed.fields.url", fields.url ?? "data.target.url", "data.target.url"),
+    id: input("feed.fields.id", fields.id ?? "id", "id"),
+    fallback: input("feed.language", c.language ?? "", ""),
+    nextPath: input("feed.pagination.nextPath", next, "next"),
+  };
+  f.fallback.maxLength = 3;
+  const value = () => {
+    const feed = {
+      itemsPath: f.itemsPath.value.trim(),
+      fields: { text: f.text.value.trim(), language: f.language.value.trim(), rank: f.rank.value.trim(), url: f.url.value.trim(), id: f.id.value.trim() },
+      ...(f.fallback.value.trim() ? { language: f.fallback.value.trim().toLowerCase() } : {}),
+      pagination: f.nextPath.value.trim() ? { type: "nextUrl", nextPath: f.nextPath.value.trim() } : { type: "none" },
+    };
+    if (f.headers.value.trim()) feed.headers = parseJson(f.headers.value, f.headers);
+    return feed;
+  };
+  const out = h("div", { "aria-live": "polite" });
+  const testBtn = h("button", {
+    class: "btn",
+    type: "button",
+    text: tx("Test"),
+    onclick: (e) =>
+      busy(e.currentTarget, async () => {
+        out.replaceChildren(h("p", { class: "muted", text: tx("Reading the feed…") }));
+        try {
+          const r = await api("POST", "/sources/test-feed", { url: currentUrl(), feed: value(), ...(s ? { sourceId: s.id } : {}) });
+          out.replaceChildren(
+            h("p", { class: "small", text: plural(r.itemCount, tx("{0} item read. The first, by rank:", r.itemCount), tx("{0} items read. The first, by rank:", r.itemCount)) }),
+            r.items.length
+              ? h(
+                  "table",
+                  { class: "stacked" },
+                  headRow(tx("Rank"), tx("Suggested question"), tx("Language"), ""),
+                  h(
+                    "tbody",
+                    {},
+                    r.items.map((i) =>
+                      h(
+                        "tr",
+                        {},
+                        h("td", { "data-label": tx("Rank"), text: String(i.rank) }),
+                        h("td", { dir: "auto", "data-label": tx("Suggested question"), text: i.text || "—" }),
+                        h("td", { "data-label": tx("Language"), text: i.language }),
+                        h("td", {}, i.skipped ? h("span", { class: "badge warn", text: tx("Skipped: {0}", FEED_SKIPS[i.skipped] ?? i.skipped) }) : h("span", { class: "badge ok", text: tx("Used") })),
+                      ),
+                    ),
+                  ),
+                )
+              : h("p", { class: "muted", text: tx("The feed has no items.") }),
+          );
+        } catch (err) {
+          const d = err.details && !Array.isArray(err.details) ? err.details : {};
+          const why = apiReadProblem(d.code ?? d.reason, d.status);
+          out.replaceChildren(why ? h("div", { class: "notice error", role: "alert" }, why, technicalDetails(err.message)) : errorNotice(err, el.closest("form") ?? undefined));
+        }
+      }),
+  });
+  const el = h(
+    "fieldset",
+    { class: "box" },
+    h("legend", { text: tx("Feed settings") }),
+    h("p", { class: "muted small", style: "margin:0", text: tx("At most 100 items are read, by rank. An item shows only while the assistant's sources answer it. A feed that fails or answers an empty list keeps its last items for 7 days.") }),
+    field(
+      tx("Headers (JSON, stored encrypted)"),
+      f.headers,
+      c.headersUnreadable ? h("span", { class: "bad", text: tx("Headers not readable: enter them again.") }) : tx("For example an access key. Never shown again after saving."),
+    ),
+    h("div", { class: "two" }, field(tx("Items path"), f.itemsPath), field(tx("Text field"), f.text, tx("The phrase visitors see."))),
+    h("div", { class: "two" }, field(tx("Language field"), f.language), field(tx("Language of items without one"), f.fallback, tx("Empty: the installation's language."))),
+    h("div", { class: "two" }, field(tx("Rank field"), f.rank, tx("Lower first. Empty: the order of the list.")), field(tx("Page field (optional)"), f.url, tx("The page people chose for it."))),
+    h("div", { class: "two" }, field(tx("ID field (optional)"), f.id), field(tx("Next page URL in the response"), f.nextPath, tx("Empty: one request."))),
+    h("div", { class: "row" }, testBtn),
+    out,
+  );
+  return {
+    el,
+    value,
+    /** Shown (and its required field enforced) only for feeds. */
+    show(on) {
+      el.hidden = !on;
+      f.text.required = on;
     },
   };
 }

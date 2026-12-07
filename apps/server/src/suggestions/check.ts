@@ -15,6 +15,7 @@ import type { ModelRegistry } from "../models/registry.js";
 import type { SourcePassage } from "../models/types.js";
 import { TermMatcher } from "../runs/guardrails.js";
 import { textHash } from "./choose.js";
+import { refreshAnswerItems } from "./answersUsed.js";
 import { candidatesOf, typedLists } from "./lists.js";
 
 export interface CheckDeps {
@@ -77,6 +78,8 @@ async function verifiedAnswerOf(sql: Sql, tenantId: string, p: SourcePassage): P
 export async function checkSuggestions(deps: CheckDeps, tenantId: string, assistantId: string): Promise<number> {
   const a = await getAssistant(deps.sql, tenantId, assistantId);
   if (!a) return 0;
+  // The verified answers visitors use most, counted again (dropped when the option is off).
+  await refreshAnswerItems(deps.sql, a);
   const results = new Map<string, TextCheck>();
   const rows: { language: string; hash: string; r: TextCheck }[] = [];
   const done = new Set<string>();
@@ -96,6 +99,9 @@ export async function checkSuggestions(deps: CheckDeps, tenantId: string, assist
     const [still] = await tx`SELECT 1 FROM assistants WHERE tenant_id = ${tenantId} AND id = ${assistantId} FOR UPDATE`;
     if (!still) return;
     await tx`DELETE FROM suggestion_checks WHERE tenant_id = ${tenantId} AND assistant_id = ${assistantId}`;
+    await tx`
+      INSERT INTO suggestion_runs (assistant_id, tenant_id, checked_at) VALUES (${assistantId}, ${tenantId}, now())
+      ON CONFLICT (assistant_id) DO UPDATE SET checked_at = now()`;
     for (const { language, hash, r } of rows) {
       await tx`
         INSERT INTO suggestion_checks (assistant_id, tenant_id, language, text_hash, answered, quotes_ready, verified_answer_id, target_found)

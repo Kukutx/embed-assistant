@@ -1,0 +1,391 @@
+/**
+ * Suggested questions from a feed and from the verified answers visitors use most (1.0.43, plan row 44): a
+ * `suggestions` source read like an API source (a `content_feed` fixture with two languages and two pages), its
+ * cleaning, 304, a feed that is down or empty, Hide, items that never reach retrieval, and the count of distinct
+ * visitors over 30 days. Needs TEST_DATABASE_URL (the schema is dropped and recreated); skipped otherwise.
+ */
+import { createServer, type Server } from "node:http";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { generateAdminKey } from "../src/auth/adminKey.js";
+import { loadConfig } from "../src/config.js";
+import { createSql, type Sql } from "../src/db/pool.js";
+import { migrate } from "../src/db/migrate.js";
+import { createTenant, insertAdminKey } from "../src/db/store.js";
+import { createApp } from "../src/http/app.js";
+import type { Services } from "../src/http/env.js";
+import { ingestSource } from "../src/knowledge/ingest.js";
+import type { JobRow } from "../src/knowledge/jobs.js";
+import { auditAction } from "../src/lib/audit.js";
+import { newId } from "../src/lib/ids.js";
+import { createLogger } from "../src/lib/log.js";
+import { ModelRegistry } from "../src/models/registry.js";
+import type { ChatChunk, ChatModel } from "../src/models/types.js";
+import { checkSuggestionsJob } from "../src/suggestions/check.js";
+import { createServices } from "../src/services.js";
+
+const DB = process.env.TEST_DATABASE_URL;
+const SITE = "https://www.example.org";
+/** The feed's server, on a port of this suite's range. */
+const FEED_PORT = Number(process.env.SUGGESTION_SOURCES_TEST_PORT ?? 8931);
+const FEED_PATH = "/api/content-feed/v1/ricerche_popolari";
+const FEED_URL = `http://127.0.0.1:${FEED_PORT}${FEED_PATH}`;
+
+/** One item as the `content_feed` contract writes it (README, section `ricerche_popolari`). */
+const page = (node: number, lang: string | null, title: string, rank: number) => ({
+  id: `node/${node}`,
+  type: "ricerche_popolari",
+  ...(lang ? { lang } : {}),
+  title,
+  url: `${SITE}/node/${node}`,
+  published: null,
+  modified: null,
+  summary: "",
+  text: title,
+  tags: [],
+  attachments: [],
+  data: { rank, category: "Servizi Comunali", target: { id: `node/${node}`, url: `${SITE}/node/${node}`, title } },
+});
+
+const CIE = "Richiedere la carta d'identità elettronica";
+const NIDO = "Iscrizione all'asilo nido";
+const CIE_EN = "Apply for an electronic identity card";
+const STADIO = "Abbonamento al parcheggio dello stadio";
+const MULTA = "Pagare una multa stradale";
+
+/** A language model that writes one sentence. */
+class Writer implements ChatModel {
+  readonly provider = "test";
+  readonly model = "writer";
+  readonly id = "writer";
+  available() {
+    return true;
+  }
+  async *stream(): AsyncIterable<ChatChunk> {
+    yield { type: "text", text: "Written by a model." };
+  }
+}
+
+describe.skipIf(!DB)("suggestion sources: a feed and the verified answers visitors use most (postgres)", () => {
+  let sql: Sql;
+  let s: Services;
+  let app: ReturnType<typeof createApp>;
+  let key = "";
+  let tenantId = "";
+  let server: Server;
+  /** How the feed answers now. */
+  let feedState: "ok" | "down" | "empty" = "ok";
+  /** Changes the items (and the validators) of the feed. */
+  let feedVersion = 1;
+  let requests: { url: string; status: number }[] = [];
+  let manual = "";
+
+  const req = (method: string, path: string, body?: unknown, admin = true) =>
+    app.request(path, {
+      method,
+      headers: { origin: SITE, ...(admin ? { authorization: `Bearer ${key}` } : {}), ...(body !== undefined ? { "content-type": "application/json" } : {}) },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+  const json = async (r: Promise<Response>, status: number) => {
+    const res = await r;
+    const text = await res.text();
+    expect(res.status, text).toBe(status);
+    return text ? JSON.parse(text) : null;
+  };
+  const admin = (method: string, path: string, body?: unknown, status = 200) => json(req(method, `/v1/admin${path}`, body), status);
+  const config = (widgetId: string) => json(req("GET", `/v1/widgets/${widgetId}/config`, undefined, false), 200);
+  const widget = async (assistantId: string, extra: Record<string, unknown> = {}) =>
+    (await admin("POST", "/widgets", { assistantId, name: "Site", allowedOrigins: [SITE], ...extra }, 201)).widget;
+  const drain = async () => {
+    const jobs = await sql<JobRow[]>`SELECT * FROM jobs WHERE type = 'check_suggestions' AND status = 'queued' ORDER BY created_at`;
+    for (const j of jobs) {
+      await checkSuggestionsJob({ sql, models: s.models, log: s.log }, j);
+      await sql`UPDATE jobs SET status = 'succeeded' WHERE id = ${j.id}`;
+    }
+    return jobs.length;
+  };
+  const sync = (sourceId: string) => ingestSource(s.ingest, tenantId, sourceId);
+  const view = (assistantId: string) => admin("GET", `/assistants/${assistantId}/suggestions`);
+  const shownTexts = async (widgetId: string) => {
+    const c = await config(widgetId);
+    return { main: c.assistant.suggestions as string[], en: (c.texts?.en?.suggestions ?? null) as string[] | null };
+  };
+
+  beforeAll(async () => {
+    server = createServer((rq, rs) => {
+      const url = rq.url ?? "";
+      const reply = (status: number, body?: unknown, headers: Record<string, string> = {}) => {
+        requests.push({ url, status });
+        rs.writeHead(status, { "content-type": "application/json", ...headers }).end(body === undefined ? undefined : JSON.stringify(body));
+      };
+      if (!url.startsWith(FEED_PATH)) return reply(404, { error: "not found" });
+      if (feedState === "down") return reply(500, { error: "unavailable" });
+      const second = url.includes("cursor=");
+      const etag = `"v${feedVersion}-${feedState}-${second ? 2 : 1}"`;
+      if (rq.headers["if-none-match"] === etag) return reply(304, undefined, { etag });
+      const items =
+        feedState === "empty"
+          ? []
+          : second
+            ? [page(600, "en", CIE_EN, 1), page(601, "it", STADIO, 5), page(602, null, MULTA, 6)]
+            : [
+                page(412, "it", "Richiedere la carta d&#39;identit&agrave; elettronica", 1),
+                page(500, "it", "<strong>Iscrizione</strong> all'asilo   nido", 3),
+                page(501, "it", "Scrivete a mario.rossi@example.com per informazioni", 2),
+                page(502, "it", `Domanda ${"molto ".repeat(30)}lunga`, 4),
+              ];
+      reply(200, { items, ...(second || feedState === "empty" ? {} : { next: `${FEED_PATH}?cursor=azY4Mg` }), contract: "1.0" }, { etag });
+    });
+    await new Promise<void>((r) => server.listen(FEED_PORT, "127.0.0.1", r));
+    sql = createSql(DB!, 5);
+    await sql.unsafe("DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;");
+    await migrate(sql);
+    const cfg = loadConfig({
+      SECRET_KEY: "test-secret-key-0123456789abcdefghijkl",
+      DATABASE_URL: DB,
+      LOG_LEVEL: "silent",
+      SERVE_WIDGET: "false",
+      SERVE_CONSOLE: "false",
+      INGEST_ALLOW_PRIVATE_NETWORKS: "true",
+      DEFAULT_DAILY_TOKEN_BUDGET: "0",
+    });
+    // `standard`: a language model answers; `quotes`: only the quoting mode. No embeddings: keyword search only.
+    const models = new ModelRegistry({ deployments: [{ id: "extractive", provider: "builtin-extractive" }], aliases: { standard: ["extractive"], quotes: ["extractive"] } }, {});
+    models.register(new Writer(), ["standard"]);
+    s = createServices(cfg, { sql, log: createLogger("silent"), models });
+    Object.assign(s.ingest, { apiPageDelayMs: 0 });
+    app = createApp(s);
+    tenantId = await createTenant(sql, "Comune");
+    const k = generateAdminKey();
+    await insertAdminKey(sql, tenantId, "test", k.hash, k.prefix);
+    key = k.key;
+    manual = (await admin("POST", "/sources", { name: "Servizi", type: "manual" }, 201)).id;
+    for (const [title, content] of [
+      ["Richiedere la carta d'identità elettronica", "La carta d'identità elettronica si richiede all'anagrafe su appuntamento."],
+      ["Iscrizione all'asilo nido", "L'iscrizione all'asilo nido si fa online a maggio."],
+      ["Apply for an electronic identity card", "An electronic identity card is requested at the registry office by appointment."],
+      ["Abbonamento al parcheggio dello stadio", "L'abbonamento al parcheggio dello stadio costa cinquanta euro."],
+    ]) {
+      await admin("PUT", `/sources/${manual}/documents`, { title, content });
+    }
+  });
+
+  afterAll(async () => {
+    server?.close();
+    if (!sql) return;
+    await s.executor.shutdown(1000);
+    await sql.end({ timeout: 5 });
+  });
+
+  let feedId = "";
+
+  it("reads a content_feed feed: both pages and languages, by rank, cleaned, the skipped ones named; never as documents", async () => {
+    const created = await admin("POST", "/sources", { name: "Contenuti più ricercati", type: "suggestions", url: FEED_URL, feed: { language: "it" } }, 201);
+    feedId = created.id;
+    expect(created).toMatchObject({ type: "suggestions", syncIntervalHours: 24, config: null });
+    expect(created.feed).toMatchObject({ itemsPath: "items", fields: { text: "title", language: "lang", rank: "data.rank", url: "data.target.url", id: "id" }, language: "it", pagination: { type: "nextUrl", nextPath: "next" }, headerNames: [] });
+
+    // The test of the settings reads without saving: by rank, each with why it would be skipped.
+    const test = await admin("POST", "/sources/test-feed", { url: FEED_URL, feed: { language: "it" } });
+    expect(test.itemCount).toBe(7);
+    expect(test.items.map((i: { externalId: string; skipped: string | null }) => [i.externalId, i.skipped])).toEqual([
+      ["node/412", null],
+      ["node/600", null],
+      ["node/501", "personal_data"],
+      ["node/500", null],
+      ["node/502", "too_long"],
+      ["node/601", null],
+      ["node/602", null],
+    ]);
+    // Personal data it skips is shown masked.
+    const skipped = test.items.find((i: { externalId: string }) => i.externalId === "node/501");
+    expect(skipped.text).not.toContain("mario.rossi@example.com");
+    expect(skipped.text).toMatch(/^Scrivete a \S+ per informazioni$/);
+
+    await sync(feedId);
+    const src = await admin("GET", `/sources/${feedId}`);
+    expect(src.status).toBe("succeeded");
+    expect(src.lastError).toBe("2 item(s) skipped: 1 personal_data, 1 too_long");
+    expect(src.documentCount).toBe(5);
+    const rows = await sql<{ external_id: string; language: string; text: string; rank: number; target_url: string | null }[]>`
+      SELECT external_id, language, text, rank, target_url FROM suggestion_items WHERE source_id = ${feedId} ORDER BY rank, external_id`;
+    expect(rows.map((r) => [r.external_id, r.language, r.text, r.rank])).toEqual([
+      ["node/412", "it", CIE, 1],
+      ["node/600", "en", CIE_EN, 1],
+      ["node/500", "it", NIDO, 3],
+      ["node/601", "it", STADIO, 5],
+      ["node/602", "it", MULTA, 6],
+    ]);
+    expect(rows[0]!.target_url).toBe(`${SITE}/node/412`);
+
+    // Never indexed, and never a knowledge source of an assistant.
+    expect((await sql`SELECT 1 FROM documents WHERE source_id = ${feedId}`).length).toBe(0);
+    expect((await sql`SELECT 1 FROM chunks WHERE source_id = ${feedId}`).length).toBe(0);
+    expect((await admin("POST", "/assistants", { name: "X", sourceIds: [feedId] }, 400)).error.details.reason).toBe("feed_as_knowledge");
+    const plain = await admin("POST", "/assistants", { name: "Y" }, 201);
+    expect((await admin("POST", `/assistants/${plain.id}/sources`, { sourceId: feedId }, 400)).error.details.reason).toBe("feed_as_knowledge");
+    expect((await admin("PATCH", `/assistants/${plain.id}`, { suggestionSources: { feedSourceId: manual } }, 400)).error.details.reason).toBe("not_a_feed");
+    expect((await admin("PUT", `/sources/${feedId}/documents`, { title: "T", content: "C" }, 400)).error).toBeTruthy();
+  });
+
+  let assistantId = "";
+  let widgetId = "";
+
+  it("shows a feed's items after the typed questions, each language its own, by what the sources answer; a blocked term never shows", async () => {
+    const a = await admin(
+      "POST",
+      "/assistants",
+      {
+        name: "Comune",
+        modelAlias: "quotes",
+        mainLanguage: "it",
+        sourceIds: [manual],
+        suggestions: [NIDO],
+        texts: { en: { greeting: "Hello" } },
+        guardrails: { blockedTerms: ["stadio"] },
+        suggestionSources: { feedSourceId: feedId, verifiedAnswers: false },
+      },
+      201,
+    );
+    assistantId = a.id;
+    expect(a.suggestionSources).toEqual({ feedSourceId: feedId, verifiedAnswers: false });
+    widgetId = (await widget(a.id, { defaultLocale: "it" })).id;
+    await drain();
+    // Quotes only: the typed question (also a feed item: once), then the feed's Italian items the sources answer.
+    expect(await shownTexts(widgetId)).toEqual({ main: [NIDO, CIE], en: [CIE_EN] });
+    // With a model: the same, and the typed one even if unanswered; the unanswered feed item stays out.
+    await admin("PATCH", `/assistants/${a.id}`, { modelAlias: "standard", suggestions: [NIDO, "Una domanda senza risposta nelle fonti"] });
+    await drain();
+    expect(await shownTexts(widgetId)).toEqual({ main: [NIDO, "Una domanda senza risposta nelle fonti", CIE], en: [CIE_EN] });
+
+    const v = await view(a.id);
+    const main = v.lists.find((l: { main: boolean }) => l.main);
+    expect(main.items.map((i: { text: string; origin: string }) => [i.text, i.origin])).toEqual([
+      [NIDO, "typed"],
+      ["Una domanda senza risposta nelle fonti", "typed"],
+      [CIE, "feed"],
+      [NIDO, "feed"],
+      [STADIO, "feed"],
+      [MULTA, "feed"],
+    ]);
+    const stadio = main.items.find((i: { text: string }) => i.text === STADIO);
+    expect(stadio).toMatchObject({ answered: false, shown: { model: false, quotes: false }, hidden: false, itemId: expect.any(String) });
+    expect(v.lists.find((l: { language: string }) => l.language === "en").items).toEqual([expect.objectContaining({ text: CIE_EN, origin: "feed", answered: true })]);
+  });
+
+  it("keeps a hidden item hidden, also after the next read brings it back; shows it again on request", async () => {
+    const itemOf = async (text: string) => (await view(assistantId)).lists.flatMap((l: { items: { text: string; itemId?: string }[] }) => l.items).find((i: { text: string; itemId?: string }) => i.text === text && i.itemId);
+    const cie = await itemOf(CIE);
+    await admin("PATCH", `/assistants/${assistantId}/suggestions/${cie.itemId}`, { hidden: true });
+    expect((await shownTexts(widgetId)).main).not.toContain(CIE);
+    feedVersion = 2; // a changed read brings it again
+    await sync(feedId);
+    await drain();
+    expect((await itemOf(CIE)).hidden).toBe(true);
+    expect((await shownTexts(widgetId)).main).not.toContain(CIE);
+    // Another assistant cannot reach the item.
+    const other = await admin("POST", "/assistants", { name: "Other" }, 201);
+    await admin("PATCH", `/assistants/${other.id}/suggestions/${cie.itemId}`, { hidden: false }, 404);
+    await admin("PATCH", `/assistants/${assistantId}/suggestions/${cie.itemId}`, { hidden: false });
+    expect((await shownTexts(widgetId)).main).toContain(CIE);
+    // The audit log names the change after the assistant; a test of a feed's settings like one of an API's.
+    expect(auditAction("PATCH", "/v1/admin/assistants/:id/suggestions/:itemId")).toEqual({ action: "assistants.hide-suggestion", targetType: "assistants", targetParam: "id" });
+    expect(auditAction("POST", "/v1/admin/sources/test-feed")?.action).toBe("sources.test");
+  });
+
+  it("asks with the validators of the last read: a 304 keeps the items current without reading them", async () => {
+    await sync(feedId);
+    await sql`UPDATE suggestion_items SET seen_at = now() - interval '3 days' WHERE source_id = ${feedId}`;
+    requests = [];
+    await sync(feedId);
+    expect(requests.map((r) => r.status)).toEqual([304, 304]);
+    const [stale] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM suggestion_items WHERE source_id = ${feedId} AND seen_at < now() - interval '1 day'`;
+    expect(stale!.n).toBe(0);
+    expect((await admin("GET", `/sources/${feedId}`)).status).toBe("succeeded");
+  });
+
+  it("keeps a feed's items for 7 days while it is down or answers an empty list, then drops them", async () => {
+    feedState = "down";
+    await expect(sync(feedId)).rejects.toThrow();
+    let src = await admin("GET", `/sources/${feedId}`);
+    expect(src.status).toBe("failed");
+    expect(src.lastError).toMatch(/500/);
+    expect((await shownTexts(widgetId)).en).toEqual([CIE_EN]);
+
+    feedState = "empty";
+    await expect(sync(feedId)).rejects.toThrow(/no items/);
+    src = await admin("GET", `/sources/${feedId}`);
+    expect(src.lastError).toMatch(/no items/);
+    expect((await shownTexts(widgetId)).en).toEqual([CIE_EN]);
+
+    // Eight days without a good read: the items go, and the assistants showing the feed check again.
+    feedState = "down";
+    await drain();
+    await sql`UPDATE suggestion_items SET seen_at = now() - interval '8 days' WHERE source_id = ${feedId}`;
+    await expect(sync(feedId)).rejects.toThrow();
+    expect((await sql`SELECT 1 FROM suggestion_items WHERE source_id = ${feedId} AND NOT hidden`).length).toBe(0);
+    expect(await drain()).toBe(1);
+    expect(await shownTexts(widgetId)).toEqual({ main: [NIDO, "Una domanda senza risposta nelle fonti"], en: null });
+    feedState = "ok";
+  });
+
+  it("takes a deleted feed off the assistants that show it, as a new version", async () => {
+    const before = (await admin("GET", `/assistants/${assistantId}`)).version;
+    await admin("DELETE", `/sources/${feedId}`, undefined, 204);
+    const after = await admin("GET", `/assistants/${assistantId}`);
+    expect(after.suggestionSources.feedSourceId).toBeNull();
+    expect(after.version).toBe(before + 1);
+  });
+
+  it("suggests the verified answers cited for the most visitors over 30 days, at least 3, by language, in the team's words", async () => {
+    const answersSrc = (await admin("POST", "/sources", { name: "Risposte verificate", type: "answers" }, 201)).id;
+    const put = (question: string, answer: string, extra: Record<string, unknown> = {}) => admin("PUT", `/sources/${answersSrc}/answers`, { question, answer, ...extra });
+    const tari = await put("Come si paga la TARI?\ncome pago la tassa rifiuti", "Con il modello F24 inviato a casa.");
+    const waste = await put("How do I pay the waste tax?", "With the F24 form sent to your home.");
+    const town = await put("Dove si trova il municipio?", "In piazza Garibaldi 1.");
+    const asked = await put("quando apre anagrafe", "Dal lunedì al venerdì, 9-12.", { fromVisitor: true });
+    const old = await put("Orari della biblioteca comunale", "Dal martedì al sabato.");
+    expect(asked.questionFromVisitor).toBe(true);
+    const a = await admin(
+      "POST",
+      "/assistants",
+      { name: "Tributi", modelAlias: "quotes", mainLanguage: "it", sourceIds: [answersSrc], texts: { en: { greeting: "Hello" } }, suggestionSources: { feedSourceId: null, verifiedAnswers: true } },
+      201,
+    );
+    const w = await widget(a.id, { defaultLocale: "it" });
+    const docOf = async (id: string) => (await sql<{ document_id: string }[]>`SELECT document_id FROM verified_answers WHERE id = ${id}`)[0]!.document_id;
+    /** One answer citing the verified answer, in a conversation of the visitor, `days` ago. */
+    const cite = async (answerId: string, visitor: string, days = 1) => {
+      const conv = newId("conv");
+      await sql`
+        INSERT INTO conversations (id, tenant_id, assistant_id, widget_id, subject_id, subject_kind, created_at)
+        VALUES (${conv}, ${tenantId}, ${a.id}, ${w.id}, ${visitor}, 'anonymous', now() - make_interval(days => ${days}))`;
+      const citations = [{ index: 1, documentId: await docOf(answerId), title: "Q", url: null, snippet: "A", verified: true }];
+      await sql`
+        INSERT INTO messages (id, tenant_id, conversation_id, role, content, status, citations, created_at)
+        VALUES (${newId("msg")}, ${tenantId}, ${conv}, 'assistant', 'A', 'complete', ${sql.json(citations)}, now() - make_interval(days => ${days}))`;
+    };
+    for (const v of ["anon:1", "anon:2", "anon:3"]) {
+      await cite(tari.id, v);
+      await cite(waste.id, v);
+      await cite(asked.id, v);
+      await cite(old.id, v, 40);
+    }
+    // One visitor asking ten times counts once.
+    for (let i = 0; i < 10; i++) await cite(town.id, "anon:9");
+    await drain();
+    expect(await shownTexts(w.id)).toEqual({ main: ["Come si paga la TARI?"], en: ["How do I pay the waste tax?"] });
+    const v = await view(a.id);
+    expect(v.lists.find((l: { main: boolean }) => l.main).items).toEqual([expect.objectContaining({ text: "Come si paga la TARI?", origin: "answers", quotesReady: true, shown: { model: true, quotes: true } })]);
+
+    // A visitor's words count once a person rewrites the first line.
+    await put("Quando apre l'ufficio anagrafe?", "Dal lunedì al venerdì, 9-12.", { id: asked.id });
+    await drain();
+    expect((await shownTexts(w.id)).main).toEqual(["Come si paga la TARI?", "Quando apre l'ufficio anagrafe?"]);
+
+    // Off: none.
+    await admin("PATCH", `/assistants/${a.id}`, { suggestionSources: { feedSourceId: null, verifiedAnswers: false } });
+    await drain();
+    expect(await shownTexts(w.id)).toEqual({ main: [], en: null });
+    expect((await sql`SELECT 1 FROM suggestion_items WHERE assistant_id = ${a.id}`).length).toBe(0);
+  });
+});

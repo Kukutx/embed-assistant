@@ -116,6 +116,8 @@ Visitors read the texts of their language when it has its own, and the main text
 
 The server checks every suggested question against the assistant's sources in the background: after a change of the questions, of the sources or of their content, and once a day. Open **What visitors see now**, under **Texts for visitors**, to see for each language which questions the sources answer (**Answered by the sources**, or **No answer in the sources**: rewrite the question or add the content) and which show while no AI model answers (**Shown** or **Hidden when no AI model answers**). While a model answers, visitors see all of them; while answers are only quotes from the sources, only those the sources answer, also when searching by words alone. It shows the assistant as saved: after a change, the marks follow within a few minutes.
 
+Under **Suggested questions: also show** the assistant can add, after the typed questions: the items of a **Feed of suggested questions** (a source added under Knowledge, see [Feeds of suggested questions](#feeds-of-suggested-questions)), and **The verified answers visitors use most** (cited for at least 3 visitors in the last 30 days, with the question as your team wrote it). These show only when the sources answer them, up to 6 suggested questions in all. In **What visitors see now**, **Hide** removes one of them for good, also when the feed lists it again; **Show again** brings it back. Hiding a feed's item hides it for every assistant that shows the feed.
+
 ### Try a change before saving
 
 Next to the form, the **Try it** panel answers with the settings in the form, saved or not. Ask what visitors ask and press **Ask**; **Start over** clears it. Nothing is stored and actions do not run, but it uses model tokens. Under each answer you see the sources, and badges such as **Refused** or **Asked for a person**.
@@ -209,6 +211,7 @@ Choose the second option for assistants that deal with personal data or reserved
 | **Sitemap or llms.txt** | Every page listed in a `sitemap.xml` or `llms.txt` file | As above |
 | **Single page** | One page | As above |
 | **API (JSON)** | A list published by one of your systems (news, events, services, products): each item becomes a document | As above |
+| **Suggested questions (feed)** | A list of suggested questions published by one of your systems, such as a portal's most searched pages. Never searched: assistants show its items as suggested questions | As above (daily by default) |
 | **Manual / API push** | Files you upload (PDF, Word `.docx`, Markdown, HTML, text, CSV or JSON; up to 20 MB each) and documents your systems send | When you upload |
 | **Verified answers** | Questions with the answer your team wrote | When you save |
 
@@ -253,6 +256,17 @@ For lists your systems already publish (news, events, services, opening hours). 
 4. **Add**.
 
 If the API changes (a field renamed, a much shorter list), the source protects what it has: nothing is deleted, and the error under its **Status** (open **Technical details**) says which field or count to check. Show the message to whoever runs that system.
+
+### Feeds of suggested questions
+
+A list your systems publish of what visitors look for, such as the most searched pages of a portal, can become suggested questions. Only **Owner** and **Admin** can add, change or test a feed, as for API sources: its items reach every visitor.
+
+1. **Add knowledge**, type **Suggested questions (feed)**, **URL** of the list.
+2. Under **Feed settings** the defaults read a `content_feed` feed; for another list, change **Items path**, **Text field** (the phrase visitors see), **Language field**, **Rank field** and the optional **Page field (optional)** and **ID field (optional)**. **Language of items without one**: empty means the installation's language. **Headers (JSON, stored encrypted)** if the list needs an access key.
+3. Press **Test**: you see how many items were read and the first ten by rank, each marked **Used** or **Skipped** with the reason (no text, shorter than 3 or longer than 120 characters, looks like personal data, listed already).
+4. **Add**, then choose the feed in each assistant that should show it (**Assistants → Edit → Suggested questions: also show**).
+
+At most 100 items are read. An item shows only while the assistant's sources answer it. A feed that fails or returns an empty list keeps its last items for 7 days; its **Status** says why it failed.
 
 ### Verified answers
 

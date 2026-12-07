@@ -43,6 +43,8 @@ const NAMED: Record<string, string | [string, string]> = {
   "POST /model-connections/test": "model-connections.test",
   "POST /model-connections/models": "model-connections.list-models",
   "POST /sources/test-api": "sources.test",
+  "POST /sources/test-feed": "sources.test",
+  "PATCH /assistants/:id/suggestions/:itemId": ["assistants.hide-suggestion", "id"],
   "POST /sources/:id/answers/import": ["answers.import", "id"],
 };
 

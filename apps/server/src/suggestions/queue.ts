@@ -14,8 +14,9 @@ export async function requestSuggestionCheck(sql: Tx, tenantId: string, assistan
   if (!waiting) await enqueueJob(sql as Sql, tenantId, "check_suggestions", { assistantId });
 }
 
-/** Assistants `a` that may suggest something: typed questions in any language. */
-const suggests = (sql: Tx) => sql`(jsonb_array_length(a.suggestions) > 0 OR jsonb_path_exists(a.texts, '$.*.suggestions[0]'))`;
+/** Assistants `a` that may suggest something: typed questions in any language, a feed, the most used verified answers. */
+const suggests = (sql: Tx) => sql`(jsonb_array_length(a.suggestions) > 0 OR jsonb_path_exists(a.texts, '$.*.suggestions[0]')
+  OR coalesce(a.suggestion_sources->>'feedSourceId', '') <> '' OR a.suggestion_sources->'verifiedAnswers' = 'true'::jsonb)`;
 
 /** A source's documents changed: the assistants that search it and suggest something check again. */
 export async function sourceChanged(sql: Tx, tenantId: string, sourceId: string): Promise<void> {
@@ -35,7 +36,7 @@ export async function scheduleSuggestionChecks(sql: Sql, limit = 500): Promise<n
   const due = await sql<{ id: string; tenant_id: string }[]>`
     SELECT a.id, a.tenant_id FROM assistants a
     WHERE ${suggests(sql)}
-      AND NOT EXISTS (SELECT 1 FROM suggestion_checks c WHERE c.assistant_id = a.id AND c.checked_at > now() - interval '1 day')
+      AND NOT EXISTS (SELECT 1 FROM suggestion_runs r WHERE r.assistant_id = a.id AND r.checked_at > now() - interval '1 day')
     ORDER BY a.id
     LIMIT ${limit}`;
   for (const r of due) await requestSuggestionCheck(sql, r.tenant_id, r.id);
@@ -51,11 +52,16 @@ export function checkedFields(a: {
   main_language?: string | null;
   style: unknown;
   guardrails: unknown;
+  suggestion_sources?: unknown;
 }): string {
   const style = (a.style ?? {}) as { quotesMinRelevance?: unknown };
   const guardrails = (a.guardrails ?? {}) as { blockedTerms?: unknown };
   const lists = Object.entries((a.texts ?? {}) as Record<string, { suggestions?: unknown } | null>)
     .map(([code, v]) => [code, v?.suggestions ?? null])
     .sort(([x], [y]) => String(x).localeCompare(String(y)));
-  return JSON.stringify([a.suggestions, lists, a.source_ids, a.model_alias, a.main_language ?? null, style.quotesMinRelevance ?? null, guardrails.blockedTerms ?? []]);
+  const from = (a.suggestion_sources ?? {}) as { feedSourceId?: unknown; verifiedAnswers?: unknown };
+  return JSON.stringify([
+    a.suggestions, lists, a.source_ids, a.model_alias, a.main_language ?? null, style.quotesMinRelevance ?? null, guardrails.blockedTerms ?? [],
+    from.feedSourceId ?? null, from.verifiedAnswers === true,
+  ]);
 }
