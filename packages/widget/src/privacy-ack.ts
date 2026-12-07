@@ -81,7 +81,7 @@ export class PrivacyAck {
     if (!a) return null;
     const asked = this.locale() ?? lang;
     // The widget's own text in the visitor's language, then the built-in one when the widget speaks it, then the main
-    // texts' language's (the widget's default language on servers before 1.0.43).
+    // texts' language's (the widget's default language on servers that send no mainLocale).
     const speaks = languageOf(asked) === lang;
     const text = textFor(a.texts, asked) ?? (speaks ? t.privacyAckText : null) ?? textFor(a.texts, cfg.mainLocale ?? cfg.defaultLocale) ?? t.privacyAckText;
     // The notice in the language shown, when that language's texts have an address of their own.

@@ -140,7 +140,7 @@ describe("the privacy acknowledgement with a notice per language", () => {
 
   it("links the version's address for its language, and asks again when one changes", () => {
     const plain = privacyAckOf(widget({}))!;
-    // Without addresses per language the version is computed as before 1.0.43: nobody is asked again by the upgrade.
+    // Without addresses per language the version is computed as without them: nobody is asked again by the upgrade.
     const before = createHash("sha256")
       .update(JSON.stringify([NOTICE, [], Object.keys(PRIVACY_ACK_TEXTS).sort().map((k) => [k, PRIVACY_ACK_TEXTS[k]])]))
       .digest("base64url")
