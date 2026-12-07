@@ -1638,5 +1638,6 @@
 "The page people chose for it.": "人们为此选择的页面。",
 "Empty: one request.": "留空：只请求一次。",
 "add suggested question": "添加推荐问题",
-"hide or show a suggested question": "隐藏或重新显示推荐问题"
+"hide or show a suggested question": "隐藏或重新显示推荐问题",
+"Only answers in sources anyone may read. Answers saved before version 1.0.43 are not marked as a visitor's words: before turning this on, check that the first question line of each is written as your team would ask.": "仅限任何人都可读取的来源中的回答。1.0.43 版本之前保存的回答没有“访客原话”标记：开启前，请检查每个回答的第一行问题是否按团队的写法撰写。"
 }

@@ -146,7 +146,7 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
     quotesMinRelevance: h("select", {}, quotesFloorOptions(a?.style?.quotesMinRelevance ?? null)),
     // Suggested questions besides the typed ones: a feed (a source of type suggestions), the verified answers used most.
     feedSource: h("select", {}, [["", tx("None")], ...sources.filter((s) => s.type === "suggestions").map((s) => [s.id, s.name])].map(([v, t]) => h("option", { value: v, text: t }))),
-    verifiedAnswersSuggested: h("input", { type: "checkbox", checked: a?.suggestionSources?.verifiedAnswers ?? false }),
+    verifiedAnswersSuggested: h("input", { type: "checkbox", checked: a?.suggestionSources?.verifiedAnswers ?? false, "aria-describedby": "verified-answers-hint" }),
   };
   f.feedSource.value = a?.suggestionSources?.feedSourceId ?? "";
   f.tone.value = a?.style?.tone ?? "neutral";
@@ -444,6 +444,7 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
       h("legend", { text: tx("Suggested questions: also show") }),
       field(tx("Feed of suggested questions"), f.feedSource, tx("Its items in each language come after the typed questions. Add a feed under Knowledge, as Suggested questions (feed).")),
       h("label", { class: "check" }, f.verifiedAnswersSuggested, tx("The verified answers visitors use most (cited for at least 3 visitors in the last 30 days), as the team wrote their question")),
+      h("p", { id: "verified-answers-hint", class: "muted small check-hint", text: tx("Only answers in sources anyone may read. Answers saved before version 1.0.43 are not marked as a visitor's words: before turning this on, check that the first question line of each is written as your team would ask.") }),
       h("p", { class: "muted small", style: "margin:0", text: tx("These show only when the sources answer them, up to 6 suggested questions in all.") }),
     ),
     a ? suggestionsSeen(a) : null,

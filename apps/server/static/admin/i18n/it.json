@@ -1638,5 +1638,6 @@
 "The page people chose for it.": "La pagina che le persone hanno scelto per quella ricerca.",
 "Empty: one request.": "Vuoto: una sola richiesta.",
 "add suggested question": "aggiungi domanda suggerita",
-"hide or show a suggested question": "nascondi o mostra una domanda suggerita"
+"hide or show a suggested question": "nascondi o mostra una domanda suggerita",
+"Only answers in sources anyone may read. Answers saved before version 1.0.43 are not marked as a visitor's words: before turning this on, check that the first question line of each is written as your team would ask.": "Solo risposte di fonti che chiunque può leggere. Le risposte salvate prima della versione 1.0.43 non sono segnate come parole di un visitatore: prima di attivare l'opzione, controlla che la prima riga della domanda di ognuna sia scritta come la scriverebbe il team."
 }

@@ -2,8 +2,10 @@
  * The verified answers visitors use most, as suggested questions (1.0.43, opt-in per assistant): the answers cited
  * for the most visitors in the assistant's answers over the last 30 days, shown in the team's wording (the first
  * question line). Visitors, not messages: one person asking ten times counts once. An answer whose question is still
- * a visitor's words (copied from Insights, not rewritten) is left out until a person edits that line.
+ * a visitor's words (copied from Insights, not rewritten) is left out until a person edits that line. Only answers
+ * anyone may read (a `public` source) are suggested: a staff-only or signed-in answer's question never is.
  */
+import { ACCESS_PUBLIC } from "@embed-assistant/protocol";
 import type { Sql } from "../db/pool.js";
 import { mainLanguageOf, suggestionSourcesOf, type AssistantRow } from "../db/store.js";
 import { defaultLanguage, textLanguage } from "../i18n/messages.js";
@@ -36,6 +38,7 @@ export async function mostUsedAnswers(sql: Tx, a: Pick<AssistantRow, "id" | "ten
     JOIN conversations c ON c.id = m.conversation_id AND c.tenant_id = m.tenant_id
     CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(m.citations) = 'array' THEN m.citations ELSE '[]'::jsonb END) AS cited(x)
     JOIN verified_answers va ON va.tenant_id = m.tenant_id AND va.document_id = cited.x->>'documentId'
+    JOIN knowledge_sources ks ON ks.id = va.source_id AND ks.tenant_id = va.tenant_id AND ${ACCESS_PUBLIC} = ANY(ks.access)
     WHERE m.tenant_id = ${a.tenant_id} AND c.assistant_id = ${a.id} AND m.role = 'assistant'
       AND m.created_at > now() - make_interval(days => ${ANSWERS_DAYS})
       AND va.source_id = ANY(${a.source_ids}) AND NOT va.question_from_visitor
