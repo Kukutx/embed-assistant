@@ -848,13 +848,16 @@ test("shows an item again once its widget was found ready, also when that was re
     // The notice without AI words: shown once after a save.
     await (await save()).checked;
     await shown.getByRole("button", { name: "Close" }).first().click();
-    // An AI notice makes the widget ready; its readiness comes back only after the person went to another page.
+    // An AI notice makes the widget ready; its readiness comes back only once the person is on another page.
+    let release;
+    const held = new Promise((go) => (release = go));
     await page.route("**/v1/admin/readiness?assistantId=*", async (route) => {
-      await new Promise((later) => setTimeout(later, 1500));
+      await held;
       await route.continue();
     }, { times: 1 });
     const late = await save("Risposte generate dall'intelligenza artificiale.");
     await openPage(page, "overview");
+    release();
     await late.checked;
     // The same notice as before opens the same item again: shown, as after any time the widget was ready.
     await openPage(page, "assistants");
