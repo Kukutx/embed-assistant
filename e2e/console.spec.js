@@ -79,93 +79,183 @@ test("tries an unsaved assistant change in the preview", async ({ page }) => {
   await expect(dialog.locator(".pv-log .bubble")).toHaveCount(0);
 });
 
-test("writes the handoff message in other languages, each language once, and keeps them", async ({ page }) => {
-  const zh = "我们已把你的请求转给工作人员，会尽快回复你。";
-  const en = "We passed your request to our staff: we will reply soon.";
-  /** The handoff messages per language of the first assistant, as saved. */
-  const saved = () =>
-    page.evaluate(async () => {
-      const r = await fetch("/v1/admin/assistants", { headers: { authorization: `Bearer ${sessionStorage.getItem("embed-assistant-admin-key")}` } });
-      return (await r.json())[0].handoff.messages;
-    });
-  const edit = async () => {
-    await page.getByRole("button", { name: "Edit" }).first().click();
-    return page.locator("dialog[open]").getByRole("group", { name: "Message in other languages" });
-  };
-  const save = async () => {
-    await page.locator("dialog[open]").getByRole("button", { name: "Save" }).click();
-    await expect(page.locator("dialog[open]")).toHaveCount(0);
-  };
+/** GET or PATCH through the admin API with the signed-in session's key, from the page. */
+const adminApi = (page, method, path, body) =>
+  page.evaluate(
+    async ([m, p, b]) => {
+      const r = await fetch(`/v1/admin${p}`, {
+        method: m,
+        headers: { authorization: `Bearer ${sessionStorage.getItem("embed-assistant-admin-key")}`, ...(b ? { "content-type": "application/json" } : {}) },
+        body: b ? JSON.stringify(b) : undefined,
+      });
+      return r.status === 204 ? null : r.json();
+    },
+    [method, path, body],
+  );
+
+test("writes an assistant's texts in another language, under a language bar, and keeps them", async ({ page }) => {
+  const it = { greeting: "Ciao! Chiedimi pure del prodotto.", message: "Ho inoltrato la tua richiesta a un operatore: ti risponderemo presto." };
   await signIn(page);
   await openPage(page, "assistants");
-  expect(await saved()).toEqual({});
-  let group = await edit();
-  // None yet: only the button and the hint, which describes the group.
-  await expect(group.getByRole("combobox")).toHaveCount(0);
-  await expect(group).toHaveAccessibleDescription(/reads the text written for it instead of the message above/);
-  const add = group.getByRole("button", { name: "Add a language" });
-  await add.click();
-  const first = group.getByRole("combobox", { name: "Language" });
-  await expect(first).toBeFocused();
-  await expect(first).toHaveValue("");
-  await first.selectOption("zh");
-  // A language without its text: marked, and nothing is saved.
-  await page.locator("dialog[open]").getByRole("button", { name: "Save" }).click();
-  const zhText = group.getByRole("textbox", { name: "Message in 中文" });
-  await expect(zhText).toBeFocused();
-  await expect(zhText).toHaveAttribute("aria-invalid", "true");
-  await expect(zhText).toHaveAccessibleDescription("Write the message in 中文, or remove the language.");
-  // Another language: the mistake was about the one before.
-  await first.selectOption("ja");
-  await expect(group.getByRole("textbox", { name: "Message in 日本語" })).not.toHaveAttribute("aria-invalid", "true");
-  await expect(group.locator("[data-field-error]")).toHaveCount(0);
-  await first.selectOption("zh");
-  await zhText.fill(zh);
-  await add.click();
-  const second = group.getByRole("combobox", { name: "Language" }).last();
-  // A text without its language: the language is marked.
-  await group.getByRole("textbox", { name: "Message", exact: true }).fill(en);
-  await page.locator("dialog[open]").getByRole("button", { name: "Save" }).click();
-  await expect(second).toBeFocused();
-  await expect(second).toHaveAccessibleDescription("Choose the language of this message.");
-  // A language another row has cannot be chosen again.
-  await expect(second.locator('option[value="zh"]')).toBeDisabled();
-  await second.selectOption("en");
-  await expect(second).not.toHaveAttribute("aria-invalid", "true");
-  await expect(group.getByRole("textbox", { name: "Message in English" })).toHaveValue(en);
-  await expectAccessible(page, { include: "dialog[open]" });
-  // Add stops when the rows can take every language left; rows left empty are not saved.
-  for (let i = 0; i < 6; i++) await add.click();
-  await expect(group.getByRole("combobox", { name: "Language" })).toHaveCount(8);
-  await expect(add).toBeDisabled();
-  await save();
-  expect(await saved()).toEqual({ zh, en });
-  // The version history shows them, by language.
-  await page.getByRole("button", { name: "History" }).first().click();
-  await page.getByRole("dialog", { name: /^History of / }).getByRole("button", { name: "Compare" }).first().click();
-  const change = page.getByRole("dialog", { name: /compared with live/ }).getByRole("row", { name: /Message in other languages/ });
-  await expect(change).toContainText(`English: ${en}`);
-  await expect(change).toContainText(`中文: ${zh}`);
-  await page.keyboard.press("Escape");
-  await page.keyboard.press("Escape");
-  await expect(page.locator("dialog[open]")).toHaveCount(0);
+  const [first] = await adminApi(page, "GET", "/assistants");
+  try {
+    await page.getByRole("button", { name: "Edit" }).first().click();
+    const dialog = page.locator("dialog[open]");
+    const group = dialog.getByRole("group", { name: "Texts for visitors" });
+    const tabs = group.getByRole("tab");
+    const mainLanguage = group.getByRole("combobox", { name: /^Language of the main texts/ });
+    // The seed's assistant names no language for its main texts: one tab, "Main texts".
+    await expect(tabs).toHaveText(["Main texts"]);
+    await expect(tabs.first()).toHaveAttribute("aria-selected", "true");
+    // A version needs the main texts' language first: the console asks for it.
+    const add = group.getByRole("button", { name: "+ Add a language" });
+    await add.click();
+    await expect(mainLanguage).toBeFocused();
+    await expect(mainLanguage).toHaveAccessibleDescription(/First choose the language of the main texts/);
+    await mainLanguage.selectOption("en");
+    await expect(tabs).toHaveText(["English"]);
+    // The menu offers the interface languages not used yet, each by its own name; English is the main one.
+    await add.click();
+    const menu = group.locator(".lang-add");
+    await expect(menu.getByRole("button", { name: "Italiano" })).toBeVisible();
+    await expect(menu.getByRole("button", { name: "English", exact: true })).toHaveCount(0);
+    await menu.getByRole("button", { name: "Italiano" }).click();
+    await expect(menu).toBeHidden();
+    const italian = group.getByRole("tab", { name: /^Italiano/ });
+    await expect(italian).toHaveAttribute("aria-selected", "true");
+    const panel = group.getByRole("tabpanel", { name: /^Italiano/ });
+    await expect(panel.locator('[name="texts.it.name"]')).toBeFocused();
+    // Each field shows its main text; the suggestions say that none are shown instead.
+    const greeting = panel.locator('[name="texts.it.greeting"]');
+    await expect(panel.locator("label", { has: page.locator('[name="texts.it.greeting"]') })).toContainText(`Main text: ${first.greeting}`);
+    await expect(panel.locator("label", { has: page.locator('[name="texts.it.suggestions"]') })).toContainText("Empty: no suggested questions in this language.");
+    // The tab counts the main texts it lacks: name, greeting, suggestions, disclaimer.
+    const count = italian.locator(".badge");
+    await expect(count).toHaveText("4");
+    await greeting.fill(it.greeting);
+    await expect(count).toHaveText("3");
+    await expect(italian).toHaveAccessibleName(/^Italiano\W+3 main texts not yet in this language$/);
+    // The handoff message is edited here too, and the notes above Save list what to check.
+    await panel.locator('[name="handoff.messages.it"]').fill(it.message);
+    await expect(dialog.locator(".notice.lines")).toContainText("Italiano: 3 texts are only in the main language.");
+    // Arrow keys move between the tabs.
+    await italian.focus();
+    await page.keyboard.press("ArrowLeft");
+    await expect(group.getByRole("tab", { name: "English" })).toBeFocused();
+    await expect(group.getByRole("tab", { name: "English" })).toHaveAttribute("aria-selected", "true");
+    await expectAccessible(page, { include: "dialog[open]" });
 
-  // Opened again: in the order of the widget's languages. Removed with the keyboard, the focus stays in the list.
-  group = await edit();
-  await expect(group.getByRole("combobox", { name: "Language" })).toHaveCount(2);
-  await expect(group.getByRole("combobox", { name: "Language" }).first()).toHaveValue("en");
-  await expect(group.getByRole("textbox", { name: "Message in 中文" })).toHaveValue(zh);
-  await group.getByRole("button", { name: "Remove English" }).focus();
-  await page.keyboard.press("Enter");
-  await expect(group.getByRole("combobox", { name: "Language" })).toHaveCount(1);
-  await expect(group.getByRole("combobox", { name: "Language" })).toBeFocused();
-  await save();
-  expect(await saved()).toEqual({ zh });
-  group = await edit();
-  await group.getByRole("button", { name: "Remove 中文" }).click();
-  await expect(group.getByRole("button", { name: "Add a language" })).toBeFocused();
-  await save();
-  expect(await saved()).toEqual({});
+    // A text the server refuses lands on its field, in its tab.
+    await italian.click();
+    await panel.locator('[name="texts.it.teamName"]').fill("\u200B");
+    await group.getByRole("tab", { name: "English" }).click();
+    allowConsoleError(page, /status of 400 .*\/v1\/admin\/assistants\/ast_\w+$/);
+    await dialog.getByRole("button", { name: "Save" }).click();
+    const teamName = panel.locator('[name="texts.it.teamName"]');
+    await expect(italian).toHaveAttribute("aria-selected", "true");
+    await expect(teamName).toBeFocused();
+    await expect(teamName).toHaveAttribute("aria-invalid", "true");
+    await expect(teamName).toHaveAccessibleDescription(/^Team name shown to visitors \(Italiano\): /);
+    await teamName.fill("");
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
+    const saved = (await adminApi(page, "GET", "/assistants")).find((a) => a.id === first.id);
+    expect(saved.mainLanguage).toBe("en");
+    expect(saved.texts).toEqual({ it: { greeting: it.greeting } });
+    expect(saved.handoff.messages).toEqual({ it: it.message });
+
+    // The version history shows them by language.
+    await page.getByRole("button", { name: "History" }).first().click();
+    await page.getByRole("dialog", { name: /^History of / }).getByRole("button", { name: "Compare" }).first().click();
+    const compare = page.getByRole("dialog", { name: /compared with live/ });
+    await expect(compare.getByRole("row", { name: /Language of the main texts/ })).toContainText("English");
+    await expect(compare.getByRole("row", { name: /Texts in other languages/ })).toContainText(`Greeting: ${it.greeting}`);
+    await expect(compare.getByRole("row", { name: /Message in other languages/ })).toContainText(`Italiano: ${it.message}`);
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
+
+    // Opened again: the version is there; removing it asks first, and Cancel keeps it.
+    await page.getByRole("button", { name: "Edit" }).first().click();
+    await expect(tabs).toHaveText(["English", /^Italiano/]);
+    await italian.click();
+    await expect(greeting).toHaveValue(it.greeting);
+    await expect(panel.locator('[name="handoff.messages.it"]')).toHaveValue(it.message);
+    await panel.getByRole("button", { name: "Remove this language" }).click();
+    await expect(page.locator("dialog[open]").last()).toHaveAccessibleDescription(/Remove the texts in Italiano\?/);
+    await page.locator("dialog[open]").last().getByRole("button", { name: "Cancel" }).click();
+    await expect(italian).toBeVisible();
+    await panel.getByRole("button", { name: "Remove this language" }).click();
+    await page.locator("dialog[open]").last().getByRole("button", { name: "Remove" }).click();
+    await expect(tabs).toHaveText(["English"]);
+    await expect(tabs.first()).toBeFocused();
+    await mainLanguage.selectOption("");
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
+    const after = (await adminApi(page, "GET", "/assistants")).find((a) => a.id === first.id);
+    expect([after.texts, after.handoff.messages, after.mainLanguage]).toEqual([{}, {}, null]);
+  } finally {
+    // The other tests (and the widget's) expect the seed's assistant as it was.
+    await adminApi(page, "PATCH", `/assistants/${first.id}`, { texts: {}, mainLanguage: null, handoff: { ...first.handoff, messages: {} } });
+  }
+});
+
+test("starts a new widget in the installation's language and keeps its texts in another language", async ({ page }) => {
+  await signIn(page);
+  const defaults = await adminApi(page, "GET", "/defaults");
+  const other = defaults.languages.find((l) => l.code !== defaults.language);
+  const main = defaults.languages.find((l) => l.code === defaults.language);
+  let id = null;
+  try {
+    await openPage(page, "widgets");
+    await page.getByRole("button", { name: "New widget" }).click();
+    const dialog = page.locator("dialog[open]");
+    // A new widget speaks the installation's language; its main texts' tab is named after it.
+    const locale = dialog.locator('select[name="defaultLocale"]');
+    await expect(locale).toHaveValue(defaults.language);
+    const group = dialog.getByRole("group", { name: "Texts for visitors" });
+    const tabs = group.getByRole("tab");
+    await expect(tabs).toHaveText([main.name]);
+    await dialog.getByLabel("Name", { exact: true }).fill("Languages e2e");
+    await group.getByRole("button", { name: "+ Add a language" }).click();
+    await group.locator(".lang-add").getByRole("button", { name: other.name }).click();
+    const panel = group.getByRole("tabpanel", { name: new RegExp(`^${other.name}`) });
+    await panel.locator(`[name="texts.${other.code}.subtitle"]`).fill("Subtitle in another language");
+    // An address the server refuses: marked on its field, in its tab.
+    const noticeUrl = panel.locator(`[name="texts.${other.code}.noticeUrl"]`);
+    await noticeUrl.fill("ftp://files.example.com/notice");
+    await tabs.first().click();
+    allowConsoleError(page, /status of 400 .*\/v1\/admin\/widgets$/);
+    await dialog.getByRole("button", { name: "Create" }).click();
+    await expect(noticeUrl).toBeFocused();
+    await expect(noticeUrl).toHaveAttribute("aria-invalid", "true");
+    await expect(noticeUrl).toHaveAccessibleDescription(new RegExp(`^Notice link \\(optional\\) \\(${other.name}\\): `));
+    await noticeUrl.fill("");
+    await dialog.getByRole("button", { name: "Create" }).click();
+    const created = page.getByRole("dialog", { name: "Widget created" });
+    await expect(created).toBeVisible();
+    const widget = (await adminApi(page, "GET", "/widgets")).find((w) => w.name === "Languages e2e");
+    id = widget.id;
+    expect(widget.defaultLocale).toBe(defaults.language);
+    expect(widget.texts).toEqual({ [other.code]: { subtitle: "Subtitle in another language" } });
+    await created.getByRole("button", { name: "Close" }).first().click();
+
+    // Opened again: the tab is there; removed with confirmation and saved, the version is gone.
+    await page.locator("tr", { hasText: "Languages e2e" }).getByRole("button", { name: "Edit" }).click();
+    const edit = page.locator("dialog[open]");
+    await expect(edit.getByRole("group", { name: "Texts for visitors" }).getByRole("tab")).toHaveText([main.name, new RegExp(`^${other.name}`)]);
+    await edit.getByRole("tab", { name: new RegExp(`^${other.name}`) }).click();
+    await expect(edit.locator(`[name="texts.${other.code}.subtitle"]`)).toHaveValue("Subtitle in another language");
+    await expectAccessible(page, { include: "dialog[open]" });
+    await edit.getByRole("button", { name: "Remove this language" }).click();
+    await page.locator("dialog[open]").last().getByRole("button", { name: "Remove" }).click();
+    await expect(edit.getByRole("group", { name: "Texts for visitors" }).getByRole("tab")).toHaveText([main.name]);
+    await edit.getByRole("button", { name: "Save" }).click();
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
+    expect((await adminApi(page, "GET", "/widgets")).find((w) => w.id === id).texts).toEqual({});
+  } finally {
+    if (id) await adminApi(page, "DELETE", `/widgets/${id}`);
+  }
 });
 
 test("connects an AI model and explains why a private address is refused", async ({ page }) => {
@@ -373,6 +463,24 @@ test("switches the console language and keeps it after a reload", async ({ page 
   await expect(page.locator('.nav [data-view="overview"]')).toHaveText("Panoramica");
   await page.reload();
   await expect(page.locator('.nav [data-view="overview"]')).toHaveText("Panoramica");
+});
+
+test("speaks the installation's language when neither a saved choice nor the browser gives one", async ({ browser }) => {
+  // A browser in a language the console does not have, on an installation whose language it has.
+  const context = await browser.newContext({ locale: "de-DE" });
+  const page = await context.newPage();
+  await page.route("**/auth/brand", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), language: "it" } });
+  });
+  await page.goto("/admin/");
+  await expect(page.locator("html")).toHaveAttribute("lang", "it");
+  await expect(page.locator('form button[type="submit"]').last()).toHaveText("Accedi con la chiave");
+  // A choice made on the sign-in page wins from then on.
+  await page.locator(".login-lang select").selectOption("en");
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  await expect(page.locator('form button[type="submit"]').last()).toHaveText("Sign in with key");
+  await context.close();
 });
 
 test("signs out", async ({ page }) => {

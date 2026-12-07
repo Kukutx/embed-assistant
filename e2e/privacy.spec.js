@@ -75,9 +75,9 @@ test("the console switches it on, with a text per language", async ({ page, requ
     const dialog = page.getByRole("dialog");
     const toggle = dialog.getByLabel("Ask visitors to confirm they have read the privacy notice");
     await expect(toggle).not.toBeChecked();
-    await expect(dialog.getByRole("button", { name: "Add a language" })).toBeHidden();
+    await expect(dialog.getByRole("button", { name: "Add a language", exact: true })).toBeHidden();
     await toggle.check();
-    await dialog.getByRole("button", { name: "Add a language" }).click();
+    await dialog.getByRole("button", { name: "Add a language", exact: true }).click();
     // The language alone, as every text per language: a region is dropped when the field is left.
     const language = dialog.getByLabel("Language", { exact: true });
     await language.fill("en-GB");
@@ -92,7 +92,7 @@ test("the console switches it on, with a text per language", async ({ page, requ
     await expect(text).toHaveAttribute("aria-invalid", "true");
     await text.fill("I have read the [privacy notice] and the [terms of use](https://www.example.org/terms).");
     // Two rows of the same language (en-US is en too): refused under the row, nothing saved, the dialog stays.
-    await dialog.getByRole("button", { name: "Add a language" }).click();
+    await dialog.getByRole("button", { name: "Add a language", exact: true }).click();
     const second = dialog.getByLabel("Language", { exact: true }).last();
     await second.fill("en-US");
     await dialog.getByLabel("Text", { exact: true }).last().fill("Another text");

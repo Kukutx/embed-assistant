@@ -3,15 +3,53 @@
 // Missing entries fall back to English, so a partial translation never breaks the console.
 export const LANGS = { en: "English", it: "Italiano", zh: "中文" };
 const LANG_KEY = "embed-assistant-admin-lang";
-export const LANG = (() => {
-  let saved = null;
-  try { saved = localStorage.getItem(LANG_KEY); } catch {}
-  if (saved && LANGS[saved]) return saved;
-  for (const l of navigator.languages ?? [navigator.language]) {
-    const base = String(l).toLowerCase().split("-")[0];
-    if (LANGS[base]) return base;
+/** The installation's language as /auth/brand last said it, so a later visit does not wait for it. */
+const INSTALL_KEY = "embed-assistant-admin-install-lang";
+/** A console language for a language tag (`it-IT` → `it`), or null when the console has none. */
+const consoleLanguage = (tag) => {
+  const base = String(tag ?? "").toLowerCase().split(/[-_]/)[0];
+  return Object.hasOwn(LANGS, base) ? base : null;
+};
+const stored = (key) => {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
   }
-  return "en";
+};
+
+let brandRequest = null;
+/** GET /auth/brand (the sign-in page's look and the installation's language); the installation's language is remembered. */
+const requestBrand = () =>
+  fetch("/auth/brand", { cache: "no-cache" })
+    .then((r) => (r.ok ? r.json() : null))
+    .catch(() => null)
+    .then((b) => {
+      if (typeof b?.language === "string") {
+        try { localStorage.setItem(INSTALL_KEY, b.language); } catch {}
+      }
+      return b;
+    });
+/** The sign-in page's brand: the request made at load for the language when there was one, else a new one. */
+export function readSignInBrand() {
+  const early = brandRequest;
+  brandRequest = null;
+  return early ?? requestBrand();
+}
+
+/** Saved choice, then the browser's languages, then the installation's language, then English. */
+export const LANG = await (async () => {
+  const saved = consoleLanguage(stored(LANG_KEY));
+  if (saved) return saved;
+  for (const l of navigator.languages ?? [navigator.language]) {
+    const own = consoleLanguage(l);
+    if (own) return own;
+  }
+  // Remembered from the last visit, so only a first visit waits for the server.
+  const known = stored(INSTALL_KEY);
+  if (known) return consoleLanguage(known) ?? "en";
+  brandRequest = requestBrand();
+  return consoleLanguage((await brandRequest)?.language) ?? "en";
 })();
 const CATALOG = LANG === "en" ? {} : await fetch(`./i18n/${LANG}.json`).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
 document.documentElement.lang = LANG;

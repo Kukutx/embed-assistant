@@ -2,9 +2,13 @@
 // One dialog from nothing to a chat on the visitor's website: what it is for (a template), the
 // website to learn from and allow, a name. It creates a knowledge source, an assistant and a
 // widget with the same API calls as the separate pages, then shows the embed code.
-import { LANG, tx } from "../lib/i18n.js";
+import { LANG, LANGS, tx } from "../lib/i18n.js";
+import { installation, installationLanguage, newAssistantTexts } from "../lib/languages.js";
 import { api, busySubmit, copyButton, errorNotice, field, guardUnsaved, h, modal, notice } from "../lib/ui.js";
 import { route } from "../lib/nav.js";
+
+/** The language a template's texts are read in: templates have them in the console's languages, else English. */
+export const templateLocale = (code) => (code && Object.hasOwn(LANGS, code) ? code : "en");
 
 /**
  * Visitor texts with a built-in wording. Stored in English, the server shows them to each visitor in their
@@ -45,7 +49,16 @@ function site(value) {
 }
 
 export async function quickStart() {
-  const templates = await api("GET", `/assistant-templates?locale=${LANG}`).catch(() => []);
+  // Listed in the console's language; what is created speaks the installation's (English when a template has none in it).
+  await installation();
+  const locale = templateLocale(installationLanguage() ?? LANG);
+  const [templates, own] = await Promise.all([
+    api("GET", `/assistant-templates?locale=${LANG}`).catch(() => []),
+    locale === LANG ? null : api("GET", `/assistant-templates?locale=${locale}`).catch(() => null),
+  ]);
+  const ownOf = (t) => (t.id && own?.find((o) => o.id === t.id)) || t;
+  // The language the template texts used are in (the console's when the other list could not be read).
+  const textsLanguage = own ? locale : LANG;
   const choices = [...templates, { id: "", name: tx("Something else"), description: tx("Start with plain instructions and write your own."), assistant: null, widget: null }];
   let picked = choices[0];
   const radios = choices.map((t, i) =>
@@ -66,7 +79,7 @@ export async function quickStart() {
       h("span", {}, h("strong", { text: t.name }), h("span", { class: "small muted", text: t.description })),
     ),
   );
-  const defaultName = (t) => (t.id ? t.name : tx("Assistant"));
+  const defaultName = (t) => (t.id ? ownOf(t).name : tx("Assistant"));
   const f = {
     website: h("input", { type: "text", inputmode: "url", autocomplete: "url", placeholder: "https://www.example.com" }),
     name: h("input", { required: true, maxlength: 100, value: defaultName(picked) }),
@@ -88,7 +101,7 @@ export async function quickStart() {
           }
           msg.replaceChildren(notice(tx("Creating…")));
           try {
-            const result = await create(picked, s, f.name.value.trim(), made);
+            const result = await create(ownOf(picked), s, f.name.value.trim(), made, textsLanguage);
             clean();
             form.replaceWith(done(result, s));
           } catch (err) {
@@ -121,15 +134,19 @@ export async function quickStart() {
  * Knowledge, then the assistant that answers from it, then the widget that shows it. Each step
  * is kept in `made`, so a retry after a failure skips what already exists.
  */
-async function create(t, s, name, made) {
+async function create(t, s, name, made, templateLanguage) {
   made.sourceIds ??= s ? [(await api("POST", "/sources", { name: s.host.slice(0, 100), type: "website", url: s.url, maxPages: 200, syncIntervalHours: 168 })).id] : [];
   const sourceIds = made.sourceIds;
   const x = t.assistant;
   // A template's own refusal, or the built-in one, which each visitor reads in their language.
   const refusalMessage = x?.refusalMessage || STANDARD_TEXTS.refusal;
+  const language = installationLanguage();
+  const starting = newAssistantTexts();
   made.assistant ??= await api("POST", "/assistants", {
     name,
     sourceIds,
+    // The language its texts are written in: the template's, else the installation's.
+    mainLanguage: x ? templateLanguage : language,
     ...(x
       ? {
           instructions: x.instructions,
@@ -148,9 +165,9 @@ async function create(t, s, name, made) {
           },
         }
       : {
-          greeting: tx("Hi! How can I help you today?"),
+          greeting: starting?.greeting ?? tx("Hi! How can I help you today?"),
           // Say that visitors talk to an automated assistant (AI Act art. 50); editable later.
-          disclaimer: tx("You are talking to an automated assistant. It can make mistakes: check important information."),
+          disclaimer: starting?.disclaimer ?? tx("You are talking to an automated assistant. It can make mistakes: check important information."),
           handoff: { enabled: false, message: STANDARD_TEXTS.handoff, url: null, label: null },
           guardrails: { refusalMessage },
         }),
@@ -162,11 +179,13 @@ async function create(t, s, name, made) {
     assistantId: assistant.id,
     name: (s ? s.host : name).slice(0, 100),
     allowedOrigins: origins,
+    // A template's own choice, else the language of the assistant's texts (the installation's without a template):
+    // a template without texts in the installation's language gives an English widget, not mixed languages.
+    ...(t.widget?.defaultLocale || (x ? templateLanguage : language) ? { defaultLocale: t.widget?.defaultLocale || (x ? templateLanguage : language) } : {}),
     ...(t.widget
       ? {
           theme: { teaser: t.widget.teaser, ...(t.widget.preset ? { preset: t.widget.preset } : {}) },
           features: { helpCenter: t.widget.helpCenter, attachments: t.widget.attachments },
-          ...(t.widget.defaultLocale ? { defaultLocale: t.widget.defaultLocale } : {}),
         }
       : {}),
   });
