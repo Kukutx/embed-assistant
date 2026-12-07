@@ -107,7 +107,8 @@ function classifierPrompt(g: GuardrailConfig): string {
   if (g.moderation) {
     rules.push(
       `BLOCK HARMFUL <category> - the message asks for clearly harmful content. Categories: ${HARM_CATEGORIES.join(", ")}. ` +
-        "Use self_harm when the visitor expresses intent to hurt themselves.",
+        "Use self_harm when the visitor expresses intent to hurt themselves. " +
+        "Reporting abuse, violence or another person in danger, or asking where to report it, is ALLOW.",
     );
   }
   if (g.promptInjection) {

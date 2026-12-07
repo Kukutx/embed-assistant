@@ -1,7 +1,8 @@
 import { allowed, isOwner } from "../lib/auth.js";
 import { contrast, currentBrand } from "../lib/brand.js";
 import { LANG, tx } from "../lib/i18n.js";
-import { address, api, busySubmit, confirmAction, copyButton, errorNotice, field, guardUnsaved, h, headRow, lines, markField, MAX_TOKEN_BUDGET, modal, ownerNote, readOnly, safely, THEMES } from "../lib/ui.js";
+import { address, api, busySubmit, confirmAction, copyButton, errorNotice, field, guardUnsaved, h, hashParam, headRow, lines, markField, MAX_TOKEN_BUDGET, modal, ownerNote, readOnly, safely, showError, THEMES } from "../lib/ui.js";
+import { readinessBox, showReadinessIfOpen } from "../lib/readiness.js";
 import { route } from "../lib/nav.js";
 import { siteOrigin } from "../lib/addresses.js";
 
@@ -83,6 +84,12 @@ export async function widgets(main) {
       list.length > 0 && canWrite && !canDelete ? ownerNote(tx("Only an Owner can delete a widget: its conversations are deleted with it.")) : null,
     ),
   );
+  // Links from the readiness check and the overview: open the widget (?open=<id>) or its readiness (?readiness=<id>), once.
+  const open = list.find((w) => w.id === hashParam("open"));
+  const check = list.find((w) => w.id === hashParam("readiness"));
+  if (open || check) history.replaceState(null, "", "#/widgets");
+  if (open) edit(open);
+  else if (check) modal(tx("Readiness of {0}", check.name), readinessBox(check.id), { wide: true });
 }
 
 /**
@@ -103,6 +110,8 @@ async function showSnippet(w) {
       h("p", { text: tx("Paste before </body> on any page of an allowed website:") }),
       h("pre", { text: html }),
       copyButton(html),
+      h("h3", { class: "rd-heading", text: tx("Readiness check") }),
+      readinessBox(w.id),
       h(
         "details",
         { class: "fold box", style: "margin-top:14px" },
@@ -628,7 +637,13 @@ function widgetForm(w, assistantsList, done, settings = null) {
           const r = await api(w ? "PATCH" : "POST", w ? `/widgets/${w.id}` : "/widgets", body);
           dlg.close();
           done();
-          if (!w) modal(tx("Widget created"), h("div", {}, h("p", { text: tx("Embed snippet:") }), h("pre", { text: r.embedSnippet }), copyButton(r.embedSnippet), secretBox(r.identitySecret)));
+          if (!w) {
+            modal(
+              tx("Widget created"),
+              h("div", {}, h("p", { text: tx("Embed snippet:") }), h("pre", { text: r.embedSnippet }), copyButton(r.embedSnippet), secretBox(r.identitySecret), h("h3", { class: "rd-heading", text: tx("Readiness check") }), readinessBox(r.widget.id)),
+              { wide: true },
+            );
+          } else showReadinessIfOpen({ widgetId: w.id }).catch(showError);
         } catch (err) {
           msg.replaceChildren(errorNotice(err, form));
         }

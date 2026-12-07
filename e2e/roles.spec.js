@@ -121,3 +121,34 @@ test("saves a visitor's question copied from Insights with personal data masked"
   expect(saved).toContain("Scrivo da [email]: quando apre lo sportello di zona?");
   expect(saved.join("\n")).not.toContain("mario.rossi");
 });
+
+test("offers to confirm or withdraw a readiness item only to those who may change the configuration", async ({ page, browser }) => {
+  const auth = { authorization: `Bearer ${seed().adminKey}` };
+  const a = await (await page.request.post("/v1/admin/assistants", { headers: auth, data: { name: "Readiness roles e2e", disclaimer: "Replies from the front office.", followUps: false, queryRewrite: false } })).json();
+  const widgetId = (await (await page.request.post("/v1/admin/widgets", { headers: auth, data: { assistantId: a.id, name: "Readiness roles e2e" } })).json()).widget.id;
+  const shown = (await (await page.request.get(`/v1/admin/widgets/${widgetId}/readiness`, { headers: auth })).json()).items.find((i) => i.id === "privacy_review");
+  expect((await page.request.post(`/v1/admin/widgets/${widgetId}/readiness/confirm`, { headers: auth, data: { check: "privacy_review", note: "DPO", fingerprint: shown.fingerprint, revision: shown.revision } })).status()).toBe(200);
+  const panelOf = async (p) => {
+    await p.goto(`/admin/#/widgets?readiness=${widgetId}`);
+    const panel = p.locator("dialog[open] section.readiness");
+    await expect(panel.locator('[data-check="privacy_review"]')).toContainText("Confirmed by");
+    await expect(panel.locator('[data-check="ai_disclosure"]')).toContainText("To do");
+    return panel;
+  };
+  // Whoever may change it: both offered.
+  await signIn(page);
+  const own = await panelOf(page);
+  await expect(own.locator('[data-check="ai_disclosure"]').getByRole("button", { name: "Confirm as intended…" })).toBeVisible();
+  await expect(own.locator('[data-check="privacy_review"]').getByRole("button", { name: "Withdraw" })).toBeVisible();
+  for (const role of ["editor", "viewer"]) {
+    const other = await browser.newPage();
+    const failed = watchApi(other);
+    await signInAs(other, role);
+    const panel = await panelOf(other);
+    await expect(panel.getByRole("button", { name: /^Confirm/ }), role).toHaveCount(0);
+    await expect(panel.getByRole("button", { name: "Withdraw" }), role).toHaveCount(0);
+    expect(failed, role).toEqual([]);
+    await other.close();
+  }
+  await page.request.delete(`/v1/admin/assistants/${a.id}`, { headers: auth });
+});
