@@ -697,6 +697,9 @@ function widgetForm(w, assistantsList, done, settings = null) {
     f.privacyAck.el,
     f.links.el,
   ]);
+  // The texts in other languages as the form opened them. Left so, a save does not send them: versions someone else
+  // saved meanwhile are kept (the API keeps what is not sent).
+  const openedTexts = w && JSON.stringify(versionTexts(texts.bar.versions()));
   const notes = saveNotes();
   const msg = h("div");
   const form = h(
@@ -760,6 +763,7 @@ function widgetForm(w, assistantsList, done, settings = null) {
             helpCenter: f.helpCenter.checked,
           },
         };
+        if (JSON.stringify(body.texts) === openedTexts) delete body.texts;
         try {
           const r = await api(w ? "PATCH" : "POST", w ? `/widgets/${w.id}` : "/widgets", body);
           dlg.close();

@@ -372,6 +372,12 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
   const notes = saveNotes();
   // The version this form started from: a save over a newer one asks first (the API keeps the last save).
   let baseVersion = a?.version;
+  /** The handoff message's versions, as the API takes them (handoff.messages). */
+  const versionMessages = () => Object.fromEntries([...bar.versions()].map(([code, v]) => [code, v.message()]).filter(([, text]) => text));
+  // The texts in other languages as the form opened them. Left so, a save does not send them: versions someone else
+  // saved meanwhile are kept (the API keeps what is not sent).
+  const openedTexts = a && JSON.stringify(versionTexts(bar.versions()));
+  const openedMessages = a && JSON.stringify(versionMessages());
   // The configuration in the form, as the API takes it (saved on submit, tried in the preview).
   const collect = () => ({
     name: f.name.value.trim(),
@@ -401,7 +407,7 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
       url: f.handoffUrl.value.trim() || null,
       label: f.handoffLabel.value.trim() || null,
       agentName: f.handoffAgentName.value.trim() || null,
-      messages: Object.fromEntries([...bar.versions()].map(([code, v]) => [code, v.message()]).filter(([, text]) => text)),
+      messages: versionMessages(),
     },
     guardrails: {
       blockedTerms: lines(f.blockedTerms.value),
@@ -425,6 +431,8 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
             // The template it starts from: the readiness check compares its safeguards with the template's.
             ...(templatePick?.value ? { templateId: templatePick.value } : {}),
           };
+          if (JSON.stringify(body.texts) === openedTexts) delete body.texts;
+          if (JSON.stringify(body.handoff.messages) === openedMessages) delete body.handoff.messages;
           try {
             if (a) {
               const now = await api("GET", `/assistants/${a.id}`);

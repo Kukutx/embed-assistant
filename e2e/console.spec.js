@@ -306,6 +306,49 @@ test("Blank assistant puts back the texts a template replaced and the language t
   await expect(mainLanguage).toHaveValue(defaults.language);
 });
 
+test("a save that leaves the texts in other languages as they were keeps those someone else saved meanwhile", async ({ page }) => {
+  await signIn(page);
+  const [first] = await adminApi(page, "GET", "/assistants");
+  let widgetId = null;
+  try {
+    await adminApi(page, "PATCH", `/assistants/${first.id}`, { texts: { it: { greeting: "Ciao!" } }, handoff: { ...first.handoff, messages: { it: "Ti risponderemo presto." } } });
+    await adminApi(page, "POST", "/widgets", { assistantId: first.id, name: "Stale e2e", texts: { it: { subtitle: "Aiuto", privacyUrl: "https://www.example.org/it/privcy" } } });
+    widgetId = (await adminApi(page, "GET", "/widgets")).find((w) => w.name === "Stale e2e").id;
+
+    // A widget form opened, then another administrator corrects the Italian privacy address; this form renames it.
+    await openPage(page, "widgets");
+    await page.locator("tr", { hasText: "Stale e2e" }).getByRole("button", { name: "Edit" }).click();
+    const widgetForm = page.getByRole("dialog", { name: "Edit Stale e2e" });
+    await expect(widgetForm.locator('[name="texts.it.privacyUrl"]')).toHaveValue("https://www.example.org/it/privcy");
+    const corrected = { it: { subtitle: "Aiuto", privacyUrl: "https://www.example.org/it/privacy" } };
+    await adminApi(page, "PATCH", `/widgets/${widgetId}`, { texts: corrected });
+    await widgetForm.getByLabel("Name", { exact: true }).fill("Stale e2e renamed");
+    await widgetForm.getByRole("button", { name: "Save" }).click();
+    await expect(widgetForm).toBeHidden();
+    await expect.poll(async () => (await adminApi(page, "GET", `/widgets/${widgetId}`)).name).toBe("Stale e2e renamed");
+    expect((await adminApi(page, "GET", `/widgets/${widgetId}`)).texts).toEqual(corrected);
+
+    // The same for an assistant: its texts and handoff messages in other languages.
+    await page.goto("/admin/");
+    await openPage(page, "assistants");
+    await page.getByRole("button", { name: "Edit" }).first().click();
+    const assistantForm = page.locator("dialog[open]");
+    await expect(assistantForm.locator('[name="texts.it.greeting"]')).toHaveValue("Ciao!");
+    await adminApi(page, "PATCH", `/assistants/${first.id}`, { texts: { it: { greeting: "Buongiorno!" } }, handoff: { ...first.handoff, messages: { it: "Un operatore ti risponderà presto." } } });
+    await assistantForm.locator('[name="name"]').fill(`${first.name} renamed`);
+    await assistantForm.getByRole("button", { name: "Save" }).click();
+    // Saved meanwhile: the console asks first.
+    await page.locator("dialog[open]").last().getByRole("button", { name: "Save anyway" }).click();
+    await expect.poll(async () => (await adminApi(page, "GET", `/assistants/${first.id}`)).name).toBe(`${first.name} renamed`);
+    const saved = await adminApi(page, "GET", `/assistants/${first.id}`);
+    expect([saved.texts, saved.handoff.messages]).toEqual([{ it: { greeting: "Buongiorno!" } }, { it: "Un operatore ti risponderà presto." }]);
+  } finally {
+    // The other tests expect the seed's assistant as it was, and no extra widget.
+    if (widgetId) await adminApi(page, "DELETE", `/widgets/${widgetId}`);
+    await adminApi(page, "PATCH", `/assistants/${first.id}`, { name: first.name, texts: {}, handoff: { ...first.handoff, messages: {} } });
+  }
+});
+
 test("starts a new widget in the installation's language and keeps its texts in another language", async ({ page }) => {
   await signIn(page);
   const defaults = await adminApi(page, "GET", "/defaults");
