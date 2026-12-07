@@ -61,3 +61,28 @@ test("adds a feed of suggested questions, shows it on an assistant, and hides on
     if (feedId) await request.delete(`/v1/admin/sources/${feedId}`, { headers });
   }
 });
+
+test("keeps a visitor's question saved unchanged from Insights marked as a visitor's words, capitals and all", async ({ page, baseURL }) => {
+  // The mark keeps a visitor's wording out of the suggested questions until the team rewrites it.
+  const question = "Quando Apre lo Sportello Anagrafe di Borgo Fiorito?";
+  const visitor = { origin: baseURL };
+  const post = async (path, data, token) => (await page.request.post(path, { headers: { ...visitor, ...(token ? { authorization: `Bearer ${token}` } : {}) }, data })).json();
+  const session = (await post("/v1/sessions", { widgetId: seed().widgetId, anonymousId: `e2e-words-${Date.now()}-abcdefghij` })).token;
+  const conv = (await post("/v1/conversations", {}, session)).id;
+  const run = (await post(`/v1/conversations/${conv}/runs`, { content: question }, session)).run.id;
+  await expect.poll(async () => (await (await page.request.get(`/v1/runs/${run}`, { headers: { ...visitor, authorization: `Bearer ${session}` } })).json()).status).toBe("completed");
+
+  await signIn(page);
+  await openPage(page, "insights");
+  await page.locator("tr", { hasText: "Borgo Fiorito" }).first().getByRole("button", { name: "Write the answer" }).click();
+  const dialog = page.locator("dialog[open]");
+  await expect(dialog.getByText("A visitor's words: rewrite them as the team would ask.")).toBeVisible();
+  await dialog.locator('textarea[name="answer"]').fill("Lo sportello apre dal lunedì al venerdì, dalle 9 alle 12.");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toHaveCount(0);
+  const headers = { authorization: `Bearer ${seed().adminKey}` };
+  const sources = await (await page.request.get("/v1/admin/sources", { headers })).json();
+  const answers = [];
+  for (const s of sources.filter((x) => x.type === "answers")) answers.push(...(await (await page.request.get(`/v1/admin/sources/${s.id}/answers`, { headers })).json()));
+  expect(answers.find((a) => a.question === question)).toMatchObject({ questionFromVisitor: true });
+});

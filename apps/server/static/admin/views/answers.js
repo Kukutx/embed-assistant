@@ -262,7 +262,8 @@ export async function verifyAnswerDialog({ question, answer = "", assistantId = 
   };
   // A visitor's words stay marked until the first line is rewritten: not offered as a suggested question until then.
   const asked = firstLine(question);
-  const stillAsked = () => fromVisitor && firstLine(f.question.value) === asked;
+  const visitorsWords = (q) => fromVisitor && firstLine(q) === asked;
+  const stillAsked = () => visitorsWords(f.question.value);
   const visitorMark = h("span", { class: "visitor-words", role: "status" });
   const showMark = () => (visitorMark.textContent = stillAsked() ? VISITOR_WORDS() : "");
   f.question.addEventListener("input", showMark);
@@ -304,16 +305,16 @@ export async function verifyAnswerDialog({ question, answer = "", assistantId = 
             const sourceId = pick.value;
             // A question the source already answers (in any of its wordings) gets its answer replaced, not a second one;
             // after a failed later step, trying again updates the answer saved the first time.
-            const asked = questionKey(firstLine(question));
+            const key = questionKey(firstLine(question));
             const existing =
               savedAnswer?.sourceId === sourceId
                 ? savedAnswer
-                : (await api("GET", `/sources/${sourceId}/answers`)).find((x) => x.question.split("\n").some((l) => questionKey(l) === asked));
+                : (await api("GET", `/sources/${sourceId}/answers`)).find((x) => x.question.split("\n").some((l) => questionKey(l) === key));
             const merged = existing ? mergeLines(existing.question, question) : question;
             if (merged.length > 2000) throw new Error(tx("The question lines are too long together ({0} of 2000 characters): remove some.", merged.length));
             // A question copied from a visitor is masked by the server: roles that only read configuration see answers.
             // Added to an answer the source has: its first line stays, and so does its mark.
-            const mark = fromVisitor && !existing ? { questionFromVisitor: firstLine(question) === asked } : {};
+            const mark = fromVisitor && !existing ? { questionFromVisitor: visitorsWords(question) } : {};
             const saved = await api("PUT", `/sources/${sourceId}/answers`, { ...(existing ? { id: existing.id } : {}), question: merged, answer, ...(fromVisitor ? { fromVisitor } : {}), ...mark });
             savedAnswer = saved;
             for (const { a, box } of useIn) {
