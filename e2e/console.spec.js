@@ -555,6 +555,119 @@ test("shows the readiness again after a save when an item is open for another re
   await page.request.delete(`/v1/admin/assistants/${a.id}`, { headers: auth });
 });
 
+/** A widget whose only open blocking item is its assistant's notice without AI words; `done()` removes it. */
+async function readyButTheNotice(page, name) {
+  const auth = { authorization: `Bearer ${seed().adminKey}` };
+  const get = async (path) => (await page.request.get(`/v1/admin${path}`, { headers: auth })).json();
+  const settings = await get("/settings");
+  if (settings.retentionDays === null) expect((await page.request.patch("/v1/admin/settings", { headers: auth, data: { retentionDays: 90 } })).status()).toBe(200);
+  const a = await (await page.request.post("/v1/admin/assistants", { headers: auth, data: { name, disclaimer: "Servizio a cura del Comune.", groundedOnly: false, followUps: false, queryRewrite: false } })).json();
+  const { widget } = await (await page.request.post("/v1/admin/widgets", { headers: auth, data: { assistantId: a.id, name, allowedOrigins: ["https://www.comune.example"] } })).json();
+  expect((await page.request.patch(`/v1/admin/widgets/${widget.id}`, { headers: auth, data: { theme: { ...widget.theme, privacyUrl: "https://www.comune.example/privacy" } } })).status()).toBe(200);
+  // What a person decides (the DPO's review, quotes only while no model answers), confirmed as shown.
+  for (const i of (await get(`/widgets/${widget.id}/readiness`)).items) {
+    if (i.state !== "todo" || i.severity !== "blocking" || i.id === "ai_disclosure") continue;
+    expect(i.fingerprint, `${i.id}:${i.reason}`).toBeTruthy();
+    expect((await page.request.post(`/v1/admin/widgets/${widget.id}/readiness/confirm`, { headers: auth, data: { check: i.id, fingerprint: i.fingerprint } })).status()).toBe(200);
+  }
+  const open = (await get(`/widgets/${widget.id}/readiness`)).items.filter((i) => i.state === "todo" && i.severity === "blocking").map((i) => i.id);
+  expect(open).toEqual(["ai_disclosure"]);
+  return {
+    assistant: a,
+    widget,
+    done: async () => {
+      await page.request.delete(`/v1/admin/assistants/${a.id}`, { headers: auth });
+      if (settings.retentionDays === null) await page.request.patch("/v1/admin/settings", { headers: auth, data: { retentionDays: null } });
+    },
+  };
+}
+
+test("shows the readiness again after a save when an item opens again after the widget was ready", async ({ page }) => {
+  const { done } = await readyButTheNotice(page, "Ready again e2e");
+  try {
+    await signIn(page);
+    await openPage(page, "assistants");
+    const row = page.locator("main tr", { hasText: "Ready again e2e" });
+    const save = async (disclaimer) => {
+      await row.getByRole("button", { name: "Edit" }).click();
+      if (disclaimer !== undefined) await page.locator("dialog[open]").getByLabel("Disclaimer").fill(disclaimer);
+      const checked = page.waitForResponse((r) => r.url().includes("/v1/admin/readiness?assistantId="));
+      await page.locator("dialog[open]").getByRole("button", { name: "Save" }).click();
+      await checked;
+    };
+    // The notice without AI words: shown after the save, confirmed there as intended; the widget is ready.
+    await save();
+    const shown = page.locator("dialog[open]", { hasText: "Readiness of Ready again e2e" });
+    await shown.locator('[data-check="ai_disclosure"]').getByRole("button", { name: "Confirm as intended…" }).click();
+    await page.locator("dialog[open]").last().getByRole("button", { name: "Confirm", exact: true }).click();
+    await expect(shown.locator(".rd-summary")).toContainText("Ready: nothing blocking is open.");
+    await page.screenshot({ path: test.info().outputPath("ready-in-popup.png") });
+    await shown.getByRole("button", { name: "Close" }).first().click();
+    // Another notice without AI words: the same item, open again after the widget was ready, is shown again.
+    await save("Le risposte sono indicative.");
+    await expect(shown.locator('[data-check="ai_disclosure"]')).toContainText("To do");
+    await expect(shown.locator('[data-check="ai_disclosure"]')).toContainText("Le risposte sono indicative.");
+    await page.screenshot({ path: test.info().outputPath("open-again-popup.png") });
+    await shown.getByRole("button", { name: "Close" }).first().click();
+  } finally {
+    await done();
+  }
+});
+
+test("a confirmation covers what the dialog showed: a text saved meanwhile is shown to read again", async ({ page }) => {
+  const auth = { authorization: `Bearer ${seed().adminKey}` };
+  const { assistant, widget, done } = await readyButTheNotice(page, "Changed meanwhile e2e");
+  try {
+    await signIn(page);
+    await page.goto(`/admin/#/widgets?readiness=${widget.id}`);
+    const panel = page.locator("dialog[open] section.readiness");
+    await panel.locator('[data-check="ai_disclosure"]').getByRole("button", { name: "Confirm as intended…" }).click();
+    const confirm = page.locator("dialog[open]").last();
+    await expect(confirm).toContainText("Servizio a cura del Comune.");
+    // Another admin saves another text while this dialog is open: the server refuses the confirmation (409 changed).
+    allowConsoleError(page, /status of 409 .*\/readiness\/confirm/);
+    expect((await page.request.patch(`/v1/admin/assistants/${assistant.id}`, { headers: auth, data: { disclaimer: "Le risposte sono indicative." } })).status()).toBe(200);
+    await confirm.getByRole("button", { name: "Confirm", exact: true }).click();
+    await expect(confirm).toContainText("This item changed while you were reading it. It is shown again as it is now: read it, then confirm.");
+    await expect(confirm).toContainText("Le risposte sono indicative.");
+    await expect(confirm).not.toContainText("Servizio a cura del Comune.");
+    await page.screenshot({ path: test.info().outputPath("changed-meanwhile.png") });
+    const item = async () => (await (await page.request.get(`/v1/admin/widgets/${widget.id}/readiness`, { headers: auth })).json()).items.find((i) => i.id === "ai_disclosure");
+    expect((await item()).state).toBe("todo");
+    // Read again, confirmed for the text now shown.
+    await confirm.getByRole("button", { name: "Confirm", exact: true }).click();
+    await expect(panel.locator('[data-check="ai_disclosure"]')).toContainText("Confirmed by");
+    expect(await item()).toMatchObject({ state: "confirmed", params: { text: "Le risposte sono indicative." } });
+  } finally {
+    await done();
+  }
+});
+
+test("lists in Chinese with Chinese punctuation: models and how they mark answers", async ({ page }) => {
+  const auth = { authorization: `Bearer ${seed().adminKey}` };
+  const conns = [];
+  for (const [name, model] of [["标记一", "m-zh-1"], ["标记二", "m-zh-2"]]) {
+    conns.push(await (await page.request.post("/v1/admin/model-connections", { headers: auth, data: { name, provider: "openai-compatible", baseUrl: "https://models.example.com/v1", model, aliases: ["zhmark"] } })).json());
+  }
+  const a = await (await page.request.post("/v1/admin/assistants", { headers: auth, data: { name: "Punteggiatura e2e", modelAlias: "zhmark", followUps: false, queryRewrite: false } })).json();
+  const { widget } = await (await page.request.post("/v1/admin/widgets", { headers: auth, data: { assistantId: a.id, name: "Punteggiatura e2e" } })).json();
+  try {
+    await signIn(page, { lang: "zh" });
+    await page.goto(`/admin/#/widgets?readiness=${widget.id}`);
+    const panel = page.locator("dialog[open] section.readiness");
+    const marking = panel.locator('[data-check="output_marking"]');
+    await expect(marking).toContainText("标记一（未说明）和标记二（未说明）");
+    for (const text of [await marking.textContent(), await panel.locator(".rd-summary").textContent()]) {
+      expect(text).not.toMatch(/[。：；，][ ]|\(未|, /);
+    }
+    await marking.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: test.info().outputPath("zh-marking.png") });
+  } finally {
+    await page.request.delete(`/v1/admin/assistants/${a.id}`, { headers: auth });
+    for (const c of conns) await page.request.delete(`/v1/admin/model-connections/${c.id}`, { headers: auth });
+  }
+});
+
 test("offers the quality tests again when another model answers first: turned off, reordered, back to the usual order, disconnected", async ({ page }) => {
   const auth = { authorization: `Bearer ${seed().adminKey}` };
   // An alias of its own, so the other tests' assistants keep their models.

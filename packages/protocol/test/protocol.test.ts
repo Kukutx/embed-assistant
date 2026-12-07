@@ -235,11 +235,15 @@ describe("protocol", () => {
     expect(CapacityAlert.safeParse({ ...alert, params: { list: [1] } }).success).toBe(false);
   });
 
-  it("takes a readiness confirmation with a note of at most 500 characters, and a viewer's time zone", () => {
-    expect(ReadinessConfirmInput.parse({ check: "privacy_review" })).toEqual({ check: "privacy_review", note: null });
-    expect(ReadinessConfirmInput.parse({ check: "privacy_review", note: ` ${"x".repeat(500)} ` }).note).toHaveLength(500);
-    expect(ReadinessConfirmInput.safeParse({ check: "privacy_review", note: "x".repeat(501) }).success).toBe(false);
-    expect(ReadinessConfirmInput.safeParse({ check: "Privacy Review" }).success).toBe(false);
+  it("takes a readiness confirmation of what was shown (its fingerprint), with a note of at most 500 characters, and a viewer's time zone", () => {
+    const fp = "a".repeat(64);
+    expect(ReadinessConfirmInput.parse({ check: "privacy_review", fingerprint: fp })).toEqual({ check: "privacy_review", note: null, fingerprint: fp });
+    expect(ReadinessConfirmInput.parse({ check: "privacy_review", note: ` ${"x".repeat(500)} `, fingerprint: fp }).note).toHaveLength(500);
+    expect(ReadinessConfirmInput.safeParse({ check: "privacy_review", note: "x".repeat(501), fingerprint: fp }).success).toBe(false);
+    expect(ReadinessConfirmInput.safeParse({ check: "Privacy Review", fingerprint: fp }).success).toBe(false);
+    // Without what the person was shown, nothing is confirmed.
+    expect(ReadinessConfirmInput.safeParse({ check: "privacy_review" }).success).toBe(false);
+    expect(ReadinessConfirmInput.safeParse({ check: "privacy_review", fingerprint: "" }).success).toBe(false);
     expect(ReadinessQuery.parse({ tz: "Europe/Rome" })).toEqual({ tz: "Europe/Rome" });
     expect(ModelConnectionListQuery.safeParse({ tz: "x".repeat(65) }).success).toBe(false);
   });

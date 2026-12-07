@@ -33,7 +33,7 @@ function ready(over: Partial<ReadinessContext> = {}): ReadinessContext {
       allowedOrigins: [ORIGIN],
       privacyUrl: "https://www.comune.example/privacy",
       privacyAck: { enabled: false, texts: {}, reaskDays: null },
-      features: { history: true, storage: "local", voice: false, attachments: false },
+      features: { history: true, storage: "local", voice: false, attachments: false, feedback: true },
       access: "everyone",
     },
     assistant: {
@@ -56,6 +56,7 @@ function ready(over: Partial<ReadinessContext> = {}): ReadinessContext {
     sources: [{ id: "src_1", name: "Sito", status: "succeeded", lastIngestedAt: new Date() }],
     languageModel: true,
     writers: [{ id: "mdl_1", name: "Main", connected: true, marking: "upstream", key: "k-main" }],
+    writerKeys: ["k-main"],
     firstModel: { key: "k-main", name: "Main" },
     connections: [{ id: "mdl_1", name: "Main", model: "m", enabled: true, availableUntil: null, availability: "ok", daysLeft: null }],
     answerMaxTokens: 4096,
@@ -345,6 +346,9 @@ describe.skipIf(!DB)("readiness API (postgres)", () => {
     return r.body;
   };
   const itemOf = (r: { items: ReadinessItem[] }, id: string) => r.items.find((i) => i.id === id);
+  /** Confirms the item as the panel does: with the fingerprint of what it shows. */
+  const confirm = async (widgetId: string, check: string, note: string | null = null) =>
+    admin("POST", `/widgets/${widgetId}/readiness/confirm`, { check, note, fingerprint: itemOf(await admin("GET", `/widgets/${widgetId}/readiness`), check)?.fingerprint ?? "none" });
 
   beforeAll(async () => {
     sql = createSql(DB!, 5);
@@ -407,15 +411,15 @@ describe.skipIf(!DB)("readiness API (postgres)", () => {
     expect(itemOf(await admin("GET", `/widgets/${w.id}/readiness`), "quality_tests")!.state).toBe("ok");
 
     // Computed items are not confirmed by hand; unknown ones are refused.
-    expect((await call(adminKey, "POST", `/widgets/${w.id}/readiness/confirm`, { check: "retention" })).body.error.details.reason).toBe("not_confirmable");
-    expect((await call(adminKey, "POST", `/widgets/${w.id}/readiness/confirm`, { check: "nope" })).body.error.details.reason).toBe("unknown_check");
-    expect((await call(viewer, "POST", `/widgets/${w.id}/readiness/confirm`, { check: "privacy_review" })).status).toBe(403);
-    expect((await call(adminKey, "POST", "/widgets/wgt_missing/readiness/confirm", { check: "privacy_review" })).status).toBe(404);
+    expect((await call(adminKey, "POST", `/widgets/${w.id}/readiness/confirm`, { check: "retention", fingerprint: "x" })).body.error.details.reason).toBe("not_confirmable");
+    expect((await call(adminKey, "POST", `/widgets/${w.id}/readiness/confirm`, { check: "nope", fingerprint: "x" })).body.error.details.reason).toBe("unknown_check");
+    expect((await call(viewer, "POST", `/widgets/${w.id}/readiness/confirm`, { check: "privacy_review", fingerprint: "x" })).status).toBe(403);
+    expect((await call(adminKey, "POST", "/widgets/wgt_missing/readiness/confirm", { check: "privacy_review", fingerprint: "x" })).status).toBe(404);
 
-    const c = await admin("POST", `/widgets/${w.id}/readiness/confirm`, { check: "privacy_review", note: "Parere DPO del 3/12" });
+    const c = await confirm(w.id, "privacy_review", "Parere DPO del 3/12");
     expect(c).toMatchObject({ by: "test", note: "Parere DPO del 3/12", scope: "widget" });
-    await admin("POST", `/widgets/${w.id}/readiness/confirm`, { check: "model", note: "solo citazioni per ora" });
-    await admin("POST", `/widgets/${w.id}/readiness/confirm`, { check: "minors_safeguards" });
+    await confirm(w.id, "model", "solo citazioni per ora");
+    await confirm(w.id, "minors_safeguards");
     r = await admin("GET", `/widgets/${w.id}/readiness`);
     expect(itemOf(r, "privacy_review")).toMatchObject({ state: "confirmed", confirmation: { by: "test", note: "Parere DPO del 3/12" } });
     expect(itemOf(r, "model")!.state).toBe("confirmed");
@@ -499,8 +503,8 @@ describe.skipIf(!DB)("readiness API (postgres)", () => {
     const w = (await admin("POST", "/widgets", { assistantId: a.id, name: "Da eliminare" }, 201)).widget;
     const other = await admin("POST", "/assistants", { name: "Resta" }, 201);
     const kept = (await admin("POST", "/widgets", { assistantId: other.id, name: "Resta" }, 201)).widget;
-    await admin("POST", `/widgets/${w.id}/readiness/confirm`, { check: "privacy_review", note: "ok" });
-    await admin("POST", `/widgets/${kept.id}/readiness/confirm`, { check: "privacy_review", note: "ok" });
+    await confirm(w.id, "privacy_review", "ok");
+    await confirm(kept.id, "privacy_review", "ok");
     await admin("DELETE", `/assistants/${a.id}`, undefined, 204);
     expect((await sql`SELECT widget_id FROM readiness_confirmations WHERE tenant_id = ${tenantId}`).map((x) => x.widget_id)).toEqual([kept.id]);
   });

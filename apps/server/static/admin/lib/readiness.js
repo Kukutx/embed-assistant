@@ -3,7 +3,7 @@
 // The server decides the items; this file words them by check id and reason.
 import { allowed } from "./auth.js";
 import { LANG, plural, tx } from "./i18n.js";
-import { api, busySubmit, errorNotice, field, fmtDate, h, modal, safely, viewerZone } from "./ui.js";
+import { api, busySubmit, errorNotice, field, fmtDate, h, modal, notice, safely, viewerZone } from "./ui.js";
 
 /** A calendar day (YYYY-MM-DD) in the console's language. */
 export const fmtDay = (day) => (day ? new Date(`${day}T00:00:00Z`).toLocaleDateString(LANG, { timeZone: "UTC", day: "numeric", month: "long", year: "numeric" }) : "—");
@@ -44,17 +44,48 @@ const SAFEGUARD_NAMES = () => ({
 
 const names = (list) => (Array.isArray(list) ? list.join(", ") : "");
 
+/** Between two sentences: a space, none after Chinese or Japanese punctuation. */
+const gap = () => (/^(zh|ja)/.test(LANG) ? "" : " ");
+/** Sentences one after the other. */
+const sentences = (...parts) => parts.filter(Boolean).join(gap());
+
 /** Models that may write the answers, with how they mark them (open items only list unmarked or not stated). */
 const markingList = (models) =>
-  (models ?? [])
-    .map((m) => `${m.name} (${[m.marking ? tx("not marked") : tx("not stated"), m.connected ? null : tx("server configuration")].filter(Boolean).join(", ")})`)
-    .join(", ");
+  new Intl.ListFormat(LANG, { type: "conjunction" }).format(
+    (models ?? []).map((m) => tx("{0} ({1})", m.name, [m.marking ? tx("not marked") : tx("not stated"), m.connected ? null : tx("server configuration")].filter(Boolean).join(tx(", ")))),
+  );
 
 /** The model that answers first, by the name the server gives (null: quotes only). */
 const modelName = (name) => name ?? tx("Quotes only");
 
+/** The open blocking items last shown after a save, per widget, in this tab (showReadinessIfOpen). */
+const SHOWN_KEY = "embed-assistant-admin-readiness-shown";
+const shownAfterSave = () => {
+  try {
+    return JSON.parse(sessionStorage.getItem(SHOWN_KEY) || "{}");
+  } catch {
+    return {};
+  }
+};
+const keepShown = (shown) => {
+  try {
+    sessionStorage.setItem(SHOWN_KEY, JSON.stringify(shown));
+  } catch {}
+};
+/** Widgets seen ready, wherever (after a save, on Embed, after a confirmation): what was shown for them is forgotten. */
+function seenReady(list) {
+  const shown = shownAfterSave();
+  const ready = list.filter((r) => r.ready && r.widgetId in shown);
+  for (const r of ready) delete shown[r.widgetId];
+  if (ready.length) keepShown(shown);
+}
+
 /** One widget's readiness, with the days to a model's end date counted in the viewer's time zone. */
-const readinessOf = (widgetId) => api("GET", `/widgets/${widgetId}/readiness?tz=${encodeURIComponent(viewerZone())}`);
+async function readinessOf(widgetId) {
+  const r = await api("GET", `/widgets/${widgetId}/readiness?tz=${encodeURIComponent(viewerZone())}`);
+  seenReady([r]);
+  return r;
+}
 
 /** One model near or past its end date. */
 const modelLine = (m) =>
@@ -95,7 +126,7 @@ function describe(item) {
     case "handoff:webhook": return tx("Requests are sent to your helpdesk by webhook.");
     case "model_expiry:expiring":
     case "model_expiry:expired":
-      return `${(p.models ?? []).map(modelLine).join(" ")} ${tx("Connect the next model before that date, then run the quality tests.")}`;
+      return sentences(...(p.models ?? []).map(modelLine), tx("Connect the next model before that date, then run the quality tests."));
     case "model_expiry:ok": return tx("No connected model is near its end date.");
     case "output_marking:none": return tx("Some models that may write the answers do not mark them as AI-generated: {0}. The AI Act (art. 50(2)) asks for a machine-readable mark on generated answers: use models, or a model server, that mark them.", markingList(p.models));
     case "output_marking:not_stated": return tx("It is not stated how these models mark their answers as AI-generated: {0}. State it with Edit under AI models; for the server's configuration, whoever runs the server states it there.", markingList(p.models));
@@ -141,23 +172,32 @@ function confirmDialog(widgetId, item) {
     // An outdated confirmation's note, to confirm again with or change.
     const note = h("textarea", { rows: 2, maxlength: 500, dir: "auto", value: item.confirmation?.note ?? "" });
     const msg = h("div", { "aria-live": "polite" });
+    // What the person reads: the confirmation covers this (its fingerprint), not what is saved meanwhile.
+    let shown = item;
+    const text = h("p", { text: describe(item) });
     const form = h(
       "form",
       {
         onsubmit: (e) =>
           busySubmit(e, async () => {
             try {
-              await api("POST", `/widgets/${widgetId}/readiness/confirm`, { check: item.id, note: note.value.trim() || null });
+              await api("POST", `/widgets/${widgetId}/readiness/confirm`, { check: shown.id, note: note.value.trim() || null, fingerprint: shown.fingerprint });
               done = true;
               dlg.close();
             } catch (err) {
-              // Changed meanwhile (409 not_open): the list is shown again when this closes.
-              if (err?.status === 409) done = true;
-              msg.replaceChildren(errorNotice(err, form));
+              if (err?.status !== 409) return msg.replaceChildren(errorNotice(err, form));
+              // Changed meanwhile: the list is shown again when this closes.
+              done = true;
+              const now = err.details?.reason === "changed" ? await readinessOf(widgetId).then((r) => r.items.find((i) => i.id === shown.id), () => null) : null;
+              if (!now?.fingerprint) return msg.replaceChildren(errorNotice(err, form));
+              // Still open: shown as it is now, to read before confirming.
+              shown = now;
+              text.textContent = describe(now);
+              msg.replaceChildren(notice(tx("This item changed while you were reading it. It is shown again as it is now: read it, then confirm.")));
             }
           }),
       },
-      h("p", { text: describe(item) }),
+      text,
       field(tx("Note (optional)"), note, tx("Who decided, and on which document. Your name and today's date are recorded.")),
       msg,
       h("div", { class: "row end" }, h("button", { class: "btn primary", type: "submit", text: tx("Confirm") })),
@@ -175,7 +215,7 @@ export function readinessPanel(r, refresh) {
   const titles = TITLES();
   const pages = PAGES();
   const states = STATE();
-  const advice = r.open.advice ? h("span", { class: "rd-note", text: ` ${tx("Advice to consider: {0}.", r.open.advice)}` }) : null;
+  const advice = r.open.advice ? h("span", { class: "rd-note", text: gap() + tx("Advice to consider: {0}.", r.open.advice) }) : null;
   const summary = r.ready
     ? h("p", { class: "rd-summary ok" }, h("strong", { text: tx("Ready: nothing blocking is open.") }), advice)
     : h("p", { class: "rd-summary bad" }, h("strong", { text: plural(r.open.blocking, tx("Not ready: 1 blocking item is open."), tx("Not ready: {0} blocking items are open.", r.open.blocking)) }), advice);
@@ -203,7 +243,7 @@ export function readinessPanel(r, refresh) {
         item.manual ? h("span", { class: "muted small rd-who", text: `· ${tx("decided by a person")}` }) : null,
         h("p", { class: "small", dir: "auto", text: describe(item) }),
         c && item.state === "confirmed"
-          ? h("p", { class: "small muted", dir: "auto", text: `${tx("Confirmed by {0} on {1}.", c.by ?? "—", fmtDate(c.at))}${c.scope === "tenant" ? ` ${tx("Applies to every widget.")}` : ""}${c.note ? ` ${c.note}` : ""}` })
+          ? h("p", { class: "small muted", dir: "auto", text: sentences(tx("Confirmed by {0} on {1}.", c.by ?? "—", fmtDate(c.at)), c.scope === "tenant" ? tx("Applies to every widget.") : null, c.note) })
           : null,
         // What it confirmed has changed since: open again until confirmed again.
         c?.outdated && item.state === "todo"
@@ -233,9 +273,6 @@ export function readinessBox(widgetId) {
   return box;
 }
 
-/** The open blocking items last shown after a save, per widget, in this tab. */
-const SHOWN_KEY = "embed-assistant-admin-readiness-shown";
-
 /**
  * After a save: the readiness of these widgets (an assistant's, or one), in a dialog, when one of them has a
  * blocking item open. Shown once for the same open items, each by its check and reason: a save that leaves them
@@ -247,17 +284,12 @@ export async function showReadinessIfOpen({ widgetId, assistantId }) {
   const list = widgetId
     ? [await readinessOf(widgetId)]
     : (await api("GET", `/readiness?assistantId=${encodeURIComponent(assistantId)}&tz=${encodeURIComponent(viewerZone())}`)).items;
-  let shown = {};
-  try {
-    shown = JSON.parse(sessionStorage.getItem(SHOWN_KEY) || "{}");
-  } catch {}
+  const shown = shownAfterSave();
   const blocking = (r) => r.items.filter((i) => i.state === "todo" && i.severity === "blocking").map((i) => `${i.id}:${i.reason ?? ""}`).sort().join(" ");
   const open = list.filter((r) => !r.ready && shown[r.widgetId] !== blocking(r));
   for (const r of list) if (r.ready) delete shown[r.widgetId];
   for (const r of open) shown[r.widgetId] = blocking(r);
-  try {
-    sessionStorage.setItem(SHOWN_KEY, JSON.stringify(shown));
-  } catch {}
+  keepShown(shown);
   if (!open.length) return;
   const body = h("div", {}, h("p", { class: "muted", text: tx("Saved. Before visitors use the chat, complete these items. You can come back to this list from Widgets → Embed.") }));
   for (const r of open) {

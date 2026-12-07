@@ -122,11 +122,13 @@ async function contexts(d: ReadinessDeps, tenantId: string, filter: { widgetId?:
       const own = m.connected ? conns.get(m.id) : undefined;
       return { id: m.id, name: own?.conn.name ?? m.model, connected: m.connected, marking: own ? own.marking : m.outputMarking, key: m.key };
     });
+    const configured = models.asConfigured();
     const ctx = contextOf(w, a, {
       retention,
       sources: sources.filter((x) => a.source_ids.includes(x.id)).map((x) => ({ id: x.id, name: x.name, status: x.status, lastIngestedAt: x.last_ingested_at })),
       languageModel: models.hasLanguageModel(a.model_alias),
       writers,
+      writerKeys: [...new Set(configured.writers(a.model_alias).map((m) => m.key))].sort(),
       firstModel: named(models.firstModel(a.model_alias)),
       connections: writers.flatMap((m) => (m.connected && conns.has(m.id) ? [conns.get(m.id)!.conn] : [])),
       suites: suites.get(a.id) ?? [],
@@ -134,7 +136,7 @@ async function contexts(d: ReadinessDeps, tenantId: string, filter: { widgetId?:
       handoffWebhooks: hooks[0]?.n ?? 0,
       evalPassPercent: d.evalPassPercent,
       dataFlows: {
-        models: receivingModels(models, a.model_alias),
+        models: receivingModels(configured, a.model_alias),
         actions: tools(actions, a.action_ids),
         mcpServers: tools(mcpServers, a.mcp_server_ids),
         webhooks: dataHooks,
@@ -150,6 +152,7 @@ async function contexts(d: ReadinessDeps, tenantId: string, filter: { widgetId?:
  * modelKey of every model that may receive the visitors' text of an assistant on `alias`, sorted
  * (ReadinessDataFlows.models): those that answer, those of its helper calls (runs/assist.ts), those that may
  * analyse its visitors' questions (insights/topics.ts analysisPlan, within its data limit) and its search models.
+ * Pass `models.asConfigured()`: a model paused or refused for now still receives the text once it is back.
  */
 export function receivingModels(models: ModelRegistry, alias: string): string[] {
   const aliases = new Set([alias, auxAlias(models, alias), ...ANALYSIS_ALIASES.filter((x) => models.atLeastAsPrivate(x, alias))]);
@@ -195,6 +198,7 @@ function contextOf(
     sources: ReadinessContext["sources"];
     languageModel: boolean;
     writers: ReadinessContext["writers"];
+    writerKeys: string[];
     firstModel: ReadinessContext["firstModel"];
     connections: ReadinessContext["connections"];
     suites: ReadinessSuite[];
@@ -212,7 +216,7 @@ function contextOf(
       allowedOrigins: w.allowed_origins,
       privacyUrl: w.theme.privacyUrl ?? null,
       privacyAck: { enabled: w.theme.privacyAck?.enabled ?? false, texts: w.theme.privacyAck?.texts ?? {}, reaskDays: w.theme.privacyAck?.reaskDays ?? null },
-      features: { history: w.features.history, storage: w.features.storage ?? "local", voice: w.features.voice ?? false, attachments: w.features.attachments ?? false },
+      features: { history: w.features.history, storage: w.features.storage ?? "local", voice: w.features.voice ?? false, attachments: w.features.attachments ?? false, feedback: w.features.feedback },
       access: w.access,
     },
     assistant: {
@@ -235,6 +239,7 @@ function contextOf(
     sources: x.sources,
     languageModel: x.languageModel,
     writers: x.writers,
+    writerKeys: x.writerKeys,
     firstModel: x.firstModel,
     connections: x.connections,
     answerMaxTokens: ANSWER_MAX_OUTPUT_TOKENS,

@@ -36,7 +36,7 @@ function ready(over: Partial<ReadinessContext> = {}): ReadinessContext {
       allowedOrigins: [ORIGIN],
       privacyUrl: "https://www.comune.example/privacy",
       privacyAck: { enabled: true, texts: { it: "Ho letto l'[informativa privacy] del Comune" }, reaskDays: null },
-      features: { history: true, storage: "local", voice: false, attachments: false },
+      features: { history: true, storage: "local", voice: false, attachments: false, feedback: true },
       access: "everyone",
     },
     assistant: { id: "ast_1", modelAlias: "standard", disclaimer: null, sourceIds: [], groundedOnly: false, handoff: { enabled: false, url: null }, moderation: true, promptInjection: true, redactPii: true, memory: false, clientTools: false },
@@ -47,6 +47,7 @@ function ready(over: Partial<ReadinessContext> = {}): ReadinessContext {
     sources: [],
     languageModel: true,
     writers: [{ id: "mdl_1", name: "Main", connected: true, marking: "upstream", key: "k-main" }],
+    writerKeys: ["k-main"],
     firstModel: { key: "k-main", name: "Main" },
     connections: [],
     answerMaxTokens: 4096,
@@ -172,6 +173,8 @@ describe("confirmations hold for what they covered", () => {
     // Each field of the list, with the changes that must open the item again (written here, not read from the list).
     const changes: Record<string, ReadinessContext[]> = {
       assistant: [withAssistant({ id: "ast_2" })],
+      allowedOrigins: [withWidget({ allowedOrigins: [ORIGIN, "https://www.altro-ente.example"] }), withWidget({ allowedOrigins: ["https://www.altro-ente.example"] })],
+      feedback: [withWidget({ features: { ...w.features, feedback: false } })],
       models: [withFlows({ models: [...f.models, "k-fallback"] }), withFlows({ models: ["k-other", "k-search"] }), withFlows({ models: ["k-main"] })],
       masking: [withAssistant({ redactPii: false })],
       retention: [ready({ retentionDays: 365 }), ready({ retentionDays: null })],
@@ -218,16 +221,18 @@ describe("confirmations hold for what they covered", () => {
       expect(itemIn(withAck({ texts: { en: "I have read the [privacy notice]", it: "Ho letto l'[informativa privacy]" } }), "privacy_review", confirmedOn(two, "privacy_review")).state).toBe("confirmed");
     });
 
-    it("holds for everything else: texts, tone, sources, safeguards, sites, the quality tests", () => {
+    it("holds for everything else: texts, tone, sources, safeguards, the quality tests", () => {
       for (const x of [
         withAssistant({ disclaimer: "Risposte generate dall'intelligenza artificiale." }),
         withAssistant({ sourceIds: ["src_9"], groundedOnly: true, moderation: false, promptInjection: false }),
-        withWidget({ allowedOrigins: ["https://other.example"] }),
         ready({ template: null, tags: new Set(), suites: [], writers: [], handoffWebhooks: 3, evalPassPercent: 50 }),
-        // The same models, flows and tools in another order.
+        // The same models in another order.
         withFlows({ models: [...f.models].reverse() }),
       ])
         expect(itemIn(x, "privacy_review", c).state).toBe("confirmed");
+      // The same sites in another order.
+      const two = withWidget({ allowedOrigins: [ORIGIN, "https://www.altro-ente.example"] });
+      expect(itemIn(withWidget({ allowedOrigins: ["https://www.altro-ente.example", ORIGIN] }), "privacy_review", confirmedOn(two, "privacy_review")).state).toBe("confirmed");
     });
   });
 
@@ -236,7 +241,9 @@ describe("confirmations hold for what they covered", () => {
     const c = confirmedOn(ctx, "minors_safeguards");
     expect(itemIn(ctx, "minors_safeguards", c).state).toBe("confirmed");
     expect(itemIn(withAssistant({ promptInjection: false }), "minors_safeguards", c).state).toBe("todo");
-    expect(itemIn(ready({ writers: [...ctx.writers, { id: "mdl_2", name: "Riserva", connected: true, marking: "upstream", key: "k-2" }] }), "minors_safeguards", c).state).toBe("todo");
+    expect(itemIn(ready({ writerKeys: ["k-2", "k-main"] }), "minors_safeguards", c).state).toBe("todo");
+    // A model the address guard refuses, or that failed, for now: still the models configured, still confirmed.
+    expect(itemIn(ready({ writers: [] }), "minors_safeguards", c).state).toBe("confirmed");
   });
 
   it("a confirmation from before fingerprints counts once more only after a person confirms again", () => {
@@ -326,7 +333,10 @@ describe.skipIf(!DB)("readiness review: API (postgres)", () => {
       await sql`INSERT INTO eval_results (run_id, case_id, question, answer, outcome, passed, score) VALUES (${runId}, ${(cases.items ?? cases)[0].id}, 'q', 'a', 'answer', true, 1)`;
       return suite;
     };
-    return { id, key: k.key, admin, readiness, widget, connection, passedRun };
+    /** Confirms the item as the panel does: with the fingerprint of what it shows. */
+    const confirm = async (widgetId: string, check: string, note: string | null = null) =>
+      admin("POST", `/widgets/${widgetId}/readiness/confirm`, { check, note, fingerprint: (await readiness(widgetId, check)).fingerprint });
+    return { id, key: k.key, admin, readiness, widget, connection, passedRun, confirm };
   };
 
   beforeAll(async () => {
@@ -355,12 +365,12 @@ describe.skipIf(!DB)("readiness review: API (postgres)", () => {
     const t = await tenant("Notice");
     const { a, w } = await t.widget({ name: "Notice", disclaimer: "Servizio a cura del Comune." });
     expect((await t.readiness(w.id, "ai_disclosure")).reason).toBe("custom_text");
-    expect(await t.admin("POST", `/widgets/${w.id}/readiness/confirm`, { check: "ai_disclosure", note: "testo v1" })).toMatchObject({ note: "testo v1", outdated: false });
+    expect(await t.confirm(w.id, "ai_disclosure", "testo v1")).toMatchObject({ note: "testo v1", outdated: false });
     expect(await t.readiness(w.id, "ai_disclosure")).toMatchObject({ state: "confirmed", confirmation: { note: "testo v1", outdated: false } });
     // Another text nobody read.
     await t.admin("PATCH", `/assistants/${a.id}`, { disclaimer: "Per assistenza scrivere all'URP." });
     expect(await t.readiness(w.id, "ai_disclosure")).toMatchObject({ state: "todo", confirmable: true, params: { text: "Per assistenza scrivere all'URP." }, confirmation: { note: "testo v1", outdated: true } });
-    await t.admin("POST", `/widgets/${w.id}/readiness/confirm`, { check: "ai_disclosure", note: "testo v2" });
+    await t.confirm(w.id, "ai_disclosure", "testo v2");
     expect(await t.readiness(w.id, "ai_disclosure")).toMatchObject({ state: "confirmed", confirmation: { note: "testo v2", outdated: false } });
     // A text that says it: done by itself, nothing to confirm.
     await t.admin("PATCH", `/assistants/${a.id}`, { disclaimer: "Risposte generate dall'intelligenza artificiale." });
@@ -373,21 +383,21 @@ describe.skipIf(!DB)("readiness review: API (postgres)", () => {
     await t.connection("Primo", "m-primo");
     expect((await t.readiness(w.id, "model")).state).toBe("ok");
     // The reviewer's case: accepted on an item that is ok, it would have closed "quotes only" later.
-    const r = await call(t.key, "POST", `/widgets/${w.id}/readiness/confirm`, { check: "model", note: "test" });
+    const r = await call(t.key, "POST", `/widgets/${w.id}/readiness/confirm`, { check: "model", note: "test", fingerprint: "x" });
     expect([r.status, r.body.error.details]).toEqual([409, { reason: "not_open", state: "ok" }]);
     expect((await sql`SELECT 1 FROM readiness_confirmations WHERE widget_id = ${w.id}`).length).toBe(0);
     await sql`UPDATE model_connections SET enabled = false WHERE tenant_id = ${t.id}`;
     await s.connections.refresh();
     expect(await t.readiness(w.id, "model")).toMatchObject({ state: "todo", reason: "quotes_only", confirmation: null });
     // Confirmed once: a second confirmation is refused too.
-    await t.admin("POST", `/widgets/${w.id}/readiness/confirm`, { check: "model", note: "solo citazioni" });
-    expect((await call(t.key, "POST", `/widgets/${w.id}/readiness/confirm`, { check: "model" })).body.error.details).toEqual({ reason: "not_open", state: "confirmed" });
+    await t.confirm(w.id, "model", "solo citazioni");
+    expect((await call(t.key, "POST", `/widgets/${w.id}/readiness/confirm`, { check: "model", fingerprint: "x" })).body.error.details).toEqual({ reason: "not_open", state: "confirmed" });
     // A check that is not on this widget's list (minors: no tag).
-    expect((await call(t.key, "POST", `/widgets/${w.id}/readiness/confirm`, { check: "minors_safeguards" })).body.error.details).toEqual({ reason: "not_open", state: "not_applicable" });
+    expect((await call(t.key, "POST", `/widgets/${w.id}/readiness/confirm`, { check: "minors_safeguards", fingerprint: "x" })).body.error.details).toEqual({ reason: "not_open", state: "not_applicable" });
     // Another alias: the confirmation is outdated and can be given again.
     await t.admin("PATCH", `/assistants/${a.id}`, { modelAlias: "fast" });
     expect(await t.readiness(w.id, "model")).toMatchObject({ state: "todo", confirmation: { note: "solo citazioni", outdated: true } });
-    await t.admin("POST", `/widgets/${w.id}/readiness/confirm`, { check: "model", note: "anche fast" });
+    await t.confirm(w.id, "model", "anche fast");
     expect((await t.readiness(w.id, "model")).state).toBe("confirmed");
   });
 
@@ -395,7 +405,7 @@ describe.skipIf(!DB)("readiness review: API (postgres)", () => {
     const t = await tenant("Privacy");
     const { a, w } = await t.widget({ name: "Privacy" });
     const item = () => t.readiness(w.id, "privacy_review");
-    await t.admin("POST", `/widgets/${w.id}/readiness/confirm`, { check: "privacy_review", note: "Parere DPO" });
+    await t.confirm(w.id, "privacy_review", "Parere DPO");
     expect((await item()).state).toBe("confirmed");
     // Saves that change nothing of how visitors' data is processed (each still makes a new assistant version).
     await t.admin("PATCH", `/assistants/${a.id}`, {});
@@ -409,7 +419,7 @@ describe.skipIf(!DB)("readiness review: API (postgres)", () => {
     const reopens = async (what: string, change: () => Promise<unknown>) => {
       await change();
       expect(await item(), what).toMatchObject({ state: "todo", confirmation: { outdated: true } });
-      await t.admin("POST", `/widgets/${w.id}/readiness/confirm`, { check: "privacy_review", note: what });
+      await t.confirm(w.id, "privacy_review", what);
       expect((await item()).state, what).toBe("confirmed");
     };
     await reopens("memoria", () => t.admin("PATCH", `/assistants/${a.id}`, { memory: true }));
@@ -436,14 +446,14 @@ describe.skipIf(!DB)("readiness review: API (postgres)", () => {
   it("opens a confirmation from before fingerprints once; the safeguards item is accepted with a note", async () => {
     const t = await tenant("Legacy");
     const { a, w } = await t.widget({ name: "Legacy", templateId: "public-services", guardrails: { moderation: false, promptInjection: true }, redactPii: true });
-    await t.admin("POST", `/widgets/${w.id}/readiness/confirm`, { check: "privacy_review", note: "Parere DPO" });
+    await t.confirm(w.id, "privacy_review", "Parere DPO");
     await sql`UPDATE readiness_confirmations SET fingerprint = NULL WHERE widget_id = ${w.id}`;
     expect(await t.readiness(w.id, "privacy_review")).toMatchObject({ state: "todo", confirmation: { note: "Parere DPO", outdated: true } });
-    await t.admin("POST", `/widgets/${w.id}/readiness/confirm`, { check: "privacy_review", note: "Parere DPO" });
+    await t.confirm(w.id, "privacy_review", "Parere DPO");
     expect((await t.readiness(w.id, "privacy_review")).state).toBe("confirmed");
 
     expect(await t.readiness(w.id, "safeguards")).toMatchObject({ state: "todo", reason: "off", confirmable: true });
-    await t.admin("POST", `/widgets/${w.id}/readiness/confirm`, { check: "safeguards", note: "moderazione del fornitore" });
+    await t.confirm(w.id, "safeguards", "moderazione del fornitore");
     expect(await t.readiness(w.id, "safeguards")).toMatchObject({ state: "confirmed", confirmation: { note: "moderazione del fornitore" } });
     // Another safeguard turned off: not what was accepted.
     await t.admin("PATCH", `/assistants/${a.id}`, { redactPii: false });
@@ -535,11 +545,12 @@ describe.skipIf(!DB)("readiness review: API (postgres)", () => {
     };
     const a = await admin("POST", "/assistants", { name: "Isolated" }, 201);
     const w = (await admin("POST", "/widgets", { assistantId: a.id, name: "Isolated" }, 201)).widget;
-    await admin("POST", `/widgets/${w.id}/readiness/confirm`, { check: "privacy_review", note: "A's DPO" });
+    const shown = (await admin("GET", `/widgets/${w.id}/readiness`)).items.find((i: ReadinessItem) => i.id === "privacy_review");
+    await admin("POST", `/widgets/${w.id}/readiness/confirm`, { check: "privacy_review", note: "A's DPO", fingerprint: shown.fingerprint });
     expect((await call(otherKey, "GET", `/widgets/${w.id}/readiness`)).status).toBe(404);
     expect((await call(otherKey, "GET", `/readiness?assistantId=${a.id}`)).body.items).toEqual([]);
     expect((await call(otherKey, "GET", "/readiness")).body.items).toEqual([]);
-    expect((await call(otherKey, "POST", `/widgets/${w.id}/readiness/confirm`, { check: "privacy_review" })).status).toBe(404);
+    expect((await call(otherKey, "POST", `/widgets/${w.id}/readiness/confirm`, { check: "privacy_review", fingerprint: "x" })).status).toBe(404);
     expect((await call(otherKey, "POST", `/widgets/${w.id}/readiness/withdraw`, { check: "privacy_review" })).status).toBe(404);
     const rows = await sql`SELECT tenant_id, confirmed_by FROM readiness_confirmations WHERE widget_id = ${w.id}`;
     expect(rows.map((r) => `${r.tenant_id}:${r.confirmed_by}`)).toEqual([`${tenantId}:admin`]);
@@ -549,6 +560,8 @@ describe.skipIf(!DB)("readiness review: API (postgres)", () => {
     const a = (await call(tokens.admin!, "POST", "/assistants", { name: "Roles" })).body;
     const w = (await call(tokens.admin!, "POST", "/widgets", { assistantId: a.id, name: "Roles" })).body.widget;
     const table: Record<string, string> = {};
+    // The item as the panel shows it (the same after each withdraw).
+    const fingerprint = (await call(tokens.admin!, "GET", `/widgets/${w.id}/readiness`)).body.items.find((i: ReadinessItem) => i.id === "privacy_review").fingerprint;
     for (const role of Object.keys(tokens) as Role[]) {
       const t = tokens[role]!;
       const res = [
@@ -558,7 +571,7 @@ describe.skipIf(!DB)("readiness review: API (postgres)", () => {
         (await call(t, "GET", "/model-connections/output-markings")).status,
         (await call(t, "GET", "/evals")).status,
         (await call(t, "GET", "/assistants")).status,
-        (await call(t, "POST", `/widgets/${w.id}/readiness/confirm`, { check: "privacy_review" })).status,
+        (await call(t, "POST", `/widgets/${w.id}/readiness/confirm`, { check: "privacy_review", fingerprint })).status,
         (await call(t, "POST", `/widgets/${w.id}/readiness/withdraw`, { check: "privacy_review" })).status,
       ];
       table[role] = res.join(",");

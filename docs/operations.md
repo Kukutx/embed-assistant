@@ -458,9 +458,9 @@ services and education).
 | `handoff` | blocking | handoff is on and nobody receives the requests: no contact page, nobody who answers in the Inbox, no webhook for `handoff.requested` (`nobody`) | Assistants → Human handoff, Team, Webhooks |
 | `model_expiry` | advice; blocking once a date has passed | a model connection that may answer the assistant is near its *Available until* date (`expiring`) or past it (`expired`) | AI models |
 | `output_marking` | advice | a model that may write the assistant's answers (failovers included) marks nothing (`none`), or nobody stated how (`not_stated`); `params.models` lists them, `connected: false` for the server's own. Only while a language model answers and answers may be longer than 200 tokens (the threshold of the AI Act's Code of Practice; they may be up to 4096) | AI models → How answers are marked; the server's own: `outputMarking` in `models.json` or `*_OUTPUT_MARKING` |
-| `quality_tests` | advice | no quality test with questions (`no_suite`), never run (`never_run`), running (`running`), last run not finished (`run_failed`), fewer than `READINESS_EVAL_PASS_PERCENT` of the questions passed (`below`), the assistant had another model alias at the last run (`alias_changed`), the last run did not record which model answered first (`model_not_recorded`: runs before 1.0.43), or another model answers first now (`model_changed`: another connection or order, the first one turned off or removed, or calling another provider, address or model; failovers after it do not count) | Quality tests |
+| `quality_tests` | advice | no quality test with questions (`no_suite`), never run (`never_run`), running (`running`), last run not finished (`run_failed`), fewer than `READINESS_EVAL_PASS_PERCENT` of the questions passed (`below`), the assistant had another model alias at the last run (`alias_changed`), the last run did not record which model answered (`model_not_recorded`: runs before 1.0.43), or the model that answers first now is not the one that answered most questions of the last run (`model_changed`: another connection or order, the first one turned off or removed, or calling another provider, address or model; failovers after it do not count) | Quality tests |
 | `privacy_review` | blocking, manual | until a person confirms that the data-protection officer has reviewed the privacy notice and the processing of this chat; open again when a setting that changes how visitors' personal data is processed changes (listed below) | Confirm in the readiness list |
-| `minors_safeguards` (tag `minors`) | advice, manual | until a person confirms that the safeguards are on and that the AI model's terms allow these users; open again when the safeguards or the models that may write the answers change | Confirm in the readiness list |
+| `minors_safeguards` (tag `minors`) | advice, manual | until a person confirms that the safeguards are on and that the AI model's terms allow these users; open again when the safeguards or the models that may write the answers (as configured) change | Confirm in the readiness list |
 
 Manual items are never decided by the server. A person with `config:write` confirms them, and the open items
 that can be confirmed, with an optional note (who decided, on which document); the confirmation records who
@@ -471,18 +471,24 @@ A confirmation holds for what the item judged when it was given (its `covers` in
 fingerprint): the notice's text, the assistant and alias for quotes only, the safeguard settings and the
 template's, and for the manual items what the table says. When that changes, the item is open again and shows
 the earlier confirmation as outdated (`confirmation.outdated: true`), to be confirmed again. Only an open item
-can be confirmed: otherwise the API answers `409` with `reason: "not_open"`. Confirmations given before 1.0.43
-have no fingerprint and are open again once.
+can be confirmed: otherwise the API answers `409` with `reason: "not_open"`. A confirmation covers what the person
+read: each open item that can be confirmed carries its `fingerprint`, sent back with the confirmation; when the
+item changed meanwhile (another tab or admin saved another text), nothing is recorded, the API answers `409` with
+`reason: "changed"` and the console shows the item again as it is now. Confirmations given before 1.0.43 have no
+fingerprint and are open again once.
 
 The data-protection officer's review (`privacy_review`) covers the settings that change how visitors' personal
 data is processed (`PRIVACY_REVIEW_COVERS` in `checks.ts`). A change to any of these opens it again:
 
 - the assistant the widget uses;
+- the websites the widget may run on (`allowedOrigins`): another site is another place visitors' data comes
+  from; their order does not count;
 - the models that may receive visitors' text, by provider, address and model (the sub-processors): those that
   answer, failovers included; those of the helper calls (search query rewrite, safety checks, follow-up
   questions, handoff summaries: the `fast` alias when it keeps the data as close as the assistant's); those
   that may analyse the questions for insights (`fast`, `standard`, within the assistant's data limit); the
-  embeddings and reranking models. A new API key does not count; another connection, order, address or model does;
+  embeddings and reranking models, as configured: a model paused after failures or refused by the address
+  guard for now still counts. A new API key does not count; another connection, order, address or model does;
 - masking of personal data;
 - how long conversations are kept;
 - memory of a visitor across conversations;
@@ -493,13 +499,15 @@ data is processed (`PRIVACY_REVIEW_COVERS` in `checks.ts`). A change to any of t
   on or off and, while on, its texts per language (the built-in ones too) and the days after which it is asked
   again;
 - conversation history in the visitor's browser, and where it is kept;
+- feedback comments on or off (`features.feedback`): visitors' free text kept with the message;
 - the weekly insights digest;
 - the actions and MCP servers the assistant can call (enabled ones, with their addresses), and functions of the site;
 - attachments, voice input (the browser's speech service), and signed-in visitors only.
 
 Anything else keeps the confirmation: a save that changes nothing, the greeting, the tone, the instructions
-and other texts, the sources, the safeguards (their own item), the look, the allowed websites. A setting added later
-that changes the processing is added to `PRIVACY_REVIEW_COVERS`, its test and this list.
+and other texts, the sources, the safeguards (their own item), the look. The websites and feedback comments are
+in the list as a safe default, until the customer's data-protection officer decides they need no new review. A
+setting added later that changes the processing is added to `PRIVACY_REVIEW_COVERS`, its test and this list.
 
 A new check is one entry in `apps/server/src/readiness/checks.ts` (id, severity, optional tags, fix page,
 rule or manual), its words in `static/admin/lib/readiness.js` and a row here.

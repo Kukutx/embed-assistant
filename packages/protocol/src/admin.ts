@@ -2506,6 +2506,11 @@ export const ReadinessItem = z.object({
   fix: z.object({ page: z.string(), id: z.string().nullable() }),
   /** The confirmation that holds (state `confirmed`), or one that no longer does (`outdated: true`, state `todo`); null otherwise. */
   confirmation: ReadinessConfirmation.nullable(),
+  /**
+   * What a confirmation given now would cover, for an item a person can confirm now (open, manual or
+   * confirmable); null otherwise. Send it back with the confirmation: it then covers what was shown.
+   */
+  fingerprint: z.string().nullable(),
 });
 export type ReadinessItem = z.infer<typeof ReadinessItem>;
 
@@ -2532,6 +2537,8 @@ export const WidgetReadinessQuery = z.object({ tz: ViewerTimeZone });
 const ReadinessCheckId = z.string().regex(/^[a-z][a-z0-9_]{0,63}$/, "a readiness check id such as privacy_review");
 export const ReadinessConfirmInput = z.object({
   check: ReadinessCheckId,
+  /** The item's `fingerprint` as it was shown: when the item changed since, 409 `changed` and nothing is recorded. */
+  fingerprint: z.string().min(1).max(128),
   /** For example who decided and on which document ("DPO, opinion of 2027-01-10"). */
   note: z.string().trim().max(500).nullable().default(null),
 });

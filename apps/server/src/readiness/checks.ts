@@ -68,7 +68,8 @@ export interface ReadinessDataFlows {
    * modelKey of every model that may receive visitors' text, sorted: those that may answer (failovers included),
    * those of the helper calls (query rewrite, safety checks, follow-ups: runs/assist.ts auxAlias), those that may
    * analyse the questions for insights (insights/topics.ts) and the search models (embeddings, reranker).
-   * Provider, address and model: the sub-processors (readiness.ts receivingModels).
+   * Provider, address and model: the sub-processors (readiness.ts receivingModels), as configured: a model the
+   * address guard refuses, or that failed, for now stays in.
    */
   models: string[];
   /** Actions and MCP servers the assistant can call, with the address each calls. */
@@ -92,7 +93,7 @@ export interface ReadinessContext {
     /** The acknowledgement of the privacy notice before the first question (theme.privacyAck; off when absent). */
     privacyAck: { enabled: boolean; texts: Record<string, string>; reaskDays: number | null };
     /** What the chat keeps and sends from the visitor's browser: conversation history and where, voice, attachments. */
-    features: { history: boolean; storage: string; voice: boolean; attachments: boolean };
+    features: { history: boolean; storage: string; voice: boolean; attachments: boolean; feedback: boolean };
     /** `everyone`, or `signed-in` (the site sends who the visitor is). */
     access: string;
   };
@@ -125,6 +126,11 @@ export interface ReadinessContext {
   languageModel: boolean;
   /** The language models that may write its answers, first one first (empty with quotes only). */
   writers: ReadinessWriter[];
+  /**
+   * modelKey of the language models configured to write its answers, sorted: as writers, but also those the
+   * address guard refuses or that failed for now, so that a confirmation does not open again with them.
+   */
+  writerKeys: string[];
   /** The model that answers its alias first now (quotes only included); null when nothing answers. */
   firstModel: ReadinessFirstModel | null;
   /** The console connections among them. */
@@ -201,6 +207,8 @@ const safeguardSettings = (ctx: ReadinessContext) => ({
 export const PRIVACY_REVIEW_COVERS: Readonly<Record<string, (ctx: ReadinessContext) => unknown>> = {
   /** The assistant whose processing was reviewed. */
   assistant: (ctx) => ctx.assistant.id,
+  /** The sites the chat runs on (another site is another context for the data). */
+  allowedOrigins: (ctx) => [...ctx.widget.allowedOrigins].sort(),
   /** Sub-processors: the models (provider, address, model) that may receive visitors' text. */
   models: (ctx) => [...ctx.dataFlows.models].sort(),
   /** Masking of personal data before it reaches a model. */
@@ -228,6 +236,8 @@ export const PRIVACY_REVIEW_COVERS: Readonly<Record<string, (ctx: ReadinessConte
   },
   /** Conversation history in the visitor's browser, and where it is kept. */
   history: (ctx) => ({ history: ctx.widget.features.history, storage: ctx.widget.features.storage }),
+  /** Feedback on answers: with it on, visitors may write a comment, kept with the message. */
+  feedback: (ctx) => ctx.widget.features.feedback,
   /** The weekly analysis of the conversations. */
   weeklyDigest: (ctx) => ctx.dataFlows.weeklyDigest,
   /** Tools: actions and MCP servers (with their addresses), and functions of the site. */
@@ -420,7 +430,7 @@ export const CHECKS: CheckDef[] = [
     scope: "widget",
     page: "assistants",
     fixId: assistantId,
-    covers: (ctx) => ({ ...safeguardSettings(ctx), models: ctx.writers.map((w) => w.key) }),
+    covers: (ctx) => ({ ...safeguardSettings(ctx), models: ctx.writerKeys }),
   },
 ];
 
@@ -467,6 +477,7 @@ export function assess(def: CheckDef, ctx: ReadinessContext, confirmations: Conf
     params: r.params ?? {},
     fix: { page: def.page, id: r.fixId !== undefined ? r.fixId : (def.fixId?.(ctx) ?? null) },
     confirmation,
+    fingerprint: holds ? null : current,
   };
   return { item, fingerprint: current };
 }

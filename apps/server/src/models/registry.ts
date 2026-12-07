@@ -824,6 +824,15 @@ export class ModelRegistry {
     });
   }
 
+  /**
+   * This registry as configured, for what must not change with the state of the calls (the models a readiness
+   * confirmation covered): no model counts as refused by the address guard after a call, or as paused after
+   * failures. Shares all state with this registry.
+   */
+  asConfigured(): ModelRegistry {
+    return Object.create(this, { cannotCall: { value: (d: ChatModel | undefined) => d?.refusedAddress ?? null }, paused: { value: () => false } }) as ModelRegistry;
+  }
+
   /** A deployment by id (console connections included), for reports. */
   deployment(id: string): ChatModel | null {
     return this.deployments.get(id) ?? null;

@@ -21,7 +21,8 @@ export const AI_TERMS: Readonly<Record<string, readonly string[]>> = {
 
 /**
  * Short forms that count only as a word of their own written in capitals: "AI", never the Italian preposition
- * "ai"; nor in a text written all in capitals ("RIVOLGERSI AI SERVIZI"), where capitals say nothing.
+ * "ai"; nor among words in capitals, where capitals say nothing: a text written all in capitals ("RIVOLGERSI AI
+ * SERVIZI"), or a heading in capitals inside one that is not ("AVVISO AI CITTADINI: le risposte...").
  */
 export const AI_SHORT_FORMS: readonly string[] = ["AI", "IA", "KI"];
 
@@ -33,6 +34,12 @@ const phrase = (t: string) => (/\p{Script=Latin}/u.test(t) ? `${EDGE_BEFORE}${es
 const TERMS = new RegExp(Object.values(AI_TERMS).flat().map(phrase).join("|"), "iu");
 const SHORT = new RegExp(`${EDGE_BEFORE}(?:${AI_SHORT_FORMS.map(escape).join("|")})${EDGE_AFTER}`, "gu");
 
+/** A Latin word of two letters or more, all capitals. */
+const CAPS_WORD = /^\p{Lu}{2,}$/u;
+/** The words right before and after a position, with only spaces between (none across punctuation or lines). */
+const WORD_BEFORE = /([\p{Script=Latin}\p{N}]+)[^\S\n]+$/u;
+const WORD_AFTER = /^[^\S\n]+([\p{Script=Latin}\p{N}]+)/u;
+
 /** True when the text says it comes from AI or an AI assistant, by AI_TERMS or AI_SHORT_FORMS. */
 export function saysAi(text: string): boolean {
   // Full-width letters (ＡＩ) and other compatibility forms read as the plain ones.
@@ -41,5 +48,11 @@ export function saysAi(text: string): boolean {
   const rest = t.replace(SHORT, " ");
   if (rest === t) return false;
   // The rest of the text is in capitals too: the short form may be any word ("AI" for "ai").
-  return !(/\p{Script=Latin}/u.test(rest) && !/\p{Ll}/u.test(rest));
+  if (/\p{Script=Latin}/u.test(rest) && !/\p{Ll}/u.test(rest)) return false;
+  // Next to another word in capitals it is part of a heading in capitals, where it may be any word too.
+  return [...t.matchAll(SHORT)].some((m) => {
+    const before = WORD_BEFORE.exec(t.slice(0, m.index))?.[1];
+    const after = WORD_AFTER.exec(t.slice(m.index + m[0].length))?.[1];
+    return ![before, after].some((w) => w !== undefined && CAPS_WORD.test(w));
+  });
 }
