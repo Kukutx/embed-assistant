@@ -509,7 +509,7 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
         "a daily series and what needs a person.",
       auth: "admin", query: OverviewQuery, response: { status: 200, schema: Overview },
     },
-    async (c, { query }) => c.json(await overview(sql, tid(c), query.days, await checkedTimeZone(query.tz))));
+    async (c, { query }) => c.json(await overview(sql, tid(c), query.days, await checkedTimeZone(query.tz), s.cfg.MODEL_EXPIRY_WARNING_DAYS)));
 
   route(app, {
       method: "get", path: "/v1/admin/capacity", tag: A, summary: "Health and forecast",

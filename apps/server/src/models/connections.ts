@@ -25,6 +25,7 @@ import { maskSecrets } from "../lib/secrets.js";
 import { dataLocation } from "./location.js";
 import { isUnreadable, readSecret, SECRET_UNREADABLE } from "../lib/storedSecrets.js";
 import { PRIVATE_ALIAS } from "./registry.js";
+import { availabilityOf, dayOf } from "./expiry.js";
 
 export const SYNC_MS = 15_000;
 const ANTHROPIC_URL = "https://api.anthropic.com";
@@ -46,6 +47,10 @@ export interface ModelConnectionRow {
   trusted_private: boolean;
   input_price_per_mtok: number | null;
   output_price_per_mtok: number | null;
+  /** 037: last day of use, or null. */
+  available_until?: Date | string | null;
+  /** 037: how its output is marked as AI-generated, or null. */
+  output_marking?: string | null;
   created_at: Date;
   updated_at: Date;
 }
@@ -69,8 +74,11 @@ export function connectionLocation(t: { provider: string; baseUrl: string | null
   return dataLocation({ ...t, outside: !allowPrivate });
 }
 
-/** `key` reads the stored key, to say when it cannot be read. */
-export const toModelConnection = (r: ModelConnectionRow, allowPrivate: boolean, key: Buffer): ModelConnection => ({
+/**
+ * `key` reads the stored key, to say when it cannot be read; `warnDays`: MODEL_EXPIRY_WARNING_DAYS; `timeZone`: the viewer's,
+ * in which the days to `availableUntil` are counted.
+ */
+export const toModelConnection = (r: ModelConnectionRow, allowPrivate: boolean, key: Buffer, warnDays = 60, timeZone = "UTC"): ModelConnection => ({
   id: r.id,
   name: r.name,
   provider: r.provider,
@@ -87,6 +95,9 @@ export const toModelConnection = (r: ModelConnectionRow, allowPrivate: boolean, 
   location: connectionLocation({ provider: r.provider, baseUrl: r.base_url }, allowPrivate),
   inputPricePerMillion: r.input_price_per_mtok,
   outputPricePerMillion: r.output_price_per_mtok,
+  availableUntil: dayOf(r.available_until),
+  ...availabilityOf(dayOf(r.available_until), warnDays, new Date(), timeZone),
+  outputMarking: r.output_marking ?? null,
   createdAt: iso(r.created_at),
   updatedAt: iso(r.updated_at),
 });
@@ -105,11 +116,12 @@ export async function getConnection(sql: Sql, tenantId: string, id: string): Pro
 export async function createConnection(d: ConnectionDeps, tenantId: string, input: ModelConnectionInput): Promise<ModelConnectionRow> {
   const [row] = await d.sql<ModelConnectionRow[]>`
     INSERT INTO model_connections (id, tenant_id, name, provider, base_url, model, api_key_enc, api_key_hint, aliases, vision, context_tokens, enabled,
-      trusted_private, input_price_per_mtok, output_price_per_mtok)
+      trusted_private, input_price_per_mtok, output_price_per_mtok, available_until, output_marking)
     VALUES (${newId("mdl")}, ${tenantId}, ${input.name}, ${input.provider}, ${input.baseUrl}, ${input.model},
       ${input.apiKey ? encrypt(d.key, input.apiKey) : null}, ${input.apiKey ? hint(input.apiKey) : null},
       ${[...new Set(input.aliases)]}, ${input.vision}, ${input.contextTokens}, ${input.enabled},
-      ${input.trustedPrivate ?? false}, ${input.inputPricePerMillion ?? null}, ${input.outputPricePerMillion ?? null})
+      ${input.trustedPrivate ?? false}, ${input.inputPricePerMillion ?? null}, ${input.outputPricePerMillion ?? null},
+      ${input.availableUntil ?? null}, ${input.outputMarking ?? null})
     RETURNING *`;
   return row!;
 }
@@ -131,6 +143,8 @@ export async function updateConnection(d: ConnectionDeps, tenantId: string, id: 
   if (patch.trustedPrivate !== undefined) set.trusted_private = patch.trustedPrivate;
   if (patch.inputPricePerMillion !== undefined) set.input_price_per_mtok = patch.inputPricePerMillion;
   if (patch.outputPricePerMillion !== undefined) set.output_price_per_mtok = patch.outputPricePerMillion;
+  if (patch.availableUntil !== undefined) set.available_until = patch.availableUntil;
+  if (patch.outputMarking !== undefined) set.output_marking = patch.outputMarking;
   if (!Object.keys(set).length) return getConnection(d.sql, tenantId, id);
   const [row] = await d.sql<ModelConnectionRow[]>`
     UPDATE model_connections SET ${d.sql(set)}, updated_at = now()

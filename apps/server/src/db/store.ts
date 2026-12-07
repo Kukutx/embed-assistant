@@ -74,6 +74,8 @@ export interface AssistantRow {
   texts?: Record<string, AssistantTextVersion> | null;
   /** The language of the main texts (1.0.43); null = the widget's. */
   main_language?: string | null;
+  /** 037: the template it was created from, or null. */
+  template_id?: string | null;
   version: number;
   created_at: Date;
   updated_at: Date;
@@ -279,6 +281,7 @@ export const toAssistant = (r: AssistantRow): Assistant => ({
   style: styleOf(r),
   texts: assistantTextsOf(r),
   mainLanguage: mainLanguageOf(r),
+  templateId: r.template_id ?? null,
   version: r.version,
   createdAt: iso(r.created_at),
   updatedAt: iso(r.updated_at),
@@ -434,7 +437,8 @@ export interface ChangeMeta {
 
 /** The configurable part of an assistant (what the version history stores). */
 export function assistantConfig(r: AssistantRow): AssistantConfig {
-  const { id: _id, version: _v, createdAt: _c, updatedAt: _u, ...config } = toAssistant(r);
+  // The template link is not configuration: restoring a version keeps it.
+  const { id: _id, version: _v, createdAt: _c, updatedAt: _u, templateId: _t, ...config } = toAssistant(r);
   return config;
 }
 
@@ -460,13 +464,14 @@ export async function createAssistant(sql: Tx, tenantId: string, given: Assistan
     INSERT INTO assistants (id, tenant_id, name, instructions, model_alias, greeting, suggestions,
                             placeholder, disclaimer, source_ids, grounded_only, action_ids, mcp_server_ids, handoff,
                             follow_ups, query_rewrite, agentic_search, client_tools, redact_pii, guardrails, memory, playbook_ids, style,
-                            texts, main_language)
+                            texts, main_language, template_id)
     VALUES (${id}, ${tenantId}, ${input.name}, ${input.instructions}, ${input.modelAlias}, ${input.greeting},
             ${sql.json(input.suggestions)}, ${input.placeholder}, ${input.disclaimer},
             ${input.sourceIds}, ${input.groundedOnly}, ${input.actionIds}, ${input.mcpServerIds},
             ${sql.json(input.handoff as never)}, ${input.followUps}, ${input.queryRewrite}, ${input.agenticSearch},
             ${input.clientTools}, ${input.redactPii}, ${sql.json(input.guardrails as never)}, ${input.memory},
-            ${input.playbookIds}, ${sql.json(input.style as never)}, ${sql.json(withoutEmpty(input.texts ?? {}) as never)}, ${input.mainLanguage ?? null})
+            ${input.playbookIds}, ${sql.json(input.style as never)}, ${sql.json(withoutEmpty(input.texts ?? {}) as never)}, ${input.mainLanguage ?? null},
+            ${input.templateId ?? null})
     RETURNING *`;
   await recordVersion(sql, rows[0]!, meta);
   return rows[0]!;
@@ -516,6 +521,7 @@ export async function updateAssistant(
     // this release cannot read (a newer one's) is not lost.
     texts: patch.texts ? withoutEmpty(patch.texts) : (current.texts ?? {}),
     mainLanguage: patch.mainLanguage !== undefined ? patch.mainLanguage : mainLanguageOf(current),
+    templateId: patch.templateId !== undefined ? patch.templateId : (current.template_id ?? null),
   };
   const rows = await sql<AssistantRow[]>`
     UPDATE assistants SET
@@ -527,7 +533,7 @@ export async function updateAssistant(
       follow_ups = ${next.followUps}, query_rewrite = ${next.queryRewrite}, agentic_search = ${next.agenticSearch},
       client_tools = ${next.clientTools}, redact_pii = ${next.redactPii}, guardrails = ${sql.json(next.guardrails as never)}, memory = ${next.memory},
       playbook_ids = ${next.playbookIds}, style = ${sql.json(next.style as never)},
-      texts = ${sql.json(next.texts as never)}, main_language = ${next.mainLanguage},
+      texts = ${sql.json(next.texts as never)}, main_language = ${next.mainLanguage}, template_id = ${next.templateId},
       version = version + 1, updated_at = now()
     WHERE tenant_id = ${tenantId} AND id = ${id}
     RETURNING *`;
@@ -555,8 +561,21 @@ export async function detachFromAssistants(sql: Tx, tenantId: string, field: Ass
 }
 
 export async function deleteAssistant(sql: Tx, tenantId: string, id: string): Promise<boolean> {
-  const rows = await sql`DELETE FROM assistants WHERE tenant_id = ${tenantId} AND id = ${id} RETURNING id`;
-  return rows.length > 0;
+  // Its widgets go with it (foreign key): their readiness confirmations too, in the same transaction.
+  return inTransaction(sql, async (tx) => {
+    const rows = await tx`DELETE FROM assistants WHERE tenant_id = ${tenantId} AND id = ${id} RETURNING id`;
+    if (rows.length) await dropOrphanConfirmations(tx, tenantId);
+    return rows.length > 0;
+  });
+}
+
+/**
+ * Readiness confirmations of widgets no longer there, after a delete in the same transaction: deleted after the
+ * widgets, so that one confirmed meanwhile (confirmItem waits for the widget's row) goes too.
+ */
+async function dropOrphanConfirmations(tx: Tx, tenantId: string): Promise<void> {
+  await tx`DELETE FROM readiness_confirmations c WHERE c.tenant_id = ${tenantId} AND c.widget_id <> ''
+    AND NOT EXISTS (SELECT 1 FROM widgets w WHERE w.tenant_id = c.tenant_id AND w.id = c.widget_id)`;
 }
 
 // ---------------------------------------------------------------------------
@@ -632,8 +651,12 @@ export async function setWidgetSecret(sql: Tx, tenantId: string, id: string, enc
 }
 
 export async function deleteWidget(sql: Tx, tenantId: string, id: string): Promise<boolean> {
-  const rows = await sql`DELETE FROM widgets WHERE tenant_id = ${tenantId} AND id = ${id} RETURNING id`;
-  return rows.length > 0;
+  // With its readiness confirmations, in the same transaction.
+  return inTransaction(sql, async (tx) => {
+    const rows = await tx`DELETE FROM widgets WHERE tenant_id = ${tenantId} AND id = ${id} RETURNING id`;
+    if (rows.length) await dropOrphanConfirmations(tx, tenantId);
+    return rows.length > 0;
+  });
 }
 
 // ---------------------------------------------------------------------------

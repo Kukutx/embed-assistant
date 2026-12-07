@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { OutputMarking } from "@embed-assistant/protocol";
 import { LANGUAGES, type Language } from "./i18n/languages/index.js";
 import { readModelsFile } from "./models/registry.js";
 
@@ -65,6 +66,12 @@ const EnvSchema = z.object({
    * false = no, it counts as outside even on a local address. Unset: by its address (models/location.ts).
    */
   ANTHROPIC_PRIVATE: bool.optional(),
+  /**
+   * *_OUTPUT_MARKING: how the provider's answers are marked as AI-generated (AI Act art. 50(2)), one of
+   * OUTPUT_MARKINGS (upstream, vllm-gumbel, none), as the operator knows it. Unset: not stated, and the
+   * readiness check gives advice. Nothing is checked or changed in the calls.
+   */
+  ANTHROPIC_OUTPUT_MARKING: OutputMarking.optional(),
   OPENAI_API_KEY: z.string().optional(),
   OPENAI_BASE_URL: z.string().url().default("https://api.openai.com/v1"),
   OPENAI_MODEL: z.string().default("gpt-5-mini"),
@@ -73,6 +80,7 @@ const EnvSchema = z.object({
   /** Longest time one streamed answer may take (ms). */
   OPENAI_TIMEOUT_MS: z.coerce.number().int().min(5_000).max(300_000).default(120_000),
   OPENAI_PRIVATE: bool.optional(),
+  OPENAI_OUTPUT_MARKING: OutputMarking.optional(),
   OLLAMA_BASE_URL: z.string().url().optional(),
   OLLAMA_MODEL: z.string().default("llama3.2"),
   /** Set when OLLAMA_MODEL is a vision model (e.g. llama3.2-vision, qwen2.5vl). */
@@ -82,6 +90,7 @@ const EnvSchema = z.object({
   /** Longest time one streamed answer may take (ms); raise it for slow CPU-only servers. */
   OLLAMA_TIMEOUT_MS: z.coerce.number().int().min(5_000).max(300_000).default(120_000),
   OLLAMA_PRIVATE: bool.optional(),
+  OLLAMA_OUTPUT_MARKING: OutputMarking.optional(),
   /** Longest time one streamed Claude answer may take (ms). */
   ANTHROPIC_TIMEOUT_MS: z.coerce.number().int().min(5_000).max(300_000).default(120_000),
   /**
@@ -200,6 +209,10 @@ const EnvSchema = z.object({
   DEFAULT_RETENTION_DAYS: z.coerce.number().int().min(0).max(3650).default(0),
   /** Keep audit log entries this many days (0 = forever). */
   AUDIT_RETENTION_DAYS: z.coerce.number().int().min(0).max(3650).default(400),
+  /** Days before a model connection's "available until" date when the console, the overview and the readiness check start warning. */
+  MODEL_EXPIRY_WARNING_DAYS: z.coerce.number().int().min(0).max(3650).default(60),
+  /** Share of cases (percent) the last quality-test run must pass for the readiness check to count it as passed. */
+  READINESS_EVAL_PASS_PERCENT: z.coerce.number().int().min(0).max(100).default(80),
   /** Serve the bundled widget scripts from /widget (disable when using a CDN). */
   SERVE_WIDGET: bool.default(true),
   /** Directory holding the built widget files. */
@@ -272,9 +285,9 @@ export const evalLimits = (env: NodeJS.ProcessEnv = process.env) => {
 
 /** Provider settings that MODELS_CONFIG replaces (the timeouts and circuit settings still apply). */
 const MODEL_ENV_VARS = [
-  "ANTHROPIC_API_KEY", "ANTHROPIC_MODEL", "ANTHROPIC_FAST_MODEL", "ANTHROPIC_EFFORT", "ANTHROPIC_PRIVATE",
-  "OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_MODEL", "OPENAI_VISION", "OPENAI_TIMEOUT_MS", "OPENAI_PRIVATE",
-  "OLLAMA_BASE_URL", "OLLAMA_MODEL", "OLLAMA_VISION", "OLLAMA_CONTEXT_TOKENS", "OLLAMA_TIMEOUT_MS", "OLLAMA_PRIVATE",
+  "ANTHROPIC_API_KEY", "ANTHROPIC_MODEL", "ANTHROPIC_FAST_MODEL", "ANTHROPIC_EFFORT", "ANTHROPIC_PRIVATE", "ANTHROPIC_OUTPUT_MARKING",
+  "OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_MODEL", "OPENAI_VISION", "OPENAI_TIMEOUT_MS", "OPENAI_PRIVATE", "OPENAI_OUTPUT_MARKING",
+  "OLLAMA_BASE_URL", "OLLAMA_MODEL", "OLLAMA_VISION", "OLLAMA_CONTEXT_TOKENS", "OLLAMA_TIMEOUT_MS", "OLLAMA_PRIVATE", "OLLAMA_OUTPUT_MARKING",
   "EMBEDDINGS_BASE_URL", "EMBEDDINGS_API_KEY", "EMBEDDINGS_MODEL", "EMBEDDINGS_BATCH_SIZE", "EMBEDDINGS_PRIVATE",
   "RERANK_BASE_URL", "RERANK_API_KEY", "RERANK_MODEL", "RERANK_PRIVATE",
 ] as const;

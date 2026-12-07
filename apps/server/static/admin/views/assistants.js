@@ -1,8 +1,10 @@
 import { allowed, isOwner } from "../lib/auth.js";
 import { LANG, plural, tx } from "../lib/i18n.js";
-import { api, busy, busySubmit, confirmAction, errorNotice, errorText, field, fmtDate, fmtDuration, fmtNumber, guardUnsaved, h, headRow, lines, markField, modal, notice, ownerNote, safely, showError } from "../lib/ui.js";
+import { api, busy, busySubmit, confirmAction, currentPage, errorNotice, errorText, field, fmtDate, fmtDuration, fmtNumber, guardUnsaved, h, hashParam, headRow, lines, markField, modal, notice, ownerNote, safely, showError } from "../lib/ui.js";
+import { showReadinessIfOpen } from "../lib/readiness.js";
 import { route } from "../lib/nav.js";
 import { GUARDRAIL_LABELS } from "./insights.js";
+import { offerQualityRuns } from "./evals.js";
 import { isStandardText, quickStart, shownText, STANDARD_TEXTS, standardShown, templateLocale } from "./quickstart.js";
 import { choice } from "./widgets.js";
 import {
@@ -98,6 +100,12 @@ export async function assistants(main) {
       list.length > 0 && canWrite && !canDelete ? ownerNote(tx("Only an Owner can delete an assistant: its widgets and all their conversations are deleted with it.")) : null,
     ),
   );
+  // A link from the readiness check opens the assistant (#/assistants?open=<id>), once.
+  const open = list.find((a) => a.id === hashParam("open"));
+  if (open) {
+    history.replaceState(null, "", "#/assistants");
+    edit(open);
+  }
 }
 
 /** What the hint of a version's field says when the main text is empty and visitors read a built-in one. */
@@ -115,8 +123,8 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
     greeting: h("input", { value: a?.greeting ?? starting?.greeting ?? tx("Hi! How can I help you today?"), maxlength: 500, dir: "auto" }),
     suggestions: h("textarea", { value: (a?.suggestions ?? []).join("\n"), rows: 3, dir: "auto" }),
     placeholder: h("input", { value: a?.placeholder ?? "", maxlength: 120, dir: "auto" }),
-    // New assistants say that visitors talk to an automated assistant (AI Act art. 50); editable.
-    disclaimer: h("input", { value: a ? (a.disclaimer ?? "") : (starting?.disclaimer ?? tx("You are talking to an automated assistant. It can make mistakes: check important information.")), maxlength: 300, dir: "auto" }),
+    // New assistants say that visitors talk to an AI assistant (AI Act art. 50), in words the readiness check knows; editable.
+    disclaimer: h("input", { value: a ? (a.disclaimer ?? "") : (starting?.disclaimer ?? tx("You are talking to an AI assistant. It can make mistakes: check important information.")), maxlength: 300, dir: "auto" }),
     // The language of the main texts; a new assistant's are in the installation's.
     mainLanguage: choice([["", tx("Not set: each widget's language")], ...interfaceLanguages()], a ? (a.mainLanguage ?? "") : (installationLanguage() ?? "")),
     groundedOnly: h("input", { type: "checkbox", checked: a ? a.groundedOnly : true }),
@@ -166,7 +174,7 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
       name: f.name.value, instructions: f.instructions.value, greeting: f.greeting.value, suggestions: f.suggestions.value,
       placeholder: f.placeholder.value, disclaimer: f.disclaimer.value, handoffEnabled: f.handoffEnabled.checked,
       handoffMessage: f.handoffMessage.value, handoffAgentName: f.handoffAgentName.value, tone: f.tone.value, length: f.length.value, blockedTopics: f.blockedTopics.value,
-      refusalMessage: f.refusalMessage.value, redactPii: f.redactPii.checked, promptInjection: f.promptInjection.checked,
+      refusalMessage: f.refusalMessage.value, redactPii: f.redactPii.checked, promptInjection: f.promptInjection.checked, moderation: f.moderation.checked,
       hint: templateHint.textContent,
     };
     // Listed in the console's language; the texts fill the form in the main texts' language (English when a template has none in it).
@@ -185,7 +193,7 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
           const t = list.find((x) => x.id === id);
           if (!t) {
             for (const k of ["instructions", "greeting", "suggestions", "placeholder", "disclaimer", "handoffMessage", "handoffAgentName", "tone", "length", "blockedTopics", "refusalMessage"]) f[k].value = blank[k];
-            for (const k of ["handoffEnabled", "redactPii", "promptInjection"]) f[k].checked = blank[k];
+            for (const k of ["handoffEnabled", "redactPii", "promptInjection", "moderation"]) f[k].checked = blank[k];
             if (names.has(f.name.value)) f.name.value = blank.name;
             templateHint.textContent = blank.hint;
             templatePick.dispatchEvent(new Event("input", { bubbles: true }));
@@ -215,6 +223,7 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
           f.refusalMessage.value = x.refusalMessage ?? blank.refusalMessage;
           f.redactPii.checked = x.redactPii ?? blank.redactPii;
           f.promptInjection.checked = x.promptInjection ?? blank.promptInjection;
+          f.moderation.checked = x.moderation ?? blank.moderation;
           templateHint.textContent = `${t.description} ${tx("Fits: {0}.", t.fitsFor)}`;
           // The hints of the texts in other languages follow.
           templatePick.dispatchEvent(new Event("input", { bubbles: true }));
@@ -405,7 +414,12 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
       onsubmit: (e) =>
         busySubmit(e, async () => {
           msg.replaceChildren();
-          const body = { ...collect(), ...(f.changeNote.value.trim() ? { changeNote: f.changeNote.value.trim() } : {}) };
+          const body = {
+            ...collect(),
+            ...(f.changeNote.value.trim() ? { changeNote: f.changeNote.value.trim() } : {}),
+            // The template it starts from: the readiness check compares its safeguards with the template's.
+            ...(templatePick?.value ? { templateId: templatePick.value } : {}),
+          };
           try {
             if (a) {
               const now = await api("GET", `/assistants/${a.id}`);
@@ -415,10 +429,21 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
                 baseVersion = now.version;
               }
             }
-            await api(a ? "PATCH" : "POST", a ? `/assistants/${a.id}` : "/assistants", body);
+            const out = await api(a ? "PATCH" : "POST", a ? `/assistants/${a.id}` : "/assistants", body);
             saved?.();
             dlg.close();
             done();
+            // Another model alias: offer to run its quality tests again. Then what its widgets still need, when
+            // something blocking is open (a new assistant has no widgets yet), unless the person has left this
+            // page meanwhile (a link in the offer opens a test run). An offer that cannot load says why first.
+            if (a) {
+              const page = currentPage();
+              const failed = (err) => new Promise((closed) => showError(err).addEventListener("close", closed, { once: true }));
+              const rerun = out.modelAlias !== a.modelAlias
+                ? offerQualityRuns([out.id], tx("This assistant now answers with the alias {0}, so its answers may change. Run its quality tests to compare with the last results.", out.modelAlias)).catch(failed)
+                : Promise.resolve();
+              rerun.then(() => showReadinessIfOpen({ assistantId: out.id, page })).catch(showError);
+            }
           } catch (err) {
             msg.replaceChildren(errorNotice(err, form));
             // A refused text of another language: its tab is shown.

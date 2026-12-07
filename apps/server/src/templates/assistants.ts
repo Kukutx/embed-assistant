@@ -27,6 +27,11 @@ interface LocalText {
   refusalMessage?: string;
   /** The widget's default UI language, e.g. "it" for an Italian organization; the visitor's browser when absent. */
   widgetLocale?: string;
+  /**
+   * Help lines for the `minors` line, as content (names and numbers of the services in the organization's
+   * country). Filled by whoever adds the content of a sector; absent: the line points to the knowledge.
+   */
+  helpLines?: string;
 }
 
 export interface TemplateDef {
@@ -40,6 +45,13 @@ export interface TemplateDef {
   redactPii?: boolean;
   /** Refuse attempts to override the instructions or reveal the prompt. */
   promptInjection?: boolean;
+  /** Refuse harmful requests (violence, sexual content, content involving minors…). */
+  moderation?: boolean;
+  /**
+   * Who the sites serve, as readiness tags. `minors`: some visitors may be under age, so the instructions get
+   * the line on answers for all ages and the readiness check asks a person to confirm the safeguards.
+   */
+  tags?: string[];
   /** Suggested widget layout: design preset, Home, Messages and Help tabs (sites with many articles), and attachments. */
   widget: { helpCenter: boolean; attachments: boolean; preset?: WidgetPreset };
   disclaimer: Record<Locale, string>;
@@ -48,9 +60,41 @@ export interface TemplateDef {
 
 /** A template as listed, with the optional settings the protocol type does not name yet. */
 export type ListedTemplate = AssistantTemplate & {
-  assistant: AssistantTemplate["assistant"] & { redactPii?: boolean; promptInjection?: boolean; refusalMessage?: string };
   widget: AssistantTemplate["widget"] & { preset?: WidgetPreset; defaultLocale?: string };
 };
+
+/** Audience tag: some visitors may be minors. */
+export const MINORS_TAG = "minors";
+
+/**
+ * The line added to the instructions of templates tagged `minors`, in the language of those instructions
+ * (English for a language without its own). `{helpLines}` is the template's help lines (content, never code);
+ * without them the line points to the knowledge.
+ */
+const MINORS_LINE: { en: { withLines: string; without: string } } & Partial<Record<Locale, { withLines: string; without: string }>> = {
+  en: {
+    withLines:
+      "Some visitors may be minors: keep every answer suitable for all ages. If someone reports abuse or a child in danger, " +
+      "point them to these help lines: {helpLines}. Also give the competent office or, when there is immediate danger, the emergency services.",
+    without:
+      "Some visitors may be minors: keep every answer suitable for all ages. If someone reports abuse or a child in danger, " +
+      "point them to the help lines and the competent office given in the knowledge or, when there is immediate danger, to the emergency services.",
+  },
+  it: {
+    withLines:
+      "Alcune persone che scrivono potrebbero essere minorenni: dai sempre risposte adatte a tutte le età. Se qualcuno segnala un abuso " +
+      "o un minore in pericolo, indica queste linee di aiuto: {helpLines}. Indica anche l'ufficio competente oppure, se il pericolo è immediato, i servizi di emergenza.",
+    without:
+      "Alcune persone che scrivono potrebbero essere minorenni: dai sempre risposte adatte a tutte le età. Se qualcuno segnala un abuso " +
+      "o un minore in pericolo, indica le linee di aiuto e l'ufficio competente riportati nelle fonti oppure, se il pericolo è immediato, i servizi di emergenza.",
+  },
+};
+
+/** The `minors` line in this language (English when it has none), naming the help lines when there are any. */
+export function minorsLine(lang: Locale, helpLines?: string): string {
+  const l = MINORS_LINE[lang] ?? MINORS_LINE.en;
+  return helpLines?.trim() ? l.withLines.replace("{helpLines}", helpLines.trim()) : l.without;
+}
 
 const DISCLAIMER: Record<Locale, string> = {
   en: "AI answers can be wrong. Check important information.",
@@ -304,6 +348,8 @@ export const TEMPLATES: TemplateDef[] = [
     handoff: true,
     redactPii: true,
     promptInjection: true,
+    moderation: true,
+    tags: [MINORS_TAG],
     blockedTopics: ["political or electoral opinions", "personal legal or tax advice", "medical diagnoses or advice"],
     disclaimer: {
       ...DISCLAIMER,
@@ -376,6 +422,9 @@ export const TEMPLATES: TemplateDef[] = [
     tone: "friendly",
     length: "medium",
     handoff: false,
+    // Schools serve pupils under age.
+    moderation: true,
+    tags: [MINORS_TAG],
     blockedTopics: ["writing assignments or exams for students"],
     disclaimer: DISCLAIMER,
     text: {
@@ -412,13 +461,17 @@ export const TEMPLATES: TemplateDef[] = [
 
 export function templateFor(def: TemplateDef, locale: Locale = "en"): ListedTemplate {
   const t = def.text[locale];
+  // Instructions of its own (in that language), else the English ones; the minors line in the same language.
+  const base = t.instructions ?? `${def.instructions} ${COMMON}`;
+  const minors = def.tags?.includes(MINORS_TAG) ? ` ${minorsLine(t.instructions !== undefined ? locale : "en", t.helpLines ?? def.text.en.helpLines)}` : "";
   return {
     id: def.id,
     name: t.name,
     description: t.description,
     fitsFor: t.fitsFor,
+    ...(def.tags?.length ? { tags: def.tags } : {}),
     assistant: {
-      instructions: t.instructions ?? `${def.instructions} ${COMMON}`,
+      instructions: base + minors,
       greeting: t.greeting,
       suggestions: t.suggestions,
       placeholder: t.placeholder,
@@ -428,6 +481,7 @@ export function templateFor(def: TemplateDef, locale: Locale = "en"): ListedTemp
       blockedTopics: t.blockedTopics ?? def.blockedTopics,
       ...(def.redactPii !== undefined ? { redactPii: def.redactPii } : {}),
       ...(def.promptInjection !== undefined ? { promptInjection: def.promptInjection } : {}),
+      ...(def.moderation !== undefined ? { moderation: def.moderation } : {}),
       ...(t.refusalMessage ? { refusalMessage: t.refusalMessage } : {}),
     },
     widget: { teaser: t.teaser, ...def.widget, ...(t.widgetLocale ? { defaultLocale: t.widgetLocale } : {}) },
@@ -478,6 +532,9 @@ export function templateTexts(): { groups: TemplateTextGroup[]; defaults: Record
   }
   return { groups, defaults: { handoff: Object.values(HANDOFF), guardrailRefusal: [] } };
 }
+
+/** A template by id, or null. */
+export const templateById = (id: string): TemplateDef | null => TEMPLATES.find((t) => t.id === id) ?? null;
 
 export function listTemplates(locale: Locale = "en"): ListedTemplate[] {
   return TEMPLATES.map((d) => templateFor(d, locale));

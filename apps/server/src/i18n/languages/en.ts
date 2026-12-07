@@ -28,7 +28,7 @@ export default {
   },
   newAssistant: {
     greeting: "Hi! How can I help you today?",
-    disclaimer: "You are talking to an automated assistant. It can make mistakes: check important information.",
+    disclaimer: "You are talking to an AI assistant. It can make mistakes: check important information.",
   },
   seed: {
     assistantName: "Assistant",

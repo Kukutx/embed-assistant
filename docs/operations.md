@@ -432,6 +432,120 @@ Keep the platform token out of tenant hands: it controls every tenant. Put
 the platform API behind your internal network if you can (it lives under
 `/v1/platform/`).
 
+## Readiness check
+
+The product has no publish step: a widget answers as soon as a site has its code. The readiness check
+says, for each widget, what is ready and what is still missing, with the fix and a link to the console
+page where it is fixed. The console shows it under **Widgets → Embed**, after a widget or an assistant is
+saved (when something blocking is open; once for the same open items and reasons), at the end of **Quick setup**, and in **Overview → Needs
+attention**. Over the API: `GET /v1/admin/widgets/{id}/readiness` and `GET /v1/admin/readiness`
+([api.md](api.md#admin-api)). It is advice: nothing stops a widget that is not ready.
+
+Each item has a stable id, a severity (`blocking`: do not go live without it; `advice`: worth doing) and
+a state (`ok`, `todo`, or `confirmed` by a person). Some apply only to some audiences: a check with a tag
+applies only to widgets whose assistant was created from a template with that tag (`minors` for public
+services and education).
+
+| Check | Severity | Open when (`reason`) | Fix |
+|---|---|---|---|
+| `allowed_websites` | blocking | no site listed (`none`), or `*` (`any_site`) | Widgets → Allowed websites |
+| `model` | blocking, can be confirmed | no language model answers the assistant's alias, so it answers with quotes only (`quotes_only`); confirm it when quotes only is intended | AI models |
+| `privacy_notice` | blocking | the widget links no privacy notice (`missing`) | Widgets → Privacy notice |
+| `ai_disclosure` | blocking, can be confirmed | the assistant's own notice does not name AI (`custom_text`): it is searched for the terms of the widget's languages (such as "artificial intelligence", "intelligenza artificiale", "chatbot", "人工智能"; `AI_TERMS` in `apps/server/src/readiness/aiNotice.ts`) and the short forms AI, IA, KI written in capitals as a word of their own. A notice that says it in other words is confirmed by a person. Empty uses the widget's built-in notice, which says it | Assistants → Disclaimer |
+| `sources` | blocking | an assistant that answers only from knowledge has none (`none`), a source failed (`failed`) or never synced (`not_synced`) | Knowledge |
+| `retention` | blocking | conversations are kept forever (`forever`) | Settings (owners) or `DEFAULT_RETENTION_DAYS` |
+| `safeguards` | blocking, can be confirmed | a safeguard the assistant's template turns on is off (`off`: moderation, prompt-injection checks, masking of personal data); confirm a deliberate difference, with a note on why | Assistants |
+| `handoff` | blocking | handoff is on and nobody receives the requests: no contact page, nobody who answers in the Inbox, no webhook for `handoff.requested` (`nobody`) | Assistants → Human handoff, Team, Webhooks |
+| `model_expiry` | advice; blocking once a date has passed | a model connection that may answer the assistant is near its *Available until* date (`expiring`) or past it (`expired`) | AI models |
+| `output_marking` | advice | a model that may write the assistant's answers (failovers included) marks nothing (`none`), or nobody stated how (`not_stated`); `params.models` lists them, `connected: false` for the server's own. Only while a language model answers and answers may be longer than 200 tokens (the threshold of the AI Act's Code of Practice; they may be up to 4096) | AI models → How answers are marked; the server's own: `outputMarking` in `models.json` or `*_OUTPUT_MARKING` |
+| `quality_tests` | advice | no quality test with questions (`no_suite`), never run (`never_run`), running (`running`), last run not finished (`run_failed`), fewer than `READINESS_EVAL_PASS_PERCENT` of the questions passed (`below`), the assistant had another model alias at the last run (`alias_changed`), the last run did not record which model answered (`model_not_recorded`: runs before 1.0.43), or the model that answers first now is not the one that answered most questions of the last run (`model_changed`: another connection or order, the first one turned off or removed, or calling another provider, address or model; failovers after it do not count) | Quality tests |
+| `privacy_review` | blocking, manual | until a person confirms that the data-protection officer has reviewed the privacy notice and the processing of this chat; open again when a setting that changes how visitors' personal data is processed changes (listed below) | Confirm in the readiness list |
+| `minors_safeguards` (tag `minors`) | advice, manual | until a person confirms that the safeguards are on and that the AI model's terms allow these users; open again when the safeguards or the models that may write the answers (as configured) change | Confirm in the readiness list |
+
+Manual items are never decided by the server. A person with `config:write` confirms them, and the open items
+that can be confirmed, with an optional note (who decided, on which document); the confirmation records who
+and when, is in the audit log (`readiness.confirm`, `readiness.withdraw`) and can be withdrawn. The note is
+stored in the audit event and goes out with the `audit.recorded` webhook event. Deleting a widget, or its
+assistant, deletes its confirmations.
+
+A confirmation holds for what the item judged when it was given (its `covers` in `checks.ts`, kept as a
+fingerprint): the notice's text, the assistant and alias for quotes only, the safeguard settings and the
+template's, and for the manual items what the table says. When that changes, the item is open again and shows
+the earlier confirmation as outdated (`confirmation.outdated: true`), to be confirmed again. Only an open item
+can be confirmed: otherwise the API answers `409` with `reason: "not_open"`. A confirmation covers what the person
+read: each open item that can be confirmed carries its `fingerprint`, sent back with the confirmation; when the
+item changed meanwhile (another tab or admin saved another text), nothing is recorded, the API answers `409` with
+`reason: "changed"` and the console shows the item again as it is now. A confirmation stored by someone else after
+the item was read is kept, never replaced (`409`: `not_open` when it covers the same, else `changed`); one sent
+while the widget is being deleted is not stored. Each item also carries a `revision`, which counts its
+confirmations and withdrawals and is sent back with both: once another one was recorded since the item was read
+(also one confirmed and withdrawn again, which looks the same), nothing is recorded (`409 changed`), so a
+confirmation read before a withdrawal does not bring it back and a withdrawal removes only the confirmation it
+showed. A withdrawn confirmation keeps its row for the revision only, without who, the note or what it covered. Confirmations given before 1.0.43 have no fingerprint and are
+open again once.
+
+The data-protection officer's review (`privacy_review`) covers the settings that change how visitors' personal
+data is processed (`PRIVACY_REVIEW_COVERS` in `checks.ts`). A change to any of these opens it again:
+
+- the assistant the widget uses;
+- the websites the widget may run on (`allowedOrigins`): another site is another place visitors' data comes
+  from; their order does not count;
+- the models that may receive visitors' text, by provider, address and model (the sub-processors): those that
+  answer, failovers included; those of the helper calls (search query rewrite, safety checks, follow-up
+  questions, handoff summaries: the `fast` alias when it keeps the data as close as the assistant's); those
+  that may analyse the questions for insights (`fast`, `standard`, and an alias of the tenant's assistants or
+  of their runs in the last 90 days that may see questions those two may not, within the assistant's data
+  limit); the embeddings and reranking models. As configured: a model paused after failures or refused by the
+  address guard for now still counts, and for `private` the models a pause may let in (a trusted failover
+  answering first, the search models it allows). A new API key does not count; another connection, order,
+  address or model does. Fewer of them does not: the review holds while each model is one it covered (a model
+  disconnected, an alias whose last run left the 90 days), and opens again once one is new;
+- masking of personal data;
+- how long conversations are kept;
+- memory of a visitor across conversations;
+- handoff: on or off, its contact page, and whether anyone answers in the Inbox;
+- webhooks that send visitors' data (every event except `source.synced` and `audit.recorded`), with their
+  addresses and events;
+- the privacy notice's address, and the acknowledgement asked before the first question (`theme.privacyAck`):
+  on or off and, while on, its texts per language (the built-in ones too) and the days after which it is asked
+  again;
+- conversation history in the visitor's browser, and where it is kept;
+- feedback comments on or off (`features.feedback`): visitors' free text kept with the message;
+- the weekly insights digest;
+- the actions and MCP servers the assistant can call (enabled ones, with their addresses, and whether an action
+  sends who the signed-in visitor is: *Signed-in users only; forward their identity*, `requireUser`), and functions
+  of the site;
+- attachments, voice input (the browser's speech service), and signed-in visitors only.
+
+Anything else keeps the confirmation: a save that changes nothing, the greeting, the tone, the instructions
+and other texts, the sources, the safeguards (their own item), the look. The websites and feedback comments are
+in the list as a safe default, until the customer's data-protection officer decides they need no new review. A
+setting added later that changes the processing is added to `PRIVACY_REVIEW_COVERS`, its test and this list.
+
+A new check is one entry in `apps/server/src/readiness/checks.ts` (id, severity, optional tags, fix page,
+rule or manual), its words in `static/admin/lib/readiness.js` and a row here.
+
+### Model end dates in the status report
+
+Hosted models are retired and keys expire. `deploy/single-server/status.sh` counts the connections near their
+date and gives the earliest (section *model end dates*). Which ones (tenant, connection, model) only with
+`status.sh --names` in a terminal on the server: the Operations workflow runs it without, since anyone can read the
+Actions logs of a public repository. Days count from today in the time zone of whoever reads them: the console
+uses the viewer's (the browser's), like the overview; `status.sh` the server's local date. `status.sh` reads
+the bundled database only: with `DATABASE_URL` set in `.env` to another host it says *not read*, and the console
+shows them. Another status report that reads the database can use:
+
+```sql
+SET TIME ZONE 'Europe/Rome';  -- the zone whose today counts; without it, the database's
+SELECT t.name AS tenant, m.name, m.model, m.available_until, m.available_until - current_date AS days_left
+FROM model_connections m JOIN tenants t ON t.id = m.tenant_id
+WHERE m.enabled AND m.available_until IS NOT NULL AND m.available_until <= current_date + 60
+ORDER BY m.available_until;
+```
+
+(60 is `MODEL_EXPIRY_WARNING_DAYS`; a negative `days_left` has passed.) It holds no personal data and no secret, but it
+names tenants and connections: keep its output out of logs that others can read.
+
 ## Monitoring
 
 `/healthz` (process alive) and `/readyz` (database reachable, and not

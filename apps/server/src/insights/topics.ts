@@ -12,7 +12,7 @@ import { enqueueJob, type JobRow } from "../knowledge/jobs.js";
 import { newId } from "../lib/ids.js";
 import { iso, isoOrNull } from "../lib/time.js";
 import type { ModelRegistry } from "../models/registry.js";
-import { mostPrivate, type PrivacyClass } from "../models/location.js";
+import { mostPrivate, PRIVACY_CLASSES, type PrivacyClass } from "../models/location.js";
 import { forModel } from "../runs/visitorText.js";
 import { emitWebhook } from "../webhooks/webhooks.js";
 
@@ -150,11 +150,25 @@ export async function collectQuestions(sql: Sql, r: ReportRow, models: ModelRegi
   return { questions: [...byText.values()].sort((a, b) => b.count - a.count), aliases };
 }
 
+/** Aliases tried first to analyse visitors' questions, before the assistants' own (analysisPlan). */
+export const ANALYSIS_ALIASES: readonly string[] = ["fast", "standard"];
+
+/**
+ * The aliases analysisPlan may choose among `aliases` (the assistants' and their runs'): `fast` and `standard`,
+ * then another one only where it may see questions that none of those with a language model may. One that may
+ * not is never chosen: the questions an alias may see grow with its limit, and the one that sees the most wins.
+ */
+export function analysisAliases(models: ModelRegistry, aliases: Iterable<string>): string[] {
+  const first = ANALYSIS_ALIASES.filter((x) => models.hasLanguageModel(x));
+  const seesMore = (x: string) => PRIVACY_CLASSES.some((c) => models.canCarry(x, c) && !first.some((f) => models.canCarry(f, c)));
+  return [...new Set([...ANALYSIS_ALIASES, ...[...aliases].filter((x) => models.hasLanguageModel(x) && seesMore(x))])];
+}
+
 /**
  * The alias that analyses the questions, and the questions it may see: a model never gets a question
- * beyond its limit (ModelRegistry.canCarry). `fast`, `standard`, then the assistants' own aliases;
- * the one that may see the most questions wins. The others (`leftOut`) are grouped here by shared
- * words, with no model. No language model at all: null, and keywords group every question.
+ * beyond its limit (ModelRegistry.canCarry). `fast`, `standard`, then the assistants' own aliases
+ * (analysisAliases); the one that may see the most questions wins. The others (`leftOut`) are grouped here by
+ * shared words, with no model. No language model at all: null, and keywords group every question.
  */
 export function analysisPlan(
   models: ModelRegistry,
@@ -162,7 +176,7 @@ export function analysisPlan(
   aliases: string[],
 ): { alias: string | null; questions: QuestionStat[]; leftOut: number; others: QuestionStat[] } {
   let best: { alias: string; questions: QuestionStat[] } | null = null;
-  for (const alias of new Set(["fast", "standard", ...aliases])) {
+  for (const alias of analysisAliases(models, aliases)) {
     if (!models.hasLanguageModel(alias)) continue;
     const kept = questions.filter((q) => models.canCarry(alias, q.privacy));
     if (!best || kept.length > best.questions.length) best = { alias, questions: kept };

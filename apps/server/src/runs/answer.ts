@@ -10,7 +10,7 @@ import { guardrailsOf, styleOf, type AssistantRow } from "../db/store.js";
 import type { Sql } from "../db/pool.js";
 import { coversPassage, retrieve } from "../knowledge/retrieve.js";
 import { metrics } from "../lib/metrics.js";
-import type { ModelRegistry } from "../models/registry.js";
+import type { FirstModel, ModelRegistry } from "../models/registry.js";
 import type { ChatTurn, SourcePassage, TextTurn, ToolCall, ToolResult } from "../models/types.js";
 import { auxAlias, contextualQuery, helperModels } from "./assist.js";
 import { AnswerWatch, checkQuestion, TermMatcher } from "./guardrails.js";
@@ -53,6 +53,8 @@ export interface AnswerResult {
   refused: boolean;
   usage: { inputTokens: number; outputTokens: number };
   deploymentId: string | null;
+  /** The model that wrote the answer, as it was when it answered (registry.ts RoutedChunk.model); null: none. */
+  model: FirstModel | null;
   latencyMs: number;
 }
 
@@ -109,6 +111,7 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
     refused: false,
     usage,
     deploymentId: null,
+    model: null,
     latencyMs: Date.now() - started,
     ...over,
   });
@@ -156,6 +159,7 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
   const watch = new AnswerWatch(terms);
   let text = "";
   let deploymentId: string | null = null;
+  let model: FirstModel | null = null;
   let handoff = false;
   let refused = false;
   let answerTerm: string | null = null;
@@ -166,7 +170,7 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
     let stepText = "";
     const calls: ToolCall[] = [];
     let raw: { provider: string; content: unknown } | undefined;
-    for await (const { deploymentId: dep, chunk } of deps.models.stream(a.model_alias, {
+    for await (const { deploymentId: dep, model: by, chunk } of deps.models.stream(a.model_alias, {
       system,
       messages: transcript,
       question,
@@ -180,6 +184,7 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
       ...(tools.length && !lastStep ? { tools } : {}),
     })) {
       deploymentId = dep;
+      model = by;
       if (chunk.type === "text") {
         const piece = (stepText === "" && text && !text.endsWith("\n") ? "\n\n" : "") + chunk.text;
         stepText += chunk.text;
@@ -211,11 +216,11 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
   }
   if (answerTerm) {
     metrics.guardrails.inc({ result: "blocked", rule: "answer_term" });
-    return result({ answer: ownVersion(a, "refusalMessage", spoken) ?? localizedDefault(g.refusalMessage, language, "guardrailRefusal"), sources, guardrail: { kind: "answer_term", detail: answerTerm }, refused: true, deploymentId, handoff });
+    return result({ answer: ownVersion(a, "refusalMessage", spoken) ?? localizedDefault(g.refusalMessage, language, "guardrailRefusal"), sources, guardrail: { kind: "answer_term", detail: answerTerm }, refused: true, deploymentId, model, handoff });
   }
   if (refused && !text.trim()) text = messages(language).refusal;
   // The widget shows the handoff confirmation on its own; here the answer is all there is.
   else if (handoff && !text.trim()) text = a.handoff.url ? `${confirmation}\n\n${a.handoff.url}` : confirmation;
   // A refusal cites nothing, even when the model numbered sources in it.
-  return result({ answer: text.trim(), citations: refused ? [] : extractCitations(text, cited ?? sources), sources, handoff, refused, deploymentId });
+  return result({ answer: text.trim(), citations: refused ? [] : extractCitations(text, cited ?? sources), sources, handoff, refused, deploymentId, model });
 }

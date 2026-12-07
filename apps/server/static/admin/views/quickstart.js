@@ -6,6 +6,7 @@ import { LANG, LANGS, tx } from "../lib/i18n.js";
 import { installation, installationLanguage, newAssistantTexts } from "../lib/languages.js";
 import { api, busySubmit, copyButton, errorNotice, field, guardUnsaved, h, modal, notice } from "../lib/ui.js";
 import { route } from "../lib/nav.js";
+import { readinessBox } from "../lib/readiness.js";
 
 /** The language a template's texts are read in: templates have them in the console's languages, else English. */
 export const templateLocale = (code) => (code && Object.hasOwn(LANGS, code) ? code : "en");
@@ -161,13 +162,16 @@ async function create(t, s, name, made, templateLanguage) {
           guardrails: {
             blockedTopics: x.blockedTopics,
             ...(x.promptInjection !== undefined ? { promptInjection: x.promptInjection } : {}),
+            ...(x.moderation !== undefined ? { moderation: x.moderation } : {}),
             refusalMessage,
           },
+          // The readiness check compares the assistant's safeguards with the template's.
+          templateId: t.id,
         }
       : {
           greeting: starting?.greeting ?? tx("Hi! How can I help you today?"),
-          // Say that visitors talk to an automated assistant (AI Act art. 50); editable later.
-          disclaimer: starting?.disclaimer ?? tx("You are talking to an automated assistant. It can make mistakes: check important information."),
+          // Say that visitors talk to an AI assistant (AI Act art. 50), in words the readiness check knows; editable later.
+          disclaimer: starting?.disclaimer ?? tx("You are talking to an AI assistant. It can make mistakes: check important information."),
           handoff: { enabled: false, message: STANDARD_TEXTS.handoff, url: null, label: null },
           guardrails: { refusalMessage },
         }),
@@ -215,5 +219,7 @@ function done(r, s) {
       h("a", { class: "btn", href: demo, target: "_blank", rel: "noopener", text: tx("Try it on a sample page") }),
       h("a", { class: "btn", href: "#/assistants", onclick: () => document.querySelector("dialog[open]")?.close(), text: tx("Fine-tune the assistant") }),
     ),
+    h("h3", { text: tx("Readiness check") }),
+    readinessBox(r.widget.id),
   );
 }

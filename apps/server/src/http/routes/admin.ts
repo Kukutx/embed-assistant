@@ -42,7 +42,7 @@ import {
 import { getVersion, listVersions, rowAtVersion } from "../../assistants/versions.js";
 import { answerOnce } from "../../runs/answer.js";
 import { metrics } from "../../lib/metrics.js";
-import { listTemplates } from "../../templates/assistants.js";
+import { listTemplates, templateById } from "../../templates/assistants.js";
 import { defaultLanguage } from "../../i18n/messages.js";
 import { LANGUAGE_FILES, LANGUAGES } from "../../i18n/languages/index.js";
 import { getAttachmentData, attachmentResponse } from "../../attachments/attachments.js";
@@ -141,7 +141,8 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
   const { sql } = s;
   const A = "Admin";
 
-  async function validateAssistantRefs(tenantId: string, input: { modelAlias?: string; sourceIds?: string[]; actionIds?: string[]; mcpServerIds?: string[]; playbookIds?: string[] }) {
+  async function validateAssistantRefs(tenantId: string, input: { modelAlias?: string; sourceIds?: string[]; actionIds?: string[]; mcpServerIds?: string[]; playbookIds?: string[]; templateId?: string | null }) {
+    if (input.templateId && !templateById(input.templateId)) throw badRequest(`unknown template "${input.templateId}"`, { templateId: input.templateId });
     if (input.playbookIds?.length) {
       const rows = await sql<{ id: string }[]>`
         SELECT id FROM playbooks WHERE tenant_id = ${tenantId} AND id = ANY(${input.playbookIds})`;

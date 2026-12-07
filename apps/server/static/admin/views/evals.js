@@ -611,3 +611,58 @@ async function evalRunDialog(runId) {
     { wide: true },
   );
 }
+
+/**
+ * After the model that answers some assistants changed: their quality tests, to run again with a click each
+ * (runs use model tokens, so nothing starts on its own). Resolves once the dialog is closed, or at once when
+ * these assistants have no test with questions.
+ */
+export async function offerQualityRuns(assistantIds, intro) {
+  const [assistants, suites] = await Promise.all([api("GET", "/assistants"), api("GET", "/evals").then((r) => r.items)]);
+  const wanted = new Set(assistantIds);
+  const list = suites.filter((s) => wanted.has(s.assistantId) && s.caseCount > 0);
+  if (!list.length) return;
+  const names = new Map(assistants.map((a) => [a.id, a.name]));
+  const open = (s, text) => h("a", { class: "btn", href: `#/evals/${encodeURIComponent(s.id)}`, text });
+  // A suite already running (started elsewhere meanwhile) needs no other run: its run is the one to open.
+  const start = async (r) => {
+    try {
+      await api("POST", `/evals/${r.s.id}/runs`, {});
+      r.button.replaceWith(open(r.s, tx("Started: open")));
+    } catch (err) {
+      if (err?.status !== 409 || err.details?.reason !== "already_running") throw err;
+      r.button.replaceWith(open(r.s, tx("Already running: open")));
+    }
+    // A failure said on the line before (by Run all) no longer holds.
+    r.msg.replaceChildren();
+  };
+  const rows = list.map((s) => {
+    const r = { s, button: h("button", { class: "btn", type: "button", text: tx("Run") }), msg: h("div", { class: "small", "aria-live": "polite" }) };
+    r.button.onclick = safely(() => start(r));
+    r.li = h("li", {}, h("div", { class: "row" }, h("span", { dir: "auto", text: `${s.name} · ${names.get(s.assistantId) ?? ""}` }), r.button), r.msg);
+    return r;
+  });
+  const all = h("button", { class: "btn primary", type: "button", text: tx("Run all") });
+  // Each suite on its own: one that fails says why on its line, and the others still start.
+  all.onclick = safely(async () => {
+    all.disabled = true;
+    for (const r of rows) {
+      if (!r.button.isConnected) continue;
+      r.msg.replaceChildren();
+      await start(r).catch((err) => r.msg.replaceChildren(errorNotice(err)));
+    }
+    all.disabled = rows.every((r) => !r.button.isConnected);
+  });
+  const dlg = modal(
+    tx("Run the quality tests again?"),
+    h(
+      "div",
+      { class: "rerun" },
+      h("p", { text: intro }),
+      h("p", { class: "small muted", text: tx("Each run uses model tokens: nothing starts until you click.") }),
+      h("ul", {}, rows.map((r) => r.li)),
+      h("div", { class: "row end" }, all),
+    ),
+  );
+  await new Promise((resolve) => dlg.addEventListener("close", resolve, { once: true }));
+}
