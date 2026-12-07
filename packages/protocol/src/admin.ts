@@ -595,9 +595,10 @@ const ThemeInput = z.object({
   links: z.array(QuickLink).max(6).default([]),
   ...ThemeExtras,
 })
+  // Marked on the address, the value to add.
   .refine((t) => !t.privacyAck?.enabled || !!t.privacyUrl, {
-    message: "the acknowledgement needs the address of the privacy notice (privacyUrl)",
-    path: ["privacyAck", "enabled"],
+    ...because("the acknowledgement needs the address of the privacy notice (privacyUrl)", "privacy_url_needed"),
+    path: ["privacyUrl"],
   })
   // The acknowledgement's Markdown links the notice (a 428's `markdown`): its address must read back whole.
   .refine((t) => !t.privacyAck?.enabled || !t.privacyUrl || ackParts(`[x](${t.privacyUrl})`)[0]!.url === t.privacyUrl, {

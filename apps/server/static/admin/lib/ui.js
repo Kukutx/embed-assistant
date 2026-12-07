@@ -238,6 +238,7 @@ const REASONS = {
   text_not_visible: (f) => tx("{0}: contains invisible characters, or nothing visible.", f),
   web_url: (f) => tx("{0}: only web addresses starting with https:// or http:// are accepted.", f),
   url_parentheses: (f) => tx("{0}: parentheses in the address must come in pairs.", f),
+  privacy_url_needed: () => tx("To ask visitors to confirm they have read the privacy notice, enter its address."),
 };
 
 /** The form control for an API path ("theme.links.2.url"), by its name; the nearest named parent otherwise. */

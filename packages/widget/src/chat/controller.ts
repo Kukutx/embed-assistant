@@ -47,8 +47,8 @@ export interface ChatView {
   signIn(): void;
   /** The privacy notice must be acknowledged before the visitor writes anything (the block above the input box, drawn now). */
   ackNeeded(): boolean;
-  /** The visitor acknowledged this version of the notice in this browser, recently enough. */
-  ackGiven(version: string): boolean;
+  /** The visitor acknowledged this version of the notice in this browser, recently enough (`days`: that version's, from the server). */
+  ackGiven(version: string, days: number | null | undefined): boolean;
   /** The version of the notice the visitor acknowledged, while the widget asks for one; else null. */
   ackVersion(): string | null;
   /** Asks for the acknowledgement; `details`: the notice the server sent with its refusal. */
@@ -390,12 +390,10 @@ export class ChatController {
     this.d.view.removed(vm);
   }
 
-  /** Asks again after a failed answer: the failed one goes away; its question's files go again too. */
+  /** Asks again after a failed answer: the failed one goes away once the question goes; its question's files go again too. */
   retry(vm: ViewMessage) {
-    if (this.answering || this.sendWaiting) return; // one question at a time
-    const text = vm.retryText!;
-    this.remove(vm);
-    void this.send(text, true, vm.retryFiles ?? []);
+    // One question at a time.
+    if (!this.answering && !this.sendWaiting) void this.send(vm.retryText!, vm, vm.retryFiles ?? []);
   }
 
   /** Conversations told of the visitor's acknowledgement of the privacy notice by this page, with its version. */
@@ -413,12 +411,14 @@ export class ChatController {
       await client.privacyAck(conv, v);
       this.acked.set(conv, v);
     };
-    await tell(view.ackVersion());
     try {
+      // Refused too when the notice changed meanwhile: then the newer one may be given already (another tab).
+      await tell(view.ackVersion());
       return await send();
     } catch (err) {
       const v = privacyAckVersion(err);
-      if (!v || !view.ackGiven(v)) throw err;
+      // Given here recently enough by the server's days (a config read earlier may have none, or others).
+      if (!v || !view.ackGiven(v, ((err as ApiError).details as { reaskDays?: number | null }).reaskDays)) throw err;
       this.acked.delete(conv);
       await tell(v);
       return send();
@@ -432,8 +432,8 @@ export class ChatController {
     return refused;
   }
 
-  /** Asks a question (or, while a person handles the conversation, sends them a message). */
-  async send(text: string, isRetry = false, files: PendingFile[] = []): Promise<void> {
+  /** Asks a question (or, while a person handles the conversation, sends them a message). `retried`: the failed answer asked again. */
+  async send(text: string, retried: ViewMessage | false = false, files: PendingFile[] = []): Promise<void> {
     if (this.answering || this.sendWaiting) return;
     const { client, ctx, env, view } = this.d;
     // A question asked while the conversation is still loading waits for it, so it shows after
@@ -452,7 +452,7 @@ export class ChatController {
         // The visitor left that conversation meanwhile (a new chat, another one, another identity from the
         // page): the question goes nowhere else; it is put back in the box to send again. A conversation found
         // to be someone else's (see forget) is left for a new one, with the question.
-        if (!isRetry) view.restore(text);
+        if (!retried) view.restore(text);
         return;
       }
       view.showChat();
@@ -460,13 +460,16 @@ export class ChatController {
     this.loadSeq++;
     if (!view.inChat()) view.showChat();
     const content = text.slice(0, QUESTION_MAX_CHARS);
+    /** Nothing was sent: the files back in the tray, the question back in the box. */
+    const back = () => (files.length ? view.filesBack(files, content, false) : view.restore(content));
     if (view.ackNeeded()) {
-      // Nothing is sent before the visitor acknowledges the privacy notice, to the assistant or to a person: it waits in the box.
-      if (files.length) view.filesBack(files, content, false);
-      else if (!isRetry) view.restore(content);
+      // Nothing is sent before the visitor acknowledges the privacy notice, to the assistant or to a person: it waits in
+      // the box, or a failed answer asked again stays, with its Retry button.
+      if (!retried) back();
       view.askAck();
       return;
     }
+    if (retried) this.remove(retried);
     if (this.human.mode === "human" && this.conversationId) return this.human.sendToPerson(content);
     const user = localMessage(
       "user",
@@ -475,7 +478,7 @@ export class ChatController {
         ? { images: files.map((p) => (p.image ? { url: p.url ?? undefined, name: p.name } : { blob: p.blob, name: p.name, file: true, size: p.blob.size })) }
         : undefined,
     );
-    if (!isRetry || this.messages.at(-1)?.content !== content) this.append(user);
+    if (!retried || this.messages.at(-1)?.content !== content) this.append(user);
     const vm = localMessage("assistant", "", { status: "streaming", phase: "searching" });
     this.append(vm);
     // The previous answer is complete, but its run may still be sending the follow-up questions.
@@ -601,8 +604,7 @@ export class ChatController {
         // Nothing was asked: the notice (new, or never acknowledged here) is shown, the question waits in the box.
         this.remove(user);
         this.remove(vm);
-        if (files.length) view.filesBack(files, content, false);
-        else view.restore(content);
+        back();
         return;
       }
       if (needsSignIn(err)) {
