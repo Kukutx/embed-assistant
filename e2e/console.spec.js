@@ -553,6 +553,88 @@ test("the widget form asks once: refused by the server after Save anyway, the co
   }
 });
 
+test("the assistant form keeps a source someone else attached after the page loaded, listed or not", async ({ page }) => {
+  await signIn(page);
+  await openPage(page, "assistants");
+  const [first] = await adminApi(page, "GET", "/assistants");
+  const source = "Attached meanwhile e2e";
+  let sourceId = null;
+  try {
+    // Made and attached by another administrator once this page has its lists.
+    sourceId = (await adminApi(page, "POST", "/sources", { name: source, type: "manual" })).id;
+    await adminApi(page, "PATCH", `/assistants/${first.id}`, { sourceIds: [...first.sourceIds, sourceId] });
+    const form = page.getByRole("dialog", { name: `Edit ${first.name}` });
+    /** Opens the form from the Assistants page, changes only the greeting and saves. */
+    const saveGreeting = async (greeting, listed) => {
+      await page.locator("tr", { hasText: first.name }).first().getByRole("button", { name: "Edit" }).click();
+      const box = form.getByRole("checkbox", { name: new RegExp(source) });
+      if (listed) await expect(box).toBeChecked();
+      else await expect(box).toHaveCount(0);
+      await form.locator('[name="greeting"]').fill(greeting);
+      await form.getByRole("button", { name: "Save" }).click();
+      await expect(form).toBeHidden();
+      const saved = await adminApi(page, "GET", `/assistants/${first.id}`);
+      expect([saved.greeting, saved.sourceIds.includes(sourceId)]).toEqual([greeting, true]);
+    };
+    // Listed now: its box, ticked.
+    await saveGreeting("Hello from this form", true);
+    // Not in the form's list (attached just after it was read): kept all the same.
+    await page.goto("/admin/");
+    await openPage(page, "assistants");
+    await page.route("**/v1/admin/sources", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: (await response.json()).filter((x) => x.id !== sourceId) });
+    });
+    await saveGreeting("Hello again", false);
+  } finally {
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    // The other tests expect the seed's assistant as it was.
+    await adminApi(page, "PATCH", `/assistants/${first.id}`, { greeting: first.greeting, sourceIds: first.sourceIds });
+    if (sourceId) await adminApi(page, "DELETE", `/sources/${sourceId}`);
+  }
+});
+
+test("the widget form keeps an assistant someone else made and chose after the page loaded, listed or not", async ({ page }) => {
+  await signIn(page);
+  const [first] = await adminApi(page, "GET", "/assistants");
+  const name = "Chosen meanwhile e2e";
+  const theirs = "Their assistant e2e";
+  await adminApi(page, "POST", "/widgets", { assistantId: first.id, name });
+  const widgetId = (await adminApi(page, "GET", "/widgets")).find((w) => w.name === name).id;
+  let assistantId = null;
+  try {
+    await openPage(page, "widgets");
+    // Made and chosen by another administrator once this page has its lists.
+    assistantId = (await adminApi(page, "POST", "/assistants", { name: theirs })).id;
+    await adminApi(page, "PATCH", `/widgets/${widgetId}`, { assistantId });
+    const form = page.getByRole("dialog", { name: `Edit ${name}` });
+    /** Opens the form from the Widgets page, checks the assistant it shows, changes only the subtitle and saves. */
+    const saveSubtitle = async (subtitle, shown) => {
+      await page.locator("tr", { hasText: name }).getByRole("button", { name: "Edit" }).click();
+      await expect(form.locator('[name="assistantId"] option:checked')).toHaveText(shown);
+      await form.locator('[name="theme.subtitle"]').fill(subtitle);
+      await form.getByRole("button", { name: "Save" }).click();
+      await expect(form).toBeHidden();
+      const saved = await adminApi(page, "GET", `/widgets/${widgetId}`);
+      expect([saved.theme.subtitle, saved.assistantId]).toEqual([subtitle, assistantId]);
+    };
+    // Listed now: by its name.
+    await saveSubtitle("Help desk", theirs);
+    // Not in the form's list (chosen just after it was read): by its id, and kept.
+    await page.goto("/admin/");
+    await openPage(page, "widgets");
+    await page.route("**/v1/admin/assistants", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: (await response.json()).filter((x) => x.id !== assistantId) });
+    });
+    await saveSubtitle("Help desk 2", assistantId);
+  } finally {
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await adminApi(page, "DELETE", `/widgets/${widgetId}`);
+    if (assistantId) await adminApi(page, "DELETE", `/assistants/${assistantId}`);
+  }
+});
+
 test("starts a new widget in the installation's language and keeps its texts in another language", async ({ page }) => {
   await signIn(page);
   const defaults = await adminApi(page, "GET", "/defaults");
@@ -632,6 +714,8 @@ test("names the floor for answers without an AI model on its own in the version 
   await openPage(page, "assistants");
   await page.getByRole("button", { name: "Edit" }).first().click();
   const floor = page.locator("dialog[open]").getByRole("combobox", { name: "Answers without an AI model" });
+  // The form opens once Edit has read the assistant and its lists.
+  await expect(floor).toBeVisible();
   // No floor above 0.5: higher ones refuse nearly every question the sources answer.
   expect(await floor.locator("option").evaluateAll((os) => os.map((o) => [o.value, o.textContent]))).toEqual([
     ["", "Server setting (normally Lenient)"],

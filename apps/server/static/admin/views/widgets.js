@@ -20,15 +20,16 @@ export async function widgets(main) {
     // The installation's languages, for the widget's language and the texts in other languages.
     installation(),
   ]);
-  // The form opens with the widget as saved now: another administrator may have saved it since this page loaded. Not
-  // when the person has left this page meanwhile: the form belongs to the page it was asked on.
+  // The form opens with the widget, and the assistants it offers, as saved now: another administrator may have saved
+  // them since this page loaded (an assistant made and chosen since then shows, so a save keeps it). Not when the
+  // person has left this page meanwhile: the form belongs to the page it was asked on.
   const edit = async (w) => {
     const page = currentPage();
-    const now = w && (await api("GET", `/widgets/${w.id}`));
-    if (currentPage() === page) widgetForm(now, assistantsList, () => route(), settings);
+    const [now, assistantsNow] = await Promise.all([w && api("GET", `/widgets/${w.id}`), api("GET", "/assistants")]);
+    if (currentPage() === page) widgetForm(now, assistantsNow, () => route(), settings);
   };
   main.append(
-    canWrite ? h("div", { class: "row", style: "margin-bottom:12px" }, h("button", { class: "btn primary", disabled: !assistantsList.length, onclick: () => edit(null), text: tx("New widget") })) : "",
+    canWrite ? h("div", { class: "row", style: "margin-bottom:12px" }, h("button", { class: "btn primary", disabled: !assistantsList.length, onclick: opener(() => edit(null)), text: tx("New widget") })) : "",
     h(
       "div",
       { class: "card" },
@@ -663,6 +664,8 @@ function widgetForm(w, assistantsList, done, settings = null) {
     attachments: h("input", { type: "checkbox", checked: w ? w.features.attachments : false }),
     helpCenter: h("input", { type: "checkbox", checked: w ? w.features.helpCenter : false }),
   };
+  // An assistant the list lacks (chosen since it was read): offered by its id, so a save keeps it, not the first one.
+  if (w && !assistantsList.some((a) => a.id === w.assistantId)) f.assistantId.append(h("option", { value: w.assistantId, text: w.assistantId }));
   f.assistantId.value = w?.assistantId ?? assistantsList[0]?.id;
   const look = widgetLook(f, t, assistantsList);
   // The sign-in page and message matter only when the assistant is for signed-in people.

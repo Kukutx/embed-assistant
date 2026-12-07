@@ -23,25 +23,27 @@ import {
 } from "../lib/languages.js";
 import { showsAssistantTexts } from "../lib/versionRules.js";
 
+/**
+ * What an assistant's form offers: sources, model aliases, actions, MCP servers and playbooks; and the widgets, whose
+ * languages say what to check before saving texts in other languages.
+ */
+const formLists = () =>
+  Promise.all([api("GET", "/sources"), api("GET", "/models"), api("GET", "/actions"), api("GET", "/mcp-servers"), api("GET", "/playbooks").then((r) => r.items), api("GET", "/widgets")]);
+
 export async function assistants(main) {
-  const [list, sources, models, actionList, mcpList, playbookList, widgetList] = await Promise.all([
+  const [list, [sources, , actionList, mcpList, playbookList]] = await Promise.all([
     api("GET", "/assistants"),
-    api("GET", "/sources"),
-    api("GET", "/models"),
-    api("GET", "/actions"),
-    api("GET", "/mcp-servers"),
-    api("GET", "/playbooks").then((r) => r.items),
-    // The widgets' languages, for what to check before saving texts in other languages.
-    api("GET", "/widgets"),
+    formLists(),
     // The installation's languages, and a new assistant's texts in its language.
     installation(),
   ]);
-  // The form opens with the assistant as saved now: another administrator may have saved it since this page loaded.
-  // Not when the person has left this page meanwhile: the form belongs to the page it was asked on.
+  // The form opens with the assistant, and what it offers, as saved now: another administrator may have saved them
+  // since this page loaded (a source attached since then shows, so a save keeps it). Not when the person has left this
+  // page meanwhile: the form belongs to the page it was asked on.
   const edit = async (a) => {
     const page = currentPage();
-    const now = a && (await api("GET", `/assistants/${a.id}`));
-    if (currentPage() === page) assistantForm(now, sources, models, actionList, mcpList, () => route(), playbookList, widgetList);
+    const [now, [s, m, acts, mcps, books, widgetList]] = await Promise.all([a && api("GET", `/assistants/${a.id}`), formLists()]);
+    if (currentPage() === page) assistantForm(now, s, m, acts, mcps, () => route(), books, widgetList);
   };
   // Read-only roles see the settings but get no buttons that would be refused.
   const canWrite = allowed("config:write");
@@ -52,7 +54,7 @@ export async function assistants(main) {
       ? h(
           "div",
           { class: "row", style: "margin-bottom:12px" },
-          h("button", { class: "btn primary", type: "button", onclick: () => edit(null), text: tx("New assistant") }),
+          h("button", { class: "btn primary", type: "button", onclick: opener(() => edit(null)), text: tx("New assistant") }),
           h("button", { class: "btn", type: "button", onclick: safely(quickStart), text: tx("Quick setup") }),
         )
       : "",
@@ -257,6 +259,12 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
     const c = h("input", { type: "checkbox", value: s.id, checked: a?.sourceIds.includes(s.id) });
     return h("label", { class: "check" }, c, `${s.name} `, h("span", { class: "badge", text: s.access.join(", ") }));
   });
+  /** The ids ticked, and the assigned ones the form has no box for (attached since its lists were read): kept. */
+  const picked = (checks, assigned = []) => {
+    const boxes = checks.map((l) => l.querySelector("input"));
+    const shown = new Set(boxes.map((c) => c.value));
+    return [...boxes.filter((c) => c.checked).map((c) => c.value), ...assigned.filter((id) => !shown.has(id))];
+  };
   const msg = h("div");
   // A text left as the form showed it goes back as stored (a built-in or template text is stored in English,
   // and each visitor reads it in their own language); the built-in text typed in the console's language counts as built-in.
@@ -395,17 +403,17 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
     suggestions: lines(f.suggestions.value),
     placeholder: f.placeholder.value.trim() || null,
     disclaimer: f.disclaimer.value.trim() || null,
-    sourceIds: sourceChecks.map((l) => l.querySelector("input")).filter((c) => c.checked).map((c) => c.value),
+    sourceIds: picked(sourceChecks, a?.sourceIds),
     groundedOnly: f.groundedOnly.checked,
-    mcpServerIds: mcpChecks.map((l) => l.querySelector("input")).filter((c) => c.checked).map((c) => c.value),
-    actionIds: actionChecks.map((l) => l.querySelector("input")).filter((c) => c.checked).map((c) => c.value),
+    mcpServerIds: picked(mcpChecks, a?.mcpServerIds),
+    actionIds: picked(actionChecks, a?.actionIds),
     followUps: f.followUps.checked,
     queryRewrite: f.queryRewrite.checked,
     agenticSearch: f.agenticSearch.checked,
     clientTools: f.clientTools.checked,
     redactPii: f.redactPii.checked,
     memory: f.memory.checked,
-    playbookIds: playbookChecks.map((l) => l.querySelector("input")).filter((c) => c.checked).map((c) => c.value),
+    playbookIds: picked(playbookChecks, a?.playbookIds),
     style: { tone: f.tone.value, length: f.length.value, timeZone: f.timeZone.value.trim() || null, quotesMinRelevance: f.quotesMinRelevance.value === "" ? null : Number(f.quotesMinRelevance.value) },
     handoff: {
       enabled: f.handoffEnabled.checked,
