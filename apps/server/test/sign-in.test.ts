@@ -9,6 +9,7 @@ import { backgroundIdle } from "../src/lib/background.js";
 import { createTenant } from "../src/db/store.js";
 import { HashQueue, PasswordHasher } from "../src/auth/password.js";
 import { metrics } from "../src/lib/metrics.js";
+import { defaultLanguage, setDefaultLanguage } from "../src/i18n/messages.js";
 import { signIns } from "../src/http/routes/signIn.js";
 import { issueLink } from "../src/auth/links.js";
 import { consoleApp, lockWaiters, type ConsoleApp } from "./fixtures/consoleApp.js";
@@ -645,6 +646,21 @@ describe.skipIf(!DB)("password sign-in (postgres)", () => {
       expect(t.mail.to(sso.email)).toHaveLength(0);
       expect(t.mail.to("nobody@acme.example")).toHaveLength(0);
       expect(await audits(u.id, "auth.password-reset-requested")).toHaveLength(1);
+    });
+
+    it("writes the e-mail in the installation's language when the console has it, otherwise in English", async () => {
+      const before = defaultLanguage();
+      try {
+        for (const [language, subject] of [["it", /^Nuova password per la console di /], ["zh", /控制台设置新密码$/], ["de", /^Set a new password for the /]] as const) {
+          setDefaultLanguage(language);
+          const u = await account("editor");
+          expect((await forgot(u.email)).status).toBe(202);
+          await backgroundIdle();
+          expect(t.mail.to(u.email)[0]?.subject, language).toMatch(subject);
+        }
+      } finally {
+        setDefaultLanguage(before);
+      }
     });
 
     it("counts the per-address limit before answering", async () => {

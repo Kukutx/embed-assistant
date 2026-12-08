@@ -1,14 +1,18 @@
 /**
  * The console's e-mails in English, Italian and Chinese, plain text. The language is the installation's
- * default (English until the server has one); the console's own texts live in static/admin/i18n.
+ * (DEFAULT_LANGUAGE) when the console has it, otherwise English; the console's own texts live in static/admin/i18n.
  */
 import { isIP } from "node:net";
 import { ipv6Groups } from "../http/middleware.js";
+import { defaultLanguage } from "../i18n/messages.js";
 
 export type MailLanguage = "en" | "it" | "zh";
 
-/** The language of console e-mails. */
-export const mailLanguage = (): MailLanguage => "en";
+/** The language of console e-mails: the installation's when it is Italian or Chinese, otherwise English. */
+export const mailLanguage = (): MailLanguage => {
+  const l = defaultLanguage();
+  return l === "it" || l === "zh" ? l : "en";
+};
 
 export type MailKind =
   | { kind: "invite"; organisation: string; inviter: string | null; url: string; hours: number }
