@@ -99,15 +99,73 @@ export function auditAction(method: string, routePath: string): AuditAction | nu
   return { action: `${resource}.${verb}`, targetType: resource, targetParam: last.startsWith(":") ? last.slice(1) : null };
 }
 
-const SECRET_KEY = /secret|token|password|passwd|authorization|api[-_]?key|credential|cookie|private[-_]?key/i;
+/**
+ * Names of fields that hold a secret. A token only as the name's last word (`token`, `userToken`, `api_token`,
+ * `X-Auth-Token`): `inputTokens`, `firstTokenMs` or `dailyTokenBudget` count or limit tokens and stay readable.
+ */
+const SECRET_KEY = /secret|token$|password|passwd|authorization|api[-_]?key|credential|cookie|private[-_]?key/i;
 const MAX_STRING = 500;
 const MAX_ITEMS = 50;
 const MAX_JSON = 16 * 1024;
 
-/** Copy of a request body that is safe to keep: secrets redacted, long values shortened. */
+/** An address in a text: a scheme and `//`, up to a space, a quote or an angle bracket. */
+const ADDRESS = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/gi;
+/** A placeholder of a template (`{{id}}` in API sources, `{host}` in actions), not a value. */
+const PLACEHOLDER = /^\{\{?[^{}]*\}\}?$/;
+const PLACEHOLDERS = /\{\{?[^{}]*\}\}?/g;
+const REDACTED = "[redacted]";
+
+/**
+ * The addresses in a text without the credentials they may carry: the user-info part (`user:password@`) goes, and
+ * so does the value of every query parameter (a parameter without `=` as a whole) and the fragment. Every value,
+ * not only those whose names look secret: keys travel under any name (`key`, `k`, `sig`, `code`, `X-Amz-Signature`),
+ * and who changed which address needs only the names. A template's placeholders stay. An address the URL parser
+ * refuses, placeholders aside, keeps only its scheme: where its parts end is unsure. Secrets in the path (some
+ * webhook URLs) are not recognised.
+ */
+export function redactAddresses(text: string): string {
+  if (!text.includes("://")) return text;
+  return text.replace(ADDRESS, (address) => {
+    const scheme = address.slice(0, address.indexOf("://") + 3);
+    try {
+      new URL(address.replace(PLACEHOLDERS, "x"));
+    } catch {
+      return `${scheme}${REDACTED}`;
+    }
+    const hash = address.indexOf("#");
+    const beforeHash = hash < 0 ? address : address.slice(0, hash);
+    const fragment = hash < 0 ? "" : address.slice(hash + 1) ? `#${REDACTED}` : "#";
+    const q = beforeHash.indexOf("?");
+    const base = q < 0 ? beforeHash : beforeHash.slice(0, q);
+    // The authority ends at the first slash (or backslash, which special schemes read as one).
+    const rest = base.slice(scheme.length);
+    const end = rest.search(/[/\\]/);
+    const authority = end < 0 ? rest : rest.slice(0, end);
+    const host = authority.slice(authority.lastIndexOf("@") + 1);
+    const query =
+      q < 0
+        ? ""
+        : `?${beforeHash
+            .slice(q + 1)
+            .split("&")
+            .map((p) => {
+              const eq = p.indexOf("=");
+              if (eq < 0) return p && !PLACEHOLDER.test(p) ? REDACTED : p;
+              const v = p.slice(eq + 1);
+              return v && !PLACEHOLDER.test(v) ? `${p.slice(0, eq)}=${REDACTED}` : p;
+            })
+            .join("&")}`;
+    return `${scheme}${host}${end < 0 ? "" : rest.slice(end)}${query}${fragment}`;
+  });
+}
+
+/** Copy of a request body that is safe to keep: secrets redacted, also inside addresses, long values shortened. */
 export function redactForAudit(value: unknown, depth = 0, parentKey = ""): unknown {
   if (value === null || value === undefined) return value ?? null;
-  if (typeof value === "string") return value.length > MAX_STRING ? `${value.slice(0, MAX_STRING)}… (${value.length} chars)` : value;
+  if (typeof value === "string") {
+    const safe = redactAddresses(value);
+    return safe.length > MAX_STRING ? `${safe.slice(0, MAX_STRING)}… (${safe.length} chars)` : safe;
+  }
   if (typeof value !== "object") return value;
   if (depth >= 6) return "[…]";
   if (Array.isArray(value)) {
