@@ -12,6 +12,7 @@ All notable changes are documented here. The project follows [Semantic Versionin
 - **Console: one form at a time from Edit and New.** A form opens after it reads the item again, and each button waited only for its own read, so on a slow connection clicking Edit and then New (or another Edit) opened two forms, the one read last on top, which could be a different item from the one clicked last. On Assistants and Widgets, Edit, New and the link that opens an item now share one wait: further clicks are ignored until the first form is open.
 - **Console: a field's error message is red again.** The message under a field the server refused showed in the grey of the field's hint, because the hint's colour rule outranked the error colour; only the field's border was red.
 - **Console wording.** Chinese: three texts about single sign-on said «登录» twice («通过单点登录登录»); Italian: the quality-test readiness line said «serve almeno il 80%» (wrong article), now «la soglia è 80%».
+- **Overview: a source that was never read is not said to have a last copy.** When a knowledge source's sync failed, the Overview said that answers use the last copy that was read, also for a source whose first sync had failed and which holds nothing. It now says that no page has been read and the assistant has no content from this source. The `source_sync_failed` alert carries a new parameter, `documents` (what the source still holds), from which the console tells the two apart; an older console ignores it.
 
 ## 1.0.43
 

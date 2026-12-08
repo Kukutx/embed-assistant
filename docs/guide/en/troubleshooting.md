@@ -99,7 +99,7 @@ Look at **Knowledge**: the **Status** column and the error under it.
 | API source: a message such as "… more than the item limit …" | The API publishes more items than **Max items**; the others were not read, and nothing was deleted, to be safe | Raise **Max items** with **Edit** (up to 5000), then **Sync**; for a longer list, ask technical support to narrow it with a filter in the **URL** |
 | Stuck on **queued** or **updating** for a long time | A very large site, or a server busy with other syncs | Wait; if nothing moves for an hour, call technical support |
 
-The Overview alert "The knowledge source … could not be updated" means the same. Meanwhile, answers use the last copy that was read.
+The Overview alert "The knowledge source … could not be updated" means the same. Meanwhile, answers use the last copy that was read; when no page was ever read, the alert says so, and the assistant has nothing from this source until a sync succeeds.
 
 ## The chat on the site
 

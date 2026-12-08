@@ -1371,6 +1371,7 @@
 "Ask whoever manages the server to raise the storage limit for attachments, or keep conversations for a shorter time in Settings.": "请服务器维护人员提高附件的存储上限，或在“设置”中缩短对话的保留时间。",
 "The knowledge source \"{0}\" could not be updated": "知识来源“{0}”无法更新",
 "Answers use the last copy that was read.": "回答会使用上一次读取的内容。",
+"No page has been read: the assistant has no content from this source.": "尚未读取任何页面：助手没有来自此来源的内容。",
 "Open Knowledge and sync it again; if it fails again, check that the site or API is reachable.": "打开“知识库”重新同步；如果仍然失败，请检查网站或 API 能否访问。",
 "Search by meaning failed once in the last hour, at {0}": "过去一小时内语义搜索失败了 1 次，时间为 {0}",
 "Search by meaning failed {0} times in the last hour, the last at {1}": "过去一小时内语义搜索失败了 {0} 次，最近一次在 {1}",

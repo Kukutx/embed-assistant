@@ -8,6 +8,7 @@ import type { CapacityAlert, CapacityBudget, CapacityDeployment, CapacityPeriod,
 import { publicSuffixWildcard } from "../auth/origin.js";
 import type { Config } from "../config.js";
 import type { Sql } from "../db/pool.js";
+import { documentCount } from "../db/store.js";
 import { connectionLocation } from "../models/connections.js";
 import { dataLocation, isLocalModelUrl } from "../models/location.js";
 import { keywordOnlySearches } from "../knowledge/searchHealth.js";
@@ -122,7 +123,8 @@ export interface AlertInput {
   topFailure: { id: string; name: string; cause: FailoverCause } | null;
   budgets: CapacityBudget[];
   storage: CapacityReport["storage"];
-  failedSources: { id: string; name: string; error: string | null }[];
+  /** `documents`: what the source holds now (0 when nothing was ever read, so answers have nothing from it). */
+  failedSources: { id: string; name: string; error: string | null; documents?: number }[];
   /** Searches that used keyword matches only in the last hour (this server process), and the embeddings deployment. */
   keywordOnly?: { failures: number; lastAt: string | null; target: { id: string; name: string } | null };
   /** Problems of the model aliases the tenant's assistants use (ModelRegistry.aliasProblems), with those assistants' names. */
@@ -219,7 +221,7 @@ export function capacityAlerts(i: AlertInput, t: CapacityThresholds): CapacityAl
     });
   }
   for (const src of i.failedSources) {
-    out.push({ code: "source_sync_failed", severity: "warning", params: { source: src.name, error: src.error }, target: { type: "source", id: src.id, name: src.name } });
+    out.push({ code: "source_sync_failed", severity: "warning", params: { source: src.name, error: src.error, documents: src.documents ?? null }, target: { type: "source", id: src.id, name: src.name } });
   }
   for (const p of i.aliasProblems ?? []) {
     const alias = { type: "alias" as const, id: p.alias, name: p.alias };
@@ -373,8 +375,9 @@ export async function capacity(d: CapacityDeps, tenantId: string, days: number, 
         (SELECT count(*)::int FROM documents WHERE tenant_id = ${tenantId}
            AND source_id IN (SELECT id FROM knowledge_sources WHERE tenant_id = ${tenantId})) AS documents,
         (SELECT count(*)::int FROM chunks WHERE tenant_id = ${tenantId}) AS chunks`,
-    () => sql<{ id: string; name: string; error: string | null }[]>`
-      SELECT id, name, last_error AS error FROM knowledge_sources WHERE tenant_id = ${tenantId} AND status = 'failed' ORDER BY name`,
+    () => sql<{ id: string; name: string; error: string | null; documents: number }[]>`
+      SELECT s.id, s.name, s.last_error AS error, (${documentCount(sql)})::int AS documents
+      FROM knowledge_sources s WHERE s.tenant_id = ${tenantId} AND s.status = 'failed' ORDER BY s.name`,
     () => sql<ConnectionInfo[]>`
       SELECT id, name, provider, base_url, model, input_price_per_mtok, output_price_per_mtok
       FROM model_connections WHERE tenant_id = ${tenantId}`,

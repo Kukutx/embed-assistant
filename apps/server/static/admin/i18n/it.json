@@ -1371,6 +1371,7 @@
 "Ask whoever manages the server to raise the storage limit for attachments, or keep conversations for a shorter time in Settings.": "Chiedi a chi gestisce il server di alzare il limite di spazio per gli allegati, oppure riduci in Impostazioni il periodo di conservazione delle conversazioni.",
 "The knowledge source \"{0}\" could not be updated": "Non è stato possibile aggiornare la fonte «{0}»",
 "Answers use the last copy that was read.": "Le risposte usano l'ultima copia letta.",
+"No page has been read: the assistant has no content from this source.": "Nessuna pagina letta: l'assistente non ha contenuti da questa fonte.",
 "Open Knowledge and sync it again; if it fails again, check that the site or API is reachable.": "Apri Base di conoscenza e usa Aggiorna ora; se non riesce di nuovo, verifica che il sito o l'API siano raggiungibili.",
 "Search by meaning failed once in the last hour, at {0}": "La ricerca per significato non ha funzionato una volta nell'ultima ora, alle {0}",
 "Search by meaning failed {0} times in the last hour, the last at {1}": "La ricerca per significato non ha funzionato {0} volte nell'ultima ora (l'ultima alle {1})",

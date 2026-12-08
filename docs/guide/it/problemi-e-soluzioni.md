@@ -99,7 +99,7 @@ Guarda **Base di conoscenza**: la colonna **Stato** e l'errore riportato sotto.
 | Fonte API: un messaggio (in inglese) come «… more than the item limit …» | L'API pubblica più elementi del **Numero massimo di elementi**; gli altri non sono stati letti e per prudenza non è stato eliminato nulla | Aumenta il **Numero massimo di elementi** con **Modifica** (fino a 5000) e poi usa **Aggiorna ora**; per un elenco più lungo, chiedi all'assistenza tecnica di restringerlo con un filtro nell'**URL** |
 | Ferma a lungo su **in coda** o **aggiornamento in corso** | Un sito molto grande, oppure un server impegnato con altri aggiornamenti | Attendi; se dopo un'ora non cambia nulla, avvisa l'assistenza tecnica |
 
-L'avviso della Panoramica «Non è stato possibile aggiornare la fonte …» ha lo stesso significato. Nel frattempo le risposte usano l'ultima copia letta.
+L'avviso della Panoramica «Non è stato possibile aggiornare la fonte …» ha lo stesso significato. Nel frattempo le risposte usano l'ultima copia letta; se non è mai stata letta nessuna pagina, l'avviso lo dice e l'assistente non ha contenuti da questa fonte finché un aggiornamento non riesce.
 
 ## La chat nel sito
 

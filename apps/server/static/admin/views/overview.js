@@ -393,7 +393,8 @@ function alertText(a, days) {
     case "source_sync_failed":
       return {
         title: tx("The knowledge source \"{0}\" could not be updated", p.source),
-        meaning: tx("Answers use the last copy that was read."),
+        // documents: what the source still holds (servers before 1.0.44 leave it out).
+        meaning: p.documents === 0 ? tx("No page has been read: the assistant has no content from this source.") : tx("Answers use the last copy that was read."),
         technical: p.error ?? null,
         action: tx("Open Knowledge and sync it again; if it fails again, check that the site or API is reachable."),
         link: ["#/knowledge", tx("Knowledge")],

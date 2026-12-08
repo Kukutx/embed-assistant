@@ -1035,6 +1035,24 @@ test("says which saved key cannot be read and where to enter it again", async ({
   await expect(main).not.toContainText("Restored model");
 });
 
+test("says when a knowledge source that failed was never read, instead of saying that answers use its last copy", async ({ page }) => {
+  const headers = { authorization: `Bearer ${seed().adminKey}` };
+  // An address that cannot resolve: the first sync fails and nothing is ever read.
+  const made = await page.request.post("/v1/admin/sources", { headers, data: { name: "Never read e2e", type: "website", url: "https://never-read.invalid/" } });
+  expect(made.status(), await made.text()).toBe(201);
+  const source = await made.json();
+  try {
+    const status = async () => (await (await page.request.get(`/v1/admin/sources/${source.id}`, { headers })).json()).status;
+    await expect.poll(status, { timeout: 30_000 }).toBe("failed");
+    await signIn(page);
+    const alert = page.getByRole("listitem").filter({ hasText: 'The knowledge source "Never read e2e" could not be updated' });
+    await expect(alert).toContainText("No page has been read: the assistant has no content from this source.");
+    await expect(alert).not.toContainText("Answers use the last copy that was read.");
+  } finally {
+    await page.request.delete(`/v1/admin/sources/${source.id}`, { headers });
+  }
+});
+
 test("shows the readiness check on Embed and after a save, and records a confirmation by hand", async ({ page }) => {
   const auth = { authorization: `Bearer ${seed().adminKey}` };
   const a = await (await page.request.post("/v1/admin/assistants", { headers: auth, data: { name: "Readiness e2e", followUps: false, queryRewrite: false } })).json();
