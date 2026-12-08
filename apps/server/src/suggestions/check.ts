@@ -14,6 +14,7 @@ import { quotedPassages, quoteSettingsOf } from "../models/extractive.js";
 import type { ModelRegistry } from "../models/registry.js";
 import type { SourcePassage } from "../models/types.js";
 import { TermMatcher } from "../runs/guardrails.js";
+import { forModel } from "../runs/visitorText.js";
 import { textHash } from "./choose.js";
 import { usedAnswers, writeAnswerItems } from "./answersUsed.js";
 import { candidatesOf, typedLists } from "./lists.js";
@@ -52,7 +53,8 @@ export async function checkText(deps: CheckDeps, a: AssistantRow, text: string, 
   if (!a.source_ids.length || new TermMatcher(guardrailsOf(a).blockedTerms).find(text) !== null) return none;
   const models = deps.models.forTenant(a.tenant_id);
   const search = models.searchFor(a.model_alias);
-  const params = { tenantId: a.tenant_id, sourceIds: a.source_ids, access: [ACCESS_PUBLIC], query: text };
+  // The search models get it masked when the assistant masks personal data, as a visitor's question.
+  const params = { tenantId: a.tenant_id, sourceIds: a.source_ids, access: [ACCESS_PUBLIC], query: text, modelQuery: forModel(a, text) };
   const settings = quoteSettingsOf(styleOf(a), models);
   const quoted = async (m: SearchModels) => quotedPassages({ sources: await retrieve(deps.sql, m, deps.log, params), question: text, quotesQuery: text, ...settings });
   const now = await quoted(search);

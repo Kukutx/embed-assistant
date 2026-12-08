@@ -55,10 +55,13 @@ describe.skipIf(!DB)("checks of suggested questions while other work goes on (po
   let gate: Promise<void> | null = null;
   let gateAfter = 0;
   let entered: () => void = () => {};
+  /** What the embeddings model was given. */
+  const embedded: string[] = [];
   const embeddings: EmbeddingModel = {
     id: "emb",
     model: "emb",
     async embed(texts) {
+      embedded.push(...texts);
       if (gate && gateAfter > 0) gateAfter--;
       else if (gate) {
         const g = gate;
@@ -435,5 +438,19 @@ describe.skipIf(!DB)("checks of suggested questions while other work goes on (po
     }
     expect((await sql`SELECT 1 FROM documents WHERE source_id = ${src}`).length).toBe(2);
     expect(await drain()).toBe(1);
+  });
+
+  it("masks personal data in the questions it sends to the search models when the assistant masks it", async () => {
+    const src = (await admin("POST", "/sources", { name: "Contatti", type: "manual" }, 201)).id;
+    await admin("PUT", `/sources/${src}/documents`, { title: "Ufficio tributi", content: "L'ufficio tributi risponde per posta elettronica." });
+    const EMAIL = "mario.rossi@example.com";
+    const typed = `Scrivere all'ufficio tributi da ${EMAIL}`;
+    const a = await admin("POST", "/assistants", { name: "Masked", mainLanguage: "it", sourceIds: [src], suggestions: [typed], redactPii: true }, 201);
+    embedded.length = 0;
+    expect(await drain()).toBe(1);
+    expect(embedded.some((t) => t.startsWith("Scrivere all'ufficio tributi da "))).toBe(true);
+    expect(embedded.join("\n")).not.toContain(EMAIL);
+    // Stored under the text as typed, as the lists read it.
+    expect((await loadChecks(sql, tenantId, a.id)).get(typed)).toBeDefined();
   });
 });
