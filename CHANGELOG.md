@@ -55,7 +55,7 @@ All notable changes are documented here. The project follows [Semantic Versionin
 
 ### Dependencies
 
-- CI runs on pinned database images (pgvector 0.8.7 on Postgres 16 with Node 22, pgvector 1.0 on Postgres 18 with Node 26), so an upstream release cannot turn the checks red overnight; a weekly workflow (`db-canary.yml`) runs the server tests on the moving tags.
+- CI runs on pinned database images (pgvector 0.8.7 on Postgres 16 with Node 22, pgvector 1.0 on Postgres 18 with Node 26), so an upstream release cannot turn the checks red overnight; a weekly workflow (`db-canary.yml`) runs the server tests on the moving tags. The single-server Caddy image is pinned too (`caddy:2.11.9`, what `caddy:2` gave until now), and Dependabot now proposes updates of the images both compose files pin, which CI then tests.
 - Server: `@anthropic-ai/sdk` 1.14, `hono` 4.13, `@hono/node-server` 2.1.11, `jose` 6.2, `undici` 8.13, `unpdf` 2.2.3, `tldts` 7.6. Tests: `vitest` 5, `happy-dom` 21. CI: `pnpm/action-setup` 6, `actions/upload-artifact` 7, `docker/setup-buildx-action` 4, `docker/setup-qemu-action` 4, `azure/setup-helm` 5. No change in behaviour.
 
 ### Fixes

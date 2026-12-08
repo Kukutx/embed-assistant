@@ -47,7 +47,8 @@ services:
     restart: unless-stopped
 
   caddy:
-    image: caddy:2
+    # Pinned like the database; Dependabot proposes updates.
+    image: caddy:2.11.9
     ports:
       - "80:80"
       - "443:443"
