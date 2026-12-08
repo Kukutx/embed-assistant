@@ -644,8 +644,8 @@ export async function offerQualityRuns(assistantIds, intro) {
   });
   const all = h("button", { class: "btn primary", type: "button", text: tx("Run all") });
   // Each suite on its own: one that fails says why on its line, and the others still start.
+  // safely() keeps it busy, and focused, while it runs; it is turned off once nothing is left to run.
   all.onclick = safely(async () => {
-    all.disabled = true;
     for (const r of rows) {
       if (!r.button.isConnected) continue;
       r.msg.replaceChildren();

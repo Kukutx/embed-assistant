@@ -8,6 +8,7 @@ All notable changes are documented here. The project follows [Semantic Versionin
 
 - **Console: the skip link counts as one.** «Skip to main content» pointed nowhere (`#`), so accessibility checkers listed it as content outside every landmark (axe `region`). It now names the page's main area, which it jumps to as before.
 - **Console: a dialog opens on its first field.** Dialogs opened on their Close button, so a keyboard or screen-reader user had to move on before typing, and pressing Enter closed the dialog. A form now opens on its first field that can be changed; a dialog with nothing to change opens on its title, so it is read from the top (the WAI-ARIA dialog pattern). Confirmations still open on Cancel.
+- **Console: the keyboard focus stays on a button while it works.** A button switched itself off while its action ran (Save, Delete, Embed and most others), and a switched-off button loses the focus, so keyboard and screen-reader users were sent back to the top of the page after each save, and a dialog opened from such a button gave the focus back to the page when it closed. The button now stays focusable while it works, marked busy (`aria-busy`, `aria-disabled`), and still ignores further presses until it is done.
 
 ## 1.0.43
 

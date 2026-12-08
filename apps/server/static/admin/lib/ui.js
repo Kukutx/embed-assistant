@@ -598,18 +598,23 @@ export function showError(what) {
   return dlg;
 }
 
+const working = new WeakSet();
 /**
- * Runs an async action started by a button. The button stays disabled (and aria-busy) until the action
- * ends, so a double click runs it once. Returns the action's result, or undefined when already running.
+ * Runs an async action started by a button. Until it ends the button ignores clicks, so a double click runs it once,
+ * and says so (aria-disabled, aria-busy), but stays focusable: a disabled button would drop the keyboard focus to the
+ * page, and a dialog opened meanwhile would give it back there. Returns the action's result, or undefined when already running.
  */
 export async function busy(button, action) {
-  if (!button || button.disabled) return button ? undefined : action();
-  button.disabled = true;
+  if (!button) return action();
+  if (button.disabled || working.has(button)) return undefined;
+  working.add(button);
+  button.setAttribute("aria-disabled", "true");
   button.setAttribute("aria-busy", "true");
   try {
     return await action();
   } finally {
-    button.disabled = false;
+    working.delete(button);
+    button.removeAttribute("aria-disabled");
     button.removeAttribute("aria-busy");
   }
 }
