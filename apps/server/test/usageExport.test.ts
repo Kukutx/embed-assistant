@@ -318,7 +318,9 @@ describe.skipIf(!DB)("usage export (postgres)", () => {
     // A second call outside runs adds to the same hour.
     await tenantModels.complete("fast", { system: "s", prompt: "a draft" });
     await vi.waitFor(async () => expect((await sql`SELECT input_tokens::int AS i FROM model_usage WHERE tenant_id = ${tenants.a}`)[0]).toEqual({ i: 80 }));
-    expect(await sql`SELECT 1 FROM model_usage WHERE tenant_id = ${tenants.b}`).toHaveLength(0);
+    // Another organisation's call is its own, and never in this one's export.
+    await s.models.forTenant(tenants.b).complete("fast", { system: "s", prompt: "another tenant's report" });
+    await vi.waitFor(async () => expect((await sql`SELECT input_tokens::int AS i FROM model_usage WHERE tenant_id = ${tenants.b}`)[0]).toEqual({ i: 40 }));
 
     const q = `from=${encodeURIComponent(before)}&bucket=hour`;
     const byModel = (await exp(`${q}&by=connection`)).items;
