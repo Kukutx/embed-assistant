@@ -2,6 +2,16 @@
 
 All notable changes are documented here. The project follows [Semantic Versioning](https://semver.org/); the `/v1` HTTP protocol is backward compatible across 1.x.
 
+## 1.0.44 (Unreleased)
+
+### Before you upgrade
+
+- **Tools of remote MCP servers wait for a person's approval; at the upgrade nothing changes.** Migration 047 adds `mcp_servers.approved_tools` and records the tools each server offers now (listed at its last refresh and allowed by `allowedTools`) as approved, as they are, asking the visitor as before: tools the server marks read-only keep running without asking. Assistants keep the same tools with the same texts. From then on a tool a server adds stays off until a person approves it, a tool it changes keeps its approved description and schema until the change is approved, the tools of a newly connected server are all off until approved, and changing a server's address clears its approvals. Only a person signed in to the console as Owner or Admin approves (**MCP servers → Tools**, or `POST /v1/admin/mcp-servers/{id}/approve` with a console session): admin keys get `403` with `reason: person_only`. So automation that connects MCP servers with an admin key needs a person to approve their tools before assistants use them, and an installation where everyone signs in with the admin key needs a person invited under **Team and sign-in** first. A server whose tool list was empty at the upgrade (it was never reached) has nothing approved. After the upgrade, look once at the tools that run without asking: the server's read-only hint is no longer trusted for new approvals. Rolling back to 1.0.43 ignores the column and offers every allowed tool again, as before; the approvals are kept for the next upgrade.
+
+### New
+
+- **MCP tools stay as they were approved.** A remote MCP server decides its tools' names and descriptions, and those reach the model: until now a tool it added or rewrote reached assistants at the next refresh (every 6 hours) with nobody approving it, and a tool it marked `readOnlyHint` ran without asking the visitor. Now each tool has a digest of its definition (`sha256:` of name, title, description, input schema and annotations, documented in [MCP](docs/mcp.md#tool-digests) so that exports can carry it), a person approves exact tool names at the digests shown, and the model sees the approved definition: new tools stay off, changed tools keep the approved text until the change is approved, and an approval never covers a tool added later. Each approved tool has its own "ask the visitor before each call" setting, on by default, also for tools the server marks read-only; a call asks when both the server's `confirm` and the tool's do. Approvals are audited (`mcp-servers.approve`). `GET /v1/admin/mcp-servers/{id}/tools` shows each tool as listed and as approved, with what changed; servers list `pendingTools` and each tool's `approval` and `digest`. In the console, **MCP servers → Tools** shows the same in it/en/zh, with the approved and the new text side by side; with an admin key it is read-only.
+
 ## 1.0.43
 
 ### Before you upgrade

@@ -57,12 +57,44 @@ Console → *MCP servers* → *Connect MCP server*, or `POST /v1/admin/mcp-serve
 }
 ```
 
-Then tick the server in the assistant's settings (`mcpServerIds`).
+Then tick the server in the assistant's settings (`mcpServerIds`), and have a person approve its tools (below): until then the assistant uses none of them.
 
 - The tool list is fetched when you connect, refreshed every 6 hours in the background, and on demand (*Refresh*, `POST /v1/admin/mcp-servers/{id}/refresh`). Connection errors are shown on the server.
-- The model sees each tool as `<name>__<tool>` (for example `helpdesk__create_ticket`), with the server's description and JSON Schema. Arguments are validated before the call.
-- `confirm` (default on) asks the visitor before every call, **except** tools the server marks `readOnlyHint`. Only connect servers you trust: their descriptions and annotations are shown to the model.
-- `allowedTools` limits which tools are exposed; `requireUser` hides the server from anonymous visitors.
+- The model sees each approved tool as `<name>__<tool>` (for example `helpdesk__create_ticket`), with the description and JSON Schema that were approved. Arguments are validated against that schema before the call.
+- `confirm` (default on) asks the visitor before calls; each approved tool has its own setting too, and a call asks when both do. The server's `readOnlyHint` is not trusted: a tool runs without asking only when a person approved it that way.
+- `allowedTools` limits which tools are exposed (empty: every tool the server lists, once approved); `requireUser` hides the server from anonymous visitors.
 - Headers are encrypted at rest and never returned. Requests use the SSRF-safe client (private addresses need `OUTBOUND_ALLOW_PRIVATE_NETWORKS=true`).
 - Results are passed to the model as text (structured content as JSON, max 16 KB). Tools that ask for more input mid-call (elicitation, sampling) return an error to the model, because there is nobody on the server side of that loop.
-- `POST /v1/admin/mcp-servers/{id}/test` calls a tool with sample arguments.
+- `POST /v1/admin/mcp-servers/{id}/test` calls a tool with sample arguments, approved or not.
+
+### Approving tools
+
+A remote server decides what its tools are called and what their descriptions say, and those texts reach the model, so a server could change what the assistant does without anyone noticing. A tool is therefore offered to the model only once a person approves it, and stays as approved:
+
+- **New tools stay off.** At connect and at every refresh, a tool the server lists for the first time is `new`: the model does not see it until a person approves it.
+- **Changed tools keep the approved text.** When a refresh brings another definition of an approved tool (title, description, input schema or annotations), the tool is `changed`: the model keeps seeing the approved definition until a person approves the new one. A tool the server no longer lists is not offered (`removed`).
+- **Exact names.** An approval names each tool; it never covers another one, one the server adds later included (`lookup` does not cover `lookup_all`). An empty `allowedTools` means "every tool the server lists, once approved", not an approval.
+- **A person approves, an API key reads.** Only a person signed in to the console with the `config:write` permission (Owner, Admin) approves. An admin key (`ea_admin_…`) gets `403` with `reason: person_only`; it can read the state. Each approval is in the audit log (`mcp-servers.approve`, with the names and digests).
+- **The read-only hint is checked by a person, once per tool.** Each approved tool has its own `confirm` (default on). For a tool the server marks `readOnlyHint`, a person who has checked that it only reads approves it with `confirm: false`; until then it asks the visitor like any other.
+- **Another address waits again.** Changing the server's `url` clears its approvals: the tools at the new address wait for a person. Other changes (title, headers, allowed tools) keep them.
+
+`GET /v1/admin/mcp-servers/{id}/tools` lists each tool as listed now (`current`) and as approved (`approved`), with `state` (`approved`, `new`, `changed`, `removed`), `changes` (which fields differ), `allowed` and `inUse`, and `canApprove` for the caller. `GET /v1/admin/mcp-servers` gives each listed tool its `approval` and `digest`, and each server `pendingTools` (allowed tools waiting for a person). To approve, send the digests as shown:
+
+```http
+POST /v1/admin/mcp-servers/{id}/approve
+{ "tools": [ { "name": "get_ticket", "digest": "sha256:…", "confirm": false }, { "name": "create_ticket", "digest": "sha256:…" } ] }
+```
+
+A tool that is no longer listed, or whose digest differs from the one sent (it changed after it was shown), makes the whole request fail with `409`, `reason: changed` and `tools` (their names); nothing is approved. Approving an approved tool again changes its `confirm`. In the console: *MCP servers* → *Tools*.
+
+**Servers connected before 1.0.44.** At the upgrade, the tools each server offered (listed at its last refresh and allowed by `allowedTools`) were recorded as approved as they were, asking the visitor as before (tools the server marked read-only run without asking), so nothing changed. They show `approvedBy: null` and `digest: null` and are compared by title, description, input schema and read-only hint until they are approved again. Review them under *Tools*, above all those that run without asking.
+
+### Tool digests
+
+`digest` identifies a tool's definition, so that a person approves exactly what they saw and another system (an export, a plugin catalogue) can check a tool against it:
+
+1. Take the tool as stored: `name`, `title` (or `null`), `description` (at most 2000 characters), `inputSchema` (an object schema; `{ "type": "object", "properties": {} }` when the server sends none) and `annotations`, which keeps only `title`, `readOnlyHint`, `destructiveHint`, `idempotentHint` and `openWorldHint` (`{}` when none).
+2. Write `{ "annotations", "description", "inputSchema", "name", "title" }` as JSON with the keys of every object sorted and no whitespace (RFC 8785, JSON Canonicalization Scheme).
+3. `digest` is `sha256:` followed by the lowercase hex SHA-256 of that text in UTF-8.
+
+For example `{"annotations":{"readOnlyHint":true},"description":"Find a case.","inputSchema":{"properties":{"id":{"type":"string"}},"type":"object"},"name":"lookup","title":null}` has the digest `sha256:58a95541d9ed106637b9462ce935a557ba4ccec9a4990605638425179ec7b536`.
