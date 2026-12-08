@@ -727,6 +727,17 @@ Contrassegno disabili`, answer: "All'ufficio mobilità, con il certificato del m
     expect(await shown()).toEqual([]);
     expect(await drain()).toBe(1);
     expect(await shown()).toEqual([NEW]);
+    // Hidden, then rewritten: the console lists neither wording until the check, then the new one, still hidden.
+    const NEWER = "Dove si chiede il contrassegno disabili?";
+    const listed = async () =>
+      (await view(a.id)).lists.flatMap((l: { items: { text: string; itemId?: string; hidden?: boolean }[] }) => l.items).filter((i: { itemId?: string }) => i.itemId).map((i: { text: string; hidden?: boolean }) => ({ text: i.text, hidden: i.hidden }));
+    const item = (await view(a.id)).lists.flatMap((l: { items: { text: string; itemId?: string }[] }) => l.items).find((i: { text: string; itemId?: string }) => i.text === NEW && i.itemId);
+    await admin("PATCH", `/assistants/${a.id}/suggestions/${item.itemId}`, { hidden: true });
+    await admin("PUT", `/sources/${src}/answers`, { id: answer.id, question: NEWER, answer: "All'ufficio mobilità, con il certificato del medico legale." });
+    expect(await listed()).toEqual([]);
+    expect(await drain()).toBe(1);
+    expect(await listed()).toEqual([{ text: NEWER, hidden: true }]);
+    expect(await shown()).toEqual([]);
   });
 
   it("checks a suggestion against what anyone may read: a page for staff only never makes it ready for quotes", async () => {
