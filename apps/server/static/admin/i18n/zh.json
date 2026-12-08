@@ -1859,7 +1859,6 @@
 "State": "状态",
 "The simulator needs no outside account: what you write here arrives as from a phone, and the table shows what the assistant sent back.": "模拟器不需要任何外部账号：你在这里写的内容会像从手机发来一样送达，表格显示助手发回的内容。",
 "Try {0}": "试用 {0}",
-"A phone number or chat id, or its last digits": "电话号码或聊天 ID，或其最后几位",
 "Last message": "最近一条消息",
 "asked for no more messages": "已要求不再接收消息",
 "Erase this person's data": "删除此人的数据",
@@ -1891,5 +1890,6 @@
 "A channel is for everyone: nobody signs in on a messaging service.": "渠道面向所有人：在消息服务中没有人登录。",
 "waiting": "等待中",
 "sent": "已发送",
-"waiting for the person to write again": "等待对方再次发消息"
+"waiting for the person to write again": "等待对方再次发消息",
+"Number or chat id": "号码或聊天 ID"
 }

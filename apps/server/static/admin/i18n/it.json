@@ -1859,7 +1859,6 @@
 "State": "Stato",
 "The simulator needs no outside account: what you write here arrives as from a phone, and the table shows what the assistant sent back.": "Il simulatore non richiede account esterni: ciò che scrivi qui arriva come da un telefono e la tabella mostra ciò che l'assistente ha risposto.",
 "Try {0}": "Prova {0}",
-"A phone number or chat id, or its last digits": "Un numero di telefono o un ID chat, oppure le sue ultime cifre",
 "Last message": "Ultimo messaggio",
 "asked for no more messages": "ha chiesto di non ricevere altri messaggi",
 "Erase this person's data": "Cancella i dati di questa persona",
@@ -1891,5 +1890,6 @@
 "A channel is for everyone: nobody signs in on a messaging service.": "Un canale è per tutti: su un servizio di messaggistica nessuno accede.",
 "waiting": "in attesa",
 "sent": "inviato",
-"waiting for the person to write again": "in attesa che la persona scriva di nuovo"
+"waiting for the person to write again": "in attesa che la persona scriva di nuovo",
+"Number or chat id": "Numero o ID chat"
 }

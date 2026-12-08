@@ -198,7 +198,8 @@ function connectionForm(w, c, assistants, adapters) {
       input = h("input", { name: `settings.${f.name}`, type: f.kind === "number" ? "number" : f.kind === "url" ? "url" : "text", min: f.kind === "number" ? 0 : undefined, value: value ?? "", required: f.required && f.kind !== "secret" });
     }
     inputs.set(f, input);
-    return field(label + (f.required ? " *" : ""), input, help);
+    // Required by the adapter, or by these settings (the server lists what is missing).
+    return field(label + (f.required || c?.missing?.includes(f.name) ? " *" : ""), input, help);
   };
   // Settings rarely changed (a gateway's address, an API version) are folded away.
   const advanced = adapter.fields.filter((f) => f.advanced).map(row).filter(Boolean);
@@ -335,7 +336,7 @@ function tryIt(w) {
 
 /** Find a person by their number or chat id: for a question about their data, or to erase it. */
 function findPerson() {
-  const input = h("input", { name: "address", type: "search", minlength: 3, maxlength: 64, placeholder: tx("A phone number or chat id, or its last digits") });
+  const input = h("input", { name: "address", type: "search", minlength: 3, maxlength: 64, placeholder: tx("Number or chat id") });
   const out = h("div", { "aria-live": "polite" });
   const search = async () => {
     const r = await api("GET", `/channels/threads?address=${encodeURIComponent(input.value.trim())}`);
