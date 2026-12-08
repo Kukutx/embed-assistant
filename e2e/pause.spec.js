@@ -78,6 +78,13 @@ test("pauses and resumes a widget from the console: the chat hidden, then a noti
   // The overview says so.
   await openPage(page, "overview");
   await expect(page.locator(".attention")).toContainText(`Widget paused: ${name}`);
+  // The readiness check too, as advice nobody confirms.
+  await page.goto(`/admin/#/widgets?readiness=${widgetId}`);
+  const advice = page.locator('dialog[open] section.readiness [data-check="paused"]');
+  await expect(advice).toContainText("The chat is not paused");
+  await expect(advice).toContainText("Visitors see no chat button. Questions are refused until it is resumed");
+  await expect(advice.getByRole("button", { name: /Confirm/ })).toHaveCount(0);
+  await page.keyboard.press("Escape");
 
   // Resume from the list, then pause again showing a notice.
   await openPage(page, "widgets");
