@@ -194,6 +194,7 @@ const CONFLICTS = () => ({
   already_handled: tx("Someone else has already handled this. Reload the page to see the current state."),
   not_open: tx("This item is not open any more: it changed meanwhile. Close this window to see the list as it is now."),
   changed: tx("This item changed while you were reading it. Close this window to see the list as it is now."),
+  already_running: tx("This is already running or waiting to run. Try again once it has finished."),
 });
 /** Actions only an Owner may take (403 `owner_only`, by `details.action`); without one, the admin keys of 1.0.42. */
 const OWNER_ONLY = () => ({
