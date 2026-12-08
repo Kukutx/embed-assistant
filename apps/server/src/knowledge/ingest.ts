@@ -571,7 +571,7 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
     /** api sources: what the operator should know about this sync (the source's lastError). */
     const notes: string[] = [];
     /** api sources: what the read listed (different items), and what it is measured against. */
-    let listed: { items: number; baseline: number | undefined; lastComplete: number; scope: string; complete: boolean } | null = null;
+    let listed: { items: number; baseline: number | undefined; lastComplete: number; scope: string; pageError: string | null } | null = null;
     /** api sources: decides again as an ordinary sync, when another run of the job used the acceptance (see takeAcceptance). */
     let ordinary: (() => void) | null = null;
     /** Why the accepted shorter list was not applied, for the source's lastError. */
@@ -582,8 +582,13 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
      */
     const refuse = (because: string | null) => {
       const l = listed!;
-      if (l.complete && l.lastComplete > 0) refusal = { items: l.items, lastComplete: l.lastComplete, scope: l.scope };
-      if (l.items === 0) throw new ApiListRefused(`the API returned no items${because ? ` (${because})` : ""}`, "the API returned no items");
+      if (!l.pageError && l.lastComplete > 0) refusal = { items: l.items, lastComplete: l.lastComplete, scope: l.scope };
+      if (l.items === 0) {
+        // No item read before a page failed: whether items follow is unknown. The sync fails as any other (its job
+        // tries again, with its acceptance), rather than refusing a list.
+        if (l.pageError) throw new Error(`could not read ${l.pageError}; the pages read listed no items`);
+        throw new ApiListRefused(`the API returned no items${because ? ` (${because})` : ""}`, "the API returned no items");
+      }
       keepAll = true;
       const note = `the API returned ${l.items} items, less than half of the ${l.baseline} of the last complete sync, so nothing was removed (${because ?? "if the API really lists fewer items now, accept the shorter list"})`;
       notes.push(note);
@@ -732,7 +737,7 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
       // An empty list again, after a sync that accepted one and with nothing stored since, is no change.
       const empty = items === 0 && baseline !== 0;
       const shorter = empty || (!result.pageError && !!baseline && items < baseline * SHRINK_LIMIT);
-      listed = { items, baseline, lastComplete: baseline ?? stored, scope, complete: !result.pageError };
+      listed = { items, baseline, lastComplete: baseline ?? stored, scope, pageError: result.pageError };
       // An accepted list is removed down to what the API lists, but only under the settings it was accepted with,
       // after a complete read (no page or item failed, the item limit not reached) that lists at least what the
       // admin accepted; and (checked when removing) only when it removes exactly the documents the refusal counted.

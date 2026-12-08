@@ -380,12 +380,34 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     for (const id of [paged, limited, failed]) expect((await synced(id)).some((e) => e.acceptedShorterList)).toBe(false);
 
     // An empty page that points to one that fails: whether items follow is unknown, so there is nothing to accept.
-    const pointed = await create("Partial: empty page", items(1, 2), { url: `${base}/feed`, config: { ...config, pagination: { type: "nextUrl", nextPath: "next" } } });
+    // The sync fails as any other, saying which page failed, and its job tries again; once the page answers, the
+    // empty list is refused and offered.
+    const feed = { url: `${base}/feed`, config: { ...config, pagination: { type: "nextUrl", nextPath: "next" } } };
+    const pointed = await create("Partial: empty page", items(1, 2), feed);
     list = [];
     failPage = 2;
-    const unknown = await sync(pointed);
+    await admin("POST", `/sources/${pointed}/sync`, undefined, 202);
+    await runOnce();
     failPage = null;
-    expect(unknown).toMatchObject({ status: "failed", documentCount: 2, shorterList: null });
+    expect(await source(pointed)).toMatchObject({ status: "failed", lastError: "could not read page 2: HTTP 500; the pages read listed no items", documentCount: 2, shorterList: null });
+    expect((await jobsOf(pointed)).at(-1)).toMatchObject({ status: "queued", attempts: 1 });
+    await runJobs({ retries: true });
+    expect(await source(pointed)).toMatchObject({ status: "failed", lastError: "the API returned no items", documentCount: 2, shorterList: { items: 0, toRemove: 2 } });
+    expect((await jobsOf(pointed)).at(-1)).toMatchObject({ status: "succeeded", attempts: 2 });
+
+    // The same while an acceptance waits: it is kept for the next attempt, which applies it.
+    await admin("POST", `/sources/${pointed}/sync`, await accepting(pointed), 202);
+    failPage = 2;
+    await runOnce();
+    failPage = null;
+    expect(await source(pointed)).toMatchObject({ status: "failed", lastError: "could not read page 2: HTTP 500; the pages read listed no items", documentCount: 2 });
+    expect((await jobsOf(pointed)).at(-1)).toMatchObject({ status: "queued", attempts: 1, payload: { acceptShorterList: { items: 0, toRemove: 2 } } });
+    expect(await outcome(pointed)).toBeUndefined();
+    await runJobs({ retries: true });
+    expect(await source(pointed)).toMatchObject({ status: "succeeded", lastError: null, documentCount: 0, shorterList: null });
+    expect((await audit(pointed)).filter((r) => r.action.startsWith("sources.shorter-list")).map((r) => [r.action, r.changes])).toEqual([
+      ["sources.shorter-list-applied", { accepted: 0, items: 0, lastComplete: 2, removed: 2 }],
+    ]);
   });
 
   it("records an accepted sync that failed, or found the list no shorter, as not applied", async () => {
