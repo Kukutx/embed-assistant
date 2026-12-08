@@ -16,6 +16,8 @@ export interface JobRow {
 /** Webhooks retry for about 4 hours (30s, 1m, 2m ... 64m); ingestion three times. */
 const MAX_ATTEMPTS: Record<JobType, number> = { ingest_source: 3, deliver_webhook: 9, run_eval: 2, analyze_topics: 2, check_suggestions: 2 };
 const STALE_AFTER = "15 minutes";
+/** How often a running job's lock is renewed, well within STALE_AFTER. */
+const HEARTBEAT_MS = 60_000;
 
 export async function enqueueJob(sql: Sql | import("postgres").TransactionSql<{}>, tenantId: string, type: JobType, payload: Record<string, unknown>): Promise<string> {
   const id = newId("job");
@@ -45,6 +47,7 @@ export class JobWorker {
     private readonly handlers: Partial<Record<JobType, (job: JobRow) => Promise<void>>>,
     private readonly idleMs = 1000,
     private readonly lanes: JobType[][] = DEFAULT_LANES,
+    private readonly heartbeatMs = HEARTBEAT_MS,
   ) {}
 
   start(): void {
@@ -78,7 +81,7 @@ export class JobWorker {
     if (!job) return false;
     try {
       await withSpan(`job ${job.type}`, { attributes: { "embed_assistant.job_id": job.id, "embed_assistant.job_attempt": job.attempts } }, () =>
-        this.handlers[job.type]!(job),
+        this.beating(job, () => this.handlers[job.type]!(job)),
       );
       await this.sql`UPDATE jobs SET status = 'succeeded', last_error = NULL, updated_at = now() WHERE ${this.held(job)}`;
     } catch (err) {
@@ -94,11 +97,26 @@ export class JobWorker {
   }
 
   /**
-   * The job, while this attempt still holds it: one that ran past STALE_AFTER may have been taken over by another
-   * attempt (or be waiting for one), whose status it must not overwrite.
+   * The job, while no later attempt has claimed it (each claim counts one more): a job reset as stale but not claimed
+   * again is still this attempt's to end, one claimed again is not.
    */
   private held(job: JobRow) {
-    return this.sql`id = ${job.id} AND locked_by = ${this.workerId} AND attempts = ${job.attempts}`;
+    return this.sql`id = ${job.id} AND attempts = ${job.attempts}`;
+  }
+
+  /** Runs the handler with the job's lock renewed meanwhile: a job still running never looks stale, to any lane or worker. */
+  private async beating(job: JobRow, run: () => Promise<void>): Promise<void> {
+    const beat = setInterval(() => {
+      this.sql`UPDATE jobs SET locked_at = now() WHERE ${this.held(job)} AND status = 'running'`.catch((err: unknown) =>
+        this.log.warn({ err, job: job.id }, "job lock could not be renewed"),
+      );
+    }, this.heartbeatMs);
+    beat.unref();
+    try {
+      await run();
+    } finally {
+      clearInterval(beat);
+    }
   }
 
   private async run(types: JobType[]): Promise<void> {
