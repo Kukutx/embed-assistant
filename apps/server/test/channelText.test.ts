@@ -120,6 +120,7 @@ describe("WhatsApp adapter", () => {
     const body = fixture("whatsapp-text.json");
     expect(whatsapp.verify(post(body, { "x-hub-signature-256": sign("app-secret", body) }), c)).toBe(true);
     expect(whatsapp.verify(post(body, { "x-hub-signature-256": sign("another-secret", body) }), c)).toBe(false);
+    expect(whatsapp.verify(post(body, { "x-hub-signature-256": sign("app-secret", body).slice(0, 20) }), c)).toBe(false);
     expect(whatsapp.verify(post(body, {}), c)).toBe(false);
     // The body changed after signing.
     const changed = new TextEncoder().encode(new TextDecoder().decode(body).replace("color", "colour"));
@@ -163,6 +164,9 @@ describe("Telegram adapter", () => {
     const body = fixture("telegram-text.json");
     expect(telegram.verify(post(body, { [TELEGRAM_SECRET_HEADER]: "s3cret-token" }), c)).toBe(true);
     expect(telegram.verify(post(body, { [TELEGRAM_SECRET_HEADER]: "s3cret-tokeN" }), c)).toBe(false);
+    // Part of the token, or the token with more after it, is not the token.
+    expect(telegram.verify(post(body, { [TELEGRAM_SECRET_HEADER]: "s3cret" }), c)).toBe(false);
+    expect(telegram.verify(post(body, { [TELEGRAM_SECRET_HEADER]: "s3cret-token-and-more" }), c)).toBe(false);
     expect(telegram.verify(post(body, {}), c)).toBe(false);
     expect(telegram.verify(post(body, { [TELEGRAM_SECRET_HEADER]: "" }), conn(c.settings, { botToken: "x" }))).toBe(false);
   });

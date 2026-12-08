@@ -33,6 +33,8 @@ import { templateById } from "../templates/assistants.js";
 import { FEED_KEEP_DAYS } from "../suggestions/feed.js";
 import { chosenLists, itemsIn, loadChecksOf, loadItemsOf, type Checks, type ItemCandidate } from "../suggestions/lists.js";
 import { listWebhooks } from "../webhooks/webhooks.js";
+import { adapterOf } from "../channels/adapters/index.js";
+import { missingFields, secretsOf, settingsOf, type ConnectionRow } from "../channels/store.js";
 import {
   applies,
   assess,
@@ -40,6 +42,7 @@ import {
   evaluate,
   type CheckDef,
   type Confirmations,
+  type ReadinessChannel,
   type ReadinessConnection,
   type ReadinessContext,
   type ReadinessDataFlows,
@@ -64,6 +67,10 @@ export interface ReadinessDeps {
   evalPassPercent: number;
   /** The viewer's time zone, in which the days to a model's end date are counted (models/expiry.ts); UTC by default. */
   timeZone?: string | undefined;
+  /** Reads channel connections' secrets (to say when they cannot be read). */
+  secretsKey?: Buffer | undefined;
+  /** PUBLIC_BASE_URL: the address providers call. */
+  publicBaseUrl?: string | undefined;
 }
 
 /** Roles that may answer visitors in the inbox. */
@@ -162,6 +169,23 @@ async function contexts(
   const [checks, items] = await Promise.all([loadChecksOf(sql, tenantId, used.map((a) => a.id)), loadItemsOf(sql, used)]);
   const suggested = new Map(used.map((a) => [a.id, { checks: checks.get(a.id)!, items: items.get(a.id)! }]));
   const now = Date.now();
+  // Channel widgets' connections (1.0.44), read once for all.
+  const channelRows = widgets.some((w) => w.kind === "channel")
+    ? await sql<ConnectionRow[]>`SELECT * FROM channel_connections WHERE tenant_id = ${tenantId}`
+    : [];
+  const channelOf = (w: WidgetRow): ReadinessChannel | null => {
+    const row = channelRows.find((r) => r.widget_id === w.id);
+    const adapter = row ? adapterOf(row.provider) : null;
+    if (!row || !adapter) return null;
+    const secrets = d.secretsKey ? secretsOf(d.secretsKey, row) : {};
+    return {
+      provider: row.provider,
+      enabled: row.enabled,
+      missing: missingFields(adapter, settingsOf(adapter, row.settings ?? {}), secrets),
+      unreadable: secrets === null,
+      publicHttps: /^https:\/\//i.test(d.publicBaseUrl ?? "https://"),
+    };
+  };
   const out: { w: WidgetRow; a: AssistantRow; ctx: ReadinessContext; confirmations: Confirmations; revisions: Revisions }[] = [];
   for (const w of widgets) {
     const a = byAssistant.get(w.assistant_id);
@@ -185,6 +209,7 @@ async function contexts(
       evalPassPercent: d.evalPassPercent,
       suggested: suggested.get(a.id)!,
       feed: feedOf(sources, suggestionSourcesOf(a).feedSourceId, now),
+      channel: channelOf(w),
       dataFlows: {
         models: receivingModels(configured, a.model_alias, reportAliases),
         actions: actionFlows(a.action_ids),
@@ -266,6 +291,7 @@ function contextOf(
     suggested: { checks: Pick<Checks, "get">; items: readonly ItemCandidate[] };
     feed: ReadinessSuggestions["feed"];
     dataFlows: ReadinessDataFlows;
+    channel?: ReadinessChannel | null;
   },
 ): ReadinessContext {
   const g = guardrailsOf(a);
@@ -280,6 +306,8 @@ function contextOf(
   return {
     widget: {
       id: w.id,
+      kind: w.kind ?? "website",
+      channel: x.channel ?? null,
       allowedOrigins: w.allowed_origins,
       privacyUrl: w.theme.privacyUrl ?? null,
       privacyUrls: languagePrivacyUrls(w),

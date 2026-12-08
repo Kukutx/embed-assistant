@@ -85,6 +85,16 @@ export interface ReadinessDataFlows {
   weeklyDigest: boolean;
 }
 
+/** A channel widget's connection (channels/store.ts), as the readiness check reads it. */
+export interface ReadinessChannel {
+  provider: string;
+  enabled: boolean;
+  missing: string[];
+  unreadable: boolean;
+  /** The address the provider calls is public https (PUBLIC_BASE_URL). */
+  publicHttps: boolean;
+}
+
 /** Webhook events that carry no visitors' data; every other event does (a new event counts until listed here). */
 export const VISITOR_DATA_FREE_EVENTS: readonly string[] = ["source.synced", "audit.recorded"];
 
@@ -148,6 +158,10 @@ export interface ReadinessSuggestions {
 export interface ReadinessContext {
   widget: {
     id: string;
+    /** A website widget, or a channel on a messaging service (1.0.44; absent = website). */
+    kind?: "website" | "channel";
+    /** A channel widget's connection, as saved: its adapter, on or off, required fields missing, secrets unreadable. */
+    channel?: ReadinessChannel | null;
     allowedOrigins: string[];
     privacyUrl: string | null;
     /** The notice's address in the other languages the widget offers, where their version has its own (lib/privacyAck.ts languagePrivacyUrls). */
@@ -333,6 +347,8 @@ export const PRIVACY_REVIEW_COVERS: Readonly<Record<string, (ctx: ReadinessConte
   assistant: (ctx) => ctx.assistant.id,
   /** The sites the chat runs on (another site is another context for the data). */
   allowedOrigins: (ctx) => [...ctx.widget.allowedOrigins].sort(),
+  /** The messaging provider of a channel widget (a sub-processor of every message); absent for a website widget. */
+  channel: (ctx) => ctx.widget.channel?.provider,
   /** Sub-processors: the models (provider, address, model) that may receive visitors' text. */
   models: (ctx) => [...ctx.dataFlows.models].sort(),
   /** Masking of personal data before it reaches a model. */
@@ -405,11 +421,30 @@ export const CHECKS: CheckDef[] = [
     severity: "blocking",
     page: "widgets",
     fixId: widgetId,
+    // A channel runs on no website.
+    applies: (ctx) => ctx.widget.kind !== "channel",
     evaluate: (ctx) => {
       const origins = ctx.widget.allowedOrigins;
       if (!origins.length) return todo("none");
       if (origins.includes("*")) return todo("any_site");
       return ok(null, { count: origins.length });
+    },
+  },
+  // A channel widget (1.0.44): connected to its provider, with every field it needs, reachable at a public address, on.
+  {
+    id: "channel",
+    severity: "blocking",
+    page: "channels",
+    fixId: widgetId,
+    applies: (ctx) => ctx.widget.kind === "channel",
+    evaluate: (ctx) => {
+      const c = ctx.widget.channel;
+      if (!c) return todo("not_connected");
+      if (c.unreadable) return todo("secrets_unreadable");
+      if (c.missing.length) return todo("missing_fields", { fields: c.missing });
+      if (!c.publicHttps) return todo("not_https");
+      if (!c.enabled) return todo("off");
+      return ok(null, { provider: c.provider });
     },
   },
   {

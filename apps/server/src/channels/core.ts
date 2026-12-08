@@ -870,7 +870,7 @@ export class ChannelService {
 
   /** Send one text now, outside any conversation ("Send a test message"). */
   async test(widget: Pick<WidgetRow, "id" | "tenant_id">, adapter: ChannelAdapter, conn: Connection, to: string, text: string) {
-    const r = await adapter.send(conn, { address: to, text }, AbortSignal.timeout(30_000));
+    const r = await adapter.send(conn, { address: to, text: plainForMarkup(text, adapter.capabilities(conn).markup) }, AbortSignal.timeout(30_000));
     await noteConnection(this.s.sql, widget.id, r.ok ? { out: true, error: null } : { error: r.error });
     return r;
   }

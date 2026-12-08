@@ -819,6 +819,40 @@ test("offers an AI draft in the inbox, and says when no model can write one", as
   await expect(page.getByRole("textbox", { name: "Reply" })).toHaveValue("");
 });
 
+test("sets up a channel from the adapter's fields, switches it on and tries it with the simulator", async ({ page }) => {
+  await signIn(page);
+  await openPage(page, "channels");
+  await page.getByRole("button", { name: "New channel" }).click();
+  let dialog = page.locator("dialog[open]");
+  await dialog.getByLabel("Name").fill("Help desk on the phone");
+  await dialog.getByLabel("Channel").selectOption("simulator");
+  await dialog.getByRole("button", { name: "Create" }).click();
+  // The connection form opens, drawn from the simulator's fields: the address to paste, its signing secret to copy.
+  dialog = page.locator("dialog[open]");
+  await expect(dialog.getByRole("heading", { name: "Channel Help desk on the phone" })).toBeVisible();
+  await expect(dialog).toContainText("/v1/channels/wgt_");
+  await expect(dialog.getByText("Signing secret", { exact: true })).toBeVisible();
+  await expect(dialog.getByLabel("Markup *")).toHaveValue("stars");
+  await expectAccessible(page, { include: "dialog[open]" });
+  await dialog.getByLabel("Channel on (the provider's calls are accepted and answers are sent)").check();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
+  const row = page.locator("tr", { hasText: "Help desk on the phone" });
+  await expect(row.locator(".badge.ok", { hasText: "on" })).toBeVisible();
+  // The simulator: a question as from a phone, and what the assistant sent back, with the AI notice first.
+  await row.getByRole("button", { name: "Try it" }).click();
+  dialog = page.locator("dialog[open]");
+  await dialog.getByLabel("Message").fill("How do I add the assistant to a website?");
+  await dialog.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(dialog.locator("td", { hasText: "sent" }).first()).toBeVisible({ timeout: 20_000 });
+  await expect(dialog.locator("td").first()).toContainText("AI");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
+  // The Widgets page lists website widgets only.
+  await openPage(page, "widgets");
+  await expect(page.locator("main")).not.toContainText("Help desk on the phone");
+});
+
 test("creates a knowledge source and finds it in the list", async ({ page }) => {
   await signIn(page);
   await openPage(page, "knowledge");

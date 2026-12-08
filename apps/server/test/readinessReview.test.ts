@@ -197,6 +197,8 @@ describe("confirmations hold for what they covered", () => {
       attachments: [withWidget({ features: { ...w.features, attachments: true } })],
       voice: [withWidget({ features: { ...w.features, voice: true } })],
       access: [withWidget({ access: "signed-in" })],
+      // A channel widget's provider is a sub-processor of every message (1.0.44).
+      channel: [withWidget({ kind: "channel", channel: { provider: "whatsapp", enabled: true, missing: [], unreadable: false, publicHttps: true } })],
     };
 
     it("covers exactly the fields tested here", () => {

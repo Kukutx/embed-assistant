@@ -483,6 +483,9 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
     });
 
   // ------------------------------------------------------------------- widgets
+  /** Nobody signs in to the site on a messaging service: a channel widget is for everyone (its people are anonymous). */
+  const channelAccess = () =>
+    badRequest("invalid body", [{ path: "access", message: "a channel widget is used by everyone: nobody signs in on a messaging service", code: "custom", reason: "channel_access" }]);
   route(app, { method: "get", path: "/v1/admin/widgets", tag: A, summary: "List widgets", auth: "admin", response: { status: 200, schema: z.array(Widget) } },
     async (c) => c.json((await listWidgets(sql, tid(c))).map((w) => toWidget(w, s.secretsKey))));
 
@@ -494,6 +497,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
     async (c, { body }) => {
       if (!(await getAssistant(sql, tid(c), body.assistantId))) throw badRequest("unknown assistantId");
       refusePublicSuffix(body.allowedOrigins);
+      if (body.kind === "channel" && body.access === "signed-in") throw channelAccess();
       const secret = newSecret();
       const w = await createWidget(sql, tid(c), body, encrypt(s.secretsKey, secret));
       return c.json({ widget: toWidget(w, s.secretsKey), identitySecret: secret, embedSnippet: snippet(w.id) }, 201);
@@ -517,6 +521,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
     async (c, { body }) => {
       if (body.assistantId && !(await getAssistant(sql, tid(c), body.assistantId))) throw badRequest("unknown assistantId");
       refusePublicSuffix(body.allowedOrigins);
+      if (body.access === "signed-in" && (await getWidget(sql, tid(c), param(c, "id")))?.kind === "channel") throw channelAccess();
       const w = await updateWidget(sql, tid(c), param(c, "id"), stripUndefined(body));
       if (!w) throw notFound("widget");
       widgets.invalidate(w.id);

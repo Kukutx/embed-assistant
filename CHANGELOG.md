@@ -24,6 +24,7 @@ All notable changes are documented here. The project follows [Semantic Versionin
 - **Starting an answer and writing to the person handling a conversation are functions** (`apps/server/src/runs/ask.ts`) that the widget's routes and the channels both call; the widget's behaviour is unchanged.
 - **The public widget API does not know channel widgets** (`/v1/widgets/{id}/config` and `/v1/sessions` answer 404 for them), and the Widgets page lists website widgets only.
 - `Widget` and `WidgetInput` add `kind`; `AdminConversation` adds `channel` (`{ provider, threadId }` or null); the erasure route adds `deletedChannelThreads`.
+- **Readiness check of a channel widget:** a `channel` item (connected, required fields, secrets readable, a public https address, on) instead of allowed websites; a channel widget refuses `access: "signed-in"` (400 `channel_access`). The data-protection review covers the channel's provider, so connecting a channel opens it again; website widgets keep their confirmations.
 
 ### Rolling back to 1.0.43
 

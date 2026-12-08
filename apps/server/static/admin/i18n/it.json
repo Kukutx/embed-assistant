@@ -1853,7 +1853,6 @@
 "Reachable": "Raggiungibile",
 "Send a test message": "Invia un messaggio di prova",
 "Sent": "Inviato",
-"Send to (a phone number in international format, or a chat id):": "Invia a (un numero di telefono in formato internazionale, oppure un ID chat):",
 "Channel {0}": "Canale {0}",
 "Write a question…": "Scrivi una domanda…",
 "Nothing sent yet.": "Ancora nulla di inviato.",
@@ -1872,5 +1871,14 @@
 "Waiting for the person to write again: the channel takes replies only within its window after their last message.": "In attesa che la persona scriva di nuovo: il canale accetta risposte solo entro la sua finestra dall'ultimo messaggio.",
 "Texts not delivered: {0}": "Testi non consegnati: {0}",
 "Sender's number": "Numero del mittente",
-"Sender": "Mittente"
+"Sender": "Mittente",
+"Channel connected and on": "Canale collegato e acceso",
+"The channel is not connected to a messaging service yet. Open Channels and set it up.": "Il canale non è ancora collegato a un servizio di messaggistica. Apri Canali e configuralo.",
+"The channel's secrets cannot be read on this server (saved under another server key): enter them again under Channels.": "Le chiavi segrete del canale non sono leggibili su questo server (salvate con un'altra chiave del server): inseriscile di nuovo in Canali.",
+"Fields of the channel still to fill in: {0}.": "Campi del canale ancora da compilare: {0}.",
+"The provider can call only a public https:// address: set the server's public address (PUBLIC_BASE_URL) to its https address.": "Il fornitore può chiamare solo un indirizzo pubblico https://: imposta l'indirizzo pubblico del server (PUBLIC_BASE_URL) sul suo indirizzo https.",
+"The channel is off: the provider's calls are refused. Switch it on under Channels when it is ready.": "Il canale è spento: le chiamate del fornitore vengono rifiutate. Accendilo in Canali quando è pronto.",
+"Connected to {0} and on.": "Collegato a {0} e acceso.",
+"Send a test message to": "Invia un messaggio di prova a",
+"A phone number in international format (WhatsApp), or a chat id (Telegram). WhatsApp delivers it only if the person wrote in the last 24 hours.": "Un numero di telefono in formato internazionale (WhatsApp) oppure un ID chat (Telegram). WhatsApp lo consegna solo se la persona ha scritto nelle ultime 24 ore."
 }

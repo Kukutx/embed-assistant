@@ -1853,7 +1853,6 @@
 "Reachable": "可以连接",
 "Send a test message": "发送测试消息",
 "Sent": "已发送",
-"Send to (a phone number in international format, or a chat id):": "发送给（国际格式的电话号码，或聊天 ID）：",
 "Channel {0}": "渠道 {0}",
 "Write a question…": "写一个问题…",
 "Nothing sent yet.": "还没有发送任何内容。",
@@ -1872,5 +1871,14 @@
 "Waiting for the person to write again: the channel takes replies only within its window after their last message.": "等待对方再次发消息：该渠道只接受对方最后一条消息后时限内的回复。",
 "Texts not delivered: {0}": "未送达的消息：{0}",
 "Sender's number": "发送者号码",
-"Sender": "发送者"
+"Sender": "发送者",
+"Channel connected and on": "渠道已连接并开启",
+"The channel is not connected to a messaging service yet. Open Channels and set it up.": "该渠道尚未连接到消息服务。请打开“渠道”进行设置。",
+"The channel's secrets cannot be read on this server (saved under another server key): enter them again under Channels.": "无法在本服务器读取该渠道的密钥（使用了其他服务器密钥保存）：请在“渠道”中重新输入。",
+"Fields of the channel still to fill in: {0}.": "渠道仍需填写的字段：{0}。",
+"The provider can call only a public https:// address: set the server's public address (PUBLIC_BASE_URL) to its https address.": "服务商只能调用公开的 https:// 地址：请将服务器的公开地址（PUBLIC_BASE_URL）设为其 https 地址。",
+"The channel is off: the provider's calls are refused. Switch it on under Channels when it is ready.": "该渠道已关闭：服务商的调用会被拒绝。准备就绪后请在“渠道”中开启。",
+"Connected to {0} and on.": "已连接到 {0} 并已开启。",
+"Send a test message to": "发送测试消息给",
+"A phone number in international format (WhatsApp), or a chat id (Telegram). WhatsApp delivers it only if the person wrote in the last 24 hours.": "国际格式的电话号码（WhatsApp）或聊天 ID（Telegram）。只有对方在过去 24 小时内发过消息，WhatsApp 才会送达。"
 }

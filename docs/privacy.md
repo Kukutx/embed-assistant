@@ -184,6 +184,7 @@ Data leaves the server only to the services you configure.
 | Reranker (`RERANK_*`) | The question and candidate passages | Each search, when configured |
 | Your HTTP actions and MCP servers | The arguments the model fills in for a tool call | When the assistant calls that tool |
 | Your webhooks | Event payloads; `message.completed` and `handoff.requested` include the question, answer or transcript | On each event you subscribed to |
+| Messaging providers of [channels](channels.md) (Meta for WhatsApp, Telegram) | Every message in and out, with the person's number or account id; the provider keeps them under its own terms | Only for channels you switch on |
 | OpenID Connect provider | Standard sign-in requests for console users | Console sign-in |
 | OpenTelemetry collector (`OTEL_EXPORTER_OTLP_ENDPOINT`) | Ids, model names, token counts and timings; no message text | When tracing is on |
 | Off-site backup storage | Full database dumps | Daily, when configured |
@@ -205,6 +206,8 @@ they are separate, and the backup storage.
 | Conversations, messages, attachments, live events | The tenant's *retention days* (`PATCH /v1/admin/settings` `retentionDays`, or *Settings* in the console; owners only), else `DEFAULT_RETENTION_DAYS`; `0` keeps them. Counted from the last message |
 | Streamed pieces of an answer's text | 1 hour after the answer ended (the message keeps the full text; only how many pieces there were stays, for the run inspector). The answer's other events follow the conversation |
 | Long-term memory | The same period, counted from the fact's last use |
+| Channels: a person's number and display name, outgoing texts | The texts with their conversation; the number until the person's conversations are gone and nothing happened for the same period |
+| Channels: incoming rows | 8 days (only the provider's message id once the text is in the conversation), to drop a provider's repeated calls |
 | Searches and topic reports | The same period |
 | Attachments uploaded but never sent | 24 hours |
 | Audit log | `AUDIT_RETENTION_DAYS` (default 400) |
@@ -220,7 +223,7 @@ from the database stays in backups until those expire.
 | Request | How |
 | --- | --- |
 | Access or portability (Art. 15, 20) | `GET /v1/admin/conversations/export?subjectId=user:123` returns every conversation of that subject as NDJSON; `GET /v1/admin/subjects/{subjectId}/memories` returns what assistants remember. Signed-in users can see their memory in the widget |
-| Erasure (Art. 17) | `DELETE /v1/admin/subjects/{subjectId}` deletes all their conversations (with messages, attachments and events) and memories. Visitors can delete a conversation themselves in the widget, and users can erase their memory |
+| Erasure (Art. 17) | `DELETE /v1/admin/subjects/{subjectId}` deletes all their conversations (with messages, attachments and events) and memories; for a person on a channel (`channel:<thread id>`, found by number under **Channels → Find a person**) also their number and the channel's rows. Visitors can delete a conversation themselves in the widget, and users can erase their memory |
 | Rectification (Art. 16) | Users correct a remembered fact by telling the assistant, or delete it; conversation history is a record and is not edited |
 | Objection or restriction | Delete the subject's data, or stop sending their identity token so they chat anonymously |
 

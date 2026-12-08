@@ -4,6 +4,7 @@
 import { allowed } from "./auth.js";
 import { LANG, plural, tx } from "./i18n.js";
 import { languageName } from "./languages.js";
+import { channelName } from "../views/channels.js";
 import { api, busySubmit, currentPage, errorNotice, field, fmtDate, fmtNumber, h, modal, notice, safely, viewerZone } from "./ui.js";
 
 /** A calendar day (YYYY-MM-DD) in the console's language. */
@@ -12,6 +13,7 @@ export const fmtDay = (day) => (day ? new Date(`${day}T00:00:00Z`).toLocaleDateS
 /** What each check looks at. A check this console does not know yet shows its id. */
 const TITLES = () => ({
   allowed_websites: tx("Allowed websites"),
+  channel: tx("Channel connected and on"),
   model: tx("An AI model answers"),
   privacy_notice: tx("Privacy notice"),
   ai_disclosure: tx("Notice that answers come from AI"),
@@ -34,6 +36,7 @@ const TITLES = () => ({
 /** Pages where items are fixed, by the name the menu shows. */
 const PAGES = () => ({
   widgets: tx("Widgets"),
+  channels: tx("Channels"),
   assistants: tx("Assistants"),
   models: tx("AI models"),
   knowledge: tx("Knowledge"),
@@ -140,6 +143,12 @@ function describe(item) {
     case "allowed_websites:none": return tx("No website is allowed, so the chat appears nowhere. Add the address of each site that shows it.");
     case "allowed_websites:any_site": return tx("Any website may show the chat and use its token budget. List the addresses of your sites instead of *.");
     case "allowed_websites:ok": return tx("Websites allowed: {0}.", p.count);
+    case "channel:not_connected": return tx("The channel is not connected to a messaging service yet. Open Channels and set it up.");
+    case "channel:secrets_unreadable": return tx("The channel's secrets cannot be read on this server (saved under another server key): enter them again under Channels.");
+    case "channel:missing_fields": return tx("Fields of the channel still to fill in: {0}.", (p.fields ?? []).join(", "));
+    case "channel:not_https": return tx("The provider can call only a public https:// address: set the server's public address (PUBLIC_BASE_URL) to its https address.");
+    case "channel:off": return tx("The channel is off: the provider's calls are refused. Switch it on under Channels when it is ready.");
+    case "channel:ok": return tx("Connected to {0} and on.", channelName(p.provider));
     case "model:quotes_only": return tx("No AI model answers the alias \"{0}\": visitors receive only quotes from the knowledge. Connect a model, or confirm that quotes only is intended.", p.alias);
     case "model:ok": return tx("A language model writes the answers.");
     case "privacy_notice:missing": return tx("The chat links no privacy notice. Enter its address in the widget, under Start screen and header.");

@@ -103,6 +103,22 @@ describe("readiness checks", () => {
     expect(item(ready({ widget: { ...ready().widget, id: "w", allowedOrigins: [], privacyUrl: null } }), "allowed_websites")!.fix).toEqual({ page: "widgets", id: "w" });
   });
 
+  it("channel widgets: no allowed websites to check; connected, complete, at a public https address and on", () => {
+    const channel = (c: ReadinessContext["widget"]["channel"]) => ready({ widget: { ...ready().widget, id: "w", kind: "channel", allowedOrigins: [], channel: c } });
+    const on = { provider: "telegram", enabled: true, missing: [], unreadable: false, publicHttps: true };
+    expect(item(channel(on), "allowed_websites")).toBeUndefined();
+    expect(state(channel(on), "channel")).toBe("ok:");
+    expect(item(channel(on), "channel")!.params).toEqual({ provider: "telegram" });
+    expect(item(channel(on), "channel")!.fix).toEqual({ page: "channels", id: "w" });
+    expect(state(channel(null), "channel")).toBe("todo:not_connected");
+    expect(state(channel({ ...on, unreadable: true }), "channel")).toBe("todo:secrets_unreadable");
+    expect(state(channel({ ...on, missing: ["botToken"] }), "channel")).toBe("todo:missing_fields");
+    expect(state(channel({ ...on, publicHttps: false }), "channel")).toBe("todo:not_https");
+    expect(state(channel({ ...on, enabled: false }), "channel")).toBe("todo:off");
+    // A website widget has no channel item.
+    expect(item(ready(), "channel")).toBeUndefined();
+  });
+
   it("model: quotes only is open until confirmed as intended", () => {
     const ctx = ready({ languageModel: false });
     const open = item(ctx, "model")!;

@@ -16,6 +16,8 @@ export function readinessRoutes(app: Hono<AppEnv>, s: Services): void {
     sql,
     models: s.models,
     defaultRetentionDays: s.cfg.DEFAULT_RETENTION_DAYS,
+    secretsKey: s.secretsKey,
+    publicBaseUrl: s.cfg.PUBLIC_BASE_URL,
     warnDays: s.cfg.MODEL_EXPIRY_WARNING_DAYS,
     evalPassPercent: s.cfg.READINESS_EVAL_PASS_PERCENT,
     timeZone,

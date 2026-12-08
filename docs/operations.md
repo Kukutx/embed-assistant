@@ -562,7 +562,8 @@ services and education).
 
 | Check | Severity | Open when (`reason`) | Fix |
 |---|---|---|---|
-| `allowed_websites` | blocking | no site listed (`none`), or `*` (`any_site`) | Widgets → Allowed websites |
+| `allowed_websites` | blocking | no site listed (`none`), or `*` (`any_site`); not for channel widgets | Widgets → Allowed websites |
+| `channel` | blocking | channel widgets only ([channels](channels.md)): no connection (`not_connected`), its secrets saved under another `SECRET_KEY` (`secrets_unreadable`), required fields missing (`missing_fields`, `params.fields`), `PUBLIC_BASE_URL` not https (`not_https`), or switched off (`off`) | Channels → Set up |
 | `model` | blocking, can be confirmed | no language model answers the assistant's alias, so it answers with quotes only (`quotes_only`); confirm it when quotes only is intended | AI models |
 | `privacy_notice` | blocking | the widget links no privacy notice (`missing`) | Widgets → Privacy notice |
 | `ai_disclosure` | blocking, can be confirmed | the assistant's own notice does not name AI (`custom_text`): it is searched for the terms of the widget's languages (such as "artificial intelligence", "intelligenza artificiale", "chatbot", "人工智能"; `AI_TERMS` in `apps/server/src/readiness/aiNotice.ts`) and the short forms AI, IA, KI written in capitals as a word of their own. A notice that says it in other words is confirmed by a person. Empty uses the widget's built-in notice, which says it. The notice judged is the one the widget shows: for a widget in another language than the assistant's `mainLanguage`, the assistant's version in the widget's language. Each other language the widget offers with a notice of its own is judged too: one without the words opens the item (`version_text`, or with `custom_text`; `params.versions`: `language`, `text`). A confirmation covers those notices only when there are some | Assistants → Disclaimer, Texts for visitors |
@@ -609,6 +610,8 @@ data is processed (`PRIVACY_REVIEW_COVERS` in `checks.ts`). A change to any of t
 - the assistant the widget uses;
 - the websites the widget may run on (`allowedOrigins`): another site is another place visitors' data comes
   from; their order does not count;
+- for a channel widget, the messaging provider (WhatsApp, Telegram…): it receives every message both ways
+  ([channels](channels.md#privacy-and-data)); website widgets have none, so their confirmations hold;
 - the models that may receive visitors' text, by provider, address and model (the sub-processors): those that
   answer, failovers included; those of the helper calls (search query rewrite, safety checks, follow-up
   questions, handoff summaries: the `fast` alias when it keeps the data as close as the assistant's); those

@@ -48,6 +48,8 @@ In the console: **Channels → New channel** (name, assistant, language, channel
 - **Address to paste at the provider** is `PUBLIC_BASE_URL/v1/channels/{widgetId}/webhook`; it must be the server's public HTTPS address.
 - **Check connection** asks the provider whether the settings reach it; **Send a test message** sends one text to an address now.
 - The connection shows the last message in and out, the last error, the messages sent this month (providers may bill past a free number) and the texts waiting for the person to write again.
+- A channel widget is for everyone: nobody signs in to the site on a messaging service, so `access: "signed-in"` is refused (400 `channel_access`). Its allowed websites, look and start screen are not used.
+- **Readiness check.** A channel widget's [readiness check](operations.md#readiness-check) has a `channel` item instead of allowed websites: `not_connected`, `secrets_unreadable`, `missing_fields` (`params.fields`), `not_https` (`PUBLIC_BASE_URL` is not https) or `off`. The other items apply as for a website (privacy notice, retention, handoff with someone in the Inbox, the AI notice…), and the data-protection review covers the channel's provider: connecting one, or changing it, opens the review again.
 
 ### WhatsApp
 

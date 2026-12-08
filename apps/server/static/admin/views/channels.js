@@ -6,6 +6,7 @@ import { allowed, isOwner } from "../lib/auth.js";
 import { tx } from "../lib/i18n.js";
 import { api, busySubmit, confirmAction, copyButton, errorNotice, field, fmtDate, fmtNumber, guardUnsaved, h, headRow, MAX_TOKEN_BUDGET, modal, opener, readOnly, safely, technicalDetails } from "../lib/ui.js";
 import { route } from "../lib/nav.js";
+import { readinessBox } from "../lib/readiness.js";
 import { installation, installationLanguage, interfaceLanguages } from "../lib/languages.js";
 
 /** The channel's name people know; the adapter's own title says the format. */
@@ -197,6 +198,7 @@ function connectionForm(w, c, assistants, adapters) {
   const assistant = h("select", { name: "assistant" }, assistants.map((a) => h("option", { value: a.id, selected: a.id === w.assistantId, text: a.name })));
   const out = h("div", { "aria-live": "polite" });
   const msg = h("div");
+  const testTo = h("input", { name: "testTo", maxlength: 64, placeholder: "+39…" });
   const save = async () => {
     const settings = {};
     const secrets = {};
@@ -216,7 +218,15 @@ function connectionForm(w, c, assistants, adapters) {
       type: "button",
       text: label,
       onclick: safely(async () => {
+        msg.replaceChildren();
         out.replaceChildren(h("span", { class: "muted", text: tx("Working…") }));
+        // What the form shows is what the provider is asked with: saved first.
+        try {
+          await save();
+        } catch (err) {
+          out.replaceChildren();
+          return msg.replaceChildren(errorNotice(err, form));
+        }
         const r = await api("POST", `/widgets/${w.id}/channel/${path}`, body?.());
         out.replaceChildren(actionText(r, ok));
       }),
@@ -251,10 +261,18 @@ function connectionForm(w, c, assistants, adapters) {
           h("button", { class: "btn primary", type: "submit", text: tx("Save") }),
           adapter.capabilities.register ? action(tx("Register at the provider"), "register", tx("Registered")) : null,
           action(tx("Check connection"), "check", tx("Reachable")),
-          action(tx("Send a test message"), "test", tx("Sent"), () => ({ to: window.prompt(tx("Send to (a phone number in international format, or a chat id):"))?.trim() || "-" })),
+        )
+      : null,
+    write
+      ? field(
+          tx("Send a test message to"),
+          h("div", { class: "row" }, testTo, action(tx("Send a test message"), "test", tx("Sent"), () => ({ to: testTo.value.trim() || "-" }))),
+          tx("A phone number in international format (WhatsApp), or a chat id (Telegram). WhatsApp delivers it only if the person wrote in the last 24 hours."),
         )
       : null,
     out,
+    h("h3", { class: "rd-heading", text: tx("Readiness check") }),
+    readinessBox(w.id),
   );
   if (write) guardUnsaved(form);
   else readOnly(form);

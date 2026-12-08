@@ -41,7 +41,8 @@ In the console (`/admin`):
 
 1. **Assistants → New assistant**: under **Start from**, pick the template closest to the job (customer support, online store, developer docs, IT helpdesk, HR, public services, education) or start blank; attach the source, keep answering only from sources on (`groundedOnly`, the default), write a greeting and up to three suggested questions, set tone and length, and set the handoff target from step 1.
 2. **Widgets → New widget**: add the site's exact origin (for example `https://www.example.com`) to **Allowed websites** and keep a daily token budget so a spike cannot run up the bill.
-3. **Quality tests**: add the questions from step 1 and run them. Aim for the expected page cited in at least 80% of cases; read every failure and fix the source or the instructions, then run again.
+3. **Channels** (optional, 1.0.44): to answer on WhatsApp or Telegram too, add a channel after the website works; it uses the same assistant. Who creates the provider account and pays its fees, and the provider in the privacy notice, are decided first ([channels](channels.md#connect-a-channel)).
+4. **Quality tests**: add the questions from step 1 and run them. Aim for the expected page cited in at least 80% of cases; read every failure and fix the source or the instructions, then run again.
 
 ## 5. Add it to the site
 

@@ -28,6 +28,8 @@ import { createServices } from "../src/services.js";
 const DB = process.env.TEST_DATABASE_URL;
 const KEY = "test-secret-key-0123456789abcdefghijkl";
 const T = messages("en").channel;
+/** Short waits for the tests (the design's are seconds; channels/timing.ts). */
+const TIMING = { quietMs: 250, batchMaxMs: 1200, refusedForMs: 800, retryBaseMs: 50, retryMaxMs: 200 };
 
 type Handler = (req: ChatRequest) => AsyncIterable<ChatChunk>;
 
@@ -146,7 +148,7 @@ describe.skipIf(!DB)("channels (postgres, simulator)", () => {
     s = createServices(cfg, { sql, log: createLogger("silent"), models });
     await s.bus.listen();
     app = createApp(s);
-    s.channels!.start({ timing: { quietMs: 250, batchMaxMs: 1200, refusedForMs: 800, retryBaseMs: 50, retryMaxMs: 200 } });
+    s.channels!.start({ timing: TIMING });
 
     tenantId = await createTenant(sql, "Comune");
     const k = generateAdminKey();
@@ -179,6 +181,17 @@ describe.skipIf(!DB)("channels (postgres, simulator)", () => {
     const refused = await admin("PUT", `/widgets/${w.widget.id}/channel`, { provider: "whatsapp", enabled: true, settings: {} }, 409);
     expect(refused.error.details).toMatchObject({ reason: "missing_fields" });
     expect(refused.error.details.fields).toEqual(expect.arrayContaining(["phoneNumberId", "accessToken", "appSecret"]));
+    // Nobody signs in on a messaging service: a channel widget is for everyone.
+    expect((await admin("POST", "/widgets", { kind: "channel", assistantId, name: "Signed in", access: "signed-in" }, 400)).error.details[0].reason).toBe("channel_access");
+    expect((await admin("PATCH", `/widgets/${w.widget.id}`, { access: "signed-in" }, 400)).error.details[0].reason).toBe("channel_access");
+    // The readiness check reads the connection: none saved (the refused PUT stored nothing), then one with required fields missing.
+    const channelItem = async (id: string) => (await admin("GET", `/widgets/${id}/readiness`, undefined, 200)).items.find((i: { id: string }) => i.id === "channel");
+    expect(await channelItem(w.widget.id)).toMatchObject({ state: "todo", reason: "not_connected" });
+    await admin("PUT", `/widgets/${w.widget.id}/channel`, { provider: "whatsapp", enabled: false }, 200);
+    expect(await channelItem(w.widget.id)).toMatchObject({ state: "todo", reason: "missing_fields" });
+    expect((await admin("GET", `/widgets/${w.widget.id}/readiness`, undefined, 200)).items.find((i: { id: string }) => i.id === "allowed_websites")).toBeUndefined();
+    const ok = await admin("GET", `/widgets/${widgetId}/readiness`, undefined, 200);
+    expect(ok.items.find((i: { id: string }) => i.id === "channel")).toMatchObject({ state: "ok", params: { provider: "simulator" } });
     const adapters = await admin("GET", "/channels/adapters", undefined, 200);
     expect(adapters.items.map((x: { id: string }) => x.id)).toEqual(["whatsapp", "telegram", "simulator"]);
   });
@@ -215,14 +228,22 @@ describe.skipIf(!DB)("channels (postgres, simulator)", () => {
   });
 
   it("asks three messages written within two seconds as one question", async () => {
-    model.requests = [];
-    await play([msg("+390003", "Hi")]);
-    await sleep(80);
-    await play([msg("+390003", "I need a certificate")]);
-    await sleep(80);
-    await play([msg("+390003", "of residence")]);
-    await waitFor(() => sentTo("+390003").length === 1);
-    expect(model.requests.map((r) => r.question)).toEqual(["Hi\nI need a certificate\nof residence"]);
+    // The design's quiet time: a slow test machine must not split the three messages.
+    await s.channels!.stop();
+    s.channels!.start({ timing: { ...TIMING, quietMs: 2000, batchMaxMs: 6000 } });
+    try {
+      model.requests = [];
+      await play([msg("+390003", "Hi")]);
+      await sleep(80);
+      await play([msg("+390003", "I need a certificate")]);
+      await sleep(80);
+      await play([msg("+390003", "of residence")]);
+      await waitFor(() => sentTo("+390003").length === 1);
+      expect(model.requests.map((r) => r.question)).toEqual(["Hi\nI need a certificate\nof residence"]);
+    } finally {
+      await s.channels!.stop();
+      s.channels!.start({ timing: TIMING });
+    }
   });
 
   it("asks a message written while an answer is being written afterwards, with the others that came", async () => {
@@ -233,13 +254,15 @@ describe.skipIf(!DB)("channels (postgres, simulator)", () => {
       if (r.question === "First question") await gate;
       yield { type: "text", text: `Answer to: ${r.question}` };
     };
+    // Only this person's questions (another test's answer may still be on its way).
+    const mine = () => model.requests.filter((r) => /First question|Second|Third/.test(r.question));
     await play([msg("+390004", "First question")]);
-    await waitFor(() => model.requests.length === 1);
+    await waitFor(() => mine().length === 1);
     await play([msg("+390004", "Second")]);
     await sleep(400);
     await play([msg("+390004", "Third")]);
     await sleep(700);
-    expect(model.requests).toHaveLength(1);
+    expect(mine().map((r) => r.question)).toEqual(["First question"]);
     release();
     const sent = await waitFor(() => sentTo("+390004").length === 2 && sentTo("+390004"));
     expect(sent[1]).toBe("Answer to: Second\nThird");
@@ -418,7 +441,7 @@ describe.skipIf(!DB)("channels (postgres, simulator)", () => {
     await waitFor(() => hang.requests.length === 1);
     await other.channels!.stop(100);
     await other.executor.shutdown(0);
-    s.channels!.start({ timing: { quietMs: 250, batchMaxMs: 1200, refusedForMs: 800, retryBaseMs: 50, retryMaxMs: 200 } });
+    s.channels!.start({ timing: TIMING });
     await waitFor(() => sentTo("+390014").length === 1, 10_000, "failed line after restart");
     expect(sentTo("+390014")).toEqual([T.failed]);
     model.handler = null;
@@ -443,7 +466,7 @@ describe.skipIf(!DB)("channels (postgres, simulator)", () => {
     fresh.start({ timing: { quietMs: 250 } });
     await waitFor(() => sentTo("+390015").includes("Waited across a restart"));
     await fresh.stop();
-    s.channels!.start({ timing: { quietMs: 250, batchMaxMs: 1200, refusedForMs: 800, retryBaseMs: 50, retryMaxMs: 200 } });
+    s.channels!.start({ timing: TIMING });
   });
 
   it("gives one conversation to a new sender whose messages reach two server processes at once", async () => {
