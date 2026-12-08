@@ -21,6 +21,8 @@ import {
   TenantSettings,
   TIME_ZONE_HINT,
   TenantSettingsPatch,
+  UsageExport,
+  UsageExportQuery,
   VendorSettingsPatch,
   VendorSettingsView,
   TopicReport,
@@ -46,6 +48,7 @@ import { HANDOFF_TOOL, SEARCH_TOOL } from "../../runs/tools.js";
 import { createTopicReport, getTopicReport, listTopicReports, toTopicReport } from "../../insights/topics.js";
 import { databaseTimeZone, overview } from "../../insights/overview.js";
 import { capacity } from "../../insights/capacity.js";
+import { usageCsv, usageExport } from "../../insights/usageExport.js";
 import { readVendor, vendorView, writeVendor } from "../../lib/vendor.js";
 import {
   createWebhook,
@@ -548,6 +551,32 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
       auth: "admin", query: OverviewQuery, response: { status: 200, schema: CapacityReport },
     },
     async (c, { query }) => c.json(await capacity({ sql, models: s.models, cfg: s.cfg, key: s.secretsKey }, tid(c), query.days, await checkedTimeZone(query.tz))));
+
+  route(app, {
+      method: "get", path: "/v1/admin/usage/export", tag: A, summary: "Usage per hour, day or month (CSV or JSON)",
+      description:
+        "Per `bucket` (`hour`, `day`, `month` in time zone `tz`, an IANA name as for the overview, default UTC) and per `by` (`organisation`, " +
+        "`assistant`, `widget` or `connection`, the model that answered): conversations started, handed to a person and resolved by the assistant " +
+        "(the overview's rule; empty per connection), questions (runs) and failed ones (a cancelled run, a widget pause included, is not a failure), " +
+        "input and output tokens, and the cost estimated from the connected models' prices (null without prices; `costPartial` when an outside model " +
+        "without a price answered). `from` (included) and `to` (left out, default now) are days, read as midnight in `tz`, or moments with their offset. " +
+        "At most 31 days with `bucket=hour`, 366 otherwise (400 `range_too_long`); 400 `range_empty` when `to` is not after `from`. Buckets and groups " +
+        "without activity are left out. `format=csv` gives a spreadsheet file (UTF-8 with a byte order mark; `separator=semicolon` for spreadsheets " +
+        "that expect `;` and decimal commas); text cells that start like a formula get a leading apostrophe.",
+      auth: "admin", query: UsageExportQuery,
+      response: { status: 200, schema: UsageExport, also: [{ contentType: "text/csv" }] },
+    },
+    async (c, { query }) => {
+      const tz = await checkedTimeZone(query.tz);
+      const data = await usageExport({ sql, models: s.models, cfg: s.cfg }, tid(c), { from: query.from, to: query.to, bucket: query.bucket, by: query.by, tz });
+      if (query.format === "json") return c.json(data);
+      const name = `usage-${data.from.slice(0, 10)}-${data.to.slice(0, 10)}-${query.bucket}-${query.by}.csv`;
+      return c.body(usageCsv(data, query.separator), 200, {
+        "content-type": "text/csv; charset=utf-8; header=present",
+        "content-disposition": `attachment; filename="${name}"`,
+        "cache-control": "no-store",
+      });
+    });
 
   // ------------------------------------------------------------------ insights
   route(app, {

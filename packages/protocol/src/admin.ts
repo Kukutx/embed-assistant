@@ -1655,6 +1655,80 @@ export const UsageSummary = z.object({
 });
 export type UsageSummary = z.infer<typeof UsageSummary>;
 
+/** The time each row of a usage export covers, in the export's time zone. */
+export const UsageBucket = z.enum(["hour", "day", "month"]);
+export type UsageBucket = z.infer<typeof UsageBucket>;
+/** What the rows of a usage export are split by: the whole organisation, or each assistant, widget or model connection. */
+export const UsageGroup = z.enum(["organisation", "assistant", "widget", "connection"]);
+export type UsageGroup = z.infer<typeof UsageGroup>;
+/** The longest range one usage export covers, in days of its time zone, by bucket. */
+export const USAGE_EXPORT_MAX_DAYS: Readonly<Record<UsageBucket, number>> = { hour: 31, day: 366, month: 366 };
+
+const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const INSTANT_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/i;
+/** A calendar day (its start in the export's time zone) or a moment with its offset, RFC 3339. */
+const UsageTime = z
+  .string()
+  .max(40)
+  .refine(
+    (v) => (DAY_PATTERN.test(v) ? CalendarDay.safeParse(v).success : INSTANT_PATTERN.test(v) && !Number.isNaN(Date.parse(v))),
+    because("a day such as 2026-11-01, or a moment with its offset such as 2026-11-01T00:00:00+01:00", "time"),
+  );
+/** True for a calendar day (YYYY-MM-DD), which a usage export reads in its time zone. */
+export const isCalendarDay = (v: string): boolean => DAY_PATTERN.test(v);
+
+export const UsageExportQuery = z.object({
+  /** Start, included: a day (its midnight in `tz`) or a moment with its offset. */
+  from: UsageTime,
+  /** End, left out: a day (its midnight in `tz`, so `to=2026-12-01` ends with 30 November) or a moment. Default: now. */
+  to: UsageTime.optional(),
+  bucket: UsageBucket.default("day"),
+  by: UsageGroup.default("organisation"),
+  /** IANA time zone of the buckets and of `from` and `to` given as days, as for the overview; default UTC. */
+  tz: z.string().max(64).refine(isTimeZone, because(TIME_ZONE_HINT, "time_zone")).default("UTC"),
+  format: z.enum(["json", "csv"]).default("json"),
+  /** CSV only: `semicolon` also writes decimals with a comma, as spreadsheets in Italian and many other languages expect. */
+  separator: z.enum(["comma", "semicolon"]).default("comma"),
+});
+export type UsageExportQuery = z.infer<typeof UsageExportQuery>;
+
+export const UsageExportRow = z.object({
+  /** The bucket's start as a local label: `2026-10-25 02:00` (hour), `2026-10-25` (day), `2026-10` (month). */
+  bucket: z.string(),
+  /** Start and end of the bucket with the time zone's offset (an hour repeated when clocks go back has two rows). */
+  bucketStart: Timestamp,
+  bucketEnd: Timestamp,
+  /** The tenant, assistant, widget or deployment id; null for runs no model answered (`by=connection`). */
+  groupId: z.string().nullable(),
+  groupName: z.string().nullable(),
+  /** Conversations started in the bucket, those handed to a person, and those resolved by the assistant (as on the overview); null with `by=connection`. */
+  conversations: z.number().int().nullable(),
+  handoffs: z.number().int().nullable(),
+  resolved: z.number().int().nullable(),
+  /** Questions (runs) started in the bucket, and those that failed: stopped runs (a cancel, a paused widget) are not failures. */
+  runs: z.number().int(),
+  failedRuns: z.number().int(),
+  inputTokens: z.number().int(),
+  outputTokens: z.number().int(),
+  /** At the prices of the connected models (any currency); null when no connected model has a price. */
+  estimatedCost: z.number().nullable(),
+  /** Some tokens of the row ran on an outside model without a price, so the cost is too low. */
+  costPartial: z.boolean(),
+});
+export type UsageExportRow = z.infer<typeof UsageExportRow>;
+
+export const UsageExport = z.object({
+  from: Timestamp,
+  to: Timestamp,
+  timeZone: z.string(),
+  bucket: UsageBucket,
+  by: UsageGroup,
+  /** True when a connected model has a price, so `estimatedCost` is filled. */
+  costEstimated: z.boolean(),
+  /** Buckets and groups without activity are left out; oldest bucket first. */
+  rows: z.array(UsageExportRow),
+});
+export type UsageExport = z.infer<typeof UsageExport>;
 
 // ---------------------------------------------------------------------------
 // Actions: HTTP endpoints the assistant can call as tools

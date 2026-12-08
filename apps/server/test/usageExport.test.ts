@@ -1,0 +1,288 @@
+/** Usage export: buckets in a time zone (clock changes included), the groupings, the cost, the range limits and the CSV. */
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { Role, UsageExport, UsageExportRow } from "@embed-assistant/protocol";
+import { generateAdminKey } from "../src/auth/adminKey.js";
+import { createLoginCode, createUser, redeemLoginCode } from "../src/auth/console.js";
+import { loadConfig } from "../src/config.js";
+import { createSql, type Sql } from "../src/db/pool.js";
+import { migrate } from "../src/db/migrate.js";
+import { createTenant, insertAdminKey } from "../src/db/store.js";
+import { createApp } from "../src/http/app.js";
+import type { Services } from "../src/http/env.js";
+import { usageCsv } from "../src/insights/usageExport.js";
+import { newId } from "../src/lib/ids.js";
+import { createLogger } from "../src/lib/log.js";
+import { ModelRegistry } from "../src/models/registry.js";
+import { OpenAICompatibleChat } from "../src/models/openaiCompatible.js";
+import { createServices } from "../src/services.js";
+
+const SECRET = "test-secret-key-0123456789abcdefghijkl";
+const DB = process.env.TEST_DATABASE_URL;
+const ORIGIN = "https://www.comune.example";
+
+const row = (o: Partial<UsageExportRow>): UsageExportRow => ({
+  bucket: "2026-10-25",
+  bucketStart: "2026-10-25T00:00:00+02:00",
+  bucketEnd: "2026-10-26T00:00:00+01:00",
+  groupId: "ast_1",
+  groupName: "Sportello",
+  conversations: 1,
+  handoffs: 0,
+  resolved: 1,
+  runs: 2,
+  failedRuns: 0,
+  inputTokens: 10,
+  outputTokens: 5,
+  estimatedCost: 0.0125,
+  costPartial: false,
+  ...o,
+});
+const exportOf = (rows: UsageExportRow[], by: UsageExport["by"] = "assistant"): UsageExport => ({
+  from: "2026-10-25T00:00:00+02:00",
+  to: "2026-10-26T00:00:00+01:00",
+  timeZone: "Europe/Rome",
+  bucket: "day",
+  by,
+  costEstimated: true,
+  rows,
+});
+
+describe("usage CSV", () => {
+  it("quotes text, doubles quotes, keeps line breaks inside a cell and stops formulas", () => {
+    const csv = usageCsv(exportOf([row({ groupName: 'Ufficio "Anagrafe", sede\ncentrale' }), row({ groupName: '=HYPERLINK("https://example.com","x")' }), row({ groupName: "+39 06 1234" }), row({ groupName: "-1+2" }), row({ groupName: "@SUM(A1)" }), row({ groupName: "\tcmd" })]), "comma");
+    expect(csv.startsWith("﻿")).toBe(true);
+    const lines = csv.slice(1).split("\r\n");
+    expect(lines[0]).toBe("bucket,bucket_start,bucket_end,assistant_id,assistant_name,conversations,handoffs,resolved_by_assistant,runs,failed_runs,input_tokens,output_tokens,estimated_cost,cost_partial");
+    expect(lines[1]).toBe('"2026-10-25","2026-10-25T00:00:00+02:00","2026-10-26T00:00:00+01:00","ast_1","Ufficio ""Anagrafe"", sede\ncentrale",1,0,1,2,0,10,5,0.0125,false');
+    expect(lines[2]).toContain(`"'=HYPERLINK(""https://example.com"",""x"")"`);
+    expect(lines[3]).toContain(`"'+39 06 1234"`);
+    expect(lines[4]).toContain(`"'-1+2"`);
+    expect(lines[5]).toContain(`"'@SUM(A1)"`);
+    expect(lines[6]).toContain(`"'\tcmd"`);
+    expect(lines.at(-1)).toBe("");
+  });
+
+  it("separates with semicolons and writes decimal commas for such spreadsheets; empty cells for what does not apply", () => {
+    const csv = usageCsv(exportOf([row({ groupId: null, groupName: null, conversations: null, handoffs: null, resolved: null, estimatedCost: null, costPartial: true })], "connection"), "semicolon");
+    const [head, line] = csv.slice(1).split("\r\n");
+    expect(head).toContain(";connection_id;connection_name;");
+    expect(line).toBe('"2026-10-25";"2026-10-25T00:00:00+02:00";"2026-10-26T00:00:00+01:00";;;;;;2;0;10;5;;true');
+    expect(usageCsv(exportOf([row({})]), "semicolon")).toContain(";0,0125;false");
+  });
+});
+
+describe.skipIf(!DB)("usage export (postgres)", () => {
+  let sql: Sql;
+  let s: Services;
+  let app: ReturnType<typeof createApp>;
+  const keys: Record<"a" | "b", string> = { a: "", b: "" };
+  const tenants: Record<"a" | "b", string> = { a: "", b: "" };
+  const tokens: Record<string, string> = {};
+  const ids: Record<string, string> = {};
+
+  const request = (key: string, path: string) => app.request(`/v1/admin${path}`, { headers: { authorization: `Bearer ${key}` } });
+  const get = async (path: string, status = 200, key = keys.a) => {
+    const r = await request(key, path);
+    const text = await r.text();
+    expect(r.status, text).toBe(status);
+    return JSON.parse(text);
+  };
+  const admin = async (t: "a" | "b", method: string, path: string, body?: unknown, status = 200) => {
+    const r = await app.request(`/v1/admin${path}`, {
+      method,
+      headers: { authorization: `Bearer ${keys[t]}`, "content-type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const text = await r.text();
+    expect(r.status, text).toBe(status);
+    return text ? JSON.parse(text) : null;
+  };
+  const exp = (q: string): Promise<UsageExport> => get(`/usage/export?format=json&${q}`);
+  const conversation = async (t: "a" | "b", assistant: string, widget: string, at: string, handed = false) => {
+    const id = newId("cnv");
+    await sql`INSERT INTO conversations (id, tenant_id, assistant_id, widget_id, subject_id, subject_kind, created_at, updated_at, handoff_at)
+      VALUES (${id}, ${tenants[t]}, ${ids[assistant]!}, ${ids[widget]!}, 'anon:test', 'anonymous', ${at}, ${at}, ${handed ? at : null})`;
+    return id;
+  };
+  const run = (
+    t: "a" | "b",
+    conversationId: string,
+    widget: string,
+    at: string,
+    o: { dep: string | null; status?: string; code?: string; inp?: number; out?: number; sources?: number | null; helpers?: { deployment: string; inputTokens: number; outputTokens: number }[] },
+  ) => sql`
+    INSERT INTO runs (id, tenant_id, conversation_id, widget_id, user_message_id, status, error_code, model_alias, assistant_version, deployment_id,
+      input_tokens, output_tokens, source_count, timings, created_at, finished_at)
+    VALUES (${newId("run")}, ${tenants[t]}, ${conversationId}, ${ids[widget]!}, 'msg_none', ${o.status ?? "completed"}, ${o.code ?? null}, 'standard', 1, ${o.dep},
+      ${o.inp ?? 0}, ${o.out ?? 0}, ${o.sources === undefined ? 2 : o.sources}, ${sql.json({ failovers: [], extractive: "none", helpers: o.helpers ?? [] } as never)}, ${at}, ${at})`;
+
+  beforeAll(async () => {
+    sql = createSql(DB!, 5);
+    await sql.unsafe("DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;");
+    await migrate(sql);
+    const cfg = loadConfig({ SECRET_KEY: SECRET, DATABASE_URL: DB, LOG_LEVEL: "silent", SERVE_WIDGET: "false", SERVE_CONSOLE: "false", DEFAULT_DAILY_TOKEN_BUDGET: "0" });
+    const models = new ModelRegistry({ deployments: [{ id: "extractive", provider: "builtin-extractive" }], aliases: { standard: ["extractive"] } });
+    models.register(new OpenAICompatibleChat({ id: "cloud", model: "cloud-model", baseUrl: "https://api.example.com/v1", requiresKey: false }), ["standard"]);
+    models.register(new OpenAICompatibleChat({ id: "ollama", model: "llama", baseUrl: "http://ollama:11434/v1", requiresKey: false }));
+    s = createServices(cfg, { sql, log: createLogger("silent"), models });
+    app = createApp(s);
+    for (const t of ["a", "b"] as const) {
+      tenants[t] = await createTenant(sql, t === "a" ? "Comune di Esempio" : "Other");
+      const k = generateAdminKey();
+      await insertAdminKey(sql, tenants[t], "ci", k.hash, k.prefix);
+      keys[t] = k.key;
+    }
+    for (const role of ["viewer", "agent"] as Role[]) {
+      const user = await createUser(sql, tenants.a, { email: `${role}@comune.example`, name: role, role });
+      tokens[role] = (await redeemLoginCode(sql, await createLoginCode(sql, user!.id), 1, { ip: null, userAgent: null }))!.token;
+    }
+    ids.A = (await admin("a", "POST", "/assistants", { name: '=SUM(1,2) "Anagrafe", sede\ncentrale' }, 201)).id;
+    ids.B = (await admin("a", "POST", "/assistants", { name: "Tributi" }, 201)).id;
+    ids.WA = (await admin("a", "POST", "/widgets", { assistantId: ids.A, name: "Sito", allowedOrigins: [ORIGIN] }, 201)).widget.id;
+    ids.WB = (await admin("a", "POST", "/widgets", { assistantId: ids.B, name: "App", allowedOrigins: [ORIGIN] }, 201)).widget.id;
+    ids.priced = (await admin("a", "POST", "/model-connections", { name: "Priced", provider: "openai-compatible", baseUrl: "https://eu.api.openai.com/v1", model: "m", inputPricePerMillion: 2, outputPricePerMillion: 10 }, 201)).id;
+    ids.OA = (await admin("b", "POST", "/assistants", { name: "Other assistant" }, 201)).id;
+    ids.OW = (await admin("b", "POST", "/widgets", { assistantId: ids.OA, name: "Other widget", allowedOrigins: [ORIGIN] }, 201)).widget.id;
+
+    // Europe/Rome: clocks go back at 01:00 UTC on 25 October 2026 and forward at 01:00 UTC on 29 March 2026.
+    const c1 = await conversation("a", "A", "WA", "2026-10-24T21:30:00Z");
+    await run("a", c1, "WA", "2026-10-24T21:31:00Z", { dep: ids.priced, inp: 1000, out: 500 });
+    const c2 = await conversation("a", "A", "WA", "2026-10-25T00:30:00Z", true);
+    await run("a", c2, "WA", "2026-10-25T00:31:00Z", { dep: "cloud", status: "failed", code: "model_error" });
+    // Stopped by a pause of the widget: stored as cancelled, not a failure.
+    await run("a", c2, "WA", "2026-10-25T00:40:00Z", { dep: null, status: "cancelled", code: "widget_paused" });
+    const c3 = await conversation("a", "B", "WB", "2026-10-25T01:30:00Z");
+    await run("a", c3, "WB", "2026-10-25T01:31:00Z", { dep: "cloud", inp: 300, out: 150, helpers: [{ deployment: ids.priced, inputTokens: 100, outputTokens: 50 }] });
+    const c4 = await conversation("a", "B", "WB", "2026-10-25T22:30:00Z");
+    await run("a", c4, "WB", "2026-10-25T22:31:00Z", { dep: "ollama", inp: 50, out: 50, sources: 0 });
+    await conversation("a", "A", "WA", "2026-10-25T23:30:00Z");
+    const c6 = await conversation("a", "A", "WA", "2026-03-29T00:30:00Z");
+    await run("a", c6, "WA", "2026-03-29T00:31:00Z", { dep: "ollama", inp: 1, out: 1 });
+    const c7 = await conversation("a", "A", "WA", "2026-03-29T01:30:00Z");
+    await run("a", c7, "WA", "2026-03-29T01:31:00Z", { dep: "ollama", inp: 1, out: 1 });
+    await conversation("a", "B", "WB", "2026-10-31T23:30:00Z");
+    // Another tenant's activity never shows.
+    const o1 = newId("cnv");
+    await sql`INSERT INTO conversations (id, tenant_id, assistant_id, widget_id, subject_id, subject_kind, created_at, updated_at)
+      VALUES (${o1}, ${tenants.b}, ${ids.OA!}, ${ids.OW!}, 'anon:o', 'anonymous', '2026-10-25T10:00:00Z', '2026-10-25T10:00:00Z')`;
+    await sql`INSERT INTO runs (id, tenant_id, conversation_id, widget_id, user_message_id, status, model_alias, assistant_version, deployment_id, input_tokens, output_tokens, created_at)
+      VALUES (${newId("run")}, ${tenants.b}, ${o1}, ${ids.OW!}, 'msg_none', 'failed', 'standard', 1, 'cloud', 999, 999, '2026-10-25T10:01:00Z')`;
+  });
+
+  afterAll(async () => {
+    if (!sql) return;
+    await s.executor.shutdown(1000);
+    await sql.end({ timeout: 5 });
+  });
+
+  const pick = (r: UsageExportRow) => ({ conversations: r.conversations, handoffs: r.handoffs, resolved: r.resolved, runs: r.runs, failedRuns: r.failedRuns, inputTokens: r.inputTokens, outputTokens: r.outputTokens });
+
+  it("splits days at local midnight, a 25-hour day when clocks go back, and does not count a paused run as failed", async () => {
+    const e = await exp("from=2026-10-24&to=2026-10-27&bucket=day&tz=Europe/Rome");
+    expect(e).toMatchObject({ from: "2026-10-24T00:00:00+02:00", to: "2026-10-27T00:00:00+01:00", timeZone: "Europe/Rome", bucket: "day", by: "organisation", costEstimated: true });
+    expect(e.rows.map((r) => [r.bucket, r.bucketStart, r.bucketEnd, r.groupId, r.groupName])).toEqual([
+      ["2026-10-24", "2026-10-24T00:00:00+02:00", "2026-10-25T00:00:00+02:00", tenants.a, "Comune di Esempio"],
+      ["2026-10-25", "2026-10-25T00:00:00+02:00", "2026-10-26T00:00:00+01:00", tenants.a, "Comune di Esempio"],
+      ["2026-10-26", "2026-10-26T00:00:00+01:00", "2026-10-27T00:00:00+01:00", tenants.a, "Comune di Esempio"],
+    ]);
+    expect(e.rows.map(pick)).toEqual([
+      { conversations: 1, handoffs: 0, resolved: 1, runs: 1, failedRuns: 0, inputTokens: 1000, outputTokens: 500 },
+      // c2 handed over, c3 resolved, c4 found nothing; one failed run, the paused one is a run but no failure.
+      { conversations: 3, handoffs: 1, resolved: 1, runs: 4, failedRuns: 1, inputTokens: 350, outputTokens: 200 },
+      { conversations: 1, handoffs: 0, resolved: 0, runs: 0, failedRuns: 0, inputTokens: 0, outputTokens: 0 },
+    ]);
+    // Priced: 1000 in and 500 out at 2 and 10 per million; then a helper call at that price, and an unpriced cloud model (partial).
+    expect(e.rows.map((r) => [r.estimatedCost, r.costPartial])).toEqual([[0.007, false], [0.0007, true], [0, false]]);
+  });
+
+  it("gives the hour repeated when clocks go back two rows, and the day they go forward 23 hours", async () => {
+    const back = await exp("from=2026-10-25T00:00:00%2B02:00&to=2026-10-25T04:00:00%2B01:00&bucket=hour&tz=Europe/Rome");
+    expect(back.rows.map((r) => [r.bucket, r.bucketStart, r.bucketEnd, r.runs, r.failedRuns, r.conversations])).toEqual([
+      ["2026-10-25 02:00", "2026-10-25T02:00:00+02:00", "2026-10-25T02:00:00+01:00", 2, 1, 1],
+      ["2026-10-25 02:00", "2026-10-25T02:00:00+01:00", "2026-10-25T03:00:00+01:00", 1, 0, 1],
+    ]);
+    const forward = await exp("from=2026-03-29&to=2026-03-30&bucket=hour&tz=Europe/Rome");
+    expect(forward.rows.map((r) => [r.bucket, r.bucketStart, r.bucketEnd])).toEqual([
+      ["2026-03-29 01:00", "2026-03-29T01:00:00+01:00", "2026-03-29T03:00:00+02:00"],
+      ["2026-03-29 03:00", "2026-03-29T03:00:00+02:00", "2026-03-29T04:00:00+02:00"],
+    ]);
+    const day = await exp("from=2026-03-29&to=2026-03-30&bucket=day&tz=Europe/Rome");
+    expect(day.rows.map((r) => [r.bucketStart, r.bucketEnd, r.runs])).toEqual([["2026-03-29T00:00:00+01:00", "2026-03-30T00:00:00+02:00", 2]]);
+  });
+
+  it("puts a month's edges at local midnight: the same moment falls in another month in UTC", async () => {
+    const rome = await exp("from=2026-10-01&to=2026-12-01&bucket=month&tz=Europe/Rome");
+    expect(rome.rows.map((r) => [r.bucket, r.bucketStart, r.bucketEnd, r.conversations])).toEqual([
+      ["2026-10", "2026-10-01T00:00:00+02:00", "2026-11-01T00:00:00+01:00", 5],
+      ["2026-11", "2026-11-01T00:00:00+01:00", "2026-12-01T00:00:00+01:00", 1],
+    ]);
+    const utc = await exp("from=2026-10-01&to=2026-12-01&bucket=month");
+    expect(utc.rows.map((r) => [r.bucket, r.bucketStart, r.conversations])).toEqual([["2026-10", "2026-10-01T00:00:00+00:00", 6]]);
+    // A day read in another zone is another span: 25 October has three conversations in Rome, four in UTC.
+    expect((await exp("from=2026-10-25&to=2026-10-26&tz=UTC")).rows.map((r) => r.conversations)).toEqual([4]);
+  });
+
+  it("splits by assistant and widget with their names", async () => {
+    const byAssistant = await exp("from=2026-10-24&to=2026-10-27&by=assistant&tz=Europe/Rome");
+    expect(byAssistant.rows.map((r) => [r.bucket, r.groupId, r.groupName, r.conversations, r.runs])).toEqual([
+      ["2026-10-24", ids.A, '=SUM(1,2) "Anagrafe", sede\ncentrale', 1, 1],
+      ["2026-10-25", ids.A, '=SUM(1,2) "Anagrafe", sede\ncentrale', 1, 2],
+      ["2026-10-25", ids.B, "Tributi", 2, 2],
+      ["2026-10-26", ids.A, '=SUM(1,2) "Anagrafe", sede\ncentrale', 1, 0],
+    ]);
+    const byWidget = await exp("from=2026-10-24&to=2026-10-27&by=widget&tz=Europe/Rome");
+    expect(byWidget.rows.map((r) => [r.bucket, r.groupName, r.handoffs, r.inputTokens])).toEqual([
+      ["2026-10-24", "Sito", 0, 1000],
+      ["2026-10-25", "App", 0, 350],
+      ["2026-10-25", "Sito", 1, 0],
+      ["2026-10-26", "Sito", 0, 0],
+    ]);
+  });
+
+  it("splits by the model that answered, helper calls on their own model, without conversation figures", async () => {
+    const e = await exp("from=2026-10-25&to=2026-10-26&by=connection&tz=Europe/Rome");
+    const byId = Object.fromEntries(e.rows.map((r) => [r.groupId ?? "none", r]));
+    expect(Object.keys(byId).sort()).toEqual(["cloud", "none", "ollama", ids.priced].sort());
+    expect(byId.cloud).toMatchObject({ groupName: "cloud", runs: 2, failedRuns: 1, inputTokens: 200, outputTokens: 100, estimatedCost: 0, costPartial: true, conversations: null, handoffs: null, resolved: null });
+    expect(byId[ids.priced!]).toMatchObject({ groupName: "Priced", runs: 0, inputTokens: 100, outputTokens: 50, estimatedCost: 0.0007, costPartial: false });
+    // A model on your network costs nothing; a run stopped before any model has none.
+    expect(byId.ollama).toMatchObject({ runs: 1, estimatedCost: 0, costPartial: false });
+    expect(byId.none).toMatchObject({ groupName: null, runs: 1, failedRuns: 0 });
+  });
+
+  it("limits the range by bucket, counted in local days", async () => {
+    // 31 local days that are 31 days and an hour long.
+    expect((await exp("from=2026-10-01&to=2026-11-01&bucket=hour&tz=Europe/Rome")).rows.length).toBe(5);
+    const long = await get("/usage/export?from=2026-10-01&to=2026-11-02&bucket=hour&tz=Europe/Rome", 400);
+    expect(long.error.details[0]).toMatchObject({ path: "to", reason: "range_too_long", maximum: 31 });
+    await get("/usage/export?from=2026-01-01&to=2027-01-02&bucket=day", 200);
+    expect((await get("/usage/export?from=2026-01-01&to=2027-01-03&bucket=month", 400)).error.details[0]).toMatchObject({ reason: "range_too_long", maximum: 366 });
+    expect((await get("/usage/export?from=2026-10-25&to=2026-10-25", 400)).error.details[0]).toMatchObject({ reason: "range_empty" });
+    expect((await get("/usage/export?from=2026-10-25T10:00:00Z&to=2026-10-25T09:00:00Z", 400)).error.details[0]).toMatchObject({ reason: "range_empty" });
+    for (const q of ["from=2026-13-01", "from=yesterday", "from=2026-10-25T10:00:00", "from=2026-10-25&tz=Mars/Base", "from=2026-10-25&tz=%2B02:00", "from=2026-10-25&bucket=week", "from=2026-10-25&by=user"]) {
+      expect((await request(keys.a, `/usage/export?${q}`)).status, q).toBe(400);
+    }
+  });
+
+  it("downloads a CSV a spreadsheet reads as text, in either separator", async () => {
+    const r = await request(keys.a, "/usage/export?from=2026-10-24&to=2026-10-25&by=assistant&tz=Europe/Rome&format=csv");
+    expect(r.status).toBe(200);
+    expect(r.headers.get("content-type")).toBe("text/csv; charset=utf-8; header=present");
+    expect(r.headers.get("content-disposition")).toBe('attachment; filename="usage-2026-10-24-2026-10-25-day-assistant.csv"');
+    const bytes = new Uint8Array(await r.arrayBuffer());
+    // The byte order mark tells spreadsheets the file is UTF-8.
+    expect([...bytes.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
+    const lines = new TextDecoder().decode(bytes).split("\r\n");
+    expect(lines[0]!.split(",").slice(3, 5)).toEqual(["assistant_id", "assistant_name"]);
+    expect(lines[1]).toBe(`"2026-10-24","2026-10-24T00:00:00+02:00","2026-10-25T00:00:00+02:00","${ids.A}","'=SUM(1,2) ""Anagrafe"", sede\ncentrale",1,0,1,1,0,1000,500,0.007,false`);
+    const semi = await (await request(keys.a, "/usage/export?from=2026-10-24&to=2026-10-25&tz=Europe/Rome&format=csv&separator=semicolon")).text();
+    expect(semi.split("\r\n")[1]).toBe(`"2026-10-24";"2026-10-24T00:00:00+02:00";"2026-10-25T00:00:00+02:00";"${tenants.a}";"Comune di Esempio";1;0;1;1;0;1000;500;0,007;false`);
+  });
+
+  it("is statistics: a viewer may export, an agent may not", async () => {
+    expect((await request(tokens.viewer!, "/usage/export?from=2026-10-24")).status).toBe(200);
+    const denied = await request(tokens.agent!, "/usage/export?from=2026-10-24");
+    expect(denied.status).toBe(403);
+    expect((await denied.json()).error.details).toMatchObject({ permission: "analytics:read", role: "agent" });
+  });
+});

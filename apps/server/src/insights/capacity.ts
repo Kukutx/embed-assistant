@@ -299,6 +299,17 @@ interface ConnectionInfo {
   output_price_per_mtok: number | null;
 }
 
+/**
+ * What kind of model a deployment id is, for reports: a console connection by its address, else the server's
+ * configuration; an id neither knows (removed since) is `other`, unless it is the quotes-only mode.
+ */
+export function deploymentKind(dep: string, connection: { provider: string; base_url: string | null } | undefined, models: ModelRegistry, allowPrivate: boolean): ModelKind {
+  const m = models.deployment(dep);
+  if (connection) return connectionLocation({ provider: connection.provider, baseUrl: connection.base_url }, allowPrivate) === "network" ? "local" : "cloud";
+  if (m) return m.provider === "builtin" ? "extractive" : dataLocation(m) === "network" ? "local" : "cloud";
+  return dep === "extractive" ? "extractive" : "other";
+}
+
 /** Calendar dates from the day of `from` to the day of `to` in `tz` (YYYY-MM-DD). */
 function datesBetween(from: Date, to: Date, tz: string): string[] {
   const fmt = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" });
@@ -389,11 +400,7 @@ export async function capacity(d: CapacityDeps, tenantId: string, days: number, 
   const kindOf = (dep: string): ModelKind => {
     let k = kindCache.get(dep);
     if (k) return k;
-    const c = conn.get(dep);
-    const m = models.deployment(dep);
-    if (c) k = connectionLocation({ provider: c.provider, baseUrl: c.base_url }, d.cfg.OUTBOUND_ALLOW_PRIVATE_NETWORKS ?? false) === "network" ? "local" : "cloud";
-    else if (m) k = m.provider === "builtin" ? "extractive" : dataLocation(m) === "network" ? "local" : "cloud";
-    else k = dep === "extractive" ? "extractive" : "other";
+    k = deploymentKind(dep, conn.get(dep), models, d.cfg.OUTBOUND_ALLOW_PRIVATE_NETWORKS ?? false);
     kindCache.set(dep, k);
     return k;
   };
