@@ -220,6 +220,49 @@ OLLAMA_BASE_URL=http://localhost:9912 DEFAULT_DAILY_TOKEN_BUDGET=0 \
 BASE=http://localhost:8787 WIDGET=wgt_... VUS=400 QUESTIONS=3 node scripts/loadtest/run.mjs
 ```
 
+### Measured again for 1.0.44
+
+The table above was measured on 2026-11-20 on another machine, before the
+streaming changes of 1.0.41 and 1.0.44: it is kept for comparison, and so is
+the figure of about 400 visitors. Measure on a Linux server like yours before
+quoting how many visitors one instance serves.
+
+On 2026-12-08 1.0.43 and 1.0.44 ran the same load in turns on a Windows 11 PC
+(Intel Core Ultra 7 355, 8 cores, 32 GB; Node.js 26; Postgres 18.7 in Docker
+with 8 CPUs and 7.8 GB, shared with other test databases) that was also busy
+with other work: one instance with `DATABASE_POOL_MAX=10`. A stand-in model
+streams 60 words 30 ms apart; each visitor, from an IP address of its own,
+opens a conversation and asks 3 questions in a row, with query rewriting and
+follow-up suggestions on. Seconds, p50 / p95, 1.0.43 → 1.0.44; no errors.
+
+| Visitors at once | First words | Whole answer |
+| --- | --- | --- |
+| 100 | 0.7 / 1.4 → 0.4 / 1.0 | 3.1 / 4.0 → 2.5 / 3.1 |
+| 200 | 4.5 / 8.6 → 2.4 / 3.5 | 10.5 / 38.6 → 4.9 / 5.6 |
+| 100, the PC 87–100 % busy | 4.0 / 5.8 → 0.7 / 1.6 | 11.4 / 30.0 → 2.9 / 3.7 |
+
+The first two rows ran with `MAX_CONCURRENT_RUNS=1000`, so every answer was
+written at once, while the PC was 40–90 % busy; the third with the default
+limits. With the default `MAX_CONCURRENT_RUNS=100`, 200 visitors at once
+wait for a place (first words about 4.5 s with either version), and at 50
+the two versions differ by less than the noise. With 1.0.43 Postgres spent
+most of its waiting on the lock that puts commits with `NOTIFY` in line;
+with 1.0.44 that wait is gone and writes wait for the disk (the WAL), the
+next limit. The server's event store alone (pool of 10, another instance
+listening) took about 520 to 630 events a second on 1.0.43 whether 10, 50
+or 200 answers were writing, and 1,040, 1,440 and 2,690 on 1.0.44, each one
+reaching the other instance in order with its content. 50 streams dropped
+twice and resumed at once ended complete, with no gaps or repeats.
+
+Visitors behind one IP address, with the default limits: on 1.0.43, of 25
+and 50 visitors asking at once 60 % and 80 % of the questions were refused
+as busy, and each refusal used up the hourly allowance; on 1.0.44 none of
+25 and 20 to 23 % of 50 (past `MAX_ACTIVE_RUNS_PER_IP`, 40), without using
+it up.
+
+These figures compare the two versions on one PC; they do not size a
+server.
+
 ## Capacity and forecast
 
 The console's *Overview* has a **Health and forecast** section for whoever
