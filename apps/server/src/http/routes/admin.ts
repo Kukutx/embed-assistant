@@ -21,6 +21,7 @@ import {
   KnowledgeSource,
   KnowledgeSourceInput,
   KnowledgeSourcePatch,
+  SourceSyncInput,
   FileUploadResult,
   ConversationSort,
   HandoffState,
@@ -80,7 +81,9 @@ import {
   updateWidget,
   updateSource,
   originOf,
+  queueSourceSync,
 } from "../../db/store.js";
+import { refusedList } from "../../knowledge/apiSyncState.js";
 import { can } from "../../auth/permissions.js";
 import { enqueueJob } from "../../knowledge/jobs.js";
 import { embedSourceDescriptions, upsertDocument } from "../../knowledge/ingest.js";
@@ -89,7 +92,7 @@ import { documentProblem, DocumentWithoutTextError, extractDocument } from "../.
 import { normalizeDate } from "../../knowledge/html.js";
 import { encrypt } from "../../lib/crypto.js";
 import { ApiPageError, ApiThrottled, openHeaders, previewApi, sealHeaders, storedSettings } from "../../knowledge/connectors/jsonApi.js";
-import { ApiError, badRequest, forbidden, notFound } from "../../lib/errors.js";
+import { ApiError, badRequest, conflictBecause, forbidden, notFound } from "../../lib/errors.js";
 import { randomToken } from "../../lib/ids.js";
 import { redactPii } from "../../lib/pii.js";
 import { actorName, param, route } from "../define.js";
@@ -436,15 +439,37 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       return c.json(toSource(src, s.secretsKey));
     });
 
-  route(app, { method: "post", path: "/v1/admin/sources/{id}/sync", tag: A, summary: "Re-crawl a source now", auth: "admin", response: { status: 202, schema: KnowledgeSource } },
-    async (c) => {
+  route(app, {
+      method: "post", path: "/v1/admin/sources/{id}/sync", tag: A, summary: "Re-crawl a source now",
+      description:
+        "Without a body, an ordinary sync (nothing happens while one is queued or running). " +
+        "`api` sources: `acceptShorterList` accepts, for this one sync, the list the last sync refused (the source's `shorterList`): " +
+        "409 `changed` when there is none (any more), 409 `already_running` while a sync is queued or running.",
+      auth: "admin", body: SourceSyncInput, bodyOptional: true, response: { status: 202, schema: KnowledgeSource },
+    },
+    async (c, { body }) => {
       const src = await getSource(sql, tid(c), param(c, "id"));
       if (!src) throw notFound("source");
       if (isPushedSource(src.type)) throw badRequest(`${src.type} sources are not crawled: update them with PUT /${src.type === "answers" ? "answers" : "documents"}`);
-      if (src.status !== "queued" && src.status !== "running") {
-        await setSourceStatus(sql, tid(c), src.id, "queued");
-        await enqueueJob(sql, tid(c), "ingest_source", { sourceId: src.id });
+      const accept = body.acceptShorterList;
+      const running = () => conflictBecause("a sync of this source is queued or running: accept the shorter list when it has ended", "already_running");
+      if (accept) {
+        if (src.type !== "api") {
+          throw badRequest("only api sources refuse a shorter list", [{ path: "acceptShorterList", message: "only api sources refuse a shorter list", code: "custom" }]);
+        }
+        if (src.status === "queued" || src.status === "running") throw running();
+        // The admin accepts what the last sync refused; nothing else (the sync checks the count again).
+        if (!refusedList(src)) throw conflictBecause("the last sync of this source refused no list: there is nothing to accept (read the source again)", "changed");
+      }
+      if (await queueSourceSync(sql, tid(c), src.id)) {
+        const actor = c.get("actor");
+        const acceptShorterList = accept
+          ? { items: accept.items, actor: { type: actor.type, id: actor.id, name: actor.type === "user" ? (actor.email ?? actor.name) : actor.name }, requestId: c.get("requestId") ?? null }
+          : undefined;
+        await enqueueJob(sql, tid(c), "ingest_source", { sourceId: src.id, ...(acceptShorterList ? { acceptShorterList } : {}) });
         src.status = "queued";
+      } else if (accept) {
+        throw running();
       }
       return c.json(toSource(src, s.secretsKey), 202);
     });

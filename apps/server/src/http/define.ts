@@ -21,6 +21,8 @@ export interface RouteSpec<B extends z.ZodType | undefined, Q extends z.ZodType 
   description?: string;
   auth: Auth;
   body?: B;
+  /** The body may be left out: then it is read as `{}` (a route that took no body before keeps its callers). */
+  bodyOptional?: boolean;
   /** Media types of a non-JSON request body (read by the handler itself), for the OpenAPI document. */
   rawBody?: string[];
   query?: Q;
@@ -65,7 +67,8 @@ export function route<B extends z.ZodType | undefined = undefined, Q extends z.Z
     if (spec.body) {
       let raw: unknown;
       try {
-        raw = await c.req.json();
+        const text = spec.bodyOptional ? await c.req.text() : null;
+        raw = text === null ? await c.req.json() : text.trim() ? JSON.parse(text) : {};
       } catch {
         throw badRequest("request body must be valid JSON");
       }
@@ -175,7 +178,7 @@ export function openApiDocument(baseUrl: string, version: string): Record<string
         },
       },
     };
-    if (r.body) op.requestBody = { required: true, content: { "application/json": { schema: toSchema(r.body, "input") } } };
+    if (r.body) op.requestBody = { required: !r.bodyOptional, content: { "application/json": { schema: toSchema(r.body, "input") } } };
     else if (r.rawBody) op.requestBody = { required: true, content: Object.fromEntries(r.rawBody.map((t) => [t, { schema: { type: "string", format: "binary" } }])) };
     (paths[r.path] ??= {})[r.method] = op;
   }

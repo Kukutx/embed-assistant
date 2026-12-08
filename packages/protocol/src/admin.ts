@@ -878,6 +878,41 @@ export const SOURCE_DESCRIPTION_MAX = 500;
  */
 const SourceDescription = z.string().trim().max(SOURCE_DESCRIPTION_MAX);
 
+/** The highest page limit of a crawl, and item limit of an api source (`maxPages`). */
+export const SOURCE_MAX_PAGES = 5000;
+
+/**
+ * `api` sources: the last sync refused the API's list, so it removed nothing. The list held less than half
+ * of the items of the last complete sync, or none (a partial list answered with `200` looks the same).
+ * When the API really lists fewer items now, accept it once with `POST /v1/admin/sources/{id}/sync` and
+ * `{ "acceptShorterList": { "items": <items> } }`. Null once a sync refuses nothing, and after a change of
+ * the source's address, settings or item limit.
+ */
+export const ShorterList = z.object({
+  /** Items the API listed. */
+  items: z.number().int(),
+  /** Items of the last complete sync; for a source without one, the documents it held. */
+  lastComplete: z.number().int(),
+  /** Documents the API no longer listed, which accepting the list removes (counted at that sync). */
+  toRemove: z.number().int(),
+  /** Titles of a few of them (at most 5, in title order). */
+  titles: z.array(z.string()),
+});
+export type ShorterList = z.infer<typeof ShorterList>;
+
+/** Body of `POST /v1/admin/sources/{id}/sync`; optional (no body: an ordinary sync). */
+export const SourceSyncInput = z.object({
+  /**
+   * `api` sources: accept the shorter list the last sync refused (`shorterList`), for one sync. That sync
+   * removes the documents the API no longer lists, also below half or with an empty list, but only after a
+   * complete read (every page, within the item limit, no item failed) that lists at least `items` items, so
+   * a list that got shorter still is refused as before. Pass the `items` of `shorterList`; `0` accepts an
+   * empty list, which removes every document of the source.
+   */
+  acceptShorterList: z.object({ items: z.number().int().min(0).max(SOURCE_MAX_PAGES) }).optional(),
+});
+export type SourceSyncInput = z.infer<typeof SourceSyncInput>;
+
 export const KnowledgeSource = z.object({
   id: Id,
   name: z.string(),
@@ -895,6 +930,8 @@ export const KnowledgeSource = z.object({
   syncIntervalHours: z.number().int().nullable(),
   /** `api` sources: how the API is read; null for other types. */
   config: ApiSourceSettings.nullable().optional(),
+  /** `api` sources: the list the last sync refused, which can be accepted; null otherwise. Left out before 1.0.44. */
+  shorterList: ShorterList.nullable().optional(),
   lastIngestedAt: Timestamp.nullable(),
   createdAt: Timestamp,
 });
@@ -910,7 +947,7 @@ export const KnowledgeSourceInput = z
     /** Who may see answers from this source: `public`, `users`, or a custom group. */
     access: z.array(AccessTag).min(1).max(20).default(["public"]),
     /** sitemap, llms.txt and website: maximum pages to fetch. api: maximum items to read. */
-    maxPages: z.number().int().min(1).max(5000).default(200),
+    maxPages: z.number().int().min(1).max(SOURCE_MAX_PAGES).default(200),
     /** Crawled sources: re-crawl every N hours (null = only on demand). */
     syncIntervalHours: z.number().int().min(1).max(720).nullable().default(null),
     /** api sources only (required there): how to read the API at `url`. */
@@ -934,7 +971,7 @@ export const KnowledgeSourcePatch = z
     description: SourceDescription.nullable(),
     url: HttpUrl,
     access: z.array(AccessTag).min(1).max(20),
-    maxPages: z.number().int().min(1).max(5000),
+    maxPages: z.number().int().min(1).max(SOURCE_MAX_PAGES),
     syncIntervalHours: z.number().int().min(1).max(720).nullable(),
     /** api sources: replaces the settings. Without `headers`, the stored headers are kept; `{}` removes them. */
     config: ApiSourceConfig,

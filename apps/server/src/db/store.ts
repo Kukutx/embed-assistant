@@ -36,6 +36,7 @@ import { storedText } from "../i18n/messages.js";
 import { iso, isoOrNull } from "../lib/time.js";
 import { newId } from "../lib/ids.js";
 import { isUnreadable } from "../lib/storedSecrets.js";
+import { refusedList } from "../knowledge/apiSyncState.js";
 import type { Sql } from "./pool.js";
 
 type Tx = Sql | import("postgres").TransactionSql<{}>;
@@ -243,7 +244,7 @@ export interface SourceRow {
   config: ApiSourceSettings | null;
   /** api sources: request headers, encrypted (never returned). */
   secret_headers_enc: string | null;
-  /** api sources: validators of the last complete read (see ingest.ts). */
+  /** api sources: what the last syncs left for the next one, and a list a sync refused (see apiSyncState.ts). */
   sync_state?: unknown;
   status: KnowledgeSource["status"];
   last_error: string | null;
@@ -361,6 +362,7 @@ export const toSource = (r: SourceRow, key: Buffer): KnowledgeSource => ({
   maxPages: r.max_pages,
   syncIntervalHours: r.sync_interval_hours,
   config: r.type === "api" && r.config ? { ...r.config, headersUnreadable: isUnreadable(key, r.secret_headers_enc) } : null,
+  shorterList: refusedList(r),
   lastIngestedAt: isoOrNull(r.last_ingested_at),
   createdAt: iso(r.created_at),
 });
@@ -965,6 +967,15 @@ export async function deleteSource(sql: Tx, tenantId: string, id: string, by: st
     if (gone) await detachFromAssistants(tx, tenantId, "source_ids", id, { by, note: `Removed with the deleted source "${gone.name}"` });
     return !!gone;
   });
+}
+
+/** Marks a crawled source queued, unless a sync of it is queued or running already (then false). */
+export async function queueSourceSync(sql: Tx, tenantId: string, id: string): Promise<boolean> {
+  const rows = await sql`
+    UPDATE knowledge_sources SET status = 'queued', last_error = NULL, updated_at = now()
+    WHERE tenant_id = ${tenantId} AND id = ${id} AND status NOT IN ('queued', 'running')
+    RETURNING id`;
+  return rows.length > 0;
 }
 
 export async function setSourceStatus(
