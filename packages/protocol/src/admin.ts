@@ -885,10 +885,15 @@ export const SOURCE_MAX_PAGES = 5000;
  * `api` sources: the last sync refused the API's list, so it removed nothing. The list held less than half
  * of the items of the last complete sync, or none (a partial list answered with `200` looks the same).
  * When the API really lists fewer items now, accept it once with `POST /v1/admin/sources/{id}/sync` and
- * `{ "acceptShorterList": { "items": <items> } }`. Null once a sync refuses nothing, and after a change of
+ * `{ "acceptShorterList": { "id": <id> } }`. Null once a sync refuses nothing, and after a change of
  * the source's address, settings or item limit.
  */
 export const ShorterList = z.object({
+  /**
+   * This list, as shown: the id an acceptance names. Another list (other documents to remove, other counts,
+   * other settings) has another id; the same list refused again by a later sync keeps it.
+   */
+  id: z.string(),
   /** Different items the API listed (one listed twice counts once). */
   items: z.number().int(),
   /** Items of the last complete sync; for a source without one, the documents it held. */
@@ -900,17 +905,17 @@ export const ShorterList = z.object({
 });
 export type ShorterList = z.infer<typeof ShorterList>;
 
-/** Body of `POST /v1/admin/sources/{id}/sync`; optional (no body, or one that is not a JSON object: an ordinary sync). */
+/** Body of `POST /v1/admin/sources/{id}/sync`; optional (no body, or one not sent as JSON: an ordinary sync). */
 export const SourceSyncInput = z.object({
   /**
-   * `api` sources: accept the shorter list the last sync refused (`shorterList`), for one sync. That sync
+   * `api` sources: accept the shorter list the last sync refused, for one sync, by its `id` (the source's
+   * `shorterList.id` as it was read; when the source refuses another list by then, 409 `changed`). That sync
    * removes the documents the API no longer lists, also below half or with an empty list, but only the
-   * `toRemove` documents the refusal counted, under the settings it read with, after a complete read (every
-   * page, within the item limit, no item failed) that lists at least `items` items; otherwise it removes
-   * nothing, and a list that changed meanwhile is offered again. Pass the `items` of `shorterList` (another
-   * number answers 409 `changed`); `0` accepts an empty list, which removes every document of the source.
+   * `toRemove` documents of that list, under the settings it was read with, after a complete read (every page,
+   * within the item limit, no item failed) that lists at least its `items` items; otherwise it removes nothing,
+   * and a list that changed meanwhile is offered again. An accepted empty list removes every document of the source.
    */
-  acceptShorterList: z.object({ items: z.number().int().min(0).max(SOURCE_MAX_PAGES) }).optional(),
+  acceptShorterList: z.object({ id: z.string().min(1).max(64) }).optional(),
 });
 export type SourceSyncInput = z.infer<typeof SourceSyncInput>;
 

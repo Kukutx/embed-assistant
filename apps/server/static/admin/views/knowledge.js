@@ -1,6 +1,6 @@
 import { allowed } from "../lib/auth.js";
 import { plural, tx } from "../lib/i18n.js";
-import { accessLabel, address, api, ApiError, busy, busySubmit, confirmAction, csv, errorNotice, field, fmtBytes, fmtDate, fmtNumber, guardUnsaved, h, headRow, modal, notice, parseJson, present, safely, showError, technicalDetails } from "../lib/ui.js";
+import { accessLabel, address, api, busy, busySubmit, confirmAction, csv, errorNotice, field, fmtBytes, fmtDate, fmtNumber, guardUnsaved, h, headRow, modal, notice, parseJson, present, safely, showError, technicalDetails } from "../lib/ui.js";
 import { refreshLater, route } from "../lib/nav.js";
 import { answersDialog } from "./answers.js";
 import { outboundProblem } from "./webhooks.js";
@@ -123,13 +123,9 @@ async function acceptShorterList(s) {
   );
   if (!(await confirmAction(message, tx("Accept and sync"), { details }))) return;
   try {
-    // Another sync may have refused another list since this page was read, or may be refusing one now: accept
-    // only the one shown, and only while no sync could replace it before the request arrives.
-    const now = await api("GET", `/sources/${s.id}`);
-    const conflict = (reason, message) => new ApiError(409, { error: { code: "conflict", message, details: { reason } } });
-    if (JSON.stringify(now.shorterList) !== JSON.stringify(l)) throw conflict("changed", "the refused list changed");
-    if (now.status === "queued" || now.status === "running") throw conflict("already_running", "a sync of this source is queued or running");
-    await api("POST", `/sources/${s.id}/sync`, { acceptShorterList: { items: l.items } });
+    // The list shown, by its id: when another sync refused another list since, or is under way, the server
+    // accepts nothing (409).
+    await api("POST", `/sources/${s.id}/sync`, { acceptShorterList: { id: l.id } });
   } catch (err) {
     // Another sync ran or is running meanwhile: say so, then show the list as it is now.
     if (err?.status !== 409) throw err;

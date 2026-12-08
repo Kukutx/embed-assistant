@@ -83,7 +83,7 @@ import {
   originOf,
   queueSourceSync,
 } from "../../db/store.js";
-import { refusedState } from "../../knowledge/apiSyncState.js";
+import { refusedState, shorterListId } from "../../knowledge/apiSyncState.js";
 import { can } from "../../auth/permissions.js";
 import { embedSourceDescriptions, upsertDocument, type ShorterListAcceptance } from "../../knowledge/ingest.js";
 import { checkImportRows, deleteAnswer, importAnswers, listAnswers, saveAnswer } from "../../knowledge/answers.js";
@@ -438,8 +438,8 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       method: "post", path: "/v1/admin/sources/{id}/sync", tag: A, summary: "Re-crawl a source now",
       description:
         "Without a body (or with one that is not a JSON object; one sent as JSON must parse), an ordinary sync (nothing happens while one is queued or running). " +
-        "`api` sources: `acceptShorterList` accepts, for this one sync, the list the last sync refused (the source's `shorterList`, with its `items`): " +
-        "409 `changed` when there is none (any more) or it lists another number of items, 409 `already_running` while a sync of the source is queued, running or waiting to be tried again.",
+        "`api` sources: `acceptShorterList` accepts, for this one sync, the list the last sync refused, by the `id` of the source's `shorterList` as it was read: " +
+        "409 `changed` when the source refuses no list or another one by then, 409 `already_running` while a sync of the source is queued, running or waiting to be tried again.",
       auth: "admin", body: SourceSyncInput, bodyOptional: true, response: { status: 202, schema: KnowledgeSource },
     },
     async (c, { body }) => {
@@ -454,12 +454,13 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
           throw badRequest("only api sources refuse a shorter list", [{ path: "acceptShorterList", message: "only api sources refuse a shorter list", code: "custom" }]);
         }
         if (src.status === "queued" || src.status === "running") throw running();
-        // The admin accepts the list the last sync refused, as the source showed it; nothing else. What that sync
-        // would remove and the settings it read with come from it, never from the request: the accepted sync
-        // removes exactly those documents, under those settings, or nothing.
+        // The admin accepts the list they read (its id), and only while it is the one the last sync refused: a
+        // sync since may have refused another one. What the accepted sync would remove and the settings it read
+        // with come from that refusal, never from the request: it removes exactly those documents, under those
+        // settings, or nothing.
         const refused = refusedState(src);
-        if (!refused || refused.items !== accept.items) {
-          throw conflictBecause("the last sync of this source refused no list, or another one: there is nothing to accept (read the source again)", "changed");
+        if (!refused || shorterListId(refused) !== accept.id) {
+          throw conflictBecause("the last sync of this source refused no list, or another one than this id names: there is nothing to accept (read the source again)", "changed");
         }
         const actor = c.get("actor");
         acceptShorterList = {

@@ -12,7 +12,7 @@ import type { ApiPageRecord } from "./connectors/jsonApi.js";
  * read with, and a digest of the ids of the documents accepting it removes (never shown: an accepted sync
  * removes exactly those, or nothing).
  */
-export type RefusedList = ShorterList & { scope: string; digest: string };
+export type RefusedList = Omit<ShorterList, "id"> & { scope: string; digest: string };
 
 export interface ApiSyncState {
   /** Validators of the last complete, clean read, when the API sent some: hash of the settings, limits and readers it used. */
@@ -36,12 +36,21 @@ export function apiScopeKey(source: Pick<SourceRow, "url" | "config" | "max_page
 export function refusedState(source: Pick<SourceRow, "type" | "url" | "config" | "max_pages" | "sync_state">): RefusedList | null {
   if (source.type !== "api") return null;
   const refused = (source.sync_state as ApiSyncState | null | undefined)?.refused;
-  if (!refused || refused.scope !== apiScopeKey(source) || typeof refused.digest !== "string") return null;
+  if (!refused || refused.scope !== apiScopeKey(source)) return null;
   return refused;
+}
+
+/**
+ * The id of a refused list (`shorterList.id`), which an acceptance names: it changes with anything accepting the
+ * list would do (the documents it removes, the counts shown, the settings it was read with), and stays the same
+ * when a later sync refuses the same list again.
+ */
+export function shorterListId(refused: RefusedList): string {
+  return sha256Hex(JSON.stringify([refused.scope, refused.digest, refused.items, refused.lastComplete, refused.toRemove])).slice(0, 32);
 }
 
 /** What the source shows of the list the last sync refused (see refusedState). */
 export function refusedList(source: Pick<SourceRow, "type" | "url" | "config" | "max_pages" | "sync_state">): ShorterList | null {
   const refused = refusedState(source);
-  return refused && { items: refused.items, lastComplete: refused.lastComplete, toRemove: refused.toRemove, titles: refused.titles };
+  return refused && { id: shorterListId(refused), items: refused.items, lastComplete: refused.lastComplete, toRemove: refused.toRemove, titles: refused.titles };
 }

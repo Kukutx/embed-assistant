@@ -363,7 +363,7 @@ interface LeaseGuard {
  * POST /v1/admin/sources/{id}/sync): the sync may remove what the API no longer lists, below half
  * of the last complete sync or with an empty list, when its read is complete, lists at least `items`
  * different items, and would remove exactly the documents the refused sync counted, under its settings.
- * Everything but `items` is copied from the refusal the source showed (sync_state.refused), never from the request.
+ * Copied from the refusal the source showed (sync_state.refused), which the request names by its id, never from the request.
  */
 export interface ShorterListAcceptance {
   items: number;

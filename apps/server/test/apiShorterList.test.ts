@@ -76,6 +76,8 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     sql<{ status: string; attempts: number; payload: Record<string, unknown> }[]>`
       SELECT status, attempts, payload FROM jobs WHERE type = 'ingest_source' AND payload->>'sourceId' = ${id} ORDER BY created_at, id`;
   const source = (id: string) => admin("GET", `/sources/${id}`);
+  /** The body that accepts the list the source refuses now, by its id (as the console and API clients send it). */
+  const accepting = async (id: string) => ({ acceptShorterList: { id: (await source(id)).shorterList.id as string } });
   const sync = async (id: string, body?: unknown) => {
     const queued = await admin("POST", `/sources/${id}/sync`, body, 202);
     expect(queued.status).toBe("queued");
@@ -164,7 +166,7 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     const short = await sync(id);
     expect(short).toMatchObject({ status: "succeeded", documentCount: 6 });
     expect(short.lastError).toBe("the API returned 2 items, less than half of the 6 of the last complete sync, so nothing was removed (if the API really lists fewer items now, accept the shorter list)");
-    expect(short.shorterList).toEqual({ items: 2, lastComplete: 6, toRemove: 4, titles: ["Item 3", "Item 4", "Item 5", "Item 6"] });
+    expect(short.shorterList).toEqual({ id: expect.stringMatching(/^[0-9a-f]{32}$/), items: 2, lastComplete: 6, toRemove: 4, titles: ["Item 3", "Item 4", "Item 5", "Item 6"] });
     expect((await admin("GET", "/sources")).find((x: { id: string }) => x.id === id).shorterList).toEqual(short.shorterList);
     expect(await state(id)).toMatchObject({ goodItems: 6 });
 
@@ -172,7 +174,8 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     list = [];
     const empty = await sync(id);
     expect(empty).toMatchObject({ status: "failed", lastError: "the API returned no items", documentCount: 6 });
-    expect(empty.shorterList).toEqual({ items: 0, lastComplete: 6, toRemove: 6, titles: ["Item 1", "Item 2", "Item 3", "Item 4", "Item 5"] });
+    expect(empty.shorterList).toEqual({ id: expect.any(String), items: 0, lastComplete: 6, toRemove: 6, titles: ["Item 1", "Item 2", "Item 3", "Item 4", "Item 5"] });
+    expect(empty.shorterList.id).not.toBe(short.shorterList.id);
 
     // A sync that refuses nothing forgets it, a failed one too.
     list = items(...range(6));
@@ -194,9 +197,10 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
   it("removes what the API no longer lists once accepted, then measures the next syncs against that list", async () => {
     const id = await create("Accepted", items(...range(10)));
     list = items(1, 2, 3, 4);
-    expect((await sync(id)).shorterList).toMatchObject({ items: 4, lastComplete: 10, toRemove: 6 });
+    const refused = (await sync(id)).shorterList;
+    expect(refused).toMatchObject({ items: 4, lastComplete: 10, toRemove: 6 });
 
-    const accepted = await sync(id, { acceptShorterList: { items: 4 } });
+    const accepted = await sync(id, { acceptShorterList: { id: refused.id } });
     expect(accepted).toMatchObject({ status: "succeeded", lastError: null, documentCount: 4, shorterList: null });
     expect(await docs(id)).toEqual(["1", "2", "3", "4"]);
     expect(await state(id)).toMatchObject({ goodItems: 4 });
@@ -207,7 +211,7 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     // Audited: the request (who, how many items) and what the sync did with it, under the same request id.
     const rows = await audit(id);
     const request = rows.find((r) => r.action === "sources.sync" && r.changes);
-    expect(request).toMatchObject({ actor_type: "api_key", actor_id: keyId, changes: { acceptShorterList: { items: 4 } } });
+    expect(request).toMatchObject({ actor_type: "api_key", actor_id: keyId, changes: { acceptShorterList: { id: refused.id } } });
     const applied = rows.filter((r) => r.action === "sources.shorter-list-applied");
     expect(applied).toHaveLength(1);
     expect(applied[0]).toMatchObject({
@@ -240,7 +244,7 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     list = items(1, 2, 3);
     await sync(id);
     // The API breaks further before the accepted sync runs.
-    await admin("POST", `/sources/${id}/sync`, { acceptShorterList: { items: 3 } }, 202);
+    await admin("POST", `/sources/${id}/sync`, await accepting(id), 202);
     list = items(1, 2);
     await runJobs();
     const fewer = await source(id);
@@ -251,7 +255,7 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     expect(await state(id)).toMatchObject({ goodItems: 10 });
 
     // The same for an empty list: the sync fails, nothing changes.
-    await admin("POST", `/sources/${id}/sync`, { acceptShorterList: { items: 2 } }, 202);
+    await admin("POST", `/sources/${id}/sync`, await accepting(id), 202);
     list = [];
     await runJobs();
     expect(await source(id)).toMatchObject({
@@ -272,9 +276,9 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
   it("removes every document once an empty list is accepted, and an empty list after it is no change", async () => {
     const id = await create("Emptied", items(1, 2, 3));
     list = [];
-    expect((await sync(id)).shorterList).toEqual({ items: 0, lastComplete: 3, toRemove: 3, titles: ["Item 1", "Item 2", "Item 3"] });
+    expect((await sync(id)).shorterList).toEqual({ id: expect.any(String), items: 0, lastComplete: 3, toRemove: 3, titles: ["Item 1", "Item 2", "Item 3"] });
 
-    expect(await sync(id, { acceptShorterList: { items: 0 } })).toMatchObject({ status: "succeeded", lastError: null, documentCount: 0, shorterList: null });
+    expect(await sync(id, await accepting(id))).toMatchObject({ status: "succeeded", lastError: null, documentCount: 0, shorterList: null });
     expect(await state(id)).toMatchObject({ goodItems: 0 });
     expect((await audit(id)).filter((r) => r.action === "sources.shorter-list-applied").map((r) => r.changes)).toEqual([
       { accepted: 0, items: 0, lastComplete: 3, removed: 3 },
@@ -294,7 +298,7 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     const paged = await create("Partial: page", items(...range(10)));
     list = items(1, 2, 3);
     await sync(paged);
-    await admin("POST", `/sources/${paged}/sync`, { acceptShorterList: { items: 3 } }, 202);
+    await admin("POST", `/sources/${paged}/sync`, await accepting(paged), 202);
     failPage = 2;
     await runJobs();
     failPage = null;
@@ -307,7 +311,7 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     const limited = await create("Partial: limit", items(1, 2, 3, 4), { maxPages: 4 });
     list = items(1);
     expect((await sync(limited)).shorterList).toMatchObject({ items: 1, lastComplete: 4 });
-    await admin("POST", `/sources/${limited}/sync`, { acceptShorterList: { items: 1 } }, 202);
+    await admin("POST", `/sources/${limited}/sync`, await accepting(limited), 202);
     list = items(1, 5, 6, 7, 8, 9);
     await runJobs();
     const afterLimit = await source(limited);
@@ -320,7 +324,7 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     const failed = await create("Partial: item", items(...range(10)));
     list = [item(1), item(2), item(3)];
     await sync(failed);
-    await admin("POST", `/sources/${failed}/sync`, { acceptShorterList: { items: 3 } }, 202);
+    await admin("POST", `/sources/${failed}/sync`, await accepting(failed), 202);
     list = [item(1), item(2, ""), item(3)];
     await runJobs();
     const afterItem = await source(failed);
@@ -342,7 +346,7 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     const id = await create("Outcomes", items(...range(6)));
     list = items(1, 2);
     await sync(id);
-    await admin("POST", `/sources/${id}/sync`, { acceptShorterList: { items: 2 } }, 202);
+    await admin("POST", `/sources/${id}/sync`, await accepting(id), 202);
     failPage = 1;
     // Each attempt fails before reading the list: one entry, after the last attempt.
     await runOnce();
@@ -354,7 +358,7 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
 
     list = items(1, 2);
     await sync(id);
-    await admin("POST", `/sources/${id}/sync`, { acceptShorterList: { items: 2 } }, 202);
+    await admin("POST", `/sources/${id}/sync`, await accepting(id), 202);
     list = items(1, 2, 3, 4, 5); // back to an ordinary list: an ordinary sync
     await runJobs();
     expect(await source(id)).toMatchObject({ status: "succeeded", lastError: null, documentCount: 5 });
@@ -373,7 +377,7 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
       expect((await sync(id)).shorterList).toMatchObject({ items: 0, lastComplete: 3 });
       // The API is back to the list of its last complete read before the accepted sync runs: 304 Not Modified.
       list = items(1, 2, 3);
-      expect(await sync(id, { acceptShorterList: { items: 0 } })).toMatchObject({ status: "succeeded", lastError: null, documentCount: 3, shorterList: null });
+      expect(await sync(id, await accepting(id))).toMatchObject({ status: "succeeded", lastError: null, documentCount: 3, shorterList: null });
       expect((await synced(id)).at(-1)).toMatchObject({ unchanged: true });
       expect(await docs(id)).toEqual(["1", "2", "3"]);
       expect((await audit(id)).filter((r) => r.action.startsWith("sources.shorter-list")).map((r) => [r.action, r.changes])).toEqual([
@@ -387,22 +391,25 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
   it("is allowed to those who may sync, for a list the last sync refused, and not while a sync is queued", async () => {
     const id = await create("Route", items(...range(6)));
     list = items(1, 2);
-    const accept = { acceptShorterList: { items: 2 } };
+    const unknown = { acceptShorterList: { id: "0".repeat(32) } };
 
     // Nothing refused yet: nothing to accept.
-    const nothing = await call(adminKey, "POST", `/sources/${id}/sync`, accept);
+    const nothing = await call(adminKey, "POST", `/sources/${id}/sync`, unknown);
     expect(nothing).toMatchObject({ status: 409, body: { error: { code: "conflict", details: { reason: "changed" } } } });
     // While a sync is queued, that is the answer: it may refuse a list.
     expect((await call(adminKey, "POST", `/sources/${id}/sync`)).status).toBe(202);
-    expect(await call(adminKey, "POST", `/sources/${id}/sync`, accept)).toMatchObject({ status: 409, body: { error: { details: { reason: "already_running" } } } });
+    expect(await call(adminKey, "POST", `/sources/${id}/sync`, unknown)).toMatchObject({ status: 409, body: { error: { details: { reason: "already_running" } } } });
     await runJobs();
     expect((await source(id)).shorterList).toMatchObject({ items: 2, lastComplete: 6 });
+    const accept = await accepting(id);
 
     // Read-only roles cannot; editors, who sync sources, can.
     expect((await call(tokens.viewer!, "POST", `/sources/${id}/sync`, accept)).status).toBe(403);
     expect(await state(id)).toHaveProperty("refused");
-    expect((await call(adminKey, "POST", `/sources/${id}/sync`, { acceptShorterList: { items: -1 } })).status).toBe(400);
-    expect((await call(adminKey, "POST", `/sources/${id}/sync`, { acceptShorterList: { items: "2" } })).status).toBe(400);
+    // The list is named by its id; a count alone names none.
+    for (const bad of [{}, { id: "" }, { id: 2 }, { id: "x".repeat(65) }, { items: 2 }]) {
+      expect((await call(adminKey, "POST", `/sources/${id}/sync`, { acceptShorterList: bad })).status, JSON.stringify(bad)).toBe(400);
+    }
     expect((await call(adminKey, "POST", `/sources/${id}/sync`, undefined, "{not json")).status).toBe(400);
 
     // While a sync is queued: refused, and the queued sync stays an ordinary one.
@@ -436,10 +443,11 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
   it("forgets a refused list once the source's settings change", async () => {
     const id = await create("Settings", items(...range(6)));
     list = items(1, 2);
-    expect((await sync(id)).shorterList).toMatchObject({ items: 2 });
+    const read = (await sync(id)).shorterList;
+    expect(read).toMatchObject({ items: 2 });
     await admin("PATCH", `/sources/${id}`, { maxPages: 300 });
     expect((await source(id)).shorterList).toBeNull();
-    expect((await call(adminKey, "POST", `/sources/${id}/sync`, { acceptShorterList: { items: 2 } })).status).toBe(409);
+    expect((await call(adminKey, "POST", `/sources/${id}/sync`, { acceptShorterList: { id: read.id } })).status).toBe(409);
   });
 
   it("waits for a sync that is running instead of dropping the acceptance", async () => {
@@ -465,7 +473,7 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     const other = await create("Other items", items(...range(10)));
     list = items(1, 2, 3);
     expect((await sync(other)).shorterList).toMatchObject({ items: 3, lastComplete: 10, toRemove: 7 });
-    await admin("POST", `/sources/${other}/sync`, { acceptShorterList: { items: 3 } }, 202);
+    await admin("POST", `/sources/${other}/sync`, await accepting(other), 202);
     list = items(11, 12, 13);
     await runJobs();
     const refusedAgain = await source(other);
@@ -481,13 +489,13 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     const same = await create("Same count", items(...range(10)));
     list = items(1, 2, 3);
     expect((await sync(same)).shorterList).toMatchObject({ items: 3, toRemove: 7, titles: ["Item 4", "Item 5", "Item 6", "Item 7", "Item 8"] });
-    await admin("POST", `/sources/${same}/sync`, { acceptShorterList: { items: 3 } }, 202);
+    await admin("POST", `/sources/${same}/sync`, await accepting(same), 202);
     list = items(1, 2, 4);
     await runJobs();
     expect(await source(same)).toMatchObject({ documentCount: 10, shorterList: { items: 3, toRemove: 7, titles: ["Item 3", "Item 5", "Item 6", "Item 7", "Item 8"] } });
     expect((await outcomeRows(same)).at(-1)).toEqual(["sources.shorter-list-not-applied", { accepted: 3, items: 3, lastComplete: 10, removed: 0, reason: "changed" }]);
     // Accepted as it is now, it goes through.
-    expect(await sync(same, { acceptShorterList: { items: 3 } })).toMatchObject({ status: "succeeded", lastError: null, documentCount: 3, shorterList: null });
+    expect(await sync(same, await accepting(same))).toMatchObject({ status: "succeeded", lastError: null, documentCount: 3, shorterList: null });
     expect(await docs(same)).toEqual(["1", "2", "4"]);
     expect((await outcomeRows(same)).at(-1)).toEqual(["sources.shorter-list-applied", { accepted: 3, items: 3, lastComplete: 10, removed: 7 }]);
 
@@ -495,7 +503,7 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     const emptied = await create("Empty, changed", items(1, 2, 3));
     list = [];
     await sync(emptied);
-    await admin("POST", `/sources/${emptied}/sync`, { acceptShorterList: { items: 0 } }, 202);
+    await admin("POST", `/sources/${emptied}/sync`, await accepting(emptied), 202);
     await sql`DELETE FROM documents WHERE source_id = ${emptied} AND external_id = '3'`;
     await runJobs();
     expect(await source(emptied)).toMatchObject({
@@ -507,12 +515,54 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     expect(await outcomeRows(emptied)).toEqual([["sources.shorter-list-not-applied", { accepted: 0, items: 0, lastComplete: 3, removed: 0, reason: "changed" }]]);
   });
 
+  it("accepts only the list that was read: one refused since answers 409 and removes nothing", async () => {
+    const changed = { status: 409, body: { error: { code: "conflict", details: { reason: "changed" } } } };
+    // An API client (a CMS module, a script) reads the refused list and shows it; a scheduled sync meanwhile
+    // refuses another one with as many items: the ten documents would go, not the seven read.
+    const client = await create("Read earlier", items(...range(10)));
+    list = items(1, 2, 3);
+    const read = (await sync(client)).shorterList;
+    expect(read).toMatchObject({ items: 3, lastComplete: 10, toRemove: 7 });
+    list = items(11, 12, 13);
+    const now = (await sync(client)).shorterList;
+    expect(now).toMatchObject({ items: 3, lastComplete: 10, toRemove: 10 });
+    expect(now.id).not.toBe(read.id);
+    expect(await call(adminKey, "POST", `/sources/${client}/sync`, { acceptShorterList: { id: read.id } })).toMatchObject(changed);
+    await runJobs();
+    expect(await docs(client)).toEqual(range(13).map(String));
+    expect(await outcomeRows(client)).toEqual([]);
+    // The list as it is now, accepted by its id, removes exactly what it shows.
+    expect(await sync(client, { acceptShorterList: { id: now.id } })).toMatchObject({ status: "succeeded", documentCount: 3, shorterList: null });
+    expect(await docs(client)).toEqual(["11", "12", "13"]);
+    expect(await outcomeRows(client)).toEqual([["sources.shorter-list-applied", { accepted: 3, items: 3, lastComplete: 10, removed: 10 }]]);
+
+    // The console shows the counts and five titles: another list can look the same while other documents go
+    // (Item 11 was listed in the list shown and would be removed now).
+    const look = await create("Same look", items(...range(12)));
+    list = items(1, 2, 3, 4, 11);
+    const shown = (await sync(look)).shorterList;
+    list = items(1, 2, 3, 4, 12);
+    const later = (await sync(look)).shorterList;
+    const { id: shownId, ...shownLook } = shown;
+    const { id: laterId, ...laterLook } = later;
+    expect(laterLook).toEqual(shownLook);
+    expect(laterId).not.toBe(shownId);
+    expect(await call(adminKey, "POST", `/sources/${look}/sync`, { acceptShorterList: { id: shownId } })).toMatchObject(changed);
+    await runJobs();
+    expect(await docs(look)).toEqual(range(12).map(String));
+    // The same list refused again keeps its id, and accepted by it removes exactly its documents.
+    expect((await sync(look)).shorterList.id).toBe(laterId);
+    expect(await sync(look, { acceptShorterList: { id: laterId } })).toMatchObject({ documentCount: 5, shorterList: null });
+    expect(await docs(look)).toEqual(["1", "2", "3", "4", "12"]);
+    expect(await outcomeRows(look)).toEqual([["sources.shorter-list-applied", { accepted: 5, items: 5, lastComplete: 12, removed: 7 }]]);
+  });
+
   it("counts an item the API lists several times once", async () => {
     // Accepted for three items, the API lists one three times: fewer items, nothing removed.
     const id = await create("Repeated", items(...range(10)));
     list = items(1, 2, 3);
     await sync(id);
-    await admin("POST", `/sources/${id}/sync`, { acceptShorterList: { items: 3 } }, 202);
+    await admin("POST", `/sources/${id}/sync`, await accepting(id), 202);
     list = [item(1), item(1), item(1)];
     await runJobs();
     expect(await source(id)).toMatchObject({ documentCount: 10, shorterList: { items: 1, lastComplete: 10, toRemove: 9 } });
@@ -535,7 +585,7 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     const id = await create("Settings after", items(1, 2, 3));
     list = [];
     expect((await sync(id)).shorterList).toMatchObject({ items: 0, lastComplete: 3 });
-    await admin("POST", `/sources/${id}/sync`, { acceptShorterList: { items: 0 } }, 202);
+    await admin("POST", `/sources/${id}/sync`, await accepting(id), 202);
     // The settings change while that sync waits (a worker busy with another crawl, or an attempt to come).
     await admin("PATCH", `/sources/${id}`, { maxPages: 300 });
     await runJobs();
@@ -547,13 +597,13 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
       shorterList: { items: 0, lastComplete: 3, toRemove: 3 },
     });
     expect(await outcomeRows(id)).toEqual([["sources.shorter-list-not-applied", { accepted: 0, items: 0, lastComplete: 3, removed: 0, reason: "settings_changed" }]]);
-    expect(await sync(id, { acceptShorterList: { items: 0 } })).toMatchObject({ status: "succeeded", documentCount: 0 });
+    expect(await sync(id, await accepting(id))).toMatchObject({ status: "succeeded", documentCount: 0 });
 
-    // A refused list with another number of items than the request's is not the one accepted.
-    const other = await create("Other count", items(...range(6)));
+    // An id that is not the refused list's is not the list accepted.
+    const other = await create("Other id", items(...range(6)));
     list = items(1, 2);
     await sync(other);
-    expect(await call(adminKey, "POST", `/sources/${other}/sync`, { acceptShorterList: { items: 1 } })).toMatchObject({ status: 409, body: { error: { details: { reason: "changed" } } } });
+    expect(await call(adminKey, "POST", `/sources/${other}/sync`, { acceptShorterList: { id: "0".repeat(32) } })).toMatchObject({ status: 409, body: { error: { details: { reason: "changed" } } } });
   });
 
   it("queues one sync for requests at once, and takes one of two acceptances at once", async () => {
@@ -563,8 +613,9 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     expect((await jobsOf(id)).filter((j) => j.status === "queued")).toHaveLength(1);
     list = items(1, 2);
     await runJobs();
+    const accept = await accepting(id);
     for (let round = 0; round < 8; round++) {
-      const two = await Promise.all([0, 1].map(() => call(adminKey, "POST", `/sources/${id}/sync`, { acceptShorterList: { items: 2 } })));
+      const two = await Promise.all([0, 1].map(() => call(adminKey, "POST", `/sources/${id}/sync`, accept)));
       expect(two.map((r) => r.status).sort()).toEqual([202, 409]);
       expect((await jobsOf(id)).filter((j) => j.status === "queued")).toHaveLength(1);
       // Back to the refused list, without running the sync.
@@ -607,7 +658,7 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     }
     // A body sent as JSON is still read as JSON.
     expect(await post("{not json", json)).toBe(400);
-    expect(await post('{"acceptShorterList":{"items":1}}', `${json}; charset=utf-8`)).toBe(409);
+    expect(await post('{"acceptShorterList":{"id":"0"}}', `${json}; charset=utf-8`)).toBe(409);
 
     // Queueing a sync clears the error of the last one.
     failPage = 1;
@@ -629,7 +680,7 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     const id = await create("Lease lost", items(...range(6)));
     list = items(1, 2);
     await sync(id);
-    await admin("POST", `/sources/${id}/sync`, { acceptShorterList: { items: 2 } }, 202);
+    await admin("POST", `/sources/${id}/sync`, await accepting(id), 202);
     // Another worker takes the source over while this sync reads the API.
     onRequest = async () => void (await sql`UPDATE source_sync_leases SET holder = 'another', expires_at = now() + interval '5 minutes' WHERE source_id = ${id}`);
     try {
@@ -651,7 +702,7 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     const held = await create("Lease held", items(...range(6)));
     list = items(1, 2);
     await sync(held);
-    await admin("POST", `/sources/${held}/sync`, { acceptShorterList: { items: 2 } }, 202);
+    await admin("POST", `/sources/${held}/sync`, await accepting(held), 202);
     await sql`INSERT INTO source_sync_leases (source_id, holder, expires_at) VALUES (${held}, 'another', now() + interval '5 minutes')`;
     await runJobs({ retries: true });
     await sql`DELETE FROM source_sync_leases WHERE source_id = ${held}`;
@@ -669,7 +720,7 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     const id = await create("Retry pending", items(...range(6)));
     list = items(1, 2);
     await sync(id);
-    await admin("POST", `/sources/${id}/sync`, { acceptShorterList: { items: 2 } }, 202);
+    await admin("POST", `/sources/${id}/sync`, await accepting(id), 202);
     list = [];
     // The list got shorter still: not applied, the sync fails and its job will try again, as an ordinary sync.
     await runOnce();
@@ -677,12 +728,12 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     expect(failed).toMatchObject({ status: "failed", shorterList: { items: 0, toRemove: 6 } });
     expect((await jobsOf(id)).at(-1)).toMatchObject({ status: "queued", attempts: 1, payload: { sourceId: id } });
     expect((await jobsOf(id)).at(-1)!.payload).not.toHaveProperty("acceptShorterList");
-    expect(await call(adminKey, "POST", `/sources/${id}/sync`, { acceptShorterList: { items: 0 } })).toMatchObject({ status: 409, body: { error: { details: { reason: "already_running" } } } });
+    expect(await call(adminKey, "POST", `/sources/${id}/sync`, await accepting(id))).toMatchObject({ status: 409, body: { error: { details: { reason: "already_running" } } } });
     await runJobs({ retries: true });
     expect(await outcomeRows(id)).toEqual([["sources.shorter-list-not-applied", { accepted: 2, items: 0, lastComplete: 6, removed: 0, reason: "fewer_items" }]]);
 
     // Once no attempt is left, it can be accepted.
-    expect(await sync(id, { acceptShorterList: { items: 0 } })).toMatchObject({ status: "succeeded", documentCount: 0 });
+    expect(await sync(id, await accepting(id))).toMatchObject({ status: "succeeded", documentCount: 0 });
     expect((await outcomeRows(id)).at(-1)).toEqual(["sources.shorter-list-applied", { accepted: 0, items: 0, lastComplete: 6, removed: 6 }]);
   });
 
@@ -690,7 +741,7 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     const id = await create("Deleted", items(...range(6)));
     list = items(1, 2);
     await sync(id);
-    await admin("POST", `/sources/${id}/sync`, { acceptShorterList: { items: 2 } }, 202);
+    await admin("POST", `/sources/${id}/sync`, await accepting(id), 202);
     await admin("DELETE", `/sources/${id}`, undefined, 204);
     await runOnce();
     expect(await jobsOf(id)).toMatchObject([{}, {}, { status: "succeeded", attempts: 1 }]);

@@ -936,24 +936,20 @@ test("accepts a shorter API list after showing what it removes", async ({ page, 
       await expect(page.locator("dialog[open]")).toHaveCount(0);
     };
     const decisions = (...ids) => ids.map((n) => ({ id: n, name: `Delibera ${n}`, text: `Testo della delibera numero ${n}, pubblicata all'albo.` }));
-    // Another sync started while the dialog was open, and refuses another list (as many items, other ones):
-    // the acceptance is not sent, even if that sync would end before it arrived, and the console says why.
+    // The server refuses those acceptances (409), which the browser logs.
+    allowConsoleError(page, /status of 409 .*\/v1\/admin\/sources\/src_\w+\/sync$/);
+    // Another sync started while the dialog was open, and is still under way when the acceptance arrives (it
+    // refuses another list, as many items but other ones): nothing is accepted, and the console says why.
     delay = 3000;
     await accept.click();
     list = decisions(3, 4);
     expect((await request.post(`/v1/admin/sources/${id}/sync`, { headers })).status()).toBe(202);
-    const late = `**/v1/admin/sources/${id}/sync`;
-    await page.route(late, async (r) => {
-      await synced(id);
-      await r.continue();
-    });
     await page.locator("dialog[open]").getByRole("button", { name: "Accept and sync" }).click();
     await conflict("This is already running or waiting to run. Try again once it has finished.");
-    await page.unroute(late);
     expect(await synced(id)).toMatchObject({ status: "succeeded", documentCount: 6, shorterList: { items: 2, toRemove: 4, titles: ["Delibera 1", "Delibera 2", "Delibera 5", "Delibera 6"] } });
 
-    // Another sync refused another list while the dialog was open: nothing is accepted, and the list shown
-    // is the new one.
+    // Another sync refused another list while the dialog was open, and ended before the acceptance arrived: the
+    // list read is not the one refused now (its id), so nothing is accepted, and the list shown is the new one.
     delay = 0;
     await openPage(page, "knowledge");
     await accept.click();
