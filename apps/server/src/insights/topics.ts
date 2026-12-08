@@ -8,7 +8,7 @@ import type { QuestionTopic, TopicReport } from "@embed-assistant/protocol";
 import type { Sql } from "../db/pool.js";
 import { retrieve } from "../knowledge/retrieve.js";
 import { queryTokens } from "../knowledge/tokenize.js";
-import { enqueueJob, type JobRow } from "../knowledge/jobs.js";
+import { enqueueJob, held, type JobRow } from "../knowledge/jobs.js";
 import { newId } from "../lib/ids.js";
 import { iso, isoOrNull } from "../lib/time.js";
 import type { ModelRegistry } from "../models/registry.js";
@@ -382,6 +382,10 @@ export async function analyzeTopicsJob(deps: TopicDeps, job: JobRow): Promise<vo
   if (!r) return;
   // The tenant's console-connected models first, then the server's.
   deps = { ...deps, models: deps.models.forTenant(r.tenant_id) };
+  // Only the attempt that holds the job ends the report, and only while it runs: of two attempts at once (one left
+  // behind at JOB_MAX_RUN_MS), each would otherwise complete it and send the digest, or the one that fails would set
+  // back a report the other completed or is still running.
+  const ours = () => sql`status = 'running' AND EXISTS (SELECT 1 FROM jobs WHERE ${held(sql, job)})`;
   try {
     const collected = await collectQuestions(sql, r, deps.models);
     const plan = analysisPlan(deps.models, collected.questions, collected.aliases);
@@ -438,14 +442,15 @@ export async function analyzeTopicsJob(deps: TopicDeps, job: JobRow): Promise<vo
     const [done] = await sql<ReportRow[]>`
       UPDATE topic_reports SET status = 'completed', method = ${method}, question_count = ${collected.questions.length},
         topics = ${sql.json(topics as never)}, summary = ${sql.json(summary as never)}, completed_at = now(), error = NULL
-      WHERE id = ${r.id} RETURNING *`;
+      WHERE id = ${r.id} AND ${ours()} RETURNING *`;
+    // Sent with the write that completed the report, so once.
     if (r.trigger === "schedule" && done) {
       await emitWebhook(sql, r.tenant_id, "insights.digest", digestPayload(done, deps.publicBaseUrl));
     }
   } catch (err) {
     const message = (err as Error).message?.slice(0, 500) ?? "analysis failed";
     // Final failure is recorded by the job queue's retry policy; keep the report readable meanwhile.
-    await sql`UPDATE topic_reports SET status = ${job.attempts >= 2 ? "failed" : "queued"}, error = ${message} WHERE id = ${r.id}`;
+    await sql`UPDATE topic_reports SET status = ${job.attempts >= 2 ? "failed" : "queued"}, error = ${message} WHERE id = ${r.id} AND ${ours()}`;
     throw err;
   }
 }

@@ -1,4 +1,4 @@
-/** Question topics, suggested docs and the weekly digest. */
+/** Question topics, suggested docs, the weekly digest, and two attempts of one analysis at once. */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { generateAdminKey } from "../src/auth/adminKey.js";
 import { loadConfig } from "../src/config.js";
@@ -7,8 +7,8 @@ import { migrate } from "../src/db/migrate.js";
 import { createTenant, insertAdminKey } from "../src/db/store.js";
 import { createApp } from "../src/http/app.js";
 import type { Services } from "../src/http/env.js";
-import { analyzeTopicsJob, failTopicReport, groupByKeywords, parseJsonObject, scheduleDigests, topicOf, type QuestionStat } from "../src/insights/topics.js";
-import { JobWorker, STOPPED_ERROR } from "../src/knowledge/jobs.js";
+import { analyzeTopicsJob, createTopicReport, failTopicReport, groupByKeywords, parseJsonObject, scheduleDigests, topicOf, type QuestionStat } from "../src/insights/topics.js";
+import { JobWorker, STOPPED_ERROR, type JobRow } from "../src/knowledge/jobs.js";
 import { createLogger } from "../src/lib/log.js";
 import { ModelRegistry } from "../src/models/registry.js";
 import type { ChatChunk, ChatModel, ChatRequest } from "../src/models/types.js";
@@ -217,5 +217,49 @@ describe.skipIf(!DB)("topics (postgres)", () => {
     await sql`UPDATE topic_reports SET status = 'completed' WHERE id = ${next.id}`;
     await failTopicReport(sql, next.id, STOPPED_ERROR);
     expect(await admin("GET", `/insights/topics/${next.id}`, undefined, 200)).toMatchObject({ status: "completed", error: null });
+  });
+
+  describe("two attempts of one analysis at once (one left behind at JOB_MAX_RUN_MS)", () => {
+    const analyze = (job: JobRow, db: Sql = sql) => analyzeTopicsJob({ sql: db, models: s.models, log: s.log, publicBaseUrl: "https://assist.example" }, job);
+    /** An attempt's database, which runs `meanwhile` as the analysis reaches its summary, just before it ends the report; and then fails, with `fail`. */
+    const pausing = (meanwhile: () => Promise<unknown>, fail = false) =>
+      new Proxy(sql, {
+        apply(target, self, args: unknown[]) {
+          if (!(Array.isArray(args[0]) && args[0].join("").includes("WITH c AS"))) return Reflect.apply(target, self, args);
+          return meanwhile().then(() => (fail ? Promise.reject(new Error("analysis failed")) : Reflect.apply(target, self, args)));
+        },
+      });
+    /** A weekly report whose job a second attempt claimed: the job as the attempt left behind and the one holding it see it. */
+    const twoAttempts = async () => {
+      const [hooks] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM webhooks WHERE tenant_id = ${tenantId} AND 'insights.digest' = ANY(events)`;
+      if (!hooks!.n) await admin("POST", "/webhooks", { url: "https://hooks.example/digest", events: ["insights.digest"] }, 201);
+      const report = await createTopicReport(sql, { tenantId, assistantId: null, days: 7, trigger: "schedule", createdBy: null });
+      const [job] = await sql<JobRow[]>`
+        UPDATE jobs SET status = 'running', attempts = 2, locked_at = now() WHERE type = 'analyze_topics' AND payload->>'reportId' = ${report.id}
+        RETURNING id, tenant_id, type, payload, attempts`;
+      return { id: report.id, left: { ...job!, attempts: 1 }, holder: job! };
+    };
+    /** Digests queued for the report (one webhook asks for them). */
+    const digests = async (reportId: string) =>
+      (await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM jobs WHERE type = 'deliver_webhook' AND payload->>'event' = 'insights.digest' AND (payload->>'body')::jsonb #>> '{data,reportId}' = ${reportId}`)[0]!.n;
+    const report = (id: string) => admin("GET", `/insights/topics/${id}`, undefined, 200);
+
+    it("the one that holds the job completes the report and sends the digest, once", async () => {
+      const r = await twoAttempts();
+      // The one left behind ends while the holder is past its start.
+      await analyze(r.holder, pausing(() => analyze(r.left)));
+      expect(await digests(r.id)).toBe(1);
+      expect(await report(r.id)).toMatchObject({ status: "completed", error: null });
+    });
+
+    it("the one left behind, failing after the holder completed or while it runs, does not set the report back", async () => {
+      const after = await twoAttempts();
+      await expect(analyze(after.left, pausing(() => analyze(after.holder), true))).rejects.toThrow("analysis failed");
+      expect(await report(after.id)).toMatchObject({ status: "completed", error: null });
+      const during = await twoAttempts();
+      await analyze(during.holder, pausing(() => expect(analyze(during.left, pausing(async () => {}, true))).rejects.toThrow("analysis failed")));
+      expect(await report(during.id)).toMatchObject({ status: "completed", error: null });
+      expect([await digests(after.id), await digests(during.id)]).toEqual([1, 1]);
+    });
   });
 });
