@@ -1712,7 +1712,7 @@
 "The API no longer lists any item; the source holds 1 document: nothing was removed.": "L'API non elenca più alcun elemento; la fonte contiene 1 documento: non è stato eliminato nulla.",
 "The API no longer lists any item; the source holds {0} documents: nothing was removed.": "L'API non elenca più alcun elemento; la fonte contiene {0} documenti: non è stato eliminato nulla.",
 "This is already running or waiting to run. Try again once it has finished.": "È già in corso o in attesa di partire. Riprova quando sarà terminato.",
-"The list changed meanwhile: nothing was removed. Check the new one.": "L'elenco è cambiato nel frattempo: non è stato eliminato nulla. Controlla quello nuovo.",
+"The list changed meanwhile: your acceptance was not sent. Check the new one.": "L'elenco è cambiato nel frattempo: la tua accettazione non è stata inviata. Controlla quello nuovo.",
 "Your acceptance was not sent. If someone else accepted this list, the sync under way may remove the documents shown. Check the source when it has ended.": "La tua accettazione non è stata inviata. Se qualcun altro ha accettato questo elenco, l'aggiornamento in corso può eliminare i documenti indicati. Controlla la fonte quando sarà terminato.",
 "The list changed meanwhile: your acceptance was not sent. Close this window to see the source as it is now.": "L'elenco è cambiato nel frattempo: la tua accettazione non è stata inviata. Chiudi questa finestra per vedere la fonte aggiornata.",
 "A sync is already under way": "Aggiornamento già in corso",

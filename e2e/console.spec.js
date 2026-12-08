@@ -938,6 +938,7 @@ test("accepts a shorter API list after showing what it removes", async ({ page, 
     const nothingToAccept = async (title, text) => {
       await expect(dialog.getByRole("heading")).toHaveText(title);
       await expect(dialog).toHaveAccessibleName(title);
+      await expect(dialog).toHaveAccessibleDescription(text);
       await expect(dialog.getByRole("status")).toHaveText(text);
       await expect(dialog.locator(".notice.error")).toHaveCount(0);
       await expect(dialog.getByRole("listitem")).toHaveCount(0);
@@ -997,7 +998,7 @@ test("accepts a shorter API list after showing what it removes", async ({ page, 
     expect((await request.post(`/v1/admin/sources/${id}/sync`, { headers })).status()).toBe(202);
     expect((await synced(id)).shorterList).toMatchObject({ items: 2, toRemove: 4, titles: ["Delibera 1", "Delibera 2", "Delibera 3", "Delibera 4"] });
     await dialog.getByRole("button", { name: "Accept and sync" }).click();
-    await expect(dialog.getByRole("status")).toHaveText("The list changed meanwhile: nothing was removed. Check the new one.");
+    await expect(dialog.getByRole("status")).toHaveText("The list changed meanwhile: your acceptance was not sent. Check the new one.");
     await expect(dialog.locator(".notice.error")).toHaveCount(0);
     await expect(dialog.getByRole("listitem")).toHaveText(["Delibera 1", "Delibera 2", "Delibera 3", "Delibera 4"]);
     await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();

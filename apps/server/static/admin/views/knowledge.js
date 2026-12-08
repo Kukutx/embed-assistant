@@ -157,7 +157,7 @@ function acceptShorterList(s) {
       if (!running && now.shorterList) {
         // Another list now: shown instead, to read before accepting it.
         show(now.shorterList);
-        msg.replaceChildren(notice(tx("The list changed meanwhile: nothing was removed. Check the new one.")));
+        msg.replaceChildren(notice(tx("The list changed meanwhile: your acceptance was not sent. Check the new one.")));
         cancel.focus();
         return;
       }

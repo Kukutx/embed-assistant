@@ -1712,7 +1712,7 @@
 "The API no longer lists any item; the source holds 1 document: nothing was removed.": "API 已不再列出任何条目，此来源有 1 个文档：未删除任何内容。",
 "The API no longer lists any item; the source holds {0} documents: nothing was removed.": "API 已不再列出任何条目，此来源有 {0} 个文档：未删除任何内容。",
 "This is already running or waiting to run. Try again once it has finished.": "该操作已在运行或正在等待运行。请在完成后重试。",
-"The list changed meanwhile: nothing was removed. Check the new one.": "列表在此期间已有更改：未删除任何内容。请查看新的列表。",
+"The list changed meanwhile: your acceptance was not sent. Check the new one.": "列表在此期间已有更改：你的接受请求没有发送。请查看新的列表。",
 "Your acceptance was not sent. If someone else accepted this list, the sync under way may remove the documents shown. Check the source when it has ended.": "你的接受请求没有发送。如果其他人已接受此列表，正在进行的同步可能会删除刚才显示的文档。同步结束后，请查看此来源。",
 "The list changed meanwhile: your acceptance was not sent. Close this window to see the source as it is now.": "列表在此期间已有更改：你的接受请求没有发送。关闭此窗口即可查看此来源的当前状态。",
 "A sync is already under way": "同步已在进行中",
