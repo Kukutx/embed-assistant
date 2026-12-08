@@ -56,6 +56,7 @@ export const simulator: ChannelAdapter = {
       perSecond: 50,
       perChatPerSecond: null,
       register: false,
+      simulate: true,
     };
   },
   verify: (req, conn) => {

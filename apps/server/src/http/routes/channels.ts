@@ -9,11 +9,13 @@ import {
   ChannelAdapterList,
   ChannelConnection,
   ChannelConnectionInput,
+  ChannelList,
   ChannelSimulateRequest,
   ChannelTestRequest,
   ChannelThreadList,
   ChannelThreadQuery,
   ConversationChannel,
+  ConversationChannelQuery,
   type ChannelThread,
 } from "@embed-assistant/protocol";
 import { can } from "../../auth/permissions.js";
@@ -23,7 +25,7 @@ import { hmacSha256Hex } from "../../channels/adapters/http.js";
 import { SIMULATOR_SIGNATURE } from "../../channels/adapters/simulator.js";
 import { subjectOf } from "../../channels/core.js";
 import { getConnection, missingFields, resolveConnection, saveConnection, saveLearned, toChannelConnection, type ConnectionRow } from "../../channels/store.js";
-import { getWidget, type WidgetRow } from "../../db/store.js";
+import { getWidget, listWidgets, toWidget, type WidgetRow } from "../../db/store.js";
 import { badRequest, conflictBecause, notFound } from "../../lib/errors.js";
 import { iso, isoOrNull } from "../../lib/time.js";
 import { param, route } from "../define.js";
@@ -197,7 +199,7 @@ export function channelRoutes(app: Hono<AppEnv>, s: Services): void {
     },
     async (c, { body }) => {
       const { widget, conn, adapter } = await connectionOf(c);
-      if (adapter.id !== "simulator") throw conflictBecause("only a simulator connection plays messages", "not_simulator");
+      if (!adapter.capabilities(conn).simulate) throw conflictBecause("only a simulator connection plays messages", "not_simulator");
       const payload = JSON.stringify({ messages: [{ id: `sim-${crypto.randomUUID()}`, from: body.from, name: body.name, text: body.text, kind: body.kind ?? "text" }] });
       const bytes = new TextEncoder().encode(payload);
       const r = await channelsOf(s).receive(widget.id, {
@@ -226,24 +228,50 @@ export function channelRoutes(app: Hono<AppEnv>, s: Services): void {
 
   route(app, {
       method: "get", path: "/v1/admin/conversations/{id}/channel", tag: A, summary: "A conversation's channel: the person and each outgoing text",
-      description: "The state of every text sent to the person (`waiting`, `sent`, `failed`, `kept` until they write again). The address and display name only for those who may reply.",
-      auth: "admin", response: { status: 200, schema: ConversationChannel },
+      description:
+        "The state of each text sent to the person (`waiting`, `sent`, `failed`, `kept` until they write again), oldest first, a page at a time " +
+        "(`limit`, `cursor` from `nextCursor`); `waitingForContact` and `failed` count the whole conversation. The address and display name only for those who may reply.",
+      auth: "admin", query: ConversationChannelQuery, response: { status: 200, schema: ConversationChannel },
     },
-    async (c) => {
+    async (c, { query }) => {
       const [t] = await sql<ThreadRowLite[]>`
         SELECT t.id, t.widget_id, t.address, t.display_name, t.conversation_id, t.last_in_at, t.opted_out_at, cc.provider
         FROM conversations cv JOIN channel_threads t ON cv.subject_id = 'channel:' || t.id AND t.tenant_id = cv.tenant_id
           JOIN channel_connections cc ON cc.widget_id = t.widget_id
         WHERE cv.tenant_id = ${tid(c)} AND cv.id = ${param(c, "id")}`;
       if (!t) throw notFound("channel conversation");
-      const out = await sql<{ id: string; kind: string; text: string; state: "waiting" | "sent" | "failed" | "kept"; attempts: number; error: string | null; created_at: Date; sent_at: Date | null }[]>`
-        SELECT id, kind, text, state, attempts, error, created_at, sent_at FROM channel_outbound
-        WHERE tenant_id = ${tid(c)} AND conversation_id = ${param(c, "id")} ORDER BY seq`;
+      const [counts] = await sql<{ kept: string; failed: string }[]>`
+        SELECT count(*) FILTER (WHERE state = 'kept') AS kept, count(*) FILTER (WHERE state = 'failed') AS failed
+        FROM channel_outbound WHERE tenant_id = ${tid(c)} AND conversation_id = ${param(c, "id")}`;
+      const out = await sql<{ id: string; seq: string; kind: string; text: string; state: "waiting" | "sent" | "failed" | "kept"; attempts: number; error: string | null; created_at: Date; sent_at: Date | null }[]>`
+        SELECT id, seq, kind, text, state, attempts, error, created_at, sent_at FROM channel_outbound
+        WHERE tenant_id = ${tid(c)} AND conversation_id = ${param(c, "id")} ${query.cursor ? sql`AND seq > ${query.cursor}` : sql``}
+        ORDER BY seq LIMIT ${query.limit + 1}`;
+      const page = out.slice(0, query.limit);
       return c.json({
         thread: toThread(t, mayReply(c)),
-        waitingForContact: out.some((o) => o.state === "kept"),
-        outgoing: out.map((o) => ({ id: o.id, kind: o.kind, text: o.text, state: o.state, attempts: o.attempts, error: o.error, createdAt: iso(o.created_at), sentAt: isoOrNull(o.sent_at) })),
+        waitingForContact: Number(counts?.kept ?? 0) > 0,
+        failed: Number(counts?.failed ?? 0),
+        items: page.map((o) => ({ id: o.id, kind: o.kind, text: o.text, state: o.state, attempts: o.attempts, error: o.error, createdAt: iso(o.created_at), sentAt: isoOrNull(o.sent_at) })),
+        nextCursor: out.length > query.limit ? String(page.at(-1)!.seq) : null,
       });
+    });
+
+  route(app, {
+      method: "get", path: "/v1/admin/channels", tag: A, summary: "Channel widgets and their connections",
+      description: "Every channel widget of the organisation with its connection (null: not connected yet), in one answer: what a Channels page lists.",
+      auth: "admin", response: { status: 200, schema: ChannelList },
+    },
+    async (c) => {
+      const widgetRows = await listWidgets(sql, tid(c), "channel");
+      const items = await Promise.all(
+        widgetRows.map(async (w) => {
+          const row = await getConnection(sql, w.tenant_id, w.id);
+          const adapter = row ? adapterOf(row.provider) : null;
+          return { widget: toWidget(w, s.secretsKey), connection: row && adapter ? await toChannelConnection(sql, row, adapter, deps()) : null };
+        }),
+      );
+      return c.json({ items });
     });
 }
 

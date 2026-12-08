@@ -1880,5 +1880,16 @@
 "The channel is off: the provider's calls are refused. Switch it on under Channels when it is ready.": "Il canale è spento: le chiamate del fornitore vengono rifiutate. Accendilo in Canali quando è pronto.",
 "Connected to {0} and on.": "Collegato a {0} e acceso.",
 "Send a test message to": "Invia un messaggio di prova a",
-"A phone number in international format (WhatsApp), or a chat id (Telegram). WhatsApp delivers it only if the person wrote in the last 24 hours.": "Un numero di telefono in formato internazionale (WhatsApp) oppure un ID chat (Telegram). WhatsApp lo consegna solo se la persona ha scritto nelle ultime 24 ore."
+"A phone number in international format (WhatsApp), or a chat id (Telegram). WhatsApp delivers it only if the person wrote in the last 24 hours.": "Un numero di telefono in formato internazionale (WhatsApp) oppure un ID chat (Telegram). WhatsApp lo consegna solo se la persona ha scritto nelle ultime 24 ore.",
+"This widget is for a website: channels are widgets of their own, under Channels.": "Questo widget è per un sito: i canali sono widget a sé, in Canali.",
+"Fill in the required fields before switching the channel on.": "Compila i campi obbligatori prima di accendere il canale.",
+"This server has no adapter for this channel any more: choose another channel.": "Questo server non ha più un adattatore per questo canale: scegli un altro canale.",
+"Only the simulator can play a message.": "Solo il simulatore può simulare un messaggio.",
+"{0}: not a valid value for this channel.": "{0}: valore non valido per questo canale.",
+"{0}: not a secret of this channel.": "{0}: non è una chiave segreta di questo canale.",
+"{0}: not a channel this server can connect.": "{0}: non è un canale che questo server può collegare.",
+"A channel is for everyone: nobody signs in on a messaging service.": "Un canale è per tutti: su un servizio di messaggistica nessuno accede.",
+"waiting": "in attesa",
+"sent": "inviato",
+"waiting for the person to write again": "in attesa che la persona scriva di nuovo"
 }

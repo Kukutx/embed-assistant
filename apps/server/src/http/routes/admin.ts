@@ -42,6 +42,7 @@ import {
   VerifiedAnswerInput,
   Widget,
   WidgetInput,
+  WidgetListQuery,
   WidgetPatch,
   WidgetSecret,
 } from "@embed-assistant/protocol";
@@ -486,8 +487,8 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
   /** Nobody signs in to the site on a messaging service: a channel widget is for everyone (its people are anonymous). */
   const channelAccess = () =>
     badRequest("invalid body", [{ path: "access", message: "a channel widget is used by everyone: nobody signs in on a messaging service", code: "custom", reason: "channel_access" }]);
-  route(app, { method: "get", path: "/v1/admin/widgets", tag: A, summary: "List widgets", auth: "admin", response: { status: 200, schema: z.array(Widget) } },
-    async (c) => c.json((await listWidgets(sql, tid(c))).map((w) => toWidget(w, s.secretsKey))));
+  route(app, { method: "get", path: "/v1/admin/widgets", tag: A, summary: "List widgets", description: "`?kind=website` or `?kind=channel` lists one kind (1.0.44).", auth: "admin", query: WidgetListQuery, response: { status: 200, schema: z.array(Widget) } },
+    async (c, { query }) => c.json((await listWidgets(sql, tid(c), query.kind)).map((w) => toWidget(w, s.secretsKey))));
 
   route(app, {
       method: "post", path: "/v1/admin/widgets", tag: A, summary: "Create a widget",

@@ -5,7 +5,7 @@
 import { z } from "zod";
 import { ToolName, ToolParameters } from "./tools.js";
 import { because, isStorableText, OneLine, STORABLE_TEXT_HINT, VisibleLine } from "./text.js";
-import { ChannelMark, WidgetKind } from "./channels.js";
+import { ChannelConnection, ChannelMark, WidgetKind } from "./channels.js";
 
 const Id = z.string().min(1).max(64);
 const Timestamp = z.string();
@@ -758,6 +758,10 @@ export const Widget = z.object({
   updatedAt: Timestamp,
 });
 export type Widget = z.infer<typeof Widget>;
+/** GET /v1/admin/widgets: `kind` lists one kind only (absent: every widget). */
+export const WidgetListQuery = z.object({ kind: WidgetKind.optional() });
+/** GET /v1/admin/channels (1.0.44): the channel widgets with their connection (null: not connected yet), in one answer. */
+export const ChannelList = z.object({ items: z.array(z.object({ widget: Widget, connection: ChannelConnection.nullable() })) });
 
 
 const ThemeInput = z.object({

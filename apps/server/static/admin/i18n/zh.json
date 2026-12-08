@@ -1880,5 +1880,16 @@
 "The channel is off: the provider's calls are refused. Switch it on under Channels when it is ready.": "该渠道已关闭：服务商的调用会被拒绝。准备就绪后请在“渠道”中开启。",
 "Connected to {0} and on.": "已连接到 {0} 并已开启。",
 "Send a test message to": "发送测试消息给",
-"A phone number in international format (WhatsApp), or a chat id (Telegram). WhatsApp delivers it only if the person wrote in the last 24 hours.": "国际格式的电话号码（WhatsApp）或聊天 ID（Telegram）。只有对方在过去 24 小时内发过消息，WhatsApp 才会送达。"
+"A phone number in international format (WhatsApp), or a chat id (Telegram). WhatsApp delivers it only if the person wrote in the last 24 hours.": "国际格式的电话号码（WhatsApp）或聊天 ID（Telegram）。只有对方在过去 24 小时内发过消息，WhatsApp 才会送达。",
+"This widget is for a website: channels are widgets of their own, under Channels.": "该组件用于网站：渠道是单独的组件，请在“渠道”中管理。",
+"Fill in the required fields before switching the channel on.": "开启渠道前请先填写必填项。",
+"This server has no adapter for this channel any more: choose another channel.": "本服务器已不再提供此渠道的适配器：请选择其他渠道。",
+"Only the simulator can play a message.": "只有模拟器可以模拟消息。",
+"{0}: not a valid value for this channel.": "{0}：对此渠道不是有效的值。",
+"{0}: not a secret of this channel.": "{0}：不是此渠道的密钥。",
+"{0}: not a channel this server can connect.": "{0}：本服务器无法连接此渠道。",
+"A channel is for everyone: nobody signs in on a messaging service.": "渠道面向所有人：在消息服务中没有人登录。",
+"waiting": "等待中",
+"sent": "已发送",
+"waiting for the person to write again": "等待对方再次发消息"
 }

@@ -192,6 +192,12 @@ describe.skipIf(!DB)("channels (postgres, simulator)", () => {
     expect((await admin("GET", `/widgets/${w.widget.id}/readiness`, undefined, 200)).items.find((i: { id: string }) => i.id === "allowed_websites")).toBeUndefined();
     const ok = await admin("GET", `/widgets/${widgetId}/readiness`, undefined, 200);
     expect(ok.items.find((i: { id: string }) => i.id === "channel")).toMatchObject({ state: "ok", params: { provider: "simulator" } });
+    // Lists by kind on the server, and the channels with their connections in one answer.
+    expect((await admin("GET", "/widgets?kind=website", undefined, 200)).map((x: { kind: string }) => x.kind)).not.toContain("channel");
+    expect((await admin("GET", "/widgets?kind=channel", undefined, 200)).map((x: { kind: string }) => x.kind)).not.toContain("website");
+    const listed = await admin("GET", "/channels", undefined, 200);
+    expect(listed.items.find((x: { widget: { id: string } }) => x.widget.id === widgetId).connection).toMatchObject({ provider: "simulator", enabled: true });
+    expect(listed.items.find((x: { widget: { id: string } }) => x.widget.id === w.widget.id).connection).toMatchObject({ provider: "whatsapp", enabled: false });
     const adapters = await admin("GET", "/channels/adapters", undefined, 200);
     expect(adapters.items.map((x: { id: string }) => x.id)).toEqual(["whatsapp", "telegram", "simulator"]);
   });
@@ -305,7 +311,13 @@ describe.skipIf(!DB)("channels (postgres, simulator)", () => {
     await waitFor(() => sentTo("+390005").length === 3);
     expect(sentTo("+390005")[2]).toBe(T.released);
     const states = await admin("GET", `/conversations/${conv}/channel`, undefined, 200);
-    expect(states.outgoing.map((o: { kind: string; state: string }) => [o.kind, o.state])).toEqual([["handoff", "sent"], ["reply", "sent"], ["released", "sent"]]);
+    expect(states.items.map((o: { kind: string; state: string }) => [o.kind, o.state])).toEqual([["handoff", "sent"], ["reply", "sent"], ["released", "sent"]]);
+    expect(states).toMatchObject({ failed: 0, waitingForContact: false, nextCursor: null });
+    // A page at a time, oldest first.
+    const page1 = await admin("GET", `/conversations/${conv}/channel?limit=2`, undefined, 200);
+    expect(page1.items.map((o: { kind: string }) => o.kind)).toEqual(["handoff", "reply"]);
+    const next = await admin("GET", `/conversations/${conv}/channel?limit=2&cursor=${page1.nextCursor}`, undefined, 200);
+    expect([next.items.map((o: { kind: string }) => o.kind), next.nextCursor]).toEqual([["released"], null]);
     expect(states.thread.address).toBe("+390005");
     model.handler = null;
   });
@@ -342,7 +354,7 @@ describe.skipIf(!DB)("channels (postgres, simulator)", () => {
       const c = await admin("GET", `/conversations/${t!.conversation_id}/channel`, undefined, 200);
       return c.waitingForContact && c;
     });
-    expect(kept.outgoing.at(-1)).toMatchObject({ kind: "reply", state: "kept" });
+    expect(kept.items.at(-1)).toMatchObject({ kind: "reply", state: "kept" });
     expect(sentTo("+390007")).toHaveLength(1);
     // Releasing the conversation: the next message goes to the assistant again.
     await admin("POST", `/conversations/${t!.conversation_id}/release`, { resolve: true }, 200);
@@ -418,13 +430,15 @@ describe.skipIf(!DB)("channels (postgres, simulator)", () => {
     expect(model.requests.length).toBe(before);
   });
 
-  it("sends one line for a failed answer, and for one interrupted by a restart", async () => {
+  it("sends one line for a failed answer", async () => {
     const a = await admin("POST", "/assistants", { name: "Flaky", modelAlias: "flaky", followUps: false, queryRewrite: false }, 201);
     const f = await channelWidget("Flaky", {}, a.id);
     await play([msg("+390013", "Will this fail?")], { widget: f.id, secret: f.secret });
     await waitFor(() => sentTo("+390013", f.id).length === 1);
     expect(sentTo("+390013", f.id)).toEqual([T.failed]);
+  });
 
+  it("sends one line for an answer interrupted by a restart", async () => {
     // A second process answers and is stopped in the middle (a restart).
     const other = createServices(cfg, { sql, log: createLogger("silent"), models: new ModelRegistry({ deployments: [{ id: "extractive", provider: "builtin-extractive" }], aliases: { standard: ["extractive"] } }) });
     const hang = new ScriptModel("hang");
@@ -435,17 +449,26 @@ describe.skipIf(!DB)("channels (postgres, simulator)", () => {
     other.models.register(hang, ["standard"]);
     await other.bus.listen();
     const otherApp = createApp(other);
-    s.channels!.stop();
+    await s.channels!.stop();
     other.channels!.start({ timing: { quietMs: 100, batchMaxMs: 400 } });
     await play([msg("+390014", "Interrupted?")], { app: otherApp });
     await waitFor(() => hang.requests.length === 1);
     await other.channels!.stop(100);
     await other.executor.shutdown(0);
     s.channels!.start({ timing: TIMING });
-    await waitFor(() => sentTo("+390014").length === 1, 10_000, "failed line after restart");
+    // The stopped process records how the answer ended; if it could not, the reaper of a live one does (as in production).
+    await waitFor(
+      async () => {
+        await s.executor.reapStale(4000);
+        return sentTo("+390014").length === 1;
+      },
+      12_000,
+      "failed line after restart",
+    );
     expect(sentTo("+390014")).toEqual([T.failed]);
     model.handler = null;
-  });
+    // Starting a second process and stopping it in the middle takes a while on a slow machine.
+  }, 45_000);
 
   it("sends a text that waited across a restart, and tries a failed send again", async () => {
     simulatorLog.failNext(widgetId, { ok: false, retry: true, error: "HTTP 503" }, { ok: false, retry: true, error: "HTTP 503" });

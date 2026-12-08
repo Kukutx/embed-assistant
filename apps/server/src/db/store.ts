@@ -641,8 +641,8 @@ async function dropOrphanConfirmations(tx: Tx, tenantId: string): Promise<void> 
 // Widgets
 // ---------------------------------------------------------------------------
 
-export async function listWidgets(sql: Tx, tenantId: string): Promise<WidgetRow[]> {
-  return sql<WidgetRow[]>`SELECT * FROM widgets WHERE tenant_id = ${tenantId} ORDER BY created_at`;
+export async function listWidgets(sql: Tx, tenantId: string, kind?: "website" | "channel"): Promise<WidgetRow[]> {
+  return sql<WidgetRow[]>`SELECT * FROM widgets WHERE tenant_id = ${tenantId} ${kind ? sql`AND kind = ${kind}` : sql``} ORDER BY created_at`;
 }
 
 /** Public lookup by id (widget ids are public identifiers). */

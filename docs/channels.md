@@ -137,7 +137,8 @@ All under the admin API (see [API](api.md)); every channel feature is an API, so
 
 | Endpoint | What it does | Permission |
 | --- | --- | --- |
-| `GET /v1/admin/channels/adapters` | Adapters, their fields and capabilities | `config:read` |
+| `GET /v1/admin/channels` | Every channel widget with its connection (`null`: not connected yet), in one answer | `config:read` |
+| `GET /v1/admin/channels/adapters` | Adapters, their fields (`advanced` marks those rarely changed) and capabilities (`register`, `simulate`…) | `config:read` |
 | `GET /v1/admin/widgets/{id}/channel` | The connection: settings, which secrets are set, generated values to copy, address to paste, missing fields, status | `config:read` |
 | `PUT /v1/admin/widgets/{id}/channel` | Create or change it (`provider`, `enabled`, `settings`, `secrets`: a value replaces, `null` clears, left out keeps) | `config:write` |
 | `POST /v1/admin/widgets/{id}/channel/register` | Set the server's address at the provider (Telegram) | `config:write` |
@@ -145,13 +146,13 @@ All under the admin API (see [API](api.md)); every channel feature is an API, so
 | `POST /v1/admin/widgets/{id}/channel/test` | Send one text now (`to`, `text`) | `config:write` |
 | `POST /v1/admin/widgets/{id}/channel/simulate` | Play an incoming message (simulator only) | `config:write` |
 | `GET /v1/admin/channels/threads?address=` | Find a person by number or chat id (exact or last digits) | `conversations:reply` |
-| `GET /v1/admin/conversations/{id}/channel` | The person and each outgoing text with its state; the number only for `conversations:reply` | `conversations:read` |
+| `GET /v1/admin/conversations/{id}/channel?limit=&cursor=` | The person, `waitingForContact` and `failed` for the whole conversation, and a page of the outgoing texts with their state (`items`, `nextCursor`; oldest first); the number only for `conversations:reply` | `conversations:read` |
 | `DELETE /v1/admin/subjects/channel:{threadId}` | Erase the person (adds `deletedChannelThreads`) | `conversations:delete` |
 | `GET`/`POST /v1/channels/{widgetId}/webhook` | The provider's handshake and calls (no admin auth; checked by the adapter) | — |
 
-`Widget` and `WidgetInput` add `kind` (`website`, default, or `channel`; set at creation). `AdminConversation` adds `channel: { provider, threadId }`. The public widget API (`/v1/widgets/{id}/config`, `/v1/sessions`) does not know channel widgets (404).
+`Widget` and `WidgetInput` add `kind` (`website`, default, or `channel`; set at creation); `GET /v1/admin/widgets?kind=` lists one kind. `AdminConversation` adds `channel: { provider, threadId }`. The public widget API (`/v1/widgets/{id}/config`, `/v1/sessions`) does not know channel widgets (404).
 
-Errors: 409 `not_a_channel` (a website widget), `missing_fields` (`details.fields`), `secret_unreadable` (secrets saved under another `SECRET_KEY`: enter them again), `not_simulator`; the provider's call gets 401 (signature or token), 404 (unknown or disabled channel) or 503 (secrets unreadable: the provider tries again later).
+Errors carry a stable code for the console to translate: 409 `not_a_channel` (a website widget), `missing_fields` (`details.fields`), `secret_unreadable` (secrets saved under another `SECRET_KEY`: enter them again), `unknown_provider`, `not_simulator`; 400 with `details[].reason` `channel_setting`, `channel_secret`, `channel_provider`, `channel_access`; the provider actions answer `ok` with a `code` (`not_supported`, `not_https`, `unreachable`, `refused`, `window_closed`, `opted_out`, `missing_fields`) and the provider's own words in `detail`; the provider's call gets 401 (signature or token), 404 (unknown or disabled channel) or 503 (secrets unreadable: the provider tries again later).
 
 ## Add a provider
 

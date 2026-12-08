@@ -53,12 +53,12 @@ export const telegram: ChannelAdapter = {
   fields: [
     { name: "botToken", kind: "secret", label: "Bot token", required: true, default: null, help: "From @BotFather (/newbot). Paste it here only, never in chat or mail." },
     { name: "webhookSecret", kind: "generated", label: "Webhook secret", required: true, default: null, shown: false, help: "Sent by Telegram with every call; set by Register." },
-    { name: "apiBaseUrl", kind: "url", label: "Bot API address", required: true, default: "https://api.telegram.org", help: "Telegram's, or your own Bot API server." },
+    { name: "apiBaseUrl", advanced: true, kind: "url", label: "Bot API address", required: true, default: "https://api.telegram.org", help: "Telegram's, or your own Bot API server." },
     { name: "groups", kind: "boolean", label: "Answer in groups", required: false, default: false, help: "Off: private chats only. On: in groups the bot answers only when mentioned or replied to (keep its privacy mode on)." },
     { name: "botUsername", kind: "readonly", label: "Bot user name", required: false, default: null, help: "Read from Telegram by Register." },
     { name: "botId", kind: "readonly", label: "Bot id", required: false, default: null, help: "Read from Telegram by Register." },
   ],
-  capabilities: () => ({ maxText: TELEGRAM_TEXT_MAX, markup: "html", replyWindowHours: null, buttons: 6, perSecond: 25, perChatPerSecond: 1, register: true }),
+  capabilities: () => ({ maxText: TELEGRAM_TEXT_MAX, markup: "html", replyWindowHours: null, buttons: 6, perSecond: 25, perChatPerSecond: 1, register: true, simulate: false }),
   verify: (req, conn) => sameSecret(req.headers.get(TELEGRAM_SECRET_HEADER), conn.secrets.webhookSecret),
   parse: (req, conn) => {
     let update: Obj;

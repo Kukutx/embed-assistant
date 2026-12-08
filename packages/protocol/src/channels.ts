@@ -32,6 +32,8 @@ export const ChannelField = z.object({
   shown: z.boolean().optional(),
   /** One line on what to enter, English. */
   help: z.string().nullable(),
+  /** Rarely changed (a gateway's address, an API version): a console may fold it under advanced settings. */
+  advanced: z.boolean().optional(),
 });
 export type ChannelField = z.infer<typeof ChannelField>;
 
@@ -50,6 +52,8 @@ export const ChannelCapabilities = z.object({
   perChatPerSecond: z.number().nullable(),
   /** Whether the server can set its own address at the provider (`POST …/channel/register`). */
   register: z.boolean(),
+  /** Whether messages can be played as if the provider sent them (`POST …/channel/simulate`): the simulator. */
+  simulate: z.boolean(),
 });
 export type ChannelCapabilities = z.infer<typeof ChannelCapabilities>;
 
@@ -172,11 +176,20 @@ export const ChannelOutgoing = z.object({
   sentAt: Timestamp.nullable(),
 });
 export type ChannelOutgoing = z.infer<typeof ChannelOutgoing>;
+/** GET /v1/admin/conversations/{id}/channel: the person, counts, and a page of the outgoing texts (oldest first). */
 export const ConversationChannel = z.object({
   thread: ChannelThread,
   /** True when replies wait for the person to write again (the provider's reply window closed). */
   waitingForContact: z.boolean(),
-  outgoing: z.array(ChannelOutgoing),
+  /** Outgoing texts of the conversation that could not be delivered. */
+  failed: z.number().int(),
+  items: z.array(ChannelOutgoing),
+  /** Pass as `cursor` for the next page; null on the last. */
+  nextCursor: z.string().nullable(),
+});
+export const ConversationChannelQuery = z.object({
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+  cursor: z.string().regex(/^\d{1,19}$/).optional(),
 });
 export type ConversationChannel = z.infer<typeof ConversationChannel>;
 

@@ -14,7 +14,7 @@ export async function widgets(main) {
   const canDelete = canWrite && isOwner();
   const [list, assistantsList, settings] = await Promise.all([
     // Channel widgets have a page of their own (Channels).
-    api("GET", "/widgets").then((all) => all.filter((w) => w.kind !== "channel")),
+    api("GET", "/widgets?kind=website"),
     api("GET", "/assistants"),
     // The budget that applies to widgets without their own; only roles that manage Settings may read it.
     allowed("security:manage") ? api("GET", "/settings").catch(() => null) : null,

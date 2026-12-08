@@ -194,6 +194,10 @@ const CONFLICTS = () => ({
   already_handled: tx("Someone else has already handled this. Reload the page to see the current state."),
   not_open: tx("This item is not open any more: it changed meanwhile. Close this window to see the list as it is now."),
   changed: tx("This item changed while you were reading it. Close this window to see the list as it is now."),
+  not_a_channel: tx("This widget is for a website: channels are widgets of their own, under Channels."),
+  missing_fields: tx("Fill in the required fields before switching the channel on."),
+  unknown_provider: tx("This server has no adapter for this channel any more: choose another channel."),
+  not_simulator: tx("Only the simulator can play a message."),
 });
 /** Actions only an Owner may take (403 `owner_only`, by `details.action`); without one, the admin keys of 1.0.42. */
 const OWNER_ONLY = () => ({
@@ -249,6 +253,10 @@ const REASONS = {
   web_url: (f) => tx("{0}: only web addresses starting with https:// or http:// are accepted.", f),
   url_parentheses: (f) => tx("{0}: parentheses in the address must come in pairs.", f),
   privacy_url_needed: () => tx("To ask visitors to confirm they have read the privacy notice, enter its address."),
+  channel_setting: (f) => tx("{0}: not a valid value for this channel.", f),
+  channel_secret: (f) => tx("{0}: not a secret of this channel.", f),
+  channel_provider: (f) => tx("{0}: not a channel this server can connect.", f),
+  channel_access: () => tx("A channel is for everyone: nobody signs in on a messaging service."),
 };
 
 /** The form control for an API path ("theme.links.2.url"), by its name; the nearest named parent otherwise. */

@@ -35,6 +35,14 @@ const FIELD_TEXT = () => ({
 });
 const fieldText = (f) => FIELD_TEXT()[f.name] ?? [f.label, f.help];
 
+/** A value to read or copy (an address, a token to paste at the provider): not a form field, so not a label. */
+const readout = (label, value, help, copy = true) =>
+  // The label holds the value and its hint; Copy stays outside it, so its name is "Copy".
+  h("div", { class: "row" }, field(label, h("code", { class: "mono", text: value }), help), copy && value ? copyButton(value) : null);
+
+/** The state of an outgoing text, in words. */
+export const OUT_STATES = () => ({ waiting: tx("waiting"), sent: tx("sent"), failed: tx("not delivered"), kept: tx("waiting for the person to write again") });
+
 /** What a register, check or test answered, in words. */
 function actionText(r, ok) {
   if (r.ok) return h("span", { class: "badge ok", text: ok + (r.detail ? ` (${r.detail})` : "") });
@@ -53,9 +61,9 @@ function actionText(r, ok) {
 
 export async function channels(main) {
   const write = allowed("config:write");
-  const [widgetsList, assistants, adapters] = await Promise.all([api("GET", "/widgets"), api("GET", "/assistants"), api("GET", "/channels/adapters"), installation()]);
-  const list = widgetsList.filter((w) => w.kind === "channel");
-  const connections = await Promise.all(list.map((w) => api("GET", `/widgets/${w.id}/channel`).catch(() => null)));
+  const [channelList, assistants, adapters] = await Promise.all([api("GET", "/channels"), api("GET", "/assistants"), api("GET", "/channels/adapters"), installation()]);
+  const list = channelList.items.map((x) => x.widget);
+  const connections = channelList.items.map((x) => x.connection);
   const adapterOf = (id) => adapters.items.find((a) => a.id === id);
   main.append(
     h("p", { class: "muted", text: tx("The assistant on a messaging service: people write to your number or bot, the assistant answers there, and requests for a person reach the Inbox. Every channel is off until you switch it on.") }),
@@ -104,7 +112,7 @@ export async function channels(main) {
                     "td",
                     { class: "row" },
                     h("button", { class: "btn", type: "button", onclick: opener(() => connectionForm(w, c, assistants, adapters.items)), text: write ? tx("Set up") : tx("View") }),
-                    write && c && adapterOf(c.provider)?.id === "simulator" ? h("button", { class: "btn", type: "button", onclick: opener(() => tryIt(w)), text: tx("Try it") }) : null,
+                    write && c && adapterOf(c.provider)?.capabilities.simulate ? h("button", { class: "btn", type: "button", onclick: opener(() => tryIt(w)), text: tx("Try it") }) : null,
                     write && isOwner()
                       ? h("button", {
                           class: "btn danger",
@@ -168,30 +176,36 @@ function connectionForm(w, c, assistants, adapters) {
   const write = allowed("config:write");
   const adapter = adapters.find((a) => a.id === c?.provider) ?? adapters[0];
   const inputs = new Map();
-  const rows = adapter.fields.map((f) => {
+  const row = (f) => {
     const [label, help] = fieldText(f);
     const value = c?.settings?.[f.name] ?? f.default;
     let input;
     if (f.kind === "secret") {
-      input = h("input", { name: f.name, type: "password", autocomplete: "off", placeholder: c?.secrets?.[f.name] ? tx("Saved: leave empty to keep it") : "" });
+      input = h("input", { name: `secrets.${f.name}`, type: "password", autocomplete: "off", placeholder: c?.secrets?.[f.name] ? tx("Saved: leave empty to keep it") : "" });
     } else if (f.kind === "generated") {
       if (!f.shown) return null;
       const v = c?.generated?.[f.name] ?? "";
-      return field(label, h("div", { class: "row" }, h("code", { class: "mono", text: v }), v ? copyButton(v) : null), help);
+      return readout(label, v, help);
     } else if (f.kind === "readonly") {
-      return value ? field(label, h("code", { class: "mono", text: String(value) }), help) : null;
+      return value ? readout(label, String(value), help, false) : null;
     } else if (f.kind === "boolean") {
-      input = h("input", { name: f.name, type: "checkbox", checked: value === true });
+      input = h("input", { name: `settings.${f.name}`, type: "checkbox", checked: value === true });
       inputs.set(f, input);
       return h("label", { class: "check" }, input, label, help ? h("span", { class: "hint", text: help }) : null);
     } else if (f.kind === "choice") {
-      input = h("select", { name: f.name }, (f.options ?? []).map((o) => h("option", { value: o, selected: o === value, text: o })));
+      input = h("select", { name: `settings.${f.name}` }, (f.options ?? []).map((o) => h("option", { value: o, selected: o === value, text: o })));
     } else {
-      input = h("input", { name: f.name, type: f.kind === "number" ? "number" : f.kind === "url" ? "url" : "text", min: f.kind === "number" ? 0 : undefined, value: value ?? "", required: f.required && f.kind !== "secret" });
+      input = h("input", { name: `settings.${f.name}`, type: f.kind === "number" ? "number" : f.kind === "url" ? "url" : "text", min: f.kind === "number" ? 0 : undefined, value: value ?? "", required: f.required && f.kind !== "secret" });
     }
     inputs.set(f, input);
     return field(label + (f.required ? " *" : ""), input, help);
-  });
+  };
+  // Settings rarely changed (a gateway's address, an API version) are folded away.
+  const advanced = adapter.fields.filter((f) => f.advanced).map(row).filter(Boolean);
+  const rows = [
+    ...adapter.fields.filter((f) => !f.advanced).map(row),
+    advanced.length ? h("details", { class: "fold box" }, h("summary", {}, h("strong", { text: tx("Advanced settings") })), advanced) : null,
+  ];
   const enabled = h("input", { name: "enabled", type: "checkbox", checked: c?.enabled ?? false });
   const budget = h("input", { name: "budget", type: "number", min: 1, max: MAX_TOKEN_BUDGET, value: w.dailyTokenBudget ?? "", placeholder: tx("installation default") });
   const privacy = h("input", { name: "privacyUrl", type: "url", value: w.theme?.privacyUrl ?? "", placeholder: "https://example.com/privacy" });
@@ -247,7 +261,7 @@ function connectionForm(w, c, assistants, adapters) {
         }),
     },
     h("p", { class: "small muted" }, tx("Format: {0}.", adapter.title), " ", h("a", { href: adapter.docsUrl, target: "_blank", rel: "noopener", text: tx("Provider documentation") })),
-    field(tx("Address to paste at the provider"), h("div", { class: "row" }, h("code", { class: "mono", text: c?.webhookUrl ?? "" }), c?.webhookUrl ? copyButton(c.webhookUrl) : null), tx("The provider sends the messages here. It must be this server's public https address.")),
+    readout(tx("Address to paste at the provider"), c?.webhookUrl ?? "", tx("The provider sends the messages here. It must be this server's public https address.")),
     rows,
     field(tx("Assistant"), assistant),
     field(tx("Privacy notice"), privacy, tx("Linked under the AI notice that opens every conversation.")),
@@ -264,10 +278,11 @@ function connectionForm(w, c, assistants, adapters) {
         )
       : null,
     write
-      ? field(
-          tx("Send a test message to"),
-          h("div", { class: "row" }, testTo, action(tx("Send a test message"), "test", tx("Sent"), () => ({ to: testTo.value.trim() || "-" }))),
-          tx("A phone number in international format (WhatsApp), or a chat id (Telegram). WhatsApp delivers it only if the person wrote in the last 24 hours."),
+      ? h(
+          "div",
+          { class: "row", style: "align-items:end" },
+          field(tx("Send a test message to"), testTo, tx("A phone number in international format (WhatsApp), or a chat id (Telegram). WhatsApp delivers it only if the person wrote in the last 24 hours.")),
+          action(tx("Send a test message"), "test", tx("Sent"), () => ({ to: testTo.value.trim() || "-" })),
         )
       : null,
     out,
@@ -290,8 +305,8 @@ function tryIt(w) {
     if (!thread?.conversationId) return log.replaceChildren(h("p", { class: "muted small", text: tx("Nothing sent yet.") }));
     const conv = await api("GET", `/conversations/${thread.conversationId}/channel`);
     log.replaceChildren(
-      conv.outgoing.length
-        ? h("table", {}, headRow(tx("Sent"), tx("State")), h("tbody", {}, conv.outgoing.map((o) => h("tr", {}, h("td", { dir: "auto", style: "white-space:pre-wrap", text: o.text }), h("td", { class: "small", text: o.state })))))
+      conv.items.length
+        ? h("table", {}, headRow(tx("Sent"), tx("State")), h("tbody", {}, conv.items.map((o) => h("tr", {}, h("td", { dir: "auto", style: "white-space:pre-wrap", text: o.text }), h("td", { class: "small", text: OUT_STATES()[o.state] ?? o.state })))))
         : h("p", { class: "muted small", text: tx("Nothing sent yet.") }),
     );
   };
@@ -323,7 +338,6 @@ function findPerson() {
   const input = h("input", { name: "address", type: "search", minlength: 3, maxlength: 64, placeholder: tx("A phone number or chat id, or its last digits") });
   const out = h("div", { "aria-live": "polite" });
   const search = async () => {
-    if (input.value.trim().length < 3) return out.replaceChildren();
     const r = await api("GET", `/channels/threads?address=${encodeURIComponent(input.value.trim())}`);
     out.replaceChildren(
       r.items.length
@@ -365,8 +379,8 @@ function findPerson() {
   };
   return h(
     "form",
-    { class: "card", style: "margin-bottom:12px", onsubmit: (ev) => busySubmit(ev, search) },
-    field(tx("Find a person"), h("div", { class: "row" }, input, h("button", { class: "btn", type: "submit", text: tx("Find") }))),
+    { class: "card", onsubmit: (ev) => busySubmit(ev, search) },
+    h("div", { class: "row", style: "align-items:end" }, field(tx("Find a person"), input), h("button", { class: "btn", type: "submit", text: tx("Find") })),
     out,
   );
 }

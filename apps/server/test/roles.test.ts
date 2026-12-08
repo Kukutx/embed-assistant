@@ -55,6 +55,7 @@ const VIEWER_ROUTES = [
   "GET /v1/admin/assistants/{id}/versions/{version}",
   "GET /v1/admin/capacity",
   // Channels (1.0.44): the adapters' fields, and a connection's settings and status (never a secret, a number or a message).
+  "GET /v1/admin/channels",
   "GET /v1/admin/channels/adapters",
   "GET /v1/admin/widgets/{id}/channel",
   // No visitor text: the installation language, interface languages and a new assistant's built-in texts.

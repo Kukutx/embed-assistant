@@ -9,6 +9,8 @@ const CONV_CHANNEL = "ea_conversation_events";
 const RESYNC = Symbol("resync");
 /** Local event for every conversation event (channels follow the conversations they carry). */
 const ANY_CONVERSATION = Symbol("any-conversation");
+/** Local event for a run whose answer is complete or that ended. */
+const ANSWER_DONE = Symbol("answer-done");
 
 export type RunEventData<T extends RunEventType> = Extract<RunEvent, { type: T }>["data"];
 /** Appends the next event of a run in progress. */
@@ -129,6 +131,16 @@ export class RunEventBus {
 
   private deliver(a: RunAnnouncement): void {
     this.local.emit(a.runId, a);
+    if (a.event && (FINAL.has(a.event.type) || a.event.type === "message.completed")) this.local.emit(ANSWER_DONE, a.runId);
+  }
+
+  /**
+   * Every run whose answer is complete or that ended (message.completed and the final events), on this instance or
+   * another, when the event came with its content: channels follow answers other instances wrote or a reaper ended.
+   */
+  onAnswerDone(fn: (runId: string) => void): () => void {
+    this.local.on(ANSWER_DONE, fn);
+    return () => this.local.off(ANSWER_DONE, fn);
   }
 
   private received(payload: string): void {

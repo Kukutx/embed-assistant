@@ -35,12 +35,11 @@ async function channelLine(id) {
   const line = h("div", { class: "small muted", "aria-live": "polite" });
   api("GET", `/conversations/${id}/channel`)
     .then((c) => {
-      const failed = c.outgoing.filter((o) => o.state === "failed").length;
       line.replaceChildren(
         ...present(
           h("span", { text: [channelName(c.thread.provider), c.thread.address, c.thread.displayName].filter(Boolean).join(" · ") }),
           c.waitingForContact ? h("div", { class: "warn", text: tx("Waiting for the person to write again: the channel takes replies only within its window after their last message.") }) : null,
-          failed ? h("div", { class: "bad", text: tx("Texts not delivered: {0}", fmtNumber(failed)) }) : null,
+          c.failed ? h("div", { class: "bad", text: tx("Texts not delivered: {0}", fmtNumber(c.failed)) }) : null,
         ),
       );
     })

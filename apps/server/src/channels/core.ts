@@ -142,7 +142,13 @@ export class ChannelService {
     this.timing = { ...DEFAULT_TIMING, ...opts.timing };
     this.started = true;
     this.abort = new AbortController();
-    this.unsubscribeConversations = this.s.bus.onAnyConversation((conversationId) => void this.wakeConversation(conversationId));
+    const offConversations = this.s.bus.onAnyConversation((conversationId) => void this.wakeConversation(conversationId));
+    // Answers written, or runs ended, by another instance (or its reaper) wake the thread here too.
+    const offRuns = this.s.bus.onAnswerDone((runId) => void this.wakeRun(runId));
+    this.unsubscribeConversations = () => {
+      offConversations();
+      offRuns();
+    };
     this.sweepTimer = setInterval(() => void this.sweep().catch((err) => this.log.warn({ err }, "channel sweep failed")), this.timing.sweepMs);
     void this.sweep().catch((err) => this.log.warn({ err }, "channel sweep failed"));
   }
@@ -151,6 +157,9 @@ export class ChannelService {
   async stop(graceMs = 5000): Promise<void> {
     if (!this.started) return;
     this.started = false;
+    // This run's sends: a start() made meanwhile has its own.
+    const abort = this.abort;
+    const running = [...this.running];
     if (this.sweepTimer) clearInterval(this.sweepTimer);
     for (const t of this.timers) clearTimeout(t);
     this.timers.clear();
@@ -160,9 +169,9 @@ export class ChannelService {
     for (const u of this.watched.values()) u();
     this.watched.clear();
     const deadline = Date.now() + graceMs;
-    while (this.running.size && Date.now() < deadline) await sleep(50);
-    this.abort.abort();
-    await Promise.allSettled([...this.running]);
+    while (running.some((p) => this.running.has(p)) && Date.now() < deadline) await sleep(50);
+    abort.abort();
+    await Promise.allSettled(running);
   }
 
   get active(): boolean {
@@ -190,6 +199,15 @@ export class ChannelService {
     }
     const p = this.work(threadId).finally(() => this.running.delete(p));
     this.running.add(p);
+  }
+
+  private async wakeRun(runId: string): Promise<void> {
+    if (!this.started || this.watched.has(runId)) return;
+    const rows = await this.s.sql<{ id: string }[]>`
+      SELECT t.id FROM runs r JOIN conversations c ON c.id = r.conversation_id
+        JOIN channel_threads t ON c.subject_id LIKE 'channel:%' AND t.id = substring(c.subject_id from 9) AND t.tenant_id = c.tenant_id
+      WHERE r.id = ${runId}`.catch(() => []);
+    for (const r of rows) this.wake(r.id);
   }
 
   private async wakeConversation(conversationId: string): Promise<void> {
