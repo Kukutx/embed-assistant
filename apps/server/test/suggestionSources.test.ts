@@ -218,14 +218,15 @@ describe.skipIf(!DB)("suggestion sources: a feed and the verified answers visito
     expect(src.status).toBe("succeeded");
     expect(src.lastError).toBe("2 item(s) skipped: 1 personal_data, 1 too_long");
     expect(src.documentCount).toBe(5);
+    // Stored by their place in the read: by rank, the list's order among equal ranks.
     const rows = await sql<{ external_id: string; language: string; text: string; rank: number; target_url: string | null }[]>`
-      SELECT external_id, language, text, rank, target_url FROM suggestion_items WHERE source_id = ${feedId} ORDER BY rank, external_id`;
+      SELECT external_id, language, text, rank, target_url FROM suggestion_items WHERE source_id = ${feedId} ORDER BY rank`;
     expect(rows.map((r) => [r.external_id, r.language, r.text, r.rank])).toEqual([
       ["node/412", "it", CIE, 1],
-      ["node/600", "en", CIE_EN, 1],
+      ["node/600", "en", CIE_EN, 2],
       ["node/500", "it", NIDO, 3],
-      ["node/601", "it", STADIO, 5],
-      ["node/602", "it", MULTA, 6],
+      ["node/601", "it", STADIO, 4],
+      ["node/602", "it", MULTA, 5],
     ]);
     expect(rows[0]!.target_url).toBe(`${SITE}/node/412`);
 
@@ -748,6 +749,25 @@ describe.skipIf(!DB)("suggestion sources: a feed and the verified answers visito
     many = many.map((x) => (x.id === "m/22" ? { ...x, data: { rank: 0 } } : x));
     await sync(feed);
     expect(await drain()).toBe(1);
+  });
+
+  it("takes items of equal rank in the list's order, and checks again when a read only reorders them", async () => {
+    many = Array.from({ length: 21 }, (_, i) => ({ id: `t/${i + 1}`, lang: "it", title: `Ufficio comunale ${String.fromCharCode(65 + i)}`, data: { rank: 1 } }));
+    const feed = (await admin("POST", "/sources", { name: "Pari merito", type: "suggestions", url: `http://127.0.0.1:${FEED_PORT}/many` }, 201)).id;
+    await sync(feed);
+    const a = await admin("POST", "/assistants", { name: "Ties", mainLanguage: "it", sourceIds: [manual], suggestionSources: { feedSourceId: feed, verifiedAnswers: false } }, 201);
+    await drain();
+    const checked = async () => {
+      const row = (await listAssistants(sql, tenantId)).find((x) => x.id === a.id)!;
+      return (await candidatesOf(sql, row)).filter((c) => c.origin === "feed").map((c) => c.text);
+    };
+    // The first 20 in the list's order: the last one is neither checked nor shown.
+    expect(await checked()).toEqual(many.slice(0, 20).map((x) => x.title));
+    // The last one moves to the top, at the same rank.
+    many = [many[20]!, ...many.slice(0, 20)];
+    await sync(feed);
+    expect(await drain()).toBe(1);
+    expect(await checked()).toEqual(many.slice(0, 20).map((x) => x.title));
   });
 
   it("reads a feed in full after its saved headers change, not with the validators of the earlier ones", async () => {

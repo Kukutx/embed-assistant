@@ -184,7 +184,7 @@ A `suggestions` source reads a JSON list on a schedule (every 24 hours unless se
 | `fields.text` | `title` | The phrase visitors see |
 | `fields.language` | `lang` | The item's language (`pt-BR` counts as `pt`); missing: `language` |
 | `language` | the installation's `DEFAULT_LANGUAGE` | The language of items that name none |
-| `fields.rank` | `data.rank` | Its place in the list, lower first; missing: the order of the list |
+| `fields.rank` | `data.rank` | Its place in the list, lower first; missing, or equal to another's: the order of the list |
 | `fields.url` | `data.target.url` | Optional: the page people chose for it. The check records whether the passages it would quote include that page |
 | `fields.id` | `id` | A stable key of the item; missing: its language and text |
 | `pagination` | `{ "type": "nextUrl", "nextPath": "next" }` | As for API sources |

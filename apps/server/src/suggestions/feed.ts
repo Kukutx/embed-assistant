@@ -155,14 +155,16 @@ export async function feedChanged(sql: Tx, tenantId: string, sourceId: string): 
 
 /**
  * Stores a read's items: each written (or brought up to date), the others dropped unless a person hid them, so Hide
- * survives an item leaving the list and coming back. Returns whether what can show changed, and what shows now.
+ * survives an item leaving the list and coming back. The rank stored is each item's place in `items`, as feedItems
+ * sorts them: items of equal rank keep the list's order wherever items go by rank (loadItemsOf, shownPrint). Returns
+ * whether what can show changed, and what shows now.
  */
 export async function storeFeedItems(tx: Tx, tenantId: string, sourceId: string, items: ReadItem[]): Promise<{ changed: boolean; print: string }> {
   const before = await shownPrint(tx, tenantId, sourceId);
-  for (const it of items) {
+  for (const [n, it] of items.entries()) {
     await tx`
       INSERT INTO suggestion_items (id, tenant_id, origin, source_id, external_id, language, text, rank, target_url, seen_at)
-      VALUES (${newId("sgi")}, ${tenantId}, 'feed', ${sourceId}, ${it.externalId}, ${it.language}, ${it.text}, ${it.rank}, ${it.targetUrl}, now())
+      VALUES (${newId("sgi")}, ${tenantId}, 'feed', ${sourceId}, ${it.externalId}, ${it.language}, ${it.text}, ${n + 1}, ${it.targetUrl}, now())
       ON CONFLICT (source_id, external_id) DO UPDATE SET
         language = EXCLUDED.language, text = EXCLUDED.text, rank = EXCLUDED.rank, target_url = EXCLUDED.target_url, seen_at = now()`;
   }
