@@ -1726,7 +1726,7 @@ export const UsageExport = z.object({
   /** True when a connected model has a price, so `estimatedCost` is filled. */
   costEstimated: z.boolean(),
   /** Buckets and groups without activity are left out; oldest bucket first. */
-  rows: z.array(UsageExportRow),
+  items: z.array(UsageExportRow),
 });
 export type UsageExport = z.infer<typeof UsageExport>;
 

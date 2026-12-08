@@ -1,7 +1,8 @@
 /**
  * Usage export: conversations, questions, tokens and an estimated cost per hour, day or month (in a time zone) and
  * per organisation, assistant, widget or model connection, as JSON or CSV. Counted in SQL from runs and conversations
- * with the overview's rules; priced like the overview's cost estimate (the console connections' prices).
+ * with the overview's rules, and from model_usage for model calls outside runs; priced like the overview's cost
+ * estimate (the console connections' prices).
  */
 import { isCalendarDay, USAGE_EXPORT_MAX_DAYS, type UsageBucket, type UsageExport, type UsageExportRow, type UsageGroup } from "@embed-assistant/protocol";
 import type { Config } from "../config.js";
@@ -63,6 +64,12 @@ interface HelperGroup {
   inp: number;
   out: number;
 }
+interface OtherUsage {
+  b: Date;
+  dep: string;
+  inp: number;
+  out: number;
+}
 interface ConversationGroup {
   b: Date;
   k: string | null;
@@ -102,7 +109,7 @@ export async function usageExport(d: UsageExportDeps, tenantId: string, q: Usage
   const helperList = sql`CASE WHEN jsonb_typeof(r.timings->'helpers') = 'array' THEN r.timings->'helpers' ELSE '[]'::jsonb END`;
   const convKey = by === "assistant" ? sql`c.assistant_id` : by === "widget" ? sql`c.widget_id` : sql`NULL::text`;
 
-  const [runs, helpers, conversations, tenant, assistants, widgets, connections] = await fewAtATime(REPORT_QUERY_WIDTH, [
+  const [runs, helpers, other, conversations, tenant, assistants, widgets, connections] = await fewAtATime(REPORT_QUERY_WIDTH, [
     () => sql<RunGroup[]>`
       SELECT b, k, dep, count(*)::int AS runs, count(*) FILTER (WHERE status = 'failed')::int AS failed,
         sum(inp)::float8 AS inp, sum(out)::float8 AS out, sum(hinp)::float8 AS hinp, sum(hout)::float8 AS hout
@@ -122,6 +129,11 @@ export async function usageExport(d: UsageExportDeps, tenantId: string, q: Usage
       FROM runs r ${runJoin}, jsonb_array_elements(${helperList}) h
       WHERE ${inRange} AND jsonb_typeof(r.timings->'helpers') = 'array'
       GROUP BY 1, 2, 3`,
+    // Model calls outside runs (topic reports, reply drafts, quality tests, previews), counted per UTC hour.
+    () => sql<OtherUsage[]>`
+      SELECT ${b(sql`u.hour`)} AS b, u.deployment_id AS dep, sum(u.input_tokens)::float8 AS inp, sum(u.output_tokens)::float8 AS out
+      FROM model_usage u WHERE u.tenant_id = ${tenantId} AND u.hour >= ${from} AND u.hour < ${to}
+      GROUP BY 1, 2`,
     // A conversation is not one model's: no conversation figures per connection.
     () =>
       by === "connection"
@@ -207,6 +219,13 @@ export async function usageExport(d: UsageExportDeps, tenantId: string, q: Usage
     }
     charge(r, h.dep, h.inp, h.out);
   }
+  // Not tied to an assistant or a widget: their own row (no group) there; per connection, the model's row.
+  for (const o of other) {
+    const r = row(o.b, by === "connection" ? o.dep : null);
+    r.inputTokens += o.inp;
+    r.outputTokens += o.out;
+    charge(r, o.dep, o.inp, o.out);
+  }
   for (const c of conversations) {
     const r = row(c.b, c.k);
     r.conversations! += c.conversations;
@@ -245,7 +264,7 @@ export async function usageExport(d: UsageExportDeps, tenantId: string, q: Usage
     bucket,
     by,
     costEstimated: withCost,
-    rows: out.map(({ at: _, ...r }) => r),
+    items: out.map(({ at: _, ...r }) => r),
   };
 }
 
@@ -263,7 +282,7 @@ export function usageCsv(e: UsageExport, separator: "comma" | "semicolon"): stri
   const g = CSV_GROUP[e.by];
   const head = ["bucket", "bucket_start", "bucket_end", `${g}_id`, `${g}_name`, "conversations", "handoffs", "resolved_by_assistant", "runs", "failed_runs", "input_tokens", "output_tokens", "estimated_cost", "cost_partial"];
   const lines = [head.join(sep)];
-  for (const r of e.rows) {
+  for (const r of e.items) {
     lines.push(
       [
         text(r.bucket),

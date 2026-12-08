@@ -346,6 +346,15 @@ export interface HelperTimeouts {
 
 export const DEFAULT_HELPER_TIMEOUTS: HelperTimeouts = { guardrailMs: 5000, rewriteMs: 4000, suggestionsMs: 6000, handoffSummaryMs: 8000 };
 
+/** Tokens one model call used: on which deployment, for which tenant (null on the registry itself), and whether it was a helper call. */
+export interface ModelUsage {
+  deployment: string;
+  tenantId: string | null;
+  inputTokens: number;
+  outputTokens: number;
+  helper: boolean;
+}
+
 /** A helper call (complete()): one prompt, a short text back. */
 export interface HelperCall {
   system: string;
@@ -428,6 +437,8 @@ export class ModelRegistry {
   private readonly callLimit: PrivacyClass = "external";
   /** The registry itself (views share its state). */
   private readonly root: ModelRegistry;
+  /** Told the tokens of every model call (setUsageListener). */
+  private usageListener: ((u: ModelUsage) => void) | null = null;
   private readonly circuits = new Map<string, Circuit>();
   /** Console connections' targets (TenantDeployment.target), by deployment id. */
   private readonly targets = new Map<string, string>();
@@ -468,6 +479,11 @@ export class ModelRegistry {
     this.embeddings = e ? new OpenAICompatibleEmbeddings({ id: e.id, baseUrl: e.baseUrl, model: e.model, apiKey: e.apiKey, batchSize: e.batchSize, privateOverride: e.private, region: e.region }) : null;
     const r = file.rerank;
     this.reranker = r ? new HttpReranker({ id: r.id, baseUrl: r.baseUrl, model: r.model, apiKey: r.apiKey, privateOverride: r.private, region: r.region }) : null;
+  }
+
+  /** Who is told the tokens of every model call, answers and helper calls, on any view (the usage meter). */
+  setUsageListener(listener: ((u: ModelUsage) => void) | null): void {
+    this.root.usageListener = listener;
   }
 
   /** Register or replace a deployment programmatically (tests, plugins). */
@@ -1089,6 +1105,7 @@ export class ModelRegistry {
           if (chunk.type === "usage") {
             span.setAttribute("gen_ai.usage.input_tokens", chunk.inputTokens);
             span.setAttribute("gen_ai.usage.output_tokens", chunk.outputTokens);
+            this.root.usageListener?.({ deployment: d.id, tenantId: this.tenantId, inputTokens: chunk.inputTokens, outputTokens: chunk.outputTokens, helper: opts.helper === true });
           }
           yield { deploymentId: d.id, model, builtin: d.provider === "builtin", chunk };
         }

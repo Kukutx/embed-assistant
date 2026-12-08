@@ -1,5 +1,5 @@
 /** Usage export: buckets in a time zone (clock changes included), the groupings, the cost, the range limits and the CSV. */
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Role, UsageExport, UsageExportRow } from "@embed-assistant/protocol";
 import { generateAdminKey } from "../src/auth/adminKey.js";
 import { createLoginCode, createUser, redeemLoginCode } from "../src/auth/console.js";
@@ -14,6 +14,8 @@ import { newId } from "../src/lib/ids.js";
 import { createLogger } from "../src/lib/log.js";
 import { ModelRegistry } from "../src/models/registry.js";
 import { OpenAICompatibleChat } from "../src/models/openaiCompatible.js";
+import type { ChatModel } from "../src/models/types.js";
+import { newTimings, withRunTimings } from "../src/runs/timings.js";
 import { createServices } from "../src/services.js";
 
 const SECRET = "test-secret-key-0123456789abcdefghijkl";
@@ -44,7 +46,7 @@ const exportOf = (rows: UsageExportRow[], by: UsageExport["by"] = "assistant"): 
   bucket: "day",
   by,
   costEstimated: true,
-  rows,
+  items: rows,
 });
 
 describe("usage CSV", () => {
@@ -124,6 +126,18 @@ describe.skipIf(!DB)("usage export (postgres)", () => {
     const models = new ModelRegistry({ deployments: [{ id: "extractive", provider: "builtin-extractive" }], aliases: { standard: ["extractive"] } });
     models.register(new OpenAICompatibleChat({ id: "cloud", model: "cloud-model", baseUrl: "https://api.example.com/v1", requiresKey: false }), ["standard"]);
     models.register(new OpenAICompatibleChat({ id: "ollama", model: "llama", baseUrl: "http://ollama:11434/v1", requiresKey: false }));
+    // A model for helper calls (topic reports, drafts) that reports 40 tokens in and 10 out.
+    const helper: ChatModel = {
+      id: "helper-model",
+      provider: "openai-compatible",
+      model: "helper",
+      available: () => true,
+      async *stream() {
+        yield { type: "text", text: "ok" };
+        yield { type: "usage", inputTokens: 40, outputTokens: 10 };
+      },
+    };
+    models.register(helper, ["fast"]);
     s = createServices(cfg, { sql, log: createLogger("silent"), models });
     app = createApp(s);
     for (const t of ["a", "b"] as const) {
@@ -188,62 +202,62 @@ describe.skipIf(!DB)("usage export (postgres)", () => {
   it("splits days at local midnight, a 25-hour day when clocks go back, and does not count a paused run as failed", async () => {
     const e = await exp("from=2026-10-24&to=2026-10-27&bucket=day&tz=Europe/Rome");
     expect(e).toMatchObject({ from: "2026-10-24T00:00:00+02:00", to: "2026-10-27T00:00:00+01:00", timeZone: "Europe/Rome", bucket: "day", by: "organisation", costEstimated: true });
-    expect(e.rows.map((r) => [r.bucket, r.bucketStart, r.bucketEnd, r.groupId, r.groupName])).toEqual([
+    expect(e.items.map((r) => [r.bucket, r.bucketStart, r.bucketEnd, r.groupId, r.groupName])).toEqual([
       ["2026-10-24", "2026-10-24T00:00:00+02:00", "2026-10-25T00:00:00+02:00", tenants.a, "Comune di Esempio"],
       ["2026-10-25", "2026-10-25T00:00:00+02:00", "2026-10-26T00:00:00+01:00", tenants.a, "Comune di Esempio"],
       ["2026-10-26", "2026-10-26T00:00:00+01:00", "2026-10-27T00:00:00+01:00", tenants.a, "Comune di Esempio"],
     ]);
-    expect(e.rows.map(pick)).toEqual([
+    expect(e.items.map(pick)).toEqual([
       { conversations: 1, handoffs: 0, resolved: 1, runs: 1, failedRuns: 0, inputTokens: 1000, outputTokens: 500 },
       // c2 handed over, c3 resolved, c4 found nothing; one failed run, the paused one is a run but no failure.
       { conversations: 3, handoffs: 1, resolved: 1, runs: 4, failedRuns: 1, inputTokens: 350, outputTokens: 200 },
       { conversations: 1, handoffs: 0, resolved: 0, runs: 0, failedRuns: 0, inputTokens: 0, outputTokens: 0 },
     ]);
     // Priced: 1000 in and 500 out at 2 and 10 per million; then a helper call at that price, and an unpriced cloud model (partial).
-    expect(e.rows.map((r) => [r.estimatedCost, r.costPartial])).toEqual([[0.007, false], [0.0007, true], [0, false]]);
+    expect(e.items.map((r) => [r.estimatedCost, r.costPartial])).toEqual([[0.007, false], [0.0007, true], [0, false]]);
     // Three answered conversations: one handed over, one rated down, one resolved.
-    expect((await exp("from=2026-09-15&to=2026-09-16&tz=Europe/Rome")).rows.map(pick)).toEqual([
+    expect((await exp("from=2026-09-15&to=2026-09-16&tz=Europe/Rome")).items.map(pick)).toEqual([
       { conversations: 3, handoffs: 1, resolved: 1, runs: 3, failedRuns: 0, inputTokens: 0, outputTokens: 0 },
     ]);
   });
 
   it("gives the hour repeated when clocks go back two rows, and the day they go forward 23 hours", async () => {
     const back = await exp("from=2026-10-25T00:00:00%2B02:00&to=2026-10-25T04:00:00%2B01:00&bucket=hour&tz=Europe/Rome");
-    expect(back.rows.map((r) => [r.bucket, r.bucketStart, r.bucketEnd, r.runs, r.failedRuns, r.conversations])).toEqual([
+    expect(back.items.map((r) => [r.bucket, r.bucketStart, r.bucketEnd, r.runs, r.failedRuns, r.conversations])).toEqual([
       ["2026-10-25 02:00", "2026-10-25T02:00:00+02:00", "2026-10-25T02:00:00+01:00", 2, 1, 1],
       ["2026-10-25 02:00", "2026-10-25T02:00:00+01:00", "2026-10-25T03:00:00+01:00", 1, 0, 1],
     ]);
     const forward = await exp("from=2026-03-29&to=2026-03-30&bucket=hour&tz=Europe/Rome");
-    expect(forward.rows.map((r) => [r.bucket, r.bucketStart, r.bucketEnd])).toEqual([
+    expect(forward.items.map((r) => [r.bucket, r.bucketStart, r.bucketEnd])).toEqual([
       ["2026-03-29 01:00", "2026-03-29T01:00:00+01:00", "2026-03-29T03:00:00+02:00"],
       ["2026-03-29 03:00", "2026-03-29T03:00:00+02:00", "2026-03-29T04:00:00+02:00"],
     ]);
     const day = await exp("from=2026-03-29&to=2026-03-30&bucket=day&tz=Europe/Rome");
-    expect(day.rows.map((r) => [r.bucketStart, r.bucketEnd, r.runs])).toEqual([["2026-03-29T00:00:00+01:00", "2026-03-30T00:00:00+02:00", 2]]);
+    expect(day.items.map((r) => [r.bucketStart, r.bucketEnd, r.runs])).toEqual([["2026-03-29T00:00:00+01:00", "2026-03-30T00:00:00+02:00", 2]]);
   });
 
   it("puts a month's edges at local midnight: the same moment falls in another month in UTC", async () => {
     const rome = await exp("from=2026-10-01&to=2026-12-01&bucket=month&tz=Europe/Rome");
-    expect(rome.rows.map((r) => [r.bucket, r.bucketStart, r.bucketEnd, r.conversations])).toEqual([
+    expect(rome.items.map((r) => [r.bucket, r.bucketStart, r.bucketEnd, r.conversations])).toEqual([
       ["2026-10", "2026-10-01T00:00:00+02:00", "2026-11-01T00:00:00+01:00", 5],
       ["2026-11", "2026-11-01T00:00:00+01:00", "2026-12-01T00:00:00+01:00", 1],
     ]);
     const utc = await exp("from=2026-10-01&to=2026-12-01&bucket=month");
-    expect(utc.rows.map((r) => [r.bucket, r.bucketStart, r.conversations])).toEqual([["2026-10", "2026-10-01T00:00:00+00:00", 6]]);
+    expect(utc.items.map((r) => [r.bucket, r.bucketStart, r.conversations])).toEqual([["2026-10", "2026-10-01T00:00:00+00:00", 6]]);
     // A day read in another zone is another span: 25 October has three conversations in Rome, four in UTC.
-    expect((await exp("from=2026-10-25&to=2026-10-26&tz=UTC")).rows.map((r) => r.conversations)).toEqual([4]);
+    expect((await exp("from=2026-10-25&to=2026-10-26&tz=UTC")).items.map((r) => r.conversations)).toEqual([4]);
   });
 
   it("splits by assistant and widget with their names", async () => {
     const byAssistant = await exp("from=2026-10-24&to=2026-10-27&by=assistant&tz=Europe/Rome");
-    expect(byAssistant.rows.map((r) => [r.bucket, r.groupId, r.groupName, r.conversations, r.runs])).toEqual([
+    expect(byAssistant.items.map((r) => [r.bucket, r.groupId, r.groupName, r.conversations, r.runs])).toEqual([
       ["2026-10-24", ids.A, '=SUM(1,2) "Anagrafe", sede\ncentrale', 1, 1],
       ["2026-10-25", ids.A, '=SUM(1,2) "Anagrafe", sede\ncentrale', 1, 2],
       ["2026-10-25", ids.B, "Tributi", 2, 2],
       ["2026-10-26", ids.A, '=SUM(1,2) "Anagrafe", sede\ncentrale', 1, 0],
     ]);
     const byWidget = await exp("from=2026-10-24&to=2026-10-27&by=widget&tz=Europe/Rome");
-    expect(byWidget.rows.map((r) => [r.bucket, r.groupName, r.handoffs, r.inputTokens])).toEqual([
+    expect(byWidget.items.map((r) => [r.bucket, r.groupName, r.handoffs, r.inputTokens])).toEqual([
       ["2026-10-24", "Sito", 0, 1000],
       ["2026-10-25", "App", 0, 350],
       ["2026-10-25", "Sito", 1, 0],
@@ -253,7 +267,7 @@ describe.skipIf(!DB)("usage export (postgres)", () => {
 
   it("splits by the model that answered, helper calls on their own model, without conversation figures", async () => {
     const e = await exp("from=2026-10-25&to=2026-10-26&by=connection&tz=Europe/Rome");
-    const byId = Object.fromEntries(e.rows.map((r) => [r.groupId ?? "none", r]));
+    const byId = Object.fromEntries(e.items.map((r) => [r.groupId ?? "none", r]));
     expect(Object.keys(byId).sort()).toEqual(["cloud", "none", "ollama", ids.priced].sort());
     expect(byId.cloud).toMatchObject({ groupName: "cloud", runs: 2, failedRuns: 1, inputTokens: 200, outputTokens: 100, estimatedCost: 0, costPartial: true, conversations: null, handoffs: null, resolved: null });
     expect(byId[ids.priced!]).toMatchObject({ groupName: "Priced", runs: 0, inputTokens: 100, outputTokens: 50, estimatedCost: 0.0007, costPartial: false });
@@ -264,7 +278,7 @@ describe.skipIf(!DB)("usage export (postgres)", () => {
 
   it("limits the range by bucket, counted in local days", async () => {
     // 31 local days that are 31 days and an hour long.
-    expect((await exp("from=2026-10-01&to=2026-11-01&bucket=hour&tz=Europe/Rome")).rows.length).toBe(5);
+    expect((await exp("from=2026-10-01&to=2026-11-01&bucket=hour&tz=Europe/Rome")).items.length).toBe(5);
     const long = await get("/usage/export?from=2026-10-01&to=2026-11-02&bucket=hour&tz=Europe/Rome", 400);
     expect(long.error.details[0]).toMatchObject({ path: "to", reason: "range_too_long", maximum: 31 });
     await get("/usage/export?from=2026-01-01&to=2027-01-02&bucket=day", 200);
@@ -289,6 +303,30 @@ describe.skipIf(!DB)("usage export (postgres)", () => {
     expect(lines[1]).toBe(`"2026-10-24","2026-10-24T00:00:00+02:00","2026-10-25T00:00:00+02:00","${ids.A}","'=SUM(1,2) ""Anagrafe"", sede\ncentrale",1,0,1,1,0,1000,500,0.007,false`);
     const semi = await (await request(keys.a, "/usage/export?from=2026-10-24&to=2026-10-25&tz=Europe/Rome&format=csv&separator=semicolon")).text();
     expect(semi.split("\r\n")[1]).toBe(`"2026-10-24";"2026-10-24T00:00:00+02:00";"2026-10-25T00:00:00+02:00";"${tenants.a}";"Comune di Esempio";1;0;1;1;0;1000;500;0,007;false`);
+  });
+
+  it("counts model calls outside runs (topic reports, drafts, tests) once, and not those of a run again", async () => {
+    const before = new Date(Date.now() - 3_600_000).toISOString();
+    const tenantModels = s.models.forTenant(tenants.a);
+    expect(await tenantModels.complete("fast", { system: "s", prompt: "a topic report" })).toBe("ok");
+    // Inside a run its tokens go with the run, not here.
+    await withRunTimings(newTimings(), () => tenantModels.complete("fast", { system: "s", prompt: "a run's helper" }));
+    await vi.waitFor(async () => {
+      const [u] = await sql<{ input: number; output: number }[]>`SELECT sum(input_tokens)::int AS input, sum(output_tokens)::int AS output FROM model_usage WHERE tenant_id = ${tenants.a}`;
+      expect(u).toEqual({ input: 40, output: 10 });
+    });
+    // A second call outside runs adds to the same hour.
+    await tenantModels.complete("fast", { system: "s", prompt: "a draft" });
+    await vi.waitFor(async () => expect((await sql`SELECT input_tokens::int AS i FROM model_usage WHERE tenant_id = ${tenants.a}`)[0]).toEqual({ i: 80 }));
+    expect(await sql`SELECT 1 FROM model_usage WHERE tenant_id = ${tenants.b}`).toHaveLength(0);
+
+    const q = `from=${encodeURIComponent(before)}&bucket=hour`;
+    const byModel = (await exp(`${q}&by=connection`)).items;
+    expect(byModel).toHaveLength(1);
+    expect(byModel[0]).toMatchObject({ groupId: "helper-model", runs: 0, inputTokens: 80, outputTokens: 20, estimatedCost: 0, costPartial: true });
+    // Not tied to an assistant: a row without a group; the organisation's total includes it.
+    expect((await exp(`${q}&by=assistant`)).items.map((r) => [r.groupId, r.inputTokens, r.conversations])).toEqual([[null, 80, 0]]);
+    expect((await exp(`${q}&by=organisation`)).items.map((r) => [r.groupId, r.inputTokens, r.outputTokens])).toEqual([[tenants.a, 80, 20]]);
   });
 
   it("is statistics: a viewer may export, an agent may not", async () => {
