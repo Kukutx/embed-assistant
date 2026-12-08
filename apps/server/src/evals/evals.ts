@@ -542,7 +542,7 @@ export async function runEvalJob(deps: EvalDeps, job: JobRow): Promise<void> {
       lastBeat = Date.now();
       // Stop at a cancel, or once the job is no longer this attempt's. Its lock is the worker's to renew.
       const [s] = await sql<{ status: string; held: boolean }[]>`
-        SELECT status, EXISTS (SELECT 1 FROM jobs WHERE ${held(sql, job)} AND status = 'running') AS held FROM eval_runs WHERE id = ${runId}`;
+        SELECT status, EXISTS (SELECT 1 FROM jobs WHERE ${held(sql, job)}) AS held FROM eval_runs WHERE id = ${runId}`;
       if (s && !s.held && !lost) {
         lost = true;
         log.info({ run: runId, job: job.id, attempt: job.attempts }, "evaluation stopped: its job is no longer this attempt's");

@@ -104,6 +104,29 @@ describe.skipIf(!DB)("job worker (postgres)", () => {
     expect(await state(last)).toEqual({ status: "failed", attempts: 2 });
   });
 
+  it("keeps a job failed as stale after its last attempt failed when that attempt ends at last, as it succeeds or fails", async () => {
+    const w = new JobWorker(sql, log, { check_suggestions: handler, deliver_webhook: async () => {} });
+    const ok = await enqueueJob(sql, tenantId, "check_suggestions", { assistantId: "ast_late_ok" });
+    const ko = await enqueueJob(sql, tenantId, "check_suggestions", { assistantId: "ast_late_ko" });
+    // Their last attempt (2 at most).
+    await sql`UPDATE jobs SET attempts = 1 WHERE id IN ${sql([ok, ko])}`;
+    const endsOk = w.tick(["check_suggestions"]);
+    await started(1);
+    const endsKo = w.tick(["check_suggestions"]);
+    await started(2);
+    await longAgo(ok);
+    await longAgo(ko);
+    await w.tick(["deliver_webhook"]);
+    const failed = async (id: string) => (await sql`SELECT status, attempts, last_error FROM jobs WHERE id = ${id}`)[0];
+    expect(await failed(ok)).toEqual({ status: "failed", attempts: 2, last_error: STOPPED_ERROR });
+    running[0]!.end();
+    running[1]!.end(true);
+    await endsOk;
+    await endsKo;
+    expect(await failed(ok)).toEqual({ status: "failed", attempts: 2, last_error: STOPPED_ERROR });
+    expect(await failed(ko)).toEqual({ status: "failed", attempts: 2, last_error: STOPPED_ERROR });
+  });
+
   it("renews the lock of a job while it runs, so it is never taken for stale", async () => {
     const w = new JobWorker(sql, log, { ingest_source: handler, deliver_webhook: async () => {} }, 1000, undefined, { heartbeatMs: 50 });
     const id = await enqueueJob(sql, tenantId, "ingest_source", { sourceId: "src_beating" });

@@ -175,6 +175,31 @@ describe.skipIf(!DB)("evaluation limits (postgres)", () => {
     });
   });
 
+  it("ends the run, and the worker the job, when the job was set back as stale but not claimed again", async () => {
+    const assistant = await admin("POST", "/assistants", { name: "Rimessa", followUps: false, queryRewrite: false, guardrails: { moderation: false, promptInjection: false } }, 201);
+    const suite = await admin("POST", "/evals", { name: "Rimessa", assistantId: assistant.id }, 201);
+    await admin("POST", `/evals/${suite.id}/cases`, { cases: ALL.map((question) => ({ question })) }, 201);
+    // Only this run's job waits (earlier tests leave theirs).
+    await sql`DELETE FROM jobs WHERE type = 'run_eval' AND status = 'queued'`;
+    const run = await admin("POST", `/evals/${suite.id}/runs`, {}, 202);
+    const worker = new JobWorker(sql, s.log, { run_eval: (job) => runEvalJob({ sql, models: s.models, log: s.log, limits: { concurrency: 1, caseTimeoutMs: 5000 } }, job) });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    model.onQuestion = async (q) => {
+      if (!q.startsWith("Secondo")) return;
+      await sql`UPDATE jobs SET status = 'queued', locked_at = NULL WHERE type = 'run_eval' AND payload->>'runId' = ${run.id}`;
+      vi.setSystemTime(Date.now() + 11_000);
+    };
+    try {
+      expect(await worker.tick(["run_eval"])).toBe(true);
+    } finally {
+      model.onQuestion = null;
+      vi.useRealTimers();
+    }
+    const done = await admin("GET", `/eval-runs/${run.id}`, undefined, 200);
+    expect(done).toMatchObject({ status: "completed", completed: 3 });
+    expect((await sql`SELECT status, attempts FROM jobs WHERE type = 'run_eval' AND payload->>'runId' = ${run.id}`)[0]).toEqual({ status: "succeeded", attempts: 1 });
+  });
+
   it("stops an attempt left behind once its job failed, and the run with it", async () => {
     const failed = async (runId: string, jobId: string) => {
       await sql`UPDATE jobs SET status = 'failed', last_error = ${STOPPED_ERROR} WHERE id = ${jobId}`;

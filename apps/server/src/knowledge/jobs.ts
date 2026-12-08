@@ -23,10 +23,12 @@ export const STOPPED_ERROR = "stopped without finishing: its worker stopped, or 
 const HEARTBEAT_MS = 60_000;
 
 /**
- * The job, while no later attempt has claimed it (each claim counts one more): a job reset as stale but not claimed
- * again is still this attempt's to end, one claimed again is not. With status = 'running', the attempt still runs it.
+ * The job, while it is still this attempt's: no later attempt has claimed it (each claim counts one more) and it has
+ * not ended. A job reset as stale but not claimed again is still this attempt's to end; one claimed again, or failed
+ * as stale after its last attempt, is not.
  */
-export const held = (sql: Sql, job: Pick<JobRow, "id" | "attempts">) => sql`id = ${job.id} AND attempts = ${job.attempts}`;
+export const held = (sql: Sql, job: Pick<JobRow, "id" | "attempts">) =>
+  sql`id = ${job.id} AND attempts = ${job.attempts} AND status IN ('running', 'queued')`;
 
 export async function enqueueJob(sql: Sql | import("postgres").TransactionSql<{}>, tenantId: string, type: JobType, payload: Record<string, unknown>): Promise<string> {
   const id = newId("job");
