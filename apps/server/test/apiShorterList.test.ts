@@ -522,6 +522,12 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     const repeated = await sync(id);
     expect(repeated).toMatchObject({ documentCount: 10, shorterList: { items: 1, toRemove: 9 } });
     expect(repeated.lastError).toMatch(/^the API returned 1 items, less than half of the 10 /);
+
+    // The measure for the next syncs counts each item once too.
+    const measured = await create("Repeated, measured", items(1, 2, 3, 4));
+    list = [item(1), item(1), item(2), item(3)];
+    expect(await sync(measured)).toMatchObject({ status: "succeeded", lastError: null, documentCount: 3 });
+    expect(await state(measured)).toMatchObject({ goodItems: 3 });
   });
 
   it("does not apply an acceptance under settings changed after it", async () => {
