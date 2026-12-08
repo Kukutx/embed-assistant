@@ -102,6 +102,10 @@ class App {
   private accessSeq = 0;
   /** The settings as the server sent them; env.cfg holds them in the language in use (i18n/versions.ts). */
   private raw: PublicWidgetConfig | null = null;
+  /** The element in the panel that had the focus last, while the visitor did not move it out of the panel. */
+  private lastFocus: HTMLElement | null = null;
+  /** The pause this widget assumed when the server refused something (its cached settings did not say so yet). */
+  private assumedPause: PublicWidgetConfig["paused"] = null;
   /** When the settings were read, or a question refused because the widget is paused (ms). */
   private settingsAt = 0;
   /** Interface texts by language (English here, the others fetched when first used). */
@@ -306,6 +310,9 @@ class App {
       },
       signIn: () => this.showSignIn(),
       paused: (keep) => this.pausedByServer(keep),
+      taken: () => {
+        if (this.raw?.paused && this.raw.paused === this.assumedPause) this.raw = { ...this.raw, paused: null };
+      },
       ackNeeded: () => this.built && this.ack.needed(),
       ackGiven: (version, days) => this.built && this.ack.given(version, days),
       ackVersion: () => (this.built ? this.ack.acknowledged() : null),
@@ -717,6 +724,11 @@ class App {
       const e = ev.target as HTMLElement;
       if (e.matches("h2,.ea-subtitle,.ea-meta b")) e.title = e.scrollWidth > e.clientWidth || e.scrollHeight > e.clientHeight ? e.textContent! : "";
     });
+    // What has the focus in the panel; none once the visitor moves it out (what had it is still there, see showPaused).
+    this.panel.addEventListener("focusin", (e) => (this.lastFocus = e.target as HTMLElement));
+    this.panel.addEventListener("focusout", (e) => {
+      if (!this.panel.contains(e.relatedTarget as Node | null) && (e.target as Node).isConnected) this.lastFocus = null;
+    });
     ctx.root.appendChild(this.panel);
     if (ctx.options.inline) {
       // Part of the page: no dialog semantics, no close or expand.
@@ -1068,14 +1080,19 @@ class App {
 
   /**
    * The server refused something because the widget is paused: the paused screen, or a banner beside a request for a
-   * person or (`keep`) beside an answer the pause stopped.
+   * person; `keep`: an answer the pause stopped stays, with the pause's notice under it (the message view draws it).
    */
   private pausedByServer(keep?: boolean) {
-    // The server says so before the settings do (they are cached for a minute): kept until they are read again.
-    if (this.raw && !this.raw.paused) this.raw = { ...this.raw, paused: { mode: "notice" } };
+    // The server says so before the settings do (they are cached for a minute): kept until they are read again, or
+    // until the server takes a question again.
+    if (this.raw && !this.raw.paused) this.raw = { ...this.raw, paused: (this.assumedPause = { mode: "notice" }) };
     this.settingsAt = Date.now();
+    // Read out as the paused screen is.
+    if (keep) {
+      if (this.opened) this.announce(this.env.t.paused);
+    }
     // Waiting for a person: the conversation stays, with the reason above the input.
-    if (this.pausedNow() && !keep) this.showPaused();
+    else if (this.pausedNow()) this.showPaused();
     else this.showBanner(this.env.t.paused);
   }
 
@@ -1090,8 +1107,10 @@ class App {
     this.body.replaceChildren(pausedScreen(this.env));
     this.body.scrollTop = 0;
     this.chrome();
-    // Focus on something now hidden or gone (e.g. the input) moves to the screen, not back to the page.
-    if (active && this.panel.contains(active) && (!active.isConnected || active.closest("[hidden]")))
+    // Focus on something now hidden or gone (e.g. the input) moves to the screen, not back to the page; so does focus the
+    // page got when what had it in the panel was removed (e.g. the approval card after a decision).
+    const fell = !active && this.lastFocus && !this.lastFocus.isConnected;
+    if (fell || (active && this.panel.contains(active) && (!active.isConnected || active.closest("[hidden]"))))
       this.body.querySelector<HTMLElement>(".ea-signin-text")?.focus({ preventScroll: true });
     if (!atOpen && was !== "paused" && this.opened) this.announce(this.env.t.paused);
   }

@@ -40,6 +40,8 @@ export interface ViewMessage {
   quotes?: boolean;
   /** Its stream is down: the browser is offline or reconnects keep failing. */
   offline?: boolean;
+  /** Stopped by a pause of the widget: the pause's notice and links under it, until the server takes a question again. */
+  paused?: boolean;
 }
 
 /** An image or file chosen for the next question. */

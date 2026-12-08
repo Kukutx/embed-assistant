@@ -163,6 +163,7 @@ function setup(o: Setup = {}) {
     cleared: vi.fn(),
     signIn: vi.fn(),
     paused: vi.fn(),
+    taken: vi.fn(),
     ackNeeded: vi.fn(() => false),
     ackGiven: vi.fn((_version: string) => false),
     ackVersion: vi.fn((): string | null => null),
@@ -319,7 +320,7 @@ describe("asking", () => {
     ]);
   });
 
-  it("paused after something was shown for the question: the stopped answer stays, with the paused banner", async () => {
+  it("paused after something was shown for the question: the stopped answer stays, with the pause's notice", async () => {
     const PAUSED = ev("run.cancelled", { reason: "widget_paused", message: "The assistant is paused for now." });
     const confirm = ev("tool.input_required", { callId: "c1", name: "cancel_order", title: "Cancelling your order", kind: "confirmation", input: { orderId: "A-42" }, timeoutMs: 120000 });
     // Text streamed, then an action the visitor was asked to confirm: the action was not done.
@@ -334,6 +335,8 @@ describe("asking", () => {
     const vm = s.chat.messages[1]!;
     expect(vm.confirm).toBeNull();
     expect(vm.tools).toEqual([{ callId: "c1", title: "Cancelling your order", state: "stopped" }]);
+    // The pause's notice goes under it.
+    expect(vm.paused).toBe(true);
     expect(events(s, "error")).toEqual([]);
     expect(s.chat.running).toBeNull();
 
@@ -359,6 +362,64 @@ describe("asking", () => {
     await v.chat.send("When is the office open?");
     expect(v.view.paused).not.toHaveBeenCalled();
     expect(v.chat.messages[1]).toMatchObject({ status: "complete", content: TEXT });
+  });
+
+  it("an action approved before the pause stopped the answer (the approval taken, then the stop): stopped, not under way", async () => {
+    const s = setup({
+      hold: true,
+      events: [
+        ev("message.started", { messageId: "msg_a" }),
+        ev("message.delta", { messageId: "msg_a", text: "Let me cancel it." }),
+        ev("tool.input_required", { callId: "c1", name: "cancel_order", title: "Cancelling your order", kind: "confirmation", input: {}, timeoutMs: 120000 }),
+      ],
+    });
+    const asking = s.chat.send("Please cancel order A-42");
+    await vi.waitFor(() => expect(s.chat.messages[1]?.confirm).not.toBeNull());
+    const vm = s.chat.messages[1]!;
+    await s.chat.decide(vm, true);
+    expect(vm.tools[0]!.state).toBe("running");
+    // The server checks the pause right after the approval: the action is not performed.
+    s.stream.push(ev("run.cancelled", { reason: "widget_paused", message: "The assistant is paused for now." }));
+    s.stream.end();
+    await asking;
+    expect(vm.tools[0]!.state).toBe("stopped");
+    expect(vm.paused).toBe(true);
+  });
+
+  it("stopped by the visitor or a person taking over: a step under way stays as it is (it may have been done), one waiting is stopped", async () => {
+    const s = setup({
+      events: [
+        ev("message.started", { messageId: "msg_a" }),
+        ev("tool.started", { callId: "c1", name: "get_order_status", title: "Checking your order" }),
+        ev("tool.input_required", { callId: "c2", name: "cancel_order", title: "Cancelling your order", kind: "confirmation", input: {}, timeoutMs: 120000 }),
+        ev("run.cancelled", {}),
+      ],
+    });
+    await s.chat.send("Where is my order?");
+    const vm = s.chat.messages[1]!;
+    expect(vm.status).toBe("cancelled");
+    expect(vm.tools.map((x) => x.state)).toEqual(["running", "stopped"]);
+    expect(vm.paused).toBeUndefined();
+    expect(s.view.paused).not.toHaveBeenCalled();
+  });
+
+  it("the server takes a question: the pause an earlier answer was stopped by is over, its notice goes", async () => {
+    const PAUSED = ev("run.cancelled", { reason: "widget_paused", message: "The assistant is paused for now." });
+    const s = setup({ events: [ev("message.started", { messageId: "msg_a" }), ev("message.delta", { messageId: "msg_a", text: "Let me look." }), PAUSED] });
+    await s.chat.send("Where is my parcel?");
+    const stopped = s.chat.messages[1]!;
+    expect(stopped.paused).toBe(true);
+    expect(s.view.taken).toHaveBeenCalledOnce();
+    s.view.changed.mockClear();
+    s.stream.events = ANSWER;
+    await s.chat.send("And now?");
+    expect(stopped.paused).toBe(false);
+    expect(s.view.changed).toHaveBeenCalledWith(stopped);
+    expect(s.view.taken).toHaveBeenCalledTimes(2);
+    // Refused (still paused): nothing is taken.
+    s.client.createRun.mockRejectedValueOnce(new ApiError(403, "widget_paused", "paused"));
+    await s.chat.send("Again?");
+    expect(s.view.taken).toHaveBeenCalledTimes(2);
   });
 
   it("an action approved just as the pause stops the answer stays stopped, not under way", async () => {

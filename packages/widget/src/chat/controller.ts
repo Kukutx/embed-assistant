@@ -47,9 +47,11 @@ export interface ChatView {
   signIn(): void;
   /**
    * The widget is paused (the server refused the question): the paused screen, or a banner beside a request for a person;
-   * `keep`: a banner beside an answer the pause stopped, which stays on screen.
+   * `keep`: an answer the pause stopped stays on screen, the pause's notice under it.
    */
   paused(keep?: boolean): void;
+  /** The server took a question: a pause the widget assumed from a refusal or a stopped answer is over. */
+  taken(): void;
   /** The privacy notice must be acknowledged before the visitor writes anything (the block above the input box, drawn now). */
   ackNeeded(): boolean;
   /** The visitor acknowledged this version of the notice in this browser, recently enough (`days`: that version's, from the server). */
@@ -590,6 +592,13 @@ export class ChatController {
       }
       user.id = created.userMessage.id;
       run.runId = created.run.id;
+      // Taken, so not paused (now): what an earlier pause left under a stopped answer goes.
+      for (const m of this.messages)
+        if (m.paused) {
+          m.paused = false;
+          view.changed(m);
+        }
+      view.taken();
       if (abort.signal.aborted) {
         // Stopped before the run was known: it is stopped on the server too, so the next question is taken.
         await client.cancelRun(created.run.id).catch(() => {});
@@ -614,9 +623,10 @@ export class ChatController {
         (lost) => this.connection(vm, lost),
       );
       if (paused && !left()) {
-        // Something shown for it (text, a step done): the exchange stays, stopped, under the paused banner. Nothing: as
+        // Something shown for it (text, a step done): the exchange stays, stopped, the pause's notice under it. Nothing: as
         // for a question refused when asked, the question (and its files) wait in the box, behind the paused screen.
         if (vm.content || vm.tools.some((x) => x.state !== "stopped")) {
+          vm.paused = true;
           view.paused(true);
           return;
         }
@@ -859,8 +869,9 @@ export class ChatController {
         vm.status = "cancelled";
         vm.phase = null;
         vm.confirm = null;
-        // A step still under way or waiting for the visitor was not done.
-        for (const x of vm.tools) if (x.state === "running" || x.state === "waiting") x.state = "stopped";
+        // A step waiting for the visitor was not done; nor one under way when a pause stopped it (the server ends the
+        // run before it starts). Stopped by the visitor or a person taking over, a step under way may have been done.
+        for (const x of vm.tools) if (x.state === "waiting" || (x.state === "running" && e.data.reason === "widget_paused")) x.state = "stopped";
         break;
       case "tool.started":
         vm.tools.push({ callId: e.data.callId, title: this.stepTitle(e.data.name, e.data.title), state: "running" });

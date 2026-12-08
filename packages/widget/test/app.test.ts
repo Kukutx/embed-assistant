@@ -2150,16 +2150,18 @@ describe("a paused widget (1.0.44)", () => {
     expect(w.root.activeElement).toBe(w.$(".ea-input"));
   });
 
-  it("an answer the pause stopped after it began stays, stopped, under the paused banner; the next question shows the paused screen", async () => {
+  /** The answer's events: text, a step asked for, then stopped by the pause. */
+  const STOPPED_BY_PAUSE: [string, Json][] = [
+    ["message.started", { messageId: "msg_a" }],
+    ["message.delta", { messageId: "msg_a", text: "Controllo l'ordine." }],
+    ["tool.input_required", { callId: "c1", name: "cancel_order", title: "Annullo l'ordine", kind: "confirmation", input: {}, timeoutMs: 120000 }],
+    ["run.cancelled", { reason: "widget_paused", message: IT.paused }],
+  ];
+
+  it("an answer the pause stopped after it began stays, stopped, the pause's notice and links under it; the next question shows the paused screen", async () => {
     let asked = 0;
-    const w = mount(undefined, {}, (path) => {
-      if (path === "/v1/runs/run_1/events")
-        return sse([
-          ["message.started", { messageId: "msg_a" }],
-          ["message.delta", { messageId: "msg_a", text: "Controllo l'ordine." }],
-          ["tool.input_required", { callId: "c1", name: "cancel_order", title: "Annullo l'ordine", kind: "confirmation", input: {}, timeoutMs: 120000 }],
-          ["run.cancelled", { reason: "widget_paused", message: IT.paused }],
-        ]);
+    const w = mount(undefined, { notice: "Uffici chiusi fino alle 18." }, (path) => {
+      if (path === "/v1/runs/run_1/events") return sse(STOPPED_BY_PAUSE);
       // The next question is refused: the widget is paused.
       if (path === "/v1/conversations/conv_1/runs" && ++asked > 1) return json({ error: { code: "widget_paused", message: "paused" } }, 403);
       return undefined;
@@ -2167,8 +2169,15 @@ describe("a paused widget (1.0.44)", () => {
     w.handle.open();
     await until(() => w.$(".ea-suggestion"));
     w.$<HTMLButtonElement>(".ea-suggestion")!.click();
-    await until(() => w.$(".ea-banner"));
-    expect(w.$(".ea-banner-text")!.textContent).toBe(IT.paused);
+    await until(() => w.$(".ea-msg-assistant .ea-paused-under"));
+    // What the paused screen says, under the answer: not an error, nothing above the input box.
+    const under = w.$(".ea-msg-assistant .ea-paused-under")!;
+    expect(under.querySelector(".ea-signin-text")!.textContent).toBe(IT.paused);
+    expect(under.querySelector(".ea-notice-text")!.textContent).toBe("Uffici chiusi fino alle 18.");
+    expect([...under.querySelectorAll(".ea-link-card b")].map((b) => b.textContent)).toEqual(["Segnala un disservizio", "Paga online"]);
+    expect(w.$(".ea-banner")).toBeNull();
+    expect(w.$("[role=alert]")).toBeNull();
+    await until(() => w.$(".ea-sr[aria-live=polite]")!.textContent === IT.paused);
     expect(w.$("#ea-paused-text")).toBeNull();
     expect(w.$$(".ea-msg-user").map((m) => m.querySelector(".ea-bubble")!.textContent)).toEqual(["Orari dell'anagrafe"]);
     const answer = w.$(".ea-msg-assistant")!;
@@ -2189,6 +2198,94 @@ describe("a paused widget (1.0.44)", () => {
     w.$<HTMLButtonElement>(".ea-send")!.click();
     await until(() => w.$("#ea-paused-text"));
     expect(input.value).toBe("Ci siete?");
+  });
+
+  it("a stopped answer keeps the pause in mind: opened again within the minute, the paused screen, nothing asked", async () => {
+    const w = mount(undefined, {}, (path) => (path === "/v1/runs/run_1/events" ? sse(STOPPED_BY_PAUSE) : undefined));
+    w.handle.open();
+    await until(() => w.$(".ea-suggestion"));
+    w.$<HTMLButtonElement>(".ea-suggestion")!.click();
+    await until(() => w.$(".ea-paused-under"));
+    const reads = w.sent.filter((r) => r.path.endsWith("/config")).length;
+    w.handle.close();
+    w.handle.open();
+    await until(() => w.$("#ea-paused-text"));
+    expect(w.$(".ea-footer")!.hidden).toBe(true);
+    expect(w.sent.filter((r) => r.path.endsWith("/config")).length).toBe(reads);
+  });
+
+  it("resumed: a question the server takes ends the pause the stopped answer left, its notice goes and the next open shows the chat", async () => {
+    let streams = 0;
+    const w = mount(undefined, {}, (path) => {
+      if (path !== "/v1/runs/run_1/events") return undefined;
+      // The first answer is stopped by the pause; after the resume the next one is answered.
+      if (++streams === 1) return sse(STOPPED_BY_PAUSE);
+      const answer = { id: "msg_b", conversationId: "conv_1", role: "assistant", content: "Sì, siamo qui.", citations: [], status: "complete", feedback: null, createdAt: OLD };
+      return sse([["message.started", { messageId: "msg_b" }], ["message.delta", { messageId: "msg_b", text: "Sì, siamo qui." }], ["message.completed", { message: answer }], ["run.completed", { usage: null }]]);
+    });
+    w.handle.open();
+    await until(() => w.$(".ea-suggestion"));
+    w.$<HTMLButtonElement>(".ea-suggestion")!.click();
+    await until(() => w.$(".ea-paused-under"));
+    const input = w.$<HTMLTextAreaElement>(".ea-input")!;
+    input.value = "Ci siete?";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    w.$<HTMLButtonElement>(".ea-send")!.click();
+    await until(() => w.$$(".ea-msg-assistant .ea-actions").length === 1);
+    await tick();
+    expect(w.$(".ea-paused-under")).toBeNull();
+    w.handle.close();
+    w.handle.open();
+    await tick(100);
+    expect(w.$("#ea-paused-text")).toBeNull();
+    expect(w.$(".ea-footer")!.hidden).toBe(false);
+    expect(w.$$(".ea-msg-assistant .ea-content").map((c) => c.textContent)).toEqual(["Controllo l'ordine.", "Sì, siamo qui."]);
+  });
+
+  it("a decision that took the approval card away left the focus on the page: the paused screen takes it", async () => {
+    let push: ((type: string, data: Json) => void) | undefined;
+    const w = mount(undefined, {}, (path) => {
+      if (path === "/v1/runs/run_1/tool-results") return json(undefined, 204);
+      if (path !== "/v1/runs/run_1/events") return undefined;
+      let seq = 0;
+      const enc = new TextEncoder();
+      const body = new ReadableStream<Uint8Array>({
+        start: (c) =>
+          void (push = (type, data) => c.enqueue(enc.encode(`id: ${++seq}\nevent: ${type}\ndata: ${JSON.stringify({ seq, runId: "run_1", ts: OLD, type, data })}\n\n`))),
+      });
+      return { ok: true, status: 200, headers: new Headers(), body } as unknown as Response;
+    });
+    w.handle.open();
+    await until(() => w.$(".ea-suggestion"));
+    w.$<HTMLButtonElement>(".ea-suggestion")!.click();
+    await until(() => push);
+    push!("message.started", { messageId: "msg_a" });
+    push!("tool.input_required", { callId: "c1", name: "cancel_order", title: "Annullo l'ordine", kind: "confirmation", input: {}, timeoutMs: 120000 });
+    await until(() => w.$(".ea-confirm .ea-btn-primary"));
+    const allow = w.$<HTMLButtonElement>(".ea-confirm .ea-btn-primary")!;
+    allow.focus();
+    allow.click();
+    await until(() => !w.$(".ea-confirm"));
+    await tick();
+    expect(w.root.activeElement).toBeNull();
+    // The pause stops the answer before the action: nothing was shown, so the paused screen.
+    push!("run.cancelled", { reason: "widget_paused", message: IT.paused });
+    await until(() => w.$("#ea-paused-text"));
+    expect(w.root.activeElement).toBe(w.$("#ea-paused-text"));
+  });
+
+  it("the paused screen leaves the focus where the visitor put it on the page", async () => {
+    const w = mount(undefined, {}, (path, method) => pausedConfig({ paused: null })(path, method) ?? refusedAsk(path, method));
+    w.handle.open();
+    await until(() => w.$(".ea-suggestion"));
+    const page = document.body.appendChild(document.createElement("button"));
+    w.$<HTMLButtonElement>(".ea-suggestion")!.focus();
+    page.focus();
+    w.$<HTMLButtonElement>(".ea-suggestion")!.click();
+    await until(() => w.$("#ea-paused-text"));
+    await tick();
+    expect(document.activeElement).toBe(page);
+    page.remove();
   });
 
   it("a request for a person goes on: the chat, not the paused screen, and the hidden button shows again for it", async () => {
