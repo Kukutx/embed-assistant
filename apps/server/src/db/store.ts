@@ -18,6 +18,8 @@ import type {
   KnowledgeSource,
   Message,
   PauseMode,
+  SuggestionFeedSettings,
+  SuggestionSources,
   Widget,
   WidgetInput,
   WidgetTextVersion,
@@ -31,12 +33,14 @@ import {
   GuardrailConfig,
   LanguageCode,
   MAX_TEXT_LANGUAGES,
+  SuggestionSources as SuggestionSourcesSchema,
   WidgetTextVersion as WidgetTextVersionSchema,
 } from "@embed-assistant/protocol";
 import { storedText } from "../i18n/messages.js";
 import { iso, isoOrNull } from "../lib/time.js";
 import { newId } from "../lib/ids.js";
 import { isUnreadable } from "../lib/storedSecrets.js";
+import { checkedFields, forgetChecks, requestSuggestionCheck, resultFields } from "../suggestions/queue.js";
 import type { Sql } from "./pool.js";
 
 type Tx = Sql | import("postgres").TransactionSql<{}>;
@@ -69,6 +73,8 @@ export interface AssistantRow {
   guardrails: Partial<GuardrailConfig> | null;
   memory: boolean;
   playbook_ids: string[];
+  /** Feed and verified answers as suggestion sources (1.0.43); read through suggestionSourcesOf(). */
+  suggestion_sources?: Partial<SuggestionSources> | null;
   /** Stored partially; read through styleOf() to apply defaults. */
   style: Partial<AnswerStyle> | null;
   /** Visitor texts per language (1.0.43); read through assistantTextsOf(). Absent on rows built by older code. */
@@ -114,6 +120,20 @@ export const assistantTextsOf = (r: Pick<AssistantRow, "id" | "texts">): Record<
 /** The language of an assistant's main texts, or null (none named, or not a language code). */
 export const mainLanguageOf = (r: Pick<AssistantRow, "main_language">): string | null =>
   r.main_language && LanguageCode.safeParse(r.main_language).success ? r.main_language : null;
+
+/** An assistant's suggestion sources besides the typed questions (1.0.43); a stored value that does not parse: none. */
+export function suggestionSourcesOf(r: Pick<AssistantRow, "id" | "suggestion_sources">): SuggestionSources {
+  const parsed = SuggestionSourcesSchema.safeParse(r.suggestion_sources ?? {});
+  if (!parsed.success) unreadable({ table: "assistants", id: r.id, column: "suggestion_sources" });
+  return parsed.success ? parsed.data : { feedSourceId: null, verifiedAnswers: false };
+}
+
+/** A `suggestions` source's settings as stored (header values left out); null for other types. */
+export const feedSettingsOf = (r: Pick<SourceRow, "type" | "config">): Omit<SuggestionFeedSettings, "headersUnreadable"> | null =>
+  r.type === "suggestions" && r.config ? (r.config as unknown as Omit<SuggestionFeedSettings, "headersUnreadable">) : null;
+
+/** Sources read with stored request headers: api sources and feeds of suggested questions. */
+export const readsWithHeaders = (type: SourceRow["type"]): boolean => type === "api" || type === "suggestions";
 
 /** A widget's visitor texts per language (1.0.43), as assistantTextsOf. */
 export const widgetTextsOf = (r: Pick<WidgetRow, "id" | "texts">): Record<string, WidgetTextVersion> =>
@@ -243,22 +263,24 @@ export interface SourceRow {
   id: string;
   tenant_id: string;
   name: string;
-  type: "url" | "sitemap" | "website" | "manual" | "answers" | "api";
+  type: "url" | "sitemap" | "website" | "manual" | "answers" | "api" | "suggestions";
   /** What the source holds, in the admin's words (its vector is in source_description_embeddings). */
   description: string | null;
   url: string | null;
   access: string[];
   max_pages: number;
   sync_interval_hours: number | null;
-  /** api sources: how the API is read (header values are in secret_headers_enc). */
+  /** api sources: how the API is read; suggestions sources: how the feed is read (see feedSettingsOf). Header values are in secret_headers_enc. */
   config: ApiSourceSettings | null;
-  /** api sources: request headers, encrypted (never returned). */
+  /** api and suggestions sources: request headers, encrypted (never returned). */
   secret_headers_enc: string | null;
   /** api sources: validators of the last complete read (see ingest.ts). */
   sync_state?: unknown;
   status: KnowledgeSource["status"];
   last_error: string | null;
   last_ingested_at: Date | null;
+  /** 1.0.43: the first failed read since the last good one; null while reads do not fail. */
+  failing_since: Date | null;
   created_at: Date;
   document_count?: number;
 }
@@ -292,6 +314,7 @@ export const toAssistant = (r: AssistantRow): Assistant => ({
   style: styleOf(r),
   texts: assistantTextsOf(r),
   mainLanguage: mainLanguageOf(r),
+  suggestionSources: suggestionSourcesOf(r),
   templateId: r.template_id ?? null,
   version: r.version,
   createdAt: iso(r.created_at),
@@ -379,6 +402,7 @@ export const toSource = (r: SourceRow, key: Buffer): KnowledgeSource => ({
   maxPages: r.max_pages,
   syncIntervalHours: r.sync_interval_hours,
   config: r.type === "api" && r.config ? { ...r.config, headersUnreadable: isUnreadable(key, r.secret_headers_enc) } : null,
+  feed: r.type === "suggestions" && r.config ? { ...feedSettingsOf(r)!, headersUnreadable: isUnreadable(key, r.secret_headers_enc) } : null,
   lastIngestedAt: isoOrNull(r.last_ingested_at),
   createdAt: iso(r.created_at),
 });
@@ -475,6 +499,12 @@ const storedGuardrails = (g: GuardrailConfig): GuardrailConfig => ({
   supportMessage: storedText(g.supportMessage, "guardrailSupport"),
 });
 
+/** Whether an assistant has suggested questions to check (1.0.43): typed ones, a feed, or the most used verified answers. */
+const suggestsAny = (r: AssistantRow) => {
+  const from = suggestionSourcesOf(r);
+  return r.suggestions.length > 0 || Object.values(r.texts ?? {}).some((v) => !!v?.suggestions?.length) || !!from.feedSourceId || from.verifiedAnswers;
+};
+
 export async function createAssistant(sql: Tx, tenantId: string, given: AssistantInput, meta: ChangeMeta = {}): Promise<AssistantRow> {
   const input = { ...given, handoff: storedHandoff(given.handoff), guardrails: storedGuardrails(given.guardrails) };
   const id = newId("ast");
@@ -482,16 +512,17 @@ export async function createAssistant(sql: Tx, tenantId: string, given: Assistan
     INSERT INTO assistants (id, tenant_id, name, instructions, model_alias, greeting, suggestions,
                             placeholder, disclaimer, source_ids, grounded_only, action_ids, mcp_server_ids, handoff,
                             follow_ups, query_rewrite, agentic_search, client_tools, redact_pii, guardrails, memory, playbook_ids, style,
-                            texts, main_language, template_id)
+                            texts, main_language, suggestion_sources, template_id)
     VALUES (${id}, ${tenantId}, ${input.name}, ${input.instructions}, ${input.modelAlias}, ${input.greeting},
             ${sql.json(input.suggestions)}, ${input.placeholder}, ${input.disclaimer},
             ${input.sourceIds}, ${input.groundedOnly}, ${input.actionIds}, ${input.mcpServerIds},
             ${sql.json(input.handoff as never)}, ${input.followUps}, ${input.queryRewrite}, ${input.agenticSearch},
             ${input.clientTools}, ${input.redactPii}, ${sql.json(input.guardrails as never)}, ${input.memory},
             ${input.playbookIds}, ${sql.json(input.style as never)}, ${sql.json(withoutEmpty(input.texts ?? {}) as never)}, ${input.mainLanguage ?? null},
-            ${input.templateId ?? null})
+            ${sql.json((input.suggestionSources ?? { feedSourceId: null, verifiedAnswers: false }) as never)}, ${input.templateId ?? null})
     RETURNING *`;
   await recordVersion(sql, rows[0]!, meta);
+  if (suggestsAny(rows[0]!)) await requestSuggestionCheck(sql, tenantId, id);
   return rows[0]!;
 }
 
@@ -502,9 +533,10 @@ export async function updateAssistant(
   patch: Partial<Omit<AssistantInput, "style">> & { style?: AnswerStyleUpdate },
   meta: ChangeMeta = {},
 ): Promise<AssistantRow | null> {
-  // Read and write under a row lock, so a concurrent update cannot write back fields it read before this one.
+  // Read and write under a row lock, so a concurrent update cannot write back fields it read before this one. Not
+  // FOR UPDATE: the key never changes, and a new conversation, which only needs the row to stay, does not wait.
   if (!("savepoint" in sql)) return (sql as Sql).begin((tx) => updateAssistant(tx, tenantId, id, patch, meta));
-  const [current] = await sql<AssistantRow[]>`SELECT * FROM assistants WHERE tenant_id = ${tenantId} AND id = ${id} FOR UPDATE`;
+  const [current] = await sql<AssistantRow[]>`SELECT * FROM assistants WHERE tenant_id = ${tenantId} AND id = ${id} FOR NO KEY UPDATE`;
   if (!current) return null;
   const next = {
     name: patch.name ?? current.name,
@@ -539,6 +571,7 @@ export async function updateAssistant(
     // this release cannot read (a newer one's) is not lost.
     texts: patch.texts ? withoutEmpty(patch.texts) : (current.texts ?? {}),
     mainLanguage: patch.mainLanguage !== undefined ? patch.mainLanguage : mainLanguageOf(current),
+    suggestionSources: patch.suggestionSources ?? suggestionSourcesOf(current),
     templateId: patch.templateId !== undefined ? patch.templateId : (current.template_id ?? null),
   };
   const rows = await sql<AssistantRow[]>`
@@ -552,10 +585,15 @@ export async function updateAssistant(
       client_tools = ${next.clientTools}, redact_pii = ${next.redactPii}, guardrails = ${sql.json(next.guardrails as never)}, memory = ${next.memory},
       playbook_ids = ${next.playbookIds}, style = ${sql.json(next.style as never)},
       texts = ${sql.json(next.texts as never)}, main_language = ${next.mainLanguage}, template_id = ${next.templateId},
+      suggestion_sources = ${sql.json(next.suggestionSources as never)},
       version = version + 1, updated_at = now()
     WHERE tenant_id = ${tenantId} AND id = ${id}
     RETURNING *`;
   if (rows[0]) await recordVersion(sql, rows[0], meta);
+  // Results of the earlier sources, model, quotes floor or blocked terms no longer count.
+  if (rows[0] && resultFields(rows[0]) !== resultFields(current)) await forgetChecks(sql, tenantId, id);
+  // What its suggested questions' answers depend on changed: they are checked again (also to clear what it no longer suggests).
+  if (rows[0] && (suggestsAny(rows[0]) || suggestsAny(current)) && checkedFields(rows[0]) !== checkedFields(current)) await requestSuggestionCheck(sql, tenantId, id);
   return rows[0] ?? null;
 }
 
@@ -575,7 +613,25 @@ export async function detachFromAssistants(sql: Tx, tenantId: string, field: Ass
     UPDATE assistants SET ${sql(field)} = array_remove(${sql(field)}, ${id}), version = version + 1, updated_at = now()
     WHERE tenant_id = ${tenantId} AND ${id} = ANY(${sql(field)})
     RETURNING *`;
-  for (const r of rows) await recordVersion(sql, r, meta);
+  // In one order, as everywhere a transaction asks for checks of several assistants.
+  for (const r of rows.sort((x, y) => (x.id < y.id ? -1 : 1))) {
+    await recordVersion(sql, r, meta);
+    if (field !== "source_ids") continue;
+    await forgetChecks(sql, tenantId, r.id);
+    if (suggestsAny(r)) await requestSuggestionCheck(sql, tenantId, r.id);
+  }
+}
+
+/** Take a deleted feed off the assistants that show it, each a new version. */
+async function detachFeed(sql: Tx, tenantId: string, sourceId: string, meta: ChangeMeta): Promise<void> {
+  const rows = await sql<AssistantRow[]>`
+    UPDATE assistants SET suggestion_sources = jsonb_set(suggestion_sources, '{feedSourceId}', 'null'), version = version + 1, updated_at = now()
+    WHERE tenant_id = ${tenantId} AND suggestion_sources->>'feedSourceId' = ${sourceId}
+    RETURNING *`;
+  for (const r of rows.sort((x, y) => (x.id < y.id ? -1 : 1))) {
+    await recordVersion(sql, r, meta);
+    if (suggestsAny(r)) await requestSuggestionCheck(sql, tenantId, r.id);
+  }
 }
 
 export async function deleteAssistant(sql: Tx, tenantId: string, id: string): Promise<boolean> {
@@ -892,15 +948,23 @@ export async function adminGetConversation(sql: Tx, tenantId: string, id: string
 // Knowledge sources and documents
 // ---------------------------------------------------------------------------
 
+/** A source's documents; a feed's items that can show (never documents). */
+const documentCount = (sql: Tx) => sql`CASE WHEN s.type = 'suggestions'
+  THEN (SELECT count(*) FROM suggestion_items i WHERE i.source_id = s.id AND NOT i.hidden AND i.seen_at > now() - interval '7 days')
+  ELSE (SELECT count(*) FROM documents d WHERE d.source_id = s.id) END`;
+
+/** A `suggestions` source's settings as stored. */
+export type StoredFeedSettings = Omit<SuggestionFeedSettings, "headersUnreadable">;
+
 export async function listSources(sql: Tx, tenantId: string): Promise<SourceRow[]> {
   return sql<SourceRow[]>`
-    SELECT s.*, (SELECT count(*) FROM documents d WHERE d.source_id = s.id) AS document_count
+    SELECT s.*, ${documentCount(sql)} AS document_count
     FROM knowledge_sources s WHERE s.tenant_id = ${tenantId} ORDER BY s.created_at`;
 }
 
 export async function getSource(sql: Tx, tenantId: string, id: string): Promise<SourceRow | null> {
   const rows = await sql<SourceRow[]>`
-    SELECT s.*, (SELECT count(*) FROM documents d WHERE d.source_id = s.id) AS document_count
+    SELECT s.*, ${documentCount(sql)} AS document_count
     FROM knowledge_sources s WHERE s.tenant_id = ${tenantId} AND s.id = ${id}`;
   return rows[0] ?? null;
 }
@@ -919,13 +983,13 @@ export async function createSource(
     access: string[];
     maxPages: number;
     syncIntervalHours?: number | null;
-    /** api sources: settings to store, and the headers already encrypted. */
-    config?: ApiSourceSettings | null;
+    /** api and suggestions sources: settings to store, and the headers already encrypted. */
+    config?: ApiSourceSettings | StoredFeedSettings | null;
     secretHeadersEnc?: string | null;
   },
 ): Promise<SourceRow> {
   const id = newId("src");
-  const api = input.type === "api";
+  const api = readsWithHeaders(input.type);
   const rows = await sql<SourceRow[]>`
     INSERT INTO knowledge_sources (id, tenant_id, name, type, description, url, access, max_pages, sync_interval_hours, config, secret_headers_enc)
     VALUES (${id}, ${tenantId}, ${input.name}, ${input.type}, ${input.description || null}, ${input.url}, ${input.access}, ${input.maxPages},
@@ -947,8 +1011,8 @@ export async function updateSource(
     access?: string[];
     maxPages?: number;
     syncIntervalHours?: number | null;
-    /** api sources: new settings; `secretHeadersEnc` undefined keeps the stored headers. */
-    config?: ApiSourceSettings;
+    /** api and suggestions sources: new settings; `secretHeadersEnc` undefined keeps the stored headers. */
+    config?: ApiSourceSettings | StoredFeedSettings;
     secretHeadersEnc?: string | null;
   },
 ): Promise<SourceRow | null> {
@@ -958,10 +1022,10 @@ export async function updateSource(
     const c = await getSource(tx, tenantId, id);
     if (!c) return null;
     const access = p.access ?? c.access;
-    const api = c.type === "api";
+    const api = readsWithHeaders(c.type);
     // Stored headers (API keys) never follow the source to another origin: a new origin needs new headers.
     const movesAway = api && p.url !== undefined && p.secretHeadersEnc === undefined && !!c.url && originOf(p.url) !== originOf(c.url);
-    const kept = api ? (p.config ?? c.config) : null;
+    const kept: ApiSourceSettings | StoredFeedSettings | null = api ? (p.config ?? c.config) : null;
     const config = kept && movesAway ? { ...kept, headerNames: [] } : kept;
     const secretHeaders = api ? (p.secretHeadersEnc !== undefined ? p.secretHeadersEnc : movesAway ? null : c.secret_headers_enc) : null;
     await tx`
@@ -1005,6 +1069,7 @@ export async function deleteSource(sql: Tx, tenantId: string, id: string, by: st
   return inTransaction(sql, async (tx) => {
     const [gone] = await tx<{ name: string }[]>`DELETE FROM knowledge_sources WHERE tenant_id = ${tenantId} AND id = ${id} RETURNING name`;
     if (gone) await detachFromAssistants(tx, tenantId, "source_ids", id, { by, note: `Removed with the deleted source "${gone.name}"` });
+    if (gone) await detachFeed(tx, tenantId, id, { by, note: `Removed with the deleted source "${gone.name}"` });
     return !!gone;
   });
 }
@@ -1018,7 +1083,12 @@ export async function setSourceStatus(
 ): Promise<void> {
   await sql`
     UPDATE knowledge_sources SET status = ${status}, last_error = ${error}, updated_at = now(),
-      last_ingested_at = CASE WHEN ${status} = 'succeeded' THEN now() ELSE last_ingested_at END
+      last_ingested_at = CASE WHEN ${status} = 'succeeded' THEN now() ELSE last_ingested_at END,
+      -- Kept through retries until a good read; one older than the last good read (left by an older version) restarts.
+      failing_since = CASE
+        WHEN ${status} = 'succeeded' THEN NULL
+        WHEN ${status} = 'failed' THEN CASE WHEN failing_since > coalesce(last_ingested_at, '-infinity') THEN failing_since ELSE now() END
+        ELSE failing_since END
     WHERE tenant_id = ${tenantId} AND id = ${id}`;
 }
 

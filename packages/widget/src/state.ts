@@ -14,7 +14,15 @@ export interface Env {
   cfg: PublicWidgetConfig | null;
   /** Layout variants of the theme; set when the panel is built, before anything is drawn. */
   vars: Variants | null;
+  /** How the last answer here was written (quotes only, or by a model); unset until one arrives after the config. */
+  answers?: "quotes" | "model";
 }
+
+/**
+ * Answers are only quotes now: the last answer says so, else the config (`answerMode`). The start screen then
+ * says so and offers only the suggestions quotes can answer.
+ */
+export const quotesNow = (env: Pick<Env, "cfg" | "answers">): boolean => (env.answers ? env.answers === "quotes" : env.cfg?.answerMode === "quotes");
 
 /** The help center tabs (Home, Messages, Help) are on. */
 export const tabsOn = (env: Env): boolean => env.cfg?.features.helpCenter === true;

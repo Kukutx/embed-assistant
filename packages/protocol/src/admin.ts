@@ -202,6 +202,17 @@ export const AssistantTextVersion = z
   .partial();
 export type AssistantTextVersion = z.infer<typeof AssistantTextVersion>;
 
+/**
+ * Where an assistant's suggested questions come from besides the typed ones (1.0.43), after them and in this order:
+ * the items of a feed (a knowledge source of type `suggestions`), then the verified answers visitors use most (the
+ * first question line of each, in the team's words). Defaults: none and off.
+ */
+export const SuggestionSources = z.object({
+  feedSourceId: Id.nullable().default(null),
+  verifiedAnswers: z.boolean().default(false),
+});
+export type SuggestionSources = z.infer<typeof SuggestionSources>;
+
 export const Assistant = z.object({
   id: Id,
   name: z.string(),
@@ -247,6 +258,8 @@ export const Assistant = z.object({
    * 1.0.43 (= null).
    */
   mainLanguage: LanguageCode.nullable().default(null),
+  /** Absent before 1.0.43 (= no feed, no verified answers). */
+  suggestionSources: SuggestionSources.default({ feedSourceId: null, verifiedAnswers: false }),
   /**
    * The template it was created from (GET /v1/admin/assistant-templates), or null. The readiness check
    * reads the template's safeguards and audience tags from it. Absent before 1.0.43.
@@ -287,6 +300,8 @@ const AssistantFields = {
   /** Replaced as a whole when sent; an empty version is dropped. */
   texts: ByLanguage(AssistantTextVersion),
   mainLanguage: LanguageCode.nullable(),
+  /** Replaced as a whole when sent. */
+  suggestionSources: SuggestionSources,
 };
 
 export const AssistantInput = z.object({
@@ -313,6 +328,7 @@ export const AssistantInput = z.object({
   style: AnswerStyle.default(DEFAULT_STYLE),
   texts: AssistantFields.texts.default({}),
   mainLanguage: AssistantFields.mainLanguage.default(null),
+  suggestionSources: SuggestionSources.default({ feedSourceId: null, verifiedAnswers: false }),
   /** The template the form started from; unknown ids are refused. Not part of the version history. */
   templateId: TemplateId.nullable().optional(),
   changeNote: z.string().trim().max(300).optional(),
@@ -327,6 +343,68 @@ export const AssistantPatch = z.object(UpdateFields).partial().extend({
   /** Link it to another template, or null to unlink it (its safeguards are then no longer checked). */
   templateId: TemplateId.nullable().optional(),
 });
+
+/**
+ * Where a suggested question comes from (1.0.43): typed in the console, copied from visitors' top questions in
+ * Insights, a feed, the verified answers visitors use most.
+ */
+export const SuggestionOrigin = z.enum(["typed", "top-question", "feed", "answers"]);
+export type SuggestionOrigin = z.infer<typeof SuggestionOrigin>;
+
+/** One suggested question of an assistant and what the last check of its sources found (1.0.43). */
+export const SuggestionStatus = z.object({
+  text: z.string(),
+  origin: SuggestionOrigin,
+  /** The sources answer it now (answers that only quote them would quote something); null = not checked yet. */
+  answered: z.boolean().nullable(),
+  /** ...also with the keyword search alone, as when the embeddings provider is down; null = not checked yet. */
+  quotesReady: z.boolean().nullable(),
+  /** Shown to visitors while a language model answers, and while answers are only quotes. */
+  shown: z.object({ model: z.boolean(), quotes: z.boolean() }),
+  /** Feed and verified-answer items: the item, to hide it or show it again. */
+  itemId: z.string().optional(),
+  /** Hidden by a person: never shown, also when later reads bring it back. */
+  hidden: z.boolean().optional(),
+});
+export type SuggestionStatus = z.infer<typeof SuggestionStatus>;
+
+/** What visitors see now (1.0.43): each list of an assistant's suggested questions, by language. */
+export const AssistantSuggestions = z.object({
+  lists: z.array(
+    z.object({
+      /**
+       * The language of the list; null = the main texts of an assistant that names no language, shown in its widgets'
+       * language. When its widgets have different languages, the main texts come once per language, each named.
+       */
+      language: z.string().nullable(),
+      /** The main texts' list (`suggestions`), else the version's (`texts[language].suggestions`). */
+      main: z.boolean(),
+      items: z.array(SuggestionStatus),
+    }),
+  ),
+  /** When the sources were last checked; null = never. */
+  checkedAt: Timestamp.nullable(),
+  /** A check is waiting or running: the marks may change in a moment. */
+  checking: z.boolean(),
+});
+export type AssistantSuggestions = z.infer<typeof AssistantSuggestions>;
+
+/**
+ * Add a question to an assistant's typed suggestions from Insights' top questions (1.0.43). Personal data in it is
+ * masked. `fromVisitor`: the text is a visitor's words as Insights shows them (not rewritten): where it came from
+ * is kept and shown while it stays unchanged.
+ */
+export const AddSuggestion = z.object({
+  /** The list to add it to: a version's language, or omitted / null / the main language for the main list. */
+  language: LanguageCode.nullable().optional(),
+  text: z.string().trim().min(1).max(120),
+  fromVisitor: z.boolean().optional(),
+});
+export type AddSuggestion = z.infer<typeof AddSuggestion>;
+
+/** Hide a feed or verified-answer item from an assistant's suggested questions, or show it again (1.0.43). */
+export const SuggestionItemPatch = z.object({ hidden: z.boolean() });
+export type SuggestionItemPatch = z.infer<typeof SuggestionItemPatch>;
 
 /**
  * Try a configuration before saving it: the question is answered with the saved assistant (or a new one's
@@ -802,8 +880,10 @@ export const WidgetSecret = z.object({ widgetId: Id, identitySecret: z.string() 
  * `manual`: documents uploaded or pushed through the API.
  * `answers`: verified answers, written by the team (see VerifiedAnswer); assistants follow them over other sources.
  * `api`: a JSON REST API read on a schedule; each item becomes a document (see ApiSourceConfig).
+ * `suggestions`: a JSON list of suggested questions read on a schedule (1.0.43, see SuggestionFeedConfig); never
+ * indexed: assistants show its items through `suggestionSources.feedSourceId`, never through `sourceIds`.
  */
-export const SourceType = z.enum(["url", "sitemap", "website", "manual", "answers", "api"]);
+export const SourceType = z.enum(["url", "sitemap", "website", "manual", "answers", "api", "suggestions"]);
 export const IngestStatus = z.enum(["idle", "queued", "running", "succeeded", "failed"]);
 
 /** Dotted path into a JSON value: `title`, `author.name`, `tags.0`. Empty = the value itself. */
@@ -892,6 +972,52 @@ export const ApiSourceSettings = z.object({
 });
 export type ApiSourceSettings = z.infer<typeof ApiSourceSettings>;
 
+/** Which item fields make a suggested question. Values are dotted paths into each item; defaults follow `content_feed`. */
+export const SuggestionFeedFields = z.object({
+  /** The phrase shown. */
+  text: JsonPath.min(1).default("title"),
+  /** The item's language; missing or empty: the source's `language`. */
+  language: JsonPath.default("lang"),
+  /** Its place in the list (lower first); missing or empty: the order of the list. */
+  rank: JsonPath.default("data.rank"),
+  /** The page people chose for it, used by the check of the sources; optional. */
+  url: JsonPath.default("data.target.url"),
+  /** A stable key of the item; missing: its language and text. */
+  id: JsonPath.default("id"),
+});
+export type SuggestionFeedFields = z.infer<typeof SuggestionFeedFields>;
+
+const SuggestionFeedFieldsShape = {
+  /** Where the items are in the response (see ApiSourceConfig.itemsPath). */
+  itemsPath: JsonPath.default("items"),
+  fields: SuggestionFeedFields.default(SuggestionFeedFields.parse({})),
+  /** The language of items that name none; omitted: the installation's (DEFAULT_LANGUAGE). */
+  language: LanguageCode.optional(),
+  pagination: ApiPagination.default({ type: "nextUrl", nextPath: "next" }),
+};
+
+/**
+ * Settings of a `suggestions` source (1.0.43), generic for any JSON list; the defaults read a `content_feed` feed.
+ * At most 100 items are read (`maxPages`, capped). `headers` are write-only, as for `api` sources.
+ */
+export const SuggestionFeedConfig = z.object({
+  ...SuggestionFeedFieldsShape,
+  headers: RequestHeaders.optional(),
+});
+export type SuggestionFeedConfig = z.infer<typeof SuggestionFeedConfig>;
+
+/** A `suggestions` source's settings as the API returns them (header values left out). */
+export const SuggestionFeedSettings = z.object({
+  itemsPath: z.string(),
+  fields: SuggestionFeedFields,
+  language: LanguageCode.optional(),
+  pagination: ApiPagination,
+  headerNames: z.array(z.string()),
+  /** Saved under another SECRET_KEY, so they cannot be read: enter them again. */
+  headersUnreadable: z.boolean().optional(),
+});
+export type SuggestionFeedSettings = z.infer<typeof SuggestionFeedSettings>;
+
 /** Longest description of a knowledge source. */
 export const SOURCE_DESCRIPTION_MAX = 500;
 /**
@@ -918,6 +1044,8 @@ export const KnowledgeSource = z.object({
   syncIntervalHours: z.number().int().nullable(),
   /** `api` sources: how the API is read; null for other types. */
   config: ApiSourceSettings.nullable().optional(),
+  /** `suggestions` sources (1.0.43): how the feed is read; null for other types. `documentCount` counts its items that can show. */
+  feed: SuggestionFeedSettings.nullable().optional(),
   lastIngestedAt: Timestamp.nullable(),
   createdAt: Timestamp,
 });
@@ -934,13 +1062,15 @@ export const KnowledgeSourceInput = z
     access: z.array(AccessTag).min(1).max(20).default(["public"]),
     /** sitemap, llms.txt and website: maximum pages to fetch. api: maximum items to read. */
     maxPages: z.number().int().min(1).max(5000).default(200),
-    /** Crawled sources: re-crawl every N hours (null = only on demand). */
-    syncIntervalHours: z.number().int().min(1).max(720).nullable().default(null),
+    /** Crawled sources: re-crawl every N hours (null = only on demand). Omitted: only on demand, a suggestions feed daily. */
+    syncIntervalHours: z.number().int().min(1).max(720).nullable().optional(),
     /** api sources only (required there): how to read the API at `url`. */
     config: ApiSourceConfig.optional(),
+    /** suggestions sources only: how to read the feed at `url` (omitted: the defaults). */
+    feed: SuggestionFeedConfig.optional(),
   })
   .refine((v) => v.type === "manual" || v.type === "answers" || v.url !== null, {
-    message: "url is required for url, sitemap, website and api sources",
+    message: "url is required for url, sitemap, website, api and suggestions sources",
     path: ["url"],
   })
   .refine((v) => v.type !== "api" || v.config !== undefined, {
@@ -961,6 +1091,8 @@ export const KnowledgeSourcePatch = z
     syncIntervalHours: z.number().int().min(1).max(720).nullable(),
     /** api sources: replaces the settings. Without `headers`, the stored headers are kept; `{}` removes them. */
     config: ApiSourceConfig,
+    /** suggestions sources: replaces the settings, headers as for `config`. */
+    feed: SuggestionFeedConfig,
   })
   .partial();
 export type KnowledgeSourcePatch = z.infer<typeof KnowledgeSourcePatch>;
@@ -992,6 +1124,34 @@ export const ApiSourceTestResult = z.object({
   ),
 });
 export type ApiSourceTestResult = z.infer<typeof ApiSourceTestResult>;
+
+/** Read a feed of suggested questions with these settings without saving anything (1.0.43). Headers as for test-api. */
+export const SuggestionFeedTestInput = z.object({
+  url: HttpUrl,
+  feed: SuggestionFeedConfig,
+  sourceId: Id.optional(),
+});
+export type SuggestionFeedTestInput = z.infer<typeof SuggestionFeedTestInput>;
+
+/** Why an item of a feed is not used: no text, shorter than 3 or longer than 120 characters, personal data, a repeat. */
+export const SuggestionFeedSkip = z.enum(["no_text", "too_short", "too_long", "personal_data", "duplicate"]);
+
+export const SuggestionFeedTestResult = z.object({
+  /** Items read (100 at most). */
+  itemCount: z.number().int(),
+  /** The first ten, by rank, each with why it would be skipped (null: used); personal data in their texts is masked. */
+  items: z.array(
+    z.object({
+      text: z.string(),
+      language: z.string(),
+      rank: z.number(),
+      url: z.string().nullable(),
+      externalId: z.string(),
+      skipped: SuggestionFeedSkip.nullable(),
+    }),
+  ),
+});
+export type SuggestionFeedTestResult = z.infer<typeof SuggestionFeedTestResult>;
 
 /** Largest file uploaded to a knowledge source. */
 export const KNOWLEDGE_FILE_MAX_BYTES = 20 * 1024 * 1024;
@@ -1047,6 +1207,12 @@ export const VerifiedAnswer = z.object({
   answer: z.string(),
   /** The indexed document search reads. */
   documentId: Id.nullable(),
+  /**
+   * The first question line is still a visitor's words, as copied from Insights or a conversation (1.0.43): it is
+   * not offered as a suggested question until a person rewrites it. Cleared when the first line is edited. Absent
+   * from older servers: false.
+   */
+  questionFromVisitor: z.boolean().default(false),
   updatedBy: z.string().nullable(),
   createdAt: Timestamp,
   updatedAt: Timestamp,
@@ -1066,6 +1232,11 @@ export const VerifiedAnswerInput = z.object({
    * (e-mail addresses, tax codes, IBAN, VAT, card and phone numbers) is masked before saving.
    */
   fromVisitor: z.boolean().optional(),
+  /**
+   * Whether the first question line is a visitor's words (1.0.43; see VerifiedAnswer.questionFromVisitor). Omitted:
+   * kept while the first line is unchanged, else set by `fromVisitor`.
+   */
+  questionFromVisitor: z.boolean().optional(),
 });
 export type VerifiedAnswerInput = z.infer<typeof VerifiedAnswerInput>;
 

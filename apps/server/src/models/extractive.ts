@@ -1,7 +1,20 @@
 import { messages } from "../i18n/messages.js";
 import { answerPart } from "../knowledge/answerText.js";
 import { quotablePassages } from "../knowledge/relevance.js";
-import type { ChatChunk, ChatModel, ChatRequest } from "./types.js";
+import type { ChatChunk, ChatModel, ChatRequest, SourcePassage } from "./types.js";
+
+/** What an assistant's answers that only quote passages judge them by: its own floor, else the installation's. */
+export function quoteSettingsOf(
+  style: { quotesMinRelevance?: number | null | undefined },
+  models: { quotesMinRelevance: number; quotesMinSimilarity: number },
+): Pick<ChatRequest, "quotesFloor" | "quotesMinSimilarity"> {
+  return { quotesFloor: style.quotesMinRelevance ?? models.quotesMinRelevance, quotesMinSimilarity: models.quotesMinSimilarity };
+}
+
+/** The passages an answer that only quotes may quote for a request, in order (the checks of suggested questions make the same call). */
+export function quotedPassages(req: Pick<ChatRequest, "sources" | "question" | "quotesQuery" | "quotesFloor" | "quotesMinSimilarity">): SourcePassage[] {
+  return quotablePassages(req.sources, { query: req.quotesQuery ?? req.question, floor: req.quotesFloor ?? 0, minSimilarity: req.quotesMinSimilarity ?? 0 });
+}
 
 /**
  * Built-in, offline "model": answers by quoting the best matching passages.
@@ -19,7 +32,7 @@ export class ExtractiveChat implements ChatModel {
 
   async *stream(req: ChatRequest): AsyncIterable<ChatChunk> {
     // Passages that fit the question too weakly are not quoted: an unrelated question gets the "nothing found" text.
-    const fitting = quotablePassages(req.sources, { query: req.quotesQuery ?? req.question, floor: req.quotesFloor ?? 0, minSimilarity: req.quotesMinSimilarity ?? 0 });
+    const fitting = quotedPassages(req);
     const best = fitting[0];
     // A verified answer ranked first is the team's own answer to this question: quote only that.
     const top = best?.verified ? [best] : fitting.slice(0, 3);

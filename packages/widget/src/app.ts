@@ -392,6 +392,8 @@ class App {
         this.raw = cfg;
         this.settingsAt = Date.now();
         this.env.cfg = localized(cfg, this.lang);
+        // The config says how answers are written now, until the next answer says otherwise.
+        delete this.env.answers;
         // The widget's storage setting (session or local) applies from here: the conversation is read again.
         this.chat.reread();
         // Its texts and the session in the language for the visitor (the settings may now decide it).

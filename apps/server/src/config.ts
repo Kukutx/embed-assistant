@@ -7,6 +7,9 @@ const bool = z
   .enum(["true", "false", "1", "0", "yes", "no"])
   .transform((v) => v === "true" || v === "1" || v === "yes");
 
+/** The longest a worker waits for a background job unless JOB_MAX_RUN_MS says otherwise (6 hours). */
+export const JOB_MAX_RUN_MS_DEFAULT = 6 * 3_600_000;
+
 /** Evaluation limits, also read on their own by the evaluation runner. */
 const EvalEnv = z.object({
   EVAL_CONCURRENCY: z.coerce.number().int().min(1).max(64).default(4),
@@ -228,6 +231,13 @@ const EnvSchema = z.object({
   SERVE_CONSOLE: bool.default(true),
   /** Run the background job worker in this process. */
   RUN_WORKER: bool.default(true),
+  /**
+   * The longest a worker waits for a background job. One still running then is left behind: the worker takes its
+   * next job, and 15 minutes later the job runs again on whichever instance takes it (with one instance, that one),
+   * or fails if that was its last attempt; what the earlier attempt still does is not recorded. At most 7 days, well
+   * within what a timer can wait.
+   */
+  JOB_MAX_RUN_MS: z.coerce.number().int().min(60_000).max(7 * 24 * 3_600_000).default(JOB_MAX_RUN_MS_DEFAULT),
 });
 
 export type Config = z.infer<typeof EnvSchema>;

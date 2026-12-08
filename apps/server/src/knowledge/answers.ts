@@ -20,6 +20,7 @@ interface AnswerRow {
   document_id: string | null;
   question: string;
   answer: string;
+  question_from_visitor: boolean;
   updated_by: string | null;
   created_at: Date;
   updated_at: Date;
@@ -31,12 +32,31 @@ const toAnswer = (r: AnswerRow): VerifiedAnswer => ({
   question: r.question,
   answer: r.answer,
   documentId: r.document_id,
+  questionFromVisitor: r.question_from_visitor,
   updatedBy: r.updated_by,
   createdAt: iso(r.created_at),
   updatedAt: iso(r.updated_at),
 });
 
 const key = (question: string) => (questionLines(question)[0] ?? "").toLowerCase().replace(/\s+/g, " ");
+
+/** How a save marks the first question line as a visitor's words (1.0.43). */
+export interface VisitorMark {
+  /** Said by the caller. */
+  questionFromVisitor?: boolean | undefined;
+  /** The question was copied from what a visitor wrote. */
+  fromVisitor?: boolean | undefined;
+}
+
+/**
+ * Whether the first question line is still a visitor's words: as said, else kept while the first line is unchanged,
+ * else whether this question was copied from a visitor.
+ */
+export function visitorWords(existing: Pick<AnswerRow, "question" | "question_from_visitor"> | undefined, firstLine: string, mark: VisitorMark): boolean {
+  if (mark.questionFromVisitor !== undefined) return mark.questionFromVisitor;
+  if (existing && questionLines(existing.question)[0] === firstLine) return existing.question_from_visitor;
+  return mark.fromVisitor === true;
+}
 
 export async function listAnswers(deps: Pick<IngestDeps, "sql">, tenantId: string, sourceId: string): Promise<VerifiedAnswer[]> {
   const rows = await deps.sql<AnswerRow[]>`
@@ -53,7 +73,7 @@ export async function listAnswers(deps: Pick<IngestDeps, "sql">, tenantId: strin
 export async function saveAnswer(
   deps: IngestDeps,
   source: Pick<SourceRow, "id" | "tenant_id" | "access">,
-  input: { id?: string | undefined; question: string; answer: string },
+  input: { id?: string | undefined; question: string; answer: string } & VisitorMark,
   actor: string | null,
 ): Promise<{ answer: VerifiedAnswer; changed: boolean } | null> {
   const lines = questionLines(input.question);
@@ -68,7 +88,7 @@ export async function saveAnswer(
     const [existing] = await tx<AnswerRow[]>`
       SELECT * FROM verified_answers WHERE tenant_id = ${source.tenant_id} AND source_id = ${source.id} AND id = ${id}`;
     if (input.id && !existing) return null;
-    return writeAnswer(deps, tx, { ...source, access }, id, existing, lines, answer, actor, prepared);
+    return writeAnswer(deps, tx, { ...source, access }, id, existing, lines, answer, actor, prepared, input);
   });
   if (!saved) return null;
   // The answer is committed and searchable either way; without the index, vector search is only slower.
@@ -116,8 +136,10 @@ async function writeAnswer(
   answer: string,
   actor: string | null,
   prepared?: PreparedDocument,
+  mark: VisitorMark = {},
 ): Promise<{ row: AnswerRow; changed: boolean; vectorDim: number | null }> {
   const question = lines.join("\n");
+  const fromVisitor = visitorWords(existing, lines[0]!, mark);
   const changed = !existing || existing.question !== question || existing.answer !== answer;
   const updatedAt = changed ? new Date() : existing.updated_at;
   const doc = await upsertDocument(
@@ -134,9 +156,10 @@ async function writeAnswer(
     prepared,
   );
   const [row] = await tx<AnswerRow[]>`
-    INSERT INTO verified_answers (id, tenant_id, source_id, document_id, question, answer, updated_by, updated_at)
-    VALUES (${id}, ${source.tenant_id}, ${source.id}, ${doc.id}, ${question}, ${answer}, ${actor}, ${updatedAt})
+    INSERT INTO verified_answers (id, tenant_id, source_id, document_id, question, answer, question_from_visitor, updated_by, updated_at)
+    VALUES (${id}, ${source.tenant_id}, ${source.id}, ${doc.id}, ${question}, ${answer}, ${fromVisitor}, ${actor}, ${updatedAt})
     ON CONFLICT (id) DO UPDATE SET document_id = EXCLUDED.document_id, question = EXCLUDED.question, answer = EXCLUDED.answer,
+      question_from_visitor = EXCLUDED.question_from_visitor,
       updated_by = CASE WHEN ${changed} THEN EXCLUDED.updated_by ELSE verified_answers.updated_by END,
       updated_at = EXCLUDED.updated_at
     RETURNING *`;

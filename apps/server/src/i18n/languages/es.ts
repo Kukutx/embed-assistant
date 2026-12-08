@@ -26,6 +26,7 @@ export default {
     draftNothingNew: "El visitante no ha escrito nada desde la última respuesta del equipo.",
     draftFailed: "El modelo no ha devuelto un borrador. Inténtalo de nuevo o revisa el modelo en Modelos de IA.",
     teamName: "Equipo de atención",
+    quotesModeNotice: "El asistente responde con fragmentos de sus fuentes, sin redactar un resumen.",
   },
   newAssistant: {
     greeting: "¡Hola! ¿En qué puedo ayudarte?",

@@ -6,7 +6,7 @@ Indice: [Prima di cominciare](#prima-di-cominciare) · [Panoramica](#panoramica)
 
 ## Prima di cominciare
 
-- **Salvare significa pubblicare.** Non esistono bozze né un passaggio di pubblicazione separato: quando premi **Salva**, i visitatori ricevono subito la modifica. Prova prima le modifiche (con il riquadro **Prova** dell'assistente o con il pulsante **Prova** del widget).
+- **Salvare significa pubblicare.** Non esistono bozze né un passaggio di pubblicazione separato: quando premi **Salva**, i visitatori ricevono la modifica entro un minuto, nelle pagine che aprono da quel momento. Prova prima le modifiche (con il riquadro **Prova** dell'assistente o con il pulsante **Prova** del widget).
 - **Le operazioni distruttive chiedono conferma.** La finestra **Conferma l'operazione** spiega che cosa succederà: leggila prima di premere il pulsante rosso. In questa guida le operazioni che non si possono annullare sono indicate con **Non si può annullare**.
 - **Il ruolo decide che cosa funziona.** La maggior parte delle pagine nasconde i pulsanti che il tuo ruolo non può usare e, dove puoi solo consultare, mostra **Visualizza** al posto di **Modifica**. Se un pulsante del genere compare comunque, premendolo ottieni solo un messaggio di errore. Vedi i [ruoli](per-iniziare.md#ruoli).
 - **Ogni modifica viene registrata** nel **Registro delle attività**, con chi l'ha fatta e quando.
@@ -112,13 +112,19 @@ Sopra **Testi per i visitatori** c'è una barra con una scheda per lingua. La pr
 
 I visitatori leggono i testi della loro lingua quando ne ha di propri, altrimenti i testi principali. Sopra **Salva**, **Prima di salvare, verifica:** elenca ciò che potrebbe non comparire come ti aspetti: testi solo nella lingua principale, una lingua in cui la chat non ha un'interfaccia (i testi restano salvati ma non vengono mostrati), nessuna lingua scelta per i testi principali, testi nella stessa lingua dei testi principali (non usati), oppure un widget in un'altra lingua senza testi in quella lingua. Il salvataggio funziona comunque. La [verifica prima della pubblicazione](#verifica-prima-della-pubblicazione) di ogni widget elenca gli stessi punti, per ciò che è salvato, come consiglio.
 
+### Domande suggerite e fonti
+
+Il server verifica in background ogni domanda suggerita sulle fonti dell'assistente: dopo una modifica delle domande, delle fonti o dei loro contenuti, e una volta al giorno. Apri **Cosa vedono ora i visitatori**, sotto **Testi per i visitatori**, per vedere per ogni lingua a quali domande rispondono le fonti (**Le fonti rispondono**, oppure **Nessuna risposta nelle fonti**: riformula la domanda o aggiungi il contenuto) e quali si vedono quando nessun modello di IA risponde (**Mostrata** o **Nascosta quando nessun modello di IA risponde**). Quando risponde un modello, i visitatori le vedono tutte; quando le risposte sono solo citazioni delle fonti, solo quelle a cui le fonti rispondono, anche cercando soltanto per parole. Mostra l'assistente come è salvato: dopo una modifica, le indicazioni si aggiornano entro pochi minuti. La [verifica prima della pubblicazione](#verifica-prima-della-pubblicazione) di ogni widget dà consigli sugli stessi punti, nelle lingue che quel widget offre: una domanda scritta dal team a cui le fonti non rispondono, una lingua che resta senza domande suggerite quando le risposte sono solo citazioni, e un feed la cui lettura non riesce da un giorno o i cui elementi stanno per sparire (restano visibili 7 giorni dall'ultima lettura riuscita, quindi un feed aggiornato solo a mano va aggiornato entro quel termine).
+
+In **Domande suggerite: mostra anche** l'assistente può aggiungere, dopo le domande scritte dal team: gli elementi di un **Feed di domande suggerite** (una fonte aggiunta in Base di conoscenza, vedi [Feed di domande suggerite](#feed-di-domande-suggerite)) e **Le risposte verificate più usate dai visitatori** (citate per almeno 3 visitatori negli ultimi 30 giorni, con la domanda come l'ha scritta il team; solo risposte di fonti che chiunque può leggere). Le risposte salvate prima della versione 1.0.43 non sono segnate come parole di un visitatore, anche se copiate da un visitatore: prima di selezionare l'opzione, rileggi la prima riga della domanda delle tue risposte verificate, perché i visitatori la vedono così com'è scritta. Si vedono solo se le fonti vi rispondono, fino a 6 domande suggerite in tutto. In **Cosa vedono ora i visitatori**, **Nascondi** ne toglie una definitivamente, anche quando il feed la riporta; **Mostra di nuovo** la ripristina. Nascondere un elemento del feed lo nasconde per tutti gli assistenti che mostrano quel feed.
+
 ### Provare una modifica prima di salvarla
 
 Accanto al modulo, il riquadro **Prova** risponde con le impostazioni presenti nel modulo, salvate o no. Fai le domande dei visitatori e premi **Chiedi**; **Ricomincia** azzera la prova. Non viene salvato nulla e le azioni non vengono eseguite, ma si consumano token del modello. Sotto ogni risposta trovi le fonti ed eventuali indicazioni come **Rifiutata** o **Ha chiesto un operatore**.
 
 ### Annullare una modifica
 
-**Cronologia** elenca ogni salvataggio come una versione, con chi l'ha salvata e che cosa è cambiato. **Confronta** mostra le differenze con la versione pubblicata (i testi in altre lingue, una riga per lingua); **Ripristina** riporta in uso una versione precedente salvandola come nuova versione, pubblicata subito.
+**Cronologia** elenca ogni salvataggio come una versione, con chi l'ha salvata e che cosa è cambiato. **Confronta** mostra le differenze con la versione pubblicata (i testi in altre lingue, una riga per lingua); **Ripristina** riporta in uso una versione precedente salvandola come nuova versione, pubblicata come un salvataggio.
 
 **Che cosa dovresti vedere.** Nel riquadro **Prova** le risposte citano le pagine che ti aspetti, gli argomenti bloccati vengono rifiutati con cortesia e, per una domanda non coperta dalle fonti, l'assistente dichiara di non avere l'informazione invece di inventarla.
 
@@ -132,7 +138,7 @@ Accanto al modulo, il riquadro **Prova** risponde con le impostazioni presenti n
 **Che cosa non fare.**
 
 - **Eliminare** un assistente in uso. **Non si può annullare**: vengono eliminati i suoi widget (la chat sparisce da tutti i siti che li usano) e con essi tutte le relative conversazioni, oltre ai test di qualità e alla cronologia delle versioni. Il messaggio di conferma elenca tutto questo. Può farlo solo il **Proprietario**. Per sospendere la chat per un periodo, chiedi piuttosto al gruppo web di togliere il codice dal sito.
-- Ripristinare una versione precedente senza averla prima confrontata: viene pubblicata subito.
+- Ripristinare una versione precedente senza averla prima confrontata: viene pubblicata come un salvataggio, senza bozza.
 
 ## Widget
 
@@ -205,7 +211,7 @@ Mentre il widget è sospeso:
 Non esiste un pulsante «pubblica»: la chat funziona appena il codice è nel sito. Per questo **Incorpora** mostra anche la **Verifica prima della pubblicazione**: che cosa è pronto e che cosa manca, ciascun punto con l'indicazione di che cosa fare e un pulsante che apre la pagina in cui farlo. La verifica compare anche dopo il salvataggio di un widget o di un assistente, se resta aperto qualcosa di bloccante (una volta sola: di nuovo solo se manca qualcos'altro o se lo stesso punto è aperto per un altro motivo), al termine della **Configurazione rapida** e nella **Panoramica**.
 
 - **Da fare** (in rosso): non pubblicare la chat senza averlo completato. Per esempio: nessun sito autorizzato, nessun indirizzo dell'informativa privacy, conversazioni conservate senza limiti di tempo, passaggio a un operatore attivo senza nessuno che riceva le richieste, base di conoscenza non aggiornata.
-- **Consiglio** (in arancione): è opportuno farlo. Per esempio: nessun test di qualità, l'ultima esecuzione sotto la soglia oppure un altro modello di IA che risponde per primo da allora; un modello di IA vicino alla data di fine; non indicato come il modello contrassegna le risposte generate dall'IA; testi in altre lingue che i visitatori non leggerebbero come ti aspetti (vedi [Testi in altre lingue](#testi-in-altre-lingue)); il widget è sospeso (vedi [Sospendere la chat](#sospendere-la-chat)).
+- **Consiglio** (in arancione): è opportuno farlo. Per esempio: nessun test di qualità, l'ultima esecuzione sotto la soglia oppure un altro modello di IA che risponde per primo da allora; un modello di IA vicino alla data di fine; non indicato come il modello contrassegna le risposte generate dall'IA; testi in altre lingue che i visitatori non leggerebbero come ti aspetti (vedi [Testi in altre lingue](#testi-in-altre-lingue)); una domanda suggerita a cui la base di conoscenza non risponde, una lingua che resta senza domande suggerite quando le risposte sono solo citazioni, oppure un feed di domande suggerite la cui lettura non riesce da un giorno o i cui elementi stanno per sparire (vedi [Domande suggerite e fonti](#domande-suggerite-e-fonti)); il widget è sospeso (vedi [Sospendere la chat](#sospendere-la-chat)).
 - **Decide una persona**: il server non può saperlo, quindi non li segna mai come completati. La verifica del responsabile della protezione dei dati (DPO) sull'informativa privacy e sul trattamento dei dati degli utenti e, per i siti che possono usare anche i minorenni (servizi pubblici, scuole), la conferma che le protezioni sono attive e che le condizioni d'uso del modello di IA consentono questi utenti. Chi ha la risposta preme **Conferma…** e indica chi ha deciso e in base a quale documento; la console registra il nome e la data, e **Annulla la conferma** riapre il punto. La nota resta anche nel registro delle attività e parte con l'evento webhook `audit.recorded`, se inviate gli eventi del registro a un altro sistema.
 - **Conferma che è voluto…** compare su alcuni punti calcolati che possono essere una scelta: le risposte con sole citazioni (nessun modello di IA), un avviso scritto da te, in una qualsiasi delle lingue offerte dal widget, che dice con altre parole che le risposte vengono dall'IA (la verifica riconosce «intelligenza artificiale», «IA», «chatbot», «assistente virtuale» e gli stessi termini nelle altre lingue del widget; «automatico» da solo non indica l'IA), oppure una protezione del modello di partenza disattivata di proposito.
 - Una conferma vale per ciò che copriva: il testo dell'avviso (e quelli delle altre lingue), le protezioni e, per la verifica del DPO, le impostazioni che cambiano il trattamento dei dati personali dei visitatori: i siti autorizzati, i modelli e i servizi di IA che li ricevono, il mascheramento dei dati personali, la durata di conservazione delle conversazioni, la memoria, il passaggio a un operatore, i webhook, l'indirizzo dell'informativa privacy (anche quello proprio di una lingua) e la presa visione chiesta prima della prima domanda (attiva o no, i suoi testi, quando viene chiesta di nuovo), la cronologia delle conversazioni, i pulsanti di valutazione (il visitatore può aggiungere un commento), il riepilogo settimanale delle analisi, azioni e server MCP (anche un'azione che inizia a inoltrare l'identità dell'utente autenticato), allegati, voce e accesso riservato agli utenti autenticati. Testi, tono, fonti e aspetto non la riaprono, e nemmeno un modello o servizio di IA che non riceve più i dati: solo uno nuovo la riapre. Se uno di questi cambia, il punto si riapre e mostra chi lo aveva confermato: controllalo e conferma di nuovo. Una conferma vale per ciò che hai letto: se qualcuno salva una modifica del punto mentre lo stai confermando, non viene confermato nulla e la finestra mostra il punto com'è ora, da leggere prima di confermare.
@@ -233,6 +239,7 @@ Non esiste un pulsante «pubblica»: la chat funziona appena il codice è nel si
 | **Sitemap o llms.txt** | Tutte le pagine elencate in un file `sitemap.xml` o `llms.txt` | Come sopra |
 | **Pagina singola** | Una sola pagina | Come sopra |
 | **API (JSON)** | Un elenco pubblicato da un vostro sistema (notizie, eventi, servizi, prodotti): ogni elemento diventa un documento | Come sopra |
+| **Domande suggerite (feed)** | Un elenco di domande suggerite pubblicato da un vostro sistema, come i contenuti più ricercati di un portale. Non viene mai cercato: gli assistenti ne mostrano gli elementi come domande suggerite | Come sopra (ogni giorno, per impostazione predefinita) |
 | **Caricamento manuale o tramite API** | I file che carichi (PDF, Word `.docx`, Markdown, HTML, testo, CSV o JSON; fino a 20 MB ciascuno) e i documenti inviati dai vostri sistemi | Quando carichi |
 | **Risposte verificate** | Domande con la risposta scritta dalla redazione | Quando salvi |
 
@@ -277,6 +284,17 @@ Servono per gli elenchi che i vostri sistemi già pubblicano (notizie, eventi, s
 4. Premi **Aggiungi**.
 
 Se l'API cambia (un campo rinominato, un elenco molto più corto), la fonte protegge ciò che ha già: non elimina nulla e l'errore sotto lo **Stato** (apri **Dettagli tecnici**) indica quale campo o quale conteggio controllare. Mostra il messaggio a chi gestisce quel sistema.
+
+### Feed di domande suggerite
+
+Un elenco pubblicato dai vostri sistemi con ciò che cercano i visitatori, come i contenuti più ricercati di un portale, può diventare domande suggerite. Solo **Proprietario** e **Amministratore** possono aggiungere, modificare o provare un feed, come per le fonti API: i suoi elementi arrivano a ogni visitatore.
+
+1. **Aggiungi una fonte**, tipo **Domande suggerite (feed)**, **URL** dell'elenco.
+2. In **Impostazioni del feed** i valori predefiniti leggono un feed `content_feed`; per un altro elenco modifica **Percorso degli elementi**, **Campo del testo** (la frase che vedono i visitatori), **Campo della lingua**, **Campo della posizione** e gli eventuali **Campo della pagina (facoltativo)** e **Campo ID (facoltativo)**. **Lingua degli elementi che non la indicano**: vuoto vuol dire la lingua dell'installazione. **Intestazioni (JSON, salvate cifrate)** se l'elenco richiede una chiave di accesso.
+3. Premi **Prova**: vedi quanti elementi sono stati letti e i primi dieci per posizione, ciascuno indicato come **Usato** o **Scartato** con il motivo (nessun testo, meno di 3 o più di 120 caratteri, sembra un dato personale, già presente).
+4. Premi **Aggiungi**, poi scegli il feed in ogni assistente che deve mostrarlo (**Assistenti → Modifica → Domande suggerite: mostra anche**).
+
+Si leggono al massimo 100 elementi. Un elemento si vede solo finché le fonti dell'assistente vi rispondono. Un feed che non risponde o restituisce un elenco vuoto conserva i suoi ultimi elementi per 7 giorni; il suo **Stato** dice perché la lettura non è riuscita. Per lo stesso motivo, per un feed **Aggiornamento automatico** non offre **Ogni settimana**.
 
 ### Risposte verificate
 
@@ -347,6 +365,8 @@ A ogni aggiornamento delle fonti, i tuoi contenuti (pagine, documenti) vanno al 
 - **Dopo un cambio di modello** (un modello nuovo; un altro indirizzo o modello; un modello riattivato o con altri alias), e dopo che hai cambiato l'**Alias del modello** di un assistente, la console propone di eseguire di nuovo i test di qualità degli assistenti interessati: premi **Esegui** o **Esegui tutti** (ogni esecuzione consuma token del modello, quindi non parte nulla da sola), poi confronta con gli ultimi risultati.
 
 ### Il subentro automatico
+
+Finché nessun modello risponde (nessuno collegato, tutti in errore, oppure il limite di token del widget esaurito), la schermata iniziale della chat lo dice ai visitatori, sopra il messaggio di benvenuto: *L'assistente risponde con i passaggi delle fonti, senza scrivere un riassunto.* L'avviso sparisce quando un modello torna a rispondere (entro circa un minuto).
 
 Se il primo modello di un alias va in errore prima di iniziare a scrivere (chiave rifiutata, credito esaurito, troppe richieste, modello non trovato, nessuna risposta in tempo, errori del fornitore), risponde automaticamente il successivo, fino alla modalità **Solo citazioni**. Il visitatore non vede errori, ma la risposta può arrivare da un altro modello o essere fatta di sole citazioni. Un modello che sbaglia più volte di seguito viene saltato per una breve pausa e poi riprovato. Nella Panoramica, **Risposte di riserva** e l'avviso «Il …% delle risposte è stato dato da un sistema di riserva» segnalano che sta succedendo e perché.
 
@@ -440,10 +460,11 @@ Fai clic sul titolo. Vedi chi ha scritto ogni messaggio (**Visitatore**, **Assis
 
 - **Valori**: **Conversazioni**, **Risolte dall'assistente**, **Domande**, **Risposte basate sulle fonti**, **Passate a un operatore**, **Soddisfazione**, **Valutazioni**.
 - **Argomenti**: premi **Analizza gli ultimi … giorni** per raggruppare le domande per esigenza. In cima ci sono i gruppi che vanno peggio, con la quota di problemi e un **Articolo suggerito** da scrivere o aggiornare, con una traccia. L'analisi avviene in background e invia le domande al modello di IA.
-- **Lacune nei contenuti**: le domande che non hanno trovato contenuti, dalle più frequenti. **Scrivi la risposta** salva una risposta verificata; **Aggiungi a una serie di test** la trasforma in una domanda di prova.
+- **Lacune nei contenuti**: le domande che non hanno trovato contenuti, dalle più frequenti. **Scrivi la risposta** salva una risposta verificata; **Aggiungi a una serie di test** la trasforma in una domanda di prova. Una domanda copiata da un visitatore resta segnata come *Parole di un visitatore* finché non ne riscrivi la prima riga, e fino ad allora non viene proposta come domanda suggerita.
 - **Ricerche senza risultati**: ricerche fatte in un campo di ricerca collegato all'assistente che non hanno trovato nulla.
 - **Risposte valutate non utili**, con il commento del visitatore, e **Correggi questa risposta**.
-- **Domande più frequenti**, **Strumenti** usati, **Protezioni** (domande rifiutate e risposte sostituite).
+- **Domande più frequenti**: **Aggiungi alle domande suggerite** ne inserisce una tra le domande suggerite di un assistente, nella lingua che scegli, con i dati personali mascherati. Riformulala come la chiederebbe la redazione: finché non lo fai, resta segnata come parole di un visitatore.
+- **Strumenti** usati, **Protezioni** (domande rifiutate e risposte sostituite).
 
 Il ruolo **Visualizzatore** (solo statistiche) vede i valori, gli argomenti e gli strumenti, ma non ciò che hanno scritto i visitatori: al posto di lacune nei contenuti, ricerche senza risultati, risposte valutate e domande più frequenti vede un riquadro, **Che cosa hanno scritto i visitatori**, che ne spiega il motivo. I valori comprendono comunque tutto. Gli argomenti raggruppati in base alle parole in comune (quando nessun modello di IA ha potuto raggrupparli) prendono il nome da una domanda di un visitatore, perciò il visualizzatore li vede come **Gruppo 1**, **Gruppo 2**…, senza articolo suggerito; lo stesso vale per tutti gli argomenti delle analisi fatte prima di questa versione. Il visualizzatore legge invece le risposte verificate e le domande di prova: le domande copiate lì da un visitatore si salvano con indirizzi e-mail, codici fiscali, IBAN, partite IVA, numeri di carta e di telefono mascherati.
 

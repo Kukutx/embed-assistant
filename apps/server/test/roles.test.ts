@@ -50,6 +50,8 @@ const VIEWER_ROUTES = [
   "GET /v1/admin/assistants/{id}",
   "GET /v1/admin/assistants/{id}/search",
   "GET /v1/admin/assistants/{id}/versions",
+  // Typed suggestions only: one copied from Insights is masked when added.
+  "GET /v1/admin/assistants/{id}/suggestions",
   "GET /v1/admin/assistants/{id}/versions/{version}",
   "GET /v1/admin/capacity",
   // No visitor text: the installation language, interface languages and a new assistant's built-in texts.

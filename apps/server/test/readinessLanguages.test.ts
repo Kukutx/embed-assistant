@@ -85,6 +85,7 @@ function ready(languages: ReadinessLanguages): ReadinessContext {
     handoffWebhooks: 0,
     evalPassPercent: 80,
     languages,
+    suggestions: { lists: [], feed: null },
   };
 }
 const itemOf = (l: ReadinessLanguages, id: string): ReadinessItem | undefined => evaluate(ready(l), new Map()).find((i) => i.id === id);
@@ -198,6 +199,10 @@ describe("readiness: what a version lacks of the main texts", () => {
       en: { missing: [], onScreen: true },
     });
     expect(assistantVersions(assistant())).toEqual({});
+    // Suggested questions also come from the feed and the verified answers: a language whose list shows some has them.
+    const en = assistant({ texts: { en: { greeting: "Hi!" } } });
+    expect(assistantVersions(en, (l) => l === "en")).toEqual({ en: { missing: ["name", "disclaimer"], onScreen: true } });
+    expect(assistantVersions(en, (l) => l === "de")).toEqual({ en: { missing: ["name", "suggestions", "disclaimer"], onScreen: true } });
   });
 
   it("a version with only texts the server picks is not said to lack the texts the chat shows: the chat does not offer it", () => {

@@ -9,6 +9,7 @@ import { readSecret } from "../lib/storedSecrets.js";
 import { newId } from "../lib/ids.js";
 import { validateArguments } from "../lib/jsonSchema.js";
 import { metrics } from "../lib/metrics.js";
+import { quoteSettingsOf } from "../models/extractive.js";
 import type { ModelRegistry } from "../models/registry.js";
 import { ModelError, type ChatTurn, type SourcePassage, type ToolCall, type ToolResult } from "../models/types.js";
 import { emitWebhook } from "../webhooks/webhooks.js";
@@ -707,8 +708,7 @@ export class RunExecutor {
           messages: transcript,
           question: visitor.question,
           sources,
-          quotesFloor: styleOf(a).quotesMinRelevance ?? models.quotesMinRelevance,
-          quotesMinSimilarity: models.quotesMinSimilarity,
+          ...quoteSettingsOf(styleOf(a), models),
           quotesQuery: query,
           maxOutputTokens: ANSWER_MAX_OUTPUT_TOKENS,
           signal,
@@ -785,7 +785,10 @@ export class RunExecutor {
       // From here the conversation takes new questions (see the run_active check); this run only adds suggestions.
       answered = true;
       const answer = toMessage(finished);
-      await send("message.completed", { message: answer });
+      // How answers are written now, for the client: null when no model was asked (refused before), also while only
+      // quotes answer (e.g. the daily budget used up).
+      const answerMode = !deploymentId ? null : job.extractiveOnly || builtin ? "quotes" : "model";
+      await send("message.completed", { message: answer, answerMode });
 
       if (a.follow_ups && !refused && !handedOff && !guardrail) {
         const suggestions = await suggestFollowUps(helpers, { alias: aux, question: visitor.question, answer: text, sources, signal });
@@ -808,11 +811,11 @@ export class RunExecutor {
       if (!done) throw new RunTakenOver("finished");
       // The run is stored as completed: its final event must follow, so a failed append is tried once more.
       try {
-        await send("run.completed", { usage: total });
+        await send("run.completed", { usage: total, answerMode });
       } catch (err) {
         this.log.warn({ err, run: job.runId }, "run.completed append failed; retrying");
         try {
-          await bus.appendNext(job.runId, "run.completed", { usage: total });
+          await bus.appendNext(job.runId, "run.completed", { usage: total, answerMode });
         } catch (again) {
           // The run's streams still end it (they see the run ended without a final event).
           this.log.error({ err: again, run: job.runId }, "failed to record run.completed");

@@ -26,6 +26,7 @@ export default {
     draftNothingNew: "Le visiteur n'a rien écrit depuis la dernière réponse de l'équipe.",
     draftFailed: "Le modèle n'a pas renvoyé de brouillon. Réessayez ou vérifiez le modèle dans Modèles d'IA.",
     teamName: "Équipe d'assistance",
+    quotesModeNotice: "L'assistant répond avec des passages de ses sources, sans rédiger de résumé.",
   },
   newAssistant: {
     greeting: "Bonjour ! Comment puis-je vous aider ?",
