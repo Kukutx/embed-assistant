@@ -239,33 +239,61 @@ test("an answer stopped by a pause reads as such in Conversations, not as an err
   await expect(details.locator(".notice.error")).toHaveCount(0);
 });
 
-test("a question stopped before its answer began says so on the visitor's message in Conversations, with its details", async ({ page, request, baseURL }) => {
+test("a question stopped or failed before its answer began says so on the visitor's message in Conversations, with its details; a complete answer shows no state", async ({ page, request, baseURL }) => {
   const widgetId = await pausableWidget(request, baseURL, "Pause queued question widget");
   await signIn(page);
   const paused = "When does the registry office open on Mondays?";
   const stopped = "Can I pay the waste tax online?";
-  const runs = [await askAndWait(page, widgetId, paused, "e2e-pause-queued-visitor-0001"), await askAndWait(page, widgetId, stopped, "e2e-pause-queued-visitor-0002")];
-  // As a pause, and the visitor's Stop, leave a question still waiting for a place: no answer begun.
+  const failed = "Can I renew my identity card online?";
+  const answered = "Where is the registry office?";
+  const runs = [];
+  for (const [i, q] of [paused, stopped, failed, answered].entries()) runs.push(await askAndWait(page, widgetId, q, `e2e-pause-queued-visitor-000${i + 1}`));
+  // As a pause, the visitor's Stop and a failure leave a question still waiting for a place: no answer begun.
   await withTestDatabase(async (sql) => {
-    for (const [id, code] of [[runs[0], "widget_paused"], [runs[1], "cancelled"]]) {
+    for (const [id, status, code, message] of [
+      [runs[0], "cancelled", "widget_paused", "widget paused"],
+      [runs[1], "cancelled", "cancelled", "cancelled"],
+      [runs[2], "failed", "internal_error", "retrieval failed"],
+    ]) {
       const [{ answer }] = await sql`SELECT assistant_message_id AS answer FROM runs WHERE id = ${id}`;
-      await sql`UPDATE runs SET status = 'cancelled', error_code = ${code}, error_message = ${code}, assistant_message_id = NULL WHERE id = ${id}`;
+      await sql`UPDATE runs SET status = ${status}, error_code = ${code}, error_message = ${message}, assistant_message_id = NULL WHERE id = ${id}`;
       await sql`DELETE FROM messages WHERE id = ${answer}`;
     }
   });
   await openPage(page, "conversations");
-  await page.getByRole("button", { name: paused }).first().click();
-  const transcript = page.locator("dialog[open]").last();
+  const open = async (question) => {
+    await page.getByRole("button", { name: question }).first().click();
+    return page.locator("dialog[open]").last();
+  };
+  const details = page.getByRole("dialog", { name: "Answer details" });
+  const closeBoth = async () => {
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+  };
+  const transcript = await open(paused);
   await expect(transcript.locator(".msg")).toHaveCount(1);
   await expect(transcript.locator(".msg .who")).toContainText("Visitor");
   await expect(transcript.locator(".msg .badge.warn")).toHaveText("stopped by the pause");
   await transcript.getByRole("button", { name: "Details" }).click();
-  await expect(page.getByRole("dialog", { name: "Answer details" })).toContainText("Stopped because the widget was paused: after the pause no AI model was asked and no tool was run.");
-  await page.keyboard.press("Escape");
-  await page.keyboard.press("Escape");
-  // Stopped by the visitor while it waited: the same, as stopped.
-  await page.getByRole("button", { name: stopped }).first().click();
-  const other = page.locator("dialog[open]").last();
+  await expect(details).toContainText("Stopped because the widget was paused: after the pause no AI model was asked and no tool was run.");
+  await closeBoth();
+  // Stopped by the visitor while it waited: the same, as stopped; its details say so plainly, not as an error.
+  const other = await open(stopped);
   await expect(other.locator(".msg .badge.warn")).toHaveText("stopped");
-  await expect(other.getByRole("button", { name: "Details" })).toBeVisible();
+  await other.getByRole("button", { name: "Details" }).click();
+  await expect(details.getByRole("status").filter({ hasText: "Stopped by the visitor, or because a person on the team took over the conversation." })).toBeVisible();
+  await expect(details.getByRole("alert")).toHaveCount(0);
+  await closeBoth();
+  // Failed before its answer began: an error on the visitor's message, with the error in its details.
+  const third = await open(failed);
+  await expect(third.locator(".msg")).toHaveCount(1);
+  await expect(third.locator(".msg .badge.warn")).toHaveText("error");
+  await third.getByRole("button", { name: "Details" }).click();
+  await expect(details.getByRole("alert")).toHaveText("internal_error: retrieval failed");
+  await closeBoth();
+  // Answered: no state on either message; the answer has its details.
+  const fourth = await open(answered);
+  await expect(fourth.locator(".msg")).toHaveCount(2);
+  await expect(fourth.locator(".msg .badge.warn")).toHaveCount(0);
+  await expect(fourth.getByRole("button", { name: "Details" })).toHaveCount(1);
 });

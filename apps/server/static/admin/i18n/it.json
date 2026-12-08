@@ -1800,5 +1800,6 @@
 "since {0} by {1}.": "dal {0} da {1}.",
 "since {0}.": "dal {0}.",
 "stopped by the pause": "interrotta dalla sospensione",
-"Stopped because the widget was paused: after the pause no AI model was asked and no tool was run.": "Interrotta perché il widget è stato sospeso: dopo la sospensione non è stato interpellato alcun modello di IA né eseguito alcuno strumento."
+"Stopped because the widget was paused: after the pause no AI model was asked and no tool was run.": "Interrotta perché il widget è stato sospeso: dopo la sospensione non è stato interpellato alcun modello di IA né eseguito alcuno strumento.",
+"Stopped by the visitor, or because a person on the team took over the conversation.": "Interrotta dal visitatore, oppure perché una persona del team ha preso in carico la conversazione."
 }

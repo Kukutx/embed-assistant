@@ -226,12 +226,14 @@ function traceDialog(t) {
         stat(tx("Model"), t.deploymentId ? `${t.modelAlias} → ${t.deploymentId}` : t.modelAlias),
         stat(tx("Assistant version"), `v${t.assistantVersion}`),
       ),
-      // A pause is an administrator's act, not an error.
+      // A pause is an administrator's act, not an error; nor is a stop (the visitor's, or a person on the team taking over).
       t.error?.code === "widget_paused"
         ? notice(tx("Stopped because the widget was paused: after the pause no AI model was asked and no tool was run."))
-        : t.error
-          ? notice(`${t.error.code}: ${t.error.message ?? ""}`, true)
-          : "",
+        : t.status === "cancelled" && (!t.error || t.error.code === "cancelled")
+          ? notice(tx("Stopped by the visitor, or because a person on the team took over the conversation."))
+          : t.error
+            ? notice(`${t.error.code}: ${t.error.message ?? ""}`, true)
+            : "",
       t.guardrail ? notice(tx("Stopped by a guardrail: {0}{1}", GUARDRAIL_LABELS[t.guardrail.kind] ?? t.guardrail.kind, t.guardrail.detail ? ` (${t.guardrail.detail})` : "")) : "",
       t.handoff ? notice(tx("Handed off to a person.")) : "",
       section(
