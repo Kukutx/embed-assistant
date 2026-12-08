@@ -29,10 +29,14 @@ const checkUnderWay = (sql: Tx) => sql`EXISTS (
 const suggests = (sql: Tx) => sql`(jsonb_array_length(a.suggestions) > 0 OR jsonb_path_exists(a.texts, '$.*.suggestions[0]')
   OR coalesce(a.suggestion_sources->>'feedSourceId', '') <> '' OR a.suggestion_sources->'verifiedAnswers' = 'true'::jsonb)`;
 
-/** A source's documents changed: the assistants that search it and suggest something check again. */
+/**
+ * A source's documents or settings changed: the assistants that search it, or show it as their feed (its access decides
+ * whether its items show), and suggest something check again.
+ */
 export async function sourceChanged(sql: Tx, tenantId: string, sourceId: string): Promise<void> {
   const rows = await sql<{ id: string }[]>`
-    SELECT a.id FROM assistants a WHERE a.tenant_id = ${tenantId} AND ${sourceId} = ANY(a.source_ids) AND ${suggests(sql)} ORDER BY a.id`;
+    SELECT a.id FROM assistants a WHERE a.tenant_id = ${tenantId} AND (${sourceId} = ANY(a.source_ids) OR a.suggestion_sources->>'feedSourceId' = ${sourceId})
+      AND ${suggests(sql)} ORDER BY a.id`;
   for (const r of rows) await requestSuggestionCheck(sql, tenantId, r.id);
 }
 

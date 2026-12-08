@@ -276,7 +276,7 @@ A list your systems publish of what visitors look for, such as the most searched
 3. Press **Test**: you see how many items were read and the first ten by rank, each marked **Used** or **Skipped** with the reason (no text, shorter than 3 or longer than 120 characters, looks like personal data, listed already).
 4. **Add**, then choose the feed in each assistant that should show it (**Assistants → Edit → Suggested questions: also show**).
 
-At most 100 items are read. An item shows only while the assistant's sources answer it. A feed that fails or returns an empty list keeps its last items for 7 days; its **Status** says why it failed. For the same reason **Keep in sync** offers no **Weekly** for a feed.
+At most 100 items are read. An item shows only while the assistant's sources answer it, and only while the feed's **Access tags** include `public`: suggested questions show to everyone who opens the widget. A feed that fails or returns an empty list keeps its last items for 7 days; its **Status** says why it failed. For the same reason **Keep in sync** offers no **Weekly** for a feed.
 
 ### Verified answers
 

@@ -276,7 +276,7 @@ Un elenco pubblicato dai vostri sistemi con ciò che cercano i visitatori, come 
 3. Premi **Prova**: vedi quanti elementi sono stati letti e i primi dieci per posizione, ciascuno indicato come **Usato** o **Scartato** con il motivo (nessun testo, meno di 3 o più di 120 caratteri, sembra un dato personale, già presente).
 4. Premi **Aggiungi**, poi scegli il feed in ogni assistente che deve mostrarlo (**Assistenti → Modifica → Domande suggerite: mostra anche**).
 
-Si leggono al massimo 100 elementi. Un elemento si vede solo finché le fonti dell'assistente vi rispondono. Un feed che non risponde o restituisce un elenco vuoto conserva i suoi ultimi elementi per 7 giorni; il suo **Stato** dice perché la lettura non è riuscita. Per lo stesso motivo, per un feed **Aggiornamento automatico** non offre **Ogni settimana**.
+Si leggono al massimo 100 elementi. Un elemento si vede solo finché le fonti dell'assistente vi rispondono, e solo finché i **Tag di accesso** del feed comprendono `public`: le domande suggerite si vedono da chiunque apra il widget. Un feed che non risponde o restituisce un elenco vuoto conserva i suoi ultimi elementi per 7 giorni; il suo **Stato** dice perché la lettura non è riuscita. Per lo stesso motivo, per un feed **Aggiornamento automatico** non offre **Ogni settimana**.
 
 ### Risposte verificate
 
