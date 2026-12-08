@@ -41,7 +41,7 @@ Everything is data in [`rules.json`](rules.json); `rename.mjs` only applies it.
 | docs-db-user-example, docs-backup-file-example | 3 | 1 | Example user and dump names in operations.md |
 | test-install-path | 2 | 1 | Example path in cli.test.ts |
 | project-name | 24 | 18 | README titles, docs prose (mcp, operations, privacy), package descriptions, root package name, comments, the `seed` and start-up log lines, `scripts/smoke.mjs` messages |
-| release-old-image-too, container-image | off | | The image switch, kept for *Follow-ups* 2 |
+| container-image | off | | The image switch, kept for *Follow-ups* 2 |
 
 Total: 110 edits in 44 files, no move. Main f998990 had gained #71, #72 and #73 since the tool was written on 8984f53: their new old names are kept (keep entries installed-paths and crawler-name). A dry run of these rules on main's files (f998990's files checked out in the rename worktree, then put back) planned exactly the branch's changes from main at 96c1ffb, line for line in all 44 files (2026-12-07). Two later changes are by hand, and the script does not make them: the `bearerTokenSecret` example comment in the chart's `values.yaml` (95187bf) and the CI check that a release installed as `ea` keeps its names (`.github/workflows/ci.yml`, job `helm`; keep entry helm-release-check holds the rules off it). On a newer main, apply both again after the run. Run again on main after #74 (visitor languages) and #75 (suggested questions), 2026-12-08: the same 109 edits in 44 files; the old names those two added (part names, storage keys, workspace imports, the widget's types) are kept by the existing entries, with the counts below. And after the database and Caddy image pins (#76), 2026-12-08: 110 edits in 44 files, one more than before (the address in operations.md that fetches `upgrade.sh` for installs before 1.0.32); the old names the pins added (the default database in the image docs and CI, an installed path) are kept by the existing entries.
 
@@ -105,7 +105,13 @@ They would show the new project name to customers before the commercial name is 
 
 1. Done 2026-12-07: the GitHub repository is `Kukutx/m-ai-a`. Its old addresses redirect only while no repository named `Kukutx/embed-assistant` exists again: never create one.
 2. **Rename the image**, in this order (until the last step everything installs and deploys `ghcr.io/kukutx/embed-assistant`):
-   1. Switch on rule `release-old-image-too` (remove its `"enabled": false`), run the script, update the release literal of the server guard: every release publishes both names.
+   1. By hand (keep entry container-image-name protects the line from every rule): in `.github/workflows/release.yml`, step `meta`, replace `images: ghcr.io/kukutx/embed-assistant` with the list below, and update the release literal of the server guard. Every release then publishes both names; keep entry release-old-image protects the old one's line from the last step.
+      ```yaml
+                # Also published under the old name "embed-assistant": servers installed before the rename pull that one.
+                images: |
+                  ghcr.io/kukutx/m-ai-a
+                  ghcr.io/kukutx/embed-assistant
+      ```
    2. Copy every existing tag of the old name to the new one, with its platforms, e.g. `docker buildx imagetools create -t ghcr.io/kukutx/m-ai-a:<tag> ghcr.io/kukutx/embed-assistant:<tag>` for 1.0.14 to 1.0.34, 1.0.40 and `latest`.
    3. Make the package `ghcr.io/kukutx/m-ai-a` public (a package that Actions creates can start private) and check `docker pull ghcr.io/kukutx/m-ai-a:<version>` signed out.
    4. Make `deploy/single-server/upgrade.sh`'s rollback tag the image that ran before under the reference that `docker compose config --images server` resolves after `.env` is restored, not under the name the container ran with: once a compose file names the new image, `docker compose up --pull never` would find nothing under it.

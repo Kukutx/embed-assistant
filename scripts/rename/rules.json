@@ -232,7 +232,7 @@
       "pattern": "ghcr\\.io/kukutx/embed-assistant(?![\\w-])",
       "examples": ["ghcr.io/kukutx/embed-assistant", "ghcr.io/kukutx/embed-assistant:${EMBED_ASSISTANT_VERSION:-latest}"],
       "ref": "decision: compatibility (review of 2026-12-07)",
-      "why": "The image that installs and deploys pull: both compose files, the Helm values, the release workflow, the docs. Only this name has tags (1.0.14 to 1.0.34, 1.0.40 and latest on 2026-12-07); ghcr.io/kukutx/m-ai-a does not exist. Installed servers pin a version in .env, running install.sh again replaces their compose file, and upgrade.sh's rollback tags the image that ran before under the name it ran with. The name changes only after the steps in INVENTORY.md (Follow-ups): then drop this entry and switch on rules release-old-image-too and container-image."
+      "why": "The image that installs and deploys pull: both compose files, the Helm values, the release workflow, the docs. Only this name has tags (1.0.14 to 1.0.34, 1.0.40 and latest on 2026-12-07); ghcr.io/kukutx/m-ai-a does not exist. Installed servers pin a version in .env, running install.sh again replaces their compose file, and upgrade.sh's rollback tags the image that ran before under the name it ran with. The name changes only after the steps in INVENTORY.md (Follow-ups): then drop this entry and switch on rule container-image."
     },
     {
       "id": "helm-chart-name",
@@ -270,7 +270,7 @@
       "files": [".github/workflows/release.yml"],
       "examples": ["            ghcr.io/kukutx/embed-assistant"],
       "ref": "decision: Docker image: new name, with a note",
-      "why": "The release also publishes the old image name: servers installed before the rename pull it (rule release-old-image-too)."
+      "why": "The release also publishes the old image name: servers installed before the rename pull it (INVENTORY.md, Follow-ups 2.1)."
     },
     {
       "id": "exact-old-name",
@@ -290,15 +290,6 @@
       "unless": "**The project is now m-ai-a",
       "replace": "$1- **The project is now m-ai-a; sites, integrations and installed servers change nothing.** The repository is `github.com/Kukutx/m-ai-a` (the old address redirects). The Docker image stays `ghcr.io/kukutx/embed-assistant` and the Helm chart keeps its name and folder (`deploy/helm/embed-assistant`), so servers and Helm releases upgrade as before, with the same `.env`, compose file and values. Names that sites and other systems use stay too: the `EmbedAssistant` page API, `data-*` attributes, `--ea-*` properties, `ea-*` class names, browser storage keys, `/widget/loader.js`, session tokens, `EA-Signature` and `EA-User-*` headers, webhooks, the MCP name, key prefixes, metrics, user agents, environment variables, the default database name, the install folder `/opt/embed-assistant` and its deploy-gate actions. Output for operators says m-ai-a: the start-up log line (`m-ai-a listening on …`), `seed` and the deployment check. Going back to 1.0.42 needs nothing.\n",
       "why": "Every change gets a line in the CHANGELOG (AGENTS.md)."
-    },
-    {
-      "id": "release-old-image-too",
-      "enabled": false,
-      "files": [".github/workflows/release.yml"],
-      "pattern": "^( +)images: ghcr\\.io/kukutx/embed-assistant$",
-      "flags": "m",
-      "replace": "$1# Also published under the old name \"embed-assistant\": servers installed before the rename pull that one.\n$1images: |\n$1  ghcr.io/kukutx/m-ai-a\n$1  ghcr.io/kukutx/embed-assistant",
-      "why": "Off: the first step of switching the image (INVENTORY.md, Follow-ups) publishes every release under both names. Installed servers' compose files name the old image, and upgrade.sh does not replace that file."
     },
     {
       "id": "github-urls",

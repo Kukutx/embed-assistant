@@ -45,7 +45,8 @@ function globRe(glob) {
     else if (c === "?") re += "[^/]";
     else if (c === "{") {
       const end = glob.indexOf("}", i);
-      re += `(?:${glob.slice(i + 1, end).split(",").map((s) => s.replace(/[.+^$()|[\]\\]/g, "\\$&")).join("|")})`;
+      if (end < 0) fail(`file glob ${JSON.stringify(glob)}: "{" without "}"`);
+      re +=`(?:${glob.slice(i + 1, end).split(",").map((s) => s.replace(/[.+^$()|[\]\\]/g, "\\$&")).join("|")})`;
       i = end;
     } else re += c.replace(/[.+^$()|[\]\\]/g, "\\$&");
   }
@@ -184,6 +185,11 @@ for (const from of files) {
   for (const r of rules) {
     if (!r.applies(path)) continue;
     if (r.unless && text.includes(r.unless)) continue;
+    // A file that already holds the placeholder characters could not be unmasked safely.
+    if (/[-]/.test(text)) {
+      problems.push(`${path}: holds U+E010 to U+E019, the characters the masking uses: change this file by hand`);
+      break;
+    }
     const { masked, unmask } = mask(text, path);
     const count = [...masked.matchAll(r.re)].length;
     // Matches a keep entry held back, so a keep pattern that is too wide shows up in the plan.
