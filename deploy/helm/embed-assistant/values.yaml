@@ -123,7 +123,7 @@ serviceMonitor:
   interval: 30s
   labels: {}
   bearerTokenSecret: {}
-  #  name: embed-assistant
+  #  name: embed-assistant-env   # the Secret with METRICS_TOKEN: existingSecret, or the release's full name with `secrets`
   #  key: METRICS_TOKEN
 
 networkPolicy:
