@@ -455,6 +455,45 @@ describe.skipIf(!DB)("checks of suggested questions while other work goes on (po
     await drain();
   });
 
+  it("makes saves of one assistant take turns, none lost: a PATCH held, then another PATCH, a question added from Insights and a source added", async () => {
+    const [src1, src2] = [(await admin("POST", "/sources", { name: "Turni 1", type: "manual" }, 201)).id, (await admin("POST", "/sources", { name: "Turni 2", type: "manual" }, 201)).id];
+    const a = await admin("POST", "/assistants", { name: "Turni", mainLanguage: "it", suggestions: ["Orari"] }, 201);
+    const v0 = (await admin("GET", `/assistants/${a.id}`)).version;
+    // A reader holds the row FOR SHARE, so each save stops at its read; one that read under FOR SHARE too would
+    // stop at its write instead, beside another such save, and the two would deadlock.
+    const reader = createSql(DB!, 2);
+    let release: () => void = () => {};
+    try {
+      let holding: () => void = () => {};
+      const held = new Promise<void>((r) => (holding = r));
+      const reading = reader.begin(async (tx) => {
+        await tx`SELECT 1 FROM assistants WHERE id = ${a.id} FOR SHARE`;
+        holding();
+        await new Promise<void>((r) => (release = r));
+      });
+      await held;
+      const waiting = async () => (await reader`SELECT 1 FROM pg_locks WHERE NOT granted AND locktype IN ('tuple', 'transactionid')`).length;
+      const first = admin("PATCH", `/assistants/${a.id}`, { greeting: "Salve", suggestions: ["Orari", "Dove si ritira la carta d'identità?"], sourceIds: [src1] }, 200);
+      await expect.poll(waiting).toBe(1);
+      const others = [
+        admin("PATCH", `/assistants/${a.id}`, { name: "Turni rinominato" }, 200),
+        admin("POST", `/assistants/${a.id}/suggestions`, { text: "Dove si paga la TARI?" }, 200),
+        admin("POST", `/assistants/${a.id}/sources`, { sourceId: src2 }, 200),
+      ];
+      await expect.poll(waiting, { timeout: 5000 }).toBe(4);
+      release();
+      await reading;
+      await Promise.all([first, ...others]);
+    } finally {
+      release();
+      await reader.end({ timeout: 5 });
+    }
+    const saved = await admin("GET", `/assistants/${a.id}`);
+    expect(saved).toMatchObject({ greeting: "Salve", name: "Turni rinominato", sourceIds: [src1, src2], version: v0 + 4 });
+    expect(saved.suggestions).toEqual(["Orari", "Dove si ritira la carta d'identità?", "Dove si paga la TARI?"]);
+    await drain();
+  });
+
   it("makes an earlier check that reaches its write while a later one writes wait for it, then write nothing", async () => {
     const src = (await admin("POST", "/sources", { name: "Biblioteca", type: "manual" }, 201)).id;
     await admin("PUT", `/sources/${src}/documents`, { title: "Orari della biblioteca", content: "La biblioteca apre dal lunedi al venerdi dalle 9 alle 18." });
