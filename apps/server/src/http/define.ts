@@ -22,9 +22,9 @@ export interface RouteSpec<B extends z.ZodType | undefined, Q extends z.ZodType 
   auth: Auth;
   body?: B;
   /**
-   * The body may be left out, for a route that took no body before and keeps its callers: anything but a JSON
-   * object is read as `{}` (no body, a blank one, `null`, `[]` as PHP's json_encode([]) sends, a form or text).
-   * A body sent as JSON that does not parse is still a 400.
+   * The body may be left out, for a route that took no body before and keeps its callers: only a body sent as
+   * JSON is read, and anything but a JSON object is `{}` (no body, a blank one, `null`, `[]` as PHP's
+   * json_encode([]) sends, a form or text whatever it holds). A body sent as JSON that does not parse is a 400.
    */
   bodyOptional?: boolean;
   /** Media types of a non-JSON request body (read by the handler itself), for the OpenAPI document. */
@@ -87,17 +87,16 @@ export function route<B extends z.ZodType | undefined = undefined, Q extends z.Z
   });
 }
 
-/** The body of a `bodyOptional` route: a JSON object, or `{}` for anything else; throws for a body sent as JSON that does not parse. */
+/**
+ * The body of a `bodyOptional` route: read only when it is sent as JSON (`application/json` or a `+json` type),
+ * and then a JSON object or `{}`; anything else is `{}`, whatever it holds (a form, text). Throws for a body sent
+ * as JSON that does not parse.
+ */
 async function optionalBody(c: Context<AppEnv>): Promise<unknown> {
+  if (!/^application\/(?:[\w.-]+\+)?json\s*(?:;|$)/i.test(c.req.header("content-type") ?? "")) return {};
   const text = await c.req.text();
   if (!text.trim()) return {};
-  let value: unknown;
-  try {
-    value = JSON.parse(text);
-  } catch (err) {
-    if (/^application\/(?:[\w.-]+\+)?json\b/i.test(c.req.header("content-type") ?? "")) throw err;
-    return {};
-  }
+  const value: unknown = JSON.parse(text);
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
 }
 

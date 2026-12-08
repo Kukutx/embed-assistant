@@ -631,12 +631,23 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     await runJobs();
   });
 
-  it("takes the sync requests it took before 1.0.44: no body, a blank one, null, [], a form or text", async () => {
-    const id = await create("Bodies", items(1, 2));
+  it("takes the sync requests it took before 1.0.44, and reads a body only when it is sent as JSON", async () => {
+    const id = await create("Bodies", items(...range(6)));
+    // A list to accept: a body read by mistake would accept it.
+    list = items(1, 2);
+    await sync(id);
+    const acceptance = JSON.stringify(await accepting(id));
     const post = async (body?: string, type?: string) =>
       (await app.request(`/v1/admin/sources/${id}/sync`, { method: "POST", headers: { authorization: `Bearer ${adminKey}`, ...(type ? { "content-type": type } : {}) }, body })).status;
+    /** The payload of the sync the request queued; then back to before it. */
+    const queued = async () => {
+      const jobs = (await jobsOf(id)).filter((j) => j.status === "queued").map((j) => j.payload);
+      await sql`DELETE FROM jobs WHERE type = 'ingest_source' AND status = 'queued'`;
+      await sql`UPDATE knowledge_sources SET status = 'succeeded' WHERE id = ${id}`;
+      return jobs;
+    };
     const json = "application/json";
-    const bodies: [string | undefined, string | undefined][] = [
+    const ordinary: [string | undefined, string | undefined][] = [
       [undefined, undefined],
       ["", json],
       [" \n", json],
@@ -649,16 +660,29 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
       ["a=b", "application/x-www-form-urlencoded"],
       ["{not json", "text/plain"],
       ["{}", undefined],
+      // Not sent as JSON: not read, whatever it holds (curl -d sends a form; text/json is not JSON's type).
+      [acceptance, "application/x-www-form-urlencoded"],
+      [acceptance, "text/plain"],
+      [acceptance, "text/json"],
+      [acceptance, "application/jsonx"],
+      ["{not json", "text/json"],
+      [JSON.stringify({ note: "a\u0000b" }), "text/plain"],
     ];
-    for (const [body, type] of bodies) {
+    for (const [body, type] of ordinary) {
       expect(await post(body, type), `${type}: ${body}`).toBe(202);
-      expect(await jobsOf(id)).toMatchObject([{}, { status: "queued", payload: { sourceId: id } }]);
-      await sql`DELETE FROM jobs WHERE type = 'ingest_source' AND status = 'queued'`;
-      await sql`UPDATE knowledge_sources SET status = 'succeeded' WHERE id = ${id}`;
+      expect(await queued(), `${type}: ${body}`).toEqual([{ sourceId: id }]);
     }
-    // A body sent as JSON is still read as JSON.
-    expect(await post("{not json", json)).toBe(400);
-    expect(await post('{"acceptShorterList":{"id":"0"}}', `${json}; charset=utf-8`)).toBe(409);
+    // A body sent as JSON, by any JSON type, is read: it must parse, and it may accept the list.
+    for (const type of [json, `${json}; charset=utf-8`, "application/vnd.api+json", "application/problem+json"]) {
+      expect(await post("{not json", type), type).toBe(400);
+      expect(await post('{"acceptShorterList":{"id":"0"}}', type), type).toBe(409);
+    }
+    expect(await post(acceptance, "application/vnd.api+json")).toBe(202);
+    expect(await queued()).toMatchObject([{ sourceId: id, acceptShorterList: { items: 2, toRemove: 4 } }]);
+    // What else a body sent as JSON is refused for: an acceptance that is not one, text no database can store.
+    for (const body of ['{"acceptShorterList":null}', '{"acceptShorterList":{}}', JSON.stringify({ note: "a\u0000b" })]) {
+      expect(await post(body, json), body).toBe(400);
+    }
 
     // Queueing a sync clears the error of the last one.
     failPage = 1;
