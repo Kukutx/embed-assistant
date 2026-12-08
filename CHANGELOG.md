@@ -2,6 +2,12 @@
 
 All notable changes are documented here. The project follows [Semantic Versioning](https://semver.org/); the `/v1` HTTP protocol is backward compatible across 1.x.
 
+## 1.0.44 (Unreleased)
+
+### Fixes
+
+- **Console: the skip link counts as one.** «Skip to main content» pointed nowhere (`#`), so accessibility checkers listed it as content outside every landmark (axe `region`). It now names the page's main area, which it jumps to as before.
+
 ## 1.0.43
 
 ### Before you upgrade

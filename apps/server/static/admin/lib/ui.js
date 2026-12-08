@@ -111,18 +111,21 @@ export function announce(text) {
   setTimeout(() => (live.textContent = text), 100);
 }
 
-/** A link, shown only when it has the keyboard focus, that jumps over the menu to the page. */
-export function skipLink(target) {
+/**
+ * A link, shown only when it has the keyboard focus, that jumps over the menu to the element with this id. Its address
+ * names that element, so assistive technology treats it as a skip link (axe `region`); the hash router never sees it.
+ */
+export function skipLink(id) {
   const shown = "position:fixed;top:8px;left:8px;z-index:1000;padding:8px 14px;background:var(--panel);color:var(--fg);border:2px solid var(--accent-ink);border-radius:8px";
   return h("a", {
-    href: "#",
+    href: `#${id}`,
     style: HIDDEN_STYLE,
     text: tx("Skip to main content"),
     onfocus: (e) => (e.target.style.cssText = shown),
     onblur: (e) => (e.target.style.cssText = HIDDEN_STYLE),
     onclick: (e) => {
       e.preventDefault();
-      target()?.focus();
+      document.getElementById(id)?.focus();
     },
   });
 }

@@ -132,7 +132,7 @@ function render(error) {
     document.querySelector(".nav [aria-current=page]")?.focus();
   };
   app.replaceChildren(
-    skipLink(() => document.querySelector("main")),
+    skipLink("main"),
     h(
       "div",
       { class: "layout" },
@@ -168,7 +168,7 @@ function render(error) {
         "div",
         { style: "min-width:0" },
         h("div", { class: "mobilebar" }, h("button", { class: "btn ghost", type: "button", "aria-label": tx("Menu"), "aria-expanded": "false", onclick: openNav }, icon("menu")), brand()),
-        h("main", { tabindex: "-1" }),
+        h("main", { id: "main", tabindex: "-1" }),
       ),
     ),
   );
