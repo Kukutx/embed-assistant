@@ -150,7 +150,7 @@ function pauseDialog(w) {
     const id = `pause-msg-${w.id}`;
     const cancel = h("button", { class: "btn", type: "button", text: tx("Cancel"), onclick: () => dlg.close() });
     const act = h("button", {
-      class: "btn danger-solid",
+      class: w.paused ? "btn primary" : "btn danger-solid",
       type: "button",
       text: w.paused ? tx("Save") : tx("Pause"),
       onclick: () => {
