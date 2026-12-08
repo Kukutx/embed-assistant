@@ -533,8 +533,7 @@ export async function runEvalJob(deps: EvalDeps, job: JobRow): Promise<void> {
     const beat = async () => {
       if (Date.now() - lastBeat < 10_000) return;
       lastBeat = Date.now();
-      // Keep the job's lock fresh, and notice a cancel.
-      await sql`UPDATE jobs SET locked_at = now() WHERE id = ${job.id}`;
+      // Notice a cancel. The job's lock is the worker's to renew (with the attempt that holds it).
       const [s] = await sql<{ status: string }[]>`SELECT status FROM eval_runs WHERE id = ${runId}`;
       if (s?.status === "cancelled") stopped = true;
     };

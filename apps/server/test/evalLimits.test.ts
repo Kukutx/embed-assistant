@@ -1,5 +1,5 @@
 /** Evaluation limits: cases answered at once, and a case that runs out of time. */
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { generateAdminKey } from "../src/auth/adminKey.js";
 import { loadConfig } from "../src/config.js";
 import { createSql, type Sql } from "../src/db/pool.js";
@@ -8,7 +8,7 @@ import { createTenant, insertAdminKey } from "../src/db/store.js";
 import { runEvalJob } from "../src/evals/evals.js";
 import { createApp } from "../src/http/app.js";
 import type { Services } from "../src/http/env.js";
-import { JobWorker } from "../src/knowledge/jobs.js";
+import { JobWorker, type JobRow } from "../src/knowledge/jobs.js";
 import { createLogger } from "../src/lib/log.js";
 import { ModelRegistry } from "../src/models/registry.js";
 import type { ChatChunk, ChatModel, ChatRequest } from "../src/models/types.js";
@@ -23,10 +23,13 @@ class SlowModel implements ChatModel {
   readonly model = "slow";
   active = 0;
   peak = 0;
+  /** Called as each question is asked. */
+  onQuestion: ((question: string) => Promise<void>) | null = null;
   available() {
     return true;
   }
   async *stream(req: ChatRequest): AsyncIterable<ChatChunk> {
+    await this.onQuestion?.(req.question);
     this.active++;
     this.peak = Math.max(this.peak, this.active);
     try {
@@ -98,5 +101,32 @@ describe.skipIf(!DB)("evaluation limits (postgres)", () => {
     const slow = done.results.find((r: { question: string }) => r.question.startsWith("slow"));
     expect(slow).toMatchObject({ passed: false, score: 0 });
     expect(slow.error).toMatch(/^timed out after 1 s \(EVAL_CASE_TIMEOUT_MS\)/);
+  });
+
+  it("leaves the job's lock to the worker and still stops when cancelled: an attempt taken over never renews the newer attempt's lock", async () => {
+    const assistant = await admin("POST", "/assistants", { name: "Ripresa", followUps: false, queryRewrite: false, guardrails: { moderation: false, promptInjection: false } }, 201);
+    const suite = await admin("POST", "/evals", { name: "Ripresa", assistantId: assistant.id }, 201);
+    await admin("POST", `/evals/${suite.id}/cases`, { cases: [{ question: "Primo: orari?" }, { question: "Secondo: orari?" }, { question: "Terzo: orari?" }] }, 201);
+    const run = await admin("POST", `/evals/${suite.id}/runs`, {}, 202);
+    // This attempt claimed the job; a newer one took it over, and its lock is old.
+    const [job] = await sql<JobRow[]>`
+      UPDATE jobs SET status = 'running', attempts = 1, locked_at = now() WHERE type = 'run_eval' AND payload->>'runId' = ${run.id}
+      RETURNING id, tenant_id, type, payload, attempts`;
+    await sql`UPDATE jobs SET attempts = 2, locked_at = now() - interval '16 minutes' WHERE id = ${job!.id}`;
+    // The second case is cancelled and takes longer than a beat (10 s, on the clock the run reads).
+    vi.useFakeTimers({ toFake: ["Date"] });
+    model.onQuestion = async (q) => {
+      if (!q.startsWith("Secondo")) return;
+      await sql`UPDATE eval_runs SET status = 'cancelled' WHERE id = ${run.id}`;
+      vi.setSystemTime(Date.now() + 11_000);
+    };
+    try {
+      await runEvalJob({ sql, models: s.models, log: s.log, limits: { concurrency: 1, caseTimeoutMs: 5000 } }, job!);
+    } finally {
+      model.onQuestion = null;
+      vi.useRealTimers();
+    }
+    expect((await sql`SELECT 1 FROM jobs WHERE id = ${job!.id} AND locked_at < now() - interval '15 minutes'`).length).toBe(1);
+    expect((await sql<{ question: string }[]>`SELECT question FROM eval_results WHERE run_id = ${run.id} ORDER BY created_at`).map((r) => r.question)).toEqual(["Primo: orari?", "Secondo: orari?"]);
   });
 });
