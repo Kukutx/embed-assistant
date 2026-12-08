@@ -31,30 +31,26 @@ import {
   getAssistant,
   getMessage,
   getOwnedConversation,
-  insertMessage,
   listMessages,
   listOwnedConversations,
   setFeedback,
   deleteOwnedConversation,
   toConversation,
   toMessage,
-  touchConversation,
   type ConversationRow,
   type MessageRow,
   type Owner,
   type RunRow,
 } from "../../db/store.js";
 import { ApiError, badRequest, conflictBecause, notFound } from "../../lib/errors.js";
-import { newId } from "../../lib/ids.js";
 import { metrics } from "../../lib/metrics.js";
 import { pageUrlOnly, redactPii } from "../../lib/pii.js";
 import { ackGiven, ackNotice, privacyAckOf, privacyAckRequired } from "../../lib/privacyAck.js";
-import { budgetUsedUp as usedUp } from "../../lib/rateLimit.js";
-import { lostRunMessage, type RefusedRun } from "../../runs/executor.js";
+import { lostRunMessage } from "../../runs/executor.js";
+import { imagesOn as imagesOnFor, postVisitorMessage, startAnswer } from "../../runs/ask.js";
 import { RunEventInbox } from "../../runs/events.js";
 import { requestHandoff } from "../../runs/handoff.js";
 import {
-  claimAttachments,
   cleanName,
   readFileText,
   createAttachment,
@@ -102,17 +98,6 @@ export function cleanContext(ctx: PageContext | undefined): PageContext | undefi
   const { url, ...rest } = ctx;
   const clean = pageUrlOnly(url);
   return clean ? { ...rest, url: clean } : rest;
-}
-
-/**
- * Why a new run was refused: 503 while the server restarts, else 429 `busy` (the server is at
- * capacity, not the visitor's fault: they may have sent a single message).
- */
-function refusedRun(reason: RefusedRun): ApiError {
-  metrics.rejected.inc({ reason: `run_${reason}` });
-  if (reason === "draining") return new ApiError(ErrorCode.ModelUnavailable, "the server is restarting; try again in a moment", undefined, 2);
-  if (reason === "ip") return new ApiError(ErrorCode.Busy, "too many answers in progress from this network; try again shortly", undefined, 10);
-  return new ApiError(ErrorCode.Busy, "the assistant is busy; try again shortly", undefined, 10);
 }
 
 const toRun = (r: Pick<RunRow, "id" | "conversation_id" | "status" | "created_at">): Run => ({
@@ -351,8 +336,7 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
   );
 
   /** Images are accepted when the widget allows attachments and the assistant's model can see them. */
-  const imagesOn = (widget: { tenant_id: string; features: { attachments?: boolean } }, modelAlias: string) =>
-    widget.features.attachments === true && s.models.forTenant(widget.tenant_id).supportsVision(modelAlias);
+  const imagesOn = (widget: { tenant_id: string; features: { attachments?: boolean } }, modelAlias: string) => imagesOnFor(s, widget, modelAlias);
   /** Files are read as text, so any language model can use them (not the built-in extractive mode). */
   const filesOn = (widget: { tenant_id: string; features: { attachments?: boolean } }, modelAlias: string) =>
     widget.features.attachments === true && s.models.forTenant(widget.tenant_id).hasLanguageModel(modelAlias);
@@ -476,92 +460,21 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
       if (conv.mode === "human") {
         throw conflictBecause("a person is handling this conversation; send messages with POST /v1/conversations/{id}/messages", "human_mode", { mode: "human" });
       }
-      if (!s.executor.accepting) throw refusedRun("draining");
-
-      await s.limiter.hit(`run:sub:${sess.widgetId}:${sess.subjectId}`, s.cfg.RATE_LIMIT_RUNS_PER_MINUTE, 60);
-      await s.limiter.hit(`run:ip:${c.get("clientIp")}`, s.cfg.RATE_LIMIT_RUNS_PER_HOUR_IP, 3600);
-      // Past the daily token budget, answers come from the extractive mode, which uses no tokens.
-      const extractiveOnly = await budgetUsedUp(widget.tenant_id, widget.id, widget.daily_token_budget);
-
-      const assistant = await getAssistant(sql, widget.tenant_id, widget.assistant_id);
-      if (!assistant) throw notFound("assistant");
-      if (body.attachmentIds?.length && widget.features.attachments !== true) {
-        throw new ApiError(ErrorCode.FilesUnavailable, "attachments are not enabled for this assistant");
-      }
-      const context = cleanContext(body.context);
-
-      const ticket = s.executor.reserve(c.get("clientIp"));
-      if (typeof ticket === "string") throw refusedRun(ticket);
-      const created = await sql
-        .begin(async (tx) => {
-          // Serialise run creation per conversation (one active run at a time).
-          await tx`SELECT pg_advisory_xact_lock(hashtextextended(${conv.id}, 0))`;
-          if (body.idempotencyKey) {
-            const again = await tx<RunRow[]>`SELECT * FROM runs WHERE conversation_id = ${conv.id} AND idempotency_key = ${body.idempotencyKey}`;
-            if (again[0]) return { replay: again[0] };
-          }
-          const [mode] = await tx<{ mode: string }[]>`SELECT mode FROM conversations WHERE id = ${conv.id}`;
-          if (mode?.mode === "human") throw conflictBecause("a person is handling this conversation", "human_mode", { mode: "human" });
-          // A run whose answer is complete only adds suggestions now: it does not hold the conversation.
-          const active = await tx`
-            SELECT 1 FROM runs r WHERE r.conversation_id = ${conv.id} AND r.status IN ('queued', 'running')
-              AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.id = r.assistant_message_id AND m.status = 'complete') LIMIT 1`;
-          if (active.length) {
-            throw conflictBecause("an answer is already being generated in this conversation", "run_active");
-          }
-          const userMessage = await insertMessage(tx, {
-            tenantId: conv.tenant_id,
-            conversationId: conv.id,
-            role: "user",
-            content: assistant.redact_pii ? redactPii(body.content) : body.content,
-            status: "complete",
-          });
-          if (body.attachmentIds?.length) {
-            userMessage.attachments = await claimAttachments(tx, { tenantId: conv.tenant_id, conversationId: conv.id, messageId: userMessage.id, ids: body.attachmentIds });
-            // The model may have changed since the upload: never send images it cannot see.
-            if (userMessage.attachments.some((a) => a.mediaType.startsWith("image/")) && !imagesOn(widget, assistant.model_alias)) {
-              throw new ApiError(ErrorCode.FilesUnavailable, "this assistant cannot read images");
-            }
-          }
-          const runRows = await tx<RunRow[]>`
-            INSERT INTO runs (id, tenant_id, conversation_id, widget_id, user_message_id, status, model_alias,
-                              assistant_version, idempotency_key, context)
-            VALUES (${newId("run")}, ${conv.tenant_id}, ${conv.id}, ${widget.id}, ${userMessage.id}, 'queued',
-                    ${assistant.model_alias}, ${assistant.version}, ${body.idempotencyKey ?? null},
-                    ${context ? tx.json(context as never) : null})
-            RETURNING *`;
-          await touchConversation(tx, conv.tenant_id, conv.id, titleFrom(userMessage.content));
-          return { run: runRows[0]!, userMessage };
-        })
-        .catch((err: unknown) => {
-          ticket.release();
-          throw err;
-        });
-
-      if ("replay" in created) {
-        ticket.release();
-        const replay = await runResponse(created.replay!);
-        return c.json(replay, 202);
-      }
-
-      s.executor.start(
-        {
-          runId: created.run.id,
-          tenantId: conv.tenant_id,
-          widgetId: widget.id,
-          conversationId: conv.id,
-          userMessage: created.userMessage,
-          assistant,
-          access: sess.access,
-          subject: { id: sess.subjectId, kind: sess.subjectKind, name: sess.subjectName, email: sess.subjectEmail ?? null },
-          context,
-          clientTools: body.clientTools,
-          locale: sess.locale ?? widget.default_locale,
-          extractiveOnly,
-          requestId: c.get("requestId"),
-        },
-        ticket,
-      );
+      const created = await startAnswer(s, {
+        widget,
+        conv,
+        content: body.content,
+        attachmentIds: body.attachmentIds,
+        idempotencyKey: body.idempotencyKey,
+        context: cleanContext(body.context),
+        clientTools: body.clientTools,
+        subject: { id: sess.subjectId, kind: sess.subjectKind, name: sess.subjectName, email: sess.subjectEmail ?? null },
+        access: sess.access,
+        locale: sess.locale ?? widget.default_locale,
+        limits: { subject: `${sess.widgetId}:${sess.subjectId}`, address: c.get("clientIp") },
+        requestId: c.get("requestId"),
+      });
+      if ("replay" in created) return c.json(await runResponse(created.replay), 202);
       const res: CreateRunResponse = { run: toRun(created.run), userMessage: toMessage(created.userMessage) };
       return c.json(res, 202);
     },
@@ -618,24 +531,6 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
   async function runResponse(run: RunRow): Promise<CreateRunResponse> {
     const msg = (await getMessage(sql, run.tenant_id, run.user_message_id)) as MessageRow;
     return { run: toRun(run), userMessage: toMessage(msg) };
-  }
-
-  /** Widgets already reported today as answering in the extractive mode (UTC day), so the warning is logged once a day. */
-  const budgetWarned = new Map<string, string>();
-
-  /** Whether the widget used up its daily token budget (then the run answers in extractive mode). */
-  async function budgetUsedUp(tenantId: string, widgetId: string, widgetBudget: number | null): Promise<boolean> {
-    const over = await usedUp(sql, s.cfg.DEFAULT_DAILY_TOKEN_BUDGET, { tenantId, widgetId, budget: widgetBudget });
-    if (!over) return false;
-    const { used, budget } = over;
-    metrics.budgetFallbacks.inc();
-    const day = new Date().toISOString().slice(0, 10);
-    if (budgetWarned.get(widgetId) !== day) {
-      for (const [w, d] of budgetWarned) if (d !== day) budgetWarned.delete(w);
-      budgetWarned.set(widgetId, day);
-      s.log.warn({ tenantId, widgetId, used, budget }, "daily token budget used up; answering in extractive mode until the next UTC day");
-    }
-    return true;
   }
 
   route(
@@ -905,27 +800,8 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
       requireAck(c, conv);
       if (conv.mode !== "human") throw conflictBecause("nobody from the team has joined; ask with POST /v1/conversations/{id}/runs", "assistant_mode", { mode: "assistant" });
       await s.limiter.hit(`msg:sub:${sess.widgetId}:${sess.subjectId}`, 30, 60);
-      const assistant = await getAssistant(sql, conv.tenant_id, conv.assistant_id);
-      const msg = await sql.begin(async (tx) => {
-        const m = await insertMessage(tx, {
-          tenantId: conv.tenant_id,
-          conversationId: conv.id,
-          role: "user",
-          content: assistant?.redact_pii ? redactPii(body.content) : body.content,
-          status: "complete",
-        });
-        await touchConversation(tx, conv.tenant_id, conv.id, titleFrom(m.content));
-        return m;
-      });
-      const message = toMessage(msg);
-      await s.bus.appendConversation(conv.id, "message.created", { message });
-      void emitWebhook(sql, conv.tenant_id, "message.received", {
-        conversationId: conv.id,
-        message,
-        assignee: conv.assignee_name ? { id: conv.assignee_id, name: conv.assignee_name } : null,
-        subject: { id: sess.subjectId, kind: sess.subjectKind, name: sess.subjectName },
-      }).catch((err) => s.log.warn({ err }, "webhook enqueue failed"));
-      return c.json(message, 201);
+      const msg = await postVisitorMessage(s, { conv, content: body.content, subject: { id: sess.subjectId, kind: sess.subjectKind, name: sess.subjectName } });
+      return c.json(toMessage(msg), 201);
     },
   );
 
@@ -1000,9 +876,4 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
       });
     },
   );
-}
-
-function titleFrom(content: string): string {
-  const oneLine = content.replace(/\s+/g, " ").trim();
-  return oneLine.length > 80 ? `${oneLine.slice(0, 79)}…` : oneLine;
 }
