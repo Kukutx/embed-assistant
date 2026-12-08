@@ -6,7 +6,7 @@ import { render } from "./nav.js";
 import { ApiError, KEY, announce, brand, busy, busySubmit, copyButton, errorNotice, field, fmtDate, h, langSelect, notice, supportLine } from "./ui.js";
 
 /** Where a set-password link's token is kept in this tab once it is out of the address bar. */
-const LINK_KEY = "embed-assistant-set-password";
+const LINK_KEY = "m-ai-a-set-password";
 
 /** POST to a sign-in route: JSON in and out; a refusal throws ApiError (status, code, details). */
 export async function authPost(path, body) {
