@@ -31,6 +31,7 @@ function approveBlocked(c: Context<AppEnv>): McpToolReview["approveBlocked"] {
   if (actor.type !== "user") return "person_only";
   return can(actor.role, "config:write") ? null : "permission";
 }
+
 const isUniqueViolation = (err: unknown) => (err as { code?: string })?.code === "23505";
 
 const McpToolTest = z.object({ tool: z.string().min(1).max(128), arguments: z.record(z.string(), z.unknown()).default({}) });

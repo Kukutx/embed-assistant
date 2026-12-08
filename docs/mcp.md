@@ -93,7 +93,7 @@ A tool that is no longer listed, or whose digest differs from the one sent (it c
 
 `digest` identifies a tool's definition, so that a person approves exactly what they saw and another system (an export, a plugin catalogue) can check a tool against it:
 
-1. Take the tool as stored: `name`, `title` (or `null`), `description` (at most 2000 characters), `inputSchema` (an object schema; `{ "type": "object", "properties": {} }` when the server sends none) and `annotations`, which keeps only `title`, `readOnlyHint`, `destructiveHint`, `idempotentHint` and `openWorldHint` (`{}` when none).
+1. Take the tool as stored: `name` (at most 128 characters), `title` (at most 100, or `null`), `description` (at most 2000), `inputSchema` (an object schema; `{ "type": "object", "properties": {} }` when the server sends none) and `annotations`, which keeps only `title`, `readOnlyHint`, `destructiveHint`, `idempotentHint` and `openWorldHint` (`{}` when none).
 2. Write `{ "annotations", "description", "inputSchema", "name", "title" }` as JSON with the keys of every object sorted and no whitespace (RFC 8785, JSON Canonicalization Scheme).
 3. `digest` is `sha256:` followed by the lowercase hex SHA-256 of that text in UTF-8.
 
