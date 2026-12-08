@@ -423,6 +423,12 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     list = [];
     expect(await sync(emptiedThenChanged)).toMatchObject({ status: "failed", documentCount: 4, shorterList: { items: 0, lastComplete: 4, held: true, toRemove: 4 } });
     expect(await outcomeRows(emptiedThenChanged)).toEqual(acceptedEmpty);
+
+    // A source that holds one document, after a change of its settings: an empty list is refused and offered.
+    const single = await create("Settings, one document", items(1));
+    await admin("PATCH", `/sources/${single}`, { maxPages: 300 });
+    list = [];
+    expect(await sync(single)).toMatchObject({ status: "failed", lastError: "the API returned no items", documentCount: 1, shorterList: { items: 0, lastComplete: 1, held: true, toRemove: 1 } });
   });
 
   it("keeps the id of the same list refused again when its sync stored items the source did not hold", async () => {
