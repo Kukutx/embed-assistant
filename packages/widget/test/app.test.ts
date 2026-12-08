@@ -1359,6 +1359,57 @@ describe("a person taking over a conversation nobody asked a person for", () => 
     });
     expect(followed).toBe(false);
   });
+
+  /** The settings of a widget paused with the notice (1.0.44), else as `route` answers. */
+  const pausedTo =
+    (route: Route): Route =>
+    (path, method, body, init) =>
+      path.endsWith("/config") ? json({ ...config(), paused: { mode: "notice" } }) : route(path, method, body, init);
+
+  it("paused meanwhile: the paused screen, until a person takes the conversation over (1.0.44)", async () => {
+    const { follows, route } = unasked();
+    const w = mount(undefined, {}, pausedTo(route));
+    w.handle.open();
+    await until(() => w.$("#ea-paused-text") && follows.length === 1);
+    expect(w.$(".ea-footer")!.hidden).toBe(true);
+    // The team still answers in the Inbox while the widget is paused: their conversation goes on.
+    follows[0]!.push(takeover(8) + frame(9, "message.created", { message: reply }));
+    await until(() => w.$$(".ea-msg-assistant").some((m) => m.textContent!.includes("Buongiorno, sono Maria.")));
+    expect(w.$("#ea-paused-text")).toBeNull();
+    expect(w.$(".ea-footer")!.hidden).toBe(false);
+  });
+
+  it("paused, with a conversation a person already handles: the chat, not the paused screen (1.0.44)", async () => {
+    const { route } = unasked();
+    const w = mount(
+      undefined,
+      {},
+      pausedTo((path, method, body, init) =>
+        path === "/v1/conversations/conv_1"
+          ? json({ id: "conv_1", title: null, createdAt: OLD, updatedAt: OLD, handoffRequestedAt: null, mode: "human", agentName: "Maria Rossi" })
+          : route(path, method, body, init),
+      ),
+    );
+    w.handle.open();
+    await until(() => w.$(".ea-msg-user"));
+    await tick();
+    expect(w.$("#ea-paused-text")).toBeNull();
+    expect(w.$(".ea-footer")!.hidden).toBe(false);
+    expect(w.$(".ea-subtitle")!.textContent).toBe(joined);
+    // Opened again a day later, nothing new meanwhile (the request kept in the browser has expired): still theirs.
+    w.handle.close();
+    const now = Date.now.bind(Date);
+    const later = vi.spyOn(Date, "now").mockImplementation(() => now() + 25 * 3600_000);
+    try {
+      w.handle.open();
+      await tick();
+      await tick();
+      expect(w.$("#ea-paused-text")).toBeNull();
+      expect(w.$(".ea-footer")!.hidden).toBe(false);
+    } finally {
+      later.mockRestore();
+    }
+  });
 });
 
 describe("replies from a person while the panel is closed", () => {
@@ -2064,6 +2115,31 @@ describe("a paused widget (1.0.44)", () => {
     await until(() => w.$(".ea-msg-assistant"));
     expect(w.$("#ea-paused-text")).toBeNull();
     expect(w.$(".ea-footer")!.hidden).toBe(false);
+  });
+
+  it("settings still cached as running: the help center refused says the assistant is paused", async () => {
+    const w = mount(undefined, {}, (path) =>
+      path.endsWith("/config") ? helpConfig() : path === "/v1/help/collections" ? json({ error: { code: "widget_paused", message: "paused" } }, 403) : undefined,
+    );
+    w.handle.showHelp();
+    await until(() => w.$(".ea-banner"));
+    expect(w.$(".ea-banner-text")!.textContent).toBe(IT.paused);
+  });
+
+  it("settings still cached as running: asking for a person with no conversation yet shows the paused screen", async () => {
+    const w = mount(undefined, {}, (path, method) =>
+      path.endsWith("/config")
+        ? json({ ...config(), handoff: { enabled: true, url: null, label: null } })
+        : path === "/v1/conversations" && method === "POST"
+          ? json({ error: { code: "widget_paused", message: "paused" } }, 403)
+          : undefined,
+    );
+    w.handle.open();
+    await until(() => w.$(".ea-suggestion"));
+    w.$<HTMLButtonElement>(`button[aria-label="${IT.talkToHuman}"]`)!.click();
+    await until(() => w.$("#ea-paused-text"));
+    expect(w.$(".ea-banner")).toBeNull();
+    expect(w.$(".ea-footer")!.hidden).toBe(true);
   });
 
   it("waiting for a person: a refused question is a banner, the conversation stays", async () => {

@@ -305,14 +305,7 @@ class App {
         if (this.nav.view === "paused" && !this.pausedNow()) this.renderChat();
       },
       signIn: () => this.showSignIn(),
-      paused: () => {
-        // The server says so before the settings do (they are cached for a minute): kept until they are read again.
-        if (this.raw && !this.raw.paused) this.raw = { ...this.raw, paused: { mode: "notice" } };
-        this.settingsAt = Date.now();
-        // Waiting for a person: the conversation stays, with the reason above the input.
-        if (this.pausedNow()) this.showPaused();
-        else this.showBanner(this.env.t.paused);
-      },
+      paused: () => this.pausedByServer(),
       ackNeeded: () => this.built && this.ack.needed(),
       ackGiven: (version, days) => this.built && this.ack.given(version, days),
       ackVersion: () => (this.built ? this.ack.acknowledged() : null),
@@ -437,6 +430,9 @@ class App {
     if (this.raw?.paused && Date.now() - this.settingsAt > 60e3) this.configPromise = null;
     this.ready()
       .then(async () => {
+        // Paused: the stored conversation is read first. A person may handle it (it goes on, shown now), and it is
+        // followed meanwhile, so a person taking it over replaces the paused screen with it.
+        if (this.pausedNow() && chat.conversationId && !chat.messages.length) await chat.load(chat.conversationId, () => !this.pausedNow() && nav.view === "chat");
         // Paused: nothing can be asked (the screen says so and links where to get help); focus moves on.
         if (this.pausedNow()) {
           this.showPaused(true);
@@ -1059,6 +1055,16 @@ class App {
     return !chat.conversationId || chat.human.note()?.c !== chat.conversationId;
   }
 
+  /** The server refused something because the widget is paused: the paused screen, or a banner beside a request for a person. */
+  private pausedByServer() {
+    // The server says so before the settings do (they are cached for a minute): kept until they are read again.
+    if (this.raw && !this.raw.paused) this.raw = { ...this.raw, paused: { mode: "notice" } };
+    this.settingsAt = Date.now();
+    // Waiting for a person: the conversation stays, with the reason above the input.
+    if (this.pausedNow()) this.showPaused();
+    else this.showBanner(this.env.t.paused);
+  }
+
   /** Instead of the chat while the widget is paused; `atOpen`: the opening of the panel already tells. */
   private showPaused(atOpen = false) {
     if (!this.built) return;
@@ -1109,7 +1115,9 @@ class App {
     try {
       await this.chat.human.request();
     } catch (err) {
-      if (!this.chat.ackRefused(err)) this.showBanner(err instanceof ApiError && err.code === "rate_limited" ? errorText(this.env.t, err) : this.env.t.handoffFailed);
+      // Paused, and no conversation to ask in yet (the server takes a request in one already started).
+      if (err instanceof ApiError && err.code === "widget_paused") this.pausedByServer();
+      else if (!this.chat.ackRefused(err)) this.showBanner(err instanceof ApiError && err.code === "rate_limited" ? errorText(this.env.t, err) : this.env.t.handoffFailed);
     } finally {
       this.syncHandoff();
     }
