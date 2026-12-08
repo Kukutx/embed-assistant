@@ -13,6 +13,8 @@ import type { ToolDef } from "../models/types.js";
 
 export const PLAYBOOK_TOOL = "open_playbook";
 
+type Tx = Sql | import("postgres").TransactionSql<{}>;
+
 export interface PlaybookRow {
   id: string;
   tenant_id: string;
@@ -42,19 +44,19 @@ export function listPlaybooks(sql: Sql, tenantId: string, ids?: string[]): Promi
     : sql<PlaybookRow[]>`SELECT * FROM playbooks WHERE tenant_id = ${tenantId} ORDER BY name`;
 }
 
-export async function getPlaybook(sql: Sql, tenantId: string, id: string): Promise<PlaybookRow | null> {
+export async function getPlaybook(sql: Tx, tenantId: string, id: string): Promise<PlaybookRow | null> {
   const [r] = await sql<PlaybookRow[]>`SELECT * FROM playbooks WHERE tenant_id = ${tenantId} AND id = ${id}`;
   return r ?? null;
 }
 
-export async function createPlaybook(sql: Sql, tenantId: string, p: PlaybookInput): Promise<PlaybookRow> {
+export async function createPlaybook(sql: Tx, tenantId: string, p: PlaybookInput): Promise<PlaybookRow> {
   const [r] = await sql<PlaybookRow[]>`
     INSERT INTO playbooks (id, tenant_id, name, title, description, instructions, enabled)
     VALUES (${newId("pbk")}, ${tenantId}, ${p.name}, ${p.title}, ${p.description}, ${p.instructions}, ${p.enabled}) RETURNING *`;
   return r!;
 }
 
-export async function updatePlaybook(sql: Sql, tenantId: string, id: string, p: Partial<PlaybookInput>): Promise<PlaybookRow | null> {
+export async function updatePlaybook(sql: Tx, tenantId: string, id: string, p: Partial<PlaybookInput>): Promise<PlaybookRow | null> {
   const cur = await getPlaybook(sql, tenantId, id);
   if (!cur) return null;
   const [r] = await sql<PlaybookRow[]>`

@@ -16,11 +16,12 @@ import { importAnswers, prepareAnswers, saveAnswer, writeAnswers } from "../src/
 import { questionLines } from "../src/knowledge/answerText.js";
 import { storedSettings } from "../src/knowledge/connectors/jsonApi.js";
 import { upsertDocument } from "../src/knowledge/ingest.js";
+import { enqueueJob } from "../src/knowledge/jobs.js";
 import { createSourceChecked, updateSourceChecked } from "../src/knowledge/sources.js";
 import { createLogger } from "../src/lib/log.js";
 import { createMcpServer } from "../src/mcp/servers.js";
 import type { ModelRegistry } from "../src/models/registry.js";
-import { createPlaybook } from "../src/playbooks/playbooks.js";
+import { createPlaybook, getPlaybook, updatePlaybook } from "../src/playbooks/playbooks.js";
 
 const DB = process.env.TEST_DATABASE_URL;
 const log = createLogger(process.env.TEST_LOG ?? "silent");
@@ -286,6 +287,30 @@ describe.skipIf(!DB)("functions that run in the caller's transaction (postgres)"
       });
       expect(r.inside).toBe("ok");
       expect(r.outside).toMatchObject({ code: "bad_request", message: "unknown assistantId" });
+    });
+  });
+
+  describe("playbooks and jobs", () => {
+    const playbook = (name: string) => PlaybookInput.parse({ name, title: "Passi", description: "Quando serve.", instructions: "Segui i passi." });
+
+    it("createPlaybook, updatePlaybook and enqueueJob write with the caller's transaction, names stay unique, and all roll back with it", async () => {
+      const kept = await createPlaybook(sql, tenantId, playbook("rimborso"));
+      const r = await rolledBack(async (tx) => {
+        const pb = await createPlaybook(tx, tenantId, playbook("nuova_carta"));
+        const updated = await updatePlaybook(tx, tenantId, kept.id, { title: "Rimborso TARI" });
+        const job = await enqueueJob(tx, tenantId, "ingest_source", { sourceId: "src_new" });
+        const top = [await writtenByTop(tx, "playbooks", pb.id), await writtenByTop(tx, "playbooks", kept.id), await writtenByTop(tx, "jobs", job)];
+        // A second one with that name is refused. In a savepoint, so the transaction goes on; last, as postgres.js
+        // leaves the savepoint open after rolling back to it.
+        const taken = await tx.savepoint((sp) => createPlaybook(sp, tenantId, playbook("nuova_carta"))).catch((e: unknown) => e);
+        return { pb, updated, taken, job, top };
+      });
+      expect(r.updated?.title).toBe("Rimborso TARI");
+      expect(r.taken).toMatchObject({ code: "23505" });
+      expect(r.top).toEqual([true, true, true]);
+      expect(await getPlaybook(sql, tenantId, r.pb.id)).toBeNull();
+      expect((await getPlaybook(sql, tenantId, kept.id))?.title).toBe("Passi");
+      expect(await sql`SELECT 1 FROM jobs WHERE id = ${r.job}`).toEqual([]);
     });
   });
 });
