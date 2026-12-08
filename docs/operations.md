@@ -616,8 +616,9 @@ data is processed (`PRIVACY_REVIEW_COVERS` in `checks.ts`). A change to any of t
   of their runs in the last 90 days that may see questions those two may not, within the assistant's data
   limit); the embeddings and reranking models. As configured: a model paused after failures or refused by the
   address guard for now still counts, and for `private` the models a pause may let in (a trusted failover
-  answering first, the search models it allows). A new API key does not count; another connection, order,
-  address or model does. Fewer of them does not: the review holds while each model is one it covered (a model
+  answering first, the search models it allows). A new API key does not count, nor does another order of the
+  same models (the review covers which models may receive the text, not which one answers first); another
+  connection, address or model does. Fewer of them does not: the review holds while each model is one it covered (a model
   disconnected, an alias whose last run left the 90 days), and opens again once one is new;
 - masking of personal data;
 - how long conversations are kept;
