@@ -384,8 +384,11 @@ the server's image and never changes the database's. Set `POSTGRES_IMAGE` in `.e
 not in `docker-compose.yml`: `install.sh` replaces that file on every run.
 
 The commands below run in the install directory (`/opt/embed-assistant`) with `sudo`,
-since `.env` is readable by root only. A block in parentheses stops at the first command
-that fails (`set -e`).
+since `.env` is readable by root only, and act on the bundled database service. A block
+in parentheses stops at the first command that fails (`set -e`). If `DATABASE_URL` in
+`.env` names another Postgres server, its OS and pgvector are managed there and none of
+this applies; if it names another database on the bundled service, use that name where
+the commands say `embed_assistant`.
 
 - **Installed before 1.0.43:** your `docker-compose.yml` still names the moving tag
   `pgvector/pgvector:pg16`, and a plain `docker compose pull` moves the database to
@@ -415,6 +418,13 @@ that fails (`set -e`).
   rollback.) Any other value (trixie's is 2.41) means the database runs on, or was
   created or moved under, another C library, even if Postgres logs no warning: do the
   next point before any upgrade.
+
+  An install from before 1.0.32 has no `upgrade.sh`. Fetch it first; this starts nothing:
+
+  ```sh
+  sudo curl -fsSL -o upgrade.sh https://raw.githubusercontent.com/Kukutx/embed-assistant/main/deploy/single-server/upgrade.sh
+  sudo chmod +x upgrade.sh
+  ```
 - **Another collation version** (the query above shows a value other than 2.36, or
   Postgres logs `database "embed_assistant" has a collation version mismatch`): go back
   to the default OS, which CI tests, with the server stopped until every index is
@@ -438,9 +448,9 @@ that fails (`set -e`).
     sudo docker compose stop server
     sudo docker compose up -d --wait db    # recreates the database container on that image and waits until it answers
     dbs=$(sudo docker compose exec -T db psql -tA -U postgres -c "SELECT datname FROM pg_database WHERE datallowconn")
-    for db in $dbs; do
+    printf '%s\n' "$dbs" | while IFS= read -r db; do
       sudo docker compose exec -T db psql -v ON_ERROR_STOP=1 -U postgres -d "$db" \
-        -c "REINDEX DATABASE \"$db\"" -c "ALTER DATABASE \"$db\" REFRESH COLLATION VERSION"
+        -c "REINDEX DATABASE \"$db\"" -c "ALTER DATABASE \"$db\" REFRESH COLLATION VERSION" </dev/null
     done
     sudo docker compose start server
   )
