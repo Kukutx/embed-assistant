@@ -7,6 +7,7 @@ All notable changes are documented here. The project follows [Semantic Versionin
 ### Fixes
 
 - **Console: the skip link counts as one.** «Skip to main content» pointed nowhere (`#`), so accessibility checkers listed it as content outside every landmark (axe `region`). It now names the page's main area, which it jumps to as before.
+- **Console: a dialog opens on its first field.** Dialogs opened on their Close button, so a keyboard or screen-reader user had to move on before typing, and pressing Enter closed the dialog. A form now opens on its first field that can be changed; a dialog with nothing to change opens on its title, so it is read from the top (the WAI-ARIA dialog pattern). Confirmations still open on Cancel.
 
 ## 1.0.43
 

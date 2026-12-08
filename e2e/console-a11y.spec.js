@@ -22,3 +22,22 @@ test("the skip link jumps over the menu to the page and is a skip link to axe (r
   // The page stays as it was: the hash router does not take the link for a page.
   await expect(page).toHaveURL(/#\/assistants$/);
 });
+
+test("a dialog opens on its first field, or on its title when it has nothing to change", async ({ page }) => {
+  await signIn(page);
+  await openPage(page, "assistants");
+  await page.getByRole("button", { name: "Edit" }).first().click();
+  await expect(page.getByRole("dialog").getByRole("textbox", { name: /^Name\b/ })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  await openPage(page, "widgets");
+  await page.getByRole("button", { name: "Embed" }).first().click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("heading").first()).toBeFocused();
+  // From the title, Tab goes on to the dialog's controls.
+  await page.keyboard.press("Tab");
+  await expect(dialog.getByRole("button", { name: "Close" }).first()).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+});

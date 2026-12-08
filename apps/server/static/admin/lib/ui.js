@@ -530,7 +530,22 @@ export function modal(title, content, { wide = false } = {}) {
   });
   document.body.append(dlg);
   dlg.showModal();
+  focusStart(dlg);
   return dlg;
+}
+
+/** Fields a person can type in or change, as opposed to buttons and read-only text. */
+const EDITABLE = "input:not([type=hidden],[type=button],[type=submit],[type=reset],[type=image],[readonly],:disabled), textarea:not([readonly],:disabled), select:not(:disabled)";
+/**
+ * Where a dialog starts (WAI-ARIA dialog pattern): its first field shown that can be changed, or else its title, so a
+ * form is ready to type in and the rest is read from the top. The caller may move it on (confirmAction: Cancel).
+ */
+function focusStart(dlg) {
+  const first = [...dlg.querySelector(".dlg-body").querySelectorAll(EDITABLE)].find((el) => el.getClientRects().length > 0);
+  if (first) return first.focus();
+  const title = dlg.querySelector(".top h2");
+  title.tabIndex = -1;
+  title.focus();
 }
 
 /** Ids that tie a dialog to its message (aria-describedby). */
