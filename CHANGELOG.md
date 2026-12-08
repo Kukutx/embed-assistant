@@ -2,6 +2,12 @@
 
 All notable changes are documented here. The project follows [Semantic Versioning](https://semver.org/); the `/v1` HTTP protocol is backward compatible across 1.x.
 
+## 1.0.44 (Unreleased)
+
+### New
+
+- **API sources: accept a shorter list.** An `api` source removes nothing when a complete sync lists less than half of the items of its last complete one, and an empty list fails the sync: a portal answering `200` with a partial list must not empty the knowledge. When the list really is shorter (data that must be removed by law, such as on office holders after their mandate ends or transparency data after its publication period), the only way to let it through was to change the source's settings. Now the refused list can be accepted for one sync: **Accept the shorter list** under the source's status in the console (owners, admins and editors) shows how many items the API lists, how many its last complete sync listed, about how many documents go and the first of their titles, with **Accept and sync**; through the API, `POST /v1/admin/sources/{id}/sync` with `{ "acceptShorterList": { "items": N } }`. That sync removes what the API no longer lists only after a complete read (every page, within the item limit, no item failed) of at least `N` items; otherwise it removes nothing and `lastError` says why. The accepted list is then the measure, so the next syncs do not refuse it again. Sources carry `shorterList` (`{ items, lastComplete, toRemove, titles }`, or `null`) while there is a list to accept; accepting without one answers 409 `changed`, and while a sync is queued or running 409 `already_running`. The sync records who accepted and what happened in the audit log (`sources.shorter-list-applied` or `sources.shorter-list-not-applied`, with the counts and a `reason`), and the `source.synced` webhook of a sync that applied it adds `acceptedShorterList: { accepted, items, lastComplete, removed }`. The body of `POST /sync` stays optional (an empty one counts as none; one sent must be JSON), and the sync is now queued in one step, so two requests at once queue one sync. No migration: the refused list is kept with the source's sync state ([knowledge](docs/knowledge.md#accepting-a-shorter-list)).
+
 ## 1.0.43 (Unreleased)
 
 ### Before you upgrade

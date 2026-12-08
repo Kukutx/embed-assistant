@@ -85,9 +85,24 @@ A portal update can rename a field or answer `200` with a partial list. The sync
 
 - **An item without text.** When all of an item's body fields are empty, the item is not stored as a bare title: its stored copy stays as it was, the item counts as failed, and the source's `lastError` says how many items have no text in which field (`2 item(s) have no text in the body field "testo" and kept their stored copy`).
 - **Most items without text** usually means the API renamed the body field. When more than half of the items have no text, the sync fails before writing anything, with `lastError` such as `120 of 120 items have no text in the body field "body": the API may have renamed it; check config.fields.body (nothing was changed)`. *Test* (below) shows the same error.
-- **A much shorter list.** When a complete sync returns less than half the items of the last sync that removed what was gone, items are updated but nothing is removed, and `lastError` says so. An empty list fails the sync and changes nothing. The count is compared only while the source's address, settings and item limit stay the same, so to accept a smaller list (the API really publishes fewer items now, or you narrowed its filter), change the source's settings, for example its item limit, and sync again. For sources synced before 1.0.41, the documents they hold are the measure until their first complete sync.
+- **A much shorter list.** When a complete sync returns less than half the items of the last sync that removed what was gone, items are updated but nothing is removed, and `lastError` says so. An empty list fails the sync and changes nothing. The count is compared only while the source's address, settings and item limit stay the same: changing them (a narrower filter, another item limit) starts a new measure. For sources synced before 1.0.41, the documents they hold are the measure until their first complete sync. When the API really lists fewer items now, [accept the shorter list](#accepting-a-shorter-list).
 
 In every case the sync's status stays `succeeded` when items were updated, with the details in `lastError` and in the `failures` of the `source.synced` webhook; the validators for the next conditional sync are kept only after a clean sync.
+
+#### Accepting a shorter list
+
+When the API really lists fewer items now, for example because the law requires removing data (on office holders after their mandate ends, transparency data after its publication period), accept the list the sync refused (1.0.44). In the console, **Accept the shorter list** under the source's status shows how many items the API lists, how many the last complete sync listed, about how many documents go and the first of their titles. Through the API:
+
+```http
+POST /v1/admin/sources/{id}/sync
+{ "acceptShorterList": { "items": 40 } }
+```
+
+`items` is the count the refused sync saw (`shorterList.items` of the source); `0` accepts an empty list. The acceptance is for this one sync. It removes the documents the API no longer lists only when the read is complete (every page read, the item limit not reached, no item failed or without text) and the API lists at least `items` items; otherwise nothing is removed and `lastError` says why (`the accepted shorter list of 40 items was not applied: the API lists fewer items`). Once applied, the accepted list is the measure for the next syncs, so they do not refuse it again; an accepted empty list removes every document of the source.
+
+While a refused list can be accepted, the source carries `shorterList`: `{ items, lastComplete, toRemove, titles }`, the items the API listed, those of the last complete sync, how many stored documents an accepted sync would remove and up to 5 of their titles. It is recorded only for a read without a page error, and it is `null` again after a sync that does not refuse and once the source's address, settings or item limit change. Sending `acceptShorterList` without one answers 409 `changed` (read the source again); while a sync is queued or running, 409 `already_running`; for a source that is not `api`, 400.
+
+Accepting needs the same permission as syncing (`knowledge:write`, editors too). The request is audited as `sources.sync` with its body, and the sync that used it adds `sources.shorter-list-applied` or `sources.shorter-list-not-applied`, attributed to the same person or key and carrying the request's id, with `changes: { accepted, items, lastComplete, removed, reason? }`. `reason` is `fewer_items`, `incomplete`, `not_needed` (the list was no longer much shorter: the sync went on as usual) or `failed` (with `error`; a failed sync is tried again up to 3 times in all, with the acceptance and one entry each). A sync that applied it sends `acceptedShorterList: { accepted, items, lastComplete, removed }` with the `source.synced` webhook.
 
 ### Going easy on the API
 
@@ -97,7 +112,7 @@ In every case the sync's status stays `succeeded` when items were updated, with 
 
 ### Who may manage them
 
-Creating, changing and testing `api` sources needs `config:write` (owners and admins), because their headers are credentials the server uses on your behalf, as with actions and webhooks. Editors can sync and delete them, and keep every other source type. Stored headers are only ever sent to the origin of the source's address: testing the settings of a source with its stored headers works only for an address on that origin, and changing the source's address to another origin removes them (send them again with the new settings).
+Creating, changing and testing `api` sources needs `config:write` (owners and admins), because their headers are credentials the server uses on your behalf, as with actions and webhooks. Editors can sync and delete them, accept a shorter list, and keep every other source type. Stored headers are only ever sent to the origin of the source's address: testing the settings of a source with its stored headers works only for an address on that origin, and changing the source's address to another origin removes them (send them again with the new settings).
 
 The API must be reachable from the server: addresses on private networks need `INGEST_ALLOW_PRIVATE_NETWORKS=true`, as for crawling.
 

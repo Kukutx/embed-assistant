@@ -260,6 +260,8 @@ Servono per gli elenchi che i vostri sistemi già pubblicano (notizie, eventi, s
 
 Se l'API cambia (un campo rinominato, un elenco molto più corto), la fonte protegge ciò che ha già: non elimina nulla e l'errore sotto lo **Stato** (apri **Dettagli tecnici**) indica quale campo o quale conteggio controllare. Mostra il messaggio a chi gestisce quel sistema.
 
+Quando l'elenco è davvero più corto (per esempio dati da eliminare per legge alla fine del periodo di pubblicazione), premi **Accetta l'elenco più corto** sotto lo **Stato** della fonte. Vedi quanti elementi elenca ora l'API e quanti ne elencava l'ultimo aggiornamento completo, circa quanti documenti verranno eliminati e i primi titoli; **Accetta e aggiorna ora** li elimina con quell'aggiornamento. Se a quel punto l'API elenca meno elementi, o non si riesce a leggerla per intero, non viene eliminato nulla. Possono accettare proprietari, amministratori e redattori; il **Registro delle attività** riporta chi l'ha fatto e quanti documenti sono stati eliminati.
+
 ### Risposte verificate
 
 Il modo più rapido per correggere una risposta sbagliata o mancante è scrivere quella giusta.
