@@ -53,10 +53,12 @@ export async function checkText(deps: CheckDeps, a: AssistantRow, text: string, 
   if (!a.source_ids.length || new TermMatcher(guardrailsOf(a).blockedTerms).find(text) !== null) return none;
   const models = deps.models.forTenant(a.tenant_id);
   const search = models.searchFor(a.model_alias);
-  // The search models get it masked when the assistant masks personal data, as a visitor's question.
-  const params = { tenantId: a.tenant_id, sourceIds: a.source_ids, access: [ACCESS_PUBLIC], query: text, modelQuery: forModel(a, text) };
+  // Searched and quoted as a visitor's question: masked when the assistant masks personal data (blocked terms are
+  // matched on the text as typed, as in a run).
+  const q = forModel(a, text);
+  const params = { tenantId: a.tenant_id, sourceIds: a.source_ids, access: [ACCESS_PUBLIC], query: q };
   const settings = quoteSettingsOf(styleOf(a), models);
-  const quoted = async (m: SearchModels) => quotedPassages({ sources: await retrieve(deps.sql, m, deps.log, params), question: text, quotesQuery: text, ...settings });
+  const quoted = async (m: SearchModels) => quotedPassages({ sources: await retrieve(deps.sql, m, deps.log, params), question: q, quotesQuery: q, ...settings });
   const now = await quoted(search);
   if (!now.length) return none;
   const words = search.embeddings ? await quoted(keywordOnly(search)) : now;
