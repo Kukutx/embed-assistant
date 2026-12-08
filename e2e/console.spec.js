@@ -878,6 +878,8 @@ test("saves an API source's date order and shows it again when editing", async (
 });
 
 test("accepts a shorter API list after showing what it removes", async ({ page, request, browser }) => {
+  // Six real syncs, two of them against an API that answers in 3 seconds (about 25 seconds in all).
+  test.slow();
   // A test API on this machine: six decisions, then two (the others removed, as the law asks after a while).
   let list = Array.from({ length: 6 }, (_, i) => ({ id: i + 1, name: `Delibera ${i + 1}`, text: `Testo della delibera numero ${i + 1}, pubblicata all'albo.` }));
   let delay = 0;
@@ -942,6 +944,17 @@ test("accepts a shorter API list after showing what it removes", async ({ page, 
     const decisions = (...ids) => ids.map((n) => ({ id: n, name: `Delibera ${n}`, text: `Testo della delibera numero ${n}, pubblicata all'albo.` }));
     // The server refuses those acceptances (409), which the browser logs.
     allowConsoleError(page, /status of 409 .*\/v1\/admin\/sources\/src_\w+\/sync$/);
+    // A sync waiting to be tried again after a failed attempt: the source does not read as queued or running, and
+    // only the server's reason says why. The browser gives the server's answer here.
+    await page.route(
+      /\/v1\/admin\/sources\/src_\w+\/sync$/,
+      (route) => route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: { code: "conflict", message: "a sync of this source is already queued or running", details: { reason: "already_running" } } }) }),
+      { times: 1 },
+    );
+    await accept.click();
+    await dialog.getByRole("button", { name: "Accept and sync" }).click();
+    await nothingToAccept("A sync of this source is already under way: nothing was removed. When it has ended, check the list again.");
+    expect(await read(id)).toMatchObject({ status: "succeeded", documentCount: 6, shorterList: { items: 2, toRemove: 4 } });
     // Another sync started while the dialog was open, and is still under way when the acceptance arrives (it
     // refuses another list, as many items but other ones): nothing is accepted, and the console says why.
     delay = 3000;
