@@ -444,10 +444,11 @@ const PAGINATION = [
   ["nextUrl", tx("Next page URL")],
 ];
 
-/** Why reading an API failed, by the API's code (test preview); null for an unknown code. */
-function apiReadProblem(code, status) {
+/** Why reading an API failed, by the API's code (test preview; `seconds`: the test's time limit, when it ran out); null for an unknown code. */
+function apiReadProblem(code, status, seconds) {
   switch (code) {
     case "http_error":
+      if (status === 429 || status === 503) return tx("The API asked to wait (error {0}): try the test again later. A sync waits and tries again.", status);
       return status === 401 || status === 403
         ? tx("The API refused access (error {0}): check the headers with the API key or token.", status)
         : tx("The API answered with error {0}: check the address.", status ?? "?");
@@ -456,7 +457,7 @@ function apiReadProblem(code, status) {
     case "unreachable":
       return tx("The API could not be reached: check the address.");
     case "timeout":
-      return tx("The API did not answer in time.");
+      return seconds ? tx("The API did not answer within {0} seconds, the longest a test waits. A sync waits longer.", seconds) : tx("The API did not answer in time.");
     case "blocked_address":
       return outboundProblem("blocked_address");
     case "items_not_found":
@@ -565,7 +566,7 @@ function apiSettings(s, currentUrl) {
         } catch (err) {
           // The API's own code when it gives one; servers before 1.0.42 only say "could not read the API: …".
           const d = err.details && !Array.isArray(err.details) ? err.details : {};
-          const why = apiReadProblem(d.code ?? d.reason, d.status) ?? (/^could not read the API/.test(err.message ?? "") ? tx("The API could not be read.") : null);
+          const why = apiReadProblem(d.code ?? d.reason, d.status, d.seconds) ?? (/^could not read the API/.test(err.message ?? "") ? tx("The API could not be read.") : null);
           out.replaceChildren(why ? h("div", { class: "notice error", role: "alert" }, why, technicalDetails(err.message)) : errorNotice(err, el.closest("form") ?? undefined));
         }
       }),
@@ -691,7 +692,7 @@ function feedSettings(s, currentUrl) {
           );
         } catch (err) {
           const d = err.details && !Array.isArray(err.details) ? err.details : {};
-          const why = apiReadProblem(d.code ?? d.reason, d.status);
+          const why = apiReadProblem(d.code ?? d.reason, d.status, d.seconds);
           out.replaceChildren(why ? h("div", { class: "notice error", role: "alert" }, why, technicalDetails(err.message)) : errorNotice(err, el.closest("form") ?? undefined));
         }
       }),

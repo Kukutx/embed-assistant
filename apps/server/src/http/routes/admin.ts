@@ -101,7 +101,7 @@ import { checkImportRows, deleteAnswer, importAnswers, listAnswers, saveAnswer }
 import { documentProblem, DocumentWithoutTextError, extractDocument } from "../../knowledge/extract.js";
 import { normalizeDate } from "../../knowledge/html.js";
 import { encrypt } from "../../lib/crypto.js";
-import { ApiPageError, ApiThrottled, openHeaders, previewApi, sealHeaders, storedSettings } from "../../knowledge/connectors/jsonApi.js";
+import { ApiPageError, ApiThrottled, openHeaders, previewApi, sealHeaders, storedSettings, TEST_MAX_REQUESTS, testLimits } from "../../knowledge/connectors/jsonApi.js";
 import { ApiError, badRequest, forbidden, notFound } from "../../lib/errors.js";
 import { randomToken } from "../../lib/ids.js";
 import { redactPii } from "../../lib/pii.js";
@@ -619,21 +619,34 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       method: "post", path: "/v1/admin/sources/test-api", tag: A, summary: "Try the settings of an api source",
       description:
         "Reads the first page of the API with these settings and returns the first 3 documents it would store (content cut for preview). Nothing is saved. " +
-        "Without config.headers, the headers stored for sourceId are used.",
+        `Without config.headers, the headers stored for sourceId are used. A test sends at most ${TEST_MAX_REQUESTS} requests, redirects included, tries no request again ` +
+        "(an API answering 429 or 503 fails it) and stops after SOURCE_TEST_TIMEOUT_MS (10 s by default) with `reason: timeout` and `details.seconds`.",
       auth: "admin", body: ApiSourceTestInput, response: { status: 200, schema: ApiSourceTestResult },
     },
     async (c, { body }) => {
       const headers = await testHeaders(c, body.config.headers, body.sourceId, body.url);
+      const limits = testLimits(s.cfg.SOURCE_TEST_TIMEOUT_MS);
       try {
-        const r = await previewApi(body.url, body.config, { allowPrivate: s.ingest.allowPrivate, headers });
+        const r = await previewApi(body.url, body.config, { allowPrivate: s.ingest.allowPrivate, headers, ...limits });
         return c.json({ itemCount: r.itemCount, documents: r.documents.map((d) => ({ externalId: d.externalId, title: d.title, url: d.url, published: d.published, modified: d.modified, content: d.content })) });
       } catch (err) {
-        // A stable `details.reason` (and `details.status` for http_error) when the cause is known.
-        const reason = err instanceof ApiPageError ? err.reason : err instanceof ApiThrottled ? "http_error" : undefined;
-        const status = err instanceof ApiPageError || err instanceof ApiThrottled ? err.status : undefined;
-        throw new ApiError(ErrorCode.BadRequest, `could not read the API: ${(err as Error).message}`, reason ? { reason, ...(status ? { status } : {}) } : undefined);
+        throw testFailed("API", err, limits.signal);
       }
     });
+
+  /**
+   * Why a test of the settings failed, with a stable `details.reason` (and `details.status` for http_error) when the
+   * cause is known; past its time limit, `timeout` with the limit in `details.seconds`.
+   */
+  function testFailed(what: "API" | "feed", err: unknown, deadline: AbortSignal): ApiError {
+    if (deadline.aborted) {
+      const seconds = Math.round(s.cfg.SOURCE_TEST_TIMEOUT_MS / 1000);
+      return new ApiError(ErrorCode.BadRequest, `could not read the ${what}: the test stopped after ${seconds} s, the longest a test waits (a sync waits longer)`, { reason: "timeout", seconds });
+    }
+    const reason = err instanceof ApiPageError ? err.reason : err instanceof ApiThrottled ? "http_error" : undefined;
+    const status = err instanceof ApiPageError || err instanceof ApiThrottled ? err.status : undefined;
+    return new ApiError(ErrorCode.BadRequest, `could not read the ${what}: ${(err as Error).message}`, reason ? { reason, ...(status ? { status } : {}) } : undefined);
+  }
 
   /** The headers a test sends: those given, else those stored for `sourceId`, only to that source's own origin. */
   async function testHeaders(c: Context<AppEnv>, given: Record<string, string> | undefined, sourceId: string | undefined, url: string): Promise<Record<string, string>> {
@@ -653,13 +666,15 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       method: "post", path: "/v1/admin/sources/test-feed", tag: A, summary: "Try the settings of a suggestions source",
       description:
         "Reads the feed with these settings (100 items at most) and returns how many items it has and the first 10 by rank, each with why it would be skipped " +
-        "(`no_text`, `too_short`, `too_long`, `personal_data`, `duplicate`); personal data in the texts is masked. Nothing is saved. Without feed.headers, the headers stored for sourceId are used.",
+        "(`no_text`, `too_short`, `too_long`, `personal_data`, `duplicate`); personal data in the texts is masked. Nothing is saved. Without feed.headers, the headers stored for sourceId are used. " +
+        `Limits as for test-api: a feed whose pages need more than ${TEST_MAX_REQUESTS} requests is shown with the items of the pages read.`,
       auth: "admin", body: SuggestionFeedTestInput, response: { status: 200, schema: SuggestionFeedTestResult },
     },
     async (c, { body }) => {
       const headers = await testHeaders(c, body.feed.headers, body.sourceId, body.url);
+      const limits = testLimits(s.cfg.SOURCE_TEST_TIMEOUT_MS);
       try {
-        const read = await readFeed(body.url, body.feed, { allowPrivate: s.ingest.allowPrivate, headers });
+        const read = await readFeed(body.url, body.feed, { allowPrivate: s.ingest.allowPrivate, headers, ...limits });
         const items = feedItems(read.raw, body.feed).slice(0, FEED_PREVIEW_ITEMS);
         return c.json({
           itemCount: read.raw.length,
@@ -667,9 +682,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
           items: items.map((i) => ({ text: redactPii(i.text), language: i.language, rank: i.rank, url: i.targetUrl, externalId: i.externalId, skipped: i.skipped })),
         });
       } catch (err) {
-        const reason = err instanceof ApiPageError ? err.reason : err instanceof ApiThrottled ? "http_error" : undefined;
-        const status = err instanceof ApiPageError || err instanceof ApiThrottled ? err.status : undefined;
-        throw new ApiError(ErrorCode.BadRequest, `could not read the feed: ${(err as Error).message}`, reason ? { reason, ...(status ? { status } : {}) } : undefined);
+        throw testFailed("feed", err, limits.signal);
       }
     });
 

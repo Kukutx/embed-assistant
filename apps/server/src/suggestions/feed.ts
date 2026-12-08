@@ -7,7 +7,7 @@ import type { SuggestionFeedSettings } from "@embed-assistant/protocol";
 import { parse } from "node-html-parser";
 import type { Sql } from "../db/pool.js";
 import { defaultLanguage } from "../i18n/messages.js";
-import { readApiPages, valueAt, type ApiPageRecord, type ApiReadOptions } from "../knowledge/connectors/jsonApi.js";
+import { readApiPages, ReadLimitReached, valueAt, type ApiPageRecord, type ApiReadOptions } from "../knowledge/connectors/jsonApi.js";
 import { sha256Hex } from "../lib/crypto.js";
 import { newId } from "../lib/ids.js";
 import { redactPii } from "../lib/pii.js";
@@ -115,7 +115,8 @@ export interface FeedRead {
 /**
  * The first `maxItems` items (100 at most), page by page; the pages after them are not asked for. A page that
  * cannot be read throws (ApiPageError, ApiThrottled). With `known`, a read where every request answered 304 is
- * `unchanged`; when only some did, the feed is read again in full.
+ * `unchanged`; when only some did, the feed is read again in full. A read its caller ends after some pages
+ * (`onRequest`: a test's limit of requests) keeps the items of those pages.
  */
 export async function readFeed(
   url: string,
@@ -128,12 +129,16 @@ export async function readFeed(
     const pages: ApiPageRecord[] = [];
     let cached = 0;
     let taken = 0;
-    for await (const page of readApiPages(url, cfg, { ...o, maxItems: max, known })) {
-      pages.push(page.record);
-      if (page.notModified) cached++;
-      raw.push(...page.items);
-      taken += page.take;
-      if (taken >= max || page.take < page.total) break;
+    try {
+      for await (const page of readApiPages(url, cfg, { ...o, maxItems: max, known })) {
+        pages.push(page.record);
+        if (page.notModified) cached++;
+        raw.push(...page.items);
+        taken += page.take;
+        if (taken >= max || page.take < page.total) break;
+      }
+    } catch (err) {
+      if (!(err instanceof ReadLimitReached) || !pages.length) throw err;
     }
     return { raw, pages, cached };
   };

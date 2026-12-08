@@ -114,6 +114,8 @@ export interface SafeFetchOptions {
   /** Stop reading early once this returns true for the text received so far (for SSE responses). */
   stopWhen?: (bodySoFar: string) => boolean;
   userAgent?: string;
+  /** Called before each request, redirects included; throwing stops before it is sent (a limit of requests). */
+  onRequest?: (url: URL) => void;
 }
 
 export interface FetchedDocument {
@@ -195,6 +197,7 @@ export async function safeFetch(rawUrl: string, opts: SafeFetchOptions): Promise
   for (let hop = 0; hop <= maxRedirects; hop++) {
     const why = refusedBeforeLookup(url, opts.allowPrivate);
     if (why) throw new FetchBlockedError(why, refusedBeforeLookup(url, true) !== null);
+    opts.onRequest?.(url);
     const res = await undiciFetch(url, {
       dispatcher: agent,
       redirect: "manual",

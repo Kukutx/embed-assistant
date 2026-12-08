@@ -2,6 +2,12 @@
 
 All notable changes are documented here. The project follows [Semantic Versioning](https://semver.org/); the `/v1` HTTP protocol is backward compatible across 1.x.
 
+## 1.0.44 (Unreleased)
+
+### Fixes
+
+- **Security: a test of an API or feed source's settings ends within seconds.** **Test** (`POST /v1/admin/sources/test-api` and `/test-feed`) used the sync's patience: an API answering `429` or `503` was asked again up to 3 times, waiting up to a minute each time, and a feed was read up to 100 pages, each through up to 5 redirects, so one click could hold a request for about 4 minutes and send hundreds of requests to an address the admin picks. A test now tries no request again (a `429` or `503` is the answer, and the console says the API asked to wait), sends at most 10 requests in all, redirects included, and stops after `SOURCE_TEST_TIMEOUT_MS` (new, 10 s by default) with `400`, `reason: timeout` and `details.seconds`, which the console shows ("The API did not answer within 10 seconds, the longest a test waits. A sync waits longer."). A feed with more pages than that is shown with the items of the pages read. Syncs keep their limits ([configuration](docs/configuration.md#limits)).
+
 ## 1.0.43
 
 ### Before you upgrade

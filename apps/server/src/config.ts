@@ -206,6 +206,8 @@ const EnvSchema = z.object({
     .max(256)
     .regex(/^[\x21-\x7e][\x20-\x7e]*$/, "printable ASCII characters only, e.g. MyCity-assistant/1.0 (+https://www.example.org/assistant)")
     .optional(),
+  /** The longest a test of an API or feed source's settings may take in all (ms), its requests included; a sync waits longer. */
+  SOURCE_TEST_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(60_000).default(10_000),
   /** Allow actions, webhooks and MCP servers on private/loopback addresses (self-hosted intranets). */
   OUTBOUND_ALLOW_PRIVATE_NETWORKS: bool.default(false),
   /** Default retention for conversations in days (0 = keep forever); tenants can override it. */

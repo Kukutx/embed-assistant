@@ -166,6 +166,7 @@ Per-IP limits count an IPv6 client by its /64 network (one subscriber gets a who
 | `QUERY_REWRITE_TIMEOUT_MS` | `4000` | Time limit of the query rewrite for follow-up questions; then the question is searched as written, with the previous question's words. |
 | `SUGGESTIONS_TIMEOUT_MS` | `6000` | Time limit of the follow-up suggestions; then none are shown. |
 | `HANDOFF_SUMMARY_TIMEOUT_MS` | `8000` | Time limit of the summary sent with a handoff; then it is sent without one. |
+| `SOURCE_TEST_TIMEOUT_MS` | `10000` | Time limit of a test of an API or feed source's settings (**Test** in the console, `POST /v1/admin/sources/test-api` and `/test-feed`), its requests included; then it fails with `reason: timeout`. From 1000 to 60000. A test also sends at most 10 requests and tries none again; syncs have their own, longer limits. |
 | `EVAL_CONCURRENCY` | `4` | Evaluation cases answered at once in a run. On a CPU-only local model use `1`: cases answered together slow each other down and run out of time. |
 | `EVAL_CASE_TIMEOUT_MS` | `90000` | Time limit of one evaluation case. A case that runs out of it fails with an error that names this limit. |
 
