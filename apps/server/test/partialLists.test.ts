@@ -211,7 +211,7 @@ describe.skipIf(!DB)("partial lists and crawls remove nothing", () => {
     const short = await sync(id);
     expect(short).toMatchObject({ status: "succeeded", documentCount: 6, syncNotes: [] });
     expect(short.lastError).toBe("the sitemap listed 2 pages, less than half of the 6 of the last complete sync, so nothing was removed (if the sitemap really lists fewer pages now, accept the shorter list)");
-    expect(short.shorterList).toEqual({ id: expect.stringMatching(/^[0-9a-f]{32}$/), items: 2, lastComplete: 6, held: false, toRemove: 4, titles: ["Page 3", "Page 4", "Page 5", "Page 6"] });
+    expect(short.shorterList).toEqual({ id: expect.stringMatching(/^[0-9a-f]{32}$/), items: 2, lastComplete: 6, held: false, toRemove: 4, titles: ["Page 3", "Page 4", "Page 5", "Page 6"], listedBy: "sitemap" });
     expect(await docs(id)).toEqual(range(1, 6));
 
     // Accepted: that sync removes the four shown, and the next one measures against the accepted list.
@@ -293,7 +293,7 @@ describe.skipIf(!DB)("partial lists and crawls remove nothing", () => {
     expect(await source(id)).toMatchObject({ status: "succeeded", documentCount: 6 });
     site.llms = pages(1, 2);
     const short = await sync(id);
-    expect(short).toMatchObject({ status: "succeeded", documentCount: 6, shorterList: { items: 2, lastComplete: 6, toRemove: 4 } });
+    expect(short).toMatchObject({ status: "succeeded", documentCount: 6, shorterList: { items: 2, lastComplete: 6, toRemove: 4, listedBy: "llms_txt" } });
     expect(short.lastError).toBe("llms.txt listed 2 pages, less than half of the 6 of the last complete sync, so nothing was removed (if llms.txt really lists fewer pages now, accept the shorter list)");
     expect(await sync(id, { acceptShorterList: { id: short.shorterList.id } })).toMatchObject({ status: "succeeded", documentCount: 2, shorterList: null });
     site.llms = [];

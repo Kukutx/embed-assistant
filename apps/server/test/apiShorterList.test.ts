@@ -166,7 +166,7 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     const short = await sync(id);
     expect(short).toMatchObject({ status: "succeeded", documentCount: 6 });
     expect(short.lastError).toBe("the API returned 2 items, less than half of the 6 of the last complete sync, so nothing was removed (if the API really lists fewer items now, accept the shorter list)");
-    expect(short.shorterList).toEqual({ id: expect.stringMatching(/^[0-9a-f]{32}$/), items: 2, lastComplete: 6, held: false, toRemove: 4, titles: ["Item 3", "Item 4", "Item 5", "Item 6"] });
+    expect(short.shorterList).toEqual({ id: expect.stringMatching(/^[0-9a-f]{32}$/), items: 2, lastComplete: 6, held: false, toRemove: 4, titles: ["Item 3", "Item 4", "Item 5", "Item 6"], listedBy: "api" });
     expect((await admin("GET", "/sources")).find((x: { id: string }) => x.id === id).shorterList).toEqual(short.shorterList);
     expect(await state(id)).toMatchObject({ goodItems: 6 });
 
@@ -174,7 +174,7 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     list = [];
     const empty = await sync(id);
     expect(empty).toMatchObject({ status: "failed", lastError: "the API returned no items", documentCount: 6 });
-    expect(empty.shorterList).toEqual({ id: expect.any(String), items: 0, lastComplete: 6, held: false, toRemove: 6, titles: ["Item 1", "Item 2", "Item 3", "Item 4", "Item 5"] });
+    expect(empty.shorterList).toEqual({ id: expect.any(String), items: 0, lastComplete: 6, held: false, toRemove: 6, titles: ["Item 1", "Item 2", "Item 3", "Item 4", "Item 5"], listedBy: "api" });
     expect(empty.shorterList.id).not.toBe(short.shorterList.id);
 
     // A sync that refuses nothing forgets it, a failed one too.
@@ -276,7 +276,7 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
   it("removes every document once an empty list is accepted, and an empty list after it is no change", async () => {
     const id = await create("Emptied", items(1, 2, 3));
     list = [];
-    expect((await sync(id)).shorterList).toEqual({ id: expect.any(String), items: 0, lastComplete: 3, held: false, toRemove: 3, titles: ["Item 1", "Item 2", "Item 3"] });
+    expect((await sync(id)).shorterList).toEqual({ id: expect.any(String), items: 0, lastComplete: 3, held: false, toRemove: 3, titles: ["Item 1", "Item 2", "Item 3"], listedBy: "api" });
 
     expect(await sync(id, await accepting(id))).toMatchObject({ status: "succeeded", lastError: null, documentCount: 0, shorterList: null });
     expect(await state(id)).toMatchObject({ goodItems: 0 });

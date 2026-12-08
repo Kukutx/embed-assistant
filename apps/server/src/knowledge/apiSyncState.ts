@@ -14,7 +14,7 @@ import type { ApiPageRecord } from "./connectors/jsonApi.js";
  * source shows, the settings it was read with, and a digest of the ids of the documents accepting it removes
  * (never shown: an accepted sync removes exactly those, or nothing).
  */
-export type RefusedList = Omit<ShorterList, "id"> & { scope: string; digest: string };
+export type RefusedList = Omit<ShorterList, "id" | "listedBy"> & { scope: string; digest: string };
 
 export interface ApiSyncState {
   /** api sources: validators of the last complete, clean read, when the API sent some: hash of the settings, limits and readers it used. */
@@ -33,6 +33,16 @@ export interface ApiSyncState {
 
 /** Sources that read a list (an API's items, a sitemap's or llms.txt's pages): the shorter-list guard protects them. */
 export const isListSource = (type: string): boolean => type === "api" || type === "sitemap";
+
+/** An llms.txt index, read as a markdown list of links (a `sitemap` source at such an address). */
+export const isLlmsTxt = (url: string): boolean => /\/llms(-full)?\.txt$/i.test(new URL(url).pathname);
+
+/** What lists a list source's items: an API, a sitemap or an llms.txt index (null for other sources). */
+export function listedBy(source: Pick<SourceRow, "type" | "url">): ShorterList["listedBy"] | null {
+  if (source.type === "api") return "api";
+  if (source.type === "sitemap") return isLlmsTxt(source.url!) ? "llms_txt" : "sitemap";
+  return null;
+}
 
 /** The item count of the last good sync is compared only while the address, settings and item limit stay the same. */
 export function apiScopeKey(source: Pick<SourceRow, "url" | "config" | "max_pages">): string {
@@ -106,6 +116,7 @@ export function refusedList(source: Pick<SourceRow, "id" | "type" | "url" | "con
       held: refused.held,
       toRemove: refused.toRemove,
       titles: refused.titles,
+      listedBy: listedBy(source)!,
     }
   );
 }

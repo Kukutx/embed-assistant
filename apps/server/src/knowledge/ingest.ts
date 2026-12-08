@@ -4,7 +4,7 @@ import type { Logger } from "pino";
 import type { Sql } from "../db/pool.js";
 import { dueSources, getSource, isPushedSource, queueSourceSync, setSourceStatus, type SourceRow } from "../db/store.js";
 import { isLastAttempt, type JobRow } from "./jobs.js";
-import { apiScopeKey, isListSource, listBaseline, type ApiSyncState, type ListBaseline, type RefusedList } from "./apiSyncState.js";
+import { apiScopeKey, isListSource, isLlmsTxt, listBaseline, listedBy, type ApiSyncState, type ListBaseline, type RefusedList } from "./apiSyncState.js";
 import type { SourceSyncNote } from "@embed-assistant/protocol";
 import { recordAudit } from "../lib/audit.js";
 import { sha256Hex } from "../lib/crypto.js";
@@ -982,20 +982,16 @@ interface ListWords {
   really: string;
 }
 
-const LIST_WORDS: Record<"api" | "sitemap" | "llms", ListWords> = {
+const LIST_WORDS: Record<NonNullable<ReturnType<typeof listedBy>>, ListWords> = {
   api: { empty: "the API returned no items", returned: "the API returned", unit: "items", lists: "the API lists", really: "the API really lists fewer items now" },
   sitemap: { empty: "sitemap contained no URLs", returned: "the sitemap listed", unit: "pages", lists: "the sitemap lists", really: "the sitemap really lists fewer pages now" },
-  llms: { empty: "llms.txt contained no links", returned: "llms.txt listed", unit: "pages", lists: "llms.txt lists", really: "llms.txt really lists fewer pages now" },
+  llms_txt: { empty: "llms.txt contained no links", returned: "llms.txt listed", unit: "pages", lists: "llms.txt lists", really: "llms.txt really lists fewer pages now" },
 };
-
-/** An llms.txt index, read as a markdown list of links (a `sitemap` source at such an address). */
-const isLlmsTxt = (url: string) => /\/llms(-full)?\.txt$/i.test(new URL(url).pathname);
 
 /** The words of a list source; null for other sources. */
 function listWords(source: Pick<SourceRow, "type" | "url">): ListWords | null {
-  if (source.type === "api") return LIST_WORDS.api;
-  if (source.type === "sitemap") return LIST_WORDS[isLlmsTxt(source.url!) ? "llms" : "sitemap"];
-  return null;
+  const by = listedBy(source);
+  return by && LIST_WORDS[by];
 }
 
 /**
