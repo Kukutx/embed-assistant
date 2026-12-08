@@ -121,3 +121,10 @@ jobs:
           helm template ga "$chart" -f "$chart/ci/full-values.yaml" > /dev/null
           # Without a secret the chart must refuse to render.
           if helm template ga "$chart" > /dev/null 2>&1; then echo "expected a failure without SECRET_KEY"; exit 1; fi
+      - name: Installed releases keep their resource names
+        run: |
+          # A release installed as ea has resources named ea-embed-assistant, and Deployments select their pods by app.kubernetes.io/name, which cannot change.
+          chart=deploy/helm/embed-assistant
+          rendered=$(helm template ea "$chart" -f "$chart/ci/full-values.yaml")
+          grep -q '^  name: ea-embed-assistant$' <<<"$rendered" || { echo "the release's resource names changed"; exit 1; }
+          grep -q '^ *app.kubernetes.io/name: embed-assistant$' <<<"$rendered" || { echo "the selector label changed"; exit 1; }
