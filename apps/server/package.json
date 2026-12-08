@@ -17,7 +17,7 @@
     "rotate-secrets": "tsx src/cli/rotateSecrets.ts"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.14.0",
+    "@anthropic-ai/sdk": "^1.16.0",
     "@embed-assistant/protocol": "workspace:*",
     "@hono/node-server": "^2.1.11",
     "@opentelemetry/api": "1.10.0",
@@ -26,14 +26,14 @@
     "@opentelemetry/exporter-trace-otlp-http": "0.301.2",
     "@opentelemetry/resources": "3.1.1",
     "@opentelemetry/sdk-trace": "3.1.1",
-    "hono": "^4.13.22",
-    "jose": "^6.2.18",
+    "hono": "^4.13.23",
+    "jose": "^6.2.19",
     "mammoth": "1.13.0",
     "node-html-parser": "^9.0.7",
     "pino": "^10.0.0",
-    "postgres": "^4.1.1",
-    "tldts": "~7.6.1",
-    "undici": "^8.13.1",
+    "postgres": "^4.2.0",
+    "tldts": "~7.6.4",
+    "undici": "^8.14.0",
     "unpdf": "2.2.3",
     "zod": "^4.1.0"
   },
