@@ -181,18 +181,21 @@ describe.skipIf(!DB)("functions that run in the caller's transaction (postgres)"
 
     it("changes in the caller's transaction, under the API's rules, and rolls back with it", async () => {
       const api = await createSourceChecked(sql, admin(), KnowledgeSourceInput.parse({ name: "Catalogo", type: "api", url: "https://api.example/catalog", config: withHeaders }));
-      const feed = await createSourceChecked(sql, admin(), KnowledgeSourceInput.parse({ name: "Ricerche", type: "suggestions", url: "https://www.example.org/feed" }));
+      const feed = await createSourceChecked(sql, admin(), KnowledgeSourceInput.parse({ name: "Ricerche", type: "suggestions", url: "https://www.example.org/feed", feed: { headers: { "X-Key": "marker-feed" } } }));
       const inside = await rolledBack(async (tx) => {
-        // New settings without headers: the stored headers and their names stay.
+        // New settings without headers: the stored headers and their names stay, for an api source and for a feed.
         const kept = await updateSourceChecked(tx, admin(), api.id, KnowledgeSourcePatch.parse({ name: "Catalogo nuovo", config: { ...apiInput, itemsPath: "items" } }));
+        const feedKept = await updateSourceChecked(tx, admin(), feed.id, KnowledgeSourcePatch.parse({ feed: { itemsPath: "data.items" } }));
         const editorApi = await updateSourceChecked(tx, editor(), api.id, KnowledgeSourcePatch.parse({ name: "Mio" })).catch((e: unknown) => e);
         const seldom = await updateSourceChecked(tx, admin(), feed.id, KnowledgeSourcePatch.parse({ syncIntervalHours: 720 })).catch((e: unknown) => e);
         const none = await updateSourceChecked(tx, admin(), "src_missing", KnowledgeSourcePatch.parse({ name: "X" }));
-        return { kept, editorApi, seldom, none, top: await writtenByTop(tx, "knowledge_sources", api.id) };
+        return { kept, feedKept, editorApi, seldom, none, top: await writtenByTop(tx, "knowledge_sources", api.id) };
       });
       expect(inside.kept!.before.name).toBe("Catalogo");
       expect(inside.kept!.source).toMatchObject({ name: "Catalogo nuovo", secret_headers_enc: api.secret_headers_enc });
       expect(inside.kept!.source.config).toMatchObject({ itemsPath: "items", headerNames: ["Authorization"] });
+      expect(feed.secret_headers_enc).toBeTruthy();
+      expect(inside.feedKept!.source).toMatchObject({ secret_headers_enc: feed.secret_headers_enc, config: { itemsPath: "data.items", headerNames: ["X-Key"] } });
       expect(inside.top).toBe(true);
       expect(inside.editorApi).toMatchObject({ code: "forbidden" });
       expect(inside.seldom).toMatchObject({ code: "bad_request", details: { reason: "feed_interval_too_long" } });
