@@ -9,6 +9,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createSql, type Sql } from "../src/db/pool.js";
 import { migrate } from "../src/db/migrate.js";
 import { createSource, createTenant, getSource, updateSource, type SourceRow } from "../src/db/store.js";
+import { importAnswers, prepareAnswers, saveAnswer, writeAnswers } from "../src/knowledge/answers.js";
+import { questionLines } from "../src/knowledge/answerText.js";
 import { storedSettings } from "../src/knowledge/connectors/jsonApi.js";
 import { upsertDocument } from "../src/knowledge/ingest.js";
 import { createSourceChecked, updateSourceChecked } from "../src/knowledge/sources.js";
@@ -46,6 +48,36 @@ describe.skipIf(!DB)("functions that run in the caller's transaction (postgres)"
         if (!(err instanceof Rollback)) throw err;
       });
     return out;
+  }
+
+  /** Runs `fn` in a transaction and keeps it open, with the locks it took, until `release()`. */
+  function holding(fn: (tx: import("postgres").TransactionSql<{}>) => Promise<unknown>) {
+    let release!: () => void;
+    const released = new Promise<void>((r) => (release = r));
+    let ran!: () => void;
+    const ready = new Promise<void>((r) => (ran = r));
+    const done = sql.begin(async (tx) => {
+      await fn(tx);
+      ran();
+      await released;
+    });
+    return { ready: Promise.race([ready, done]), release, done };
+  }
+
+  /** Whether `p` comes to wait for a lock before it settles (sessions of this test's database only). */
+  async function waitsForLock(p: Promise<unknown>, ms = 3000): Promise<boolean> {
+    let settled = false;
+    p.then(
+      () => (settled = true),
+      () => (settled = true),
+    );
+    for (const until = Date.now() + ms; Date.now() < until; ) {
+      if (settled) return false;
+      const [r] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+      if (r!.n > 0) return true;
+      await new Promise((ok) => setTimeout(ok, 10));
+    }
+    return false;
   }
 
   beforeAll(async () => {
@@ -129,6 +161,66 @@ describe.skipIf(!DB)("functions that run in the caller's transaction (postgres)"
       expect(inside.seldom).toMatchObject({ code: "bad_request", details: { reason: "feed_interval_too_long" } });
       expect(inside.none).toBeNull();
       expect(await getSource(sql, tenantId, api.id)).toMatchObject({ name: "Catalogo", config: { itemsPath: "data" } });
+    });
+  });
+
+  describe("writing answers", () => {
+    const answersSource = (name: string) => createSource(sql, tenantId, { name, type: "answers", url: null, access: ["public"], maxPages: 10 });
+    const rows = (pairs: [string, string][]) => pairs.map(([q, answer]) => ({ lines: questionLines(q), answer }));
+    /** Each answer with the text its document is indexed with. */
+    const indexed = (tx: Sql | import("postgres").TransactionSql<{}>, sourceId: string) =>
+      tx<{ id: string; question: string; answer: string; content: string }[]>`
+        SELECT a.id, a.question, a.answer, string_agg(c.content, ' ' ORDER BY c.ord) AS content
+        FROM verified_answers a JOIN chunks c ON c.document_id = a.document_id
+        WHERE a.source_id = ${sourceId} GROUP BY a.id ORDER BY a.question`;
+
+    it("writes prepared rows in the caller's transaction with one lock, by the import's rules, and rolls back with it", async () => {
+      const src = await answersSource("Domande frequenti");
+      const known = rows([["Opening hours?", "From 9 to 12."], ["Where to park?", "Behind the town hall."], ["Lost card?", "Call the office."]]);
+      await importAnswers(deps(), src, known, "staff");
+      const before = await indexed(sql, src.id);
+      // Existing answers matched by the first question line in any case and spacing; a question twice in one batch is one answer.
+      const batch = rows([["opening  HOURS?", "From 8 to 13."], ["where to park?\nParking?", "Behind the town hall."], ["Lost card?", "Call the office."], ["Tax?", "Pay online."], ["tax?", "Pay online or at the desk."]]);
+      const prepared = await prepareAnswers(deps(), src, batch);
+      const inside = await rolledBack(async (tx) => {
+        const counts = await writeAnswers(deps(), tx, src, batch, prepared, "import");
+        const [locks] = await tx<{ n: number }[]>`SELECT count(*)::int AS n FROM pg_locks WHERE pid = pg_backend_pid() AND locktype = 'advisory'`;
+        return { counts, locks: locks!.n, answers: await indexed(tx, src.id), top: await writtenByTop(tx, "verified_answers", before[0]!.id) };
+      });
+      expect(inside.counts).toEqual({ created: 1, updated: 3, unchanged: 1, vectorDim: null });
+      // One lock for the source, whatever the number of answers it replaces.
+      expect(inside.locks).toBe(1);
+      expect(inside.top).toBe(true);
+      expect(inside.answers.map((a) => a.question).sort()).toEqual(["Lost card?", "opening  HOURS?", "tax?", "where to park?\nParking?"].sort());
+      // The same answers kept their ids, and each answer agrees with its indexed text.
+      expect(inside.answers.filter((a) => before.some((b) => b.id === a.id))).toHaveLength(3);
+      for (const a of inside.answers) expect(a.content).toContain(a.answer);
+      // Nothing of it outlives the caller's rollback: rows, documents and passages as they were.
+      expect(await indexed(sql, src.id)).toEqual(before);
+      expect(await sql`SELECT 1 FROM documents WHERE source_id = ${src.id} AND title IN ('Tax?', 'tax?')`).toEqual([]);
+    });
+
+    it("makes a single save of another answer of the source wait for it, and both are kept whole", async () => {
+      const src = await answersSource("Sportello");
+      await importAnswers(deps(), src, rows([["Opening hours?", "From 9 to 12."]]), "staff");
+      const [hours] = await indexed(sql, src.id);
+      const batch = rows([["Where to park?", "Behind the town hall."]]);
+      const prepared = await prepareAnswers(deps(), src, batch);
+      const importing = holding((tx) => writeAnswers(deps(), tx, src, batch, prepared, "import"));
+      let save: Promise<unknown> | undefined;
+      try {
+        await importing.ready;
+        save = saveAnswer(deps(), src, { id: hours!.id, question: "Opening hours?", answer: "From 8 to 13." }, "staff");
+        expect(await waitsForLock(save), "the single save waits for the write of many").toBe(true);
+      } finally {
+        importing.release();
+        await Promise.allSettled([importing.done, save]);
+      }
+      await importing.done;
+      await save;
+      const after = await indexed(sql, src.id);
+      expect(after.map((a) => [a.question, a.answer])).toEqual([["Opening hours?", "From 8 to 13."], ["Where to park?", "Behind the town hall."]]);
+      for (const a of after) expect(a.content).toContain(a.answer);
     });
   });
 });
