@@ -194,7 +194,7 @@ In entrambi i casi la chat sospesa mostra anche l'**Avviso** e i **Link nella sc
 Mentre il widget è sospeso:
 
 - L'assistente non risponde a nessuno: le nuove domande vengono rifiutate subito, anche in una chat già aperta (alla domanda successiva mostra che è sospesa) e nelle pagine che mostrano ancora il pulsante. Niente viene inviato a un modello di IA. Anche la ricerca e il centro assistenza sono chiusi. Una risposta che si sta scrivendo quando premi **Sospendi** viene completata.
-- Le conversazioni già seguite da una persona del team, o in attesa di una persona, continuano in **Richieste all'operatore**. Una richiesta di parlare con una persona fatta da una chat già aperta arriva comunque al team, senza il riassunto dell'IA.
+- Le conversazioni già seguite da una persona del team, o in attesa di una persona, continuano in **Richieste all'operatore**, e da lì il team può ancora prendere in carico una conversazione: il visitatore la vede al posto dell'avviso di sospensione. Una richiesta di parlare con una persona in una conversazione già iniziata arriva comunque al team, senza il riassunto dell'IA.
 - La riga mostra **Sospeso**, da quando e chi l'ha sospeso. **Panoramica → Da controllare** e la verifica prima della pubblicazione (un **Consiglio** che nessuno può confermare) te lo ricordano finché non riprendi.
 - Salvare il modulo del widget non lo riprende e non cambia il modo della sospensione. Per passare da «chat nascosta» ad «avviso» o viceversa, apri **Modifica** e premi **Cambia cosa vedono i visitatori**: la chat resta sospesa.
 
