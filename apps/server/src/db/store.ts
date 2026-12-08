@@ -627,10 +627,12 @@ export async function deleteAssistant(sql: Tx, tenantId: string, id: string): Pr
 
 /**
  * Readiness confirmations of widgets no longer there, after a delete in the same transaction: deleted after the
- * widgets, so that one confirmed meanwhile (confirmItem waits for the widget's row) goes too.
+ * widgets, so that one confirmed meanwhile (confirmItem waits for the widget's row) goes too. `null`: of every
+ * tenant, at start-up (db/startup.ts), for widgets that a version before 1.0.43 deleted after a rollback.
  */
-async function dropOrphanConfirmations(tx: Tx, tenantId: string): Promise<void> {
-  await tx`DELETE FROM readiness_confirmations c WHERE c.tenant_id = ${tenantId} AND c.widget_id <> ''
+export async function dropOrphanConfirmations(tx: Tx, tenantId: string | null): Promise<void> {
+  const tenant = tenantId === null ? tx`` : tx`AND c.tenant_id = ${tenantId}`;
+  await tx`DELETE FROM readiness_confirmations c WHERE c.widget_id <> '' ${tenant}
     AND NOT EXISTS (SELECT 1 FROM widgets w WHERE w.tenant_id = c.tenant_id AND w.id = c.widget_id)`;
 }
 

@@ -2,6 +2,12 @@
 
 All notable changes are documented here. The project follows [Semantic Versioning](https://semver.org/); the `/v1` HTTP protocol is backward compatible across 1.x.
 
+## 1.0.44 (Unreleased)
+
+### Fixes
+
+- **Readiness confirmations of widgets deleted after a rollback are removed.** A server rolled back to 1.0.42 deletes a widget, or an assistant with its widgets, without their readiness confirmations, so the reviewer's name and note stayed in the database until a later delete on 1.0.43. The server (and `migrate`) now removes the confirmations of widgets that no longer exist each time it starts.
+
 ## 1.0.43
 
 ### Before you upgrade
