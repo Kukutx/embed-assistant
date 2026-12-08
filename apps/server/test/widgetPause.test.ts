@@ -422,8 +422,13 @@ describe.skipIf(!DB)("widget pause and the questions already taken (postgres)", 
     throw new Error(`timed out: ${what}`);
   };
   const runRow = async (id: string) => (await sql<{ status: string; error_code: string | null }[]>`SELECT status, error_code FROM runs WHERE id = ${id}`)[0]!;
-  const ended = (id: string) => until(async () => !["queued", "running"].includes((await runRow(id)).status), `run ${id} ended`);
   const events = (id: string) => sql<{ type: string; data: Record<string, any> }[]>`SELECT type, data FROM run_events WHERE run_id = ${id} ORDER BY seq`;
+  /** Ended, with its last event written: the status is stored just before it, so a busy machine may read one without the other. */
+  const ended = (id: string) =>
+    until(
+      async () => !["queued", "running"].includes((await runRow(id)).status) && (await events(id)).some((e) => ["run.completed", "run.failed", "run.cancelled"].includes(e.type)),
+      `run ${id} ended`,
+    );
   const ask = async (content: string, extra: Record<string, unknown> = {}) => {
     const conv = (await visitor("POST", "/v1/conversations", {}, 201)).id as string;
     return (await visitor("POST", `/v1/conversations/${conv}/runs`, { content, ...extra }, 202)).run.id as string;
