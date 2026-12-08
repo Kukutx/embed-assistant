@@ -23,7 +23,8 @@ await admin.end();
 
 const port = process.env.E2E_PORT ?? "8788";
 // PUBLIC_BASE_URL makes the seeded widget accept this origin, so the demo page can embed it.
-const env = { ...process.env, NODE_ENV: "production", DATABASE_URL: url.href, PORT: port, PUBLIC_BASE_URL: `http://localhost:${port}`, LOG_LEVEL: "warn" };
+// API sources read a test API that the tests start on this machine (a private address).
+const env = { ...process.env, NODE_ENV: "production", DATABASE_URL: url.href, PORT: port, PUBLIC_BASE_URL: `http://localhost:${port}`, LOG_LEVEL: "warn", INGEST_ALLOW_PRIVATE_NETWORKS: "true" };
 // A fixed key for a throwaway database; never used outside these tests.
 env.SECRET_KEY = "e2e-only-secret-key-not-for-real-use-0123456789";
 for (const k of ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL", "OLLAMA_BASE_URL", "EMBEDDINGS_BASE_URL", "RERANK_BASE_URL", "LOCAL_EMBEDDINGS", "MODELS_CONFIG"]) delete env[k];

@@ -1,6 +1,6 @@
 import { allowed } from "../lib/auth.js";
 import { plural, tx } from "../lib/i18n.js";
-import { accessLabel, address, api, busy, busySubmit, confirmAction, csv, errorNotice, field, fmtBytes, fmtDate, fmtNumber, guardUnsaved, h, headRow, modal, notice, parseJson, present, safely, technicalDetails } from "../lib/ui.js";
+import { accessLabel, address, api, busy, busySubmit, confirmAction, csv, errorNotice, field, fmtBytes, fmtDate, fmtNumber, guardUnsaved, h, headRow, modal, notice, parseJson, present, safely, showError, technicalDetails } from "../lib/ui.js";
 import { refreshLater, route } from "../lib/nav.js";
 import { answersDialog } from "./answers.js";
 import { outboundProblem } from "./webhooks.js";
@@ -35,7 +35,7 @@ export async function knowledge(main) {
                     s.config?.headersUnreadable ? h("div", { class: "small bad", text: tx("Headers not readable: enter them again.") }) : null,
                   ),
                   h("td", { "data-label": tx("Access") }, s.access.map((a) => h("span", { class: "badge", text: accessLabel(a) }))),
-                  h("td", { "data-label": tx("Status") }, badge(s.status), s.lastError ? h("div", { class: "small muted" }, technicalDetails(s.lastError)) : null),
+                  h("td", { "data-label": tx("Status") }, badge(s.status), s.lastError ? h("div", { class: "small muted" }, technicalDetails(s.lastError)) : null, acceptButton(s)),
                   h("td", { "data-label": tx("Documents"), text: fmtNumber(s.documentCount) }),
                   h("td", { class: "small", "data-label": tx("Last update"), text: fmtDate(s.lastIngestedAt) }),
                   h(
@@ -80,6 +80,44 @@ export async function knowledge(main) {
     list.length ? await searchTester() : null,
   ));
   if (list.some((s) => s.status === "queued" || s.status === "running")) refreshLater(() => route(), 3000);
+}
+
+/** Under a list the last sync refused (much shorter, or empty): the action that accepts it, for those who may sync. */
+function acceptButton(s) {
+  if (!s.shorterList || !canEdit() || s.status === "queued" || s.status === "running") return null;
+  return h("div", { style: "margin-top:6px" }, h("button", { class: "btn small", type: "button", text: tx("Accept the shorter list"), onclick: safely(() => acceptShorterList(s)) }));
+}
+
+/**
+ * Asks with the numbers the refused sync saw, then syncs once with the list accepted. That sync removes what
+ * the API no longer lists, only if it reads every item and the API still lists at least as many.
+ */
+async function acceptShorterList(s) {
+  const l = s.shorterList;
+  const message = l.items
+    ? tx("The API now lists {0} items; its last complete sync listed {1}. The next sync removes the documents it no longer lists.", fmtNumber(l.items), fmtNumber(l.lastComplete))
+    : tx("The API now lists no items; its last complete sync listed {0}. The next sync removes every document of this source.", fmtNumber(l.lastComplete));
+  const details = h(
+    "div",
+    {},
+    h("p", { text: plural(l.toRemove, tx("About 1 document will be removed."), tx("About {0} documents will be removed.", fmtNumber(l.toRemove))) }),
+    l.titles.length ? h("ul", { class: "small" }, l.titles.map((t) => h("li", { dir: "auto", text: t })), l.toRemove > l.titles.length ? h("li", { class: "muted", text: tx("and {0} more", fmtNumber(l.toRemove - l.titles.length)) }) : null) : null,
+    h("p", {
+      class: "small",
+      text: tx("Accept it only if the API really lists fewer items now, for example when data must be removed by law: on office holders after their mandate ends, or transparency data after its publication period."),
+    }),
+    l.items ? h("p", { class: "small muted", text: tx("If the API lists fewer than {0} items by then, or cannot be read in full, nothing is removed.", fmtNumber(l.items)) }) : null,
+  );
+  if (!(await confirmAction(message, tx("Accept and sync"), { details }))) return;
+  try {
+    await api("POST", `/sources/${s.id}/sync`, { acceptShorterList: { items: l.items } });
+  } catch (err) {
+    // Another sync ran or is running meanwhile: say so, then show the list as it is now.
+    if (err?.status !== 409) throw err;
+    showError(err).addEventListener("close", () => route());
+    return;
+  }
+  route();
 }
 
 /** Question topics: the latest analysis, and a button to run one for the selected period. */

@@ -1,4 +1,5 @@
-import { allowConsoleError, expect, expectAccessible, menuViews, openPage, seed, signIn, storeUnreadableSecret, test, title } from "./helpers.js";
+import { createServer } from "node:http";
+import { allowConsoleError, expect, expectAccessible, menuViews, openPage, seed, signIn, signInAs, storeUnreadableSecret, test, title } from "./helpers.js";
 
 test("refuses a wrong admin key and stays on the sign-in page", async ({ page }) => {
   await page.goto("/admin/");
@@ -874,6 +875,74 @@ test("saves an API source's date order and shows it again when editing", async (
   await expect(page.locator("dialog[open]")).toHaveCount(0);
   await page.locator("tr", { hasText: name }).getByRole("button", { name: "Edit" }).click();
   await expect(page.locator("dialog[open]").getByLabel("Date order")).toHaveValue("mdy");
+});
+
+test("accepts a shorter API list after showing what it removes", async ({ page, request, browser }) => {
+  // A test API on this machine: six decisions, then two (the others removed, as the law asks after a while).
+  let list = Array.from({ length: 6 }, (_, i) => ({ id: i + 1, name: `Delibera ${i + 1}`, text: `Testo della delibera numero ${i + 1}, pubblicata all'albo.` }));
+  let delay = 0;
+  const testApi = createServer((_, res) => setTimeout(() => res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: list })), delay));
+  await new Promise((resolve) => testApi.listen(0, "127.0.0.1", resolve));
+  const headers = { authorization: `Bearer ${seed().adminKey}` };
+  const name = `Albo API ${Date.now()}`;
+  const read = async (id) => (await request.get(`/v1/admin/sources/${id}`, { headers })).json();
+  const synced = async (id) => {
+    await expect.poll(async () => (await read(id)).status, { timeout: 20_000 }).toMatch(/^(succeeded|failed)$/);
+    return read(id);
+  };
+  const config = { itemsPath: "data", fields: { id: "id", title: "name", body: "text" }, pagination: { type: "none" } };
+  const created = await request.post("/v1/admin/sources", { headers, data: { name, type: "api", url: `http://127.0.0.1:${testApi.address().port}/albo`, config } });
+  expect(created.status()).toBe(201);
+  const { id } = await created.json();
+  try {
+    expect(await synced(id)).toMatchObject({ status: "succeeded", documentCount: 6, shorterList: null });
+    list = list.slice(0, 2);
+    expect((await request.post(`/v1/admin/sources/${id}/sync`, { headers })).status()).toBe(202);
+    expect((await synced(id)).shorterList).toMatchObject({ items: 2, lastComplete: 6, toRemove: 4 });
+
+    await signIn(page);
+    await openPage(page, "knowledge");
+    const row = page.locator("tr", { hasText: name });
+    const accept = row.getByRole("button", { name: "Accept the shorter list" });
+    // Only the source whose last sync refused its list offers it.
+    await expect(page.getByRole("button", { name: "Accept the shorter list" })).toHaveCount(1);
+    await accept.click();
+    const dialog = page.locator("dialog[open]");
+    await expect(dialog.locator("p").first()).toHaveText("The API now lists 2 items; its last complete sync listed 6. The next sync removes the documents it no longer lists.");
+    await expect(dialog).toContainText("About 4 documents will be removed.");
+    await expect(dialog.getByRole("listitem")).toHaveText(["Delibera 3", "Delibera 4", "Delibera 5", "Delibera 6"]);
+    await expect(dialog).toContainText("when data must be removed by law");
+    await expect(dialog).toContainText("If the API lists fewer than 2 items by then, or cannot be read in full, nothing is removed.");
+    await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await expectAccessible(page);
+    // Cancel changes nothing.
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
+    expect(await read(id)).toMatchObject({ status: "succeeded", documentCount: 6 });
+
+    // Read-only roles are not offered it.
+    const viewer = await browser.newPage();
+    await signInAs(viewer, "viewer");
+    await openPage(viewer, "knowledge");
+    await expect(viewer.locator("tr", { hasText: name })).toBeVisible();
+    await expect(viewer.getByRole("button", { name: "Accept the shorter list" })).toHaveCount(0);
+    await viewer.close();
+
+    // Confirmed: one sync with the list accepted removes the four the API no longer lists. The API answers
+    // slowly, so the list shows that sync under way: the action is not offered again meanwhile.
+    delay = 3000;
+    await accept.click();
+    await page.locator("dialog[open]").getByRole("button", { name: "Accept and sync" }).click();
+    await expect(row.locator('td[data-label="Status"] .badge')).toHaveText(/^(queued|updating)$/);
+    expect(await accept.count()).toBe(0);
+    await expect(row.locator('td[data-label="Documents"]')).toHaveText("2", { timeout: 20_000 });
+    await expect(row.locator('td[data-label="Status"] .badge')).toHaveText("up to date");
+    await expect(accept).toHaveCount(0);
+    expect(await read(id)).toMatchObject({ status: "succeeded", lastError: null, documentCount: 2, shorterList: null });
+  } finally {
+    await request.delete(`/v1/admin/sources/${id}`, { headers });
+    testApi.close();
+  }
 });
 
 /** The rows of a list (in the browser): words cut over two lines in the name and in addresses, widths, actions in view. */
