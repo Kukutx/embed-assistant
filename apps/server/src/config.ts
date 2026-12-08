@@ -127,17 +127,20 @@ const EnvSchema = z.object({
   RERANK_API_KEY: z.string().optional(),
   RERANK_MODEL: z.string().optional(),
   RERANK_PRIVATE: bool.optional(),
-  /** Per-session and per-IP limits for creating runs. */
+  /**
+   * Per-session and per-IP limits for creating runs, over the last minute or hour (sliding). The per-IP ones are
+   * generous: offices, schools and mobile carriers put many visitors behind one IP.
+   */
   RATE_LIMIT_RUNS_PER_MINUTE: z.coerce.number().int().min(1).default(10),
-  RATE_LIMIT_RUNS_PER_HOUR_IP: z.coerce.number().int().min(1).default(600),
-  RATE_LIMIT_SESSIONS_PER_HOUR_IP: z.coerce.number().int().min(1).default(300),
+  RATE_LIMIT_RUNS_PER_HOUR_IP: z.coerce.number().int().min(1).default(3000),
+  RATE_LIMIT_SESSIONS_PER_HOUR_IP: z.coerce.number().int().min(1).default(1500),
   /** Default daily model-token budget per widget (0 = unlimited). */
   DEFAULT_DAILY_TOKEN_BUDGET: z.coerce.number().int().min(0).default(2_000_000),
   /** Answers generated at once in this process; more wait in a queue of RUN_QUEUE_MAX, then get 429. */
   MAX_CONCURRENT_RUNS: z.coerce.number().int().min(1).max(10_000).default(100),
   RUN_QUEUE_MAX: z.coerce.number().int().min(0).max(100_000).default(100),
-  /** Answers in progress per client IP in this process. */
-  MAX_ACTIVE_RUNS_PER_IP: z.coerce.number().int().min(1).max(10_000).default(10),
+  /** Answers in progress per client IP in this process (many visitors may share one IP). */
+  MAX_ACTIVE_RUNS_PER_IP: z.coerce.number().int().min(1).max(10_000).default(40),
   /** Open answer streams per visitor and per client IP in this process. */
   MAX_STREAMS_PER_SUBJECT: z.coerce.number().int().min(1).max(1_000).default(8),
   MAX_STREAMS_PER_IP: z.coerce.number().int().min(1).max(100_000).default(200),

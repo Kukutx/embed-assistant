@@ -1,11 +1,20 @@
 import { createHmac } from "node:crypto";
+import type { TransactionSql } from "postgres";
 import { ErrorCode } from "@embed-assistant/protocol";
 import type { Sql } from "../db/pool.js";
 import { ApiError } from "./errors.js";
 
 /**
- * Fixed-window counters in Postgres: correct across any number of server
- * instances without adding Redis. One UPSERT per check.
+ * Counters in Postgres: correct across any number of server instances without
+ * adding Redis. One statement per check.
+ *
+ * Rates (`hit`) slide: a request counts against the last `windowSeconds`, as
+ * this window's count plus the previous window's weighted by the share of it
+ * still inside that span (the sliding-window counter Cloudflare and others
+ * use). So a burst at :59 and one at :01 count together, and a client that was
+ * refused gets room back gradually instead of at the next clock hour. A refused
+ * request is not counted. Totals (`consume`, e.g. bytes per UTC day) count per
+ * calendar window.
  *
  * Keys hold IP addresses and visitor ids, so only an HMAC of them is stored
  * (keyed from SECRET_KEY), behind a readable prefix such as `run:ip`.
@@ -14,6 +23,8 @@ export class RateLimiter {
   constructor(
     private readonly sql: Sql,
     private readonly keySecret: Buffer,
+    /** The clock, in milliseconds (tests move it). */
+    private readonly clock: () => number = Date.now,
   ) {}
 
   /** The stored form of a key: its first two parts, then an HMAC of the whole key. */
@@ -31,20 +42,53 @@ export class RateLimiter {
     return new ApiError(ErrorCode.RateLimited, message, { limit, windowSeconds }, retryAfter);
   }
 
-  async hit(key: string, limit: number, windowSeconds: number): Promise<void> {
-    const now = Date.now();
-    const windowStart = this.windowOf(windowSeconds, now);
-    const rows = await this.sql<{ count: number }[]>`
-      INSERT INTO rate_limits (key, window_start, count) VALUES (${this.storedKey(key)}, ${windowStart}, 1)
-      ON CONFLICT (key, window_start) DO UPDATE SET count = rate_limits.count + 1
-      RETURNING count`;
-    const count = rows[0]?.count ?? 1;
-    if (count > limit) throw this.limited(windowStart, windowSeconds, now, limit);
+  /**
+   * Count one request unless the last `windowSeconds` already hold `limit`; then 429 with the
+   * seconds until there is room again. Given a transaction (`tx`), the request counts only if it
+   * commits: the caller can refuse it later for another reason without using up the allowance.
+   */
+  async hit(key: string, limit: number, windowSeconds: number, tx: Sql | TransactionSql<{}> = this.sql): Promise<void> {
+    const now = this.clock();
+    const span = windowSeconds * 1000;
+    const start = this.windowOf(windowSeconds, now);
+    const previous = new Date(start.getTime() - span);
+    // The share of the previous window still inside the last `windowSeconds`.
+    const weight = 1 - (now - start.getTime()) / span;
+    const stored = this.storedKey(key);
+    const [r] = await tx<{ counted: number | null; previous: number; current: number }[]>`
+      WITH r AS (SELECT coalesce((SELECT count FROM rate_limits WHERE key = ${stored} AND window_start = ${previous}), 0) AS count),
+      p AS (SELECT count * ${weight}::float8 AS n FROM r),
+      c AS (SELECT count FROM rate_limits WHERE key = ${stored} AND window_start = ${start}),
+      counted AS (
+        INSERT INTO rate_limits (key, window_start, count)
+        SELECT ${stored}, ${start}, 1 FROM p WHERE p.n + 1 <= ${limit}
+        ON CONFLICT (key, window_start) DO UPDATE SET count = rate_limits.count + 1
+          WHERE (SELECT n FROM p) + rate_limits.count + 1 <= ${limit}
+        RETURNING count)
+      SELECT (SELECT count FROM counted) AS counted, (SELECT count FROM r) AS previous, coalesce((SELECT count FROM c), 0) AS current`;
+    if (r?.counted == null) {
+      const retryAfter = this.slideAfter(r?.previous ?? 0, r?.current ?? limit, limit, start.getTime(), span, now);
+      throw new ApiError(ErrorCode.RateLimited, "too many requests, slow down", { limit, windowSeconds }, retryAfter);
+    }
   }
 
-  /** Add `amount` (e.g. bytes) to a window's total unless that would pass `limit`; then 429. */
+  /**
+   * Seconds until one more request fits, if none comes meanwhile: while this window's count leaves
+   * room, until enough of the previous window has slid out; else into the next window, until
+   * enough of this one has.
+   */
+  private slideAfter(previous: number, current: number, limit: number, start: number, span: number, now: number): number {
+    const room = limit - 1 - current;
+    const at =
+      room >= 0 && previous > room
+        ? start + span * (1 - room / previous)
+        : start + span + (current > limit - 1 ? span * (1 - (limit - 1) / current) : 0);
+    return Math.max(1, Math.ceil((Math.round(at) - now) / 1000));
+  }
+
+  /** Add `amount` (e.g. bytes) to a calendar window's total unless that would pass `limit`; then 429. */
   async consume(key: string, amount: number, limit: number, windowSeconds: number, message?: string): Promise<void> {
-    const now = Date.now();
+    const now = this.clock();
     const windowStart = this.windowOf(windowSeconds, now);
     if (amount > limit) throw this.limited(windowStart, windowSeconds, now, limit, message);
     const rows = await this.sql<{ count: number }[]>`

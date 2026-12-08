@@ -23,7 +23,7 @@
 
 ## A question, end to end
 
-1. The widget posts the question. The server checks the session, origin, rate limits and daily budget, then, in one transaction guarded by a per-conversation advisory lock, stores the user message and a `queued` run.
+1. The widget posts the question. The server checks the session, origin, the visitor's rate limit and daily budget, then, in one transaction guarded by a per-conversation advisory lock, stores the user message and a `queued` run and counts it towards its IP's hourly allowance (so a question refused for any reason uses none of it).
 2. The run executor (in the same process) retrieves passages: full-text search (language-neutral tokens; CJK as bigrams; word-form folding with prefix matching) and, when configured, vector search, fused with Reciprocal Rank Fusion, then reordered by a reranker when one is configured. The access-tag filter is part of both SQL queries.
 3. The prompt keeps the system instructions stable (cache-friendly) and puts sources and page context in delimited blocks marked as untrusted data.
 4. The model router streams from the first available deployment of the assistant's alias (a deployment with no first token in time fails over to the next). The first words are flushed at once, then text goes out as `message.delta` events every 150 ms during the answer's first second and every 250 ms after it, or at 400 characters.

@@ -479,7 +479,6 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
       if (!s.executor.accepting) throw refusedRun("draining");
 
       await s.limiter.hit(`run:sub:${sess.widgetId}:${sess.subjectId}`, s.cfg.RATE_LIMIT_RUNS_PER_MINUTE, 60);
-      await s.limiter.hit(`run:ip:${c.get("clientIp")}`, s.cfg.RATE_LIMIT_RUNS_PER_HOUR_IP, 3600);
       // Past the daily token budget, answers come from the extractive mode, which uses no tokens.
       const extractiveOnly = await budgetUsedUp(widget.tenant_id, widget.id, widget.daily_token_budget);
 
@@ -531,6 +530,9 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
                     ${context ? tx.json(context as never) : null})
             RETURNING *`;
           await touchConversation(tx, conv.tenant_id, conv.id, titleFrom(userMessage.content));
+          // Last, in this transaction: only a question that gets its answer started counts towards the network's
+          // hourly allowance (offices and mobile carriers share an IP), not one refused as busy or for another reason.
+          await s.limiter.hit(`run:ip:${c.get("clientIp")}`, s.cfg.RATE_LIMIT_RUNS_PER_HOUR_IP, 3600, tx);
           return { run: runRows[0]!, userMessage };
         })
         .catch((err: unknown) => {
