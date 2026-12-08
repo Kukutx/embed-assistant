@@ -795,8 +795,10 @@ test("saves the vendor details, sets a model's region by hand and exports usage 
   await region.selectOption("unknown");
   await dialog.getByRole("button", { name: "Connect", exact: true }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  const row = page.getByRole("row", { name: /gpt-eu/ });
+  const row = page.getByRole("table").first().getByRole("row").filter({ hasText: "gpt-eu" });
   await expect(row).toContainText("region not known");
+  // In the order of its alias too, as a badge next to where it sends the data.
+  await expect(page.getByRole("listitem").filter({ hasText: "gpt-eu" })).toHaveText(/gpt-eu\s*connected here\s*external service\s*region not known/);
   await row.getByRole("button", { name: "Disconnect" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Disconnect" }).click();
 
@@ -811,10 +813,12 @@ test("saves the vendor details, sets a model's region by hand and exports usage 
   );
   // Hours over 90 days are refused, in words.
   await page.getByRole("button", { name: "90 days" }).click();
-  await expect(page).toHaveURL(/days=90/);
+  // The page of the new period, not the one it replaces.
+  await expect(page.getByRole("region", { name: "Health and forecast" })).toContainText("Last 90 days");
   await page.getByText("Usage and performance").click();
   await page.getByLabel("One row per").selectOption("hour");
-  // The second Export, next to its choices.
+  // The second Export, next to its choices; the browser logs the refused request on its own.
+  allowConsoleError(page, /status of 400 .*\/v1\/admin\/usage\/export/);
   await page.getByRole("button", { name: "Export" }).last().click();
   await expect(page.getByRole("dialog")).toContainText("at most 31 days");
 });

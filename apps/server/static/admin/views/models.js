@@ -149,10 +149,15 @@ const REGION = () => ({
 const placeBadge = (d) => {
   const at = LOCATION()[d.trustedPrivate && d.location === "external" ? "trusted" : d.location];
   const region = REGION()[d.region];
-  return [
-    at ? h("span", { class: "badge", title: at.title, text: at.text }) : null,
-    region ? h("span", { class: "badge", title: d.regionAuto === false ? `${region.title} ${tx("Set by an administrator.")}` : region.title, text: region.text }) : null,
-  ];
+  // One node for both badges, so callers that nest it in a list of children need not flatten it.
+  const both = document.createDocumentFragment();
+  both.append(
+    ...present(
+      at ? h("span", { class: "badge", title: at.title, text: at.text }) : null,
+      region ? h("span", { class: "badge", title: d.regionAuto === false ? `${region.title} ${tx("Set by an administrator.")}` : region.title, text: region.text }) : null,
+    ),
+  );
+  return both;
 };
 
 /** The search models one alias uses: where they send the text, and whether this alias leaves them out. */
