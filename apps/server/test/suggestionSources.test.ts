@@ -237,6 +237,10 @@ describe.skipIf(!DB)("suggestion sources: a feed and the verified answers visito
     const plain = await admin("POST", "/assistants", { name: "Y" }, 201);
     expect((await admin("POST", `/assistants/${plain.id}/sources`, { sourceId: feedId }, 400)).error.details.reason).toBe("feed_as_knowledge");
     expect((await admin("PATCH", `/assistants/${plain.id}`, { suggestionSources: { feedSourceId: manual } }, 400)).error.details.reason).toBe("not_a_feed");
+    // One that no longer exists (deleted while a form had it): named on its field, for the console to mark.
+    expect((await admin("PATCH", `/assistants/${plain.id}`, { suggestionSources: { feedSourceId: "src_gone" } }, 400)).error.details).toEqual([
+      expect.objectContaining({ path: "suggestionSources.feedSourceId", reason: "unknown_feed", missing: ["src_gone"] }),
+    ]);
     expect((await admin("PUT", `/sources/${feedId}/documents`, { title: "T", content: "C" }, 400)).error).toBeTruthy();
   });
 

@@ -189,7 +189,8 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
     const feedId = input.suggestionSources?.feedSourceId;
     if (feedId) {
       const [feed] = await sql<{ type: string }[]>`SELECT type FROM knowledge_sources WHERE tenant_id = ${tenantId} AND id = ${feedId}`;
-      if (!feed) throw badRequest("unknown suggestions source", { missing: [feedId] });
+      // On the field, so the console marks it (a feed deleted while the form was open): pick another or None.
+      if (!feed) throw badRequest("unknown suggestions source", [{ path: "suggestionSources.feedSourceId", message: "no such suggestions source", code: "custom", reason: "unknown_feed", missing: [feedId] }]);
       if (feed.type !== "suggestions") throw badRequest("suggestionSources.feedSourceId must be a source of type suggestions", { reason: "not_a_feed" });
     }
     if (input.playbookIds?.length) {

@@ -163,7 +163,7 @@ test("the assistant form keeps a feed someone else chose after the page loaded, 
     expect(await save("Hello again")).toEqual(["Hello again", chosen]);
     await open(feedId);
     expect(await save("Hello again without a feed", true)).toEqual(["Hello again without a feed", cleared]);
-    // Deleted while the form is open: the save is refused, and None saves.
+    // Deleted while the form is open: the save is refused on the feed's field, and None saves.
     await choose();
     await open(feedId);
     expect((await request.delete(`/v1/admin/sources/${feedId}`, { headers })).status()).toBeLessThan(300);
@@ -172,7 +172,11 @@ test("the assistant form keeps a feed someone else chose after the page loaded, 
     await form.locator('[name="greeting"]').fill("Hello at last");
     await form.getByRole("button", { name: "Save" }).click();
     await page.locator("dialog[open]").last().getByRole("button", { name: "Save anyway" }).click();
-    await expect(form.locator(".notice.error")).toContainText("Some values are not valid.");
+    const refused = "Feed of suggested questions: this feed no longer exists. Choose another, or None.";
+    await expect(form.locator(".notice.error")).toContainText(refused);
+    await expect(feedField).toHaveAttribute("aria-invalid", "true");
+    await expect(feedField).toBeFocused();
+    await expect(form.locator(".hint.bad")).toHaveText(refused);
     expect(await save("Hello at last", true)).toEqual(["Hello at last", cleared]);
   } finally {
     await page.unrouteAll({ behavior: "ignoreErrors" });

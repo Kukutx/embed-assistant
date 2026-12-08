@@ -1771,5 +1771,6 @@
 "While answers are only quotes, each language keeps suggested questions the sources answer.": "回答仅为引用时，每种语言都保留了来源可以回答的推荐问题。",
 "The items of the feed \"{0}\" stop showing on {1}: they show for {2} days after its last good read. Sync it under Knowledge, and have it read at least daily.": "推荐问题源“{0}”的条目将于 {1} 停止显示：它们在最后一次成功读取后显示 {2} 天。请在“知识库”中同步它，并设置为至少每天读取一次。",
 "The items of the feed \"{0}\" stopped showing on {1}: they show for {2} days after its last good read. Sync it under Knowledge, and have it read at least daily.": "推荐问题源“{0}”的条目自 {1} 起已停止显示：它们在最后一次成功读取后显示 {2} 天。请在“知识库”中同步它，并设置为至少每天读取一次。",
-"While answers are only quotes, no suggested question shows yet in {0}: they have not been checked against the sources yet. The check runs in the background after each change: open this list again in a minute.": "回答仅为引用时，{0}中暂不显示任何推荐问题：它们尚未与来源核对。核对会在每次更改后在后台进行：请一分钟后再打开此列表。"
+"While answers are only quotes, no suggested question shows yet in {0}: they have not been checked against the sources yet. The check runs in the background after each change: open this list again in a minute.": "回答仅为引用时，{0}中暂不显示任何推荐问题：它们尚未与来源核对。核对会在每次更改后在后台进行：请一分钟后再打开此列表。",
+"{0}: this feed no longer exists. Choose another, or None.": "{0}：此推荐问题源已不存在。请选择其他源，或选择“无”。"
 }
