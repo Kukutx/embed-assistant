@@ -127,8 +127,11 @@ a certificate from your organization's own authority: run the check with
   receiving events) and the session lock taken while the vector index is
   built. Each open chat stream holds no
   connection; it waits on a shared notification channel. Each event of an
-  answer is stored and announced in one statement, and its content travels
-  in the notification (up to 7.5 KB), so a stream on any instance reads the
+  answer is stored and announced with its content in the notification (up to
+  7.5 KB). Postgres commits transactions that notify one at a time across the
+  database server, so an instance has one statement that notifies in flight
+  at a time: events stored meanwhile are announced together right after, a
+  few milliseconds later. A stream on any instance reads the
   table only to start or resume (`Last-Event-ID`), after a missed
   notification, or for a larger event. While nothing arrives, a stream
   checks the run every 2 seconds; if the run ended without its final event
@@ -199,8 +202,9 @@ stream), so scale out with replicas and give Postgres its own machine. The
 model provider's rate limits usually bind long before this.
 
 Since 1.0.41 streamed text is written at once for the first words, then every
-150 ms or 400 characters, in one statement that stores the event and
-announces it with its content, and streams no longer read each event back.
+150 ms or 400 characters (since 1.0.44 every 250 ms after the answer's first
+second), and each event is announced with its content, so streams no longer
+read each event back.
 In the test suite (`test/streaming.test.ts`, the same stand-in answer: 60
 chunks over 1.2 s) one answer costs about 44 queries in all, against 165
 before (131 before when the stream is read on another instance; 45 now):

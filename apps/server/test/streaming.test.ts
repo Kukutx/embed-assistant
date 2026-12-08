@@ -95,7 +95,8 @@ interface Instance {
   sql: Sql;
   s: Services;
   app: ReturnType<typeof createApp>;
-  queries: { n: number };
+  /** Statements sent, and those that sent notifications. */
+  queries: { n: number; notify: number };
   logs: Record<string, any>[];
 }
 
@@ -112,15 +113,16 @@ describe.skipIf(!DB)("streaming (postgres)", () => {
 
   /** One server instance with its own pool, like a replica; it counts its queries and keeps its log lines. */
   async function instance(): Promise<Instance> {
-    const queries = { n: 0 };
+    const queries = { n: 0, notify: 0 };
     const logs: Record<string, any>[] = [];
     const sql = postgres(DB!, {
       max: 5,
       onnotice: () => {},
       transform: { undefined: null },
       infer: true,
-      debug: () => {
+      debug: (_connection: number, query: string) => {
         queries.n++;
+        if (query.includes("pg_notify(")) queries.notify++;
       },
     }) as unknown as Sql;
     const cfg = loadConfig({ SECRET_KEY: "test-secret-key-0123456789abcdefghijkl", DATABASE_URL: DB, LOG_LEVEL: "silent", SERVE_WIDGET: "false", SERVE_CONSOLE: "false" });
@@ -129,6 +131,7 @@ describe.skipIf(!DB)("streaming (postgres)", () => {
     models.register(new DownModel("down", true), ["flaky"]);
     models.register(new DownModel("rejects", false), ["broken"]);
     models.register(new StreamModel("slow", 400, 20), ["slow"]);
+    models.register(new StreamModel("steady", 120, 20), ["steady"]);
     models.register(new StreamModel("long", 1, 0, () => "lungo ".repeat(1500)), ["long"]);
     models.register(new ScriptModel([["Prima ", 20], ["parte ", 600], ["e fine.", 0]]), ["script"]);
     const log = pino({ level: "info" }, { write: (line: string) => void logs.push(JSON.parse(line) as Record<string, any>) });
@@ -288,6 +291,86 @@ describe.skipIf(!DB)("streaming (postgres)", () => {
     const at = (e: Ev) => Date.parse(e.ts);
     expect(at(deltas[1]!) - at(deltas[0]!)).toBeLessThan(400);
     expect(at(deltas[2]!) - at(deltas[1]!)).toBeGreaterThan(300);
+  });
+
+  it("sends text often in the answer's first second, then less often", async () => {
+    await useModel("steady");
+    const token = await session(A, "steady-visitor-abcdefghijk");
+    const conv = await conversation(A, token);
+    const r = await ask(A, token, conv, "Come richiedo la carta d'identità?");
+    const evs = await events(A, token, r.run.id);
+    expectWellFormed(evs);
+    const at = evs.filter((e) => e.type === "message.delta").map((e) => Date.parse(e.ts));
+    const gaps = at.slice(1).map((t, i) => ({ from: at[i]! - at[0]!, gap: t - at[i]! }));
+    const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)]!;
+    const early = gaps.filter((g) => g.from < 800).map((g) => g.gap);
+    const later = gaps.filter((g) => g.from > 1200).map((g) => g.gap);
+    report(`steady answer: gaps in the first second ${early.join(",")} ms; later ${later.join(",")} ms`);
+    expect(early.length).toBeGreaterThanOrEqual(3);
+    expect(later.length).toBeGreaterThanOrEqual(3);
+    // About 150 ms while the first lines come, about 250 ms after.
+    expect(median(early)).toBeLessThan(200);
+    expect(median(later)).toBeGreaterThanOrEqual(230);
+  });
+
+  it("announces the events stored while a notification is sent together, complete and in order on another instance", async () => {
+    const token = await session(A, "batch-visitor-abcdefghijkl");
+    const conv = await conversation(A, token);
+    const runIds = Array.from({ length: 40 }, (_, k) => `run_batch_${Date.now()}_${k}`);
+    for (const id of runIds) {
+      await A.sql`
+        INSERT INTO runs (id, tenant_id, conversation_id, widget_id, user_message_id, status, model_alias, assistant_version, heartbeat_at)
+        VALUES (${id}, ${tenantId}, ${conv}, ${widgetId}, 'msg_none', 'running', 'stream', 1, now())`;
+    }
+    const got = { a: new Map<string, RunAnnouncement[]>(), b: new Map<string, RunAnnouncement[]>() };
+    const keep = (into: Map<string, RunAnnouncement[]>, x: RunAnnouncement) => into.set(x.runId, [...(into.get(x.runId) ?? []), x]);
+    const offs = runIds.flatMap((id) => [A.s.bus.subscribe(id, (x) => keep(got.a, x)), B.s.bus.subscribe(id, (x) => keep(got.b, x))]);
+    const PER_RUN = 5;
+    const seqs = Array.from({ length: PER_RUN }, (_, i) => i + 1);
+    const total = runIds.length * PER_RUN;
+    try {
+      const before = A.queries.notify;
+      // Each run appends its events one after another, as its executor does; the runs at the same time.
+      await Promise.all(
+        runIds.map(async (id) => {
+          for (const seq of seqs) await A.s.bus.append(id, seq, "message.delta", { messageId: "msg_x", text: `${id}:${seq} ` });
+        }),
+      );
+      await A.s.bus.flush();
+      const statements = A.queries.notify - before;
+      report(`${total} events announced in ${statements} statements`);
+      // One statement at a time sends notifications: the events stored meanwhile leave together in the next one.
+      expect(statements).toBeLessThan(total / 2);
+      for (let n = 0; n < 100 && [...got.b.values()].reduce((sum, x) => sum + x.length, 0) < total; n++) await sleep(30);
+      for (const id of runIds) {
+        expect(got.a.get(id)?.map((x) => x.seq)).toEqual(seqs);
+        // On the other instance: every event once, in order, with its content.
+        expect(got.b.get(id)?.map((x) => [x.seq, (x.event as unknown as Ev | null)?.data.text])).toEqual(seqs.map((s) => [s, `${id}:${s} `]));
+      }
+      expect(got.b.get(runIds[7]!)!.map((x) => x.event)).toEqual(await B.s.bus.since(runIds[7]!, 0));
+    } finally {
+      offs.forEach((off) => off());
+      await A.sql`UPDATE runs SET status = 'failed', finished_at = now() WHERE id IN ${A.sql(runIds)}`;
+    }
+  });
+
+  it("streams answers given at the same time, on the answering instance and on another, complete and in order", async () => {
+    await useModel("stream");
+    const asked = await Promise.all(
+      Array.from({ length: 8 }, async (_, k) => {
+        const token = await session(A, `together-visitor-${k}-abcdefghij`);
+        const conv = await conversation(A, token);
+        const r = await ask(A, token, conv, "Come richiedo la carta d'identità?");
+        return { token, runId: r.run.id as string, reader: k % 2 ? B : A };
+      }),
+    );
+    const streams = await Promise.all(asked.map((x) => events(x.reader, x.token, x.runId)));
+    for (const evs of streams) {
+      expectWellFormed(evs);
+      expect(evs.at(-1)?.type).toBe("run.completed");
+      const text = evs.filter((e) => e.type === "message.delta").map((e) => e.data.text).join("");
+      expect(text).toBe(evs.find((e) => e.type === "message.completed")!.data.message.content);
+    }
   });
 
   it("delivers another instance's events with their content, and ignores its own echo", async () => {

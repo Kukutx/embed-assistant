@@ -133,6 +133,8 @@ async function shutdown(signal: string) {
   s.connections.stop();
   server.close();
   await Promise.allSettled([worker?.stop(), s.executor.shutdown(cfg.SHUTDOWN_GRACE_MS)]);
+  // The last events' announcements, for streams on other instances.
+  await s.bus.flush();
   await sql.end({ timeout: 5 });
   await telemetry?.shutdown().catch(() => {});
   process.exit(0);

@@ -2,6 +2,12 @@
 
 All notable changes are documented here. The project follows [Semantic Versioning](https://semver.org/); the `/v1` HTTP protocol is backward compatible across 1.x.
 
+## 1.0.44 (Unreleased)
+
+### Changed
+
+- **Streaming holds up with many answers at once.** Each streamed piece of an answer was stored and announced to the other instances (`NOTIFY`) in one statement, and Postgres commits such statements one at a time across the whole database server: with about 50 answers streaming at once they queued behind each other (on a test PC 428 commits a second with `NOTIFY` against 1,388 without). Each instance now keeps one statement that notifies in flight: events stored meanwhile are stored without it and announced together right after, in order, so a stream on another instance gets them a few milliseconds later. After the answer's first second its text is also sent every 250 ms instead of every 150 ms (the first words still go at once). Nothing to change: the notifications keep their form, so during a rolling update instances of 1.0.41 to 1.0.43 still follow streams of answers given on 1.0.44 and back. Measurements in [capacity](docs/operations.md#capacity).
+
 ## 1.0.43
 
 ### Before you upgrade

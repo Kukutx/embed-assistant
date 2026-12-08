@@ -7,6 +7,8 @@ const CHANNEL = "ea_run_events";
 const CONV_CHANNEL = "ea_conversation_events";
 /** Emitted when the notification connection is (re)established: notifications may have been missed. */
 const RESYNC = Symbol("resync");
+/** Most announcements sent in one statement. */
+const ANNOUNCE_BATCH = 500;
 
 export type RunEventData<T extends RunEventType> = Extract<RunEvent, { type: T }>["data"];
 /** Appends the next event of a run in progress. */
@@ -27,12 +29,20 @@ export interface RunAnnouncement {
  * Run events are persisted (source of truth, enables resume) and delivered: in-process to this
  * instance's subscribers, and to other instances in the NOTIFY payload, so a stream rarely needs
  * to read the table. Each instance ignores the echo of its own notifications.
+ *
+ * Postgres commits transactions that sent NOTIFY one at a time, across the whole server. So an
+ * instance has at most one such statement in flight: an event appended meanwhile is stored
+ * without NOTIFY and announced right after, with the others that waited, in one statement.
  */
 export class RunEventBus {
   private readonly local = new EventEmitter();
   private listening: Promise<unknown> | null = null;
   /** Tells this instance's notifications apart from other instances'. */
   readonly instanceId = randomUUID();
+  /** Announcements of events already stored, in the order they were stored. */
+  private queued: string[] = [];
+  /** The statement that sends notifications, while one is in flight. */
+  private announcing: Promise<void> | null = null;
 
   constructor(private readonly sql: Sql) {
     this.local.setMaxListeners(0);
@@ -47,8 +57,9 @@ export class RunEventBus {
   }
 
   /**
-   * Store an event and announce it, in one statement. The run's executor is its only writer and
-   * appends one event at a time, so events commit, and are announced, in sequence order.
+   * Store an event and announce it. The run's executor is its only writer and appends one event
+   * at a time, and announcements leave in the order events were stored, so events commit, and are
+   * announced, in sequence order.
    */
   async append<T extends RunEventType>(
     runId: string,
@@ -56,19 +67,64 @@ export class RunEventBus {
     type: T,
     data: RunEventData<T>,
   ): Promise<void> {
+    const { sql } = this;
     // Events up to 7500 bytes travel in the payload; larger ones are read from the table.
-    const [row] = await this.sql<{ event: string }[]>`
-      WITH e AS (
-        INSERT INTO run_events (run_id, seq, type, data) VALUES (${runId}, ${seq}, ${type}, ${this.sql.json(data as never)})
+    const stored = sql`
+      e AS (
+        INSERT INTO run_events (run_id, seq, type, data) VALUES (${runId}, ${seq}, ${type}, ${sql.json(data as never)})
         RETURNING run_id, seq, type, data, created_at),
       m AS (
         SELECT run_id, seq, json_build_object('seq', seq, 'runId', run_id, 'type', type, 'data', data,
           'ts', to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))::text AS event
-        FROM e)
-      SELECT m.event, pg_notify(${CHANNEL}, json_build_object('i', ${this.instanceId}::text, 'r', m.run_id, 's', m.seq,
-          'e', CASE WHEN octet_length(m.event) <= 7500 THEN m.event::json END)::text)::text AS notified
-      FROM m`;
-    this.deliver({ runId, seq, event: JSON.parse(row!.event) as RunEvent });
+        FROM e),
+      n AS (
+        SELECT m.event, json_build_object('i', ${this.instanceId}::text, 'r', m.run_id, 's', m.seq,
+          'e', CASE WHEN octet_length(m.event) <= 7500 THEN m.event::json END)::text AS payload
+        FROM m)`;
+    let event: string;
+    if (this.announcing) {
+      // Stored without NOTIFY, so this commit does not wait in line; announced once the statement in flight ends.
+      const [row] = await sql<{ event: string; payload: string }[]>`WITH ${stored} SELECT event, payload FROM n`;
+      this.queued.push(row!.payload);
+      this.announce();
+      event = row!.event;
+    } else {
+      // Nothing in flight, so nothing waits either (see announce): stored and announced in one statement.
+      const statement = sql<{ event: string }[]>`WITH ${stored} SELECT n.event, pg_notify(${CHANNEL}, n.payload)::text AS notified FROM n`;
+      this.announcing = this.track(statement);
+      const [row] = await statement;
+      event = row!.event;
+    }
+    this.deliver({ runId, seq, event: JSON.parse(event) as RunEvent });
+  }
+
+  /**
+   * Send the announcements that wait, in one statement, unless one that notifies is in flight: its end
+   * calls this again. So announcements wait only while a statement that notifies is in flight.
+   */
+  private announce(): void {
+    if (this.announcing || !this.queued.length) return;
+    const batch = this.queued.splice(0, ANNOUNCE_BATCH);
+    // Lost if this fails, as a notification can be: a stream elsewhere then reads the table within 2 seconds.
+    this.announcing = this.track(this.sql`SELECT count(pg_notify(${CHANNEL}, p))::int AS n FROM unnest(${batch}::text[]) AS p`);
+  }
+
+  /** Ends when `statement` does, failed or not (a failed append throws to its caller); then the announcements that wait leave. */
+  private track(statement: Promise<unknown>): Promise<void> {
+    return statement
+      .then(
+        () => {},
+        () => {},
+      )
+      .finally(() => {
+        this.announcing = null;
+        this.announce();
+      });
+  }
+
+  /** Waits until the announcements that wait have been sent, e.g. before the pool closes. */
+  async flush(): Promise<void> {
+    while (this.announcing) await this.announcing;
   }
 
   /**
