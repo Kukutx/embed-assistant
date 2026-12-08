@@ -9,6 +9,16 @@ import { api, busySubmit, currentPage, errorNotice, field, fmtDate, fmtNumber, h
 /** A calendar day (YYYY-MM-DD) in the console's language. */
 export const fmtDay = (day) => (day ? new Date(`${day}T00:00:00Z`).toLocaleDateString(LANG, { timeZone: "UTC", day: "numeric", month: "long", year: "numeric" }) : "—");
 
+/**
+ * A pause as the console tells it (the Widgets list and form, the overview, the readiness check): since when and by
+ * whom, and what visitors see. `p`: { at, by, mode }.
+ */
+export const pauseText = (p) =>
+  sentences(
+    p.by ? tx("Paused since {0} by {1}.", fmtDate(p.at), p.by) : tx("Paused since {0}.", fmtDate(p.at)),
+    p.mode === "hide" ? tx("Visitors see no chat button.") : tx("Visitors see that the chat is paused, with the widget's notice and links."),
+  );
+
 /** What each check looks at. A check this console does not know yet shows its id. */
 const TITLES = () => ({
   allowed_websites: tx("Allowed websites"),
@@ -19,6 +29,7 @@ const TITLES = () => ({
   retention: tx("Retention period for conversations"),
   safeguards: tx("Safeguards of the template"),
   handoff: tx("Someone receives requests for a person"),
+  paused: tx("The chat is not paused"),
   model_expiry: tx("End dates of the AI models"),
   output_marking: tx("Answers marked as AI-generated"),
   quality_tests: tx("Quality tests passed"),
@@ -154,6 +165,7 @@ function describe(item) {
     case "handoff:contact_page": return tx("Visitors are given the contact page.");
     case "handoff:operators": return tx("Team members who answer in the Inbox: {0}.", p.count);
     case "handoff:webhook": return tx("Requests are sent to your helpdesk by webhook.");
+    case "paused:paused": return sentences(pauseText({ at: p.since, by: p.by, mode: p.mode }), tx("Questions are refused until it is resumed: open the widget to resume it."));
     case "model_expiry:expiring":
     case "model_expiry:expired":
       return sentences(...(p.models ?? []).map(modelLine), tx("Connect the next model before that date, then run the quality tests."));

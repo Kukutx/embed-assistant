@@ -2,7 +2,7 @@ import { allowed, isOwner } from "../lib/auth.js";
 import { contrast, currentBrand } from "../lib/brand.js";
 import { LANG, tx } from "../lib/i18n.js";
 import { address, api, busySubmit, confirmAction, copyButton, currentPage, errorNotice, field, guardUnsaved, h, hashParam, headRow, lines, markField, MAX_TOKEN_BUDGET, modal, opener, ownerNote, readOnly, safely, savedMeanwhile, showError, THEMES } from "../lib/ui.js";
-import { readinessBox, showReadinessIfOpen } from "../lib/readiness.js";
+import { pauseText, readinessBox, showReadinessIfOpen } from "../lib/readiness.js";
 import { route } from "../lib/nav.js";
 import { siteOrigin } from "../lib/addresses.js";
 import { installation, installationLanguage, interfaceLanguages, languageBar, languageName, saveNotes, versionField, versionNotes, versionTexts, versionValue } from "../lib/languages.js";
@@ -51,6 +51,7 @@ export async function widgets(main) {
                     h("strong", { dir: "auto", text: w.name }),
                     h("div", { class: "muted small mono", text: w.id }),
                     w.identitySecretUnreadable ? h("div", { class: "small bad", text: tx("Identity secret not readable: rotate it and give the new one to your site.") }) : null,
+                    w.paused ? h("div", { class: "small" }, h("span", { class: "badge warn", text: tx("Paused") }), " ", h("span", { class: "muted", text: pauseText(w.paused) })) : null,
                   ),
                   h("td", { dir: "auto", "data-label": tx("Assistant"), text: assistantsList.find((a) => a.id === w.assistantId)?.name ?? w.assistantId }),
                   h("td", { class: "small", "data-label": tx("Allowed websites") }, w.allowedOrigins.length ? address(w.allowedOrigins.join(", ")) : h("span", { class: "badge bad", text: tx("none (blocked everywhere)") })),
@@ -61,6 +62,7 @@ export async function widgets(main) {
                     // In the widget's language, else the console's: the test page itself is in English.
                     h("a", { class: "btn", href: `/demo?widget=${encodeURIComponent(w.id)}&locale=${encodeURIComponent(w.defaultLocale ?? LANG)}`, target: "_blank", rel: "noopener", text: tx("Try") }),
                     h("button", { class: "btn", type: "button", onclick: opener(() => edit(w)), text: canWrite ? tx("Edit") : tx("View") }),
+                    canWrite ? pauseButton(w, () => route()) : null,
                     canWrite
                       ? h("button", {
                           class: "btn danger",
@@ -101,6 +103,93 @@ export async function widgets(main) {
   if (open || check) history.replaceState(null, "", "#/widgets");
   if (open) edit(open).catch(showError);
   else if (check) modal(tx("Readiness of {0}", check.name), readinessBox(check.id), { wide: true });
+}
+
+/**
+ * Pause or Resume (config:write), each asked first; acts at once, apart from the widget's form (the API keeps the pause
+ * out of PATCH). `done(widget)`: the widget as it is after the change.
+ */
+function pauseButton(w, done) {
+  if (w.paused) {
+    return h("button", {
+      class: "btn",
+      type: "button",
+      text: tx("Resume"),
+      onclick: safely(async () => {
+        const ask = tx("Resume \"{0}\"? Visitors can ask the assistant again at once; pages show the chat again within a minute.", w.name);
+        if (!(await confirmAction(ask, tx("Resume"), { danger: false }))) return;
+        done(await api("POST", `/widgets/${w.id}/resume`));
+      }),
+    });
+  }
+  return h("button", {
+    class: "btn",
+    type: "button",
+    text: tx("Pause"),
+    onclick: safely(async () => {
+      const mode = await pauseDialog(w);
+      if (mode) done(await api("POST", `/widgets/${w.id}/pause`, { mode }));
+    }),
+  });
+}
+
+/** Asks what pausing does and what visitors see meanwhile (hide the chat, the default, or a notice); resolves with the mode, or null. */
+function pauseDialog(w) {
+  return new Promise((resolve) => {
+    let mode = null;
+    const options = [
+      ["hide", tx("Hide the chat"), tx("No chat button on your pages (pages loaded from now on, within a minute). A chat already open says it is paused at the next question.")],
+      ["notice", tx("Show a notice instead"), tx("The button stays. The chat says it is paused and shows the widget's notice and links, so visitors know where else to get help.")],
+    ].map(([value, label, hint], i) =>
+      h("label", { class: "choice" }, h("input", { type: "radio", name: "pause-mode", value, checked: i === 0 }), h("span", {}, h("strong", { text: label }), h("span", { class: "small muted", text: hint }))),
+    );
+    const id = `pause-msg-${w.id}`;
+    const cancel = h("button", { class: "btn", type: "button", text: tx("Cancel"), onclick: () => dlg.close() });
+    const act = h("button", {
+      class: "btn danger-solid",
+      type: "button",
+      text: tx("Pause"),
+      onclick: () => {
+        mode = dlg.querySelector("input[name=pause-mode]:checked")?.value ?? "hide";
+        dlg.close();
+      },
+    });
+    const dlg = modal(
+      tx("Pause {0}", w.name),
+      h(
+        "div",
+        { class: "confirm" },
+        h("p", { id, text: tx("While the widget is paused, the assistant answers nobody: new questions are refused at once and reach no AI model. Conversations already with a person go on, and the team can still reply in the Inbox. You can resume at any time.") }),
+        h("fieldset", { class: "field" }, h("legend", { text: tx("What visitors see") }), h("div", { class: "choices" }, options)),
+        h("div", { class: "row end", style: "margin-top:18px" }, cancel, act),
+      ),
+    );
+    dlg.setAttribute("aria-describedby", id);
+    dlg.classList.add("narrow");
+    // Leaving the page closes the dialog (see modal), which cancels.
+    dlg.addEventListener("close", () => resolve(mode));
+    cancel.focus();
+  });
+}
+
+/** At the top of an existing widget's form: whether it is paused, with Pause or Resume. `changed(widget)` after a change. */
+function pauseBox(w, changed) {
+  const canWrite = allowed("config:write");
+  const box = h("div", { class: "pause-box" });
+  const after = (now) => {
+    draw(now);
+    changed(now);
+  };
+  const draw = (now) =>
+    box.replaceChildren(
+      now.paused
+        ? h("div", { class: "notice warn row", role: "status" }, h("span", { style: "flex:1;min-width:16rem", text: pauseText(now.paused) }), canWrite ? pauseButton(now, after) : null)
+        : canWrite
+          ? h("div", { class: "row", style: "margin-bottom:12px" }, h("span", { class: "muted small", style: "flex:1;min-width:16rem", text: tx("The chat is running. Pause it to stop all answers at once, for example during an incident.") }), pauseButton(now, after))
+          : "",
+    );
+  draw(w);
+  return box;
 }
 
 /**
@@ -875,7 +964,8 @@ function widgetForm(w, assistantsList, done, settings = null) {
   // Read-only roles see the settings without being able to change them.
   if (canWrite) guardUnsaved(form);
   else readOnly(form);
-  const dlg = modal(w ? (canWrite ? tx("Edit {0}", w.name) : w.name) : tx("New widget"), form, { wide: true });
+  // Pause and Resume act at once, apart from Save: the list behind follows.
+  const dlg = modal(w ? (canWrite ? tx("Edit {0}", w.name) : w.name) : tx("New widget"), w ? h("div", {}, pauseBox(w, done), form) : form, { wide: true });
 }
 
 /**

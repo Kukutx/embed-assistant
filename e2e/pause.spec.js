@@ -1,0 +1,120 @@
+import { expect, expectAccessible, openPage, seed, signIn, test } from "./helpers.js";
+
+// Pausing a widget from the console (1.0.44), as an administrator does during an incident, and what a
+// visitor meets meanwhile on a page that embeds it with the real loader.
+
+/** A widget of its own (the seeded one stays as the other tests expect it), with a notice and a link. */
+async function pausableWidget(request, baseURL, name) {
+  const headers = { authorization: `Bearer ${seed().adminKey}` };
+  const widgets = await (await request.get("/v1/admin/widgets", { headers })).json();
+  const assistantId = widgets.find((w) => w.id === seed().widgetId).assistantId;
+  const res = await request.post("/v1/admin/widgets", {
+    headers,
+    data: {
+      assistantId,
+      name,
+      allowedOrigins: [new URL(baseURL).origin],
+      theme: { notice: "The office is closed for maintenance until 18:00.", links: [{ label: "Contact the office", url: "https://www.example.com/contact" }] },
+    },
+  });
+  expect(res.status(), await res.text()).toBe(201);
+  return (await res.json()).widget.id;
+}
+
+/** A visitor's page in a fresh browser context (nothing cached), with the widget embedded. */
+async function visitor(browser, widgetId) {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await page.goto(`/demo?widget=${widgetId}`);
+  return { page, close: () => context.close() };
+}
+
+const launcher = (page) => page.locator(".ea-launcher");
+const pausedText = "The assistant is paused for now. Please try again later.";
+
+test("pauses and resumes a widget from the console: the chat hidden, then a notice, then back", async ({ page, browser, request, baseURL }) => {
+  const name = "Pause test widget";
+  const widgetId = await pausableWidget(request, baseURL, name);
+
+  // A visitor already has the chat open while it runs.
+  const early = await visitor(browser, widgetId);
+  await launcher(early.page).click();
+  const input = early.page.getByRole("textbox").last();
+  await expect(input).toBeVisible();
+
+  // Pause it from the Widgets list: hide the chat, the default.
+  await signIn(page);
+  await openPage(page, "widgets");
+  const row = page.locator("tr", { hasText: name });
+  await row.getByRole("button", { name: "Pause" }).click();
+  const dialog = page.getByRole("dialog", { name: `Pause ${name}` });
+  await expect(dialog).toContainText("new questions are refused at once");
+  await expect(dialog.getByRole("radio", { name: /Hide the chat/ })).toBeChecked();
+  await dialog.getByRole("button", { name: "Pause" }).click();
+  await expect(row.locator(".badge.warn")).toHaveText("Paused");
+  await expect(row).toContainText("Visitors see no chat button.");
+  await expect(row.getByRole("button", { name: "Resume" })).toBeVisible();
+
+  // The chat already open: the next question gets the paused screen, the question stays in the box.
+  await input.fill("When is the office open?");
+  await input.press("Enter");
+  await expect(early.page.locator("#ea-paused-text")).toHaveText(pausedText);
+  await expect(early.page.locator(".ea-footer")).toBeHidden();
+  await early.close();
+
+  // A page loaded now: no button.
+  const hidden = await visitor(browser, widgetId);
+  await expect(hidden.page.locator("[data-embed-assistant]")).toBeAttached();
+  await hidden.page.waitForFunction(() => window.EmbedAssistant?.version);
+  await hidden.page.waitForTimeout(500);
+  await expect(launcher(hidden.page)).toBeHidden();
+  // Opened from the page's own link: the paused screen, with the notice and the link.
+  await hidden.page.evaluate(() => window.EmbedAssistant.open());
+  await expect(hidden.page.locator("#ea-paused-text")).toHaveText(pausedText);
+  await expect(hidden.page.locator(".ea-paused")).toContainText("closed for maintenance until 18:00");
+  await expect(hidden.page.getByRole("link", { name: /Contact the office/ })).toBeVisible();
+  await hidden.close();
+
+  // The overview says so.
+  await openPage(page, "overview");
+  await expect(page.locator(".attention")).toContainText(`Widget paused: ${name}`);
+
+  // Resume from the list, then pause again showing a notice.
+  await openPage(page, "widgets");
+  await row.getByRole("button", { name: "Resume" }).click();
+  await page.getByRole("dialog", { name: "Please confirm" }).getByRole("button", { name: "Resume" }).click();
+  await expect(row.locator(".badge.warn")).toHaveCount(0);
+  await row.getByRole("button", { name: "Pause" }).click();
+  await dialog.getByRole("radio", { name: /Show a notice instead/ }).check();
+  await dialog.getByRole("button", { name: "Pause" }).click();
+  await expect(row).toContainText("Visitors see that the chat is paused");
+
+  // The button stays; the chat says it is paused, with nothing to ask.
+  const notice = await visitor(browser, widgetId);
+  await expect(launcher(notice.page)).toBeVisible();
+  await launcher(notice.page).click();
+  await expect(notice.page.locator("#ea-paused-text")).toHaveText(pausedText);
+  await expect(notice.page.getByRole("link", { name: /Contact the office/ })).toBeVisible();
+  await expect(notice.page.locator(".ea-footer")).toBeHidden();
+  await expectAccessible(notice.page);
+  await notice.close();
+
+  // Resume from the widget's own form: the chat answers again.
+  await row.getByRole("button", { name: "Edit" }).click();
+  const form = page.getByRole("dialog", { name: `Edit ${name}` });
+  const status = form.locator(".pause-box");
+  await expect(status).toContainText("Paused since");
+  await form.getByRole("button", { name: "Resume" }).click();
+  await page.getByRole("dialog", { name: "Please confirm" }).getByRole("button", { name: "Resume" }).click();
+  await expect(status).toContainText("The chat is running.");
+  await expect(status.getByRole("button", { name: "Pause" })).toBeVisible();
+  await expect(row.locator(".badge.warn")).toHaveCount(0);
+
+  const back = await visitor(browser, widgetId);
+  await launcher(back.page).click();
+  const ask = back.page.getByRole("textbox").last();
+  await ask.fill("How do I add the assistant to my website?");
+  await ask.press("Enter");
+  await expect(back.page.locator(".ea-msg-assistant").last()).toContainText(/script/i, { timeout: 15_000 });
+  await back.close();
+});
