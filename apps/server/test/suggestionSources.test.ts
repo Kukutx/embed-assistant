@@ -280,6 +280,35 @@ describe.skipIf(!DB)("suggestion sources: a feed and the verified answers visito
 
   let assistantId = "";
   let widgetId = "";
+  /**
+   * The feed and the assistant showing it that the tests below share, as the tests above leave them; made here when
+   * a test runs on its own (a name filter skips the tests that make them).
+   */
+  const sharedFeed = async () => {
+    if (!feedId) {
+      feedId = (await admin("POST", "/sources", { name: "Contenuti più ricercati", type: "suggestions", url: FEED_URL, feed: { language: "it" } }, 201)).id;
+      await sync(feedId);
+    }
+    if (assistantId) return;
+    const a = await admin(
+      "POST",
+      "/assistants",
+      {
+        name: "Comune",
+        modelAlias: "standard",
+        mainLanguage: "it",
+        sourceIds: [manual],
+        suggestions: [NIDO, "Una domanda senza risposta nelle fonti"],
+        texts: { en: { greeting: "Hello" } },
+        guardrails: { blockedTerms: ["stadio"] },
+        suggestionSources: { feedSourceId: feedId, verifiedAnswers: false },
+      },
+      201,
+    );
+    assistantId = a.id;
+    widgetId = (await widget(a.id, { defaultLocale: "it" })).id;
+    await drain();
+  };
 
   it("shows a feed's items after the typed questions, each language its own, by what the sources answer; a blocked term never shows", async () => {
     const a = await admin(
@@ -324,6 +353,7 @@ describe.skipIf(!DB)("suggestion sources: a feed and the verified answers visito
   });
 
   it("gives each language the widget offers its own list, flags and notice, and no list to a language it does not offer", async () => {
+    await sharedFeed();
     const lengths = (c: { suggestions?: string[]; suggestionsQuotesReady?: boolean[] }) => [c.suggestions?.length, c.suggestionsQuotesReady?.length];
     const italian = (await shownTexts(widgetId)).main;
     // The same assistant (main texts in Italian, an English version) on an English widget: English is the main
@@ -356,6 +386,7 @@ describe.skipIf(!DB)("suggestion sources: a feed and the verified answers visito
   });
 
   it("lists the main texts' items in the language each widget shows them in, as the public config does", async () => {
+    await sharedFeed();
     type Item = { text: string; shown: { model: boolean } };
     type List = { language: string | null; main: boolean; items: Item[] };
     // No main language: the main texts take each widget's language.
@@ -381,7 +412,23 @@ describe.skipIf(!DB)("suggestion sources: a feed and the verified answers visito
     await drain();
   });
 
+  it("lists the items a widget shows in its own language when the assistant has no version of it", async () => {
+    await sharedFeed();
+    // Main texts in Italian, an English widget, no English version: that widget's main list takes the English items.
+    const c = await admin("POST", "/assistants", { name: "Solo italiano, sito inglese", modelAlias: "standard", mainLanguage: "it", sourceIds: [manual], suggestions: [NIDO], suggestionSources: { feedSourceId: feedId, verifiedAnswers: false } }, 201);
+    const en = await widget(c.id, { defaultLocale: "en" });
+    await drain();
+    expect((await shownTexts(en.id)).main).toEqual([CIE_EN]);
+    const lists = (await view(c.id)).lists as { language: string | null; items: { text: string; itemId?: string; shown: { model: boolean } }[] }[];
+    const english = lists.find((l) => l.language === "en");
+    expect(english?.items.map((i) => [i.text, typeof i.itemId, i.shown.model])).toEqual([[CIE_EN, "string", true]]);
+    // Off the feed again, so that the tests below count only the first assistant's checks.
+    await admin("PATCH", `/assistants/${c.id}`, { suggestionSources: { feedSourceId: null, verifiedAnswers: false } });
+    await drain();
+  });
+
   it("keeps a hidden item hidden, also after the next read brings it back; shows it again on request", async () => {
+    await sharedFeed();
     const itemOf = async (text: string) => (await view(assistantId)).lists.flatMap((l: { items: { text: string; itemId?: string }[] }) => l.items).find((i: { text: string; itemId?: string }) => i.text === text && i.itemId);
     const cie = await itemOf(CIE);
     await admin("PATCH", `/assistants/${assistantId}/suggestions/${cie.itemId}`, { hidden: true });
@@ -402,6 +449,7 @@ describe.skipIf(!DB)("suggestion sources: a feed and the verified answers visito
   });
 
   it("keeps a hidden item hidden while the feed leaves it out, and when the feed lists it again", async () => {
+    await sharedFeed();
     const itemOf = async (text: string) => (await view(assistantId)).lists.flatMap((l: { items: { text: string; itemId?: string }[] }) => l.items).find((i: { text: string; itemId?: string }) => i.text === text && i.itemId);
     const cie = await itemOf(CIE);
     await admin("PATCH", `/assistants/${assistantId}/suggestions/${cie.itemId}`, { hidden: true });
@@ -420,6 +468,7 @@ describe.skipIf(!DB)("suggestion sources: a feed and the verified answers visito
   });
 
   it("asks with the validators of the last read: a 304 keeps its items current without reading them, hidden ones too", async () => {
+    await sharedFeed();
     const multa = (await view(assistantId)).lists.flatMap((l: { items: { text: string; itemId?: string }[] }) => l.items).find((i: { text: string; itemId?: string }) => i.text === MULTA && i.itemId);
     await admin("PATCH", `/assistants/${assistantId}/suggestions/${multa.itemId}`, { hidden: true });
     await sync(feedId);
@@ -439,6 +488,7 @@ describe.skipIf(!DB)("suggestion sources: a feed and the verified answers visito
   });
 
   it("keeps a feed's items for 7 days while it is down or answers an empty list, then drops them", async () => {
+    await sharedFeed();
     feedState = "down";
     await expect(sync(feedId)).rejects.toThrow();
     let src = await admin("GET", `/sources/${feedId}`);
@@ -466,6 +516,7 @@ describe.skipIf(!DB)("suggestion sources: a feed and the verified answers visito
   });
 
   it("takes a deleted feed off the assistants that show it, as a new version", async () => {
+    await sharedFeed();
     const before = (await admin("GET", `/assistants/${assistantId}`)).version;
     await admin("DELETE", `/sources/${feedId}`, undefined, 204);
     const after = await admin("GET", `/assistants/${assistantId}`);

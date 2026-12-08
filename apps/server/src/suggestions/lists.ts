@@ -5,7 +5,7 @@
 import { ACCESS_PUBLIC, type AssistantSuggestions, type PublicTextVersion } from "@embed-assistant/protocol";
 import type { Sql } from "../db/pool.js";
 import { assistantTextsOf, mainLanguageOf, suggestionSourcesOf, type AssistantRow } from "../db/store.js";
-import { mainTextsLanguage } from "../i18n/versions.js";
+import { mainTextsLanguage, widgetLanguage } from "../i18n/versions.js";
 import { iso } from "../lib/time.js";
 import { chooseSuggestions, textHash, type AnswerMode, type Candidate, type Checked, type SuggestionOrigin } from "./choose.js";
 import type { UsedAnswer } from "./answersUsed.js";
@@ -201,7 +201,8 @@ type ViewItem = (Candidate & { origin: "typed" | "top-question" }) | ItemCandida
  * What visitors see now, by list (the main texts', then each version's with something to suggest): each question,
  * where it came from, what the check found and when it shows. Feed and verified-answer items carry their id and
  * whether a person hid them. The main texts take the items of their language as the public config does: the main
- * language, else each widget's (one list per language of its widgets, named when they differ).
+ * language, else each widget's (one list per language of its widgets, named when they differ); a widget in a
+ * language with neither shows that language's items under its main texts, listed as that language.
  */
 export async function suggestionsView(sql: Tx, a: AssistantRow): Promise<AssistantSuggestions> {
   const [checks, origins, busy, items, widgets] = await Promise.all([
@@ -216,8 +217,9 @@ export async function suggestionsView(sql: Tx, a: AssistantRow): Promise<Assista
   const main = mainLanguageOf(a);
   const mainIn = [...new Set((widgets.length ? widgets : [{ default_locale: null }]).map((w) => mainTextsLanguage(main, w.default_locale)))].sort();
   const typed = typedLists(a).flatMap((l) => (l.main ? mainIn.map((shown) => ({ ...l, shown })) : [{ ...l, shown: l.language }]));
-  // Versions without typed questions but with items of their language list them too.
-  for (const code of Object.keys(assistantTextsOf(a))) {
+  // Versions without typed questions but with items of their language list them too, and so do the languages of
+  // widgets with neither the main texts nor a version in theirs (their main list takes the items of their language).
+  for (const code of [...Object.keys(assistantTextsOf(a)), ...widgets.map((w) => widgetLanguage(w.default_locale))]) {
     if (!mainIn.includes(code) && !typed.some((l) => l.language === code) && hasItemsIn(items, code)) typed.push({ language: code, main: false, texts: [], shown: code });
   }
   const lists = typed.map((l) => {
