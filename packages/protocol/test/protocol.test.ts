@@ -21,6 +21,7 @@ import {
   ReadinessConfirmInput,
   ReadinessQuery,
   ReadinessWithdrawInput,
+  RunCancelReason,
   RunEvent,
   Widget,
   WidgetInput,
@@ -440,6 +441,14 @@ describe("pausing a widget (1.0.44)", () => {
     const older = { waitingHandoffs: 0, knowledgeGaps: 0, downvoted: 0, failedAnswers: 0, failedSources: [], failedMcpServers: [], expiringModels: [] };
     expect(attention.safeParse(older).success, JSON.stringify(attention.safeParse(older).error?.issues)).toBe(true);
     expect(attention.parse(older).pausedWidgets).toBeUndefined();
+  });
+
+  it("reads a run stopped by a pause, and one stopped without a reason (the visitor, a person, an older server)", () => {
+    const at = { seq: 3, runId: "run_1", ts: "2026-12-08T10:00:00Z", type: "run.cancelled" } as const;
+    const paused = RunEvent.parse({ ...at, data: { reason: RunCancelReason.WidgetPaused, message: "The assistant is paused for now." } });
+    expect(paused.type === "run.cancelled" && paused.data).toEqual({ reason: "widget_paused", message: "The assistant is paused for now." });
+    const plain = RunEvent.parse({ ...at, data: {} });
+    expect(plain.type === "run.cancelled" && plain.data).toEqual({});
   });
 
   it("needs a mode to pause, and names the refusal", () => {
