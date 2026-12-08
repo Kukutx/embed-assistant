@@ -1,4 +1,4 @@
-/** Evaluation limits: cases answered at once, and a case that runs out of time. */
+/** Evaluation limits: cases answered at once, a case that runs out of time, and one run of a suite at a time. */
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { generateAdminKey } from "../src/auth/adminKey.js";
 import { loadConfig } from "../src/config.js";
@@ -206,5 +206,26 @@ describe.skipIf(!DB)("evaluation limits (postgres)", () => {
       await failEvalRun(sql, runId, STOPPED_ERROR);
     };
     expect(await attempt("Fallita", failed)).toEqual({ status: "failed", lockOld: true, answered: ALL.slice(0, 2) });
+  });
+
+  it("starts one run when two starts of a suite come at once (two tabs or admins)", async () => {
+    const assistant = await admin("POST", "/assistants", { name: "Doppio", followUps: false, queryRewrite: false, guardrails: { moderation: false, promptInjection: false } }, 201);
+    const suite = await admin("POST", "/evals", { name: "Doppio", assistantId: assistant.id }, 201);
+    await admin("POST", `/evals/${suite.id}/cases`, { cases: [{ question: "Orari del Comune?" }] }, 201);
+    const start = () => app.request(`/v1/admin/evals/${suite.id}/runs`, { method: "POST", headers: { authorization: `Bearer ${adminKey}`, "content-type": "application/json" }, body: "{}" });
+    // A new run takes a moment to be written, so the second start checks while the first one's run is not saved yet.
+    await sql.unsafe("CREATE FUNCTION slow_run() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(0.3); RETURN NEW; END $$");
+    await sql.unsafe("CREATE TRIGGER slow_run BEFORE INSERT ON eval_runs FOR EACH ROW EXECUTE FUNCTION slow_run()");
+    let statuses: number[];
+    try {
+      statuses = (await Promise.all([start(), start()])).map((r) => r.status);
+    } finally {
+      await sql.unsafe("DROP TRIGGER slow_run ON eval_runs; DROP FUNCTION slow_run()");
+    }
+    expect(statuses.sort()).toEqual([202, 409]);
+    const runs = await sql<{ id: string }[]>`SELECT id FROM eval_runs WHERE suite_id = ${suite.id}`;
+    expect(runs).toHaveLength(1);
+    expect(await sql`SELECT 1 FROM jobs WHERE type = 'run_eval' AND payload->>'runId' = ${runs[0]!.id}`).toHaveLength(1);
+    await admin("POST", `/eval-runs/${runs[0]!.id}/cancel`, undefined, 200);
   });
 });

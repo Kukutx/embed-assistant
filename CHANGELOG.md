@@ -7,6 +7,7 @@ All notable changes are documented here. The project follows [Semantic Versionin
 ### Fixes
 
 - **Readiness confirmations of widgets deleted after a rollback are removed.** A server rolled back to 1.0.42 deletes a widget, or an assistant with its widgets, without their readiness confirmations, so the reviewer's name and note stayed in the database until a later delete on 1.0.43. The server (and `migrate`) now removes the confirmations of widgets that no longer exist each time it starts.
+- **Quality tests: two starts of one suite at once start one run.** When two tabs or two admins pressed **Run** on the same suite at the same moment, both found no run in progress and two runs started, each answering every question with the model (tokens spent twice). The check and the new run are now one step: the second start waits for the first, then gets `409` with `reason: "already_running"`, as a start during a run always did.
 
 ## 1.0.43
 
