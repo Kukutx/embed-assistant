@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Deployment check: tests a running embed-assistant server from this computer, the way a visitor's
+// Deployment check: tests a running m-ai-a server from this computer, the way a visitor's
 // browser reaches it (public address, HTTPS, proxy, CORS). Node 20+, no dependencies.
 //
 //   node scripts/smoke.mjs https://assistant.example.com --widget wgt_… --origin https://www.example.com
@@ -13,7 +13,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
-const USAGE = `Checks a deployed embed-assistant server from this computer, the way a visitor's
+const USAGE = `Checks a deployed m-ai-a server from this computer, the way a visitor's
 browser reaches it: public address, HTTPS, proxy, CORS, streaming. It only creates
 test conversations, deleted at once.
 
@@ -139,7 +139,7 @@ function answered(r) {
   const e = r.json?.error;
   if (e?.code) return `HTTP ${r.status} ${e.code}: ${e.message}`;
   if (r.status >= 300 && r.status < 400) return `HTTP ${r.status}, a redirect to ${r.headers.get("location") ?? "nowhere"}`;
-  if (/html/i.test(r.headers.get("content-type") ?? "")) return `HTTP ${r.status} with a web page (not from embed-assistant: a proxy, or another site?)`;
+  if (/html/i.test(r.headers.get("content-type") ?? "")) return `HTTP ${r.status} with a web page (not from m-ai-a: a proxy, or another site?)`;
   const text = (r.text ?? "").trim().replace(/\s+/g, " ").slice(0, 100);
   return `HTTP ${r.status}${text ? `: ${text}` : ""}`;
 }
@@ -323,7 +323,7 @@ export async function runChecks(opts) {
           ? `Run the check with the address it redirects to (${new URL(where, base).origin})`
           : [502, 503, 504].includes(h.status)
             ? "The proxy cannot reach the server: check that it runs, and the proxy's upstream address"
-            : "Is this the embed-assistant server? Check the address, and that the proxy passes every path to it";
+            : "Is this the m-ai-a server? Check the address, and that the proxy passes every path to it";
       // A redirect means the wrong address: every other request would get it too.
       return { ...fail(`the health check (/healthz) answered ${answered(h)}`, hint), stop: h.status >= 300 && h.status < 400 };
     }
@@ -369,7 +369,7 @@ export async function runChecks(opts) {
     const m = await http.call(new URL("manifest.json", loader).href).catch(() => null);
     const manifest = m?.status === 200 && m.json && typeof m.json === "object" ? m.json : null;
     const app = appFileName(l.text) ?? (typeof manifest?.app === "string" ? manifest.app : null);
-    if (!app) f.warn("loader.js names no chat UI file (assistant.<hash>.js)", "Check that loader.js is the embed-assistant loader");
+    if (!app) f.warn("loader.js names no chat UI file (assistant.<hash>.js)", "Check that loader.js is the m-ai-a loader");
     else {
       const page = origin ?? OTHER_SITE;
       const a = await http.call(new URL(app, loader).href, { headers: { origin: page } });
@@ -703,7 +703,7 @@ const plural = (n, word) => `${n === 0 ? "no" : n} ${word}${n === 1 ? "" : "s"}`
 
 export function formatText(report) {
   const pad = " ".repeat(22);
-  const lines = [`embed-assistant deployment check of ${report.base}${report.widget ? `, widget ${report.widget} on ${report.origin}` : ""}`, ""];
+  const lines = [`m-ai-a deployment check of ${report.base}${report.widget ? `, widget ${report.widget} on ${report.origin}` : ""}`, ""];
   for (const c of report.checks) {
     lines.push(`${c.status.padEnd(5)} ${c.title.padEnd(15)} ${c.message}`);
     const preview = c.data?.preview;

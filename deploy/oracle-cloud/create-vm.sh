@@ -2,7 +2,7 @@
 # Create an Always Free Arm VM on Oracle Cloud and install embed-assistant on it.
 # Run it in OCI Cloud Shell (already signed in; nothing to configure):
 #
-#   bash <(curl -fsSL https://raw.githubusercontent.com/Kukutx/embed-assistant/main/deploy/oracle-cloud/create-vm.sh) "ssh-ed25519 AAAA... you@host"
+#   bash <(curl -fsSL https://raw.githubusercontent.com/Kukutx/m-ai-a/main/deploy/oracle-cloud/create-vm.sh) "ssh-ed25519 AAAA... you@host"
 #
 # The argument is the SSH public key that may log in as `ubuntu`. The script creates (or
 # reuses) a VCN "embed-assistant" with ports 22, 80 and 443 open, launches a
@@ -21,7 +21,7 @@ OCPUS=${OCPUS:-1}
 MEMORY_GB=${MEMORY_GB:-6}
 RETRY_MINUTES=${RETRY_MINUTES:-180}
 SHAPE=VM.Standard.A1.Flex
-RAW=${RAW:-https://raw.githubusercontent.com/Kukutx/embed-assistant/main}
+RAW=${RAW:-https://raw.githubusercontent.com/Kukutx/m-ai-a/main}
 
 case "$PUBKEY" in ssh-*|ecdsa-*) ;; *) echo "Usage: create-vm.sh \"<ssh public key>\""; exit 1 ;; esac
 command -v oci >/dev/null || { echo "Run this in OCI Cloud Shell (the oci CLI is needed)."; exit 1; }

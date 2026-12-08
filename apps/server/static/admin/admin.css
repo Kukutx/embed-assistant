@@ -1,4 +1,4 @@
-/* embed-assistant admin console. Light and dark follow the system unless a theme is picked (html[data-theme]). */
+/* m-ai-a admin console. Light and dark follow the system unless a theme is picked (html[data-theme]). */
 :root{
   color-scheme:light;
   --bg:#f6f7f9;--panel:#fff;--side:#fbfbfc;--fg:#16181d;--muted:#5d6470;--faint:#6b717b;--border:#e4e6ea;--border-strong:#d3d6dc;

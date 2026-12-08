@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# embed-assistant server image: API + widget bundle + admin console in one process.
+# m-ai-a server image: API + widget bundle + admin console in one process.
 
 FROM node:26-bookworm-slim AS build
 ENV PNPM_HOME=/pnpm PATH=/pnpm:$PATH CI=true
@@ -22,7 +22,7 @@ RUN pnpm -r build \
  && cp -r packages/widget/dist /out/widget
 
 FROM node:26-bookworm-slim
-LABEL org.opencontainers.image.source="https://github.com/Kukutx/embed-assistant" \
+LABEL org.opencontainers.image.source="https://github.com/Kukutx/m-ai-a" \
       org.opencontainers.image.description="Embeddable, model-agnostic AI assistant" \
       org.opencontainers.image.licenses="Apache-2.0"
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=8787 WIDGET_DIST_DIR=/app/widget

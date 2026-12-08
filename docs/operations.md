@@ -1,6 +1,6 @@
 # Operations
 
-How to run embed-assistant in production: deployment, scaling, backups,
+How to run m-ai-a in production: deployment, scaling, backups,
 upgrades, key rotation and tenant management. The server is one stateless
 Node.js process; all state is in Postgres.
 
@@ -25,9 +25,9 @@ models config as a ConfigMap and a separate worker Deployment if you want one.
 ```bash
 kubectl create secret generic embed-assistant-env \
   --from-literal=SECRET_KEY="$(openssl rand -base64 48)" \
-  --from-literal=DATABASE_URL='postgres://ea:...@postgres:5432/embed_assistant?sslmode=require' \
+  --from-literal=DATABASE_URL='postgres://ga:...@postgres:5432/embed_assistant?sslmode=require' \
   --from-literal=ANTHROPIC_API_KEY='...'
-helm install ea deploy/helm/embed-assistant \
+helm install ga deploy/helm/embed-assistant \
   --set existingSecret=embed-assistant-env \
   --set publicBaseUrl=https://assistant.example.com \
   --set ingress.enabled=true --set ingress.hosts[0].host=assistant.example.com \
@@ -305,7 +305,7 @@ Postgres backups, or `pgBackRest` / `WAL-G` for self-managed servers), plus a
 daily logical dump kept elsewhere:
 
 ```bash
-pg_dump --format=custom --no-owner "$DATABASE_URL" > ea-$(date +%F).dump
+pg_dump --format=custom --no-owner "$DATABASE_URL" > ga-$(date +%F).dump
 ```
 
 **Restore** into an empty database with the same major Postgres version and
@@ -314,7 +314,7 @@ the `vector` extension available, then start the server with the same
 
 ```bash
 createdb embed_assistant
-pg_restore --no-owner --dbname "$DATABASE_URL" ea-2026-11-20.dump
+pg_restore --no-owner --dbname "$DATABASE_URL" ga-2026-11-20.dump
 ```
 
 Pending migrations are applied when the server starts. Practise a restore
@@ -425,7 +425,7 @@ block has succeeded: an upgrade meanwhile would start the server early.
   An install from before 1.0.32 has no `upgrade.sh`. Fetch it first; this starts nothing:
 
   ```sh
-  sudo curl -fsSL -o upgrade.sh https://raw.githubusercontent.com/Kukutx/embed-assistant/main/deploy/single-server/upgrade.sh
+  sudo curl -fsSL -o upgrade.sh https://raw.githubusercontent.com/Kukutx/m-ai-a/main/deploy/single-server/upgrade.sh
   sudo chmod +x upgrade.sh
   ```
 - **Another collation version** (the query above shows a value other than 2.36, or
