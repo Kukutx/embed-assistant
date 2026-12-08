@@ -50,6 +50,7 @@ import {
   getWebhook,
   listWebhooks,
   newWebhookSecret,
+  shownDeliveryError,
   signWebhook,
   toWebhook,
   updateWebhook,
@@ -250,13 +251,13 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
       }
     });
 
-  route(app, { method: "get", path: "/v1/admin/webhooks/{id}/deliveries", tag: A, summary: "Recent deliveries of a webhook", auth: "admin", response: { status: 200, schema: z.array(WebhookDelivery) } },
+  route(app, { method: "get", path: "/v1/admin/webhooks/{id}/deliveries", tag: A, summary: "Recent deliveries of a webhook", description: "`lastError`: the status and its standard phrase (`HTTP 500 Internal Server Error`), or why it could not be sent; never what the receiver answered (1.0.44).", auth: "admin", response: { status: 200, schema: z.array(WebhookDelivery) } },
     async (c) => {
       const rows = await sql<{ id: string; payload: { event: string }; status: "queued"; attempts: number; last_error: string | null; created_at: Date; updated_at: Date }[]>`
         SELECT id, payload, status, attempts, last_error, created_at, updated_at FROM jobs
         WHERE tenant_id = ${tid(c)} AND type = 'deliver_webhook' AND payload->>'webhookId' = ${param(c, "id")}
         ORDER BY created_at DESC LIMIT 50`;
-      return c.json(rows.map((r) => ({ id: r.id, event: r.payload.event, status: r.status, attempts: r.attempts, lastError: r.last_error, createdAt: iso(r.created_at), updatedAt: iso(r.updated_at) })));
+      return c.json(rows.map((r) => ({ id: r.id, event: r.payload.event, status: r.status, attempts: r.attempts, lastError: shownDeliveryError(r.last_error), createdAt: iso(r.created_at), updatedAt: iso(r.updated_at) })));
     });
 
   // ------------------------------------------------------------------ API keys
