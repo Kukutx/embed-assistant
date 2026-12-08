@@ -985,6 +985,82 @@ test("accepts a shorter API list after showing what it removes", async ({ page, 
   }
 });
 
+test("counts a refused API list in the singular and the plural, in the console's language", async ({ page, request, browser }) => {
+  // A test API per source: what each one lists now.
+  const lists = {};
+  const decisions = (n, from = 1) => Array.from({ length: n }, (_, i) => ({ id: from + i, name: `Delibera ${from + i}`, text: `Testo della delibera numero ${from + i}, pubblicata all'albo.` }));
+  const testApi = createServer((req, res) => res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: lists[req.url.slice(1)] ?? [] })));
+  await new Promise((resolve) => testApi.listen(0, "127.0.0.1", resolve));
+  const headers = { authorization: `Bearer ${seed().adminKey}` };
+  const read = async (id) => (await request.get(`/v1/admin/sources/${id}`, { headers })).json();
+  const synced = async (id) => {
+    await expect.poll(async () => (await read(id)).status, { timeout: 20_000 }).toMatch(/^(succeeded|failed)$/);
+    return read(id);
+  };
+  const config = { itemsPath: "data", fields: { id: "id", title: "name", body: "text" }, pagination: { type: "none" } };
+  const stamp = Date.now();
+  const ids = [];
+  /** A source whose API listed `before` items, then `after`: its last sync refused the list. */
+  const refused = async (key, before, after) => {
+    lists[key] = decisions(before);
+    const created = await request.post("/v1/admin/sources", { headers, data: { name: `Plurals ${key} ${stamp}`, type: "api", url: `http://127.0.0.1:${testApi.address().port}/${key}`, config } });
+    expect(created.status()).toBe(201);
+    const { id } = await created.json();
+    ids.push(id);
+    await synced(id);
+    lists[key] = decisions(after);
+    expect((await request.post(`/v1/admin/sources/${id}/sync`, { headers })).status()).toBe(202);
+    return (await synced(id)).shorterList;
+  };
+  try {
+    // One item listed, six documents to remove (one more than the titles shown); two listed of nine, seven to remove;
+    // none listed of one, one to remove.
+    expect(await refused("one", 7, 1)).toMatchObject({ items: 1, lastComplete: 7, toRemove: 6 });
+    expect(await refused("two", 9, 2)).toMatchObject({ items: 2, lastComplete: 9, toRemove: 7 });
+    expect(await refused("none", 1, 0)).toMatchObject({ items: 0, lastComplete: 1, toRemove: 1 });
+    const expectations = {
+      en: {
+        one: ["The API lists 1 of 7 items: nothing was removed.", "The API now lists 1 item; its last complete sync listed 7.", "6 documents will be removed.", "and 1 more"],
+        two: ["The API lists 2 of 9 items: nothing was removed.", "The API now lists 2 items; its last complete sync listed 9.", "7 documents will be removed.", "and 2 more"],
+        none: ["The API no longer lists any item (there was 1): nothing was removed.", "The API now lists no items; its last complete sync listed 1.", "1 document will be removed.", null],
+      },
+      it: {
+        one: ["L'API elenca 1 elemento su 7: non è stato eliminato nulla.", "L'API ora elenca 1 elemento; l'ultimo aggiornamento completo ne elencava 7.", "Verranno eliminati 6 documenti.", "e un altro"],
+        two: ["L'API elenca 2 elementi su 9: non è stato eliminato nulla.", "L'API ora elenca 2 elementi; l'ultimo aggiornamento completo ne elencava 9.", "Verranno eliminati 7 documenti.", "e altri 2"],
+        none: ["L'API non elenca più alcun elemento (prima ne elencava 1): non è stato eliminato nulla.", "L'API ora non elenca alcun elemento; l'ultimo aggiornamento completo ne elencava 1.", "Verrà eliminato 1 documento.", null],
+      },
+      zh: {
+        one: ["API 只列出了 7 个条目中的 1 个：未删除任何内容。", "API 现在列出 1 个条目，上次完整同步时为 7 个。", "将删除 6 个文档。", "以及另外 1 个"],
+        two: ["API 只列出了 9 个条目中的 2 个：未删除任何内容。", "API 现在列出 2 个条目，上次完整同步时为 9 个。", "将删除 7 个文档。", "以及另外 2 个"],
+        none: ["API 已不再列出任何条目（之前有 1 个）：未删除任何内容。", "API 现在没有列出任何条目，上次完整同步时为 1 个。", "将删除 1 个文档。", null],
+      },
+    };
+    for (const [lang, sources] of Object.entries(expectations)) {
+      const p = lang === "en" ? page : await browser.newPage();
+      await signIn(p, { lang });
+      await openPage(p, "knowledge");
+      for (const [key, [line, headline, count, more]] of Object.entries(sources)) {
+        const row = p.locator("tr", { hasText: `Plurals ${key} ${stamp}` });
+        const status = row.locator("td").nth(2);
+        await expect(status).toContainText(line);
+        await status.locator("button").click();
+        const dialog = p.locator("dialog[open]");
+        await expect(dialog.locator("p").first()).toContainText(headline);
+        await expect(dialog).toContainText(count);
+        const items = dialog.getByRole("listitem");
+        if (more) await expect(items.last()).toHaveText(more);
+        else await expect(items).toHaveCount(1);
+        await p.keyboard.press("Escape");
+        await expect(p.locator("dialog[open]")).toHaveCount(0);
+      }
+      if (p !== page) await p.close();
+    }
+  } finally {
+    for (const id of ids) await request.delete(`/v1/admin/sources/${id}`, { headers });
+    testApi.close();
+  }
+});
+
 /** The rows of a list (in the browser): words cut over two lines in the name and in addresses, widths, actions in view. */
 function measureList(t) {
   const card = t.closest(".card");

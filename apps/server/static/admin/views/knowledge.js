@@ -106,14 +106,15 @@ function shorterList(s) {
  */
 async function acceptShorterList(s) {
   const l = s.shorterList;
+  const more = (n) => plural(n, tx("and 1 more"), tx("and {0} more", fmtNumber(n)));
   const message = l.items
-    ? tx("The API now lists {0} items; its last complete sync listed {1}. The next sync removes the documents it no longer lists.", fmtNumber(l.items), fmtNumber(l.lastComplete))
+    ? plural(l.items, tx("The API now lists 1 item; its last complete sync listed {0}. The next sync removes the documents it no longer lists.", fmtNumber(l.lastComplete)), tx("The API now lists {0} items; its last complete sync listed {1}. The next sync removes the documents it no longer lists.", fmtNumber(l.items), fmtNumber(l.lastComplete)))
     : tx("The API now lists no items; its last complete sync listed {0}. The next sync removes every document of this source.", fmtNumber(l.lastComplete));
   const details = h(
     "div",
     {},
     h("p", { text: plural(l.toRemove, tx("1 document will be removed."), tx("{0} documents will be removed.", fmtNumber(l.toRemove))) }),
-    l.titles.length ? h("ul", { class: "small" }, l.titles.map((t) => h("li", { dir: "auto", text: t })), l.toRemove > l.titles.length ? h("li", { class: "muted", text: tx("and {0} more", fmtNumber(l.toRemove - l.titles.length)) }) : null) : null,
+    l.titles.length ? h("ul", { class: "small" }, l.titles.map((t) => h("li", { dir: "auto", text: t })), l.toRemove > l.titles.length ? h("li", { class: "muted", text: more(l.toRemove - l.titles.length) }) : null) : null,
     h("p", {
       class: "small",
       text: tx("Accept it only if the API really lists fewer items now, for example when data must be removed by law: on office holders after their mandate ends, or transparency data after its publication period."),
