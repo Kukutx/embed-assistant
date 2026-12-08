@@ -660,8 +660,8 @@ describe.skipIf(!DB)("checks of suggested questions while other work goes on (po
 
   it("searches and quotes for a question masked as a visitor's: one that only its personal data would answer is not answered", async () => {
     const src = (await admin("POST", "/sources", { name: "Protocollo", type: "manual" }, 201)).id;
-    await admin("PUT", `/sources/${src}/documents`, { title: "Protocollo", content: "Le istanze si inviano via PEC a protocollo@comune.example.it entro trenta giorni." });
-    const typed = "Scrivere a protocollo@comune.example.it";
+    await admin("PUT", `/sources/${src}/documents`, { title: "Protocollo", content: "Le istanze si inviano via PEC a protocollo@comune.example.com entro trenta giorni." });
+    const typed = "Scrivere a protocollo@comune.example.com";
     const answered = async (redactPii: boolean, text = typed, blockedTerms: string[] = []) => {
       const a = await admin("POST", "/assistants", { name: `PEC ${redactPii}`, mainLanguage: "it", modelAlias: "quotes", sourceIds: [src], suggestions: [text], redactPii, guardrails: { blockedTerms } }, 201);
       await drain();
@@ -671,9 +671,9 @@ describe.skipIf(!DB)("checks of suggested questions while other work goes on (po
     expect(await answered(true)).toBe(false);
     expect(await answered(false)).toBe(true);
     // Blocked terms are matched on the question as typed, as in a run: a blocked address blocks it, masked or not.
-    const pec = "Protocollo: istanze via PEC a protocollo@comune.example.it";
+    const pec = "Protocollo: istanze via PEC a protocollo@comune.example.com";
     expect(await answered(true, pec)).toBe(true);
-    expect(await answered(true, pec, ["protocollo@comune.example.it"])).toBe(false);
+    expect(await answered(true, pec, ["protocollo@comune.example.com"])).toBe(false);
   });
 
   it("searches with the words alone for the masked question too: a page only the masked one finds is ready for quotes", async () => {

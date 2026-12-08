@@ -8,7 +8,7 @@ import { personPlaceholder } from "../src/composer.js";
 import { STRINGS, type Locale } from "../src/i18n/index.js";
 import { STYLES } from "../src/styles.js";
 
-const PAGE = "https://www.comune.example.it/servizi/anagrafe?pratica=123&token=abc";
+const PAGE = "https://www.comune.example.com/servizi/anagrafe?pratica=123&token=abc";
 const OLD = "2025-11-20T10:39:00.000Z";
 
 type Json = Record<string, unknown>;
@@ -76,7 +76,7 @@ function api(theme: Json = {}, route?: Route) {
       });
     }
     if (path === "/v1/runs/run_1/events") {
-      const message = { id: "msg_a", conversationId: "conv_1", role: "assistant", content: ANSWER, citations: [{ index: 1, documentId: "d1", title: "Orari", url: "https://www.comune.example.it/orari", snippet: "" }], status: "complete", feedback: null, createdAt: OLD };
+      const message = { id: "msg_a", conversationId: "conv_1", role: "assistant", content: ANSWER, citations: [{ index: 1, documentId: "d1", title: "Orari", url: "https://www.comune.example.com/orari", snippet: "" }], status: "complete", feedback: null, createdAt: OLD };
       return sse([
         ["message.started", { messageId: "msg_a" }],
         ["message.delta", { messageId: "msg_a", text: ANSWER }],
@@ -244,7 +244,7 @@ describe("answers", () => {
     expect(w.$(".ea-header h2")!.textContent).toBe("Assistente del Comune");
     expect(w.$(".ea-msg-assistant .ea-content h3")!.textContent).toBe("Orari");
     const run = w.sent.find((r) => r.path.endsWith("/runs"))!;
-    expect((run.body as { context: { url: string } }).context.url).toBe("https://www.comune.example.it/servizi/anagrafe");
+    expect((run.body as { context: { url: string } }).context.url).toBe("https://www.comune.example.com/servizi/anagrafe");
   });
 
   it("personal data the server masked shows in the widget's language", async () => {
@@ -268,7 +268,7 @@ describe("links", () => {
     w.handle.open();
     await until(() => w.$(".ea-links"));
     const [own, other] = w.$$(".ea-link-card") as HTMLAnchorElement[];
-    expect(own!.getAttribute("href")).toBe("https://www.comune.example.it/segnalazione_disservizio");
+    expect(own!.getAttribute("href")).toBe("https://www.comune.example.com/segnalazione_disservizio");
     expect(own!.hasAttribute("target")).toBe(false);
     expect(own!.querySelector("svg.ea-dir")).not.toBeNull();
     expect(other!.target).toBe("_blank");
@@ -392,7 +392,7 @@ describe("views", () => {
 const signedIn =
   (extra: Json = {}): Route =>
   (path, method, body) => {
-    if (path.endsWith("/config")) return json({ ...config(), access: "signed-in", signInUrl: "https://www.comune.example.it/area-personale", signInMessage: null, ...extra });
+    if (path.endsWith("/config")) return json({ ...config(), access: "signed-in", signInUrl: "https://www.comune.example.com/area-personale", signInMessage: null, ...extra });
     if (path === "/v1/sessions" && method === "POST") {
       if (!(body as { userToken?: string }).userToken) return json({ error: { code: "sign_in_required", message: "sign in" } }, 403);
       return json({ token: "tok", expiresAt: new Date(Date.now() + 3600_000).toISOString(), subject: { id: "user:1", kind: "user", name: "Maria" } });
@@ -418,7 +418,7 @@ describe("signed-in users only", () => {
     expect(w.$(".ea-signin-text")!.textContent).toBe("Per usare l'assistente accedi al sito.");
     const button = w.$<HTMLAnchorElement>(".ea-signin-btn")!;
     expect(button.textContent).toBe("Accedi");
-    expect(button.getAttribute("href")).toBe("https://www.comune.example.it/area-personale");
+    expect(button.getAttribute("href")).toBe("https://www.comune.example.com/area-personale");
     expect(button.hasAttribute("target")).toBe(false);
     expect(button.getAttribute("aria-describedby")).toBe("ea-signin-text");
     expect(w.$(".ea-footer")!.hidden).toBe(true);
@@ -573,7 +573,7 @@ describe("language and direction", () => {
     const t = STRINGS[lang.toLowerCase().split(/[-_]/)[0] as Locale] ?? STRINGS.en;
     return { sections: [t.faqTitle, t.servicesTitle], privacy: expect.stringContaining(t.privacy), ai: t.aiAssistant };
   };
-  const PRIVACY = { privacyUrl: "https://comune.example.it/privacy" };
+  const PRIVACY = { privacyUrl: "https://comune.example.com/privacy" };
   const lastRun = (w: ReturnType<typeof mount>) => w.sent.filter((r) => r.path === "/v1/conversations/conv_1/runs").at(-1)!;
 
   it("the widget's default language comes before the page's (the console's texts are in it): labels, session, questions", async () => {
@@ -832,7 +832,7 @@ describe("texts in more than one language (1.0.43)", () => {
   });
 
   it("the acknowledgement of the privacy notice in the language chosen; the main texts' language's where the widget does not speak the visitor's", async () => {
-    const ack = { version: "v1", url: "https://www.comune.example.it/privacy", texts: { it: "Ho letto l'[informativa]" }, reaskDays: null };
+    const ack = { version: "v1", url: "https://www.comune.example.com/privacy", texts: { it: "Ho letto l'[informativa]" }, reaskDays: null };
     document.documentElement.lang = "en";
     // English has no text of its own here, but the widget speaks it: its built-in text.
     const w = mount(undefined, {}, versions({ privacyAck: ack }), { locale: undefined });
@@ -851,8 +851,8 @@ describe("texts in more than one language (1.0.43)", () => {
   });
 
   it("the notice the server asked for again follows a language change, with the version and days the server asked for", async () => {
-    const IT_NOTICE = "https://www.comune.example.it/privacy";
-    const EN_NOTICE = "https://www.comune.example.it/en/privacy";
+    const IT_NOTICE = "https://www.comune.example.com/privacy";
+    const EN_NOTICE = "https://www.comune.example.com/en/privacy";
     const ack = { version: "v1", url: IT_NOTICE, texts: { it: "Ho letto l'[informativa]" }, reaskDays: null };
     const run = async (serverVersion: string) => {
       window.localStorage.clear();
@@ -907,8 +907,8 @@ describe("texts in more than one language (1.0.43)", () => {
   });
 
   it("a notice the server asks for again while the visitor changes language shows in the language chosen", async () => {
-    const IT_NOTICE = "https://www.comune.example.it/privacy";
-    const EN_NOTICE = "https://www.comune.example.it/en/privacy";
+    const IT_NOTICE = "https://www.comune.example.com/privacy";
+    const EN_NOTICE = "https://www.comune.example.com/en/privacy";
     /** The visitor switches to Italiano while the server is asked; its notice comes in English, of the config's version. */
     const run = async (texts: Record<string, string>, itFile: boolean) => {
       for (const m of mounted.splice(0)) m.destroy();
@@ -958,7 +958,7 @@ describe("texts in more than one language (1.0.43)", () => {
   });
 
   it("a notice the server asks for again keeps the server's wording where the widget cannot show the visitor's language", async () => {
-    const NOTICE = "https://www.comune.example.it/privacy";
+    const NOTICE = "https://www.comune.example.com/privacy";
     // No text of the widget's own: the built-in one, which the widget cannot show in Italian without its file.
     const ack = { version: "v1", url: NOTICE, texts: {}, reaskDays: null };
     window.localStorage.setItem("embed-assistant:wgt_1:privacyAck", `v1,${Date.now() - 40 * 86_400_000}`);
@@ -986,13 +986,13 @@ describe("texts in more than one language (1.0.43)", () => {
 
   it("the sign-in screen in the version's words, else the main ones", async () => {
     document.documentElement.lang = "en";
-    const signIn = { access: "signed-in", signInMessage: "Accedi al portale per usare l'assistente.", signInUrl: "https://www.comune.example.it/login" };
+    const signIn = { access: "signed-in", signInMessage: "Accedi al portale per usare l'assistente.", signInUrl: "https://www.comune.example.com/login" };
     const en = { ...VERSIONS.texts.en, signInMessage: "Sign in to the portal to use the assistant." };
     const w = mount(undefined, {}, versions({ ...signIn, texts: { en } }), { locale: undefined });
     w.handle.open();
     await until(() => w.$(".ea-signin-text"));
     expect(w.$(".ea-signin-text")!.textContent).toBe("Sign in to the portal to use the assistant.");
-    expect(w.$<HTMLAnchorElement>(".ea-signin-btn")!.href).toBe("https://www.comune.example.it/login");
+    expect(w.$<HTMLAnchorElement>(".ea-signin-btn")!.href).toBe("https://www.comune.example.com/login");
     expect(w.$(".ea-signin-btn")!.textContent).toBe(STRINGS.en.signIn);
   });
 
@@ -1006,8 +1006,8 @@ describe("texts in more than one language (1.0.43)", () => {
       expect(w.root.activeElement).toBe(menu(w));
     };
     // The sign-in screen: the message, the button and the sign-in page of the language chosen.
-    const signIn = { access: "signed-in", signInMessage: "Accedi al portale per usare l'assistente.", signInUrl: "https://www.comune.example.it/login" };
-    const en = { ...VERSIONS.texts.en, signInMessage: "Sign in to the portal to use the assistant.", signInUrl: "https://www.comune.example.it/en/login" };
+    const signIn = { access: "signed-in", signInMessage: "Accedi al portale per usare l'assistente.", signInUrl: "https://www.comune.example.com/login" };
+    const en = { ...VERSIONS.texts.en, signInMessage: "Sign in to the portal to use the assistant.", signInUrl: "https://www.comune.example.com/en/login" };
     const s = mount(undefined, {}, versions({ ...signIn, texts: { en } }), { locale: undefined });
     s.handle.open();
     await until(() => s.$(".ea-signin-text")?.textContent === en.signInMessage);
@@ -1137,7 +1137,7 @@ describe("the longest question", () => {
 });
 
 describe("answers made of passages only", () => {
-  const cited = [{ index: 1, documentId: "d1", title: "Orari", url: "https://www.comune.example.it/orari", snippet: "" }];
+  const cited = [{ index: 1, documentId: "d1", title: "Orari", url: "https://www.comune.example.com/orari", snippet: "" }];
   const answer = async (content: string, citations: unknown[]) => {
     const message = { id: "msg_a", conversationId: "conv_1", role: "assistant", content, citations, status: "complete", feedback: null, createdAt: OLD, mode: "quotes_budget" };
     const w = mount(undefined, {}, (path) =>

@@ -16,7 +16,7 @@ import { createServices } from "../src/services.js";
 
 const DB = process.env.TEST_DATABASE_URL;
 const BASE = "https://assistant.example.org";
-const SITE = "https://www.comune.example.it";
+const SITE = "https://www.comune.example.com";
 
 /** A 1×1 PNG, and a JPEG from its start to its end marker: what the server checks. */
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64");

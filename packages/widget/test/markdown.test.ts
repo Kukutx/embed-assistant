@@ -200,16 +200,16 @@ describe("links", () => {
 
   it("shows a bare address without scheme, www, parameters or a long path, and links the whole address", () => {
     const d = html(
-      `Prenota: https://www.portal.example.it/prenotazione-appuntamento?id_office=41&service=1091. Scheda: https://example.org/servizi/salute-benessere-e-assistenza/richiesta-servizio-assistenza-domiciliare-sad e https://example.org/ o https://e.it/${"x".repeat(60)}`,
+      `Prenota: https://www.portal.example.com/prenotazione-appuntamento?id_office=41&service=1091. Scheda: https://example.org/servizi/salute-benessere-e-assistenza/richiesta-servizio-assistenza-domiciliare-sad e https://example.org/ o https://e.it/${"x".repeat(60)}`,
     );
     const a = [...d.querySelectorAll("a")];
     expect(a.map((x) => x.textContent)).toEqual([
-      "portal.example.it/prenotazione-appuntamento",
+      "portal.example.com/prenotazione-appuntamento",
       "example.org/…/richiesta-servizio-assistenza-domiciliare-sad",
       "example.org",
       `e.it/…/${"x".repeat(47)}…`,
     ]);
-    expect(a[0]!.getAttribute("href")).toBe("https://www.portal.example.it/prenotazione-appuntamento?id_office=41&service=1091");
+    expect(a[0]!.getAttribute("href")).toBe("https://www.portal.example.com/prenotazione-appuntamento?id_office=41&service=1091");
   });
 
   it("shows a link alone in its paragraph as a button, not one in a sentence, a list or a bare address", () => {
@@ -234,10 +234,10 @@ describe("links", () => {
   const paras = (md: string) => [...html(md, sup).querySelectorAll("p")].map((p) => [p.textContent, p.querySelector("a.ea-link-action")?.textContent ?? null]);
 
   it("shows one link after a closing colon as a button on its own line, with its source numbers", () => {
-    const sad = "https://www.portal.example.it/prenotazione-appuntamento?id_office=41&service=1091";
+    const sad = "https://www.portal.example.com/prenotazione-appuntamento?id_office=41&service=1091";
     const d = html(
       `Puoi prenotare un appuntamento con l'ufficio responsabile del servizio SAD (Segreteria) tramite questo link: [Prenota un appuntamento per il SAD](${sad}) [1]\n\n` +
-        "Per informazioni sul servizio puoi consultare la pagina [Richiesta Servizio Assistenza Domiciliare (SAD)](https://www.portal.example.it/servizi/sad) [1]",
+        "Per informazioni sul servizio puoi consultare la pagina [Richiesta Servizio Assistenza Domiciliare (SAD)](https://www.portal.example.com/servizi/sad) [1]",
       sup,
     );
     const p = [...d.querySelectorAll("p")];

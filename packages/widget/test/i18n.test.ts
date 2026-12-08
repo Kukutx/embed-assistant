@@ -155,13 +155,13 @@ describe("texts of a language", () => {
         subtitle: "Servizi online",
         intro: "Chiedi pure.",
         notice: "Uffici chiusi il 25",
-        noticeUrl: "https://www.comune.example.it/avvisi",
-        privacyUrl: "https://www.comune.example.it/privacy",
+        noticeUrl: "https://www.comune.example.com/avvisi",
+        privacyUrl: "https://www.comune.example.com/privacy",
         launcherLabel: "Serve aiuto?",
         teaser: "Domande?",
         links: [
-          { label: "Pagare online", url: "https://www.comune.example.it/paga", description: null },
-          { label: "Prenotare", url: "https://www.comune.example.it/prenota", description: null },
+          { label: "Pagare online", url: "https://www.comune.example.com/paga", description: null },
+          { label: "Prenotare", url: "https://www.comune.example.com/prenota", description: null },
         ],
       },
       defaultLocale: "it",
@@ -170,7 +170,7 @@ describe("texts of a language", () => {
         en: {
           name: "Town assistant",
           greeting: "Good morning",
-          links: [{ label: "Pay online", url: "https://www.comune.example.it/en/pay", description: null }],
+          links: [{ label: "Pay online", url: "https://www.comune.example.com/en/pay", description: null }],
           handoffLabel: "Talk to the office",
           signInMessage: "Sign in to the portal first.",
           teaser: "Questions?",
@@ -180,7 +180,7 @@ describe("texts of a language", () => {
       languages: { it: { name: "Italiano" }, en: { name: "English" }, de: { name: "Deutsch" } },
       features: { feedback: true, sources: true, history: true },
       signInMessage: "Accedi al portale.",
-      signInUrl: "https://www.comune.example.it/login",
+      signInUrl: "https://www.comune.example.com/login",
       handoff: { enabled: true, url: null, label: "Parla con l'ufficio" },
       protocolVersion: "1",
     }) as unknown as PublicWidgetConfig;
@@ -198,7 +198,7 @@ describe("texts of a language", () => {
     expect(en.theme).toMatchObject({ subtitle: "Servizi online", intro: "Chiedi pure.", teaser: "Questions?", launcherLabel: "Serve aiuto?", accentColor: "#0066cc" });
     expect(en.handoff).toEqual({ enabled: true, url: null, label: "Talk to the office" });
     expect(en.signInMessage).toBe("Sign in to the portal first.");
-    expect(en.signInUrl).toBe("https://www.comune.example.it/login");
+    expect(en.signInUrl).toBe("https://www.comune.example.com/login");
     expect(localized(base(), "de").handoff!.label).toBe("Parla con l'ufficio");
     // The config itself is left as it is.
     const cfg = base();
@@ -214,7 +214,7 @@ describe("texts of a language", () => {
   });
 
   it("links replaced as a whole", () => {
-    expect(localized(base(), "en").theme.links).toEqual([{ label: "Pay online", url: "https://www.comune.example.it/en/pay", description: null }]);
+    expect(localized(base(), "en").theme.links).toEqual([{ label: "Pay online", url: "https://www.comune.example.com/en/pay", description: null }]);
     expect(localized(base(), "de").theme.links).toHaveLength(2);
   });
 });

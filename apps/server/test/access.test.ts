@@ -16,7 +16,7 @@ import { ModelRegistry } from "../src/models/registry.js";
 import { createServices } from "../src/services.js";
 
 const DB = process.env.TEST_DATABASE_URL;
-const ORIGIN = "https://www.comune.example.it";
+const ORIGIN = "https://www.comune.example.com";
 
 describe.skipIf(!DB)("widget access mode (postgres)", () => {
   let sql: Sql;
@@ -97,13 +97,13 @@ describe.skipIf(!DB)("widget access mode (postgres)", () => {
     const conv = await json(req("POST", "/v1/conversations", { token: before.token, body: {} }), 201);
 
     const w = await json(
-      admin("PATCH", `/widgets/${widgetId}`, { access: "signed-in", signInUrl: "https://www.comune.example.it/accedi", signInMessage: "Accedi con SPID o CIE per usare l'assistente." }),
+      admin("PATCH", `/widgets/${widgetId}`, { access: "signed-in", signInUrl: "https://www.comune.example.com/accedi", signInMessage: "Accedi con SPID o CIE per usare l'assistente." }),
       200,
     );
-    expect(w).toMatchObject({ access: "signed-in", signInUrl: "https://www.comune.example.it/accedi" });
+    expect(w).toMatchObject({ access: "signed-in", signInUrl: "https://www.comune.example.com/accedi" });
     expect((await json(admin("PATCH", `/widgets/${widgetId}`, { name: "Sito del Comune" }), 200)).access).toBe("signed-in");
     const cfg = await json(req("GET", `/v1/widgets/${widgetId}/config`), 200);
-    expect(cfg).toMatchObject({ access: "signed-in", signInUrl: "https://www.comune.example.it/accedi", signInMessage: "Accedi con SPID o CIE per usare l'assistente." });
+    expect(cfg).toMatchObject({ access: "signed-in", signInUrl: "https://www.comune.example.com/accedi", signInMessage: "Accedi con SPID o CIE per usare l'assistente." });
 
     // An anonymous session started before the change stops working.
     const refused = await json(req("POST", "/v1/conversations", { token: before.token, body: {} }), 403);
@@ -131,6 +131,6 @@ describe.skipIf(!DB)("widget access mode (postgres)", () => {
     const sess = await json(anonymous(), 201);
     await json(req("POST", "/v1/conversations", { token: sess.token, body: {} }), 201);
     // The sign-in page and message are kept for the next time.
-    expect(await json(admin("GET", `/widgets/${widgetId}`), 200)).toMatchObject({ access: "everyone", signInUrl: "https://www.comune.example.it/accedi" });
+    expect(await json(admin("GET", `/widgets/${widgetId}`), 200)).toMatchObject({ access: "everyone", signInUrl: "https://www.comune.example.com/accedi" });
   });
 });
