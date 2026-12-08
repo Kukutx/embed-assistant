@@ -83,15 +83,21 @@ export async function knowledge(main) {
 }
 
 /**
- * Under a list the last sync refused (much shorter, or empty): what it listed, since the status alone reads as
- * up to date, and the action that accepts it, for those who may sync.
+ * Under a list the last sync refused (much shorter, or empty): what it listed and what it was measured against
+ * (the items of the last complete sync, or the documents the source holds), since the status alone reads as up to
+ * date, and the action that accepts it, for those who may sync.
  */
 function shorterList(s) {
   const l = s.shorterList;
   if (!l || s.status === "queued" || s.status === "running") return null;
-  const said = l.items
-    ? plural(l.items, tx("The API lists 1 of {0} items: nothing was removed.", fmtNumber(l.lastComplete)), tx("The API lists {0} of {1} items: nothing was removed.", fmtNumber(l.items), fmtNumber(l.lastComplete)))
-    : plural(l.lastComplete, tx("The API no longer lists any item (there was 1): nothing was removed."), tx("The API no longer lists any item (there were {0}): nothing was removed.", fmtNumber(l.lastComplete)));
+  const n = fmtNumber(l.lastComplete);
+  const said = l.held
+    ? l.items
+      ? plural(l.items, tx("The API lists 1 item; the source holds {0} documents: nothing was removed.", n), tx("The API lists {0} items; the source holds {1} documents: nothing was removed.", fmtNumber(l.items), n))
+      : plural(l.lastComplete, tx("The API no longer lists any item; the source holds 1 document: nothing was removed."), tx("The API no longer lists any item; the source holds {0} documents: nothing was removed.", n))
+    : l.items
+      ? plural(l.items, tx("The API lists 1 of {0} items: nothing was removed.", n), tx("The API lists {0} of {1} items: nothing was removed.", fmtNumber(l.items), n))
+      : plural(l.lastComplete, tx("The API no longer lists any item (there was 1): nothing was removed."), tx("The API no longer lists any item (there were {0}): nothing was removed.", n));
   return h(
     "div",
     { style: "margin-top:6px" },
@@ -119,9 +125,14 @@ function acceptShorterList(s) {
   const more = (n) => plural(n, tx("and 1 more"), tx("and {0} more", fmtNumber(n)));
   const show = (l) => {
     shown = l;
-    headline.textContent = l.items
-      ? plural(l.items, tx("The API now lists 1 item; its last complete sync listed {0}. The next sync removes the documents it no longer lists.", fmtNumber(l.lastComplete)), tx("The API now lists {0} items; its last complete sync listed {1}. The next sync removes the documents it no longer lists.", fmtNumber(l.items), fmtNumber(l.lastComplete)))
-      : tx("The API now lists no items; its last complete sync listed {0}. The next sync removes every document of this source.", fmtNumber(l.lastComplete));
+    const n = fmtNumber(l.lastComplete);
+    headline.textContent = l.held
+      ? l.items
+        ? plural(l.items, tx("The API now lists 1 item; the source holds {0} documents. The next sync removes the documents it no longer lists.", n), tx("The API now lists {0} items; the source holds {1} documents. The next sync removes the documents it no longer lists.", fmtNumber(l.items), n))
+        : plural(l.lastComplete, tx("The API now lists no items; the source holds 1 document. The next sync removes every document of this source."), tx("The API now lists no items; the source holds {0} documents. The next sync removes every document of this source.", n))
+      : l.items
+        ? plural(l.items, tx("The API now lists 1 item; its last complete sync listed {0}. The next sync removes the documents it no longer lists.", n), tx("The API now lists {0} items; its last complete sync listed {1}. The next sync removes the documents it no longer lists.", fmtNumber(l.items), n))
+        : tx("The API now lists no items; its last complete sync listed {0}. The next sync removes every document of this source.", n);
     details.replaceChildren(
       h("p", { text: plural(l.toRemove, tx("1 document will be removed."), tx("{0} documents will be removed.", fmtNumber(l.toRemove))) }),
       l.titles.length ? h("ul", { class: "small" }, l.titles.map((t) => h("li", { dir: "auto", text: t })), l.toRemove > l.titles.length ? h("li", { class: "muted", text: more(l.toRemove - l.titles.length) }) : null) : "",

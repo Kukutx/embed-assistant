@@ -1037,14 +1037,18 @@ test("counts a refused API list in the singular and the plural, in the console's
   const config = { itemsPath: "data", fields: { id: "id", title: "name", body: "text" }, pagination: { type: "none" } };
   const stamp = Date.now();
   const ids = [];
-  /** A source whose API listed `before` items, then `after`: its last sync refused the list. */
-  const refused = async (key, before, after) => {
+  /**
+   * A source whose API listed `before` items, then `after`: its last sync refused the list. With `changed`, its settings
+   * (the item limit) changed in between: the list is measured against the documents the source holds.
+   */
+  const refused = async (key, before, after, changed = false) => {
     lists[key] = decisions(before);
     const created = await request.post("/v1/admin/sources", { headers, data: { name: `Plurals ${key} ${stamp}`, type: "api", url: `http://127.0.0.1:${testApi.address().port}/${key}`, config } });
     expect(created.status()).toBe(201);
     const { id } = await created.json();
     ids.push(id);
     await synced(id);
+    if (changed) expect((await request.patch(`/v1/admin/sources/${id}`, { headers, data: { maxPages: 300 } })).status()).toBe(200);
     lists[key] = decisions(after);
     expect((await request.post(`/v1/admin/sources/${id}/sync`, { headers })).status()).toBe(202);
     return (await synced(id)).shorterList;
@@ -1055,21 +1059,34 @@ test("counts a refused API list in the singular and the plural, in the console's
     expect(await refused("one", 7, 1)).toMatchObject({ items: 1, lastComplete: 7, toRemove: 6 });
     expect(await refused("two", 9, 2)).toMatchObject({ items: 2, lastComplete: 9, toRemove: 7 });
     expect(await refused("none", 1, 0)).toMatchObject({ items: 0, lastComplete: 1, toRemove: 1 });
+    // The same after a change of the settings: measured against the documents the source holds.
+    expect(await refused("heldone", 7, 1, true)).toMatchObject({ items: 1, lastComplete: 7, held: true, toRemove: 6 });
+    expect(await refused("heldtwo", 9, 2, true)).toMatchObject({ items: 2, lastComplete: 9, held: true, toRemove: 7 });
+    expect(await refused("heldnone", 1, 0, true)).toMatchObject({ items: 0, lastComplete: 1, held: true, toRemove: 1 });
     const expectations = {
       en: {
         one: ["The API lists 1 of 7 items: nothing was removed.", "The API now lists 1 item; its last complete sync listed 7.", "6 documents will be removed.", "and 1 more"],
         two: ["The API lists 2 of 9 items: nothing was removed.", "The API now lists 2 items; its last complete sync listed 9.", "7 documents will be removed.", "and 2 more"],
         none: ["The API no longer lists any item (there was 1): nothing was removed.", "The API now lists no items; its last complete sync listed 1.", "1 document will be removed.", null],
+        heldone: ["The API lists 1 item; the source holds 7 documents: nothing was removed.", "The API now lists 1 item; the source holds 7 documents.", "6 documents will be removed.", "and 1 more"],
+        heldtwo: ["The API lists 2 items; the source holds 9 documents: nothing was removed.", "The API now lists 2 items; the source holds 9 documents.", "7 documents will be removed.", "and 2 more"],
+        heldnone: ["The API no longer lists any item; the source holds 1 document: nothing was removed.", "The API now lists no items; the source holds 1 document.", "1 document will be removed.", null],
       },
       it: {
         one: ["L'API elenca 1 elemento su 7: non è stato eliminato nulla.", "L'API ora elenca 1 elemento; l'ultimo aggiornamento completo ne elencava 7.", "Verranno eliminati 6 documenti.", "e un altro"],
         two: ["L'API elenca 2 elementi su 9: non è stato eliminato nulla.", "L'API ora elenca 2 elementi; l'ultimo aggiornamento completo ne elencava 9.", "Verranno eliminati 7 documenti.", "e altri 2"],
         none: ["L'API non elenca più alcun elemento (prima ne elencava 1): non è stato eliminato nulla.", "L'API ora non elenca alcun elemento; l'ultimo aggiornamento completo ne elencava 1.", "Verrà eliminato 1 documento.", null],
+        heldone: ["L'API elenca 1 elemento; la fonte contiene 7 documenti: non è stato eliminato nulla.", "L'API ora elenca 1 elemento; la fonte contiene 7 documenti.", "Verranno eliminati 6 documenti.", "e un altro"],
+        heldtwo: ["L'API elenca 2 elementi; la fonte contiene 9 documenti: non è stato eliminato nulla.", "L'API ora elenca 2 elementi; la fonte contiene 9 documenti.", "Verranno eliminati 7 documenti.", "e altri 2"],
+        heldnone: ["L'API non elenca più alcun elemento; la fonte contiene 1 documento: non è stato eliminato nulla.", "L'API ora non elenca alcun elemento; la fonte contiene 1 documento.", "Verrà eliminato 1 documento.", null],
       },
       zh: {
         one: ["API 只列出了 7 个条目中的 1 个：未删除任何内容。", "API 现在列出 1 个条目，上次完整同步时为 7 个。", "将删除 6 个文档。", "以及另外 1 个"],
         two: ["API 只列出了 9 个条目中的 2 个：未删除任何内容。", "API 现在列出 2 个条目，上次完整同步时为 9 个。", "将删除 7 个文档。", "以及另外 2 个"],
         none: ["API 已不再列出任何条目（之前有 1 个）：未删除任何内容。", "API 现在没有列出任何条目，上次完整同步时为 1 个。", "将删除 1 个文档。", null],
+        heldone: ["API 只列出了 1 个条目，此来源有 7 个文档：未删除任何内容。", "API 现在列出 1 个条目，此来源有 7 个文档。", "将删除 6 个文档。", "以及另外 1 个"],
+        heldtwo: ["API 只列出了 2 个条目，此来源有 9 个文档：未删除任何内容。", "API 现在列出 2 个条目，此来源有 9 个文档。", "将删除 7 个文档。", "以及另外 2 个"],
+        heldnone: ["API 已不再列出任何条目，此来源有 1 个文档：未删除任何内容。", "API 现在没有列出任何条目，此来源有 1 个文档。", "将删除 1 个文档。", null],
       },
     };
     for (const [lang, sources] of Object.entries(expectations)) {
