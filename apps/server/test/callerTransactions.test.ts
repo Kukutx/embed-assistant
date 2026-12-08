@@ -11,9 +11,9 @@ import { createAction, updateAction } from "../src/actions/actions.js";
 import { assertWidgetAssistant, validateAssistantRefs } from "../src/assistants/refs.js";
 import { createSql, type Sql } from "../src/db/pool.js";
 import { migrate } from "../src/db/migrate.js";
-import { createAssistant, createSource, createTenant, getSource, updateSource, type SourceRow } from "../src/db/store.js";
+import { createAssistant, createSource, createTenant, deleteDocument, getSource, updateSource, type SourceRow } from "../src/db/store.js";
 import { addCases, createSuite, MAX_CASES_PER_SUITE } from "../src/evals/evals.js";
-import { importAnswers, prepareAnswers, saveAnswer, writeAnswers } from "../src/knowledge/answers.js";
+import { deleteAnswer, importAnswers, prepareAnswers, saveAnswer, writeAnswers } from "../src/knowledge/answers.js";
 import { questionLines } from "../src/knowledge/answerText.js";
 import { storedSettings } from "../src/knowledge/connectors/jsonApi.js";
 import { upsertDocument } from "../src/knowledge/ingest.js";
@@ -23,6 +23,7 @@ import { createLogger } from "../src/lib/log.js";
 import { createMcpServer, updateMcpServer } from "../src/mcp/servers.js";
 import type { ModelRegistry } from "../src/models/registry.js";
 import { createPlaybook, getPlaybook, updatePlaybook } from "../src/playbooks/playbooks.js";
+import * as olderAnswers from "./fixtures/answers-1.0.43.js";
 
 const DB = process.env.TEST_DATABASE_URL;
 const log = createLogger(process.env.TEST_LOG ?? "silent");
@@ -86,6 +87,34 @@ describe.skipIf(!DB)("functions that run in the caller's transaction (postgres)"
       await new Promise((ok) => setTimeout(ok, 10));
     }
     return false;
+  }
+
+  /** Whether `p` comes to wait for a source's answers lock: `n` such waits in all, before it settles. */
+  async function waitsForAnswersLock(p: Promise<unknown>, n: number, ms = 3000): Promise<boolean> {
+    let settled = false;
+    p.then(
+      () => (settled = true),
+      () => (settled = true),
+    );
+    for (const until = Date.now() + ms; Date.now() < until; ) {
+      if (settled) return false;
+      const [r] = await sql<{ n: number }[]>`
+        SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+          AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`;
+      if (r!.n >= n) return true;
+      await new Promise((ok) => setTimeout(ok, 10));
+    }
+    return false;
+  }
+
+  /** Every answer of the source agrees with the text its document is indexed with, and no document is left without its answer. */
+  async function expectAgree(sourceId: string) {
+    const answers = await sql<{ answer: string; content: string | null }[]>`
+      SELECT a.answer, (SELECT string_agg(c.content, ' ' ORDER BY c.ord) FROM chunks c WHERE c.document_id = a.document_id) AS content
+      FROM verified_answers a WHERE a.source_id = ${sourceId}`;
+    for (const a of answers) expect(a.content ?? "", `the answer "${a.answer}" and its indexed text`).toContain(a.answer);
+    const [docs] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM documents WHERE source_id = ${sourceId}`;
+    expect(docs!.n, "documents of the source").toBe(answers.length);
   }
 
   beforeAll(async () => {
@@ -208,27 +237,216 @@ describe.skipIf(!DB)("functions that run in the caller's transaction (postgres)"
       expect(await sql`SELECT 1 FROM documents WHERE source_id = ${src.id} AND title IN ('Tax?', 'tax?')`).toEqual([]);
     });
 
-    it("makes a single save of another answer of the source wait for it, and both are kept whole", async () => {
-      const src = await answersSource("Sportello");
+    it("replaces what an earlier line of the batch wrote when an existing question comes twice", async () => {
+      const src = await answersSource("Due volte");
       await importAnswers(deps(), src, rows([["Opening hours?", "From 9 to 12."]]), "staff");
-      const [hours] = await indexed(sql, src.id);
-      const batch = rows([["Where to park?", "Behind the town hall."]]);
+      const [x] = await sql<{ id: string; updated_at: Date }[]>`SELECT id, updated_at FROM verified_answers WHERE source_id = ${src.id}`;
+      // The second line is the answer as stored before the batch: against what the first line wrote, it is a change.
+      const counts = await importAnswers(deps(), src, rows([["Opening hours?", "From 8 to 13."], ["Opening hours?", "From 9 to 12."]]), "import");
+      expect(counts).toEqual({ created: 0, updated: 2, unchanged: 0 });
+      const [after] = await sql<{ id: string; answer: string; updated_at: Date }[]>`SELECT id, answer, updated_at FROM verified_answers WHERE source_id = ${src.id}`;
+      expect(after).toMatchObject({ id: x!.id, answer: "From 9 to 12." });
+      expect(after!.updated_at.getTime()).toBeGreaterThan(x!.updated_at.getTime());
+      expect((await indexed(sql, src.id))[0]!.content).toContain("From 9 to 12.");
+    });
+
+    it("makes single saves and deletes of the source's answers wait for it before they write, and keeps all whole", async () => {
+      const src = await answersSource("Sportello");
+      await importAnswers(deps(), src, rows([["Opening hours?", "From 9 to 12."], ["Where to park?", "Behind the town hall."]]), "staff");
+      const [hours, park] = await indexed(sql, src.id);
+      const batch = rows([["Tax?", "Pay online."]]);
       const prepared = await prepareAnswers(deps(), src, batch);
       const importing = holding((tx) => writeAnswers(deps(), tx, src, batch, prepared, "import"));
       let save: Promise<unknown> | undefined;
+      let del: Promise<unknown> | undefined;
       try {
         await importing.ready;
+        // Each waits for the source's answers lock, before it writes the answer or its document.
         save = saveAnswer(deps(), src, { id: hours!.id, question: "Opening hours?", answer: "From 8 to 13." }, "staff");
-        expect(await waitsForLock(save), "the single save waits for the write of many").toBe(true);
+        expect(await waitsForAnswersLock(save, 1), "the single save waits for the write of many").toBe(true);
+        del = deleteAnswer(deps(), tenantId, src.id, park!.id);
+        expect(await waitsForAnswersLock(del, 2), "the single delete waits for the write of many").toBe(true);
       } finally {
         importing.release();
-        await Promise.allSettled([importing.done, save]);
+        await Promise.allSettled([importing.done, save, del]);
       }
       await importing.done;
       await save;
+      expect(await del).toBe(true);
       const after = await indexed(sql, src.id);
-      expect(after.map((a) => [a.question, a.answer])).toEqual([["Opening hours?", "From 8 to 13."], ["Where to park?", "Behind the town hall."]]);
-      for (const a of after) expect(a.content).toContain(a.answer);
+      expect(after.map((a) => [a.question, a.answer])).toEqual([["Opening hours?", "From 8 to 13."], ["Tax?", "Pay online."]]);
+      await expectAgree(src.id);
+    });
+  });
+
+  describe("answers written next to an import, also by an older instance during a rolling update", () => {
+    const GATE = 5353;
+    /** Writes of an older instance (1.0.43): held after each statement on answers or a deleted document while the gate is shut. */
+    let older: Sql;
+    /** An import's connection: held before its first document write (its answers read and locked) while the gate is shut. */
+    let importer: Sql;
+    const olderDeps = () => ({ sql: older, log, embeddings: null, allowPrivate: true });
+    const answersSource = (name: string) => createSource(sql, tenantId, { name, type: "answers", url: null, access: ["public"], maxPages: 10 });
+    const rows = (pairs: [string, string][]) => pairs.map(([q, answer]) => ({ lines: questionLines(q), answer }));
+    /** A source with one answer, and that answer. */
+    async function seeded(name: string) {
+      const src = await answersSource(name);
+      await importAnswers(deps(), src, rows([["Opening hours?", "From 9 to 12."]]), "staff");
+      const [x] = await sql<{ id: string; document_id: string }[]>`SELECT id, document_id FROM verified_answers WHERE source_id = ${src.id}`;
+      return { src, x: x! };
+    }
+    const shutGate = () => holding((tx) => tx`SELECT pg_advisory_xact_lock(${GATE})`);
+    async function atGate() {
+      for (let i = 0; !(await sql`SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND objid = ${GATE} AND NOT granted`).length; i++) {
+        if (i > 300) throw new Error("nothing reached the gate");
+        await new Promise((ok) => setTimeout(ok, 10));
+      }
+    }
+    const outcomes = async (ps: (Promise<unknown> | undefined)[]) =>
+      (await Promise.allSettled(ps)).map((r) => (r.status === "fulfilled" ? "ok" : String((r.reason as Error).message)));
+    const answersOf = async (sourceId: string) =>
+      (await sql<{ question: string; answer: string }[]>`SELECT question, answer FROM verified_answers WHERE source_id = ${sourceId} ORDER BY question`).map((a) => [a.question, a.answer]);
+
+    beforeAll(async () => {
+      const as = (name: string) => postgres(DB!, { max: 3, onnotice: () => {}, transform: { undefined: null }, infer: true, connection: { application_name: name } }) as unknown as Sql;
+      older = as("r51-older");
+      importer = as("r51-import");
+      await sql.unsafe(`CREATE FUNCTION r51_hold() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+        IF current_setting('application_name') = TG_ARGV[0] THEN PERFORM pg_advisory_xact_lock_shared(${GATE}); END IF; RETURN NULL; END $$`);
+      await sql.unsafe(`CREATE TRIGGER r51_older_answers AFTER INSERT OR UPDATE OR DELETE ON verified_answers FOR EACH STATEMENT EXECUTE FUNCTION r51_hold('r51-older')`);
+      await sql.unsafe(`CREATE TRIGGER r51_older_documents AFTER DELETE ON documents FOR EACH STATEMENT EXECUTE FUNCTION r51_hold('r51-older')`);
+      await sql.unsafe(`CREATE TRIGGER r51_import_documents BEFORE INSERT OR UPDATE ON documents FOR EACH STATEMENT EXECUTE FUNCTION r51_hold('r51-import')`);
+    });
+
+    afterAll(async () => {
+      await older?.end({ timeout: 5 });
+      await importer?.end({ timeout: 5 });
+    });
+
+    it("an import waits for an older instance's save held before commit, and the answer agrees with its text", async () => {
+      const { src, x } = await seeded("Più tardi");
+      const gate = shutGate();
+      await gate.ready;
+      let save: Promise<unknown> | undefined;
+      let imp: Promise<unknown> | undefined;
+      try {
+        save = olderAnswers.saveAnswer(olderDeps(), src, { id: x.id, question: "Opening hours?", answer: "From 8 to 13." }, "older");
+        await atGate();
+        // The file has the answer as it was stored.
+        imp = importAnswers(deps(), src, rows([["Opening hours?", "From 9 to 12."]]), "import");
+        expect(await waitsForLock(imp, 3000, 1), "the import waits for the older save").toBe(true);
+      } finally {
+        gate.release();
+      }
+      expect(await outcomes([gate.done, save, imp])).toEqual(["ok", "ok", "ok"]);
+      expect(await answersOf(src.id)).toEqual([["Opening hours?", "From 9 to 12."]]);
+      await expectAgree(src.id);
+    });
+
+    it("an import waits for an older instance's delete held before commit, without a deadlock", async () => {
+      const { src, x } = await seeded("Uffici");
+      const gate = shutGate();
+      await gate.ready;
+      let del: Promise<unknown> | undefined;
+      let imp: Promise<unknown> | undefined;
+      try {
+        del = olderAnswers.deleteAnswer(olderDeps(), tenantId, src.id, x.id);
+        await atGate();
+        imp = importAnswers(deps(), src, rows([["Opening hours?", "From 9 to 12."]]), "import");
+        expect(await waitsForLock(imp, 3000, 1), "the import waits for the older delete").toBe(true);
+      } finally {
+        gate.release();
+      }
+      expect(await outcomes([gate.done, del, imp])).toEqual(["ok", "ok", "ok"]);
+      // Deleted first, then added again by the import.
+      expect(await answersOf(src.id)).toEqual([["Opening hours?", "From 9 to 12."]]);
+      await expectAgree(src.id);
+    });
+
+    it("an import waits for a delete from the documents list, which takes no answer lock in any version", async () => {
+      const { src, x } = await seeded("Documenti");
+      const gate = shutGate();
+      await gate.ready;
+      let del: Promise<unknown> | undefined;
+      let imp: Promise<unknown> | undefined;
+      try {
+        del = deleteDocument(older, tenantId, src.id, x.document_id);
+        await atGate();
+        imp = importAnswers(deps(), src, rows([["Opening hours?", "From 9 to 12."]]), "import");
+        expect(await waitsForLock(imp, 3000, 1), "the import waits for the delete").toBe(true);
+      } finally {
+        gate.release();
+      }
+      expect(await outcomes([gate.done, del, imp])).toEqual(["ok", "ok", "ok"]);
+      expect(await answersOf(src.id)).toEqual([["Opening hours?", "From 9 to 12."]]);
+      await expectAgree(src.id);
+    });
+
+    it("an older instance's save and delete that come while an import holds the answers wait for it", async () => {
+      const { src, x } = await seeded("Prima l'import");
+      await importAnswers(deps(), src, rows([["Where to park?", "Behind the town hall."]]), "staff");
+      const [park] = await sql<{ id: string }[]>`SELECT id FROM verified_answers WHERE source_id = ${src.id} AND question = 'Where to park?'`;
+      const batch = rows([["Opening hours?", "From 10 to 11."], ["Tax?", "Pay online."]]);
+      const prepared = await prepareAnswers(deps(), src, batch);
+      const importing = holding((tx) => writeAnswers(deps(), tx, src, batch, prepared, "import"));
+      let save: Promise<unknown> | undefined;
+      let del: Promise<unknown> | undefined;
+      try {
+        await importing.ready;
+        save = olderAnswers.saveAnswer(olderDeps(), src, { id: x.id, question: "Opening hours?", answer: "From 8 to 13." }, "older");
+        expect(await waitsForLock(save, 3000), "the older save waits for the import").toBe(true);
+        del = olderAnswers.deleteAnswer(olderDeps(), tenantId, src.id, park!.id);
+        expect(await waitsForLock(del, 3000, 1), "the older delete waits for the import").toBe(true);
+      } finally {
+        importing.release();
+      }
+      expect(await outcomes([importing.done, save, del])).toEqual(["ok", "ok", "ok"]);
+      // The older save came last.
+      expect(await answersOf(src.id)).toEqual([["Opening hours?", "From 8 to 13."], ["Tax?", "Pay online."]]);
+      await expectAgree(src.id);
+    });
+
+    it("an older instance's save that writes the document between an import's read and its writes: one of the two fails, the answer never differs from its text", async () => {
+      const { src, x } = await seeded("In mezzo");
+      const gate = shutGate();
+      await gate.ready;
+      let save: Promise<unknown> | undefined;
+      let imp: Promise<unknown> | undefined;
+      try {
+        // The import has read and locked the answers, and waits before its first document write.
+        imp = importAnswers({ ...deps(), sql: importer }, src, rows([["Opening hours?", "From 9 to 12."]]), "import");
+        await atGate();
+        // The older save writes the answer's document, then waits for the answer the import holds.
+        save = olderAnswers.saveAnswer(olderDeps(), src, { id: x.id, question: "Opening hours?", answer: "From 8 to 13." }, "older");
+        expect(await waitsForLock(save, 3000, 1), "the older save waits for the import").toBe(true);
+      } finally {
+        gate.release();
+      }
+      const [, ...two] = await outcomes([gate.done, imp, save]);
+      // Postgres stops one of the two (a deadlock); the other completes.
+      expect(two.filter((o) => o === "ok")).toHaveLength(1);
+      expect(two.find((o) => o !== "ok")).toMatch(/deadlock/);
+      expect(await answersOf(src.id)).toHaveLength(1);
+      await expectAgree(src.id);
+    });
+
+    it("this version's save that comes between an import's read and its writes waits for it, and both complete", async () => {
+      const { src, x } = await seeded("Stessa versione");
+      const gate = shutGate();
+      await gate.ready;
+      let save: Promise<unknown> | undefined;
+      let imp: Promise<unknown> | undefined;
+      try {
+        imp = importAnswers({ ...deps(), sql: importer }, src, rows([["Opening hours?", "From 9 to 12."], ["Tax?", "Pay online."]]), "import");
+        await atGate();
+        save = saveAnswer(deps(), src, { id: x.id, question: "Opening hours?", answer: "From 8 to 13." }, "staff");
+        expect(await waitsForLock(save, 3000, 1), "the save waits for the import").toBe(true);
+      } finally {
+        gate.release();
+      }
+      expect(await outcomes([gate.done, imp, save])).toEqual(["ok", "ok", "ok"]);
+      expect(await answersOf(src.id)).toEqual([["Opening hours?", "From 8 to 13."], ["Tax?", "Pay online."]]);
+      await expectAgree(src.id);
     });
   });
 

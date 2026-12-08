@@ -260,7 +260,14 @@ export async function writeAnswers(
   await lockSourceAnswers(tx, source.id);
   const access = await sourceAccess(tx, source);
   if (!access) throw notFound("source");
-  const known = await tx<AnswerRow[]>`SELECT * FROM verified_answers WHERE tenant_id = ${source.tenant_id} AND source_id = ${source.id}`;
+  // Also locked as read, row by row: during a rolling update an older instance's single save or delete
+  // takes only its answer's lock, and the documents list deletes an answer's document with none. Each
+  // then ends before this read or waits for this transaction (an older save that has already written
+  // the document when this one reaches it deadlocks with it: Postgres stops one, the other completes).
+  // Without the row locks, an answer could change between the read and the write and be left apart
+  // from its indexed text. Row locks are kept in the rows, not in the lock table.
+  const known = await tx<AnswerRow[]>`
+    SELECT * FROM verified_answers WHERE tenant_id = ${source.tenant_id} AND source_id = ${source.id} FOR NO KEY UPDATE`;
   const byKey = new Map(known.map((a) => [key(a.question), a]));
   const out = { created: 0, updated: 0, unchanged: 0, vectorDim: null as number | null };
   for (const [i, r] of rows.entries()) {
