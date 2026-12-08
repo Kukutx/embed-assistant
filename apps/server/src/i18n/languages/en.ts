@@ -26,6 +26,22 @@ export default {
     draftFailed: "The model did not return a draft. Try again, or check the model under AI models.",
     teamName: "Support team",
     quotesModeNotice: "The assistant answers with passages from its sources, without writing a summary.",
+    channel: {
+      privacy: "Privacy notice: {url}",
+      failed: "Sorry, the answer could not be completed. Please send your question again.",
+      busy: "Too many questions are arriving right now. Please try again in a few minutes.",
+      unread: {
+        audio: "I can't listen to voice messages yet: please write your question.",
+        image: "I can't see images or videos yet: please describe in words what you need.",
+        file: "I can't open files yet: please write your question.",
+        other: "I can only read written messages for now: please write your question.",
+      },
+      released: "You are talking to the assistant again.",
+      declined: "This step can be completed on the website.",
+      stopped: "You will not receive more messages here. Write again whenever you need.",
+      stopWords: ["stop", "unsubscribe"],
+      chooseNumber: "Reply with the number of your choice.",
+    },
   },
   newAssistant: {
     greeting: "Hi! How can I help you today?",

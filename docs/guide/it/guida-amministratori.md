@@ -2,7 +2,7 @@
 
 La console pagina per pagina, per proprietari, amministratori e redattori. Per ogni pagina trovi a che cosa serve, le operazioni più comuni passo per passo, che cosa dovresti vedere, gli errori frequenti e che cosa **non** fare. Le voci sono riportate come compaiono nella console in italiano; se usi la console in inglese, consulta la [guida in inglese](../en/admin-guide.md).
 
-Indice: [Prima di cominciare](#prima-di-cominciare) · [Panoramica](#panoramica) · [Assistenti](#assistenti) · [Widget](#widget) · [Base di conoscenza](#base-di-conoscenza) · [Modelli di IA](#modelli-di-ia) · [Conversazioni](#conversazioni) · [Richieste all'operatore](#richieste-alloperatore) · [Test di qualità](#test-di-qualità) · [Analisi](#analisi) · [Utenti e accesso](#utenti-e-accesso) · [Impostazioni](#impostazioni) · [Registro delle attività](#registro-delle-attività) · [Altre pagine](#altre-pagine) · [Una routine settimanale](#una-routine-settimanale)
+Indice: [Prima di cominciare](#prima-di-cominciare) · [Panoramica](#panoramica) · [Assistenti](#assistenti) · [Widget](#widget) · [Canali](#canali) · [Base di conoscenza](#base-di-conoscenza) · [Modelli di IA](#modelli-di-ia) · [Conversazioni](#conversazioni) · [Richieste all'operatore](#richieste-alloperatore) · [Test di qualità](#test-di-qualità) · [Analisi](#analisi) · [Utenti e accesso](#utenti-e-accesso) · [Impostazioni](#impostazioni) · [Registro delle attività](#registro-delle-attività) · [Altre pagine](#altre-pagine) · [Una routine settimanale](#una-routine-settimanale)
 
 ## Prima di cominciare
 
@@ -210,6 +210,50 @@ Non esiste un pulsante «pubblica»: la chat funziona appena il codice è nel si
 - **Eliminare** un widget in uso. **Non si può annullare**: la chat sparisce da ogni sito che usa il suo codice e tutte le sue conversazioni vengono eliminate. Può farlo solo il **Proprietario**.
 - **Rigenera il segreto** senza gli sviluppatori. Il vecchio segreto smette subito di funzionare e gli utenti autenticati vengono trattati come non autenticati finché il sito non usa quello nuovo. Fallo solo con un motivo preciso (ad esempio se il segreto è stato divulgato), insieme a loro.
 - Lasciare `*` nei **Siti autorizzati**, o svuotare l'elenco di un widget pubblicato (la chat risulta bloccata ovunque).
+
+## Canali
+
+**A che cosa serve.** L'assistente su un servizio di messaggistica: le persone scrivono al numero **WhatsApp** o al bot **Telegram** della tua organizzazione, l'assistente risponde lì e le richieste di un operatore arrivano in **Richieste all'operatore**, come quelle del sito. Un canale usa un assistente, una lingua e un limite giornaliero come un widget; non ha aspetto, posizione né siti autorizzati. Ogni canale è **spento** finché non lo accendi. Dettagli tecnici (in inglese): [channels](../../channels.md).
+
+L'elenco mostra ogni canale con il suo assistente, **acceso** o **spento**, l'ultimo messaggio ricevuto e inviato, i messaggi inviati nel mese (il fornitore può farli pagare oltre una quota gratuita), i testi in attesa che la persona scriva di nuovo e l'ultimo errore.
+
+### Creare un canale
+
+1. Premi **Nuovo canale**: **Nome**, **Assistente**, **Lingua** (delle frasi che il server scrive da sé quando non riconosce la lingua della persona) e **Canale** (**WhatsApp**, **Telegram** o **Simulatore**).
+2. Si apre la finestra **Configura**. Compila i campi del canale (sotto). Le chiavi segrete compaiono solo come «Salvato»: lasciale vuote per mantenerle.
+3. **Indirizzo da incollare presso il fornitore**: copialo presso il fornitore (WhatsApp) oppure premi **Registra presso il fornitore** (Telegram). Deve essere l'indirizzo pubblico `https://` del server.
+4. Imposta **Informativa privacy** (il suo indirizzo viene inviato sotto l'avviso sull'IA che apre ogni conversazione) e, se serve, il **Limite giornaliero di token**.
+5. Spunta **Canale acceso**, poi **Salva**. **Verifica connessione** dice se il fornitore risponde con queste impostazioni; **Invia un messaggio di prova** manda un testo a un numero o a un ID chat.
+
+**WhatsApp** (chi crea l'account Meta e il numero si decide con il fornitore: vedi [channels](../../channels.md#whatsapp)): **ID del numero di telefono** e **Token di accesso** da WhatsApp Manager, **Chiave segreta dell'app** dalle impostazioni dell'app Meta, e il **Token di verifica** mostrato qui, da incollare in Meta insieme all'indirizzo (**WhatsApp → Configurazione → URL di callback**, poi iscriviti a **messages**). WhatsApp permette di rispondere solo entro 24 ore dall'ultimo messaggio della persona: una risposta scritta dopo resta in attesa e parte quando la persona scrive di nuovo.
+
+**Telegram**: crea il bot con **@BotFather** nell'app Telegram (`/newbot`) e incolla il suo **Token del bot** solo qui, mai in una chat o in un'e-mail. Poi premi **Registra presso il fornitore**. **Rispondi nei gruppi** resta spento, a meno che tu non voglia il bot nei gruppi, dove risponde solo quando viene menzionato.
+
+**Simulatore**: nessun account esterno. **Prova** scrive come da un telefono e mostra che cosa ha risposto l'assistente: usalo per mostrare il canale e per provare un assistente prima di collegare un numero vero.
+
+### Che cosa vedono le persone
+
+La prima risposta di ogni conversazione inizia con l'avviso sull'IA e l'indirizzo dell'informativa privacy. Le risposte arrivano intere, con al massimo tre fonti sotto; una risposta lunga viene divisa tra i paragrafi. Un messaggio vocale, un'immagine o un file ricevono una sola frase cortese che chiede di scrivere la domanda. «STOP» interrompe ogni messaggio finché la persona non scrive di nuovo. Una conversazione finisce dopo 24 ore di silenzio; il messaggio successivo ne apre una nuova.
+
+### In Richieste all'operatore
+
+Una conversazione da un canale è segnata con il canale invece che con «anonimo». Chi può rispondere vede il numero della persona e se ogni testo è stato inviato, non è stato consegnato o aspetta che la persona scriva di nuovo. La tua risposta inizia con il tuo nome. Quando restituisci la conversazione all'assistente o la chiudi, la persona viene avvisata che risponde di nuovo l'assistente; una richiesta che nessuno prende o restituisce torna all'assistente da sola dopo 72 ore (resta traccia nel **Registro delle attività**).
+
+**Canali → Trova una persona** cerca qualcuno per numero (anche solo le ultime cifre), per una richiesta sui suoi dati; **Cancella i dati di questa persona** elimina le sue conversazioni e il suo numero.
+
+**Che cosa dovresti vedere.** Dopo **Canale acceso** e l'indirizzo impostato presso il fornitore, un messaggio dal tuo telefono riceve risposta in pochi secondi, e **Ultimo messaggio ricevuto** e **Ultimo messaggio inviato** mostrano l'ora.
+
+**Errori frequenti.**
+
+- L'indirizzo del server non è pubblico `https://`: il fornitore non riesce a chiamarlo e non arriva nulla.
+- **Token di verifica** o **Chiave segreta dell'app** di WhatsApp copiati male: la verifica di Meta non riesce, oppure ogni messaggio viene rifiutato (il server registra «signature or token does not match»).
+- Una **Versione dell'API** di Meta già ritirata: gli invii non riescono. Usane una che Meta indica come attuale.
+
+**Che cosa non fare.**
+
+- Incollare un token in una chat, in un'e-mail o in un ticket. Se è stato divulgato, creane uno nuovo presso il fornitore e incollalo qui.
+- Accendere un canale prima che il responsabile della protezione dei dati abbia aggiunto il fornitore (Meta o Telegram) all'informativa privacy e all'elenco dei responsabili del trattamento.
+- **Eliminare** un canale in uso: **non si può annullare**, le sue conversazioni vengono eliminate e i messaggi restano senza risposta. Solo un **Proprietario** può farlo.
 
 ## Base di conoscenza
 

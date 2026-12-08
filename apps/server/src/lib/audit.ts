@@ -49,6 +49,12 @@ const NAMED: Record<string, string | [string, string]> = {
   // A person confirms a readiness item of the widget, or withdraws it (the check is in the body).
   "POST /widgets/:id/readiness/confirm": ["readiness.confirm", "id"],
   "POST /widgets/:id/readiness/withdraw": ["readiness.withdraw", "id"],
+  // A channel widget's connection (1.0.44); secrets in the body are redacted as everywhere.
+  "PUT /widgets/:id/channel": ["channels.connect", "id"],
+  "POST /widgets/:id/channel/register": ["channels.register", "id"],
+  "POST /widgets/:id/channel/check": ["channels.check", "id"],
+  "POST /widgets/:id/channel/test": ["channels.test", "id"],
+  "POST /widgets/:id/channel/simulate": ["channels.simulate", "id"],
 };
 
 /**

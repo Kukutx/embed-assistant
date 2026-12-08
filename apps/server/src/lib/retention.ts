@@ -1,4 +1,5 @@
 import type { Sql } from "../db/pool.js";
+import { DEDUPE_DAYS } from "../channels/timing.js";
 
 /**
  * Permanently delete conversations past their tenant's retention period
@@ -39,6 +40,13 @@ export async function purgeExpired(sql: Sql, defaultDays: number): Promise<numbe
   await sql`DELETE FROM jobs WHERE status IN ('succeeded', 'failed') AND updated_at < now() - interval '30 days'`;
   // Live events are only needed while clients are connected; the messages themselves stay.
   await sql`DELETE FROM conversation_events WHERE created_at < now() - interval '7 days'`;
+  // Channels: incoming rows only stop a provider's repeated call (their text is already in the conversation), and a
+  // person's thread (their address) goes once their conversations have and nothing happened within the retention period.
+  await sql`DELETE FROM channel_inbound WHERE created_at < now() - make_interval(days => ${DEDUPE_DAYS})`;
+  await sql`
+    DELETE FROM channel_threads x USING tenants t
+    WHERE t.id = x.tenant_id AND coalesce(t.retention_days, ${defaultDays}) > 0 AND x.conversation_id IS NULL
+      AND x.updated_at < now() - make_interval(days => coalesce(t.retention_days, ${defaultDays}))`;
   return total;
 }
 

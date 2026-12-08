@@ -4,6 +4,7 @@ import { api, busy, confirmAction, errorText, fmtDate, fmtDuration, fmtNumber, g
 import { correctButton, csvFile } from "./answers.js";
 import { saveFile } from "./evals.js";
 import { GUARDRAIL_LABELS } from "./insights.js";
+import { channelName } from "./channels.js";
 
 /** Visitor kinds and answer states as the API names them. */
 const SUBJECT_KINDS = { user: tx("signed in"), anonymous: tx("anonymous") };
@@ -53,7 +54,7 @@ export async function conversations(main) {
         h("button", { class: "btn cell-btn", type: "button", title: c.title ? maskedText(c.title).slice(0, 500) : undefined, onclick: () => transcript(c) }, h("span", { class: "clamp", dir: "auto", text: c.title ? maskedText(c.title) : tx("(untitled)") })),
         c.handoffRequestedAt ? [" ", h("span", { class: "badge warn", text: tx("Handoff requested") })] : null,
       ),
-      h("td", { "data-label": tx("Visitor") }, h("span", { class: "badge", text: SUBJECT_KINDS[c.subjectKind] ?? c.subjectKind }), " ", h("span", { class: "small mono muted ellipsis", title: c.subjectId, dir: "ltr", text: c.subjectId })),
+      h("td", { "data-label": tx("Visitor") }, h("span", { class: "badge", text: c.channel ? channelName(c.channel.provider) : (SUBJECT_KINDS[c.subjectKind] ?? c.subjectKind) }), " ", h("span", { class: "small mono muted ellipsis", title: c.subjectId, dir: "ltr", text: c.subjectId })),
       h("td", { "data-label": tx("Messages"), text: fmtNumber(c.messageCount) }),
       h("td", { class: "small", "data-label": tx("Last activity"), text: fmtDate(c.updatedAt) }),
       h(

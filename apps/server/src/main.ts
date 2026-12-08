@@ -61,6 +61,8 @@ const worker = cfg.RUN_WORKER
     })
   : null;
 worker?.start();
+// Channels (messaging services): their worker sends answers and replies, in order, with retries.
+if (cfg.RUN_WORKER) s.channels?.start();
 // Secrets saved under another SECRET_KEY (a backup restored here, say): one warning each, at start.
 void logUnreadableSecrets(sql, s.secretsKey, log).catch((err: unknown) => log.warn({ err }, "stored secrets could not be checked"));
 /**
@@ -132,7 +134,7 @@ async function shutdown(signal: string) {
   timers.forEach(clearInterval);
   s.connections.stop();
   server.close();
-  await Promise.allSettled([worker?.stop(), s.executor.shutdown(cfg.SHUTDOWN_GRACE_MS)]);
+  await Promise.allSettled([worker?.stop(), s.executor.shutdown(cfg.SHUTDOWN_GRACE_MS), s.channels?.stop()]);
   await sql.end({ timeout: 5 });
   await telemetry?.shutdown().catch(() => {});
   process.exit(0);

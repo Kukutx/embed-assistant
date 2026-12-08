@@ -26,6 +26,22 @@ export default {
     draftFailed: "Das Modell hat keinen Entwurf geliefert. Versuchen Sie es erneut oder prüfen Sie das Modell unter KI-Modelle.",
     teamName: "Support-Team",
     quotesModeNotice: "Der Assistent antwortet mit Auszügen aus seinen Quellen, ohne eine Zusammenfassung zu schreiben.",
+    channel: {
+      privacy: "Datenschutzhinweise: {url}",
+      failed: "Die Antwort konnte nicht abgeschlossen werden. Bitte senden Sie Ihre Frage erneut.",
+      busy: "Gerade kommen zu viele Fragen an. Bitte versuchen Sie es in einigen Minuten erneut.",
+      unread: {
+        audio: "Sprachnachrichten kann ich noch nicht anhören: Bitte schreiben Sie Ihre Frage.",
+        image: "Bilder und Videos kann ich noch nicht sehen: Bitte beschreiben Sie in Worten, was Sie brauchen.",
+        file: "Dateien kann ich noch nicht öffnen: Bitte schreiben Sie Ihre Frage.",
+        other: "Ich lese vorerst nur geschriebene Nachrichten: Bitte schreiben Sie Ihre Frage.",
+      },
+      released: "Sie sprechen wieder mit dem Assistenten.",
+      declined: "Dieser Schritt kann auf der Website erledigt werden.",
+      stopped: "Sie erhalten hier keine Nachrichten mehr. Schreiben Sie wieder, wann immer Sie möchten.",
+      stopWords: ["stop", "stopp", "abmelden"],
+      chooseNumber: "Antworten Sie mit der Nummer Ihrer Wahl.",
+    },
   },
   newAssistant: {
     greeting: "Hallo! Wie kann ich Ihnen helfen?",

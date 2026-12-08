@@ -2,7 +2,7 @@
 
 The console page by page, for owners, admins and content editors. For each page: what it is for, the common tasks step by step, what you should see, common mistakes, and what **not** to do. Labels are written as the English console shows them; if your console is in Italian, use the [Italian guide](../it/guida-amministratori.md).
 
-Contents: [Before you start](#before-you-start) · [Overview](#overview) · [Assistants](#assistants) · [Widgets](#widgets) · [Knowledge](#knowledge) · [AI models](#ai-models) · [Conversations](#conversations) · [Inbox](#inbox) · [Quality tests](#quality-tests) · [Insights](#insights) · [Team and sign-in](#team-and-sign-in) · [Settings](#settings) · [Audit log](#audit-log) · [Other pages](#other-pages) · [A weekly routine](#a-weekly-routine)
+Contents: [Before you start](#before-you-start) · [Overview](#overview) · [Assistants](#assistants) · [Widgets](#widgets) · [Channels](#channels) · [Knowledge](#knowledge) · [AI models](#ai-models) · [Conversations](#conversations) · [Inbox](#inbox) · [Quality tests](#quality-tests) · [Insights](#insights) · [Team and sign-in](#team-and-sign-in) · [Settings](#settings) · [Audit log](#audit-log) · [Other pages](#other-pages) · [A weekly routine](#a-weekly-routine)
 
 ## Before you start
 
@@ -210,6 +210,50 @@ There is no "publish" button: the chat works as soon as the site has the code. S
 - **Delete** a widget in use. **Cannot be undone**: the chat disappears from every site that uses its code, and all its conversations are deleted. Only an **Owner** can do it.
 - **Rotate secret** without your developers. The old secret stops working at once, so signed-in visitors are treated as not signed in until the site uses the new one. Do it on purpose (for example if the secret leaked), together with them.
 - Leave `*` in **Allowed websites**, or empty the list of a live widget (the chat is then blocked everywhere).
+
+## Channels
+
+**What it is for.** The assistant on a messaging service: people write to your organization's **WhatsApp** number or **Telegram** bot, the assistant answers there, and requests for a person reach the **Inbox** like the website's. A channel uses an assistant, a language and a daily budget like a widget; it has no look, position or allowed websites. Every channel is **off** until you switch it on. Technical details: [channels](../../channels.md).
+
+The list shows each channel with its assistant, **on** or **off**, the last message in and out, the messages sent this month (the provider may bill past a free number), the texts waiting for the person to write again, and the last error.
+
+### Create a channel
+
+1. Press **New channel**: **Name**, **Assistant**, **Language** (of the lines the server writes itself when it cannot tell the person's language) and **Channel** (**WhatsApp**, **Telegram** or **Simulator**).
+2. The **Set up** window opens. Fill in the fields of the channel (below). Secrets show only as "Saved": leave them empty to keep them.
+3. **Address to paste at the provider**: copy it to the provider (WhatsApp) or press **Register at the provider** (Telegram). It must be the server's public `https://` address.
+4. Set **Privacy notice** (its address is sent under the AI notice that opens every conversation) and, if needed, the **Daily token budget**.
+5. Tick **Channel on**, then **Save**. **Check connection** says whether the provider answers with these settings; **Send a test message** sends one text to a number or chat id.
+
+**WhatsApp** (who creates the Meta account and the number is decided with the provider: see [channels](../../channels.md#whatsapp)): **Phone number ID** and **Access token** from WhatsApp Manager, **App secret** from the Meta app's settings, and the **Verify token** shown here, to paste at Meta with the address (**WhatsApp → Configuration → Callback URL**, then subscribe to **messages**). WhatsApp lets you reply only within 24 hours of the person's last message: a reply written later waits and is sent when they write again.
+
+**Telegram**: create the bot with **@BotFather** in the Telegram app (`/newbot`) and paste its **Bot token** here only, never in a chat or an e-mail. Then **Register at the provider**. **Answer in groups** stays off unless you want the bot in groups, where it answers only when mentioned.
+
+**Simulator**: no outside account. **Try it** writes as from a phone and shows what the assistant sent back: use it to show the channel, and to try an assistant before connecting a real number.
+
+### What people see
+
+The first answer of each conversation starts with the AI notice and the privacy notice address. Answers come whole, with at most three sources under them; a long answer is split between paragraphs. A voice note, an image or a file gets one polite line asking to write the question. "STOP" stops every message until the person writes again. A conversation ends after 24 hours of silence; the next message starts a new one.
+
+### In the Inbox
+
+A conversation from a channel is marked with the channel instead of "anonymous". Those who may reply see the person's number, and whether each text was sent, failed, or waits for the person to write again. Your reply starts with your name. When you hand the conversation back or resolve it, the person is told the assistant answers again; a request nobody answers or releases returns to the assistant by itself after 72 hours (recorded in the **Audit log**).
+
+**Channels → Find a person** finds someone by their number (or its last digits), for a question about their data; **Erase this person's data** deletes their conversations and their number.
+
+**What you should see.** After **Channel on** and the address set at the provider, a message from your phone gets an answer within seconds, and **Last message in** and **Last message out** show the time.
+
+**Common mistakes.**
+
+- The server's address is not public `https://`: the provider cannot call it, and nothing arrives.
+- WhatsApp's **Verify token** or **App secret** copied wrong: Meta's verification fails, or every message is refused (the server logs "signature or token does not match").
+- A Meta **API version** that Meta has retired: sends fail. Use one Meta lists as current.
+
+**What not to do.**
+
+- Paste a token in a chat, an e-mail or a ticket. If it leaked, make a new one at the provider and paste it here.
+- Switch a channel on before your data protection officer has added the provider (Meta or Telegram) to the privacy notice and the list of processors.
+- **Delete** a channel in use: **Cannot be undone**, its conversations are deleted and messages stop being answered. Only an **Owner** can do it.
 
 ## Knowledge
 

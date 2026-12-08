@@ -26,6 +26,22 @@ export default {
     draftFailed: "Il modello non ha restituito una bozza. Riprova o controlla il modello in Modelli di IA.",
     teamName: "Operatore",
     quotesModeNotice: "L'assistente risponde con i passaggi delle fonti, senza scrivere un riassunto.",
+    channel: {
+      privacy: "Informativa privacy: {url}",
+      failed: "Non è stato possibile completare la risposta. Invia di nuovo la tua domanda.",
+      busy: "In questo momento arrivano troppe domande. Riprova tra qualche minuto.",
+      unread: {
+        audio: "Non posso ancora ascoltare i messaggi vocali: scrivi la tua domanda.",
+        image: "Non posso ancora vedere immagini o video: descrivi a parole ciò che ti serve.",
+        file: "Non posso ancora aprire i file: scrivi la tua domanda.",
+        other: "Per ora leggo solo i messaggi scritti: scrivi la tua domanda.",
+      },
+      released: "Ora stai di nuovo parlando con l'assistente.",
+      declined: "Questo passaggio si può completare sul sito.",
+      stopped: "Non riceverai altri messaggi qui. Scrivi di nuovo quando ti serve.",
+      stopWords: ["stop", "disiscrivimi"],
+      chooseNumber: "Rispondi con il numero della tua scelta.",
+    },
   },
   newAssistant: {
     greeting: "Come posso aiutarti?",

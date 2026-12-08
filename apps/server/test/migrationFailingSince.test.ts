@@ -50,7 +50,8 @@ describe.skipIf(!DB)("migration 044: when a source's reads started failing, on d
     await sql`UPDATE knowledge_sources SET status = 'failed', last_error = 'HTTP 500', updated_at = now() - interval '3 hours' WHERE id = ${failing}`;
     await sql`UPDATE knowledge_sources SET status = 'succeeded', last_ingested_at = now() WHERE id = ${fine}`;
 
-    expect(await migrate(sql)).toEqual([ADDED]);
+    // Later migrations (049 and on) apply too; 044 is the one this test is about.
+    expect((await migrate(sql)).filter((f) => f <= ADDED)).toEqual([ADDED]);
     expect(await hasColumn()).toBe(true);
     const [row] = await sql<{ failing_since: Date; updated_at: Date }[]>`SELECT failing_since, updated_at FROM knowledge_sources WHERE id = ${failing}`;
     expect(row!.failing_since).toEqual(row!.updated_at);
@@ -76,7 +77,8 @@ describe.skipIf(!DB)("migration 044: when a source's reads started failing, on d
     await sql`UPDATE knowledge_sources SET failing_since = now() - interval '30 hours' WHERE id = ${failing}`;
     const before = await since(tenantId, failing);
 
-    expect(await migrate(sql)).toEqual([ADDED]);
+    // Later migrations (049 and on) apply too; 044 is the one this test is about.
+    expect((await migrate(sql)).filter((f) => f <= ADDED)).toEqual([ADDED]);
     expect(await since(tenantId, failing)).toEqual(before);
     expect(await migrate(sql)).toEqual([]);
   });

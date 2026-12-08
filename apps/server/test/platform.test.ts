@@ -166,7 +166,7 @@ describe.skipIf(!DB)("platform API and secret rotation (postgres)", () => {
     expect(dry.find((r) => r.table === "widgets")!.rotated).toBeGreaterThanOrEqual(1);
     const report = await rotateSecrets(sql, during.s.secretsKey);
     expect(report.map((r) => [r.table, r.rotated > 0, r.unreadable])).toEqual([
-      ["widgets", true, 0], ["actions", true, 0], ["webhooks", true, 0], ["mcp_servers", false, 0], ["sso_configs", false, 0], ["model_connections", true, 0], ["knowledge_sources", true, 0],
+      ["widgets", true, 0], ["actions", true, 0], ["webhooks", true, 0], ["mcp_servers", false, 0], ["sso_configs", false, 0], ["model_connections", true, 0], ["knowledge_sources", true, 0], ["channel_connections", false, 0],
     ]);
     expect((await rotateSecrets(sql, during.s.secretsKey)).every((r) => r.rotated === 0)).toBe(true);
 

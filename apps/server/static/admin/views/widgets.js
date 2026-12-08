@@ -13,7 +13,8 @@ export async function widgets(main) {
   // Deleting a widget deletes its conversations: only an Owner may.
   const canDelete = canWrite && isOwner();
   const [list, assistantsList, settings] = await Promise.all([
-    api("GET", "/widgets"),
+    // Channel widgets have a page of their own (Channels).
+    api("GET", "/widgets").then((all) => all.filter((w) => w.kind !== "channel")),
     api("GET", "/assistants"),
     // The budget that applies to widgets without their own; only roles that manage Settings may read it.
     allowed("security:manage") ? api("GET", "/settings").catch(() => null) : null,

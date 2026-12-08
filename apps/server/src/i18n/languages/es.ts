@@ -26,6 +26,22 @@ export default {
     draftFailed: "El modelo no ha devuelto un borrador. Inténtalo de nuevo o revisa el modelo en Modelos de IA.",
     teamName: "Equipo de atención",
     quotesModeNotice: "El asistente responde con fragmentos de sus fuentes, sin redactar un resumen.",
+    channel: {
+      privacy: "Aviso de privacidad: {url}",
+      failed: "No se pudo completar la respuesta. Vuelve a enviar tu pregunta.",
+      busy: "Ahora llegan demasiadas preguntas. Inténtalo de nuevo en unos minutos.",
+      unread: {
+        audio: "Todavía no puedo escuchar mensajes de voz: escribe tu pregunta.",
+        image: "Todavía no puedo ver imágenes ni vídeos: describe con palabras lo que necesitas.",
+        file: "Todavía no puedo abrir archivos: escribe tu pregunta.",
+        other: "Por ahora solo leo mensajes escritos: escribe tu pregunta.",
+      },
+      released: "Vuelves a hablar con el asistente.",
+      declined: "Este paso se puede completar en el sitio web.",
+      stopped: "No recibirás más mensajes aquí. Escribe de nuevo cuando lo necesites.",
+      stopWords: ["stop", "baja"],
+      chooseNumber: "Responde con el número de tu elección.",
+    },
   },
   newAssistant: {
     greeting: "¡Hola! ¿En qué puedo ayudarte?",

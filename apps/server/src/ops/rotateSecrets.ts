@@ -20,6 +20,7 @@ export const ENCRYPTED_COLUMNS = [
   { table: "sso_configs", id: "tenant_id", column: "client_secret_enc", kind: "sso", name: "issuer" },
   { table: "model_connections", id: "id", column: "api_key_enc", kind: "model_connection", name: "name" },
   { table: "knowledge_sources", id: "id", column: "secret_headers_enc", kind: "source", name: "name" },
+  { table: "channel_connections", id: "widget_id", column: "secrets_enc", kind: "channel_connection", name: "provider" },
 ] as const;
 
 export type SecretKind = (typeof ENCRYPTED_COLUMNS)[number]["kind"];

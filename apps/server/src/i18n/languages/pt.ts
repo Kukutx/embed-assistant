@@ -26,6 +26,22 @@ export default {
     draftFailed: "O modelo não retornou um rascunho. Tente novamente ou verifique o modelo em Modelos de IA.",
     teamName: "Equipe de atendimento",
     quotesModeNotice: "O assistente responde com trechos das suas fontes, sem escrever um resumo.",
+    channel: {
+      privacy: "Aviso de privacidade: {url}",
+      failed: "Não foi possível concluir a resposta. Envie sua pergunta novamente.",
+      busy: "Chegam muitas perguntas neste momento. Tente novamente em alguns minutos.",
+      unread: {
+        audio: "Ainda não consigo ouvir mensagens de voz: escreva sua pergunta.",
+        image: "Ainda não consigo ver imagens nem vídeos: descreva em palavras o que você precisa.",
+        file: "Ainda não consigo abrir arquivos: escreva sua pergunta.",
+        other: "Por enquanto só leio mensagens escritas: escreva sua pergunta.",
+      },
+      released: "Você está falando de novo com o assistente.",
+      declined: "Esta etapa pode ser concluída no site.",
+      stopped: "Você não vai receber mais mensagens aqui. Escreva de novo quando precisar.",
+      stopWords: ["stop", "parar"],
+      chooseNumber: "Responda com o número da sua escolha.",
+    },
   },
   newAssistant: {
     greeting: "Olá! Como posso ajudar?",

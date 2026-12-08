@@ -6,6 +6,7 @@ import { refreshLater, route } from "../lib/nav.js";
 import { alertSettings, checkWaitingNow, chime, saveAlertSettings } from "../lib/waiting.js";
 import { correctButton } from "./answers.js";
 import { attachmentThumbs, runTraces, traceButton } from "./conversations.js";
+import { channelName } from "./channels.js";
 
 const INBOX_TABS = [
   ["waiting", tx("Waiting")],
@@ -25,8 +26,27 @@ const DRAFT_PROBLEMS = () => ({
   draft_failed: tx("The model did not return a draft. Try again, or check the model under AI models."),
 });
 
-/** Who asked: an anonymous visitor gets a readable label with a short id hint. */
-const subjectText = (c) => (c.subjectKind === "anonymous" ? tx("Anonymous visitor ({0})", c.subjectId.replace(/^anon:/, "").slice(0, 6)) : c.subjectId.slice(0, 40));
+/** Who asked: a person on a channel by the channel, an anonymous visitor with a short id hint. */
+const subjectText = (c) =>
+  c.channel ? tx("Person on {0}", channelName(c.channel.provider)) : c.subjectKind === "anonymous" ? tx("Anonymous visitor ({0})", c.subjectId.replace(/^anon:/, "").slice(0, 6)) : c.subjectId.slice(0, 40);
+
+/** A channel conversation: the person's address (for those who may reply) and texts that wait or failed. */
+async function channelLine(id) {
+  const line = h("div", { class: "small muted", "aria-live": "polite" });
+  api("GET", `/conversations/${id}/channel`)
+    .then((c) => {
+      const failed = c.outgoing.filter((o) => o.state === "failed").length;
+      line.replaceChildren(
+        ...present(
+          h("span", { text: [channelName(c.thread.provider), c.thread.address, c.thread.displayName].filter(Boolean).join(" · ") }),
+          c.waitingForContact ? h("div", { class: "warn", text: tx("Waiting for the person to write again: the channel takes replies only within its window after their last message.") }) : null,
+          failed ? h("div", { class: "bad", text: tx("Texts not delivered: {0}", fmtNumber(failed)) }) : null,
+        ),
+      );
+    })
+    .catch(() => {});
+  return line;
+}
 
 // The name visitors see, remembered per account in this browser. Never prefilled with an API key's label.
 const nameKey = () => `embed-assistant-admin-visitor-name:${me?.id ?? ""}`;
@@ -416,7 +436,7 @@ async function conversationPane(pane, id, conv, canReply, refresh) {
   const endHint = canReply && human
     ? h("p", { class: "small muted", style: "margin:0 0 8px", text: tx("Hand back to assistant: the assistant answers the visitor again and the request goes back to Waiting, for a colleague to pick up. Resolve: the request is closed.") })
     : null;
-  pane.append(...present(header, endHint, thread, form));
+  pane.append(...present(header, state?.channel ? await channelLine(id) : null, endHint, thread, form));
   await draw();
   // Live updates of the open conversation.
   const timer = setInterval(() => (pane.isConnected ? draw().catch(() => {}) : clearInterval(timer)), 2500);

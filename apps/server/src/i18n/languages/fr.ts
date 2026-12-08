@@ -26,6 +26,22 @@ export default {
     draftFailed: "Le modèle n'a pas renvoyé de brouillon. Réessayez ou vérifiez le modèle dans Modèles d'IA.",
     teamName: "Équipe d'assistance",
     quotesModeNotice: "L'assistant répond avec des passages de ses sources, sans rédiger de résumé.",
+    channel: {
+      privacy: "Politique de confidentialité : {url}",
+      failed: "La réponse n'a pas pu être terminée. Renvoyez votre question.",
+      busy: "Trop de questions arrivent en ce moment. Réessayez dans quelques minutes.",
+      unread: {
+        audio: "Je ne peux pas encore écouter les messages vocaux : écrivez votre question.",
+        image: "Je ne peux pas encore voir les images ni les vidéos : décrivez en mots ce dont vous avez besoin.",
+        file: "Je ne peux pas encore ouvrir les fichiers : écrivez votre question.",
+        other: "Pour l'instant, je ne lis que les messages écrits : écrivez votre question.",
+      },
+      released: "Vous parlez de nouveau avec l'assistant.",
+      declined: "Cette étape peut être effectuée sur le site web.",
+      stopped: "Vous ne recevrez plus de messages ici. Écrivez de nouveau quand vous en avez besoin.",
+      stopWords: ["stop", "arrêt"],
+      chooseNumber: "Répondez avec le numéro de votre choix.",
+    },
   },
   newAssistant: {
     greeting: "Bonjour ! Comment puis-je vous aider ?",

@@ -1,0 +1,11 @@
+{
+  "update_id": 849571000,
+  "message": {
+    "message_id": 1364,
+    "from": { "id": 1111111111, "is_bot": false, "first_name": "Ada", "language_code": "it" },
+    "chat": { "id": 1111111111, "first_name": "Ada", "type": "private" },
+    "date": 1765190399,
+    "text": "/start",
+    "entities": [{ "offset": 0, "length": 6, "type": "bot_command" }]
+  }
+}

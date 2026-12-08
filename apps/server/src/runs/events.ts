@@ -7,6 +7,8 @@ const CHANNEL = "ea_run_events";
 const CONV_CHANNEL = "ea_conversation_events";
 /** Emitted when the notification connection is (re)established: notifications may have been missed. */
 const RESYNC = Symbol("resync");
+/** Local event for every conversation event (channels follow the conversations they carry). */
+const ANY_CONVERSATION = Symbol("any-conversation");
 
 export type RunEventData<T extends RunEventType> = Extract<RunEvent, { type: T }>["data"];
 /** Appends the next event of a run in progress. */
@@ -41,7 +43,10 @@ export class RunEventBus {
   async listen(): Promise<void> {
     this.listening ??= Promise.all([
       this.sql.listen(CHANNEL, (payload) => this.received(payload), () => this.local.emit(RESYNC)),
-      this.sql.listen(CONV_CHANNEL, (payload) => this.local.emit(`conv:${payload}`)),
+      this.sql.listen(CONV_CHANNEL, (payload) => {
+        this.local.emit(`conv:${payload}`);
+        this.local.emit(ANY_CONVERSATION, payload);
+      }),
     ]);
     await this.listening;
   }
@@ -150,6 +155,7 @@ export class RunEventBus {
     const [row] = await this.sql<{ id: string }[]>`
       INSERT INTO conversation_events (conversation_id, type, data) VALUES (${conversationId}, ${type}, ${this.sql.json(data as never)}) RETURNING id`;
     this.local.emit(`conv:${conversationId}`);
+    this.local.emit(ANY_CONVERSATION, conversationId);
     await this.sql`SELECT pg_notify(${CONV_CHANNEL}, ${conversationId})`;
     return Number(row!.id);
   }
@@ -165,6 +171,12 @@ export class RunEventBus {
   async lastConversationEventId(conversationId: string): Promise<number> {
     const [r] = await this.sql<{ id: string | null }[]>`SELECT max(id) AS id FROM conversation_events WHERE conversation_id = ${conversationId}`;
     return Number(r?.id ?? 0);
+  }
+
+  /** Every conversation event, on this instance or another (once each here: this instance's own echo included). */
+  onAnyConversation(fn: (conversationId: string) => void): () => void {
+    this.local.on(ANY_CONVERSATION, fn);
+    return () => this.local.off(ANY_CONVERSATION, fn);
   }
 
   onConversation(conversationId: string, fn: () => void): () => void {

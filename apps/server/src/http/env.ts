@@ -10,6 +10,7 @@ import type { ConnectionSync } from "../models/connections.js";
 import type { ModelRegistry } from "../models/registry.js";
 import type { RunEventBus } from "../runs/events.js";
 import type { RunExecutor } from "../runs/executor.js";
+import type { ChannelService } from "../channels/core.js";
 
 /** Everything a request handler may use. Built once in main.ts (or a test). */
 export interface Services {
@@ -27,6 +28,8 @@ export interface Services {
   /** Key for encrypting widget identity secrets at rest. */
   secretsKey: Buffer;
   ingest: IngestDeps;
+  /** Channels beyond the widget (messaging services): their webhooks and their worker (started by main.ts). */
+  channels?: ChannelService;
 }
 
 export interface AppEnv {

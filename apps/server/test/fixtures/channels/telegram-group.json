@@ -1,0 +1,11 @@
+{
+  "update_id": 849571004,
+  "message": {
+    "message_id": 88,
+    "from": { "id": 2222222222, "is_bot": false, "first_name": "Bruno" },
+    "chat": { "id": -1001234567890, "title": "Quartiere", "type": "supergroup" },
+    "date": 1765190430,
+    "text": "@comune_example_bot when is the library open?",
+    "entities": [{ "offset": 0, "length": 19, "type": "mention" }]
+  }
+}

@@ -24,6 +24,22 @@ export default {
     draftFailed: "模型没有返回草稿。请重试，或在“AI 模型”中检查模型。",
     teamName: "人工客服",
     quotesModeNotice: "助手直接引用资料来源中的段落作答，不另写摘要。",
+    channel: {
+      privacy: "隐私声明：{url}",
+      failed: "抱歉，回答没能完成。请重新发送你的问题。",
+      busy: "现在问题太多，请几分钟后再试。",
+      unread: {
+        audio: "我暂时还听不了语音消息，请用文字写下你的问题。",
+        image: "我暂时还看不了图片或视频，请用文字描述你需要什么。",
+        file: "我暂时还打不开文件，请用文字写下你的问题。",
+        other: "我目前只能读文字消息，请写下你的问题。",
+      },
+      released: "现在又由助手回答你。",
+      declined: "这一步可以在网站上完成。",
+      stopped: "之后不会再在这里给你发消息。需要时随时可以再发消息。",
+      stopWords: ["stop", "退订"],
+      chooseNumber: "请回复你选择的编号。",
+    },
   },
   newAssistant: {
     greeting: "你好！今天有什么可以帮你？",

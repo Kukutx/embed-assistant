@@ -44,6 +44,8 @@ export function routePermission(method: string, path: string): Permission | null
     return "conversations:delete";
   }
   if (first === "subjects") return read ? "conversations:read" : "conversations:delete";
+  // Finding a person by their address on a channel shows addresses: for those who may reply to visitors.
+  if (first === "channels" && segs[1] === "threads") return "conversations:reply";
   if (read) return "config:read";
   // Testing api or feed settings sends request headers (credentials) to an API: like actions, config:write.
   if (first === "sources" && (segs[1] === "test-api" || segs[1] === "test-feed")) return "config:write";

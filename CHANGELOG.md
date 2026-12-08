@@ -2,6 +2,33 @@
 
 All notable changes are documented here. The project follows [Semantic Versioning](https://semver.org/); the `/v1` HTTP protocol is backward compatible across 1.x.
 
+## 1.0.44 (Unreleased)
+
+### Before you upgrade
+
+- **Migration 049** adds `widgets.kind` (`website` for every existing widget) and the tables `channel_connections`, `channel_threads`, `channel_inbound` and `channel_outbound`. Nothing changes for existing widgets.
+
+### New
+
+- **Channels beyond the widget: the assistant on WhatsApp and Telegram.** People write to the organisation's WhatsApp number or Telegram bot, the assistant answers there, and requests for a person reach the same Inbox. A channel is a widget of kind `channel` (**Channels** in the console, under Deploy; `kind` on `POST /v1/admin/widgets`), with its assistant, language, daily budget, retention and Insights filter as a website widget, and a connection (`PUT /v1/admin/widgets/{id}/channel`) that is off until switched on. One adapter interface in the server; nothing in the core names a provider:
+  - **WhatsApp** in Meta's Cloud API format (a company's own Meta app, or a partner gateway speaking the same format): calls checked with `X-Hub-Signature-256` (or a header for a gateway), Meta's first handshake answered only with the verify token, the provider's address, API version, send path and token header as settings; replies after the 24-hour window are kept and sent when the person writes again.
+  - **Telegram** through the Bot API, by webhook only: **Register at the provider** sets the address with a secret token (`X-Telegram-Bot-Api-Secret-Token`, checked in constant time), HTML formatting with everything else escaped, texts split at 4,096 characters, the suggested questions as buttons with opaque ids on `/start`, updates deduplicated by `update_id`, 429 waiting for `retry_after`; private chats only unless **Answer in groups** is on (then only messages to the bot). It carries over the owner's Telegram bot (gram-tg): its outbox rules (per-chat order, 10 s doubling to an hour, 12 tries, 400/401/403 permanent), link previews off and `setWebhook` with one connection.
+  - **Simulator**: a channel with no outside account, for demos and tests (**Try it**).
+  - Every message in and out is stored before anything is done with it, so nothing is lost across restarts and several server processes share the work; repeated provider calls are dropped (8 days); several short messages are one question (2 s of quiet, 6 s at most); a conversation ends after 24 hours of silence; the AI notice and the privacy notice address open each conversation; answers are whole, with at most three sources, in one message whenever they fit; a failed or interrupted answer gets one line, a busy server asks again for a minute then one line; images, voice notes and files get one polite line per conversation; actions that ask for a confirmation are declined at once (one line points to the website); "STOP" stops every message until the person writes again, as does a person blocking the channel.
+  - **Inbox**: channel conversations are marked with their channel instead of "anonymous"; a person's reply starts with their name; when the conversation returns to the assistant one line says so; a handoff with no message for 72 hours returns by itself (audit log: `conversations.release` by the system actor `channels`). Those who may reply see the person's number and the state of each outgoing text (`GET /v1/admin/conversations/{id}/channel`); **Channels → Find a person** searches by number (`GET /v1/admin/channels/threads`, `conversations:reply`).
+  - **Privacy**: the number is stored in one table only; conversations' subject is `channel:<thread id>` (anonymous, public access), so webhooks, exports, actions and Insights never carry it, and actions for signed-in users are never offered. `DELETE /v1/admin/subjects/channel:<thread id>` erases the number and every channel row too (`deletedChannelThreads`); retention covers them; channel secrets are encrypted and rotated with `SECRET_KEY`. Name the provider (Meta, Telegram) in the privacy notice and the list of processors before switching a channel on.
+  - Docs: [channels](docs/channels.md), and the Channels section of the admin guide ([en](docs/guide/en/admin-guide.md#channels), [it](docs/guide/it/guida-amministratori.md#canali)). Tested against the simulator and recorded payloads in each provider's documented format; not yet on a real phone.
+
+### Changed
+
+- **Starting an answer and writing to the person handling a conversation are functions** (`apps/server/src/runs/ask.ts`) that the widget's routes and the channels both call; the widget's behaviour is unchanged.
+- **The public widget API does not know channel widgets** (`/v1/widgets/{id}/config` and `/v1/sessions` answer 404 for them), and the Widgets page lists website widgets only.
+- `Widget` and `WidgetInput` add `kind`; `AdminConversation` adds `channel` (`{ provider, threadId }` or null); the erasure route adds `deletedChannelThreads`.
+
+### Rolling back to 1.0.43
+
+- **Switch every channel off first** (Channels → Set up → Channel on). 1.0.43 has no channel routes, so the providers' calls get 404: Meta repeats them for up to 7 days, Telegram keeps them for up to 24 hours. The four tables and `widgets.kind` (migration `049_channels`) stay and are ignored; 1.0.43 lists channel widgets on the Widgets page as widgets without allowed websites (blocked everywhere). Conversations already held stay readable. Back on 1.0.44 everything works again; texts that were waiting are sent.
+
 ## 1.0.43
 
 ### Before you upgrade

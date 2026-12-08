@@ -168,6 +168,8 @@ export function guardrailsOf(r: Pick<AssistantRow, "guardrails">): GuardrailConf
 export interface WidgetRow {
   id: string;
   tenant_id: string;
+  /** `website` or `channel` (1.0.44; absent on rows read by older code paths = website). */
+  kind?: "website" | "channel";
   assistant_id: string;
   name: string;
   allowed_origins: string[];
@@ -313,6 +315,7 @@ export const toAssistant = (r: AssistantRow): Assistant => ({
 /** `key` reads the identity secret, to say when it cannot be read. */
 export const toWidget = (r: WidgetRow, key: Buffer): Widget => ({
   id: r.id,
+  kind: r.kind ?? "website",
   assistantId: r.assistant_id,
   name: r.name,
   allowedOrigins: r.allowed_origins,
@@ -645,8 +648,9 @@ export async function listWidgets(sql: Tx, tenantId: string): Promise<WidgetRow[
 /** Public lookup by id (widget ids are public identifiers). */
 export async function getWidgetById(sql: Tx, id: string): Promise<WidgetRow | null> {
   // A suspended tenant's widgets behave as if they did not exist.
+  // A channel widget has no page: the public widget API does not know it (channels/store.ts reads it).
   const rows = await sql<WidgetRow[]>`
-    SELECT w.* FROM widgets w JOIN tenants t ON t.id = w.tenant_id WHERE w.id = ${id} AND t.status = 'active'`;
+    SELECT w.* FROM widgets w JOIN tenants t ON t.id = w.tenant_id WHERE w.id = ${id} AND t.status = 'active' AND w.kind = 'website'`;
   return rows[0] ?? null;
 }
 
@@ -658,14 +662,14 @@ export async function getWidget(sql: Tx, tenantId: string, id: string): Promise<
 export async function createWidget(
   sql: Tx,
   tenantId: string,
-  input: WidgetInput,
+  input: Omit<WidgetInput, "kind"> & { kind?: WidgetInput["kind"] },
   encryptedSecret: string,
 ): Promise<WidgetRow> {
   const id = newId("wgt");
   const rows = await sql<WidgetRow[]>`
-    INSERT INTO widgets (id, tenant_id, assistant_id, name, allowed_origins, theme, default_locale,
+    INSERT INTO widgets (id, tenant_id, kind, assistant_id, name, allowed_origins, theme, default_locale,
                          features, daily_token_budget, identity_secret, access, sign_in_url, sign_in_message, texts)
-    VALUES (${id}, ${tenantId}, ${input.assistantId}, ${input.name}, ${input.allowedOrigins},
+    VALUES (${id}, ${tenantId}, ${input.kind ?? "website"}, ${input.assistantId}, ${input.name}, ${input.allowedOrigins},
             ${sql.json(input.theme)}, ${input.defaultLocale}, ${sql.json(input.features)},
             ${input.dailyTokenBudget}, ${encryptedSecret}, ${input.access}, ${input.signInUrl}, ${input.signInMessage},
             ${sql.json(withoutEmpty(input.texts ?? {}) as never)})
@@ -847,7 +851,7 @@ export async function touchConversation(sql: Tx, tenantId: string, id: string, t
 // Admin views
 // ---------------------------------------------------------------------------
 
-export const toAdminConversation = (r: ConversationRow & { message_count?: string | number }): AdminConversation => ({
+export const toAdminConversation = (r: ConversationRow & { message_count?: string | number; channel_thread_id?: string | null; channel_provider?: string | null }): AdminConversation => ({
   id: r.id,
   assistantId: r.assistant_id,
   widgetId: r.widget_id,
@@ -863,9 +867,15 @@ export const toAdminConversation = (r: ConversationRow & { message_count?: strin
   mode: r.mode,
   assignee: r.mode === "human" ? { id: r.assignee_id, name: r.assignee_name ?? "" } : null,
   privacyAcknowledgedAt: isoOrNull(r.privacy_ack_at ?? null),
+  channel: r.channel_provider && r.channel_thread_id ? { provider: r.channel_provider, threadId: r.channel_thread_id } : null,
   createdAt: iso(r.created_at),
   updatedAt: iso(r.updated_at),
 });
+
+/** The channel mark of conversations (see toAdminConversation): the thread and its connection's provider, when any. */
+export const channelMarkColumns = (sql: Tx) => sql`
+  (SELECT t.id FROM channel_threads t WHERE c.subject_id LIKE 'channel:%' AND t.id = substring(c.subject_id from 9) AND t.tenant_id = c.tenant_id) AS channel_thread_id,
+  (SELECT cc.provider FROM channel_connections cc WHERE cc.widget_id = c.widget_id) AS channel_provider`;
 
 export async function adminListConversations(
   sql: Tx,
@@ -883,7 +893,7 @@ export async function adminListConversations(
       ? sql`AND (GREATEST(c.handoff_at, c.handoff_released_at), c.id) > (SELECT GREATEST(handoff_at, handoff_released_at), id FROM conversations WHERE tenant_id = ${tenantId} AND id = ${before})`
       : sql`AND (c.updated_at, c.id) < (SELECT updated_at, id FROM conversations WHERE id = ${before})`;
   const rows = await sql<(ConversationRow & { message_count: string })[]>`
-    SELECT c.*, (SELECT count(*) FROM messages m WHERE m.conversation_id = c.id) AS message_count
+    SELECT c.*, (SELECT count(*) FROM messages m WHERE m.conversation_id = c.id) AS message_count, ${channelMarkColumns(sql)}
     FROM conversations c
     WHERE c.tenant_id = ${tenantId}
       ${page}

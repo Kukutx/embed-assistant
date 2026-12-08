@@ -30,6 +30,30 @@ export interface Messages {
    * the sources, not a written summary. Sent to clients in the public config (`languages[L].quotesNotice`).
    */
   quotesModeNotice: string;
+  /**
+   * Lines a channel (a chat app such as WhatsApp or Telegram; 1.0.44, see channels/) sends besides answers. The AI
+   * notice that opens each conversation is the assistant's disclaimer, else `newAssistant.disclaimer`.
+   */
+  channel: {
+    /** Under the notice; `{url}` is the widget's privacy notice. */
+    privacy: string;
+    /** The one line for a question whose answer failed (a restart in the middle of an answer too). */
+    failed: string;
+    /** The question could not be asked for a minute (the server busy or stopping). */
+    busy: string;
+    /** Once per conversation for each kind the first version does not read. */
+    unread: { audio: string; image: string; file: string; other: string };
+    /** The conversation returns to the assistant after a person handled it. */
+    released: string;
+    /** An action asked for a confirmation, which a chat cannot show. */
+    declined: string;
+    /** The person asked to receive nothing more. */
+    stopped: string;
+    /** Whole messages that ask to receive nothing more (compared without case and surrounding spaces or punctuation). */
+    stopWords: string[];
+    /** Under options numbered on a channel without buttons. */
+    chooseNumber: string;
+  };
 }
 
 export interface ServerLanguage {

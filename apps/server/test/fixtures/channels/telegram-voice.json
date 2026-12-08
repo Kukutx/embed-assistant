@@ -1,0 +1,10 @@
+{
+  "update_id": 849571002,
+  "message": {
+    "message_id": 1366,
+    "from": { "id": 1111111111, "is_bot": false, "first_name": "Ada" },
+    "chat": { "id": 1111111111, "first_name": "Ada", "type": "private" },
+    "date": 1765190410,
+    "voice": { "file_id": "AwACAgQAAxkBAAIBYmU", "file_unique_id": "AgADtQ8AAk", "duration": 4, "mime_type": "audio/ogg", "file_size": 9240 }
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "update_id": 849571003,
+  "callback_query": {
+    "id": "4382bfdwdsb323b2d9",
+    "from": { "id": 1111111111, "is_bot": false, "first_name": "Ada", "language_code": "it" },
+    "message": {
+      "message_id": 1367,
+      "from": { "id": 7000000001, "is_bot": true, "first_name": "Comune", "username": "comune_example_bot" },
+      "chat": { "id": 1111111111, "first_name": "Ada", "type": "private" },
+      "date": 1765190420,
+      "text": "Come posso aiutarti?"
+    },
+    "chat_instance": "-8122283497430000000",
+    "data": "c_opaque-choice-id"
+  }
+}

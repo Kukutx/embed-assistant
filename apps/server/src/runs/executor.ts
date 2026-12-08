@@ -65,6 +65,11 @@ export interface RunJob {
   extractiveOnly?: boolean | undefined;
   /** The request that asked the question, for the log line written when the run ends. */
   requestId?: string | undefined;
+  /**
+   * The asker shows text only (a channel): an action that asks for a confirmation, or a tool of the page, is declined
+   * at once instead of waiting for an answer that cannot come; the stored answer's tool list marks it `declined`.
+   */
+  textOnly?: boolean | undefined;
 }
 
 export interface ExecutorOptions {
@@ -442,7 +447,7 @@ export class RunExecutor {
     let builtin = false;
     const usage = { inputTokens: 0, outputTokens: 0 };
     let firstTokenMs: number | null = null;
-    const toolLog: { name: string; isError: boolean }[] = [];
+    const toolLog: { name: string; isError: boolean; declined?: true }[] = [];
     const a = job.assistant;
     // The tenant's console-connected models first, then the server's; only the extractive mode when asked.
     const tenantModels = this.models.forTenant(job.tenantId);
@@ -733,7 +738,7 @@ export class RunExecutor {
         const results: ToolResult[] = [];
         for (const call of calls) {
           const r = await this.runTool(job, tools, call, signal, send, placeholders);
-          toolLog.push({ name: call.name, isError: r.isError });
+          toolLog.push({ name: call.name, isError: r.isError, ...(r.declined ? { declined: true as const } : {}) });
           results.push({ callId: call.id, name: call.name, content: r.content, isError: r.isError });
         }
         transcript.push({ role: "tool", results });
@@ -921,7 +926,7 @@ export class RunExecutor {
     send: SendRunEvent,
     /** Text given to the model may hold placeholders (see placeholdersGiven): tool arguments are checked for them. */
     placeholders: boolean,
-  ): Promise<{ content: string; isError: boolean }> {
+  ): Promise<{ content: string; isError: boolean; declined?: boolean }> {
     const tool = tools.get(call.name);
     if (!tool) return { content: `Unknown tool "${call.name}".`, isError: true };
     const invalid = validateArguments(tool.def.parameters, call.input);
@@ -935,6 +940,19 @@ export class RunExecutor {
     // Tool-call ids come from the model provider; namespace them for the public API.
     const callId = `call_${call.id.replace(/[^A-Za-z0-9_-]/g, "").slice(-40) || newId("call")}`;
 
+    if ((tool.kind === "client" || tool.confirm) && job.textOnly) {
+      // Nothing on a text-only channel can confirm an action or run a tool of the page.
+      await send("tool.started", { callId, name: call.name, title: tool.title });
+      await send("tool.completed", { callId, name: call.name, isError: true });
+      metrics.tools.inc({ tool: tool.kind === "action" || tool.kind === "mcp" ? tool.kind : call.name, status: "error" });
+      return {
+        content:
+          "This action needs a confirmation that this chat cannot show, so it was not performed. " +
+          "Tell the user that this step can be completed on the website, and ask how else you can help.",
+        isError: true,
+        declined: true,
+      };
+    }
     if (tool.kind === "client" || tool.confirm) {
       const kind = tool.kind === "client" ? "client" : "confirmation";
       await send("tool.input_required", {

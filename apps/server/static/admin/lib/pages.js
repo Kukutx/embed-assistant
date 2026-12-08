@@ -16,13 +16,14 @@ import { playbooks } from "../views/playbooks.js";
 import { settings } from "../views/settings.js";
 import { team } from "../views/team.js";
 import { webhooks } from "../views/webhooks.js";
+import { channels } from "../views/channels.js";
 import { widgets } from "../views/widgets.js";
 
 export const GROUPS = () => [
   [null, ["overview"]],
   [tx("Activity"), ["inbox", "conversations", "insights"]],
   [tx("Build"), ["assistants", "models", "knowledge", "actions", "playbooks", "mcp", "evals"]],
-  [tx("Deploy"), ["widgets", "webhooks"]],
+  [tx("Deploy"), ["widgets", "channels", "webhooks"]],
   [tx("Administration"), ["team", "audit", "settings"]],
 ];
 export const VIEWS = {
@@ -38,6 +39,7 @@ export const VIEWS = {
   mcp: { title: tx("MCP servers"), render: mcpServers, perm: "config:read" },
   evals: { title: tx("Quality tests"), render: evals, perm: "config:read" },
   widgets: { title: tx("Widgets"), render: widgets, perm: "config:read" },
+  channels: { title: tx("Channels"), render: channels, perm: "config:read" },
   webhooks: { title: tx("Webhooks"), render: webhooks, perm: "config:read" },
   team: { title: tx("Team and sign-in"), render: team, perm: "security:manage" },
   audit: { title: tx("Audit log"), render: auditLog, perm: "security:manage" },
