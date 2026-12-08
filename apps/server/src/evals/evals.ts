@@ -12,7 +12,7 @@ import type { EvalCase, EvalCaseInput, EvalOutcome, EvalResult, EvalRun, EvalSui
 import type { Logger } from "pino";
 import type { Sql } from "../db/pool.js";
 import { getAssistant } from "../db/store.js";
-import type { JobRow } from "../knowledge/jobs.js";
+import { held, type JobRow } from "../knowledge/jobs.js";
 import { queryTokens } from "../knowledge/tokenize.js";
 import { badRequest } from "../lib/errors.js";
 import { newId } from "../lib/ids.js";
@@ -534,13 +534,20 @@ export async function runEvalJob(deps: EvalDeps, job: JobRow): Promise<void> {
     const judgeModels = helperModels(models, assistant.model_alias, judge);
     let next = 0;
     let stopped = false;
+    /** This attempt no longer holds its job: another attempt claimed it, or it failed (and the run with it). */
+    let lost = false;
     let lastBeat = Date.now();
     const beat = async () => {
       if (Date.now() - lastBeat < 10_000) return;
       lastBeat = Date.now();
-      // Notice a cancel. The job's lock is the worker's to renew (with the attempt that holds it).
-      const [s] = await sql<{ status: string }[]>`SELECT status FROM eval_runs WHERE id = ${runId}`;
-      if (s?.status === "cancelled") stopped = true;
+      // Stop at a cancel, or once the job is no longer this attempt's. Its lock is the worker's to renew.
+      const [s] = await sql<{ status: string; held: boolean }[]>`
+        SELECT status, EXISTS (SELECT 1 FROM jobs WHERE ${held(sql, job)} AND status = 'running') AS held FROM eval_runs WHERE id = ${runId}`;
+      if (s && !s.held && !lost) {
+        lost = true;
+        log.info({ run: runId, job: job.id, attempt: job.attempts }, "evaluation stopped: its job is no longer this attempt's");
+      }
+      if (s?.status === "cancelled" || lost) stopped = true;
     };
     const worker = async () => {
       while (!stopped && next < cases.length) {
@@ -593,6 +600,8 @@ export async function runEvalJob(deps: EvalDeps, job: JobRow): Promise<void> {
       }
     };
     await Promise.all(Array.from({ length: Math.min(concurrency, cases.length) }, worker));
+    // The run is another attempt's to end now (or has failed); what this one answered is kept.
+    if (lost) return;
     // The model the run tested: the one that answered most of its cases, an earlier attempt's too (the first to
     // answer on a tie); when no model answered one (all refused, say), the one that answered first as it started.
     await sql`UPDATE eval_runs SET status = 'completed', finished_at = now(), first_model = coalesce((

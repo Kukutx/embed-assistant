@@ -124,21 +124,22 @@ describe.skipIf(!DB)("evaluation limits (postgres)", () => {
     expect(await admin("GET", `/eval-runs/${next.id}`, undefined, 200)).toMatchObject({ status: "completed", error: null });
   });
 
-  it("leaves the job's lock to the worker and still stops when cancelled: an attempt taken over never renews the newer attempt's lock", async () => {
-    const assistant = await admin("POST", "/assistants", { name: "Ripresa", followUps: false, queryRewrite: false, guardrails: { moderation: false, promptInjection: false } }, 201);
-    const suite = await admin("POST", "/evals", { name: "Ripresa", assistantId: assistant.id }, 201);
+  /**
+   * A run of three cases whose job this attempt claimed (attempt 1, its lock a few minutes old), with `meanwhile`
+   * done as the second case is asked, which takes longer than a beat (10 s, on the clock the run reads).
+   */
+  const attempt = async (name: string, meanwhile: (runId: string, jobId: string) => Promise<unknown>) => {
+    const assistant = await admin("POST", "/assistants", { name, followUps: false, queryRewrite: false, guardrails: { moderation: false, promptInjection: false } }, 201);
+    const suite = await admin("POST", "/evals", { name, assistantId: assistant.id }, 201);
     await admin("POST", `/evals/${suite.id}/cases`, { cases: [{ question: "Primo: orari?" }, { question: "Secondo: orari?" }, { question: "Terzo: orari?" }] }, 201);
     const run = await admin("POST", `/evals/${suite.id}/runs`, {}, 202);
-    // This attempt claimed the job; a newer one took it over, and its lock is old.
     const [job] = await sql<JobRow[]>`
-      UPDATE jobs SET status = 'running', attempts = 1, locked_at = now() WHERE type = 'run_eval' AND payload->>'runId' = ${run.id}
+      UPDATE jobs SET status = 'running', attempts = 1, locked_at = now() - interval '5 minutes' WHERE type = 'run_eval' AND payload->>'runId' = ${run.id}
       RETURNING id, tenant_id, type, payload, attempts`;
-    await sql`UPDATE jobs SET attempts = 2, locked_at = now() - interval '16 minutes' WHERE id = ${job!.id}`;
-    // The second case is cancelled and takes longer than a beat (10 s, on the clock the run reads).
     vi.useFakeTimers({ toFake: ["Date"] });
     model.onQuestion = async (q) => {
       if (!q.startsWith("Secondo")) return;
-      await sql`UPDATE eval_runs SET status = 'cancelled' WHERE id = ${run.id}`;
+      await meanwhile(run.id, job!.id);
       vi.setSystemTime(Date.now() + 11_000);
     };
     try {
@@ -147,7 +148,38 @@ describe.skipIf(!DB)("evaluation limits (postgres)", () => {
       model.onQuestion = null;
       vi.useRealTimers();
     }
-    expect((await sql`SELECT 1 FROM jobs WHERE id = ${job!.id} AND locked_at < now() - interval '15 minutes'`).length).toBe(1);
-    expect((await sql<{ question: string }[]>`SELECT question FROM eval_results WHERE run_id = ${run.id} ORDER BY created_at`).map((r) => r.question)).toEqual(["Primo: orari?", "Secondo: orari?"]);
+    const [end] = await sql<{ status: string; lockOld: boolean }[]>`
+      SELECT r.status, j.locked_at < now() - interval '4 minutes' AS "lockOld" FROM eval_runs r, jobs j WHERE r.id = ${run.id} AND j.id = ${job!.id}`;
+    const answered = (await sql<{ question: string }[]>`SELECT question FROM eval_results WHERE run_id = ${run.id} ORDER BY created_at`).map((r) => r.question);
+    return { ...end!, answered };
+  };
+  const ALL = ["Primo: orari?", "Secondo: orari?", "Terzo: orari?"];
+
+  it("goes on and ends the run while its attempt holds the job, leaving the job's lock to the worker", async () => {
+    expect(await attempt("Tiene", async () => {})).toEqual({ status: "completed", lockOld: true, answered: ALL });
+  });
+
+  it("stops when the run is cancelled, as before", async () => {
+    expect(await attempt("Annullata", (runId) => sql`UPDATE eval_runs SET status = 'cancelled' WHERE id = ${runId}`)).toEqual({
+      status: "cancelled",
+      lockOld: true,
+      answered: ALL.slice(0, 2),
+    });
+  });
+
+  it("stops an attempt left behind once another attempt claims its job, leaving the run to it and the newer attempt's lock alone", async () => {
+    expect(await attempt("Ripresa", (_, jobId) => sql`UPDATE jobs SET attempts = 2 WHERE id = ${jobId}`)).toEqual({
+      status: "running",
+      lockOld: true,
+      answered: ALL.slice(0, 2),
+    });
+  });
+
+  it("stops an attempt left behind once its job failed, and the run with it", async () => {
+    const failed = async (runId: string, jobId: string) => {
+      await sql`UPDATE jobs SET status = 'failed', last_error = ${STOPPED_ERROR} WHERE id = ${jobId}`;
+      await failEvalRun(sql, runId, STOPPED_ERROR);
+    };
+    expect(await attempt("Fallita", failed)).toEqual({ status: "failed", lockOld: true, answered: ALL.slice(0, 2) });
   });
 });

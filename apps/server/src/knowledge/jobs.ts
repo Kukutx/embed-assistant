@@ -22,6 +22,12 @@ export const STOPPED_ERROR = "stopped without finishing: its worker stopped, or 
 /** How often a running job's lock is renewed, well within STALE_AFTER. */
 const HEARTBEAT_MS = 60_000;
 
+/**
+ * The job, while no later attempt has claimed it (each claim counts one more): a job reset as stale but not claimed
+ * again is still this attempt's to end, one claimed again is not. With status = 'running', the attempt still runs it.
+ */
+export const held = (sql: Sql, job: Pick<JobRow, "id" | "attempts">) => sql`id = ${job.id} AND attempts = ${job.attempts}`;
+
 export async function enqueueJob(sql: Sql | import("postgres").TransactionSql<{}>, tenantId: string, type: JobType, payload: Record<string, unknown>): Promise<string> {
   const id = newId("job");
   await sql`INSERT INTO jobs (id, tenant_id, type, payload) VALUES (${id}, ${tenantId}, ${type}, ${sql.json(payload as never)})`;
@@ -100,7 +106,7 @@ export class JobWorker {
         this.beating(job, () => this.handlers[job.type]!(job)),
       );
       // Left behind at the longest run time: nothing is recorded, the stale reset takes the job.
-      if (ended) await this.sql`UPDATE jobs SET status = 'succeeded', last_error = NULL, updated_at = now() WHERE ${this.held(job)}`;
+      if (ended) await this.sql`UPDATE jobs SET status = 'succeeded', last_error = NULL, updated_at = now() WHERE ${held(this.sql, job)}`;
     } catch (err) {
       const message = (err as Error).message?.slice(0, 1000) ?? String(err);
       const final = job.attempts >= (MAX_ATTEMPTS[job.type] ?? 3);
@@ -108,7 +114,7 @@ export class JobWorker {
       await this.sql`
         UPDATE jobs SET status = ${final ? "failed" : "queued"}, last_error = ${message}, locked_at = NULL,
           run_after = now() + (${Math.min(3600, 15 * 2 ** job.attempts)} || ' seconds')::interval, updated_at = now()
-        WHERE ${this.held(job)}`;
+        WHERE ${held(this.sql, job)}`;
     }
     return true;
   }
@@ -121,14 +127,6 @@ export class JobWorker {
   }
 
   /**
-   * The job, while no later attempt has claimed it (each claim counts one more): a job reset as stale but not claimed
-   * again is still this attempt's to end, one claimed again is not.
-   */
-  private held(job: JobRow) {
-    return this.sql`id = ${job.id} AND attempts = ${job.attempts}`;
-  }
-
-  /**
    * Runs the handler with the job's lock renewed meanwhile: a job still running never looks stale, to any lane or
    * worker. Up to the longest run time: a handler still running then (a database call that hangs) is left behind, so
    * its lane takes the next job, and its job goes to the stale reset; how that handler ends is never recorded.
@@ -137,7 +135,7 @@ export class JobWorker {
   private async beating(job: JobRow, run: () => Promise<void>): Promise<boolean> {
     const maxRunMs = this.options.maxRunMs ?? JOB_MAX_RUN_MS_DEFAULT;
     const beat = setInterval(() => {
-      this.sql`UPDATE jobs SET locked_at = now() WHERE ${this.held(job)} AND status = 'running'`.catch((err: unknown) =>
+      this.sql`UPDATE jobs SET locked_at = now() WHERE ${held(this.sql, job)} AND status = 'running'`.catch((err: unknown) =>
         this.log.warn({ err, job: job.id }, "job lock could not be renewed"),
       );
     }, this.options.heartbeatMs ?? HEARTBEAT_MS);
