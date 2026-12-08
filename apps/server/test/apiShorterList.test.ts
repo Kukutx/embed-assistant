@@ -579,6 +579,13 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     list = [item(1), item(1), item(2), item(3)];
     expect(await sync(measured)).toMatchObject({ status: "succeeded", lastError: null, documentCount: 3 });
     expect(await state(measured)).toMatchObject({ goodItems: 3 });
+
+    // An item listed but not read (its address cannot be built from a broken text) counts too: it is still listed.
+    const unread = await create("Unread item", items(...range(10)), { config: { ...config, urlTemplate: "https://example.org/{{slug}}" } });
+    list = [item(1), item(2), { ...item(3), slug: "\ud800" } as never];
+    const counted = await sync(unread);
+    expect(counted).toMatchObject({ documentCount: 10, shorterList: { items: 3, lastComplete: 10, toRemove: 7 } });
+    expect(counted.lastError).toMatch(/^1 item\(s\) failed; the API returned 3 items, less than half of the 10 /);
   });
 
   it("does not apply an acceptance under settings changed after it", async () => {
@@ -848,6 +855,23 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     await runOnce();
     expect(await jobsOf(id)).toMatchObject([{}, {}, { status: "succeeded", attempts: 1 }]);
     expect(await outcomeRows(id)).toEqual([
+      ["sources.shorter-list-not-applied", { accepted: 2, items: null, lastComplete: null, removed: 0, reason: "failed", error: "the source was deleted" }],
+    ]);
+
+    // Deleted right after the sync claimed it, before it read the source: the same, on the first attempt.
+    const late = await create("Deleted after the claim", items(...range(6)));
+    list = items(1, 2);
+    await sync(late);
+    await admin("POST", `/sources/${late}/sync`, await accepting(late), 202);
+    await sql.unsafe("CREATE FUNCTION test_delete_claimed() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN DELETE FROM knowledge_sources WHERE id = NEW.source_id; RETURN NULL; END $$");
+    await sql.unsafe(`CREATE TRIGGER test_delete_claimed AFTER INSERT ON source_sync_leases FOR EACH ROW WHEN (NEW.source_id = '${late}') EXECUTE FUNCTION test_delete_claimed()`);
+    try {
+      await runOnce();
+    } finally {
+      await sql.unsafe("DROP TRIGGER test_delete_claimed ON source_sync_leases; DROP FUNCTION test_delete_claimed()");
+    }
+    expect(await jobsOf(late)).toMatchObject([{}, {}, { status: "succeeded", attempts: 1 }]);
+    expect(await outcomeRows(late)).toEqual([
       ["sources.shorter-list-not-applied", { accepted: 2, items: null, lastComplete: null, removed: 0, reason: "failed", error: "the source was deleted" }],
     ]);
   });
