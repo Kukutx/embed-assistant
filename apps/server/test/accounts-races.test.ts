@@ -203,6 +203,41 @@ describe.skipIf(!DB)("console accounts across organizations and at the same mome
     await change;
   });
 
+  it("opens no session with a password that a promotion cleared while the sign-in was finishing", async () => {
+    const admin = await t.user("admin");
+    const viewer = await t.user("viewer");
+    // A password set through an admin's link: a promotion to admin clears it (updateUser).
+    expect((await t.auth("/auth/password-link", { token: await inviteToken(admin.token, viewer.id), password: PW }, { ip: ip() })).body.next).toBe("done");
+    let release!: () => void;
+    const released = new Promise<void>((r) => (release = r));
+    let changed!: () => void;
+    const changing = new Promise<void>((r) => (changed = r));
+    // An owner's promotion of the person, held open before it commits.
+    const promote = t.sql.begin(async (tx) => {
+      await updateUser(tx, t.tenantId, viewer.id, { role: "admin" });
+      changed();
+      await released;
+    });
+    let signIn: ReturnType<typeof t.auth> | undefined;
+    try {
+      await Promise.race([changing, promote]);
+      // The sign-in reads the account and checks the password while the promotion is not committed yet.
+      signIn = t.auth("/auth/password", { email: viewer.email, password: PW }, { ip: ip() });
+      await lockWaiters(t.sql, 1);
+    } finally {
+      release();
+      await Promise.allSettled([promote, signIn]);
+    }
+    const r = await signIn!;
+    // The answer only by its step or reason: a body that opened a session holds its token.
+    expect(r.status, r.body?.next ?? r.body?.error?.details?.reason).toBe(401);
+    expect(r.body.error.details.reason).toBe("sign_in_failed");
+    const [u] = await t.sql<{ role: string; cleared: boolean; sessions: number }[]>`
+      SELECT role, password_hash IS NULL AS cleared, (SELECT count(*)::int FROM console_sessions s WHERE s.user_id = u.id) AS sessions
+      FROM console_users u WHERE id = ${viewer.id}`;
+    expect(u).toEqual({ role: "admin", cleared: true, sessions: 0 });
+  });
+
   it("runs an owner's second-factor reset and the person's code sign-in one after the other, without a deadlock", async () => {
     const owner = await t.user("owner");
     const email = "reset.race@acme.example";

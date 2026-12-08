@@ -7,7 +7,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { sha256 } from "../src/lib/crypto.js";
 import { backgroundIdle } from "../src/lib/background.js";
 import { createTenant } from "../src/db/store.js";
-import { HashQueue } from "../src/auth/password.js";
+import { HashQueue, PasswordHasher } from "../src/auth/password.js";
 import { metrics } from "../src/lib/metrics.js";
 import { signIns } from "../src/http/routes/signIn.js";
 import { issueLink } from "../src/auth/links.js";
@@ -267,6 +267,20 @@ describe.skipIf(!DB)("password sign-in (postgres)", () => {
         await t.sql.unsafe("DROP TRIGGER refuse_login ON audit_log; DROP FUNCTION refuse_login_audit();");
       }
       expect(await t.sql`SELECT 1 FROM console_sessions WHERE user_id = ${u.id} AND method = 'password'`).toHaveLength(0);
+    });
+
+    it("signs in with a password stored under older parameters, and stores it again under today's", async () => {
+      const u = await t.user("editor");
+      const older = new PasswordHasher({ params: { ...t.passwords.params, passes: t.passwords.params.passes + 1 } });
+      try {
+        await t.sql`UPDATE console_users SET password_hash = ${await older.hash(PW)} WHERE id = ${u.id}`;
+      } finally {
+        await older.close();
+      }
+      expect((await signIn(u.email, PW)).body.next).toBe("done");
+      const [row] = await t.sql<{ password_hash: string }[]>`SELECT password_hash FROM console_users WHERE id = ${u.id}`;
+      expect(t.passwords.needsRehash(row!.password_hash)).toBe(false);
+      expect(await t.passwords.verify(row!.password_hash, PW)).toBe(true);
     });
   });
 

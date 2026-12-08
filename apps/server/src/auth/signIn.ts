@@ -346,11 +346,23 @@ export class SignIns {
       throw conflictBecause("this e-mail and password work in more than one organization: enter the organization id", "tenant_required");
     }
     const account = accepted[0]!;
-    if (passwords.needsRehash(account.password_hash!)) {
+    let verified = account.password_hash!;
+    if (passwords.needsRehash(verified)) {
       const phc = await passwords.hash(input.password);
-      await sql`UPDATE console_users SET password_hash = ${phc} WHERE id = ${account.id} AND password_hash = ${account.password_hash}`;
+      const rehashed = await sql`UPDATE console_users SET password_hash = ${phc} WHERE id = ${account.id} AND password_hash = ${verified} RETURNING 1`;
+      if (rehashed.length) verified = phc;
     }
-    return sql.begin((tx) => this.next(tx, account, meta));
+    return sql.begin(async (tx) => {
+      // The account as it is now, under the person's row lock (as a role change takes it): a promotion, a reset or a
+      // change of the password since it was read above cleared or replaced the password checked, so this sign-in fails.
+      await tx`SELECT 1 FROM console_users WHERE id = ${account.id} FOR NO KEY UPDATE`;
+      const now = await this.account(account.id, tx);
+      if (!now || !qualifies(now) || now.password_hash !== verified) {
+        metrics.signIns.inc({ outcome: "refused" });
+        throw signInFailed();
+      }
+      return this.next(tx, now, meta);
+    });
   }
 
   /**
