@@ -394,4 +394,19 @@ describe.skipIf(!DB)("checks of suggested questions (postgres)", () => {
     expect([await waiting(first!), await waiting(second!)]).toEqual([1, 1]);
     expect(await drain()).toBe(2);
   });
+
+  it("forgets when an assistant was checked with its results: the console shows it not checked, and the daily round takes it if the check asked for fails", async () => {
+    await drain();
+    const a = await admin("POST", "/assistants", { name: "Forgotten", sourceIds: [manual], suggestions: [FLOOR_Q] }, 201);
+    expect(await drain()).toBe(1);
+    expect((await view(a.id)).checkedAt).toEqual(expect.any(String));
+    await admin("PATCH", `/assistants/${a.id}`, { guardrails: { blockedTerms: ["parcheggio"] } });
+    expect(await view(a.id)).toMatchObject({ checkedAt: null, checking: true });
+    // The check it asked for fails for good: the next daily round takes the assistant again.
+    const waiting = sql`SELECT 1 FROM jobs WHERE type = 'check_suggestions' AND status = 'queued' AND payload->>'assistantId' = ${a.id}`;
+    await sql`UPDATE jobs SET status = 'failed' WHERE type = 'check_suggestions' AND status = 'queued' AND payload->>'assistantId' = ${a.id}`;
+    await scheduleSuggestionChecks(sql);
+    expect((await waiting).length).toBe(1);
+    await drain();
+  });
 });

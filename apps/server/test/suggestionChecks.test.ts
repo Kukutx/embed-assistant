@@ -278,6 +278,30 @@ describe.skipIf(!DB)("checks of suggested questions while other work goes on (po
     expect(await sql`SELECT text, hidden FROM suggestion_items WHERE assistant_id = ${a.id}`).toEqual([{ text: BINS, hidden: true }]);
   });
 
+  it("writes the verified-answer items a check counts with its results: none while it runs, none when it writes nothing", async () => {
+    const src = (await admin("POST", "/sources", { name: "Risposte contate", type: "answers" }, 201)).id;
+    const ZTL = "Come si chiede il permesso per la ZTL?";
+    const BULKY = "Come si prenota il ritiro degli ingombranti?";
+    const ztl = await admin("PUT", `/sources/${src}/answers`, { question: ZTL, answer: "Online, con la targa del veicolo." });
+    const bulky = await admin("PUT", `/sources/${src}/answers`, { question: BULKY, answer: "Chiamando il numero verde dell'azienda dei rifiuti." });
+    const a = await admin("POST", "/assistants", { name: "Counted", mainLanguage: "it", sourceIds: [src], suggestionSources: { feedSourceId: null, verifiedAnswers: true } }, 201);
+    const w = await widget(a.id);
+    await cite(a.id, w.id, ztl.id);
+    await drain();
+    const items = async () => (await sql<{ text: string }[]>`SELECT text FROM suggestion_items WHERE assistant_id = ${a.id} ORDER BY text`).map((r) => r.text);
+    expect(await items()).toEqual([ZTL]);
+    // The second answer is cited too: a check counts both and is held in its search.
+    await cite(a.id, w.id, bulky.id);
+    const go = await hold(() => check(a.id));
+    expect(await items()).toEqual([ZTL]);
+    // A change sets its results aside: it writes nothing, its items neither.
+    await admin("PATCH", `/assistants/${a.id}`, { guardrails: { blockedTerms: ["parcheggio"] } });
+    expect(await go()).toBe(0);
+    expect(await items()).toEqual([ZTL]);
+    expect(await drain()).toBe(1);
+    expect(await items()).toEqual([ZTL, BULKY]);
+  });
+
   it("forgets the results of earlier sources or blocked terms at once, also of a deleted source; a check of the earlier ones that ends later writes nothing", async () => {
     const before = (await admin("POST", "/sources", { name: "Vecchio sito", type: "manual" }, 201)).id;
     const after = (await admin("POST", "/sources", { name: "Nuovo sito", type: "manual" }, 201)).id;
