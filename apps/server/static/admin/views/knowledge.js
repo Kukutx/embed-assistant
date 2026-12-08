@@ -100,9 +100,9 @@ function shorterList(s) {
       : plural(l.lastComplete, tx("The API no longer lists any item (there was 1): nothing was removed."), tx("The API no longer lists any item (there were {0}): nothing was removed.", n));
   return h(
     "div",
-    { style: "margin-top:6px" },
+    { class: "status-line" },
     h("div", { class: "small", text: said }),
-    canEdit() ? h("button", { class: "btn small", type: "button", style: "margin-top:6px", text: tx("Accept the shorter list"), onclick: () => acceptShorterList(s) }) : null,
+    canEdit() ? h("button", { class: "btn small status-line", type: "button", text: tx("Accept the shorter list"), onclick: () => acceptShorterList(s) }) : null,
   );
 }
 
