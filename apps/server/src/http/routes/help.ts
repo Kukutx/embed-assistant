@@ -6,7 +6,7 @@
 import type { Context, Hono } from "hono";
 import { z } from "zod";
 import { HelpArticle, HelpArticleList, HelpCollectionList, type HelpArticleSummary } from "@embed-assistant/protocol";
-import { getAssistant } from "../../db/store.js";
+import { getAssistant, widgetPausedNow } from "../../db/store.js";
 import { retrieve } from "../../knowledge/retrieve.js";
 import { notFound, widgetPaused } from "../../lib/errors.js";
 import { redactPii } from "../../lib/pii.js";
@@ -72,7 +72,7 @@ export function helpRoutes(app: Hono<AppEnv>, s: Services): void {
     const widget = c.get("widget");
     if (widget.features.helpCenter !== true) throw notFound("help center");
     // A paused widget shows nothing of its knowledge (a source may be what went wrong).
-    if (widget.paused_at) throw widgetPaused();
+    if (widget.paused_at && (await widgetPausedNow(sql, widget.tenant_id, widget.id))) throw widgetPaused();
     await s.limiter.hit(`help:sub:${sess.widgetId}:${sess.subjectId}`, 120, 60);
     const assistant = await getAssistant(sql, widget.tenant_id, widget.assistant_id);
     if (!assistant) throw notFound("assistant");

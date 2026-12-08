@@ -39,6 +39,7 @@ import {
   toConversation,
   toMessage,
   touchConversation,
+  widgetPausedNow,
   type ConversationRow,
   type MessageRow,
   type Owner,
@@ -250,8 +251,10 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
     },
     async (c, { body }) => {
       const sess = c.get("session");
-      // A paused widget starts nothing new (its widget row may be a few seconds old: questions check it again).
-      if (c.get("widget").paused_at) throw widgetPaused();
+      // A paused widget starts nothing new. Its cached row may be a few seconds old: a pause there is confirmed on the
+      // database (a resume on another instance counts at once); a pause made elsewhere is seen within seconds.
+      const widget = c.get("widget");
+      if (widget.paused_at && (await widgetPausedNow(sql, widget.tenant_id, widget.id))) throw widgetPaused();
       const conv = await createConversation(
         sql,
         { ...owner(c), assistantId: c.get("widget").assistant_id, subjectKind: sess.subjectKind },
@@ -475,8 +478,9 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
         const existing = await findIdempotentRun(conv.id, body.idempotencyKey);
         if (existing) return c.json(existing, 202);
       }
-      // A paused widget answers nothing: no acknowledgement to ask for first. Checked again on the row below.
-      if (conv.mode !== "human" && widget.paused_at) throw widgetPaused();
+      // A paused widget answers nothing: no acknowledgement to ask for first. A cached pause is confirmed on the database
+      // (resumed on another instance: taken at once); the question is checked on the database again below.
+      if (conv.mode !== "human" && widget.paused_at && (await widgetPausedNow(sql, widget.tenant_id, widget.id))) throw widgetPaused();
       // In either mode, as /messages: the acknowledgement first.
       requireAck(c, conv);
       if (conv.mode === "human") {

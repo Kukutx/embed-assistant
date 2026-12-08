@@ -831,4 +831,24 @@ describe.skipIf(!DB)("after a pause nothing new starts: no model call, no tool (
     const health = await admin(appA, "GET", "/capacity?days=1&tz=UTC");
     expect(health.current.failed).toBe(0);
   });
+
+  it("a resume on another instance counts there at once: questions, new conversations, searches and the help center", async () => {
+    // A widget instance A has not read yet; a visitor with a conversation from before the pause, through instance B.
+    const w = await newWidget(shopAssistant, "Shop, two instances");
+    const token = await session(appB, w);
+    const conv = await conversation(appB, token);
+    await pause(appB, w);
+    // Instance A reads the widget now, paused (kept for 5 s), and refuses.
+    expect((await json(call(appA, "GET", `/v1/conversations/${conv}`, token))).status).toBe(200);
+    expect((await ask(appA, token, conv, "Still there?")).body.error.code).toBe("widget_paused");
+    expect((await json(call(appA, "POST", "/v1/search", token, { query: "hours" }))).status).toBe(403);
+    await resume(appB, w);
+    // At once on A, whatever it keeps: the pause it read is confirmed on the database first.
+    expect((await json(call(appA, "POST", "/v1/conversations", token, {}))).status).toBe(201);
+    const r = await ask(appA, token, conv, "Hello again");
+    expect(r.status, JSON.stringify(r.body)).toBe(202);
+    expect((await json(call(appA, "POST", "/v1/search", token, { query: "hours" }))).status).toBe(200);
+    expect((await json(call(appA, "GET", "/v1/help/collections", token))).status).toBe(200);
+    await ended(r.body.run.id);
+  });
 });

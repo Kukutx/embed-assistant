@@ -2,7 +2,7 @@
 import type { Hono } from "hono";
 import { z } from "zod";
 import { SearchRequest, SearchResponse } from "@embed-assistant/protocol";
-import { getAssistant } from "../../db/store.js";
+import { getAssistant, widgetPausedNow } from "../../db/store.js";
 import { retrieve } from "../../knowledge/retrieve.js";
 import { notFound, widgetPaused } from "../../lib/errors.js";
 import { redactPii } from "../../lib/pii.js";
@@ -33,7 +33,7 @@ export function searchRoutes(app: Hono<AppEnv>, s: Services): void {
       const sess = c.get("session");
       const widget = c.get("widget");
       // A paused widget shows nothing of its knowledge, and its queries reach no search model.
-      if (widget.paused_at) throw widgetPaused();
+      if (widget.paused_at && (await widgetPausedNow(sql, widget.tenant_id, widget.id))) throw widgetPaused();
       await s.limiter.hit(`search:sub:${sess.widgetId}:${sess.subjectId}`, 60, 60);
       await s.limiter.hit(`search:ip:${c.get("clientIp")}`, 600, 3600);
       const assistant = await getAssistant(sql, widget.tenant_id, widget.assistant_id);
