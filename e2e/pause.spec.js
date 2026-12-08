@@ -104,6 +104,14 @@ test("pauses and resumes a widget from the console: the chat hidden, then a noti
   const form = page.getByRole("dialog", { name: `Edit ${name}` });
   const status = form.locator(".pause-box");
   await expect(status).toContainText("Paused since");
+  // What visitors see changes there without resuming.
+  await status.getByRole("button", { name: "Change what visitors see" }).click();
+  const change = page.getByRole("dialog", { name: `Pause ${name}` });
+  await expect(change.getByRole("radio", { name: /Show a notice instead/ })).toBeChecked();
+  await change.getByRole("radio", { name: /Hide the chat/ }).check();
+  await change.getByRole("button", { name: "Save" }).click();
+  await expect(status).toContainText("Visitors see no chat button.");
+  await expect(row).toContainText("Visitors see no chat button.");
   await form.getByRole("button", { name: "Resume" }).click();
   await page.getByRole("dialog", { name: "Please confirm" }).getByRole("button", { name: "Resume" }).click();
   await expect(status).toContainText("The chat is running.");

@@ -133,22 +133,26 @@ function pauseButton(w, done) {
   });
 }
 
-/** Asks what pausing does and what visitors see meanwhile (hide the chat, the default, or a notice); resolves with the mode, or null. */
+/**
+ * Asks what pausing does and what visitors see meanwhile (hide the chat, the default, or a notice); resolves with the mode,
+ * or null. On a paused widget it changes only what visitors see (it stays paused).
+ */
 function pauseDialog(w) {
   return new Promise((resolve) => {
     let mode = null;
+    const current = w.paused?.mode ?? "hide";
     const options = [
       ["hide", tx("Hide the chat"), tx("No chat button on your pages (pages loaded from now on, within a minute). A chat already open says it is paused at the next question.")],
       ["notice", tx("Show a notice instead"), tx("The button stays. The chat says it is paused and shows the widget's notice and links, so visitors know where else to get help.")],
     ].map(([value, label, hint], i) =>
-      h("label", { class: "choice" }, h("input", { type: "radio", name: "pause-mode", value, checked: i === 0 }), h("span", {}, h("strong", { text: label }), h("span", { class: "small muted", text: hint }))),
+      h("label", { class: "choice" }, h("input", { type: "radio", name: "pause-mode", value, checked: value === current }), h("span", {}, h("strong", { text: label }), h("span", { class: "small muted", text: hint }))),
     );
     const id = `pause-msg-${w.id}`;
     const cancel = h("button", { class: "btn", type: "button", text: tx("Cancel"), onclick: () => dlg.close() });
     const act = h("button", {
       class: "btn danger-solid",
       type: "button",
-      text: tx("Pause"),
+      text: w.paused ? tx("Save") : tx("Pause"),
       onclick: () => {
         mode = dlg.querySelector("input[name=pause-mode]:checked")?.value ?? "hide";
         dlg.close();
@@ -183,7 +187,24 @@ function pauseBox(w, changed) {
   const draw = (now) =>
     box.replaceChildren(
       now.paused
-        ? h("div", { class: "notice warn row", role: "status" }, h("span", { style: "flex:1;min-width:16rem", text: pauseText(now.paused) }), canWrite ? pauseButton(now, after) : null)
+        ? h(
+            "div",
+            { class: "notice warn row", role: "status" },
+            h("span", { style: "flex:1;min-width:16rem", text: pauseText(now.paused) }),
+            // What visitors see changes without resuming (no moment when questions are taken).
+            canWrite
+              ? h("button", {
+                  class: "btn",
+                  type: "button",
+                  text: tx("Change what visitors see"),
+                  onclick: safely(async () => {
+                    const mode = await pauseDialog(now);
+                    if (mode && mode !== now.paused.mode) after(await api("POST", `/widgets/${now.id}/pause`, { mode }));
+                  }),
+                })
+              : null,
+            canWrite ? pauseButton(now, after) : null,
+          )
         : canWrite
           ? h("div", { class: "row", style: "margin-bottom:12px" }, h("span", { class: "muted small", style: "flex:1;min-width:16rem", text: tx("The chat is running. Pause it to stop all answers at once, for example during an incident.") }), pauseButton(now, after))
           : "",

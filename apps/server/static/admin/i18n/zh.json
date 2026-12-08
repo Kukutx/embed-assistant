@@ -1706,5 +1706,6 @@
 "Questions are refused until it is resumed: open the widget to resume it.": "在恢复之前，所有问题都会被拒绝：打开该聊天组件即可恢复。",
 "Widget paused: {0}": "聊天组件已暂停：{0}",
 "pause": "暂停",
-"resume": "恢复"
+"resume": "恢复",
+"Change what visitors see": "更改访客看到的内容"
 }
