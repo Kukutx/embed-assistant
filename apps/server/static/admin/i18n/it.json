@@ -1703,11 +1703,13 @@
 "Visitors see no chat button.": "I visitatori non vedono il pulsante della chat.",
 "Visitors see that the chat is paused, with the widget's notice and links.": "I visitatori vedono che la chat è sospesa, con l'avviso e i link del widget.",
 "The chat is not paused": "La chat non è sospesa",
-"Questions are refused until it is resumed: open the widget to resume it.": "Le domande vengono rifiutate finché non viene ripresa: apri il widget per riprenderla.",
+"Questions are refused until it is resumed: open the widget to resume it.": "Le domande vengono rifiutate finché il widget non viene ripreso: aprilo per riprenderlo.",
 "Widget paused: {0}": "Widget sospeso: {0}",
 "pause": "sospensione",
 "resume": "ripresa",
 "Change what visitors see": "Cambia cosa vedono i visitatori",
 "{0} resumed this widget on {1}, so it is not paused any more: nothing was changed.": "{0} ha ripreso questo widget il {1}, quindi non è più sospeso: non è stato cambiato nulla.",
-"Someone resumed this widget meanwhile, so it is not paused any more: nothing was changed.": "Nel frattempo qualcuno ha ripreso questo widget, quindi non è più sospeso: non è stato cambiato nulla."
+"Someone resumed this widget meanwhile, so it is not paused any more: nothing was changed.": "Nel frattempo qualcuno ha ripreso questo widget, quindi non è più sospeso: non è stato cambiato nulla.",
+"since {0} by {1}.": "dal {0} da {1}.",
+"since {0}.": "dal {0}."
 }

@@ -52,7 +52,8 @@ test("pauses and resumes a widget from the console: the chat hidden, then a noti
   await expect(dialog.getByRole("radio", { name: /Hide the chat/ })).toBeChecked();
   await dialog.getByRole("button", { name: "Pause" }).click();
   await expect(row.locator(".badge.warn")).toHaveText("Paused");
-  await expect(row).toContainText("Visitors see no chat button.");
+  // The badge says "Paused" once; the text goes on with since when and by whom.
+  await expect(row.locator(".badge.warn + .muted")).toHaveText(/^since .+ by .+\. Visitors see no chat button\.$/);
   await expect(row.getByRole("button", { name: "Resume" })).toBeVisible();
 
   // The chat already open: the next question gets the paused screen, the question stays in the box.
@@ -113,7 +114,9 @@ test("pauses and resumes a widget from the console: the chat hidden, then a noti
   await expect(status).toContainText("Paused since");
   // What visitors see changes there without resuming.
   await status.getByRole("button", { name: "Change what visitors see" }).click();
-  const change = page.getByRole("dialog", { name: `Pause ${name}` });
+  // Paused already: the dialog is about what visitors see, without what pausing does.
+  const change = page.getByRole("dialog", { name: "Change what visitors see" });
+  await expect(change).not.toContainText("new questions are refused at once");
   await expect(change.getByRole("radio", { name: /Show a notice instead/ })).toBeChecked();
   await change.getByRole("radio", { name: /Hide the chat/ }).check();
   await change.getByRole("button", { name: "Save" }).click();

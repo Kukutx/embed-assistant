@@ -11,13 +11,19 @@ export const fmtDay = (day) => (day ? new Date(`${day}T00:00:00Z`).toLocaleDateS
 
 /**
  * A pause as the console tells it (the Widgets list and form, the overview, the readiness check): since when and by
- * whom, and what visitors see. `p`: { at, by, mode }.
+ * whom, and what visitors see. `p`: { at, by, mode }. `afterBadge`: next to a "Paused" badge, which says it already.
  */
-export const pauseText = (p) =>
+export const pauseText = (p, afterBadge = false) =>
   sentences(
-    p.by ? tx("Paused since {0} by {1}.", fmtDate(p.at), p.by) : tx("Paused since {0}.", fmtDate(p.at)),
+    pauseSince(p, afterBadge),
     p.mode === "hide" ? tx("Visitors see no chat button.") : tx("Visitors see that the chat is paused, with the widget's notice and links."),
   );
+
+const pauseSince = (p, afterBadge) => {
+  const at = fmtDate(p.at);
+  if (afterBadge) return p.by ? tx("since {0} by {1}.", at, p.by) : tx("since {0}.", at);
+  return p.by ? tx("Paused since {0} by {1}.", at, p.by) : tx("Paused since {0}.", at);
+};
 
 /** What each check looks at. A check this console does not know yet shows its id. */
 const TITLES = () => ({

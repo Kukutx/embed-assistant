@@ -51,7 +51,7 @@ export async function widgets(main) {
                     h("strong", { dir: "auto", text: w.name }),
                     h("div", { class: "muted small mono", text: w.id }),
                     w.identitySecretUnreadable ? h("div", { class: "small bad", text: tx("Identity secret not readable: rotate it and give the new one to your site.") }) : null,
-                    w.paused ? h("div", { class: "small" }, h("span", { class: "badge warn", text: tx("Paused") }), " ", h("span", { class: "muted", text: pauseText(w.paused) })) : null,
+                    w.paused ? h("div", { class: "small" }, h("span", { class: "badge warn", text: tx("Paused") }), " ", h("span", { class: "muted", text: pauseText(w.paused, true) })) : null,
                   ),
                   h("td", { dir: "auto", "data-label": tx("Assistant"), text: assistantsList.find((a) => a.id === w.assistantId)?.name ?? w.assistantId }),
                   h("td", { class: "small", "data-label": tx("Allowed websites") }, w.allowedOrigins.length ? address(w.allowedOrigins.join(", ")) : h("span", { class: "badge bad", text: tx("none (blocked everywhere)") })),
@@ -158,17 +158,21 @@ function pauseDialog(w) {
         dlg.close();
       },
     });
+    // Paused already: only what visitors see changes, so what pausing does is not said again.
+    const intro = w.paused
+      ? null
+      : h("p", { id, text: tx("While the widget is paused, the assistant answers nobody: new questions are refused at once and reach no AI model. Conversations already with a person go on, and the team can still reply in the Inbox. You can resume at any time.") });
     const dlg = modal(
-      tx("Pause {0}", w.name),
+      w.paused ? tx("Change what visitors see") : tx("Pause {0}", w.name),
       h(
         "div",
         { class: "confirm" },
-        h("p", { id, text: tx("While the widget is paused, the assistant answers nobody: new questions are refused at once and reach no AI model. Conversations already with a person go on, and the team can still reply in the Inbox. You can resume at any time.") }),
+        intro,
         h("fieldset", { class: "field" }, h("legend", { text: tx("What visitors see") }), h("div", { class: "choices" }, options)),
         h("div", { class: "row end", style: "margin-top:18px" }, cancel, act),
       ),
     );
-    dlg.setAttribute("aria-describedby", id);
+    if (intro) dlg.setAttribute("aria-describedby", id);
     dlg.classList.add("narrow");
     // Leaving the page closes the dialog (see modal), which cancels.
     dlg.addEventListener("close", () => resolve(mode));
