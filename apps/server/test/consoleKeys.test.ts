@@ -122,6 +122,14 @@ beforeAll(async () => {
     "/v1/admin/me": () => ({ ...signedInWith, name: "Anna", role, permissions: ["config:read", "config:write", "keys:manage"], tenantId: "ten_1", brand: {} }),
     "/v1/admin/settings": () => ({ retentionDays: null, dailyTokenBudget: null, weeklyDigest: false, serverDefaults: {}, brand: {} }),
     "/v1/admin/keys": () => KEYS,
+    "/v1/admin/settings/vendor": () => ({
+      vendor: { legalName: null, address: null, privacyContact: null, securityContact: null, supportPeriodMonths: null, hostingProvider: null, hostingCountry: null },
+      editable: true,
+      hostingInEu: null,
+      updatedAt: null,
+      updatedBy: null,
+      countries: [{ code: "IT", eu: true }],
+    }),
   };
   g.fetch = async (url: string) => {
     const path = String(url).split("?")[0]!;
