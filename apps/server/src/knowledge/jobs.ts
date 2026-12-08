@@ -80,7 +80,7 @@ export class JobWorker {
       await withSpan(`job ${job.type}`, { attributes: { "embed_assistant.job_id": job.id, "embed_assistant.job_attempt": job.attempts } }, () =>
         this.handlers[job.type]!(job),
       );
-      await this.sql`UPDATE jobs SET status = 'succeeded', last_error = NULL, updated_at = now() WHERE id = ${job.id}`;
+      await this.sql`UPDATE jobs SET status = 'succeeded', last_error = NULL, updated_at = now() WHERE ${this.held(job)}`;
     } catch (err) {
       const message = (err as Error).message?.slice(0, 1000) ?? String(err);
       const final = job.attempts >= (MAX_ATTEMPTS[job.type] ?? 3);
@@ -88,9 +88,17 @@ export class JobWorker {
       await this.sql`
         UPDATE jobs SET status = ${final ? "failed" : "queued"}, last_error = ${message}, locked_at = NULL,
           run_after = now() + (${Math.min(3600, 15 * 2 ** job.attempts)} || ' seconds')::interval, updated_at = now()
-        WHERE id = ${job.id}`;
+        WHERE ${this.held(job)}`;
     }
     return true;
+  }
+
+  /**
+   * The job, while this attempt still holds it: one that ran past STALE_AFTER may have been taken over by another
+   * attempt (or be waiting for one), whose status it must not overwrite.
+   */
+  private held(job: JobRow) {
+    return this.sql`id = ${job.id} AND locked_by = ${this.workerId} AND attempts = ${job.attempts}`;
   }
 
   private async run(types: JobType[]): Promise<void> {

@@ -14,7 +14,7 @@ import { createTenant, insertAdminKey, updateAssistant } from "../src/db/store.j
 import { createApp } from "../src/http/app.js";
 import type { Services } from "../src/http/env.js";
 import { ingestSource } from "../src/knowledge/ingest.js";
-import { JobWorker, type JobRow } from "../src/knowledge/jobs.js";
+import { enqueueJob, JobWorker, type JobRow } from "../src/knowledge/jobs.js";
 import { newId } from "../src/lib/ids.js";
 import { createLogger } from "../src/lib/log.js";
 import { ModelRegistry } from "../src/models/registry.js";
@@ -363,5 +363,36 @@ describe.skipIf(!DB)("checks of suggested questions while other work goes on (po
     await Promise.all([one, two]);
     expect(await queued(a.id)).toBe(1);
     await drain();
+  });
+
+  it("lets only the attempt that holds a job say how it ended, once another took over a stale one", async () => {
+    await drain();
+    const a = await admin("POST", "/assistants", { name: "Stale", mainLanguage: "it" }, 201);
+    const attempts: { attempt: number; end: (fail: boolean) => void }[] = [];
+    const w = new JobWorker(sql, s.log, {
+      check_suggestions: (job) => new Promise<void>((ok, ko) => attempts.push({ attempt: job.attempts, end: (fail) => (fail ? ko(new Error("search down")) : ok()) })),
+    });
+    const started = async (n: number) => {
+      for (let i = 0; i < 200 && attempts.length < n; i++) await sleep(10);
+      expect(attempts.map((x) => x.attempt)).toEqual([1, 2].slice(0, n));
+    };
+    const state = async (id: string) => (await sql<{ status: string; attempts: number }[]>`SELECT status, attempts FROM jobs WHERE id = ${id}`)[0];
+    // The first attempt ends well, then badly, after the second took over.
+    for (const fails of [false, true]) {
+      attempts.length = 0;
+      const id = await enqueueJob(sql, tenantId, "check_suggestions", { assistantId: a.id });
+      const first = w.tick(["check_suggestions"]);
+      await started(1);
+      // It runs past the stale limit: another worker takes the job over.
+      await sql`UPDATE jobs SET locked_at = now() - interval '16 minutes' WHERE id = ${id}`;
+      const second = w.tick(["check_suggestions"]);
+      await started(2);
+      attempts[0]!.end(fails);
+      await first;
+      expect(await state(id)).toEqual({ status: "running", attempts: 2 });
+      attempts[1]!.end(false);
+      await second;
+      expect(await state(id)).toEqual({ status: "succeeded", attempts: 2 });
+    }
   });
 });
