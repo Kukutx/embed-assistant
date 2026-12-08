@@ -16,6 +16,7 @@ import { createTenant, insertAdminKey } from "../src/db/store.js";
 import { createApp } from "../src/http/app.js";
 import { openApiDocument } from "../src/http/define.js";
 import type { Services } from "../src/http/env.js";
+import { apiScopeKey } from "../src/knowledge/apiSyncState.js";
 import { acceptanceOf, ingestJob, scheduleDueSyncs } from "../src/knowledge/ingest.js";
 import { JobWorker } from "../src/knowledge/jobs.js";
 import { createLogger } from "../src/lib/log.js";
@@ -695,6 +696,22 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     expect(await jobsOf(id)).toMatchObject([{}, {}, { status: "succeeded", attempts: 1 }]);
     expect(await outcomeRows(id)).toEqual([
       ["sources.shorter-list-not-applied", { accepted: 2, items: null, lastComplete: null, removed: 0, reason: "failed", error: "the source was deleted" }],
+    ]);
+  });
+
+  it("uses an acceptance only on an api source, and shows a refused list only there", async () => {
+    // Neither happens through the API (a source's type never changes): a sync state and a job written by hand.
+    const page = await admin("POST", "/sources", { name: "Other type", type: "url", url: `${base}/missing` }, 201);
+    await runJobs();
+    const [row] = await sql<{ url: string; config: Record<string, unknown> | null; max_pages: number }[]>`SELECT url, config, max_pages FROM knowledge_sources WHERE id = ${page.id}`;
+    const refused = { items: 1, lastComplete: 4, toRemove: 3, titles: ["Item 2"], scope: apiScopeKey(row! as never), digest: "d" };
+    await sql`UPDATE knowledge_sources SET sync_state = ${sql.json({ refused } as never)} WHERE id = ${page.id}`;
+    expect((await source(page.id)).shorterList).toBeNull();
+    const acceptShorterList = { items: 1, toRemove: 3, digest: "d", scope: refused.scope, actor: { type: "api_key", id: keyId, name: "test" }, requestId: "req-1" };
+    // The first of 3 attempts: the acceptance ends at once, the sync is an ordinary one (this one fails).
+    await ingestJob(s.ingest)({ tenant_id: tenantId, id: "job_by_hand", attempts: 1, payload: { sourceId: page.id, acceptShorterList } }).catch(() => {});
+    expect(await outcomeRows(page.id)).toEqual([
+      ["sources.shorter-list-not-applied", { accepted: 1, items: null, lastComplete: null, removed: 0, reason: "failed", error: "only api sources refuse a shorter list" }],
     ]);
   });
 

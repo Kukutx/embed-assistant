@@ -437,7 +437,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
   route(app, {
       method: "post", path: "/v1/admin/sources/{id}/sync", tag: A, summary: "Re-crawl a source now",
       description:
-        "Without a body (or with one that is not a JSON object), an ordinary sync (nothing happens while one is queued or running). " +
+        "Without a body (or with one that is not a JSON object; one sent as JSON must parse), an ordinary sync (nothing happens while one is queued or running). " +
         "`api` sources: `acceptShorterList` accepts, for this one sync, the list the last sync refused (the source's `shorterList`, with its `items`): " +
         "409 `changed` when there is none (any more) or it lists another number of items, 409 `already_running` while a sync of the source is queued, running or waiting to be tried again.",
       auth: "admin", body: SourceSyncInput, bodyOptional: true, response: { status: 202, schema: KnowledgeSource },
