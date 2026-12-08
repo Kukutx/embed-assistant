@@ -79,7 +79,7 @@ export async function endPasswordWork(tx: Tx, tenantId: string): Promise<void> {
 export async function ownerSignedIn(tx: Tx, tenantId: string, issuer: string): Promise<boolean> {
   const [t] = await tx<{ local_passwords: boolean }[]>`SELECT local_passwords FROM tenants WHERE id = ${tenantId} FOR NO KEY UPDATE`;
   const [sso] = await tx<{ enabled: boolean; issuer: string; passwords_off_at: Date | null }[]>`
-    SELECT enabled, issuer, passwords_off_at FROM sso_configs WHERE tenant_id = ${tenantId} FOR UPDATE`;
+    SELECT enabled, issuer, passwords_off_at FROM sso_configs WHERE tenant_id = ${tenantId} FOR NO KEY UPDATE`;
   if (!t || !sso?.enabled || sso.issuer !== trimIssuer(issuer)) return false;
   // Checked again under the locks: the owner may have been disabled since the sign-in.
   if (!(await ownerLinked(tx, tenantId, sso.issuer))) return false;
@@ -133,7 +133,7 @@ export async function setLocalPasswords(tx: Tx, tenantId: string, on: boolean, k
   const [t] = await tx<{ local_passwords: boolean }[]>`SELECT local_passwords FROM tenants WHERE id = ${tenantId}`;
   if (!t || t.local_passwords === on) return false;
   if (!on) {
-    const [sso] = await tx<{ enabled: boolean }[]>`SELECT enabled FROM sso_configs WHERE tenant_id = ${tenantId} FOR UPDATE`;
+    const [sso] = await tx<{ enabled: boolean }[]>`SELECT enabled FROM sso_configs WHERE tenant_id = ${tenantId} FOR NO KEY UPDATE`;
     if (!sso?.enabled) throw conflictBecause("set up and enable single sign-on first: otherwise people could only sign in with admin keys", "sso_required");
     if (!(await ssoReady(tx, tenantId))) {
       throw conflictBecause("an owner must sign in with single sign-on first: otherwise no owner could sign in", "sso_owner_required");

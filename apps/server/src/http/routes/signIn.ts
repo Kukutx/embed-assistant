@@ -156,7 +156,7 @@ export function signInRoutes(app: Hono<AppEnv>, s: Services): void {
       const id = link.account.id;
       const step = await sql.begin(async (tx) => {
         // The person's row first, as a role change takes it: then the link.
-        await tx`SELECT 1 FROM console_users WHERE id = ${id} FOR UPDATE`;
+        await tx`SELECT 1 FROM console_users WHERE id = ${id} FOR NO KEY UPDATE`;
         const issuedBy = await useLink(tx, body.token, id);
         if (issuedBy === null) throw linkInvalid();
         // A first password (an invitation): owners and admins set up their second factor at once. Who issued the link

@@ -5,7 +5,7 @@
  */
 import { Secret, TOTP } from "otpauth";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { createLoginCode, createSession, createUser, redeemLoginCode } from "../src/auth/console.js";
+import { createLoginCode, createSession, createUser, redeemLoginCode, updateUser } from "../src/auth/console.js";
 import { ownerSignedIn } from "../src/auth/localPasswords.js";
 import { newTotpSecret } from "../src/auth/totp.js";
 import { createTenant } from "../src/db/store.js";
@@ -174,6 +174,33 @@ describe.skipIf(!DB)("console accounts across organizations and at the same mome
     await hold.done;
     const [u, p] = await Promise.all([use, promote]);
     expect([u.status, p.status]).toEqual([410, 200]);
+  });
+
+  it("lets a person sign in while a change of that person waits to end", async () => {
+    const viewer = await t.user("viewer");
+    let release!: () => void;
+    const released = new Promise<void>((r) => (release = r));
+    let changed!: () => void;
+    const changing = new Promise<void>((r) => (changed = r));
+    // An admin's change of the person, held open before it ends.
+    const change = t.sql.begin(async (tx) => {
+      await updateUser(tx, t.tenantId, viewer.id, { name: "Renamed" });
+      changed();
+      await released;
+    });
+    let signIn: Promise<unknown> | undefined;
+    try {
+      await Promise.race([changing, change]);
+      // The new session refers to the person's row, which the change holds (the id, its key, never changes).
+      signIn = createSession(t.sql, viewer.id, 1, { ip: null, userAgent: null }, "password", "totp");
+      const waited = await Promise.race([signIn.then(() => false), new Promise<boolean>((ok) => setTimeout(() => ok(true), 2000))]);
+      expect(waited, "the sign-in waits for the change to end").toBe(false);
+    } finally {
+      // Also when it waited: the change ends, and both are over before the test is.
+      release();
+      await Promise.allSettled([change, signIn]);
+    }
+    await change;
   });
 
   it("runs an owner's second-factor reset and the person's code sign-in one after the other, without a deadlock", async () => {

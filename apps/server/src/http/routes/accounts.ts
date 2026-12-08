@@ -67,7 +67,7 @@ export function accountRoutes(app: Hono<AppEnv>, s: Services): void {
       const actor = c.get("actor");
       const link = await sql.begin(async (tx) => {
         // Under the person's row lock: a promotion at the same moment either ends this link or is seen here.
-        const [now] = await tx<{ role: Role }[]>`SELECT role FROM console_users WHERE id = ${u.id} FOR UPDATE`;
+        const [now] = await tx<{ role: Role }[]>`SELECT role FROM console_users WHERE id = ${u.id} FOR NO KEY UPDATE`;
         if (!now) throw notFound("user");
         allowed(now.role);
         return issueLink(tx, u.id, body.purpose, `${actor.type}:${actor.id}`);

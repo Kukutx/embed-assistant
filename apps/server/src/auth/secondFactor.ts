@@ -91,7 +91,7 @@ export class SecondFactors {
     // (a password change, a factor change or a reset at the same moment runs before or after, never in a deadlock).
     const [p] = await tx<{ user_id: string }[]>`SELECT user_id FROM console_pending_sign_ins WHERE token_hash = ${sha256(token)}`;
     if (!p) return null;
-    await tx`SELECT 1 FROM console_users WHERE id = ${p.user_id} FOR UPDATE`;
+    await tx`SELECT 1 FROM console_users WHERE id = ${p.user_id} FOR NO KEY UPDATE`;
     const [r] = await tx<PendingRow[]>`
       DELETE FROM console_pending_sign_ins WHERE token_hash = ${sha256(token)} AND purpose = ${purpose} AND expires_at > now()
       RETURNING user_id, purpose, postponable, wrong_codes, challenge`;
@@ -374,7 +374,7 @@ export class SecondFactors {
   private async wouldLeaveNoFactor(tx: Tx, account: AccountRow, removing: "totp" | "passkey"): Promise<boolean> {
     if (!secondFactorRequired(account)) return false;
     // The lock first, then the count in a statement of its own: it sees what a removal before it committed.
-    await tx`SELECT 1 FROM console_users WHERE id = ${account.id} FOR UPDATE`;
+    await tx`SELECT 1 FROM console_users WHERE id = ${account.id} FOR NO KEY UPDATE`;
     const [r] = await tx<{ totp: boolean; passkeys: number }[]>`
       SELECT totp_secret_enc IS NOT NULL AS totp,
         (SELECT count(*)::int FROM console_passkeys p WHERE p.user_id = u.id AND p.rp_id = ${this.passkeys.rpID}) AS passkeys
@@ -414,7 +414,7 @@ export class SecondFactors {
   async resetFor(account: AccountRow, by: string, allowed?: (role: Role) => void): Promise<void> {
     await this.s.sql.begin(async (tx) => {
       // The person's row first, then their waiting sign-ins (as takePending).
-      const [now] = await tx<{ role: Role }[]>`SELECT role FROM console_users WHERE id = ${account.id} FOR UPDATE`;
+      const [now] = await tx<{ role: Role }[]>`SELECT role FROM console_users WHERE id = ${account.id} FOR NO KEY UPDATE`;
       if (!now) throw notFound("user");
       allowed?.(now.role);
       await tx`
@@ -443,7 +443,7 @@ export class SecondFactors {
   private async takeChallenge(token: string, purpose: PendingPurpose): Promise<string | null> {
     const [r] = await this.s.sql<{ challenge: string }[]>`
       UPDATE console_pending_sign_ins p SET challenge = NULL
-      FROM (SELECT token_hash, challenge FROM console_pending_sign_ins WHERE token_hash = ${sha256(token)} AND purpose = ${purpose} AND expires_at > now() FOR UPDATE) old
+      FROM (SELECT token_hash, challenge FROM console_pending_sign_ins WHERE token_hash = ${sha256(token)} AND purpose = ${purpose} AND expires_at > now() FOR NO KEY UPDATE) old
       WHERE p.token_hash = old.token_hash AND old.challenge IS NOT NULL
       RETURNING old.challenge`;
     return r?.challenge ?? null;
@@ -535,7 +535,7 @@ export class SecondFactors {
     const [c] = currentToken
       ? await this.s.sql<{ challenge: string }[]>`
           UPDATE console_sessions s SET webauthn_challenge = NULL, webauthn_challenge_until = NULL
-          FROM (SELECT token_hash, webauthn_challenge, webauthn_challenge_until FROM console_sessions WHERE token_hash = ${sha256(currentToken)} FOR UPDATE) old
+          FROM (SELECT token_hash, webauthn_challenge, webauthn_challenge_until FROM console_sessions WHERE token_hash = ${sha256(currentToken)} FOR NO KEY UPDATE) old
           WHERE s.token_hash = old.token_hash AND old.webauthn_challenge IS NOT NULL AND old.webauthn_challenge_until > now()
           RETURNING old.webauthn_challenge AS challenge`
       : [];
