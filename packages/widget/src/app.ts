@@ -476,10 +476,16 @@ class App {
     if (desktop && this.opened && (!active || active === this.composer.input || active === this.ctx.launcher)) this.focusView();
   }
 
-  /** Focus on a desktop open: the input if shown, else the view's search box or first control, else the close button. */
+  /**
+   * Focus on a desktop open: the input if shown, else the paused screen's text (read first, before its links), the view's
+   * search box or first control, else the close button.
+   */
   private focusView() {
     const el = this.composer.footer.hidden
-      ? (this.body.querySelector<HTMLElement>(".ea-search-input") ?? this.body.querySelector<HTMLElement>("button:not([hidden]),a[href],input,textarea") ?? this.closeBtn)
+      ? (this.body.querySelector<HTMLElement>("#ea-paused-text") ??
+        this.body.querySelector<HTMLElement>(".ea-search-input") ??
+        this.body.querySelector<HTMLElement>("button:not([hidden]),a[href],input,textarea") ??
+        this.closeBtn)
       : this.composer.input;
     el.focus({ preventScroll: true });
   }

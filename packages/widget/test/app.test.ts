@@ -2058,6 +2058,35 @@ describe("a paused widget (1.0.44)", () => {
     expect(w.$(".ea-footer")!.hidden).toBe(true);
   });
 
+  it("a desktop open focuses the paused text, before the notice's links, also when the settings are already read", async () => {
+    const w = mount(undefined, {}, pausedConfig({ paused: "notice" }));
+    w.handle.open();
+    await until(() => w.$(".ea-paused .ea-link-card"));
+    await tick();
+    expect(w.root.activeElement).toBe(w.$("#ea-paused-text"));
+    // Opened again: the settings are there at once, so the screen is drawn before the focus moves.
+    w.handle.close();
+    w.handle.open();
+    await tick(50);
+    expect(w.root.activeElement).toBe(w.$("#ea-paused-text"));
+    // Said at the opening by the panel itself: nothing announced on top.
+    expect(w.$(".ea-sr[aria-live=polite]")!.textContent).toBe("");
+  });
+
+  it("refused while the visitor types: the focus moves from the input to the paused text, which is announced", async () => {
+    const w = mount(undefined, {}, (path, method) => pausedConfig({ paused: null })(path, method) ?? refusedAsk(path, method));
+    w.handle.open();
+    await until(() => w.$(".ea-suggestion"));
+    const input = w.$<HTMLTextAreaElement>(".ea-input")!;
+    input.focus();
+    input.value = "Orari?";
+    input.dispatchEvent(new Event("input"));
+    w.$<HTMLButtonElement>(".ea-send")!.click();
+    await until(() => w.$("#ea-paused-text"));
+    expect(w.root.activeElement).toBe(w.$("#ea-paused-text"));
+    await until(() => w.$(".ea-sr[aria-live=polite]")!.textContent === IT.paused);
+  });
+
   it("a question the server refuses shows the paused screen and keeps the question; resumed, the next open shows the chat", async () => {
     const state = { paused: null as string | null, refuse: true };
     const w = mount(undefined, {}, (path, method) => pausedConfig(state)(path, method) ?? (state.refuse ? refusedAsk(path, method) : undefined));

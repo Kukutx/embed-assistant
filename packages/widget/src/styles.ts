@@ -232,7 +232,7 @@ button.ea-source{font:inherit;font-size:var(--ea-font-size-sm);width:100%;text-a
 /* sign-in screen (widgets for signed-in users only) */
 .ea-signin{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;min-height:100%;padding:24px 12px;text-align:center}
 .ea-signin-icon{display:grid;place-items:center;width:44px;height:44px;border-radius:50%;background:var(--ea-surface);color:var(--ea-accent-link)}
-.ea-signin-text{margin:0;max-width:30em;overflow-wrap:anywhere}
+.ea-signin-text{margin:0;max-width:30em;overflow-wrap:anywhere}.ea-signin-text:focus{outline:none}.ea-signin-text:focus-visible{outline:2px solid var(--ea-focus);outline-offset:4px;border-radius:4px}
 a.ea-signin-btn{padding:10px 22px;font-size:var(--ea-font-size);font-weight:600;text-decoration:none}
 .ea-paused-head{min-height:0;padding:12px 8px 4px}
 
