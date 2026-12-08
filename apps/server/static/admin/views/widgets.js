@@ -144,7 +144,7 @@ function pauseDialog(w) {
     const options = [
       ["hide", tx("Hide the chat"), tx("No chat button on your pages (pages loaded from now on, within a minute). A chat already open says it is paused at the next question.")],
       ["notice", tx("Show a notice instead"), tx("The button stays. The chat says it is paused and shows the widget's notice and links, so visitors know where else to get help.")],
-    ].map(([value, label, hint], i) =>
+    ].map(([value, label, hint]) =>
       h("label", { class: "choice" }, h("input", { type: "radio", name: "pause-mode", value, checked: value === current }), h("span", {}, h("strong", { text: label }), h("span", { class: "small muted", text: hint }))),
     );
     const id = `pause-msg-${w.id}`;
