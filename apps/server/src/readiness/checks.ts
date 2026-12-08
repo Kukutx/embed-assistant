@@ -10,6 +10,7 @@
  */
 import { createHash } from "node:crypto";
 import { marksOutput, PRIVACY_ACK_TEXTS, type ModelAvailability, type ReadinessConfirmation, type ReadinessItem, type ReadinessSeverity } from "@embed-assistant/protocol";
+import { FEED_KEEP_DAYS, FEED_SYNC_HOURS } from "../suggestions/feed.js";
 import { saysAi } from "./aiNotice.js";
 
 export interface ReadinessSource {
@@ -87,12 +88,70 @@ export interface ReadinessDataFlows {
 /** Webhook events that carry no visitors' data; every other event does (a new event counts until listed here). */
 export const VISITOR_DATA_FREE_EVENTS: readonly string[] = ["source.synced", "audit.recorded"];
 
+/** The visitor texts of one more language, as saved (readiness.ts assistantVersions, widgetVersions). */
+export interface ReadinessVersion {
+  /** The main texts it has none of its own for, by their name in a version (`greeting`, `links`), in the console's order. */
+  missing: string[];
+  /** It holds a text the chat shows, not only texts the server picks by the language visitors write in. */
+  onScreen: boolean;
+}
+
+/** The languages of a widget and its assistant, and their texts in other languages (1.0.43). */
+export interface ReadinessLanguages {
+  /** The widget's language; null = auto. */
+  widget: string | null;
+  /** DEFAULT_LANGUAGE: the language of the main texts of a widget on auto. */
+  installation: string;
+  /** The language of the assistant's main texts; null = not named (each widget takes them as its own). */
+  assistant: string | null;
+  /** The languages the chat has an interface for. */
+  interfaces: readonly string[];
+  /** The versions by language. */
+  assistantVersions: Readonly<Record<string, ReadinessVersion>>;
+  widgetVersions: Readonly<Record<string, ReadinessVersion>>;
+}
+
+/** One language's suggested questions as visitors of the widget get them (suggestions/lists.ts chosenLists). */
+export interface ReadinessSuggestionList {
+  /** The widget's main language first, then each other language it offers. */
+  language: string;
+  /** The questions typed for it in the console, with what the last check against the sources found (null: not checked yet). */
+  typed: { text: string; answered: boolean | null }[];
+  /** The questions shown while a language model answers, and while answers are only quotes. */
+  model: string[];
+  quotes: string[];
+  /** Its questions and items not checked yet: while answers are only quotes, none of them shows until checked. */
+  unchecked: number;
+}
+
+/** The assistant's feed of suggested questions (a `suggestions` source), as its reads went. */
+export interface ReadinessFeed {
+  id: string;
+  name: string;
+  /** The last good read; null: never read. */
+  lastReadAt: Date | null;
+  /** Hours its reads have failed, since the first failed read after the last good one; null while they do not fail (also while it is read). */
+  failingHours: number | null;
+  /** Hours until its items stop showing (FEED_KEEP_DAYS after the last good read), whatever its status; 0 or less: gone; null: never read. */
+  itemsLeftHours: number | null;
+  /** Hours between its scheduled reads; null: read only by hand. */
+  syncHours: number | null;
+}
+
+/** Suggested questions (1.0.43): the lists of each language the widget offers, and the assistant's feed. */
+export interface ReadinessSuggestions {
+  lists: ReadinessSuggestionList[];
+  feed: ReadinessFeed | null;
+}
+
 /** What the checks read about one widget. */
 export interface ReadinessContext {
   widget: {
     id: string;
     allowedOrigins: string[];
     privacyUrl: string | null;
+    /** The notice's address in the other languages the widget offers, where their version has its own (lib/privacyAck.ts languagePrivacyUrls). */
+    privacyUrls: Readonly<Record<string, string>>;
     /** The acknowledgement of the privacy notice before the first question (theme.privacyAck; off when absent). */
     privacyAck: { enabled: boolean; texts: Record<string, string>; reaskDays: number | null };
     /** What the chat keeps and sends from the visitor's browser: conversation history and where, voice, attachments. */
@@ -103,7 +162,13 @@ export interface ReadinessContext {
   assistant: {
     id: string;
     modelAlias: string;
+    /**
+     * The notice the widget shows in its main language: the assistant's, or its version in the widget's language
+     * when its main texts are in another (i18n/versions.ts publicTexts); null = the widget's built-in one.
+     */
     disclaimer: string | null;
+    /** The notices the other languages the widget offers show instead, by language, where they differ from that one. */
+    disclaimers: Readonly<Record<string, string>>;
     sourceIds: string[];
     groundedOnly: boolean;
     handoff: { enabled: boolean; url: string | null };
@@ -147,6 +212,9 @@ export interface ReadinessContext {
   handoffWebhooks: number;
   /** READINESS_EVAL_PASS_PERCENT. */
   evalPassPercent: number;
+  /** Visitor texts in other languages. */
+  languages: ReadinessLanguages;
+  suggestions: ReadinessSuggestions;
 }
 
 export interface CheckResult {
@@ -208,6 +276,53 @@ const safeguardSettings = (ctx: ReadinessContext) => ({
   redactPii: ctx.assistant.redactPii,
 });
 
+/** The notices other languages show instead of the main one that do not name AI, by language. */
+const unmarkedNotices = (ctx: ReadinessContext) =>
+  Object.keys(ctx.assistant.disclaimers)
+    .sort()
+    .map((language) => ({ language, text: ctx.assistant.disclaimers[language]!.trim() }))
+    .filter((v) => v.text && !saysAi(v.text));
+
+/** One finding about texts in other languages; an item lists them in `params.lines`, the first gives its reason. */
+interface LanguageLine {
+  reason: "not_set" | "version_in_main" | "no_version_for_widget" | "missing" | "no_interface" | "auto";
+  language?: string;
+  /** missing: the main texts the version has none of. */
+  texts?: string[];
+  /** no_version_for_widget: the assistant's main texts' language, and the widget's. */
+  main?: string;
+  widget?: string;
+}
+
+type Versions = Readonly<Record<string, ReadinessVersion>>;
+
+/** The language a widget shows its main texts as: its own, on auto the installation's. */
+const shownAs = (l: ReadinessLanguages) => l.widget ?? l.installation;
+/** Some version holds a text the chat shows. */
+const onScreen = (versions: Versions) => Object.values(versions).some((v) => v.onScreen);
+/** The languages of the versions but the main texts', sorted. */
+const otherLanguages = (versions: Versions, main: string) => Object.keys(versions).filter((l) => l !== main).sort();
+
+/**
+ * A line for each version but the main texts' that visitors would miss: in a language the chat has no interface
+ * for it is kept but not shown (texts the server picks are used in any language), otherwise the main texts it has
+ * none of are read in the main language. A version with only texts the server picks is not offered as a language
+ * of the chat, so it lacks nothing on screen.
+ */
+function versionLines(versions: Versions, main: string, interfaces: readonly string[]): LanguageLine[] {
+  const lines: LanguageLine[] = [];
+  for (const language of otherLanguages(versions, main)) {
+    const v = versions[language]!;
+    if (!interfaces.includes(language)) {
+      if (v.onScreen) lines.push({ reason: "no_interface", language });
+    } else if (v.onScreen && v.missing.length) lines.push({ reason: "missing", language, texts: v.missing });
+  }
+  return lines;
+}
+
+/** Open with every line, or done with what is in place. */
+const byLines = (lines: LanguageLine[], done: Record<string, unknown>): CheckResult => (lines.length ? todo(lines[0]!.reason, { lines }) : ok(null, done));
+
 /**
  * What the data-protection officer's review covers (privacy_review): the settings that change how visitors'
  * personal data is processed. A change to any of them opens the item again; anything else (texts, tone, sources,
@@ -231,16 +346,20 @@ export const PRIVACY_REVIEW_COVERS: Readonly<Record<string, (ctx: ReadinessConte
   /** Webhooks that send visitors' data, and which events. */
   webhooks: (ctx) => ctx.dataFlows.webhooks,
   /**
-   * The privacy notice linked in the chat, and the acknowledgement asked before the first question: on or off and,
-   * when on, its texts per language (the built-in ones too, which a language without its own text shows) and after
-   * how many days it is asked again. Texts kept while it is off are not shown, so they do not count.
+   * The privacy notice linked in the chat, with its address in each language that has its own, and the acknowledgement
+   * asked before the first question: on or off and, when on, its texts per language (the built-in ones too, which a
+   * language without its own text shows) and after how many days it is asked again. Texts kept while it is off are not
+   * shown, so they do not count.
    */
   privacyNotice: (ctx) => {
     const ack = ctx.widget.privacyAck;
     const sorted = (r: Readonly<Record<string, string>>) => Object.keys(r).sort().map((k) => [k, r[k]]);
+    const urls = sorted(ctx.widget.privacyUrls);
     return {
       url: ctx.widget.privacyUrl,
       ack: ack.enabled ? { texts: sorted(ack.texts), builtIn: sorted(PRIVACY_ACK_TEXTS), reaskDays: ack.reaskDays } : null,
+      // The addresses per language count only when there are some, so a widget without them keeps its confirmation.
+      ...(urls.length ? { urls } : {}),
     };
   },
   /** Conversation history in the visitor's browser, and where it is kept. */
@@ -265,6 +384,19 @@ export const PRIVACY_REVIEW_COVERS: Readonly<Record<string, (ctx: ReadinessConte
  * tokens needs a machine-readable mark. A legal threshold, not a setting.
  */
 export const MARKING_FROM_TOKENS = 200;
+
+/**
+ * Hours a feed of suggested questions may fail before the readiness check says so: a day and an hour, so that a
+ * daily feed is named only once the read after the failed one has failed too.
+ */
+export const FEED_FAILING_HOURS = FEED_SYNC_HOURS + 1;
+/** The same for a feed read less often than daily: its interval and an hour (by hand: FEED_FAILING_HOURS). */
+export const feedFailingHours = (f: Pick<ReadinessFeed, "syncHours">): number => Math.max(FEED_FAILING_HOURS, (f.syncHours ?? 0) + 1);
+/** Hours before a feed's items stop showing that the readiness check says so: a day. */
+export const FEED_EXPIRY_WARNING_HOURS = 24;
+
+/** Suggested questions are checked against knowledge sources: an assistant with none (grounded or not) has nothing to check them on. */
+const withSources = (ctx: ReadinessContext): boolean => ctx.sources.length > 0;
 
 /** The checks, in the order they are shown. Add new ones here. */
 export const CHECKS: CheckDef[] = [
@@ -302,14 +434,19 @@ export const CHECKS: CheckDef[] = [
     confirmable: true,
     page: "assistants",
     fixId: assistantId,
-    // The text a person read.
-    covers: (ctx) => ({ text: ctx.assistant.disclaimer?.trim() ?? null }),
+    // The texts a person read: the main notice and, only when there are some, those of other languages without the words.
+    covers: (ctx) => {
+      const versions = unmarkedNotices(ctx);
+      return { text: ctx.assistant.disclaimer?.trim() ?? null, ...(versions.length ? { versions } : {}) };
+    },
     evaluate: (ctx) => {
       const text = ctx.assistant.disclaimer?.trim();
+      const versions = unmarkedNotices(ctx);
+      if (text && !saysAi(text)) return todo("custom_text", { text, ...(versions.length ? { versions } : {}) });
+      // Visitors who choose another language read its notice instead.
+      if (versions.length) return todo("version_text", { versions });
       // Empty: the widget shows its own notice, which says so in the visitor's language.
-      if (!text) return ok("builtin");
-      if (saysAi(text)) return ok("says_ai");
-      return todo("custom_text", { text });
+      return ok(text ? "says_ai" : "builtin");
     },
   },
   {
@@ -416,6 +553,106 @@ export const CHECKS: CheckDef[] = [
       const other = runs.find((r) => r.run!.firstModel!.key !== (now?.key ?? null));
       if (other) return todo("model_changed", { suite: other.suite.name, model: now?.name ?? null, from: other.run!.firstModel!.name }, { fixId: other.suite.id });
       return ok(null, { suites: suites.length });
+    },
+  },
+  // Visitor texts in other languages (1.0.43): what visitors of this widget would read in another language than the
+  // chat's, or not at all. The assistant and widget forms show the same above Save while they are edited.
+  {
+    id: "assistant_languages",
+    severity: "advice",
+    page: "assistants",
+    fixId: assistantId,
+    // An assistant with versions, or with main texts in another language than this widget's.
+    applies: (ctx) => Object.keys(ctx.languages.assistantVersions).length > 0 || (ctx.languages.assistant !== null && ctx.languages.assistant !== shownAs(ctx.languages)),
+    evaluate: (ctx) => {
+      const l = ctx.languages;
+      const W = shownAs(l);
+      const A = l.assistant ?? W;
+      const versions = l.assistantVersions;
+      const lines: LanguageLine[] = [];
+      // Each widget then takes the main texts as written in its own language.
+      if (!l.assistant && onScreen(versions)) lines.push({ reason: "not_set" });
+      if (l.assistant && Object.hasOwn(versions, A)) lines.push({ reason: "version_in_main", language: A });
+      // The widget then shows the main texts under its own interface.
+      if (l.assistant && A !== W && !(Object.hasOwn(versions, W) && versions[W]!.onScreen)) lines.push({ reason: "no_version_for_widget", main: A, widget: W });
+      lines.push(...versionLines(versions, A, l.interfaces));
+      return byLines(lines, { main: A, languages: otherLanguages(versions, A) });
+    },
+  },
+  {
+    id: "widget_languages",
+    severity: "advice",
+    page: "widgets",
+    fixId: widgetId,
+    // A widget with versions, or of an assistant with versions the chat shows.
+    applies: (ctx) => Object.keys(ctx.languages.widgetVersions).length > 0 || onScreen(ctx.languages.assistantVersions),
+    evaluate: (ctx) => {
+      const l = ctx.languages;
+      const W = shownAs(l);
+      const versions = l.widgetVersions;
+      const lines: LanguageLine[] = [];
+      // On auto the main texts' language is unknown: the installation's stands in for it.
+      if (!l.widget) lines.push({ reason: "auto" });
+      if (l.widget && Object.hasOwn(versions, W)) lines.push({ reason: "version_in_main", language: W });
+      lines.push(...versionLines(versions, W, l.interfaces));
+      return byLines(lines, { language: W, languages: otherLanguages(versions, W) });
+    },
+  },
+  // Suggested questions (1.0.43): what the last check against the sources found for the lists visitors of this
+  // widget get, in each language it offers, and whether the assistant's feed is read.
+  {
+    id: "suggestions_answered",
+    severity: "advice",
+    page: "assistants",
+    fixId: assistantId,
+    applies: (ctx) => withSources(ctx) && ctx.suggestions.lists.some((l) => l.typed.length > 0),
+    evaluate: (ctx) => {
+      const lists = ctx.suggestions.lists;
+      // Shown while a model answers, hidden while answers are only quotes.
+      const lines = lists.flatMap((l) => {
+        const texts = l.typed.filter((t) => t.answered === false).map((t) => t.text);
+        return texts.length ? [{ language: l.language, texts }] : [];
+      });
+      if (lines.length) return todo("no_answer", { lines });
+      // Not known yet: the check runs in the background after each change.
+      const unchecked = lists.reduce((n, l) => n + l.typed.filter((t) => t.answered === null).length, 0);
+      if (unchecked) return todo("not_checked", { count: unchecked });
+      return ok(null, { count: lists.reduce((n, l) => n + l.typed.length, 0) });
+    },
+  },
+  {
+    id: "suggestions_feed",
+    severity: "advice",
+    page: "knowledge",
+    fixId: (ctx) => ctx.suggestions.feed?.id ?? null,
+    applies: (ctx) => ctx.suggestions.feed !== null,
+    evaluate: (ctx) => {
+      const f = ctx.suggestions.feed!;
+      const params = { source: f.name, lastReadAt: f.lastReadAt?.toISOString() ?? null };
+      // Its items show FEED_KEEP_DAYS after the last good read, whatever its status (a feed synced by hand, say).
+      const until = f.lastReadAt ? { until: new Date(f.lastReadAt.getTime() + FEED_KEEP_DAYS * 86_400_000).toISOString(), keepDays: FEED_KEEP_DAYS } : null;
+      if (until && f.itemsLeftHours !== null && f.itemsLeftHours <= 0) return todo("expired", { ...params, ...until });
+      // A shorter outage loses nothing: the last items stay.
+      if (f.failingHours !== null && f.failingHours >= feedFailingHours(f)) return todo("failing", { ...params, keepDays: FEED_KEEP_DAYS });
+      if (until && f.itemsLeftHours !== null && f.itemsLeftHours <= FEED_EXPIRY_WARNING_HOURS) return todo("expiring", { ...params, ...until });
+      return ok(null, params);
+    },
+  },
+  {
+    id: "suggestions_quotes",
+    severity: "advice",
+    page: "assistants",
+    fixId: assistantId,
+    // A language with suggested questions while a model answers.
+    applies: (ctx) => withSources(ctx) && ctx.suggestions.lists.some((l) => l.model.length > 0),
+    evaluate: (ctx) => {
+      const shown = ctx.suggestions.lists.filter((l) => l.model.length > 0);
+      const empty = shown.filter((l) => !l.quotes.length);
+      // None ready although all were checked; else not known yet (the check runs in the background after each change).
+      const none = empty.filter((l) => l.unchecked === 0).map((l) => l.language);
+      if (none.length) return todo("none_left", { languages: none });
+      if (empty.length) return todo("not_checked", { languages: empty.map((l) => l.language) });
+      return ok(null, { languages: shown.map((l) => l.language) });
     },
   },
   // D13 item 7: the data-protection officer has reviewed what this site does with visitors' data. A person decides,

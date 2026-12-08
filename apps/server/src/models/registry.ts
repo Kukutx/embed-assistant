@@ -896,6 +896,22 @@ export class ModelRegistry {
     return !!d && d.provider !== "builtin";
   }
 
+  /**
+   * True when a language model answers the alias now: one of the models that serve it has what it needs, may be
+   * called, and is not down (failing until one of its calls succeeds). False when only quotes answer: none set up,
+   * every one failing or refused, `private` without a model of its own, or an extractive-only view. Unlike
+   * hasLanguageModel(), a model that keeps failing counts as not answering. Only models before the quoting mode in
+   * the alias's list count: stream() never gets past it.
+   */
+  answersNow(alias: string): boolean {
+    if (this.builtinOnly) return false;
+    const serving = this.serve(alias, true);
+    const quotes = serving.findIndex((d) => d.provider === "builtin");
+    return (quotes < 0 ? serving : serving.slice(0, quotes)).some(
+      (d) => d.provider !== "builtin" && d.available() && !this.cannotCall(d) && !this.down(d.id) && atMost(privacyClass(d), this.callLimit),
+    );
+  }
+
   /** True when the deployment that would serve the alias first can see images. */
   supportsVision(alias: string): boolean {
     return this.firstAvailable(alias)?.vision === true;

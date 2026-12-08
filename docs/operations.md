@@ -1,6 +1,6 @@
 # Operations
 
-How to run embed-assistant in production: deployment, scaling, backups,
+How to run m-ai-a in production: deployment, scaling, backups,
 upgrades, key rotation and tenant management. The server is one stateless
 Node.js process; all state is in Postgres.
 
@@ -25,9 +25,9 @@ models config as a ConfigMap and a separate worker Deployment if you want one.
 ```bash
 kubectl create secret generic embed-assistant-env \
   --from-literal=SECRET_KEY="$(openssl rand -base64 48)" \
-  --from-literal=DATABASE_URL='postgres://ea:...@postgres:5432/embed_assistant?sslmode=require' \
+  --from-literal=DATABASE_URL='postgres://ga:...@postgres:5432/embed_assistant?sslmode=require' \
   --from-literal=ANTHROPIC_API_KEY='...'
-helm install ea deploy/helm/embed-assistant \
+helm install ga deploy/helm/embed-assistant \
   --set existingSecret=embed-assistant-env \
   --set publicBaseUrl=https://assistant.example.com \
   --set ingress.enabled=true --set ingress.hosts[0].host=assistant.example.com \
@@ -305,7 +305,7 @@ Postgres backups, or `pgBackRest` / `WAL-G` for self-managed servers), plus a
 daily logical dump kept elsewhere:
 
 ```bash
-pg_dump --format=custom --no-owner "$DATABASE_URL" > ea-$(date +%F).dump
+pg_dump --format=custom --no-owner "$DATABASE_URL" > ga-$(date +%F).dump
 ```
 
 **Restore** into an empty database with the same major Postgres version and
@@ -314,7 +314,7 @@ the `vector` extension available, then start the server with the same
 
 ```bash
 createdb embed_assistant
-pg_restore --no-owner --dbname "$DATABASE_URL" ea-2026-11-20.dump
+pg_restore --no-owner --dbname "$DATABASE_URL" ga-2026-11-20.dump
 ```
 
 Pending migrations are applied when the server starts. Practise a restore
@@ -377,6 +377,120 @@ maintenance window.
 
 Rolling back the image is safe after an additive migration; the database is
 not rolled back.
+
+### The database image
+
+The Docker Compose files run the database on `POSTGRES_IMAGE`, by default
+`pgvector/pgvector:0.8.7-pg16-bookworm`: the image every compose install ran until
+1.0.43, and the one CI tests. A moving tag can change more than pgvector: on
+2026-12-08 `pg16` moved to pgvector 1.0 on Debian trixie, whose C library has another
+collation version (2.41 instead of bookworm's 2.36) and may sort some text differently,
+so indexes on text columns built under one may be out of order under the other. `upgrade.sh` pulls only
+the server's image and never changes the database's. Set `POSTGRES_IMAGE` in `.env`,
+not in `docker-compose.yml`: `install.sh` replaces that file on every run.
+
+The commands below run in the install directory (`/opt/embed-assistant`) with `sudo`,
+since `.env` is readable by root only, and act on the bundled database service and its
+database `embed_assistant`, as `backup.sh` does. A block in parentheses stops at the
+first command that fails (`set -e`). If `DATABASE_URL` in `.env` names another Postgres
+server, its OS and pgvector are managed there and none of this applies. If the Deploy
+workflow upgrades this server (`DEPLOY_HOST` set, [deploy/ssh-deploy](../deploy/ssh-deploy/README.md)),
+clear that variable before a block that stops the server, wait until a Deploy run
+already in progress has finished (Actions → Deploy), and set the variable again once the
+block has succeeded: an upgrade meanwhile would start the server early.
+
+- **Installed before 1.0.43:** your `docker-compose.yml` still names the moving tag
+  `pgvector/pgvector:pg16`, and a plain `docker compose pull` moves the database to
+  whatever that tag is now. Point the file at the pinned image and fetch it; this
+  restarts nothing:
+
+  ```sh
+  sudo sed -i 's#^    image: pgvector/pgvector:pg16$#    image: ${POSTGRES_IMAGE:-pgvector/pgvector:0.8.7-pg16-bookworm}#' docker-compose.yml
+  if sudo docker compose config --images | grep -qx 'pgvector/pgvector:pg16'; then
+    echo "docker-compose.yml still names pgvector/pgvector:pg16: change the db image line by hand"
+  else
+    sudo docker compose pull db
+  fi
+  ```
+
+  Then see which collation version each database was created with and which one the
+  running image provides:
+
+  ```sh
+  sudo docker compose exec -T db psql -U postgres -c "SELECT datname, datcollversion AS created_with, pg_database_collation_actual_version(oid) AS image_provides FROM pg_database WHERE datallowconn AND datcollversion IS NOT NULL"
+  ```
+
+  If every row shows 2.36 in both columns, that is all: the database container moves to
+  the pinned image, with the same OS, at the next `upgrade.sh`. Upgrade with `upgrade.sh`,
+  never with a plain `docker compose pull`. (`install.sh` of 1.0.43 or later writes the
+  same file, but it also pulls and starts the newest server, without `upgrade.sh`'s
+  rollback.) Any other value (trixie's is 2.41) means the database runs on, or was
+  created or moved under, another C library, even if Postgres logs no warning: do the
+  next point before any upgrade.
+
+  An install from before 1.0.32 has no `upgrade.sh`. Fetch it first; this starts nothing:
+
+  ```sh
+  sudo curl -fsSL -o upgrade.sh https://raw.githubusercontent.com/Kukutx/m-ai-a/main/deploy/single-server/upgrade.sh
+  sudo chmod +x upgrade.sh
+  ```
+- **Another collation version** (the query above shows a value other than 2.36, or
+  Postgres logs `database "embed_assistant" has a collation version mismatch`): go back
+  to the default OS, which CI tests, with the server stopped until every index is
+  rebuilt. The indexes are rebuilt once, whichever way the OS changed; `REINDEX`
+  rebuilds every index, which takes a while on a large database.
+
+  First, in `.env`, remove `POSTGRES_IMAGE`, or set the image you keep. A database
+  created on the new image already has pgvector 1.0: if
+
+  ```sh
+  sudo docker compose exec -T db psql -tA -U postgres -d embed_assistant -c "SELECT extversion FROM pg_extension WHERE extname = 'vector'"
+  ```
+
+  prints `1.0.0`, set `POSTGRES_IMAGE=pgvector/pgvector:1.0.0-pg16-bookworm` instead,
+  the default's OS without taking pgvector back to 0.8.7. Then:
+
+  ```sh
+  (
+    set -e
+    sudo ./backup.sh                       # see Backups and restore
+    sudo docker compose stop server
+    sudo docker compose up -d --wait db    # recreates the database container on that image and waits until it answers
+    dbs=$(sudo docker compose exec -T db psql -tA -U postgres -c "SELECT datname FROM pg_database WHERE datallowconn")
+    printf '%s\n' "$dbs" | while IFS= read -r db; do
+      sudo docker compose exec -T db psql -v ON_ERROR_STOP=1 -U postgres -d "$db" \
+        -c "REINDEX DATABASE \"$db\"" -c "ALTER DATABASE \"$db\" REFRESH COLLATION VERSION" </dev/null
+    done
+    sudo docker compose start server
+  )
+  ```
+
+  If a command fails, the block stops there: the server stays stopped and a database not
+  yet done keeps its old collation version. Fix what the error names and run the block
+  again. If it stopped at `up` and the database is not running, start it first with
+  `sudo docker compose up -d --wait db` (the server stays stopped), since `backup.sh`
+  needs it.
+
+  To stay on trixie instead, set `POSTGRES_IMAGE=pgvector/pgvector:1.0.0-pg16-trixie`
+  in `.env` and run the same block; that image carries pgvector 1.0, so then run the
+  block of the next point too.
+- **pgvector 1.0**, when you choose to: from the default image,
+  `POSTGRES_IMAGE=pgvector/pgvector:1.0.0-pg16-bookworm` keeps Postgres and the OS.
+  CI tests pgvector 1.0. It needs Postgres 15 or later, as this server does.
+
+  ```sh
+  (
+    set -e
+    sudo ./backup.sh
+    sudo docker compose stop server
+    sudo docker compose up -d --wait db
+    sudo docker compose exec -T db psql -v ON_ERROR_STOP=1 -U postgres -d embed_assistant -c "ALTER EXTENSION vector UPDATE"
+    sudo docker compose start server
+  )
+  ```
+
+  If you stayed on trixie, this image changes the OS back to bookworm: run the previous
+  point's block with it first, then this one.
 
 ## Rotating `SECRET_KEY`
 
@@ -505,7 +619,7 @@ services and education).
 | `allowed_websites` | blocking | no site listed (`none`), or `*` (`any_site`) | Widgets → Allowed websites |
 | `model` | blocking, can be confirmed | no language model answers the assistant's alias, so it answers with quotes only (`quotes_only`); confirm it when quotes only is intended | AI models |
 | `privacy_notice` | blocking | the widget links no privacy notice (`missing`) | Widgets → Privacy notice |
-| `ai_disclosure` | blocking, can be confirmed | the assistant's own notice does not name AI (`custom_text`): it is searched for the terms of the widget's languages (such as "artificial intelligence", "intelligenza artificiale", "chatbot", "人工智能"; `AI_TERMS` in `apps/server/src/readiness/aiNotice.ts`) and the short forms AI, IA, KI written in capitals as a word of their own. A notice that says it in other words is confirmed by a person. Empty uses the widget's built-in notice, which says it | Assistants → Disclaimer |
+| `ai_disclosure` | blocking, can be confirmed | the assistant's own notice does not name AI (`custom_text`): it is searched for the terms of the widget's languages (such as "artificial intelligence", "intelligenza artificiale", "chatbot", "人工智能"; `AI_TERMS` in `apps/server/src/readiness/aiNotice.ts`) and the short forms AI, IA, KI written in capitals as a word of their own. A notice that says it in other words is confirmed by a person. Empty uses the widget's built-in notice, which says it. The notice judged is the one the widget shows: for a widget in another language than the assistant's `mainLanguage`, the assistant's version in the widget's language. Each other language the widget offers with a notice of its own is judged too: one without the words opens the item (`version_text`, or with `custom_text`; `params.versions`: `language`, `text`). A confirmation covers those notices only when there are some | Assistants → Disclaimer, Texts for visitors |
 | `sources` | blocking | an assistant that answers only from knowledge has none (`none`), a source failed (`failed`) or never synced (`not_synced`) | Knowledge |
 | `retention` | blocking | conversations are kept forever (`forever`) | Settings (owners) or `DEFAULT_RETENTION_DAYS` |
 | `safeguards` | blocking, can be confirmed | a safeguard the assistant's template turns on is off (`off`: moderation, prompt-injection checks, masking of personal data); confirm a deliberate difference, with a note on why | Assistants |
@@ -513,6 +627,11 @@ services and education).
 | `model_expiry` | advice; blocking once a date has passed | a model connection that may answer the assistant is near its *Available until* date (`expiring`) or past it (`expired`) | AI models |
 | `output_marking` | advice | a model that may write the assistant's answers (failovers included) marks nothing (`none`), or nobody stated how (`not_stated`); `params.models` lists them, `connected: false` for the server's own. Only while a language model answers and answers may be longer than 200 tokens (the threshold of the AI Act's Code of Practice; they may be up to 4096) | AI models → How answers are marked; the server's own: `outputMarking` in `models.json` or `*_OUTPUT_MARKING` |
 | `quality_tests` | advice | no quality test with questions (`no_suite`), never run (`never_run`), running (`running`), last run not finished (`run_failed`), fewer than `READINESS_EVAL_PASS_PERCENT` of the questions passed (`below`), the assistant had another model alias at the last run (`alias_changed`), the last run did not record which model answered (`model_not_recorded`: runs before 1.0.43), or the model that answers first now is not the one that answered most questions of the last run (`model_changed`: another connection or order, the first one turned off or removed, or calling another provider, address or model; failovers after it do not count) | Quality tests |
+| `assistant_languages` | advice | the assistant's visitor texts in other languages ([texts in other languages](api.md#texts-in-other-languages)): it has versions the chat shows but no language for its main texts (`not_set`), a version in that language, which is not used (`version_in_main`), its main texts are in another language than this widget's and it has no version in the widget's (`no_version_for_widget`: they show under the widget's interface), a version the chat shows lacks texts the main ones have (`missing`, one line per language with `texts`; a version with only texts the server picks by the language visitors write in, such as the handoff message, is not offered as a language of the chat, so it lacks none), or a version the chat shows is in a language the widget has no interface for (`no_interface`: kept, not shown). `params.lines` lists each finding, the first gives `reason`. Only for an assistant with versions, or with main texts in another language than the widget's | Assistants → Texts for visitors |
+| `widget_languages` | advice | the widget's language is "auto" while it or its assistant has versions the chat shows (`auto`: the language of the main texts is unknown), and as above for the widget's own versions (`version_in_main`, `missing`, `no_interface`) | Widgets → Default UI language, Texts for visitors |
+| `suggestions_answered` | advice | a typed suggested question of a language the widget offers has no answer in the sources (`no_answer`: the [check](knowledge.md#suggested-questions-and-the-sources) finds no passage to quote; it still shows while a model answers and is hidden while answers are only quotes; `params.lines`, one per language with `texts`), or some have not been checked yet (`not_checked`, `params.count`: the check runs in the background after each change). Only for a widget whose languages have typed suggested questions, of an assistant with knowledge sources | Assistants → Suggested questions, or Knowledge |
+| `suggestions_feed` | advice | the assistant's [feed of suggested questions](knowledge.md#a-feed-of-suggested-questions) has failed for more than a day, or for one read less often for longer than its interval (by an hour: the next read has failed too; 25 hours for a daily feed or one synced by hand), counted from its first failed read since the last good one (`failing`; `params.lastReadAt`, and `keepDays`: its last items show for 7 days after that read; a read in progress is not a failure). A shorter outage is not shown: it loses nothing. Whatever its status, also for a feed synced only by hand: its items stop showing within a day (`expiring`) or have stopped (`expired`); `params.until`. Only for an assistant with a feed | Knowledge → the feed |
+| `suggestions_quotes` | advice | a language the widget offers has suggested questions while a model answers, but none while answers are only quotes: none of them is ready for quotes (`none_left`), or some have not been checked yet (`not_checked`); `params.languages`. Only for a widget with suggested questions, of an assistant with knowledge sources | Assistants → Suggested questions, or Knowledge |
 | `privacy_review` | blocking, manual | until a person confirms that the data-protection officer has reviewed the privacy notice and the processing of this chat; open again when a setting that changes how visitors' personal data is processed changes (listed below) | Confirm in the readiness list |
 | `minors_safeguards` (tag `minors`) | advice, manual | until a person confirms that the safeguards are on and that the AI model's terms allow these users; open again when the safeguards or the models that may write the answers (as configured) change | Confirm in the readiness list |
 
@@ -560,9 +679,10 @@ data is processed (`PRIVACY_REVIEW_COVERS` in `checks.ts`). A change to any of t
 - handoff: on or off, its contact page, and whether anyone answers in the Inbox;
 - webhooks that send visitors' data (every event except `source.synced` and `audit.recorded`), with their
   addresses and events;
-- the privacy notice's address, and the acknowledgement asked before the first question (`theme.privacyAck`):
-  on or off and, while on, its texts per language (the built-in ones too) and the days after which it is asked
-  again;
+- the privacy notice's address, its own address in each language the widget offers that has one
+  (`texts.<lang>.privacyUrl`; only when there are some, so a widget without them keeps its review), and the acknowledgement asked before the first
+  question (`theme.privacyAck`): on or off and, while on, its texts per language (the built-in ones too) and the
+  days after which it is asked again;
 - conversation history in the visitor's browser, and where it is kept;
 - feedback comments on or off (`features.feedback`): visitors' free text kept with the message;
 - the weekly insights digest;

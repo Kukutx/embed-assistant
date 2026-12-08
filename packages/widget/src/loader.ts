@@ -7,9 +7,10 @@
  * It distrusts the page it runs on: see "Host pages" in docs/security.md.
  */
 import {
-  languages,
+  chooseLanguage,
   renderLauncher,
   resolveLook,
+  type LanguageConfig,
   type Look,
   DEFAULT_ACCENT,
   type AppHandle,
@@ -21,20 +22,11 @@ import {
   type UserTokenProvider,
   type WidgetOptions,
 } from "./shared.js";
+import { LAUNCHER_TEXTS } from "./i18n/launcher.js";
+import type { Locale } from "./i18n/index.js";
 import { SYSTEM_FONT, presetName } from "./presets.js";
 import { applyBaseTheme, intIn, resolveTheme, setStyle, setStyleNonce, type SavedTheme } from "./theme-base.js";
 
-/** Button name and hint close label, before the chat UI (and its texts) is loaded. */
-const TEXTS: Record<string, [string, string]> = {
-  en: ["Virtual assistant", "Dismiss"],
-  it: ["Assistente virtuale", "Chiudi"],
-  zh: ["虚拟助手", "关闭"],
-  es: ["Asistente virtual", "Cerrar"],
-  fr: ["Assistant virtuel", "Fermer"],
-  de: ["Virtueller Assistent", "Schließen"],
-  ja: ["バーチャルアシスタント", "閉じる"],
-  pt: ["Assistente virtual", "Fechar"],
-};
 const FONT = `var(--ea-font,${SYSTEM_FONT})`;
 
 (() => {
@@ -123,6 +115,14 @@ const FONT = `var(--ea-font,${SYSTEM_FONT})`;
     strings: plain(strings) ? (strings as Record<string, string>) : undefined,
   };
   const assetBase = script?.src ? script.src.replace(/[^/]*$/, "") : `${options.apiBase}/widget/`;
+  /** A value the chat UI keeps for this widget (client.ts), in the storage it uses. */
+  const stored = (name: string) => {
+    try {
+      return (options.storage === "session" ? sessionStorage : localStorage).getItem(`embed-assistant:${widgetId}:${name}`);
+    } catch {
+      return null; // storage blocked
+    }
+  };
 
   // ---------------------------------------------------------------- host + launcher
   const host = document.createElement("div");
@@ -180,11 +180,12 @@ box-shadow:0 0 0 2px var(--ea-focus-halo,#fff),0 0 0 7px var(--ea-focus-halo,#ff
   applyBaseTheme(root, themeFor());
 
   let launcher: HTMLButtonElement | null = null;
-  // Texts of the button and the hint in the first language asked for that they exist in (the chat's order: shared.ts).
-  let dismiss = TEXTS.en![1];
-  const setLanguage = (widgetDefault?: string | null) => {
-    const lang = languages(options.locale, widgetDefault).map((l) => l?.toLowerCase().split(/[-_]/)[0]).find((l) => l && own(TEXTS, l)) ?? "en";
-    const [name, close] = TEXTS[lang]!;
+  // Texts of the button and the hint in the visitor's language, chosen as the chat chooses it (shared.ts).
+  let lang = "en";
+  let dismiss = LAUNCHER_TEXTS.en[1];
+  const setLanguage = (cfg?: LanguageConfig) => {
+    lang = chooseLanguage(options.locale, cfg, stored("lang"), (l) => !!own(LAUNCHER_TEXTS, l));
+    const [name, close] = LAUNCHER_TEXTS[lang as Locale];
     host.lang = lang;
     dismiss = close;
     launcher?.setAttribute("data-ea-name", name);
@@ -235,22 +236,39 @@ box-shadow:0 0 0 2px var(--ea-focus-halo,#fff),0 0 0 7px var(--ea-focus-halo,#ff
   let failed: ((err: Error) => void)[] = [];
   let loading: Promise<void> | null = null;
 
+  /** A language's file next to the chat UI; 0 when it cannot be read within 3 seconds (the request is then stopped). */
+  function languageFile(l: string): Promise<unknown> {
+    const stop = new AbortController();
+    const timer = setTimeout(() => stop.abort(), 3e3);
+    return fetch(`${assetBase}i18n/${l}.json`, { signal: stop.signal })
+      .then((r) => r.json())
+      .catch(() => 0)
+      .finally(() => clearTimeout(timer));
+  }
+
   function loadApp(): Promise<void> {
-    loading ??= new Promise<void>((resolve, reject) => {
-      if (window.__embedAssistantMount) return resolve();
-      const s = document.createElement("script");
-      s.src = assetBase + __APP_FILE__;
-      s.async = true;
-      s.crossOrigin = "anonymous";
-      const nonce = script?.nonce || options.nonce;
-      if (nonce) s.nonce = nonce;
-      s.onload = () => resolve();
-      s.onerror = () => reject(new Error("failed to load chat UI"));
-      document.head.appendChild(s);
-    })
-      .then(() => {
+    const l = lang;
+    loading ??= Promise.all([
+      new Promise<void>((resolve, reject) => {
+        if (window.__embedAssistantMount) return resolve();
+        const s = document.createElement("script");
+        s.src = assetBase + __APP_FILE__;
+        s.async = true;
+        s.crossOrigin = "anonymous";
+        const nonce = script?.nonce || options.nonce;
+        if (nonce) s.nonce = nonce;
+        s.onload = () => resolve();
+        s.onerror = () => reject(new Error("failed to load chat UI"));
+        document.head.appendChild(s);
+      }),
+      // The texts of the language in use, beside the chat UI (which holds English), so it opens in that language.
+      // A request still running after 3 seconds is stopped by a timer (browsers without AbortSignal.timeout too), so
+      // it does not hold the chat up: English then, and the chat UI asks again.
+      l != "en" && languageFile(l),
+    ])
+      .then(([, t]) => {
         if (app || !window.__embedAssistantMount) return;
-        app = window.__embedAssistantMount({ options, root, host, launcher, emit, initial, tools });
+        app = window.__embedAssistantMount({ options, root, host, launcher, emit, initial, tools, strings: [l, t] });
         const queued = pending;
         pending = [];
         failed = [];
@@ -390,27 +408,26 @@ box-shadow:0 0 0 2px var(--ea-focus-halo,#fff),0 0 0 7px var(--ea-focus-halo,#ff
     fetch(`${options.apiBase}/v1/widgets/${encodeURIComponent(options.widgetId)}/config`, { credentials: "omit" })
       .then(async (res) => {
         if (!res.ok) throw new Error(`config ${res.status}`);
-        const cfg = (await res.json()) as {
-          theme: SavedTheme & Look & { position: string; teaser?: string | null; teaserDelay?: number };
-          defaultLocale?: string | null;
+        type Texts = { launcherLabel?: string | null; teaser?: string | null };
+        const cfg = (await res.json()) as LanguageConfig & {
+          theme: SavedTheme & Look & Texts & { position: string; teaserDelay?: number };
+          texts?: Record<string, Texts>;
           features?: { storage?: string };
         };
         // The chat UI reads the storage from the options when it starts (the page's choice wins).
         if (cfg.features?.storage === "session") options.storage ??= "session";
-        setLanguage(cfg.defaultLocale);
-        setLauncherStyle(options.position ?? cfg.theme.position);
-        applyBaseTheme(root, themeFor(cfg.theme));
-        if (launcher && !app?.isOpen()) renderLauncher(launcher, resolveLook(options, cfg.theme), false);
+        setLanguage(cfg);
+        // The button's label and the hint in that language: its version's, else the main ones (data-* still win).
+        const theme = { ...cfg.theme, ...(cfg.texts || {})[lang] };
+        setLauncherStyle(options.position ?? theme.position);
+        applyBaseTheme(root, themeFor(theme));
+        if (launcher && !app?.isOpen()) renderLauncher(launcher, resolveLook(options, theme), false);
         if (launcher) launcher.hidden = false;
         emit("ready");
         if (options.open || options.inline) api.open();
-        else scheduleTeaser(options.teaser ?? cfg.theme.teaser ?? "", options.teaserDelay ?? cfg.theme.teaserDelay ?? 8);
+        else scheduleTeaser(options.teaser ?? theme.teaser ?? "", options.teaserDelay ?? theme.teaserDelay ?? 8);
         // A request for a person still open (set by the chat UI): it loads now to follow the replies (unread badge).
-        try {
-          if ((options.storage === "session" ? sessionStorage : localStorage).getItem(`embed-assistant:${widgetId}:handoff`)) void loadApp();
-        } catch {
-          /* storage blocked */
-        }
+        if (stored("handoff")) void loadApp();
       })
       .catch((err: Error) => {
         console.warn("[embed-assistant] widget unavailable on this site:", err.message);

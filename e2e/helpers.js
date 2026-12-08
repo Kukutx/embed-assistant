@@ -158,3 +158,60 @@ export async function addOverlays(page, boxes) {
 
 /** Whether the widget is the topmost element at that point (its Shadow DOM shows as the host). */
 export const widgetOnTop = (page, { x, y }) => page.evaluate(([px, py]) => document.elementFromPoint(px, py)?.hasAttribute("data-embed-assistant") ?? false, [x, y]);
+
+/**
+ * A widget with texts in more than one language (1.0.43): Italian main texts and an English version, on an assistant
+ * and a widget of their own, so the other tests keep the seeded ones as they are. `remove()` deletes both.
+ */
+export async function bilingualWidget(request) {
+  const origin = `http://localhost:${process.env.E2E_PORT ?? 8788}`;
+  const headers = { authorization: `Bearer ${seed().adminKey}` };
+  // No model here, so answers are only quotes: a suggested question shows once the sources answer it (1.0.43).
+  const src = await request.post("/v1/admin/sources", { headers, data: { name: "Carta d'identità", type: "manual" } });
+  expect(src.status(), await src.text()).toBe(201);
+  const source = await src.json();
+  for (const [externalId, title, content] of [
+    ["cie-it", "Come si rinnova la carta d'identità", "Per rinnovare la carta d'identità si prenota un appuntamento all'anagrafe, con una fototessera e la carta scaduta."],
+    ["cie-en", "How do I renew my identity card", "To renew your identity card, book an appointment at the registry office and bring a photo and the expired card."],
+  ]) {
+    const put = await request.put(`/v1/admin/sources/${source.id}/documents`, { headers, data: { externalId, title, content } });
+    expect(put.ok(), await put.text()).toBe(true);
+  }
+  const made = await request.post("/v1/admin/assistants", {
+    headers,
+    data: {
+      name: "Assistente del Comune",
+      greeting: "Buongiorno, come posso aiutarti?",
+      suggestions: ["Come si rinnova la carta d'identità?"],
+      mainLanguage: "it",
+      sourceIds: [source.id],
+      texts: { en: { name: "Town assistant", greeting: "Good morning, how can I help?", suggestions: ["How do I renew my identity card?"] } },
+    },
+  });
+  expect(made.status(), await made.text()).toBe(201);
+  const assistant = await made.json();
+  // The background check of the suggested questions against the source.
+  const ready = async () => (await (await request.get(`/v1/admin/assistants/${assistant.id}/suggestions`, { headers })).json()).lists.flatMap((l) => l.items.map((i) => i.quotesReady));
+  await expect.poll(ready, { timeout: 20_000 }).toEqual([true, true]);
+  const created = await request.post("/v1/admin/widgets", {
+    headers,
+    data: {
+      name: "Languages test",
+      assistantId: assistant.id,
+      allowedOrigins: [origin],
+      defaultLocale: "it",
+      theme: { preset: "institutional", subtitle: "Servizi al cittadino" },
+      texts: { en: { subtitle: "Services for residents" } },
+    },
+  });
+  expect(created.status(), await created.text()).toBe(201);
+  const { widget } = await created.json();
+  return {
+    widget,
+    remove: async () => {
+      await request.delete(`/v1/admin/widgets/${widget.id}`, { headers });
+      await request.delete(`/v1/admin/assistants/${assistant.id}`, { headers });
+      await request.delete(`/v1/admin/sources/${source.id}`, { headers });
+    },
+  };
+}

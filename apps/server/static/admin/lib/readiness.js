@@ -3,7 +3,8 @@
 // The server decides the items; this file words them by check id and reason.
 import { allowed } from "./auth.js";
 import { LANG, plural, tx } from "./i18n.js";
-import { api, busySubmit, currentPage, errorNotice, field, fmtDate, h, modal, notice, safely, viewerZone } from "./ui.js";
+import { languageName } from "./languages.js";
+import { api, busySubmit, currentPage, errorNotice, field, fmtDate, fmtNumber, h, modal, notice, safely, viewerZone } from "./ui.js";
 
 /** A calendar day (YYYY-MM-DD) in the console's language. */
 export const fmtDay = (day) => (day ? new Date(`${day}T00:00:00Z`).toLocaleDateString(LANG, { timeZone: "UTC", day: "numeric", month: "long", year: "numeric" }) : "—");
@@ -21,6 +22,11 @@ const TITLES = () => ({
   model_expiry: tx("End dates of the AI models"),
   output_marking: tx("Answers marked as AI-generated"),
   quality_tests: tx("Quality tests passed"),
+  assistant_languages: tx("The assistant's texts in other languages"),
+  widget_languages: tx("The widget's texts in other languages"),
+  suggestions_answered: tx("Suggested questions the sources answer"),
+  suggestions_feed: tx("Feed of suggested questions"),
+  suggestions_quotes: tx("Suggested questions while answers are only quotes"),
   privacy_review: tx("Review by the data protection officer"),
   minors_safeguards: tx("Visitors who may be minors"),
 });
@@ -93,9 +99,42 @@ const modelLine = (m) =>
     ? tx("{0} was available until {1}.", m.name, fmtDay(m.availableUntil))
     : plural(m.daysLeft, tx("{0} is available until {1} (1 day left).", m.name, fmtDay(m.availableUntil)), tx("{0} is available until {1} ({2} days left).", m.name, fmtDay(m.availableUntil), m.daysLeft));
 
+/** The notices other languages show that do not name AI (ai_disclosure), one sentence each. */
+const noticeLines = (versions) => (versions ?? []).map((v) => tx("In {0} the chat shows: \"{1}\"", languageName(v.language), v.text));
+
+/** One finding about texts in other languages (assistant_languages, widget_languages), as the forms say it above Save. */
+function languageLine(line) {
+  const name = languageName(line.language ?? "");
+  switch (line.reason) {
+    case "not_set": return tx("Choose the language of the main texts: widgets need it to show the texts in their language.");
+    case "auto": return tx("Choose the Default UI language: with texts in other languages, “auto” cannot say which language the main texts are in.");
+    case "version_in_main": return tx("{0} is the language of the main texts, so its own texts are not used.", name);
+    case "no_version_for_widget": return tx("The assistant's texts are in {0} and it has none in {1}: this widget shows them in {0}.", languageName(line.main), languageName(line.widget));
+    case "missing": {
+      const n = line.texts?.length ?? 0;
+      return plural(n, tx("{0}: {1} text is only in the main language.", name, fmtNumber(n)), tx("{0}: {1} texts are only in the main language.", name, fmtNumber(n)));
+    }
+    case "no_interface": return tx("{0}: the chat has no interface in this language, so these texts are kept but not shown.", name);
+    default: return "";
+  }
+}
+
+/** The language of the main texts and, if any, the other languages with texts. */
+const languagesDone = (main, others) =>
+  others?.length ? tx("The main texts are in {0}; texts in other languages: {1}.", languageName(main), new Intl.ListFormat(LANG, { type: "conjunction" }).format(others.map(languageName))) : tx("The main texts are in {0}.", languageName(main));
+
+/** Languages by their names, in a list. */
+const languageList = (codes) => new Intl.ListFormat(LANG, { type: "conjunction" }).format((codes ?? []).map(languageName));
+
+/** Suggested questions the sources do not answer, one sentence per language (suggestions_answered). */
+const unansweredLines = (lines) =>
+  (lines ?? []).map((l) => tx("{0}: {1}.", languageName(l.language), new Intl.ListFormat(LANG, { type: "conjunction" }).format((l.texts ?? []).map((t) => tx("\"{0}\"", t)))));
+
 /** The item's text: what was found and, when open, what to do. */
 function describe(item) {
   const p = item.params ?? {};
+  // A line for each finding.
+  if ((item.id === "assistant_languages" || item.id === "widget_languages") && Array.isArray(p.lines)) return sentences(...p.lines.map(languageLine));
   const key = `${item.id}:${item.reason ?? (item.state === "ok" ? "ok" : "")}`;
   switch (key) {
     case "allowed_websites:none": return tx("No website is allowed, so the chat appears nowhere. Add the address of each site that shows it.");
@@ -107,7 +146,8 @@ function describe(item) {
     case "privacy_notice:ok": return tx("Linked at the bottom of the chat: {0}", p.url);
     case "ai_disclosure:builtin": return tx("The chat shows the built-in notice, in each visitor's language.");
     case "ai_disclosure:says_ai": return tx("The chat shows your notice, which says the answers come from AI.");
-    case "ai_disclosure:custom_text": return tx("Check that your own notice says the answers are generated by AI, then confirm. The chat shows: \"{0}\"", p.text);
+    case "ai_disclosure:custom_text": return sentences(tx("Check that your own notice says the answers are generated by AI, then confirm. The chat shows: \"{0}\"", p.text), ...noticeLines(p.versions));
+    case "ai_disclosure:version_text": return sentences(tx("Check that your notices in other languages say the answers are generated by AI, then confirm."), ...noticeLines(p.versions));
     case "sources:none": return tx("The assistant answers only from its knowledge, but has none. Add a knowledge source.");
     case "sources:failed": return tx("Last sync failed: {0}. Open the source to see why and sync it again.", names(p.sources));
     case "sources:not_synced": return tx("Not synced yet: {0}.", names(p.sources));
@@ -144,6 +184,32 @@ function describe(item) {
     case "quality_tests:model_not_recorded": return tx("The last run of \"{0}\" does not record which model answered it: run it again.", p.suite);
     case "quality_tests:alias_changed": return tx("The assistant now answers with the alias \"{1}\", not \"{2}\" as at the last run of \"{0}\": run it again.", p.suite, p.to, p.from);
     case "quality_tests:ok": return tx("The last runs passed.");
+    case "assistant_languages:ok": return languagesDone(p.main, p.languages);
+    case "widget_languages:ok": return languagesDone(p.language, p.languages);
+    case "suggestions_answered:no_answer":
+      return sentences(
+        tx("The sources do not answer these suggested questions: while an AI model answers they still show, while answers are only quotes they are hidden."),
+        ...unansweredLines(p.lines),
+        tx("Rewrite them, or add their answers to the knowledge, for example as verified answers."),
+      );
+    case "suggestions_answered:not_checked":
+      return plural(
+        p.count,
+        tx("1 suggested question has not been checked against the sources yet: the check runs in the background after each change. Open this list again in a minute."),
+        tx("{0} suggested questions have not been checked against the sources yet: the check runs in the background after each change. Open this list again in a minute.", p.count),
+      );
+    case "suggestions_answered:ok": return plural(p.count, tx("The sources answer the suggested question."), tx("The sources answer all {0} suggested questions.", p.count));
+    case "suggestions_feed:failing":
+      return p.lastReadAt
+        ? tx("The feed \"{0}\" has not been read since {1}. Its last items show for {2} days after that, then they go. Open it under Knowledge to see why, then sync it again.", p.source, fmtDate(p.lastReadAt), p.keepDays)
+        : tx("The feed \"{0}\" has never been read. Open it under Knowledge to see why, then sync it again.", p.source);
+    case "suggestions_feed:expiring": return tx("The items of the feed \"{0}\" stop showing on {1}: they show for {2} days after its last good read. Sync it under Knowledge, and have it read at least daily.", p.source, fmtDate(p.until), p.keepDays);
+    case "suggestions_feed:expired": return tx("The items of the feed \"{0}\" stopped showing on {1}: they show for {2} days after its last good read. Sync it under Knowledge, and have it read at least daily.", p.source, fmtDate(p.until), p.keepDays);
+    case "suggestions_feed:ok": return p.lastReadAt ? tx("The feed \"{0}\" was last read on {1}.", p.source, fmtDate(p.lastReadAt)) : tx("The feed \"{0}\" has not been read yet.", p.source);
+    case "suggestions_quotes:none_left":
+      return tx("While answers are only quotes, no suggested question is left in {0}: the sources do not answer them with quotes, also when searching by words alone. Add their answers to the knowledge, for example as verified answers.", languageList(p.languages));
+    case "suggestions_quotes:not_checked": return tx("While answers are only quotes, no suggested question shows yet in {0}: they have not been checked against the sources yet. The check runs in the background after each change: open this list again in a minute.", languageList(p.languages));
+    case "suggestions_quotes:ok": return tx("While answers are only quotes, each language keeps suggested questions the sources answer.");
     case "privacy_review:": return tx("A person confirms that the data protection officer has reviewed the privacy notice and how this chat processes visitors' data.");
     case "minors_safeguards:": return tx("The audience may include minors. A person confirms that the safeguards are on and that the AI model's terms allow these users.");
     default: return "";

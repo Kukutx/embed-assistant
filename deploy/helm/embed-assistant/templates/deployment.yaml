@@ -1,9 +1,9 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ include "ea.fullname" . }}
+  name: {{ include "ga.fullname" . }}
   labels:
-    {{- include "ea.labels" . | nindent 4 }}
+    {{- include "ga.labels" . | nindent 4 }}
     app.kubernetes.io/component: web
 spec:
   {{- if not .Values.autoscaling.enabled }}
@@ -15,7 +15,7 @@ spec:
     rollingUpdate: { maxSurge: 25%, maxUnavailable: 0 }
   selector:
     matchLabels:
-      {{- include "ea.selectorLabels" . | nindent 6 }}
+      {{- include "ga.selectorLabels" . | nindent 6 }}
       app.kubernetes.io/component: web
   template:
     metadata:
@@ -30,10 +30,10 @@ spec:
         {{- toYaml . | nindent 8 }}
         {{- end }}
       labels:
-        {{- include "ea.selectorLabels" . | nindent 8 }}
+        {{- include "ga.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: web
         {{- with .Values.podLabels }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
     spec:
-      {{- include "ea.podSpec" (dict "root" . "component" "web") | nindent 6 }}
+      {{- include "ga.podSpec" (dict "root" . "component" "web") | nindent 6 }}

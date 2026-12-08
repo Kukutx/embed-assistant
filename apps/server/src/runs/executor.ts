@@ -9,6 +9,7 @@ import { readSecret } from "../lib/storedSecrets.js";
 import { newId } from "../lib/ids.js";
 import { validateArguments } from "../lib/jsonSchema.js";
 import { metrics } from "../lib/metrics.js";
+import { quoteSettingsOf } from "../models/extractive.js";
 import type { ModelRegistry } from "../models/registry.js";
 import { ModelError, type ChatTurn, type SourcePassage, type ToolCall, type ToolResult } from "../models/types.js";
 import { emitWebhook } from "../webhooks/webhooks.js";
@@ -36,7 +37,7 @@ import {
 } from "./tools.js";
 import type { RunEventBus, SendRunEvent } from "./events.js";
 import { listMcpServers, mcpRunTools } from "../mcp/servers.js";
-import { answerLanguage, localizedDefault, messages, statedLanguage, visitorLanguage, type FailureCode } from "../i18n/messages.js";
+import { answerLanguage, localizedDefault, messages, ownVersion, statedLanguage, visitorLanguage, type FailureCode } from "../i18n/messages.js";
 import { helperTotals, newTimings, timedReranker, timeInto, withRunTimings, type RunTimings } from "./timings.js";
 import { maskSecrets } from "../lib/secrets.js";
 
@@ -473,7 +474,7 @@ export class RunExecutor {
         FROM messages
         WHERE conversation_id = ${job.conversationId} AND id <> ${job.userMessage.id} AND status = 'complete'
         ORDER BY created_at DESC, id DESC LIMIT 40`;
-      // For texts written per language (the handoff message): the language of the visitor's latest messages, as for the handoff button.
+      // For texts written per language (handoff message, refusals): the language of the visitor's latest messages, as for the handoff button.
       const latest = [job.userMessage.content, ...historyRows.filter((r) => r.role === "user").slice(0, 2).map((r) => r.content)];
       const spoken = { language, found: visitorLanguage(latest, job.context?.locale, job.locale).found };
       // What the models see of what people wrote (the visitor, the team): masked when the assistant masks personal data.
@@ -500,7 +501,7 @@ export class RunExecutor {
       const termHit = terms.find(job.userMessage.content) !== null;
       const guard = checkQuestion(
         { models: helpers, log: this.log },
-        { alias: aux, question: visitor.question, previous: [...history].reverse().find((t) => t.role === "user")?.content, guardrails: g, terms, signal, language },
+        { alias: aux, question: visitor.question, previous: [...history].reverse().find((t) => t.role === "user")?.content, guardrails: g, terms, signal, language, own: { assistant: a, visitor: spoken } },
       );
 
       // Playbooks the model may open, loaded while retrieval runs.
@@ -693,8 +694,7 @@ export class RunExecutor {
           messages: transcript,
           question: visitor.question,
           sources,
-          quotesFloor: styleOf(a).quotesMinRelevance ?? models.quotesMinRelevance,
-          quotesMinSimilarity: models.quotesMinSimilarity,
+          ...quoteSettingsOf(styleOf(a), models),
           quotesQuery: query,
           maxOutputTokens: ANSWER_MAX_OUTPUT_TOKENS,
           signal,
@@ -747,7 +747,7 @@ export class RunExecutor {
       else if (answerTerm) {
         // Text already streamed is replaced: message.completed carries the final content.
         pending = "";
-        text = localizedDefault(g.refusalMessage, language, "guardrailRefusal");
+        text = ownVersion(a, "refusalMessage", spoken) ?? localizedDefault(g.refusalMessage, language, "guardrailRefusal");
         sources.length = 0;
         await sql`UPDATE runs SET guardrail = 'answer_term', guardrail_detail = ${answerTerm} WHERE id = ${job.runId}`;
         metrics.guardrails.inc({ result: "blocked", rule: "answer_term" });
@@ -769,7 +769,10 @@ export class RunExecutor {
       // From here the conversation takes new questions (see the run_active check); this run only adds suggestions.
       answered = true;
       const answer = toMessage(finished);
-      await send("message.completed", { message: answer });
+      // How answers are written now, for the client: null when no model was asked (refused before), also while only
+      // quotes answer (e.g. the daily budget used up).
+      const answerMode = !deploymentId ? null : job.extractiveOnly || builtin ? "quotes" : "model";
+      await send("message.completed", { message: answer, answerMode });
 
       if (a.follow_ups && !refused && !handedOff && !guardrail) {
         const suggestions = await suggestFollowUps(helpers, { alias: aux, question: visitor.question, answer: text, sources, signal });
@@ -792,11 +795,11 @@ export class RunExecutor {
       if (!done) throw new RunTakenOver("finished");
       // The run is stored as completed: its final event must follow, so a failed append is tried once more.
       try {
-        await send("run.completed", { usage: total });
+        await send("run.completed", { usage: total, answerMode });
       } catch (err) {
         this.log.warn({ err, run: job.runId }, "run.completed append failed; retrying");
         try {
-          await bus.appendNext(job.runId, "run.completed", { usage: total });
+          await bus.appendNext(job.runId, "run.completed", { usage: total, answerMode });
         } catch (again) {
           // The run's streams still end it (they see the run ended without a final event).
           this.log.error({ err: again, run: job.runId }, "failed to record run.completed");

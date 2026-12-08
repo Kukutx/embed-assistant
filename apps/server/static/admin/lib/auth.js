@@ -1,6 +1,6 @@
 // Who is signed in, what they may open, and the sign-in page (password, single sign-on or admin key).
 import { cachedBrand, currentBrand, pageTitle } from "./brand.js";
-import { tx } from "./i18n.js";
+import { readSignInBrand, tx } from "./i18n.js";
 import { render, route } from "./nav.js";
 import { VIEWS } from "./pages.js";
 import { passwordForm } from "./signin.js";
@@ -122,8 +122,7 @@ function ssoForm(o, { primary }) {
 function signInBrand() {
   setBrand(cachedBrand("signin") ?? currentBrand(), "signin");
   pageTitle(tx("Sign in"));
-  fetch("/auth/brand", { cache: "no-cache" })
-    .then((r) => (r.ok ? r.json() : null))
+  readSignInBrand()
     .then((b) => {
       // Signed in meanwhile: the organization's own brand applies.
       if (b && !getKey()) setBrand(b, "signin");

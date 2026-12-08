@@ -104,7 +104,7 @@ test("the console switches it on, with a text per language", async ({ page, requ
     const dialog = page.getByRole("dialog", { name: "Edit Privacy test" });
     const toggle = dialog.getByLabel("Ask visitors to confirm they have read the privacy notice");
     await expect(toggle).not.toBeChecked();
-    await expect(dialog.getByRole("button", { name: "Add a language" })).toBeHidden();
+    await expect(dialog.getByRole("button", { name: "Add a language", exact: true })).toBeHidden();
     // The notice address is optional until the acknowledgement is on.
     const address = dialog.getByRole("textbox", { name: /^Privacy notice/ });
     await expect(address).toHaveAccessibleName(/^Privacy notice \(optional\)/);
@@ -120,7 +120,7 @@ test("the console switches it on, with a text per language", async ({ page, requ
     await expect(address).toHaveAttribute("aria-invalid", "true");
     await expect(address).toBeFocused();
     await address.fill(NOTICE);
-    await dialog.getByRole("button", { name: "Add a language" }).click();
+    await dialog.getByRole("button", { name: "Add a language", exact: true }).click();
     // The language alone, as every text per language: a region is dropped when the field is left.
     const language = dialog.getByLabel("Language", { exact: true });
     await language.fill("en-GB");
@@ -133,18 +133,25 @@ test("the console switches it on, with a text per language", async ({ page, requ
     await dialog.getByRole("button", { name: "Save" }).click();
     await expect(dialog.getByRole("alert")).toHaveText("Text (en): only web addresses starting with https:// or http:// are accepted.");
     await expect(text).toHaveAttribute("aria-invalid", "true");
-    await text.fill("I have read the [privacy notice] and the [terms of use](https://www.example.org/terms).");
-    // Two rows of the same language (en-US is en too): refused under the row, nothing saved, the dialog stays.
-    await dialog.getByRole("button", { name: "Add a language" }).click();
+    // Two rows of the same language (en-US is en too): refused under the row, nothing saved, the dialog stays. Saved
+    // from another language's tab, the main texts' tab is shown with the row, focused (not the text marked before).
+    await dialog.getByRole("button", { name: "Add a language", exact: true }).click();
     const second = dialog.getByLabel("Language", { exact: true }).last();
     await second.fill("en-US");
     await dialog.getByLabel("Text", { exact: true }).last().fill("Another text");
+    const group = dialog.getByRole("group", { name: "Texts for visitors" });
+    await group.getByRole("button", { name: "+ Add a language" }).click();
+    await group.locator(".lang-add").getByRole("button").first().click();
+    await expect(second).toBeHidden();
     await dialog.getByRole("button", { name: "Save" }).click();
+    await expect(group.getByRole("tab").first()).toHaveAttribute("aria-selected", "true");
     await expect(second).toHaveValue("en");
     await expect(second).toHaveAttribute("aria-invalid", "true");
     await expect(second).toHaveAccessibleDescription("en is listed twice: keep it once.");
     await expect(second).toBeFocused();
+    await expect(dialog.getByLabel("Text", { exact: true }).first()).toHaveAttribute("aria-invalid", "true");
     expect((await (await request.get(`/v1/admin/widgets/${widget.id}`, { headers })).json()).theme.privacyAck?.enabled).not.toBe(true);
+    await dialog.getByLabel("Text", { exact: true }).first().fill("I have read the [privacy notice] and the [terms of use](https://www.example.org/terms).");
     await dialog.getByRole("button", { name: "Remove language" }).last().click();
     await dialog.getByLabel("Ask again after (days)").fill("180");
     await dialog.getByRole("button", { name: "Save" }).click();

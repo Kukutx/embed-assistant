@@ -245,15 +245,17 @@ describe("built-in texts stored by older servers and consoles", () => {
 describe("the handoff message in the visitor's language", () => {
   const zh = "我看不懂意大利语，可以和工作人员说话吗？";
   const pt = "Quero falar com uma pessoa, por favor";
+  const ru = "Я хочу поговорить с человеком, пожалуйста";
   const own = "Abbiamo inoltrato la richiesta all'Ufficio Relazioni con il Pubblico.";
   const versions = { zh: "已转给市民服务办公室，我们会尽快回复你。", pt: "Encaminhámos o pedido para o gabinete de atendimento.", en: "We passed your request to the public relations office." };
   const message = (main: string, messages: Record<string, string> | undefined, newestFirst: string[], ...locales: (string | undefined)[]) =>
-    handoffMessage({ message: main, messages }, visitorLanguage(newestFirst, ...locales));
+    handoffMessage({ handoff: { message: main, messages } }, visitorLanguage(newestFirst, ...locales));
 
   it("gives the version in the language the visitor's newest message shows", () => {
     expect(message(own, versions, [zh, "Vorrei parlare con un operatore"], "it")).toBe(versions.zh);
     // Also a language the server has no texts of its own for.
     expect(message(own, versions, [pt], "it-IT")).toBe(versions.pt);
+    expect(message(own, { ...versions, ru: "Мы передали ваш запрос." }, [ru], "it-IT")).toBe("Мы передали ваш запрос.");
     expect(message(DEFAULT_HANDOFF_MESSAGE, versions, [pt], "it-IT")).toBe(versions.pt);
     // A short reply shows none: the message before it decides.
     expect(message(own, versions, ["ok", zh], "it")).toBe(versions.zh);
@@ -269,7 +271,9 @@ describe("the handoff message in the visitor's language", () => {
     expect(message(own, undefined, [zh], "it")).toBe(own);
     expect(message(own, {}, [zh], "it")).toBe(own);
     // A language without server texts and no version: the built-in text in the page's language, as before.
-    expect(message(DEFAULT_HANDOFF_MESSAGE, some, [pt], "it-IT")).toBe(messages("it").handoff);
+    expect(message(DEFAULT_HANDOFF_MESSAGE, some, [ru], "it-IT")).toBe(messages("it").handoff);
+    // Portuguese has server texts (1.0.43): the built-in text in Portuguese.
+    expect(message(DEFAULT_HANDOFF_MESSAGE, some, [pt], "it-IT")).toBe(messages("pt").handoff);
     // A blank version (stored outside the API) counts as none.
     expect(message(own, { zh: "  " }, [zh], "it")).toBe(own);
   });
@@ -293,9 +297,10 @@ describe("the handoff message in the visitor's language", () => {
     expect(message(own, versions, [])).toBe(own);
     // A word that shows no language is not the page's: "ok" on a Portuguese page.
     expect(message(own, versions, ["ok"], "pt-BR")).toBe(own);
-    // Portuguese on an Italian page: the server's texts are Italian, but an Italian version is not Portuguese.
-    expect(visitorLanguage([pt], "it-IT")).toEqual({ language: "it", found: "pt" });
-    expect(message(own, { it: "Testo in italiano." }, [pt], "it-IT")).toBe(own);
+    // Russian on an Italian page: the server's texts are Italian, but an Italian version is not Russian.
+    expect(visitorLanguage([ru], "it-IT")).toEqual({ language: "it", found: "ru" });
+    expect(message(own, { it: "Testo in italiano." }, [ru], "it-IT")).toBe(own);
+    expect(visitorLanguage([pt], "it-IT")).toEqual({ language: "pt", found: "pt" });
     // Languages the detection does not tell (Indonesian, Hindi, Amharic): not the page's.
     const local = { it: "Testo in italiano.", zh: versions.zh };
     expect(message(own, local, ["Saya mau bicara dengan petugas"], "it")).toBe(own);
@@ -305,18 +310,20 @@ describe("the handoff message in the visitor's language", () => {
     expect(message(own, versions, [], "constructor")).toBe(own);
     expect(message(own, versions, [], "constructor", "zh-CN")).toBe(versions.zh);
     // A language that is not one of the stored object's own keys.
-    for (const found of ["constructor", "toString", "__proto__", "hasOwnProperty"]) expect(handoffMessage({ message: own, messages: versions }, { language: "it", found })).toBe(own);
+    for (const found of ["constructor", "toString", "__proto__", "hasOwnProperty"]) expect(handoffMessage({ handoff: { message: own, messages: versions } }, { language: "it", found })).toBe(own);
   });
 
   it("keeps the server's own texts in the language they had before", () => {
     const inputs: [string[], (string | undefined)[], string][] = [
       [[zh, "Vorrei parlare con un operatore"], ["it"], "zh"],
       [["ok", "Hola, quiero hablar con alguien"], ["it"], "es"],
-      [[pt], ["it-IT"], "it"],
+      [[ru], ["it-IT"], "it"],
+      [[pt], ["it-IT"], "pt"],
       [["好的"], ["it"], "it"],
       [[], ["de"], "de"],
       [["Pizza"], [], "en"],
-      [["ok"], ["pt-BR", "it"], "it"],
+      [["ok"], ["pt-BR", "it"], "pt"],
+      [["ok"], ["ru-RU", "it"], "it"],
       [["Saya mau bicara dengan petugas"], ["fr"], "fr"],
     ];
     for (const [texts, locales, language] of inputs) {

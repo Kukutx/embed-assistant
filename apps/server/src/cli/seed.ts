@@ -8,10 +8,11 @@
  *   node dist/cli/seed.js --new-admin-key # issue another admin key for the first tenant
  *   node dist/cli/seed.js --demo-gallery  # also add the multi-industry demo sites (safe to repeat)
  *
- * The first assistant's texts: --assistant-name, --greeting, --suggestions ("a|b|c"), --disclaimer
- * ("" for none), or SEED_ASSISTANT_NAME, SEED_GREETING, SEED_SUGGESTIONS, SEED_DISCLAIMER; defaults
- * in seedSetup.ts. The demo widget allows PUBLIC_BASE_URL's own site, and local development servers
- * only when PUBLIC_BASE_URL is this computer.
+ * The first assistant's language: --lang (en, it, zh, es, fr, de, ja, pt), else DEFAULT_LANGUAGE; its texts
+ * come from that language's file, and the demo widget speaks it. Each text can be replaced: --assistant-name,
+ * --greeting, --suggestions ("a|b|c"), --disclaimer ("" for none), or SEED_ASSISTANT_NAME, SEED_GREETING,
+ * SEED_SUGGESTIONS, SEED_DISCLAIMER. The demo widget allows PUBLIC_BASE_URL's own site, and local
+ * development servers only when PUBLIC_BASE_URL is this computer.
  */
 import { AssistantInput, DEFAULT_HANDOFF_MESSAGE } from "@embed-assistant/protocol";
 import { generateAdminKey } from "../auth/adminKey.js";
@@ -19,6 +20,7 @@ import { loadConfigOrExit } from "../config.js";
 import { createSql } from "../db/pool.js";
 import { debugLevel, exitOnDatabaseProblem, prepareDatabase } from "../db/startup.js";
 import { createAssistant, createSource, createTenant, createWidget, insertAdminKey, setSourceStatus } from "../db/store.js";
+import { setDefaultLanguage } from "../i18n/messages.js";
 import { upsertDocument } from "../knowledge/ingest.js";
 import { deriveKey, encrypt } from "../lib/crypto.js";
 import { createLogger } from "../lib/log.js";
@@ -31,18 +33,21 @@ import { demoOrigins, readSeedOptions, SeedUsageError, type SeedTexts } from "./
 
 /** This tool as it was started, for its hints. */
 const seed = commandName("seed");
+const cfg = loadConfigOrExit();
+setDefaultLanguage(cfg.DEFAULT_LANGUAGE);
 const opts = (() => {
   try {
-    return readSeedOptions(process.argv.slice(2), process.env);
+    return readSeedOptions(process.argv.slice(2), process.env, cfg.DEFAULT_LANGUAGE);
   } catch (err) {
     if (!(err instanceof SeedUsageError)) throw err;
-    console.error(`${err.message}\nOptions: --new-admin-key, --demo-gallery, --assistant-name, --greeting, --suggestions "a|b|c", --disclaimer.`);
+    console.error(`${err.message}\nOptions: --new-admin-key, --demo-gallery, --lang, --assistant-name, --greeting, --suggestions "a|b|c", --disclaimer.`);
     process.exit(2);
   }
 })();
-/** The first assistant, with the texts asked for. */
+/** The first assistant, with the texts asked for and the language they are in. */
 const assistantInput = (t: SeedTexts, sourceIds: string[]) => ({
   name: t.assistantName,
+  mainLanguage: opts.language,
   instructions: "",
   modelAlias: "standard",
   greeting: t.greeting,
@@ -59,7 +64,6 @@ const textProblem = (t: SeedTexts): string | null => {
   return checked.success ? null : checked.error.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("; ");
 };
 
-const cfg = loadConfigOrExit();
 const sql = createSql(cfg.DATABASE_URL, 2);
 const log = createLogger("warn");
 const gallery = opts.demoGallery;
@@ -107,18 +111,19 @@ try {
         name: "Demo widget",
         allowedOrigins,
         theme: { preset: "default", accentColor: "#2563eb", mode: "auto", position: "bottom-right", radius: 16, icon: "chat", iconUrl: null, launcherLabel: null, teaser: null, teaserDelay: 8, notice: null, noticeUrl: null, links: [] },
-        defaultLocale: null,
+        defaultLocale: opts.language,
         features: { feedback: true, sources: true, history: true, voice: false, attachments: false, helpCenter: false },
         dailyTokenBudget: null,
         access: "everyone",
         signInUrl: null,
         signInMessage: null,
+        texts: {},
       },
       encrypt(deriveKey(cfg.SECRET_KEY, "widget-secret-encryption"), secret),
     );
 
     console.log(`
-embed-assistant is ready.
+m-ai-a is ready.
 
   Admin console   ${cfg.PUBLIC_BASE_URL}/admin/
   Demo page       ${cfg.PUBLIC_BASE_URL}/demo?widget=${widget.id}

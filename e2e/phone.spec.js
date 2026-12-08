@@ -1,4 +1,4 @@
-import { addOverlays, expect, openPage, seed, signIn, test, title, widgetOnTop } from "./helpers.js";
+import { addOverlays, bilingualWidget, expect, expectAccessible, openPage, seed, signIn, test, title, widgetOnTop } from "./helpers.js";
 
 test("uses the menu drawer on a phone", async ({ page }) => {
   await signIn(page);
@@ -41,4 +41,28 @@ test("the full-screen chat covers accessibility and cookie buttons, and closes f
   await expect(panel).not.toHaveClass(/ea-open/);
   await expect(launcher).toBeVisible();
   await expect(launcher).toHaveAttribute("aria-expanded", "false");
+});
+
+test("the language menu on a phone: inside the screen, and the choice applies at once", async ({ page, request }) => {
+  const { widget, remove } = await bilingualWidget(request);
+  try {
+    await page.goto(`/demo?widget=${widget.id}`);
+    await page.getByRole("button", { name: "Virtual assistant" }).click();
+    const panel = page.locator(".ea-panel");
+    await expect(panel.locator(".ea-welcome h2")).toHaveText("Good morning, how can I help?");
+    await panel.getByRole("button", { name: "More actions" }).click();
+    const italiano = panel.getByRole("menuitemradio", { name: "Italiano" });
+    await expect(italiano).toBeVisible();
+    // The menu fits the screen: nothing of it is cut at either side.
+    const box = await panel.locator(".ea-menu").boundingBox();
+    const width = page.viewportSize().width;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    await expectAccessible(page);
+    await italiano.click();
+    await expect(panel.locator(".ea-welcome h2")).toHaveText("Buongiorno, come posso aiutarti?");
+    await expect(panel.getByRole("button", { name: "Chiudi la chat" })).toBeVisible();
+  } finally {
+    await remove();
+  }
 });

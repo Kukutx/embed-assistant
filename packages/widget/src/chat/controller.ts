@@ -5,11 +5,11 @@
 import type { ClientToolDef, PageContext, RunEvent } from "@embed-assistant/protocol";
 import { ApiError, needsSignIn, pause, privacyAckVersion, type Client } from "../client.js";
 import { errorText, maskedData, uploadCode, uploadErrorText } from "../format.js";
-import type { Strings } from "../i18n.js";
+import type { Strings } from "../i18n/types.js";
 import { plainText } from "../markdown.js";
 import { QUESTION_MAX_CHARS, type MountContext, type PageContextInput } from "../shared.js";
 import { Human } from "./human.js";
-import { fromMessage, localMessage, quotesOnly, type PendingFile, type ViewMessage } from "./model.js";
+import { fromMessage, localMessage, quotesOnly, writtenBy, type PendingFile, type ViewMessage } from "./model.js";
 
 /** What the conversation asks of the UI. */
 export interface ChatView {
@@ -66,13 +66,15 @@ export interface ChatDeps {
   client: Client;
   /** The host page: events, embed options, registered tools. */
   ctx: Pick<MountContext, "emit" | "options" | "tools">;
-  /** The texts in force (read at use time: they change when the config arrives). */
-  env: { t: Strings };
+  /** The texts in force (read at use time: they change when the config arrives), and how answers are written now. */
+  env: { t: Strings; answers?: "quotes" | "model" };
   /** Resolves once the widget's settings are loaded. */
   ready(): Promise<void>;
   view: ChatView;
   /** The visitor's language, sent with each question unless the page sets one (default: the browser's). */
   locale?(): string | undefined;
+  /** The language the visitor chose in the menu, sent with each question over the page's. */
+  chosen?(): string | undefined;
 }
 
 /** Longest wait for the answer before a question (one at a time per conversation; a run lasts at most 6 minutes). */
@@ -747,6 +749,7 @@ export class ChatController {
       let m;
       try {
         const items = (await this.d.client.listMessages(conv)).items;
+        if (signal.aborted) return; // left meanwhile
         const after = items.findIndex((x) => x.id === asked);
         m = vm.id ? items.find((x) => x.id === vm.id) : after >= 0 ? items.slice(after + 1).find((x) => x.role === "assistant") : undefined;
       } catch (err) {
@@ -796,14 +799,16 @@ export class ChatController {
       case "message.completed": {
         const m = e.data.message;
         Object.assign(vm, { id: m.id, content: m.content, citations: m.citations, status: m.status, phase: null, createdAt: m.createdAt, quotes: quotesOnly(m) });
-        if (vm.status === "complete") this.answered(vm, replay);
+        // How answers are written now, as the server says; older servers say it only through the message (the default).
+        if (vm.status === "complete") this.answered(vm, replay, e.data.answerMode);
         if (vm.handoff && vm.id) this.keepNote({ a: vm.id, h: vm.handoff, m: 1 });
         break;
       }
       case "run.completed":
         if (vm.status === "streaming") {
           vm.status = "complete";
-          this.answered(vm, replay);
+          // Without message.completed: as the server says here; older servers say nothing (undefined: the default).
+          this.answered(vm, replay, e.data.answerMode);
         }
         break;
       case "run.failed":
@@ -883,9 +888,14 @@ export class ChatController {
     view.changed(vm);
   }
 
-  /** The answer's text is final: read out, the host is told, and the visitor can ask the next question. */
-  private answered(vm: ViewMessage, replay = false) {
+  /**
+   * The answer's text is final: read out, the host is told, and the visitor can ask the next question. `mode`: how
+   * answers are written now, which the start screen follows (by default, as far as the message tells); null (not
+   * known, e.g. a refusal) keeps it as it is.
+   */
+  private answered(vm: ViewMessage, replay = false, mode: "quotes" | "model" | null = writtenBy(vm)) {
     if (!replay) {
+      if (mode) this.d.env.answers = mode;
       // No text (e.g. only a request for a person): its notice is read out on its own.
       if (vm.content) this.d.view.announce(`${this.d.env.t.answerReady}. ${plainText(maskedData(this.d.env.t, vm.content))}`);
       this.emitMessage({ conversationId: this.conversationId, messageId: vm.id, content: vm.content, citations: vm.citations });
@@ -1051,7 +1061,7 @@ export class ChatController {
   private pageContext(): PageContext | undefined {
     // Without the query string: on many portals it carries ids and tokens.
     const auto: PageContextInput = this.d.ctx.options.pageContext ? { url: location.origin + location.pathname, title: document.title } : {};
-    const merged: PageContextInput = { ...auto, ...this.context, locale: this.context.locale ?? this.d.locale?.() ?? navigator.language };
+    const merged: PageContextInput = { ...auto, ...this.context, locale: this.d.chosen?.() ?? this.context.locale ?? this.d.locale?.() ?? navigator.language };
     const clip = (s: string | undefined, n: number) => (s ? s.slice(0, n) : undefined);
     const ctx: PageContext = {};
     if (merged.url) ctx.url = clip(merged.url, 2048);

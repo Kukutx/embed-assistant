@@ -152,7 +152,7 @@ style them with its own CSS selectors, e.g. `[data-embed-assistant][data-ea-head
 | `data-ea-meta` | `none` (default: the time under the visitor's messages), `name-time` ("You · 11:39"). In both, every message has a muted line under it: "Name · AI · 11:39" under the assistant's answers, "● Marco · 11:39" under replies by people on the team | `messageMeta` |
 | `data-ea-sections` | `false` (default), `true` (headings on the start screen) | `sections` |
 
-The host element also carries `lang` (the language of the button and the hint) and `data-embed-assistant`.
+The host element also carries `lang` (the language of the button and the hint, see [Languages](#languages)) and `data-embed-assistant`.
 In code: `resolveVariants(state)` in `theme.ts` returns the same values; the comment at the top of that file is the
 reference.
 
@@ -171,6 +171,44 @@ Saved per widget (console, or `theme` in the admin API). Empty or absent means t
 | `privacyAck` | `{ enabled, texts, reaskDays }`: visitors acknowledge the privacy notice before their first question, in a short block above the input box (not a consent). Needs `privacyUrl`. See [api.md](api.md#privacy-acknowledgement). |
 | `feedbackStyle`, `messageMeta`, `sections` | Layout variants (above). |
 | `zIndex`, `zIndexOpen`, `offsetX`, `offsetY` | Stacking and position (above); an embed option wins. |
+
+## Languages
+
+The widget's own texts (buttons, labels, notices) exist in eight languages: `en`, `it`, `zh`, `es`, `fr`, `de`,
+`ja`, `pt`. English is in the chat UI file. Each other language is a file next to it, `i18n/<code>.json`, fetched
+only for the language in use: the loader asks for it together with the chat UI, so the panel opens in that
+language. If the file cannot be read, the widget's own texts are in English; nothing else changes.
+
+The texts written in the console (greeting, suggested questions, links, notice…) can have versions in other
+languages (`texts` in the [API](api.md)). Without versions the widget behaves as before: one set of texts, the
+interface in the first language of the order in [configuration](configuration.md) that it has. With versions:
+
+- **Languages offered:** the language of the main texts and each language with a version that the widget has
+  texts for.
+- **Which one:** the first offered of the visitor's choice, `data-locale`, the page's `<html lang>`, the browser's
+  languages, then the main texts' language. A site whose `<html lang>` is wrong sets `data-locale`; a visitor uses
+  the menu.
+- **The menu:** the header's ⋯ menu gets a "Language" group, each language named in its own words ("Italiano",
+  "English"), the one in use checked. Choosing one shows the interface and the start screen in it at once; a
+  conversation on screen stays as it is. The choice goes with each question (the page context's `locale`) and is
+  kept in the browser as `embed-assistant:<widgetId>:lang`, where the widget keeps the conversation (local or
+  session storage), and dropped with the visitor's other data when someone else signs in or the visitor signs out.
+- **Texts:** each field of the version, or the main text without one. Suggested questions only in their own
+  language (a question in another language would bring an answer in that language); links are replaced as a
+  whole.
+- **The page still wins:** `data-launcher-label`, `data-teaser` and `EmbedAssistantConfig.strings` stay over the
+  saved texts.
+
+The host element's `lang` follows the language in use. Hosting the widget files yourself (a CDN): copy the whole
+`dist/` folder, `i18n/` included; have the CDN send `Access-Control-Allow-Origin` for these files (`*`, as the
+server does, or each embedding site's origin), because the chat UI and the language files are read from the site's
+page in CORS mode (without it the chat UI does not load and the interface stays English); and allow their origin in
+the page's `connect-src` as well as `script-src` ([security](security.md#what-a-pages-csp-must-allow)).
+
+A new interface language is a file `packages/widget/src/i18n/<code>.ts` (`satisfies Strings`, so a missing text
+fails the build), its line in `i18n/index.ts`, and the loader's two texts (the button's name, the hint's close
+label) in `i18n/launcher.ts`, which the build also asks for. The server needs its own file too (its
+`i18n/languages/`); a test checks that the lists agree.
 
 ## Fonts
 
@@ -191,7 +229,8 @@ styles, first), `launcher` and `base-theme` (loader), `theme` (full theme, last)
 
 - `packages/widget/test/theme.test.ts` checks that every token used has a default, that presets only set
   declared tokens, the colour and contrast rules, the accent and z-index precedence, the variants and the
-  stylesheet helper; `loader.test.ts` the embed options and hostile pages; `client.test.ts` the storage.
+  stylesheet helper; `loader.test.ts` the embed options and hostile pages; `client.test.ts` the storage;
+  `i18n.test.ts` the language files, the choice of language and the texts of each language.
 - In DevTools, select the `[data-embed-assistant]` element: its attributes show the variants, and
   `$0.shadowRoot.adoptedStyleSheets` the stylesheets by name (`eaName`).
 - The server keeps the widget files in memory: after `pnpm --filter @embed-assistant/widget build`, restart the

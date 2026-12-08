@@ -1,5 +1,5 @@
 /**
- * embed-assistant wire protocol, version 1.
+ * m-ai-a wire protocol, version 1.
  *
  * This module is the single source of truth for everything that crosses the
  * network between a host page, the widget and the server. The server validates
@@ -107,18 +107,93 @@ export const WidgetTheme = z.object({
 });
 export type WidgetTheme = z.infer<typeof WidgetTheme>;
 
+/**
+ * The visitor texts in one more language (1.0.43): the assistant's and the widget's together, only the fields that
+ * have a version. A field left out shows the main text (the single fields of the config), except `suggestions`: a
+ * language without its own list shows none. `links` replaces the main links as a whole.
+ */
+export const PublicTextVersion = z
+  .object({
+    name: z.string(),
+    greeting: z.string(),
+    placeholder: z.string(),
+    disclaimer: z.string(),
+    suggestions: z.array(z.string()).max(6),
+    /** For each of `suggestions`, in order: as `assistant.suggestionsQuotesReady` (1.0.43). */
+    suggestionsQuotesReady: z.array(z.boolean()).max(6),
+    /** The handoff button's label. */
+    handoffLabel: z.string(),
+    subtitle: z.string(),
+    intro: z.string(),
+    notice: z.string(),
+    noticeUrl: z.string(),
+    links: WidgetThemeFields.links.unwrap(),
+    suggestionsTitle: z.string(),
+    linksTitle: z.string(),
+    launcherLabel: z.string(),
+    teaser: z.string(),
+    privacyUrl: z.string(),
+    signInMessage: z.string(),
+    signInUrl: z.string(),
+  })
+  .partial();
+export type PublicTextVersion = z.infer<typeof PublicTextVersion>;
+
+/** What a client shows for a language it offers (1.0.43). */
+export const PublicLanguage = z.object({
+  /** The language's own name ("Italiano", "English"), for a language menu. */
+  name: z.string(),
+  /**
+   * Said on the start screen while `answerMode` is `"quotes"` (1.0.43): answers are passages of the sources, not a
+   * written summary. Absent on older servers.
+   */
+  quotesNotice: z.string().optional(),
+});
+export type PublicLanguage = z.infer<typeof PublicLanguage>;
+
 /** Public, cacheable configuration a widget needs before the first message. */
 export const PublicWidgetConfig = z.object({
   widgetId: Id,
   assistant: z.object({
     name: z.string(),
     greeting: z.string(),
+    /**
+     * The suggested questions shown now (1.0.43): typed ones always while a language model answers, the others only
+     * when the sources answer them; only those ready for quotes while `answerMode` is `"quotes"`.
+     */
     suggestions: z.array(z.string()).max(6),
+    /**
+     * For each of `suggestions`, in order (1.0.43): whether answers that only quote the sources would quote something
+     * for it, also with the keyword search alone. A client that learns from an answer given as quotes shows only the
+     * flagged ones. Absent on older servers.
+     */
+    suggestionsQuotesReady: z.array(z.boolean()).max(6).optional(),
     placeholder: z.string().nullable(),
     disclaimer: z.string().nullable(),
   }),
   theme: WidgetTheme,
+  /** The widget's language as saved (its language alone: `pt-BR` saved before 1.0.43 reads `pt`); null = auto. */
   defaultLocale: z.string().nullable(),
+  /**
+   * The language of the main texts (`assistant`, `theme` and the sign-in fields): the widget's language, else the
+   * installation's default (1.0.43). Absent on older servers. A client's last fallback language.
+   */
+  mainLocale: z.string().optional(),
+  /**
+   * The visitor texts in each other language the widget can offer, by language code (1.0.43); only languages the
+   * widget has an interface for. Absent on older servers; `{}` without versions. A text-only client reads
+   * `texts[<its language>]`, field by field, and otherwise the main texts.
+   */
+  texts: z.record(z.string(), PublicTextVersion).optional(),
+  /** `mainLocale` and each key of `texts`, with what a client shows for it (1.0.43). Absent on older servers. */
+  languages: z.record(z.string(), PublicLanguage).optional(),
+  /**
+   * `"quotes"` while no language model answers for this widget (1.0.43): every model of the assistant's alias is
+   * failing or cannot be called, none is set up, or the widget's daily token budget is used up. Answers are then
+   * passages of the sources; a client says so (`languages[L].quotesNotice`). Absent otherwise and on older servers.
+   * Read when the config is: up to a minute late, and per server process.
+   */
+  answerMode: z.literal("quotes").optional(),
   features: z.object({
     feedback: z.boolean(),
     sources: z.boolean(),
@@ -158,7 +233,8 @@ export const PublicWidgetConfig = z.object({
    * The privacy acknowledgement asked before the first question (1.0.43); absent or null = none. Texts are
    * as saved, per language (`[words]` link `url`, `[words](https://…)` another page); a language without
    * one uses the widget's built-in text. Keep `version` (and when it was given, for `reaskDays`) with the
-   * visitor's other stored data: a new version is asked again.
+   * visitor's other stored data: a new version is asked again. `url` is the main notice; a language whose `texts`
+   * version has its own `privacyUrl` (1.0.43) links that one, and the version covers it.
    */
   privacyAck: z
     .object({
@@ -543,12 +619,27 @@ export const RunEvent = z.discriminatedUnion("type", [
   z.object({
     ...base,
     type: z.literal("message.completed"),
-    data: z.object({ message: Message }),
+    data: z.object({
+      message: Message,
+      /**
+       * How this answer was written (1.0.43): `quotes` (only passages of the sources, also a request for a person
+       * handed over in that mode), `model`, or null when no model was asked (a guardrail refusal). A client's
+       * start screen follows it; null changes nothing. Absent on older servers.
+       */
+      answerMode: z.enum(["quotes", "model"]).nullable().optional(),
+    }),
   }),
   z.object({
     ...base,
     type: z.literal("run.completed"),
-    data: z.object({ usage: Usage.nullable() }),
+    data: z.object({
+      usage: Usage.nullable(),
+      /**
+       * As on `message.completed` (1.0.43), for a client that did not get that event. Absent on older servers and when
+       * a stream ends a run that lost its final event.
+       */
+      answerMode: z.enum(["quotes", "model"]).nullable().optional(),
+    }),
   }),
   z.object({
     ...base,

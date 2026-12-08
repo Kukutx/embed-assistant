@@ -63,6 +63,12 @@ const QUOTES = new Set(["quotes_budget", "quotes_fallback"]);
 /** True for an answer made of passages only. */
 export const quotesOnly = (m: Message): boolean => QUOTES.has(String((m as Message & Extra).mode));
 
+/**
+ * How an answer was written, as far as its stored message tells: quotes, or by a model when it cites its sources
+ * (refusals, requests for a person and a team's replies cite nothing). null: not known.
+ */
+export const writtenBy = (m: Pick<ViewMessage, "quotes" | "citations">): "quotes" | "model" | null => (m.quotes ? "quotes" : m.citations.length ? "model" : null);
+
 let keySeq = 0;
 
 /** A message made here: a question, an answer being written, a notice. */

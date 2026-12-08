@@ -1,4 +1,4 @@
-# embed-assistant
+# m-ai-a
 
 [English](README.md) · **Italiano**
 
@@ -50,8 +50,8 @@ Un modello di partenza compila solo istruzioni, testi, stile delle risposte, ino
 ## Avvio rapido (Docker, circa 2 minuti)
 
 ```bash
-git clone https://github.com/Kukutx/embed-assistant.git
-cd embed-assistant
+git clone https://github.com/Kukutx/m-ai-a.git
+cd m-ai-a
 ./scripts/quickstart.sh
 ```
 
@@ -129,7 +129,7 @@ EmbedAssistant.registerTool({
 
 Le single-page application (React, Vue, Svelte, Angular…) possono impostare `window.EmbedAssistantConfig = { widgetId: "wgt_…" }` e inserire lo script una sola volta. Vedi [examples/](examples/).
 
-`EmbedAssistantConfig.strings` sostituisce qualsiasi testo del widget, per una lingua non inclusa o per usare una formulazione tua, ad esempio `{ locale: "ar", strings: { askQuestion: "اطرح سؤالاً", searchHelp: "ابحث في المساعدة" } }`. Le chiavi sono quelle dei testi inglesi integrati ([packages/widget/src/i18n.ts](packages/widget/src/i18n.ts)); quelle mancanti vengono prese dalla prima lingua inclusa nello stesso ordine (`data-locale`, lingua predefinita del widget, pagina, browser), altrimenti dall'inglese. L'etichetta IA sotto ogni risposta non si può modificare. Messaggio di benvenuto, domande suggerite, testo segnaposto e avvertenza si impostano per ciascun assistente nella console.
+`EmbedAssistantConfig.strings` sostituisce qualsiasi testo del widget, per una lingua non inclusa o per usare una formulazione tua, ad esempio `{ locale: "ar", strings: { askQuestion: "اطرح سؤالاً", searchHelp: "ابحث في المساعدة" } }`. Le chiavi sono quelle dei testi inglesi integrati ([packages/widget/src/i18n/en.ts](packages/widget/src/i18n/en.ts)); quelle mancanti vengono prese dalla prima lingua inclusa nello stesso ordine (`data-locale`, lingua predefinita del widget, pagina, browser), altrimenti dalla lingua dei testi del widget, altrimenti dall'inglese. L'etichetta IA sotto ogni risposta non si può modificare. Messaggio di benvenuto, domande suggerite, testo segnaposto e avvertenza si impostano per ciascun assistente nella console.
 
 ## Utenti autenticati
 

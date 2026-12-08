@@ -1,13 +1,15 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppHandle, EmbedAssistantApi, MountContext } from "../src/shared.js";
+import { STRINGS } from "../src/i18n/index.js";
+import { languageFile } from "./language-files.js";
 
 const g = globalThis as unknown as Record<string, unknown>;
 g.__VERSION__ = "test";
 g.__APP_FILE__ = "assistant.test.js";
 
 let config: Record<string, unknown>;
-const fetchMock = vi.fn(async (_url: string) => ({ ok: true, status: 200, json: async () => config }));
+const fetchMock = vi.fn(async (url: string) => languageFile(new URL(url).pathname) ?? ({ ok: true, status: 200, json: async () => config } as unknown as Response));
 
 /** Adds the loader's script tag (not executed: type text/plain) and runs the loader module. */
 async function load(attrs: Record<string, string> = {}, src = "https://assistant.example.com/widget/loader.js") {
@@ -279,5 +281,142 @@ describe("loader, 1.0.42", () => {
     await load({ "data-widget-id": "wgt_1" });
     await new Promise((r) => setTimeout(r, 20));
     expect(app.ctx()).toBeUndefined();
+  });
+});
+
+describe("loader, texts in more than one language (1.0.43)", () => {
+  /** Main texts in Italian, an English version with its own button label and hint. */
+  const versions = () => ({
+    ...config,
+    theme: { ...(config.theme as object), launcherLabel: "Serve aiuto?", teaser: "Domande sui servizi?", teaserDelay: 0 },
+    defaultLocale: "it",
+    mainLocale: "it",
+    texts: { en: { launcherLabel: "Need help?", teaser: "Questions about our services?" } },
+    languages: { it: { name: "Italiano" }, en: { name: "English" } },
+  });
+  const launcher = () => host().shadowRoot!.querySelector(".ea-launcher")!;
+  const teaser = () => host().shadowRoot!.querySelector(".ea-teaser-text")?.textContent;
+  const i18nCalls = () => fetchMock.mock.calls.map(([u]) => u).filter((u) => u.includes("/i18n/"));
+  // Opening the chat in earlier tests marked the hint as seen for this session.
+  beforeEach(() => sessionStorage.clear());
+
+  it("the page's language before the widget's: the button and the hint in that version", async () => {
+    config = versions();
+    document.documentElement.lang = "en";
+    await load({ "data-widget-id": "wgt_1" });
+    expect(launcher().getAttribute("aria-label")).toBe("Need help?");
+    expect(host().lang).toBe("en");
+    await vi.waitFor(() => expect(teaser()).toBe("Questions about our services?"));
+    expect(host().shadowRoot!.querySelector(".ea-teaser-close")!.getAttribute("aria-label")).toBe("Dismiss");
+  });
+
+  it("the visitor's choice, kept by the chat UI, comes first; data-* still win over the saved texts", async () => {
+    config = versions();
+    document.documentElement.lang = "en";
+    const items = new Map([["embed-assistant:wgt_1:lang", "it"]]);
+    vi.stubGlobal("localStorage", { getItem: (k: string) => items.get(k) ?? null, setItem() {}, removeItem() {} });
+    await load({ "data-widget-id": "wgt_1" });
+    expect(launcher().getAttribute("aria-label")).toBe("Serve aiuto?");
+    expect(host().lang).toBe("it");
+    api().destroy();
+    document.head.innerHTML = "";
+    await load({ "data-widget-id": "wgt_1", "data-launcher-label": "Chiedi a noi" });
+    expect(launcher().getAttribute("aria-label")).toBe("Chiedi a noi");
+  });
+
+  it("without versions a kept choice counts for nothing, and the main texts stay", async () => {
+    config = { ...versions(), texts: {} };
+    document.documentElement.lang = "en";
+    const items = new Map([["embed-assistant:wgt_1:lang", "en"]]);
+    vi.stubGlobal("localStorage", { getItem: (k: string) => items.get(k) ?? null, setItem() {}, removeItem() {} });
+    await load({ "data-widget-id": "wgt_1" });
+    // The widget's own language first, as before.
+    expect(launcher().getAttribute("aria-label")).toBe("Serve aiuto?");
+    expect(host().lang).toBe("it");
+  });
+
+  it("fetches the language's texts beside the chat UI and hands them over; none for English", async () => {
+    config = versions();
+    document.documentElement.lang = "it";
+    const app = fakeApp();
+    await load({ "data-widget-id": "wgt_1" });
+    expect(i18nCalls()).toEqual([]);
+    api().open();
+    await vi.waitFor(() => expect(app.ctx()).toBeDefined());
+    expect(i18nCalls()).toEqual(["https://assistant.example.com/widget/i18n/it.json"]);
+    expect(app.ctx().strings).toEqual(["it", STRINGS.it]);
+    api().destroy();
+    document.head.innerHTML = "";
+    fetchMock.mockClear();
+    document.documentElement.lang = "en";
+    const english = fakeApp();
+    await load({ "data-widget-id": "wgt_1" });
+    api().open();
+    await vi.waitFor(() => expect(english.ctx()).toBeDefined());
+    expect(i18nCalls()).toEqual([]);
+    expect(english.ctx().strings).toEqual(["en", false]);
+  });
+
+  it("the chat UI still opens when the language file cannot be read (it shows English)", async () => {
+    config = { ...config, defaultLocale: "de" };
+    const app = fakeApp();
+    await load({ "data-widget-id": "wgt_1" });
+    fetchMock.mockImplementationOnce(async () => {
+      throw new TypeError("blocked");
+    });
+    api().open();
+    await vi.waitFor(() => expect(app.ctx()).toBeDefined());
+    expect(app.ctx().strings).toEqual(["de", 0]);
+  });
+
+  it("a language file that never comes holds the chat UI up 3 seconds at most, then its request is stopped, also without AbortSignal.timeout (Safari 15)", async () => {
+    config = { ...config, defaultLocale: "de" };
+    const app = fakeApp();
+    await load({ "data-widget-id": "wgt_1" });
+    const timeout = Object.getOwnPropertyDescriptor(AbortSignal, "timeout");
+    Object.defineProperty(AbortSignal, "timeout", { value: undefined, configurable: true });
+    vi.useFakeTimers();
+    try {
+      let signal: AbortSignal | null | undefined;
+      // As in browsers: a request stopped fails.
+      fetchMock.mockImplementationOnce(
+        (_url: string, init?: RequestInit) =>
+          new Promise<Response>((_, fail) => {
+            signal = init?.signal;
+            signal?.addEventListener("abort", () => fail(new DOMException("stopped", "AbortError")));
+          }),
+      );
+      api().open();
+      await vi.advanceTimersByTimeAsync(2900);
+      expect(app.ctx()).toBeUndefined();
+      expect(signal?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(signal?.aborted).toBe(true);
+      expect(app.ctx()?.strings).toEqual(["de", 0]);
+    } finally {
+      vi.useRealTimers();
+      if (timeout) Object.defineProperty(AbortSignal, "timeout", timeout);
+    }
+  });
+
+  it("a language file that comes in time is not stopped later: its timer is cleared", async () => {
+    config = { ...config, defaultLocale: "de" };
+    const app = fakeApp();
+    await load({ "data-widget-id": "wgt_1" });
+    vi.useFakeTimers();
+    try {
+      let signal: AbortSignal | null | undefined;
+      fetchMock.mockImplementationOnce(async (_url: string, init?: RequestInit) => {
+        signal = init?.signal;
+        return { ok: true, status: 200, json: async () => STRINGS.de } as unknown as Response;
+      });
+      api().open();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(app.ctx()?.strings).toEqual(["de", STRINGS.de]);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(signal?.aborted).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

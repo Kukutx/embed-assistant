@@ -3,7 +3,7 @@ import type { ChatController } from "../chat/controller.js";
 import { I, LINK_ICONS, h, link } from "../dom.js";
 import { webUrl } from "../links.js";
 import { plainText } from "../markdown.js";
-import { tabsOn, type Env } from "../state.js";
+import { quotesNow, tabsOn, type Env } from "../state.js";
 import { searchForm } from "./help.js";
 
 export interface HomeDeps {
@@ -27,6 +27,11 @@ export function welcome(d: HomeDeps, home = false): HTMLElement {
   const box = h("div", { class: "ea-welcome" });
   const full = home || !tabsOn(env);
   const sections = env.vars!.sections;
+  const quotes = quotesNow(env);
+  // Answers are only quotes now: said first, in the language of the texts shown (the server's text).
+  const langs = cfg?.languages;
+  const quotesNote = quotes ? (langs?.[env.lang] ?? langs?.[cfg?.mainLocale ?? ""])?.quotesNotice : undefined;
+  if (quotesNote) box.appendChild(h("div", { class: "ea-notice", role: "note", html: I.info }, h("span", { class: "ea-notice-text", text: quotesNote })));
   // An announcement (service status, holiday hours…) comes first, so nobody asks about it in vain.
   if (full && theme?.notice) {
     const url = webUrl(theme.noticeUrl);
@@ -59,7 +64,9 @@ export function welcome(d: HomeDeps, home = false): HTMLElement {
   // With sections, each list gets a heading ("Frequently asked questions", "Online services").
   const section = (title: string, list: HTMLElement) =>
     sections ? h("div", { class: "ea-section" }, h("h3", { class: "ea-section-title", text: title }), list) : list;
-  const sugg = cfg?.assistant.suggestions ?? [];
+  // While answers are only quotes, only the questions the sources answer that way (none when the server does not say).
+  const ready = cfg?.assistant.suggestionsQuotesReady;
+  const sugg = (cfg?.assistant.suggestions ?? []).filter((_, i) => !quotes || ready?.[i] === true);
   if (sugg.length) {
     const list = h("div", { class: "ea-suggestions" });
     for (const s of sugg) {

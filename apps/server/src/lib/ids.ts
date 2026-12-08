@@ -17,7 +17,7 @@ export function ulid(now: number = Date.now()): string {
 }
 
 export type IdPrefix =
-  | "ten" | "key" | "ast" | "wgt" | "conv" | "msg" | "run" | "src" | "doc" | "chk" | "job" | "anon" | "act" | "whk" | "evt" | "call" | "mcp" | "aud" | "usr" | "evs" | "evc" | "evr" | "mem" | "pbk" | "att" | "tpr" | "ans" | "mdl" | "psk";
+  | "ten" | "key" | "ast" | "wgt" | "conv" | "msg" | "run" | "src" | "doc" | "chk" | "job" | "anon" | "act" | "whk" | "evt" | "call" | "mcp" | "aud" | "usr" | "evs" | "evc" | "evr" | "mem" | "pbk" | "att" | "tpr" | "ans" | "mdl" | "sgi" | "psk";
 
 export function newId(prefix: IdPrefix): string {
   return `${prefix}_${ulid()}`;

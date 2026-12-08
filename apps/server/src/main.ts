@@ -2,7 +2,7 @@ import { serve } from "@hono/node-server";
 import { loadConfigOrExit } from "./config.js";
 import { debugLevel, exitOnDatabaseProblem, prepareDatabase, startupProblem, targetOf } from "./db/startup.js";
 import { createApp } from "./http/app.js";
-import { embedStale, ingestSource, scheduleDueSyncs } from "./knowledge/ingest.js";
+import { embedStale, failSourceSync, ingestSource, scheduleDueSyncs } from "./knowledge/ingest.js";
 import { vectorSupport } from "./knowledge/retrieve.js";
 import { JobWorker } from "./knowledge/jobs.js";
 import { metrics } from "./lib/metrics.js";
@@ -13,9 +13,11 @@ import { purgeSessions } from "./auth/console.js";
 import { createServices, serverVersion } from "./services.js";
 import { initTelemetry } from "./lib/telemetry.js";
 import { deliverWebhook } from "./webhooks/webhooks.js";
-import { runEvalJob } from "./evals/evals.js";
-import { analyzeTopicsJob, scheduleDigests } from "./insights/topics.js";
+import { failEvalRun, runEvalJob } from "./evals/evals.js";
+import { analyzeTopicsJob, failTopicReport, scheduleDigests } from "./insights/topics.js";
 import { logUnreadableSecrets } from "./ops/rotateSecrets.js";
+import { checkSuggestionsJob } from "./suggestions/check.js";
+import { scheduleSuggestionChecks } from "./suggestions/queue.js";
 
 // A setting that cannot work stops the server with one line per problem.
 const cfg = loadConfigOrExit();
@@ -48,6 +50,14 @@ const worker = cfg.RUN_WORKER
         ),
       run_eval: (job) => runEvalJob({ sql, models: s.models, log, limits: { concurrency: cfg.EVAL_CONCURRENCY, caseTimeoutMs: cfg.EVAL_CASE_TIMEOUT_MS } }, job),
       analyze_topics: (job) => analyzeTopicsJob({ sql, models: s.models, log, publicBaseUrl: cfg.PUBLIC_BASE_URL }, job),
+      check_suggestions: (job) => checkSuggestionsJob({ sql, models: s.models, log }, job),
+    }, undefined, undefined, {
+      maxRunMs: cfg.JOB_MAX_RUN_MS,
+      gaveUp: {
+        ingest_source: (job, error) => failSourceSync(sql, job.tenant_id, String(job.payload.sourceId), error),
+        run_eval: (job, error) => failEvalRun(sql, String(job.payload.runId), error),
+        analyze_topics: (job, error) => failTopicReport(sql, String(job.payload.reportId), error),
+      },
     })
   : null;
 worker?.start();
@@ -74,6 +84,9 @@ const backfill = () => {
     .finally(() => (backfilling = false));
 };
 backfill();
+// Suggested questions not checked in the last day (or never, after an upgrade): at start, then every hour.
+const suggestionChecks = () => withMaintenanceLock(sql, "suggestion-checks", () => scheduleSuggestionChecks(sql));
+if (worker) void suggestionChecks().catch((err) => log.warn({ err }, "suggestion checks could not be scheduled"));
 
 const timers = [
   // Every instance looks for lost runs: each run is ended by one UPDATE, so they never clash.
@@ -92,6 +105,7 @@ const timers = [
   // Weekly insights digests (tenants with weeklyDigest); it takes its own lock.
   setInterval(() => void scheduleDigests(sql).catch((err) => log.warn({ err }, "digest scheduler failed")), 15 * 60_000),
   maintenance("session-purge", 3600_000, () => purgeSessions(sql)),
+  maintenance("suggestion-checks", 3600_000, () => scheduleSuggestionChecks(sql)),
 ];
 
 if (!cfg.METRICS_TOKEN && cfg.NODE_ENV === "production") {
@@ -101,7 +115,7 @@ if (!cfg.METRICS_TOKEN && cfg.NODE_ENV === "production") {
 const app = createApp(s);
 const server = serve({ fetch: app.fetch, hostname: cfg.HOST, port: cfg.PORT }, (info) => {
   const models = s.models.describe().map((m) => `${m.alias}=${m.deployments.filter((d) => d.available).map((d) => d.id).join(">")}`);
-  log.info({ port: info.port, version: s.version, models }, `embed-assistant listening on ${cfg.PUBLIC_BASE_URL}`);
+  log.info({ port: info.port, version: s.version, models }, `m-ai-a listening on ${cfg.PUBLIC_BASE_URL}`);
 });
 
 let stopping = false;

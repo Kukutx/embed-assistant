@@ -1,4 +1,4 @@
-// embed-assistant admin console: the shell (menu, header, account menu) and the router.
+// m-ai-a admin console: the shell (menu, header, account menu) and the router.
 // Plain ES modules, no build step; talks only to /v1/admin/*. Pages live in views/, shared code in lib/.
 import { allowed, finishSso, loginView, me, signedIn, signOut } from "./lib/auth.js";
 import { setPasswordView } from "./lib/signin.js";

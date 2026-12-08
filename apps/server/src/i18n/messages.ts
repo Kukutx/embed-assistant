@@ -3,172 +3,32 @@
  * failures), in the language of the run, and short texts for the team (reply drafts). Texts an
  * admin stored on an assistant (guardrail messages, handoff message...) are used as written,
  * except the built-in defaults and the templates' texts, which each visitor gets in their language,
- * and the handoff message the admin wrote in the visitor's language (see handoffMessage).
+ * and the versions the admin wrote in the visitor's language (see ownVersion). The texts of each language are in
+ * languages/; the last fallback is the installation's default language (DEFAULT_LANGUAGE), not a fixed one.
  */
-import { DEFAULT_HANDOFF_MESSAGE, DEFAULT_REFUSAL_MESSAGE, DEFAULT_SUPPORT_MESSAGE, type HandoffConfig, textInLanguage } from "@embed-assistant/protocol";
+import { type AssistantTextVersion, baseLanguage, type HandoffConfig, inLanguage, textInLanguage } from "@embed-assistant/protocol";
 import { templateTexts } from "../templates/assistants.js";
+import { isLanguage, LANGUAGE_FILES, LANGUAGES, type Language, type Messages } from "./languages/index.js";
 
-export const LANGUAGES = ["en", "it", "zh", "es", "fr", "de"] as const;
-export type Language = (typeof LANGUAGES)[number];
+export { LANGUAGES, isLanguage, type FailureCode, type Language, type Messages } from "./languages/index.js";
 
-/** Codes of run.failed events that carry a server-written message. */
-export type FailureCode = "model_error" | "timeout" | "internal_error" | "executor_lost";
+const MESSAGES: Record<Language, Messages> = Object.fromEntries(LANGUAGES.map((l) => [l, LANGUAGE_FILES[l].messages])) as Record<Language, Messages>;
 
-export interface Messages {
-  extractiveIntro: string;
-  extractiveNothing: string;
-  refusal: string;
-  failed: Record<FailureCode, string>;
-  /** Defaults of assistant settings, used when the assistant keeps the English default. */
-  handoff: string;
-  guardrailRefusal: string;
-  guardrailSupport: string;
-  /** Reply drafts: the placeholder example the model is shown, and why no draft could be written. */
-  draftPlaceholder: string;
-  draftNeedsModel: string;
-  draftNoVisitor: string;
-  draftNothingNew: string;
-  draftFailed: string;
-  /** Name visitors see for a person on the team who has none of their own. */
-  teamName: string;
+let fallback: Language = "en";
+
+/**
+ * The installation's default language (DEFAULT_LANGUAGE, set once at start): the last fallback of the server's
+ * texts, the language of new widgets and assistants in the console, and of the seed.
+ */
+export const defaultLanguage = (): Language => fallback;
+
+/** Set at start from DEFAULT_LANGUAGE (createServices, seed). */
+export function setDefaultLanguage(language: Language): void {
+  fallback = language;
 }
 
-const MESSAGES: Record<Language, Messages> = {
-  en: {
-    extractiveIntro: "Here is what I found in the documentation:",
-    extractiveNothing:
-      "I couldn't find anything about that in the documentation I have access to. Try rephrasing your question, or contact the support team.",
-    refusal: "Sorry, I can't help with that request.",
-    failed: {
-      model_error: "The AI service is temporarily unavailable. Please try again in a moment.",
-      timeout: "The answer took too long. Please try again.",
-      internal_error: "Something went wrong while answering. Please try again.",
-      executor_lost: "The answer was interrupted. Please try again.",
-    },
-    handoff: DEFAULT_HANDOFF_MESSAGE,
-    guardrailRefusal: DEFAULT_REFUSAL_MESSAGE,
-    guardrailSupport: DEFAULT_SUPPORT_MESSAGE,
-    draftPlaceholder: "[check: delivery date]",
-    draftNeedsModel: "Drafting needs a language model: connect one under AI models (or in the server configuration).",
-    draftNoVisitor: "The visitor has not written anything yet.",
-    draftNothingNew: "The visitor has not written since the team's last reply.",
-    draftFailed: "The model did not return a draft. Try again, or check the model under AI models.",
-    teamName: "Support team",
-  },
-  it: {
-    extractiveIntro: "Ecco cosa ho trovato nelle fonti disponibili:",
-    extractiveNothing:
-      "Non ho trovato nulla su questo argomento nelle fonti che posso consultare. Prova a riformulare la domanda oppure rivolgiti all'ufficio competente.",
-    refusal: "Mi dispiace, non posso aiutarti con questa richiesta.",
-    failed: {
-      model_error: "Il servizio di intelligenza artificiale non è al momento disponibile. Riprova tra poco.",
-      timeout: "La risposta ha richiesto troppo tempo. Riprova.",
-      internal_error: "Si è verificato un errore durante la risposta. Riprova.",
-      executor_lost: "La risposta si è interrotta. Riprova.",
-    },
-    handoff: "Ho inoltrato la tua richiesta a un operatore. Ti risponderemo il prima possibile.",
-    guardrailRefusal: "Mi dispiace, non posso aiutarti con questa richiesta. Posso esserti utile in altro modo?",
-    guardrailSupport:
-      "Sembra che tu stia attraversando un momento difficile. Non devi affrontarlo senza aiuto: parlane con una persona di cui ti fidi oppure, se sei in pericolo, chiama il 112 o un servizio di ascolto.",
-    draftPlaceholder: "[da verificare: data di consegna]",
-    draftNeedsModel: "Per preparare una bozza serve un modello linguistico: collegane uno in Modelli di IA (o nella configurazione del server).",
-    draftNoVisitor: "Il visitatore non ha ancora scritto nulla.",
-    draftNothingNew: "Il visitatore non ha scritto nulla dopo l'ultima risposta del team.",
-    draftFailed: "Il modello non ha restituito una bozza. Riprova o controlla il modello in Modelli di IA.",
-    teamName: "Operatore",
-  },
-  zh: {
-    extractiveIntro: "以下是我在文档中找到的内容：",
-    extractiveNothing: "在我能查阅的文档中没有找到相关内容。请换一种方式提问，或联系客服团队。",
-    refusal: "抱歉，我无法协助处理这个请求。",
-    failed: {
-      model_error: "AI 服务暂时不可用，请稍后再试。",
-      timeout: "回答用时过长，请重试。",
-      internal_error: "回答时出现问题，请重试。",
-      executor_lost: "回答已中断，请重试。",
-    },
-    handoff: "已将你的请求转给人工客服，我们会尽快回复你。",
-    guardrailRefusal: "抱歉，这个问题我无法协助。还有其他可以帮你的吗？",
-    guardrailSupport: "你似乎正在经历一段艰难的时期。你不必独自面对：请联系你信任的人；如果你身处危险，请拨打当地的危机热线或急救电话。",
-    draftPlaceholder: "[待核实：交付日期]",
-    draftNeedsModel: "起草回复需要一个语言模型：请在“AI 模型”中连接一个（或在服务器配置中设置）。",
-    draftNoVisitor: "访客还没有写任何内容。",
-    draftNothingNew: "访客在团队上次回复后还没有写新内容。",
-    draftFailed: "模型没有返回草稿。请重试，或在“AI 模型”中检查模型。",
-    teamName: "人工客服",
-  },
-  es: {
-    extractiveIntro: "Esto es lo que he encontrado en la documentación:",
-    extractiveNothing:
-      "No he encontrado nada sobre eso en la documentación a la que tengo acceso. Prueba a reformular la pregunta o contacta con el equipo de soporte.",
-    refusal: "Lo siento, no puedo ayudarte con esa solicitud.",
-    failed: {
-      model_error: "El servicio de IA no está disponible en este momento. Inténtalo de nuevo en unos instantes.",
-      timeout: "La respuesta ha tardado demasiado. Inténtalo de nuevo.",
-      internal_error: "Algo ha fallado al responder. Inténtalo de nuevo.",
-      executor_lost: "La respuesta se ha interrumpido. Inténtalo de nuevo.",
-    },
-    handoff: "He pasado tu solicitud a un agente. Te responderemos lo antes posible.",
-    guardrailRefusal: "Lo siento, no puedo ayudarte con eso. ¿Puedo ayudarte en algo más?",
-    guardrailSupport:
-      "Parece que estás pasando por un momento difícil. No tienes que afrontarlo sin ayuda: habla con alguien de confianza o, si estás en peligro, llama a una línea de crisis o a los servicios de emergencia.",
-    draftPlaceholder: "[comprobar: fecha de entrega]",
-    draftNeedsModel: "Para redactar un borrador hace falta un modelo de lenguaje: conecta uno en Modelos de IA (o en la configuración del servidor).",
-    draftNoVisitor: "El visitante aún no ha escrito nada.",
-    draftNothingNew: "El visitante no ha escrito nada desde la última respuesta del equipo.",
-    draftFailed: "El modelo no ha devuelto un borrador. Inténtalo de nuevo o revisa el modelo en Modelos de IA.",
-    teamName: "Equipo de atención",
-  },
-  fr: {
-    extractiveIntro: "Voici ce que j'ai trouvé dans la documentation :",
-    extractiveNothing:
-      "Je n'ai rien trouvé à ce sujet dans la documentation à laquelle j'ai accès. Essayez de reformuler votre question ou contactez l'équipe d'assistance.",
-    refusal: "Désolé, je ne peux pas vous aider avec cette demande.",
-    failed: {
-      model_error: "Le service d'IA est momentanément indisponible. Veuillez réessayer dans un instant.",
-      timeout: "La réponse a pris trop de temps. Veuillez réessayer.",
-      internal_error: "Une erreur s'est produite pendant la réponse. Veuillez réessayer.",
-      executor_lost: "La réponse a été interrompue. Veuillez réessayer.",
-    },
-    handoff: "J'ai transmis votre demande à un conseiller. Nous vous répondrons dès que possible.",
-    guardrailRefusal: "Désolé, je ne peux pas vous aider sur ce point. Puis-je vous aider autrement ?",
-    guardrailSupport:
-      "Vous semblez traverser un moment difficile. Vous n'avez pas à y faire face sans aide : parlez-en à une personne de confiance ou, si vous êtes en danger, appelez une ligne d'écoute ou les services d'urgence.",
-    draftPlaceholder: "[à vérifier : date de livraison]",
-    draftNeedsModel: "Pour rédiger un brouillon, il faut un modèle de langage : connectez-en un dans Modèles d'IA (ou dans la configuration du serveur).",
-    draftNoVisitor: "Le visiteur n'a encore rien écrit.",
-    draftNothingNew: "Le visiteur n'a rien écrit depuis la dernière réponse de l'équipe.",
-    draftFailed: "Le modèle n'a pas renvoyé de brouillon. Réessayez ou vérifiez le modèle dans Modèles d'IA.",
-    teamName: "Équipe d'assistance",
-  },
-  de: {
-    extractiveIntro: "Das habe ich in der Dokumentation gefunden:",
-    extractiveNothing:
-      "In der Dokumentation, auf die ich Zugriff habe, habe ich dazu nichts gefunden. Formulieren Sie die Frage bitte anders oder wenden Sie sich an das Support-Team.",
-    refusal: "Entschuldigung, bei dieser Anfrage kann ich nicht helfen.",
-    failed: {
-      model_error: "Der KI-Dienst ist vorübergehend nicht erreichbar. Bitte versuchen Sie es gleich noch einmal.",
-      timeout: "Die Antwort hat zu lange gedauert. Bitte versuchen Sie es noch einmal.",
-      internal_error: "Beim Antworten ist ein Fehler aufgetreten. Bitte versuchen Sie es noch einmal.",
-      executor_lost: "Die Antwort wurde unterbrochen. Bitte versuchen Sie es noch einmal.",
-    },
-    handoff: "Ich habe Ihre Anfrage an einen Mitarbeiter weitergeleitet. Wir melden uns so schnell wie möglich.",
-    guardrailRefusal: "Entschuldigung, dabei kann ich nicht helfen. Kann ich Ihnen anders weiterhelfen?",
-    guardrailSupport:
-      "Es klingt, als gingen Sie gerade durch eine schwere Zeit. Sie müssen das nicht allein bewältigen: Sprechen Sie mit einer Person, der Sie vertrauen, oder wenden Sie sich an eine Krisenhotline oder den Notruf, wenn Sie in Gefahr sind.",
-    draftPlaceholder: "[prüfen: Lieferdatum]",
-    draftNeedsModel: "Für einen Entwurf wird ein Sprachmodell benötigt: Verbinden Sie eines unter KI-Modelle (oder in der Serverkonfiguration).",
-    draftNoVisitor: "Der Besucher hat noch nichts geschrieben.",
-    draftNothingNew: "Der Besucher hat seit der letzten Antwort des Teams nichts geschrieben.",
-    draftFailed: "Das Modell hat keinen Entwurf geliefert. Versuchen Sie es erneut oder prüfen Sie das Modell unter KI-Modelle.",
-    teamName: "Support-Team",
-  },
-};
-
-const NAMES: Record<Language, string> = { en: "English", it: "Italian", zh: "Chinese", es: "Spanish", fr: "French", de: "German" };
-
 /** The language's English name, for instructions to a model. */
-export const languageName = (language: Language): string => NAMES[language];
+export const languageName = (language: Language): string => LANGUAGE_FILES[language].englishName;
 
 /** Assistant texts with a built-in default. */
 export type DefaultTextKey = "handoff" | "guardrailRefusal" | "guardrailSupport";
@@ -221,12 +81,26 @@ function templateGroup(text: string, key: DefaultTextKey): Partial<Record<string
  */
 export function localizedDefault(stored: string, language: string | null | undefined, key: DefaultTextKey): string {
   const text = stored.trim();
-  const l = languageOf(language) ?? "en";
+  const l = languageOf(language) ?? fallback;
   // Templates first: one may use a wording that is also a built-in text. Without this language: the built-in default in it.
   const group = templateGroup(text, key);
   if (group) return group[l] ?? MESSAGES[l][key];
   return isBuiltIn(text, key) ? MESSAGES[l][key] : stored;
 }
+
+/**
+ * Every stored text that reaches each visitor in their language by itself (localizedDefault), sorted: the built-in
+ * defaults in any language and earlier wording, and the templates' texts. A version in another language needs none
+ * of them; the console reads the same list (GET /v1/admin/defaults `selfTranslating`).
+ */
+export function selfTranslatingTexts(key: DefaultTextKey): string[] {
+  const builtIn = [...LANGUAGES.map((l) => MESSAGES[l][key]), ...(EARLIER[key] ?? []), ...(key !== "guardrailSupport" ? TEMPLATE_DEFAULTS[key] : [])];
+  const templates = TEMPLATE_TEXTS.filter((g) => g.key === key).flatMap((g) => [...Object.values(g.own), ...g.earlier]);
+  return [...new Set([...builtIn, ...templates].filter((t): t is string => !!t))].sort();
+}
+
+/** Whether a stored text is one of selfTranslatingTexts. */
+export const translatesItself = (stored: string, key: DefaultTextKey): boolean => selfTranslatingTexts(key).includes(stored.trim());
 
 /**
  * The text to store: a built-in default in English, a template's text in its English version,
@@ -259,14 +133,15 @@ export function preferredLanguage(header: string | null | undefined): Language |
   return null;
 }
 
+/** The server's texts in a locale's language, else in the installation's default language. */
 export function messages(language: string | null | undefined): Messages {
-  return MESSAGES[languageOf(language) ?? "en"];
+  return MESSAGES[languageOf(language) ?? fallback];
 }
 
 /** The supported language of a locale tag (`it-IT` -> `it`, `zh-Hans-CN` -> `zh`), or null. */
 export function languageOf(locale: string | null | undefined): Language | null {
   const base = locale?.trim().toLowerCase().split(/[-_]/)[0];
-  return (LANGUAGES as readonly string[]).includes(base ?? "") ? (base as Language) : null;
+  return isLanguage(base) ? base : null;
 }
 
 /**
@@ -718,8 +593,8 @@ function arabicScript(text: string): string {
 const CHINESE_ONLY = /[们这说时间问题请还没对过让给发现么开关门车费为业东两从价兴养农决况别办务动华单卖员哪团园围图场报换显术机吗呢吧啊您你怎什谁记证货购银钱长难须预领风饭馆马验鱼鸡龙样标检欢气汉现热爱确离种简类紧红约级纪纸线练组细终经结给络统继续维绿编联职节药获补见观规视觉计订认议讲许论设访评识诉译试话询该语误读课调谈谢负责质贵贴资转软轻载较辆边达运进远连选递邮钟铁错键阳阶际陆随驾缴纳码]/u;
 const JAPANESE_ONLY = /[険駅発対売図様気楽広払込働帰県庁円転済歳関証栄営労]/u;
 
+/** English names of languages the server has no texts for (those with texts name themselves: languages/*.ts). */
 const OTHER_NAMES: Record<string, string> = {
-  pt: "Portuguese",
   ar: "Arabic",
   fa: "Persian",
   ur: "Urdu",
@@ -734,7 +609,6 @@ const OTHER_NAMES: Record<string, string> = {
   bg: "Bulgarian",
   sr: "Serbian",
   mk: "Macedonian",
-  ja: "Japanese",
   ko: "Korean",
   ro: "Romanian",
   sq: "Albanian",
@@ -826,19 +700,19 @@ export function textLanguage(text: string, ...locales: (string | null | undefine
 /** The text's language when the server has texts for it (see textLanguage), or null. */
 export function detectLanguage(text: string, ...locales: (string | null | undefined)[]): Language | null {
   const language = textLanguage(text, ...locales);
-  return (LANGUAGES as readonly string[]).includes(language ?? "") ? (language as Language) : null;
+  return isLanguage(language) ? language : null;
 }
 
 /**
  * The language for the server's own texts: the question's own language when the server has texts
  * for it; when unsure, the first locale (page, session, widget) the question could be in, else the
- * first locale, else English.
+ * first locale, else the installation's default language (DEFAULT_LANGUAGE).
  */
 export function answerLanguage(question: string, ...locales: (string | null | undefined)[]): Language {
   const g = guess(question, locales);
-  if ((LANGUAGES as readonly string[]).includes(g.language ?? "")) return g.language as Language;
+  if (isLanguage(g.language)) return g.language;
   const supported = locales.map(languageOf).filter((l): l is Language => l !== null);
-  return (g.language ? undefined : supported.find((l) => g.possible.includes(l))) ?? supported[0] ?? "en";
+  return (g.language ? undefined : supported.find((l) => g.possible.includes(l))) ?? supported[0] ?? fallback;
 }
 
 /**
@@ -852,7 +726,7 @@ export function latestLanguage(newestFirst: string[], ...locales: (string | null
 
 /** A visitor's language, as two answers: one for the server's own texts, and the one actually found. */
 export interface VisitorLanguage {
-  /** A language the server has texts for (see latestLanguage): a locale's, or English, when nothing else tells. */
+  /** A language the server has texts for (see latestLanguage): a locale's, or the default language, when nothing else tells. */
   language: Language;
   /**
    * For texts an admin wrote per language: the language their messages show (also one the server has no
@@ -875,12 +749,36 @@ export function visitorLanguage(newestFirst: string[], ...locales: (string | nul
   return { language, found: near.find((l) => g.possible.includes(l)) ?? (words ? null : (near[0] ?? null)) };
 }
 
+/** What the server needs of an assistant to pick its texts per language. */
+export interface AssistantTexts {
+  handoff: Pick<HandoffConfig, "message" | "messages">;
+  texts?: Readonly<Record<string, AssistantTextVersion>> | null;
+  /** The language of the main texts; null: none named. */
+  main_language?: string | null;
+}
+
+/** The assistant texts the server chooses for a visitor itself, by the language they write in. */
+export type ServerChosenText = "handoff" | "refusalMessage" | "supportMessage" | "teamName";
+
 /**
- * The handoff message for a visitor: the one the admin wrote in their language (`messages`), else the
+ * The version an admin wrote of one of these texts in the language the visitor writes in (`visitor.found`), or
+ * null: none in that language, or that language is the one the main texts are written in (the main text is used).
+ * The handoff message keeps its versions in `handoff.messages`; the others are in `texts`.
+ */
+export function ownVersion(a: AssistantTexts, key: ServerChosenText, visitor: Pick<VisitorLanguage, "found">): string | null {
+  const language = baseLanguage(visitor.found);
+  if (!language || language === a.main_language) return null;
+  if (key === "handoff") return textInLanguage(a.handoff.messages, language);
+  const text = inLanguage(a.texts, language)?.[key];
+  return typeof text === "string" ? text.trim() || null : null;
+}
+
+/**
+ * The handoff message for a visitor: the one the admin wrote in their language (see ownVersion), else the
  * main message as before (a built-in or template text in their language, any other as written).
  */
-export function handoffMessage(handoff: Pick<HandoffConfig, "message" | "messages">, visitor: VisitorLanguage): string {
-  return textInLanguage(handoff.messages, visitor.found) || localizedDefault(handoff.message, visitor.language, "handoff");
+export function handoffMessage(a: AssistantTexts, visitor: VisitorLanguage): string {
+  return ownVersion(a, "handoff", visitor) ?? localizedDefault(a.handoff.message, visitor.language, "handoff");
 }
 
 /**
@@ -890,5 +788,5 @@ export function handoffMessage(handoff: Pick<HandoffConfig, "message" | "message
 export function statedLanguage(question: string, ...locales: (string | null | undefined)[]): string | undefined {
   const language = textLanguage(question, ...locales);
   if (!language) return undefined;
-  return (LANGUAGES as readonly string[]).includes(language) ? languageName(language as Language) : OTHER_NAMES[language];
+  return isLanguage(language) ? languageName(language) : OTHER_NAMES[language];
 }

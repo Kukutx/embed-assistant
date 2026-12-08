@@ -4,6 +4,8 @@ import { fileURLToPath } from "node:url";
 import { configWarnings, type Config } from "./config.js";
 import { SessionSigner } from "./auth/session.js";
 import { createSql, type Sql } from "./db/pool.js";
+import { onUnreadableValue } from "./db/store.js";
+import { setDefaultLanguage } from "./i18n/messages.js";
 import type { Services } from "./http/env.js";
 import { deriveKey, keyring } from "./lib/crypto.js";
 import { createLogger, type Logger } from "./lib/log.js";
@@ -36,6 +38,9 @@ export function createServices(cfg: Config, overrides: { sql?: Sql; log?: Logger
   const log = overrides.log ?? createLogger(cfg.LOG_LEVEL);
   const sql = overrides.sql ?? createSql(cfg.DATABASE_URL, cfg.DATABASE_POOL_MAX);
   for (const w of configWarnings(cfg)) log.warn(w);
+  // The installation's language: the last fallback of every text (one per process).
+  setDefaultLanguage(cfg.DEFAULT_LANGUAGE);
+  onUnreadableValue((where) => log.warn(where, "a stored value could not be read; its default is used"));
   setFetchUserAgent(cfg.FETCH_USER_AGENT);
   // A package without the common-password list fails here, not at someone's first password.
   commonPasswords();

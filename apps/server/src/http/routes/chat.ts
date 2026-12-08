@@ -49,7 +49,7 @@ import { newId } from "../../lib/ids.js";
 import { metrics } from "../../lib/metrics.js";
 import { pageUrlOnly, redactPii } from "../../lib/pii.js";
 import { ackGiven, ackNotice, privacyAckOf, privacyAckRequired } from "../../lib/privacyAck.js";
-import { tokensUsedToday } from "../../lib/rateLimit.js";
+import { budgetUsedUp as usedUp } from "../../lib/rateLimit.js";
 import { lostRunMessage, type RefusedRun } from "../../runs/executor.js";
 import { RunEventInbox } from "../../runs/events.js";
 import { requestHandoff } from "../../runs/handoff.js";
@@ -625,14 +625,9 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
 
   /** Whether the widget used up its daily token budget (then the run answers in extractive mode). */
   async function budgetUsedUp(tenantId: string, widgetId: string, widgetBudget: number | null): Promise<boolean> {
-    let budget = widgetBudget;
-    if (budget === null) {
-      const t = await sql<{ daily_token_budget: number | null }[]>`SELECT daily_token_budget FROM tenants WHERE id = ${tenantId}`;
-      budget = t[0]?.daily_token_budget ?? s.cfg.DEFAULT_DAILY_TOKEN_BUDGET;
-    }
-    if (!budget) return false;
-    const used = await tokensUsedToday(sql, tenantId, widgetId);
-    if (used < budget) return false;
+    const over = await usedUp(sql, s.cfg.DEFAULT_DAILY_TOKEN_BUDGET, { tenantId, widgetId, budget: widgetBudget });
+    if (!over) return false;
+    const { used, budget } = over;
     metrics.budgetFallbacks.inc();
     const day = new Date().toISOString().slice(0, 10);
     if (budgetWarned.get(widgetId) !== day) {

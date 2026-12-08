@@ -8,7 +8,7 @@ Always Free allowance) and installs the server on it with
 2. Run, with the SSH public key that should be able to log in:
 
    ```bash
-   bash <(curl -fsSL https://raw.githubusercontent.com/Kukutx/embed-assistant/main/deploy/oracle-cloud/create-vm.sh) "ssh-ed25519 AAAA..."
+   bash <(curl -fsSL https://raw.githubusercontent.com/Kukutx/m-ai-a/main/deploy/oracle-cloud/create-vm.sh) "ssh-ed25519 AAAA..."
    ```
 
    It creates a VCN with ports 22, 80 and 443 open, launches the VM and retries
@@ -34,7 +34,7 @@ The VM keeps 14 daily backups on its own disk. To also keep a copy in Object
 Storage (free up to 20 GB), run in Cloud Shell:
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/Kukutx/embed-assistant/main/deploy/oracle-cloud/offsite-backup.sh)
+bash <(curl -fsSL https://raw.githubusercontent.com/Kukutx/m-ai-a/main/deploy/oracle-cloud/offsite-backup.sh)
 ```
 
 It creates a private bucket `embed-assistant-backups` and a write-only

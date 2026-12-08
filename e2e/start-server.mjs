@@ -1,4 +1,4 @@
-// Starts a fresh embed-assistant for the browser tests: recreates the test database, seeds it with
+// Starts a fresh m-ai-a for the browser tests: recreates the test database, seeds it with
 // the first-run data, saves the admin key for the tests, then runs the built server in the foreground.
 // Needs PostgreSQL with pgvector and `pnpm -r build`. Uses no model provider: answers come from the
 // built-in extractive mode, so the tests are free and deterministic.

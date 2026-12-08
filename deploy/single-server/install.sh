@@ -19,7 +19,7 @@ set -euo pipefail
 
 DIR=${DIR:-/opt/embed-assistant}
 VERSION=${VERSION:-latest}
-RAW=${RAW:-https://raw.githubusercontent.com/Kukutx/embed-assistant/main/deploy/single-server}
+RAW=${RAW:-https://raw.githubusercontent.com/Kukutx/m-ai-a/main/deploy/single-server}
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || echo "")
 
 [ "$(id -u)" -eq 0 ] || { echo "Run as root (sudo)."; exit 1; }

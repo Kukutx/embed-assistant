@@ -82,6 +82,11 @@ function withDefaults(c: Record<string, unknown>): Record<string, unknown> {
     guardrails: {},
     memory: false,
     playbookIds: [],
+    // Versions saved before 1.0.43: no texts per language, main texts in the widget's language.
+    texts: {},
+    mainLanguage: null,
+    // Before 1.0.43: typed suggestions only.
+    suggestionSources: { feedSourceId: null, verifiedAnswers: false },
     ...c,
     // Read like the live assistant: a time zone no longer accepted becomes null, the rest of the style applies.
     style: styleOf({ style: (c.style ?? null) as AssistantRow["style"] }),
@@ -114,6 +119,9 @@ export function rowAtVersion(current: AssistantRow, config: AssistantConfig, ver
     memory: config.memory,
     playbook_ids: config.playbookIds,
     style: config.style,
+    texts: config.texts,
+    main_language: config.mainLanguage,
+    suggestion_sources: config.suggestionSources,
     version,
   };
 }

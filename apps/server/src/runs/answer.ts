@@ -10,6 +10,7 @@ import { guardrailsOf, styleOf, type AssistantRow } from "../db/store.js";
 import type { Sql } from "../db/pool.js";
 import { coversPassage, retrieve } from "../knowledge/retrieve.js";
 import { metrics } from "../lib/metrics.js";
+import { quoteSettingsOf } from "../models/extractive.js";
 import type { FirstModel, ModelRegistry } from "../models/registry.js";
 import type { ChatTurn, SourcePassage, TextTurn, ToolCall, ToolResult } from "../models/types.js";
 import { auxAlias, contextualQuery, helperModels } from "./assist.js";
@@ -18,7 +19,7 @@ import { answerTimeZone, buildSystemPrompt, buildUserTurn, extractCitations, sou
 import { HANDOFF_TOOL, handoffResult, handoffToolDef, SEARCH_TOOL, searchToolDef } from "./tools.js";
 import { placeholdersGiven, visitorText } from "./visitorText.js";
 import { listPlaybooks, openPlaybook, PLAYBOOK_TOOL, playbookToolDef } from "../playbooks/playbooks.js";
-import { answerLanguage, handoffMessage, localizedDefault, messages, statedLanguage, visitorLanguage } from "../i18n/messages.js";
+import { answerLanguage, handoffMessage, localizedDefault, messages, ownVersion, statedLanguage, visitorLanguage } from "../i18n/messages.js";
 
 const MAX_STEPS = 4;
 
@@ -99,7 +100,7 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
   const access = [...new Set(["public", ...p.access])];
   const usage = { inputTokens: 0, outputTokens: 0 };
   const language = answerLanguage(question, p.locale);
-  // For texts written per language (the handoff message): the language of the visitor's latest messages, as written.
+  // For texts written per language (handoff message, refusals): the language of the visitor's latest messages, as written.
   const latest = [p.question, ...(p.history ?? []).filter((t) => t.role === "user").slice(-2).reverse().map((t) => t.content)];
   const spoken = { language, found: visitorLanguage(latest, p.locale).found };
   const result = (over: Partial<AnswerResult>): AnswerResult => ({
@@ -123,7 +124,7 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
   /** The text the search used: answers that only quote passages judge them against it. */
   let searched: string = question;
   const [blocked, sources] = await Promise.all([
-    checkQuestion({ ...deps, models: helpers }, { alias: aux, question, previous: lastUser, guardrails: g, terms, signal, language }),
+    checkQuestion({ ...deps, models: helpers }, { alias: aux, question, previous: lastUser, guardrails: g, terms, signal, language, own: { assistant: a, visitor: spoken } }),
     (async () => {
       if (!a.source_ids.length || terms.find(p.question)) return [] as SourcePassage[];
       const q = await contextualQuery(helpers, { alias: aux, question, history, useModel: a.query_rewrite, signal });
@@ -154,7 +155,7 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
   });
   const answerIn = statedLanguage(question, p.locale);
   const transcript: ChatTurn[] = [...history, { role: "user", content: buildUserTurn({ question, sources, context: undefined, now, answerIn }) }];
-  const confirmation = handoffMessage(a.handoff, spoken);
+  const confirmation = handoffMessage(a, spoken);
 
   const watch = new AnswerWatch(terms);
   let text = "";
@@ -175,8 +176,7 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
       messages: transcript,
       question,
       sources,
-      quotesFloor: styleOf(a).quotesMinRelevance ?? deps.models.quotesMinRelevance,
-      quotesMinSimilarity: deps.models.quotesMinSimilarity,
+      ...quoteSettingsOf(styleOf(a), deps.models),
       quotesQuery: searched,
       maxOutputTokens: p.maxOutputTokens ?? 2048,
       signal,
@@ -216,7 +216,7 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
   }
   if (answerTerm) {
     metrics.guardrails.inc({ result: "blocked", rule: "answer_term" });
-    return result({ answer: localizedDefault(g.refusalMessage, language, "guardrailRefusal"), sources, guardrail: { kind: "answer_term", detail: answerTerm }, refused: true, deploymentId, model, handoff });
+    return result({ answer: ownVersion(a, "refusalMessage", spoken) ?? localizedDefault(g.refusalMessage, language, "guardrailRefusal"), sources, guardrail: { kind: "answer_term", detail: answerTerm }, refused: true, deploymentId, model, handoff });
   }
   if (refused && !text.trim()) text = messages(language).refusal;
   // The widget shows the handoff confirmation on its own; here the answer is all there is.

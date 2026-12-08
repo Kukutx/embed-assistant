@@ -317,7 +317,8 @@ export async function retrieve(
         const dim = tx.unsafe(String(vec.length));
         // The HNSW index is filtered by tenant, source and access after the search: look further.
         await tx`SELECT set_config('hnsw.ef_search', ${String(vs.efSearch)}, true)`;
-        if (support.iterativeScan && vs.iterativeScan !== "off") await tx`SELECT set_config('hnsw.iterative_scan', ${vs.iterativeScan}, true)`;
+        // Set "off" too: pgvector 1.0 scans iteratively by default.
+        if (support.iterativeScan) await tx`SELECT set_config('hnsw.iterative_scan', ${vs.iterativeScan}, true)`;
         // relaxed_order may return rows slightly out of order: sort the materialized result again. The index
         // orders by distance alone, and rows at the same distance come in an order that depends on the plan:
         // break ties by id here, so a question ranks its passages the same way every time.

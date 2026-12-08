@@ -16,6 +16,7 @@ const VERBS = {
   assign: tx("take over"), release: tx("hand back or resolve"), reply: tx("reply"), draft: tx("AI draft"), cancel: tx("cancel"),
   run: tx("run"), "restore-version": tx("restore version"), preview: tx("try"), export: tx("export"), "analyze-topics": tx("analyze topics"),
   sources: tx("add source"), "list-models": tx("list models"), import: tx("import"),
+  suggestions: tx("add suggested question"), "hide-suggestion": tx("hide or show a suggested question"),
 };
 // Routes whose generated name does not read well; the last four are older names of checks and imports
 // (now "model-connections.list-models", "model-connections.test", "sources.test", "answers.import").

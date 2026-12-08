@@ -74,25 +74,52 @@ export function isTimeZone(tz: string): boolean {
   }
 }
 
-/** A language alone, lowercase and without a region, as the server tells languages apart: `it`, `en`, `zh`. */
-export const LanguageCode = z.string().regex(/^[a-z]{2,3}$/, "a language code such as it, en or zh, lowercase and without a region");
+const LANGUAGE_CODE = /^[a-z]{2,3}$/;
+const LANGUAGE_CODE_HINT = "a language code such as it, en or zh, lowercase and without a region";
+
+/**
+ * A language alone, lowercase and without a region, as the server tells languages apart: `it`, `en`, `zh`.
+ * Refused with the reason `language_code`.
+ */
+export const LanguageCode = z
+  .string()
+  .refine((v) => LANGUAGE_CODE.test(v), because(LANGUAGE_CODE_HINT, "language_code"))
+  // The rule as a pattern in the OpenAPI document (a refinement alone has none).
+  .meta({ pattern: LANGUAGE_CODE.source });
 
 /** At most this many languages in a text's versions per language. */
 export const MAX_TEXT_LANGUAGES = 30;
 
 /**
+ * Something per language code (`{ "it": …, "en": … }`): one rule for language keys everywhere. More than
+ * MAX_TEXT_LANGUAGES is refused with the reason `languages_max`.
+ */
+export const ByLanguage = <T extends z.ZodType>(shape: T) =>
+  z
+    .record(LanguageCode, shape)
+    .refine((m) => Object.keys(m).length <= MAX_TEXT_LANGUAGES, because(`at most ${MAX_TEXT_LANGUAGES} languages`, "languages_max"));
+
+/**
  * Versions of a text an admin writes, by language code; a visitor whose language has one reads it (textInLanguage).
  * `text`: the longest a version may be, or its own rule.
  */
-export const TextByLanguage = (text: number | z.ZodType<string>) =>
-  z
-    .record(LanguageCode, typeof text === "number" ? z.string().trim().min(1).max(text) : text)
-    .refine((m) => Object.keys(m).length <= MAX_TEXT_LANGUAGES, `at most ${MAX_TEXT_LANGUAGES} languages`);
+export const TextByLanguage = (text: number | z.ZodType<string>) => ByLanguage(typeof text === "number" ? z.string().trim().min(1).max(text) : text);
+
+/** The language of a locale tag (`pt-BR`, `PT_br` and `pt` give `pt`), or null when it has none. */
+export function baseLanguage(locale: string | null | undefined): string | null {
+  const code = locale?.trim().toLowerCase().split(/[-_]/)[0];
+  return code && LANGUAGE_CODE.test(code) ? code : null;
+}
+
+/** The entry of `byLanguage` for a locale's language (`pt-BR` and `pt` read `pt`), or null. Own keys only. */
+export function inLanguage<T>(byLanguage: Readonly<Record<string, T>> | null | undefined, locale: string | null | undefined): T | null {
+  const code = baseLanguage(locale);
+  return code && byLanguage && Object.hasOwn(byLanguage, code) ? (byLanguage[code] ?? null) : null;
+}
 
 /** The version of `texts` (see TextByLanguage) for a locale's language (`pt-BR` and `pt` read `pt`), or null. Own keys only. */
 export function textInLanguage(texts: Readonly<Record<string, string>> | null | undefined, locale: string | null | undefined): string | null {
-  const code = locale?.trim().toLowerCase().split(/[-_]/)[0];
-  return (code && texts && Object.hasOwn(texts, code) && texts[code]?.trim()) || null;
+  return inLanguage(texts, locale)?.trim() || null;
 }
 
 export const HandoffConfig = z.object({
@@ -151,6 +178,41 @@ export const DEFAULT_GUARDRAILS: GuardrailConfig = GuardrailConfig.parse({});
 export const GuardrailKind = z.enum(["term", "topic", "harmful", "injection", "answer_term"]);
 export type GuardrailKind = z.infer<typeof GuardrailKind>;
 
+/**
+ * An assistant's visitor texts in one more language (1.0.43). Every field is optional: one left out shows the main
+ * text, except `suggestions`, which a language without its own list shows none of (a suggestion is sent as typed, so
+ * it would bring an answer in another language). Same limits as the main fields; `suggestions` is replaced as a whole.
+ */
+export const AssistantTextVersion = z
+  .object({
+    /** The chat header (main: `name`). */
+    name: z.string().trim().min(1).max(100),
+    greeting: z.string().trim().min(1).max(500),
+    placeholder: z.string().trim().min(1).max(120),
+    disclaimer: z.string().trim().min(1).max(300),
+    suggestions: z.array(z.string().trim().min(1).max(120)).max(6),
+    /** The handoff button (main: `handoff.label`). */
+    handoffLabel: z.string().trim().min(1).max(60),
+    /** The team's name (main: `handoff.agentName`); the server picks it by the language the visitor writes in. */
+    teamName: VisibleLine().min(1).max(80),
+    /** Main: `guardrails.refusalMessage` and `.supportMessage`; the server picks them as the team's name. */
+    refusalMessage: z.string().trim().min(1).max(1000),
+    supportMessage: z.string().trim().min(1).max(1000),
+  })
+  .partial();
+export type AssistantTextVersion = z.infer<typeof AssistantTextVersion>;
+
+/**
+ * Where an assistant's suggested questions come from besides the typed ones (1.0.43), after them and in this order:
+ * the items of a feed (a knowledge source of type `suggestions`), then the verified answers visitors use most (the
+ * first question line of each, in the team's words). Defaults: none and off.
+ */
+export const SuggestionSources = z.object({
+  feedSourceId: Id.nullable().default(null),
+  verifiedAnswers: z.boolean().default(false),
+});
+export type SuggestionSources = z.infer<typeof SuggestionSources>;
+
 export const Assistant = z.object({
   id: Id,
   name: z.string(),
@@ -188,6 +250,16 @@ export const Assistant = z.object({
   /** Playbooks (step-by-step procedures) the assistant follows when a request matches one. */
   playbookIds: z.array(Id),
   style: AnswerStyle,
+  /** The visitor texts in other languages, by language code (1.0.43); `{}` when there are none. Absent before 1.0.43 (= `{}`). */
+  texts: z.record(z.string(), AssistantTextVersion).default({}),
+  /**
+   * The language the main texts are written in (1.0.43). null: the language of the widget showing them, as before;
+   * an assistant serving widgets in several languages names it, so each widget shows the right version. Absent before
+   * 1.0.43 (= null).
+   */
+  mainLanguage: LanguageCode.nullable().default(null),
+  /** Absent before 1.0.43 (= no feed, no verified answers). */
+  suggestionSources: SuggestionSources.default({ feedSourceId: null, verifiedAnswers: false }),
   /**
    * The template it was created from (GET /v1/admin/assistant-templates), or null. The readiness check
    * reads the template's safeguards and audience tags from it. Absent before 1.0.43.
@@ -225,6 +297,11 @@ const AssistantFields = {
   memory: z.boolean(),
   playbookIds: z.array(Id).max(50),
   style: AnswerStyle,
+  /** Replaced as a whole when sent; an empty version is dropped. */
+  texts: ByLanguage(AssistantTextVersion),
+  mainLanguage: LanguageCode.nullable(),
+  /** Replaced as a whole when sent. */
+  suggestionSources: SuggestionSources,
 };
 
 export const AssistantInput = z.object({
@@ -249,6 +326,9 @@ export const AssistantInput = z.object({
   memory: AssistantFields.memory.default(false),
   playbookIds: AssistantFields.playbookIds.default([]),
   style: AnswerStyle.default(DEFAULT_STYLE),
+  texts: AssistantFields.texts.default({}),
+  mainLanguage: AssistantFields.mainLanguage.default(null),
+  suggestionSources: SuggestionSources.default({ feedSourceId: null, verifiedAnswers: false }),
   /** The template the form started from; unknown ids are refused. Not part of the version history. */
   templateId: TemplateId.nullable().optional(),
   changeNote: z.string().trim().max(300).optional(),
@@ -263,6 +343,68 @@ export const AssistantPatch = z.object(UpdateFields).partial().extend({
   /** Link it to another template, or null to unlink it (its safeguards are then no longer checked). */
   templateId: TemplateId.nullable().optional(),
 });
+
+/**
+ * Where a suggested question comes from (1.0.43): typed in the console, copied from visitors' top questions in
+ * Insights, a feed, the verified answers visitors use most.
+ */
+export const SuggestionOrigin = z.enum(["typed", "top-question", "feed", "answers"]);
+export type SuggestionOrigin = z.infer<typeof SuggestionOrigin>;
+
+/** One suggested question of an assistant and what the last check of its sources found (1.0.43). */
+export const SuggestionStatus = z.object({
+  text: z.string(),
+  origin: SuggestionOrigin,
+  /** The sources answer it now (answers that only quote them would quote something); null = not checked yet. */
+  answered: z.boolean().nullable(),
+  /** ...also with the keyword search alone, as when the embeddings provider is down; null = not checked yet. */
+  quotesReady: z.boolean().nullable(),
+  /** Shown to visitors while a language model answers, and while answers are only quotes. */
+  shown: z.object({ model: z.boolean(), quotes: z.boolean() }),
+  /** Feed and verified-answer items: the item, to hide it or show it again. */
+  itemId: z.string().optional(),
+  /** Hidden by a person: never shown, also when later reads bring it back. */
+  hidden: z.boolean().optional(),
+});
+export type SuggestionStatus = z.infer<typeof SuggestionStatus>;
+
+/** What visitors see now (1.0.43): each list of an assistant's suggested questions, by language. */
+export const AssistantSuggestions = z.object({
+  lists: z.array(
+    z.object({
+      /**
+       * The language of the list; null = the main texts of an assistant that names no language, shown in its widgets'
+       * language. When its widgets have different languages, the main texts come once per language, each named.
+       */
+      language: z.string().nullable(),
+      /** The main texts' list (`suggestions`), else the version's (`texts[language].suggestions`). */
+      main: z.boolean(),
+      items: z.array(SuggestionStatus),
+    }),
+  ),
+  /** When the sources were last checked; null = never. */
+  checkedAt: Timestamp.nullable(),
+  /** A check is waiting or running: the marks may change in a moment. */
+  checking: z.boolean(),
+});
+export type AssistantSuggestions = z.infer<typeof AssistantSuggestions>;
+
+/**
+ * Add a question to an assistant's typed suggestions from Insights' top questions (1.0.43). Personal data in it is
+ * masked. `fromVisitor`: the text is a visitor's words as Insights shows them (not rewritten): where it came from
+ * is kept and shown while it stays unchanged.
+ */
+export const AddSuggestion = z.object({
+  /** The list to add it to: a version's language, or omitted / null / the main language for the main list. */
+  language: LanguageCode.nullable().optional(),
+  text: z.string().trim().min(1).max(120),
+  fromVisitor: z.boolean().optional(),
+});
+export type AddSuggestion = z.infer<typeof AddSuggestion>;
+
+/** Hide a feed or verified-answer item from an assistant's suggested questions, or show it again (1.0.43). */
+export const SuggestionItemPatch = z.object({ hidden: z.boolean() });
+export type SuggestionItemPatch = z.infer<typeof SuggestionItemPatch>;
 
 /**
  * Try a configuration before saving it: the question is answered with the saved assistant (or a new one's
@@ -428,6 +570,10 @@ export function ackParts(text: string): AckPart[] {
   return parts.some((p) => p.link) ? parts : [{ text, link: true, url: null }];
 }
 
+/** A notice address the acknowledgement's Markdown link reads back whole (parentheses in pairs). */
+const linksWhole = (url: string) => ackParts(`[x](${url})`)[0]!.url === url;
+const LINKS_WHOLE = because("parentheses in the address of the privacy notice must come in pairs", "url_parentheses");
+
 /**
  * Every link of the text opens a web page: an address is http(s) with a host name, and `[words]` is never
  * followed by `(` that is not one (`[words](javascript:…)`, `[words](mailto:…)`, an address with a space).
@@ -538,6 +684,38 @@ export const WidgetThemeFields = {
   ...ThemeExtras,
 };
 
+export const QuickLink = z.object({
+  label: OneLine().min(1).max(60),
+  url: WebUrl,
+  description: OneLine().max(140).nullable().default(null),
+  /** Absent or null = the generic link icon. */
+  icon: LinkIcon.nullable().optional(),
+});
+export type QuickLink = z.infer<typeof QuickLink>;
+
+/**
+ * A widget's visitor texts in one more language (1.0.43): the theme's texts and the sign-in message. Every field is
+ * optional (one left out shows the main text); same limits as the main fields; `links` is replaced as a whole.
+ */
+export const WidgetTextVersion = z
+  .object({
+    subtitle: OneLine().min(1).max(80),
+    intro: z.string().trim().min(1).max(300),
+    notice: OneLine().min(1).max(200),
+    noticeUrl: WebUrl,
+    links: z.array(QuickLink).max(6),
+    suggestionsTitle: OneLine().min(1).max(60),
+    linksTitle: OneLine().min(1).max(60),
+    launcherLabel: OneLine().min(1).max(40),
+    teaser: OneLine().min(1).max(140),
+    // Checked always: a version is saved apart from the acknowledgement's switch, and the 428 links it.
+    privacyUrl: WebUrl.refine(linksWhole, LINKS_WHOLE),
+    signInMessage: VisibleLine().min(1).max(200),
+    signInUrl: WebUrl,
+  })
+  .partial();
+export type WidgetTextVersion = z.infer<typeof WidgetTextVersion>;
+
 export const Widget = z.object({
   id: Id,
   assistantId: Id,
@@ -569,6 +747,8 @@ export const Widget = z.object({
   signInUrl: z.string().nullable(),
   /** Text of that message; null = the widget's own, in the visitor's language. */
   signInMessage: z.string().nullable(),
+  /** The visitor texts in other languages, by language code (1.0.43); `{}` when there are none. Absent before 1.0.43 (= `{}`). */
+  texts: z.record(z.string(), WidgetTextVersion).default({}),
   /** Saved under another SECRET_KEY, so it cannot be read: rotate it. Left out before 1.0.43. */
   identitySecretUnreadable: z.boolean().optional(),
   createdAt: Timestamp,
@@ -576,14 +756,6 @@ export const Widget = z.object({
 });
 export type Widget = z.infer<typeof Widget>;
 
-export const QuickLink = z.object({
-  label: OneLine().min(1).max(60),
-  url: WebUrl,
-  description: OneLine().max(140).nullable().default(null),
-  /** Absent or null = the generic link icon. */
-  icon: LinkIcon.nullable().optional(),
-});
-export type QuickLink = z.infer<typeof QuickLink>;
 
 const ThemeInput = z.object({
   /** Design preset; the settings below (accent colour, radius…) apply on top of it. */
@@ -624,10 +796,7 @@ const ThemeInput = z.object({
     path: ["privacyUrl"],
   })
   // The acknowledgement's Markdown links the notice (a 428's `markdown`): its address must read back whole.
-  .refine((t) => !t.privacyAck?.enabled || !t.privacyUrl || ackParts(`[x](${t.privacyUrl})`)[0]!.url === t.privacyUrl, {
-    ...because("parentheses in the address of the privacy notice must come in pairs", "url_parentheses"),
-    path: ["privacyUrl"],
-  });
+  .refine((t) => !t.privacyAck?.enabled || !t.privacyUrl || linksWhole(t.privacyUrl), { ...LINKS_WHOLE, path: ["privacyUrl"] });
 const FeaturesInput = z.object({
   feedback: z.boolean().default(true),
   sources: z.boolean().default(true),
@@ -644,7 +813,12 @@ const WidgetFields = {
   name: z.string().min(1).max(100),
   allowedOrigins: z.array(Origin).max(50),
   theme: ThemeInput,
-  defaultLocale: z.string().max(35).nullable(),
+  /** The language of the widget's interface and main texts; a regional tag is saved as its language (`pt-BR` as `pt`). */
+  defaultLocale: z
+    .string()
+    .max(35)
+    .overwrite((v) => baseLanguage(v) ?? v)
+    .nullable(),
   features: FeaturesInput,
   dailyTokenBudget: z.number().int().positive().nullable(),
   /** Who may use the assistant. `signed-in` refuses anonymous sessions (see docs/identity.md). */
@@ -653,6 +827,8 @@ const WidgetFields = {
   signInUrl: WebUrl.nullable(),
   /** What those visitors read instead of the chat; null = the widget's own text. */
   signInMessage: VisibleLine().max(200).nullable(),
+  /** Replaced as a whole when sent; an empty version is dropped, and one in the widget's own language is not used. */
+  texts: ByLanguage(WidgetTextVersion),
 };
 
 export const WidgetInput = z.object({
@@ -666,6 +842,7 @@ export const WidgetInput = z.object({
   access: WidgetFields.access.default("everyone"),
   signInUrl: WidgetFields.signInUrl.default(null),
   signInMessage: WidgetFields.signInMessage.default(null),
+  texts: WidgetFields.texts.default({}),
 });
 export type WidgetInput = z.infer<typeof WidgetInput>;
 /** PATCH body. `theme` and `features` are replaced as a whole (missing keys take their defaults). */
@@ -680,8 +857,10 @@ export const WidgetSecret = z.object({ widgetId: Id, identitySecret: z.string() 
  * `manual`: documents uploaded or pushed through the API.
  * `answers`: verified answers, written by the team (see VerifiedAnswer); assistants follow them over other sources.
  * `api`: a JSON REST API read on a schedule; each item becomes a document (see ApiSourceConfig).
+ * `suggestions`: a JSON list of suggested questions read on a schedule (1.0.43, see SuggestionFeedConfig); never
+ * indexed: assistants show its items through `suggestionSources.feedSourceId`, never through `sourceIds`.
  */
-export const SourceType = z.enum(["url", "sitemap", "website", "manual", "answers", "api"]);
+export const SourceType = z.enum(["url", "sitemap", "website", "manual", "answers", "api", "suggestions"]);
 export const IngestStatus = z.enum(["idle", "queued", "running", "succeeded", "failed"]);
 
 /** Dotted path into a JSON value: `title`, `author.name`, `tags.0`. Empty = the value itself. */
@@ -770,6 +949,52 @@ export const ApiSourceSettings = z.object({
 });
 export type ApiSourceSettings = z.infer<typeof ApiSourceSettings>;
 
+/** Which item fields make a suggested question. Values are dotted paths into each item; defaults follow `content_feed`. */
+export const SuggestionFeedFields = z.object({
+  /** The phrase shown. */
+  text: JsonPath.min(1).default("title"),
+  /** The item's language; missing or empty: the source's `language`. */
+  language: JsonPath.default("lang"),
+  /** Its place in the list (lower first); missing or empty: the order of the list. */
+  rank: JsonPath.default("data.rank"),
+  /** The page people chose for it, used by the check of the sources; optional. */
+  url: JsonPath.default("data.target.url"),
+  /** A stable key of the item; missing: its language and text. */
+  id: JsonPath.default("id"),
+});
+export type SuggestionFeedFields = z.infer<typeof SuggestionFeedFields>;
+
+const SuggestionFeedFieldsShape = {
+  /** Where the items are in the response (see ApiSourceConfig.itemsPath). */
+  itemsPath: JsonPath.default("items"),
+  fields: SuggestionFeedFields.default(SuggestionFeedFields.parse({})),
+  /** The language of items that name none; omitted: the installation's (DEFAULT_LANGUAGE). */
+  language: LanguageCode.optional(),
+  pagination: ApiPagination.default({ type: "nextUrl", nextPath: "next" }),
+};
+
+/**
+ * Settings of a `suggestions` source (1.0.43), generic for any JSON list; the defaults read a `content_feed` feed.
+ * At most 100 items are read (`maxPages`, capped). `headers` are write-only, as for `api` sources.
+ */
+export const SuggestionFeedConfig = z.object({
+  ...SuggestionFeedFieldsShape,
+  headers: RequestHeaders.optional(),
+});
+export type SuggestionFeedConfig = z.infer<typeof SuggestionFeedConfig>;
+
+/** A `suggestions` source's settings as the API returns them (header values left out). */
+export const SuggestionFeedSettings = z.object({
+  itemsPath: z.string(),
+  fields: SuggestionFeedFields,
+  language: LanguageCode.optional(),
+  pagination: ApiPagination,
+  headerNames: z.array(z.string()),
+  /** Saved under another SECRET_KEY, so they cannot be read: enter them again. */
+  headersUnreadable: z.boolean().optional(),
+});
+export type SuggestionFeedSettings = z.infer<typeof SuggestionFeedSettings>;
+
 /** Longest description of a knowledge source. */
 export const SOURCE_DESCRIPTION_MAX = 500;
 /**
@@ -796,6 +1021,8 @@ export const KnowledgeSource = z.object({
   syncIntervalHours: z.number().int().nullable(),
   /** `api` sources: how the API is read; null for other types. */
   config: ApiSourceSettings.nullable().optional(),
+  /** `suggestions` sources (1.0.43): how the feed is read; null for other types. `documentCount` counts its items that can show. */
+  feed: SuggestionFeedSettings.nullable().optional(),
   lastIngestedAt: Timestamp.nullable(),
   createdAt: Timestamp,
 });
@@ -812,13 +1039,15 @@ export const KnowledgeSourceInput = z
     access: z.array(AccessTag).min(1).max(20).default(["public"]),
     /** sitemap, llms.txt and website: maximum pages to fetch. api: maximum items to read. */
     maxPages: z.number().int().min(1).max(5000).default(200),
-    /** Crawled sources: re-crawl every N hours (null = only on demand). */
-    syncIntervalHours: z.number().int().min(1).max(720).nullable().default(null),
+    /** Crawled sources: re-crawl every N hours (null = only on demand). Omitted: only on demand, a suggestions feed daily. */
+    syncIntervalHours: z.number().int().min(1).max(720).nullable().optional(),
     /** api sources only (required there): how to read the API at `url`. */
     config: ApiSourceConfig.optional(),
+    /** suggestions sources only: how to read the feed at `url` (omitted: the defaults). */
+    feed: SuggestionFeedConfig.optional(),
   })
   .refine((v) => v.type === "manual" || v.type === "answers" || v.url !== null, {
-    message: "url is required for url, sitemap, website and api sources",
+    message: "url is required for url, sitemap, website, api and suggestions sources",
     path: ["url"],
   })
   .refine((v) => v.type !== "api" || v.config !== undefined, {
@@ -839,6 +1068,8 @@ export const KnowledgeSourcePatch = z
     syncIntervalHours: z.number().int().min(1).max(720).nullable(),
     /** api sources: replaces the settings. Without `headers`, the stored headers are kept; `{}` removes them. */
     config: ApiSourceConfig,
+    /** suggestions sources: replaces the settings, headers as for `config`. */
+    feed: SuggestionFeedConfig,
   })
   .partial();
 export type KnowledgeSourcePatch = z.infer<typeof KnowledgeSourcePatch>;
@@ -870,6 +1101,34 @@ export const ApiSourceTestResult = z.object({
   ),
 });
 export type ApiSourceTestResult = z.infer<typeof ApiSourceTestResult>;
+
+/** Read a feed of suggested questions with these settings without saving anything (1.0.43). Headers as for test-api. */
+export const SuggestionFeedTestInput = z.object({
+  url: HttpUrl,
+  feed: SuggestionFeedConfig,
+  sourceId: Id.optional(),
+});
+export type SuggestionFeedTestInput = z.infer<typeof SuggestionFeedTestInput>;
+
+/** Why an item of a feed is not used: no text, shorter than 3 or longer than 120 characters, personal data, a repeat. */
+export const SuggestionFeedSkip = z.enum(["no_text", "too_short", "too_long", "personal_data", "duplicate"]);
+
+export const SuggestionFeedTestResult = z.object({
+  /** Items read (100 at most). */
+  itemCount: z.number().int(),
+  /** The first ten, by rank, each with why it would be skipped (null: used); personal data in their texts is masked. */
+  items: z.array(
+    z.object({
+      text: z.string(),
+      language: z.string(),
+      rank: z.number(),
+      url: z.string().nullable(),
+      externalId: z.string(),
+      skipped: SuggestionFeedSkip.nullable(),
+    }),
+  ),
+});
+export type SuggestionFeedTestResult = z.infer<typeof SuggestionFeedTestResult>;
 
 /** Largest file uploaded to a knowledge source. */
 export const KNOWLEDGE_FILE_MAX_BYTES = 20 * 1024 * 1024;
@@ -925,6 +1184,12 @@ export const VerifiedAnswer = z.object({
   answer: z.string(),
   /** The indexed document search reads. */
   documentId: Id.nullable(),
+  /**
+   * The first question line is still a visitor's words, as copied from Insights or a conversation (1.0.43): it is
+   * not offered as a suggested question until a person rewrites it. Cleared when the first line is edited. Absent
+   * from older servers: false.
+   */
+  questionFromVisitor: z.boolean().default(false),
   updatedBy: z.string().nullable(),
   createdAt: Timestamp,
   updatedAt: Timestamp,
@@ -944,6 +1209,11 @@ export const VerifiedAnswerInput = z.object({
    * (e-mail addresses, tax codes, IBAN, VAT, card and phone numbers) is masked before saving.
    */
   fromVisitor: z.boolean().optional(),
+  /**
+   * Whether the first question line is a visitor's words (1.0.43; see VerifiedAnswer.questionFromVisitor). Omitted:
+   * kept while the first line is unchanged, else set by `fromVisitor`.
+   */
+  questionFromVisitor: z.boolean().optional(),
 });
 export type VerifiedAnswerInput = z.infer<typeof VerifiedAnswerInput>;
 
@@ -1625,8 +1895,28 @@ export const ConsoleBrandPatch = ConsoleBrand.partial();
  * version that changes with the image), null without a logo. `logo` repeats the image inline for consoles
  * that do not read `logoUrl` yet; it will be removed.
  */
-export const SignInBrand = ConsoleBrand.extend({ logoUrl: z.string().nullable() });
+export const SignInBrand = ConsoleBrand.extend({
+  logoUrl: z.string().nullable(),
+  /** The installation's language (DEFAULT_LANGUAGE, 1.0.43): the console's language when neither a saved choice nor the browser gives one it has. */
+  language: z.string().optional(),
+});
 export type SignInBrand = z.infer<typeof SignInBrand>;
+
+/** What a new widget or assistant starts with on this installation (GET /v1/admin/defaults, 1.0.43). */
+export const AdminDefaults = z.object({
+  /** The installation's language (DEFAULT_LANGUAGE): new widgets speak it, and new assistants' main texts are in it. */
+  language: z.string(),
+  /** The languages the widget has an interface for, each by its own name ("Italiano"): the choices for a widget and for versions. */
+  languages: z.array(z.object({ code: z.string(), name: z.string() })),
+  /** The texts a new assistant starts with, in `language`. */
+  assistant: z.object({ greeting: z.string(), disclaimer: z.string() }),
+  /**
+   * Refusal and handoff messages that reach each visitor in their language by themselves (the built-in ones in any
+   * language and earlier wording, and the templates'): an assistant whose message is one of them needs no version of it.
+   */
+  selfTranslating: z.object({ refusal: z.array(z.string()), handoff: z.array(z.string()) }),
+});
+export type AdminDefaults = z.infer<typeof AdminDefaults>;
 
 export const TenantSettings = z.object({
   /**

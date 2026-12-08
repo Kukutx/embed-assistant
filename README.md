@@ -1,4 +1,4 @@
-# embed-assistant
+# m-ai-a
 
 **English** · [Italiano](README.it.md)
 
@@ -50,8 +50,8 @@ Templates only fill in instructions, texts, answer style, handoff, blocked topic
 ## Quick start (Docker, about 2 minutes)
 
 ```bash
-git clone https://github.com/Kukutx/embed-assistant.git
-cd embed-assistant
+git clone https://github.com/Kukutx/m-ai-a.git
+cd m-ai-a
 ./scripts/quickstart.sh
 ```
 
@@ -129,7 +129,7 @@ EmbedAssistant.registerTool({
 
 Single-page apps (React, Vue, Svelte, Angular…) can set `window.EmbedAssistantConfig = { widgetId: "wgt_…" }` and inject the script once. See [examples/](examples/).
 
-`EmbedAssistantConfig.strings` replaces any of the widget's own texts, for a language it does not ship or for your own wording, e.g. `{ locale: "ar", strings: { askQuestion: "اطرح سؤالاً", searchHelp: "ابحث في المساعدة" } }`. The keys are those of the built-in English texts ([packages/widget/src/i18n.ts](packages/widget/src/i18n.ts)); missing ones come from the next built-in language in that order (`data-locale`, the widget's default, the page, the browser), else English. The AI tag under each answer cannot be changed. Greeting, suggestions, placeholder and disclaimer are set per assistant in the console.
+`EmbedAssistantConfig.strings` replaces any of the widget's own texts, for a language it does not ship or for your own wording, e.g. `{ locale: "ar", strings: { askQuestion: "اطرح سؤالاً", searchHelp: "ابحث في المساعدة" } }`. The keys are those of the built-in English texts ([packages/widget/src/i18n/en.ts](packages/widget/src/i18n/en.ts)); missing ones come from the next built-in language in that order (`data-locale`, the widget's default, the page, the browser), else the language of the widget's texts, else English. The AI tag under each answer cannot be changed. Greeting, suggestions, placeholder and disclaimer are set per assistant in the console.
 
 ## Signed-in users
 

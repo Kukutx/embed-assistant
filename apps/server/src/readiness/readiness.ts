@@ -1,10 +1,27 @@
 /** Loads what the readiness checks read, for the widgets of one tenant, and keeps the confirmations by hand. */
-import { ROLE_PERMISSIONS, TOPIC_REPORT_MAX_DAYS, type ReadinessConfirmation, type ReadinessItem, type Role, type WidgetReadiness } from "@embed-assistant/protocol";
+import { ROLE_PERMISSIONS, TOPIC_REPORT_MAX_DAYS, type AssistantTextVersion, type ReadinessConfirmation, type ReadinessItem, type Role, type WidgetReadiness, type WidgetTextVersion } from "@embed-assistant/protocol";
 import { listActions } from "../actions/actions.js";
 import type { Sql } from "../db/pool.js";
-import { guardrailsOf, listAssistants, listSources, listWidgets, type AssistantRow, type WidgetRow } from "../db/store.js";
+import {
+  assistantTextsOf,
+  guardrailsOf,
+  listAssistants,
+  listSources,
+  listWidgets,
+  mainLanguageOf,
+  suggestionSourcesOf,
+  widgetLocaleOf,
+  widgetTextsOf,
+  type AssistantRow,
+  type SourceRow,
+  type WidgetRow,
+} from "../db/store.js";
+import { LANGUAGES } from "../i18n/languages/index.js";
+import { defaultLanguage, translatesItself } from "../i18n/messages.js";
+import { ASSISTANT_FIELDS, holds, publicTextsOf, type PublicTexts } from "../i18n/versions.js";
 import { fewAtATime, REPORT_QUERY_WIDTH } from "../insights/fewAtATime.js";
 import { analysisAliases } from "../insights/topics.js";
+import { languagePrivacyUrls } from "../lib/privacyAck.js";
 import { iso } from "../lib/time.js";
 import { listMcpServers } from "../mcp/servers.js";
 import { listConnections } from "../models/connections.js";
@@ -13,6 +30,8 @@ import { modelKey, type ModelRegistry } from "../models/registry.js";
 import { auxAlias } from "../runs/assist.js";
 import { ANSWER_MAX_OUTPUT_TOKENS } from "../runs/executor.js";
 import { templateById } from "../templates/assistants.js";
+import { FEED_KEEP_DAYS } from "../suggestions/feed.js";
+import { chosenLists, itemsIn, loadChecksOf, loadItemsOf, type Checks, type ItemCandidate } from "../suggestions/lists.js";
 import { listWebhooks } from "../webhooks/webhooks.js";
 import {
   applies,
@@ -25,7 +44,10 @@ import {
   type ReadinessContext,
   type ReadinessDataFlows,
   type ReadinessFirstModel,
+  type ReadinessSuggestionList,
+  type ReadinessSuggestions,
   type ReadinessSuite,
+  type ReadinessVersion,
   type Revisions,
   type StoredConfirmation,
   VISITOR_DATA_FREE_EVENTS,
@@ -134,6 +156,12 @@ async function contexts(
   const named = (m: RecordedModel | null): ReadinessFirstModel | null =>
     m ? { key: m.key, name: m.provider === "builtin" ? null : (conns.get(m.id)?.conn.name ?? m.model) } : null;
   const suites = new Map([...suiteRows].map(([id, list]) => [id, list.map((s) => ({ ...s, lastRun: s.lastRun ? { ...s.lastRun, firstModel: named(s.lastRun.firstModel) } : null }))]));
+  // Suggested questions of the assistants of these widgets: what their last check found, and their feed and verified-answer items.
+  // Loaded for all of them at once: a query per assistant would be hundreds for a large tenant.
+  const used = [...new Set(widgets.map((w) => w.assistant_id))].flatMap((id) => (byAssistant.has(id) ? [byAssistant.get(id)!] : []));
+  const [checks, items] = await Promise.all([loadChecksOf(sql, tenantId, used.map((a) => a.id)), loadItemsOf(sql, used)]);
+  const suggested = new Map(used.map((a) => [a.id, { checks: checks.get(a.id)!, items: items.get(a.id)! }]));
+  const now = Date.now();
   const out: { w: WidgetRow; a: AssistantRow; ctx: ReadinessContext; confirmations: Confirmations; revisions: Revisions }[] = [];
   for (const w of widgets) {
     const a = byAssistant.get(w.assistant_id);
@@ -155,6 +183,8 @@ async function contexts(
       operators: people[0]?.n ?? 0,
       handoffWebhooks: hooks[0]?.n ?? 0,
       evalPassPercent: d.evalPassPercent,
+      suggested: suggested.get(a.id)!,
+      feed: feedOf(sources, suggestionSourcesOf(a).feedSourceId, now),
       dataFlows: {
         models: receivingModels(configured, a.model_alias, reportAliases),
         actions: actionFlows(a.action_ids),
@@ -233,16 +263,26 @@ function contextOf(
     operators: number;
     handoffWebhooks: number;
     evalPassPercent: number;
+    suggested: { checks: Pick<Checks, "get">; items: readonly ItemCandidate[] };
+    feed: ReadinessSuggestions["feed"];
     dataFlows: ReadinessDataFlows;
   },
 ): ReadinessContext {
   const g = guardrailsOf(a);
   const def = a.template_id ? templateById(a.template_id) : null;
+  // The AI notice of each language the widget shows, as the public config gives them.
+  const shown = publicTextsOf(a, w);
+  const notice = shown.assistant.disclaimer;
+  const disclaimers = Object.fromEntries(Object.entries(shown.texts).flatMap(([l, v]) => (v.disclaimer && v.disclaimer.trim() !== (notice?.trim() ?? "") ? [[l, v.disclaimer]] : [])));
+  const lists = suggestionLists(shown, x.suggested.checks, x.suggested.items);
+  // A language has suggested questions when its list shows some while a model answers.
+  const suggests = (language: string) => lists.some((l) => l.language === language && l.model.length > 0);
   return {
     widget: {
       id: w.id,
       allowedOrigins: w.allowed_origins,
       privacyUrl: w.theme.privacyUrl ?? null,
+      privacyUrls: languagePrivacyUrls(w),
       privacyAck: { enabled: w.theme.privacyAck?.enabled ?? false, texts: w.theme.privacyAck?.texts ?? {}, reaskDays: w.theme.privacyAck?.reaskDays ?? null },
       features: { history: w.features.history, storage: w.features.storage ?? "local", voice: w.features.voice ?? false, attachments: w.features.attachments ?? false, feedback: w.features.feedback },
       access: w.access,
@@ -250,7 +290,8 @@ function contextOf(
     assistant: {
       id: a.id,
       modelAlias: a.model_alias,
-      disclaimer: a.disclaimer,
+      disclaimer: notice,
+      disclaimers,
       sourceIds: a.source_ids,
       groundedOnly: a.grounded_only,
       handoff: { enabled: a.handoff.enabled, url: a.handoff.url },
@@ -275,7 +316,113 @@ function contextOf(
     operators: x.operators,
     handoffWebhooks: x.handoffWebhooks,
     evalPassPercent: x.evalPassPercent,
+    languages: {
+      widget: widgetLocaleOf(w),
+      installation: defaultLanguage(),
+      assistant: mainLanguageOf(a),
+      interfaces: LANGUAGES,
+      assistantVersions: assistantVersions(a, suggests),
+      widgetVersions: widgetVersions(w),
+    },
+    suggestions: { lists, feed: x.feed },
   };
+}
+
+/**
+ * The suggested questions of each language the widget offers (its main language first), as the public config
+ * chooses them in either mode, with the typed ones and what the last check found for each.
+ */
+export function suggestionLists(shown: PublicTexts, checks: Pick<Checks, "get">, items: readonly ItemCandidate[]): ReadinessSuggestionList[] {
+  const [model, quotes] = (["model", "quotes"] as const).map((mode) => chosenLists(shown.mainLocale, shown.assistant.suggestions, shown.texts, checks, mode, items));
+  const typed = (texts: readonly string[]) => [...new Set(texts)].map((text) => ({ text, answered: checks.get(text)?.answered ?? null }));
+  // Its typed questions and the items the lists take from (hidden ones never show) that the check has not seen.
+  const unchecked = (texts: readonly string[], language: string) =>
+    new Set([...texts, ...Object.values(itemsIn(items, language)).flatMap((x) => x.filter((i) => !i.hidden).map((i) => i.text))].filter((t) => !checks.get(t))).size;
+  const main = shown.assistant.suggestions;
+  return [
+    { language: shown.mainLocale, typed: typed(main), model: model!.main.suggestions, quotes: quotes!.main.suggestions, unchecked: unchecked(main, shown.mainLocale) },
+    ...Object.keys(shown.texts).map((l) => {
+      const own = shown.texts[l]!.suggestions ?? [];
+      return { language: l, typed: typed(own), model: model!.texts[l]!.suggestions ?? [], quotes: quotes!.texts[l]!.suggestions ?? [], unchecked: unchecked(own, l) };
+    }),
+  ];
+}
+
+/** The assistant's feed of suggested questions and how its reads went, `now` in milliseconds; null without one. */
+export function feedOf(sources: readonly Pick<SourceRow, "id" | "name" | "type" | "status" | "last_ingested_at" | "failing_since" | "sync_interval_hours">[], feedId: string | null, now: number): ReadinessSuggestions["feed"] {
+  const f = feedId ? sources.find((x) => x.id === feedId && x.type === "suggestions") : undefined;
+  if (!f) return null;
+  const hours = (d: Date) => (now - d.getTime()) / 3_600_000;
+  return {
+    id: f.id,
+    name: f.name,
+    lastReadAt: f.last_ingested_at,
+    // From its first failed read since the last good one: a short outage after a long wait between reads is not a day.
+    failingHours: f.status === "failed" ? Math.max(0, hours(f.failing_since ?? new Date(now))) : null,
+    itemsLeftHours: f.last_ingested_at ? FEED_KEEP_DAYS * 24 - hours(f.last_ingested_at) : null,
+    syncHours: f.sync_interval_hours,
+  };
+}
+
+/** A main text is set. */
+const filled = (text: string | null | undefined) => !!text?.trim();
+
+/**
+ * The assistant's versions (its texts and handoff messages in other languages), each with the main texts it has none
+ * of, as the console counts them: those set (the handoff texts while handoff is on), but the refusal and handoff
+ * messages only when written by an admin (a built-in or template text reaches each visitor in their language).
+ * A version without typed suggested questions has some when `suggests` its language: the widget shows feed or
+ * verified-answer items there.
+ */
+export function assistantVersions(a: AssistantRow, suggests: (language: string) => boolean = () => false): Record<string, ReadinessVersion> {
+  const texts = assistantTextsOf(a);
+  const messages = Object.fromEntries(Object.entries(a.handoff.messages ?? {}).filter(([, m]) => filled(m)));
+  const handoff = a.handoff.enabled;
+  const needed: [string, boolean, (v: AssistantTextVersion, language: string) => boolean][] = [
+    ["name", filled(a.name), (v) => holds(v.name)],
+    ["greeting", filled(a.greeting), (v) => holds(v.greeting)],
+    ["suggestions", a.suggestions.length > 0, (v, l) => holds(v.suggestions) || suggests(l)],
+    ["placeholder", filled(a.placeholder), (v) => holds(v.placeholder)],
+    ["disclaimer", filled(a.disclaimer), (v) => holds(v.disclaimer)],
+    ["handoffLabel", handoff && filled(a.handoff.label), (v) => holds(v.handoffLabel)],
+    ["teamName", handoff && filled(a.handoff.agentName), (v) => holds(v.teamName)],
+    ["refusalMessage", !translatesItself(guardrailsOf(a).refusalMessage, "guardrailRefusal"), (v) => holds(v.refusalMessage)],
+    ["handoffMessage", handoff && !translatesItself(a.handoff.message, "handoff"), (_, l) => Object.hasOwn(messages, l)],
+  ];
+  const out: Record<string, ReadinessVersion> = {};
+  for (const l of [...new Set([...Object.keys(texts), ...Object.keys(messages)])].sort()) {
+    const v = Object.hasOwn(texts, l) ? texts[l]! : {};
+    out[l] = { missing: needed.filter(([, main, has]) => main && !has(v, l)).map(([key]) => key), onScreen: ASSISTANT_FIELDS.some((k) => holds(v[k])) };
+  }
+  return out;
+}
+
+/** The main texts of a widget a version may have its own of, in the console's order (addresses are not texts). */
+const WIDGET_TEXTS = ["launcherLabel", "teaser", "subtitle", "intro", "suggestionsTitle", "linksTitle", "notice", "links", "signInMessage"] as const satisfies readonly (keyof WidgetTextVersion)[];
+
+/** The widget's versions, each with the main texts it has none of: those set, the sign-in message only for signed-in visitors. */
+export function widgetVersions(w: WidgetRow): Record<string, ReadinessVersion> {
+  const texts = widgetTextsOf(w);
+  const t = w.theme;
+  const main: Record<(typeof WIDGET_TEXTS)[number], boolean> = {
+    launcherLabel: filled(t.launcherLabel),
+    teaser: filled(t.teaser),
+    subtitle: filled(t.subtitle),
+    intro: filled(t.intro),
+    suggestionsTitle: filled(t.suggestionsTitle),
+    linksTitle: filled(t.linksTitle),
+    notice: filled(t.notice),
+    links: (t.links?.length ?? 0) > 0,
+    signInMessage: w.access === "signed-in" && filled(w.sign_in_message),
+  };
+  return Object.fromEntries(
+    Object.keys(texts)
+      .sort()
+      .map((l) => {
+        const v = texts[l]!;
+        return [l, { missing: WIDGET_TEXTS.filter((k) => main[k] && !holds(v[k])), onScreen: Object.values(v).some(holds) }];
+      }),
+  );
 }
 
 /** The widget's confirmations, with the tenant-wide ones where the widget has none; withdrawn ones are none. */

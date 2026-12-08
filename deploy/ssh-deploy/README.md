@@ -6,7 +6,7 @@ The [Deploy workflow](../../.github/workflows/deploy.yml) upgrades your own serv
 
 ```bash
 useradd --create-home --shell /bin/bash deploy
-curl -fsSL https://raw.githubusercontent.com/Kukutx/embed-assistant/main/deploy/ssh-deploy/deploy-gate.sh -o /usr/local/bin/deploy-gate
+curl -fsSL https://raw.githubusercontent.com/Kukutx/m-ai-a/main/deploy/ssh-deploy/deploy-gate.sh -o /usr/local/bin/deploy-gate
 chmod 755 /usr/local/bin/deploy-gate
 install -d -m 755 /etc/deploy-gate
 echo 'deploy ALL=(root) NOPASSWD: /etc/deploy-gate/*' > /etc/sudoers.d/deploy-gate && chmod 440 /etc/sudoers.d/deploy-gate

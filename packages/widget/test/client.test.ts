@@ -315,14 +315,15 @@ describe("one browser, several people (shared computers)", () => {
   /** An expired user token of the site for `sub` (refused by the server). */
   const expired = (sub: string, iat = 1) => `eyJhbGciOiJIUzI1NiJ9.${btoa(JSON.stringify({ sub, iat })).replace(/=+$/, "")}.expired`;
   const sessions = () => (fetch as ReturnType<typeof vi.fn>).mock.calls.filter(([u]) => String(u).endsWith("/v1/sessions")).map(([, i]) => JSON.parse(String((i as RequestInit).body)) as Record<string, string>);
-  /** What a visitor leaves in the browser: a conversation, an open request for a person, its notices. */
+  /** What a visitor leaves in the browser: a conversation, an open request for a person, its notices, the language chosen. */
   const work = (c: Client, conv: string) => {
     c.set("conversation", conv);
     c.set("handoff", JSON.stringify({ c: conv, t: Date.now() }));
     c.set("notices", JSON.stringify({ [conv]: [{ a: null, t: "Maria joined the conversation" }] }));
+    c.set("lang", "en");
   };
-  const kept = () => Object.fromEntries(["conversation", "handoff", "notices"].map((k) => [k, localStorage.getItem(KEY(k))]));
-  const nothing = { conversation: null, handoff: null, notices: null };
+  const kept = () => Object.fromEntries(["conversation", "handoff", "notices", "lang"].map((k) => [k, localStorage.getItem(KEY(k))]));
+  const nothing = { conversation: null, handoff: null, notices: null, lang: null };
 
   it("refused, then another person signs in and out: the next anonymous visitor gets nothing of either", async () => {
     server();
@@ -360,7 +361,7 @@ describe("one browser, several people (shared computers)", () => {
     expect(next.setTokenProvider(() => "maria")).toBe(false); // nothing to clear on screen
     expect(next.awaitsIdentity).toBe(false);
     await next.canStart();
-    expect(kept()).toEqual({ conversation: "conv_1", handoff: expect.any(String), notices: expect.any(String) });
+    expect(kept()).toEqual({ conversation: "conv_1", handoff: expect.any(String), notices: expect.any(String), lang: "en" });
     await page("luca");
     expect(kept()).toEqual(nothing);
   });
@@ -375,7 +376,7 @@ describe("one browser, several people (shared computers)", () => {
       work(await page(first), "conv_a");
       const anon = localStorage.getItem(KEY("anon"));
       await page(again); // the next page, the same person
-      expect(kept()).toEqual({ conversation: "conv_a", handoff: expect.any(String), notices: expect.any(String) });
+      expect(kept()).toEqual({ conversation: "conv_a", handoff: expect.any(String), notices: expect.any(String), lang: "en" });
       expect(localStorage.getItem(KEY("anon"))).toBe(anon);
       await page(second);
       expect(kept()).toEqual(nothing);
@@ -475,7 +476,7 @@ describe("one browser, several people (shared computers)", () => {
     await started;
     expect(next.subjectKind).toBe("user");
     expect(sessions().at(-1)).toMatchObject({ userToken: "maria" });
-    expect(kept()).toEqual({ conversation: "conv_1", handoff: expect.any(String), notices: expect.any(String) });
+    expect(kept()).toEqual({ conversation: "conv_1", handoff: expect.any(String), notices: expect.any(String), lang: "en" });
   });
 
   it("identify() while a refused token's session is being asked for: the new user is signed in, nothing more is asked for the old one", async () => {
@@ -517,7 +518,7 @@ describe("one browser, several people (shared computers)", () => {
     await vi.waitFor(() => expect(sessions()).toHaveLength(2));
     await flush();
     expect(c.subjectKind).toBe("user");
-    expect(kept()).toEqual({ conversation: "conv_1", handoff: expect.any(String), notices: expect.any(String) });
+    expect(kept()).toEqual({ conversation: "conv_1", handoff: expect.any(String), notices: expect.any(String), lang: "en" });
     expect(c.setTokenProvider(() => "luca")).toBe(false);
     await vi.waitFor(() => expect(kept()).toEqual(nothing));
     expect(sessions().at(-1)).toMatchObject({ userToken: "luca" });
@@ -548,7 +549,7 @@ describe("one browser, several people (shared computers)", () => {
     await Promise.all([started, next.canStart()]); // e.g. the kept conversation loads meanwhile
     expect(sessions()).toHaveLength(2); // one for this page
     expect(sessions().at(-1)).toMatchObject({ userToken: "maria" });
-    expect(kept()).toEqual({ conversation: "conv_1", handoff: expect.any(String), notices: expect.any(String) });
+    expect(kept()).toEqual({ conversation: "conv_1", handoff: expect.any(String), notices: expect.any(String), lang: "en" });
   });
 
   it("no identify() within the wait: the page goes on anonymously, with nothing of the signed-in user", async () => {
@@ -584,7 +585,7 @@ describe("one browser, several people (shared computers)", () => {
     expect(new Client("https://a.example", "wgt_1", "it").setTokenProvider(null)).toBe(false);
     await page(null);
     await page();
-    expect(kept()).toEqual({ conversation: "conv_1", handoff: expect.any(String), notices: expect.any(String) });
+    expect(kept()).toEqual({ conversation: "conv_1", handoff: expect.any(String), notices: expect.any(String), lang: "en" });
     expect(localStorage.getItem(KEY("anon"))).toBe(anon);
   });
 });
@@ -609,6 +610,39 @@ describe("client language", () => {
     c.setLocale("fr");
     await c.createConversation();
     expect(started).toEqual(["it", "fr"]);
+  });
+
+  it("a session asked for in the previous language and answered after a change is dropped, not kept for the new one", async () => {
+    const started: string[] = [];
+    const auth: string[] = [];
+    let answerFirst = () => {};
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const path = new URL(url).pathname;
+        if (path === "/v1/sessions") {
+          const { locale } = JSON.parse(String(init!.body)) as { locale: string };
+          started.push(locale);
+          // The first answer comes only after the visitor chose another language.
+          if (started.length === 1) await new Promise<void>((r) => (answerFirst = r));
+          return new Response(JSON.stringify({ token: `tok-${locale}`, expiresAt: new Date(Date.now() + 3600_000).toISOString(), subject: { id: "a", kind: "anonymous", name: null } }), { status: 201 });
+        }
+        auth.push(new Headers(init?.headers).get("authorization") ?? "");
+        return new Response(JSON.stringify({ id: "conv_1", title: null, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z" }), { status: 201 });
+      }),
+    );
+    const c = new Client("https://a.example", "wgt_1", "en");
+    const created = c.createConversation();
+    await vi.waitFor(() => expect(started).toEqual(["en"]));
+    c.setLocale("it");
+    answerFirst();
+    await created;
+    expect(started).toEqual(["en", "it"]);
+    expect(auth).toEqual(["Bearer tok-it"]);
+    expect(JSON.parse(localStorage.getItem(KEY("session"))!)).toMatchObject({ token: "tok-it", locale: "it" });
+    // The next request reuses the Italian one.
+    await c.createConversation();
+    expect([started.length, auth.at(-1)]).toEqual([2, "Bearer tok-it"]);
   });
 });
 

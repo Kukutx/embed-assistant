@@ -92,8 +92,14 @@ function parseOr400(schema: z.ZodType, value: unknown, where: string): unknown {
  * its limits and kind when they apply, and a stable `reason` for refinements that have one.
  */
 export function issueDetail(i: z.core.$ZodIssue): Record<string, unknown> {
-  const x = i as unknown as Record<string, unknown> & { params?: { reason?: unknown } };
+  const x = i as unknown as Record<string, unknown> & { params?: { reason?: unknown }; issues?: { message?: string; params?: { reason?: unknown } }[] };
   const out: Record<string, unknown> = { path: i.path.join("."), message: i.message, code: i.code };
+  // A refused key of a map (a language code): the key's own message and reason.
+  if (i.code === "invalid_key" && x.issues?.length) {
+    const own = x.issues.find((n) => typeof n.params?.reason === "string") ?? x.issues[0]!;
+    if (own.message) out.message = own.message;
+    if (typeof own.params?.reason === "string") out.reason = own.params.reason;
+  }
   for (const k of ["maximum", "minimum", "inclusive", "origin", "format"]) {
     if (x[k] !== undefined) out[k] = typeof x[k] === "bigint" ? Number(x[k]) : x[k];
   }

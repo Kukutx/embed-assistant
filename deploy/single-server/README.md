@@ -4,7 +4,7 @@ The cheapest production-shaped setup: one Linux VM (a free Oracle Cloud Arm inst
 
 ```bash
 # On the server, as root (or with sudo):
-curl -fsSL https://raw.githubusercontent.com/Kukutx/embed-assistant/main/deploy/single-server/install.sh -o install.sh
+curl -fsSL https://raw.githubusercontent.com/Kukutx/m-ai-a/main/deploy/single-server/install.sh -o install.sh
 sudo DOMAIN=assistant.example.com KEYS_FILE=./keys.env bash install.sh
 ```
 

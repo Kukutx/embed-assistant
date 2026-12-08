@@ -7,7 +7,7 @@ import type { ModelRegistry } from "../models/registry.js";
 import { emitWebhook } from "../webhooks/webhooks.js";
 import { auxAlias, helperModels, summarizeForHandoff } from "./assist.js";
 import { forModel, visitorTurns } from "./visitorText.js";
-import { handoffMessage, messages as texts, visitorLanguage, type Language, type VisitorLanguage } from "../i18n/messages.js";
+import { handoffMessage, messages as texts, ownVersion, visitorLanguage, type VisitorLanguage } from "../i18n/messages.js";
 
 type Tx = Sql | import("postgres").TransactionSql<{}>;
 
@@ -77,7 +77,7 @@ export async function requestHandoff(deps: { sql: Sql; models: ModelRegistry; lo
     return { at: (row ?? conv).handoff_at, notify: row ?? null };
   });
   const result = (at: Date | null | undefined): HandoffResult => ({
-    message: handoffMessage(p.assistant.handoff, language),
+    message: handoffMessage(p.assistant, language),
     url: p.assistant.handoff.url,
     requestedAt: (at ?? new Date()).toISOString(),
   });
@@ -129,11 +129,11 @@ async function conversationLanguage(sql: Tx, tenantId: string, conversationId: s
 }
 
 /** A stored conversation's language: the visitor's latest messages, else the page of its latest answer, else the widget's default. */
-async function storedConversationLanguage(sql: Tx, conv: Pick<ConversationRow, "tenant_id" | "id" | "widget_id">): Promise<Language> {
+async function storedConversationLanguage(sql: Tx, conv: Pick<ConversationRow, "tenant_id" | "id" | "widget_id">): Promise<VisitorLanguage> {
   const [where] = await sql<{ locale: string | null; default_locale: string | null }[]>`
     SELECT (SELECT r.context->>'locale' FROM runs r WHERE r.conversation_id = ${conv.id} ORDER BY r.created_at DESC LIMIT 1) AS locale,
       (SELECT default_locale FROM widgets WHERE id = ${conv.widget_id}) AS default_locale`;
-  return (await conversationLanguage(sql, conv.tenant_id, conv.id, [where?.locale, where?.default_locale])).language;
+  return conversationLanguage(sql, conv.tenant_id, conv.id, [where?.locale, where?.default_locale]);
 }
 
 /**
@@ -145,7 +145,10 @@ export function ownName(requested: string | null | undefined, actor: Pick<Actor,
   return requested?.trim() || own || null;
 }
 
-/** The name visitors see for a person on the team: their own, else the assistant's team name, else the default in the visitor's language. */
+/**
+ * The name visitors see for a person on the team: their own, else the assistant's team name (its version in the
+ * language the visitor writes in, else the main one), else the default in the visitor's language.
+ */
 export async function operatorName(
   sql: Tx,
   conv: Pick<ConversationRow, "tenant_id" | "id" | "widget_id" | "assistant_id">,
@@ -155,5 +158,6 @@ export async function operatorName(
   const own = ownName(requested, actor);
   if (own) return own;
   const assistant = await getAssistant(sql, conv.tenant_id, conv.assistant_id);
-  return assistant?.handoff.agentName?.trim() || texts(await storedConversationLanguage(sql, conv)).teamName;
+  const visitor = await storedConversationLanguage(sql, conv);
+  return (assistant && ownVersion(assistant, "teamName", visitor)) || assistant?.handoff.agentName?.trim() || texts(visitor.language).teamName;
 }

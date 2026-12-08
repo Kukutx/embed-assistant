@@ -8,6 +8,7 @@ Where assistants get their answers from. Every source has a type:
 | `sitemap` | Every page of a `sitemap.xml`, or of an [llms.txt](https://llmstxt.org) index |
 | `url` | One page |
 | `api` | A JSON REST API: each item it returns becomes a document (see below) |
+| `suggestions` | A JSON list of suggested questions, such as a portal's most searched pages (1.0.43). Never searched: see [a feed of suggested questions](#a-feed-of-suggested-questions) |
 | `manual` | Files uploaded in the console and documents pushed with `PUT /v1/admin/sources/{id}/documents` |
 | `answers` | Verified answers written by the team |
 
@@ -137,3 +138,60 @@ A news API at `https://www.example.com/api/v1/news` returns the list itself, wit
 ```
 
 Each news item becomes a document titled after the news, with the text, the further information (its HTML read as text) and the useful links, dated with `date`. A news item whose three body fields are all empty is not stored (its earlier copy, if any, stays). Items are told apart by title and date. Without a `url` field or `urlTemplate`, citations show the title without a link; if the site has a page per news item, add its address pattern as `urlTemplate`.
+
+## Suggested questions and the sources
+
+The suggested questions on the chat's start screen are checked against the sources ahead of time (1.0.43), never while a visitor waits, so a question the assistant cannot answer is not offered when it matters.
+
+- **The check.** For each suggested question of an assistant, in every language, the server runs the assistant's own search for an anonymous visitor (`public` knowledge only, the least any visitor reads), then the selection that answers quoting the sources make, at the assistant's floor (**Answers without an AI model**, else `QUOTES_MIN_RELEVANCE`). It is the same code, so the check follows the quoting mode as it changes. It runs twice: with the search a question gets now, and with the keyword search alone, which is what a question gets while the embeddings provider is down. *Answered*: the first finds a passage to quote. *Ready for quotes*: both do. A question with a blocked term gets no search, as in a chat. With masking of personal data on, each question is searched and its quotes chosen masked, as a visitor's (so a question only its personal data would answer counts as not answered); blocked terms are matched on it as typed, as in a chat.
+- **What visitors see.** While a language model answers, the typed questions always show (the console flags those the sources do not answer). While answers are only quotes ([configuration](configuration.md#when-only-quotes-answer)), only the questions ready for quotes show, and one not checked yet does not; with none left, the start screen shows no suggested questions. Each language shows its own list only, never another language's.
+- **When it runs.** When an assistant's suggested questions, language versions, sources, model alias, quotes floor, blocked terms or masking of personal data change; when a sync, an upload, a pushed or deleted document, or a saved, imported or deleted verified answer changes one of its sources; when a source's access or description changes; and once a day, also for assistants never checked (after an upgrade). One background job per assistant (`check_suggestions`, on its own lane of the worker, so it never waits behind a crawl; one waiting is never doubled, and it starts only once the change that asked for it is saved); with an embeddings model, each question costs one embeddings call. When the sources, model alias, quotes floor, blocked terms or masking of personal data change (masked questions reach the search models in other words), the earlier results no longer count: until the new check ends, the questions count as not checked yet (hidden while answers are only quotes). A check that was running when the assistant changed writes nothing, and the most used verified answers are written with the results of the check that counted them.
+- **In the console.** **Assistants → Edit → What visitors see now** lists each list of the saved assistant with where each question came from, *Answered by the sources* or *No answer in the sources*, *Shown* or *Hidden when no AI model answers*, and when the sources were last checked (`GET /v1/admin/assistants/{id}/suggestions`, [API](api.md)). The [readiness check](operations.md#readiness-check) of each widget gives advice for the languages it offers: a typed question with no answer in the sources (`suggestions_answered`), a language left without suggested questions while answers are only quotes (`suggestions_quotes`), and a feed failing for a day or whose items are about to stop showing (`suggestions_feed`).
+- **From visitors' questions.** **Insights → Top questions → Add to suggested questions** (roles that change configuration) adds a visitor's question to the list of one language, with personal data masked (`POST /v1/admin/assistants/{id}/suggestions`). While its text stays as the visitor wrote it, the list shows where it came from: rewrite it as the team would ask. Visitors' questions never become suggested questions by themselves.
+- **Verified answers copied from visitors.** An answer saved from Insights or a conversation (**Write the answer**, **Correct this answer**) keeps its first question line marked *A visitor's words* (`questionFromVisitor`) until a person rewrites that line, and is not offered as a suggested question until then.
+
+### Besides the typed questions
+
+An assistant can also show, after its typed questions and in this order (**Assistants → Edit → Suggested questions: also show**, `suggestionSources` in the [API](api.md#admin-api); both off by default):
+
+- **The items of a feed** (`feedSourceId`): a knowledge source of type `suggestions`, below.
+- **The verified answers visitors use most** (`verifiedAnswers`): the first question line of each verified answer in the assistant's sources that its answers cited for at least 3 different visitors in the last 30 days, most visitors first (one person asking ten times counts once). Only answers in a source anyone may read (`public` access) count: a staff-only or signed-in answer's question is never shown to every visitor. A line still marked *A visitor's words* is left out until a person rewrites it, and so is a line shorter than 3 or longer than 120 characters or that looks like personal data. Its language is the one the server detects in the line, else the assistant's main language. They are counted again at each check; one whose answer is deleted, marked *A visitor's words* again, or in a source that is no longer `public` or no longer the assistant's stops showing on a fresh config (cached up to a minute), before that check, and so does the earlier wording of one whose first question line is rewritten (the new line, if it qualifies, shows after the check; one a person hid stays hidden).
+  - **Answers saved before 1.0.43 carry no mark,** also those copied from visitors then: before turning this on, check that the first question line of each verified answer is written as the team would ask, since it is shown to every visitor as written.
+  - **Known limit:** visitors are counted by the identity the chat gives them, and an anonymous visitor's id is chosen by their browser, so one determined person can make an answer look used by several visitors. It can only bring forward a question line the team wrote, never a visitor's words.
+
+Each language's list takes the typed questions in their order, then the feed's items in that language by rank, then the verified answers in that language, without repeats, up to 6. A feed item or verified answer shows only when the sources answer it: while a language model answers, when the check finds a passage to quote; while answers are only quotes, when it is ready for quotes. A language version without typed questions of its own shows the items in its language. Only the first 20 items of each origin and language are checked and can show. A blocked term of the assistant in an item makes its check find nothing, so it never shows.
+
+**Hide** (on a feed item or verified answer, in *What visitors see now*) keeps it hidden, also when later reads bring it back; **Show again** undoes it (`PATCH /v1/admin/assistants/{id}/suggestions/{itemId}` with `{ hidden }`). A feed's item is hidden for every assistant that shows the feed.
+
+### A feed of suggested questions
+
+A `suggestions` source reads a JSON list on a schedule (every 24 hours unless set, at most every 144 hours so that its items never lapse between two good reads: a longer one is refused with `400`, `reason: feed_interval_too_long`; `syncIntervalHours: null` reads it only when synced by hand) and keeps its items as suggested questions. It works like an [API source](#api-sources-json): headers stored encrypted, pagination, the address guard, conditional requests, status and `lastError`, a test of the settings. Its items are never indexed: they answer no question and are not searched. An assistant shows them only through `suggestionSources.feedSourceId`; adding the source to `sourceIds` is refused (`400`, `reason: feed_as_knowledge`), and so is naming a source of another type as the feed (`not_a_feed`).
+
+```json
+{
+  "name": "Most searched pages",
+  "type": "suggestions",
+  "url": "https://www.example.com/api/content-feed/v1/ricerche_popolari",
+  "feed": { "language": "it" }
+}
+```
+
+`feed` (every setting optional; the defaults read a `content_feed` feed):
+
+| Setting | Default | |
+| --- | --- | --- |
+| `itemsPath` | `items` | Where the list is in the response, as for API sources |
+| `fields.text` | `title` | The phrase visitors see |
+| `fields.language` | `lang` | The item's language (`pt-BR` counts as `pt`); missing: `language` |
+| `language` | the installation's `DEFAULT_LANGUAGE` | The language of items that name none |
+| `fields.rank` | `data.rank` | Its place in the list, lower first; missing, or equal to another's: the order of the list |
+| `fields.url` | `data.target.url` | Optional: the page people chose for it. The check records whether the passages it would quote include that page |
+| `fields.id` | `id` | A stable key of the item; missing: its language and text |
+| `pagination` | `{ "type": "nextUrl", "nextPath": "next" }` | As for API sources |
+| `headers` | none | Write-only, as for API sources |
+
+- **Cleaning.** Each text is read as plain text (tags removed, entities decoded, spaces collapsed). An item is skipped when it has no text, is shorter than 3 or longer than 120 characters, looks like personal data (masking would change it: an e-mail, a phone number, a tax code, an IBAN…) or repeats the key of an item above it. The source's `lastError` says how many were skipped and why. At most 100 items are read (`maxPages`, capped at 100), the first ones in the feed's order, and then sorted by rank: a feed should list its highest-ranked items first.
+- **When it fails.** A feed that cannot be read, answers an empty list or has no usable item counts as down: the sync fails with the reason and the items stay for 7 days after the last read that had them, then they are dropped. The same goes for a feed synced only by hand: the [readiness check](operations.md#readiness-check) says so a day before. Items no longer in a feed that works are dropped at once (hidden ones stay hidden if they come back; one shown again after the feed left it out goes at the next read, which ignores the validators whenever what shows differs from what that read left, as when an item is hidden or shown again).
+- **What it counts.** `documentCount` is the number of its items that can show (read within 7 days, not hidden).
+- **Who may manage it.** As for API sources: `config:write` to create, change or test it, because its headers are credentials and its items reach every visitor; editors can sync and delete it. Deleting it takes it off every assistant that showed it, as a new version of each.
+- **Trying the settings.** `POST /v1/admin/sources/test-feed` with `{ url, feed, sourceId? }` reads the feed without saving anything and returns how many items it has (100 at most) and the first ten by rank, each with `skipped`: `no_text`, `too_short`, `too_long`, `personal_data`, `duplicate`, or `null` when used; personal data in the texts is masked. Headers as for `test-api`. In the console: *Add knowledge*, type *Suggested questions (feed)*, **Test**.
