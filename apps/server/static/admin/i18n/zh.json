@@ -1707,5 +1707,7 @@
 "Widget paused: {0}": "聊天组件已暂停：{0}",
 "pause": "暂停",
 "resume": "恢复",
-"Change what visitors see": "更改访客看到的内容"
+"Change what visitors see": "更改访客看到的内容",
+"{0} resumed this widget on {1}, so it is not paused any more: nothing was changed.": "{0} 已于 {1} 恢复此聊天组件，它不再处于暂停状态：未做任何更改。",
+"Someone resumed this widget meanwhile, so it is not paused any more: nothing was changed.": "在此期间有人恢复了此聊天组件，它不再处于暂停状态：未做任何更改。"
 }

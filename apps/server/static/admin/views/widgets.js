@@ -1,7 +1,7 @@
 import { allowed, isOwner } from "../lib/auth.js";
 import { contrast, currentBrand } from "../lib/brand.js";
 import { LANG, tx } from "../lib/i18n.js";
-import { address, api, busySubmit, confirmAction, copyButton, currentPage, errorNotice, field, guardUnsaved, h, hashParam, headRow, lines, markField, MAX_TOKEN_BUDGET, modal, opener, ownerNote, readOnly, safely, savedMeanwhile, showError, THEMES } from "../lib/ui.js";
+import { address, api, busySubmit, confirmAction, copyButton, currentPage, errorNotice, field, fmtDate, guardUnsaved, h, hashParam, headRow, lines, markField, MAX_TOKEN_BUDGET, modal, notice, opener, ownerNote, readOnly, safely, savedMeanwhile, showError, THEMES } from "../lib/ui.js";
 import { pauseText, readinessBox, showReadinessIfOpen } from "../lib/readiness.js";
 import { route } from "../lib/nav.js";
 import { siteOrigin } from "../lib/addresses.js";
@@ -184,6 +184,23 @@ function pauseBox(w, changed) {
     draw(now);
     changed(now);
   };
+  // Someone resumed it since this form opened: nothing changes, and the box says who and when (from the audit log,
+  // when this role may read it).
+  const resumedMeanwhile = async (now) => {
+    const [last] = allowed("security:manage")
+      ? ((await api("GET", `/audit-log?action=widgets.resume&targetId=${encodeURIComponent(now.id)}&limit=1`).catch(() => null))?.items ?? [])
+      : [];
+    after(now);
+    const note = notice(
+      last
+        ? tx("{0} resumed this widget on {1}, so it is not paused any more: nothing was changed.", last.actor.name ?? last.actor.id ?? "", fmtDate(last.at))
+        : tx("Someone resumed this widget meanwhile, so it is not paused any more: nothing was changed."),
+    );
+    note.tabIndex = -1;
+    box.prepend(note);
+    // The button pressed is gone: the focus goes to what replaced it.
+    note.focus();
+  };
   const draw = (now) =>
     box.replaceChildren(
       now.paused
@@ -197,9 +214,18 @@ function pauseBox(w, changed) {
                   class: "btn",
                   type: "button",
                   text: tx("Change what visitors see"),
+                  // As the widget is now, not as the form opened; whilePaused: a resume while the dialog is open wins too.
                   onclick: safely(async () => {
-                    const mode = await pauseDialog(now);
-                    if (mode && mode !== now.paused.mode) after(await api("POST", `/widgets/${now.id}/pause`, { mode }));
+                    const fresh = await api("GET", `/widgets/${now.id}`);
+                    if (!fresh.paused) return resumedMeanwhile(fresh);
+                    const mode = await pauseDialog(fresh);
+                    if (!mode || mode === fresh.paused.mode) return;
+                    try {
+                      after(await api("POST", `/widgets/${now.id}/pause`, { mode, whilePaused: true }));
+                    } catch (err) {
+                      if (err.status !== 409 || err.details?.reason !== "not_paused") throw err;
+                      await resumedMeanwhile(await api("GET", `/widgets/${now.id}`));
+                    }
                   }),
                 })
               : null,

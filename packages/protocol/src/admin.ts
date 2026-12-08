@@ -691,7 +691,14 @@ export const Widget = z.object({
 export type Widget = z.infer<typeof Widget>;
 
 /** POST /v1/admin/widgets/{id}/pause: what visitors see while it is paused (the console proposes `hide`). */
-export const PauseWidgetInput = z.object({ mode: PauseMode });
+export const PauseWidgetInput = z.object({
+  mode: PauseMode,
+  /**
+   * Change only a pause that still holds (1.0.44): when the widget is not paused (someone resumed it meanwhile), 409
+   * `not_paused` and nothing changes, instead of pausing it again. For a form that changes what visitors see.
+   */
+  whilePaused: z.boolean().optional(),
+});
 export type PauseWidgetInput = z.infer<typeof PauseWidgetInput>;
 
 

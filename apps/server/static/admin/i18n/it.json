@@ -1707,5 +1707,7 @@
 "Widget paused: {0}": "Widget sospeso: {0}",
 "pause": "sospensione",
 "resume": "ripresa",
-"Change what visitors see": "Cambia cosa vedono i visitatori"
+"Change what visitors see": "Cambia cosa vedono i visitatori",
+"{0} resumed this widget on {1}, so it is not paused any more: nothing was changed.": "{0} ha ripreso questo widget il {1}, quindi non è più sospeso: non è stato cambiato nulla.",
+"Someone resumed this widget meanwhile, so it is not paused any more: nothing was changed.": "Nel frattempo qualcuno ha ripreso questo widget, quindi non è più sospeso: non è stato cambiato nulla."
 }

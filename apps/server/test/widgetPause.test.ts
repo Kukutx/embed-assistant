@@ -300,7 +300,8 @@ describe.skipIf(!DB)("widget pause (postgres)", () => {
     expect((await handoffJobs()).slice(jobs)[0]!.summary).toEqual(expect.any(String));
 
     const rows = await sql<{ action: string; actor_name: string; changes: unknown }[]>`
-      SELECT action, actor_name, changes FROM audit_log WHERE action IN ('widgets.pause', 'widgets.resume') AND at >= ${since} ORDER BY at, id`;
+      SELECT action, actor_name, changes FROM audit_log
+      WHERE action IN ('widgets.pause', 'widgets.resume') AND target_id = ${widgetId} AND at >= ${since} ORDER BY at, id`;
     expect(rows).toEqual([
       { action: "widgets.pause", actor_name: "admin@pause.example", changes: { mode: "hide" } },
       { action: "widgets.pause", actor_name: "ops-key", changes: { mode: "notice" } },
@@ -313,6 +314,29 @@ describe.skipIf(!DB)("widget pause (postgres)", () => {
     await insertAdminKey(sql, other, "other", k.hash, k.prefix);
     await admin("POST", `/widgets/${widgetId}/pause`, { mode: "hide" }, 404, k.key);
     expect((await admin("GET", `/widgets/${widgetId}`)).paused).toBeNull();
+  });
+
+  it("with whilePaused, changes what visitors see only while it is still paused", async () => {
+    [{ since }] = await sql<{ since: Date }[]>`SELECT now() AS since`;
+    // Resumed meanwhile (the test before): a form opened while it was paused must not pause it again.
+    const refused = await admin("POST", `/widgets/${widgetId}/pause`, { mode: "notice", whilePaused: true }, 409);
+    expect(refused.error.details).toMatchObject({ reason: "not_paused" });
+    expect((await admin("GET", `/widgets/${widgetId}`)).paused).toBeNull();
+    expect((await config()).paused).toBeNull();
+    // A widget that does not exist (or is another organization's) stays 404.
+    await admin("POST", "/widgets/wgt_missing/pause", { mode: "hide", whilePaused: true }, 404);
+    // Still paused: only the mode changes, as without it.
+    const p = (await admin("POST", `/widgets/${widgetId}/pause`, { mode: "hide" })).paused;
+    expect((await admin("POST", `/widgets/${widgetId}/pause`, { mode: "notice", whilePaused: true })).paused).toEqual({ ...p, mode: "notice" });
+    await admin("POST", `/widgets/${widgetId}/resume`);
+    // The refused one is not in the audit log.
+    const rows = await sql<{ action: string; changes: unknown }[]>`
+      SELECT action, changes FROM audit_log WHERE target_id = ${widgetId} AND at >= ${since} ORDER BY at, id`;
+    expect(rows).toEqual([
+      { action: "widgets.pause", changes: { mode: "hide" } },
+      { action: "widgets.pause", changes: { mode: "notice", whilePaused: true } },
+      { action: "widgets.resume", changes: null },
+    ]);
   });
 
   it("says it is paused before asking for the privacy acknowledgement", async () => {

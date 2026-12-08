@@ -676,11 +676,12 @@ export async function setWidgetSecret(sql: Tx, tenantId: string, id: string, enc
  * columns, not updated_at: a form open meanwhile is not "saved by someone else", and its save cannot undo the pause.
  * A new question reads the row FOR SHARE (routes/chat.ts), so once this has returned no question is taken.
  */
-export async function pauseWidget(sql: Tx, tenantId: string, id: string, mode: PauseMode, by: string | null): Promise<WidgetRow | null> {
+export async function pauseWidget(sql: Tx, tenantId: string, id: string, mode: PauseMode, by: string | null, whilePaused = false): Promise<WidgetRow | null> {
+  // whilePaused: only a pause that still holds changes (null when the widget runs, as when it does not exist).
   const rows = await sql<WidgetRow[]>`
     UPDATE widgets SET paused_at = coalesce(paused_at, now()), paused_by = CASE WHEN paused_at IS NULL THEN ${by} ELSE paused_by END,
       pause_mode = ${mode}
-    WHERE tenant_id = ${tenantId} AND id = ${id}
+    WHERE tenant_id = ${tenantId} AND id = ${id} ${whilePaused ? sql`AND paused_at IS NOT NULL` : sql``}
     RETURNING *`;
   return rows[0] ?? null;
 }

@@ -1,4 +1,4 @@
-import { expect, expectAccessible, openPage, seed, signIn, test } from "./helpers.js";
+import { allowConsoleError, expect, expectAccessible, openPage, seed, signIn, signInAs, test } from "./helpers.js";
 
 // Pausing a widget from the console (1.0.44), as an administrator does during an incident, and what a
 // visitor meets meanwhile on a page that embeds it with the real loader.
@@ -132,4 +132,55 @@ test("pauses and resumes a widget from the console: the chat hidden, then a noti
   await ask.press("Enter");
   await expect(back.page.locator(".ea-msg-assistant").last()).toContainText(/script/i, { timeout: 15_000 });
   await back.close();
+});
+
+test("a form opened before another administrator resumed the widget does not pause it again", async ({ page, browser, request, baseURL }) => {
+  const name = "Pause two administrators";
+  const widgetId = await pausableWidget(request, baseURL, name);
+  const headers = { authorization: `Bearer ${seed().adminKey}` };
+  const pause = async () => expect((await request.post(`/v1/admin/widgets/${widgetId}/pause`, { headers, data: { mode: "notice" } })).status()).toBe(200);
+  const stored = async () => (await (await request.get(`/v1/admin/widgets/${widgetId}`, { headers })).json()).paused;
+  await pause();
+
+  // The first administrator opens the widget while it is paused.
+  await signIn(page);
+  await openPage(page, "widgets");
+  const row = page.locator("tr", { hasText: name });
+  await row.getByRole("button", { name: "Edit" }).click();
+  const status = page.getByRole("dialog", { name: `Edit ${name}` }).locator(".pause-box");
+  await expect(status).toContainText("Paused since");
+
+  // A second administrator, in another browser, resumes it from the list.
+  const other = await browser.newContext();
+  const second = await other.newPage();
+  await signInAs(second, "admin");
+  await openPage(second, "widgets");
+  await second.locator("tr", { hasText: name }).getByRole("button", { name: "Resume" }).click();
+  await second.getByRole("dialog", { name: "Please confirm" }).getByRole("button", { name: "Resume" }).click();
+  await expect(second.locator("tr", { hasText: name }).locator(".badge.warn")).toHaveCount(0);
+  await other.close();
+
+  // The first one's form, as it was: changing what visitors see says who resumed it and when, and pauses nothing.
+  await status.getByRole("button", { name: "Change what visitors see" }).click();
+  await expect(status.locator(".notice").first()).toHaveText(/^admin-.*@example\.com resumed this widget on .+, so it is not paused any more: nothing was changed\.$/);
+  await expect(status.locator(".notice").first()).toBeFocused();
+  await expect(status).toContainText("The chat is running.");
+  await expect(page.getByRole("dialog", { name: "Change what visitors see" })).toHaveCount(0);
+  await expect(row.locator(".badge.warn")).toHaveCount(0);
+  expect(await stored()).toBeNull();
+
+  // Resumed while the dialog is open: the server refuses to pause it again (whilePaused), the form says so.
+  allowConsoleError(page, /status of 409 \(Conflict\).*\/pause$/);
+  await pause();
+  await page.keyboard.press("Escape");
+  await openPage(page, "widgets");
+  await row.getByRole("button", { name: "Edit" }).click();
+  await status.getByRole("button", { name: "Change what visitors see" }).click();
+  const change = page.locator("dialog[open]").last();
+  await change.getByRole("radio", { name: /Hide the chat/ }).check();
+  expect((await request.post(`/v1/admin/widgets/${widgetId}/resume`, { headers })).status()).toBe(200);
+  await change.getByRole("button", { name: "Save" }).click();
+  await expect(status.locator(".notice").first()).toContainText("resumed this widget on");
+  await expect(status).toContainText("The chat is running.");
+  expect(await stored()).toBeNull();
 });

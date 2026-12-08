@@ -92,7 +92,7 @@ import { documentProblem, DocumentWithoutTextError, extractDocument } from "../.
 import { normalizeDate } from "../../knowledge/html.js";
 import { encrypt } from "../../lib/crypto.js";
 import { ApiPageError, ApiThrottled, openHeaders, previewApi, sealHeaders, storedSettings } from "../../knowledge/connectors/jsonApi.js";
-import { ApiError, badRequest, forbidden, notFound } from "../../lib/errors.js";
+import { ApiError, badRequest, conflictBecause, forbidden, notFound } from "../../lib/errors.js";
 import { randomToken } from "../../lib/ids.js";
 import { redactPii } from "../../lib/pii.js";
 import { actorName, param, route } from "../define.js";
@@ -408,12 +408,14 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
         "`mode` says what visitors see: `hide`, no button on pages loaded from now on (within a minute: the public config is cached), and a chat " +
         "already open shows a notice at the next question; `notice`, the button stays and the chat shows a fixed notice with the widget's notice " +
         "and links. Conversations a person on the team handles go on (messages, replies), and visitors can still ask for a person (without an AI " +
-        "summary). Pausing a paused widget changes only `mode`. Not part of PATCH, and `updatedAt` does not change: a form saved meanwhile neither " +
-        "undoes nor overwrites it. Recorded in the audit log (`widgets.pause`, with the mode).",
+        "summary). Pausing a paused widget changes only `mode`; with `whilePaused`, a widget that is not paused (resumed meanwhile) gives 409 " +
+        "`not_paused` and stays as it is. Not part of PATCH, and `updatedAt` does not change: a form saved meanwhile neither undoes nor " +
+        "overwrites it. Recorded in the audit log (`widgets.pause`, with the mode).",
       auth: "admin", body: PauseWidgetInput, response: { status: 200, schema: Widget },
     },
     async (c, { body }) => {
-      const w = await pauseWidget(sql, tid(c), param(c, "id"), body.mode, actorName(c));
+      const w = await pauseWidget(sql, tid(c), param(c, "id"), body.mode, actorName(c), body.whilePaused);
+      if (!w && body.whilePaused && (await getWidget(sql, tid(c), param(c, "id")))) throw conflictBecause("the widget is not paused: someone resumed it meanwhile", "not_paused");
       if (!w) throw notFound("widget");
       widgets.invalidate(w.id);
       return c.json(toWidget(w, s.secretsKey));
