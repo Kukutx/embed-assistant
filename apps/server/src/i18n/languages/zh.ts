@@ -13,6 +13,7 @@ export default {
       timeout: "回答用时过长，请重试。",
       internal_error: "回答时出现问题，请重试。",
       executor_lost: "回答已中断，请重试。",
+      widget_paused: "助手暂时停用，请稍后再试。",
     },
     handoff: "已将你的请求转给人工客服，我们会尽快回复你。",
     guardrailRefusal: "抱歉，这个问题我无法协助。还有其他可以帮你的吗？",

@@ -14,6 +14,7 @@ export default {
       timeout: "A resposta demorou demais. Tente novamente.",
       internal_error: "Algo deu errado durante a resposta. Tente novamente.",
       executor_lost: "A resposta foi interrompida. Tente novamente.",
+      widget_paused: "O assistente está em pausa por enquanto. Tente novamente mais tarde.",
     },
     handoff: "Encaminhei sua solicitação a um atendente. Responderemos o mais breve possível.",
     guardrailRefusal: "Desculpe, não posso ajudar com isso. Posso ajudar com outra coisa?",

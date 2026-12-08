@@ -15,6 +15,7 @@ export default {
       timeout: "The answer took too long. Please try again.",
       internal_error: "Something went wrong while answering. Please try again.",
       executor_lost: "The answer was interrupted. Please try again.",
+      widget_paused: "The assistant is paused for now. Please try again later.",
     },
     handoff: DEFAULT_HANDOFF_MESSAGE,
     guardrailRefusal: DEFAULT_REFUSAL_MESSAGE,

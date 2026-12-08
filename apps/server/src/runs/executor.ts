@@ -95,6 +95,13 @@ export class RunInterrupted extends Error {
   }
 }
 
+/** The widget was paused after the question was taken: the run ends (`widget_paused`) before the model is called (again). */
+export class WidgetPaused extends Error {
+  constructor() {
+    super("widget paused");
+  }
+}
+
 /**
  * The run was ended elsewhere while this executor still ran it (marked lost by another instance
  * after a database stall, or deleted): it stops without writing anything more.
@@ -459,6 +466,8 @@ export class RunExecutor {
       await this.acquire(signal);
       slot = true;
       timings.queueMs = Date.now() - queued;
+      // Paused while the question waited for a place: it ends here, no model is called.
+      await this.endIfPaused(job);
       const [run] = await sql<{ status: string }[]>`
         UPDATE runs SET status = CASE WHEN status = 'queued' THEN 'running' ELSE status END, started_at = now(), heartbeat_at = now()
         WHERE id = ${job.runId} RETURNING status`;
@@ -738,6 +747,8 @@ export class RunExecutor {
         }
         transcript.push({ role: "tool", results });
         answerStart = text.length;
+        // Paused meanwhile (e.g. while the visitor was asked to confirm an action): the model is not called again.
+        await this.endIfPaused(job);
       }
       // "Let me look that up." before a search reads oddly in the saved answer; keep it only
       // when nothing followed the tool call (e.g. a handoff after the answer).
@@ -843,7 +854,15 @@ export class RunExecutor {
       if (!takenOver) {
         // Stable codes for clients that show their own text; the message is in the run's language.
         const interrupted = signal.aborted && signal.reason instanceof RunInterrupted;
-        const failure: FailureCode = interrupted ? "executor_lost" : err instanceof ModelError ? "model_error" : signal.aborted ? "timeout" : "internal_error";
+        const failure: FailureCode = interrupted
+          ? "executor_lost"
+          : err instanceof WidgetPaused
+            ? "widget_paused"
+            : err instanceof ModelError
+              ? "model_error"
+              : signal.aborted
+                ? "timeout"
+                : "internal_error";
         const code = cancelled ? "cancelled" : failure;
         try {
           // Only while no other instance ended the run (e.g. marked it lost after a database stall).
@@ -880,6 +899,13 @@ export class RunExecutor {
       clearTimeout(timeout);
       metrics.duration.observe(Date.now() - started);
     }
+  }
+
+  /** Ends the run (WidgetPaused) when its widget is paused now: read on the database, whatever caches say. */
+  private async endIfPaused(job: RunJob): Promise<void> {
+    const [w] = await this.sql<{ paused: boolean }[]>`
+      SELECT paused_at IS NOT NULL AS paused FROM widgets WHERE tenant_id = ${job.tenantId} AND id = ${job.widgetId}`;
+    if (w?.paused) throw new WidgetPaused();
   }
 
   /** Fill in what is known when the run ends: first token, total, and why the extractive mode answered. */

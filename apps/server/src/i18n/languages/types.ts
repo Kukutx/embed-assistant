@@ -5,7 +5,7 @@
  */
 
 /** Codes of run.failed events that carry a server-written message. */
-export type FailureCode = "model_error" | "timeout" | "internal_error" | "executor_lost";
+export type FailureCode = "model_error" | "timeout" | "internal_error" | "executor_lost" | "widget_paused";
 
 /** Texts the server writes into a conversation, and short texts for the team. */
 export interface Messages {

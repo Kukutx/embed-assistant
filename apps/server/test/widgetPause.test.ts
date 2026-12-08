@@ -328,3 +328,138 @@ describe.skipIf(!DB)("widget pause (postgres)", () => {
     expect(ask.error.code).toBe("privacy_ack_required");
   });
 });
+
+/**
+ * Writes "Writing…", then waits until the test lets it finish; a question about the cart first asks the page for it
+ * (a page tool). Records the question of every call.
+ */
+class GatedModel implements ChatModel {
+  readonly id = "gated";
+  readonly provider = "test";
+  readonly model = "gated";
+  calls: string[] = [];
+  private gate: Promise<void> = Promise.resolve();
+  release: () => void = () => {};
+  hold() {
+    this.gate = new Promise((r) => (this.release = r));
+  }
+  available() {
+    return true;
+  }
+  async *stream(req: ChatRequest): AsyncIterable<ChatChunk> {
+    this.calls.push(req.question);
+    if (req.question.includes("cart") && !req.messages.some((m) => m.role === "tool") && req.tools?.some((t) => t.name === "get_cart")) {
+      yield { type: "tool_call", call: { id: `tu_${this.calls.length}`, name: "get_cart", input: {} } };
+      return;
+    }
+    yield { type: "text", text: "Writing… " };
+    await this.gate;
+    yield { type: "text", text: `AI: ${req.question}` };
+    yield { type: "usage", inputTokens: 1, outputTokens: 1 };
+  }
+}
+
+describe.skipIf(!DB)("widget pause and the questions already taken (postgres)", () => {
+  let sql: Sql;
+  let s: Services;
+  let app: ReturnType<typeof createApp>;
+  let adminKey: string;
+  let widgetId: string;
+  let token: string;
+  const model = new GatedModel();
+
+  const req = (method: string, path: string, key: string, body?: unknown) =>
+    app.request(path, {
+      method,
+      headers: { origin: ORIGIN, authorization: `Bearer ${key}`, ...(body !== undefined ? { "content-type": "application/json" } : {}) },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+  const json = async (res: Promise<Response>, status: number) => {
+    const r = await res;
+    const text = await r.text();
+    expect(r.status, text).toBe(status);
+    return text ? JSON.parse(text) : null;
+  };
+  const visitor = (method: string, path: string, body?: unknown, status = 200) => json(req(method, path, token, body), status);
+  const admin = (path: string, body?: unknown) => json(req("POST", `/v1/admin${path}`, adminKey, body), 200);
+  const until = async (test: () => Promise<boolean> | boolean, what: string) => {
+    for (let i = 0; i < 200; i++) {
+      if (await test()) return;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    throw new Error(`timed out: ${what}`);
+  };
+  const runRow = async (id: string) => (await sql<{ status: string; error_code: string | null }[]>`SELECT status, error_code FROM runs WHERE id = ${id}`)[0]!;
+  const ended = (id: string) => until(async () => !["queued", "running"].includes((await runRow(id)).status), `run ${id} ended`);
+  const events = (id: string) => sql<{ type: string; data: Record<string, any> }[]>`SELECT type, data FROM run_events WHERE run_id = ${id} ORDER BY seq`;
+  const ask = async (content: string, extra: Record<string, unknown> = {}) => {
+    const conv = (await visitor("POST", "/v1/conversations", {}, 201)).id as string;
+    return (await visitor("POST", `/v1/conversations/${conv}/runs`, { content, ...extra }, 202)).run.id as string;
+  };
+
+  beforeAll(async () => {
+    sql = createSql(DB!, 6);
+    await sql.unsafe("DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;");
+    await migrate(sql);
+    // One answer at a time: a second question waits for a place.
+    const cfg = loadConfig({ SECRET_KEY: "test-secret-key-0123456789abcdefghijkl", DATABASE_URL: DB, LOG_LEVEL: "silent", SERVE_WIDGET: "false", SERVE_CONSOLE: "false", MAX_CONCURRENT_RUNS: "1" });
+    const models = new ModelRegistry({ deployments: [], aliases: { standard: [] } });
+    models.register(model, ["standard"]);
+    s = createServices(cfg, { sql, log: createLogger("silent"), models });
+    await s.bus.listen();
+    app = createApp(s);
+    const tenantId = await createTenant(sql, "Pause runs");
+    const k = generateAdminKey();
+    await insertAdminKey(sql, tenantId, "ops-key", k.hash, k.prefix);
+    adminKey = k.key;
+    const a = await json(req("POST", "/v1/admin/assistants", adminKey, { name: "Help", followUps: false, queryRewrite: false }), 201);
+    widgetId = (await json(req("POST", "/v1/admin/widgets", adminKey, { assistantId: a.id, name: "Shop", allowedOrigins: [ORIGIN] }), 201)).widget.id;
+    token = (await json(app.request("/v1/sessions", { method: "POST", headers: { origin: ORIGIN, "content-type": "application/json" }, body: JSON.stringify({ widgetId, anonymousId: "pause-runs-abcdefghijklmnop" }) }), 201)).token;
+  });
+
+  afterAll(async () => {
+    if (!sql) return;
+    model.release();
+    await s.executor.shutdown(1000);
+    await sql.end({ timeout: 5 });
+  });
+
+  it("a question waiting for a place ends without reaching the model; the answer being written finishes", async () => {
+    model.hold();
+    const writing = await ask("first question");
+    await until(() => model.calls.includes("first question"), "the first answer started");
+    const waiting = await ask("second question");
+    expect((await runRow(waiting)).status).toBe("queued");
+    await admin(`/widgets/${widgetId}/pause`, { mode: "notice" });
+    model.release();
+    await ended(writing);
+    await ended(waiting);
+    expect(await runRow(writing)).toMatchObject({ status: "completed", error_code: null });
+    expect((await events(writing)).find((e) => e.type === "message.completed")!.data.message.content).toContain("AI: first question");
+    expect(await runRow(waiting)).toMatchObject({ status: "failed", error_code: "widget_paused" });
+    const last = (await events(waiting)).at(-1)!;
+    expect(last).toMatchObject({ type: "run.failed", data: { code: "widget_paused", message: "The assistant is paused for now. Please try again later." } });
+    expect(model.calls).not.toContain("second question");
+    await admin(`/widgets/${widgetId}/resume`);
+  });
+
+  it("a question waiting for the page's tool result ends without calling the model again", async () => {
+    model.calls.length = 0;
+    const run = await ask("What is in my cart?", { clientTools: [{ name: "get_cart", description: "Items in the visitor's cart", parameters: { type: "object", properties: {} } }] });
+    await until(async () => (await events(run)).some((e) => e.type === "tool.input_required"), "the page was asked for its tool");
+    const callId = (await events(run)).find((e) => e.type === "tool.input_required")!.data.callId as string;
+    await admin(`/widgets/${widgetId}/pause`, { mode: "hide" });
+    await visitor("POST", `/v1/runs/${run}/tool-results`, { callId, output: { items: 2 } }, 204);
+    await ended(run);
+    expect(await runRow(run)).toMatchObject({ status: "failed", error_code: "widget_paused" });
+    expect((await events(run)).at(-1)).toMatchObject({ type: "run.failed", data: { code: "widget_paused" } });
+    expect(model.calls).toEqual(["What is in my cart?"]);
+    await admin(`/widgets/${widgetId}/resume`);
+  });
+
+  it("resumed, questions are answered again", async () => {
+    const run = await ask("third question");
+    await ended(run);
+    expect(await runRow(run)).toMatchObject({ status: "completed" });
+  });
+});

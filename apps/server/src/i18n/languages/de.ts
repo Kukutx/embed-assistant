@@ -14,6 +14,7 @@ export default {
       timeout: "Die Antwort hat zu lange gedauert. Bitte versuchen Sie es noch einmal.",
       internal_error: "Beim Antworten ist ein Fehler aufgetreten. Bitte versuchen Sie es noch einmal.",
       executor_lost: "Die Antwort wurde unterbrochen. Bitte versuchen Sie es noch einmal.",
+      widget_paused: "Der Assistent ist vorübergehend pausiert. Bitte versuchen Sie es später noch einmal.",
     },
     handoff: "Ich habe Ihre Anfrage an einen Mitarbeiter weitergeleitet. Wir melden uns so schnell wie möglich.",
     guardrailRefusal: "Entschuldigung, dabei kann ich nicht helfen. Kann ich Ihnen anders weiterhelfen?",

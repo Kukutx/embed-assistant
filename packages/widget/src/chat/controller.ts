@@ -599,7 +599,25 @@ export class ChatController {
       // runs (also after the visitor left the conversation). Without Web Locks (or refused) it runs them at once.
       run.held = !navigator.locks;
       this.claim(run, run.runId, true);
-      await client.streamRun(created.run.id, (e) => this.onEvent(vm, e, false, run), abort.signal, (lost) => this.connection(vm, lost));
+      // Paused after the question was taken (it waited for a place, or for a page tool): nothing was answered.
+      let paused = false;
+      await client.streamRun(
+        created.run.id,
+        (e) => {
+          if (e.type === "run.failed" && e.data.code === "widget_paused" && vm.status !== "complete") paused = true;
+          this.onEvent(vm, e, false, run);
+        },
+        abort.signal,
+        (lost) => this.connection(vm, lost),
+      );
+      if (paused && !left()) {
+        // As for a question refused when asked: the question (and its files) wait in the box, behind the paused screen.
+        this.remove(user);
+        this.remove(vm);
+        back();
+        view.paused();
+        return;
+      }
       if (abort.signal.aborted && vm.status === "streaming") vm.status = "cancelled";
     } catch (err) {
       if (left()) return; // nothing to report for a question left behind

@@ -292,6 +292,25 @@ describe("asking", () => {
     expect(s.view.banner).not.toHaveBeenCalled();
   });
 
+  it("paused after the question was taken (it waited for a place): the paused screen, the question back in the box", async () => {
+    const s = setup({ events: [ev("run.started", { modelAlias: "standard" }), ev("run.failed", { code: "widget_paused", message: "The assistant is paused for now." })] });
+    await s.chat.send("Where is my parcel?");
+    expect(s.view.paused).toHaveBeenCalledOnce();
+    expect(s.view.restore).toHaveBeenCalledWith("Where is my parcel?");
+    expect(s.chat.messages).toEqual([]);
+    expect(events(s, "error")).toEqual([]);
+    expect(s.chat.running).toBeNull();
+    // Another failure stays a failed answer with its Retry, as before.
+    s.view.paused.mockClear();
+    const t = setup({ events: [ev("run.failed", { code: "model_error", message: "No model answered." })] });
+    await t.chat.send("Where is my parcel?");
+    expect(t.view.paused).not.toHaveBeenCalled();
+    expect(t.chat.messages.map((m) => [m.role, m.status])).toEqual([
+      ["user", "complete"],
+      ["assistant", "failed"],
+    ]);
+  });
+
   it("starts a new conversation when the stored one was deleted", async () => {
     const s = setup({ stored: "conv_old" });
     s.client.createRun.mockRejectedValueOnce(new ApiError(404, "not_found", "gone"));

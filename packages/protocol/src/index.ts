@@ -87,6 +87,8 @@ export const RunFailureCode = {
   Timeout: "timeout",
   Internal: "internal_error",
   ExecutorLost: "executor_lost",
+  /** The widget was paused after the question was taken (1.0.44): no model answered it. Show it as for `widget_paused`. */
+  WidgetPaused: "widget_paused",
 } as const;
 export type RunFailureCode = (typeof RunFailureCode)[keyof typeof RunFailureCode];
 
