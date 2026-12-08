@@ -221,7 +221,8 @@ async function mcpTools(x) {
   const approve = async (items, done) => {
     try {
       const r = await api("POST", `/mcp-servers/${x.id}/approve`, { tools: items });
-      render(r, h("p", { class: "notice", role: "status", text: done }));
+      // Said to screen readers once (announce); the notice stays in view.
+      render(r, h("p", { class: "notice", text: done }));
       announce(done);
     } catch (err) {
       // Changed since shown: nothing was approved; the tools are shown again as they are now.
