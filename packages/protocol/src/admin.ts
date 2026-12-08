@@ -931,13 +931,15 @@ export type SourceSyncInput = z.infer<typeof SourceSyncInput>;
 /**
  * Why the last sync of a crawled source read it only in part, so that it removed nothing (1.0.44): a code with its
  * figures, for clients to word in their own language (`lastError` holds the server's own words). `page_limit`: it
- * stopped at the source's page limit (`maxPages`) with more pages found (`website`) or listed (`sitemap`);
- * `sitemap_files`: the sitemap index lists more sitemap files than a sync reads. `params.limit` is that limit.
+ * stopped at the source's page (`api`: item) limit, `maxPages`, with more found (`website`) or listed (`sitemap`,
+ * `api`); `sitemap_files`: the sitemap index lists more sitemap files than a sync reads (`limit`: 50);
+ * `sitemap_unread`: a sitemap the site lists in its robots.txt could not be read (`website`; `url`: its address).
  */
-export const SourceSyncNote = z.object({
-  code: z.enum(["page_limit", "sitemap_files"]),
-  params: z.object({ limit: z.number().int() }),
-});
+export const SourceSyncNote = z.discriminatedUnion("code", [
+  z.object({ code: z.literal("page_limit"), params: z.object({ limit: z.number().int() }) }),
+  z.object({ code: z.literal("sitemap_files"), params: z.object({ limit: z.number().int() }) }),
+  z.object({ code: z.literal("sitemap_unread"), params: z.object({ url: z.string() }) }),
+]);
 export type SourceSyncNote = z.infer<typeof SourceSyncNote>;
 
 export const KnowledgeSource = z.object({

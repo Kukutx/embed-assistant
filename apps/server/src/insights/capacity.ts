@@ -227,7 +227,8 @@ export function capacityAlerts(i: AlertInput, t: CapacityThresholds): CapacityAl
     out.push({ code: "source_sync_failed", severity: "warning", params: { source: src.name, error: src.error }, target: { type: "source", id: src.id, name: src.name } });
   }
   for (const src of i.partialSources ?? []) {
-    const params = { source: src.name, type: src.type, reason: src.note.code, limit: src.note.params.limit };
+    // The note's own figures: `limit`, or the `url` of a sitemap that could not be read.
+    const params = { source: src.name, type: src.type, reason: src.note.code, ...src.note.params };
     out.push({ code: "source_sync_partial", severity: "warning", params, target: { type: "source", id: src.id, name: src.name } });
   }
   for (const p of i.aliasProblems ?? []) {

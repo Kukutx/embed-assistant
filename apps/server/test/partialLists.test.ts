@@ -94,6 +94,11 @@ const site = {
   llms: [] as string[],
   /** /w/: the start page's links to /w/a<i>, each linking /w/b<i>0 and /w/b<i>1. */
   sections: [0, 1, 2, 3],
+  /** /robots.txt, when set (else 404). */
+  robots: null as string | null,
+  /** /wsm.xml: a sitemap of website pages by name (/w/<name>), or the status it answers instead. */
+  websiteSitemap: [] as string[],
+  websiteSitemapStatus: null as number | null,
   /** How long a page of the website waits before it answers, by path. */
   delay: (_path: string) => 0,
   /** Paths of the website fetched, in order. */
@@ -153,6 +158,11 @@ describe.skipIf(!DB)("partial lists and crawls remove nothing", () => {
         rs.writeHead(200, { "content-type": "text/html" }).end(`<!doctype html><html><head><title>${title}</title></head><body><main><h1>${title}</h1>${body}</main></body></html>`);
       const urlset = (names: string[]) => `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${names.map((n) => `<url><loc>${base}/p/${n}</loc></url>`).join("")}</urlset>`;
       if (u.pathname === "/sm.xml") return xml(urlset(site.sitemap));
+      if (u.pathname === "/robots.txt") return site.robots === null ? void rs.writeHead(404).end() : void rs.writeHead(200, { "content-type": "text/plain" }).end(site.robots);
+      if (u.pathname === "/wsm.xml") {
+        if (site.websiteSitemapStatus) return void rs.writeHead(site.websiteSitemapStatus).end("unavailable");
+        return xml(`<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${site.websiteSitemap.map((n) => `<url><loc>${base}/w/${n}</loc></url>`).join("")}</urlset>`);
+      }
       if (u.pathname === "/idx.xml") return xml(`<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${site.index.map((n) => `<sitemap><loc>${base}/f/${n}.xml</loc></sitemap>`).join("")}</sitemapindex>`);
       const file = /^\/f\/([\w-]+)\.xml$/.exec(u.pathname);
       if (file) return file[1] === site.failFile ? void rs.writeHead(500).end("down") : xml(urlset([file[1]!]));
@@ -166,6 +176,8 @@ describe.skipIf(!DB)("partial lists and crawls remove nothing", () => {
         if (u.pathname === "/w/") return html("Start", `<p>The start page of the test site, linking its sections.</p>${site.sections.map((i) => `<a href="/w/a${i}">a${i}</a>`).join(" ")}`);
         const section = /^\/w\/a(\d)$/.exec(u.pathname);
         if (section && site.sections.includes(Number(section[1]))) return html(`Section a${section[1]}`, `<p>Section a${section[1]} of the test site, with two pages.</p><a href="/w/b${section[1]}1">1</a> <a href="/w/b${section[1]}0">0</a>`);
+        const orphan = /^\/w\/(o\d+)$/.exec(u.pathname);
+        if (orphan) return html(`Orphan ${orphan[1]}`, `<p>Page ${orphan[1]}, listed in the site's sitemap and linked from no page.</p>`);
         const leaf = /^\/w\/b(\d)(\d)$/.exec(u.pathname);
         if (leaf && site.sections.includes(Number(leaf[1]))) return html(`Page b${leaf[1]}${leaf[2]}`, `<p>Page b${leaf[1]}${leaf[2]} of the test site, a leaf with no links.</p>`);
       }
@@ -368,6 +380,34 @@ describe.skipIf(!DB)("partial lists and crawls remove nothing", () => {
     const read = await source(llms);
     expect(read).toMatchObject({ documentCount: 3, syncNotes: [{ code: "page_limit", params: { limit: 3 } }] });
     expect(read.lastError).toBe('could not read the pages after the first 3 (llms.txt lists more than the page limit: raise "Max pages" in the source\'s settings), so nothing was removed');
+  });
+
+  it("removes nothing when a sitemap the site lists cannot be read, and skips one the site no longer has", async () => {
+    site.sections = [0];
+    site.robots = `User-agent: *\nSitemap: ${base}/wsm.xml\n`;
+    site.websiteSitemap = ["o1"];
+    const id = await create("Site with a sitemap", "website", `${base}/w/`, { maxPages: 50 });
+    expect(await source(id)).toMatchObject({ status: "succeeded", lastError: null, syncNotes: [] });
+    // o1 is reached only through the sitemap.
+    expect(await docs(id)).toEqual(["", "a0", "b00", "b01", "o1"]);
+
+    // The sitemap answers 500: what it lists is unknown, so its page stays, and the source says why.
+    site.websiteSitemapStatus = 500;
+    const unread = await sync(id);
+    expect(unread).toMatchObject({ status: "succeeded", documentCount: 5, syncNotes: [{ code: "sitemap_unread", params: { url: `${base}/wsm.xml` } }] });
+    expect(unread.lastError).toBe(`could not read the sitemap ${base}/wsm.xml (sitemap HTTP 500), so nothing was removed`);
+    expect(await docs(id)).toEqual(["", "a0", "b00", "b01", "o1"]);
+    expect((await partialAlerts()).filter((a) => a.target.id === id)).toEqual([
+      { code: "source_sync_partial", severity: "warning", params: { source: "Site with a sitemap", type: "website", reason: "sitemap_unread", url: `${base}/wsm.xml` }, target: { type: "source", id, name: "Site with a sitemap" } },
+    ]);
+
+    // A sitemap the site no longer has (404) lists nothing: the page only it reached goes, as before.
+    site.websiteSitemapStatus = 404;
+    expect(await sync(id)).toMatchObject({ status: "succeeded", lastError: null, documentCount: 4, syncNotes: [] });
+    expect(await docs(id)).toEqual(["", "a0", "b00", "b01"]);
+    site.robots = null;
+    site.websiteSitemapStatus = null;
+    site.sections = [0, 1, 2, 3];
   });
 
   it("reads the same pages of a site larger than the limit at every sync, removes nothing and says so", async () => {

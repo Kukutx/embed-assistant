@@ -578,7 +578,7 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
       keepAll = true;
       notes.push(`could not read ${partial}, so nothing was removed`);
       partialNotes.push(note);
-      deps.log.warn({ sourceId, note: note.code, limit: note.params.limit }, `ingest: could not read ${partial}`);
+      deps.log.warn({ sourceId, note: note.code, ...note.params }, `ingest: could not read ${partial}`);
     };
     /** List sources: what the read listed (different items), and what it is measured against (set by judgeList). */
     let listed = null as { items: number; baseline: ListBaseline | null; scope: string; partial: string | null } | null;
@@ -790,7 +790,14 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
       // Pages listed in the site's sitemaps are crawled too (orphans that no link reaches).
       const fromSitemaps: string[] = [];
       for (const sm of robots.sitemaps.slice(0, 5)) {
-        fromSitemaps.push(...(await collectSitemapUrls(sm, source.max_pages, fetchOpts).then((r) => r.urls, () => [])));
+        try {
+          fromSitemaps.push(...(await collectSitemapUrls(sm, source.max_pages, fetchOpts, { skipGone: true })).urls);
+        } catch (err) {
+          // A sitemap that could not be read (a server error, a timeout) may list pages no link reaches: the read is
+          // partial, and nothing is removed. One the site no longer has (404, 410) lists nothing, and is skipped.
+          const why = isPrivateRefusal(err) ? privateNetworkMessage("INGEST_ALLOW_PRIVATE_NETWORKS") : (err as Error).message;
+          readPart(`the sitemap ${sm} (${why})`, { code: "sitemap_unread", params: { url: sm } });
+        }
       }
       // A site with more pages than the limit is read in part: the pages not read this time may still be there.
       // The same pages are read each time (crawl's order), and none is removed until the limit covers the site.
@@ -1171,12 +1178,13 @@ export const MAX_SITEMAP_FILES = 50;
  * lists, in order, reading at most MAX_SITEMAP_FILES files. `more`: it lists more pages than `max` (once `max` pages
  * are listed, the files left are read only until one more page turns up, and one that cannot be read counts as
  * more); `filesLeft`: files the index lists were not read. Either leaves the list incomplete. Before that, a file
- * that answers an error fails the read.
+ * that answers an error fails the read; with `skipGone`, one the site no longer has (404, 410) lists nothing instead.
  */
 async function collectSitemapUrls(
   root: string,
   max: number,
   opts: { allowPrivate: boolean },
+  { skipGone = false } = {},
 ): Promise<{ urls: string[]; more: boolean; filesLeft: boolean }> {
   const urls: string[] = [];
   const listed = new Set<string>();
@@ -1191,6 +1199,7 @@ async function collectSitemapUrls(
     let parsed: ReturnType<typeof parseSitemap>;
     try {
       const res = await safeFetch(next, { ...opts, accept: "application/xml,text/xml,*/*;q=0.5" });
+      if (skipGone && (res.status === 404 || res.status === 410)) continue;
       if (res.status >= 400) throw new Error(`sitemap HTTP ${res.status}`);
       parsed = parseSitemap(res.body);
     } catch (err) {
