@@ -5,6 +5,7 @@ import "../src/app.js";
 import { languageFile } from "./language-files.js";
 import { IDENTIFY_GRACE_MS } from "../src/client.js";
 import { personPlaceholder } from "../src/composer.js";
+import { I } from "../src/dom.js";
 import { STRINGS, type Locale } from "../src/i18n/index.js";
 import { STYLES } from "../src/styles.js";
 
@@ -2156,6 +2157,7 @@ describe("a paused widget (1.0.44)", () => {
         return sse([
           ["message.started", { messageId: "msg_a" }],
           ["message.delta", { messageId: "msg_a", text: "Controllo l'ordine." }],
+          ["tool.input_required", { callId: "c1", name: "cancel_order", title: "Annullo l'ordine", kind: "confirmation", input: {}, timeoutMs: 120000 }],
           ["run.cancelled", { reason: "widget_paused", message: IT.paused }],
         ]);
       // The next question is refused: the widget is paused.
@@ -2172,6 +2174,12 @@ describe("a paused widget (1.0.44)", () => {
     const answer = w.$(".ea-msg-assistant")!;
     expect(answer.querySelector(".ea-content")!.textContent).toBe("Controllo l'ordine.");
     expect(answer.querySelector(".ea-note")!.textContent).toBe(IT.stopped);
+    // The action it asked to confirm was not done: a cross, no spinner, and nothing left to approve.
+    const step = answer.querySelector(".ea-tool")!;
+    expect(step.textContent).toBe("Annullo l'ordine");
+    expect(step.querySelector(".ea-spin")).toBeNull();
+    expect(step.querySelector("path")!.getAttribute("d")).toBe(/ d="([^"]+)"/.exec(I.x)![1]);
+    expect(answer.querySelector(".ea-confirm")).toBeNull();
     expect(w.$<HTMLTextAreaElement>(".ea-input")!.value).toBe("");
     expect(w.events.some(([e]) => e === "error")).toBe(false);
     // Asked again: refused, the paused screen with the question in the box.
