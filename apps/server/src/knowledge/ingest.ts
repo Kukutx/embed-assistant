@@ -897,11 +897,12 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
       // Taken off its job first, as in the final write; when another run of the job used it, this one failed as an ordinary sync.
       const mine = run && ends ? await takeAcceptance(tx, run) : false;
       if (run && ends && !mine && err instanceof ApiListRefused) message = err.ordinary;
-      // Only a refused empty list is kept to be accepted; any other failure leaves nothing to accept. What an earlier
-      // sync noted of a partial read goes too: the failure is what the source shows now.
-      const refused = refusal && err instanceof ApiListRefused ? { ...refusal, ...(await removable(tx, sourceId, [])) } : null;
-      await saveRefusal(tx, sourceId, refused);
-      if (run && ends && mine) await auditAcceptance(tx, tenantId, sourceId, run.accept, ends, 0);
+      if (isListSource(source.type)) {
+        // Only a refused empty list is kept to be accepted; any other failure leaves nothing to accept.
+        const refused = refusal && err instanceof ApiListRefused ? { ...refusal, ...(await removable(tx, sourceId, [])) } : null;
+        await saveRefusal(tx, sourceId, refused);
+        if (run && ends && mine) await auditAcceptance(tx, tenantId, sourceId, run.accept, ends, 0);
+      }
       await setSourceStatus(tx, tenantId, sourceId, "failed", message);
     });
     if (run && ends) run.settled = true;
@@ -1054,14 +1055,11 @@ async function heldDocuments(sql: Sql, sourceId: string): Promise<number> {
   return row?.n ?? 0;
 }
 
-/**
- * Keeps the list a failed sync refused (or forgets the one an earlier sync refused), and forgets what an earlier sync
- * noted of a partial read; the rest of the state as it is.
- */
+/** Keeps the list a failed sync refused (or forgets the one an earlier sync refused), the rest of the state as it is. */
 async function saveRefusal(tx: Tx, sourceId: string, refused: ApiSyncState["refused"] | null): Promise<void> {
   await tx`
     UPDATE knowledge_sources
-    SET sync_state = NULLIF((coalesce(sync_state, '{}'::jsonb) - 'refused' - 'partial') || ${tx.json((refused ? { refused } : {}) as never)}::jsonb, '{}'::jsonb)
+    SET sync_state = NULLIF((coalesce(sync_state, '{}'::jsonb) - 'refused') || ${tx.json((refused ? { refused } : {}) as never)}::jsonb, '{}'::jsonb)
     WHERE id = ${sourceId}`;
 }
 

@@ -88,6 +88,8 @@ const site = {
   index: [] as string[],
   /** /f/<name>.xml answers 500. */
   failFile: null as string | null,
+  /** /p/<name> answers 500 for these names. */
+  failPages: [] as string[],
   /** /llms.txt: pages by name. */
   llms: [] as string[],
   /** /w/: the start page's links to /w/a<i>, each linking /w/b<i>0 and /w/b<i>1. */
@@ -156,6 +158,7 @@ describe.skipIf(!DB)("partial lists and crawls remove nothing", () => {
       if (file) return file[1] === site.failFile ? void rs.writeHead(500).end("down") : xml(urlset([file[1]!]));
       if (u.pathname === "/llms.txt") return void rs.writeHead(200, { "content-type": "text/plain" }).end(`# Site\n\n${site.llms.map((n) => `- [Page ${n}](/p/${n})`).join("\n")}\n`);
       const page = /^\/p\/([\w-]+)$/.exec(u.pathname);
+      if (page && site.failPages.includes(page[1]!)) return void rs.writeHead(500).end("down");
       if (page) return html(`Page ${page[1]}`, `<p>This is page ${page[1]}, with enough text to be stored and searched.</p>`);
       if (u.pathname.startsWith("/w/")) {
         site.fetched.push(u.pathname);
@@ -242,6 +245,27 @@ describe.skipIf(!DB)("partial lists and crawls remove nothing", () => {
     );
     expect(await outcomeRows(id)).toEqual([["sources.shorter-list-not-applied", { accepted: 2, items: 2, lastComplete: 6, removed: 0, reason: "changed" }]]);
     expect(await docs(id)).toEqual(range(1, 6));
+  });
+
+  it("removes nothing when more of the listed pages failed than a sync allows before removing", async () => {
+    site.sitemap = range(1, 10);
+    const id = await create("Sitemap failing", "sitemap", `${base}/sm.xml`);
+    site.sitemap = range(1, 4);
+    const refused = (await sync(id)).shorterList;
+    expect(refused).toMatchObject({ items: 4, lastComplete: 10, toRemove: 6 });
+    // One of the four pages fails in the accepted sync (a quarter, more than the fifth a sync allows).
+    await admin("POST", `/sources/${id}/sync`, { acceptShorterList: { id: refused.id } }, 202);
+    site.failPages = ["2"];
+    await runJobs();
+    site.failPages = [];
+    const after = await source(id);
+    expect(after).toMatchObject({ status: "succeeded", documentCount: 10, shorterList: { items: 4, lastComplete: 10, toRemove: 6 } });
+    expect(after.lastError).toBe(
+      "1 page(s) failed; the sitemap listed 4 pages, less than half of the 10 of the last complete sync, so nothing was removed (the accepted shorter list of 4 pages was not applied: the read was not complete)",
+    );
+    expect(await outcomeRows(id)).toEqual([["sources.shorter-list-not-applied", { accepted: 4, items: 4, lastComplete: 10, removed: 0, reason: "incomplete" }]]);
+    // Accepted again with every page read: the six go.
+    expect(await sync(id, { acceptShorterList: { id: after.shorterList.id } })).toMatchObject({ status: "succeeded", lastError: null, documentCount: 4, shorterList: null });
   });
 
   it("fails on an empty sitemap, removes nothing, and removes every page once that is accepted", async () => {
