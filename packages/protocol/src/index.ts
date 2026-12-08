@@ -119,6 +119,8 @@ export const PublicTextVersion = z
     placeholder: z.string(),
     disclaimer: z.string(),
     suggestions: z.array(z.string()).max(6),
+    /** For each of `suggestions`, in order: as `assistant.suggestionsQuotesReady` (1.0.43). */
+    suggestionsQuotesReady: z.array(z.boolean()).max(6),
     /** The handoff button's label. */
     handoffLabel: z.string(),
     subtitle: z.string(),
@@ -141,6 +143,11 @@ export type PublicTextVersion = z.infer<typeof PublicTextVersion>;
 export const PublicLanguage = z.object({
   /** The language's own name ("Italiano", "English"), for a language menu. */
   name: z.string(),
+  /**
+   * Said on the start screen while `answerMode` is `"quotes"` (1.0.43): answers are passages of the sources, not a
+   * written summary. Absent on older servers.
+   */
+  quotesNotice: z.string().optional(),
 });
 export type PublicLanguage = z.infer<typeof PublicLanguage>;
 
@@ -150,7 +157,17 @@ export const PublicWidgetConfig = z.object({
   assistant: z.object({
     name: z.string(),
     greeting: z.string(),
+    /**
+     * The suggested questions shown now (1.0.43): typed ones always while a language model answers, the others only
+     * when the sources answer them; only those ready for quotes while `answerMode` is `"quotes"`.
+     */
     suggestions: z.array(z.string()).max(6),
+    /**
+     * For each of `suggestions`, in order (1.0.43): whether answers that only quote the sources would quote something
+     * for it, also with the keyword search alone. A client that learns from an answer given as quotes shows only the
+     * flagged ones. Absent on older servers.
+     */
+    suggestionsQuotesReady: z.array(z.boolean()).max(6).optional(),
     placeholder: z.string().nullable(),
     disclaimer: z.string().nullable(),
   }),
@@ -170,6 +187,13 @@ export const PublicWidgetConfig = z.object({
   texts: z.record(z.string(), PublicTextVersion).optional(),
   /** `mainLocale` and each key of `texts`, with what a client shows for it (1.0.43). Absent on older servers. */
   languages: z.record(z.string(), PublicLanguage).optional(),
+  /**
+   * `"quotes"` while no language model answers for this widget (1.0.43): every model of the assistant's alias is
+   * failing or cannot be called, none is set up, or the widget's daily token budget is used up. Answers are then
+   * passages of the sources; a client says so (`languages[L].quotesNotice`). Absent otherwise and on older servers.
+   * Read when the config is: up to a minute late, and per server process.
+   */
+  answerMode: z.literal("quotes").optional(),
   features: z.object({
     feedback: z.boolean(),
     sources: z.boolean(),
@@ -595,12 +619,27 @@ export const RunEvent = z.discriminatedUnion("type", [
   z.object({
     ...base,
     type: z.literal("message.completed"),
-    data: z.object({ message: Message }),
+    data: z.object({
+      message: Message,
+      /**
+       * How this answer was written (1.0.43): `quotes` (only passages of the sources, also a request for a person
+       * handed over in that mode), `model`, or null when no model was asked (a guardrail refusal). A client's
+       * start screen follows it; null changes nothing. Absent on older servers.
+       */
+      answerMode: z.enum(["quotes", "model"]).nullable().optional(),
+    }),
   }),
   z.object({
     ...base,
     type: z.literal("run.completed"),
-    data: z.object({ usage: Usage.nullable() }),
+    data: z.object({
+      usage: Usage.nullable(),
+      /**
+       * As on `message.completed` (1.0.43), for a client that did not get that event. Absent on older servers and when
+       * a stream ends a run that lost its final event.
+       */
+      answerMode: z.enum(["quotes", "model"]).nullable().optional(),
+    }),
   }),
   z.object({
     ...base,

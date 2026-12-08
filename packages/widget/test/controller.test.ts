@@ -1310,6 +1310,97 @@ describe("an answer still being written when the conversation loads (e.g. after 
   });
 });
 
+describe("how answers are written now, which the start screen follows (1.0.43)", () => {
+  const question = msg({ id: "msg_u", role: "user", content: "Q1" });
+  const writing = msg({ id: "msg_a", role: "assistant", content: "", status: "streaming" });
+  const answers = (s: ReturnType<typeof setup>) => s.chat["d"].env.answers;
+
+  /** The mode after an answer this page could not follow and read back as `stored`, while answers were `before`. */
+  async function readBack(stored: Partial<Message>, before: "quotes" | "model") {
+    vi.useFakeTimers();
+    try {
+      const s = setup();
+      s.chat["d"].env.answers = before;
+      s.client.listMessages.mockResolvedValueOnce({ items: [question, writing], nextCursor: null });
+      await s.chat.load("conv_1");
+      s.client.listMessages.mockResolvedValueOnce({ items: [question, msg({ id: "msg_a", role: "assistant", content: TEXT, ...stored })], nextCursor: null });
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(s.chat.messages[1]!.status).toBe("complete");
+      return answers(s);
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  it("an answer read back from the conversation: quotes by its mode, a model's by the sources it cites; a refusal changes nothing", async () => {
+    expect(await readBack({ citations: CITATIONS }, "quotes")).toBe("model");
+    expect(await readBack({ citations: CITATIONS, mode: "quotes_fallback" }, "model")).toBe("quotes");
+    // A refusal, or a request for a person handed over while answers are quotes: nothing cited.
+    expect(await readBack({ content: "I cannot help with that." }, "quotes")).toBe("quotes");
+    expect(await readBack({ content: "" }, "quotes")).toBe("quotes");
+  });
+
+  it("an answer read back after the visitor left its conversation changes nothing: no mode, no read-out, no host event", async () => {
+    vi.useFakeTimers();
+    try {
+      const s = setup();
+      s.chat["d"].env.answers = "quotes";
+      s.client.listMessages.mockResolvedValueOnce({ items: [question, writing], nextCursor: null });
+      await s.chat.load("conv_1");
+      const page = deferred<{ items: Message[]; nextCursor: null }>();
+      s.client.listMessages.mockReturnValueOnce(page.promise);
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(s.client.listMessages).toHaveBeenCalledTimes(2);
+      // Left while the read is under way; it then returns the answer, written by a model.
+      s.chat.reset(false);
+      page.resolve({ items: [question, msg({ id: "msg_a", role: "assistant", content: TEXT, citations: CITATIONS })], nextCursor: null });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(answers(s)).toBe("quotes");
+      expect(s.view.announce).not.toHaveBeenCalledWith(expect.stringContaining(T.answerReady));
+      expect(events(s, "message")).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a run that ends without message.completed: as run.completed says; from an older server it stays as it is", async () => {
+    const cases: [Record<string, unknown>, "quotes" | "model", "quotes" | "model"][] = [
+      [{ answerMode: "model" }, "quotes", "model"],
+      [{ answerMode: "quotes" }, "model", "quotes"],
+      [{ answerMode: null }, "quotes", "quotes"],
+      [{}, "quotes", "quotes"],
+    ];
+    for (const [data, before, after] of cases) {
+      const s = setup({ events: [ev("message.started", { messageId: "msg_a" }), ev("message.delta", { messageId: "msg_a", text: TEXT }), ev("run.completed", { usage: null, ...data })] });
+      s.chat["d"].env.answers = before;
+      await s.chat.send("Q");
+      expect(s.chat.messages[1]).toMatchObject({ status: "complete", content: TEXT });
+      expect(answers(s), JSON.stringify(data)).toBe(after);
+    }
+  });
+
+  it("message.completed: as the server says; from an older server by the message, and a refusal there changes nothing", async () => {
+    const REFUSAL = { content: "I cannot help with that." };
+    const cases: [Record<string, unknown>, Partial<Message>, "quotes" | "model", "quotes" | "model"][] = [
+      [{ answerMode: "model" }, REFUSAL, "quotes", "model"],
+      [{ answerMode: "quotes" }, { citations: CITATIONS }, "model", "quotes"],
+      [{ answerMode: null }, { citations: CITATIONS }, "quotes", "quotes"],
+      // An older server (no answerMode): a refusal after quotes, quotes, an answer a model wrote with its sources.
+      [{}, REFUSAL, "quotes", "quotes"],
+      [{}, { citations: CITATIONS, mode: "quotes_fallback" }, "model", "quotes"],
+      [{}, { citations: CITATIONS }, "quotes", "model"],
+    ];
+    for (const [data, message, before, after] of cases) {
+      const done = msg({ id: "msg_a", role: "assistant", content: TEXT, ...message });
+      const s = setup({ events: [ev("message.started", { messageId: "msg_a" }), ev("message.completed", { message: done, ...data }), ev("run.completed", { usage: null })] });
+      s.chat["d"].env.answers = before;
+      await s.chat.send("Q");
+      expect(s.chat.messages[1]).toMatchObject({ status: "complete" });
+      expect(answers(s), JSON.stringify([data, message])).toBe(after);
+    }
+  });
+});
+
 /** What a browser kept of run_9: the last event handled (`s`), page tool calls started (`r`) or answered (`a`). */
 function marks(store: Map<string, string>, seen: { s: number; r?: string[]; a?: string[] }) {
   store.set("mark:run_9", `${seen.s},${Date.now()}`);

@@ -10,6 +10,7 @@
  */
 import { createHash } from "node:crypto";
 import { marksOutput, PRIVACY_ACK_TEXTS, type ModelAvailability, type ReadinessConfirmation, type ReadinessItem, type ReadinessSeverity } from "@embed-assistant/protocol";
+import { FEED_KEEP_DAYS, FEED_SYNC_HOURS } from "../suggestions/feed.js";
 import { saysAi } from "./aiNotice.js";
 
 export interface ReadinessSource {
@@ -110,6 +111,39 @@ export interface ReadinessLanguages {
   widgetVersions: Readonly<Record<string, ReadinessVersion>>;
 }
 
+/** One language's suggested questions as visitors of the widget get them (suggestions/lists.ts chosenLists). */
+export interface ReadinessSuggestionList {
+  /** The widget's main language first, then each other language it offers. */
+  language: string;
+  /** The questions typed for it in the console, with what the last check against the sources found (null: not checked yet). */
+  typed: { text: string; answered: boolean | null }[];
+  /** The questions shown while a language model answers, and while answers are only quotes. */
+  model: string[];
+  quotes: string[];
+  /** Its questions and items not checked yet: while answers are only quotes, none of them shows until checked. */
+  unchecked: number;
+}
+
+/** The assistant's feed of suggested questions (a `suggestions` source), as its reads went. */
+export interface ReadinessFeed {
+  id: string;
+  name: string;
+  /** The last good read; null: never read. */
+  lastReadAt: Date | null;
+  /** Hours its reads have failed, since the first failed read after the last good one; null while they do not fail (also while it is read). */
+  failingHours: number | null;
+  /** Hours until its items stop showing (FEED_KEEP_DAYS after the last good read), whatever its status; 0 or less: gone; null: never read. */
+  itemsLeftHours: number | null;
+  /** Hours between its scheduled reads; null: read only by hand. */
+  syncHours: number | null;
+}
+
+/** Suggested questions (1.0.43): the lists of each language the widget offers, and the assistant's feed. */
+export interface ReadinessSuggestions {
+  lists: ReadinessSuggestionList[];
+  feed: ReadinessFeed | null;
+}
+
 /** What the checks read about one widget. */
 export interface ReadinessContext {
   widget: {
@@ -180,6 +214,7 @@ export interface ReadinessContext {
   evalPassPercent: number;
   /** Visitor texts in other languages. */
   languages: ReadinessLanguages;
+  suggestions: ReadinessSuggestions;
 }
 
 export interface CheckResult {
@@ -349,6 +384,19 @@ export const PRIVACY_REVIEW_COVERS: Readonly<Record<string, (ctx: ReadinessConte
  * tokens needs a machine-readable mark. A legal threshold, not a setting.
  */
 export const MARKING_FROM_TOKENS = 200;
+
+/**
+ * Hours a feed of suggested questions may fail before the readiness check says so: a day and an hour, so that a
+ * daily feed is named only once the read after the failed one has failed too.
+ */
+export const FEED_FAILING_HOURS = FEED_SYNC_HOURS + 1;
+/** The same for a feed read less often than daily: its interval and an hour (by hand: FEED_FAILING_HOURS). */
+export const feedFailingHours = (f: Pick<ReadinessFeed, "syncHours">): number => Math.max(FEED_FAILING_HOURS, (f.syncHours ?? 0) + 1);
+/** Hours before a feed's items stop showing that the readiness check says so: a day. */
+export const FEED_EXPIRY_WARNING_HOURS = 24;
+
+/** Suggested questions are checked against knowledge sources: an assistant with none (grounded or not) has nothing to check them on. */
+const withSources = (ctx: ReadinessContext): boolean => ctx.sources.length > 0;
 
 /** The checks, in the order they are shown. Add new ones here. */
 export const CHECKS: CheckDef[] = [
@@ -548,6 +596,63 @@ export const CHECKS: CheckDef[] = [
       if (l.widget && Object.hasOwn(versions, W)) lines.push({ reason: "version_in_main", language: W });
       lines.push(...versionLines(versions, W, l.interfaces));
       return byLines(lines, { language: W, languages: otherLanguages(versions, W) });
+    },
+  },
+  // Suggested questions (1.0.43): what the last check against the sources found for the lists visitors of this
+  // widget get, in each language it offers, and whether the assistant's feed is read.
+  {
+    id: "suggestions_answered",
+    severity: "advice",
+    page: "assistants",
+    fixId: assistantId,
+    applies: (ctx) => withSources(ctx) && ctx.suggestions.lists.some((l) => l.typed.length > 0),
+    evaluate: (ctx) => {
+      const lists = ctx.suggestions.lists;
+      // Shown while a model answers, hidden while answers are only quotes.
+      const lines = lists.flatMap((l) => {
+        const texts = l.typed.filter((t) => t.answered === false).map((t) => t.text);
+        return texts.length ? [{ language: l.language, texts }] : [];
+      });
+      if (lines.length) return todo("no_answer", { lines });
+      // Not known yet: the check runs in the background after each change.
+      const unchecked = lists.reduce((n, l) => n + l.typed.filter((t) => t.answered === null).length, 0);
+      if (unchecked) return todo("not_checked", { count: unchecked });
+      return ok(null, { count: lists.reduce((n, l) => n + l.typed.length, 0) });
+    },
+  },
+  {
+    id: "suggestions_feed",
+    severity: "advice",
+    page: "knowledge",
+    fixId: (ctx) => ctx.suggestions.feed?.id ?? null,
+    applies: (ctx) => ctx.suggestions.feed !== null,
+    evaluate: (ctx) => {
+      const f = ctx.suggestions.feed!;
+      const params = { source: f.name, lastReadAt: f.lastReadAt?.toISOString() ?? null };
+      // Its items show FEED_KEEP_DAYS after the last good read, whatever its status (a feed synced by hand, say).
+      const until = f.lastReadAt ? { until: new Date(f.lastReadAt.getTime() + FEED_KEEP_DAYS * 86_400_000).toISOString(), keepDays: FEED_KEEP_DAYS } : null;
+      if (until && f.itemsLeftHours !== null && f.itemsLeftHours <= 0) return todo("expired", { ...params, ...until });
+      // A shorter outage loses nothing: the last items stay.
+      if (f.failingHours !== null && f.failingHours >= feedFailingHours(f)) return todo("failing", { ...params, keepDays: FEED_KEEP_DAYS });
+      if (until && f.itemsLeftHours !== null && f.itemsLeftHours <= FEED_EXPIRY_WARNING_HOURS) return todo("expiring", { ...params, ...until });
+      return ok(null, params);
+    },
+  },
+  {
+    id: "suggestions_quotes",
+    severity: "advice",
+    page: "assistants",
+    fixId: assistantId,
+    // A language with suggested questions while a model answers.
+    applies: (ctx) => withSources(ctx) && ctx.suggestions.lists.some((l) => l.model.length > 0),
+    evaluate: (ctx) => {
+      const shown = ctx.suggestions.lists.filter((l) => l.model.length > 0);
+      const empty = shown.filter((l) => !l.quotes.length);
+      // None ready although all were checked; else not known yet (the check runs in the background after each change).
+      const none = empty.filter((l) => l.unchecked === 0).map((l) => l.language);
+      if (none.length) return todo("none_left", { languages: none });
+      if (empty.length) return todo("not_checked", { languages: empty.map((l) => l.language) });
+      return ok(null, { languages: shown.map((l) => l.language) });
     },
   },
   // D13 item 7: the data-protection officer has reviewed what this site does with visitors' data. A person decides,

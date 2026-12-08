@@ -242,6 +242,7 @@ const REASONS = {
   logo_type: (f) => tx("{0}: the image must be PNG, JPEG or WebP.", f),
   logo_size: (f) => tx("{0}: the image is too large.", f),
   logo_invalid: (f) => tx("{0}: the image is damaged or incomplete.", f),
+  unknown_feed: (f) => tx("{0}: this feed no longer exists. Choose another, or None.", f),
   sort_needs_waiting: () => tx("The oldest-first order is only for requests that are waiting."),
   text_unstorable: (f) => tx("{0}: contains characters that cannot be saved.", f),
   text_not_visible: (f) => tx("{0}: contains invisible characters, or nothing visible.", f),

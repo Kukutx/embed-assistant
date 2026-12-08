@@ -404,6 +404,7 @@ describe("texts per language (1.0.43)", () => {
   it("reads an assistant and a widget from an older server, which sends no texts and no main language", () => {
     expect(Assistant.shape.texts.parse(undefined)).toEqual({});
     expect(Assistant.shape.mainLanguage.parse(undefined)).toBeNull();
+    expect(Assistant.shape.suggestionSources.parse(undefined)).toEqual({ feedSourceId: null, verifiedAnswers: false });
     expect(Widget.shape.texts.parse(undefined)).toEqual({});
     // Sent, they are read as before.
     expect(Assistant.shape.mainLanguage.parse("it")).toBe("it");

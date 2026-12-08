@@ -6,7 +6,7 @@ Contents: [Before you start](#before-you-start) · [Overview](#overview) · [Ass
 
 ## Before you start
 
-- **Saving publishes.** There is no draft or separate "publish" step: when you press **Save**, visitors get the change straight away. Try changes first (the **Try it** panel of an assistant, the **Try** button of a widget).
+- **Saving publishes.** There is no draft or separate "publish" step: when you press **Save**, visitors get the change within a minute, on the pages they open next. Try changes first (the **Try it** panel of an assistant, the **Try** button of a widget).
 - **Destructive actions ask first.** A **Please confirm** window shows what will happen. Read it before you press the red button. In this guide, actions that cannot be undone are marked **Cannot be undone**.
 - **Your role decides what works.** Most pages hide the buttons your role may not use, and show **View** instead of **Edit** when you may only read. Where such a button still shows, pressing it only shows an error. See [roles](getting-started.md#roles).
 - **Every change is recorded** in the **Audit log**, with who made it and when.
@@ -112,13 +112,19 @@ Above **Texts for visitors** there is a bar with one tab per language. The first
 
 Visitors read the texts of their language when it has its own, and the main texts otherwise. Above **Save**, **Before saving, check:** lists what may not show as you expect: texts only in the main language, a language the chat has no interface for (its texts are kept but not shown), no language chosen for the main texts, texts in the main texts' own language (not used), or a widget in another language with no texts in it. Saving still works. The [readiness check](#readiness-check) of each widget lists the same points, for what is saved, as advice.
 
+### Suggested questions and the sources
+
+The server checks every suggested question against the assistant's sources in the background: after a change of the questions, of the sources or of their content, and once a day. Open **What visitors see now**, under **Texts for visitors**, to see for each language which questions the sources answer (**Answered by the sources**, or **No answer in the sources**: rewrite the question or add the content) and which show while no AI model answers (**Shown** or **Hidden when no AI model answers**). While a model answers, visitors see all of them; while answers are only quotes from the sources, only those the sources answer, also when searching by words alone. It shows the assistant as saved: after a change, the marks follow within a few minutes. The [readiness check](#readiness-check) of each widget gives advice on the same, in the languages that widget offers: a typed question the sources do not answer, a language left without suggested questions while answers are only quotes, and a feed whose reads have failed for a day or whose items are about to stop showing (they show 7 days after its last good read, so a feed synced only by hand needs a sync within that time).
+
+Under **Suggested questions: also show** the assistant can add, after the typed questions: the items of a **Feed of suggested questions** (a source added under Knowledge, see [Feeds of suggested questions](#feeds-of-suggested-questions)), and **The verified answers visitors use most** (cited for at least 3 visitors in the last 30 days, with the question as your team wrote it; only answers in sources anyone may read). Answers saved before version 1.0.43 are not marked as a visitor's words, even if they were copied from a visitor: before ticking this box, read the first question line of your verified answers, because visitors see it as written. These show only when the sources answer them, up to 6 suggested questions in all. In **What visitors see now**, **Hide** removes one of them for good, also when the feed lists it again; **Show again** brings it back. Hiding a feed's item hides it for every assistant that shows the feed.
+
 ### Try a change before saving
 
 Next to the form, the **Try it** panel answers with the settings in the form, saved or not. Ask what visitors ask and press **Ask**; **Start over** clears it. Nothing is stored and actions do not run, but it uses model tokens. Under each answer you see the sources, and badges such as **Refused** or **Asked for a person**.
 
 ### Undo a change
 
-**History** lists every save as a version, with who saved it and what changed. **Compare** shows the differences with the live version (texts in other languages one row per language); **Restore** brings back an old version as a new one, live immediately.
+**History** lists every save as a version, with who saved it and what changed. **Compare** shows the differences with the live version (texts in other languages one row per language); **Restore** brings back an old version as a new one, published like a save.
 
 **What you should see.** In **Try it**, answers cite the pages you expect; blocked topics are refused politely; a question the knowledge does not cover gets an honest "I don't know" rather than an invented answer.
 
@@ -132,7 +138,7 @@ Next to the form, the **Try it** panel answers with the settings in the form, sa
 **What not to do.**
 
 - **Delete** an assistant in use. **Cannot be undone**: it deletes the assistant's widgets (the chat disappears from every site using them) and, with them, all their conversations, as well as its quality tests and its version history. The confirmation lists all of this. Only an **Owner** can do it. To take a chat offline for a while, ask the web team to remove the code instead.
-- Restore an old version without comparing it first: it goes live at once.
+- Restore an old version without comparing it first: it is published like a save, with no draft.
 
 ## Widgets
 
@@ -187,7 +193,7 @@ Choose the second option for assistants that deal with personal data or reserved
 There is no "publish" button: the chat works as soon as the site has the code. So **Embed** also shows the **Readiness check**: what is ready and what is still missing, each with what to do and a button to the page where you do it. It also appears after you save a widget or an assistant when something blocking is still open (once: again only when something else is missing, or the same item for another reason), at the end of **Quick setup**, and on the **Overview**.
 
 - **To do** (red): do not put the chat on the site without it. Examples: no allowed website, no privacy notice address, conversations kept forever, handoff on with nobody to receive the requests, knowledge not synced.
-- **Advice** (amber): worth doing. Examples: no quality test, its last run below the pass mark, or another AI model answering first since that run; an AI model near its end date; how the model marks its answers as AI-generated not stated; texts in other languages that visitors would not read as you expect (see [Texts in other languages](#texts-in-other-languages)).
+- **Advice** (amber): worth doing. Examples: no quality test, its last run below the pass mark, or another AI model answering first since that run; an AI model near its end date; how the model marks its answers as AI-generated not stated; texts in other languages that visitors would not read as you expect (see [Texts in other languages](#texts-in-other-languages)); a suggested question the knowledge does not answer, a language left without suggested questions while answers are only quotes, or a feed of suggested questions whose reads have failed for a day or whose items are about to stop showing (see [Suggested questions and the sources](#suggested-questions-and-the-sources)).
 - **Decided by a person**: the server cannot know these, so it never ticks them. The data protection officer's review of the privacy notice and of how the chat uses visitors' data, and, for sites that minors may use (public services, schools), that the safeguards are on and that the AI model's terms allow these users. Whoever has the answer presses **Confirm…** and writes who decided and on which document; the console records the name and the date, and **Withdraw** opens the item again. The note is also kept in the audit log, and goes out with the `audit.recorded` webhook event if you send audit events to another system.
 - **Confirm as intended…** appears on a few computed items you may want on purpose: answers with quotes only (no AI model), your own notice, in any of the languages the widget offers, when it says in other words that answers come from AI (the check knows "artificial intelligence", "AI", "chatbot", "virtual assistant" and the same words in the widget's other languages; "automated" alone does not say AI), or a safeguard of the template turned off on purpose.
 - A confirmation holds for what it covered: your notice's text (and those of other languages), the safeguards, and for the data protection officer's review the settings that change how visitors' personal data is processed: the allowed websites, the AI models and services that receive it, masking of personal data, how long conversations are kept, memory, handoff, webhooks, the privacy notice address (and a language's own) and the acknowledgement asked before the first question (on or off, its texts, when it is asked again), conversation history, the feedback buttons (visitors can add a comment), the weekly insights digest, actions and MCP servers (also an action that starts forwarding the signed-in user's identity), attachments, voice and sign-in. Texts, tone, sources and the look do not reopen it, nor does an AI model or service that no longer receives the data: only a new one does. When one of them changes, the item opens again and shows who confirmed it before: check it and confirm again. A confirmation covers what you read: if someone saves a change to the item while you are confirming it, nothing is confirmed and the window shows the item as it is now, to read before you confirm.
@@ -215,6 +221,7 @@ There is no "publish" button: the chat works as soon as the site has the code. S
 | **Sitemap or llms.txt** | Every page listed in a `sitemap.xml` or `llms.txt` file | As above |
 | **Single page** | One page | As above |
 | **API (JSON)** | A list published by one of your systems (news, events, services, products): each item becomes a document | As above |
+| **Suggested questions (feed)** | A list of suggested questions published by one of your systems, such as a portal's most searched pages. Never searched: assistants show its items as suggested questions | As above (daily by default) |
 | **Manual / API push** | Files you upload (PDF, Word `.docx`, Markdown, HTML, text, CSV or JSON; up to 20 MB each) and documents your systems send | When you upload |
 | **Verified answers** | Questions with the answer your team wrote | When you save |
 
@@ -259,6 +266,17 @@ For lists your systems already publish (news, events, services, opening hours). 
 4. **Add**.
 
 If the API changes (a field renamed, a much shorter list), the source protects what it has: nothing is deleted, and the error under its **Status** (open **Technical details**) says which field or count to check. Show the message to whoever runs that system.
+
+### Feeds of suggested questions
+
+A list your systems publish of what visitors look for, such as the most searched pages of a portal, can become suggested questions. Only **Owner** and **Admin** can add, change or test a feed, as for API sources: its items reach every visitor.
+
+1. **Add knowledge**, type **Suggested questions (feed)**, **URL** of the list.
+2. Under **Feed settings** the defaults read a `content_feed` feed; for another list, change **Items path**, **Text field** (the phrase visitors see), **Language field**, **Rank field** and the optional **Page field (optional)** and **ID field (optional)**. **Language of items without one**: empty means the installation's language. **Headers (JSON, stored encrypted)** if the list needs an access key.
+3. Press **Test**: you see how many items were read and the first ten by rank, each marked **Used** or **Skipped** with the reason (no text, shorter than 3 or longer than 120 characters, looks like personal data, listed already).
+4. **Add**, then choose the feed in each assistant that should show it (**Assistants → Edit → Suggested questions: also show**).
+
+At most 100 items are read. An item shows only while the assistant's sources answer it. A feed that fails or returns an empty list keeps its last items for 7 days; its **Status** says why it failed. For the same reason **Keep in sync** offers no **Weekly** for a feed.
 
 ### Verified answers
 
@@ -329,6 +347,8 @@ When sources are synced, your knowledge (pages, documents) goes to the search mo
 - **After a change of model** (a new model; another address or model; a model turned on again or given other aliases), and after you change an assistant's **Model alias**, the console offers to run again the quality tests of the assistants concerned: press **Run** or **Run all** (each run uses model tokens, so nothing starts on its own), then compare with the last results.
 
 ### Automatic fallback
+
+While no model answers (none connected, all of them failing, or the widget's token budget used up), the chat's start screen tells visitors, above the greeting: *The assistant answers with passages from its sources, without writing a summary.* It goes away once a model answers again (within about a minute).
 
 If the first model of an alias fails before it starts writing (key refused, no credit, too many requests, model not found, no answer in time, provider errors), the next one in the list answers, down to **Quotes only**. Visitors see no error, but the answer may come from another model, or be only quotes. A model that fails several times in a row is skipped for a short pause, then tried again. On the Overview, **Answered by a backup** and the alert "…% of answers needed a backup" tell you it is happening and why.
 
@@ -422,10 +442,11 @@ Click its title. You see who wrote each message (**Visitor**, **Assistant** or t
 
 - **Figures**: **Conversations**, **Resolved by the assistant**, **Questions**, **Answered from knowledge**, **Handoffs to people**, **Satisfaction**, **Ratings**.
 - **Topics**: press **Analyze the last … days** to group the questions by what people need. The groups that go worst come first, with the share of problems and a **Suggested article** to write or update, with an outline. It runs in the background and sends the questions to the AI model.
-- **Knowledge gaps**: questions that found no knowledge, most frequent first. **Write the answer** saves a verified answer; **Add to a test set** makes it a test question.
+- **Knowledge gaps**: questions that found no knowledge, most frequent first. **Write the answer** saves a verified answer; **Add to a test set** makes it a test question. A question copied from a visitor stays marked *A visitor's words* until you rewrite its first line, and until then it is not offered as a suggested question.
 - **Searches without results**: searches typed in a search box connected to the assistant that found nothing.
 - **Answers rated not helpful**, with the visitor's comment, and **Correct this answer**.
-- **Top questions**, **Tools** used, **Guardrails** (refused questions and replaced answers).
+- **Top questions**: **Add to suggested questions** puts one into an assistant's suggested questions, in the language you choose, with personal data masked. Rewrite it as your team would ask it: until you do, it is marked as a visitor's words.
+- **Tools** used, **Guardrails** (refused questions and replaced answers).
 
 The **Viewer** role (statistics only) sees the figures, the topics and the tools, but not what visitors wrote: instead of knowledge gaps, searches without results, rated answers and top questions it sees one box, **What visitors wrote**, that says why. Its figures still count everything. Topics grouped by shared words (when no AI model could group them) are named after a visitor's question, so the viewer sees them as **Group 1**, **Group 2**…, without a suggested article; so are all topics of analyses made before this version. A viewer does read verified answers and test questions: questions copied there from a visitor are saved with e-mail addresses, tax codes, IBAN, VAT, card and phone numbers masked.
 

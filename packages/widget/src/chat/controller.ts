@@ -9,7 +9,7 @@ import type { Strings } from "../i18n/types.js";
 import { plainText } from "../markdown.js";
 import { QUESTION_MAX_CHARS, type MountContext, type PageContextInput } from "../shared.js";
 import { Human } from "./human.js";
-import { fromMessage, localMessage, quotesOnly, type PendingFile, type ViewMessage } from "./model.js";
+import { fromMessage, localMessage, quotesOnly, writtenBy, type PendingFile, type ViewMessage } from "./model.js";
 
 /** What the conversation asks of the UI. */
 export interface ChatView {
@@ -66,8 +66,8 @@ export interface ChatDeps {
   client: Client;
   /** The host page: events, embed options, registered tools. */
   ctx: Pick<MountContext, "emit" | "options" | "tools">;
-  /** The texts in force (read at use time: they change when the config arrives). */
-  env: { t: Strings };
+  /** The texts in force (read at use time: they change when the config arrives), and how answers are written now. */
+  env: { t: Strings; answers?: "quotes" | "model" };
   /** Resolves once the widget's settings are loaded. */
   ready(): Promise<void>;
   view: ChatView;
@@ -749,6 +749,7 @@ export class ChatController {
       let m;
       try {
         const items = (await this.d.client.listMessages(conv)).items;
+        if (signal.aborted) return; // left meanwhile
         const after = items.findIndex((x) => x.id === asked);
         m = vm.id ? items.find((x) => x.id === vm.id) : after >= 0 ? items.slice(after + 1).find((x) => x.role === "assistant") : undefined;
       } catch (err) {
@@ -798,14 +799,16 @@ export class ChatController {
       case "message.completed": {
         const m = e.data.message;
         Object.assign(vm, { id: m.id, content: m.content, citations: m.citations, status: m.status, phase: null, createdAt: m.createdAt, quotes: quotesOnly(m) });
-        if (vm.status === "complete") this.answered(vm, replay);
+        // How answers are written now, as the server says; older servers say it only through the message (the default).
+        if (vm.status === "complete") this.answered(vm, replay, e.data.answerMode);
         if (vm.handoff && vm.id) this.keepNote({ a: vm.id, h: vm.handoff, m: 1 });
         break;
       }
       case "run.completed":
         if (vm.status === "streaming") {
           vm.status = "complete";
-          this.answered(vm, replay);
+          // Without message.completed: as the server says here; older servers say nothing (undefined: the default).
+          this.answered(vm, replay, e.data.answerMode);
         }
         break;
       case "run.failed":
@@ -885,9 +888,14 @@ export class ChatController {
     view.changed(vm);
   }
 
-  /** The answer's text is final: read out, the host is told, and the visitor can ask the next question. */
-  private answered(vm: ViewMessage, replay = false) {
+  /**
+   * The answer's text is final: read out, the host is told, and the visitor can ask the next question. `mode`: how
+   * answers are written now, which the start screen follows (by default, as far as the message tells); null (not
+   * known, e.g. a refusal) keeps it as it is.
+   */
+  private answered(vm: ViewMessage, replay = false, mode: "quotes" | "model" | null = writtenBy(vm)) {
     if (!replay) {
+      if (mode) this.d.env.answers = mode;
       // No text (e.g. only a request for a person): its notice is read out on its own.
       if (vm.content) this.d.view.announce(`${this.d.env.t.answerReady}. ${plainText(maskedData(this.d.env.t, vm.content))}`);
       this.emitMessage({ conversationId: this.conversationId, messageId: vm.id, content: vm.content, citations: vm.citations });

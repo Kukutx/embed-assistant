@@ -368,6 +368,11 @@ async function summaryOf(sql: Sql, r: ReportRow): Promise<NonNullable<TopicRepor
   };
 }
 
+/** Ends a report as failed, unless it has ended: its job failed after its last attempt (the job worker's gaveUp). */
+export async function failTopicReport(sql: Sql, reportId: string, error: string): Promise<void> {
+  await sql`UPDATE topic_reports SET status = 'failed', error = ${error.slice(0, 500)} WHERE id = ${reportId} AND status IN ('queued', 'running')`;
+}
+
 /** Job handler: analyse one report, then send the digest webhook for scheduled ones. */
 export async function analyzeTopicsJob(deps: TopicDeps, job: JobRow): Promise<void> {
   const { sql } = deps;

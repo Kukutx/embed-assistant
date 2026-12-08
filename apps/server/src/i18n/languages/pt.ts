@@ -25,6 +25,7 @@ export default {
     draftNothingNew: "O visitante não escreveu nada desde a última resposta da equipe.",
     draftFailed: "O modelo não retornou um rascunho. Tente novamente ou verifique o modelo em Modelos de IA.",
     teamName: "Equipe de atendimento",
+    quotesModeNotice: "O assistente responde com trechos das suas fontes, sem escrever um resumo.",
   },
   newAssistant: {
     greeting: "Olá! Como posso ajudar?",
