@@ -555,6 +555,17 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     expect(await sync(look, { acceptShorterList: { id: laterId } })).toMatchObject({ documentCount: 5, shorterList: null });
     expect(await docs(look)).toEqual(["1", "2", "3", "4", "12"]);
     expect(await outcomeRows(look)).toEqual([["sources.shorter-list-applied", { accepted: 5, items: 5, lastComplete: 12, removed: 7 }]]);
+
+    // The same documents to remove under other counts (the API lists one item more): another list, as the numbers
+    // read with it are not those of the list now.
+    const counts = await create("Other counts", items(...range(10)));
+    list = items(1, 2, 3);
+    const before = (await sync(counts)).shorterList;
+    list = items(1, 2, 3, 11);
+    const more = (await sync(counts)).shorterList;
+    expect(more).toMatchObject({ items: 4, lastComplete: 10, toRemove: before.toRemove, titles: before.titles });
+    expect(more.id).not.toBe(before.id);
+    expect(await call(adminKey, "POST", `/sources/${counts}/sync`, { acceptShorterList: { id: before.id } })).toMatchObject(changed);
   });
 
   it("counts an item the API lists several times once", async () => {
@@ -844,6 +855,23 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     expect(await source(stale)).toMatchObject({ status: "failed", lastError: "the API returned no items", documentCount: 11, shorterList: { items: 0, toRemove: 11 } });
     expect(await outcomeRows(stale)).toEqual([["sources.shorter-list-not-applied", { accepted: 3, items: 3, lastComplete: 10, removed: 0, reason: "changed" }]]);
     expect((await synced(stale)).some((e) => e.acceptedShorterList)).toBe(false);
+
+    // Both runs find the API unchanged since its last complete read (304): one entry.
+    etags = true;
+    try {
+      const same = await create("Twice, unchanged", items(1, 2, 3));
+      list = [];
+      await sync(same);
+      await admin("POST", `/sources/${same}/sync`, await accepting(same), 202);
+      const unchanged = await queuedJob(same);
+      list = items(1, 2, 3);
+      await runJobs();
+      await runAgain(unchanged);
+      expect((await synced(same)).filter((e) => e.unchanged)).toHaveLength(2);
+      expect(await outcomeRows(same)).toEqual([["sources.shorter-list-not-applied", { accepted: 0, items: null, lastComplete: 3, removed: 0, reason: "not_needed" }]]);
+    } finally {
+      etags = false;
+    }
   });
 
   it("ends an accepted sync of a source deleted meanwhile at once", async () => {
