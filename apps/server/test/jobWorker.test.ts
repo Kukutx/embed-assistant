@@ -103,6 +103,21 @@ describe.skipIf(!DB)("job worker (postgres)", () => {
     expect((await sql`SELECT 1 FROM jobs WHERE id = ${id} AND locked_at > now() - interval '1 minute'`).length).toBe(0);
   });
 
+  it("never renews the lock of a newer attempt: an attempt taken over leaves it alone", async () => {
+    const w = new JobWorker(sql, log, { ingest_source: handler }, 1000, undefined, { heartbeatMs: 50 });
+    const id = await enqueueJob(sql, tenantId, "ingest_source", { sourceId: "src_taken" });
+    const crawl = w.tick(["ingest_source"]);
+    await started(1);
+    // Another worker took it over (attempt 2), and its lock is now some minutes old.
+    const [{ lockedAt }] = await sql<{ lockedAt: Date }[]>`UPDATE jobs SET attempts = 2, locked_at = now() - interval '5 minutes' WHERE id = ${id} RETURNING locked_at AS "lockedAt"`;
+    await sleep(250);
+    // The first attempt beat several times meanwhile, but not on the newer attempt's lock.
+    expect((await sql<{ lockedAt: Date }[]>`SELECT locked_at AS "lockedAt" FROM jobs WHERE id = ${id}`)[0]!.lockedAt).toEqual(lockedAt);
+    running[0]!.end();
+    await crawl;
+    expect(await state(id)).toEqual({ status: "running", attempts: 2 });
+  });
+
   it("stops renewing the lock of a job still running after the longest run time: it runs again once stale, and the first attempt's end records nothing", async () => {
     const warned: string[] = [];
     const watched = Object.assign(Object.create(log) as Logger, { warn: (_: unknown, msg?: string) => void warned.push(String(msg)) });

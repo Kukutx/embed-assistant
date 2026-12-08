@@ -636,4 +636,19 @@ describe.skipIf(!DB)("checks of suggested questions while other work goes on (po
     expect(await answered(true, pec)).toBe(true);
     expect(await answered(true, pec, ["protocollo@comune.example.it"])).toBe(false);
   });
+
+  it("searches with the words alone for the masked question too: a page only the masked one finds is ready for quotes", async () => {
+    const src = (await admin("POST", "/sources", { name: "Posta", type: "manual" }, 201)).id;
+    await admin("PUT", `/sources/${src}/documents`, { title: "Email del Comune", content: "L'email del Comune risponde entro due giorni lavorativi." });
+    const typed = "Scrivere a mario.rossi@example.com";
+    const checked = async (redactPii: boolean) => {
+      const a = await admin("POST", "/assistants", { name: `Posta ${redactPii}`, mainLanguage: "it", modelAlias: "quotes", sourceIds: [src], suggestions: [typed], redactPii }, 201);
+      await drain();
+      return (await loadChecks(sql, tenantId, a.id)).get(typed);
+    };
+    // Masked, "Scrivere a [email]" finds the page by its word "email", also with the keyword search alone.
+    expect(await checked(true)).toEqual({ answered: true, quotesReady: true });
+    // As typed, nothing of the address is on the page.
+    expect(await checked(false)).toEqual({ answered: false, quotesReady: false });
+  });
 });
