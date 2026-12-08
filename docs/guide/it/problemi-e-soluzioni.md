@@ -62,6 +62,8 @@ Che cosa vede il visitatore: «Ecco cosa ho trovato nelle fonti disponibili:» s
 
 Altri messaggi che il visitatore può vedere: «La risposta ha richiesto troppo tempo. Riprova.» (modello troppo lento), «La risposta si è interrotta. Riprova.» (riavvio del server durante la risposta), «Hai inviato troppi messaggi in poco tempo…» (limite per visitatore, passa da solo), «Problema di rete…» (la connessione del visitatore).
 
+«L'assistente è sospeso per il momento. Riprova più tardi.»: qualcuno del team ha sospeso il widget. In **Widget** la riga mostra **Sospeso**, da quando e chi l'ha sospeso; **Riprendi** lo riattiva ([sospendere la chat](guida-amministratori.md#sospendere-la-chat)).
+
 ## Modelli e costi
 
 ### Modelli di riserva: risposte da un altro modello
@@ -107,6 +109,7 @@ L'avviso della Panoramica «Non è stato possibile aggiornare la fonte …» ha 
 
 | Causa probabile | Come verificarlo | Che cosa fare |
 | --- | --- | --- |
+| Il widget è sospeso con **Nascondi la chat** | In **Widget** la sua riga mostra **Sospeso** (anche in **Panoramica → Da controllare**) | Premi **Riprendi** quando il problema che ha portato alla sospensione è risolto; le pagine mostrano di nuovo il pulsante entro un minuto ([sospendere la chat](guida-amministratori.md#sospendere-la-chat)) |
 | L'indirizzo del sito non è tra i **Siti autorizzati**, o è scritto in modo diverso (`http` invece di `https`, con o senza `www`, con un percorso) | Premi F12 nel browser, scheda **Console**: «[embed-assistant] widget unavailable on this site: config 403» | Aggiungi l'indirizzo esatto in **Widget → Modifica → Siti autorizzati**, attendi un minuto e ricarica la pagina |
 | Identificativo del widget sbagliato nel codice, oppure widget eliminato | Lo stesso messaggio con 404 | Copia di nuovo il codice da **Widget → Incorpora** |
 | Il codice non è presente in quella pagina | Visualizza il sorgente della pagina e cerca `loader.js` | Chiedi al gruppo web di inserirlo nel modello comune |

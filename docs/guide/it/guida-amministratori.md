@@ -25,7 +25,7 @@ Dall'alto verso il basso trovi:
    - **Domande senza risposta**: domande per cui non sono stati trovati contenuti;
    - **Valutazioni positive**: la quota di valutazioni favorevoli.
 3. **Conversazioni al giorno**: passando sopra una barra vedi le conversazioni risolte e quelle passate a un operatore in quel giorno.
-4. **Da controllare**: visitatori in attesa di un operatore, domande senza contenuti pertinenti, risposte valutate non utili, risposte non riuscite, fonti non aggiornate, server MCP non raggiungibili. Ogni riga porta alla pagina in cui intervenire.
+4. **Da controllare**: visitatori in attesa di un operatore, domande senza contenuti pertinenti, risposte valutate non utili, risposte non riuscite, fonti non aggiornate, server MCP non raggiungibili, widget sospesi. Ogni riga porta alla pagina in cui intervenire.
 5. **Stato e previsioni**: vedi sotto.
 6. **Consumi e prestazioni** (chiuso per impostazione predefinita): token, tempi di risposta ed elenco degli alias dei modelli. Interessa soprattutto l'assistenza tecnica.
 
@@ -136,7 +136,7 @@ Accanto al modulo, il riquadro **Prova** risponde con le impostazioni presenti n
 
 ## Widget
 
-**A che cosa serve.** Il widget è la chat così come appare su uno o più siti: quale assistente risponde, dove può comparire, chi può usarla, l'aspetto, la schermata iniziale, il limite giornaliero e le funzioni disponibili. L'elenco mostra **Nome** (con l'identificativo `wgt_…`), **Assistente** e **Siti autorizzati** (in rosso «nessuno (bloccato ovunque)» se l'elenco è vuoto), con i pulsanti **Incorpora**, **Prova**, **Modifica**, **Rigenera il segreto** ed **Elimina** (**Elimina** solo per il **Proprietario**).
+**A che cosa serve.** Il widget è la chat così come appare su uno o più siti: quale assistente risponde, dove può comparire, chi può usarla, l'aspetto, la schermata iniziale, il limite giornaliero e le funzioni disponibili. L'elenco mostra **Nome** (con l'identificativo `wgt_…`), **Assistente** e **Siti autorizzati** (in rosso «nessuno (bloccato ovunque)» se l'elenco è vuoto), con i pulsanti **Incorpora**, **Prova**, **Modifica**, **Sospendi** (**Riprendi** mentre è sospeso, vedi [Sospendere la chat](#sospendere-la-chat)), **Rigenera il segreto** ed **Elimina** (**Elimina** solo per il **Proprietario**).
 
 ### Creare un widget
 
@@ -182,12 +182,30 @@ Scegli la seconda opzione per gli assistenti che trattano dati personali o servi
 
 **Che cosa dovresti vedere.** Ogni widget pubblicato ha almeno un sito autorizzato; **Prova** mostra la chat con l'aspetto scelto e risposte corredate di fonti.
 
+### Sospendere la chat
+
+Per fermare subito la chat, per esempio durante un problema, mentre una fonte della base di conoscenza dà risposte sbagliate o finché non è risolto un problema di un modello di IA, premi **Sospendi** nella riga del widget (o in cima a **Modifica**). Solo un **Proprietario** o un **Amministratore** può sospendere e riprendere. Scegli che cosa vedono i visitatori:
+
+- **Nascondi la chat** (la scelta predefinita): le pagine aperte da quel momento non mostrano il pulsante della chat (entro un minuto). Se il sito apre la chat da un suo pulsante o link, il visitatore legge «L'assistente è sospeso per il momento. Riprova più tardi.» nella sua lingua.
+- **Mostra un avviso**: il pulsante resta e la chat mostra la stessa frase al posto della casella di testo. Sceglilo quando i visitatori devono sapere dove trovare aiuto.
+
+In entrambi i casi la chat sospesa mostra anche l'**Avviso** e i **Link nella schermata iniziale** del widget: scrivi lì il motivo e gli altri canali (il telefono di un ufficio, un modulo di contatto) prima di sospendere.
+
+Mentre il widget è sospeso:
+
+- L'assistente non risponde a nessuno: le nuove domande vengono rifiutate subito, anche in una chat già aperta (alla domanda successiva mostra che è sospesa) e nelle pagine che mostrano ancora il pulsante. Niente viene inviato a un modello di IA. Anche la ricerca e il centro assistenza sono chiusi. Una risposta che si sta scrivendo quando premi **Sospendi** viene completata.
+- Le conversazioni già seguite da una persona del team, o in attesa di una persona, continuano in **Richieste all'operatore**. Una richiesta di parlare con una persona fatta da una chat già aperta arriva comunque al team, senza il riassunto dell'IA.
+- La riga mostra **Sospeso**, da quando e chi l'ha sospeso. **Panoramica → Da controllare** e la verifica prima della pubblicazione (un **Consiglio** che nessuno può confermare) te lo ricordano finché non riprendi.
+- Salvare il modulo del widget non lo riprende e non cambia il modo della sospensione. Per passare da «chat nascosta» ad «avviso» o viceversa, apri **Modifica** e premi **Cambia cosa vedono i visitatori**: la chat resta sospesa.
+
+**Riprendi** chiede una conferma. Le domande vengono di nuovo accettate da subito; le pagine mostrano di nuovo la chat entro un minuto. Sospensione e ripresa sono registrate nel **Registro delle attività** con chi le ha fatte e che cosa vedevano i visitatori.
+
 ### Verifica prima della pubblicazione
 
 Non esiste un pulsante «pubblica»: la chat funziona appena il codice è nel sito. Per questo **Incorpora** mostra anche la **Verifica prima della pubblicazione**: che cosa è pronto e che cosa manca, ciascun punto con l'indicazione di che cosa fare e un pulsante che apre la pagina in cui farlo. La verifica compare anche dopo il salvataggio di un widget o di un assistente, se resta aperto qualcosa di bloccante (una volta sola: di nuovo solo se manca qualcos'altro o se lo stesso punto è aperto per un altro motivo), al termine della **Configurazione rapida** e nella **Panoramica**.
 
 - **Da fare** (in rosso): non pubblicare la chat senza averlo completato. Per esempio: nessun sito autorizzato, nessun indirizzo dell'informativa privacy, conversazioni conservate senza limiti di tempo, passaggio a un operatore attivo senza nessuno che riceva le richieste, base di conoscenza non aggiornata.
-- **Consiglio** (in arancione): è opportuno farlo. Per esempio: nessun test di qualità, l'ultima esecuzione sotto la soglia oppure un altro modello di IA che risponde per primo da allora; un modello di IA vicino alla data di fine; non indicato come il modello contrassegna le risposte generate dall'IA; testi in altre lingue che i visitatori non leggerebbero come ti aspetti (vedi [Testi in altre lingue](#testi-in-altre-lingue)).
+- **Consiglio** (in arancione): è opportuno farlo. Per esempio: nessun test di qualità, l'ultima esecuzione sotto la soglia oppure un altro modello di IA che risponde per primo da allora; un modello di IA vicino alla data di fine; non indicato come il modello contrassegna le risposte generate dall'IA; testi in altre lingue che i visitatori non leggerebbero come ti aspetti (vedi [Testi in altre lingue](#testi-in-altre-lingue)); il widget è sospeso (vedi [Sospendere la chat](#sospendere-la-chat)).
 - **Decide una persona**: il server non può saperlo, quindi non li segna mai come completati. La verifica del responsabile della protezione dei dati (DPO) sull'informativa privacy e sul trattamento dei dati degli utenti e, per i siti che possono usare anche i minorenni (servizi pubblici, scuole), la conferma che le protezioni sono attive e che le condizioni d'uso del modello di IA consentono questi utenti. Chi ha la risposta preme **Conferma…** e indica chi ha deciso e in base a quale documento; la console registra il nome e la data, e **Annulla la conferma** riapre il punto. La nota resta anche nel registro delle attività e parte con l'evento webhook `audit.recorded`, se inviate gli eventi del registro a un altro sistema.
 - **Conferma che è voluto…** compare su alcuni punti calcolati che possono essere una scelta: le risposte con sole citazioni (nessun modello di IA), un avviso scritto da te, in una qualsiasi delle lingue offerte dal widget, che dice con altre parole che le risposte vengono dall'IA (la verifica riconosce «intelligenza artificiale», «IA», «chatbot», «assistente virtuale» e gli stessi termini nelle altre lingue del widget; «automatico» da solo non indica l'IA), oppure una protezione del modello di partenza disattivata di proposito.
 - Una conferma vale per ciò che copriva: il testo dell'avviso (e quelli delle altre lingue), le protezioni e, per la verifica del DPO, le impostazioni che cambiano il trattamento dei dati personali dei visitatori: i siti autorizzati, i modelli e i servizi di IA che li ricevono, il mascheramento dei dati personali, la durata di conservazione delle conversazioni, la memoria, il passaggio a un operatore, i webhook, l'indirizzo dell'informativa privacy (anche quello proprio di una lingua) e la presa visione chiesta prima della prima domanda (attiva o no, i suoi testi, quando viene chiesta di nuovo), la cronologia delle conversazioni, i pulsanti di valutazione (il visitatore può aggiungere un commento), il riepilogo settimanale delle analisi, azioni e server MCP (anche un'azione che inizia a inoltrare l'identità dell'utente autenticato), allegati, voce e accesso riservato agli utenti autenticati. Testi, tono, fonti e aspetto non la riaprono, e nemmeno un modello o servizio di IA che non riceve più i dati: solo uno nuovo la riapre. Se uno di questi cambia, il punto si riapre e mostra chi lo aveva confermato: controllalo e conferma di nuovo. Una conferma vale per ciò che hai letto: se qualcuno salva una modifica del punto mentre lo stai confermando, non viene confermato nulla e la finestra mostra il punto com'è ora, da leggere prima di confermare.
