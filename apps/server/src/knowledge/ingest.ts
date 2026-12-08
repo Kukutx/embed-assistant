@@ -779,6 +779,8 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
         keepAll = true;
         notes.push(`could not read ${result.pageError}, so nothing was removed`);
         deps.log.warn({ sourceId, err: result.pageError }, "ingest: api page failed");
+        // More items than the limit: the console says it in its language.
+        if (result.itemLimit) partialNotes.push({ code: "page_limit", params: { limit: source.max_pages } });
       }
       // Different items: one the API lists twice (pages that shifted while reading) counts once. A failed item or
       // one without text leaves the read incomplete for an acceptance.

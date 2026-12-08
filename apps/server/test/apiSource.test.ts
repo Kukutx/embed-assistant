@@ -535,13 +535,15 @@ describe.skipIf(!DB)("api sources (postgres)", () => {
       const limited = await admin("GET", `/sources/${id}`, undefined, 200);
       expect(limited).toMatchObject({ status: "succeeded", documentCount: 5 });
       expect(limited.lastError).toBe(`could not read the items after the first 3 (the API has more than the item limit: raise "Max items" in the source's settings), so nothing was removed`);
+      // The same as a code with the limit, which the console words in its language.
+      expect(limited.syncNotes).toEqual([{ code: "page_limit", params: { limit: 3 } }]);
       expect((await docs(id)).find((d) => d.external_id === "1")!.title).toBe("Item 1 renamed");
 
       // A list exactly as long as the limit is complete: the item gone upstream goes here too.
       feed = feed.slice(0, 4);
       await admin("PATCH", `/sources/${id}`, { maxPages: 4 }, 200);
       await run();
-      expect(await admin("GET", `/sources/${id}`, undefined, 200)).toMatchObject({ status: "succeeded", lastError: null, documentCount: 4 });
+      expect(await admin("GET", `/sources/${id}`, undefined, 200)).toMatchObject({ status: "succeeded", lastError: null, documentCount: 4, syncNotes: [] });
     });
   });
 });

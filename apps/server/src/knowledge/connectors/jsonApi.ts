@@ -41,6 +41,9 @@ export class ApiPageError extends Error {
   }
 }
 
+/** The read stopped at the item limit with more items listed after it. */
+export class ApiItemLimit extends ApiPageError {}
+
 // ---------------------------------------------------------------------------
 // Settings and headers
 // ---------------------------------------------------------------------------
@@ -599,7 +602,7 @@ export async function* readApiPages(apiUrl: string, cfg: ApiReadConfig, o: ApiRe
       bytes: size,
     };
     // Items past the limit (on this page, or on the one asked for after it): the list goes on.
-    if (take < total) throw new ApiPageError(itemLimitMessage(o.maxItems));
+    if (take < total) throw new ApiItemLimit(itemLimitMessage(o.maxItems));
     next = following;
   }
 }
@@ -621,6 +624,8 @@ export interface ApiSyncResult {
   noBody: string[];
   /** A page after the first could not be read, or a limit stopped the read: the documents of the pages not read are unknown. */
   pageError: string | null;
+  /** The read stopped at the item limit with more items listed (pageError says so). */
+  itemLimit: boolean;
   /** Every request answered 304 Not Modified: nothing was read or stored. */
   unchanged: boolean;
   /** The requests of a complete read, to send their validators next time; null after a partial one. */
@@ -628,15 +633,15 @@ export interface ApiSyncResult {
 }
 
 /** Every page, or those read before a later page failed. The first failure, and throttling, throw. */
-async function readAll(apiUrl: string, cfg: ApiReadConfig, o: ApiReadOptions): Promise<{ pages: ApiPage[]; pageError: string | null }> {
+async function readAll(apiUrl: string, cfg: ApiReadConfig, o: ApiReadOptions): Promise<{ pages: ApiPage[]; pageError: string | null; itemLimit: boolean }> {
   const pages: ApiPage[] = [];
   try {
     for await (const page of readApiPages(apiUrl, cfg, o)) pages.push(page);
   } catch (err) {
     if (err instanceof ApiThrottled || !(err instanceof ApiPageError) || pages.length === 0) throw err;
-    return { pages, pageError: err.message };
+    return { pages, pageError: err.message, itemLimit: err instanceof ApiItemLimit };
   }
-  return { pages, pageError: null };
+  return { pages, pageError: null, itemLimit: false };
 }
 
 /**
@@ -699,19 +704,19 @@ export async function syncApi(
 ): Promise<ApiSyncResult> {
   let read = await readAll(apiUrl, cfg, o);
   if (read.pageError === null && read.pages.length && read.pages.every((p) => p.notModified)) {
-    return { items: 0, distinct: 0, empty: 0, failed: [], noBody: [], pageError: null, unchanged: true, pages: read.pages.map((p) => p.record) };
+    return { items: 0, distinct: 0, empty: 0, failed: [], noBody: [], pageError: null, itemLimit: false, unchanged: true, pages: read.pages.map((p) => p.record) };
   }
   if (read.pages.some((p) => p.notModified)) {
     // Pages that answered 304 are read again in full, also after a partial read (without them it could
     // hold no items and fail every sync). When one changed meanwhile, the API is read again without validators.
     const filled = await fillUnchanged(apiUrl, cfg, o, read.pages);
-    if (filled) read = { pages: filled.pages, pageError: filled.pageError ?? read.pageError };
+    if (filled) read = { pages: filled.pages, pageError: filled.pageError ?? read.pageError, itemLimit: read.itemLimit };
     else {
       read.pages = []; // free the first read before the second one
       read = await readAll(apiUrl, cfg, { ...o, known: undefined });
     }
   }
-  const out: ApiSyncResult = { items: 0, distinct: 0, empty: 0, failed: [], noBody: [], pageError: read.pageError, unchanged: false, pages: read.pageError === null ? read.pages.map((p) => p.record) : null };
+  const out: ApiSyncResult = { items: 0, distinct: 0, empty: 0, failed: [], noBody: [], pageError: read.pageError, itemLimit: read.itemLimit, unchanged: false, pages: read.pageError === null ? read.pages.map((p) => p.record) : null };
   const used = new Set<string>();
   const ready: DocumentPayload[] = [];
   for (const page of read.pages) {
