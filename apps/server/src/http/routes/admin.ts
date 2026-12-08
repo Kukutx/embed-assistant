@@ -94,7 +94,7 @@ import {
   updateSource,
   originOf,
 } from "../../db/store.js";
-import { can } from "../../auth/permissions.js";
+import { can, seesWholeAddress, WHOLE_ADDRESS_NOTE } from "../../auth/permissions.js";
 import { enqueueJob } from "../../knowledge/jobs.js";
 import { embedSourceDescriptions, upsertDocument } from "../../knowledge/ingest.js";
 import { checkImportRows, deleteAnswer, importAnswers, listAnswers, saveAnswer } from "../../knowledge/answers.js";
@@ -138,6 +138,9 @@ function assertApiSourceWrite(c: Context<AppEnv>): void {
   const role = c.get("actor").role;
   if (!can(role, "config:write")) throw forbidden(`your role (${role}) does not allow this (api and suggestions sources need config:write)`);
 }
+
+/** Whether the caller sees a source's whole address: who may change that source (its address may carry a key). */
+const wholeAddress = (c: Context<AppEnv>, type: SourceRow["type"]) => seesWholeAddress(c.get("actor").role, readsWithHeaders(type) ? "config:write" : "knowledge:write");
 
 /** A feed read less often would lose its items between two good reads; read only by hand (null) it is allowed. */
 function assertFeedInterval(hours: number | null | undefined): void {
@@ -540,8 +543,8 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
     });
 
   // ------------------------------------------------------------------ knowledge
-  route(app, { method: "get", path: "/v1/admin/sources", tag: A, summary: "List knowledge sources", auth: "admin", response: { status: 200, schema: z.array(KnowledgeSource) } },
-    async (c) => c.json((await listSources(sql, tid(c))).map((r) => toSource(r, s.secretsKey))));
+  route(app, { method: "get", path: "/v1/admin/sources", tag: A, summary: "List knowledge sources", description: WHOLE_ADDRESS_NOTE, auth: "admin", response: { status: 200, schema: z.array(KnowledgeSource) } },
+    async (c) => c.json((await listSources(sql, tid(c))).map((r) => toSource(r, s.secretsKey, wholeAddress(c, r.type)))));
 
   route(app, {
       method: "post", path: "/v1/admin/sources", tag: A, summary: "Create a knowledge source",
@@ -569,11 +572,11 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       return c.json(toSource(src, s.secretsKey), 201);
     });
 
-  route(app, { method: "get", path: "/v1/admin/sources/{id}", tag: A, summary: "Get a knowledge source", auth: "admin", response: { status: 200, schema: KnowledgeSource } },
+  route(app, { method: "get", path: "/v1/admin/sources/{id}", tag: A, summary: "Get a knowledge source", description: WHOLE_ADDRESS_NOTE, auth: "admin", response: { status: 200, schema: KnowledgeSource } },
     async (c) => {
       const src = await getSource(sql, tid(c), param(c, "id"));
       if (!src) throw notFound("source");
-      return c.json(toSource(src, s.secretsKey));
+      return c.json(toSource(src, s.secretsKey, wholeAddress(c, src.type)));
     });
 
   route(app, { method: "post", path: "/v1/admin/sources/{id}/sync", tag: A, summary: "Re-crawl a source now", auth: "admin", response: { status: 202, schema: KnowledgeSource } },
@@ -586,7 +589,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
         await enqueueJob(sql, tid(c), "ingest_source", { sourceId: src.id });
         src.status = "queued";
       }
-      return c.json(toSource(src, s.secretsKey), 202);
+      return c.json(toSource(src, s.secretsKey, wholeAddress(c, src.type)), 202);
     });
 
   route(app, { method: "patch", path: "/v1/admin/sources/{id}", tag: A, summary: "Update a knowledge source", auth: "admin", body: KnowledgeSourcePatch, response: { status: 200, schema: KnowledgeSource } },

@@ -477,6 +477,8 @@ An **Owner** does this (also changing the provider or removing it).
 2. To change a role, pick it in the person's row: it applies at once and ends their open sessions.
 3. **Disable** blocks access for a while (a long absence); **Enable** gives it back. **Remove** deletes the account; their past replies stay in the conversations.
 
+The address of a webhook, action, MCP server or knowledge source may hold a key (a Slack or Teams webhook address is one). People who cannot change it see only its site, such as `https://hooks.example.com`: Analysts, Agents and Viewers everywhere, Editors for webhooks, actions, MCP servers and API or feed sources.
+
 **Common mistakes.** Inviting an e-mail different from the one in the identity provider. Making everyone an admin. Giving operators the **Editor** role: editors cannot answer visitors. Giving a manager who only needs numbers the **Analyst** role: analysts read and export conversations; **Viewer** shows the statistics only.
 
 **What not to do.** **Remove single sign-on**: everyone is signed out of the console at once (admin keys keep working). You cannot change or remove yourself, so nobody locks themselves out by mistake: leave at least two owners. Only an **Owner** changes the retention period, deletes an assistant or a widget, and sets up, changes, switches on or off and removes single sign-on: whoever controls the identity provider can sign in as any invited person, a wrong client, secret or e-mail domain locks everyone out of signing in with it, and switching it off locks out people who sign in only through it. An **Admin** sees single sign-on read-only, with a line that says why.

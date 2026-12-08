@@ -9,6 +9,7 @@ import { McpClient, McpRpcError, modelToolName, toRemoteTool } from "./client.js
 import { httpProblem, outboundProblem, type OutboundCode, type OutboundProblem } from "../lib/outbound.js";
 import { toolResultText } from "./protocol.js";
 import { maskSecrets } from "../lib/secrets.js";
+import { shownAddress } from "../lib/addresses.js";
 import { isUnreadable, openSecret, SECRET_UNREADABLE, secretMoves, secretOriginChanged, UnreadableSecretError } from "../lib/storedSecrets.js";
 
 type Tx = Sql | import("postgres").TransactionSql<{}>;
@@ -39,12 +40,12 @@ export interface McpServerRow {
 /** A stored "cannot be read" error no longer holds once the headers can be read (SECRET_KEY_PREVIOUS, entered again). */
 const lastErrorOf = (r: McpServerRow, key: Buffer) => (r.last_error_code === SECRET_UNREADABLE && !isUnreadable(key, r.headers) ? null : r.last_error);
 
-/** `key` reads the stored headers, to say when they cannot be read. */
-export const toMcpServer = (r: McpServerRow, key: Buffer): McpServer => ({
+/** `key` reads the stored headers, to say when they cannot be read; without `whole`, only the address's origin (roles without config:write). */
+export const toMcpServer = (r: McpServerRow, key: Buffer, whole = true): McpServer => ({
   id: r.id,
   name: r.name,
   title: r.title,
-  url: r.url,
+  url: shownAddress(r.url, whole),
   headerNames: r.header_names,
   headersUnreadable: isUnreadable(key, r.headers),
   confirm: r.confirm,

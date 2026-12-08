@@ -38,6 +38,8 @@ A refused request answers `403` with `details: { permission, role }`, so a clien
 
 A viewer still reads what staff saved in the configuration: verified answers, documents, test questions and test runs. A question copied from a visitor (**Write the answer**, **Add to a test set**, **Correct this answer**) is saved with personal data masked (e-mail addresses, tax codes, IBAN, VAT, card and phone numbers: `fromVisitor: true` on `PUT /v1/admin/sources/{id}/answers` and on each case of `POST /v1/admin/evals/{id}/cases`), but the rest of its wording is kept, and text staff type themselves is saved as written.
 
+**Addresses that may hold a credential** (1.0.44). A webhook's address is often the secret itself (Slack, Teams), and an action, MCP server or source may carry a key in its path or query. Only the roles that may change one see it whole: `config:write` for webhooks, actions, MCP servers, `api` and suggestions sources, `knowledge:write` for the other sources. The others get only its origin (`https://hooks.example.com`) in every list and detail (`url` of `GET /webhooks`, `/actions`, `/mcp-servers`, `/sources` and their `{id}`, and the source returned by `POST /sources/{id}/sync`), and the console shows that. The `list_sources` tool of `/mcp` gives origins too.
+
 People cannot change or remove themselves, so nobody locks themselves out by mistake. Changing someone's role or disabling them ends their sessions immediately.
 
 ## Set up single sign-on

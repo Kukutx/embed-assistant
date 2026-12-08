@@ -53,6 +53,17 @@ export function routePermission(method: string, path: string): Permission | null
 
 export const can = (role: Role, p: Permission | null): boolean => p === null || ROLE_PERMISSIONS[role].includes(p);
 
+/**
+ * Whether a role sees the whole address of a webhook, action, MCP server or source, which may carry a credential (a
+ * Slack or Teams webhook URL is one): those who may change it (config:write; for sources read without stored headers,
+ * knowledge:write). Others see only where it points (its origin).
+ */
+export const seesWholeAddress = (role: Role, change: Permission = "config:write"): boolean => can(role, change);
+
+/** The rule above, for the API reference of the routes it applies to. */
+export const WHOLE_ADDRESS_NOTE =
+  "`url` is the whole address only for roles that may change it (`config:write`; for sources read without stored headers, `knowledge:write`); the others get its origin, as it may hold a credential (1.0.44).";
+
 export const permissionsOf = (role: Role): Permission[] => [...ROLE_PERMISSIONS[role]];
 
 /** Roles a given role may assign or manage. Only owners manage owners. */

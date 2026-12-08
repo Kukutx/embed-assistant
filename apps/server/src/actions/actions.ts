@@ -6,6 +6,7 @@ import { encrypt } from "../lib/crypto.js";
 import { newId } from "../lib/ids.js";
 import { iso } from "../lib/time.js";
 import { safeFetch } from "../knowledge/safeFetch.js";
+import { shownAddress } from "../lib/addresses.js";
 import { isUnreadable, readSecret, SECRET_ORIGIN_CHANGED, SECRET_UNREADABLE, secretMoves, secretOriginChanged } from "../lib/storedSecrets.js";
 
 type Tx = Sql | import("postgres").TransactionSql<{}>;
@@ -29,15 +30,15 @@ export interface ActionRow {
   updated_at: Date;
 }
 
-/** `key` reads the stored headers, to say when they cannot be read. */
-export const toAction = (r: ActionRow, key: Buffer): Action => ({
+/** `key` reads the stored headers, to say when they cannot be read; without `whole`, only the address's origin (roles without config:write). */
+export const toAction = (r: ActionRow, key: Buffer, whole = true): Action => ({
   id: r.id,
   name: r.name,
   title: r.title,
   description: r.description,
   parameters: r.parameters,
   method: r.method,
-  url: r.url,
+  url: shownAddress(r.url, whole),
   headerNames: r.header_names,
   headersUnreadable: isUnreadable(key, r.headers),
   confirm: r.confirm,

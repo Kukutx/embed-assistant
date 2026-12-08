@@ -18,6 +18,7 @@ import { bearer } from "../http/middleware.js";
 import { ApiError } from "../lib/errors.js";
 import { validateArguments } from "../lib/jsonSchema.js";
 import { metrics } from "../lib/metrics.js";
+import { originOnly } from "../lib/addresses.js";
 import { retrieve } from "../knowledge/retrieve.js";
 import { answerOnce } from "../runs/answer.js";
 import {
@@ -206,7 +207,8 @@ const TOOLS: ServerTool[] = [
         id: x.id,
         name: x.name,
         type: x.type,
-        url: x.url,
+        // Where it is read, not the whole address: it may carry a key, and these keys only read knowledge.
+        url: x.url ? originOnly(x.url) : null,
         documents: Number(x.document_count ?? 0),
         lastSyncedAt: x.last_ingested_at?.toISOString() ?? null,
       }));

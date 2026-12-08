@@ -8,6 +8,7 @@ import { iso } from "../lib/time.js";
 import { enqueueJob, type JobRow } from "../knowledge/jobs.js";
 import { safeFetch } from "../knowledge/safeFetch.js";
 import { isUnreadable, openSecret } from "../lib/storedSecrets.js";
+import { shownAddress } from "../lib/addresses.js";
 
 type Tx = Sql | import("postgres").TransactionSql<{}>;
 
@@ -23,10 +24,10 @@ export interface WebhookRow {
   updated_at: Date;
 }
 
-/** `key` reads the signing secret, to say when it cannot be read. */
-export const toWebhook = (r: WebhookRow, key: Buffer): Webhook => ({
+/** `key` reads the signing secret, to say when it cannot be read; without `whole`, only the address's origin (roles without config:write). */
+export const toWebhook = (r: WebhookRow, key: Buffer, whole = true): Webhook => ({
   id: r.id,
-  url: r.url,
+  url: shownAddress(r.url, whole),
   description: r.description,
   events: r.events,
   enabled: r.enabled,

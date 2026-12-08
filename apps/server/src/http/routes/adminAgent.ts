@@ -34,7 +34,7 @@ import { callAction, createAction, deleteAction, getAction, listActions, toActio
 import { generateAdminKey } from "../../auth/adminKey.js";
 import { getAssistant, insertAdminKey, type KeyRow } from "../../db/store.js";
 import { readSecret, SECRET_UNREADABLE } from "../../lib/storedSecrets.js";
-import { canReadQuotes, requireOwner } from "../../auth/permissions.js";
+import { canReadQuotes, requireOwner, seesWholeAddress, WHOLE_ADDRESS_NOTE } from "../../auth/permissions.js";
 import { ApiError, badRequest, conflictBecause, notFound } from "../../lib/errors.js";
 import { isSupportedSchema } from "../../lib/jsonSchema.js";
 import { iso, isoOrNull } from "../../lib/time.js";
@@ -98,8 +98,8 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
     if (a.parameters && !isSupportedSchema(a.parameters)) throw badRequest("parameters is not a supported JSON Schema");
   };
 
-  route(app, { method: "get", path: "/v1/admin/actions", tag: A, summary: "List actions (tools)", auth: "admin", response: { status: 200, schema: z.array(Action) } },
-    async (c) => c.json((await listActions(sql, tid(c))).map((a) => toAction(a, s.secretsKey))));
+  route(app, { method: "get", path: "/v1/admin/actions", tag: A, summary: "List actions (tools)", description: WHOLE_ADDRESS_NOTE, auth: "admin", response: { status: 200, schema: z.array(Action) } },
+    async (c) => c.json((await listActions(sql, tid(c))).map((a) => toAction(a, s.secretsKey, seesWholeAddress(c.get("actor").role)))));
 
   route(app, {
       method: "post", path: "/v1/admin/actions", tag: A, summary: "Create an action",
@@ -118,11 +118,11 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
       }
     });
 
-  route(app, { method: "get", path: "/v1/admin/actions/{id}", tag: A, summary: "Get an action", auth: "admin", response: { status: 200, schema: Action } },
+  route(app, { method: "get", path: "/v1/admin/actions/{id}", tag: A, summary: "Get an action", description: WHOLE_ADDRESS_NOTE, auth: "admin", response: { status: 200, schema: Action } },
     async (c) => {
       const a = await getAction(sql, tid(c), param(c, "id"));
       if (!a) throw notFound("action");
-      return c.json(toAction(a, s.secretsKey));
+      return c.json(toAction(a, s.secretsKey, seesWholeAddress(c.get("actor").role)));
     });
 
   route(app, {
@@ -167,8 +167,8 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
     });
 
   // ------------------------------------------------------------------ webhooks
-  route(app, { method: "get", path: "/v1/admin/webhooks", tag: A, summary: "List webhooks", auth: "admin", response: { status: 200, schema: z.array(Webhook) } },
-    async (c) => c.json((await listWebhooks(sql, tid(c))).map((w) => toWebhook(w, s.secretsKey))));
+  route(app, { method: "get", path: "/v1/admin/webhooks", tag: A, summary: "List webhooks", description: WHOLE_ADDRESS_NOTE, auth: "admin", response: { status: 200, schema: z.array(Webhook) } },
+    async (c) => c.json((await listWebhooks(sql, tid(c))).map((w) => toWebhook(w, s.secretsKey, seesWholeAddress(c.get("actor").role)))));
 
   route(app, {
       method: "post", path: "/v1/admin/webhooks", tag: A, summary: "Create a webhook",

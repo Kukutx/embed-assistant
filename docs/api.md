@@ -178,6 +178,8 @@ Rules:
 | `/v1/admin/audit-log` (`?action=&targetId=&actorId=&from=&to=&cursor=`) | Audit log of changes (read-only) |
 | `/v1/admin/evals` (+ `/cases`, `/runs`), `/v1/admin/eval-runs/{id}` (+ `/cancel`) | Evaluation suites, runs and per-case results ([quality.md](quality.md)) |
 
+The `url` of webhooks, actions, MCP servers and sources is the whole address only for roles that may change it (`config:write`; for sources read without stored headers, `knowledge:write`): it may hold a credential, such as a Slack or Teams webhook URL. The other roles get its origin (1.0.44, [access.md](access.md#roles)).
+
 ### Audit log
 
 Every successful change made through the admin API (create, update, delete, rotate, sync, upload, test calls, key creation and revocation, settings, erasure) and every conversation export is written to an append-only audit log: when, which key, the action (`widgets.update`), the target id, IP, user agent, request id, trace id, and the request body with secret values (headers, tokens, passwords, keys) redacted and long text shortened. Reads and failed requests are not recorded. There is no API to change or delete entries; they expire after `AUDIT_RETENTION_DAYS`. Subscribe a webhook to `audit.recorded` to stream entries to a SIEM.

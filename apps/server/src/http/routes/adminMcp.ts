@@ -20,6 +20,7 @@ import {
 import { actorName, param, route } from "../define.js";
 import type { AppEnv, Services } from "../env.js";
 import { maskSecrets } from "../../lib/secrets.js";
+import { seesWholeAddress, WHOLE_ADDRESS_NOTE } from "../../auth/permissions.js";
 
 const tid = (c: Context<AppEnv>) => c.get("tenantId");
 const isUniqueViolation = (err: unknown) => (err as { code?: string })?.code === "23505";
@@ -40,8 +41,8 @@ export function adminMcpRoutes(app: Hono<AppEnv>, s: Services): void {
   const A = "Admin";
   const deps: McpDeps = { sql, key: s.secretsKey, allowPrivate: s.cfg.OUTBOUND_ALLOW_PRIVATE_NETWORKS, version: s.version, log: s.log };
 
-  route(app, { method: "get", path: "/v1/admin/mcp-servers", tag: A, summary: "List remote MCP servers", auth: "admin", response: { status: 200, schema: z.array(McpServer) } },
-    async (c) => c.json((await listMcpServers(sql, tid(c))).map((r) => toMcpServer(r, s.secretsKey))));
+  route(app, { method: "get", path: "/v1/admin/mcp-servers", tag: A, summary: "List remote MCP servers", description: WHOLE_ADDRESS_NOTE, auth: "admin", response: { status: 200, schema: z.array(McpServer) } },
+    async (c) => c.json((await listMcpServers(sql, tid(c))).map((r) => toMcpServer(r, s.secretsKey, seesWholeAddress(c.get("actor").role)))));
 
   route(app, {
       method: "post", path: "/v1/admin/mcp-servers", tag: A, summary: "Connect a remote MCP server",
@@ -60,11 +61,11 @@ export function adminMcpRoutes(app: Hono<AppEnv>, s: Services): void {
       }
     });
 
-  route(app, { method: "get", path: "/v1/admin/mcp-servers/{id}", tag: A, summary: "Get an MCP server", auth: "admin", response: { status: 200, schema: McpServer } },
+  route(app, { method: "get", path: "/v1/admin/mcp-servers/{id}", tag: A, summary: "Get an MCP server", description: WHOLE_ADDRESS_NOTE, auth: "admin", response: { status: 200, schema: McpServer } },
     async (c) => {
       const row = await getMcpServer(sql, tid(c), param(c, "id"));
       if (!row) throw notFound("MCP server");
-      return c.json(toMcpServer(row, s.secretsKey));
+      return c.json(toMcpServer(row, s.secretsKey, seesWholeAddress(c.get("actor").role)));
     });
 
   route(app, {
