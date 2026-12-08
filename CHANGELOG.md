@@ -27,7 +27,7 @@ All notable changes are documented here. The project follows [Semantic Versionin
 
 ### Rolling back to 1.0.43
 
-The previous version ignores the columns and tables of migration 045. People who have only a password cannot sign in there until the upgrade is redone; single sign-on and admin keys keep working.
+The previous version ignores the columns and tables of migration 045. People who have only a password cannot sign in there until the upgrade is redone; single sign-on and admin keys keep working. A password session opened on 1.0.44 keeps working on 1.0.43 until it expires (`CONSOLE_SESSION_HOURS`), or until single sign-on is removed there, which signs out the whole organization. Changes made on 1.0.43 skip 1.0.44's checks and are still there after the upgrade: for example, single sign-on removed there while passwords were off leaves that organization's people with no way to sign in (passwords stay off, single sign-on is gone), and its last owner can be demoted or disabled there. An admin key, or `console-access passwords-on` on the server, gets back in.
 
 ## 1.0.43
 
