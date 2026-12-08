@@ -116,5 +116,26 @@ They would show the new project name to customers before the commercial name is 
    3. Make the package `ghcr.io/kukutx/m-ai-a` public (a package that Actions creates can start private) and check `docker pull ghcr.io/kukutx/m-ai-a:<version>` signed out.
    4. Make `deploy/single-server/upgrade.sh`'s rollback tag the image that ran before under the reference that `docker compose config --images server` resolves after `.env` is restored, not under the name the container ran with: once a compose file names the new image, `docker compose up --pull never` would find nothing under it.
    5. Then drop keep entry `container-image-name`, switch on rule `container-image`, run the script, update the image literals of the server guard and say in the CHANGELOG that installed servers may keep the old name, which still gets every release.
-3. **Rename the Helm chart** only in a major version: a chart named `m-ai-a` must keep an installed release's resource names and selector labels, by documenting `nameOverride: embed-assistant` for releases installed before, or by finding the release's existing Deployment with `lookup` and keeping its name. The first run's move and its rules `helm-chart-path` and `helm-nameoverride-note` are in commit 050749d's `rules.json`.
+3. **Rename the Helm chart** only in a major version: a chart named `m-ai-a` must keep an installed release's resource names and selector labels, by documenting `nameOverride: embed-assistant` for releases installed before, or by finding the release's existing Deployment with `lookup` and keeping its name. The first run moved the chart's folder and had two rules for it, here as they were in its `rules.json` (the folder move under `moves`; the rules under `rules`, before `project-name`, which runs last):
+   ```json
+   { "id": "helm-chart-folder", "from": "deploy/helm/embed-assistant", "to": "deploy/helm/m-ai-a", "why": "Decision: the Helm chart takes the new name." }
+   ```
+   ```json
+   {
+     "id": "helm-nameoverride-note",
+     "files": ["deploy/helm/m-ai-a/values.yaml"],
+     "pattern": "^nameOverride: \"\"$",
+     "flags": "m",
+     "unless": "chart's old name",
+     "replace": "# Releases installed with the chart's old name \"embed-assistant\": set nameOverride to\n# \"embed-assistant\" to keep their resource names and selector labels.\nnameOverride: \"\"",
+     "why": "Decision, note for the chart: its name is the base of resource names and of the app.kubernetes.io/name selector label."
+   },
+   {
+     "id": "helm-chart-path",
+     "excludeScopes": ["history"],
+     "pattern": "((?:deploy/helm|\\.\\./helm)/)embed-assistant(?![\\w-])",
+     "replace": "$1m-ai-a",
+     "why": "Links and commands that name the moved chart folder, also in the installed-state kits."
+   }
+   ```
 4. Local folders, compose projects and image tags named after the old project are renamed by whoever owns them.
