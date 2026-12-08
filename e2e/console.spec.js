@@ -935,27 +935,36 @@ test("accepts a shorter API list after showing what it removes", async ({ page, 
       await error.getByRole("button", { name: "Close" }).first().click();
       await expect(page.locator("dialog[open]")).toHaveCount(0);
     };
-    // Another sync started while the dialog was open: the acceptance waits for it, and says so.
+    const decisions = (...ids) => ids.map((n) => ({ id: n, name: `Delibera ${n}`, text: `Testo della delibera numero ${n}, pubblicata all'albo.` }));
+    // Another sync started while the dialog was open, and refuses another list (as many items, other ones):
+    // the acceptance is not sent, even if that sync would end before it arrived, and the console says why.
     delay = 3000;
     await accept.click();
+    list = decisions(3, 4);
     expect((await request.post(`/v1/admin/sources/${id}/sync`, { headers })).status()).toBe(202);
+    const late = `**/v1/admin/sources/${id}/sync`;
+    await page.route(late, async (r) => {
+      await synced(id);
+      await r.continue();
+    });
     await page.locator("dialog[open]").getByRole("button", { name: "Accept and sync" }).click();
     await conflict("This is already running or waiting to run. Try again once it has finished.");
-    expect(await synced(id)).toMatchObject({ status: "succeeded", documentCount: 6, shorterList: { items: 2, toRemove: 4 } });
+    await page.unroute(late);
+    expect(await synced(id)).toMatchObject({ status: "succeeded", documentCount: 6, shorterList: { items: 2, toRemove: 4, titles: ["Delibera 1", "Delibera 2", "Delibera 5", "Delibera 6"] } });
 
-    // Another sync refused another list (as many items, other ones) while the dialog was open: nothing is
-    // accepted, and the list shown is the new one.
+    // Another sync refused another list while the dialog was open: nothing is accepted, and the list shown
+    // is the new one.
     delay = 0;
     await openPage(page, "knowledge");
     await accept.click();
-    list = [3, 4].map((n) => ({ id: n, name: `Delibera ${n}`, text: `Testo della delibera numero ${n}, pubblicata all'albo.` }));
+    list = decisions(5, 6);
     expect((await request.post(`/v1/admin/sources/${id}/sync`, { headers })).status()).toBe(202);
-    expect((await synced(id)).shorterList).toMatchObject({ items: 2, toRemove: 4, titles: ["Delibera 1", "Delibera 2", "Delibera 5", "Delibera 6"] });
+    expect((await synced(id)).shorterList).toMatchObject({ items: 2, toRemove: 4, titles: ["Delibera 1", "Delibera 2", "Delibera 3", "Delibera 4"] });
     await page.locator("dialog[open]").getByRole("button", { name: "Accept and sync" }).click();
     await conflict("This item changed while you were reading it.");
     expect(await read(id)).toMatchObject({ status: "succeeded", documentCount: 6 });
     await accept.click();
-    await expect(page.locator("dialog[open]").getByRole("listitem")).toHaveText(["Delibera 1", "Delibera 2", "Delibera 5", "Delibera 6"]);
+    await expect(page.locator("dialog[open]").getByRole("listitem")).toHaveText(["Delibera 1", "Delibera 2", "Delibera 3", "Delibera 4"]);
     await page.locator("dialog[open]").getByRole("button", { name: "Cancel" }).click();
 
     // Confirmed: one sync with the list accepted removes the four the API no longer lists. The API answers
