@@ -305,7 +305,7 @@ class App {
         if (this.nav.view === "paused" && !this.pausedNow()) this.renderChat();
       },
       signIn: () => this.showSignIn(),
-      paused: () => this.pausedByServer(),
+      paused: (keep) => this.pausedByServer(keep),
       ackNeeded: () => this.built && this.ack.needed(),
       ackGiven: (version, days) => this.built && this.ack.given(version, days),
       ackVersion: () => (this.built ? this.ack.acknowledged() : null),
@@ -440,8 +440,11 @@ class App {
           this.showPaused(true);
           return this.focusIfIdle(desktop);
         }
-        // Resumed since: back to the chat.
-        if (nav.view === "paused") this.renderChat();
+        // Resumed since: back to the chat, the focus in it (the paused text it had is gone).
+        if (nav.view === "paused") {
+          this.renderChat();
+          this.focusIfIdle(desktop);
+        }
         // Signed-in users only: the sign-in screen hides the input, so focus moves on.
         if (this.client.signInOnly && !(await this.checkAccess(true))) return this.focusIfIdle(desktop);
         if (tabsOn(this.env) && nav.view === "chat" && !chat.messages.length && !chat.running) {
@@ -1063,13 +1066,16 @@ class App {
     return !chat.conversationId || chat.human.note()?.c !== chat.conversationId;
   }
 
-  /** The server refused something because the widget is paused: the paused screen, or a banner beside a request for a person. */
-  private pausedByServer() {
+  /**
+   * The server refused something because the widget is paused: the paused screen, or a banner beside a request for a
+   * person or (`keep`) beside an answer the pause stopped.
+   */
+  private pausedByServer(keep?: boolean) {
     // The server says so before the settings do (they are cached for a minute): kept until they are read again.
     if (this.raw && !this.raw.paused) this.raw = { ...this.raw, paused: { mode: "notice" } };
     this.settingsAt = Date.now();
     // Waiting for a person: the conversation stays, with the reason above the input.
-    if (this.pausedNow()) this.showPaused();
+    if (this.pausedNow() && !keep) this.showPaused();
     else this.showBanner(this.env.t.paused);
   }
 

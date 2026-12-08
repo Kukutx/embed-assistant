@@ -4,7 +4,8 @@ import type { Citation, Message } from "@embed-assistant/protocol";
 export interface ToolChip {
   callId: string;
   title: string;
-  state: "running" | "waiting" | "done" | "error" | "declined";
+  /** `stopped`: still under way or waiting when the answer was stopped (not done). */
+  state: "running" | "waiting" | "done" | "error" | "declined" | "stopped";
 }
 
 export interface ViewMessage {

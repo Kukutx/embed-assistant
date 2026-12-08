@@ -319,6 +319,73 @@ describe("asking", () => {
     ]);
   });
 
+  it("paused after something was shown for the question: the stopped answer stays, with the paused banner", async () => {
+    const PAUSED = ev("run.cancelled", { reason: "widget_paused", message: "The assistant is paused for now." });
+    const confirm = ev("tool.input_required", { callId: "c1", name: "cancel_order", title: "Cancelling your order", kind: "confirmation", input: { orderId: "A-42" }, timeoutMs: 120000 });
+    // Text streamed, then an action the visitor was asked to confirm: the action was not done.
+    const s = setup({ events: [ev("message.started", { messageId: "msg_a" }), ev("message.delta", { messageId: "msg_a", text: "Let me cancel it." }), confirm, PAUSED] });
+    await s.chat.send("Please cancel order A-42");
+    expect(s.view.paused).toHaveBeenCalledExactlyOnceWith(true);
+    expect(s.view.restore).not.toHaveBeenCalled();
+    expect(s.chat.messages.map((m) => [m.role, m.status, m.content])).toEqual([
+      ["user", "complete", "Please cancel order A-42"],
+      ["assistant", "cancelled", "Let me cancel it."],
+    ]);
+    const vm = s.chat.messages[1]!;
+    expect(vm.confirm).toBeNull();
+    expect(vm.tools).toEqual([{ callId: "c1", title: "Cancelling your order", state: "stopped" }]);
+    expect(events(s, "error")).toEqual([]);
+    expect(s.chat.running).toBeNull();
+
+    // No text, but a step done (a page tool ran): kept as well.
+    const t = setup({ events: [ev("tool.started", { callId: "c2", name: "search_knowledge", title: "Searching" }), ev("tool.completed", { callId: "c2", name: "search_knowledge", isError: false }), PAUSED] });
+    await t.chat.send("Where is my parcel?");
+    expect(t.view.paused).toHaveBeenCalledExactlyOnceWith(true);
+    expect(t.chat.messages.map((m) => [m.role, m.status])).toEqual([
+      ["user", "complete"],
+      ["assistant", "cancelled"],
+    ]);
+    expect(t.chat.messages[1]!.tools[0]!.state).toBe("done");
+
+    // Only a step asked for and not done: nothing was shown, the question goes back to the box.
+    const u = setup({ events: [confirm, PAUSED] });
+    await u.chat.send("Please cancel order A-42");
+    expect(u.view.paused).toHaveBeenCalledExactlyOnceWith();
+    expect(u.view.restore).toHaveBeenCalledWith("Please cancel order A-42");
+    expect(u.chat.messages).toEqual([]);
+
+    // A complete answer stays complete: no banner, nothing put back.
+    const v = setup({ events: [...ANSWER.slice(0, 4), PAUSED] });
+    await v.chat.send("When is the office open?");
+    expect(v.view.paused).not.toHaveBeenCalled();
+    expect(v.chat.messages[1]).toMatchObject({ status: "complete", content: TEXT });
+  });
+
+  it("an action approved just as the pause stops the answer stays stopped, not under way", async () => {
+    const s = setup({
+      hold: true,
+      events: [
+        ev("message.started", { messageId: "msg_a" }),
+        ev("message.delta", { messageId: "msg_a", text: "Let me cancel it." }),
+        ev("tool.input_required", { callId: "c1", name: "cancel_order", title: "Cancelling your order", kind: "confirmation", input: {}, timeoutMs: 120000 }),
+      ],
+    });
+    const asking = s.chat.send("Please cancel order A-42");
+    await vi.waitFor(() => expect(s.chat.messages[1]?.confirm).not.toBeNull());
+    const vm = s.chat.messages[1]!;
+    const sent = deferred<undefined>();
+    s.client.toolResult.mockReturnValueOnce(sent.promise);
+    const deciding = s.chat.decide(vm, true);
+    // The run ends (paused) before the approval's answer arrives.
+    s.stream.push(ev("run.cancelled", { reason: "widget_paused", message: "The assistant is paused for now." }));
+    s.stream.end();
+    sent.resolve(undefined);
+    await deciding;
+    await asking;
+    expect(vm.tools[0]!.state).toBe("stopped");
+    expect(s.view.paused).toHaveBeenCalledExactlyOnceWith(true);
+  });
+
   it("starts a new conversation when the stored one was deleted", async () => {
     const s = setup({ stored: "conv_old" });
     s.client.createRun.mockRejectedValueOnce(new ApiError(404, "not_found", "gone"));

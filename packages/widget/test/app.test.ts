@@ -2121,6 +2121,68 @@ describe("a paused widget (1.0.44)", () => {
     await until(() => w.$(".ea-msg-assistant .ea-actions"));
   });
 
+  it("resumed: a desktop open a minute later shows the chat with the focus in the input box, not left on the page", async () => {
+    const state = { paused: "notice" as string | null };
+    let slow = false;
+    const w = mount(undefined, {}, (path, method) => {
+      const own = pausedConfig(state)(path, method);
+      // Read again over the network: it arrives after the panel has opened.
+      return own && slow ? new Promise<Response>((r) => setTimeout(() => r(own as Response), 80)) : own;
+    });
+    w.handle.open();
+    await until(() => w.$(".ea-paused .ea-link-card"));
+    await tick();
+    expect(w.root.activeElement).toBe(w.$("#ea-paused-text"));
+    w.handle.close();
+    state.paused = null;
+    slow = true;
+    const now = Date.now.bind(Date);
+    const later = vi.spyOn(Date, "now").mockImplementation(() => now() + 61_000);
+    w.handle.open();
+    await tick(30);
+    // Opened on the paused screen kept from before, its text focused, until the settings arrive.
+    expect(w.root.activeElement).toBe(w.$("#ea-paused-text"));
+    await until(() => !w.$("#ea-paused-text"));
+    later.mockRestore();
+    await tick();
+    expect(w.$(".ea-footer")!.hidden).toBe(false);
+    expect(w.root.activeElement).toBe(w.$(".ea-input"));
+  });
+
+  it("an answer the pause stopped after it began stays, stopped, under the paused banner; the next question shows the paused screen", async () => {
+    let asked = 0;
+    const w = mount(undefined, {}, (path) => {
+      if (path === "/v1/runs/run_1/events")
+        return sse([
+          ["message.started", { messageId: "msg_a" }],
+          ["message.delta", { messageId: "msg_a", text: "Controllo l'ordine." }],
+          ["run.cancelled", { reason: "widget_paused", message: IT.paused }],
+        ]);
+      // The next question is refused: the widget is paused.
+      if (path === "/v1/conversations/conv_1/runs" && ++asked > 1) return json({ error: { code: "widget_paused", message: "paused" } }, 403);
+      return undefined;
+    });
+    w.handle.open();
+    await until(() => w.$(".ea-suggestion"));
+    w.$<HTMLButtonElement>(".ea-suggestion")!.click();
+    await until(() => w.$(".ea-banner"));
+    expect(w.$(".ea-banner-text")!.textContent).toBe(IT.paused);
+    expect(w.$("#ea-paused-text")).toBeNull();
+    expect(w.$$(".ea-msg-user").map((m) => m.querySelector(".ea-bubble")!.textContent)).toEqual(["Orari dell'anagrafe"]);
+    const answer = w.$(".ea-msg-assistant")!;
+    expect(answer.querySelector(".ea-content")!.textContent).toBe("Controllo l'ordine.");
+    expect(answer.querySelector(".ea-note")!.textContent).toBe(IT.stopped);
+    expect(w.$<HTMLTextAreaElement>(".ea-input")!.value).toBe("");
+    expect(w.events.some(([e]) => e === "error")).toBe(false);
+    // Asked again: refused, the paused screen with the question in the box.
+    const input = w.$<HTMLTextAreaElement>(".ea-input")!;
+    input.value = "Ci siete?";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    w.$<HTMLButtonElement>(".ea-send")!.click();
+    await until(() => w.$("#ea-paused-text"));
+    expect(input.value).toBe("Ci siete?");
+  });
+
   it("a request for a person goes on: the chat, not the paused screen, and the hidden button shows again for it", async () => {
     vi.stubGlobal("localStorage", memoryStorage({ "embed-assistant:wgt_1:conversation": "conv_1", "embed-assistant:wgt_1:handoff": JSON.stringify({ c: "conv_1", t: Date.now() }) }));
     const reply = { id: "msg_h", conversationId: "conv_1", role: "assistant", content: "Buongiorno, sono Maria.", citations: [], status: "complete", feedback: null, createdAt: OLD, author: { type: "human", name: "Maria" } };

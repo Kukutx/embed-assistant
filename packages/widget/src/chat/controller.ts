@@ -45,8 +45,11 @@ export interface ChatView {
   cleared(focus: boolean): void;
   /** The assistant is for signed-in users only and the page identifies nobody: the sign-in screen. */
   signIn(): void;
-  /** The widget is paused (the server refused the question): the paused screen, or a banner beside a request for a person. */
-  paused(): void;
+  /**
+   * The widget is paused (the server refused the question): the paused screen, or a banner beside a request for a person;
+   * `keep`: a banner beside an answer the pause stopped, which stays on screen.
+   */
+  paused(keep?: boolean): void;
   /** The privacy notice must be acknowledged before the visitor writes anything (the block above the input box, drawn now). */
   ackNeeded(): boolean;
   /** The visitor acknowledged this version of the notice in this browser, recently enough (`days`: that version's, from the server). */
@@ -599,7 +602,7 @@ export class ChatController {
       // runs (also after the visitor left the conversation). Without Web Locks (or refused) it runs them at once.
       run.held = !navigator.locks;
       this.claim(run, run.runId, true);
-      // Paused after the question was taken (it waited for a place, or for a page tool): nothing was answered.
+      // Paused after the question was taken: stopped before its next model call or tool.
       let paused = false;
       await client.streamRun(
         created.run.id,
@@ -611,7 +614,12 @@ export class ChatController {
         (lost) => this.connection(vm, lost),
       );
       if (paused && !left()) {
-        // As for a question refused when asked: the question (and its files) wait in the box, behind the paused screen.
+        // Something shown for it (text, a step done): the exchange stays, stopped, under the paused banner. Nothing: as
+        // for a question refused when asked, the question (and its files) wait in the box, behind the paused screen.
+        if (vm.content || vm.tools.some((x) => x.state !== "stopped")) {
+          view.paused(true);
+          return;
+        }
         this.remove(user);
         this.remove(vm);
         back();
@@ -851,6 +859,8 @@ export class ChatController {
         vm.status = "cancelled";
         vm.phase = null;
         vm.confirm = null;
+        // A step still under way or waiting for the visitor was not done.
+        for (const x of vm.tools) if (x.state === "running" || x.state === "waiting") x.state = "stopped";
         break;
       case "tool.started":
         vm.tools.push({ callId: e.data.callId, title: this.stepTitle(e.data.name, e.data.title), state: "running" });
@@ -995,7 +1005,8 @@ export class ChatController {
     try {
       await client.toolResult(c.runId, { callId: c.callId, approved });
       const chip = vm.tools.find((x) => x.callId === c.callId);
-      if (chip) chip.state = approved ? "running" : "declined";
+      // Unless the answer was stopped meanwhile (e.g. by a pause): the step then stays stopped.
+      if (chip && vm.status !== "cancelled") chip.state = approved ? "running" : "declined";
       vm.confirm = null;
       view.announce(approved ? env.t.approved : env.t.declined);
     } catch (err) {

@@ -195,7 +195,7 @@ function fillMessage(d: MessageDeps, wrap: HTMLElement, vm: ViewMessage) {
   if (vm.tools.length) {
     const list = h("div", { class: "ea-tools" });
     for (const { state, title } of vm.tools) {
-      const icon = state === "running" ? h("span", { class: "ea-spin" }) : h("span", { html: state === "error" || state === "declined" ? I.x : state === "waiting" ? I.tool : I.ok });
+      const icon = state === "running" ? h("span", { class: "ea-spin" }) : h("span", { html: state === "error" || state === "declined" || state === "stopped" ? I.x : state === "waiting" ? I.tool : I.ok });
       const label = state === "declined" ? `${title} · ${t.declined}` : title;
       list.appendChild(h("span", { class: `ea-tool${state === "error" ? " ea-tool-error" : ""}` }, icon, h("span", { text: label })));
     }
