@@ -1,5 +1,6 @@
 import { hostname } from "node:os";
 import type { Logger } from "pino";
+import { JOB_MAX_RUN_MS_DEFAULT } from "../config.js";
 import type { Sql } from "../db/pool.js";
 import { newId } from "../lib/ids.js";
 import { withSpan } from "../lib/telemetry.js";
@@ -20,8 +21,6 @@ const STALE_AFTER = "15 minutes";
 export const STOPPED_ERROR = "stopped without finishing: its worker stopped, or it ran longer than JOB_MAX_RUN_MS";
 /** How often a running job's lock is renewed, well within STALE_AFTER. */
 const HEARTBEAT_MS = 60_000;
-/** How long a job is waited for at most (JOB_MAX_RUN_MS): one still running then is left to the stale reset. */
-export const MAX_RUN_MS = 6 * 3_600_000;
 
 export async function enqueueJob(sql: Sql | import("postgres").TransactionSql<{}>, tenantId: string, type: JobType, payload: Record<string, unknown>): Promise<string> {
   const id = newId("job");
@@ -136,7 +135,7 @@ export class JobWorker {
    * Returns whether the handler ended (it throws when the handler failed).
    */
   private async beating(job: JobRow, run: () => Promise<void>): Promise<boolean> {
-    const maxRunMs = this.options.maxRunMs ?? MAX_RUN_MS;
+    const maxRunMs = this.options.maxRunMs ?? JOB_MAX_RUN_MS_DEFAULT;
     const beat = setInterval(() => {
       this.sql`UPDATE jobs SET locked_at = now() WHERE ${this.held(job)} AND status = 'running'`.catch((err: unknown) =>
         this.log.warn({ err, job: job.id }, "job lock could not be renewed"),
