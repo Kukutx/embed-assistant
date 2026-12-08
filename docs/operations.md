@@ -384,11 +384,13 @@ the server's image and never changes the database's. Set `POSTGRES_IMAGE` in `.e
 not in `docker-compose.yml`: `install.sh` replaces that file on every run.
 
 The commands below run in the install directory (`/opt/embed-assistant`) with `sudo`,
-since `.env` is readable by root only, and act on the bundled database service. A block
-in parentheses stops at the first command that fails (`set -e`). If `DATABASE_URL` in
-`.env` names another Postgres server, its OS and pgvector are managed there and none of
-this applies; if it names another database on the bundled service, use that name where
-the commands say `embed_assistant`.
+since `.env` is readable by root only, and act on the bundled database service and its
+database `embed_assistant`, as `backup.sh` does. A block in parentheses stops at the
+first command that fails (`set -e`). If `DATABASE_URL` in `.env` names another Postgres
+server, its OS and pgvector are managed there and none of this applies. If the Deploy
+workflow upgrades this server (`DEPLOY_HOST` set, [deploy/ssh-deploy](../deploy/ssh-deploy/README.md)),
+clear that variable before a block that stops the server and set it again once the
+block has succeeded: an upgrade meanwhile would start the server early.
 
 - **Installed before 1.0.43:** your `docker-compose.yml` still names the moving tag
   `pgvector/pgvector:pg16`, and a plain `docker compose pull` moves the database to
