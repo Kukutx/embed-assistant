@@ -241,6 +241,21 @@ describe.skipIf(!DB)("partial lists and crawls remove nothing", () => {
     expect(await docs(id)).toEqual(["1", "2", "3"]);
   });
 
+  it("measures a sitemap against the documents it holds after a change of settings, and keeps its list's id", async () => {
+    site.sitemap = range(1, 6);
+    const id = await create("Sitemap held", "sitemap", `${base}/sm.xml`);
+    // Another page limit is another measure: the list is measured against the six documents the source holds.
+    await admin("PATCH", `/sources/${id}`, { maxPages: 100 });
+    site.sitemap = pages(1, 2);
+    const first = await sync(id);
+    expect(first).toMatchObject({ status: "succeeded", documentCount: 6, shorterList: { items: 2, lastComplete: 6, held: true, toRemove: 4, listedBy: "sitemap" } });
+    expect(first.lastError).toBe("the sitemap listed 2 pages, less than half of the 6 documents the source holds, so nothing was removed (if the sitemap really lists fewer pages now, accept the shorter list)");
+    // The same list refused again is measured the same: its id stays, and it can be accepted.
+    const second = await sync(id);
+    expect(second.shorterList).toEqual(first.shorterList);
+    expect(await sync(id, { acceptShorterList: { id: second.shorterList.id } })).toMatchObject({ status: "succeeded", lastError: null, documentCount: 2, shorterList: null });
+  });
+
   it("removes nothing when the sitemap would remove other pages than those accepted, and offers the new list", async () => {
     site.sitemap = range(1, 6);
     const id = await create("Sitemap changed", "sitemap", `${base}/sm.xml`);

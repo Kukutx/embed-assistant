@@ -1744,5 +1744,21 @@
 "A sitemap the site lists could not be read: nothing was removed.": "无法读取网站列出的一个站点地图：未删除任何内容。",
 "Sync again later; if it keeps failing, ask whoever runs the site to fix the sitemap.": "请稍后重新同步；如果仍然失败，请联系网站管理员修复站点地图。",
 "The last sync stopped at the item limit ({0}) with more items listed: nothing was removed.": "上次同步在达到条目上限（{0}）时停止，API 还列出了更多条目：未删除任何内容。",
-"Raise Max items.": "请提高“最多条目数”。"
+"Raise Max items.": "请提高“最多条目数”。",
+"The sitemap lists 1 page; the source holds {0} documents: nothing was removed.": "站点地图只列出了 1 个页面，此来源有 {0} 个文档：未删除任何内容。",
+"llms.txt lists 1 page; the source holds {0} documents: nothing was removed.": "llms.txt 只列出了 1 个页面，此来源有 {0} 个文档：未删除任何内容。",
+"The sitemap lists {0} pages; the source holds {1} documents: nothing was removed.": "站点地图只列出了 {0} 个页面，此来源有 {1} 个文档：未删除任何内容。",
+"llms.txt lists {0} pages; the source holds {1} documents: nothing was removed.": "llms.txt 只列出了 {0} 个页面，此来源有 {1} 个文档：未删除任何内容。",
+"The sitemap no longer lists any page; the source holds 1 document: nothing was removed.": "站点地图已不再列出任何页面，此来源有 1 个文档：未删除任何内容。",
+"llms.txt no longer lists any page; the source holds 1 document: nothing was removed.": "llms.txt 已不再列出任何页面，此来源有 1 个文档：未删除任何内容。",
+"The sitemap no longer lists any page; the source holds {0} documents: nothing was removed.": "站点地图已不再列出任何页面，此来源有 {0} 个文档：未删除任何内容。",
+"llms.txt no longer lists any page; the source holds {0} documents: nothing was removed.": "llms.txt 已不再列出任何页面，此来源有 {0} 个文档：未删除任何内容。",
+"The sitemap now lists 1 page; the source holds {0} documents. The next sync removes the documents it no longer lists.": "站点地图现在列出 1 个页面，此来源有 {0} 个文档。下次同步将删除它不再列出的文档。",
+"llms.txt now lists 1 page; the source holds {0} documents. The next sync removes the documents it no longer lists.": "llms.txt 现在列出 1 个页面，此来源有 {0} 个文档。下次同步将删除它不再列出的文档。",
+"The sitemap now lists {0} pages; the source holds {1} documents. The next sync removes the documents it no longer lists.": "站点地图现在列出 {0} 个页面，此来源有 {1} 个文档。下次同步将删除它不再列出的文档。",
+"llms.txt now lists {0} pages; the source holds {1} documents. The next sync removes the documents it no longer lists.": "llms.txt 现在列出 {0} 个页面，此来源有 {1} 个文档。下次同步将删除它不再列出的文档。",
+"The sitemap now lists no pages; the source holds 1 document. The next sync removes every document of this source.": "站点地图现在没有列出任何页面，此来源有 1 个文档。下次同步将删除此来源的所有文档。",
+"llms.txt now lists no pages; the source holds 1 document. The next sync removes every document of this source.": "llms.txt 现在没有列出任何页面，此来源有 1 个文档。下次同步将删除此来源的所有文档。",
+"The sitemap now lists no pages; the source holds {0} documents. The next sync removes every document of this source.": "站点地图现在没有列出任何页面，此来源有 {0} 个文档。下次同步将删除此来源的所有文档。",
+"llms.txt now lists no pages; the source holds {0} documents. The next sync removes every document of this source.": "llms.txt 现在没有列出任何页面，此来源有 {0} 个文档。下次同步将删除此来源的所有文档。"
 }

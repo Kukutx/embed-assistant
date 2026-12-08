@@ -115,20 +115,46 @@ function listWords(l) {
   const n = (v) => fmtNumber(v);
   if (l.listedBy === "llms_txt") {
     return {
-      lists: (l) => plural(l.items, tx("llms.txt lists 1 of {0} pages: nothing was removed.", n(l.lastComplete)), tx("llms.txt lists {0} of {1} pages: nothing was removed.", n(l.items), n(l.lastComplete))),
-      none: (l) => plural(l.lastComplete, tx("llms.txt no longer lists any page (there was 1): nothing was removed."), tx("llms.txt no longer lists any page (there were {0}): nothing was removed.", n(l.lastComplete))),
-      now: (l) => plural(l.items, tx("llms.txt now lists 1 page; its last complete sync listed {0}. The next sync removes the documents it no longer lists.", n(l.lastComplete)), tx("llms.txt now lists {0} pages; its last complete sync listed {1}. The next sync removes the documents it no longer lists.", n(l.items), n(l.lastComplete))),
-      nowNone: (l) => tx("llms.txt now lists no pages; its last complete sync listed {0}. The next sync removes every document of this source.", n(l.lastComplete)),
+      // Measured against the documents the source holds (`held`), or the pages of its last complete sync.
+      lists: (l) =>
+        l.held
+          ? plural(l.items, tx("llms.txt lists 1 page; the source holds {0} documents: nothing was removed.", n(l.lastComplete)), tx("llms.txt lists {0} pages; the source holds {1} documents: nothing was removed.", n(l.items), n(l.lastComplete)))
+          : plural(l.items, tx("llms.txt lists 1 of {0} pages: nothing was removed.", n(l.lastComplete)), tx("llms.txt lists {0} of {1} pages: nothing was removed.", n(l.items), n(l.lastComplete))),
+      none: (l) =>
+        l.held
+          ? plural(l.lastComplete, tx("llms.txt no longer lists any page; the source holds 1 document: nothing was removed."), tx("llms.txt no longer lists any page; the source holds {0} documents: nothing was removed.", n(l.lastComplete)))
+          : plural(l.lastComplete, tx("llms.txt no longer lists any page (there was 1): nothing was removed."), tx("llms.txt no longer lists any page (there were {0}): nothing was removed.", n(l.lastComplete))),
+      now: (l) =>
+        l.held
+          ? plural(l.items, tx("llms.txt now lists 1 page; the source holds {0} documents. The next sync removes the documents it no longer lists.", n(l.lastComplete)), tx("llms.txt now lists {0} pages; the source holds {1} documents. The next sync removes the documents it no longer lists.", n(l.items), n(l.lastComplete)))
+          : plural(l.items, tx("llms.txt now lists 1 page; its last complete sync listed {0}. The next sync removes the documents it no longer lists.", n(l.lastComplete)), tx("llms.txt now lists {0} pages; its last complete sync listed {1}. The next sync removes the documents it no longer lists.", n(l.items), n(l.lastComplete))),
+      nowNone: (l) =>
+        l.held
+          ? plural(l.lastComplete, tx("llms.txt now lists no pages; the source holds 1 document. The next sync removes every document of this source."), tx("llms.txt now lists no pages; the source holds {0} documents. The next sync removes every document of this source.", n(l.lastComplete)))
+          : tx("llms.txt now lists no pages; its last complete sync listed {0}. The next sync removes every document of this source.", n(l.lastComplete)),
       why: () => tx("Accept it only if the site really lists fewer pages now, for example after old pages were taken down on purpose."),
       exactly: () => tx("Exactly these documents are removed, or none: none if by then the sync would remove different ones, or cannot read the whole list."),
     };
   }
   if (l.listedBy === "sitemap") {
     return {
-      lists: (l) => plural(l.items, tx("The sitemap lists 1 of {0} pages: nothing was removed.", n(l.lastComplete)), tx("The sitemap lists {0} of {1} pages: nothing was removed.", n(l.items), n(l.lastComplete))),
-      none: (l) => plural(l.lastComplete, tx("The sitemap no longer lists any page (there was 1): nothing was removed."), tx("The sitemap no longer lists any page (there were {0}): nothing was removed.", n(l.lastComplete))),
-      now: (l) => plural(l.items, tx("The sitemap now lists 1 page; its last complete sync listed {0}. The next sync removes the documents it no longer lists.", n(l.lastComplete)), tx("The sitemap now lists {0} pages; its last complete sync listed {1}. The next sync removes the documents it no longer lists.", n(l.items), n(l.lastComplete))),
-      nowNone: (l) => tx("The sitemap now lists no pages; its last complete sync listed {0}. The next sync removes every document of this source.", n(l.lastComplete)),
+      // Measured against the documents the source holds (`held`), or the pages of its last complete sync.
+      lists: (l) =>
+        l.held
+          ? plural(l.items, tx("The sitemap lists 1 page; the source holds {0} documents: nothing was removed.", n(l.lastComplete)), tx("The sitemap lists {0} pages; the source holds {1} documents: nothing was removed.", n(l.items), n(l.lastComplete)))
+          : plural(l.items, tx("The sitemap lists 1 of {0} pages: nothing was removed.", n(l.lastComplete)), tx("The sitemap lists {0} of {1} pages: nothing was removed.", n(l.items), n(l.lastComplete))),
+      none: (l) =>
+        l.held
+          ? plural(l.lastComplete, tx("The sitemap no longer lists any page; the source holds 1 document: nothing was removed."), tx("The sitemap no longer lists any page; the source holds {0} documents: nothing was removed.", n(l.lastComplete)))
+          : plural(l.lastComplete, tx("The sitemap no longer lists any page (there was 1): nothing was removed."), tx("The sitemap no longer lists any page (there were {0}): nothing was removed.", n(l.lastComplete))),
+      now: (l) =>
+        l.held
+          ? plural(l.items, tx("The sitemap now lists 1 page; the source holds {0} documents. The next sync removes the documents it no longer lists.", n(l.lastComplete)), tx("The sitemap now lists {0} pages; the source holds {1} documents. The next sync removes the documents it no longer lists.", n(l.items), n(l.lastComplete)))
+          : plural(l.items, tx("The sitemap now lists 1 page; its last complete sync listed {0}. The next sync removes the documents it no longer lists.", n(l.lastComplete)), tx("The sitemap now lists {0} pages; its last complete sync listed {1}. The next sync removes the documents it no longer lists.", n(l.items), n(l.lastComplete))),
+      nowNone: (l) =>
+        l.held
+          ? plural(l.lastComplete, tx("The sitemap now lists no pages; the source holds 1 document. The next sync removes every document of this source."), tx("The sitemap now lists no pages; the source holds {0} documents. The next sync removes every document of this source.", n(l.lastComplete)))
+          : tx("The sitemap now lists no pages; its last complete sync listed {0}. The next sync removes every document of this source.", n(l.lastComplete)),
       why: () => tx("Accept it only if the site really lists fewer pages now, for example after old pages were taken down on purpose."),
       exactly: () => tx("Exactly these documents are removed, or none: none if by then the sync would remove different ones, or cannot read the whole list."),
     };
