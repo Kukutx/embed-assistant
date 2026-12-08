@@ -36,7 +36,7 @@ export async function knowledge(main) {
                     s.config?.headersUnreadable ? h("div", { class: "small bad", text: tx("Headers not readable: enter them again.") }) : null,
                   ),
                   h("td", { "data-label": tx("Access") }, s.access.map((a) => h("span", { class: "badge", text: accessLabel(a) }))),
-                  h("td", { "data-label": tx("Status") }, badge(s.status), syncNotes(s), s.lastError ? h("div", { class: "small muted" }, technicalDetails(s.lastError)) : null, shorterList(s)),
+                  h("td", { "data-label": tx("Status") }, badge(s.status), s.lastError ? h("div", { class: "small muted" }, technicalDetails(s.lastError)) : null, syncNotes(s), shorterList(s)),
                   h("td", { "data-label": tx("Documents"), text: fmtNumber(s.documentCount) }),
                   h("td", { class: "small", "data-label": tx("Last update"), text: fmtDate(s.lastIngestedAt) }),
                   h(
