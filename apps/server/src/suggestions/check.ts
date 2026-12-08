@@ -105,8 +105,9 @@ export async function checkSuggestions(deps: CheckDeps, tenantId: string, assist
   }
   let written = true;
   await deps.sql.begin(async (tx) => {
-    // The assistant's row lock: two checks of one assistant write one after the other.
-    const [still] = await tx`SELECT 1 FROM assistants WHERE tenant_id = ${tenantId} AND id = ${assistantId} FOR UPDATE`;
+    // The assistant's row lock: two checks of one assistant, or a check and a change of it, write one after the other;
+    // a new conversation, which only needs the row to stay, does not wait.
+    const [still] = await tx`SELECT 1 FROM assistants WHERE tenant_id = ${tenantId} AND id = ${assistantId} FOR NO KEY UPDATE`;
     if (!still) return;
     // A check that started after this one has written: its results are the newer ones.
     const [newer] = await tx`SELECT 1 FROM suggestion_runs WHERE assistant_id = ${assistantId} AND checked_at > ${started}::timestamptz`;

@@ -372,7 +372,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       const text = redactPii(body.text).trim();
       if (text.length > 120) throw badRequest("the question is longer than 120 characters once personal data is masked", { reason: "suggestion_too_long" });
       const a = await sql.begin(async (tx) => {
-        const [locked] = await tx<AssistantRow[]>`SELECT * FROM assistants WHERE tenant_id = ${tid(c)} AND id = ${param(c, "id")} FOR UPDATE`;
+        const [locked] = await tx<AssistantRow[]>`SELECT * FROM assistants WHERE tenant_id = ${tid(c)} AND id = ${param(c, "id")} FOR NO KEY UPDATE`;
         if (!locked) return null;
         const main = mainLanguageOf(locked);
         const version = body.language && body.language !== main ? body.language : null;

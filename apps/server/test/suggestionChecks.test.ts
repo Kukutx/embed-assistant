@@ -331,6 +331,77 @@ describe.skipIf(!DB)("checks of suggested questions while other work goes on (po
     expect((await config(w.id)).assistant.suggestions).toEqual([TARI]);
   });
 
+  /**
+   * Holds each check's write inside its transaction, under the assistant's lock, where it records the run, until
+   * open(); waiting(n): n writes wait there.
+   */
+  const writeGate = async () => {
+    await sql.unsafe("CREATE FUNCTION test_wait() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock_shared(4242); RETURN NEW; END $$");
+    await sql.unsafe("CREATE TRIGGER test_wait BEFORE INSERT ON suggestion_runs FOR EACH ROW EXECUTE FUNCTION test_wait()");
+    let open: () => void = () => {};
+    let held: () => void = () => {};
+    const closed = new Promise<void>((r) => (open = r));
+    const holding = new Promise<void>((r) => (held = r));
+    const gate = sql.begin(async (tx) => {
+      await tx`SELECT pg_advisory_xact_lock(4242)`;
+      held();
+      await closed;
+    });
+    await holding;
+    const waiting = async () => (await sql`SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND objid = 4242 AND NOT granted`).length;
+    return {
+      waiting: (n: number) => expect.poll(waiting).toBe(n),
+      open,
+      end: async () => {
+        open();
+        await gate;
+        await sql.unsafe("DROP TRIGGER test_wait ON suggestion_runs; DROP FUNCTION test_wait()");
+      },
+    };
+  };
+
+  it("lets a new conversation of the assistant start while a check writes its results under the assistant's lock", async () => {
+    const a = await admin("POST", "/assistants", { name: "Busy", mainLanguage: "it", suggestions: ["Orari dello sportello"] }, 201);
+    const w = await widget(a.id);
+    await drain();
+    const g = await writeGate();
+    try {
+      const checking = check(a.id);
+      await g.waiting(1);
+      const conversation = sql`
+        INSERT INTO conversations (id, tenant_id, assistant_id, widget_id, subject_id, subject_kind)
+        VALUES (${newId("conv")}, ${tenantId}, ${a.id}, ${w.id}, 'anon:busy', 'anonymous')`.then(() => "started");
+      expect(await Promise.race([conversation, sleep(1000).then(() => "waiting")])).toBe("started");
+      g.open();
+      expect(await checking).toBe(1);
+    } finally {
+      await g.end();
+    }
+  });
+
+  it("makes an earlier check that reaches its write while a later one writes wait for it, then write nothing", async () => {
+    const src = (await admin("POST", "/sources", { name: "Biblioteca", type: "manual" }, 201)).id;
+    await admin("PUT", `/sources/${src}/documents`, { title: "Orari della biblioteca", content: "La biblioteca apre dal lunedi al venerdi dalle 9 alle 18." });
+    const a = await admin("POST", "/assistants", { name: "Turns", mainLanguage: "it", modelAlias: "quotes", sourceIds: [src], suggestions: ["Orari della biblioteca"] }, 201);
+    await drain();
+    // A starts and is held in its search; B starts later and reaches its write, where it is held.
+    const goA = await hold(() => check(a.id));
+    const g = await writeGate();
+    try {
+      const b = check(a.id);
+      await g.waiting(1);
+      // A ends its search: its write waits for B's, under the assistant's lock (not at the gate beside it).
+      const endA = goA();
+      await sleep(300);
+      await g.waiting(1);
+      g.open();
+      expect(await b).toBe(1);
+      expect(await endA).toBe(0);
+    } finally {
+      await g.end();
+    }
+  });
+
   it("starts a waiting check only once the change that found it waiting is saved, so the check reads that change", async () => {
     const src = (await admin("POST", "/sources", { name: "Tributi", type: "manual" }, 201)).id;
     await admin("PUT", `/sources/${src}/documents`, { title: "Pagamento IMU", content: "L'IMU si paga con il modello F24 entro giugno." });

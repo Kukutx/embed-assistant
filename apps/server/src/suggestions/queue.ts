@@ -17,7 +17,7 @@ export async function requestSuggestionCheck(sql: Tx, tenantId: string, assistan
   await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`check_suggestions:${assistantId}`}, 0))`;
   const [waiting] = await sql`
     SELECT 1 FROM jobs WHERE tenant_id = ${tenantId} AND type = 'check_suggestions' AND status = 'queued' AND payload->>'assistantId' = ${assistantId}
-    LIMIT 1 FOR UPDATE`;
+    LIMIT 1 FOR NO KEY UPDATE`;
   if (!waiting) await enqueueJob(sql, tenantId, "check_suggestions", { assistantId });
 }
 
