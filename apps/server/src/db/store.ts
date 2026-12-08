@@ -969,11 +969,22 @@ export async function deleteSource(sql: Tx, tenantId: string, id: string, by: st
   });
 }
 
-/** Marks a crawled source queued, unless a sync of it is queued or running already (then false). */
-export async function queueSourceSync(sql: Tx, tenantId: string, id: string): Promise<boolean> {
+/**
+ * Queues a sync of a crawled source: marks it queued and adds its `ingest_source` job, in one statement, unless
+ * a sync of it is queued or running already (then false: two requests at once queue one sync). `exclusive`:
+ * not while a job of an earlier sync of it waits either (a failed attempt waiting to be tried again).
+ */
+export async function queueSourceSync(sql: Tx, tenantId: string, id: string, payload: Record<string, unknown> = {}, exclusive = false): Promise<boolean> {
   const rows = await sql`
-    UPDATE knowledge_sources SET status = 'queued', last_error = NULL, updated_at = now()
-    WHERE tenant_id = ${tenantId} AND id = ${id} AND status NOT IN ('queued', 'running')
+    WITH queued AS (
+      UPDATE knowledge_sources SET status = 'queued', last_error = NULL, updated_at = now()
+      WHERE tenant_id = ${tenantId} AND id = ${id} AND status NOT IN ('queued', 'running')
+        AND NOT (${exclusive} AND EXISTS (
+          SELECT 1 FROM jobs
+          WHERE tenant_id = ${tenantId} AND type = 'ingest_source' AND status IN ('queued', 'running') AND payload->>'sourceId' = ${id}))
+      RETURNING tenant_id)
+    INSERT INTO jobs (id, tenant_id, type, payload)
+    SELECT ${newId("job")}, tenant_id, 'ingest_source', ${sql.json({ ...payload, sourceId: id } as never)} FROM queued
     RETURNING id`;
   return rows.length > 0;
 }

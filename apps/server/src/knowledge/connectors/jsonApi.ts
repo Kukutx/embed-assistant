@@ -611,6 +611,8 @@ export async function* readApiPages(apiUrl: string, cfg: ApiReadConfig, o: ApiRe
 export interface ApiSyncResult {
   /** Items read from the API. */
   items: number;
+  /** Different items among them: an item listed twice (pages that shifted while reading) counts once. */
+  distinct: number;
   /** Items that yielded no text although their body fields have some (skipped). */
   empty: number;
   /** External ids of items that could not be turned into a document this time (keep their old copy). */
@@ -697,7 +699,7 @@ export async function syncApi(
 ): Promise<ApiSyncResult> {
   let read = await readAll(apiUrl, cfg, o);
   if (read.pageError === null && read.pages.length && read.pages.every((p) => p.notModified)) {
-    return { items: 0, empty: 0, failed: [], noBody: [], pageError: null, unchanged: true, pages: read.pages.map((p) => p.record) };
+    return { items: 0, distinct: 0, empty: 0, failed: [], noBody: [], pageError: null, unchanged: true, pages: read.pages.map((p) => p.record) };
   }
   if (read.pages.some((p) => p.notModified)) {
     // Pages that answered 304 are read again in full, also after a partial read (without them it could
@@ -709,7 +711,7 @@ export async function syncApi(
       read = await readAll(apiUrl, cfg, { ...o, known: undefined });
     }
   }
-  const out: ApiSyncResult = { items: 0, empty: 0, failed: [], noBody: [], pageError: read.pageError, unchanged: false, pages: read.pageError === null ? read.pages.map((p) => p.record) : null };
+  const out: ApiSyncResult = { items: 0, distinct: 0, empty: 0, failed: [], noBody: [], pageError: read.pageError, unchanged: false, pages: read.pageError === null ? read.pages.map((p) => p.record) : null };
   const used = new Set<string>();
   const ready: DocumentPayload[] = [];
   for (const page of read.pages) {
@@ -736,6 +738,7 @@ export async function syncApi(
       else ready.push({ ...rendered.doc, externalId });
     }
   }
+  out.distinct = new Set([...used, ...out.failed]).size;
   // Most items without text look like a renamed body field, not items that lost theirs.
   if (mostWithoutText(out.noBody.length, used.size)) throw new ApiNoText(noTextMessage(out.noBody.length, used.size, cfg));
   for (const doc of ready) await o.store(doc);

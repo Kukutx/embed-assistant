@@ -889,25 +889,26 @@ export const SOURCE_MAX_PAGES = 5000;
  * the source's address, settings or item limit.
  */
 export const ShorterList = z.object({
-  /** Items the API listed. */
+  /** Different items the API listed (one listed twice counts once). */
   items: z.number().int(),
   /** Items of the last complete sync; for a source without one, the documents it held. */
   lastComplete: z.number().int(),
-  /** Documents the API no longer listed, which accepting the list removes (counted at that sync). */
+  /** Documents the API no longer listed: accepting the list removes exactly these, or nothing. */
   toRemove: z.number().int(),
-  /** Titles of a few of them (at most 5, in title order). */
+  /** Titles of a few of them (at most 5, numbers in them in order: "n. 4" before "n. 10"). */
   titles: z.array(z.string()),
 });
 export type ShorterList = z.infer<typeof ShorterList>;
 
-/** Body of `POST /v1/admin/sources/{id}/sync`; optional (no body: an ordinary sync). */
+/** Body of `POST /v1/admin/sources/{id}/sync`; optional (no body, or one that is not a JSON object: an ordinary sync). */
 export const SourceSyncInput = z.object({
   /**
    * `api` sources: accept the shorter list the last sync refused (`shorterList`), for one sync. That sync
-   * removes the documents the API no longer lists, also below half or with an empty list, but only after a
-   * complete read (every page, within the item limit, no item failed) that lists at least `items` items, so
-   * a list that got shorter still is refused as before. Pass the `items` of `shorterList`; `0` accepts an
-   * empty list, which removes every document of the source.
+   * removes the documents the API no longer lists, also below half or with an empty list, but only the
+   * `toRemove` documents the refusal counted, under the settings it read with, after a complete read (every
+   * page, within the item limit, no item failed) that lists at least `items` items; otherwise it removes
+   * nothing, and a list that changed meanwhile is offered again. Pass the `items` of `shorterList` (another
+   * number answers 409 `changed`); `0` accepts an empty list, which removes every document of the source.
    */
   acceptShorterList: z.object({ items: z.number().int().min(0).max(SOURCE_MAX_PAGES) }).optional(),
 });

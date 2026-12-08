@@ -83,10 +83,9 @@ import {
   originOf,
   queueSourceSync,
 } from "../../db/store.js";
-import { refusedList } from "../../knowledge/apiSyncState.js";
+import { refusedState } from "../../knowledge/apiSyncState.js";
 import { can } from "../../auth/permissions.js";
-import { enqueueJob } from "../../knowledge/jobs.js";
-import { embedSourceDescriptions, upsertDocument } from "../../knowledge/ingest.js";
+import { embedSourceDescriptions, upsertDocument, type ShorterListAcceptance } from "../../knowledge/ingest.js";
 import { checkImportRows, deleteAnswer, importAnswers, listAnswers, saveAnswer } from "../../knowledge/answers.js";
 import { documentProblem, DocumentWithoutTextError, extractDocument } from "../../knowledge/extract.js";
 import { normalizeDate } from "../../knowledge/html.js";
@@ -424,11 +423,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       const api = body.type === "api" && config ? { config: storedSettings(config, Object.keys(config.headers ?? {})), secretHeadersEnc: sealHeaders(s.secretsKey, config.headers ?? {}) } : {};
       const src = await createSource(sql, tid(c), { ...input, ...api });
       if (src.description) await embedSourceDescriptions(s.ingest, { tenantId: tid(c), sourceId: src.id });
-      if (!isPushedSource(src.type)) {
-        await setSourceStatus(sql, tid(c), src.id, "queued");
-        await enqueueJob(sql, tid(c), "ingest_source", { sourceId: src.id });
-        src.status = "queued";
-      }
+      if (!isPushedSource(src.type) && (await queueSourceSync(sql, tid(c), src.id))) src.status = "queued";
       return c.json(toSource(src, s.secretsKey), 201);
     });
 
@@ -442,9 +437,9 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
   route(app, {
       method: "post", path: "/v1/admin/sources/{id}/sync", tag: A, summary: "Re-crawl a source now",
       description:
-        "Without a body, an ordinary sync (nothing happens while one is queued or running). " +
-        "`api` sources: `acceptShorterList` accepts, for this one sync, the list the last sync refused (the source's `shorterList`): " +
-        "409 `changed` when there is none (any more), 409 `already_running` while a sync is queued or running.",
+        "Without a body (or with one that is not a JSON object), an ordinary sync (nothing happens while one is queued or running). " +
+        "`api` sources: `acceptShorterList` accepts, for this one sync, the list the last sync refused (the source's `shorterList`, with its `items`): " +
+        "409 `changed` when there is none (any more) or it lists another number of items, 409 `already_running` while a sync of the source is queued, running or waiting to be tried again.",
       auth: "admin", body: SourceSyncInput, bodyOptional: true, response: { status: 202, schema: KnowledgeSource },
     },
     async (c, { body }) => {
@@ -452,22 +447,34 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       if (!src) throw notFound("source");
       if (isPushedSource(src.type)) throw badRequest(`${src.type} sources are not crawled: update them with PUT /${src.type === "answers" ? "answers" : "documents"}`);
       const accept = body.acceptShorterList;
-      const running = () => conflictBecause("a sync of this source is queued or running: accept the shorter list when it has ended", "already_running");
+      const running = () => conflictBecause("a sync of this source is queued, running or waiting to be tried again: accept the shorter list when it has ended", "already_running");
+      let acceptShorterList: ShorterListAcceptance | undefined;
       if (accept) {
         if (src.type !== "api") {
           throw badRequest("only api sources refuse a shorter list", [{ path: "acceptShorterList", message: "only api sources refuse a shorter list", code: "custom" }]);
         }
         if (src.status === "queued" || src.status === "running") throw running();
-        // The admin accepts what the last sync refused; nothing else (the sync checks the count again).
-        if (!refusedList(src)) throw conflictBecause("the last sync of this source refused no list: there is nothing to accept (read the source again)", "changed");
-      }
-      if (await queueSourceSync(sql, tid(c), src.id)) {
+        // The admin accepts the list the last sync refused, as the source showed it; nothing else. What that sync
+        // would remove and the settings it read with come from it, never from the request: the accepted sync
+        // removes exactly those documents, under those settings, or nothing.
+        const refused = refusedState(src);
+        if (!refused || refused.items !== accept.items) {
+          throw conflictBecause("the last sync of this source refused no list, or another one: there is nothing to accept (read the source again)", "changed");
+        }
         const actor = c.get("actor");
-        const acceptShorterList = accept
-          ? { items: accept.items, actor: { type: actor.type, id: actor.id, name: actor.type === "user" ? (actor.email ?? actor.name) : actor.name }, requestId: c.get("requestId") ?? null }
-          : undefined;
-        await enqueueJob(sql, tid(c), "ingest_source", { sourceId: src.id, ...(acceptShorterList ? { acceptShorterList } : {}) });
+        acceptShorterList = {
+          items: refused.items,
+          toRemove: refused.toRemove,
+          digest: refused.digest,
+          scope: refused.scope,
+          actor: { type: actor.type, id: actor.id, name: actor.type === "user" ? (actor.email ?? actor.name) : actor.name },
+          requestId: c.get("requestId") ?? null,
+        };
+      }
+      // An acceptance is not queued while another sync job of the source waits (a failed attempt to be tried again may carry one).
+      if (await queueSourceSync(sql, tid(c), src.id, acceptShorterList ? { acceptShorterList } : {}, !!acceptShorterList)) {
         src.status = "queued";
+        src.last_error = null;
       } else if (accept) {
         throw running();
       }

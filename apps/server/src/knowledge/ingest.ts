@@ -2,9 +2,9 @@ import { randomUUID } from "node:crypto";
 import { emitWebhook } from "../webhooks/webhooks.js";
 import type { Logger } from "pino";
 import type { Sql } from "../db/pool.js";
-import { dueSources, getSource, isPushedSource, setSourceStatus, type SourceRow } from "../db/store.js";
-import { enqueueJob, type JobRow } from "./jobs.js";
-import { apiScopeKey, type ApiSyncState } from "./apiSyncState.js";
+import { dueSources, getSource, isPushedSource, queueSourceSync, setSourceStatus, type SourceRow } from "../db/store.js";
+import { isLastAttempt, type JobRow } from "./jobs.js";
+import { apiScopeKey, type ApiSyncState, type RefusedList } from "./apiSyncState.js";
 import { recordAudit } from "../lib/audit.js";
 import { sha256Hex } from "../lib/crypto.js";
 import { newId } from "../lib/ids.js";
@@ -361,10 +361,17 @@ interface LeaseGuard {
 /**
  * A shorter list of an api source that an admin accepted for one sync (`acceptShorterList` of
  * POST /v1/admin/sources/{id}/sync): the sync may remove what the API no longer lists, below half
- * of the last complete sync or with an empty list, when its read is complete and lists at least `items`.
+ * of the last complete sync or with an empty list, when its read is complete, lists at least `items`
+ * different items, and would remove exactly the documents the refused sync counted, under its settings.
+ * Everything but `items` is copied from the refusal the source showed (sync_state.refused), never from the request.
  */
 export interface ShorterListAcceptance {
   items: number;
+  /** How many documents accepting it removes, and the digest of their ids (see removable). */
+  toRemove: number;
+  digest: string;
+  /** The settings the refused sync read with (apiScopeKey): under others the acceptance does not hold. */
+  scope: string;
   /** Who accepted it, and the request that did: the audit row of the outcome names them. */
   actor: { type: "api_key" | "user"; id: string | null; name: string | null };
   requestId: string | null;
@@ -375,23 +382,75 @@ export function acceptanceOf(payload: Record<string, unknown>): ShorterListAccep
   const a = payload.acceptShorterList as Partial<ShorterListAcceptance> | undefined;
   const actor = a?.actor;
   const text = (v: unknown) => (typeof v === "string" ? v : null);
-  if (!a || !Number.isInteger(a.items) || a.items! < 0 || !actor || (actor.type !== "api_key" && actor.type !== "user")) return undefined;
-  return { items: a.items!, actor: { type: actor.type, id: text(actor.id), name: text(actor.name) }, requestId: text(a.requestId) };
+  const count = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0;
+  if (!a || !count(a.items) || !count(a.toRemove) || typeof a.digest !== "string" || typeof a.scope !== "string") return undefined;
+  if (!actor || (actor.type !== "api_key" && actor.type !== "user")) return undefined;
+  return {
+    items: a.items,
+    toRemove: a.toRemove,
+    digest: a.digest,
+    scope: a.scope,
+    actor: { type: actor.type, id: text(actor.id), name: text(actor.name) },
+    requestId: text(a.requestId),
+  };
 }
 
-/** Runs an `ingest_source` job. */
-export const ingestJob = (deps: IngestDeps) => (job: Pick<JobRow, "tenant_id" | "payload">) =>
-  ingestSource(deps, job.tenant_id, String(job.payload.sourceId), acceptanceOf(job.payload));
+/** The job attempt a sync runs in. */
+export interface SyncAttempt {
+  /** The `ingest_source` job; null when the sync runs outside the job queue. */
+  jobId: string | null;
+  /** No other attempt follows when this one fails. */
+  last: boolean;
+}
+
+/** Runs an `ingest_source` job (outside the worker, as its last attempt). */
+export const ingestJob = (deps: IngestDeps) => (job: Pick<JobRow, "tenant_id" | "payload"> & Partial<Pick<JobRow, "id" | "attempts">>) =>
+  ingestSource(deps, job.tenant_id, String(job.payload.sourceId), acceptanceOf(job.payload), {
+    jobId: job.id ?? null,
+    last: job.attempts === undefined || isLastAttempt({ type: "ingest_source", attempts: job.attempts }),
+  });
+
+/**
+ * An accepted shorter list during its sync. It ends in exactly one audit row: the outcome once the list was
+ * read (then it is taken off its job, so a retry of the job is an ordinary sync), or, when no attempt of the
+ * job could read the list (the source busy or gone, the lease lost, the sync failed), not applied after the last one.
+ */
+interface AcceptanceRun {
+  accept: ShorterListAcceptance;
+  attempt: SyncAttempt;
+  settled: boolean;
+}
+
+/** Records what became of an accepted shorter list, with the sync's own writes, and takes it off its job. */
+async function settleAcceptance(tx: Tx, tenantId: string, sourceId: string, run: AcceptanceRun, o: AcceptanceOutcome, removed: number): Promise<void> {
+  await auditAcceptance(tx, tenantId, sourceId, run.accept, o, removed);
+  if (run.attempt.jobId) await tx`UPDATE jobs SET payload = payload - 'acceptShorterList' WHERE id = ${run.attempt.jobId}`;
+  run.settled = true;
+}
+
+/** An acceptance whose sync could not read the list: not applied, once no attempt follows (or `now`). */
+async function acceptanceFailed(deps: IngestDeps, tenantId: string, sourceId: string, run: AcceptanceRun | null, error: string, now = false): Promise<void> {
+  if (!run || run.settled || !(now || run.attempt.last)) return;
+  await settleAcceptance(deps.sql, tenantId, sourceId, run, { applied: false, reason: "failed", items: null, lastComplete: null, error: error.slice(0, 500) }, 0);
+}
 
 /**
  * Crawl a url, sitemap (or llms.txt) or website source. Documents not seen in a successful crawl are removed.
  *
  * One sync per source at a time, across workers and processes. A sync claims its source with a lease
  * row and renews it while it runs, so no database connection is held for the whole run (a pool of one
- * connection keeps working). A sync that finds a live lease leaves the running one to finish; one that
- * carries an accepted shorter list fails instead, so that its job runs again after it.
+ * connection keeps working). A sync that finds a live lease leaves the running one to finish, and one that
+ * loses its lease stops; one that carries an accepted shorter list not used yet fails instead, so that its
+ * job runs again after the other.
  */
-export async function ingestSource(deps: IngestDeps, tenantId: string, sourceId: string, accept?: ShorterListAcceptance): Promise<void> {
+export async function ingestSource(
+  deps: IngestDeps,
+  tenantId: string,
+  sourceId: string,
+  accept?: ShorterListAcceptance,
+  attempt: SyncAttempt = { jobId: null, last: true },
+): Promise<void> {
+  const run: AcceptanceRun | null = accept ? { accept, attempt, settled: false } : null;
   const holder = randomUUID();
   const [claim] = await deps.sql<{ holder: string }[]>`
     INSERT INTO source_sync_leases (source_id, holder, expires_at)
@@ -401,9 +460,12 @@ export async function ingestSource(deps: IngestDeps, tenantId: string, sourceId:
     RETURNING holder`;
   if (!claim) {
     deps.log.info({ sourceId }, "ingest: a sync of this source is already running (or the source is gone)");
-    const [exists] = accept ? await deps.sql`SELECT 1 FROM knowledge_sources WHERE id = ${sourceId}` : [];
-    if (exists) throw new Error("a sync of this source is already running: the accepted shorter list waits for the next attempt");
-    return;
+    if (!run) return;
+    const [exists] = await deps.sql`SELECT 1 FROM knowledge_sources WHERE id = ${sourceId}`;
+    if (!exists) return acceptanceFailed(deps, tenantId, sourceId, run, "the source was deleted", true);
+    const busy = new Error("a sync of this source is already running: the accepted shorter list waits for the next attempt");
+    await acceptanceFailed(deps, tenantId, sourceId, run, busy.message);
+    throw busy;
   }
   const lease = { lost: false };
   const renew = setInterval(() => {
@@ -438,10 +500,12 @@ export async function ingestSource(deps: IngestDeps, tenantId: string, sourceId:
     },
   };
   try {
-    await ingestSourceLocked(deps, tenantId, sourceId, guard, accept);
+    await ingestSourceLocked(deps, tenantId, sourceId, guard, run);
   } catch (err) {
-    // Lost before the run's own error handling (e.g. on the first status write): stop quietly too.
-    if (!(err instanceof SyncLeaseLost)) throw err;
+    await acceptanceFailed(deps, tenantId, sourceId, run, (err as Error).message);
+    // A lost lease: the sync that took over reports the source's status; this one only stops. With an
+    // acceptance it did not use, its job tries again.
+    if (!(err instanceof SyncLeaseLost) || (run && !run.settled)) throw err;
     deps.log.warn({ sourceId }, `ingest: ${err.message}`);
   } finally {
     clearInterval(renew);
@@ -449,9 +513,14 @@ export async function ingestSource(deps: IngestDeps, tenantId: string, sourceId:
   }
 }
 
-async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: string, lease: LeaseGuard, accepted?: ShorterListAcceptance): Promise<void> {
+async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: string, lease: LeaseGuard, run: AcceptanceRun | null): Promise<void> {
   const source = await getSource(deps.sql, tenantId, sourceId);
-  if (!source) return;
+  if (!source) return acceptanceFailed(deps, tenantId, sourceId, run, "the source was deleted", true);
+  if (run && source.type !== "api") {
+    // Only api sources refuse a list (the route accepts none for others): the sync is an ordinary one.
+    await acceptanceFailed(deps, tenantId, sourceId, run, "only api sources refuse a shorter list", true);
+    run = null;
+  }
   if (isPushedSource(source.type)) {
     await lease.write((tx) => setSourceStatus(tx, tenantId, sourceId, "succeeded"));
     return;
@@ -459,9 +528,9 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
   await lease.write((tx) => setSourceStatus(tx, tenantId, sourceId, "running"));
   const fetchOpts = { allowPrivate: deps.allowPrivate };
   /** api sources: a shorter list the admin accepted for this sync. */
-  const accept = source.type === "api" ? accepted : undefined;
+  const accept = run?.accept;
   /** api sources: the list this sync refused (shorter than half, or empty), kept for the console. */
-  let refusal: Omit<NonNullable<ApiSyncState["refused"]>, "toRemove" | "titles"> | null = null;
+  let refusal: Pick<RefusedList, "items" | "lastComplete" | "scope"> | null = null;
   /** api sources: what became of the accepted shorter list (audited when the sync ends). */
   let outcome: AcceptanceOutcome | null = null;
   try {
@@ -487,6 +556,23 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
     let apiMeasure: { goodItems: number; scope: string } | null = null;
     /** api sources: what the operator should know about this sync (the source's lastError). */
     const notes: string[] = [];
+    /** api sources: what the read listed (different items), and what it is measured against. */
+    let listed: { items: number; baseline: number | undefined; lastComplete: number; scope: string; complete: boolean } | null = null;
+    /** Why the accepted shorter list was not applied, for the source's lastError. */
+    const unapplied = (why: NonNullable<AcceptanceOutcome["reason"]>) => `the accepted shorter list of ${accept!.items} items was not applied: ${UNAPPLIED[why]}`;
+    /**
+     * The list is refused: nothing is removed (an empty list fails the sync), and the list of a complete read
+     * of a source that had items can be accepted later.
+     */
+    const refuse = (because: string | null) => {
+      const l = listed!;
+      if (l.complete && l.lastComplete > 0) refusal = { items: l.items, lastComplete: l.lastComplete, scope: l.scope };
+      if (l.items === 0) throw new ApiListRefused(`the API returned no items${because ? ` (${because})` : ""}`);
+      keepAll = true;
+      const note = `the API returned ${l.items} items, less than half of the ${l.baseline} of the last complete sync, so nothing was removed (${because ?? "if the API really lists fewer items now, accept the shorter list"})`;
+      notes.push(note);
+      deps.log.warn({ sourceId, items: l.items, baseline: l.baseline }, `ingest: ${note}`);
+    };
     /** Fetch, extract and store one page; returns its links (for website crawls). */
     const visit = async (url: string): Promise<string[]> => {
       lease.check(); // outside the per-page catch: a lost lease ends the run, it is not a page failure
@@ -587,7 +673,7 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
         await lease.write(async (tx) => {
           // The list of the last complete sync again: nothing refused, nothing to accept.
           await saveRefusal(tx, sourceId, null);
-          if (accept) await auditAcceptance(tx, tenantId, sourceId, accept, { applied: false, reason: "not_needed", items: null, lastComplete: state?.goodItems ?? null }, 0);
+          if (run) await settleAcceptance(tx, tenantId, sourceId, run, { applied: false, reason: "not_needed", items: null, lastComplete: state?.goodItems ?? null }, 0);
           await setSourceStatus(tx, tenantId, sourceId, "succeeded");
         });
         deps.log.info({ sourceId, requests: result.pages?.length }, "ingest: api source unchanged (304 Not Modified)");
@@ -595,7 +681,7 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
         return;
       }
       apiPages = result.pages;
-      apiItems = result.items;
+      apiItems = result.distinct;
       attempted += result.items;
       failures += result.failed.length + result.noBody.length;
       for (const id of [...result.failed, ...result.noBody]) kept.add(id);
@@ -621,37 +707,31 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
       apiMeasure =
         state?.goodItems !== undefined ? (state.scope === scope ? { goodItems: state.goodItems, scope } : null) : stored ? { goodItems: stored, scope } : null;
       const baseline = apiMeasure?.goodItems;
+      // Different items: one the API lists twice (pages that shifted while reading) counts once.
+      const items = result.distinct;
       // An empty list again, after a sync that accepted one, is no change.
-      const empty = result.items === 0 && baseline !== 0;
-      const shorter = empty || (!result.pageError && !!baseline && result.items < baseline * SHRINK_LIMIT);
-      const lastComplete = baseline ?? stored;
-      // An accepted list is removed down to what the API lists, but only after a complete read (no page or
-      // item failed, the item limit not reached) that lists at least what the admin accepted.
-      const whyNot = (accepted: number): AcceptanceOutcome["reason"] | null => {
+      const empty = items === 0 && baseline !== 0;
+      const shorter = empty || (!result.pageError && !!baseline && items < baseline * SHRINK_LIMIT);
+      listed = { items, baseline, lastComplete: baseline ?? stored, scope, complete: !result.pageError };
+      // An accepted list is removed down to what the API lists, but only under the settings it was accepted with,
+      // after a complete read (no page or item failed, the item limit not reached) that lists at least what the
+      // admin accepted; and (checked when removing) only when it removes exactly the documents the refusal counted.
+      const whyNot = (a: ShorterListAcceptance): AcceptanceOutcome["reason"] | null => {
+        if (a.scope !== scope) return "settings_changed";
         if (result.pageError) return "incomplete"; // how long the list is stays unknown
         if (!shorter) return "not_needed";
         if (failures) return "incomplete";
-        return result.items < accepted ? "fewer_items" : null;
+        return items < a.items ? "fewer_items" : null;
       };
-      const why = accept ? whyNot(accept.items) : null;
-      if (accept) outcome = { applied: !why, ...(why ? { reason: why } : {}), items: result.items, lastComplete };
-      const unapplied =
-        accept && why && why !== "not_needed"
-          ? `the accepted shorter list of ${accept.items} items was not applied: ${why === "fewer_items" ? "the API lists fewer items" : "the read was not complete"}`
-          : null;
-      if (shorter && (!accept || why)) {
-        // What can be accepted later: a complete read of a source that had items.
-        if (!result.pageError && lastComplete > 0) refusal = { items: result.items, lastComplete, scope };
-        if (empty) throw new ApiListRefused(`the API returned no items${unapplied ? ` (${unapplied})` : ""}`);
-        keepAll = true;
-        const note = `the API returned ${result.items} items, less than half of the ${baseline} of the last complete sync, so nothing was removed (${unapplied ?? "if the API really lists fewer items now, accept the shorter list"})`;
-        notes.push(note);
-        deps.log.warn({ sourceId, items: result.items, baseline }, `ingest: ${note}`);
-      } else if (unapplied) {
-        // A page or the item limit left the read incomplete: its length is unknown, the acceptance not used.
-        notes.push(unapplied);
+      const why = accept ? whyNot(accept) : null;
+      if (accept) outcome = { applied: !why, ...(why ? { reason: why } : {}), items, lastComplete: listed.lastComplete };
+      const because = why && why !== "not_needed" ? unapplied(why) : null;
+      if (shorter && (!accept || why)) refuse(because);
+      else if (because) {
+        // The read was incomplete, or the settings changed: the acceptance is not used, the sync is an ordinary one.
+        notes.push(because);
       } else if (accept && !why) {
-        deps.log.info({ sourceId, items: result.items, baseline: lastComplete, accepted: accept.items }, "ingest: the accepted shorter list is applied");
+        deps.log.info({ sourceId, items, baseline: listed.lastComplete, accepted: accept.items }, "ingest: the accepted shorter list is applied");
       }
     } else if (source.type === "website") {
       const scope = crawlScope(source.url!);
@@ -690,11 +770,21 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
     if (seen.size === 0 && !emptyList) throw new Error(`no pages could be ingested (${failures} failed)${privateRefused ? `: ${privateNetworkMessage("INGEST_ALLOW_PRIVATE_NETWORKS")}` : ""}`);
     // Only prune when most pages succeeded, so a flaky crawl doesn't wipe the index.
     // Many sign-in walls at once look like a blocked crawler rather than private pages: keep the index then.
-    const prune = !keepAll && failures <= attempted * 0.2 && skipped <= attempted * 0.5;
+    let prune = !keepAll && failures <= attempted * 0.2 && skipped <= attempted * 0.5;
     let removed = 0;
     // Pruning and the final status are written under the lease, in one transaction.
     await lease.write(async (tx) => {
       const keep = [...seen, ...kept];
+      if (prune && accept && outcome?.applied) {
+        // An accepted list removes exactly the documents the refused sync counted, or none. An API that lists
+        // other items now (more to remove, or the same number but others) is refused again, with its new list.
+        const gone = await removable(tx, sourceId, keep);
+        if (gone.toRemove !== accept.toRemove || gone.digest !== accept.digest) {
+          outcome = { ...outcome, applied: false, reason: "changed" };
+          prune = false;
+          refuse(unapplied("changed")); // an empty list throws: nothing of this transaction is kept, the failure records it
+        }
+      }
       if (prune) {
         removed = (await tx`DELETE FROM documents WHERE source_id = ${sourceId} AND NOT (external_id = ANY(${keep}))`).count;
         await tx`DELETE FROM page_validators WHERE source_id = ${sourceId} AND NOT (external_id = ANY(${keep}))`;
@@ -706,7 +796,7 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
         const refused = refusal ? { ...refusal, ...(await removable(tx, sourceId, keep)) } : null;
         // Validators for the next sync only after a complete, clean read whose documents are all stored.
         await saveApiState(tx, sourceId, apiKey && apiPages && prune && !failures ? { key: apiKey, pages: apiPages } : null, good, refused);
-        if (accept && outcome) await auditAcceptance(tx, tenantId, sourceId, accept, { ...outcome, applied: outcome.applied && prune }, removed);
+        if (run && outcome) await settleAcceptance(tx, tenantId, sourceId, run, { ...outcome, applied: outcome.applied && prune }, removed);
       }
       const note = source.type === "api" ? notes.join("; ").slice(0, 1000) || null : failures ? `${failures} page(s) failed` : null;
       await setSourceStatus(tx, tenantId, sourceId, "succeeded", note);
@@ -715,25 +805,21 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
     const acceptedShorterList = accept && outcome?.applied && prune ? { accepted: accept.items, items: outcome.items, lastComplete: outcome.lastComplete, removed } : undefined;
     await emitWebhook(deps.sql, tenantId, "source.synced", { sourceId, status: "succeeded", pages: seen.size, failures, skipped, ...(acceptedShorterList ? { acceptedShorterList } : {}) }).catch(() => {});
   } catch (err) {
-    // The sync that took over reports the source's status; this one only stops.
-    const stop = (e: SyncLeaseLost) => deps.log.warn({ sourceId }, `ingest: ${e.message}`);
-    if (err instanceof SyncLeaseLost) return stop(err);
+    // A lost lease (also while writing the failure below) goes to ingestSource: the sync that took over reports the source's status.
+    if (err instanceof SyncLeaseLost) throw err;
     // A sitemap or llms.txt on a private network: name the setting rather than the guard's words.
     const message = (isPrivateRefusal(err) ? privateNetworkMessage("INGEST_ALLOW_PRIVATE_NETWORKS") : (err as Error).message).slice(0, 500);
-    try {
-      await lease.write(async (tx) => {
-        if (source.type === "api") {
-          // Only a refused empty list is kept to be accepted; any other failure leaves nothing to accept.
-          const refused = refusal && err instanceof ApiListRefused ? { ...refusal, ...(await removable(tx, sourceId, [])) } : null;
-          await saveRefusal(tx, sourceId, refused);
-          if (accept) await auditAcceptance(tx, tenantId, sourceId, accept, outcome && err instanceof ApiListRefused ? outcome : { applied: false, reason: "failed", items: null, lastComplete: null, error: message }, 0);
-        }
-        await setSourceStatus(tx, tenantId, sourceId, "failed", message);
-      });
-    } catch (fenceErr) {
-      if (fenceErr instanceof SyncLeaseLost) return stop(fenceErr);
-      throw fenceErr;
-    }
+    await lease.write(async (tx) => {
+      if (source.type === "api") {
+        // Only a refused empty list is kept to be accepted; any other failure leaves nothing to accept.
+        const refused = refusal && err instanceof ApiListRefused ? { ...refusal, ...(await removable(tx, sourceId, [])) } : null;
+        await saveRefusal(tx, sourceId, refused);
+        // An acceptance whose list was read ends here; otherwise its job tries again with it, until the last attempt.
+        if (run && outcome && err instanceof ApiListRefused) await settleAcceptance(tx, tenantId, sourceId, run, outcome, 0);
+        else if (run?.attempt.last) await settleAcceptance(tx, tenantId, sourceId, run, { applied: false, reason: "failed", items: null, lastComplete: null, error: message }, 0);
+      }
+      await setSourceStatus(tx, tenantId, sourceId, "failed", message);
+    });
     await emitWebhook(deps.sql, tenantId, "source.synced", { sourceId, status: "failed", error: message }).catch(() => {});
     throw err;
   }
@@ -763,15 +849,29 @@ class ApiListRefused extends Error {}
 interface AcceptanceOutcome {
   /** The guard was lifted and what the API no longer lists was removed. */
   applied: boolean;
-  /** Why not: the list is not much shorter (`not_needed`), a page, an item or the item limit left the read
-   *  incomplete (`incomplete`), the API lists fewer items than were accepted (`fewer_items`), the sync failed (`failed`). */
-  reason?: "not_needed" | "incomplete" | "fewer_items" | "failed";
+  /**
+   * Why not: the list is not much shorter (`not_needed`), a page, an item or the item limit left the read
+   * incomplete (`incomplete`), the API lists fewer items than were accepted (`fewer_items`), it would remove other
+   * documents than the refusal counted (`changed`), the source's settings changed since (`settings_changed`), the
+   * sync could not read the list (`failed`).
+   */
+  reason?: "not_needed" | "incomplete" | "fewer_items" | "changed" | "settings_changed" | "failed";
   /** Items the API listed (null when not read), and those of the last complete sync (null when unknown). */
   items: number | null;
   lastComplete: number | null;
   /** The sync's error, for `failed`. */
   error?: string;
 }
+
+/** Why an accepted shorter list was not applied, in the source's lastError. */
+const UNAPPLIED: Record<NonNullable<AcceptanceOutcome["reason"]>, string> = {
+  not_needed: "the list is not much shorter",
+  incomplete: "the read was not complete",
+  fewer_items: "the API lists fewer items",
+  changed: "it would remove other documents than those accepted",
+  settings_changed: "the source's settings changed",
+  failed: "the sync failed",
+};
 
 /**
  * The audit row of an accepted shorter list's outcome, written with the sync's result. It names the
@@ -804,12 +904,24 @@ async function auditAcceptance(tx: Tx, tenantId: string, sourceId: string, accep
   });
 }
 
-/** How many documents of the source are not in `keep`, and a few of their titles (what accepting a refused list removes). */
-async function removable(tx: Tx, sourceId: string, keep: string[]): Promise<{ toRemove: number; titles: string[] }> {
-  const [row] = await tx<{ n: number }[]>`SELECT count(*)::int AS n FROM documents WHERE source_id = ${sourceId} AND NOT (external_id = ANY(${keep}))`;
+/**
+ * The documents of the source not in `keep` (what accepting a refused list removes): how many, a digest of
+ * their ids, and a few of their titles in natural order (numbers by value: "n. 4" before "n. 10").
+ */
+async function removable(tx: Tx, sourceId: string, keep: string[]): Promise<{ toRemove: number; digest: string; titles: string[] }> {
+  const [row] = await tx<{ n: number; digest: string }[]>`
+    SELECT count(*)::int AS n, md5(coalesce(string_agg(external_id, E'\\n' ORDER BY external_id COLLATE "C"), '')) AS digest
+    FROM documents WHERE source_id = ${sourceId} AND NOT (external_id = ANY(${keep}))`;
+  // Each run of digits sorts by its length (leading zeros aside) then its digits; equal titles by id.
   const titles = await tx<{ title: string }[]>`
-    SELECT left(title, 200) AS title FROM documents WHERE source_id = ${sourceId} AND NOT (external_id = ANY(${keep})) ORDER BY title LIMIT 5`;
-  return { toRemove: row?.n ?? 0, titles: titles.map((t) => t.title) };
+    SELECT left(d.title, 200) AS title FROM documents d
+    WHERE d.source_id = ${sourceId} AND NOT (d.external_id = ANY(${keep}))
+    ORDER BY (
+      SELECT string_agg(CASE WHEN m[1] ~ '^[0-9]' THEN lpad(length(ltrim(m[1], '0'))::text, 3, '0') || ltrim(m[1], '0') ELSE m[1] END, '' ORDER BY n)
+      FROM regexp_matches(left(d.title, 200), '[0-9]+|[^0-9]+', 'g') WITH ORDINALITY AS r(m, n)
+    ), d.title, d.external_id COLLATE "C"
+    LIMIT 5`;
+  return { toRemove: row?.n ?? 0, digest: row?.digest ?? "", titles: titles.map((t) => t.title) };
 }
 
 /** Keeps the list a failed sync refused (or forgets the one an earlier sync refused), the rest of the state as it is. */
@@ -945,12 +1057,9 @@ async function collectSitemapUrls(
   return urls;
 }
 
-/** Queue a crawl for every source whose sync interval has elapsed. Returns how many were queued. */
+/** Queue a crawl for every source whose sync interval has elapsed (none next to a sync queued meanwhile). Returns how many were queued. */
 export async function scheduleDueSyncs(sql: Sql): Promise<number> {
-  const due = await dueSources(sql);
-  for (const src of due) {
-    await setSourceStatus(sql, src.tenant_id, src.id, "queued");
-    await enqueueJob(sql, src.tenant_id, "ingest_source", { sourceId: src.id });
-  }
-  return due.length;
+  let queued = 0;
+  for (const src of await dueSources(sql)) if (await queueSourceSync(sql, src.tenant_id, src.id)) queued++;
+  return queued;
 }

@@ -17,6 +17,9 @@ export interface JobRow {
 const MAX_ATTEMPTS: Record<JobType, number> = { ingest_source: 3, deliver_webhook: 9, run_eval: 2, analyze_topics: 2 };
 const STALE_AFTER = "15 minutes";
 
+/** Whether this run of a job is its last attempt: a failure is not tried again. */
+export const isLastAttempt = (job: Pick<JobRow, "type" | "attempts">): boolean => job.attempts >= (MAX_ATTEMPTS[job.type] ?? 3);
+
 export async function enqueueJob(sql: Sql, tenantId: string, type: JobType, payload: Record<string, unknown>): Promise<string> {
   const id = newId("job");
   await sql`INSERT INTO jobs (id, tenant_id, type, payload) VALUES (${id}, ${tenantId}, ${type}, ${sql.json(payload as never)})`;
@@ -83,7 +86,7 @@ export class JobWorker {
       await this.sql`UPDATE jobs SET status = 'succeeded', last_error = NULL, updated_at = now() WHERE id = ${job.id}`;
     } catch (err) {
       const message = (err as Error).message?.slice(0, 1000) ?? String(err);
-      const final = job.attempts >= (MAX_ATTEMPTS[job.type] ?? 3);
+      const final = isLastAttempt(job);
       this.log.warn({ job: job.id, type: job.type, attempt: job.attempts, err: message }, "job failed");
       await this.sql`
         UPDATE jobs SET status = ${final ? "failed" : "queued"}, last_error = ${message}, locked_at = NULL,
