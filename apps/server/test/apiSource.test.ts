@@ -14,7 +14,7 @@ import { createTenant, insertAdminKey } from "../src/db/store.js";
 import { createApp } from "../src/http/app.js";
 import type { Services } from "../src/http/env.js";
 import { ApiNoText, decodeEntities, itemDate, previewApi, readApiPages, renderItem, storedSettings, syncApi, valueAt, type ApiReadConfig } from "../src/knowledge/connectors/jsonApi.js";
-import { ingestSource } from "../src/knowledge/ingest.js";
+import { ingestJob, ingestSource } from "../src/knowledge/ingest.js";
 import { createLogger } from "../src/lib/log.js";
 import { ModelRegistry } from "../src/models/registry.js";
 import { createServices } from "../src/services.js";
@@ -503,12 +503,21 @@ describe.skipIf(!DB)("api sources (postgres)", () => {
       feed = ITEMS.slice(0, 1).map((x) => ({ ...x }));
       await sync();
       expect(await source()).toMatchObject({ status: "succeeded", documentCount: 3 });
-      expect((await source()).lastError).toMatch(/returned 1 items, less than half of the 3/);
+      expect((await source()).lastError).toMatch(/^the API returned 1 items, less than half of the 3 documents the source holds, so nothing was removed/);
 
-      // Changing the settings (here the item limit) accepts the smaller list.
+      // After a change of the settings (here the item limit) too, 1.0.44: the smaller list is refused, and accepted once.
       await admin("PATCH", `/sources/${feedId}`, { maxPages: 400 }, 200);
       await sync();
-      expect(await source()).toMatchObject({ status: "succeeded", lastError: null, documentCount: 1 });
+      const changed = await source();
+      expect(changed).toMatchObject({ status: "succeeded", documentCount: 3, shorterList: { items: 1, lastComplete: 3, held: true, toRemove: 2 } });
+      // These tests sync without the job queue: the job queued with the source is not one to wait for.
+      await sql`UPDATE jobs SET status = 'succeeded' WHERE type = 'ingest_source' AND status = 'queued' AND payload->>'sourceId' = ${feedId}`;
+      await admin("POST", `/sources/${feedId}/sync`, { acceptShorterList: { id: changed.shorterList.id } }, 202);
+      const [job] = await sql<{ id: string; payload: Record<string, unknown> }[]>`
+        SELECT id, payload FROM jobs WHERE type = 'ingest_source' AND status = 'queued' AND payload->>'sourceId' = ${feedId}`;
+      await ingestJob(s.ingest)({ tenant_id: tenantId, id: job!.id, attempts: 1, payload: job!.payload });
+      await sql`UPDATE jobs SET status = 'succeeded' WHERE id = ${job!.id}`;
+      expect(await source()).toMatchObject({ status: "succeeded", lastError: null, documentCount: 1, shorterList: null });
       expect(await state()).toMatchObject({ goodItems: 1 });
     });
 

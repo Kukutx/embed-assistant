@@ -4,7 +4,7 @@ import type { Logger } from "pino";
 import type { Sql } from "../db/pool.js";
 import { dueSources, getSource, isPushedSource, queueSourceSync, setSourceStatus, type SourceRow } from "../db/store.js";
 import { isLastAttempt, type JobRow } from "./jobs.js";
-import { apiScopeKey, type ApiSyncState, type RefusedList } from "./apiSyncState.js";
+import { apiScopeKey, listBaseline, type ApiSyncState, type ListBaseline, type RefusedList } from "./apiSyncState.js";
 import { recordAudit } from "../lib/audit.js";
 import { sha256Hex } from "../lib/crypto.js";
 import { newId } from "../lib/ids.js";
@@ -544,7 +544,7 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
   /** api sources: a shorter list the admin accepted for this sync. */
   const accept = run?.accept;
   /** api sources: the list this sync refused (shorter than half, or empty), kept for the console. */
-  let refusal: Pick<RefusedList, "items" | "lastComplete" | "scope"> | null = null;
+  let refusal: Pick<RefusedList, "items" | "lastComplete" | "held" | "scope"> | null = null;
   /** api sources: what became of the accepted shorter list (audited when the sync ends; set by `decide`). */
   let outcome = null as AcceptanceOutcome | null;
   try {
@@ -566,12 +566,10 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
     let apiPages: ApiPageRecord[] | null = null;
     let apiState: ApiSyncState | null = null;
     let apiItems = 0;
-    /** api sources: the item count this sync was measured against. */
-    let apiMeasure: { goodItems: number; scope: string } | null = null;
     /** api sources: what the operator should know about this sync (the source's lastError). */
     const notes: string[] = [];
     /** api sources: what the read listed (different items), and what it is measured against. */
-    let listed: { items: number; baseline: number | undefined; lastComplete: number; scope: string; pageError: string | null } | null = null;
+    let listed: { items: number; baseline: ListBaseline | null; scope: string; pageError: string | null } | null = null;
     /** api sources: decides again as an ordinary sync, when another run of the job used the acceptance (see takeAcceptance). */
     let ordinary: (() => void) | null = null;
     /** Why the accepted shorter list was not applied, for the source's lastError. */
@@ -582,7 +580,7 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
      */
     const refuse = (because: string | null) => {
       const l = listed!;
-      if (!l.pageError && l.lastComplete > 0) refusal = { items: l.items, lastComplete: l.lastComplete, scope: l.scope };
+      if (!l.pageError && l.baseline?.count) refusal = { items: l.items, lastComplete: l.baseline.count, held: l.baseline.held, scope: l.scope };
       if (l.items === 0) {
         // No item read before a page failed: whether items follow is unknown. The sync fails as any other (its job
         // tries again, with its acceptance), rather than refusing a list.
@@ -590,9 +588,11 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
         throw new ApiListRefused(`the API returned no items${because ? ` (${because})` : ""}`, "the API returned no items");
       }
       keepAll = true;
-      const note = `the API returned ${l.items} items, less than half of the ${l.baseline} of the last complete sync, so nothing was removed (${because ?? "if the API really lists fewer items now, accept the shorter list"})`;
+      const b = l.baseline!;
+      const measure = b.held ? `the ${b.count} documents the source holds` : `the ${b.count} of the last complete sync`;
+      const note = `the API returned ${l.items} items, less than half of ${measure}, so nothing was removed (${because ?? "if the API really lists fewer items now, accept the shorter list"})`;
       notes.push(note);
-      deps.log.warn({ sourceId, items: l.items, baseline: l.baseline }, `ingest: ${note}`);
+      deps.log.warn({ sourceId, items: l.items, baseline: b.count, held: b.held }, `ingest: ${note}`);
     };
     /** Fetch, extract and store one page; returns its links (for website crawls). */
     const visit = async (url: string): Promise<string[]> => {
@@ -721,23 +721,17 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
         notes.push(`could not read ${result.pageError}, so nothing was removed`);
         deps.log.warn({ sourceId, err: result.pageError }, "ingest: api page failed");
       }
-      // A much shorter list than last time (an API answering 200 with a partial list), or an empty one,
-      // removes nothing unless an admin accepted it for this sync. The measure is the last good sync with
-      // the same settings; for a source synced before this guard existed, the documents it holds.
+      // A much shorter list than last time (an API answering 200 with a partial list), or an empty one, removes
+      // nothing unless an admin accepted it for this sync. It is measured against the items of the last good sync
+      // with the same settings, or the documents the source holds now when they are more (see listBaseline).
       const scope = apiScopeKey(source);
-      const stored = Number(source.document_count ?? 0);
-      apiMeasure =
-        state?.goodItems !== undefined ? (state.scope === scope ? { goodItems: state.goodItems, scope } : null) : stored ? { goodItems: stored, scope } : null;
-      // After an accepted empty list the measure is 0. Documents stored since by syncs that removed nothing (a page
-      // failed, too many items failed) are measured by how many the source holds: no list removes them unless it is
-      // refused and accepted.
-      const baseline = apiMeasure?.goodItems === 0 && stored > 0 ? stored : apiMeasure?.goodItems;
+      const baseline = listBaseline(state, scope, await heldDocuments(deps.sql, sourceId));
       // Different items: one the API lists twice (pages that shifted while reading) counts once.
       const items = result.distinct;
       // An empty list again, after a sync that accepted one and with nothing stored since, is no change.
-      const empty = items === 0 && baseline !== 0;
-      const shorter = empty || (!result.pageError && !!baseline && items < baseline * SHRINK_LIMIT);
-      listed = { items, baseline, lastComplete: baseline ?? stored, scope, pageError: result.pageError };
+      const empty = items === 0 && baseline?.count !== 0;
+      const shorter = empty || (!result.pageError && !!baseline?.count && items < baseline.count * SHRINK_LIMIT);
+      listed = { items, baseline, scope, pageError: result.pageError };
       // An accepted list is removed down to what the API lists, but only under the settings it was accepted with,
       // after a complete read (no page or item failed, the item limit not reached) that lists at least what the
       // admin accepted; and (checked when removing) only when it removes exactly the documents the refusal counted.
@@ -751,14 +745,14 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
       /** What the sync does with the list, with the acceptance or without (its notes, the refusal, the outcome). */
       const decide = (a: ShorterListAcceptance | undefined) => {
         const why = a ? whyNot(a) : null;
-        outcome = a ? { applied: !why, ...(why ? { reason: why } : {}), items, lastComplete: listed!.lastComplete } : null;
+        outcome = a ? { applied: !why, ...(why ? { reason: why } : {}), items, lastComplete: baseline?.count ?? 0 } : null;
         const because = why && why !== "not_needed" ? unapplied(why) : null;
         if (shorter && (!a || why)) refuse(because);
         else if (because) {
           // The read was incomplete, or the settings changed: the acceptance is not used, the sync is an ordinary one.
           notes.push(because);
         } else if (a && !why) {
-          deps.log.info({ sourceId, items, baseline: listed!.lastComplete, accepted: a.items }, "ingest: the accepted shorter list is applied");
+          deps.log.info({ sourceId, items, baseline: baseline?.count, accepted: a.items }, "ingest: the accepted shorter list is applied");
         }
       };
       const before = notes.length;
@@ -832,9 +826,9 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
         await tx`DELETE FROM page_validators WHERE source_id = ${sourceId} AND NOT (external_id = ANY(${keep}))`;
       }
       if (source.type === "api") {
-        // The item count of a sync that removed what was gone is the next syncs' measure.
+        // The item count of a sync that removed what was gone is the next syncs' measure; other syncs keep the one there was.
         const previous = apiState?.goodItems !== undefined ? { goodItems: apiState.goodItems, scope: apiState.scope } : null;
-        const good = prune ? { goodItems: apiItems, scope: apiScopeKey(source) } : (apiMeasure ?? previous);
+        const good = prune ? { goodItems: apiItems, scope: apiScopeKey(source) } : previous;
         const refused = refusal ? { ...refusal, ...(await removable(tx, sourceId, keep)) } : null;
         // Validators for the next sync only after a complete, clean read whose documents are all stored.
         await saveApiState(tx, sourceId, apiKey && apiPages && prune && !failures ? { key: apiKey, pages: apiPages } : null, good, refused);
@@ -914,7 +908,7 @@ interface AcceptanceOutcome {
    * sync could not read the list (`failed`).
    */
   reason?: "not_needed" | "incomplete" | "fewer_items" | "changed" | "settings_changed" | "failed";
-  /** Items the API listed (null when not read), and those of the last complete sync (null when unknown). */
+  /** Items the API listed (null when not read), and what the list was measured against (see listBaseline; null when unknown). */
   items: number | null;
   lastComplete: number | null;
   /** The sync's error, for `failed`. */
@@ -980,6 +974,12 @@ async function removable(tx: Tx, sourceId: string, keep: string[]): Promise<{ to
     ), d.title, d.external_id COLLATE "C"
     LIMIT 5`;
   return { toRemove: row?.n ?? 0, digest: row?.digest ?? "", titles: titles.map((t) => t.title) };
+}
+
+/** How many documents the source holds. */
+async function heldDocuments(sql: Sql, sourceId: string): Promise<number> {
+  const [row] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM documents WHERE source_id = ${sourceId}`;
+  return row?.n ?? 0;
 }
 
 /** Keeps the list a failed sync refused (or forgets the one an earlier sync refused), the rest of the state as it is. */

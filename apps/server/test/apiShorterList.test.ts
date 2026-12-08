@@ -166,7 +166,7 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     const short = await sync(id);
     expect(short).toMatchObject({ status: "succeeded", documentCount: 6 });
     expect(short.lastError).toBe("the API returned 2 items, less than half of the 6 of the last complete sync, so nothing was removed (if the API really lists fewer items now, accept the shorter list)");
-    expect(short.shorterList).toEqual({ id: expect.stringMatching(/^[0-9a-f]{32}$/), items: 2, lastComplete: 6, toRemove: 4, titles: ["Item 3", "Item 4", "Item 5", "Item 6"] });
+    expect(short.shorterList).toEqual({ id: expect.stringMatching(/^[0-9a-f]{32}$/), items: 2, lastComplete: 6, held: false, toRemove: 4, titles: ["Item 3", "Item 4", "Item 5", "Item 6"] });
     expect((await admin("GET", "/sources")).find((x: { id: string }) => x.id === id).shorterList).toEqual(short.shorterList);
     expect(await state(id)).toMatchObject({ goodItems: 6 });
 
@@ -174,7 +174,7 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     list = [];
     const empty = await sync(id);
     expect(empty).toMatchObject({ status: "failed", lastError: "the API returned no items", documentCount: 6 });
-    expect(empty.shorterList).toEqual({ id: expect.any(String), items: 0, lastComplete: 6, toRemove: 6, titles: ["Item 1", "Item 2", "Item 3", "Item 4", "Item 5"] });
+    expect(empty.shorterList).toEqual({ id: expect.any(String), items: 0, lastComplete: 6, held: false, toRemove: 6, titles: ["Item 1", "Item 2", "Item 3", "Item 4", "Item 5"] });
     expect(empty.shorterList.id).not.toBe(short.shorterList.id);
 
     // A sync that refuses nothing forgets it, a failed one too.
@@ -276,7 +276,7 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
   it("removes every document once an empty list is accepted, and an empty list after it is no change", async () => {
     const id = await create("Emptied", items(1, 2, 3));
     list = [];
-    expect((await sync(id)).shorterList).toEqual({ id: expect.any(String), items: 0, lastComplete: 3, toRemove: 3, titles: ["Item 1", "Item 2", "Item 3"] });
+    expect((await sync(id)).shorterList).toEqual({ id: expect.any(String), items: 0, lastComplete: 3, held: false, toRemove: 3, titles: ["Item 1", "Item 2", "Item 3"] });
 
     expect(await sync(id, await accepting(id))).toMatchObject({ status: "succeeded", lastError: null, documentCount: 0, shorterList: null });
     expect(await state(id)).toMatchObject({ goodItems: 0 });
@@ -291,26 +291,38 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     expect(await state(id)).toMatchObject({ goodItems: 2 });
   });
 
-  it("measures documents stored after an accepted empty list by how many there are, so a later list removes them only once accepted", async () => {
-    const emptied = async (name: string) => {
-      const id = await create(name, items(1, 2, 3));
-      list = [];
-      await sync(id);
-      expect(await sync(id, await accepting(id))).toMatchObject({ status: "succeeded", documentCount: 0 });
-      expect(await state(id)).toMatchObject({ goodItems: 0 });
-      return id;
-    };
-    const acceptedEmpty = [["sources.shorter-list-applied", { accepted: 0, items: 0, lastComplete: 3, removed: 3 }]];
+  /** A source whose API listed three items, then none, accepted: its measure is 0 and it holds nothing. */
+  const emptied = async (name: string) => {
+    const id = await create(name, items(1, 2, 3));
+    list = [];
+    await sync(id);
+    expect(await sync(id, await accepting(id))).toMatchObject({ status: "succeeded", documentCount: 0 });
+    expect(await state(id)).toMatchObject({ goodItems: 0 });
+    return id;
+  };
+  const acceptedEmpty = [["sources.shorter-list-applied", { accepted: 0, items: 0, lastComplete: 3, removed: 3 }]];
+  /** A sync whose read stops at page `page` (HTTP 500): it stores what it read and removes nothing. */
+  const partial = async (id: string, page: number) => {
+    failPage = page;
+    try {
+      const read = await sync(id);
+      expect(read).toMatchObject({ status: "succeeded", lastError: `could not read page ${page}: HTTP 500, so nothing was removed`, shorterList: null });
+      return read;
+    } finally {
+      failPage = null;
+    }
+  };
+  const heldNote = (items: number, held: number) =>
+    `the API returned ${items} items, less than half of the ${held} documents the source holds, so nothing was removed (if the API really lists fewer items now, accept the shorter list)`;
 
+  it("measures documents stored after an accepted empty list by how many there are, so a later list removes them only once accepted", async () => {
     // The API lists ten items again but page 3 fails: four are stored and nothing is removed (the measure stays 0).
     // Then it answers 200 with an empty list: refused, as for any source that holds documents.
     const paged = await emptied("Emptied, then a page failed");
     list = items(...range(10));
-    failPage = 3;
-    expect(await sync(paged)).toMatchObject({ status: "succeeded", documentCount: 4, lastError: "could not read page 3: HTTP 500, so nothing was removed" });
-    failPage = null;
+    expect(await partial(paged, 3)).toMatchObject({ documentCount: 4 });
     list = [];
-    expect(await sync(paged)).toMatchObject({ status: "failed", lastError: "the API returned no items", documentCount: 4, shorterList: { items: 0, lastComplete: 4, toRemove: 4 } });
+    expect(await sync(paged)).toMatchObject({ status: "failed", lastError: "the API returned no items", documentCount: 4, shorterList: { items: 0, lastComplete: 4, held: true, toRemove: 4 } });
     expect(await outcomeRows(paged)).toEqual(acceptedEmpty);
 
     // A complete read where too many items have no text removes nothing either; then an empty list.
@@ -318,23 +330,124 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     list = [item(1), item(2), item(3), item(4, ""), item(5, "")];
     expect(await sync(failed)).toMatchObject({ status: "succeeded", documentCount: 3 });
     list = [];
-    expect(await sync(failed)).toMatchObject({ status: "failed", documentCount: 3, shorterList: { items: 0, lastComplete: 3, toRemove: 3 } });
+    expect(await sync(failed)).toMatchObject({ status: "failed", documentCount: 3, shorterList: { items: 0, lastComplete: 3, held: true, toRemove: 3 } });
     expect(await outcomeRows(failed)).toEqual(acceptedEmpty);
+
+    // The same with exactly one document held: an empty list is refused, not taken as no change.
+    const one = await emptied("Emptied, then one document");
+    list = [item(1), item(2, "")];
+    expect(await sync(one)).toMatchObject({ status: "succeeded", documentCount: 1 });
+    expect(await state(one)).toMatchObject({ goodItems: 0 });
+    list = [];
+    expect(await sync(one)).toMatchObject({ status: "failed", lastError: "the API returned no items", documentCount: 1, shorterList: { items: 0, lastComplete: 1, held: true, toRemove: 1 } });
+    expect(await docs(one)).toEqual(["1"]);
+    expect(await outcomeRows(one)).toEqual(acceptedEmpty);
 
     // A list much shorter than the documents held is refused too, and can be accepted: exactly what it shows goes.
     const short = await emptied("Emptied, then a short list");
     list = items(...range(10));
-    failPage = 3;
-    await sync(short);
-    failPage = null;
+    await partial(short, 3);
     list = items(1);
     const refused = await sync(short);
-    expect(refused).toMatchObject({ status: "succeeded", documentCount: 4, shorterList: { items: 1, lastComplete: 4, toRemove: 3 } });
-    expect(refused.lastError).toMatch(/^the API returned 1 items, less than half of the 4 of the last complete sync, so nothing was removed/);
+    expect(refused).toMatchObject({ status: "succeeded", documentCount: 4, shorterList: { items: 1, lastComplete: 4, held: true, toRemove: 3 } });
+    expect(refused.lastError).toBe(heldNote(1, 4));
     expect(await outcomeRows(short)).toEqual(acceptedEmpty);
     expect(await sync(short, await accepting(short))).toMatchObject({ status: "succeeded", lastError: null, documentCount: 1, shorterList: null });
     expect(await docs(short)).toEqual(["1"]);
     expect((await outcomeRows(short)).at(-1)).toEqual(["sources.shorter-list-applied", { accepted: 1, items: 1, lastComplete: 4, removed: 3 }]);
+  });
+
+  it("measures a list against the documents held when syncs that removed nothing stored more than the last complete sync listed", async () => {
+    // Four items, then twenty of which page 6 fails: ten are held, the measure stays 4. A list of two is under half
+    // of what is held: refused, and removed only once accepted.
+    const grown = await create("Grown, then a short list", items(1, 2, 3, 4));
+    list = items(...range(20));
+    expect(await partial(grown, 6)).toMatchObject({ documentCount: 10 });
+    expect(await state(grown)).toMatchObject({ goodItems: 4 });
+    list = items(1, 2);
+    const refused = await sync(grown);
+    expect(refused).toMatchObject({ status: "succeeded", documentCount: 10, lastError: heldNote(2, 10), shorterList: { items: 2, lastComplete: 10, held: true, toRemove: 8 } });
+    expect(await outcomeRows(grown)).toEqual([]);
+    expect(await sync(grown, await accepting(grown))).toMatchObject({ status: "succeeded", lastError: null, documentCount: 2, shorterList: null });
+    expect(await outcomeRows(grown)).toEqual([["sources.shorter-list-applied", { accepted: 2, items: 2, lastComplete: 10, removed: 8 }]]);
+    expect(await state(grown)).toMatchObject({ goodItems: 2 });
+
+    // After an accepted list of one (the measure is 1), a read of ten whose page 3 fails holds four: a list of one is refused.
+    const accepted = await create("Accepted one, then grown", items(...range(10)));
+    list = items(1);
+    await sync(accepted);
+    expect(await sync(accepted, await accepting(accepted))).toMatchObject({ documentCount: 1 });
+    list = items(...range(10));
+    expect(await partial(accepted, 3)).toMatchObject({ documentCount: 4 });
+    expect(await state(accepted)).toMatchObject({ goodItems: 1 });
+    list = items(1);
+    expect(await sync(accepted)).toMatchObject({ documentCount: 4, lastError: heldNote(1, 4), shorterList: { items: 1, lastComplete: 4, held: true, toRemove: 3 } });
+    expect(await docs(accepted)).toEqual(["1", "2", "3", "4"]);
+
+    // A page that fails at every sync while the API grows: what is held grows, the measure does not; then a 200 that
+    // lists four items is refused.
+    const failing = await create("Failing page", items(...range(6)));
+    for (const n of [20, 30, 40]) {
+      list = items(...range(n));
+      await partial(failing, 8);
+    }
+    expect(await source(failing)).toMatchObject({ documentCount: 14 });
+    expect(await state(failing)).toMatchObject({ goodItems: 6 });
+    list = items(...range(4));
+    expect(await sync(failing)).toMatchObject({ documentCount: 14, shorterList: { items: 4, lastComplete: 14, held: true, toRemove: 10 } });
+    expect(await outcomeRows(failing)).toEqual([]);
+  });
+
+  it("measures a list against the documents held after a change of the settings, so a narrower list is accepted once", async () => {
+    // The settings change (here the item limit), then a read whose page 6 fails, then a list of one: refused.
+    const changed = await create("Settings, then a short list", items(...range(10)));
+    await admin("PATCH", `/sources/${changed}`, { maxPages: 300 });
+    list = items(...range(20));
+    await partial(changed, 6);
+    list = items(1);
+    expect(await sync(changed)).toMatchObject({ status: "succeeded", documentCount: 10, lastError: heldNote(1, 10), shorterList: { items: 1, lastComplete: 10, held: true, toRemove: 9 } });
+    // The narrowing was meant: accepted once, it removes the nine, and the list of one is the measure from then on.
+    expect(await sync(changed, await accepting(changed))).toMatchObject({ status: "succeeded", lastError: null, documentCount: 1, shorterList: null });
+    expect(await outcomeRows(changed)).toEqual([["sources.shorter-list-applied", { accepted: 1, items: 1, lastComplete: 10, removed: 9 }]]);
+    expect(await state(changed)).toMatchObject({ goodItems: 1 });
+    expect(await sync(changed)).toMatchObject({ status: "succeeded", lastError: null, documentCount: 1, shorterList: null });
+
+    // After an accepted empty list (the measure is 0), the settings change and a read whose page 3 fails holds four:
+    // a list of one is refused, an empty list too.
+    const emptiedThenChanged = await emptied("Emptied, settings, then a short list");
+    await admin("PATCH", `/sources/${emptiedThenChanged}`, { maxPages: 300 });
+    list = items(...range(10));
+    await partial(emptiedThenChanged, 3);
+    list = items(1);
+    expect(await sync(emptiedThenChanged)).toMatchObject({ documentCount: 4, shorterList: { items: 1, lastComplete: 4, held: true, toRemove: 3 } });
+    list = [];
+    expect(await sync(emptiedThenChanged)).toMatchObject({ status: "failed", documentCount: 4, shorterList: { items: 0, lastComplete: 4, held: true, toRemove: 4 } });
+    expect(await outcomeRows(emptiedThenChanged)).toEqual(acceptedEmpty);
+  });
+
+  it("keeps the id of the same list refused again when its sync stored items the source did not hold", async () => {
+    // After an accepted empty list and a read whose page 3 fails (four held), the API lists one item it never listed:
+    // that sync stores it, so the source holds five, and says so. Refused again, the list keeps its id and numbers.
+    const id = await emptied("Same list, new item");
+    list = items(...range(10));
+    await partial(id, 3);
+    list = items(99);
+    const first = await sync(id);
+    expect(first).toMatchObject({ documentCount: 5, lastError: heldNote(1, 5), shorterList: { items: 1, lastComplete: 5, held: true, toRemove: 4 } });
+    const second = await sync(id);
+    expect(second.shorterList).toEqual(first.shorterList);
+    expect((await sync(id)).shorterList).toEqual(first.shorterList);
+    // The id read first is still the list's: accepted by it, exactly the four shown go.
+    expect(await sync(id, { acceptShorterList: { id: first.shorterList.id } })).toMatchObject({ status: "succeeded", lastError: null, documentCount: 1, shorterList: null });
+    expect(await docs(id)).toEqual(["99"]);
+    expect((await outcomeRows(id)).at(-1)).toEqual(["sources.shorter-list-applied", { accepted: 1, items: 1, lastComplete: 5, removed: 4 }]);
+
+    // The same with a measure: ten items, then three of which one is new.
+    const measured = await create("Same list, measured", items(...range(10)));
+    list = items(1, 2, 11);
+    const before = (await sync(measured)).shorterList;
+    expect(before).toMatchObject({ items: 3, lastComplete: 11, held: true, toRemove: 8 });
+    expect((await sync(measured)).shorterList).toEqual(before);
   });
 
   it("never removes after a partial read: a page that fails, the item limit, an item that failed", async () => {
@@ -546,12 +659,13 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     await runJobs();
     const refusedAgain = await source(other);
     // Nothing removed; the list as it is now is offered instead.
-    expect(refusedAgain).toMatchObject({ status: "succeeded", documentCount: 13, shorterList: { items: 3, lastComplete: 10, toRemove: 10 } });
+    // It stored the three new items: the source holds thirteen documents, which the list is measured against.
+    expect(refusedAgain).toMatchObject({ status: "succeeded", documentCount: 13, shorterList: { items: 3, lastComplete: 13, held: true, toRemove: 10 } });
     expect(refusedAgain.lastError).toBe(
-      "the API returned 3 items, less than half of the 10 of the last complete sync, so nothing was removed (the accepted shorter list of 3 items was not applied: it would remove other documents than those accepted)",
+      "the API returned 3 items, less than half of the 13 documents the source holds, so nothing was removed (the accepted shorter list of 3 items was not applied: it would remove other documents than those accepted)",
     );
     expect(await state(other)).toMatchObject({ goodItems: 10 });
-    expect(await outcomeRows(other)).toEqual([["sources.shorter-list-not-applied", { accepted: 3, items: 3, lastComplete: 10, removed: 0, reason: "changed" }]]);
+    expect(await outcomeRows(other)).toEqual([["sources.shorter-list-not-applied", { accepted: 3, items: 3, lastComplete: 13, removed: 0, reason: "changed" }]]);
 
     // The same number of documents to remove, but not the ones shown: nothing either.
     const same = await create("Same count", items(...range(10)));
@@ -593,7 +707,7 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     expect(read).toMatchObject({ items: 3, lastComplete: 10, toRemove: 7 });
     list = items(11, 12, 13);
     const now = (await sync(client)).shorterList;
-    expect(now).toMatchObject({ items: 3, lastComplete: 10, toRemove: 10 });
+    expect(now).toMatchObject({ items: 3, lastComplete: 13, held: true, toRemove: 10 });
     expect(now.id).not.toBe(read.id);
     expect(await call(adminKey, "POST", `/sources/${client}/sync`, { acceptShorterList: { id: read.id } })).toMatchObject(changed);
     await runJobs();
@@ -602,7 +716,7 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     // The list as it is now, accepted by its id, removes exactly what it shows.
     expect(await sync(client, { acceptShorterList: { id: now.id } })).toMatchObject({ status: "succeeded", documentCount: 3, shorterList: null });
     expect(await docs(client)).toEqual(["11", "12", "13"]);
-    expect(await outcomeRows(client)).toEqual([["sources.shorter-list-applied", { accepted: 3, items: 3, lastComplete: 10, removed: 10 }]]);
+    expect(await outcomeRows(client)).toEqual([["sources.shorter-list-applied", { accepted: 3, items: 3, lastComplete: 13, removed: 10 }]]);
 
     // The console shows the counts and five titles: another list can look the same while other documents go
     // (Item 11 was listed in the list shown and would be removed now).
@@ -631,7 +745,7 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     const before = (await sync(counts)).shorterList;
     list = items(1, 2, 3, 11);
     const more = (await sync(counts)).shorterList;
-    expect(more).toMatchObject({ items: 4, lastComplete: 10, toRemove: before.toRemove, titles: before.titles });
+    expect(more).toMatchObject({ items: 4, lastComplete: 11, held: true, toRemove: before.toRemove, titles: before.titles });
     expect(more.id).not.toBe(before.id);
     expect(await call(adminKey, "POST", `/sources/${counts}/sync`, { acceptShorterList: { id: before.id } })).toMatchObject(changed);
   });
@@ -937,16 +1051,16 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     await runAgain(first);
     expect(await docs(stale)).toEqual([...range(11).map(String)]);
     const after = await source(stale);
-    expect(after).toMatchObject({ status: "succeeded", documentCount: 11, shorterList: { items: 4, lastComplete: 10, toRemove: 7 } });
-    expect(after.lastError).toBe("the API returned 4 items, less than half of the 10 of the last complete sync, so nothing was removed (if the API really lists fewer items now, accept the shorter list)");
+    expect(after).toMatchObject({ status: "succeeded", documentCount: 11, shorterList: { items: 4, lastComplete: 11, held: true, toRemove: 7 } });
+    expect(after.lastError).toBe(heldNote(4, 11));
     // Its notes are an ordinary sync's too, also when the list is empty.
     list = items(1, 11);
     await runAgain(first);
-    expect((await source(stale)).lastError).toBe("the API returned 2 items, less than half of the 10 of the last complete sync, so nothing was removed (if the API really lists fewer items now, accept the shorter list)");
+    expect((await source(stale)).lastError).toBe(heldNote(2, 11));
     list = [];
     await runAgain(first);
     expect(await source(stale)).toMatchObject({ status: "failed", lastError: "the API returned no items", documentCount: 11, shorterList: { items: 0, toRemove: 11 } });
-    expect(await outcomeRows(stale)).toEqual([["sources.shorter-list-not-applied", { accepted: 3, items: 3, lastComplete: 10, removed: 0, reason: "changed" }]]);
+    expect(await outcomeRows(stale)).toEqual([["sources.shorter-list-not-applied", { accepted: 3, items: 3, lastComplete: 11, removed: 0, reason: "changed" }]]);
     expect((await synced(stale)).some((e) => e.acceptedShorterList)).toBe(false);
 
     // Both runs find the API unchanged since its last complete read (304): one entry.
@@ -1002,7 +1116,7 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     const page = await admin("POST", "/sources", { name: "Other type", type: "url", url: `${base}/missing` }, 201);
     await runJobs();
     const [row] = await sql<{ url: string; config: Record<string, unknown> | null; max_pages: number }[]>`SELECT url, config, max_pages FROM knowledge_sources WHERE id = ${page.id}`;
-    const refused = { items: 1, lastComplete: 4, toRemove: 3, titles: ["Item 2"], scope: apiScopeKey(row! as never), digest: "d" };
+    const refused = { items: 1, lastComplete: 4, held: false, toRemove: 3, titles: ["Item 2"], scope: apiScopeKey(row! as never), digest: "d" };
     await sql`UPDATE knowledge_sources SET sync_state = ${sql.json({ refused } as never)} WHERE id = ${page.id}`;
     expect((await source(page.id)).shorterList).toBeNull();
     const acceptShorterList = { items: 1, toRemove: 3, digest: "d", scope: refused.scope, actor: { type: "api_key", id: keyId, name: "test" }, requestId: "req-1" };
@@ -1028,10 +1142,12 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     list = items(1, 2);
     expect((await sync(id)).shorterList).toMatchObject({ items: 2, toRemove: 4 });
     const st = (await state(id)) as { refused: Record<string, unknown> };
-    // Without the digest of what it removes (as an unreleased build stored them), or with a count missing or wrong.
+    // Without the digest of what it removes, or what its count of the last complete sync counts (as unreleased builds
+    // stored them), or with a count missing or wrong.
     const { digest: _d, ...noDigest } = st.refused;
+    const { held: _h, ...noHeld } = st.refused;
     const { toRemove: _t, ...noCount } = st.refused;
-    for (const refused of [noDigest, noCount, { ...st.refused, items: "2" }, { ...st.refused, lastComplete: -1 }, { ...st.refused, titles: null }]) {
+    for (const refused of [noDigest, noHeld, { ...st.refused, held: "false" }, noCount, { ...st.refused, items: "2" }, { ...st.refused, lastComplete: -1 }, { ...st.refused, titles: null }]) {
       await sql`UPDATE knowledge_sources SET sync_state = ${sql.json({ ...st, refused } as never)} WHERE id = ${id}`;
       expect((await source(id)).shorterList, JSON.stringify(refused)).toBeNull();
       const named = shorterListId(id, refused as never);
@@ -1060,7 +1176,7 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
 });
 
 describe("the id of a refused list", () => {
-  const refused = { items: 3, lastComplete: 10, toRemove: 7, titles: ["Item 4", "Item 5"], scope: "settings", digest: "documents" };
+  const refused = { items: 3, lastComplete: 10, held: false, toRemove: 7, titles: ["Item 4", "Item 5"], scope: "settings", digest: "documents" };
   const id = shorterListId("src_a", refused);
 
   it("is the same for the same list of the same source, whatever its titles", () => {
@@ -1069,13 +1185,14 @@ describe("the id of a refused list", () => {
     expect(shorterListId("src_a", { ...refused, titles: ["Item 6"] })).toBe(id);
   });
 
-  it("changes with the source, the settings, the documents removed and each count shown", () => {
+  it("changes with the source, the settings, the documents removed, each count shown and what it counts", () => {
     const others = {
       source: shorterListId("src_b", refused),
       settings: shorterListId("src_a", { ...refused, scope: "other settings" }),
       documents: shorterListId("src_a", { ...refused, digest: "other documents" }),
       items: shorterListId("src_a", { ...refused, items: 4 }),
       lastComplete: shorterListId("src_a", { ...refused, lastComplete: 11 }),
+      held: shorterListId("src_a", { ...refused, held: true }),
       toRemove: shorterListId("src_a", { ...refused, toRemove: 8 }),
     };
     for (const [what, other] of Object.entries(others)) expect(other, what).not.toBe(id);

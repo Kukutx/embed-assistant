@@ -883,10 +883,10 @@ export const SOURCE_MAX_PAGES = 5000;
 
 /**
  * `api` sources: the last sync refused the API's list, so it removed nothing. The list held less than half
- * of the items of the last complete sync, or none (a partial list answered with `200` looks the same).
- * When the API really lists fewer items now, accept it once with `POST /v1/admin/sources/{id}/sync` and
- * `{ "acceptShorterList": { "id": <id> } }`. Null once a sync refuses nothing, and after a change of
- * the source's address, settings or item limit.
+ * of the items of the last complete sync, or of the documents the source holds when they are more, or none
+ * (a partial list answered with `200` looks the same). When the API really lists fewer items now, accept it
+ * once with `POST /v1/admin/sources/{id}/sync` and `{ "acceptShorterList": { "id": <id> } }`. Null once a
+ * sync refuses nothing, and after a change of the source's address, settings or item limit.
  */
 export const ShorterList = z.object({
   /**
@@ -896,8 +896,13 @@ export const ShorterList = z.object({
   id: z.string(),
   /** Different items the API listed (one listed twice counts once). */
   items: z.number().int(),
-  /** Items of the last complete sync; for a source without one, the documents it held. */
+  /**
+   * What the list was measured against: the items of the last complete sync under these settings, or, when
+   * `held`, the documents the source holds (more than that sync listed, or there is none under these settings).
+   */
   lastComplete: z.number().int(),
+  /** `lastComplete` counts the documents the source holds, not the items of its last complete sync. */
+  held: z.boolean(),
   /** Documents the API no longer listed: accepting the list removes exactly these, or nothing. */
   toRemove: z.number().int(),
   /** Titles of a few of them (at most 5, numbers in them in order: "n. 4" before "n. 10"). */
