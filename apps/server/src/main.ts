@@ -2,7 +2,7 @@ import { serve } from "@hono/node-server";
 import { loadConfigOrExit } from "./config.js";
 import { debugLevel, exitOnDatabaseProblem, prepareDatabase, startupProblem, targetOf } from "./db/startup.js";
 import { createApp } from "./http/app.js";
-import { embedStale, ingestSource, scheduleDueSyncs } from "./knowledge/ingest.js";
+import { embedStale, failSourceSync, ingestSource, scheduleDueSyncs } from "./knowledge/ingest.js";
 import { vectorSupport } from "./knowledge/retrieve.js";
 import { JobWorker } from "./knowledge/jobs.js";
 import { metrics } from "./lib/metrics.js";
@@ -13,8 +13,8 @@ import { purgeSessions } from "./auth/console.js";
 import { createServices, serverVersion } from "./services.js";
 import { initTelemetry } from "./lib/telemetry.js";
 import { deliverWebhook } from "./webhooks/webhooks.js";
-import { runEvalJob } from "./evals/evals.js";
-import { analyzeTopicsJob, scheduleDigests } from "./insights/topics.js";
+import { failEvalRun, runEvalJob } from "./evals/evals.js";
+import { analyzeTopicsJob, failTopicReport, scheduleDigests } from "./insights/topics.js";
 import { logUnreadableSecrets } from "./ops/rotateSecrets.js";
 import { checkSuggestionsJob } from "./suggestions/check.js";
 import { scheduleSuggestionChecks } from "./suggestions/queue.js";
@@ -51,7 +51,14 @@ const worker = cfg.RUN_WORKER
       run_eval: (job) => runEvalJob({ sql, models: s.models, log, limits: { concurrency: cfg.EVAL_CONCURRENCY, caseTimeoutMs: cfg.EVAL_CASE_TIMEOUT_MS } }, job),
       analyze_topics: (job) => analyzeTopicsJob({ sql, models: s.models, log, publicBaseUrl: cfg.PUBLIC_BASE_URL }, job),
       check_suggestions: (job) => checkSuggestionsJob({ sql, models: s.models, log }, job),
-    }, undefined, undefined, { maxRunMs: cfg.JOB_MAX_RUN_MS })
+    }, undefined, undefined, {
+      maxRunMs: cfg.JOB_MAX_RUN_MS,
+      gaveUp: {
+        ingest_source: (job, error) => failSourceSync(sql, job.tenant_id, String(job.payload.sourceId), error),
+        run_eval: (job, error) => failEvalRun(sql, String(job.payload.runId), error),
+        analyze_topics: (job, error) => failTopicReport(sql, String(job.payload.reportId), error),
+      },
+    })
   : null;
 worker?.start();
 // Secrets saved under another SECRET_KEY (a backup restored here, say): one warning each, at start.

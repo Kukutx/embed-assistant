@@ -7,7 +7,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { createSql, type Sql } from "../src/db/pool.js";
 import { migrate } from "../src/db/migrate.js";
 import { createTenant } from "../src/db/store.js";
-import { enqueueJob, JobWorker } from "../src/knowledge/jobs.js";
+import { enqueueJob, JobWorker, STOPPED_ERROR, type JobRow } from "../src/knowledge/jobs.js";
 import { createLogger } from "../src/lib/log.js";
 
 const DB = process.env.TEST_DATABASE_URL;
@@ -78,6 +78,30 @@ describe.skipIf(!DB)("job worker (postgres)", () => {
     }
     await sql`UPDATE jobs SET run_after = now() WHERE id = ${id}`;
     expect(await w.tick(["ingest_source"])).toBe(false);
+  });
+
+  it("fails a job found stale at its last attempt, and has its work ended; one with attempts left is set back as before", async () => {
+    const ended: [string, string][] = [];
+    const w = new JobWorker(sql, log, { check_suggestions: handler, deliver_webhook: async () => {} }, 1000, undefined, {
+      gaveUp: { check_suggestions: async (job: JobRow, error: string) => void ended.push([job.id, error]) },
+    });
+    // Two checks (2 attempts at most) whose worker stopped: one at its last attempt, one at its first.
+    const last = await enqueueJob(sql, tenantId, "check_suggestions", { assistantId: "ast_last" });
+    const first = await enqueueJob(sql, tenantId, "check_suggestions", { assistantId: "ast_first" });
+    await sql`UPDATE jobs SET status = 'running', attempts = CASE WHEN id = ${last} THEN 2 ELSE 1 END, locked_at = now() - interval '16 minutes' WHERE id IN ${sql([last, first])}`;
+    expect(await w.tick(["deliver_webhook"])).toBe(false);
+    expect(await state(last)).toEqual({ status: "failed", attempts: 2 });
+    expect((await sql<{ last_error: string }[]>`SELECT last_error FROM jobs WHERE id = ${last}`)[0]!.last_error).toBe(STOPPED_ERROR);
+    expect(ended).toEqual([[last, STOPPED_ERROR]]);
+    expect(await state(first)).toEqual({ status: "queued", attempts: 1 });
+    // Not run again: only the one with an attempt left.
+    const again = w.tick(["check_suggestions"]);
+    await started(1);
+    expect(await state(first)).toEqual({ status: "running", attempts: 2 });
+    running[0]!.end();
+    await again;
+    expect(await w.tick(["check_suggestions"])).toBe(false);
+    expect(await state(last)).toEqual({ status: "failed", attempts: 2 });
   });
 
   it("renews the lock of a job while it runs, so it is never taken for stale", async () => {

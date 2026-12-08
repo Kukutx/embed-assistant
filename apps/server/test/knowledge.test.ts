@@ -15,7 +15,8 @@ import { createApp } from "../src/http/app.js";
 import type { Services } from "../src/http/env.js";
 import { crawlScope, inScope, normalizeUrl, parseRobots, robotsAllows } from "../src/knowledge/crawl.js";
 import { detectKind, DocumentReadError, extractDocument, parseLlmsTxt } from "../src/knowledge/extract.js";
-import { embedSourceDescriptions, embedStale, embedStaleChunks, ingestSource, scheduleDueSyncs, upsertDocument } from "../src/knowledge/ingest.js";
+import { embedSourceDescriptions, embedStale, embedStaleChunks, failSourceSync, ingestSource, scheduleDueSyncs, upsertDocument } from "../src/knowledge/ingest.js";
+import { JobWorker, STOPPED_ERROR } from "../src/knowledge/jobs.js";
 import { retrieve, SECTION_COPIES } from "../src/knowledge/retrieve.js";
 import { ExtractiveChat } from "../src/models/extractive.js";
 import { buildUserTurn, toCitation } from "../src/runs/prompt.js";
@@ -269,6 +270,25 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
     expect(refused.status).toBe(400);
     const empty = await app.request(`/v1/admin/sources/${src.id}/files`, { method: "POST", headers: { authorization: `Bearer ${adminKey}` }, body: new FormData() });
     expect(empty.status).toBe(400);
+  });
+
+  it("ends a sync as failed when its job is found stale after its last attempt, so the source can be synced again; one that ended stays as it is", async () => {
+    const src = await admin("POST", "/sources", { name: "Stopped", type: "url", url: `${base}/setup.md` }, 201);
+    // Its worker stopped during its last attempt (3 at most), with the sync running.
+    await sql`UPDATE knowledge_sources SET status = 'running' WHERE id = ${src.id}`;
+    await sql`UPDATE jobs SET status = 'running', attempts = 3, locked_at = now() - interval '16 minutes' WHERE type = 'ingest_source' AND payload->>'sourceId' = ${src.id}`;
+    // Left running, it would never be synced again.
+    expect((await admin("POST", `/sources/${src.id}/sync`, undefined, 202)).status).toBe("running");
+    const worker = new JobWorker(sql, s.log, { deliver_webhook: async () => {} }, 1000, undefined, {
+      gaveUp: { ingest_source: (job, error) => failSourceSync(sql, job.tenant_id, String(job.payload.sourceId), error) },
+    });
+    expect(await worker.tick(["deliver_webhook"])).toBe(false);
+    expect(await admin("GET", `/sources/${src.id}`, undefined, 200)).toMatchObject({ status: "failed", lastError: STOPPED_ERROR });
+    expect((await admin("POST", `/sources/${src.id}/sync`, undefined, 202)).status).toBe("queued");
+    // One that has ended (its sync ended after all) keeps its status.
+    await sql`UPDATE knowledge_sources SET status = 'succeeded', last_error = NULL WHERE id = ${src.id}`;
+    await failSourceSync(sql, tenantId, src.id, STOPPED_ERROR);
+    expect(await admin("GET", `/sources/${src.id}`, undefined, 200)).toMatchObject({ status: "succeeded", lastError: null });
   });
 
   it("finds and deletes pushed documents by externalId, only in manual sources", async () => {

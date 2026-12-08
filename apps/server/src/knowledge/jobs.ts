@@ -16,6 +16,8 @@ export interface JobRow {
 /** Webhooks retry for about 4 hours (30s, 1m, 2m ... 64m); ingestion three times. */
 const MAX_ATTEMPTS: Record<JobType, number> = { ingest_source: 3, deliver_webhook: 9, run_eval: 2, analyze_topics: 2, check_suggestions: 2 };
 const STALE_AFTER = "15 minutes";
+/** What a job found stale at its last attempt fails with: no attempt ended it. */
+export const STOPPED_ERROR = "stopped without finishing: its worker stopped, or it ran longer than JOB_MAX_RUN_MS";
 /** How often a running job's lock is renewed, well within STALE_AFTER. */
 const HEARTBEAT_MS = 60_000;
 /** How long a job is waited for at most (JOB_MAX_RUN_MS): one still running then is left to the stale reset. */
@@ -49,8 +51,15 @@ export class JobWorker {
     private readonly handlers: Partial<Record<JobType, (job: JobRow) => Promise<void>>>,
     private readonly idleMs = 1000,
     private readonly lanes: JobType[][] = DEFAULT_LANES,
-    /** How often a running job's lock is renewed, and how long a job is waited for at most. */
-    private readonly options: { heartbeatMs?: number; maxRunMs?: number } = {},
+    /**
+     * How often a running job's lock is renewed, and how long a job is waited for at most. gaveUp ends, by job type,
+     * the work of a job failed as stale (a sync, an evaluation run, a report), which no handler ends.
+     */
+    private readonly options: {
+      heartbeatMs?: number;
+      maxRunMs?: number;
+      gaveUp?: Partial<Record<JobType, (job: JobRow, error: string) => Promise<void>>>;
+    } = {},
   ) {}
 
   start(): void {
@@ -68,9 +77,14 @@ export class JobWorker {
   async tick(only?: JobType[]): Promise<boolean> {
     const types = (only ?? (Object.keys(this.handlers) as JobType[])).filter((t) => this.handlers[t]);
     if (!types.length) return false;
-    await this.sql`
-      UPDATE jobs SET status = 'queued', locked_at = NULL, locked_by = NULL
-      WHERE status = 'running' AND locked_at < now() - ${STALE_AFTER}::interval`;
+    // Stale: its worker stopped, or left it behind (JOB_MAX_RUN_MS). Set back, or failed after its last attempt.
+    const last = () => this.sql`attempts >= coalesce((${this.sql.json(MAX_ATTEMPTS)}::jsonb ->> type)::int, 3)`;
+    const reset = await this.sql<(JobRow & { status: string })[]>`
+      UPDATE jobs SET status = CASE WHEN ${last()} THEN 'failed' ELSE 'queued' END,
+        last_error = CASE WHEN ${last()} THEN ${STOPPED_ERROR} ELSE last_error END, locked_at = NULL, locked_by = NULL, updated_at = now()
+      WHERE status = 'running' AND locked_at < now() - ${STALE_AFTER}::interval
+      RETURNING id, tenant_id, type, payload, attempts, status`;
+    for (const job of reset) if (job.status === "failed") await this.gaveUp(job);
     const rows = await this.sql<JobRow[]>`
       UPDATE jobs SET status = 'running', locked_at = now(), locked_by = ${this.workerId},
                       attempts = attempts + 1, updated_at = now()
@@ -98,6 +112,13 @@ export class JobWorker {
         WHERE ${this.held(job)}`;
     }
     return true;
+  }
+
+  /** A job failed as stale: said, and its work ended by its type's gaveUp. */
+  private async gaveUp(job: JobRow): Promise<void> {
+    this.log.warn({ job: job.id, type: job.type, attempt: job.attempts, err: STOPPED_ERROR }, "job failed");
+    const end = this.options.gaveUp?.[job.type];
+    if (end) await end(job, STOPPED_ERROR).catch((err: unknown) => this.log.warn({ err, job: job.id }, "the work of a failed job could not be set failed"));
   }
 
   /**
@@ -128,7 +149,7 @@ export class JobWorker {
     try {
       const ended = await Promise.race([running.then(() => true), overdue]);
       if (!ended) {
-        this.log.warn({ job: job.id, type: job.type, attempt: job.attempts, maxRunMs }, "job still running after JOB_MAX_RUN_MS: left behind, it runs again once stale (15 minutes)");
+        this.log.warn({ job: job.id, type: job.type, attempt: job.attempts, maxRunMs }, "job still running after JOB_MAX_RUN_MS: left behind, it runs again once stale (15 minutes), or fails if that was its last attempt");
         running.then(
           () => this.log.info({ job: job.id, attempt: job.attempts }, "a job left behind at JOB_MAX_RUN_MS ended: not recorded"),
           (err: unknown) => this.log.info({ job: job.id, attempt: job.attempts, err: (err as Error)?.message }, "a job left behind at JOB_MAX_RUN_MS failed: not recorded"),

@@ -359,6 +359,17 @@ interface LeaseGuard {
 }
 
 /**
+ * Ends a sync as failed, unless it has ended: its job failed after its last attempt (the job worker's gaveUp). A
+ * source left queued or running would never be synced again, on schedule or by hand.
+ */
+export async function failSourceSync(sql: Sql, tenantId: string, sourceId: string, error: string): Promise<void> {
+  await sql.begin(async (tx) => {
+    const [src] = await tx<{ status: string }[]>`SELECT status FROM knowledge_sources WHERE tenant_id = ${tenantId} AND id = ${sourceId} FOR NO KEY UPDATE`;
+    if (src?.status === "queued" || src?.status === "running") await setSourceStatus(tx, tenantId, sourceId, "failed", error);
+  });
+}
+
+/**
  * Crawl a url, sitemap (or llms.txt) or website source. Documents not seen in a successful crawl are removed.
  *
  * One sync per source at a time, across workers and processes. A sync claims its source with a lease

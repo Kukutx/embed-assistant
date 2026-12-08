@@ -5,10 +5,10 @@ import { loadConfig } from "../src/config.js";
 import { createSql, type Sql } from "../src/db/pool.js";
 import { migrate } from "../src/db/migrate.js";
 import { createTenant, insertAdminKey } from "../src/db/store.js";
-import { runEvalJob } from "../src/evals/evals.js";
+import { failEvalRun, runEvalJob } from "../src/evals/evals.js";
 import { createApp } from "../src/http/app.js";
 import type { Services } from "../src/http/env.js";
-import { JobWorker, type JobRow } from "../src/knowledge/jobs.js";
+import { JobWorker, STOPPED_ERROR, type JobRow } from "../src/knowledge/jobs.js";
 import { createLogger } from "../src/lib/log.js";
 import { ModelRegistry } from "../src/models/registry.js";
 import type { ChatChunk, ChatModel, ChatRequest } from "../src/models/types.js";
@@ -101,6 +101,27 @@ describe.skipIf(!DB)("evaluation limits (postgres)", () => {
     const slow = done.results.find((r: { question: string }) => r.question.startsWith("slow"));
     expect(slow).toMatchObject({ passed: false, score: 0 });
     expect(slow.error).toMatch(/^timed out after 1 s \(EVAL_CASE_TIMEOUT_MS\)/);
+  });
+
+  it("ends a run as failed when its job is found stale after its last attempt, so the suite can run again; a run that ended stays as it is", async () => {
+    const assistant = await admin("POST", "/assistants", { name: "Ferma", followUps: false, queryRewrite: false, guardrails: { moderation: false, promptInjection: false } }, 201);
+    const suite = await admin("POST", "/evals", { name: "Ferma", assistantId: assistant.id }, 201);
+    await admin("POST", `/evals/${suite.id}/cases`, { cases: [{ question: "Orari del Comune?" }] }, 201);
+    const run = await admin("POST", `/evals/${suite.id}/runs`, {}, 202);
+    // Its worker stopped during its last attempt (2 at most), with the run started.
+    await sql`UPDATE eval_runs SET status = 'running' WHERE id = ${run.id}`;
+    await sql`UPDATE jobs SET status = 'running', attempts = 2, locked_at = now() - interval '16 minutes' WHERE type = 'run_eval' AND payload->>'runId' = ${run.id}`;
+    await admin("POST", `/evals/${suite.id}/runs`, {}, 409);
+    const worker = new JobWorker(sql, s.log, { run_eval: async () => {} }, 1000, undefined, {
+      gaveUp: { run_eval: (job, error) => failEvalRun(sql, String(job.payload.runId), error) },
+    });
+    expect(await worker.tick(["run_eval"])).toBe(false);
+    expect(await admin("GET", `/eval-runs/${run.id}`, undefined, 200)).toMatchObject({ status: "failed", error: STOPPED_ERROR });
+    const next = await admin("POST", `/evals/${suite.id}/runs`, {}, 202);
+    // One that has ended (its handler ended after all) keeps its status.
+    await sql`UPDATE eval_runs SET status = 'completed' WHERE id = ${next.id}`;
+    await failEvalRun(sql, next.id, STOPPED_ERROR);
+    expect(await admin("GET", `/eval-runs/${next.id}`, undefined, 200)).toMatchObject({ status: "completed", error: null });
   });
 
   it("leaves the job's lock to the worker and still stops when cancelled: an attempt taken over never renews the newer attempt's lock", async () => {

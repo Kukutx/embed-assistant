@@ -498,6 +498,11 @@ export function timeoutError(ms: number, partial: string): string {
     : `timed out after ${s} s (EVAL_CASE_TIMEOUT_MS) before the model answered; a slow model may need a higher limit or a lower EVAL_CONCURRENCY`;
 }
 
+/** Ends a run as failed, unless it has ended: its own error, or its job failed after its last attempt (gaveUp). */
+export async function failEvalRun(sql: Sql, runId: string, error: string): Promise<void> {
+  await sql`UPDATE eval_runs SET status = 'failed', error = ${error.slice(0, 1000)}, finished_at = now() WHERE id = ${runId} AND status IN ('queued', 'running')`;
+}
+
 export async function runEvalJob(deps: EvalDeps, job: JobRow): Promise<void> {
   const { sql, log } = deps;
   const runId = String(job.payload.runId);
@@ -595,6 +600,6 @@ export async function runEvalJob(deps: EvalDeps, job: JobRow): Promise<void> {
       WHERE id = ${runId} AND status = 'running'`;
   } catch (err) {
     log.warn({ run: runId, err: (err as Error).message }, "evaluation failed");
-    await sql`UPDATE eval_runs SET status = 'failed', error = ${(err as Error).message.slice(0, 1000)}, finished_at = now() WHERE id = ${runId} AND status IN ('queued', 'running')`;
+    await failEvalRun(sql, runId, (err as Error).message);
   }
 }
