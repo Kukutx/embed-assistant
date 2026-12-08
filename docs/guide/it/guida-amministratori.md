@@ -271,6 +271,9 @@ Anche un aggiornamento che non è riuscito a leggere tutta la fonte non elimina 
 - **L'ultimo aggiornamento si è fermato al numero massimo di pagine (200) e ne ha trovate altre**: il sito ha più pagine del **Numero massimo di pagine**. Ogni aggiornamento legge le stesse pagine (prima le più vicine alla pagina di partenza); le altre mancano nelle risposte, e le pagine tolte dal sito restano finché un aggiornamento non legge tutto il sito. Aumenta il **Numero massimo di pagine** (**Modifica**, fino a 5000) o usa la pagina di partenza di una sezione più piccola.
 - **L'ultimo aggiornamento si è fermato al numero massimo di pagine (200) e l'elenco ne contiene altre**: lo stesso per una sitemap o un llms.txt che elenca più pagine del **Numero massimo di pagine**. Aumenta il **Numero massimo di pagine**.
 - **L'indice della sitemap elenca più file sitemap di quanti ne legga un aggiornamento (50)**: aggiungi come fonti separate i file sitemap che ti servono (ogni file elencato nell'indice ha un suo indirizzo).
+- **Non è stato possibile leggere una sitemap indicata dal sito** (una fonte sito web; il suo indirizzo è sotto la riga): le pagine elencate solo in quella sitemap non vengono eliminate. Aggiorna di nuovo più tardi; se continua a non riuscire, chiedi a chi gestisce il sito di correggere la sitemap.
+
+Una fonte API che elenca più elementi del **Numero massimo di elementi** lo dice allo stesso modo: **L'ultimo aggiornamento si è fermato al numero massimo di elementi (200) e l'API ne elenca altri**. Aumenta il **Numero massimo di elementi**.
 
 ### Risposte verificate
 

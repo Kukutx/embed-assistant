@@ -1740,5 +1740,9 @@
 "The sitemap now lists {0} pages; its last complete sync listed {1}. The next sync removes the documents it no longer lists.": "La sitemap ora elenca {0} pagine; l'ultimo aggiornamento completo ne elencava {1}. Il prossimo aggiornamento elimina i documenti che non elenca più.",
 "The sitemap now lists no pages; its last complete sync listed {0}. The next sync removes every document of this source.": "La sitemap ora non elenca alcuna pagina; l'ultimo aggiornamento completo ne elencava {0}. Il prossimo aggiornamento elimina tutti i documenti di questa fonte.",
 "The knowledge source \"{0}\" was read only in part": "La fonte «{0}» è stata letta solo in parte",
-"Open Knowledge and check the source.": "Apri Base di conoscenza e controlla la fonte."
+"Open Knowledge and check the source.": "Apri Base di conoscenza e controlla la fonte.",
+"A sitemap the site lists could not be read: nothing was removed.": "Non è stato possibile leggere una sitemap indicata dal sito: non è stato eliminato nulla.",
+"Sync again later; if it keeps failing, ask whoever runs the site to fix the sitemap.": "Aggiorna di nuovo più tardi; se continua a non riuscire, chiedi a chi gestisce il sito di correggere la sitemap.",
+"The last sync stopped at the item limit ({0}) with more items listed: nothing was removed.": "L'ultimo aggiornamento si è fermato al numero massimo di elementi ({0}) e l'API ne elenca altri: non è stato eliminato nulla.",
+"Raise Max items.": "Aumenta il numero massimo di elementi."
 }

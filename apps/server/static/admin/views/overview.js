@@ -400,7 +400,7 @@ function alertText(a, days) {
         link: ["#/knowledge", tx("Knowledge")],
       };
     case "source_sync_partial": {
-      const r = partialRead(p.reason, p.type, p.limit);
+      const r = partialRead(p.reason, p.type, p);
       return {
         title: tx("The knowledge source \"{0}\" was read only in part", p.source),
         meaning: r?.said ?? "",

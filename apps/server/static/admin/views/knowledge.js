@@ -85,23 +85,29 @@ export async function knowledge(main) {
 
 /**
  * Why the last sync of a crawled source read it only in part, and what to do (the source's `syncNotes`, and
- * Overview's health): `said` and `todo`, for a code, the source's type and the limit it reached.
+ * Overview's health): `said` and `todo`, for a code, the source's type and the note's figures (`limit`, `url`).
  */
-export function partialRead(code, type, limit) {
-  const n = fmtNumber(limit);
+export function partialRead(code, type, params = {}) {
+  const n = fmtNumber(params.limit);
+  if (code === "sitemap_unread") {
+    return { said: tx("A sitemap the site lists could not be read: nothing was removed."), todo: tx("Sync again later; if it keeps failing, ask whoever runs the site to fix the sitemap."), url: params.url };
+  }
   if (code === "sitemap_files") {
     return { said: tx("The sitemap index lists more sitemap files than one sync reads ({0}): nothing was removed.", n), todo: tx("Add the sitemap files you need as sources of their own.") };
   }
   if (code !== "page_limit") return null;
+  if (type === "api") return { said: tx("The last sync stopped at the item limit ({0}) with more items listed: nothing was removed.", n), todo: tx("Raise Max items.") };
   return type === "website"
     ? { said: tx("The last sync stopped at the page limit ({0}) with more pages found: nothing was removed.", n), todo: tx("Raise Max pages or narrow the start address.") }
     : { said: tx("The last sync stopped at the page limit ({0}) with more pages listed: nothing was removed.", n), todo: tx("Raise Max pages.") };
 }
 
-/** Under the status of a source its last sync read only in part: why, in plain words, and what to do. */
+/** Under the status of a source its last sync read only in part: why, in plain words, and what to do (and which sitemap). */
 function syncNotes(s) {
-  const lines = (s.syncNotes ?? []).map((n) => partialRead(n.code, s.type, n.params?.limit)).filter(Boolean);
-  return lines.length ? h("div", { class: "status-line" }, lines.map((l) => h("div", { class: "small", text: sentences(l.said, l.todo) }))) : null;
+  const lines = (s.syncNotes ?? []).map((n) => partialRead(n.code, s.type, n.params)).filter(Boolean);
+  return lines.length
+    ? h("div", { class: "status-line" }, lines.map((l) => h("div", { class: "small" }, sentences(l.said, l.todo), l.url ? h("div", { class: "muted" }, address(l.url)) : null)))
+    : null;
 }
 
 /** The words of a refused list, by what the server says lists it (`listedBy`): an API's items, a sitemap's or llms.txt's pages. */

@@ -271,6 +271,9 @@ A sync that could not read all of a source deletes nothing either. The line unde
 - **The last sync stopped at the page limit (200) with more pages found**: the site has more pages than **Max pages**. Each sync reads the same pages (the closest to the start page first); the others are missing from answers, and pages taken off the site stay until a sync reads the whole site. Raise **Max pages** (**Edit**, up to 5000), or use the start page of a smaller section.
 - **The last sync stopped at the page limit (200) with more pages listed**: the same for a sitemap or llms.txt that lists more pages than **Max pages**. Raise **Max pages**.
 - **The sitemap index lists more sitemap files than one sync reads (50)**: add the sitemap files you need as sources of their own (each sitemap file listed in the index has its own address).
+- **A sitemap the site lists could not be read** (a website source; its address is shown below the line): the pages that only this sitemap lists are not removed. Sync again later; if it keeps failing, ask whoever runs the site to fix the sitemap.
+
+An API source that lists more items than **Max items** says so the same way: **The last sync stopped at the item limit (200) with more items listed**. Raise **Max items**.
 
 ### Verified answers
 

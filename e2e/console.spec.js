@@ -1121,7 +1121,8 @@ test("counts a refused API list in the singular and the plural, in the console's
 test("words a sitemap's shorter list and a read stopped at the page limit in the console's language", async ({ page, request, browser }) => {
   // Four real syncs against a site on this machine, then the same pages in three languages.
   test.slow();
-  // A municipality's site: a sitemap of six news pages (then two), and offices linked from its home page.
+  // A municipality's site: a sitemap of six news pages (then two), offices linked from its home page, and a robots.txt
+  // that lists a sitemap answering an error.
   let listed = [1, 2, 3, 4, 5, 6];
   const site = createServer((req, res) => {
     const base = `http://127.0.0.1:${site.address().port}`;
@@ -1129,6 +1130,8 @@ test("words a sitemap's shorter list and a read stopped at the page limit in the
     if (req.url === "/sitemap.xml") {
       return res.writeHead(200, { "content-type": "application/xml" }).end(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${listed.map((n) => `<url><loc>${base}/news/${n}</loc></url>`).join("")}</urlset>`);
     }
+    if (req.url === "/robots.txt") return res.writeHead(200, { "content-type": "text/plain" }).end(`User-agent: *\nSitemap: ${base}/site-map.xml\n`);
+    if (req.url === "/site-map.xml") return res.writeHead(503).end("unavailable");
     const news = /^\/news\/(\d+)$/.exec(req.url);
     if (news) return html(`Notizia ${news[1]}`, `<p>Testo della notizia numero ${news[1]}, pubblicata sul sito del Comune.</p>`);
     if (req.url === "/site/") return html("Comune", `<p>La pagina iniziale del sito, con i suoi uffici.</p>${[1, 2, 3, 4].map((n) => `<a href="/site/ufficio-${n}">Ufficio ${n}</a>`).join(" ")}`);
@@ -1162,22 +1165,29 @@ test("words a sitemap's shorter list and a read stopped at the page limit in the
     expect(await synced(newsId)).toMatchObject({ documentCount: 6, shorterList: { items: 2, lastComplete: 6, toRemove: 4 } });
     const town = `Sito ${stamp}`;
     const townId = await create({ name: town, type: "website", url: `${base}/site/`, maxPages: 3 });
-    expect(await synced(townId)).toMatchObject({ status: "succeeded", documentCount: 3, syncNotes: [{ code: "page_limit", params: { limit: 3 } }] });
+    expect(await synced(townId)).toMatchObject({
+      status: "succeeded",
+      documentCount: 3,
+      syncNotes: [{ code: "sitemap_unread", params: { url: `${base}/site-map.xml` } }, { code: "page_limit", params: { limit: 3 } }],
+    });
 
     const expectations = {
       en: {
         list: "The sitemap lists 2 of 6 pages: nothing was removed.",
         note: "The last sync stopped at the page limit (3) with more pages found: nothing was removed. Raise Max pages or narrow the start address.",
+        unread: "A sitemap the site lists could not be read: nothing was removed. Sync again later; if it keeps failing, ask whoever runs the site to fix the sitemap.",
         health: [`The knowledge source "${town}" was read only in part`, "What to do: Raise Max pages or narrow the start address."],
       },
       it: {
         list: "La sitemap elenca 2 pagine su 6: non è stato eliminato nulla.",
         note: "L'ultimo aggiornamento si è fermato al numero massimo di pagine (3) e ne ha trovate altre: non è stato eliminato nulla. Aumenta il numero massimo di pagine o scegli un indirizzo di partenza più specifico.",
+        unread: "Non è stato possibile leggere una sitemap indicata dal sito: non è stato eliminato nulla. Aggiorna di nuovo più tardi; se continua a non riuscire, chiedi a chi gestisce il sito di correggere la sitemap.",
         health: [`La fonte «${town}» è stata letta solo in parte`, "Aumenta il numero massimo di pagine o scegli un indirizzo di partenza più specifico."],
       },
       zh: {
         list: "站点地图只列出了 6 个页面中的 2 个：未删除任何内容。",
         note: "上次同步在达到页数上限（3）时停止，还发现了更多页面：未删除任何内容。请提高“最多页数”，或使用范围更小的起始地址。",
+        unread: "无法读取网站列出的一个站点地图：未删除任何内容。请稍后重新同步；如果仍然失败，请联系网站管理员修复站点地图。",
         health: [`知识来源“${town}”只读取了一部分`, "请提高“最多页数”，或使用范围更小的起始地址。"],
       },
     };
@@ -1188,11 +1198,16 @@ test("words a sitemap's shorter list and a read stopped at the page limit in the
       await expect(p.getByRole("row").filter({ hasText: news })).toContainText(t.list);
       const row = p.getByRole("row").filter({ hasText: town });
       await expect(row).toContainText(t.note);
+      // The sitemap that could not be read, with its address.
+      await expect(row).toContainText(`${t.unread}${base}/site-map.xml`);
       // The server's own words stay folded under the technical details.
       await expect(row.getByText("could not read the pages after the first 3")).toBeHidden();
       await openPage(p, "overview");
-      const alert = p.getByRole("listitem").filter({ hasText: t.health[0] });
-      await expect(alert).toContainText(t.health[1]);
+      // One alert per reason: the page limit's, and the sitemap's.
+      const alerts = p.getByRole("listitem").filter({ hasText: t.health[0] });
+      await expect(alerts).toHaveCount(2);
+      await expect(alerts.filter({ hasText: t.health[1] })).toHaveCount(1);
+      await expect(alerts.filter({ hasText: t.unread.split(/(?<=[:：]) ?/)[0] })).toHaveCount(1);
       if (p !== page) await p.close();
     }
 

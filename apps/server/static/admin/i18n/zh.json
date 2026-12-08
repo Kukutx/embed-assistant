@@ -1740,5 +1740,9 @@
 "The sitemap now lists {0} pages; its last complete sync listed {1}. The next sync removes the documents it no longer lists.": "站点地图现在列出 {0} 个页面，上次完整同步时为 {1} 个。下次同步将删除它不再列出的文档。",
 "The sitemap now lists no pages; its last complete sync listed {0}. The next sync removes every document of this source.": "站点地图现在没有列出任何页面，上次完整同步时为 {0} 个。下次同步将删除此来源的所有文档。",
 "The knowledge source \"{0}\" was read only in part": "知识来源“{0}”只读取了一部分",
-"Open Knowledge and check the source.": "打开“知识库”并检查该来源。"
+"Open Knowledge and check the source.": "打开“知识库”并检查该来源。",
+"A sitemap the site lists could not be read: nothing was removed.": "无法读取网站列出的一个站点地图：未删除任何内容。",
+"Sync again later; if it keeps failing, ask whoever runs the site to fix the sitemap.": "请稍后重新同步；如果仍然失败，请联系网站管理员修复站点地图。",
+"The last sync stopped at the item limit ({0}) with more items listed: nothing was removed.": "上次同步在达到条目上限（{0}）时停止，API 还列出了更多条目：未删除任何内容。",
+"Raise Max items.": "请提高“最多条目数”。"
 }
