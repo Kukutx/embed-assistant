@@ -44,10 +44,11 @@ import {
   WidgetPatch,
   WidgetSecret,
 } from "@embed-assistant/protocol";
+import { assertWidgetAssistant, refuseFeedsAsKnowledge, validateAssistantRefs } from "../../assistants/refs.js";
 import { getVersion, listVersions, rowAtVersion } from "../../assistants/versions.js";
 import { answerOnce } from "../../runs/answer.js";
 import { metrics } from "../../lib/metrics.js";
-import { listTemplates, templateById } from "../../templates/assistants.js";
+import { listTemplates } from "../../templates/assistants.js";
 import { defaultLanguage, selfTranslatingTexts } from "../../i18n/messages.js";
 import { LANGUAGE_FILES, LANGUAGES } from "../../i18n/languages/index.js";
 import { getAttachmentData, attachmentResponse } from "../../attachments/attachments.js";
@@ -143,67 +144,6 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
   const { sql } = s;
   const A = "Admin";
 
-  async function validateAssistantRefs(
-    tenantId: string,
-    input: {
-      modelAlias?: string;
-      sourceIds?: string[];
-      actionIds?: string[];
-      mcpServerIds?: string[];
-      playbookIds?: string[];
-      templateId?: string | null;
-      suggestionSources?: { feedSourceId: string | null };
-    },
-  ) {
-    if (input.templateId && !templateById(input.templateId)) throw badRequest(`unknown template "${input.templateId}"`, { templateId: input.templateId });
-    const feedId = input.suggestionSources?.feedSourceId;
-    if (feedId) {
-      const [feed] = await sql<{ type: string }[]>`SELECT type FROM knowledge_sources WHERE tenant_id = ${tenantId} AND id = ${feedId}`;
-      // On the field, so the console marks it (a feed deleted while the form was open): pick another or None.
-      if (!feed) throw badRequest("unknown suggestions source", [{ path: "suggestionSources.feedSourceId", message: "no such suggestions source", code: "custom", reason: "unknown_feed", missing: [feedId] }]);
-      if (feed.type !== "suggestions") throw badRequest("suggestionSources.feedSourceId must be a source of type suggestions", { reason: "not_a_feed" });
-    }
-    if (input.playbookIds?.length) {
-      const rows = await sql<{ id: string }[]>`
-        SELECT id FROM playbooks WHERE tenant_id = ${tenantId} AND id = ANY(${input.playbookIds})`;
-      const found = new Set(rows.map((r) => r.id));
-      const missing = input.playbookIds.filter((id) => !found.has(id));
-      if (missing.length) throw badRequest("unknown playbooks", { missing });
-    }
-    if (input.mcpServerIds?.length) {
-      const rows = await sql<{ id: string }[]>`
-        SELECT id FROM mcp_servers WHERE tenant_id = ${tenantId} AND id = ANY(${input.mcpServerIds})`;
-      const found = new Set(rows.map((r) => r.id));
-      const missing = input.mcpServerIds.filter((id) => !found.has(id));
-      if (missing.length) throw badRequest("unknown MCP servers", { missing });
-    }
-    if (input.actionIds?.length) {
-      const rows = await sql<{ id: string }[]>`
-        SELECT id FROM actions WHERE tenant_id = ${tenantId} AND id = ANY(${input.actionIds})`;
-      const found = new Set(rows.map((r) => r.id));
-      const missing = input.actionIds.filter((id) => !found.has(id));
-      if (missing.length) throw badRequest("unknown actions", { missing });
-    }
-    const models = s.models.forTenant(tenantId);
-    if (input.modelAlias !== undefined && !models.hasAlias(input.modelAlias)) {
-      throw badRequest(`unknown model alias "${input.modelAlias}"`, { aliases: models.describe().map((m) => m.alias) });
-    }
-    if (input.sourceIds?.length) {
-      const rows = await sql<{ id: string }[]>`
-        SELECT id FROM knowledge_sources WHERE tenant_id = ${tenantId} AND id = ANY(${input.sourceIds})`;
-      const found = new Set(rows.map((r) => r.id));
-      const missing = input.sourceIds.filter((id) => !found.has(id));
-      if (missing.length) throw badRequest("unknown knowledge sources", { missing });
-      await refuseFeedsAsKnowledge(tenantId, input.sourceIds);
-    }
-  }
-
-  /** A suggestions source holds no knowledge: an assistant shows it through suggestionSources.feedSourceId. */
-  async function refuseFeedsAsKnowledge(tenantId: string, ids: string[]) {
-    const feeds = await sql<{ id: string }[]>`SELECT id FROM knowledge_sources WHERE tenant_id = ${tenantId} AND id = ANY(${ids}) AND type = 'suggestions'`;
-    if (feeds.length) throw badRequest("suggestions sources are not searched: link one through suggestionSources.feedSourceId", { reason: "feed_as_knowledge", feeds: feeds.map((f) => f.id) });
-  }
-
   /** Who saves a source, for the rules in knowledge/sources.ts. */
   const writer = (c: Context<AppEnv>): SourceWriter => ({ tenantId: tid(c), role: c.get("actor").role, secretsKey: s.secretsKey });
 
@@ -240,7 +180,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
 
   route(app, { method: "post", path: "/v1/admin/assistants", tag: A, summary: "Create an assistant", auth: "admin", body: AssistantInput, response: { status: 201, schema: Assistant } },
     async (c, { body }) => {
-      await validateAssistantRefs(tid(c), body);
+      await validateAssistantRefs(sql, s.models, tid(c), body);
       return c.json(toAssistant(await createAssistant(sql, tid(c), body, { by: actorName(c), note: body.changeNote })), 201);
     });
 
@@ -262,7 +202,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
         base = rowAtVersion({ id: "ast_preview", tenant_id: tid(c), version: 0, created_at: now, updated_at: now } as AssistantRow, defaults, 0);
       }
       const draft = stripUndefined(body.draft);
-      await validateAssistantRefs(tid(c), draft);
+      await validateAssistantRefs(sql, s.models, tid(c), draft);
       const saved = assistantConfig(base);
       const style = draft.style ? updatedStyle(draft.style, saved.style) : saved.style;
       const assistant = rowAtVersion(base, { ...saved, ...draft, style }, base.version);
@@ -293,7 +233,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
 
   route(app, { method: "patch", path: "/v1/admin/assistants/{id}", tag: A, summary: "Update an assistant", auth: "admin", body: AssistantPatch, response: { status: 200, schema: Assistant } },
     async (c, { body }) => {
-      await validateAssistantRefs(tid(c), body);
+      await validateAssistantRefs(sql, s.models, tid(c), body);
       const { changeNote, ...patch } = body;
       const a = await updateAssistant(sql, tid(c), param(c, "id"), stripUndefined(patch), { by: actorName(c), note: changeNote });
       if (!a) throw notFound("assistant");
@@ -307,7 +247,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
     },
     async (c, { body }) => {
       if (!(await getSource(sql, tid(c), body.sourceId))) throw notFound("source");
-      await refuseFeedsAsKnowledge(tid(c), [body.sourceId]);
+      await refuseFeedsAsKnowledge(sql, tid(c), [body.sourceId]);
       const a = await sql.begin(async (tx) => {
         // The row lock makes concurrent edits of this assistant wait, so the list read here is current (a new
         // conversation does not).
@@ -465,7 +405,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       auth: "admin", body: WidgetInput, response: { status: 201, schema: CreatedWidget },
     },
     async (c, { body }) => {
-      if (!(await getAssistant(sql, tid(c), body.assistantId))) throw badRequest("unknown assistantId");
+      await assertWidgetAssistant(sql, tid(c), body.assistantId);
       refusePublicSuffix(body.allowedOrigins);
       const secret = newSecret();
       const w = await createWidget(sql, tid(c), body, encrypt(s.secretsKey, secret));
@@ -488,7 +428,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
 
   route(app, { method: "patch", path: "/v1/admin/widgets/{id}", tag: A, summary: "Update a widget", auth: "admin", body: WidgetPatch, response: { status: 200, schema: Widget } },
     async (c, { body }) => {
-      if (body.assistantId && !(await getAssistant(sql, tid(c), body.assistantId))) throw badRequest("unknown assistantId");
+      if (body.assistantId) await assertWidgetAssistant(sql, tid(c), body.assistantId);
       refusePublicSuffix(body.allowedOrigins);
       const w = await updateWidget(sql, tid(c), param(c, "id"), stripUndefined(body));
       if (!w) throw notFound("widget");

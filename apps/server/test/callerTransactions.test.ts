@@ -4,8 +4,10 @@
  * inside it. Needs TEST_DATABASE_URL (the schema is dropped and recreated); skipped otherwise.
  */
 import { randomBytes } from "node:crypto";
-import { ApiSourceConfig, AssistantInput, EvalCaseInput, KnowledgeSourceInput, KnowledgeSourcePatch } from "@embed-assistant/protocol";
+import { ActionInput, ApiSourceConfig, AssistantInput, EvalCaseInput, KnowledgeSourceInput, KnowledgeSourcePatch, McpServerInput, PlaybookInput } from "@embed-assistant/protocol";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createAction } from "../src/actions/actions.js";
+import { assertWidgetAssistant, validateAssistantRefs } from "../src/assistants/refs.js";
 import { createSql, type Sql } from "../src/db/pool.js";
 import { migrate } from "../src/db/migrate.js";
 import { createAssistant, createSource, createTenant, getSource, updateSource, type SourceRow } from "../src/db/store.js";
@@ -16,6 +18,9 @@ import { storedSettings } from "../src/knowledge/connectors/jsonApi.js";
 import { upsertDocument } from "../src/knowledge/ingest.js";
 import { createSourceChecked, updateSourceChecked } from "../src/knowledge/sources.js";
 import { createLogger } from "../src/lib/log.js";
+import { createMcpServer } from "../src/mcp/servers.js";
+import type { ModelRegistry } from "../src/models/registry.js";
+import { createPlaybook } from "../src/playbooks/playbooks.js";
 
 const DB = process.env.TEST_DATABASE_URL;
 const log = createLogger(process.env.TEST_LOG ?? "silent");
@@ -242,6 +247,45 @@ describe.skipIf(!DB)("functions that run in the caller's transaction (postgres)"
       expect(inside).toMatchObject({ added: 200, n: 450, top: true });
       expect(inside.refused).toMatchObject({ code: "bad_request", message: `a suite holds at most ${MAX_CASES_PER_SUITE} cases (it has 450)` });
       expect((await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM eval_cases WHERE suite_id = ${suite.id}`)[0]!.n).toBe(250);
+    });
+  });
+
+  describe("reference checks", () => {
+    /** One model alias, `standard`. */
+    const models = { forTenant: () => ({ hasAlias: (a: string) => a === "standard", describe: () => [{ alias: "standard" }] }) } as unknown as ModelRegistry;
+    const outcome = (p: Promise<void>) => p.then(() => "ok" as const, (err: unknown) => err);
+
+    it("an assistant's: see what the caller's transaction created, and still refuse what is wrong in it", async () => {
+      const r = await rolledBack(async (tx) => {
+        const src = await createSource(tx, tenantId, { name: "Nuova", type: "manual", url: null, access: ["public"], maxPages: 10 });
+        const feed = await createSource(tx, tenantId, { name: "Novità", type: "suggestions", url: "https://www.example.org/feed", access: ["public"], maxPages: 10 });
+        const pb = await createPlaybook(tx, tenantId, PlaybookInput.parse({ name: "cambio_residenza", title: "Cambio di residenza", description: "Chi cambia residenza.", instructions: "Chiedi il comune." }));
+        const action = await createAction(tx, KEY, tenantId, ActionInput.parse({ name: "stato_pratica", title: "Stato pratica", description: "Lo stato di una pratica.", url: "https://api.example.com/stato" }));
+        const mcp = await createMcpServer(tx, KEY, tenantId, McpServerInput.parse({ name: "documenti", title: "Documenti", url: "https://mcp.example.com/mcp" }));
+        const all = { modelAlias: "standard", sourceIds: [src.id], playbookIds: [pb.id], actionIds: [action.id], mcpServerIds: [mcp.id], suggestionSources: { feedSourceId: feed.id } };
+        return {
+          inside: await outcome(validateAssistantRefs(tx, models, tenantId, all)),
+          // Read outside the transaction, the same references do not exist yet.
+          outside: await outcome(validateAssistantRefs(sql, models, tenantId, { sourceIds: [src.id] })),
+          feedAsKnowledge: await outcome(validateAssistantRefs(tx, models, tenantId, { sourceIds: [src.id, feed.id] })),
+          unknown: await outcome(validateAssistantRefs(tx, models, tenantId, { actionIds: [action.id, "act_missing"] })),
+          alias: await outcome(validateAssistantRefs(tx, models, tenantId, { modelAlias: "private-only" })),
+        };
+      });
+      expect(r.inside).toBe("ok");
+      expect(r.outside).toMatchObject({ code: "bad_request", message: "unknown knowledge sources" });
+      expect(r.feedAsKnowledge).toMatchObject({ code: "bad_request", details: { reason: "feed_as_knowledge" } });
+      expect(r.unknown).toMatchObject({ code: "bad_request", details: { missing: ["act_missing"] } });
+      expect(r.alias).toMatchObject({ code: "bad_request", message: 'unknown model alias "private-only"' });
+    });
+
+    it("a widget's: sees the assistant the caller's transaction created", async () => {
+      const r = await rolledBack(async (tx) => {
+        const a = await createAssistant(tx, tenantId, AssistantInput.parse({ name: "Nuovo" }));
+        return { inside: await outcome(assertWidgetAssistant(tx, tenantId, a.id)), outside: await outcome(assertWidgetAssistant(sql, tenantId, a.id)) };
+      });
+      expect(r.inside).toBe("ok");
+      expect(r.outside).toMatchObject({ code: "bad_request", message: "unknown assistantId" });
     });
   });
 });
