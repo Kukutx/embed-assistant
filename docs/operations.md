@@ -389,7 +389,8 @@ database `embed_assistant`, as `backup.sh` does. A block in parentheses stops at
 first command that fails (`set -e`). If `DATABASE_URL` in `.env` names another Postgres
 server, its OS and pgvector are managed there and none of this applies. If the Deploy
 workflow upgrades this server (`DEPLOY_HOST` set, [deploy/ssh-deploy](../deploy/ssh-deploy/README.md)),
-clear that variable before a block that stops the server and set it again once the
+clear that variable before a block that stops the server, wait until a Deploy run
+already in progress has finished (Actions → Deploy), and set the variable again once the
 block has succeeded: an upgrade meanwhile would start the server early.
 
 - **Installed before 1.0.43:** your `docker-compose.yml` still names the moving tag
@@ -460,7 +461,9 @@ block has succeeded: an upgrade meanwhile would start the server early.
 
   If a command fails, the block stops there: the server stays stopped and a database not
   yet done keeps its old collation version. Fix what the error names and run the block
-  again.
+  again. If it stopped at `up` and the database is not running, start it first with
+  `sudo docker compose up -d --wait db` (the server stays stopped), since `backup.sh`
+  needs it.
 
   To stay on trixie instead, set `POSTGRES_IMAGE=pgvector/pgvector:1.0.0-pg16-trixie`
   in `.env` and run the same block; that image carries pgvector 1.0, so then run the
