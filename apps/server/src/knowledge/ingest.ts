@@ -723,10 +723,13 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
       const stored = Number(source.document_count ?? 0);
       apiMeasure =
         state?.goodItems !== undefined ? (state.scope === scope ? { goodItems: state.goodItems, scope } : null) : stored ? { goodItems: stored, scope } : null;
-      const baseline = apiMeasure?.goodItems;
+      // After an accepted empty list the measure is 0. Documents stored since by syncs that removed nothing (a page
+      // failed, too many items failed) are measured by how many the source holds: no list removes them unless it is
+      // refused and accepted.
+      const baseline = apiMeasure?.goodItems === 0 && stored > 0 ? stored : apiMeasure?.goodItems;
       // Different items: one the API lists twice (pages that shifted while reading) counts once.
       const items = result.distinct;
-      // An empty list again, after a sync that accepted one, is no change.
+      // An empty list again, after a sync that accepted one and with nothing stored since, is no change.
       const empty = items === 0 && baseline !== 0;
       const shorter = empty || (!result.pageError && !!baseline && items < baseline * SHRINK_LIMIT);
       listed = { items, baseline, lastComplete: baseline ?? stored, scope, complete: !result.pageError };

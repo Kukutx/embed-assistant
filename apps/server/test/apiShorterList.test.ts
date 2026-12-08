@@ -291,6 +291,52 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     expect(await state(id)).toMatchObject({ goodItems: 2 });
   });
 
+  it("measures documents stored after an accepted empty list by how many there are, so a later list removes them only once accepted", async () => {
+    const emptied = async (name: string) => {
+      const id = await create(name, items(1, 2, 3));
+      list = [];
+      await sync(id);
+      expect(await sync(id, await accepting(id))).toMatchObject({ status: "succeeded", documentCount: 0 });
+      expect(await state(id)).toMatchObject({ goodItems: 0 });
+      return id;
+    };
+    const acceptedEmpty = [["sources.shorter-list-applied", { accepted: 0, items: 0, lastComplete: 3, removed: 3 }]];
+
+    // The API lists ten items again but page 3 fails: four are stored and nothing is removed (the measure stays 0).
+    // Then it answers 200 with an empty list: refused, as for any source that holds documents.
+    const paged = await emptied("Emptied, then a page failed");
+    list = items(...range(10));
+    failPage = 3;
+    expect(await sync(paged)).toMatchObject({ status: "succeeded", documentCount: 4, lastError: "could not read page 3: HTTP 500, so nothing was removed" });
+    failPage = null;
+    list = [];
+    expect(await sync(paged)).toMatchObject({ status: "failed", lastError: "the API returned no items", documentCount: 4, shorterList: { items: 0, lastComplete: 4, toRemove: 4 } });
+    expect(await outcomeRows(paged)).toEqual(acceptedEmpty);
+
+    // A complete read where too many items have no text removes nothing either; then an empty list.
+    const failed = await emptied("Emptied, then items failed");
+    list = [item(1), item(2), item(3), item(4, ""), item(5, "")];
+    expect(await sync(failed)).toMatchObject({ status: "succeeded", documentCount: 3 });
+    list = [];
+    expect(await sync(failed)).toMatchObject({ status: "failed", documentCount: 3, shorterList: { items: 0, lastComplete: 3, toRemove: 3 } });
+    expect(await outcomeRows(failed)).toEqual(acceptedEmpty);
+
+    // A list much shorter than the documents held is refused too, and can be accepted: exactly what it shows goes.
+    const short = await emptied("Emptied, then a short list");
+    list = items(...range(10));
+    failPage = 3;
+    await sync(short);
+    failPage = null;
+    list = items(1);
+    const refused = await sync(short);
+    expect(refused).toMatchObject({ status: "succeeded", documentCount: 4, shorterList: { items: 1, lastComplete: 4, toRemove: 3 } });
+    expect(refused.lastError).toMatch(/^the API returned 1 items, less than half of the 4 of the last complete sync, so nothing was removed/);
+    expect(await outcomeRows(short)).toEqual(acceptedEmpty);
+    expect(await sync(short, await accepting(short))).toMatchObject({ status: "succeeded", lastError: null, documentCount: 1, shorterList: null });
+    expect(await docs(short)).toEqual(["1"]);
+    expect((await outcomeRows(short)).at(-1)).toEqual(["sources.shorter-list-applied", { accepted: 1, items: 1, lastComplete: 4, removed: 3 }]);
+  });
+
   it("never removes after a partial read: a page that fails, the item limit, an item that failed", async () => {
     const outcome = async (id: string) => (await audit(id)).filter((r) => r.action.startsWith("sources.shorter-list")).at(-1);
 
