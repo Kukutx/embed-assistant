@@ -1355,6 +1355,27 @@ describe("how answers are written now, which the start screen follows (1.0.43)",
       expect(answers(s), JSON.stringify(data)).toBe(after);
     }
   });
+
+  it("message.completed: as the server says; from an older server by the message, and a refusal there changes nothing", async () => {
+    const REFUSAL = { content: "I cannot help with that." };
+    const cases: [Record<string, unknown>, Partial<Message>, "quotes" | "model", "quotes" | "model"][] = [
+      [{ answerMode: "model" }, REFUSAL, "quotes", "model"],
+      [{ answerMode: "quotes" }, { citations: CITATIONS }, "model", "quotes"],
+      [{ answerMode: null }, { citations: CITATIONS }, "quotes", "quotes"],
+      // An older server (no answerMode): a refusal after quotes, quotes, an answer a model wrote with its sources.
+      [{}, REFUSAL, "quotes", "quotes"],
+      [{}, { citations: CITATIONS, mode: "quotes_fallback" }, "model", "quotes"],
+      [{}, { citations: CITATIONS }, "quotes", "model"],
+    ];
+    for (const [data, message, before, after] of cases) {
+      const done = msg({ id: "msg_a", role: "assistant", content: TEXT, ...message });
+      const s = setup({ events: [ev("message.started", { messageId: "msg_a" }), ev("message.completed", { message: done, ...data }), ev("run.completed", { usage: null })] });
+      s.chat["d"].env.answers = before;
+      await s.chat.send("Q");
+      expect(s.chat.messages[1]).toMatchObject({ status: "complete" });
+      expect(answers(s), JSON.stringify([data, message])).toBe(after);
+    }
+  });
 });
 
 /** What a browser kept of run_9: the last event handled (`s`), page tool calls started (`r`) or answered (`a`). */

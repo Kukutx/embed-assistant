@@ -8,6 +8,7 @@ import {
   SuggestionFeedTestInput,
   SuggestionItemPatch,
   SuggestionStatus,
+  VerifiedAnswer,
 } from "../src/index.js";
 
 describe("suggested questions from a feed and from verified answers (1.0.43)", () => {
@@ -45,5 +46,11 @@ describe("suggested questions from a feed and from verified answers (1.0.43)", (
     expect(SuggestionStatus.parse(item)).toMatchObject({ origin: "feed", itemId: "sgi_1" });
     expect(SuggestionStatus.safeParse({ ...item, origin: "search" }).success).toBe(false);
     expect(SuggestionItemPatch.safeParse({}).success).toBe(false);
+  });
+
+  it("reads a verified answer from an older server, which does not say whose words its question is", () => {
+    const answer = { id: "va_1", sourceId: "src_1", question: "Q", answer: "A", documentId: null, updatedBy: null, createdAt: "2026-12-01T10:00:00.000Z", updatedAt: "2026-12-01T10:00:00.000Z" };
+    expect(VerifiedAnswer.parse(answer).questionFromVisitor).toBe(false);
+    expect(VerifiedAnswer.parse({ ...answer, questionFromVisitor: true }).questionFromVisitor).toBe(true);
   });
 });

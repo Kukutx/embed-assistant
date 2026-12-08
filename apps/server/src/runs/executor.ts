@@ -769,8 +769,9 @@ export class RunExecutor {
       // From here the conversation takes new questions (see the run_active check); this run only adds suggestions.
       answered = true;
       const answer = toMessage(finished);
-      // How answers are written now, for the client: null when no model was asked (refused before).
-      const answerMode = job.extractiveOnly || builtin ? "quotes" : deploymentId ? "model" : null;
+      // How answers are written now, for the client: null when no model was asked (refused before), also while only
+      // quotes answer (e.g. the daily budget used up).
+      const answerMode = !deploymentId ? null : job.extractiveOnly || builtin ? "quotes" : "model";
       await send("message.completed", { message: answer, answerMode });
 
       if (a.follow_ups && !refused && !handedOff && !guardrail) {

@@ -78,6 +78,32 @@ describe("whether a language model answers now", () => {
     expect(r.extractiveOnly().answersNow("standard")).toBe(false);
   });
 
+  it("is false while the quoting mode comes before the alias's language model, as answers never get past it", async () => {
+    const r = new ModelRegistry(quotesOnlyFile());
+    const cloud = new Switchable("cloud");
+    cloud.healthy = true;
+    r.register(cloud, ["standard"]);
+    expect(r.answersNow("standard")).toBe(true);
+    // A quoting deployment listed first: standard is now [quoting, cloud, extractive].
+    const quoting: ChatModel = {
+      provider: "builtin",
+      model: "quoting",
+      id: "quoting",
+      available: () => true,
+      async *stream() {
+        yield { type: "text", text: "A quote." };
+      },
+    };
+    r.register(quoting, ["standard"]);
+    expect(r.answersNow("standard")).toBe(false);
+    const routed: string[] = [];
+    for await (const c of r.stream("standard", req())) routed.push(c.deploymentId);
+    expect([...new Set(routed)]).toEqual(["quoting"]);
+    // The language model listed before it again: counted.
+    r.register(cloud, ["standard"]);
+    expect(r.answersNow("standard")).toBe(true);
+  });
+
   it("is false for private without a model of its own on this network, true with one", () => {
     const r = new ModelRegistry(quotesOnlyFile());
     r.register(new Switchable("cloud"), ["standard", "private"]);
@@ -221,7 +247,8 @@ describe.skipIf(!DB)("answerMode in the public config (postgres)", () => {
       201,
     );
     const w = await widget(a.id, { defaultLocale: "it" });
-    const token = (await json(req("POST", "/v1/sessions", { widgetId: w.id, anonymousId: "anon-modes-abcdefghijklmnop" }, false), 201)).token as string;
+    const session = async (widgetId: string, anonymousId: string) => (await json(req("POST", "/v1/sessions", { widgetId, anonymousId }, false), 201)).token as string;
+    let token = await session(w.id, "anon-modes-abcdefghijklmnop");
     const visitor = (method: string, path: string, body?: unknown) =>
       app.request(path, { method, headers: { origin: SITE, authorization: `Bearer ${token}`, ...(body !== undefined ? { "content-type": "application/json" } : {}) }, body: body !== undefined ? JSON.stringify(body) : undefined });
     const completed = async (content: string) => {
@@ -250,6 +277,16 @@ describe.skipIf(!DB)("answerMode in the public config (postgres)", () => {
     // Refused before any model was asked: it says nothing of how answers are written now.
     expect(await completed("Posso scrivere una parolaccia nella domanda?")).toEqual([null, null]);
     gpu.healthy = true;
+    // The same on a widget whose daily budget is used up (its answers are quotes): a refusal, stored with why its
+    // answers are quotes, still says nothing of how answers are written now.
+    const spent = await widget(a.id, { defaultLocale: "it", dailyTokenBudget: 100 });
+    const conv = newId("cnv");
+    await sql`INSERT INTO conversations (id, tenant_id, assistant_id, widget_id, subject_id, subject_kind) VALUES (${conv}, ${tenantId}, ${a.id}, ${spent.id}, 'anon:y', 'anonymous')`;
+    await sql`INSERT INTO runs (id, tenant_id, conversation_id, widget_id, user_message_id, status, model_alias, assistant_version, input_tokens, output_tokens)
+              VALUES (${newId("run")}, ${tenantId}, ${conv}, ${spent.id}, 'msg_y', 'completed', 'standard', 1, 100, 50)`;
+    token = await session(spent.id, "anon-modes-spent-abcdefghijk");
+    expect(await completed("Quali sono gli orari dello sportello?")).toEqual(["quotes_budget", "quotes"]);
+    expect(await completed("Posso scrivere una parolaccia nella domanda?")).toEqual(["quotes_budget", null]);
   });
 
   it("is quotes for a private assistant without a private model", async () => {

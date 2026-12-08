@@ -1186,9 +1186,10 @@ export const VerifiedAnswer = z.object({
   documentId: Id.nullable(),
   /**
    * The first question line is still a visitor's words, as copied from Insights or a conversation (1.0.43): it is
-   * not offered as a suggested question until a person rewrites it. Cleared when the first line is edited.
+   * not offered as a suggested question until a person rewrites it. Cleared when the first line is edited. Absent
+   * from older servers: false.
    */
-  questionFromVisitor: z.boolean(),
+  questionFromVisitor: z.boolean().default(false),
   updatedBy: z.string().nullable(),
   createdAt: Timestamp,
   updatedAt: Timestamp,

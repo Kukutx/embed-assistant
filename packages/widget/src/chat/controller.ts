@@ -798,9 +798,8 @@ export class ChatController {
       case "message.completed": {
         const m = e.data.message;
         Object.assign(vm, { id: m.id, content: m.content, citations: m.citations, status: m.status, phase: null, createdAt: m.createdAt, quotes: quotesOnly(m) });
-        // How answers are written now, as the server says; older servers say it only through the message.
-        const mode = e.data.answerMode === undefined ? (vm.quotes ? "quotes" : "model") : e.data.answerMode;
-        if (vm.status === "complete") this.answered(vm, replay, mode);
+        // How answers are written now, as the server says; older servers say it only through the message (the default).
+        if (vm.status === "complete") this.answered(vm, replay, e.data.answerMode);
         if (vm.handoff && vm.id) this.keepNote({ a: vm.id, h: vm.handoff, m: 1 });
         break;
       }
