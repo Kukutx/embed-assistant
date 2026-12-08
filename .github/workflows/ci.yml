@@ -97,6 +97,15 @@ jobs:
           push: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      - name: CI tests the database image the compose files pin
+        run: |
+          # Dependabot updates the compose files only: an update that leaves CI on the old image fails here.
+          pinned() { sed -n 's/^ *image: ${POSTGRES_IMAGE:-\(.*\)}$/\1/p' "$1"; }
+          want=$(pinned docker-compose.yml)
+          [ -n "$want" ] || { echo "docker-compose.yml names no default database image"; exit 1; }
+          [ "$(pinned deploy/single-server/docker-compose.yml)" = "$want" ] || { echo "the two compose files pin different database images"; exit 1; }
+          grep -qxF "            db: $want" .github/workflows/ci.yml || { echo "test (22) does not run on $want: update ci.yml"; exit 1; }
+          grep -qxF "        image: $want" .github/workflows/ci.yml || { echo "e2e does not run on $want: update ci.yml"; exit 1; }
 
   helm:
     runs-on: ubuntu-latest
