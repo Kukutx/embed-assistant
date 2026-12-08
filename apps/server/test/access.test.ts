@@ -76,8 +76,11 @@ describe.skipIf(!DB)("widget access mode (postgres)", () => {
 
   afterAll(async () => {
     if (!sql) return;
-    await s.executor.shutdown(5000);
-    await sql.end({ timeout: 5 });
+    try {
+      await s?.executor.shutdown(5000);
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
   });
 
   it("is open to everyone by default, and says so in the public config", async () => {

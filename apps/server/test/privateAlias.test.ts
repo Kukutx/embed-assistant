@@ -140,8 +140,11 @@ describe.skipIf(!DB)("private assistant (postgres)", () => {
 
   afterAll(async () => {
     if (!sql) return;
-    await s.executor.shutdown(1000);
-    await sql.end({ timeout: 5 });
+    try {
+      await s?.executor.shutdown(1000);
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
   });
 
   it("answers, rewrites and suggests with models on this network only, without outside search models", async () => {
@@ -276,8 +279,11 @@ describe.skipIf(!DB)("a private assistant's helper alias that can no longer be c
 
   afterAll(async () => {
     if (!sql) return;
-    await s.executor.shutdown(1000);
-    await sql.end({ timeout: 5 });
+    try {
+      await s?.executor.shutdown(1000);
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
   });
 
   it("never sends helper, judge or topic calls to the standard models an alias falls back to meanwhile", async () => {
@@ -357,8 +363,11 @@ describe.skipIf(!DB)("a private assistant whose helper alias holds an outside mo
 
   afterAll(async () => {
     if (!sql) return;
-    await s.executor.shutdown(1000);
-    await sql.end({ timeout: 5 });
+    try {
+      await s?.executor.shutdown(1000);
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
   });
 
   it("never sends its helper calls to that model once it is tried again", async () => {

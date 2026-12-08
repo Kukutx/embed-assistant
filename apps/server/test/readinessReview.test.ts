@@ -366,8 +366,11 @@ describe.skipIf(!DB)("readiness review: API (postgres)", () => {
     }
   });
   afterAll(async () => {
-    await s?.executor.shutdown(1000);
-    await sql?.end({ timeout: 5 });
+    try {
+      await s?.executor.shutdown(1000);
+    } finally {
+      await sql?.end({ timeout: 5 });
+    }
   });
 
   it("a confirmed notice opens again when its text changes, keeps who confirmed it, and holds again once confirmed", async () => {

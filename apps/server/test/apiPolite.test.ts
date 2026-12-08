@@ -162,8 +162,11 @@ describe.skipIf(!DB)("polite api sources (postgres)", () => {
 
   afterAll(async () => {
     if (!sql) return;
-    await s.executor.shutdown(1000);
-    await sql.end({ timeout: 5 });
+    try {
+      await s?.executor.shutdown(1000);
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
   });
 
   it("asks the API whether anything changed and does nothing when nothing did", async () => {

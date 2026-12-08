@@ -236,8 +236,11 @@ describe.skipIf(!DB)("deployment check (postgres)", () => {
   afterAll(async () => {
     for (const server of servers) server.closeAllConnections?.();
     await Promise.all(servers.map((server) => new Promise((r) => server.close(r))));
-    await s?.executor.shutdown(1000);
-    await sql?.end({ timeout: 5 });
+    try {
+      await s?.executor.shutdown(1000);
+    } finally {
+      await sql?.end({ timeout: 5 });
+    }
   });
 
   const conversations = async () => Number((await sql<{ n: string }[]>`SELECT count(*) AS n FROM conversations`)[0]!.n);

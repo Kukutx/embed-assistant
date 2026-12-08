@@ -197,8 +197,11 @@ describe.skipIf(!DB)("second readiness review: API (postgres)", () => {
     key = k.key;
   });
   afterAll(async () => {
-    await s?.executor.shutdown(1000);
-    await sql?.end({ timeout: 5 });
+    try {
+      await s?.executor.shutdown(1000);
+    } finally {
+      await sql?.end({ timeout: 5 });
+    }
   });
 
   it("a confirmation covers the notice the person was shown, not one saved while the dialog was open", async () => {

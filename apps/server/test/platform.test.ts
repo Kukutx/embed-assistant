@@ -70,8 +70,11 @@ describe.skipIf(!DB)("platform API and secret rotation (postgres)", () => {
 
   afterAll(async () => {
     if (!sql) return;
-    for (const s of made) await s.executor.shutdown(500);
-    await sql.end({ timeout: 5 });
+    try {
+      for (const s of made) await s.executor.shutdown(500);
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
   });
 
   it("does not exist without PLATFORM_ADMIN_TOKEN", async () => {

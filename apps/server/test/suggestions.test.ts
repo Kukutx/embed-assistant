@@ -220,8 +220,11 @@ describe.skipIf(!DB)("checks of suggested questions (postgres)", () => {
   afterAll(async () => {
     pages?.close();
     if (!sql) return;
-    await s.executor.shutdown(1000);
-    await sql.end({ timeout: 5 });
+    try {
+      await s?.executor.shutdown(1000);
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
   });
 
   it("checks each suggestion with the quoting mode's own selection, at the assistant's floor, with both searches", async () => {

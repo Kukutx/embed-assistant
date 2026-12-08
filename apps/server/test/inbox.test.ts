@@ -121,8 +121,11 @@ describe.skipIf(!DB)("agent inbox (postgres)", () => {
 
   afterAll(async () => {
     if (!sql) return;
-    await s.executor.shutdown(1000);
-    await sql.end({ timeout: 5 });
+    try {
+      await s?.executor.shutdown(1000);
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
   });
 
   it("queues handed-off conversations and lets a person take over", async () => {

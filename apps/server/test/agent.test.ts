@@ -186,8 +186,11 @@ describe.skipIf(!DB)("agent features (postgres)", () => {
   afterAll(async () => {
     server?.close();
     if (!sql) return;
-    await s.executor.shutdown(5000);
-    await sql.end({ timeout: 5 });
+    try {
+      await s?.executor.shutdown(5000);
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
   });
 
   it("configures actions, a webhook and an agentic assistant", async () => {

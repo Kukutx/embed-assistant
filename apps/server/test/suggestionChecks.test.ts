@@ -175,8 +175,11 @@ describe.skipIf(!DB)("checks of suggested questions while other work goes on (po
   afterAll(async () => {
     feedServer?.close();
     if (!sql) return;
-    await s.executor.shutdown(1000);
-    await sql.end({ timeout: 5 });
+    try {
+      await s?.executor.shutdown(1000);
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
   });
 
   it("keeps where a question came from when Insights adds it while a check runs", async () => {

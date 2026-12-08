@@ -331,8 +331,11 @@ describe.skipIf(!DB)("readiness: texts in other languages over the API", () => {
   });
   afterAll(async () => {
     if (!sql) return;
-    await s.executor.shutdown(1000);
-    await sql.end({ timeout: 5 });
+    try {
+      await s?.executor.shutdown(1000);
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
   });
 
   it("reads the saved assistant and widgets, and follows each fix", async () => {

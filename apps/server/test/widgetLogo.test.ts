@@ -73,8 +73,11 @@ describe.skipIf(!DB)("widget icon from the organization logo (postgres)", () => 
 
   afterAll(async () => {
     if (!sql) return;
-    await s.executor.shutdown(1000);
-    await sql.end({ timeout: 5 });
+    try {
+      await s?.executor.shutdown(1000);
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
   });
 
   it("leaves widgets with a built-in icon as they are, and serves no logo for them", async () => {

@@ -85,8 +85,11 @@ describe.skipIf(!DB)("privacy acknowledgement before a person is asked or writte
 
   afterAll(async () => {
     if (!sql) return;
-    await s.executor.shutdown(1000);
-    await sql.end({ timeout: 5 });
+    try {
+      await s?.executor.shutdown(1000);
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
   });
 
   it("refuses a request for a person and messages to them, in either mode, until the conversation holds it", async () => {

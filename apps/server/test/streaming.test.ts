@@ -204,8 +204,11 @@ describe.skipIf(!DB)("streaming (postgres)", () => {
 
   afterAll(async () => {
     for (const i of instances) {
-      await i.s.executor.shutdown(1000);
-      await i.sql.end({ timeout: 5 });
+      try {
+        await i.s.executor.shutdown(1000);
+      } finally {
+        await i.sql.end({ timeout: 5 });
+      }
     }
   });
 

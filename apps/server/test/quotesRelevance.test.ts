@@ -521,8 +521,11 @@ function runsHarness(build: (sql: Sql) => Services) {
 
   afterAll(async () => {
     if (!h.sql) return;
-    await h.s.executor.shutdown(1000);
-    await h.sql.end({ timeout: 5 });
+    try {
+      await h.s?.executor.shutdown(1000);
+    } finally {
+      await h.sql.end({ timeout: 5 });
+    }
   });
 
   return { h, admin, run };
