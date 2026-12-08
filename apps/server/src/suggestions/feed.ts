@@ -158,7 +158,7 @@ export async function feedChanged(sql: Tx, tenantId: string, sourceId: string): 
  * survives an item leaving the list and coming back. Returns whether what can show changed, and how many items show.
  */
 export async function storeFeedItems(tx: Tx, tenantId: string, sourceId: string, items: ReadItem[]): Promise<{ changed: boolean; shown: number }> {
-  const before = await shownPrint(tx, sourceId);
+  const before = await shownPrint(tx, tenantId, sourceId);
   for (const it of items) {
     await tx`
       INSERT INTO suggestion_items (id, tenant_id, origin, source_id, external_id, language, text, rank, target_url, seen_at)
@@ -166,8 +166,10 @@ export async function storeFeedItems(tx: Tx, tenantId: string, sourceId: string,
       ON CONFLICT (source_id, external_id) DO UPDATE SET
         language = EXCLUDED.language, text = EXCLUDED.text, rank = EXCLUDED.rank, target_url = EXCLUDED.target_url, seen_at = now()`;
   }
-  await tx`DELETE FROM suggestion_items WHERE source_id = ${sourceId} AND NOT hidden AND NOT (external_id = ANY(${items.map((i) => i.externalId)}))`;
-  const after = await shownPrint(tx, sourceId);
+  await tx`
+    DELETE FROM suggestion_items
+    WHERE tenant_id = ${tenantId} AND source_id = ${sourceId} AND NOT hidden AND NOT (external_id = ANY(${items.map((i) => i.externalId)}))`;
+  const after = await shownPrint(tx, tenantId, sourceId);
   return { changed: after.print !== before.print, shown: after.count };
 }
 
@@ -175,24 +177,29 @@ export async function storeFeedItems(tx: Tx, tenantId: string, sourceId: string,
  * Every request answered 304: the items of the last read are current again, hidden ones too (so they stay in the
  * console, to show again). A read writes all its items in one transaction, at one time: the latest one.
  */
-export async function touchFeedItems(tx: Tx, sourceId: string): Promise<void> {
+export async function touchFeedItems(tx: Tx, tenantId: string, sourceId: string): Promise<void> {
   await tx`
     UPDATE suggestion_items SET seen_at = now()
-    WHERE source_id = ${sourceId} AND seen_at = (SELECT max(seen_at) FROM suggestion_items WHERE source_id = ${sourceId})`;
+    WHERE tenant_id = ${tenantId} AND source_id = ${sourceId}
+      AND seen_at = (SELECT max(seen_at) FROM suggestion_items WHERE tenant_id = ${tenantId} AND source_id = ${sourceId})`;
 }
 
 /** Items not read again within FEED_KEEP_DAYS go, so a feed gone for good stops showing; hidden ones stay hidden. */
-export async function dropStaleItems(tx: Tx, sourceId: string): Promise<boolean> {
+export async function dropStaleItems(tx: Tx, tenantId: string, sourceId: string): Promise<boolean> {
   const gone = await tx`
-    DELETE FROM suggestion_items WHERE source_id = ${sourceId} AND NOT hidden AND seen_at <= now() - make_interval(days => ${FEED_KEEP_DAYS}) RETURNING id`;
+    DELETE FROM suggestion_items
+    WHERE tenant_id = ${tenantId} AND source_id = ${sourceId} AND NOT hidden AND seen_at <= now() - make_interval(days => ${FEED_KEEP_DAYS}) RETURNING id`;
   return gone.length > 0;
 }
 
-/** The feed's items that can show, in one value, and how many there are. */
-export async function shownPrint(sql: Tx, sourceId: string): Promise<{ print: string; count: number }> {
+/**
+ * The feed's items that can show, in one value, and how many there are. In the order the checks take them
+ * (loadItemsOf): a reorder that brings an item into the first ones of its language changes it too.
+ */
+export async function shownPrint(sql: Tx, tenantId: string, sourceId: string): Promise<{ print: string; count: number }> {
   const [r] = await sql<{ h: string | null; n: number }[]>`
-    SELECT md5(string_agg(i.language || ':' || i.text || ':' || coalesce(i.target_url, ''), E'\\n' ORDER BY i.language, i.text)) AS h, count(*)::int AS n
-    FROM suggestion_items i WHERE i.source_id = ${sourceId} AND ${shownItem(sql)}`;
+    SELECT md5(string_agg(i.language || ':' || i.text || ':' || coalesce(i.target_url, ''), E'\\n' ORDER BY i.language, i.rank, i.id)) AS h, count(*)::int AS n
+    FROM suggestion_items i WHERE i.tenant_id = ${tenantId} AND i.source_id = ${sourceId} AND ${shownItem(sql)}`;
   return { print: r?.h ?? "", count: r?.n ?? 0 };
 }
 

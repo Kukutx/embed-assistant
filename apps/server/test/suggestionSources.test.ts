@@ -82,6 +82,8 @@ describe.skipIf(!DB)("suggestion sources: a feed and the verified answers visito
   let manual = "";
   /** A node the feed's first page leaves out (null: none). */
   let leaving: number | null = null;
+  /** The items of a long feed (`/many`), without validators. */
+  let many: { id: string; lang: string; title: string; data: { rank: number } }[] = [];
 
   const req = (method: string, path: string, body?: unknown, admin = true) =>
     app.request(path, {
@@ -123,6 +125,7 @@ describe.skipIf(!DB)("suggestion sources: a feed and the verified answers visito
       };
       // An item too long to use, with personal data, for the Test's preview.
       if (url === "/preview") return reply(200, { items: [{ id: "p/1", lang: "it", title: `Per informazioni scrivete a mario.rossi@example.com o chiamate il 333 1234567 ${"x".repeat(60)}` }] });
+      if (url === "/many") return reply(200, { items: many });
       if (!url.startsWith(FEED_PATH)) return reply(404, { error: "not found" });
       if (feedState === "down") return reply(500, { error: "unavailable" });
       const second = url.includes("cursor=");
@@ -644,5 +647,46 @@ describe.skipIf(!DB)("suggestion sources: a feed and the verified answers visito
     expect(checks.get(by("Uno").id)!.get(ALONE)).toBeDefined();
     expect(checks.get(by("Due").id)!.get(ALONE)).toBeUndefined();
     expect(checks.get(by("Uno").id)!.checkedAt).not.toBeNull();
+  });
+
+  it("checks again when a read only reorders a feed, bringing an item into the first 20 of its language", async () => {
+    many = Array.from({ length: 22 }, (_, i) => ({ id: `m/${i + 1}`, lang: "it", title: `Servizio comunale ${String.fromCharCode(65 + i)}`, data: { rank: i + 1 } }));
+    const feed = (await admin("POST", "/sources", { name: "Tanti", type: "suggestions", url: `http://127.0.0.1:${FEED_PORT}/many` }, 201)).id;
+    await sync(feed);
+    await admin("POST", "/assistants", { name: "Reorder", mainLanguage: "it", sourceIds: [manual], suggestionSources: { feedSourceId: feed, verifiedAnswers: false } }, 201);
+    await drain();
+    await sync(feed);
+    expect(await drain()).toBe(0);
+    // The last one moves to the top; every text stays the same.
+    many = many.map((x) => (x.id === "m/22" ? { ...x, data: { rank: 0 } } : x));
+    await sync(feed);
+    expect(await drain()).toBe(1);
+  });
+
+  it("reads a feed in full after its saved headers change, not with the validators of the earlier ones", async () => {
+    const feed = (await admin("POST", "/sources", { name: "Con chiave", type: "suggestions", url: FEED_URL, feed: { headers: { "X-Api-Key": "one" } } }, 201)).id;
+    await sync(feed);
+    requests = [];
+    await sync(feed);
+    expect(requests.map((r) => r.status)).toEqual([304, 304]);
+    await admin("PATCH", `/sources/${feed}`, { feed: { headers: { "X-Api-Key": "two" } } });
+    requests = [];
+    await sync(feed);
+    expect(requests.map((r) => r.status)).toEqual([200, 200]);
+  });
+
+  it("asks for the check with the items it stores: when asking fails, the next read stores them and asks again", async () => {
+    const feed = (await admin("POST", "/sources", { name: "Ricercati ancora", type: "suggestions", url: FEED_URL }, 201)).id;
+    await admin("POST", "/assistants", { name: "Retry", mainLanguage: "it", sourceIds: [manual], suggestionSources: { feedSourceId: feed, verifiedAnswers: false } }, 201);
+    await drain();
+    await sql.unsafe(`CREATE FUNCTION no_checks() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'queue unavailable'; END $$`);
+    await sql.unsafe(`CREATE TRIGGER no_checks BEFORE INSERT ON jobs FOR EACH ROW WHEN (NEW.type = 'check_suggestions') EXECUTE FUNCTION no_checks()`);
+    try {
+      await expect(sync(feed)).rejects.toThrow(/queue unavailable/);
+    } finally {
+      await sql.unsafe("DROP TRIGGER no_checks ON jobs; DROP FUNCTION no_checks()");
+    }
+    await sync(feed);
+    expect(await drain()).toBe(1);
   });
 });

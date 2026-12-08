@@ -49,6 +49,8 @@ describe.skipIf(!DB)("checks of suggested questions while other work goes on (po
   let key = "";
   let tenantId = "";
   let feedServer: Server;
+  /** The items of the news API (`/news`). */
+  let news: Record<string, unknown>[] = [];
   /** While set, an embed call waits for it (after `gateAfter` calls let through): a check held in the middle. */
   let gate: Promise<void> | null = null;
   let gateAfter = 0;
@@ -138,8 +140,9 @@ describe.skipIf(!DB)("checks of suggested questions while other work goes on (po
   };
 
   beforeAll(async () => {
-    feedServer = createServer((_rq, rs) => {
-      rs.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ items: [{ id: "n/2", lang: "it", title: "Iscrizione asilo nido", data: { rank: 1 } }] }));
+    feedServer = createServer((rq, rs) => {
+      const items = rq.url === "/news" ? news : [{ id: "n/2", lang: "it", title: "Iscrizione asilo nido", data: { rank: 1 } }];
+      rs.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ items }));
     });
     await new Promise<void>((r) => feedServer.listen(FEED_PORT, "127.0.0.1", r));
     sql = createSql(DB!, 5);
@@ -394,5 +397,43 @@ describe.skipIf(!DB)("checks of suggested questions while other work goes on (po
       await second;
       expect(await state(id)).toEqual({ status: "succeeded", attempts: 2 });
     }
+  });
+
+  /** An `api` source reading the news API. */
+  const newsSource = async (name: string) =>
+    (await admin("POST", "/sources", { name, type: "api", url: `http://127.0.0.1:${FEED_PORT}/news`, config: { itemsPath: "items", fields: { id: "id", title: "title", body: "text", published: "published" } } }, 201)).id;
+
+  it("checks again after a sync that changes only a document's publication date", async () => {
+    news = [{ id: "a/1", title: "Nuovo orario della biblioteca", text: "La biblioteca comunale apre anche il sabato mattina.", published: null }];
+    const src = await newsSource("Notizie");
+    await ingestSource(s.ingest, tenantId, src);
+    await admin("POST", "/assistants", { name: "News", mainLanguage: "it", sourceIds: [src], suggestions: ["Ultime notizie"] }, 201);
+    await drain();
+    await ingestSource(s.ingest, tenantId, src);
+    expect(await drain()).toBe(0);
+    // Dated now (the latest documents join a search for news): its text is the same.
+    news = [{ ...news[0], published: "2026-12-01" }];
+    await ingestSource(s.ingest, tenantId, src);
+    expect(await sql`SELECT published_at IS NOT NULL AS dated FROM documents WHERE source_id = ${src}`).toEqual([{ dated: true }]);
+    expect(await drain()).toBe(1);
+  });
+
+  it("checks again after a sync that stored documents and then failed", async () => {
+    news = [{ id: "b/1", title: "Raccolta dei rifiuti ingombranti", text: "Gli ingombranti si ritirano su prenotazione.", published: null }];
+    const src = await newsSource("Notizie che falliscono");
+    await ingestSource(s.ingest, tenantId, src);
+    await admin("POST", "/assistants", { name: "Failed sync", mainLanguage: "it", sourceIds: [src], suggestions: ["Ritiro ingombranti"] }, 201);
+    await drain();
+    // The new document is stored; the sync then fails on its last write.
+    await sql.unsafe(`CREATE FUNCTION fail_sync() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'disk full'; END $$`);
+    await sql.unsafe(`CREATE TRIGGER fail_sync BEFORE UPDATE ON knowledge_sources FOR EACH ROW WHEN (NEW.id = '${src}' AND NEW.status = 'succeeded') EXECUTE FUNCTION fail_sync()`);
+    try {
+      news = [...news, { id: "b/2", title: "Isola ecologica", text: "L'isola ecologica è aperta il sabato.", published: null }];
+      await expect(ingestSource(s.ingest, tenantId, src)).rejects.toThrow(/disk full/);
+    } finally {
+      await sql.unsafe("DROP TRIGGER fail_sync ON knowledge_sources; DROP FUNCTION fail_sync()");
+    }
+    expect((await sql`SELECT 1 FROM documents WHERE source_id = ${src}`).length).toBe(2);
+    expect(await drain()).toBe(1);
   });
 });

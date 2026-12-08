@@ -409,27 +409,33 @@ export async function ingestSource(deps: IngestDeps, tenantId: string, sourceId:
       });
     },
   };
+  // Suggested questions of the assistants that search it are checked again when the sync changed its documents.
+  let before: string | null = null;
   try {
-    // Suggested questions of the assistants that search it are checked again when the sync changed its documents.
-    const before = (await sourceSuggests(deps.sql, tenantId, sourceId)) ? await documentsPrint(deps.sql, sourceId) : null;
+    before = (await sourceSuggests(deps.sql, tenantId, sourceId)) ? await documentsPrint(deps.sql, tenantId, sourceId) : null;
     await ingestSourceLocked(deps, tenantId, sourceId, guard);
-    if (before !== null && (await documentsPrint(deps.sql, sourceId)) !== before) {
-      await sourceChanged(deps.sql, tenantId, sourceId).catch((err: unknown) => deps.log.warn({ err, sourceId }, "ingest: could not ask for a check of suggested questions"));
-    }
   } catch (err) {
     // Lost before the run's own error handling (e.g. on the first status write): stop quietly too.
     if (!(err instanceof SyncLeaseLost)) throw err;
     deps.log.warn({ sourceId }, `ingest: ${err.message}`);
   } finally {
+    // Also after a sync that failed: the documents it stored before failing are saved.
+    if (before !== null && (await documentsPrint(deps.sql, tenantId, sourceId).catch(() => before)) !== before) {
+      await sourceChanged(deps.sql, tenantId, sourceId).catch((err: unknown) => deps.log.warn({ err, sourceId }, "ingest: could not ask for a check of suggested questions"));
+    }
     clearInterval(renew);
     await deps.sql`DELETE FROM source_sync_leases WHERE source_id = ${sourceId} AND holder = ${holder}`.catch(() => {});
   }
 }
 
-/** A source's documents and their content, in one value: it differs after a sync that changed any. */
-async function documentsPrint(sql: Sql, sourceId: string): Promise<string> {
+/**
+ * A source's documents, their content and publication dates (the latest ones join a search for news), in one value:
+ * it differs after a sync that changed any.
+ */
+async function documentsPrint(sql: Sql, tenantId: string, sourceId: string): Promise<string> {
   const [r] = await sql<{ n: number; h: string | null }[]>`
-    SELECT count(*)::int AS n, md5(string_agg(id || ':' || content_hash, ',' ORDER BY id)) AS h FROM documents WHERE source_id = ${sourceId}`;
+    SELECT count(*)::int AS n, md5(string_agg(id || ':' || content_hash || ':' || coalesce(published_at::text, ''), ',' ORDER BY id)) AS h
+    FROM documents WHERE tenant_id = ${tenantId} AND source_id = ${sourceId}`;
   return `${r?.n ?? 0}:${r?.h ?? ""}`;
 }
 
@@ -691,14 +697,14 @@ interface FeedSyncState {
 async function syncFeed(deps: IngestDeps, source: SourceRow, lease: LeaseGuard): Promise<void> {
   const { tenant_id: tenantId, id: sourceId } = source;
   await lease.write((tx) => setSourceStatus(tx, tenantId, sourceId, "running"));
-  let changed = false;
   try {
     const settings = feedSettingsOf(source);
     if (!settings || !source.url) throw new Error("the feed has no address or settings");
-    const key = sha256Hex(JSON.stringify([source.url, settings, Math.min(source.max_pages, FEED_MAX_ITEMS)]));
+    // Saved headers too: validators got with other credentials do not stand for what these read.
+    const key = sha256Hex(JSON.stringify([source.url, settings, Math.min(source.max_pages, FEED_MAX_ITEMS), source.secret_headers_enc ?? ""]));
     const state = source.sync_state as FeedSyncState | null;
     // Validators only while the items they stand for are all still there (none hidden or dropped since).
-    const known = state?.key === key && state.shown === (await shownPrint(deps.sql, sourceId)).count ? state.pages : undefined;
+    const known = state?.key === key && state.shown === (await shownPrint(deps.sql, tenantId, sourceId)).count ? state.pages : undefined;
     const read = await readFeed(source.url, settings, {
       allowPrivate: deps.allowPrivate,
       headers: openHeaders(deps.secretsKey, source.secret_headers_enc, { kind: "source", id: sourceId, tenantId }, deps.log),
@@ -710,7 +716,7 @@ async function syncFeed(deps: IngestDeps, source: SourceRow, lease: LeaseGuard):
     lease.check();
     if (read.unchanged) {
       await lease.write(async (tx) => {
-        await touchFeedItems(tx, sourceId);
+        await touchFeedItems(tx, tenantId, sourceId);
         await setSourceStatus(tx, tenantId, sourceId, "succeeded", state?.note ?? null);
       });
     } else {
@@ -722,24 +728,22 @@ async function syncFeed(deps: IngestDeps, source: SourceRow, lease: LeaseGuard):
       const note = skippedNote(items);
       await lease.write(async (tx) => {
         const stored = await storeFeedItems(tx, tenantId, sourceId, used);
-        changed = stored.changed;
+        // Asked for with the items: if asking fails, they are not stored either, and the next read tries again.
+        if (stored.changed) await feedChanged(tx, tenantId, sourceId);
         const useful = read.pages.some((p) => p.etag || p.lastModified);
         const saved: FeedSyncState | null = useful ? { key, pages: read.pages, shown: stored.shown, note } : null;
-        await tx`UPDATE knowledge_sources SET sync_state = ${saved ? tx.json(saved as never) : null} WHERE id = ${sourceId}`;
+        await tx`UPDATE knowledge_sources SET sync_state = ${saved ? tx.json(saved as never) : null} WHERE tenant_id = ${tenantId} AND id = ${sourceId}`;
         await setSourceStatus(tx, tenantId, sourceId, "succeeded", note);
       });
     }
-    if (changed) await feedChanged(deps.sql, tenantId, sourceId);
     await emitWebhook(deps.sql, tenantId, "source.synced", { sourceId, status: "succeeded", unchanged: read.unchanged, failures: 0, skipped: 0 }).catch(() => {});
   } catch (err) {
     if (err instanceof SyncLeaseLost) throw err;
     const message = (isPrivateRefusal(err) ? privateNetworkMessage("INGEST_ALLOW_PRIVATE_NETWORKS") : (err as Error).message).slice(0, 500);
-    let dropped = false;
     await lease.write(async (tx) => {
-      dropped = await dropStaleItems(tx, sourceId);
+      if (await dropStaleItems(tx, tenantId, sourceId)) await feedChanged(tx, tenantId, sourceId);
       await setSourceStatus(tx, tenantId, sourceId, "failed", message);
     });
-    if (dropped) await feedChanged(deps.sql, tenantId, sourceId);
     await emitWebhook(deps.sql, tenantId, "source.synced", { sourceId, status: "failed", error: message }).catch(() => {});
     throw err;
   }
