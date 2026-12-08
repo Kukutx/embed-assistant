@@ -93,6 +93,18 @@ describe.skipIf(!DB)("retrieval (postgres)", () => {
     expect(after!.ef ?? "40").toBe("40");
   });
 
+  it("turns the iterative scan off when asked, where the database scans iteratively by default (pgvector 1.0)", async () => {
+    // pgvector 1.0 turned iterative scans on by default: the same default, set on this pool's connections.
+    const scanning = postgres(DB!, { max: 1, onnotice: () => {}, transform: { undefined: null }, connection: { enable_seqscan: "off", enable_bitmapscan: "off", enable_sort: "off", "hnsw.iterative_scan": "relaxed_order" } }) as unknown as Sql;
+    try {
+      const target = tenants[17]!;
+      const plain = await retrieve(scanning, { embeddings, vectorSearch: { efSearch: 40, iterativeScan: "off" } }, log, { tenantId: target.id, sourceIds: [target.source], access: ["public"], query: "zzqxv", limit: PER_TENANT });
+      expect(plain.length).toBeLessThan(PER_TENANT);
+    } finally {
+      await scanning.end({ timeout: 5 });
+    }
+  });
+
   it("replaces an invalid index left by an interrupted build", async () => {
     // A unique index over duplicate values fails half-way and stays behind, INVALID, under the name of the dimension-8 index.
     await sql.unsafe("CREATE UNIQUE INDEX CONCURRENTLY chunks_embedding_8 ON chunks ((1))").catch(() => {});
