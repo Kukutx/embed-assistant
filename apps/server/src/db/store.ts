@@ -742,6 +742,15 @@ export async function pauseWidget(sql: Tx, tenantId: string, id: string, mode: P
   return rows[0] ?? null;
 }
 
+/**
+ * Whether a widget is paused now, read on the database: what a server instance has cached may be a few seconds old
+ * (a resume on another instance, a pause behind a run's back).
+ */
+export async function widgetPausedNow(sql: Tx, tenantId: string, id: string): Promise<boolean> {
+  const [w] = await sql<{ paused: boolean }[]>`SELECT paused_at IS NOT NULL AS paused FROM widgets WHERE tenant_id = ${tenantId} AND id = ${id}`;
+  return w?.paused === true;
+}
+
 /** Ends a pause (nothing to do when it runs); as pauseWidget, updated_at stays. */
 export async function resumeWidget(sql: Tx, tenantId: string, id: string): Promise<WidgetRow | null> {
   const rows = await sql<WidgetRow[]>`

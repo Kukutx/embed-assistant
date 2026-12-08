@@ -3,7 +3,7 @@ import type { Logger } from "pino";
 import type { ClientToolDef, PageContext } from "@embed-assistant/protocol";
 import { listActions } from "../actions/actions.js";
 import type { Sql } from "../db/pool.js";
-import { finishMessage, guardrailsOf, insertMessage, styleOf, toMessage, type AssistantRow, type MessageRow } from "../db/store.js";
+import { finishMessage, guardrailsOf, insertMessage, styleOf, toMessage, widgetPausedNow, type AssistantRow, type MessageRow } from "../db/store.js";
 import { retrieve } from "../knowledge/retrieve.js";
 import { readSecret } from "../lib/storedSecrets.js";
 import { newId } from "../lib/ids.js";
@@ -96,7 +96,10 @@ export class RunInterrupted extends Error {
   }
 }
 
-/** The widget was paused after the question was taken: the run ends (`widget_paused`) before the model is called (again). */
+/**
+ * The widget was paused after the question was taken: the run ends (`widget_paused`) before its next model call or
+ * tool, so nothing new starts after a pause. A model's answer already streaming finishes (and keeps what it wrote).
+ */
 export class WidgetPaused extends Error {
   constructor() {
     super("widget paused");
@@ -549,6 +552,8 @@ export class RunExecutor {
       const query = a.source_ids.length && !termHit
         ? await timeInto(timings, "rewriteMs", () => contextualQuery(helpers, { alias: aux, question: visitor.question, history, useModel: a.query_rewrite, signal }))
         : visitor.question;
+      // Paused meanwhile (e.g. while the question was rewritten): the search (its embedding model) is not started.
+      if (a.source_ids.length && !termHit) await this.endIfPaused(job);
       const retrieveFor = (q: string) =>
         timeInto(timings, "retrievalMs", () =>
           withSpan("retrieval", { attributes: { "embed_assistant.source_count": a.source_ids.length } }, async (span) => {
@@ -610,6 +615,8 @@ export class RunExecutor {
         for (const t of mem.tools) if (!tools.has(t.def.name)) tools.set(t.def.name, t);
       }
 
+      // Paused while the question was prepared (its search, the guardrail check): the model is not called, no answer begun.
+      await this.endIfPaused(job);
       // Created and linked together, only while the run is not ended: the reaper then sees the message, or none exists.
       assistantMsg = await sql.begin(async (tx) => {
         const m = await insertMessage(tx, {
@@ -752,7 +759,7 @@ export class RunExecutor {
         }
         transcript.push({ role: "tool", results });
         answerStart = text.length;
-        // Paused meanwhile (e.g. while the visitor was asked to confirm an action): the model is not called again.
+        // Paused meanwhile (e.g. while a page tool ran): the model is not called again.
         await this.endIfPaused(job);
       }
       // "Let me look that up." before a search reads oddly in the saved answer; keep it only
@@ -790,7 +797,8 @@ export class RunExecutor {
       const answerMode = !deploymentId ? null : job.extractiveOnly || builtin ? "quotes" : "model";
       await send("message.completed", { message: answer, answerMode });
 
-      if (a.follow_ups && !refused && !handedOff && !guardrail) {
+      // Paused while the answer was written: it stays complete, and no model is asked for follow-up questions.
+      if (a.follow_ups && !refused && !handedOff && !guardrail && !(await widgetPausedNow(sql, job.tenantId, job.widgetId))) {
         const suggestions = await suggestFollowUps(helpers, { alias: aux, question: visitor.question, answer: text, sources, signal });
         if (suggestions.length) {
           await sql`UPDATE messages SET suggestions = ${sql.json(suggestions)} WHERE id = ${assistantMsg.id}`;
@@ -909,11 +917,12 @@ export class RunExecutor {
     }
   }
 
-  /** Ends the run (WidgetPaused) when its widget is paused now: read on the database, whatever caches say. */
+  /**
+   * Ends the run (WidgetPaused) when its widget is paused now, read on the database whatever caches say. Called before
+   * each model call and each tool: once a pause has returned, nothing new starts.
+   */
   private async endIfPaused(job: RunJob): Promise<void> {
-    const [w] = await this.sql<{ paused: boolean }[]>`
-      SELECT paused_at IS NOT NULL AS paused FROM widgets WHERE tenant_id = ${job.tenantId} AND id = ${job.widgetId}`;
-    if (w?.paused) throw new WidgetPaused();
+    if (await widgetPausedNow(this.sql, job.tenantId, job.widgetId)) throw new WidgetPaused();
   }
 
   /** Fill in what is known when the run ends: first token, total, and why the extractive mode answered. */
@@ -965,6 +974,8 @@ export class RunExecutor {
     }
     // Tool-call ids come from the model provider; namespace them for the public API.
     const callId = `call_${call.id.replace(/[^A-Za-z0-9_-]/g, "").slice(-40) || newId("call")}`;
+    // Paused: no tool starts (a search, an action, a page tool), and nobody is asked to confirm one.
+    await this.endIfPaused(job);
 
     if (tool.kind === "client" || tool.confirm) {
       const kind = tool.kind === "client" ? "client" : "confirmation";
@@ -994,6 +1005,8 @@ export class RunExecutor {
         await send("tool.completed", { callId, name: call.name, isError: false });
         return { content: "The user declined this action. It was not performed. Ask how else you can help.", isError: false };
       }
+      // Approved after a pause: the action is not performed.
+      await this.endIfPaused(job);
     } else {
       await send("tool.started", { callId, name: call.name, title: tool.title });
     }
