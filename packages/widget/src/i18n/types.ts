@@ -146,6 +146,8 @@ export interface Strings {
   signInRequired: string;
   /** Button to the site's sign-in page. */
   signIn: string;
+  /** Shown instead of the chat while the widget is paused (1.0.44), with the widget's notice and links. */
+  paused: string;
   /** An answer still being written that the widget cannot follow (e.g. after a reload, on an older server). */
   stillWriting: string;
   /** A question waiting for the answer being written before it. */

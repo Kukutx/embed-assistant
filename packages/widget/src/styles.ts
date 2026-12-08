@@ -234,6 +234,7 @@ button.ea-source{font:inherit;font-size:var(--ea-font-size-sm);width:100%;text-a
 .ea-signin-icon{display:grid;place-items:center;width:44px;height:44px;border-radius:50%;background:var(--ea-surface);color:var(--ea-accent-link)}
 .ea-signin-text{margin:0;max-width:30em;overflow-wrap:anywhere}
 a.ea-signin-btn{padding:10px 22px;font-size:var(--ea-font-size);font-weight:600;text-decoration:none}
+.ea-paused-head{min-height:0;padding:12px 8px 4px}
 
 /* error and status banner, above the composer */
 .ea-banner{display:flex;align-items:flex-start;gap:6px;flex:none;margin:6px 12px 0;padding:7px 6px 7px 12px;background:var(--ea-surface);color:var(--ea-fg);

@@ -45,6 +45,7 @@ export function errorText(t: Strings, err: unknown): string {
     if (err.code === "budget_exceeded" || err.code === "model_unavailable") return t.errorBudget;
     if (err.code === "origin_not_allowed") return t.errorUnavailable;
     if (err.code === "sign_in_required") return t.signInRequired;
+    if (err.code === "widget_paused") return t.paused;
     // The server's text is technical and in English.
     if (err.code === "conflict") return t.errorConflict;
   }

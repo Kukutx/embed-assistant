@@ -9,6 +9,7 @@
  *   composer.ts                         input, attachments, dictation, footer notice
  *   views/home.ts, help.ts, history.ts  start screen, help center, conversation list
  *   views/signin.ts                     sign-in screen (widgets for signed-in users only)
+ *   views/paused.ts                     paused screen (the widget is paused)
  */
 import type { PublicWidgetConfig } from "@embed-assistant/protocol";
 import { ApiError, Client, notTheirs } from "./client.js";
@@ -45,6 +46,7 @@ import { applyTheme, resolveTheme, setStyle } from "./theme.js";
 import { HelpView } from "./views/help.js";
 import { showHistory } from "./views/history.js";
 import { linkList, welcome, type HomeDeps } from "./views/home.js";
+import { pausedScreen } from "./views/paused.js";
 import { signInScreen, signInText } from "./views/signin.js";
 
 /** Languages written right to left: the panel mirrors for them. */
@@ -100,6 +102,8 @@ class App {
   private accessSeq = 0;
   /** The settings as the server sent them; env.cfg holds them in the language in use (i18n/versions.ts). */
   private raw: PublicWidgetConfig | null = null;
+  /** When the settings were read, or a question refused because the widget is paused (ms). */
+  private settingsAt = 0;
   /** Interface texts by language (English here, the others fetched when first used). */
   private readonly langs: StringsStore;
   /** The language in use (shared.ts chooseLanguage), a code the widget ships. */
@@ -215,6 +219,7 @@ class App {
     else if (v === "chat") {
       if (!this.chat.messages.length && !this.chat.running) this.renderChat();
     } else if (v === "signin") this.showSignIn(true);
+    else if (v === "paused") this.showPaused(true);
     else if (v === "history") void showHistory(this.screen, this.chat, false);
     else if (v === "help") void this.help.show();
     else if (v === "article") void this.help.article(this.help.shown, this.help.from, false);
@@ -236,6 +241,8 @@ class App {
     ask: (q) => {
       this.open();
       void this.ready().then(async () => {
+        // Paused: the paused screen (open) says so; nothing is asked.
+        if (this.pausedNow()) return;
         if (!this.client.signInOnly || (await this.allowed())) await this.chat.send(q);
       });
     },
@@ -252,7 +259,7 @@ class App {
       this.open();
       void this.ready().then(async () => {
         // Without the help center there is nothing to show beyond the chat itself.
-        if (!tabsOn(this.env) || (this.client.signInOnly && !(await this.allowed()))) return;
+        if (!tabsOn(this.env) || this.pausedNow() || (this.client.signInOnly && !(await this.allowed()))) return;
         if (o?.articleId) return void this.help.article(o.articleId, "help");
         this.help.open((o?.query ?? "").trim().slice(0, 500));
       });
@@ -294,8 +301,18 @@ class App {
         this.composer.syncPlaceholder();
         this.syncHandoff();
         this.composer.syncAttach();
+        // A person joined while the paused screen was shown: their conversation goes on.
+        if (this.nav.view === "paused" && !this.pausedNow()) this.renderChat();
       },
       signIn: () => this.showSignIn(),
+      paused: () => {
+        // The server says so before the settings do (they are cached for a minute): kept until they are read again.
+        if (this.raw && !this.raw.paused) this.raw = { ...this.raw, paused: { mode: "notice" } };
+        this.settingsAt = Date.now();
+        // Waiting for a person: the conversation stays, with the reason above the input.
+        if (this.pausedNow()) this.showPaused();
+        else this.showBanner(this.env.t.paused);
+      },
       ackNeeded: () => this.built && this.ack.needed(),
       ackGiven: (version, days) => this.built && this.ack.given(version, days),
       ackVersion: () => (this.built ? this.ack.acknowledged() : null),
@@ -380,6 +397,7 @@ class App {
       .config()
       .then(async (cfg) => {
         this.raw = cfg;
+        this.settingsAt = Date.now();
         this.env.cfg = localized(cfg, this.lang);
         // The widget's storage setting (session or local) applies from here: the conversation is read again.
         this.chat.reread();
@@ -415,8 +433,17 @@ class App {
     this.syncLauncher();
     this.pushHistory();
     this.ctx.emit("open");
+    // Paused: the settings are read again at an open a minute later (they are cached for a minute), so a resume shows the chat.
+    if (this.raw?.paused && Date.now() - this.settingsAt > 60e3) this.configPromise = null;
     this.ready()
       .then(async () => {
+        // Paused: nothing can be asked (the screen says so and links where to get help); focus moves on.
+        if (this.pausedNow()) {
+          this.showPaused(true);
+          return this.focusIfIdle(desktop);
+        }
+        // Resumed since: back to the chat.
+        if (nav.view === "paused") this.renderChat();
         // Signed-in users only: the sign-in screen hides the input, so focus moves on.
         if (this.client.signInOnly && !(await this.checkAccess(true))) return this.focusIfIdle(desktop);
         if (tabsOn(this.env) && nav.view === "chat" && !chat.messages.length && !chat.running) {
@@ -571,6 +598,8 @@ class App {
     let shown = false;
     void this.ready()
       .then(() => {
+        // Paused with the chat hidden (loader.ts): the button stays for the visitor's request, so the replies can be read.
+        if (this.ctx.launcher) this.ctx.launcher.hidden = false;
         // Not before the page says who the visitor is, where the request needs it (identify() may come later).
         if (this.client.awaitsIdentity) return void (this.watching === abort && (this.watching = null));
         return this.client.followConversation(
@@ -933,7 +962,7 @@ class App {
     const { human } = this.chat;
     const t = env.t;
     const v = this.nav.view;
-    const main = v === "chat" || v === "home" || v === "signin";
+    const main = v === "chat" || v === "home" || v === "signin" || v === "paused";
     const status = human.mode === "human" && human.agentName ? t.handoffWith.replace("{name}", human.agentName) : human.pending || human.mode === "human" ? t.handoffWaiting : null;
     const text = main ? (status ?? env.cfg?.theme?.subtitle?.trim() ?? "") : "";
     this.subtitle.textContent = text;
@@ -950,8 +979,8 @@ class App {
     const v = nav.view;
     const st = help.st;
     const inCollection = help.inCollection();
-    // The sign-in screen offers nothing but signing in.
-    const gate = v === "signin";
+    // The sign-in screen offers nothing but signing in; the paused screen, nothing to ask.
+    const gate = v === "signin" || v === "paused";
     this.composer.footer.hidden = v !== "chat";
     this.tabBar.hidden = !tabs || gate || v === "chat" || v === "article";
     this.tabBtns.messages.hidden = !env.cfg?.features.history;
@@ -1018,6 +1047,33 @@ class App {
     if (active && this.panel.contains(active) && (!active.isConnected || active.closest("[hidden]")))
       (this.body.querySelector<HTMLElement>(".ea-signin-btn") ?? this.body.querySelector<HTMLElement>(".ea-signin-text"))?.focus({ preventScroll: true });
     if (!atOpen && was !== "signin" && this.opened) this.announce(signInText(this.env));
+  }
+
+  /**
+   * Paused for this visitor: the settings say so (or the server refused a question), unless the conversation is one
+   * a person handles or was asked for (that goes on).
+   */
+  private pausedNow(): boolean {
+    const { chat } = this;
+    if (!this.raw?.paused || chat.human.mode === "human") return false;
+    return !chat.conversationId || chat.human.note()?.c !== chat.conversationId;
+  }
+
+  /** Instead of the chat while the widget is paused; `atOpen`: the opening of the panel already tells. */
+  private showPaused(atOpen = false) {
+    if (!this.built) return;
+    const was = this.nav.view;
+    const active = this.ctx.root.activeElement;
+    this.nav.view = "paused";
+    // The screen says why: an error banner about it would repeat it.
+    this.clearBanner();
+    this.body.replaceChildren(pausedScreen(this.env));
+    this.body.scrollTop = 0;
+    this.chrome();
+    // Focus on something now hidden or gone (e.g. the input) moves to the screen, not back to the page.
+    if (active && this.panel.contains(active) && (!active.isConnected || active.closest("[hidden]")))
+      this.body.querySelector<HTMLElement>(".ea-signin-text")?.focus({ preventScroll: true });
+    if (!atOpen && was !== "paused" && this.opened) this.announce(this.env.t.paused);
   }
 
   private showHome() {

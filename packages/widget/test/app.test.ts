@@ -1967,3 +1967,126 @@ describe("phones", () => {
     expect(winningFontSize(rule + STYLES.replace(rule, ""), ".ea-input", phone)).toBe("inherit");
   });
 });
+
+describe("a paused widget (1.0.44)", () => {
+  /** The settings say paused (`mode`), or not (null), as `state.paused` says when they are read. */
+  const pausedConfig =
+    (state: { paused: string | null }, theme: Json = {}): Route =>
+    (path) =>
+      path.endsWith("/config") ? json({ ...config(theme), paused: state.paused && { mode: state.paused } }) : undefined;
+  const refusedAsk = (path: string, method: string) =>
+    (path === "/v1/conversations" || path.endsWith("/runs")) && method === "POST" ? json({ error: { code: "widget_paused", message: "paused" } }, 403) : undefined;
+  /** Requests other than the settings and the interface texts. */
+  const apiCalls = (w: ReturnType<typeof mount>) => w.sent.filter((r) => r.method !== "GET" || (r.path !== "/v1/widgets/wgt_1/config" && !r.path.startsWith("/widget/i18n/")));
+
+  it("opens on the paused screen: the text, the widget's notice and links, nothing to ask, nothing asked", async () => {
+    const w = mount(undefined, {}, pausedConfig({ paused: "notice" }, { notice: "Servizio sospeso per manutenzione fino alle 18." }));
+    w.handle.open();
+    await until(() => w.$(".ea-paused"));
+    expect(w.$("#ea-paused-text")!.textContent).toBe(IT.paused);
+    expect(w.$(".ea-paused .ea-notice-text")!.textContent).toBe("Servizio sospeso per manutenzione fino alle 18.");
+    expect(w.$$(".ea-paused .ea-link-card b").map((b) => b.textContent)).toEqual(["Segnala un disservizio", "Paga online"]);
+    expect(w.$(".ea-paused .ea-section-title")!.textContent).toBe(IT.servicesTitle);
+    expect(w.$(".ea-footer")!.hidden).toBe(true);
+    expect(w.$("[data-role=back]")!.hidden).toBe(true);
+    expect(w.$(".ea-suggestion")).toBeNull();
+    // A question from the page asks nothing either.
+    w.handle.ask("Orari dell'anagrafe");
+    await tick(100);
+    expect(w.$(".ea-paused")).not.toBeNull();
+    expect(apiCalls(w)).toEqual([]);
+    expect(w.events.some(([e]) => e === "error")).toBe(false);
+  });
+
+  it("without a notice or links: only the text, in the middle; the same with the chat hidden (opened from the page)", async () => {
+    const w = mount(undefined, {}, pausedConfig({ paused: "hide" }, { links: [] }));
+    w.handle.open();
+    await until(() => w.$("#ea-paused-text"));
+    expect(w.$(".ea-paused")).toBeNull();
+    expect(w.$(".ea-body > .ea-signin")).not.toBeNull();
+    expect(w.$(".ea-footer")!.hidden).toBe(true);
+  });
+
+  it("a question the server refuses shows the paused screen and keeps the question; resumed, the next open shows the chat", async () => {
+    const state = { paused: null as string | null, refuse: true };
+    const w = mount(undefined, {}, (path, method) => pausedConfig(state)(path, method) ?? (state.refuse ? refusedAsk(path, method) : undefined));
+    w.handle.open();
+    await until(() => w.$(".ea-suggestion"));
+    w.$<HTMLButtonElement>(".ea-suggestion")!.click();
+    await until(() => w.$("#ea-paused-text"));
+    expect(w.$("#ea-paused-text")!.textContent).toBe(IT.paused);
+    expect(w.$(".ea-msg")).toBeNull();
+    expect(w.$<HTMLTextAreaElement>(".ea-input")!.value).toBe("Orari dell'anagrafe");
+    expect(w.$(".ea-footer")!.hidden).toBe(true);
+    expect(w.events.some(([e]) => e === "error")).toBe(false);
+    // Closed and opened again within the minute the settings are cached for: still the paused screen, nothing read.
+    const reads = w.sent.filter((r) => r.path.endsWith("/config")).length;
+    w.handle.close();
+    w.handle.open();
+    await tick(100);
+    expect(w.$("#ea-paused-text")).not.toBeNull();
+    expect(w.sent.filter((r) => r.path.endsWith("/config")).length).toBe(reads);
+    // Resumed: a minute later the settings are read again at the next open, and the chat is back with the question.
+    w.handle.close();
+    state.refuse = false;
+    const now = Date.now.bind(Date);
+    const later = vi.spyOn(Date, "now").mockImplementation(() => now() + 61_000);
+    w.handle.open();
+    await until(() => !w.$("#ea-paused-text"));
+    later.mockRestore();
+    expect(w.sent.filter((r) => r.path.endsWith("/config")).length).toBe(reads + 1);
+    expect(w.$(".ea-footer")!.hidden).toBe(false);
+    expect(w.$<HTMLTextAreaElement>(".ea-input")!.value).toBe("Orari dell'anagrafe");
+    w.$<HTMLButtonElement>(".ea-send")!.click();
+    await until(() => w.$(".ea-msg-assistant .ea-actions"));
+  });
+
+  it("a request for a person goes on: the chat, not the paused screen, and the hidden button shows again for it", async () => {
+    vi.stubGlobal("localStorage", memoryStorage({ "embed-assistant:wgt_1:conversation": "conv_1", "embed-assistant:wgt_1:handoff": JSON.stringify({ c: "conv_1", t: Date.now() }) }));
+    const reply = { id: "msg_h", conversationId: "conv_1", role: "assistant", content: "Buongiorno, sono Maria.", citations: [], status: "complete", feedback: null, createdAt: OLD, author: { type: "human", name: "Maria" } };
+    const w = mount(
+      undefined,
+      {},
+      (path, method) => {
+        const own = pausedConfig({ paused: "hide" })(path, method);
+        if (own) return own;
+        if (path === "/v1/conversations/conv_1/events") return new Promise<Response>(() => {});
+        if (path === "/v1/conversations/conv_1/messages") return json({ items: [reply], nextCursor: null });
+        if (path === "/v1/conversations/conv_1") return json({ id: "conv_1", title: null, createdAt: OLD, updatedAt: OLD, handoffRequestedAt: OLD, mode: "human", agentName: "Maria" });
+        return undefined;
+      },
+      { withLauncher: true },
+    );
+    // As the loader leaves it for a widget paused with the chat hidden.
+    w.$(".ea-launcher")!.hidden = true;
+    await until(() => !w.$(".ea-launcher")!.hidden);
+    w.handle.open();
+    await until(() => w.$(".ea-msg-assistant"));
+    expect(w.$("#ea-paused-text")).toBeNull();
+    expect(w.$(".ea-footer")!.hidden).toBe(false);
+  });
+
+  it("waiting for a person: a refused question is a banner, the conversation stays", async () => {
+    vi.stubGlobal("localStorage", memoryStorage({ "embed-assistant:wgt_1:conversation": "conv_1", "embed-assistant:wgt_1:handoff": JSON.stringify({ c: "conv_1", t: Date.now() }) }));
+    const mine = { id: "msg_u", conversationId: "conv_1", role: "user", content: "Orari?", citations: [], status: "complete", feedback: null, createdAt: OLD };
+    const w = mount(undefined, {}, (path, method) => {
+      const own = pausedConfig({ paused: "notice" })(path, method) ?? refusedAsk(path, method);
+      if (own) return own;
+      if (path === "/v1/conversations/conv_1/events") return new Promise<Response>(() => {});
+      if (path === "/v1/conversations/conv_1/messages") return json({ items: [mine], nextCursor: null });
+      if (path === "/v1/conversations/conv_1") return json({ id: "conv_1", title: null, createdAt: OLD, updatedAt: OLD, handoffRequestedAt: OLD, mode: "assistant", agentName: null });
+      return undefined;
+    });
+    w.handle.open();
+    await until(() => w.$(".ea-msg-user"));
+    const input = w.$<HTMLTextAreaElement>(".ea-input")!;
+    input.value = "Ci siete?";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    w.$<HTMLButtonElement>(".ea-send")!.click();
+    await until(() => w.$(".ea-banner"));
+    expect(w.$(".ea-banner-text")!.textContent).toBe(IT.paused);
+    expect(w.$("#ea-paused-text")).toBeNull();
+    expect(w.$$(".ea-msg-user").map((m) => m.textContent)).toEqual([expect.stringContaining("Orari?")]);
+    expect(input.value).toBe("Ci siete?");
+  });
+});

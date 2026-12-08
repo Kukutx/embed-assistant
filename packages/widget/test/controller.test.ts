@@ -162,6 +162,7 @@ function setup(o: Setup = {}) {
     modeChanged: vi.fn(),
     cleared: vi.fn(),
     signIn: vi.fn(),
+    paused: vi.fn(),
     ackNeeded: vi.fn(() => false),
     ackGiven: vi.fn((_version: string) => false),
     ackVersion: vi.fn((): string | null => null),
@@ -267,6 +268,28 @@ describe("asking", () => {
     expect(s.view.signIn).toHaveBeenCalledTimes(3);
     expect(s.view.restore).toHaveBeenLastCalledWith("And on Saturday?");
     expect(events(s, "error")).toEqual([]);
+  });
+
+  it("paused: the paused screen, the question and its files back in the box, no error for the host", async () => {
+    const s = setup();
+    s.client.createConversation.mockRejectedValueOnce(new ApiError(403, "widget_paused", "paused"));
+    await s.chat.send("Where is my parcel?");
+    expect(s.view.paused).toHaveBeenCalledOnce();
+    expect(s.view.restore).toHaveBeenCalledWith("Where is my parcel?");
+    expect(s.chat.messages).toEqual([]);
+    expect(s.client.createRun).not.toHaveBeenCalled();
+    expect(events(s, "error")).toEqual([]);
+    expect(s.chat.running).toBeNull();
+
+    // Refused at the question (the conversation was there before the pause), with a file.
+    const png = { blob: new Blob(["png"], { type: "image/png" }), name: "photo.png", url: "blob:x", image: true };
+    s.client.createRun.mockRejectedValueOnce(new ApiError(403, "widget_paused", "paused"));
+    await s.chat.send("And now?", false, [png]);
+    expect(s.view.paused).toHaveBeenCalledTimes(2);
+    expect(s.view.filesBack).toHaveBeenCalledWith([png], "And now?", false);
+    expect(s.chat.messages).toEqual([]);
+    expect(events(s, "error")).toEqual([]);
+    expect(s.view.banner).not.toHaveBeenCalled();
   });
 
   it("starts a new conversation when the stored one was deleted", async () => {

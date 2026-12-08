@@ -45,6 +45,8 @@ export interface ChatView {
   cleared(focus: boolean): void;
   /** The assistant is for signed-in users only and the page identifies nobody: the sign-in screen. */
   signIn(): void;
+  /** The widget is paused (the server refused the question): the paused screen, or a banner beside a request for a person. */
+  paused(): void;
   /** The privacy notice must be acknowledged before the visitor writes anything (the block above the input box, drawn now). */
   ackNeeded(): boolean;
   /** The visitor acknowledged this version of the notice in this browser, recently enough (`days`: that version's, from the server). */
@@ -615,6 +617,14 @@ export class ChatController {
         this.remove(vm);
         view.restore(content);
         view.signIn();
+        return;
+      }
+      if (err instanceof ApiError && err.code === "widget_paused") {
+        // Nothing was asked: the question (and its files) wait in the box, behind the paused screen.
+        this.remove(user);
+        this.remove(vm);
+        back();
+        view.paused();
         return;
       }
       if (err instanceof UploadFailed) {
