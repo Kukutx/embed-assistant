@@ -1,6 +1,6 @@
 import { allowed } from "../lib/auth.js";
 import { plural, tx } from "../lib/i18n.js";
-import { accessLabel, address, api, busy, busySubmit, confirmAction, csv, errorNotice, field, fmtBytes, fmtDate, fmtNumber, guardUnsaved, h, headRow, modal, notice, parseJson, present, safely, technicalDetails } from "../lib/ui.js";
+import { accessLabel, address, api, asMessage, busy, busySubmit, confirmAction, csv, errorNotice, field, fmtBytes, fmtDate, fmtNumber, guardUnsaved, h, headRow, modal, notice, parseJson, present, safely, technicalDetails } from "../lib/ui.js";
 import { refreshLater, route } from "../lib/nav.js";
 import { answersDialog } from "./answers.js";
 import { outboundProblem } from "./webhooks.js";
@@ -106,7 +106,8 @@ let acceptDialogs = 0;
 /**
  * Asks with the numbers the refused sync saw, then syncs once with that list accepted, by its id: that sync removes
  * exactly the documents counted here, or none (the server checks it). When another sync refused another list
- * meanwhile, or is under way, nothing is accepted: the dialog says so calmly and shows the list as it is now.
+ * meanwhile, or is under way, this acceptance is not sent: the dialog says so calmly and shows the list as it is now.
+ * A sync under way may be someone else's accepted one, which removes these documents: it never says none were.
  */
 function acceptShorterList(s) {
   let shown = s.shorterList;
@@ -146,22 +147,23 @@ function acceptShorterList(s) {
         // Another list now: shown instead, to read before accepting it.
         show(now.shorterList);
         msg.replaceChildren(notice(tx("The list changed meanwhile: nothing was removed. Check the new one.")));
-      } else {
-        // Nothing to accept now: a sync under way decides again, or no list is refused any more.
-        headline.remove();
-        details.remove();
-        act.remove();
-        cancel.textContent = tx("Close");
-        dlg.setAttribute("aria-describedby", msg.id);
-        msg.replaceChildren(
-          notice(
-            running
-              ? tx("A sync of this source is already under way: nothing was removed. When it has ended, check the list again.")
-              : tx("The list changed meanwhile: nothing was removed, and there is no shorter list to accept now."),
-          ),
-        );
+        cancel.focus();
+        return;
       }
-      cancel.focus();
+      // Nothing to accept now: a sync under way decides again (it may carry someone else's acceptance), or no list is
+      // refused any more (someone else's accepted sync may have removed it). A message now: its own title, one Close.
+      headline.remove();
+      details.remove();
+      buttons.remove();
+      dlg.setAttribute("aria-describedby", msg.id);
+      msg.replaceChildren(
+        notice(
+          running
+            ? tx("Your acceptance was not sent. If someone else accepted this list, the sync under way may remove the documents shown. Check the source when it has ended.")
+            : tx("The list changed meanwhile: your acceptance was not sent. Close this window to see the source as it is now."),
+        ),
+      );
+      asMessage(dlg, running ? tx("A sync is already under way") : tx("No list to accept"));
       return;
     }
     reload = true;
@@ -169,9 +171,10 @@ function acceptShorterList(s) {
   };
   const cancel = h("button", { class: "btn", type: "button", text: tx("Cancel"), onclick: () => dlg.close() });
   const act = h("button", { class: "btn danger-solid", type: "button", text: tx("Accept and sync"), onclick: safely(accept) });
+  const buttons = h("div", { class: "row end" }, cancel, act);
   msg.id = `${id}-msg`;
   show(shown);
-  const dlg = modal(tx("Please confirm"), h("div", { class: "confirm" }, headline, details, msg, h("div", { class: "row end" }, cancel, act)));
+  const dlg = modal(tx("Please confirm"), h("div", { class: "confirm" }, headline, details, msg, buttons));
   // Screen readers read the headline with the dialog's name when focus lands on Cancel, which has it (Enter does not act).
   dlg.setAttribute("aria-describedby", id);
   dlg.classList.add("narrow");

@@ -530,6 +530,16 @@ export function modal(title, content, { wide = false } = {}) {
   return dlg;
 }
 
+/**
+ * Turns a dialog of `modal` that asked a question into a message once there is nothing left to do in it: its own
+ * title (heading and accessible name), and the focus on its Close (the caller removes its other buttons).
+ */
+export function asMessage(dlg, title) {
+  dlg.querySelector(".top h2").textContent = title;
+  dlg.setAttribute("aria-label", title);
+  dlg.querySelector(".top button").focus();
+}
+
 /** Ids that tie a dialog to its message (aria-describedby). */
 let dialogMessages = 0;
 

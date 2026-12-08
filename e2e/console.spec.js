@@ -931,16 +931,23 @@ test("accepts a shorter API list after showing what it removes", async ({ page, 
     await expect(viewer.getByRole("button", { name: "Accept the shorter list" })).toHaveCount(0);
     await viewer.close();
 
-    /** The acceptance was refused: a calm notice (not an error) says nothing was removed, and nothing is left to accept. */
-    const nothingToAccept = async (text) => {
+    /**
+     * The acceptance was not sent and nothing is left to accept: a calm notice (not an error) under the dialog's own
+     * title, with one Close.
+     */
+    const nothingToAccept = async (title, text) => {
+      await expect(dialog.getByRole("heading")).toHaveText(title);
+      await expect(dialog).toHaveAccessibleName(title);
       await expect(dialog.getByRole("status")).toHaveText(text);
       await expect(dialog.locator(".notice.error")).toHaveCount(0);
-      await expect(dialog.getByRole("button", { name: "Accept and sync" })).toHaveCount(0);
       await expect(dialog.getByRole("listitem")).toHaveCount(0);
-      await expect(dialog.locator(".row.end").getByRole("button", { name: "Close" })).toBeFocused();
-      await dialog.locator(".row.end").getByRole("button", { name: "Close" }).click();
+      await expect(dialog.getByRole("button")).toHaveText(["Close"]);
+      await expect(dialog.getByRole("button", { name: "Close" })).toBeFocused();
+      await expectAccessible(page);
+      await dialog.getByRole("button", { name: "Close" }).click();
       await expect(page.locator("dialog[open]")).toHaveCount(0);
     };
+    const underWay = "Your acceptance was not sent. If someone else accepted this list, the sync under way may remove the documents shown. Check the source when it has ended.";
     const decisions = (...ids) => ids.map((n) => ({ id: n, name: `Delibera ${n}`, text: `Testo della delibera numero ${n}, pubblicata all'albo.` }));
     // The server refuses those acceptances (409), which the browser logs.
     allowConsoleError(page, /status of 409 .*\/v1\/admin\/sources\/src_\w+\/sync$/);
@@ -953,7 +960,7 @@ test("accepts a shorter API list after showing what it removes", async ({ page, 
     );
     await accept.click();
     await dialog.getByRole("button", { name: "Accept and sync" }).click();
-    await nothingToAccept("A sync of this source is already under way: nothing was removed. When it has ended, check the list again.");
+    await nothingToAccept("A sync is already under way", underWay);
     expect(await read(id)).toMatchObject({ status: "succeeded", documentCount: 6, shorterList: { items: 2, toRemove: 4 } });
     // Another sync started while the dialog was open, and is still under way when the acceptance arrives (it
     // refuses another list, as many items but other ones): nothing is accepted, and the console says why.
@@ -962,7 +969,7 @@ test("accepts a shorter API list after showing what it removes", async ({ page, 
     list = decisions(3, 4);
     expect((await request.post(`/v1/admin/sources/${id}/sync`, { headers })).status()).toBe(202);
     await dialog.getByRole("button", { name: "Accept and sync" }).click();
-    await nothingToAccept("A sync of this source is already under way: nothing was removed. When it has ended, check the list again.");
+    await nothingToAccept("A sync is already under way", underWay);
     expect(await synced(id)).toMatchObject({ status: "succeeded", documentCount: 6, shorterList: { items: 2, toRemove: 4, titles: ["Delibera 1", "Delibera 2", "Delibera 5", "Delibera 6"] } });
 
     // A sync that listed everything again ended while the dialog was open: no list is refused now, so there is
@@ -975,7 +982,7 @@ test("accepts a shorter API list after showing what it removes", async ({ page, 
     expect((await request.post(`/v1/admin/sources/${id}/sync`, { headers })).status()).toBe(202);
     expect(await synced(id)).toMatchObject({ status: "succeeded", documentCount: 6, shorterList: null });
     await dialog.getByRole("button", { name: "Accept and sync" }).click();
-    await nothingToAccept("The list changed meanwhile: nothing was removed, and there is no shorter list to accept now.");
+    await nothingToAccept("No list to accept", "The list changed meanwhile: your acceptance was not sent. Close this window to see the source as it is now.");
     await expect(accept).toHaveCount(0);
 
     // Another sync refused another list while the dialog was open, and ended before the acceptance arrived: the

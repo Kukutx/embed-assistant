@@ -1705,6 +1705,8 @@
 "The API no longer lists any item (there were {0}): nothing was removed.": "API 已不再列出任何条目（之前有 {0} 个）：未删除任何内容。",
 "This is already running or waiting to run. Try again once it has finished.": "该操作已在运行或正在等待运行。请在完成后重试。",
 "The list changed meanwhile: nothing was removed. Check the new one.": "列表在此期间已有更改：未删除任何内容。请查看新的列表。",
-"The list changed meanwhile: nothing was removed, and there is no shorter list to accept now.": "列表在此期间已有更改：未删除任何内容，目前也没有可接受的较短列表。",
-"A sync of this source is already under way: nothing was removed. When it has ended, check the list again.": "此来源已有同步正在进行：未删除任何内容。同步结束后，请再次查看列表。"
+"Your acceptance was not sent. If someone else accepted this list, the sync under way may remove the documents shown. Check the source when it has ended.": "你的接受请求没有发送。如果其他人已接受此列表，正在进行的同步可能会删除刚才显示的文档。同步结束后，请查看此来源。",
+"The list changed meanwhile: your acceptance was not sent. Close this window to see the source as it is now.": "列表在此期间已有更改：你的接受请求没有发送。关闭此窗口即可查看此来源的当前状态。",
+"A sync is already under way": "同步已在进行中",
+"No list to accept": "没有可接受的列表"
 }
