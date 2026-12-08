@@ -1,8 +1,10 @@
 /**
- * What an `api` source remembers between syncs (knowledge_sources.sync_state): written by the sync
- * (ingest.ts), and partly shown with the source (store.ts).
+ * What a crawled source remembers between syncs (knowledge_sources.sync_state): written by the sync
+ * (ingest.ts), and partly shown with the source (store.ts). List sources (`api`, `sitemap` for a sitemap.xml
+ * or llms.txt) keep the measure of their list and a list a sync refused; every crawled source keeps why its last
+ * sync read it only in part.
  */
-import type { ShorterList } from "@embed-assistant/protocol";
+import type { ShorterList, SourceSyncNote } from "@embed-assistant/protocol";
 import type { SourceRow } from "../db/store.js";
 import { sha256Hex } from "../lib/crypto.js";
 import type { ApiPageRecord } from "./connectors/jsonApi.js";
@@ -15,7 +17,7 @@ import type { ApiPageRecord } from "./connectors/jsonApi.js";
 export type RefusedList = Omit<ShorterList, "id"> & { scope: string; digest: string };
 
 export interface ApiSyncState {
-  /** Validators of the last complete, clean read, when the API sent some: hash of the settings, limits and readers it used. */
+  /** api sources: validators of the last complete, clean read, when the API sent some: hash of the settings, limits and readers it used. */
   key?: string;
   pages?: ApiPageRecord[];
   /** Digest of the documents that read left (external id and content hash). */
@@ -25,7 +27,12 @@ export interface ApiSyncState {
   scope?: string;
   /** The list the last sync refused. */
   refused?: RefusedList;
+  /** Why the last sync read the source only in part (it removed nothing), under the settings it read with (apiScopeKey). */
+  partial?: { scope: string; notes: SourceSyncNote[] };
 }
+
+/** Sources that read a list (an API's items, a sitemap's or llms.txt's pages): the shorter-list guard protects them. */
+export const isListSource = (type: string): boolean => type === "api" || type === "sitemap";
 
 /** The item count of the last good sync is compared only while the address, settings and item limit stay the same. */
 export function apiScopeKey(source: Pick<SourceRow, "url" | "config" | "max_pages">): string {
@@ -62,7 +69,7 @@ export function listBaseline(state: ApiSyncState | null | undefined, scope: stri
  * and accepted: one stored without them (by an unreleased build) is none, and the next sync refuses the list again.
  */
 export function refusedState(source: Pick<SourceRow, "type" | "url" | "config" | "max_pages" | "sync_state">): RefusedList | null {
-  if (source.type !== "api") return null;
+  if (!isListSource(source.type)) return null;
   const refused = (source.sync_state as ApiSyncState | null | undefined)?.refused;
   if (!refused || refused.scope !== apiScopeKey(source)) return null;
   if (typeof refused.digest !== "string" || ![refused.items, refused.lastComplete, refused.toRemove].every(isCount) || typeof refused.held !== "boolean" || !Array.isArray(refused.titles)) return null;
@@ -76,6 +83,16 @@ export function refusedState(source: Pick<SourceRow, "type" | "url" | "config" |
  */
 export function shorterListId(sourceId: string, refused: RefusedList): string {
   return sha256Hex(JSON.stringify([sourceId, refused.scope, refused.digest, refused.items, refused.lastComplete, refused.held, refused.toRemove])).slice(0, 32);
+}
+
+/**
+ * Why the last sync read the source only in part, while the source is read with the settings that read it and no
+ * other sync is queued or under way (those decide again); none otherwise.
+ */
+export function syncNotes(source: Pick<SourceRow, "status" | "url" | "config" | "max_pages" | "sync_state">): SourceSyncNote[] {
+  const partial = (source.sync_state as ApiSyncState | null | undefined)?.partial;
+  if (source.status !== "succeeded" || !partial || partial.scope !== apiScopeKey(source) || !Array.isArray(partial.notes)) return [];
+  return partial.notes.filter((n) => (n.code === "page_limit" || n.code === "sitemap_files") && isCount(n.params?.limit));
 }
 
 /** What the source shows of the list the last sync refused (see refusedState). */

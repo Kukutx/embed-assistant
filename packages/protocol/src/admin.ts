@@ -882,11 +882,12 @@ const SourceDescription = z.string().trim().max(SOURCE_DESCRIPTION_MAX);
 export const SOURCE_MAX_PAGES = 5000;
 
 /**
- * `api` sources: the last sync refused the API's list, so it removed nothing. The list held less than half
- * of the items of the last complete sync, or of the documents the source holds when they are more, or none
- * (a partial list answered with `200` looks the same). When the API really lists fewer items now, accept it
- * once with `POST /v1/admin/sources/{id}/sync` and `{ "acceptShorterList": { "id": <id> } }`. Null once a
- * sync refuses nothing, and after a change of the source's address, settings or item limit.
+ * List sources (`api`, and `sitemap` for a sitemap.xml or llms.txt, 1.0.44): the last sync refused the list, so it
+ * removed nothing. The list held less than half of the items (pages) of the last complete sync, or of the documents
+ * the source holds when they are more, or none (a partial list answered with `200` looks the same). When the list
+ * really is shorter now, accept it once with `POST /v1/admin/sources/{id}/sync` and
+ * `{ "acceptShorterList": { "id": <id> } }`. Null once a sync refuses nothing, and after a change of the source's
+ * address, settings or item (page) limit.
  */
 export const ShorterList = z.object({
   /**
@@ -894,7 +895,7 @@ export const ShorterList = z.object({
    * other counts, other settings) has another id; the same list refused again by a later sync keeps it.
    */
   id: z.string(),
-  /** Different items the API listed (one listed twice counts once). */
+  /** Different items the API listed (one listed twice counts once); for a sitemap or llms.txt, the pages it listed. */
   items: z.number().int(),
   /**
    * What the list was measured against: the items of the last complete sync under these settings, or, when
@@ -903,7 +904,7 @@ export const ShorterList = z.object({
   lastComplete: z.number().int(),
   /** `lastComplete` counts the documents the source holds, not the items of its last complete sync. */
   held: z.boolean(),
-  /** Documents the API no longer listed: accepting the list removes exactly these, or nothing. */
+  /** Documents the list no longer holds: accepting it removes exactly these, or nothing. */
   toRemove: z.number().int(),
   /** Titles of a few of them (at most 5, numbers in them in order: "n. 4" before "n. 10"). */
   titles: z.array(z.string()),
@@ -913,16 +914,29 @@ export type ShorterList = z.infer<typeof ShorterList>;
 /** Body of `POST /v1/admin/sources/{id}/sync`; optional (no body, or one not sent as JSON: an ordinary sync). */
 export const SourceSyncInput = z.object({
   /**
-   * `api` sources: accept the shorter list the last sync refused, for one sync, by its `id` (the source's
-   * `shorterList.id` as it was read; when the source refuses another list by then, 409 `changed`). That sync
-   * removes the documents the API no longer lists, also below half or with an empty list, but only the
-   * `toRemove` documents of that list, under the settings it was read with, after a complete read (every page,
-   * within the item limit, no item failed) that lists at least its `items` items; otherwise it removes nothing,
-   * and a list that changed meanwhile is offered again. An accepted empty list removes every document of the source.
+   * `api` and `sitemap` sources: accept the shorter list the last sync refused, for one sync, by its `id` (the
+   * source's `shorterList.id` as it was read; when the source refuses another list by then, 409 `changed`). That
+   * sync removes the documents the list no longer holds, also below half or with an empty list, but only the
+   * `toRemove` documents of that list, under the settings it was read with, after a complete read (`api`: every
+   * page, within the item limit, no item failed; `sitemap`: every sitemap file, within the page limit, few enough
+   * pages failed to remove what is gone) that lists at least its `items` items; otherwise it removes nothing, and a
+   * list that changed meanwhile is offered again. An accepted empty list removes every document of the source.
    */
   acceptShorterList: z.object({ id: z.string().min(1).max(64) }).optional(),
 });
 export type SourceSyncInput = z.infer<typeof SourceSyncInput>;
+
+/**
+ * Why the last sync of a crawled source read it only in part, so that it removed nothing (1.0.44): a code with its
+ * figures, for clients to word in their own language (`lastError` holds the server's own words). `page_limit`: it
+ * stopped at the source's page limit (`maxPages`) with more pages found (`website`) or listed (`sitemap`);
+ * `sitemap_files`: the sitemap index lists more sitemap files than a sync reads. `params.limit` is that limit.
+ */
+export const SourceSyncNote = z.object({
+  code: z.enum(["page_limit", "sitemap_files"]),
+  params: z.object({ limit: z.number().int() }),
+});
+export type SourceSyncNote = z.infer<typeof SourceSyncNote>;
 
 export const KnowledgeSource = z.object({
   id: Id,
@@ -941,8 +955,14 @@ export const KnowledgeSource = z.object({
   syncIntervalHours: z.number().int().nullable(),
   /** `api` sources: how the API is read; null for other types. */
   config: ApiSourceSettings.nullable().optional(),
-  /** `api` sources: the list the last sync refused, which can be accepted; null otherwise. Left out before 1.0.44. */
+  /** `api` and `sitemap` sources: the list the last sync refused, which can be accepted; null otherwise. Left out before 1.0.44. */
   shorterList: ShorterList.nullable().optional(),
+  /**
+   * Crawled sources: why their last sync read them only in part (nothing was removed); empty when it read them in
+   * full, while a sync is queued or running, after a failed sync, and once the address or page limit changes. Left
+   * out before 1.0.44.
+   */
+  syncNotes: z.array(SourceSyncNote).optional(),
   lastIngestedAt: Timestamp.nullable(),
   createdAt: Timestamp,
 });
@@ -1948,6 +1968,7 @@ export const CapacityAlertCode = z.enum([
   "budget_trend",
   "storage_high",
   "source_sync_failed",
+  "source_sync_partial",
   "search_keyword_only",
   "private_alias_missing",
   "private_model_dropped",

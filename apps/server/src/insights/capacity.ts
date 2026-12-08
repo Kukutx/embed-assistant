@@ -4,13 +4,15 @@
  * stable codes that the console puts into plain words. Periods follow the overview (whole
  * calendar days in the viewer's time zone); budgets follow their own UTC days.
  */
-import type { CapacityAlert, CapacityBudget, CapacityDeployment, CapacityPeriod, CapacityReport, ModelAliasProblem, ModelKind } from "@embed-assistant/protocol";
+import type { CapacityAlert, CapacityBudget, CapacityDeployment, CapacityPeriod, CapacityReport, ModelAliasProblem, ModelKind, SourceSyncNote } from "@embed-assistant/protocol";
 import { publicSuffixWildcard } from "../auth/origin.js";
 import type { Config } from "../config.js";
 import type { Sql } from "../db/pool.js";
 import { connectionLocation } from "../models/connections.js";
 import { dataLocation, isLocalModelUrl } from "../models/location.js";
 import { keywordOnlySearches } from "../knowledge/searchHealth.js";
+import { syncNotes } from "../knowledge/apiSyncState.js";
+import type { SourceRow } from "../db/store.js";
 import { iso } from "../lib/time.js";
 import type { ModelRegistry } from "../models/registry.js";
 import { unreadableSecrets, type SecretKind, type UnreadableSecret } from "../ops/rotateSecrets.js";
@@ -123,6 +125,8 @@ export interface AlertInput {
   budgets: CapacityBudget[];
   storage: CapacityReport["storage"];
   failedSources: { id: string; name: string; error: string | null }[];
+  /** Crawled sources whose last sync read them only in part, and why (one entry per reason). */
+  partialSources?: { id: string; name: string; type: string; note: SourceSyncNote }[];
   /** Searches that used keyword matches only in the last hour (this server process), and the embeddings deployment. */
   keywordOnly?: { failures: number; lastAt: string | null; target: { id: string; name: string } | null };
   /** Problems of the model aliases the tenant's assistants use (ModelRegistry.aliasProblems), with those assistants' names. */
@@ -148,6 +152,7 @@ const CODE_ORDER: CapacityAlert["code"][] = [
   "failed_answers",
   "budget_runs_out_today",
   "source_sync_failed",
+  "source_sync_partial",
   "slow_first_token",
   "budget_average_high",
   "budget_trend",
@@ -220,6 +225,10 @@ export function capacityAlerts(i: AlertInput, t: CapacityThresholds): CapacityAl
   }
   for (const src of i.failedSources) {
     out.push({ code: "source_sync_failed", severity: "warning", params: { source: src.name, error: src.error }, target: { type: "source", id: src.id, name: src.name } });
+  }
+  for (const src of i.partialSources ?? []) {
+    const params = { source: src.name, type: src.type, reason: src.note.code, limit: src.note.params.limit };
+    out.push({ code: "source_sync_partial", severity: "warning", params, target: { type: "source", id: src.id, name: src.name } });
   }
   for (const p of i.aliasProblems ?? []) {
     const alias = { type: "alias" as const, id: p.alias, name: p.alias };
@@ -322,7 +331,7 @@ export async function capacity(d: CapacityDeps, tenantId: string, days: number, 
   // Failovers without a phase (before 1.0.42) were answers.
   const isHelper = sql`coalesce(f->>'phase', 'answer') = 'helper'`;
   const dayOf = sql`to_char((created_at AT TIME ZONE ${tz})::date, 'YYYY-MM-DD')`;
-  const [groups, helperGroups, speed, deploymentSpeed, failoverRows, widgets, widgetDays, [store], failedSources, connections, aliasRows, unreadable] = await fewAtATime(REPORT_QUERY_WIDTH, [
+  const [groups, helperGroups, speed, deploymentSpeed, failoverRows, widgets, widgetDays, [store], failedSources, connections, aliasRows, unreadable, partialRows] = await fewAtATime(REPORT_QUERY_WIDTH, [
     () => sql<RunGroup[]>`
       SELECT cur, day, dep, alias, status, extractive, failed_over, count(*)::int AS n,
         coalesce(sum(inp), 0)::float8 AS inp, coalesce(sum(out), 0)::float8 AS out,
@@ -380,6 +389,10 @@ export async function capacity(d: CapacityDeps, tenantId: string, days: number, 
       FROM model_connections WHERE tenant_id = ${tenantId}`,
     () => sql<{ name: string; model_alias: string }[]>`SELECT name, model_alias FROM assistants WHERE tenant_id = ${tenantId} ORDER BY name`,
     () => (d.key ? unreadableSecrets(sql, d.key, tenantId) : Promise.resolve([])),
+    // Sources whose last sync noted a partial read (see syncNotes: only under the settings it read with).
+    () => sql<Pick<SourceRow, "id" | "name" | "type" | "status" | "url" | "config" | "max_pages" | "sync_state">[]>`
+      SELECT id, name, type, status, url, config, max_pages, sync_state FROM knowledge_sources
+      WHERE tenant_id = ${tenantId} AND status = 'succeeded' AND sync_state ? 'partial' ORDER BY name`,
   ]);
 
   // Who each deployment is: a console connection, else the server's configuration.
@@ -594,6 +607,7 @@ export async function capacity(d: CapacityDeps, tenantId: string, days: number, 
       budgets,
       storage,
       failedSources,
+      partialSources: partialRows.flatMap((r) => syncNotes(r).map((note) => ({ id: r.id, name: r.name, type: r.type, note }))),
       keywordOnly: { failures: keyword.failures, lastAt: keyword.lastAt, target: keyword.deploymentId ? { id: keyword.deploymentId, name: nameOf(keyword.deploymentId) } : null },
       // The assistants' aliases; for a model that cannot be called, every alias that lists it.
       aliasProblems: models

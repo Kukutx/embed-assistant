@@ -36,7 +36,7 @@ import { storedText } from "../i18n/messages.js";
 import { iso, isoOrNull } from "../lib/time.js";
 import { newId } from "../lib/ids.js";
 import { isUnreadable } from "../lib/storedSecrets.js";
-import { refusedList } from "../knowledge/apiSyncState.js";
+import { refusedList, syncNotes } from "../knowledge/apiSyncState.js";
 import type { Sql } from "./pool.js";
 
 type Tx = Sql | import("postgres").TransactionSql<{}>;
@@ -363,6 +363,7 @@ export const toSource = (r: SourceRow, key: Buffer): KnowledgeSource => ({
   syncIntervalHours: r.sync_interval_hours,
   config: r.type === "api" && r.config ? { ...r.config, headersUnreadable: isUnreadable(key, r.secret_headers_enc) } : null,
   shorterList: refusedList(r),
+  syncNotes: syncNotes(r),
   lastIngestedAt: isoOrNull(r.last_ingested_at),
   createdAt: iso(r.created_at),
 });
