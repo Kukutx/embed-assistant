@@ -6,7 +6,7 @@ Indice: [Prima di cominciare](#prima-di-cominciare) · [Panoramica](#panoramica)
 
 ## Prima di cominciare
 
-- **Salvare significa pubblicare.** Non esistono bozze né un passaggio di pubblicazione separato: quando premi **Salva**, i visitatori ricevono subito la modifica. Prova prima le modifiche (con il riquadro **Prova** dell'assistente o con il pulsante **Prova** del widget).
+- **Salvare significa pubblicare.** Non esistono bozze né un passaggio di pubblicazione separato: quando premi **Salva**, i visitatori ricevono la modifica entro un minuto. Prova prima le modifiche (con il riquadro **Prova** dell'assistente o con il pulsante **Prova** del widget).
 - **Le operazioni distruttive chiedono conferma.** La finestra **Conferma l'operazione** spiega che cosa succederà: leggila prima di premere il pulsante rosso. In questa guida le operazioni che non si possono annullare sono indicate con **Non si può annullare**.
 - **Il ruolo decide che cosa funziona.** La maggior parte delle pagine nasconde i pulsanti che il tuo ruolo non può usare e, dove puoi solo consultare, mostra **Visualizza** al posto di **Modifica**. Se un pulsante del genere compare comunque, premendolo ottieni solo un messaggio di errore. Vedi i [ruoli](per-iniziare.md#ruoli).
 - **Ogni modifica viene registrata** nel **Registro delle attività**, con chi l'ha fatta e quando.

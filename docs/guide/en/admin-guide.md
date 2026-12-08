@@ -6,7 +6,7 @@ Contents: [Before you start](#before-you-start) · [Overview](#overview) · [Ass
 
 ## Before you start
 
-- **Saving publishes.** There is no draft or separate "publish" step: when you press **Save**, visitors get the change straight away. Try changes first (the **Try it** panel of an assistant, the **Try** button of a widget).
+- **Saving publishes.** There is no draft or separate "publish" step: when you press **Save**, visitors get the change within a minute. Try changes first (the **Try it** panel of an assistant, the **Try** button of a widget).
 - **Destructive actions ask first.** A **Please confirm** window shows what will happen. Read it before you press the red button. In this guide, actions that cannot be undone are marked **Cannot be undone**.
 - **Your role decides what works.** Most pages hide the buttons your role may not use, and show **View** instead of **Edit** when you may only read. Where such a button still shows, pressing it only shows an error. See [roles](getting-started.md#roles).
 - **Every change is recorded** in the **Audit log**, with who made it and when.
