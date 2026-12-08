@@ -418,20 +418,34 @@ export const ingestJob = (deps: IngestDeps) => (job: Pick<JobRow, "tenant_id" | 
 interface AcceptanceRun {
   accept: ShorterListAcceptance;
   attempt: SyncAttempt;
+  /** Nothing left for this run to record: it recorded the outcome, or another run of the job did. */
   settled: boolean;
 }
 
-/** Records what became of an accepted shorter list, with the sync's own writes, and takes it off its job. */
+/**
+ * Takes the acceptance off its job in `tx`, the transaction that records its outcome, before anything else there:
+ * true for the one run of the job that does (it writes the audit row, and may use the acceptance); false when
+ * another run of the same job took it already (a job claimed twice, such as a stale one taken over while the first
+ * run still held it): that run recorded it, and this one is an ordinary sync. A sync outside the queue always has it.
+ */
+async function takeAcceptance(tx: Tx, run: AcceptanceRun): Promise<boolean> {
+  if (!run.attempt.jobId) return true;
+  const taken = await tx`UPDATE jobs SET payload = payload - 'acceptShorterList' WHERE id = ${run.attempt.jobId} AND payload ? 'acceptShorterList' RETURNING id`;
+  if (!taken.length) run.settled = true;
+  return taken.length > 0;
+}
+
+/** Records what became of an accepted shorter list, with the sync's own writes in `tx`: once per acceptance. */
 async function settleAcceptance(tx: Tx, tenantId: string, sourceId: string, run: AcceptanceRun, o: AcceptanceOutcome, removed: number): Promise<void> {
-  await auditAcceptance(tx, tenantId, sourceId, run.accept, o, removed);
-  if (run.attempt.jobId) await tx`UPDATE jobs SET payload = payload - 'acceptShorterList' WHERE id = ${run.attempt.jobId}`;
-  run.settled = true;
+  if (await takeAcceptance(tx, run)) await auditAcceptance(tx, tenantId, sourceId, run.accept, o, removed);
 }
 
 /** An acceptance whose sync could not read the list: not applied, once no attempt follows (or `now`). */
 async function acceptanceFailed(deps: IngestDeps, tenantId: string, sourceId: string, run: AcceptanceRun | null, error: string, now = false): Promise<void> {
   if (!run || run.settled || !(now || run.attempt.last)) return;
-  await settleAcceptance(deps.sql, tenantId, sourceId, run, { applied: false, reason: "failed", items: null, lastComplete: null, error: error.slice(0, 500) }, 0);
+  const failed: AcceptanceOutcome = { applied: false, reason: "failed", items: null, lastComplete: null, error: error.slice(0, 500) };
+  await deps.sql.begin((tx) => settleAcceptance(tx, tenantId, sourceId, run, failed, 0));
+  run.settled = true;
 }
 
 /**
@@ -531,8 +545,8 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
   const accept = run?.accept;
   /** api sources: the list this sync refused (shorter than half, or empty), kept for the console. */
   let refusal: Pick<RefusedList, "items" | "lastComplete" | "scope"> | null = null;
-  /** api sources: what became of the accepted shorter list (audited when the sync ends). */
-  let outcome: AcceptanceOutcome | null = null;
+  /** api sources: what became of the accepted shorter list (audited when the sync ends; set by `decide`). */
+  let outcome = null as AcceptanceOutcome | null;
   try {
     const seen = new Set<string>();
     /** Documents of pages that failed this time (not gone): kept as they were, not pruned. */
@@ -558,6 +572,8 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
     const notes: string[] = [];
     /** api sources: what the read listed (different items), and what it is measured against. */
     let listed: { items: number; baseline: number | undefined; lastComplete: number; scope: string; complete: boolean } | null = null;
+    /** api sources: decides again as an ordinary sync, when another run of the job used the acceptance (see takeAcceptance). */
+    let ordinary: (() => void) | null = null;
     /** Why the accepted shorter list was not applied, for the source's lastError. */
     const unapplied = (why: NonNullable<AcceptanceOutcome["reason"]>) => `the accepted shorter list of ${accept!.items} items was not applied: ${UNAPPLIED[why]}`;
     /**
@@ -567,7 +583,7 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
     const refuse = (because: string | null) => {
       const l = listed!;
       if (l.complete && l.lastComplete > 0) refusal = { items: l.items, lastComplete: l.lastComplete, scope: l.scope };
-      if (l.items === 0) throw new ApiListRefused(`the API returned no items${because ? ` (${because})` : ""}`);
+      if (l.items === 0) throw new ApiListRefused(`the API returned no items${because ? ` (${because})` : ""}`, "the API returned no items");
       keepAll = true;
       const note = `the API returned ${l.items} items, less than half of the ${l.baseline} of the last complete sync, so nothing was removed (${because ?? "if the API really lists fewer items now, accept the shorter list"})`;
       notes.push(note);
@@ -676,6 +692,7 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
           if (run) await settleAcceptance(tx, tenantId, sourceId, run, { applied: false, reason: "not_needed", items: null, lastComplete: state?.goodItems ?? null }, 0);
           await setSourceStatus(tx, tenantId, sourceId, "succeeded");
         });
+        if (run) run.settled = true;
         deps.log.info({ sourceId, requests: result.pages?.length }, "ingest: api source unchanged (304 Not Modified)");
         await emitWebhook(deps.sql, tenantId, "source.synced", { sourceId, status: "succeeded", unchanged: true, failures: 0, skipped: 0 }).catch(() => {});
         return;
@@ -723,16 +740,26 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
         if (failures) return "incomplete";
         return items < a.items ? "fewer_items" : null;
       };
-      const why = accept ? whyNot(accept) : null;
-      if (accept) outcome = { applied: !why, ...(why ? { reason: why } : {}), items, lastComplete: listed.lastComplete };
-      const because = why && why !== "not_needed" ? unapplied(why) : null;
-      if (shorter && (!accept || why)) refuse(because);
-      else if (because) {
-        // The read was incomplete, or the settings changed: the acceptance is not used, the sync is an ordinary one.
-        notes.push(because);
-      } else if (accept && !why) {
-        deps.log.info({ sourceId, items, baseline: listed.lastComplete, accepted: accept.items }, "ingest: the accepted shorter list is applied");
-      }
+      /** What the sync does with the list, with the acceptance or without (its notes, the refusal, the outcome). */
+      const decide = (a: ShorterListAcceptance | undefined) => {
+        const why = a ? whyNot(a) : null;
+        outcome = a ? { applied: !why, ...(why ? { reason: why } : {}), items, lastComplete: listed!.lastComplete } : null;
+        const because = why && why !== "not_needed" ? unapplied(why) : null;
+        if (shorter && (!a || why)) refuse(because);
+        else if (because) {
+          // The read was incomplete, or the settings changed: the acceptance is not used, the sync is an ordinary one.
+          notes.push(because);
+        } else if (a && !why) {
+          deps.log.info({ sourceId, items, baseline: listed!.lastComplete, accepted: a.items }, "ingest: the accepted shorter list is applied");
+        }
+      };
+      const before = notes.length;
+      decide(accept);
+      ordinary = () => {
+        notes.length = before;
+        refusal = null;
+        decide(undefined);
+      };
     } else if (source.type === "website") {
       const scope = crawlScope(source.url!);
       const robots = await fetchRobots(scope.origin, fetchOpts);
@@ -775,11 +802,18 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
     // Pruning and the final status are written under the lease, in one transaction.
     await lease.write(async (tx) => {
       const keep = [...seen, ...kept];
-      if (prune && accept && outcome?.applied) {
+      // An acceptance is used once: taken off its job first. When another run of the job took it, that run
+      // recorded it, and this sync does what it would do without it.
+      const mine = run ? await takeAcceptance(tx, run) : false;
+      if (run && !mine) {
+        ordinary!();
+        if (keepAll) prune = false;
+      }
+      if (prune && run && mine && outcome?.applied) {
         // An accepted list removes exactly the documents the refused sync counted, or none. An API that lists
         // other items now (more to remove, or the same number but others) is refused again, with its new list.
         const gone = await removable(tx, sourceId, keep);
-        if (gone.toRemove !== accept.toRemove || gone.digest !== accept.digest) {
+        if (gone.toRemove !== run.accept.toRemove || gone.digest !== run.accept.digest) {
           outcome = { ...outcome, applied: false, reason: "changed" };
           prune = false;
           refuse(unapplied("changed")); // an empty list throws: nothing of this transaction is kept, the failure records it
@@ -796,11 +830,12 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
         const refused = refusal ? { ...refusal, ...(await removable(tx, sourceId, keep)) } : null;
         // Validators for the next sync only after a complete, clean read whose documents are all stored.
         await saveApiState(tx, sourceId, apiKey && apiPages && prune && !failures ? { key: apiKey, pages: apiPages } : null, good, refused);
-        if (run && outcome) await settleAcceptance(tx, tenantId, sourceId, run, { ...outcome, applied: outcome.applied && prune }, removed);
+        if (run && mine && outcome) await auditAcceptance(tx, tenantId, sourceId, run.accept, { ...outcome, applied: outcome.applied && prune }, removed);
       }
       const note = source.type === "api" ? notes.join("; ").slice(0, 1000) || null : failures ? `${failures} page(s) failed` : null;
       await setSourceStatus(tx, tenantId, sourceId, "succeeded", note);
     });
+    if (run) run.settled = true;
     // Receivers learn when a sync removed documents because an admin accepted a shorter list.
     const acceptedShorterList = accept && outcome?.applied && prune ? { accepted: accept.items, items: outcome.items, lastComplete: outcome.lastComplete, removed } : undefined;
     await emitWebhook(deps.sql, tenantId, "source.synced", { sourceId, status: "succeeded", pages: seen.size, failures, skipped, ...(acceptedShorterList ? { acceptedShorterList } : {}) }).catch(() => {});
@@ -808,18 +843,22 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
     // A lost lease (also while writing the failure below) goes to ingestSource: the sync that took over reports the source's status.
     if (err instanceof SyncLeaseLost) throw err;
     // A sitemap or llms.txt on a private network: name the setting rather than the guard's words.
-    const message = (isPrivateRefusal(err) ? privateNetworkMessage("INGEST_ALLOW_PRIVATE_NETWORKS") : (err as Error).message).slice(0, 500);
+    let message = (isPrivateRefusal(err) ? privateNetworkMessage("INGEST_ALLOW_PRIVATE_NETWORKS") : (err as Error).message).slice(0, 500);
+    // An acceptance whose list was read ends here; otherwise its job tries again with it, until the last attempt.
+    const ends = !run || run.settled ? null : outcome && err instanceof ApiListRefused ? outcome : run.attempt.last ? ({ applied: false, reason: "failed", items: null, lastComplete: null, error: message } as const) : null;
     await lease.write(async (tx) => {
+      // Taken off its job first, as in the final write; when another run of the job used it, this one failed as an ordinary sync.
+      const mine = run && ends ? await takeAcceptance(tx, run) : false;
+      if (run && ends && !mine && err instanceof ApiListRefused) message = err.ordinary;
       if (source.type === "api") {
         // Only a refused empty list is kept to be accepted; any other failure leaves nothing to accept.
         const refused = refusal && err instanceof ApiListRefused ? { ...refusal, ...(await removable(tx, sourceId, [])) } : null;
         await saveRefusal(tx, sourceId, refused);
-        // An acceptance whose list was read ends here; otherwise its job tries again with it, until the last attempt.
-        if (run && outcome && err instanceof ApiListRefused) await settleAcceptance(tx, tenantId, sourceId, run, outcome, 0);
-        else if (run?.attempt.last) await settleAcceptance(tx, tenantId, sourceId, run, { applied: false, reason: "failed", items: null, lastComplete: null, error: message }, 0);
+        if (run && ends && mine) await auditAcceptance(tx, tenantId, sourceId, run.accept, ends, 0);
       }
       await setSourceStatus(tx, tenantId, sourceId, "failed", message);
     });
+    if (run && ends) run.settled = true;
     await emitWebhook(deps.sql, tenantId, "source.synced", { sourceId, status: "failed", error: message }).catch(() => {});
     // A refused list would be refused again: its job ends here (the source says failed), so the list can be
     // accepted at once instead of after the attempts to come.
@@ -846,7 +885,15 @@ const MAX_REPLAY_LINKS = 2000;
 const SHRINK_LIMIT = 0.5;
 
 /** An api source's empty list, refused: the sync fails and nothing changes (its job is not tried again). */
-class ApiListRefused extends Error {}
+class ApiListRefused extends Error {
+  /** `ordinary`: the message without what became of an acceptance, for a run whose acceptance another run of the job used. */
+  constructor(
+    message: string,
+    readonly ordinary: string,
+  ) {
+    super(message);
+  }
+}
 
 /** What became of a shorter list an admin accepted for a sync. */
 interface AcceptanceOutcome {

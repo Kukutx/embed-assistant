@@ -763,6 +763,58 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     expect(await outcomeRows(id)).toEqual([["sources.shorter-list-applied", { accepted: 2, items: 2, lastComplete: 6, removed: 4 }]]);
   });
 
+  it("uses an acceptance once when its job runs twice, and records it once", async () => {
+    /** The queued job that carries the acceptance, as a second instance that claimed it at the same time read it. */
+    const queuedJob = async (id: string) => {
+      const [job] = await sql<{ id: string; payload: Record<string, unknown> }[]>`
+        SELECT id, payload FROM jobs WHERE type = 'ingest_source' AND status = 'queued' AND payload->>'sourceId' = ${id}`;
+      expect(job!.payload).toHaveProperty("acceptShorterList");
+      return job!;
+    };
+    const runAgain = (job: { id: string; payload: Record<string, unknown> }, attempts = 2) =>
+      ingestJob(s.ingest)({ tenant_id: tenantId, id: job.id, attempts, payload: job.payload });
+
+    // Applied by the first run; the second finds the list no shorter: no second entry.
+    const id = await create("Twice", items(...range(6)));
+    list = items(1, 2);
+    await sync(id);
+    await admin("POST", `/sources/${id}/sync`, await accepting(id), 202);
+    const job = await queuedJob(id);
+    await runJobs();
+    await runAgain(job);
+    expect(await docs(id)).toEqual(["1", "2"]);
+    // Nor when the second finds the source busy on its last attempt.
+    await sql`INSERT INTO source_sync_leases (source_id, holder, expires_at) VALUES (${id}, 'another', now() + interval '5 minutes')`;
+    await expect(runAgain(job, 3)).rejects.toThrow(/already running/);
+    await sql`DELETE FROM source_sync_leases WHERE source_id = ${id}`;
+    expect(await outcomeRows(id)).toEqual([["sources.shorter-list-applied", { accepted: 2, items: 2, lastComplete: 6, removed: 4 }]]);
+
+    // Not applied by the first run (other documents would go); by the second run the API lists what would remove
+    // exactly the documents accepted: that run is an ordinary sync, which removes nothing and records nothing.
+    const stale = await create("Twice, stale", items(...range(10)));
+    list = items(1, 2, 3);
+    await sync(stale);
+    await admin("POST", `/sources/${stale}/sync`, await accepting(stale), 202);
+    const first = await queuedJob(stale);
+    list = items(1, 2, 11);
+    await runJobs();
+    list = items(1, 2, 3, 11);
+    await runAgain(first);
+    expect(await docs(stale)).toEqual([...range(11).map(String)]);
+    const after = await source(stale);
+    expect(after).toMatchObject({ status: "succeeded", documentCount: 11, shorterList: { items: 4, lastComplete: 10, toRemove: 7 } });
+    expect(after.lastError).toBe("the API returned 4 items, less than half of the 10 of the last complete sync, so nothing was removed (if the API really lists fewer items now, accept the shorter list)");
+    // Its notes are an ordinary sync's too, also when the list is empty.
+    list = items(1, 11);
+    await runAgain(first);
+    expect((await source(stale)).lastError).toBe("the API returned 2 items, less than half of the 10 of the last complete sync, so nothing was removed (if the API really lists fewer items now, accept the shorter list)");
+    list = [];
+    await runAgain(first);
+    expect(await source(stale)).toMatchObject({ status: "failed", lastError: "the API returned no items", documentCount: 11, shorterList: { items: 0, toRemove: 11 } });
+    expect(await outcomeRows(stale)).toEqual([["sources.shorter-list-not-applied", { accepted: 3, items: 3, lastComplete: 10, removed: 0, reason: "changed" }]]);
+    expect((await synced(stale)).some((e) => e.acceptedShorterList)).toBe(false);
+  });
+
   it("ends an accepted sync of a source deleted meanwhile at once", async () => {
     const id = await create("Deleted", items(...range(6)));
     list = items(1, 2);
@@ -786,7 +838,9 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     expect((await source(page.id)).shorterList).toBeNull();
     const acceptShorterList = { items: 1, toRemove: 3, digest: "d", scope: refused.scope, actor: { type: "api_key", id: keyId, name: "test" }, requestId: "req-1" };
     // The first of 3 attempts: the acceptance ends at once, the sync is an ordinary one (this one fails).
-    await ingestJob(s.ingest)({ tenant_id: tenantId, id: "job_by_hand", attempts: 1, payload: { sourceId: page.id, acceptShorterList } }).catch(() => {});
+    const payload = { sourceId: page.id, acceptShorterList };
+    await sql`INSERT INTO jobs (id, tenant_id, type, payload, status, attempts) VALUES ('job_by_hand', ${tenantId}, 'ingest_source', ${sql.json(payload as never)}, 'running', 1)`;
+    await ingestJob(s.ingest)({ tenant_id: tenantId, id: "job_by_hand", attempts: 1, payload }).catch(() => {});
     expect(await outcomeRows(page.id)).toEqual([
       ["sources.shorter-list-not-applied", { accepted: 1, items: null, lastComplete: null, removed: 0, reason: "failed", error: "only api sources refuse a shorter list" }],
     ]);
