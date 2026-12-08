@@ -11,12 +11,13 @@ const MAX_ANSWER = 20000;
 /** Rows sent per import request (the API takes up to 1000). */
 const IMPORT_BATCH = 1000;
 
-const firstLine = (text) => text.split("\n")[0].trim();
 /** The mark of a question line copied from a visitor and not yet rewritten. */
 const VISITOR_WORDS = () => tx("A visitor's words: rewrite them as the team would ask. Until then the answer is not offered as a suggested question.");
 /** One question line as the server stores it (a leading "#" would make it a heading), and the key two wordings match on. */
 const questionText = (line) => line.trim().replace(/^#+\s*/, "");
 const questionKey = (line) => questionText(line).toLowerCase().replace(/\s+/g, " ");
+/** The question shown, as the server stores it: the first line that is not blank. */
+const firstQuestion = (text) => text.split("\n").map(questionText).find(Boolean) ?? "";
 /** An assistant reply as a starting point for a verified answer: without its [n] citation marks. */
 export const withoutCitations = (text) => text.replace(/ ?\[\d{1,2}\]/g, "").trim();
 
@@ -42,7 +43,7 @@ export async function answersDialog(s) {
   /** Said while the first question line of the answer being edited is still a visitor's words. */
   const visitorMark = h("span", { class: "visitor-words", role: "status" });
   const showMark = () => {
-    const still = editing?.questionFromVisitor && firstLine(f.question.value) === firstLine(editing.question);
+    const still = editing?.questionFromVisitor && firstQuestion(f.question.value) === firstQuestion(editing.question);
     visitorMark.textContent = still ? VISITOR_WORDS() : "";
   };
   f.question.addEventListener("input", showMark);
@@ -261,8 +262,8 @@ export async function verifyAnswerDialog({ question, answer = "", assistantId = 
     answer: h("textarea", { name: "answer", value: answer, rows: 8, required: true, maxlength: MAX_ANSWER, dir: "auto", placeholder: tx("The answer, as the assistant should give it. Markdown is fine.") }),
   };
   // A visitor's words stay marked until the first line is rewritten: not offered as a suggested question until then.
-  const asked = firstLine(question);
-  const visitorsWords = (q) => fromVisitor && firstLine(q) === asked;
+  const asked = firstQuestion(question);
+  const visitorsWords = (q) => fromVisitor && firstQuestion(q) === asked;
   const stillAsked = () => visitorsWords(f.question.value);
   const visitorMark = h("span", { class: "visitor-words", role: "status" });
   const showMark = () => (visitorMark.textContent = stillAsked() ? VISITOR_WORDS() : "");
@@ -271,8 +272,12 @@ export async function verifyAnswerDialog({ question, answer = "", assistantId = 
   // Assistants that should use the answer: the ones already reading the source, plus this
   // conversation's assistant (or every assistant, for a new source with no conversation behind it).
   const useIn = assistantsList.map((a) => ({ a, box: h("input", { type: "checkbox", value: a.id }) }));
-  /** The answer saved by an earlier try of this dialog, so trying again after a later step failed updates it. */
+  /**
+   * The answer saved by an earlier try of this dialog, so trying again after a later step failed updates it; `made`:
+   * that try made it (else it added the question to an answer the source had).
+   */
   let savedAnswer = null;
+  let made = false;
   const syncUse = () => {
     for (const { a, box } of useIn) {
       const reads = pick.value && a.sourceIds.includes(pick.value);
@@ -305,17 +310,18 @@ export async function verifyAnswerDialog({ question, answer = "", assistantId = 
             const sourceId = pick.value;
             // A question the source already answers (in any of its wordings) gets its answer replaced, not a second one;
             // after a failed later step, trying again updates the answer saved the first time.
-            const key = questionKey(firstLine(question));
-            const existing =
-              savedAnswer?.sourceId === sourceId
-                ? savedAnswer
-                : (await api("GET", `/sources/${sourceId}/answers`)).find((x) => x.question.split("\n").some((l) => questionKey(l) === key));
-            const merged = existing ? mergeLines(existing.question, question) : question;
+            const key = questionKey(firstQuestion(question));
+            const again = savedAnswer?.sourceId === sourceId ? savedAnswer : null;
+            const existing = again ?? (await api("GET", `/sources/${sourceId}/answers`)).find((x) => x.question.split("\n").some((l) => questionKey(l) === key));
+            // The one an earlier try made is saved as written now, its first line and mark too.
+            const own = !!again && made;
+            const merged = existing && !own ? mergeLines(existing.question, question) : question;
             if (merged.length > 2000) throw new Error(tx("The question lines are too long together ({0} of 2000 characters): remove some.", merged.length));
             // A question copied from a visitor is masked by the server: roles that only read configuration see answers.
             // Added to an answer the source has: its first line stays, and so does its mark.
-            const mark = fromVisitor && !existing ? { questionFromVisitor: visitorsWords(question) } : {};
+            const mark = fromVisitor && (own || !existing) ? { questionFromVisitor: visitorsWords(question) } : {};
             const saved = await api("PUT", `/sources/${sourceId}/answers`, { ...(existing ? { id: existing.id } : {}), question: merged, answer, ...(fromVisitor ? { fromVisitor } : {}), ...mark });
+            if (!again) made = !existing;
             savedAnswer = saved;
             for (const { a, box } of useIn) {
               if (box.checked && !a.sourceIds.includes(sourceId)) {
@@ -325,7 +331,7 @@ export async function verifyAnswerDialog({ question, answer = "", assistantId = 
             }
             if (evalPick?.value) {
               // The visitor's wording as the question; the saved answer's document as the source to cite.
-              await api("POST", `/evals/${evalPick.value}/cases`, { cases: [{ question: firstLine(question), expectedAnswer: answer.trim(), expectedSources: [saved.documentId], ...(fromVisitor ? { fromVisitor } : {}) }] });
+              await api("POST", `/evals/${evalPick.value}/cases`, { cases: [{ question: firstQuestion(question), expectedAnswer: answer.trim(), expectedSources: [saved.documentId], ...(fromVisitor ? { fromVisitor } : {}) }] });
             }
             savedForm?.();
             dlg.close();

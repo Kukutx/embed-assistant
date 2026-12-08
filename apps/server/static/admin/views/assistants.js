@@ -163,10 +163,10 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
     timeZone: h("input", { value: a?.style?.timeZone ?? "", maxlength: 64, placeholder: tx("visitor's time zone"), list: "ea-timezones" }),
     quotesMinRelevance: h("select", {}, quotesFloorOptions(a?.style?.quotesMinRelevance ?? null)),
     // Suggested questions besides the typed ones: a feed (a source of type suggestions), the verified answers used most.
-    feedSource: h("select", {}, [["", tx("None")], ...sources.filter((s) => s.type === "suggestions").map((s) => [s.id, s.name])].map(([v, t]) => h("option", { value: v, text: t }))),
+    // One chosen since the lists were read has no name here: shown by its id, and kept unless changed.
+    feedSource: choice([["", tx("None")], ...sources.filter((s) => s.type === "suggestions").map((s) => [s.id, s.name])], a?.suggestionSources?.feedSourceId ?? ""),
     verifiedAnswersSuggested: h("input", { type: "checkbox", checked: a?.suggestionSources?.verifiedAnswers ?? false, "aria-describedby": "verified-answers-hint" }),
   };
-  f.feedSource.value = a?.suggestionSources?.feedSourceId ?? "";
   f.tone.value = a?.style?.tone ?? "neutral";
   f.length.value = a?.style?.length ?? "medium";
   // The visitor texts as the form first showed them: left so, the stored text is sent back as it is.
@@ -271,9 +271,6 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
     const shown = new Set(boxes.map((c) => c.value));
     return [...boxes.filter((c) => c.checked).map((c) => c.value), ...assigned.filter((id) => !shown.has(id))];
   };
-  // The same for its feed: one chosen since the lists were read has no option, so the form shows None and keeps it.
-  const shownFeed = a?.suggestionSources?.feedSourceId ?? null;
-  const unlistedFeed = shownFeed && ![...f.feedSource.options].some((o) => o.value === shownFeed) ? shownFeed : null;
   const msg = h("div");
   // A text left as the form showed it goes back as stored (a built-in or template text is stored in English,
   // and each visitor reads it in their own language); the built-in text typed in the console's language counts as built-in.
@@ -413,7 +410,7 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
     placeholder: f.placeholder.value.trim() || null,
     disclaimer: f.disclaimer.value.trim() || null,
     sourceIds: picked(sourceChecks, a?.sourceIds),
-    suggestionSources: { feedSourceId: f.feedSource.value || unlistedFeed, verifiedAnswers: f.verifiedAnswersSuggested.checked },
+    suggestionSources: { feedSourceId: f.feedSource.value || null, verifiedAnswers: f.verifiedAnswersSuggested.checked },
     groundedOnly: f.groundedOnly.checked,
     mcpServerIds: picked(mcpChecks, a?.mcpServerIds),
     actionIds: picked(actionChecks, a?.actionIds),
@@ -590,24 +587,21 @@ function assistantForm(a, sources, models, actionList, mcpList, done, playbookLi
 
 /**
  * What visitors see now of the saved suggested questions: each list, where each question came from, whether the
- * sources answer it, and whether it shows while no AI model answers. Read when opened.
+ * sources answer it, and whether it shows while no AI model answers. Read each time it opens (a check may have
+ * ended meanwhile), one read at a time.
  */
 function suggestionsSeen(a) {
   const body = h("div", {});
   const box = h("details", { class: "fold box" }, h("summary", {}, h("strong", { text: tx("What visitors see now") })), body);
-  let loaded = false;
+  let reading = false;
   box.addEventListener("toggle", () => {
-    if (!box.open || loaded) return;
-    loaded = true;
+    if (!box.open || reading) return;
+    reading = true;
     body.replaceChildren(h("p", { class: "muted", text: tx("Loading…") }));
     const show = (v) => body.replaceChildren(...suggestionsShown(v, a, show));
-    api("GET", `/assistants/${a.id}/suggestions`).then(
-      show,
-      (err) => {
-        loaded = false;
-        body.replaceChildren(notice(errorText(err), true));
-      },
-    );
+    api("GET", `/assistants/${a.id}/suggestions`)
+      .then(show, (err) => body.replaceChildren(notice(errorText(err), true)))
+      .finally(() => (reading = false));
   });
   return box;
 }
