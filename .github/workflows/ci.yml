@@ -14,16 +14,23 @@ permissions:
 
 jobs:
   test:
+    name: test (${{ matrix.node }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        # The oldest supported Node.js and the one the Docker image runs.
-        node: [22, 26]
+        # The oldest supported Node.js with the database image the compose files pin, and the
+        # Node.js the Docker image runs with the newest pgvector and Postgres. Pinned tags, so an
+        # upstream release cannot turn main red overnight; db-canary.yml tries the moving tags.
+        include:
+          - node: 22
+            db: pgvector/pgvector:0.8.7-pg16-bookworm
+          - node: 26
+            db: pgvector/pgvector:1.0.0-pg18-trixie
     services:
       postgres:
-        image: pgvector/pgvector:pg16
+        image: ${{ matrix.db }}
         env:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: embed_assistant_test
@@ -51,7 +58,7 @@ jobs:
     timeout-minutes: 15
     services:
       postgres:
-        image: pgvector/pgvector:pg16
+        image: pgvector/pgvector:0.8.7-pg16-bookworm
         env:
           POSTGRES_PASSWORD: postgres
         ports: ["5432:5432"]

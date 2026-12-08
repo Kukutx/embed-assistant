@@ -372,6 +372,56 @@ maintenance window.
 Rolling back the image is safe after an additive migration; the database is
 not rolled back.
 
+### The database image
+
+The Docker Compose files run the database on `POSTGRES_IMAGE`, by default
+`pgvector/pgvector:0.8.7-pg16-bookworm`: the image every compose install ran until
+1.0.43, and the one CI tests. A moving tag can change more than pgvector: on
+2026-12-08 `pg16` moved to pgvector 1.0 on Debian trixie, whose C library has another
+collation version (2.41 instead of bookworm's 2.36) and may sort some text differently,
+so indexes on text columns built under one may be out of order under the other. `upgrade.sh` pulls only
+the server's image and never changes the database's. Set `POSTGRES_IMAGE` in `.env`,
+not in `docker-compose.yml`: `install.sh` replaces that file on every run.
+
+- **Installed before 1.0.43:** your `docker-compose.yml` still says
+  `pgvector/pgvector:pg16`, and a plain `docker compose pull` moves the database to
+  the new image. Run `install.sh` of 1.0.43 or later (it writes the file with the
+  default), and upgrade with `upgrade.sh`, never with a plain `docker compose pull`.
+- **The database already moved to the new image** (Postgres logs
+  `database "embed_assistant" has a collation version mismatch` with
+  `The database was created using collation version 2.36, but the operating system provides version 2.41`):
+  go back to the default, which is what `install.sh` writes and CI tests. The indexes
+  are rebuilt once, whichever way the OS changed. Run this in the install directory
+  (`/opt/embed-assistant`); `REINDEX` rebuilds every index,
+  which takes a while on a large database.
+
+  ```sh
+  sudo ./backup.sh                  # see Backups and restore
+  # in .env: remove POSTGRES_IMAGE, or set the image you keep
+  docker compose stop server
+  docker compose up -d db           # recreates the database container on that image
+  for db in embed_assistant postgres template1; do
+    docker compose exec -T db psql -U postgres -d "$db" \
+      -c "REINDEX DATABASE \"$db\"" -c "ALTER DATABASE \"$db\" REFRESH COLLATION VERSION"
+  done
+  docker compose start server
+  ```
+
+  To stay on trixie instead, set `POSTGRES_IMAGE=pgvector/pgvector:1.0.0-pg16-trixie`
+  in `.env`, run the same steps, then (that image carries pgvector 1.0):
+
+  ```sh
+  docker compose exec -T db psql -U postgres -d embed_assistant -c "ALTER EXTENSION vector UPDATE"
+  ```
+- **pgvector 1.0**, when you choose to: `POSTGRES_IMAGE=pgvector/pgvector:1.0.0-pg16-bookworm`
+  keeps Postgres and the OS. CI tests pgvector 1.0. It needs Postgres 15 or later, as
+  this server does.
+
+  ```sh
+  docker compose up -d db
+  docker compose exec -T db psql -U postgres -d embed_assistant -c "ALTER EXTENSION vector UPDATE"
+  ```
+
 ## Rotating `SECRET_KEY`
 
 Rotate when the key may have leaked, when someone who knew it leaves, or on a

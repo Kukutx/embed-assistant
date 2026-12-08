@@ -2,7 +2,9 @@
 # Installed and started by install.sh; settings live in .env next to this file.
 services:
   db:
-    image: pgvector/pgvector:pg16
+    # Pinned: a moving tag can change pgvector and the OS under an existing database.
+    # Set POSTGRES_IMAGE in .env to change it (docs/operations.md#the-database-image).
+    image: ${POSTGRES_IMAGE:-pgvector/pgvector:0.8.7-pg16-bookworm}
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
