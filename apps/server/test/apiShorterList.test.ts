@@ -716,25 +716,51 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     expect(await docs(held)).toEqual(["1", "2", "3", "4", "5", "6"]);
   });
 
+  it("offers a refused empty list at once: its sync is not tried again", async () => {
+    const id = await create("Empty at once", items(1, 2, 3));
+    list = [];
+    await admin("POST", `/sources/${id}/sync`, undefined, 202);
+    await runOnce();
+    expect(await source(id)).toMatchObject({ status: "failed", lastError: "the API returned no items", shorterList: { items: 0, toRemove: 3 } });
+    // The same list would be refused again: the job ends, nothing waits to be tried again.
+    expect((await jobsOf(id)).at(-1)).toMatchObject({ status: "succeeded", attempts: 1 });
+    expect(await admin("POST", `/sources/${id}/sync`, await accepting(id), 202)).toMatchObject({ status: "queued" });
+    await runJobs();
+    expect(await source(id)).toMatchObject({ status: "succeeded", lastError: null, documentCount: 0, shorterList: null });
+
+    // An accepted list that is refused again (the API lists fewer items still) ends its job too.
+    const fewer = await create("Fewer, at once", items(...range(6)));
+    list = items(1, 2);
+    await sync(fewer);
+    await admin("POST", `/sources/${fewer}/sync`, await accepting(fewer), 202);
+    list = [];
+    await runOnce();
+    expect(await source(fewer)).toMatchObject({ status: "failed", documentCount: 6, shorterList: { items: 0, toRemove: 6 } });
+    expect((await jobsOf(fewer)).at(-1)).toMatchObject({ status: "succeeded", attempts: 1 });
+    expect(await outcomeRows(fewer)).toEqual([["sources.shorter-list-not-applied", { accepted: 2, items: 0, lastComplete: 6, removed: 0, reason: "fewer_items" }]]);
+    expect(await sync(fewer, await accepting(fewer))).toMatchObject({ status: "succeeded", documentCount: 0 });
+  });
+
   it("takes no second acceptance while a sync of the source waits to be tried again, and uses each one once", async () => {
     const id = await create("Retry pending", items(...range(6)));
     list = items(1, 2);
     await sync(id);
-    await admin("POST", `/sources/${id}/sync`, await accepting(id), 202);
-    list = [];
-    // The list got shorter still: not applied, the sync fails and its job will try again, as an ordinary sync.
+    const accept = await accepting(id);
+    await admin("POST", `/sources/${id}/sync`, accept, 202);
+    // The first attempt fails before reading the list: its job will try again, with the acceptance.
+    failPage = 1;
     await runOnce();
-    const failed = await source(id);
-    expect(failed).toMatchObject({ status: "failed", shorterList: { items: 0, toRemove: 6 } });
-    expect((await jobsOf(id)).at(-1)).toMatchObject({ status: "queued", attempts: 1, payload: { sourceId: id } });
-    expect((await jobsOf(id)).at(-1)!.payload).not.toHaveProperty("acceptShorterList");
-    expect(await call(adminKey, "POST", `/sources/${id}/sync`, await accepting(id))).toMatchObject({ status: 409, body: { error: { details: { reason: "already_running" } } } });
+    failPage = null;
+    expect((await jobsOf(id)).at(-1)).toMatchObject({ status: "queued", attempts: 1, payload: { acceptShorterList: { items: 2 } } });
+    // Meanwhile an ordinary sync refuses the same list again, so the source offers it; a second acceptance
+    // waits for the first one.
+    await admin("POST", `/sources/${id}/sync`, undefined, 202);
+    await runOnce();
+    expect(await source(id)).toMatchObject({ status: "succeeded", shorterList: { id: accept.acceptShorterList.id } });
+    expect(await call(adminKey, "POST", `/sources/${id}/sync`, accept)).toMatchObject({ status: 409, body: { error: { details: { reason: "already_running" } } } });
     await runJobs({ retries: true });
-    expect(await outcomeRows(id)).toEqual([["sources.shorter-list-not-applied", { accepted: 2, items: 0, lastComplete: 6, removed: 0, reason: "fewer_items" }]]);
-
-    // Once no attempt is left, it can be accepted.
-    expect(await sync(id, await accepting(id))).toMatchObject({ status: "succeeded", documentCount: 0 });
-    expect((await outcomeRows(id)).at(-1)).toEqual(["sources.shorter-list-applied", { accepted: 0, items: 0, lastComplete: 6, removed: 6 }]);
+    expect(await docs(id)).toEqual(["1", "2"]);
+    expect(await outcomeRows(id)).toEqual([["sources.shorter-list-applied", { accepted: 2, items: 2, lastComplete: 6, removed: 4 }]]);
   });
 
   it("ends an accepted sync of a source deleted meanwhile at once", async () => {

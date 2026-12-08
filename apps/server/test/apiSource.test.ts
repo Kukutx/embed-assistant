@@ -487,10 +487,10 @@ describe.skipIf(!DB)("api sources (postgres)", () => {
       expect(short.lastError).toMatch(/^the API returned 2 items, less than half of the 5 of the last complete sync, so nothing was removed/);
       expect(await state()).toMatchObject({ goodItems: 5 });
 
-      // A 200 with an empty list changes nothing.
+      // A 200 with an empty list changes nothing (the sync fails; its job is not tried again, 1.0.44).
       feed = [];
-      await expect(sync()).rejects.toThrow(/the API returned no items/);
-      expect(await source()).toMatchObject({ status: "failed", documentCount: 5 });
+      await sync();
+      expect(await source()).toMatchObject({ status: "failed", lastError: "the API returned no items", documentCount: 5 });
 
       // Half or more is an ordinary change: removed items go, and the new count is the measure.
       feed = ITEMS.slice(0, 3).map((x) => ({ ...x }));

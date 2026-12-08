@@ -821,6 +821,9 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
       await setSourceStatus(tx, tenantId, sourceId, "failed", message);
     });
     await emitWebhook(deps.sql, tenantId, "source.synced", { sourceId, status: "failed", error: message }).catch(() => {});
+    // A refused list would be refused again: its job ends here (the source says failed), so the list can be
+    // accepted at once instead of after the attempts to come.
+    if (err instanceof ApiListRefused) return;
     throw err;
   }
 }
@@ -842,7 +845,7 @@ const MAX_REPLAY_LINKS = 2000;
 /** A sync that reads fewer than this share of the items of the last complete one removes nothing. */
 const SHRINK_LIMIT = 0.5;
 
-/** An api source's empty list, refused: the sync fails and nothing changes. */
+/** An api source's empty list, refused: the sync fails and nothing changes (its job is not tried again). */
 class ApiListRefused extends Error {}
 
 /** What became of a shorter list an admin accepted for a sync. */
