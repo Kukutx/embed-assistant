@@ -192,6 +192,7 @@ A used-up budget, a budget that at today's pace runs out before midnight UTC, an
 | Variable | Default | |
 |---|---|---|
 | `RUN_WORKER` | `true` | Run background jobs (crawling, webhook delivery, evaluations) in this process. Safe on every instance; with several you can dedicate some to it. |
+| `JOB_MAX_RUN_MS` | `21600000` (6 hours) | While a background job runs, its worker renews the job's lock every minute, up to this long. A job still running then (one that hangs) counts as stuck 15 minutes later and runs again; the earlier attempt can no longer record how it ended. Raise it if a sync of your largest source takes longer. |
 | `RUN_REAPER_STALE_MS` / `RUN_REAPER_INTERVAL_MS` | `12000` / `5000` | An answer whose process stopped sending its heartbeat for `RUN_REAPER_STALE_MS` (the process crashed or was killed) is ended as failed, so the visitor is not left waiting; every instance checks every `RUN_REAPER_INTERVAL_MS`. `RUN_REAPER_STALE_MS` must be at least `6000` (three heartbeats). |
 | `SERVE_WIDGET` / `WIDGET_DIST_DIR` | `true` | Serve `/widget/*`. Disable when you host the files on a CDN: copy the whole folder, `i18n/` included, and have the CDN send `Access-Control-Allow-Origin` for them ([theming](theming.md#languages)). |
 | `SERVE_CONSOLE` | `true` | Serve `/admin/` and `/demo`. |

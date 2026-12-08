@@ -51,7 +51,7 @@ const worker = cfg.RUN_WORKER
       run_eval: (job) => runEvalJob({ sql, models: s.models, log, limits: { concurrency: cfg.EVAL_CONCURRENCY, caseTimeoutMs: cfg.EVAL_CASE_TIMEOUT_MS } }, job),
       analyze_topics: (job) => analyzeTopicsJob({ sql, models: s.models, log, publicBaseUrl: cfg.PUBLIC_BASE_URL }, job),
       check_suggestions: (job) => checkSuggestionsJob({ sql, models: s.models, log }, job),
-    })
+    }, undefined, undefined, { maxRunMs: cfg.JOB_MAX_RUN_MS })
   : null;
 worker?.start();
 // Secrets saved under another SECRET_KEY (a backup restored here, say): one warning each, at start.

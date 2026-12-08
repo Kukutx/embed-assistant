@@ -228,6 +228,11 @@ const EnvSchema = z.object({
   SERVE_CONSOLE: bool.default(true),
   /** Run the background job worker in this process. */
   RUN_WORKER: bool.default(true),
+  /**
+   * The longest a background job's lock is renewed (6 hours): a job still running then counts as stuck 15 minutes
+   * later and runs again, with what the earlier attempt does no longer recorded.
+   */
+  JOB_MAX_RUN_MS: z.coerce.number().int().min(60_000).max(7 * 24 * 3_600_000).default(6 * 3_600_000),
 });
 
 export type Config = z.infer<typeof EnvSchema>;

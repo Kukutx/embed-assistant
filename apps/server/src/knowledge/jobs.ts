@@ -18,6 +18,8 @@ const MAX_ATTEMPTS: Record<JobType, number> = { ingest_source: 3, deliver_webhoo
 const STALE_AFTER = "15 minutes";
 /** How often a running job's lock is renewed, well within STALE_AFTER. */
 const HEARTBEAT_MS = 60_000;
+/** How long a job's lock is renewed at most (JOB_MAX_RUN_MS): one that never ends is then run again once stale. */
+export const MAX_RUN_MS = 6 * 3_600_000;
 
 export async function enqueueJob(sql: Sql | import("postgres").TransactionSql<{}>, tenantId: string, type: JobType, payload: Record<string, unknown>): Promise<string> {
   const id = newId("job");
@@ -47,7 +49,8 @@ export class JobWorker {
     private readonly handlers: Partial<Record<JobType, (job: JobRow) => Promise<void>>>,
     private readonly idleMs = 1000,
     private readonly lanes: JobType[][] = DEFAULT_LANES,
-    private readonly heartbeatMs = HEARTBEAT_MS,
+    /** How often a running job's lock is renewed, and for how long at most. */
+    private readonly timing: { heartbeatMs?: number; maxRunMs?: number } = {},
   ) {}
 
   start(): void {
@@ -104,13 +107,24 @@ export class JobWorker {
     return this.sql`id = ${job.id} AND attempts = ${job.attempts}`;
   }
 
-  /** Runs the handler with the job's lock renewed meanwhile: a job still running never looks stale, to any lane or worker. */
+  /**
+   * Runs the handler with the job's lock renewed meanwhile: a job still running never looks stale, to any lane or
+   * worker. Up to the longest run time: a handler that never settles (a database call that hangs) then leaves its
+   * job to the stale reset, and to another attempt; held() keeps this one from saying how it ended.
+   */
   private async beating(job: JobRow, run: () => Promise<void>): Promise<void> {
+    const maxRunMs = this.timing.maxRunMs ?? MAX_RUN_MS;
+    const until = Date.now() + maxRunMs;
     const beat = setInterval(() => {
+      if (Date.now() >= until) {
+        clearInterval(beat);
+        this.log.warn({ job: job.id, type: job.type, attempt: job.attempts, maxRunMs }, "job still running after JOB_MAX_RUN_MS: its lock is no longer renewed, so it runs again once stale");
+        return;
+      }
       this.sql`UPDATE jobs SET locked_at = now() WHERE ${this.held(job)} AND status = 'running'`.catch((err: unknown) =>
         this.log.warn({ err, job: job.id }, "job lock could not be renewed"),
       );
-    }, this.heartbeatMs);
+    }, this.timing.heartbeatMs ?? HEARTBEAT_MS);
     beat.unref();
     try {
       await run();
