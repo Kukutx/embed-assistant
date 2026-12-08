@@ -161,6 +161,14 @@ describe.skipIf(!DB)("usage export (postgres)", () => {
     const c7 = await conversation("a", "A", "WA", "2026-03-29T01:30:00Z");
     await run("a", c7, "WA", "2026-03-29T01:31:00Z", { dep: "ollama", inp: 1, out: 1 });
     await conversation("a", "B", "WB", "2026-10-31T23:30:00Z");
+    // The overview's rule for resolved: answered, not handed over, not rated down, not without sources.
+    const handed = await conversation("a", "A", "WA", "2026-09-15T10:00:00Z", true);
+    await run("a", handed, "WA", "2026-09-15T10:01:00Z", { dep: "ollama" });
+    const down = await conversation("a", "A", "WA", "2026-09-15T10:10:00Z");
+    await run("a", down, "WA", "2026-09-15T10:11:00Z", { dep: "ollama" });
+    await sql`INSERT INTO messages (id, tenant_id, conversation_id, role, content, status, feedback) VALUES (${newId("msg")}, ${tenants.a}, ${down}, 'assistant', 'x', 'complete', 'down')`;
+    const fine = await conversation("a", "A", "WA", "2026-09-15T10:20:00Z");
+    await run("a", fine, "WA", "2026-09-15T10:21:00Z", { dep: "ollama" });
     // Another tenant's activity never shows.
     const o1 = newId("cnv");
     await sql`INSERT INTO conversations (id, tenant_id, assistant_id, widget_id, subject_id, subject_kind, created_at, updated_at)
@@ -193,6 +201,10 @@ describe.skipIf(!DB)("usage export (postgres)", () => {
     ]);
     // Priced: 1000 in and 500 out at 2 and 10 per million; then a helper call at that price, and an unpriced cloud model (partial).
     expect(e.rows.map((r) => [r.estimatedCost, r.costPartial])).toEqual([[0.007, false], [0.0007, true], [0, false]]);
+    // Three answered conversations: one handed over, one rated down, one resolved.
+    expect((await exp("from=2026-09-15&to=2026-09-16&tz=Europe/Rome")).rows.map(pick)).toEqual([
+      { conversations: 3, handoffs: 1, resolved: 1, runs: 3, failedRuns: 0, inputTokens: 0, outputTokens: 0 },
+    ]);
   });
 
   it("gives the hour repeated when clocks go back two rows, and the day they go forward 23 hours", async () => {
