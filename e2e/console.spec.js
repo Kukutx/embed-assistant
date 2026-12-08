@@ -1024,6 +1024,8 @@ test("accepts a shorter API list after showing what it removes", async ({ page, 
 });
 
 test("counts a refused API list in the singular and the plural, in the console's language", async ({ page, request, browser }) => {
+  // Twelve syncs and eighteen dialogs in three languages.
+  test.slow();
   // A test API per source: what each one lists now.
   const lists = {};
   const decisions = (n, from = 1) => Array.from({ length: n }, (_, i) => ({ id: from + i, name: `Delibera ${from + i}`, text: `Testo della delibera numero ${from + i}, pubblicata all'albo.` }));
