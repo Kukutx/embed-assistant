@@ -121,6 +121,8 @@ export class Composer {
   private readonly count: HTMLParagraphElement;
   /** The server takes no files in this chat (it said so): the attach button stays hidden. */
   filesOff = false;
+  /** The send button has the focus. */
+  private sendFocused = false;
 
   constructor(private readonly d: ComposerDeps) {
     const { chat } = d;
@@ -150,7 +152,17 @@ export class Composer {
       this.disclaimer.classList.toggle("ea-notes-open", open);
       this.notesBtn.setAttribute("aria-expanded", String(open));
     });
-    this.sendBtn.addEventListener("click", () => (chat.answering ? void chat.stop() : this.submit()));
+    this.sendBtn.addEventListener("click", () => {
+      // Turned off while it had the focus (syncSendButton): nothing to send.
+      if (this.sendBtn.getAttribute("aria-disabled") === "true") return;
+      if (chat.answering) void chat.stop();
+      else this.submit();
+    });
+    this.sendBtn.addEventListener("focus", () => (this.sendFocused = true));
+    this.sendBtn.addEventListener("blur", () => {
+      this.sendFocused = false;
+      this.syncSendButton();
+    });
     this.micBtn.addEventListener("click", () => this.toggleVoice());
     this.attachBtn.addEventListener("click", () => this.fileInput.click());
     this.fileInput.addEventListener("change", () => {
@@ -271,10 +283,17 @@ export class Composer {
 
   syncSendButton() {
     const t = this.d.env.t;
+    const btn = this.sendBtn;
     const busy = this.d.chat.answering;
-    this.sendBtn.innerHTML = busy ? I.stop : I.send;
-    this.sendBtn.disabled = !busy && !this.input.value.trim() && !this.pending.length;
-    label(this.sendBtn, busy ? t.stop : t.send);
+    btn.innerHTML = busy ? I.stop : I.send;
+    const off = !busy && !this.input.value.trim() && !this.pending.length;
+    // Turned off while it has the focus (Stop pressed, the answer ended, a question sent from it): a disabled button
+    // would drop the focus to the page, so it stays focusable, marked unavailable, until the focus moves on.
+    const keep = off && this.sendFocused;
+    btn.disabled = off && !keep;
+    if (keep) btn.setAttribute("aria-disabled", "true");
+    else btn.removeAttribute("aria-disabled");
+    label(btn, busy ? t.stop : t.send);
   }
 
   /** A question that went nowhere: back in the box, unless the visitor typed something else. */

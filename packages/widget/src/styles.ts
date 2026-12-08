@@ -252,7 +252,7 @@ a.ea-signin-btn{padding:10px 22px;font-size:var(--ea-font-size);font-weight:600;
 .ea-input:focus-visible{outline:none}
 .ea-input::placeholder{color:var(--ea-faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ea-send{width:34px;height:34px;flex:none;border:0;border-radius:var(--ea-radius-control);cursor:pointer;display:grid;place-items:center;background:var(--ea-accent);color:var(--ea-accent-text);padding:0}
-.ea-send:disabled{background:var(--ea-surface);color:var(--ea-faint);cursor:default}
+.ea-send:disabled,.ea-send[aria-disabled=true]{background:var(--ea-surface);color:var(--ea-faint);cursor:default}
 .ea-mic{width:34px;height:34px;flex:none;border-radius:var(--ea-radius-control)}
 .ea-mic-on{color:var(--ea-accent-text);background:var(--ea-accent)}
 .ea-mic-on:hover{background:var(--ea-accent)}

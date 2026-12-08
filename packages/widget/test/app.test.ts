@@ -310,6 +310,68 @@ describe("focus", () => {
     expect(w.$(".ea-msg")).toBeNull();
     expect(w.root.activeElement).toBe(close);
   });
+
+  /** A question whose answer streams until the test ends it: `push` writes the next event. */
+  function streaming(route?: Route) {
+    const s: { push?: (type: string, data: Json) => void; end?: () => void } = {};
+    const w = mount(undefined, {}, (path, method, body, init) => {
+      if (path !== "/v1/runs/run_1/events") return route?.(path, method, body, init);
+      let seq = 0;
+      const enc = new TextEncoder();
+      const stream = new ReadableStream<Uint8Array>({
+        start: (c) => {
+          s.push = (type, data) => c.enqueue(enc.encode(`id: ${++seq}\nevent: ${type}\ndata: ${JSON.stringify({ seq, runId: "run_1", ts: OLD, type, data })}\n\n`));
+          s.end = () => c.close();
+        },
+      });
+      return { ok: true, status: 200, headers: new Headers(), body: stream } as unknown as Response;
+    });
+    return { w, s };
+  }
+
+  it("Stop keeps the focus: the button, now Send with nothing to send, stays focusable until the focus moves on (W04)", async () => {
+    // The server stops the run: the stream ends with run.cancelled.
+    const { w, s } = streaming((path) => (path === "/v1/runs/run_1/cancel" ? (setTimeout(() => (s.push!("run.cancelled", {}), s.end!())), json({})) : undefined));
+    w.handle.open();
+    await until(() => w.$(".ea-suggestion"));
+    w.$<HTMLButtonElement>(".ea-suggestion")!.click();
+    await until(() => s.push);
+    s.push!("message.started", { messageId: "msg_a" });
+    s.push!("message.delta", { messageId: "msg_a", text: "L'anagrafe " });
+    const send = w.$<HTMLButtonElement>(".ea-send")!;
+    await until(() => send.getAttribute("aria-label") === IT.stop);
+    send.focus();
+    send.click(); // Enter or Space on the button
+    await until(() => w.sent.some((r) => r.path === "/v1/runs/run_1/cancel"));
+    await until(() => send.getAttribute("aria-label") === IT.send);
+    // A disabled button would drop the focus to the page (browsers do; happy-dom keeps it, so this checks the state).
+    expect([w.root.activeElement === send, send.disabled, send.getAttribute("aria-disabled")]).toEqual([true, false, "true"]);
+    const runs = w.sent.filter((r) => r.path === "/v1/conversations/conv_1/runs").length;
+    send.click(); // nothing to send
+    await tick();
+    expect(w.sent.filter((r) => r.path === "/v1/conversations/conv_1/runs")).toHaveLength(runs);
+    // Typing makes it Send again; leaving it with nothing typed disables it as before.
+    w.$<HTMLTextAreaElement>(".ea-input")!.focus();
+    expect([send.disabled, send.hasAttribute("aria-disabled")]).toEqual([true, false]);
+  });
+
+  it("an answer that ends while the focus is on Stop leaves the focus there (W04)", async () => {
+    const { w, s } = streaming();
+    w.handle.open();
+    await until(() => w.$(".ea-suggestion"));
+    w.$<HTMLButtonElement>(".ea-suggestion")!.click();
+    await until(() => s.push);
+    s.push!("message.started", { messageId: "msg_a" });
+    const send = w.$<HTMLButtonElement>(".ea-send")!;
+    await until(() => send.getAttribute("aria-label") === IT.stop);
+    send.focus();
+    const message = { id: "msg_a", conversationId: "conv_1", role: "assistant", content: "Dalle 9.", citations: [], status: "complete", feedback: null, createdAt: OLD };
+    s.push!("message.completed", { message });
+    s.push!("run.completed", { usage: null });
+    s.end!();
+    await until(() => send.getAttribute("aria-label") === IT.send);
+    expect([w.root.activeElement === send, send.disabled, send.getAttribute("aria-disabled")]).toEqual([true, false, "true"]);
+  });
 });
 
 describe("views", () => {

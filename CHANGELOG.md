@@ -8,6 +8,10 @@ All notable changes are documented here. The project follows [Semantic Versionin
 
 - **Widget: the loader every page downloads is 221 B smaller (gzip), so the next widget changes fit its budget.** It had 20 B left of its 7.9 KB, and its measure moved by up to 4 B with any change to the chat UI alone. Now 18,544 B, 7,849 B gzip (was 19,396 and 8,070), with 240 B left; the budgets are unchanged. What only the open chat needs moved to the chat UI (the button's close cross, the open panel's stacking token `--ea-z-index-open`, the panel's print rule), the loader keeps `?.` as written instead of the longer form the build wrote for Chrome 90 (only calls with spread arguments inside an optional chain need it there, and the loader has none: a test keeps it so), and the budget measures the loader with the chat UI's file name fixed plus the most its hash costs. Nothing changes for sites or visitors: the same API, `data-*` options, tokens and parts, the same button, hint and first open; the chat UI is 126 B larger.
 
+### Fixes
+
+- **Widget: Stop no longer drops the keyboard focus.** After **Stop answering** (or when an answer ended while the focus was on that button), the button turned into a disabled Send and the focus fell to the page, so a keyboard or screen-reader user started again from the top. The button now keeps the focus, marked unavailable (`aria-disabled`) and ignoring presses until there is something to send, and is disabled as before once the focus moves on.
+
 ## 1.0.43
 
 ### Before you upgrade
