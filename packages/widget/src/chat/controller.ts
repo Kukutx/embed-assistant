@@ -749,6 +749,7 @@ export class ChatController {
       let m;
       try {
         const items = (await this.d.client.listMessages(conv)).items;
+        if (signal.aborted) return; // left meanwhile
         const after = items.findIndex((x) => x.id === asked);
         m = vm.id ? items.find((x) => x.id === vm.id) : after >= 0 ? items.slice(after + 1).find((x) => x.role === "assistant") : undefined;
       } catch (err) {

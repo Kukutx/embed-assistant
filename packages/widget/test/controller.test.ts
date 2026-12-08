@@ -1340,6 +1340,29 @@ describe("how answers are written now, which the start screen follows (1.0.43)",
     expect(await readBack({ content: "" }, "quotes")).toBe("quotes");
   });
 
+  it("an answer read back after the visitor left its conversation changes nothing: no mode, no read-out, no host event", async () => {
+    vi.useFakeTimers();
+    try {
+      const s = setup();
+      s.chat["d"].env.answers = "quotes";
+      s.client.listMessages.mockResolvedValueOnce({ items: [question, writing], nextCursor: null });
+      await s.chat.load("conv_1");
+      const page = deferred<{ items: Message[]; nextCursor: null }>();
+      s.client.listMessages.mockReturnValueOnce(page.promise);
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(s.client.listMessages).toHaveBeenCalledTimes(2);
+      // Left while the read is under way; it then returns the answer, written by a model.
+      s.chat.reset(false);
+      page.resolve({ items: [question, msg({ id: "msg_a", role: "assistant", content: TEXT, citations: CITATIONS })], nextCursor: null });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(answers(s)).toBe("quotes");
+      expect(s.view.announce).not.toHaveBeenCalledWith(expect.stringContaining(T.answerReady));
+      expect(events(s, "message")).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("a run that ends without message.completed: as run.completed says; from an older server it stays as it is", async () => {
     const cases: [Record<string, unknown>, "quotes" | "model", "quotes" | "model"][] = [
       [{ answerMode: "model" }, "quotes", "model"],
