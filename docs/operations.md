@@ -384,7 +384,8 @@ the server's image and never changes the database's. Set `POSTGRES_IMAGE` in `.e
 not in `docker-compose.yml`: `install.sh` replaces that file on every run.
 
 The commands below run in the install directory (`/opt/embed-assistant`) with `sudo`,
-since `.env` is readable by root only.
+since `.env` is readable by root only. A block in parentheses stops at the first command
+that fails (`set -e`).
 
 - **Installed before 1.0.43:** your `docker-compose.yml` still names the moving tag
   `pgvector/pgvector:pg16`, and a plain `docker compose pull` moves the database to
@@ -393,56 +394,82 @@ since `.env` is readable by root only.
 
   ```sh
   sudo sed -i 's#^    image: pgvector/pgvector:pg16$#    image: ${POSTGRES_IMAGE:-pgvector/pgvector:0.8.7-pg16-bookworm}#' docker-compose.yml
-  sudo docker compose pull db
-  sudo docker compose logs db | grep -i "collation version"
+  if sudo docker compose config --images | grep -qx 'pgvector/pgvector:pg16'; then
+    echo "docker-compose.yml still names pgvector/pgvector:pg16: change the db image line by hand"
+  else
+    sudo docker compose pull db
+  fi
   ```
 
-  If the last command prints nothing, that is all: the database container moves to the
-  pinned image at the next `upgrade.sh`. Upgrade with `upgrade.sh`, never with a plain
-  `docker compose pull`. (`install.sh` of 1.0.43 or later writes the same file, but it
-  also pulls and starts the newest server, without `upgrade.sh`'s rollback.) If it prints
-  a mismatch, do the next point before any upgrade.
-- **The database already moved to the new image** (Postgres logs
-  `database "embed_assistant" has a collation version mismatch` with
-  `The database was created using collation version 2.36, but the operating system provides version 2.41`):
-  go back to the default, which CI tests, with the server stopped until every index is
-  rebuilt. The indexes are rebuilt once, whichever way the OS changed; `REINDEX`
-  rebuilds every index, which takes a while on a large database. If a command fails,
-  the server stays stopped and that database keeps its old collation version: fix what
-  the error names and run the steps again.
+  Then see which collation version each database was created with and which one the
+  running image provides:
 
   ```sh
-  sudo ./backup.sh                       # see Backups and restore
-  # in .env: remove POSTGRES_IMAGE, or set the image you keep
-  sudo docker compose stop server
-  sudo docker compose up -d --wait db    # recreates the database container on that image and waits until it answers
-  ok=yes
-  for db in embed_assistant postgres template1; do
-    sudo docker compose exec -T db psql -v ON_ERROR_STOP=1 -U postgres -d "$db" \
-      -c "REINDEX DATABASE \"$db\"" -c "ALTER DATABASE \"$db\" REFRESH COLLATION VERSION" || { ok=no; break; }
-  done
-  [ "$ok" = yes ] && sudo docker compose start server
+  sudo docker compose exec -T db psql -U postgres -c "SELECT datname, datcollversion AS created_with, pg_database_collation_actual_version(oid) AS image_provides FROM pg_database WHERE datallowconn AND datcollversion IS NOT NULL"
   ```
+
+  If every row shows 2.36 in both columns, that is all: the database container moves to
+  the pinned image, with the same OS, at the next `upgrade.sh`. Upgrade with `upgrade.sh`,
+  never with a plain `docker compose pull`. (`install.sh` of 1.0.43 or later writes the
+  same file, but it also pulls and starts the newest server, without `upgrade.sh`'s
+  rollback.) Any other value (trixie's is 2.41) means the database runs on, or was
+  created or moved under, another C library, even if Postgres logs no warning: do the
+  next point before any upgrade.
+- **Another collation version** (the query above shows a value other than 2.36, or
+  Postgres logs `database "embed_assistant" has a collation version mismatch`): go back
+  to the default OS, which CI tests, with the server stopped until every index is
+  rebuilt. The indexes are rebuilt once, whichever way the OS changed; `REINDEX`
+  rebuilds every index, which takes a while on a large database.
+
+  First, in `.env`, remove `POSTGRES_IMAGE`, or set the image you keep. A database
+  created on the new image already has pgvector 1.0: if
+
+  ```sh
+  sudo docker compose exec -T db psql -tA -U postgres -d embed_assistant -c "SELECT extversion FROM pg_extension WHERE extname = 'vector'"
+  ```
+
+  prints `1.0.0`, set `POSTGRES_IMAGE=pgvector/pgvector:1.0.0-pg16-bookworm` instead,
+  the default's OS without taking pgvector back to 0.8.7. Then:
+
+  ```sh
+  (
+    set -e
+    sudo ./backup.sh                       # see Backups and restore
+    sudo docker compose stop server
+    sudo docker compose up -d --wait db    # recreates the database container on that image and waits until it answers
+    dbs=$(sudo docker compose exec -T db psql -tA -U postgres -c "SELECT datname FROM pg_database WHERE datallowconn")
+    for db in $dbs; do
+      sudo docker compose exec -T db psql -v ON_ERROR_STOP=1 -U postgres -d "$db" \
+        -c "REINDEX DATABASE \"$db\"" -c "ALTER DATABASE \"$db\" REFRESH COLLATION VERSION"
+    done
+    sudo docker compose start server
+  )
+  ```
+
+  If a command fails, the block stops there: the server stays stopped and a database not
+  yet done keeps its old collation version. Fix what the error names and run the block
+  again.
 
   To stay on trixie instead, set `POSTGRES_IMAGE=pgvector/pgvector:1.0.0-pg16-trixie`
-  in `.env`, run the same steps, then (that image carries pgvector 1.0):
-
-  ```sh
-  sudo docker compose exec -T db psql -v ON_ERROR_STOP=1 -U postgres -d embed_assistant -c "ALTER EXTENSION vector UPDATE"
-  ```
+  in `.env` and run the same block; that image carries pgvector 1.0, so then run the
+  block of the next point too.
 - **pgvector 1.0**, when you choose to: from the default image,
   `POSTGRES_IMAGE=pgvector/pgvector:1.0.0-pg16-bookworm` keeps Postgres and the OS.
   CI tests pgvector 1.0. It needs Postgres 15 or later, as this server does.
 
   ```sh
-  sudo docker compose stop server
-  sudo docker compose up -d --wait db
-  sudo docker compose exec -T db psql -v ON_ERROR_STOP=1 -U postgres -d embed_assistant -c "ALTER EXTENSION vector UPDATE" \
-    && sudo docker compose start server
+  (
+    set -e
+    sudo ./backup.sh
+    sudo docker compose stop server
+    sudo docker compose up -d --wait db
+    sudo docker compose exec -T db psql -v ON_ERROR_STOP=1 -U postgres -d embed_assistant -c "ALTER EXTENSION vector UPDATE"
+    sudo docker compose start server
+  )
   ```
 
-  If you stayed on trixie, this image changes the OS back to bookworm: run the steps of
-  the previous point with it, then the `ALTER EXTENSION` line.
+  If you stayed on trixie, this image changes the OS back to bookworm: run the previous
+  point's block with it first, then this one.
 
 ## Rotating `SECRET_KEY`
 
