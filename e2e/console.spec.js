@@ -921,18 +921,22 @@ test("accepts a shorter API list after showing what it removes", async ({ page, 
     await expect(page.locator("dialog[open]")).toHaveCount(0);
     expect(await read(id)).toMatchObject({ status: "succeeded", documentCount: 6 });
 
-    // Read-only roles are not offered it.
+    // Read-only roles see the line, and are not offered the action.
     const viewer = await browser.newPage();
     await signInAs(viewer, "viewer");
     await openPage(viewer, "knowledge");
-    await expect(viewer.locator("tr", { hasText: name })).toBeVisible();
+    await expect(viewer.locator("tr", { hasText: name }).locator('td[data-label="Status"]')).toContainText("The API lists 2 of 6 items: nothing was removed.");
     await expect(viewer.getByRole("button", { name: "Accept the shorter list" })).toHaveCount(0);
     await viewer.close();
 
-    const conflict = async (text) => {
-      const error = page.locator("dialog[open]");
-      await expect(error).toContainText(text);
-      await error.getByRole("button", { name: "Close" }).first().click();
+    /** The acceptance was refused: a calm notice (not an error) says nothing was removed, and nothing is left to accept. */
+    const nothingToAccept = async (text) => {
+      await expect(dialog.getByRole("status")).toHaveText(text);
+      await expect(dialog.locator(".notice.error")).toHaveCount(0);
+      await expect(dialog.getByRole("button", { name: "Accept and sync" })).toHaveCount(0);
+      await expect(dialog.getByRole("listitem")).toHaveCount(0);
+      await expect(dialog.locator(".row.end").getByRole("button", { name: "Close" })).toBeFocused();
+      await dialog.locator(".row.end").getByRole("button", { name: "Close" }).click();
       await expect(page.locator("dialog[open]")).toHaveCount(0);
     };
     const decisions = (...ids) => ids.map((n) => ({ id: n, name: `Delibera ${n}`, text: `Testo della delibera numero ${n}, pubblicata all'albo.` }));
@@ -944,30 +948,47 @@ test("accepts a shorter API list after showing what it removes", async ({ page, 
     await accept.click();
     list = decisions(3, 4);
     expect((await request.post(`/v1/admin/sources/${id}/sync`, { headers })).status()).toBe(202);
-    await page.locator("dialog[open]").getByRole("button", { name: "Accept and sync" }).click();
-    await conflict("This is already running or waiting to run. Try again once it has finished.");
+    await dialog.getByRole("button", { name: "Accept and sync" }).click();
+    await nothingToAccept("A sync of this source is already under way: nothing was removed. When it has ended, check the list again.");
     expect(await synced(id)).toMatchObject({ status: "succeeded", documentCount: 6, shorterList: { items: 2, toRemove: 4, titles: ["Delibera 1", "Delibera 2", "Delibera 5", "Delibera 6"] } });
 
-    // Another sync refused another list while the dialog was open, and ended before the acceptance arrived: the
-    // list read is not the one refused now (its id), so nothing is accepted, and the list shown is the new one.
+    // A sync that listed everything again ended while the dialog was open: no list is refused now, so there is
+    // nothing to accept, and the console says so.
     delay = 0;
-    await openPage(page, "knowledge");
+    // Picking the page already open does not read it again: a reload does.
+    await page.reload();
     await accept.click();
+    list = decisions(1, 2, 3, 4, 5, 6);
+    expect((await request.post(`/v1/admin/sources/${id}/sync`, { headers })).status()).toBe(202);
+    expect(await synced(id)).toMatchObject({ status: "succeeded", documentCount: 6, shorterList: null });
+    await dialog.getByRole("button", { name: "Accept and sync" }).click();
+    await nothingToAccept("The list changed meanwhile: nothing was removed, and there is no shorter list to accept now.");
+    await expect(accept).toHaveCount(0);
+
+    // Another sync refused another list while the dialog was open, and ended before the acceptance arrived: the
+    // list read is not the one refused now (its id), so nothing is accepted, and the dialog shows the new one.
+    list = decisions(3, 4);
+    expect((await request.post(`/v1/admin/sources/${id}/sync`, { headers })).status()).toBe(202);
+    expect((await synced(id)).shorterList).toMatchObject({ items: 2, toRemove: 4 });
+    await page.reload();
+    await accept.click();
+    await expect(dialog.getByRole("listitem")).toHaveText(["Delibera 1", "Delibera 2", "Delibera 5", "Delibera 6"]);
     list = decisions(5, 6);
     expect((await request.post(`/v1/admin/sources/${id}/sync`, { headers })).status()).toBe(202);
     expect((await synced(id)).shorterList).toMatchObject({ items: 2, toRemove: 4, titles: ["Delibera 1", "Delibera 2", "Delibera 3", "Delibera 4"] });
-    await page.locator("dialog[open]").getByRole("button", { name: "Accept and sync" }).click();
-    await conflict("This item changed while you were reading it.");
+    await dialog.getByRole("button", { name: "Accept and sync" }).click();
+    await expect(dialog.getByRole("status")).toHaveText("The list changed meanwhile: nothing was removed. Check the new one.");
+    await expect(dialog.locator(".notice.error")).toHaveCount(0);
+    await expect(dialog.getByRole("listitem")).toHaveText(["Delibera 1", "Delibera 2", "Delibera 3", "Delibera 4"]);
+    await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await expectAccessible(page);
     expect(await read(id)).toMatchObject({ status: "succeeded", documentCount: 6 });
-    await accept.click();
-    await expect(page.locator("dialog[open]").getByRole("listitem")).toHaveText(["Delibera 1", "Delibera 2", "Delibera 3", "Delibera 4"]);
-    await page.locator("dialog[open]").getByRole("button", { name: "Cancel" }).click();
 
-    // Confirmed: one sync with the list accepted removes the four the API no longer lists. The API answers
-    // slowly, so the list shows that sync under way: the action and its line are not shown meanwhile.
+    // Confirmed in the same dialog: one sync with the list shown accepted removes the four the API no longer lists.
+    // The API answers slowly, so the list shows that sync under way: the action and its line are not shown meanwhile.
     delay = 3000;
-    await accept.click();
-    await page.locator("dialog[open]").getByRole("button", { name: "Accept and sync" }).click();
+    await dialog.getByRole("button", { name: "Accept and sync" }).click();
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
     await expect(row.locator('td[data-label="Status"] .badge')).toHaveText(/^(queued|updating)$/);
     expect(await accept.count()).toBe(0);
     await expect(row.locator('td[data-label="Status"]')).not.toContainText("nothing was removed");

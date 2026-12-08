@@ -1,6 +1,6 @@
 import { allowed } from "../lib/auth.js";
 import { plural, tx } from "../lib/i18n.js";
-import { accessLabel, address, api, busy, busySubmit, confirmAction, csv, errorNotice, field, fmtBytes, fmtDate, fmtNumber, guardUnsaved, h, headRow, modal, notice, parseJson, present, safely, showError, technicalDetails } from "../lib/ui.js";
+import { accessLabel, address, api, busy, busySubmit, confirmAction, csv, errorNotice, field, fmtBytes, fmtDate, fmtNumber, guardUnsaved, h, headRow, modal, notice, parseJson, present, safely, technicalDetails } from "../lib/ui.js";
 import { refreshLater, route } from "../lib/nav.js";
 import { answersDialog } from "./answers.js";
 import { outboundProblem } from "./webhooks.js";
@@ -96,43 +96,88 @@ function shorterList(s) {
     "div",
     { style: "margin-top:6px" },
     h("div", { class: "small", text: said }),
-    canEdit() ? h("button", { class: "btn small", type: "button", style: "margin-top:6px", text: tx("Accept the shorter list"), onclick: safely(() => acceptShorterList(s)) }) : null,
+    canEdit() ? h("button", { class: "btn small", type: "button", style: "margin-top:6px", text: tx("Accept the shorter list"), onclick: () => acceptShorterList(s) }) : null,
   );
 }
 
+/** Ties each acceptance dialog to its headline (aria-describedby). */
+let acceptDialogs = 0;
+
 /**
- * Asks with the numbers the refused sync saw, then syncs once with the list accepted. That sync removes exactly
- * the documents counted here, or none (the server checks it).
+ * Asks with the numbers the refused sync saw, then syncs once with that list accepted, by its id: that sync removes
+ * exactly the documents counted here, or none (the server checks it). When another sync refused another list
+ * meanwhile, or is under way, nothing is accepted: the dialog says so calmly and shows the list as it is now.
  */
-async function acceptShorterList(s) {
-  const l = s.shorterList;
+function acceptShorterList(s) {
+  let shown = s.shorterList;
+  let reload = false;
+  const id = `accept-list-${++acceptDialogs}`;
+  const headline = h("p", { id });
+  const details = h("div");
+  const msg = h("div", { "aria-live": "polite" });
   const more = (n) => plural(n, tx("and 1 more"), tx("and {0} more", fmtNumber(n)));
-  const message = l.items
-    ? plural(l.items, tx("The API now lists 1 item; its last complete sync listed {0}. The next sync removes the documents it no longer lists.", fmtNumber(l.lastComplete)), tx("The API now lists {0} items; its last complete sync listed {1}. The next sync removes the documents it no longer lists.", fmtNumber(l.items), fmtNumber(l.lastComplete)))
-    : tx("The API now lists no items; its last complete sync listed {0}. The next sync removes every document of this source.", fmtNumber(l.lastComplete));
-  const details = h(
-    "div",
-    {},
-    h("p", { text: plural(l.toRemove, tx("1 document will be removed."), tx("{0} documents will be removed.", fmtNumber(l.toRemove))) }),
-    l.titles.length ? h("ul", { class: "small" }, l.titles.map((t) => h("li", { dir: "auto", text: t })), l.toRemove > l.titles.length ? h("li", { class: "muted", text: more(l.toRemove - l.titles.length) }) : null) : null,
-    h("p", {
-      class: "small",
-      text: tx("Accept it only if the API really lists fewer items now, for example when data must be removed by law: on office holders after their mandate ends, or transparency data after its publication period."),
-    }),
-    h("p", { class: "small muted", text: tx("Exactly these documents are removed, or none: none if by then the sync would remove different ones, or cannot read the API in full.") }),
-  );
-  if (!(await confirmAction(message, tx("Accept and sync"), { details }))) return;
-  try {
-    // The list shown, by its id: when another sync refused another list since, or is under way, the server
-    // accepts nothing (409).
-    await api("POST", `/sources/${s.id}/sync`, { acceptShorterList: { id: l.id } });
-  } catch (err) {
-    // Another sync ran or is running meanwhile: say so, then show the list as it is now.
-    if (err?.status !== 409) throw err;
-    showError(err).addEventListener("close", () => route());
-    return;
-  }
-  route();
+  const show = (l) => {
+    shown = l;
+    headline.textContent = l.items
+      ? plural(l.items, tx("The API now lists 1 item; its last complete sync listed {0}. The next sync removes the documents it no longer lists.", fmtNumber(l.lastComplete)), tx("The API now lists {0} items; its last complete sync listed {1}. The next sync removes the documents it no longer lists.", fmtNumber(l.items), fmtNumber(l.lastComplete)))
+      : tx("The API now lists no items; its last complete sync listed {0}. The next sync removes every document of this source.", fmtNumber(l.lastComplete));
+    details.replaceChildren(
+      h("p", { text: plural(l.toRemove, tx("1 document will be removed."), tx("{0} documents will be removed.", fmtNumber(l.toRemove))) }),
+      l.titles.length ? h("ul", { class: "small" }, l.titles.map((t) => h("li", { dir: "auto", text: t })), l.toRemove > l.titles.length ? h("li", { class: "muted", text: more(l.toRemove - l.titles.length) }) : null) : "",
+      h("p", {
+        class: "small",
+        text: tx("Accept it only if the API really lists fewer items now, for example when data must be removed by law: on office holders after their mandate ends, or transparency data after its publication period."),
+      }),
+      h("p", { class: "small muted", text: tx("Exactly these documents are removed, or none: none if by then the sync would remove different ones, or cannot read the API in full.") }),
+    );
+  };
+  const accept = async () => {
+    try {
+      // The list shown, by its id: when another sync refused another list since, or is under way, nothing is accepted (409).
+      await api("POST", `/sources/${s.id}/sync`, { acceptShorterList: { id: shown.id } });
+    } catch (err) {
+      if (err?.status !== 409) return void msg.replaceChildren(errorNotice(err));
+      reload = true;
+      const now = await api("GET", `/sources/${s.id}`).catch(() => null);
+      // Unread: the conflict itself, and the list is shown as it is now when this closes.
+      if (!now) return void msg.replaceChildren(errorNotice(err));
+      const running = err.details?.reason === "already_running" || now.status === "queued" || now.status === "running";
+      if (!running && now.shorterList) {
+        // Another list now: shown instead, to read before accepting it.
+        show(now.shorterList);
+        msg.replaceChildren(notice(tx("The list changed meanwhile: nothing was removed. Check the new one.")));
+      } else {
+        // Nothing to accept now: a sync under way decides again, or no list is refused any more.
+        headline.remove();
+        details.remove();
+        act.remove();
+        cancel.textContent = tx("Close");
+        dlg.setAttribute("aria-describedby", msg.id);
+        msg.replaceChildren(
+          notice(
+            running
+              ? tx("A sync of this source is already under way: nothing was removed. When it has ended, check the list again.")
+              : tx("The list changed meanwhile: nothing was removed, and there is no shorter list to accept now."),
+          ),
+        );
+      }
+      cancel.focus();
+      return;
+    }
+    reload = true;
+    dlg.close();
+  };
+  const cancel = h("button", { class: "btn", type: "button", text: tx("Cancel"), onclick: () => dlg.close() });
+  const act = h("button", { class: "btn danger-solid", type: "button", text: tx("Accept and sync"), onclick: safely(accept) });
+  msg.id = `${id}-msg`;
+  show(shown);
+  const dlg = modal(tx("Please confirm"), h("div", { class: "confirm" }, headline, details, msg, h("div", { class: "row end" }, cancel, act)));
+  // Screen readers read the headline with the dialog's name when focus lands on Cancel, which has it (Enter does not act).
+  dlg.setAttribute("aria-describedby", id);
+  dlg.classList.add("narrow");
+  // The list behind shows what happened (a sync queued, or the list as it is now).
+  dlg.addEventListener("close", () => reload && route());
+  cancel.focus();
 }
 
 /** Question topics: the latest analysis, and a button to run one for the selected period. */
