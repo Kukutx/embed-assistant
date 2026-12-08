@@ -154,6 +154,8 @@ const EnvSchema = z.object({
   UPLOAD_BYTES_PER_DAY_SUBJECT: z.coerce.number().int().min(1).default(50 * 1024 * 1024),
   /** 0 = no cap. */
   UPLOAD_STORAGE_PER_TENANT: z.coerce.number().int().min(0).default(0),
+  /** Searches of the console's test search (`GET /v1/admin/assistants/{id}/search`) per tenant per minute; each may call the embeddings model. */
+  RATE_LIMIT_ADMIN_SEARCHES_PER_MINUTE: z.coerce.number().int().min(1).default(60),
   /** Alerts of the capacity report (console overview); see docs/configuration.md. */
   CAPACITY_ALERT_MIN_ANSWERS: z.coerce.number().int().min(1).max(1_000_000).default(10),
   CAPACITY_ALERT_FALLBACK_PERCENT: z.coerce.number().min(1).max(100).default(10),

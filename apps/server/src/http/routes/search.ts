@@ -56,10 +56,13 @@ export function searchRoutes(app: Hono<AppEnv>, s: Services): void {
 
   route(app, {
       method: "get", path: "/v1/admin/assistants/{id}/search", tag: "Admin", summary: "Test what the assistant finds for a query",
-      description: "The passages retrieval returns for `q`, as a visitor with the given access groups would get them (not recorded in Insights).",
+      description:
+        "The passages retrieval returns for `q`, as a visitor with the given access groups would get them (not recorded in Insights). " +
+        "Each search may call the embeddings model: up to RATE_LIMIT_ADMIN_SEARCHES_PER_MINUTE (60 by default) a minute per tenant, then 429 `rate_limited` with `Retry-After`.",
       auth: "admin", query: AdminSearchQuery, response: { status: 200, schema: SearchResponse },
     },
     async (c, { query }) => {
+      await s.limiter.hit(`search:tenant:${c.get("tenantId")}`, s.cfg.RATE_LIMIT_ADMIN_SEARCHES_PER_MINUTE, 60);
       const assistant = await getAssistant(sql, c.get("tenantId"), param(c, "id"));
       if (!assistant) throw notFound("assistant");
       const groups = (query.access ?? "").split(",").map((x) => x.trim()).filter(Boolean);

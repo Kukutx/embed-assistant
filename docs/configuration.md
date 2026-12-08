@@ -162,6 +162,7 @@ Per-IP limits count an IPv6 client by its /64 network (one subscriber gets a who
 | `UPLOADS_PER_HOUR_IP` | `60` | Attachment uploads per client IP per hour (besides 30 per visitor per hour). |
 | `UPLOAD_BYTES_PER_DAY_SUBJECT` | `52428800` (50 MiB) | Attachment bytes per visitor per UTC day, across conversations. |
 | `UPLOAD_STORAGE_PER_TENANT` | `0` (no cap) | Attachment bytes stored per tenant, e.g. `2147483648` for 2 GiB; past it, uploads get 429 and a warning is logged. |
+| `RATE_LIMIT_ADMIN_SEARCHES_PER_MINUTE` | `60` | Searches of *Knowledge → Test search* (`GET /v1/admin/assistants/{id}/search`) per tenant per minute, all its admins and keys together; each may call the embeddings model. Past it: 429 `rate_limited` with `Retry-After`. |
 | `GUARDRAIL_TIMEOUT_MS` | `5000` | Time limit of the guardrail classifier. When it runs out the question is allowed (fail open) and `ea_guardrail_checks_total{result="error"}` counts it. |
 | `QUERY_REWRITE_TIMEOUT_MS` | `4000` | Time limit of the query rewrite for follow-up questions; then the question is searched as written, with the previous question's words. |
 | `SUGGESTIONS_TIMEOUT_MS` | `6000` | Time limit of the follow-up suggestions; then none are shown. |

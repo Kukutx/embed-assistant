@@ -172,7 +172,7 @@ Rules:
 | `/v1/admin/capacity?days=&tz=` | Health and forecast for the same periods: answers, failures, tokens, who answered (cloud, local, quotes-only; per deployment) and how often a model failed over, time to the first words, each widget's daily token budget with a projection, storage, an estimated cost when connected models have prices, and alerts as stable codes with parameters ([operations.md](operations.md#capacity-and-forecast)) |
 | `/v1/admin/insights?days=`, `/usage`, `/models` | Analytics. Without `conversations:read` (the `viewer` role), the lists that quote visitors are empty and `quotesWithheld` is `true` |
 | `/v1/admin/insights/topics` (`POST` to start, `GET` to list), `/v1/admin/insights/topics/{id}` | Question topics with outcomes and suggested articles; `private: true` on topics with questions asked under `private` ([quality.md](quality.md#topics-and-the-weekly-digest)) |
-| `/v1/admin/assistants/{id}/search?q=&access=` | Test what retrieval finds |
+| `/v1/admin/assistants/{id}/search?q=&access=` | Test what retrieval finds (each search may call the embeddings model: up to `RATE_LIMIT_ADMIN_SEARCHES_PER_MINUTE`, 60 by default, a minute per tenant, then `429 rate_limited` with `Retry-After`) |
 | `/v1/admin/keys` (+ `PATCH /{id}` `{ name }` to rename), `/settings` | API keys, retention, budget, the weekly digest and the console look (`brand`, [below](#console-look)); `serverDefaults` (read-only) shows the server's own retention and budget. Only owners change `retentionDays` |
 | `/v1/admin/me`, `/users`, `/sso`, `/logout` | Caller, permissions and the console look of its organization, people and roles, single sign-on |
 | `/v1/admin/audit-log` (`?action=&targetId=&actorId=&from=&to=&cursor=`) | Audit log of changes (read-only) |
