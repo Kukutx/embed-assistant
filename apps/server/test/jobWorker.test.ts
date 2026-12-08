@@ -1,6 +1,6 @@
 /**
  * The job queue against Postgres: a job that runs long, in a worker whose other lanes keep ticking, runs once and
- * ends as it should; its lock is renewed while it runs, up to the longest run time.
+ * ends as it should; its lock is renewed while it runs, up to the longest run time, when it is left behind.
  */
 import type { Logger } from "pino";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -118,33 +118,43 @@ describe.skipIf(!DB)("job worker (postgres)", () => {
     expect(await state(id)).toEqual({ status: "running", attempts: 2 });
   });
 
-  it("stops renewing the lock of a job still running after the longest run time: it runs again once stale, and the first attempt's end records nothing", async () => {
+  it("leaves a job still running after the longest run time behind: its lane takes the next job, it runs again once stale, and the first attempt's end records nothing", async () => {
     const warned: string[] = [];
     const watched = Object.assign(Object.create(log) as Logger, { warn: (_: unknown, msg?: string) => void warned.push(String(msg)) });
-    const w = new JobWorker(sql, watched, { ingest_source: handler, deliver_webhook: async () => {} }, 1000, undefined, { heartbeatMs: 50, maxRunMs: 500 });
+    const ceilings = () => warned.filter((m) => m.includes("JOB_MAX_RUN_MS")).length;
+    const w = new JobWorker(sql, watched, { ingest_source: handler }, 1000, undefined, { heartbeatMs: 50, maxRunMs: 500 });
     const id = await enqueueJob(sql, tenantId, "ingest_source", { sourceId: "src_hanging" });
-    const crawl = w.tick(["ingest_source"]);
+    const next = await enqueueJob(sql, tenantId, "ingest_source", { sourceId: "src_next" });
+    const first = w.tick(["ingest_source"]);
     await started(1);
     // Renewed within the limit.
     await longAgo(id);
     await expect.poll(() => renewed(id), { timeout: 2000 }).toBe(1);
-    // Past it: said once, and no longer renewed.
-    await expect.poll(() => warned.filter((m) => m.includes("JOB_MAX_RUN_MS")).length, { timeout: 2000 }).toBe(1);
-    await longAgo(id);
+    // Past it: the tick ends while the handler still runs, said once; the lock is no longer renewed.
+    expect(await first).toBe(true);
+    expect(ceilings()).toBe(1);
+    expect(await state(id)).toEqual({ status: "running", attempts: 1 });
+    await sql`UPDATE jobs SET locked_at = now() - interval '5 minutes' WHERE id = ${id}`;
     await sleep(250);
     expect(await renewed(id)).toBe(0);
-    expect(warned.filter((m) => m.includes("JOB_MAX_RUN_MS"))).toHaveLength(1);
-    // Stale now: another worker sets it back and runs it again.
-    const other = new JobWorker(sql, log, { ingest_source: handler });
-    const again = other.tick(["ingest_source"]);
+    // The lane takes its next job.
+    const second = w.tick(["ingest_source"]);
     await started(2);
-    expect(await state(id)).toEqual({ status: "running", attempts: 2 });
-    // The first attempt ends at last: it records nothing.
-    running[0]!.end();
-    await crawl;
-    expect(await state(id)).toEqual({ status: "running", attempts: 2 });
     running[1]!.end();
+    await second;
+    expect(await state(next)).toEqual({ status: "succeeded", attempts: 1 });
+    // The handler left behind ends before anything took its job over: still nothing recorded.
+    running[0]!.end();
+    await sleep(200);
+    expect(await state(id)).toEqual({ status: "running", attempts: 1 });
+    // Stale: set back and run again, by the same worker.
+    await longAgo(id);
+    const again = w.tick(["ingest_source"]);
+    await started(3);
+    expect(await state(id)).toEqual({ status: "running", attempts: 2 });
+    running[2]!.end();
     await again;
     expect(await state(id)).toEqual({ status: "succeeded", attempts: 2 });
+    expect(ceilings()).toBe(1);
   });
 });

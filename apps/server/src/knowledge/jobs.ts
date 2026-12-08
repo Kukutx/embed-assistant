@@ -18,7 +18,7 @@ const MAX_ATTEMPTS: Record<JobType, number> = { ingest_source: 3, deliver_webhoo
 const STALE_AFTER = "15 minutes";
 /** How often a running job's lock is renewed, well within STALE_AFTER. */
 const HEARTBEAT_MS = 60_000;
-/** How long a job's lock is renewed at most (JOB_MAX_RUN_MS): one that never ends is then run again once stale. */
+/** How long a job is waited for at most (JOB_MAX_RUN_MS): one still running then is left to the stale reset. */
 export const MAX_RUN_MS = 6 * 3_600_000;
 
 export async function enqueueJob(sql: Sql | import("postgres").TransactionSql<{}>, tenantId: string, type: JobType, payload: Record<string, unknown>): Promise<string> {
@@ -49,8 +49,8 @@ export class JobWorker {
     private readonly handlers: Partial<Record<JobType, (job: JobRow) => Promise<void>>>,
     private readonly idleMs = 1000,
     private readonly lanes: JobType[][] = DEFAULT_LANES,
-    /** How often a running job's lock is renewed, and for how long at most. */
-    private readonly timing: { heartbeatMs?: number; maxRunMs?: number } = {},
+    /** How often a running job's lock is renewed, and how long a job is waited for at most. */
+    private readonly options: { heartbeatMs?: number; maxRunMs?: number } = {},
   ) {}
 
   start(): void {
@@ -83,10 +83,11 @@ export class JobWorker {
     const job = rows[0];
     if (!job) return false;
     try {
-      await withSpan(`job ${job.type}`, { attributes: { "embed_assistant.job_id": job.id, "embed_assistant.job_attempt": job.attempts } }, () =>
+      const ended = await withSpan(`job ${job.type}`, { attributes: { "embed_assistant.job_id": job.id, "embed_assistant.job_attempt": job.attempts } }, () =>
         this.beating(job, () => this.handlers[job.type]!(job)),
       );
-      await this.sql`UPDATE jobs SET status = 'succeeded', last_error = NULL, updated_at = now() WHERE ${this.held(job)}`;
+      // Left behind at the longest run time: nothing is recorded, the stale reset takes the job.
+      if (ended) await this.sql`UPDATE jobs SET status = 'succeeded', last_error = NULL, updated_at = now() WHERE ${this.held(job)}`;
     } catch (err) {
       const message = (err as Error).message?.slice(0, 1000) ?? String(err);
       const final = job.attempts >= (MAX_ATTEMPTS[job.type] ?? 3);
@@ -109,27 +110,34 @@ export class JobWorker {
 
   /**
    * Runs the handler with the job's lock renewed meanwhile: a job still running never looks stale, to any lane or
-   * worker. Up to the longest run time: a handler that never settles (a database call that hangs) then leaves its
-   * job to the stale reset, and to another attempt; held() keeps this one from saying how it ended.
+   * worker. Up to the longest run time: a handler still running then (a database call that hangs) is left behind, so
+   * its lane takes the next job, and its job goes to the stale reset; how that handler ends is never recorded.
+   * Returns whether the handler ended (it throws when the handler failed).
    */
-  private async beating(job: JobRow, run: () => Promise<void>): Promise<void> {
-    const maxRunMs = this.timing.maxRunMs ?? MAX_RUN_MS;
-    const until = Date.now() + maxRunMs;
+  private async beating(job: JobRow, run: () => Promise<void>): Promise<boolean> {
+    const maxRunMs = this.options.maxRunMs ?? MAX_RUN_MS;
     const beat = setInterval(() => {
-      if (Date.now() >= until) {
-        clearInterval(beat);
-        this.log.warn({ job: job.id, type: job.type, attempt: job.attempts, maxRunMs }, "job still running after JOB_MAX_RUN_MS: its lock is no longer renewed, so it runs again once stale");
-        return;
-      }
       this.sql`UPDATE jobs SET locked_at = now() WHERE ${this.held(job)} AND status = 'running'`.catch((err: unknown) =>
         this.log.warn({ err, job: job.id }, "job lock could not be renewed"),
       );
-    }, this.timing.heartbeatMs ?? HEARTBEAT_MS);
+    }, this.options.heartbeatMs ?? HEARTBEAT_MS);
     beat.unref();
+    let ceiling: NodeJS.Timeout | undefined;
+    const overdue = new Promise<false>((r) => (ceiling = setTimeout(() => r(false), maxRunMs)).unref());
+    const running = Promise.resolve().then(run);
     try {
-      await run();
+      const ended = await Promise.race([running.then(() => true), overdue]);
+      if (!ended) {
+        this.log.warn({ job: job.id, type: job.type, attempt: job.attempts, maxRunMs }, "job still running after JOB_MAX_RUN_MS: left behind, it runs again once stale (15 minutes)");
+        running.then(
+          () => this.log.info({ job: job.id, attempt: job.attempts }, "a job left behind at JOB_MAX_RUN_MS ended: not recorded"),
+          (err: unknown) => this.log.info({ job: job.id, attempt: job.attempts, err: (err as Error)?.message }, "a job left behind at JOB_MAX_RUN_MS failed: not recorded"),
+        );
+      }
+      return ended;
     } finally {
       clearInterval(beat);
+      clearTimeout(ceiling);
     }
   }
 
