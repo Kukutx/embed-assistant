@@ -60,12 +60,12 @@ export async function scheduleSuggestionChecks(sql: Sql, limit = 500): Promise<n
 
 /**
  * What each text's result depends on, besides the sources' documents: once it changes, the stored results no
- * longer hold (forgetChecks).
+ * longer hold (forgetChecks). Masking changes what the search models get (forModel).
  */
-export function resultFields(a: { source_ids: string[]; model_alias: string; style: unknown; guardrails: unknown }): string {
+export function resultFields(a: { source_ids: string[]; model_alias: string; style: unknown; guardrails: unknown; redact_pii: boolean }): string {
   const style = (a.style ?? {}) as { quotesMinRelevance?: unknown };
   const guardrails = (a.guardrails ?? {}) as { blockedTerms?: unknown };
-  return JSON.stringify([[...a.source_ids].sort(), a.model_alias, style.quotesMinRelevance ?? null, guardrails.blockedTerms ?? []]);
+  return JSON.stringify([[...a.source_ids].sort(), a.model_alias, style.quotesMinRelevance ?? null, guardrails.blockedTerms ?? [], a.redact_pii === true]);
 }
 
 /** The stored results of the assistant's check, dropped: its texts count as not checked until the next one writes. */
@@ -83,6 +83,7 @@ export function checkedFields(a: {
   main_language?: string | null;
   style: unknown;
   guardrails: unknown;
+  redact_pii: boolean;
   suggestion_sources?: unknown;
 }): string {
   const style = (a.style ?? {}) as { quotesMinRelevance?: unknown };
@@ -93,6 +94,6 @@ export function checkedFields(a: {
   const from = (a.suggestion_sources ?? {}) as { feedSourceId?: unknown; verifiedAnswers?: unknown };
   return JSON.stringify([
     a.suggestions, lists, a.source_ids, a.model_alias, a.main_language ?? null, style.quotesMinRelevance ?? null, guardrails.blockedTerms ?? [],
-    from.feedSourceId ?? null, from.verifiedAnswers === true,
+    from.feedSourceId ?? null, from.verifiedAnswers === true, a.redact_pii === true,
   ]);
 }

@@ -313,6 +313,24 @@ describe.skipIf(!DB)("checks of suggested questions while other work goes on (po
     expect(await drain()).toBe(1);
   });
 
+  it("forgets the results when the masking of personal data changes and checks again; a check with the earlier masking writes nothing", async () => {
+    const src = (await admin("POST", "/sources", { name: "Tributi", type: "manual" }, 201)).id;
+    const TARI = "Pagamento della TARI";
+    await admin("PUT", `/sources/${src}/documents`, { title: TARI, content: "Il pagamento della TARI si fa con il modello F24." });
+    const a = await admin("POST", "/assistants", { name: "Masking", mainLanguage: "it", modelAlias: "quotes", sourceIds: [src], suggestions: [TARI] }, 201);
+    const w = await widget(a.id);
+    await drain();
+    expect((await config(w.id)).assistant.suggestions).toEqual([TARI]);
+    // The search models get other words now: the results of the earlier ones no longer count.
+    const go = await hold(() => check(a.id));
+    await admin("PATCH", `/assistants/${a.id}`, { redactPii: true });
+    expect(await queued(a.id)).toBe(1);
+    expect((await config(w.id)).assistant.suggestions).toEqual([]);
+    expect(await go()).toBe(0);
+    expect(await drain()).toBe(1);
+    expect((await config(w.id)).assistant.suggestions).toEqual([TARI]);
+  });
+
   it("starts a waiting check only once the change that found it waiting is saved, so the check reads that change", async () => {
     const src = (await admin("POST", "/sources", { name: "Tributi", type: "manual" }, 201)).id;
     await admin("PUT", `/sources/${src}/documents`, { title: "Pagamento IMU", content: "L'IMU si paga con il modello F24 entro giugno." });
