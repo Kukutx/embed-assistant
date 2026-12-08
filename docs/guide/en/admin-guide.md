@@ -6,7 +6,7 @@ Contents: [Before you start](#before-you-start) · [Overview](#overview) · [Ass
 
 ## Before you start
 
-- **Saving publishes.** There is no draft or separate "publish" step: when you press **Save**, visitors get the change within a minute. Try changes first (the **Try it** panel of an assistant, the **Try** button of a widget).
+- **Saving publishes.** There is no draft or separate "publish" step: when you press **Save**, visitors get the change within a minute, on the pages they open next. Try changes first (the **Try it** panel of an assistant, the **Try** button of a widget).
 - **Destructive actions ask first.** A **Please confirm** window shows what will happen. Read it before you press the red button. In this guide, actions that cannot be undone are marked **Cannot be undone**.
 - **Your role decides what works.** Most pages hide the buttons your role may not use, and show **View** instead of **Edit** when you may only read. Where such a button still shows, pressing it only shows an error. See [roles](getting-started.md#roles).
 - **Every change is recorded** in the **Audit log**, with who made it and when.
@@ -124,7 +124,7 @@ Next to the form, the **Try it** panel answers with the settings in the form, sa
 
 ### Undo a change
 
-**History** lists every save as a version, with who saved it and what changed. **Compare** shows the differences with the live version (texts in other languages one row per language); **Restore** brings back an old version as a new one, live immediately.
+**History** lists every save as a version, with who saved it and what changed. **Compare** shows the differences with the live version (texts in other languages one row per language); **Restore** brings back an old version as a new one, published like a save.
 
 **What you should see.** In **Try it**, answers cite the pages you expect; blocked topics are refused politely; a question the knowledge does not cover gets an honest "I don't know" rather than an invented answer.
 
@@ -138,7 +138,7 @@ Next to the form, the **Try it** panel answers with the settings in the form, sa
 **What not to do.**
 
 - **Delete** an assistant in use. **Cannot be undone**: it deletes the assistant's widgets (the chat disappears from every site using them) and, with them, all their conversations, as well as its quality tests and its version history. The confirmation lists all of this. Only an **Owner** can do it. To take a chat offline for a while, ask the web team to remove the code instead.
-- Restore an old version without comparing it first: it goes live at once.
+- Restore an old version without comparing it first: it is published like a save, with no draft.
 
 ## Widgets
 

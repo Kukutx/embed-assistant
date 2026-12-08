@@ -6,7 +6,7 @@ Indice: [Prima di cominciare](#prima-di-cominciare) · [Panoramica](#panoramica)
 
 ## Prima di cominciare
 
-- **Salvare significa pubblicare.** Non esistono bozze né un passaggio di pubblicazione separato: quando premi **Salva**, i visitatori ricevono la modifica entro un minuto. Prova prima le modifiche (con il riquadro **Prova** dell'assistente o con il pulsante **Prova** del widget).
+- **Salvare significa pubblicare.** Non esistono bozze né un passaggio di pubblicazione separato: quando premi **Salva**, i visitatori ricevono la modifica entro un minuto, nelle pagine che aprono da quel momento. Prova prima le modifiche (con il riquadro **Prova** dell'assistente o con il pulsante **Prova** del widget).
 - **Le operazioni distruttive chiedono conferma.** La finestra **Conferma l'operazione** spiega che cosa succederà: leggila prima di premere il pulsante rosso. In questa guida le operazioni che non si possono annullare sono indicate con **Non si può annullare**.
 - **Il ruolo decide che cosa funziona.** La maggior parte delle pagine nasconde i pulsanti che il tuo ruolo non può usare e, dove puoi solo consultare, mostra **Visualizza** al posto di **Modifica**. Se un pulsante del genere compare comunque, premendolo ottieni solo un messaggio di errore. Vedi i [ruoli](per-iniziare.md#ruoli).
 - **Ogni modifica viene registrata** nel **Registro delle attività**, con chi l'ha fatta e quando.
@@ -124,7 +124,7 @@ Accanto al modulo, il riquadro **Prova** risponde con le impostazioni presenti n
 
 ### Annullare una modifica
 
-**Cronologia** elenca ogni salvataggio come una versione, con chi l'ha salvata e che cosa è cambiato. **Confronta** mostra le differenze con la versione pubblicata (i testi in altre lingue, una riga per lingua); **Ripristina** riporta in uso una versione precedente salvandola come nuova versione, pubblicata subito.
+**Cronologia** elenca ogni salvataggio come una versione, con chi l'ha salvata e che cosa è cambiato. **Confronta** mostra le differenze con la versione pubblicata (i testi in altre lingue, una riga per lingua); **Ripristina** riporta in uso una versione precedente salvandola come nuova versione, pubblicata come un salvataggio.
 
 **Che cosa dovresti vedere.** Nel riquadro **Prova** le risposte citano le pagine che ti aspetti, gli argomenti bloccati vengono rifiutati con cortesia e, per una domanda non coperta dalle fonti, l'assistente dichiara di non avere l'informazione invece di inventarla.
 
@@ -138,7 +138,7 @@ Accanto al modulo, il riquadro **Prova** risponde con le impostazioni presenti n
 **Che cosa non fare.**
 
 - **Eliminare** un assistente in uso. **Non si può annullare**: vengono eliminati i suoi widget (la chat sparisce da tutti i siti che li usano) e con essi tutte le relative conversazioni, oltre ai test di qualità e alla cronologia delle versioni. Il messaggio di conferma elenca tutto questo. Può farlo solo il **Proprietario**. Per sospendere la chat per un periodo, chiedi piuttosto al gruppo web di togliere il codice dal sito.
-- Ripristinare una versione precedente senza averla prima confrontata: viene pubblicata subito.
+- Ripristinare una versione precedente senza averla prima confrontata: viene pubblicata come un salvataggio, senza bozza.
 
 ## Widget
 
