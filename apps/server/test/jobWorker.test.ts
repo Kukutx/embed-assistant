@@ -104,6 +104,24 @@ describe.skipIf(!DB)("job worker (postgres)", () => {
     expect(await state(last)).toEqual({ status: "failed", attempts: 2 });
   });
 
+  it("goes on when ending the work of a job failed as stale fails: the job stays failed, a warning says so, the next job runs", async () => {
+    const warned: string[] = [];
+    const watched = Object.assign(Object.create(log) as Logger, { warn: (_: unknown, msg?: string) => void warned.push(String(msg)) });
+    const w = new JobWorker(sql, watched, { check_suggestions: handler }, 1000, undefined, {
+      gaveUp: { check_suggestions: async () => Promise.reject(new Error("the database went away")) },
+    });
+    const stale = await enqueueJob(sql, tenantId, "check_suggestions", { assistantId: "ast_stale" });
+    await sql`UPDATE jobs SET status = 'running', attempts = 2, locked_at = now() - interval '16 minutes' WHERE id = ${stale}`;
+    const next = await enqueueJob(sql, tenantId, "check_suggestions", { assistantId: "ast_next" });
+    const ticking = w.tick(["check_suggestions"]);
+    await started(1);
+    running[0]!.end();
+    expect(await ticking).toBe(true);
+    expect(await state(stale)).toEqual({ status: "failed", attempts: 2 });
+    expect(await state(next)).toEqual({ status: "succeeded", attempts: 1 });
+    expect(warned).toContain("the work of a failed job could not be set failed");
+  });
+
   it("keeps a job failed as stale after its last attempt failed when that attempt ends at last, as it succeeds or fails", async () => {
     const w = new JobWorker(sql, log, { check_suggestions: handler, deliver_webhook: async () => {} });
     const ok = await enqueueJob(sql, tenantId, "check_suggestions", { assistantId: "ast_late_ok" });
