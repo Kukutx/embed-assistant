@@ -80,9 +80,10 @@ effects**: HTTP actions, MCP tools and page tools never run, and a handoff is
 only recorded. Runs use model tokens; the totals are on each run. When its
 worker stops, a run resumes where it stopped 15 minutes later; when that one
 stops too, it is marked failed. A run still going after `JOB_MAX_RUN_MS`
-(6 hours) goes on for up to 15 minutes, then is resumed the same way, and the
-first attempt stops at its next check (within about 10 seconds): the cases in
-progress then can be answered twice. Keep that limit above your longest run
+(6 hours) is resumed the same way once a worker takes it again (15 minutes
+later at the earliest). The first attempt goes on until then and stops once the
+cases it has started end, so cases it starts up to 10 seconds after the
+takeover can be answered twice. Keep that limit above your longest run
 ([configuration](configuration.md#processes)).
 
 ```bash
