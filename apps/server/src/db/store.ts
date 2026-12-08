@@ -39,7 +39,7 @@ import { storedText } from "../i18n/messages.js";
 import { iso, isoOrNull } from "../lib/time.js";
 import { newId } from "../lib/ids.js";
 import { isUnreadable } from "../lib/storedSecrets.js";
-import { checkedFields, requestSuggestionCheck } from "../suggestions/queue.js";
+import { checkedFields, forgetChecks, requestSuggestionCheck, resultFields } from "../suggestions/queue.js";
 import type { Sql } from "./pool.js";
 
 type Tx = Sql | import("postgres").TransactionSql<{}>;
@@ -571,6 +571,8 @@ export async function updateAssistant(
     WHERE tenant_id = ${tenantId} AND id = ${id}
     RETURNING *`;
   if (rows[0]) await recordVersion(sql, rows[0], meta);
+  // Results of the earlier sources, model, quotes floor or blocked terms no longer count.
+  if (rows[0] && resultFields(rows[0]) !== resultFields(current)) await forgetChecks(sql, tenantId, id);
   // What its suggested questions' answers depend on changed: they are checked again (also to clear what it no longer suggests).
   if (rows[0] && (suggestsAny(rows[0]) || suggestsAny(current)) && checkedFields(rows[0]) !== checkedFields(current)) await requestSuggestionCheck(sql, tenantId, id);
   return rows[0] ?? null;
@@ -592,9 +594,12 @@ export async function detachFromAssistants(sql: Tx, tenantId: string, field: Ass
     UPDATE assistants SET ${sql(field)} = array_remove(${sql(field)}, ${id}), version = version + 1, updated_at = now()
     WHERE tenant_id = ${tenantId} AND ${id} = ANY(${sql(field)})
     RETURNING *`;
-  for (const r of rows) {
+  // In one order, as everywhere a transaction asks for checks of several assistants.
+  for (const r of rows.sort((x, y) => (x.id < y.id ? -1 : 1))) {
     await recordVersion(sql, r, meta);
-    if (field === "source_ids" && suggestsAny(r)) await requestSuggestionCheck(sql, tenantId, r.id);
+    if (field !== "source_ids") continue;
+    await forgetChecks(sql, tenantId, r.id);
+    if (suggestsAny(r)) await requestSuggestionCheck(sql, tenantId, r.id);
   }
 }
 
@@ -604,7 +609,7 @@ async function detachFeed(sql: Tx, tenantId: string, sourceId: string, meta: Cha
     UPDATE assistants SET suggestion_sources = jsonb_set(suggestion_sources, '{feedSourceId}', 'null'), version = version + 1, updated_at = now()
     WHERE tenant_id = ${tenantId} AND suggestion_sources->>'feedSourceId' = ${sourceId}
     RETURNING *`;
-  for (const r of rows) {
+  for (const r of rows.sort((x, y) => (x.id < y.id ? -1 : 1))) {
     await recordVersion(sql, r, meta);
     if (suggestsAny(r)) await requestSuggestionCheck(sql, tenantId, r.id);
   }

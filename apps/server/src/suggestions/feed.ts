@@ -149,7 +149,7 @@ export const shownItem = (sql: Tx) => sql`NOT i.hidden AND i.seen_at > now() - m
 /** The feed's items changed: the assistants that show it check their suggestions again. */
 export async function feedChanged(sql: Tx, tenantId: string, sourceId: string): Promise<void> {
   const rows = await sql<{ id: string }[]>`
-    SELECT id FROM assistants WHERE tenant_id = ${tenantId} AND suggestion_sources->>'feedSourceId' = ${sourceId}`;
+    SELECT id FROM assistants WHERE tenant_id = ${tenantId} AND suggestion_sources->>'feedSourceId' = ${sourceId} ORDER BY id`;
   for (const r of rows) await requestSuggestionCheck(sql, tenantId, r.id);
 }
 

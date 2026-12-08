@@ -367,15 +367,31 @@ describe.skipIf(!DB)("checks of suggested questions (postgres)", () => {
     expect((await admin("GET", `/sources/${answersSrc}/answers`)).every((x: { questionFromVisitor: unknown }) => typeof x.questionFromVisitor === "boolean")).toBe(true);
   });
 
-  it("checks once a day the assistants that suggest something, and those never checked", async () => {
+  it("checks once a day the assistants that suggest something, and those never checked, each queued once", async () => {
     await drain();
     const a = await admin("POST", "/assistants", { name: "Daily", sourceIds: [manual], suggestions: [FLOOR_Q] }, 201);
     expect(await drain()).toBe(1);
     expect(await scheduleSuggestionChecks(sql)).toBe(0);
     await sql`UPDATE suggestion_runs SET checked_at = now() - interval '25 hours' WHERE assistant_id = ${a.id}`;
     expect(await scheduleSuggestionChecks(sql)).toBe(1);
-    // Asked twice, queued once.
-    expect(await scheduleSuggestionChecks(sql)).toBe(1);
+    // Asked again while it waits: not queued twice.
+    expect(await scheduleSuggestionChecks(sql)).toBe(0);
     expect(await drain()).toBe(1);
+    const waiting = async (id: string) => (await sql`SELECT 1 FROM jobs WHERE type = 'check_suggestions' AND status = 'queued' AND payload->>'assistantId' = ${id}`).length;
+    // Saved before the upgrade: no result and no check waiting.
+    const b = await admin("POST", "/assistants", { name: "Upgraded", sourceIds: [manual], suggestions: [FLOOR_Q] }, 201);
+    await sql`DELETE FROM jobs WHERE type = 'check_suggestions' AND payload->>'assistantId' = ${b.id}`;
+    expect((await sql`SELECT 1 FROM suggestion_runs WHERE assistant_id = ${b.id}`).length).toBe(0);
+    expect(await scheduleSuggestionChecks(sql)).toBe(1);
+    expect(await waiting(b.id)).toBe(1);
+    expect(await drain()).toBe(1);
+    // A check already waiting does not take the place of another assistant that is due (one per sweep here).
+    const [first, second] = [a.id, b.id].sort();
+    await sql`UPDATE suggestion_runs SET checked_at = now() - interval '25 hours' WHERE assistant_id = ANY(${[first!, second!]})`;
+    expect(await scheduleSuggestionChecks(sql, 1)).toBe(1);
+    expect([await waiting(first!), await waiting(second!)]).toEqual([1, 0]);
+    expect(await scheduleSuggestionChecks(sql, 1)).toBe(1);
+    expect([await waiting(first!), await waiting(second!)]).toEqual([1, 1]);
+    expect(await drain()).toBe(2);
   });
 });

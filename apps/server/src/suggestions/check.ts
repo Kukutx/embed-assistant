@@ -15,8 +15,9 @@ import type { ModelRegistry } from "../models/registry.js";
 import type { SourcePassage } from "../models/types.js";
 import { TermMatcher } from "../runs/guardrails.js";
 import { textHash } from "./choose.js";
-import { refreshAnswerItems } from "./answersUsed.js";
+import { usedAnswers, writeAnswerItems } from "./answersUsed.js";
 import { candidatesOf, typedLists } from "./lists.js";
+import { checkedFields } from "./queue.js";
 
 export interface CheckDeps {
   sql: Sql;
@@ -72,9 +73,10 @@ async function verifiedAnswerOf(sql: Sql, tenantId: string, p: SourcePassage): P
 }
 
 /**
- * Checks every suggestion of the assistant and stores the results in place of the earlier ones. A text no longer
- * suggested loses its row, and its origin once it is no longer in a typed list. Returns the texts checked; 0 when
- * a check that started later has written already (with several workers), since its results are the newer ones.
+ * Checks every suggestion of the assistant and stores the results in place of the earlier ones, with its verified-
+ * answer items. A text no longer suggested loses its row, and its origin once it is no longer in a typed list.
+ * Returns the texts checked; 0 when it writes nothing: a check that started later has written already (with several
+ * workers), or what the check depends on changed while it ran (the change asked for a check of its own).
  */
 export async function checkSuggestions(deps: CheckDeps, tenantId: string, assistantId: string): Promise<number> {
   // When this check started, on the database's clock (as text, to keep its microseconds).
@@ -82,12 +84,12 @@ export async function checkSuggestions(deps: CheckDeps, tenantId: string, assist
   const started = clock!.started;
   const a = await getAssistant(deps.sql, tenantId, assistantId);
   if (!a) return 0;
-  // The verified answers visitors use most, counted again (dropped when the option is off).
-  await refreshAnswerItems(deps.sql, a);
+  // The verified answers visitors use most, counted again (none when the option is off): written with the results.
+  const answers = await usedAnswers(deps.sql, a);
   const results = new Map<string, TextCheck>();
   const rows: { language: string; hash: string; r: TextCheck }[] = [];
   const done = new Set<string>();
-  for (const c of await candidatesOf(deps.sql, a)) {
+  for (const c of await candidatesOf(deps.sql, a, answers)) {
     const hash = textHash(c.text);
     if (done.has(`${c.language}\n${hash}`)) continue;
     done.add(`${c.language}\n${hash}`);
@@ -108,9 +110,14 @@ export async function checkSuggestions(deps: CheckDeps, tenantId: string, assist
       written = false;
       return;
     }
-    // The typed lists as they are now, under the lock: a question added meanwhile keeps where it came from.
+    // Changed since this check read it: these results are of the earlier settings.
     const now = await getAssistant(tx, tenantId, assistantId);
-    const typed = new Set(typedLists(now ?? a).flatMap((l) => l.texts.map((t) => `${l.language}\n${textHash(t)}`)));
+    if (!now || checkedFields(now) !== checkedFields(a)) {
+      written = false;
+      return;
+    }
+    await writeAnswerItems(tx, a, answers);
+    const typed = new Set(typedLists(now).flatMap((l) => l.texts.map((t) => `${l.language}\n${textHash(t)}`)));
     await tx`DELETE FROM suggestion_checks WHERE tenant_id = ${tenantId} AND assistant_id = ${assistantId}`;
     await tx`
       INSERT INTO suggestion_runs (assistant_id, tenant_id, checked_at) VALUES (${assistantId}, ${tenantId}, ${started}::timestamptz)

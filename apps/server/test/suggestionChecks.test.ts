@@ -5,26 +5,30 @@
  * TEST_DATABASE_URL (the schema is dropped and recreated); skipped otherwise.
  */
 import { createServer, type Server } from "node:http";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { generateAdminKey } from "../src/auth/adminKey.js";
 import { loadConfig } from "../src/config.js";
 import { createSql, type Sql } from "../src/db/pool.js";
 import { migrate } from "../src/db/migrate.js";
-import { createTenant, insertAdminKey } from "../src/db/store.js";
+import { createTenant, insertAdminKey, updateAssistant } from "../src/db/store.js";
 import { createApp } from "../src/http/app.js";
 import type { Services } from "../src/http/env.js";
 import { ingestSource } from "../src/knowledge/ingest.js";
-import type { JobRow } from "../src/knowledge/jobs.js";
+import { JobWorker, type JobRow } from "../src/knowledge/jobs.js";
+import { newId } from "../src/lib/ids.js";
 import { createLogger } from "../src/lib/log.js";
 import { ModelRegistry } from "../src/models/registry.js";
 import type { ChatChunk, ChatModel, EmbeddingModel } from "../src/models/types.js";
 import { checkSuggestions, checkSuggestionsJob } from "../src/suggestions/check.js";
+import { loadChecks } from "../src/suggestions/lists.js";
+import { requestSuggestionCheck } from "../src/suggestions/queue.js";
 import { createServices } from "../src/services.js";
 
 const DB = process.env.TEST_DATABASE_URL;
 const SITE = "https://www.example.org";
 /** The feed's server, on a port of this suite's range. */
 const FEED_PORT = Number(process.env.SUGGESTION_CHECKS_TEST_PORT ?? 8933);
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 class Writer implements ChatModel {
   readonly provider = "test";
@@ -63,19 +67,35 @@ describe.skipIf(!DB)("checks of suggested questions while other work goes on (po
       return texts.map(() => [0.1, 0.2, 0.3]);
     },
   };
-  /** Holds the next check after `after` searches; returns when it is held, with the function that lets it go on. */
+  /** Checks held by hold(), let go and settled after each test, also one that failed. */
+  const held: { release: () => void; running: Promise<unknown> }[] = [];
+  /**
+   * Holds the next check after `after` searches; returns when it is held, with the function that lets it go on.
+   * A check that ends or fails before it is held fails here at once.
+   */
   const hold = async (run: () => Promise<unknown>, after = 0) => {
     let release: () => void = () => {};
     gateAfter = after;
     gate = new Promise<void>((r) => (release = r));
     const inside = new Promise<void>((r) => (entered = r));
     const running = run();
-    await inside;
+    held.push({ release, running });
+    const early = running.then(() => Promise.reject(new Error("the check ended before it was held")));
+    early.catch(() => {});
+    await Promise.race([inside, early]);
     return async () => {
       release();
       return running;
     };
   };
+  afterEach(async () => {
+    gate = null;
+    gateAfter = 0;
+    for (const h of held.splice(0)) {
+      h.release();
+      await h.running.catch(() => {});
+    }
+  });
 
   const req = (method: string, path: string, body?: unknown, admin = true) =>
     app.request(path, {
@@ -103,6 +123,19 @@ describe.skipIf(!DB)("checks of suggested questions while other work goes on (po
     return jobs.length;
   };
   const check = (assistantId: string) => checkSuggestions({ sql, models: s.models, log: s.log }, tenantId, assistantId);
+  /** A worker that runs the checks, as the server's. */
+  const worker = () => new JobWorker(sql, s.log, { check_suggestions: (job) => checkSuggestionsJob({ sql, models: s.models, log: s.log }, job) });
+  /** Answers of the assistant citing the verified answer, for three visitors. */
+  const cite = async (assistantId: string, widgetId: string, answerId: string) => {
+    const [doc] = await sql<{ document_id: string }[]>`SELECT document_id FROM verified_answers WHERE id = ${answerId}`;
+    for (const v of ["anon:c1", "anon:c2", "anon:c3"]) {
+      const conv = newId("conv");
+      await sql`INSERT INTO conversations (id, tenant_id, assistant_id, widget_id, subject_id, subject_kind) VALUES (${conv}, ${tenantId}, ${assistantId}, ${widgetId}, ${v}, 'anonymous')`;
+      await sql`
+        INSERT INTO messages (id, tenant_id, conversation_id, role, content, status, citations)
+        VALUES (${newId("msg")}, ${tenantId}, ${conv}, 'assistant', 'A', 'complete', ${sql.json([{ index: 1, documentId: doc!.document_id, title: "Q", url: null, snippet: "A", verified: true }])})`;
+    }
+  };
 
   beforeAll(async () => {
     feedServer = createServer((_rq, rs) => {
@@ -211,5 +244,124 @@ describe.skipIf(!DB)("checks of suggested questions while other work goes on (po
     expect([await queued(a.id), await queued(b.id)]).toEqual([1, 1]);
     await drain();
     for (const w of [wa, wb]) expect((await config(w.id)).assistant.suggestions).toContain("Iscrizione asilo nido");
+  });
+
+  it("publishes verified-answer items with the results of the check that counted them: an earlier check ending later leaves them", async () => {
+    const src = (await admin("POST", "/sources", { name: "Risposte", type: "answers" }, 201)).id;
+    const PASS = "Come si richiede il contrassegno disabili?";
+    const BINS = "Dove si ritirano i sacchi della differenziata?";
+    const pass = await admin("PUT", `/sources/${src}/answers`, { question: PASS, answer: "All'ufficio mobilità, con il certificato medico." });
+    const bins = await admin("PUT", `/sources/${src}/answers`, { question: BINS, answer: "All'ecocentro comunale, con la tessera sanitaria." });
+    const a = await admin("POST", "/assistants", { name: "Answers", mainLanguage: "it", sourceIds: [src], suggestions: ["Orari"] }, 201);
+    const w = await widget(a.id);
+    for (const v of [pass, bins]) await cite(a.id, w.id, v.id);
+    await drain();
+    // Check A reads the assistant with the option off and is held; the option is turned on and check B publishes.
+    const go = await hold(() => check(a.id));
+    await admin("PATCH", `/assistants/${a.id}`, { suggestionSources: { feedSourceId: null, verifiedAnswers: true } });
+    expect(await drain()).toBe(1);
+    expect([...(await config(w.id)).assistant.suggestions].sort()).toEqual(["Orari", BINS, PASS].sort());
+    // A ends later with the option off: it removes none of B's items.
+    expect(await go()).toBe(0);
+    expect([...(await config(w.id)).assistant.suggestions].sort()).toEqual(["Orari", BINS, PASS].sort());
+    // A current check with the option off removes the items that show and keeps the hidden ones.
+    const item = (await admin("GET", `/assistants/${a.id}/suggestions`)).lists[0].items.find((x: { text: string }) => x.text === BINS);
+    await admin("PATCH", `/assistants/${a.id}/suggestions/${item.itemId}`, { hidden: true });
+    await admin("PATCH", `/assistants/${a.id}`, { suggestionSources: { feedSourceId: null, verifiedAnswers: false } });
+    expect(await drain()).toBe(1);
+    expect(await sql`SELECT text, hidden FROM suggestion_items WHERE assistant_id = ${a.id}`).toEqual([{ text: BINS, hidden: true }]);
+  });
+
+  it("forgets the results of earlier sources or blocked terms at once, also of a deleted source; a check of the earlier ones that ends later writes nothing", async () => {
+    const before = (await admin("POST", "/sources", { name: "Vecchio sito", type: "manual" }, 201)).id;
+    const after = (await admin("POST", "/sources", { name: "Nuovo sito", type: "manual" }, 201)).id;
+    const CAMP = "Iscrizione al centro estivo";
+    await admin("PUT", `/sources/${before}/documents`, { title: CAMP, content: "L'iscrizione al centro estivo si fa online entro maggio." });
+    const a = await admin("POST", "/assistants", { name: "Sources", mainLanguage: "it", modelAlias: "quotes", sourceIds: [before], suggestions: [CAMP, "Pagamento della TARI"] }, 201);
+    const w = await widget(a.id);
+    await drain();
+    expect((await config(w.id)).assistant.suggestions).toEqual([CAMP]);
+    // A check of the earlier sources is held; the sources change meanwhile: their results no longer count.
+    const go = await hold(() => check(a.id));
+    await admin("PATCH", `/assistants/${a.id}`, { sourceIds: [after] });
+    expect((await config(w.id)).assistant.suggestions).toEqual([]);
+    // The held check ends with what the earlier sources answer: it writes nothing.
+    expect(await go()).toBe(0);
+    expect((await config(w.id)).assistant.suggestions).toEqual([]);
+    expect(await drain()).toBe(1);
+    expect((await config(w.id)).assistant.suggestions).toEqual([]);
+    // Back on the earlier sources, then a blocked term: off before its check runs.
+    await admin("PATCH", `/assistants/${a.id}`, { sourceIds: [before] });
+    await drain();
+    expect((await config(w.id)).assistant.suggestions).toEqual([CAMP]);
+    await admin("PATCH", `/assistants/${a.id}`, { guardrails: { blockedTerms: ["centro estivo"] } });
+    expect((await config(w.id)).assistant.suggestions).toEqual([]);
+    expect(await drain()).toBe(1);
+    expect((await config(w.id)).assistant.suggestions).toEqual([]);
+    // The source deleted: the same.
+    await admin("PATCH", `/assistants/${a.id}`, { guardrails: { blockedTerms: [] } });
+    await drain();
+    expect((await config(w.id)).assistant.suggestions).toEqual([CAMP]);
+    expect((await req("DELETE", `/v1/admin/sources/${before}`)).status).toBe(204);
+    expect((await config(w.id)).assistant.suggestions).toEqual([]);
+    expect(await drain()).toBe(1);
+  });
+
+  it("starts a waiting check only once the change that found it waiting is saved, so the check reads that change", async () => {
+    const src = (await admin("POST", "/sources", { name: "Tributi", type: "manual" }, 201)).id;
+    await admin("PUT", `/sources/${src}/documents`, { title: "Pagamento IMU", content: "L'IMU si paga con il modello F24 entro giugno." });
+    const a = await admin("POST", "/assistants", { name: "Reuse", mainLanguage: "it", sourceIds: [src], suggestions: ["Orari"] }, 201);
+    await drain();
+    // A check waits (another change asked for it).
+    await requestSuggestionCheck(sql, tenantId, a.id);
+    expect(await queued(a.id)).toBe(1);
+    // An edit adds a question and finds that check waiting; before it is saved, a worker looks for work.
+    let edited: () => void = () => {};
+    let save: () => void = () => {};
+    const editing = new Promise<void>((r) => (edited = r));
+    const saving = new Promise<void>((r) => (save = r));
+    const edit = sql.begin(async (tx) => {
+      await updateAssistant(tx, tenantId, a.id, { suggestions: ["Orari", "Pagamento IMU"] });
+      edited();
+      await saving;
+    });
+    await editing;
+    const w = worker();
+    const running = async () => {
+      for (let i = 0; i < 100; i++) {
+        if ((await sql`SELECT 1 FROM jobs WHERE type = 'check_suggestions' AND status = 'running' AND payload->>'assistantId' = ${a.id}`).length) return;
+        await sleep(20);
+      }
+    };
+    const first = w.tick(["check_suggestions"]);
+    // The worker passes the waiting check by (or, wrongly, starts it on the settings before the edit).
+    await Promise.race([first, running()]);
+    save();
+    await edit;
+    await first;
+    while (await w.tick(["check_suggestions"]));
+    expect((await loadChecks(sql, tenantId, a.id)).get("Pagamento IMU")).toBeDefined();
+  });
+
+  it("queues one check when two changes ask for one at the same time", async () => {
+    const a = await admin("POST", "/assistants", { name: "Twice", mainLanguage: "it", suggestions: ["Orari"] }, 201);
+    await drain();
+    let asked: () => void = () => {};
+    let done: () => void = () => {};
+    const asking = new Promise<void>((r) => (asked = r));
+    const finish = new Promise<void>((r) => (done = r));
+    const one = sql.begin(async (tx) => {
+      await requestSuggestionCheck(tx, tenantId, a.id);
+      asked();
+      await finish;
+    });
+    await asking;
+    // The second waits for the first to be saved: it would otherwise find none waiting and queue another.
+    const two = sql.begin((tx) => requestSuggestionCheck(tx, tenantId, a.id));
+    await Promise.race([two, sleep(300)]);
+    done();
+    await Promise.all([one, two]);
+    expect(await queued(a.id)).toBe(1);
+    await drain();
   });
 });

@@ -58,22 +58,23 @@ export async function mostUsedAnswers(sql: Tx, a: Pick<AssistantRow, "id" | "ten
   return out;
 }
 
+/** The verified answers a check of the assistant suggests: the most used ones, none with the option off. */
+export async function usedAnswers(sql: Tx, a: AssistantRow): Promise<UsedAnswer[]> {
+  return suggestionSourcesOf(a).verifiedAnswers ? mostUsedAnswers(sql, a) : [];
+}
+
 /**
- * Brings the assistant's verified-answer items up to date: the current most used answers written, the others
- * dropped unless a person hid them. With the option off, only hidden ones stay. Returns the items that can show.
+ * The assistant's verified-answer items as `used` says, in the transaction that writes the check's results: each
+ * written (or brought up to date), the others dropped unless a person hid them. With none, only hidden ones stay.
  */
-export async function refreshAnswerItems(sql: Sql, a: AssistantRow): Promise<number> {
-  const on = suggestionSourcesOf(a).verifiedAnswers;
-  const used = on ? await mostUsedAnswers(sql, a) : [];
-  await sql.begin(async (tx) => {
-    for (const [i, u] of used.entries()) {
-      await tx`
-        INSERT INTO suggestion_items (id, tenant_id, origin, assistant_id, external_id, language, text, rank, seen_at)
-        VALUES (${newId("sgi")}, ${a.tenant_id}, 'answers', ${a.id}, ${u.id}, ${u.language}, ${u.text}, ${i + 1}, now())
-        ON CONFLICT (assistant_id, external_id) DO UPDATE SET language = EXCLUDED.language, text = EXCLUDED.text, rank = EXCLUDED.rank, seen_at = now()`;
-    }
+export async function writeAnswerItems(tx: Tx, a: Pick<AssistantRow, "id" | "tenant_id">, used: readonly UsedAnswer[]): Promise<void> {
+  for (const [i, u] of used.entries()) {
     await tx`
-      DELETE FROM suggestion_items WHERE assistant_id = ${a.id} AND origin = 'answers' AND NOT hidden AND NOT (external_id = ANY(${used.map((u) => u.id)}))`;
-  });
-  return used.length;
+      INSERT INTO suggestion_items (id, tenant_id, origin, assistant_id, external_id, language, text, rank, seen_at)
+      VALUES (${newId("sgi")}, ${a.tenant_id}, 'answers', ${a.id}, ${u.id}, ${u.language}, ${u.text}, ${i + 1}, now())
+      ON CONFLICT (assistant_id, external_id) DO UPDATE SET language = EXCLUDED.language, text = EXCLUDED.text, rank = EXCLUDED.rank, seen_at = now()`;
+  }
+  await tx`
+    DELETE FROM suggestion_items
+    WHERE tenant_id = ${a.tenant_id} AND assistant_id = ${a.id} AND origin = 'answers' AND NOT hidden AND NOT (external_id = ANY(${used.map((u) => u.id)}))`;
 }

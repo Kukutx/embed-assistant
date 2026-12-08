@@ -8,6 +8,7 @@ import { assistantTextsOf, mainLanguageOf, suggestionSourcesOf, type AssistantRo
 import { mainTextsLanguage } from "../i18n/versions.js";
 import { iso } from "../lib/time.js";
 import { chooseSuggestions, textHash, type AnswerMode, type Candidate, type Checked, type SuggestionOrigin } from "./choose.js";
+import type { UsedAnswer } from "./answersUsed.js";
 import { FEED_KEEP_DAYS } from "./feed.js";
 
 type Tx = Sql | import("postgres").TransactionSql<{}>;
@@ -108,10 +109,21 @@ export interface CheckCandidate {
   targetUrl?: string | null;
 }
 
-/** Everything the assistant may suggest, to check: typed questions, then the items not hidden. */
-export async function candidatesOf(sql: Tx, a: AssistantRow): Promise<CheckCandidate[]> {
+/**
+ * Everything the assistant may suggest, to check: typed questions, then the items not hidden. With `answers`, the
+ * verified answers the check is about to write stand for the stored ones (hidden as a person left them).
+ */
+export async function candidatesOf(sql: Tx, a: AssistantRow, answers?: readonly UsedAnswer[]): Promise<CheckCandidate[]> {
   const typed = typedLists(a).flatMap((l) => l.texts.map((text): CheckCandidate => ({ language: l.language, text, origin: "typed" })));
-  const all = await loadItems(sql, a);
+  let all = await loadItems(sql, a);
+  if (answers) {
+    const hidden = new Set(
+      (await sql<{ external_id: string }[]>`
+        SELECT external_id FROM suggestion_items WHERE tenant_id = ${a.tenant_id} AND assistant_id = ${a.id} AND origin = 'answers' AND hidden`).map((r) => r.external_id),
+    );
+    const own = answers.map((u): ItemCandidate => ({ text: u.text, origin: "answers", itemId: u.id, language: u.language, targetUrl: null, hidden: hidden.has(u.id) }));
+    all = [...all.filter((i) => i.origin !== "answers"), ...own];
+  }
   const languages = [...new Set(all.map((i) => i.language))];
   const items = languages
     .flatMap((l) => Object.values(itemsIn(all, l)).flat())
