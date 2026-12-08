@@ -66,6 +66,8 @@ const VIEWER_ROUTES = [
   "GET /v1/admin/insights/topics/{id}",
   "GET /v1/admin/mcp-servers",
   "GET /v1/admin/mcp-servers/{id}",
+  // Which tools are approved, as listed and as approved: tool definitions, no visitor text.
+  "GET /v1/admin/mcp-servers/{id}/tools",
   "GET /v1/admin/me",
   "GET /v1/admin/model-connections",
   "GET /v1/admin/model-connections/location",

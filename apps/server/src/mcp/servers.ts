@@ -10,6 +10,7 @@ import { httpProblem, outboundProblem, type OutboundCode, type OutboundProblem }
 import { toolResultText } from "./protocol.js";
 import { maskSecrets } from "../lib/secrets.js";
 import { isUnreadable, openSecret, SECRET_UNREADABLE, UnreadableSecretError } from "../lib/storedSecrets.js";
+import { approvedInUse, toolsShown, type StoredApproval } from "./approval.js";
 
 type Tx = Sql | import("postgres").TransactionSql<{}>;
 
@@ -26,6 +27,8 @@ export interface McpServerRow {
   allowed_tools: string[] | null;
   enabled: boolean;
   tools: McpRemoteTool[];
+  /** What a person approved, by exact tool name (1.0.44, approval.ts). */
+  approved_tools: StoredApproval[];
   protocol_version: string | null;
   server_name: string | null;
   last_error: string | null;
@@ -51,7 +54,7 @@ export const toMcpServer = (r: McpServerRow, key: Buffer): McpServer => ({
   requireUser: r.require_user,
   allowedTools: r.allowed_tools,
   enabled: r.enabled,
-  tools: r.tools,
+  ...toolsShown(r),
   protocolVersion: r.protocol_version,
   serverName: r.server_name,
   lastError: lastErrorOf(r, key),
@@ -95,7 +98,9 @@ export async function updateMcpServer(sql: Tx, key: Buffer, tenantId: string, id
       name = ${p.name ?? c.name}, title = ${p.title ?? c.title}, url = ${p.url ?? c.url},
       headers = ${headers}, header_names = ${headerNames},
       confirm = ${p.confirm ?? c.confirm}, require_user = ${p.requireUser ?? c.require_user},
-      allowed_tools = ${allowed ? allowed : null}, enabled = ${p.enabled ?? c.enabled}, updated_at = now()
+      allowed_tools = ${allowed ? allowed : null}, enabled = ${p.enabled ?? c.enabled}, updated_at = now(),
+      -- Approvals hold for the tools at this address: another address waits for a person again.
+      approved_tools = CASE WHEN url = ${p.url ?? c.url} THEN approved_tools ELSE '[]'::jsonb END
     WHERE tenant_id = ${tenantId} AND id = ${id}
     RETURNING *`;
   return rows[0] ?? null;
@@ -204,14 +209,14 @@ export function mcpRunTools(d: McpDeps & { log: { warn: (o: object, m: string) =
     if (!row.refreshed_at || Date.now() - row.refreshed_at.getTime() > STALE_MS) {
       void refreshMcpServer(d, row).catch((err) => d.log.warn({ err, server: row.id }, "mcp refresh failed"));
     }
-    const allowed = row.allowed_tools ? new Set(row.allowed_tools) : null;
-    for (const t of row.tools) {
-      if (allowed && !allowed.has(t.name)) continue;
+    // Only approved tools, as approved: a tool the server adds or changes waits for a person.
+    for (const t of approvedInUse(row)) {
       out.push({
         def: { name: modelToolName(row.name, t.name), description: `${t.description}\n(From ${row.title}.)`.trim(), parameters: t.inputSchema },
         title: t.title ?? `${row.title}: ${t.name.replace(/[_-]+/g, " ")}`,
         kind: "mcp",
-        confirm: row.confirm && !t.readOnly,
+        // The server's read-only hint is not trusted: the approval's own setting decides.
+        confirm: row.confirm && t.confirm,
         run: async (input, signal) => {
           const r = await clientFor(d, row).callTool(t.name, input, signal);
           return { content: toolResultText(r) || (r.isError ? "error" : "(no content)"), isError: Boolean(r.isError) };

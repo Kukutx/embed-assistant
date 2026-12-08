@@ -8,6 +8,7 @@
  */
 import type { McpRemoteTool } from "@embed-assistant/protocol";
 import { safeFetch } from "../knowledge/safeFetch.js";
+import { toolAnnotations, toolDigest } from "./approval.js";
 import {
   encodeHeaderValue,
   ERR,
@@ -240,16 +241,17 @@ export class McpClient {
   }
 }
 
-/** Cached, model-facing shape of a remote tool. */
+/** Cached shape of a remote tool, with the digest of what is kept (a person approves that). */
 export function toRemoteTool(t: McpToolDef): McpRemoteTool {
   const schema = t.inputSchema && typeof t.inputSchema === "object" ? t.inputSchema : {};
-  return {
+  const kept = {
     name: t.name.slice(0, 128),
     title: typeof t.title === "string" ? t.title.slice(0, 100) : null,
     description: (typeof t.description === "string" ? t.description : "").slice(0, 2000),
     inputSchema: schema.type === "object" ? schema : { type: "object", properties: {} },
-    readOnly: t.annotations?.readOnlyHint === true,
+    annotations: toolAnnotations(t.annotations),
   };
+  return { ...kept, readOnly: kept.annotations.readOnlyHint === true, digest: toolDigest(kept) };
 }
 
 /** Model-facing tool name: `<server>__<tool>`, restricted to the provider-safe charset and 64 chars. */
