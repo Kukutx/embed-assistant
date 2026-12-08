@@ -1,0 +1,330 @@
+/** Pausing a widget: questions refused at once, conversations with a person go on, resume restores everything. */
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { generateAdminKey } from "../src/auth/adminKey.js";
+import { createLoginCode, createUser, redeemLoginCode } from "../src/auth/console.js";
+import { loadConfig } from "../src/config.js";
+import { createSql, type Sql } from "../src/db/pool.js";
+import { migrate } from "../src/db/migrate.js";
+import { createTenant, insertAdminKey, pauseOf } from "../src/db/store.js";
+import { createApp } from "../src/http/app.js";
+import type { Services } from "../src/http/env.js";
+import { createLogger } from "../src/lib/log.js";
+import { ModelRegistry } from "../src/models/registry.js";
+import type { ChatChunk, ChatModel, ChatRequest } from "../src/models/types.js";
+import { createServices } from "../src/services.js";
+
+const DB = process.env.TEST_DATABASE_URL;
+const ORIGIN = "https://shop.example";
+
+/** Records every call: a paused widget must make none for visitors. */
+class RecordingModel implements ChatModel {
+  readonly id = "rec";
+  readonly provider = "test";
+  readonly model = "rec";
+  requests: ChatRequest[] = [];
+  available() {
+    return true;
+  }
+  async *stream(req: ChatRequest): AsyncIterable<ChatChunk> {
+    this.requests.push(req);
+    yield { type: "text", text: `AI: ${req.question}` };
+    yield { type: "usage", inputTokens: 1, outputTokens: 1 };
+  }
+}
+
+describe("pauseOf", () => {
+  it("reads a stored pause; a mode it does not know keeps the chat with the notice", () => {
+    const at = new Date("2026-12-08T10:00:00Z");
+    expect(pauseOf({ paused_at: null, paused_by: "x", pause_mode: "hide" })).toBeNull();
+    expect(pauseOf({ paused_at: at, paused_by: "Ada", pause_mode: "hide" })).toEqual({ at, by: "Ada", mode: "hide" });
+    expect(pauseOf({ paused_at: at, paused_by: null, pause_mode: "notice" })).toEqual({ at, by: null, mode: "notice" });
+    expect(pauseOf({ paused_at: at, paused_by: undefined, pause_mode: "later-mode" })).toEqual({ at, by: null, mode: "notice" });
+    expect(pauseOf({ paused_at: at, paused_by: null, pause_mode: null })?.mode).toBe("notice");
+  });
+});
+
+describe.skipIf(!DB)("widget pause (postgres)", () => {
+  let sql: Sql;
+  let s: Services;
+  let app: ReturnType<typeof createApp>;
+  let adminKey: string;
+  /** Audit rows from here on are this file's pauses and resumes. */
+  let since: Date;
+  let widgetId: string;
+  let token: string;
+  /** Asked before the pause, still with the assistant. */
+  let asking: string;
+  /** Taken over by a person before the pause. */
+  let withPerson: string;
+  const tokens: Record<string, string> = {};
+  const model = new RecordingModel();
+
+  const req = (method: string, path: string, opts: { token?: string; body?: unknown } = {}) =>
+    app.request(path, {
+      method,
+      headers: {
+        origin: ORIGIN,
+        ...(opts.token ? { authorization: `Bearer ${opts.token}` } : {}),
+        ...(opts.body !== undefined ? { "content-type": "application/json" } : {}),
+      },
+      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+    });
+  const json = async (res: Response | Promise<Response>, status?: number) => {
+    const r = await res;
+    const text = await r.text();
+    if (status !== undefined) expect(r.status, text).toBe(status);
+    return text ? JSON.parse(text) : null;
+  };
+  const admin = (method: string, path: string, body?: unknown, status = 200, key = adminKey) => json(req(method, `/v1/admin${path}`, { token: key, body }), status);
+  const visitor = (method: string, path: string, body?: unknown, status?: number) => json(req(method, path, { token, body }), status);
+  const config = () => json(req("GET", `/v1/widgets/${widgetId}/config`), 200);
+  const waitRun = async (runId: string) => {
+    for (let i = 0; i < 100; i++) {
+      const r = await visitor("GET", `/v1/runs/${runId}`);
+      if (r.status !== "queued" && r.status !== "running") return r;
+      await new Promise((ok) => setTimeout(ok, 50));
+    }
+    throw new Error("run did not finish");
+  };
+  const ask = async (conv: string, content: string) => {
+    const created = await visitor("POST", `/v1/conversations/${conv}/runs`, { content }, 202);
+    return waitRun(created.run.id);
+  };
+  const paused = (body: { error?: { code?: string } }) => expect(body.error?.code).toBe("widget_paused");
+  const handoffJobs = async () =>
+    (await sql<{ body: string }[]>`SELECT payload->>'body' AS body FROM jobs WHERE type = 'deliver_webhook' AND payload->>'event' = 'handoff.requested' ORDER BY created_at`).map(
+      (j) => JSON.parse(j.body).data as { conversation: { id: string }; summary: string | null },
+    );
+  const readinessItem = async () => ((await admin("GET", `/widgets/${widgetId}/readiness`)).items as { id: string }[]).find((x) => x.id === "paused");
+
+  beforeAll(async () => {
+    sql = createSql(DB!, 6);
+    await sql.unsafe("DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;");
+    await migrate(sql);
+    const cfg = loadConfig({ SECRET_KEY: "test-secret-key-0123456789abcdefghijkl", DATABASE_URL: DB, LOG_LEVEL: "silent", SERVE_WIDGET: "false", SERVE_CONSOLE: "false" });
+    const models = new ModelRegistry({ deployments: [], aliases: { standard: [] } });
+    models.register(model, ["standard"]);
+    s = createServices(cfg, { sql, log: createLogger("silent"), models });
+    await s.bus.listen();
+    app = createApp(s);
+    const tenantId = await createTenant(sql, "Pause");
+    const k = generateAdminKey();
+    await insertAdminKey(sql, tenantId, "ops-key", k.hash, k.prefix);
+    adminKey = k.key;
+    for (const role of ["admin", "editor", "analyst", "agent", "viewer"] as const) {
+      const user = await createUser(sql, tenantId, { email: `${role}@pause.example`, name: `${role[0]!.toUpperCase()}${role.slice(1)} User`, role });
+      tokens[role] = (await redeemLoginCode(sql, await createLoginCode(sql, user!.id), 1, { ip: null, userAgent: null }))!.token;
+    }
+    const a = await admin("POST", "/assistants", { name: "Help", handoff: { enabled: true, message: "A person will join.", url: null, label: null }, followUps: false, queryRewrite: false }, 201);
+    const w = await admin("POST", "/widgets", { assistantId: a.id, name: "Shop", allowedOrigins: [ORIGIN], features: { helpCenter: true } }, 201);
+    widgetId = w.widget.id;
+    await admin("POST", "/webhooks", { url: "https://helpdesk.example/hook", events: ["handoff.requested"] }, 201);
+    token = (await json(req("POST", "/v1/sessions", { body: { widgetId, anonymousId: "pause-test-abcdefghijklmnop" } }), 201)).token;
+    asking = (await visitor("POST", "/v1/conversations", {}, 201)).id;
+    await ask(asking, "Where is my parcel?");
+    withPerson = (await visitor("POST", "/v1/conversations", {}, 201)).id;
+    await ask(withPerson, "I need help with a refund");
+    await visitor("POST", `/v1/conversations/${withPerson}/handoff`, { reason: "refund" }, 200);
+    await admin("POST", `/conversations/${withPerson}/assign`, { displayName: "Maria" });
+  });
+
+  afterAll(async () => {
+    if (!sql) return;
+    await s.executor.shutdown(1000);
+    await sql.end({ timeout: 5 });
+  });
+
+  it("is not paused by default", async () => {
+    expect((await admin("GET", `/widgets/${widgetId}`)).paused).toBeNull();
+    expect((await admin("GET", "/widgets"))[0].paused).toBeNull();
+    expect((await config()).paused).toBeNull();
+    expect(await readinessItem()).toBeUndefined();
+    expect((await admin("GET", "/overview")).attention.pausedWidgets).toEqual([]);
+  });
+
+  it("refuses roles without config:write", async () => {
+    for (const role of ["editor", "analyst", "agent", "viewer"]) {
+      const refused = await admin("POST", `/widgets/${widgetId}/pause`, { mode: "hide" }, 403, tokens[role]);
+      expect(refused.error.code).toBe("forbidden");
+      await admin("POST", `/widgets/${widgetId}/resume`, undefined, 403, tokens[role]);
+    }
+    expect((await admin("GET", `/widgets/${widgetId}`)).paused).toBeNull();
+  });
+
+  it("checks the request", async () => {
+    await admin("POST", `/widgets/${widgetId}/pause`, {}, 400);
+    await admin("POST", `/widgets/${widgetId}/pause`, { mode: "off" }, 400);
+    await admin("POST", "/widgets/wdg_missing/pause", { mode: "hide" }, 404);
+    await admin("POST", "/widgets/wdg_missing/resume", undefined, 404);
+    expect((await admin("GET", `/widgets/${widgetId}`)).paused).toBeNull();
+  });
+
+  it("refuses a question at once, while the cached configuration still says it is not paused", async () => {
+    const before = model.requests.length;
+    // The widget row is now cached for this process (5 s); the pause is written behind the cache's back.
+    await visitor("GET", `/v1/conversations/${asking}`, undefined, 200);
+    expect((await config()).paused).toBeNull();
+    await sql`UPDATE widgets SET paused_at = now(), paused_by = 'someone', pause_mode = 'hide' WHERE id = ${widgetId}`;
+    // The cache still says not paused: a new conversation is still accepted, the config still says not paused...
+    await visitor("POST", "/v1/conversations", {}, 201);
+    expect((await config()).paused).toBeNull();
+    // ...but the question is checked on the database.
+    paused(await visitor("POST", `/v1/conversations/${asking}/runs`, { content: "Still there?" }, 403));
+    expect(model.requests.length).toBe(before);
+    // Resumed through the API, which also clears this process's cache.
+    await admin("POST", `/widgets/${widgetId}/resume`);
+  });
+
+  it("waits for a pause being saved and then refuses the question", async () => {
+    await visitor("GET", `/v1/conversations/${asking}`, undefined, 200);
+    let release!: () => void;
+    const gate = new Promise<void>((ok) => (release = ok));
+    let locked!: () => void;
+    const isLocked = new Promise<void>((ok) => (locked = ok));
+    const pausing = sql.begin(async (tx) => {
+      await tx`UPDATE widgets SET paused_at = now(), pause_mode = 'notice' WHERE id = ${widgetId}`;
+      locked();
+      await gate;
+    });
+    await isLocked;
+    let settled = false;
+    const question = visitor("POST", `/v1/conversations/${asking}/runs`, { content: "Racing the pause" }).then((r) => ((settled = true), r));
+    await new Promise((ok) => setTimeout(ok, 400));
+    expect(settled).toBe(false);
+    release();
+    await pausing;
+    paused(await question);
+    await admin("POST", `/widgets/${widgetId}/resume`);
+  });
+
+  it("pauses: hides the chat, refuses questions, records who and when, audited", async () => {
+    [{ since }] = await sql<{ since: Date }[]>`SELECT now() AS since`;
+    const before = model.requests.length;
+    const { updatedAt } = await admin("GET", `/widgets/${widgetId}`);
+    // Cached as not paused: the pause clears this process's cache.
+    expect((await config()).paused).toBeNull();
+    const w = await admin("POST", `/widgets/${widgetId}/pause`, { mode: "hide" }, 200, tokens.admin);
+    expect(w.paused).toEqual({ at: expect.any(String), by: "Admin User", mode: "hide" });
+    expect(w.updatedAt).toBe(updatedAt);
+    expect((await admin("GET", "/widgets"))[0].paused).toEqual(w.paused);
+    // Visitors learn only the mode.
+    expect((await config()).paused).toEqual({ mode: "hide" });
+
+    paused(await visitor("POST", "/v1/conversations", {}, 403));
+    paused(await visitor("POST", `/v1/conversations/${asking}/runs`, { content: "Hello?" }, 403));
+    paused(await visitor("POST", "/v1/search", { query: "refunds" }, 403));
+    paused(await visitor("GET", "/v1/help/collections", undefined, 403));
+    paused(await visitor("GET", "/v1/help/articles?q=refund", undefined, 403));
+    expect(model.requests.length).toBe(before);
+    // What was said stays readable.
+    expect((await visitor("GET", `/v1/conversations/${asking}`, undefined, 200)).id).toBe(asking);
+    await json(req("POST", "/v1/sessions", { body: { widgetId, anonymousId: "pause-test-abcdefghijklmnop" } }), 201);
+
+    const [row] = await sql<{ actor_type: string; actor_name: string; target_id: string; changes: unknown }[]>`
+      SELECT actor_type, actor_name, target_id, changes FROM audit_log WHERE action = 'widgets.pause' AND at >= ${since}`;
+    expect(row).toEqual({ actor_type: "user", actor_name: "admin@pause.example", target_id: widgetId, changes: { mode: "hide" } });
+  });
+
+  it("lets a conversation with a person go on", async () => {
+    const before = model.requests.length;
+    const sent = await visitor("POST", `/v1/conversations/${withPerson}/messages`, { content: "Any news on my refund?" }, 201);
+    expect(sent).toMatchObject({ role: "user", content: "Any news on my refund?" });
+    const reply = await admin("POST", `/conversations/${withPerson}/reply`, { content: "Yes, it is on its way." }, 201);
+    expect(reply).toMatchObject({ author: { type: "human", name: "Maria" } });
+    const seen = await visitor("GET", `/v1/conversations/${withPerson}`, undefined, 200);
+    expect(seen.mode).toBe("human");
+    // A question to the assistant there is refused as before: a person handles it.
+    const refused = await visitor("POST", `/v1/conversations/${withPerson}/runs`, { content: "And the AI?" }, 409);
+    expect(refused.error.details).toMatchObject({ reason: "human_mode" });
+    expect(model.requests.length).toBe(before);
+  });
+
+  it("still takes a request for a person, without asking a model for the summary", async () => {
+    const before = model.requests.length;
+    const jobs = (await handoffJobs()).length;
+    const done = await visitor("POST", `/v1/conversations/${asking}/handoff`, { reason: "paused chat" }, 200);
+    expect(done.message).toBe("A person will join.");
+    const sent = (await handoffJobs()).slice(jobs);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ conversation: { id: asking }, summary: null });
+    expect(model.requests.length).toBe(before);
+    expect((await admin("GET", "/conversations?handoff=waiting")).items.map((x: { id: string }) => x.id)).toContain(asking);
+  });
+
+  it("keeps the pause through other changes and changes only the mode when paused again", async () => {
+    const first = (await admin("GET", `/widgets/${widgetId}`)).paused;
+    await admin("PATCH", `/widgets/${widgetId}`, { name: "Shop (renamed)" });
+    const patched = await admin("GET", `/widgets/${widgetId}`);
+    expect(patched.paused).toEqual(first);
+    // PATCH cannot resume it.
+    await req("PATCH", `/v1/admin/widgets/${widgetId}`, { token: adminKey, body: { paused: null, pausedAt: null } });
+    expect((await admin("GET", `/widgets/${widgetId}`)).paused).toEqual(first);
+
+    const again = await admin("POST", `/widgets/${widgetId}/pause`, { mode: "notice" });
+    expect(again.paused).toEqual({ at: first.at, by: "Admin User", mode: "notice" });
+    expect((await config()).paused).toEqual({ mode: "notice" });
+    paused(await visitor("POST", `/v1/conversations/${asking}/runs`, { content: "Hello?" }, 403));
+  });
+
+  it("shows the pause on the overview and as a readiness warning nobody confirms", async () => {
+    const at = (await admin("GET", `/widgets/${widgetId}`)).paused.at;
+    expect((await admin("GET", "/overview")).attention.pausedWidgets).toEqual([{ id: widgetId, name: "Shop (renamed)", pausedAt: at, pausedBy: "Admin User", mode: "notice" }]);
+    const item = await readinessItem();
+    expect(item).toMatchObject({ id: "paused", severity: "advice", state: "todo", manual: false, confirmable: false, reason: "paused", fingerprint: null });
+    const readiness = await admin("GET", `/widgets/${widgetId}/readiness`);
+    expect(readiness.open.advice).toBeGreaterThan(0);
+    const refused = await admin("POST", `/widgets/${widgetId}/readiness/confirm`, { check: "paused", fingerprint: "x", revision: 0 }, 400);
+    expect(refused.error.details).toMatchObject({ reason: "not_confirmable" });
+  });
+
+  it("resumes: everything works again, audited", async () => {
+    // Cached as paused: the resume clears this process's cache.
+    expect((await config()).paused).toEqual({ mode: "notice" });
+    const w = await admin("POST", `/widgets/${widgetId}/resume`, undefined, 200, tokens.admin);
+    expect(w.paused).toBeNull();
+    // Resuming twice is fine.
+    expect((await admin("POST", `/widgets/${widgetId}/resume`)).paused).toBeNull();
+    expect((await config()).paused).toBeNull();
+    const conv = (await visitor("POST", "/v1/conversations", {}, 201)).id;
+    const before = model.requests.length;
+    const run = await ask(conv, "Is the shop open?");
+    expect(run.status).toBe("completed");
+    expect(model.requests.length).toBeGreaterThan(before);
+    await visitor("POST", "/v1/search", { query: "refunds" }, 200);
+    await visitor("GET", "/v1/help/collections", undefined, 200);
+    expect(await readinessItem()).toBeUndefined();
+    expect((await admin("GET", "/overview")).attention.pausedWidgets).toEqual([]);
+    // The summary for the team is written again.
+    const jobs = (await handoffJobs()).length;
+    await visitor("POST", `/v1/conversations/${conv}/handoff`, {}, 200);
+    expect((await handoffJobs()).slice(jobs)[0]!.summary).toEqual(expect.any(String));
+
+    const rows = await sql<{ action: string; actor_name: string; changes: unknown }[]>`
+      SELECT action, actor_name, changes FROM audit_log WHERE action IN ('widgets.pause', 'widgets.resume') AND at >= ${since} ORDER BY at, id`;
+    expect(rows).toEqual([
+      { action: "widgets.pause", actor_name: "admin@pause.example", changes: { mode: "hide" } },
+      { action: "widgets.pause", actor_name: "ops-key", changes: { mode: "notice" } },
+      { action: "widgets.resume", actor_name: "admin@pause.example", changes: null },
+      { action: "widgets.resume", actor_name: "ops-key", changes: null },
+    ]);
+    // Only the organization's own widgets.
+    const other = await createTenant(sql, "Other");
+    const k = generateAdminKey();
+    await insertAdminKey(sql, other, "other", k.hash, k.prefix);
+    await admin("POST", `/widgets/${widgetId}/pause`, { mode: "hide" }, 404, k.key);
+    expect((await admin("GET", `/widgets/${widgetId}`)).paused).toBeNull();
+  });
+
+  it("says it is paused before asking for the privacy acknowledgement", async () => {
+    const assistantId = (await admin("GET", `/widgets/${widgetId}`)).assistantId;
+    const theme = { privacyUrl: "https://shop.example/privacy", privacyAck: { enabled: true } };
+    const other = (await admin("POST", "/widgets", { assistantId, name: "Acknowledged", allowedOrigins: [ORIGIN], theme }, 201)).widget.id;
+    const own = (await json(req("POST", "/v1/sessions", { body: { widgetId: other, anonymousId: "pause-ack-abcdefghijklmnop" } }), 201)).token;
+    const conv = (await json(req("POST", "/v1/conversations", { token: own, body: {} }), 201)).id;
+    await admin("POST", `/widgets/${other}/pause`, { mode: "notice" });
+    paused(await json(req("POST", `/v1/conversations/${conv}/runs`, { token: own, body: { content: "Hello?" } }), 403));
+    await admin("POST", `/widgets/${other}/resume`);
+    const ask = await json(req("POST", `/v1/conversations/${conv}/runs`, { token: own, body: { content: "Hello?" } }), 428);
+    expect(ask.error.code).toBe("privacy_ack_required");
+  });
+});

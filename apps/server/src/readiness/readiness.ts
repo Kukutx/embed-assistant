@@ -9,6 +9,7 @@ import {
   listSources,
   listWidgets,
   mainLanguageOf,
+  pausedOf,
   widgetLocaleOf,
   widgetTextsOf,
   type AssistantRow,
@@ -267,6 +268,7 @@ function contextOf(
       privacyAck: { enabled: w.theme.privacyAck?.enabled ?? false, texts: w.theme.privacyAck?.texts ?? {}, reaskDays: w.theme.privacyAck?.reaskDays ?? null },
       features: { history: w.features.history, storage: w.features.storage ?? "local", voice: w.features.voice ?? false, attachments: w.features.attachments ?? false, feedback: w.features.feedback },
       access: w.access,
+      paused: pausedOf(w),
     },
     assistant: {
       id: a.id,

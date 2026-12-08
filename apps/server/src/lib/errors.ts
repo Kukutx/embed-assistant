@@ -22,6 +22,7 @@ const STATUS: Record<ErrorCode, number> = {
   invalid_key: 401,
   file_binary: 400,
   privacy_ack_required: 428,
+  widget_paused: 403,
 };
 
 export class ApiError extends Error {
@@ -47,6 +48,8 @@ export const forbidden = (message = "not allowed", details?: unknown) => new Api
 export const conflictBecause = (message: string, reason: string, extra: Record<string, unknown> = {}) =>
   new ApiError(ErrorCode.Conflict, message, { reason, ...extra });
 export const conflict = (message: string) => new ApiError(ErrorCode.Conflict, message);
+/** The widget is paused (1.0.44): what visitors could start is refused; a conversation with a person goes on. */
+export const widgetPaused = () => new ApiError(ErrorCode.WidgetPaused, "this assistant is paused by its administrators: try again later");
 /** The widget is for signed-in users only and the caller is anonymous. */
 export const signInRequired = () =>
   new ApiError(ErrorCode.SignInRequired, "this assistant is only for signed-in users: sign in on the website first");

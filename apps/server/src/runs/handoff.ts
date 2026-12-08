@@ -96,9 +96,11 @@ export async function requestHandoff(deps: { sql: Sql; models: ModelRegistry; lo
     sources: m.citations.map((c) => ({ title: c.title, url: c.url })),
     createdAt: m.created_at.toISOString(),
   }));
+  // A paused widget sends nothing to a model: the team gets the request and the transcript, without a summary.
+  const [widget] = await sql<{ paused_at: Date | null }[]>`SELECT paused_at FROM widgets WHERE tenant_id = ${p.tenantId} AND id = ${open.widget_id}`;
   const models = deps.models.forTenant(p.tenantId);
   const aux = auxAlias(models, p.assistant.model_alias);
-  const summary = await summarizeForHandoff(helperModels(models, p.assistant.model_alias, aux), {
+  const summary = widget?.paused_at ? null : await summarizeForHandoff(helperModels(models, p.assistant.model_alias, aux), {
     alias: aux,
     // The team's replies are masked like the visitor's messages.
     transcript: visitorTurns(p.assistant, messages.map((m) => ({ role: m.role, content: m.content, author_name: m.author_name }))),

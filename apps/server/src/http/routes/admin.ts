@@ -26,6 +26,7 @@ import {
   HandoffState,
   MessageList,
   ModelAliasInfo,
+  PauseWidgetInput,
   RestoreVersionInput,
   RunTraceList,
   TemplateQuery,
@@ -69,6 +70,8 @@ import {
   listMessages,
   listSources,
   listWidgets,
+  pauseWidget,
+  resumeWidget,
   setSourceStatus,
   setWidgetSecret,
   toAssistant,
@@ -394,6 +397,37 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       if (!(await setWidgetSecret(sql, tid(c), param(c, "id"), encrypt(s.secretsKey, secret)))) throw notFound("widget");
       widgets.invalidate(param(c, "id"));
       return c.json({ widgetId: param(c, "id"), identitySecret: secret });
+    });
+
+  route(app, {
+      method: "post", path: "/v1/admin/widgets/{id}/pause", tag: A, summary: "Pause a widget",
+      description:
+        "Stops the chat at once, for an incident or until something is fixed: new conversations, questions, searches and help-center reads get " +
+        "403 `widget_paused` (questions are checked on the database, so none is taken once this returned); answers already being written finish. " +
+        "`mode` says what visitors see: `hide`, no button on pages loaded from now on (within a minute: the public config is cached), and a chat " +
+        "already open shows a notice at the next question; `notice`, the button stays and the chat shows a fixed notice with the widget's notice " +
+        "and links. Conversations a person on the team handles go on (messages, replies), and visitors can still ask for a person (without an AI " +
+        "summary). Pausing a paused widget changes only `mode`. Not part of PATCH, and `updatedAt` does not change: a form saved meanwhile neither " +
+        "undoes nor overwrites it. Recorded in the audit log (`widgets.pause`, with the mode).",
+      auth: "admin", body: PauseWidgetInput, response: { status: 200, schema: Widget },
+    },
+    async (c, { body }) => {
+      const w = await pauseWidget(sql, tid(c), param(c, "id"), body.mode, actorName(c));
+      if (!w) throw notFound("widget");
+      widgets.invalidate(w.id);
+      return c.json(toWidget(w, s.secretsKey));
+    });
+
+  route(app, {
+      method: "post", path: "/v1/admin/widgets/{id}/resume", tag: A, summary: "Resume a paused widget",
+      description: "Questions are taken again at once; pages loaded from now on show the chat as before (within a minute). Nothing to do when it runs. Recorded in the audit log (`widgets.resume`).",
+      auth: "admin", response: { status: 200, schema: Widget },
+    },
+    async (c) => {
+      const w = await resumeWidget(sql, tid(c), param(c, "id"));
+      if (!w) throw notFound("widget");
+      widgets.invalidate(w.id);
+      return c.json(toWidget(w, s.secretsKey));
     });
 
   route(app, { method: "delete", path: "/v1/admin/widgets/{id}", tag: A, summary: "Delete a widget (and its conversations)", auth: "admin", owner: "widgets.delete", response: { status: 204 } },

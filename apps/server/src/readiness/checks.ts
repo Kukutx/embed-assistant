@@ -124,6 +124,8 @@ export interface ReadinessContext {
     features: { history: boolean; storage: string; voice: boolean; attachments: boolean; feedback: boolean };
     /** `everyone`, or `signed-in` (the site sends who the visitor is). */
     access: string;
+    /** Paused since `at` (ISO) by `by`, with what visitors see; null while it runs (1.0.44). */
+    paused: { at: string; by: string | null; mode: string } | null;
   };
   assistant: {
     id: string;
@@ -446,6 +448,15 @@ export const CHECKS: CheckDef[] = [
       if (ctx.handoffWebhooks > 0) return ok("webhook", { count: ctx.handoffWebhooks });
       return todo("nobody");
     },
+  },
+  // 1.0.44: a paused widget answers nobody. A warning while it lasts, gone on resume; nobody confirms it.
+  {
+    id: "paused",
+    severity: "advice",
+    page: "widgets",
+    fixId: widgetId,
+    applies: (ctx) => ctx.widget.paused !== null,
+    evaluate: (ctx) => todo("paused", { since: ctx.widget.paused!.at, by: ctx.widget.paused!.by, mode: ctx.widget.paused!.mode }),
   },
   {
     id: "model_expiry",

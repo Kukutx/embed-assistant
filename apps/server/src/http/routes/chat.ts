@@ -44,7 +44,7 @@ import {
   type Owner,
   type RunRow,
 } from "../../db/store.js";
-import { ApiError, badRequest, conflictBecause, notFound } from "../../lib/errors.js";
+import { ApiError, badRequest, conflictBecause, notFound, widgetPaused } from "../../lib/errors.js";
 import { newId } from "../../lib/ids.js";
 import { metrics } from "../../lib/metrics.js";
 import { pageUrlOnly, redactPii } from "../../lib/pii.js";
@@ -243,12 +243,15 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
       path: "/v1/conversations",
       tag: "Chat",
       summary: "Create a conversation",
+      description: "403 `widget_paused` while the widget is paused.",
       auth: "session",
       body: CreateConversationRequest,
       response: { status: 201, schema: Conversation },
     },
     async (c, { body }) => {
       const sess = c.get("session");
+      // A paused widget starts nothing new (its widget row may be a few seconds old: questions check it again).
+      if (c.get("widget").paused_at) throw widgetPaused();
       const conv = await createConversation(
         sql,
         { ...owner(c), assistantId: c.get("widget").assistant_id, subjectKind: sess.subjectKind },
@@ -457,7 +460,8 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
         "Only one answer may be in progress per conversation (409 `run_active`); once its answer is complete (`message.completed`) " +
         "the next question is accepted, while that run may still add suggestions. Sending the same idempotencyKey again returns the original run. " +
         "When the widget asks visitors to acknowledge its privacy notice, a conversation without that acknowledgement gets 428 " +
-        "`privacy_ack_required` (in either mode) with the text and links to show in `details`: acknowledge with POST /v1/conversations/{id}/privacy-ack, then ask again.",
+        "`privacy_ack_required` (in either mode) with the text and links to show in `details`: acknowledge with POST /v1/conversations/{id}/privacy-ack, then ask again. " +
+        "While the widget is paused, 403 `widget_paused` (a conversation a person handles gets 409 `human_mode` as usual).",
       auth: "session",
       body: CreateRunRequest,
       response: { status: 202, schema: CreateRunResponse },
@@ -471,6 +475,8 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
         const existing = await findIdempotentRun(conv.id, body.idempotencyKey);
         if (existing) return c.json(existing, 202);
       }
+      // A paused widget answers nothing: no acknowledgement to ask for first. Checked again on the row below.
+      if (conv.mode !== "human" && widget.paused_at) throw widgetPaused();
       // In either mode, as /messages: the acknowledgement first.
       requireAck(c, conv);
       if (conv.mode === "human") {
@@ -502,6 +508,12 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
           }
           const [mode] = await tx<{ mode: string }[]>`SELECT mode FROM conversations WHERE id = ${conv.id}`;
           if (mode?.mode === "human") throw conflictBecause("a person is handling this conversation", "human_mode", { mode: "human" });
+          // Paused now, whatever the cached widget says. FOR SHARE: a pause (an UPDATE) waits for this question, or
+          // this waits for the pause and reads it, so no question is taken once the pause has returned.
+          const [now] = await tx<{ paused_at: Date | null }[]>`
+            SELECT paused_at FROM widgets WHERE tenant_id = ${conv.tenant_id} AND id = ${widget.id} FOR SHARE`;
+          if (!now) throw notFound("widget");
+          if (now.paused_at) throw widgetPaused();
           // A run whose answer is complete only adds suggestions now: it does not hold the conversation.
           const active = await tx`
             SELECT 1 FROM runs r WHERE r.conversation_id = ${conv.id} AND r.status IN ('queued', 'running')
@@ -861,7 +873,8 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
         "(transcript and summary included). Returns the message to show the visitor. Asking again while the request is open keeps its time " +
         "(the place in the queue) and reason, and notifies the team again at most every 10 minutes. After a hand-back it keeps the " +
         "hand-back time and the first reason and notifies the team; after a resolve it is a new request. " +
-        "Like a question, it needs the privacy acknowledgement when the widget asks for one (428 `privacy_ack_required`).",
+        "Like a question, it needs the privacy acknowledgement when the widget asks for one (428 `privacy_ack_required`). " +
+        "While the widget is paused a request is still taken (a person can help), and the webhook's `summary` is null (no model is called).",
       auth: "session",
       body: HandoffRequest,
       response: { status: 200, schema: HandoffResult },
@@ -899,7 +912,8 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
       description:
         "Only in `human` mode (after someone on the team joined). Stores the message without generating an AI answer; " +
         "replies arrive on GET /v1/conversations/{id}/events. In `assistant` mode use POST /runs (this returns 409). " +
-        "Like a question, it needs the privacy acknowledgement when the widget asks for one (428 `privacy_ack_required`, in either mode).",
+        "Like a question, it needs the privacy acknowledgement when the widget asks for one (428 `privacy_ack_required`, in either mode). " +
+        "It goes on while the widget is paused.",
       auth: "session",
       body: PostMessageRequest,
       response: { status: 201, schema: Message },
