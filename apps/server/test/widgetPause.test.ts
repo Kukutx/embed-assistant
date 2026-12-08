@@ -269,6 +269,12 @@ describe.skipIf(!DB)("widget pause (postgres)", () => {
   it("shows the pause on the overview and as a readiness warning nobody confirms", async () => {
     const at = (await admin("GET", `/widgets/${widgetId}`)).paused.at;
     expect((await admin("GET", "/overview")).attention.pausedWidgets).toEqual([{ id: widgetId, name: "Shop (renamed)", pausedAt: at, pausedBy: "Admin User", mode: "notice" }]);
+    // Paused longest first: a widget paused later comes after, though its name comes first.
+    const assistantId = (await admin("GET", `/widgets/${widgetId}`)).assistantId;
+    const later = (await admin("POST", "/widgets", { assistantId, name: "Aardvark", allowedOrigins: [ORIGIN] }, 201)).widget.id;
+    await admin("POST", `/widgets/${later}/pause`, { mode: "hide" });
+    expect((await admin("GET", "/overview")).attention.pausedWidgets.map((x: { id: string }) => x.id)).toEqual([widgetId, later]);
+    await admin("POST", `/widgets/${later}/resume`);
     const item = await readinessItem();
     expect(item).toMatchObject({ id: "paused", severity: "advice", state: "todo", manual: false, confirmable: false, reason: "paused", fingerprint: null });
     const readiness = await admin("GET", `/widgets/${widgetId}/readiness`);
@@ -280,8 +286,10 @@ describe.skipIf(!DB)("widget pause (postgres)", () => {
   it("resumes: everything works again, audited", async () => {
     // Cached as paused: the resume clears this process's cache.
     expect((await config()).paused).toEqual({ mode: "notice" });
+    const { updatedAt } = await admin("GET", `/widgets/${widgetId}`);
     const w = await admin("POST", `/widgets/${widgetId}/resume`, undefined, 200, tokens.admin);
     expect(w.paused).toBeNull();
+    expect(w.updatedAt).toBe(updatedAt);
     // Resuming twice is fine.
     expect((await admin("POST", `/widgets/${widgetId}/resume`)).paused).toBeNull();
     expect((await config()).paused).toBeNull();
