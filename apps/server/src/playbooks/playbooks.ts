@@ -57,13 +57,18 @@ export async function createPlaybook(sql: Tx, tenantId: string, p: PlaybookInput
 }
 
 export async function updatePlaybook(sql: Tx, tenantId: string, id: string, p: Partial<PlaybookInput>): Promise<PlaybookRow | null> {
-  const cur = await getPlaybook(sql, tenantId, id);
-  if (!cur) return null;
-  const [r] = await sql<PlaybookRow[]>`
-    UPDATE playbooks SET name = ${p.name ?? cur.name}, title = ${p.title ?? cur.title}, description = ${p.description ?? cur.description},
-      instructions = ${p.instructions ?? cur.instructions}, enabled = ${p.enabled ?? cur.enabled}, updated_at = now()
-    WHERE tenant_id = ${tenantId} AND id = ${id} RETURNING *`;
-  return r ?? null;
+  // Read and write under a row lock, in one transaction (the caller's, or a new one): a save that began meanwhile waits,
+  // then reads this one's values instead of writing back what it read before. NO KEY UPDATE, not FOR UPDATE: the id
+  // never changes, and a row that refers to this one (a foreign key takes FOR KEY SHARE) need not wait.
+  return inTransaction(sql, async (tx) => {
+    const [cur] = await tx<PlaybookRow[]>`SELECT * FROM playbooks WHERE tenant_id = ${tenantId} AND id = ${id} FOR NO KEY UPDATE`;
+    if (!cur) return null;
+    const [r] = await tx<PlaybookRow[]>`
+      UPDATE playbooks SET name = ${p.name ?? cur.name}, title = ${p.title ?? cur.title}, description = ${p.description ?? cur.description},
+        instructions = ${p.instructions ?? cur.instructions}, enabled = ${p.enabled ?? cur.enabled}, updated_at = now()
+      WHERE tenant_id = ${tenantId} AND id = ${id} RETURNING *`;
+    return r ?? null;
+  });
 }
 
 /** Deletes it and takes it off the assistants that use it (a new version of each, by `by`). */

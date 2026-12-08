@@ -73,20 +73,25 @@ export async function createAction(sql: Tx, key: Buffer, tenantId: string, a: Ac
 }
 
 export async function updateAction(sql: Tx, key: Buffer, tenantId: string, id: string, p: Partial<ActionInput>): Promise<ActionRow | null> {
-  const c = await getAction(sql, tenantId, id);
-  if (!c) return null;
-  const headers = p.headers !== undefined ? (Object.keys(p.headers).length ? encrypt(key, JSON.stringify(p.headers)) : null) : c.headers;
-  const headerNames = p.headers !== undefined ? Object.keys(p.headers) : c.header_names;
-  const rows = await sql<ActionRow[]>`
-    UPDATE actions SET
-      name = ${p.name ?? c.name}, title = ${p.title ?? c.title}, description = ${p.description ?? c.description},
-      parameters = ${sql.json((p.parameters ?? c.parameters) as never)}, method = ${p.method ?? c.method}, url = ${p.url ?? c.url},
-      headers = ${headers}, header_names = ${headerNames}, confirm = ${p.confirm ?? c.confirm},
-      require_user = ${p.requireUser ?? c.require_user}, timeout_ms = ${p.timeoutMs ?? c.timeout_ms},
-      enabled = ${p.enabled ?? c.enabled}, updated_at = now()
-    WHERE tenant_id = ${tenantId} AND id = ${id}
-    RETURNING *`;
-  return rows[0] ?? null;
+  // Read and write under a row lock, in one transaction (the caller's, or a new one): a save that began meanwhile waits,
+  // then reads this one's values instead of writing back what it read before. NO KEY UPDATE, not FOR UPDATE: the id
+  // never changes, and a row that refers to this one (a foreign key takes FOR KEY SHARE) need not wait.
+  return inTransaction(sql, async (tx) => {
+    const [c] = await tx<ActionRow[]>`SELECT * FROM actions WHERE tenant_id = ${tenantId} AND id = ${id} FOR NO KEY UPDATE`;
+    if (!c) return null;
+    const headers = p.headers !== undefined ? (Object.keys(p.headers).length ? encrypt(key, JSON.stringify(p.headers)) : null) : c.headers;
+    const headerNames = p.headers !== undefined ? Object.keys(p.headers) : c.header_names;
+    const rows = await tx<ActionRow[]>`
+      UPDATE actions SET
+        name = ${p.name ?? c.name}, title = ${p.title ?? c.title}, description = ${p.description ?? c.description},
+        parameters = ${tx.json((p.parameters ?? c.parameters) as never)}, method = ${p.method ?? c.method}, url = ${p.url ?? c.url},
+        headers = ${headers}, header_names = ${headerNames}, confirm = ${p.confirm ?? c.confirm},
+        require_user = ${p.requireUser ?? c.require_user}, timeout_ms = ${p.timeoutMs ?? c.timeout_ms},
+        enabled = ${p.enabled ?? c.enabled}, updated_at = now()
+      WHERE tenant_id = ${tenantId} AND id = ${id}
+      RETURNING *`;
+    return rows[0] ?? null;
+  });
 }
 
 /** Deletes it and takes it off the assistants that use it (a new version of each, by `by`). */

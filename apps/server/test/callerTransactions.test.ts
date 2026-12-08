@@ -5,8 +5,9 @@
  */
 import { randomBytes } from "node:crypto";
 import { ActionInput, ApiSourceConfig, AssistantInput, EvalCaseInput, KnowledgeSourceInput, KnowledgeSourcePatch, McpServerInput, PlaybookInput } from "@embed-assistant/protocol";
+import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createAction } from "../src/actions/actions.js";
+import { createAction, updateAction } from "../src/actions/actions.js";
 import { assertWidgetAssistant, validateAssistantRefs } from "../src/assistants/refs.js";
 import { createSql, type Sql } from "../src/db/pool.js";
 import { migrate } from "../src/db/migrate.js";
@@ -19,7 +20,7 @@ import { upsertDocument } from "../src/knowledge/ingest.js";
 import { enqueueJob } from "../src/knowledge/jobs.js";
 import { createSourceChecked, updateSourceChecked } from "../src/knowledge/sources.js";
 import { createLogger } from "../src/lib/log.js";
-import { createMcpServer } from "../src/mcp/servers.js";
+import { createMcpServer, updateMcpServer } from "../src/mcp/servers.js";
 import type { ModelRegistry } from "../src/models/registry.js";
 import { createPlaybook, getPlaybook, updatePlaybook } from "../src/playbooks/playbooks.js";
 
@@ -71,8 +72,8 @@ describe.skipIf(!DB)("functions that run in the caller's transaction (postgres)"
     return { ready: Promise.race([ready, done]), release, done };
   }
 
-  /** Whether `p` comes to wait for a lock before it settles (sessions of this test's database only). */
-  async function waitsForLock(p: Promise<unknown>, ms = 3000): Promise<boolean> {
+  /** Whether `p` comes to wait for a lock before it settles: more than `already` sessions of this test's database wait. */
+  async function waitsForLock(p: Promise<unknown>, ms = 3000, already = 0): Promise<boolean> {
     let settled = false;
     p.then(
       () => (settled = true),
@@ -81,7 +82,7 @@ describe.skipIf(!DB)("functions that run in the caller's transaction (postgres)"
     for (const until = Date.now() + ms; Date.now() < until; ) {
       if (settled) return false;
       const [r] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`;
-      if (r!.n > 0) return true;
+      if (r!.n > already) return true;
       await new Promise((ok) => setTimeout(ok, 10));
     }
     return false;
@@ -131,7 +132,7 @@ describe.skipIf(!DB)("functions that run in the caller's transaction (postgres)"
       const inside = await rolledBack(async (tx) => {
         const feed = await createSourceChecked(tx, admin(), KnowledgeSourceInput.parse({ name: "Più cercati", type: "suggestions", url: "https://www.example.org/feed" }));
         const api = await createSourceChecked(tx, admin(), KnowledgeSourceInput.parse({ name: "Servizi", type: "api", url: "https://api.example/items", config: withHeaders }));
-        // Refused inside as through the API: a role without config:write and a source that keeps request headers; a feed read too seldom.
+        // Refused inside as through the API: a source that keeps request headers, for a role without config:write; a feed read too seldom.
         const editorApi = await createSourceChecked(tx, editor(), KnowledgeSourceInput.parse({ name: "Altro", type: "api", url: "https://api.example/x", config: apiInput })).catch((e: unknown) => e);
         const seldom = await createSourceChecked(tx, admin(), KnowledgeSourceInput.parse({ name: "Rara", type: "suggestions", url: "https://www.example.org/f2", syncIntervalHours: 720 })).catch((e: unknown) => e);
         return { feed: (await named(tx, "Più cercati"))[0], api: (await named(tx, "Servizi"))[0], ids: [feed.id, api.id], editorApi, seldom };
@@ -256,7 +257,7 @@ describe.skipIf(!DB)("functions that run in the caller's transaction (postgres)"
     const models = { forTenant: () => ({ hasAlias: (a: string) => a === "standard", describe: () => [{ alias: "standard" }] }) } as unknown as ModelRegistry;
     const outcome = (p: Promise<void>) => p.then(() => "ok" as const, (err: unknown) => err);
 
-    it("an assistant's: see what the caller's transaction created, and still refuse what is wrong in it", async () => {
+    it("an assistant's: sees what the caller's transaction created, and still refuses what is wrong in it", async () => {
       const r = await rolledBack(async (tx) => {
         const src = await createSource(tx, tenantId, { name: "Nuova", type: "manual", url: null, access: ["public"], maxPages: 10 });
         const feed = await createSource(tx, tenantId, { name: "Novità", type: "suggestions", url: "https://www.example.org/feed", access: ["public"], maxPages: 10 });
@@ -312,5 +313,92 @@ describe.skipIf(!DB)("functions that run in the caller's transaction (postgres)"
       expect((await getPlaybook(sql, tenantId, kept.id))?.title).toBe("Passi");
       expect(await sql`SELECT 1 FROM jobs WHERE id = ${r.job}`).toEqual([]);
     });
+  });
+
+  describe("saves of actions, MCP servers and playbooks at the same time", () => {
+    /** Connections whose UPDATE of these tables waits at a gate (lock 5151) after its read: a save caught midway. */
+    let midway: Sql;
+    const GATE = 5151;
+    type Row = { id: string; title: string; enabled: boolean };
+    const kinds: Record<string, { create: (name: string) => Promise<Row>; update: (db: Sql | import("postgres").TransactionSql<{}>, id: string, p: { title?: string; enabled?: boolean }) => Promise<unknown>; table: string; column: string }> = {
+      "an action": {
+        create: (name) => createAction(sql, KEY, tenantId, ActionInput.parse({ name, title: "Stato", description: "Lo stato di una pratica.", url: "https://api.example.com/stato" })),
+        update: (db, id, p) => updateAction(db, KEY, tenantId, id, p),
+        table: "actions",
+        column: "action_id",
+      },
+      "an MCP server": {
+        create: (name) => createMcpServer(sql, KEY, tenantId, McpServerInput.parse({ name, title: "Documenti", url: "https://mcp.example.com/mcp" })),
+        update: (db, id, p) => updateMcpServer(db, KEY, tenantId, id, p),
+        table: "mcp_servers",
+        column: "mcp_server_id",
+      },
+      "a playbook": {
+        create: (name) => createPlaybook(sql, tenantId, PlaybookInput.parse({ name, title: "Passi", description: "Quando serve.", instructions: "Segui i passi." })),
+        update: (db, id, p) => updatePlaybook(db, tenantId, id, p),
+        table: "playbooks",
+        column: "playbook_id",
+      },
+    };
+    let n = 0;
+
+    beforeAll(async () => {
+      midway = postgres(DB!, { max: 2, onnotice: () => {}, transform: { undefined: null }, infer: true, connection: { application_name: "r51-midway" } }) as unknown as Sql;
+      // Before the statement, so before it locks any row.
+      await sql.unsafe(`CREATE FUNCTION r51_gate() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+        IF current_setting('application_name') = 'r51-midway' THEN PERFORM pg_advisory_xact_lock_shared(${GATE}); END IF; RETURN NULL; END $$`);
+      for (const { table: t } of Object.values(kinds)) await sql.unsafe(`CREATE TRIGGER r51_gate BEFORE UPDATE ON ${t} FOR EACH STATEMENT EXECUTE FUNCTION r51_gate()`);
+      // Nothing refers to these rows by a foreign key yet; the import's links may. A table that does, for the test.
+      await sql.unsafe(`CREATE TABLE r51_refs (id serial PRIMARY KEY, action_id text REFERENCES actions(id), mcp_server_id text REFERENCES mcp_servers(id), playbook_id text REFERENCES playbooks(id))`);
+    });
+
+    afterAll(async () => {
+      await midway?.end({ timeout: 5 });
+    });
+
+    for (const kind of Object.keys(kinds)) {
+      it(`keeps both changes of two saves of ${kind} at once`, async () => {
+        const k = kinds[kind]!;
+        const row = await k.create(`two_saves_${n++}`);
+        // The gate is shut; the first save reads, then waits at it before it writes.
+        const gate = holding((tx) => tx`SELECT pg_advisory_xact_lock(${GATE})`);
+        await gate.ready;
+        let first: Promise<unknown> | undefined;
+        let second: Promise<unknown> | undefined;
+        try {
+          first = k.update(midway, row.id, { title: "Changed by the first" });
+          for (let i = 0; !(await sql`SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND objid = ${GATE} AND NOT granted`).length; i++) {
+            if (i > 300) throw new Error("the first save never reached the gate");
+            await new Promise((ok) => setTimeout(ok, 10));
+          }
+          // The second, from another tab, switches it off meanwhile: it waits for the first (or, without the lock, ends first).
+          second = k.update(sql, row.id, { enabled: false });
+          await waitsForLock(second, 1500, 1);
+        } finally {
+          gate.release();
+          await Promise.allSettled([gate.done, first, second]);
+        }
+        await first;
+        await second;
+        const [now] = await sql<Row[]>`SELECT * FROM ${sql(k.table)} WHERE id = ${row.id}`;
+        expect(now).toMatchObject({ title: "Changed by the first", enabled: false });
+      });
+
+      it(`lets a row that refers to ${kind} be inserted while a save of it waits to end`, async () => {
+        const k = kinds[kind]!;
+        const row = await k.create(`referred_${n++}`);
+        const save = holding((tx) => k.update(tx, row.id, { title: "Saving" }));
+        let insert: Promise<unknown> | undefined;
+        try {
+          await save.ready;
+          insert = sql`INSERT INTO r51_refs ${sql({ [k.column]: row.id })}`;
+          expect(await waitsForLock(insert, 2000), "the insert waits for the save to end").toBe(false);
+        } finally {
+          save.release();
+          await Promise.allSettled([save.done, insert]);
+        }
+        await save.done;
+      });
+    }
   });
 });

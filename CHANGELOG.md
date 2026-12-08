@@ -2,6 +2,12 @@
 
 All notable changes are documented here. The project follows [Semantic Versioning](https://semver.org/); the `/v1` HTTP protocol is backward compatible across 1.x.
 
+## 1.0.44 (Unreleased)
+
+### Fixes
+
+- **Two saves of one action, MCP server or playbook at the same time no longer undo each other.** A save read the stored settings and wrote all of them back, so when two people (or two tabs) saved the same action, MCP server or playbook at once, the one that finished last wrote back what it had read before the other's change: an action switched off could come back on, or a new description go missing. A save now holds the row from its read to its write, and one that begins meanwhile waits, then applies its own change on top.
+
 ## 1.0.43
 
 ### Before you upgrade
