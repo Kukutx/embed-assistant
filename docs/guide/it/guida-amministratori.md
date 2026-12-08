@@ -262,6 +262,16 @@ Se l'API cambia (un campo rinominato, un elenco molto più corto), la fonte prot
 
 Quando l'elenco è davvero più corto (per esempio dati da eliminare per legge alla fine del periodo di pubblicazione), premi **Accetta l'elenco più corto** sotto lo **Stato** della fonte (la riga sopra il pulsante dice quanti elementi elenca ora l'API, e quanti ne elencava prima o quanti documenti contiene la fonte). Se modifichi le impostazioni di una fonte per restringerla (per esempio un filtro), l'aggiornamento successivo può rifiutare allo stesso modo l'elenco più corto: accettalo una volta. Vedi di nuovo questi numeri, quanti documenti verranno eliminati e i primi titoli; **Accetta e aggiorna ora** elimina esattamente quei documenti con quell'aggiornamento. Se a quel punto l'aggiornamento ne eliminerebbe altri (l'API elenca altri elementi), o non riesce a leggere l'API per intero, non viene eliminato nulla e la fonte propone il nuovo elenco. Se mentre la finestra era aperta un altro aggiornamento ha cambiato l'elenco, la tua accettazione non viene inviata: la finestra lo dice e, se c'è, mostra il nuovo elenco da controllare. Se è in corso un aggiornamento, la tua accettazione non viene inviata nemmeno allora; se qualcun altro ha accettato l'elenco, quell'aggiornamento può eliminare quei documenti: controlla la fonte quando è terminato. Possono accettare proprietari, amministratori e redattori; il **Registro delle attività** riporta chi l'ha fatto e quanti documenti sono stati eliminati.
 
+### Sitemap, llms.txt e siti grandi
+
+Una fonte **Sitemap o llms.txt** protegge le sue pagine allo stesso modo: se il file elenca all'improvviso meno della metà delle pagine dell'ultimo aggiornamento completo (un sito che invia un elenco troncato appare uguale), non viene eliminato nulla e la riga sotto lo **Stato** dice quante pagine elenca ora e quante prima. Se il sito ha davvero meno pagine, **Accetta l'elenco più corto** funziona come per le fonti API (sopra).
+
+Anche un aggiornamento che non è riuscito a leggere tutta la fonte non elimina nulla. La riga sotto lo **Stato** dice perché e cosa fare, e la **Panoramica** lo mostra in **Stato e previsioni**:
+
+- **L'ultimo aggiornamento si è fermato al numero massimo di pagine (200) e ne ha trovate altre**: il sito ha più pagine del **Numero massimo di pagine**. Ogni aggiornamento legge le stesse pagine (prima le più vicine alla pagina di partenza); le altre mancano nelle risposte, e le pagine tolte dal sito restano finché un aggiornamento non legge tutto il sito. Aumenta il **Numero massimo di pagine** (**Modifica**, fino a 5000) o usa la pagina di partenza di una sezione più piccola.
+- **L'ultimo aggiornamento si è fermato al numero massimo di pagine (200) e l'elenco ne contiene altre**: lo stesso per una sitemap o un llms.txt che elenca più pagine del **Numero massimo di pagine**. Aumenta il **Numero massimo di pagine**.
+- **L'indice della sitemap elenca più file sitemap di quanti ne legga un aggiornamento (50)**: aggiungi come fonti separate i file sitemap che ti servono (ogni file elencato nell'indice ha un suo indirizzo).
+
 ### Risposte verificate
 
 Il modo più rapido per correggere una risposta sbagliata o mancante è scrivere quella giusta.
@@ -278,7 +288,7 @@ Puoi anche cercare, modificare ed eliminare le risposte (**Filtra**, **Modifica*
 
 - Una pagina di partenza troppo generica (la home legge sezioni che non c'entrano) o troppo specifica (perde le pagine vicine).
 - Pagine protette da login o costruite solo con JavaScript: non viene letto nulla, o quasi.
-- **Numero massimo di pagine** troppo basso: una parte del sito resta fuori.
+- **Numero massimo di pagine** troppo basso: una parte del sito resta fuori (lo dice la riga sotto lo **Stato**).
 - **Solo manualmente** e poi nessuno preme **Aggiorna ora**: i contenuti invecchiano.
 - Aggiungere una fonte senza selezionarla nell'assistente.
 - Tag riservati su informazioni pubbliche: i visitatori anonimi non ricevono risposte da quella fonte.

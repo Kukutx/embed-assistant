@@ -262,6 +262,16 @@ If the API changes (a field renamed, a much shorter list), the source protects w
 
 When the list really is shorter now (for example data that must be removed by law once its publication period ends), press **Accept the shorter list** under the source's **Status** (the line above it says how many items the API lists now, and how many it listed before or how many documents the source holds). After you change a source's settings to narrow it (a filter, for example), its next sync may refuse the shorter list in the same way: accept it once. It shows these numbers again, how many documents will be removed and the first of their titles; **Accept and sync** removes exactly those documents in that one sync. If by then the sync would remove other documents (the API lists other items), or cannot read the API in full, nothing is removed, and the source offers the new list. If another sync changed the list while the window was open, your acceptance is not sent: the window says so, and shows the new list to check when there is one. If a sync is under way, your acceptance is not sent either; when someone else accepted the list, that sync may remove those documents, so check the source once it has ended. Owners, admins and editors can accept; the **Audit log** records who did and how many documents were removed.
 
+### Sitemaps, llms.txt and large sites
+
+A **Sitemap or llms.txt** source protects its pages the same way: when the file suddenly lists less than half of the pages it listed at its last complete sync (a site that sends a cut list looks the same), nothing is deleted, and the line under **Status** says how many pages it lists now and how many before. When the site really has fewer pages now, **Accept the shorter list** works as for an API source (above).
+
+A sync that could not read all of a source deletes nothing either. The line under **Status** says why and what to do, and **Overview** shows it under **Health and forecast**:
+
+- **The last sync stopped at the page limit (200) with more pages found**: the site has more pages than **Max pages**. Each sync reads the same pages (the closest to the start page first); the others are missing from answers, and pages taken off the site stay until a sync reads the whole site. Raise **Max pages** (**Edit**, up to 5000), or use the start page of a smaller section.
+- **The last sync stopped at the page limit (200) with more pages listed**: the same for a sitemap or llms.txt that lists more pages than **Max pages**. Raise **Max pages**.
+- **The sitemap index lists more sitemap files than one sync reads (50)**: add the sitemap files you need as sources of their own (each sitemap file listed in the index has its own address).
+
 ### Verified answers
 
 The quickest fix for a wrong or missing answer is to write the right one.
@@ -278,7 +288,7 @@ You can also **Filter**, **Edit** and **Delete** answers, and **Import CSV** / *
 
 - A start page too high (the home page reads unrelated sections) or too deep (misses pages next to it).
 - Pages behind a login, or built only by JavaScript: nothing, or almost nothing, is read.
-- **Max pages** too low: part of the site is missing.
+- **Max pages** too low: part of the site is missing (the line under **Status** says so).
 - **Only when I click Sync** and then nobody clicks: content gets old.
 - Adding a source but not ticking it in the assistant.
 - Restricted tags on public information: anonymous visitors get no answers from it.
