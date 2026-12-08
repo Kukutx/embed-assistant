@@ -29,6 +29,8 @@ What is on the page, from top to bottom:
 5. **Health and forecast**: see below.
 6. **Usage and performance** (folded): tokens, response times and the list of model aliases. Mostly for technical support.
 
+**Export** (next to the period buttons) downloads the period's figures as a spreadsheet (CSV), one row per day: conversations, handed to a person, resolved by the assistant, questions and failed ones (a question stopped by a paused widget is not a failure), tokens in and out, and the estimated cost when your models have prices. For other rows, open **Usage and performance**, choose **One row per hour**, **day** or **month** and **For the whole organization**, **Per assistant**, **Per widget** or **Per AI model**, then **Export**. Tokens include the model calls outside visitors' questions (topic analyses, reply drafts, quality tests, previews), which belong to no assistant or widget: split that way, they are in a row without a name. Hours cover at most 31 days: for 90 days choose one row per day or per month. Days follow your computer's time zone, so a day when the clocks change has 23 or 25 hours. With the console in Italian the file uses semicolons and decimal commas, as Excel in Italian expects.
+
 ### Health and forecast
 
 Written for whoever looks after the assistant, technical or not. It answers two questions: *is everything working?* and *what will need attention soon?*
@@ -343,6 +345,7 @@ When sources are synced, your knowledge (pages, documents) goes to the search mo
 - **New key** (expired, revoked, moved to another account): **Edit**, paste it in **API key** (empty keeps the old one), **Test the connection**, **Save**.
 - **Test** in the list checks a saved model in one click. Use it after every alert on the Overview.
 - **Available until** (optional): the last day the model or its key can be used, when the provider has announced the model's retirement or the key has an expiry date. From 60 days before, the list shows **ending soon** and the Overview and the readiness check warn you. The model keeps answering: connect the next one in time.
+- **Where it processes the data**: **Automatic** reads it from the address: **In the EU** for OpenAI's EU address and for AWS or Google regions in the EU, **Outside the EU** for Claude, OpenAI's standard address and regions outside the EU (London and Zurich included), **Not known** for other providers. A model on your network counts where your server runs (**Settings → Vendor details → Hosting country**). When the provider's contract says otherwise (an EU data zone, say), choose **In the EU**, **Outside the EU** or **Not known**: your choice stays when the address changes. The list shows it next to each model (**EU**, **outside the EU**, **region not known**).
 - **How answers are marked as AI-generated**: as the provider or whoever runs your model server states it: **By the model's provider (upstream)**, **vLLM watermark (vllm-gumbel)** or **Not marked (none)**. With **Not stated**, or a model that does not mark them, the readiness check gives advice. It is your statement: the console does not check it. For the models of the server's configuration, whoever runs the server states it there.
 - **After a change of model** (a new model; another address or model; a model turned on again or given other aliases), and after you change an assistant's **Model alias**, the console offers to run again the quality tests of the assistants concerned: press **Run** or **Run all** (each run uses model tokens, so nothing starts on its own), then compare with the last results.
 
@@ -505,6 +508,10 @@ Makes the console look like your organization's own tool. Everyone who signs in 
 The **Preview** shows the top of the menu as you type. Press **Save**: the console changes at once, without reloading. **Restore the default look** removes everything set here. Every change is recorded in the **Audit log**.
 
 The sign-in page shows your look when this server serves only your organization; on a server shared by several organizations it keeps the standard look.
+
+### Vendor details
+
+Who supplies and runs this installation, for the documents a data-protection officer or a tender asks for: **Legal name**, **Registered address**, **Data protection officer or privacy contact**, **Security contact** (an e-mail address or an `https://` page where people report a vulnerability), **Support period (months)** (how long each version receives security updates), **Hosting provider** and **Hosting country** (EU countries are marked "EU"). Models on your own network count as processing data in the EU only when the hosting country is in the EU. The details are the same for the whole server. Leave a field empty until you know it, then press **Save**. On a server shared by several organizations the operator of the server sets them, and you read them with "Set by the operator of this server.".
 
 ### API keys
 
