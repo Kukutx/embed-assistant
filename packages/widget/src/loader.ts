@@ -169,7 +169,7 @@ box-shadow:0 0 0 2px var(--ea-focus-halo,#fff),0 0 0 7px var(--ea-focus-halo,#ff
 .ea-launcher[hidden]{display:none}
 @media (forced-colors:active){.ea-launcher{border:2px solid ButtonText}}
 @media (prefers-reduced-motion:reduce){.ea-teaser{animation:none}.ea-launcher{transition:none}.ea-launcher:hover{transform:none}}
-@media print{:host,.ea-launcher,.ea-teaser,.ea-panel{display:none!important}}`,
+@media print{:host,.ea-launcher,.ea-teaser{display:none!important}}`,
     );
   };
   setLauncherStyle(options.position ?? "bottom-right");

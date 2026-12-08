@@ -70,6 +70,8 @@ export const STYLES = /* css */ `
 .ea-panel.ea-inline,.ea-panel.ea-inline.ea-open{position:relative;inset:auto;z-index:var(--ea-z-index);width:100%;height:100%;min-height:360px;
   border-radius:var(--ea-radius);border:1px solid var(--ea-border);box-shadow:none;transform:none;transition:none}
 @media (prefers-reduced-motion:reduce){.ea-panel{transition:none}}
+/* The loader hides the whole widget when printing (:host); this keeps the panel out of a printed page with it. */
+@media print{.ea-panel{display:none!important}}
 .ea-panel [hidden]{display:none!important}
 .ea-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 

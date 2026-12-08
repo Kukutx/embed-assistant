@@ -2,6 +2,12 @@
 
 All notable changes are documented here. The project follows [Semantic Versioning](https://semver.org/); the `/v1` HTTP protocol is backward compatible across 1.x.
 
+## 1.0.44 (Unreleased)
+
+### Changed
+
+- **Widget: the loader every page downloads is 221 B smaller (gzip), so the next widget changes fit its budget.** It had 20 B left of its 7.9 KB, and its measure moved by up to 4 B with any change to the chat UI alone. Now 18,544 B, 7,849 B gzip (was 19,396 and 8,070), with 240 B left; the budgets are unchanged. What only the open chat needs moved to the chat UI (the button's close cross, the open panel's stacking token `--ea-z-index-open`, the panel's print rule), the loader keeps `?.` as written instead of the longer form the build wrote for Chrome 90 (only calls with spread arguments inside an optional chain need it there, and the loader has none: a test keeps it so), and the budget measures the loader with the chat UI's file name fixed plus the most its hash costs. Nothing changes for sites or visitors: the same API, `data-*` options, tokens and parts, the same button, hint and first open; the chat UI is 126 B larger.
+
 ## 1.0.43
 
 ### Before you upgrade

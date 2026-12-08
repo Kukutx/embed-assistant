@@ -36,9 +36,15 @@ const appFile = `assistant.${hash}.js`;
 await writeFile(`dist/${appFile}`, appCode);
 await writeFile("dist/assistant.js", appCode);
 
+// The loader keeps `?.` as written. For chrome90 esbuild rewrites every `a?.b` as `a == null ? void 0 : a.b` (126 B gzip
+// here, paid on every page view), only because V8 8.0-9.0 (Chrome 80-90) mishandle spread arguments in a call inside an
+// optional chain, `a?.(...b)` or `a?.b(...c)` (crbug.com/v8/11558; Babel's bugfix-v8-spread-parameters-in-optional-chaining
+// rewrites just those). The loader has no such call, and test/loaderSyntax.test.ts keeps it so; every other `?.` and `??`
+// runs natively in all the targets.
 const loader = await build({
   ...common,
   entryPoints: ["src/loader.ts"],
+  supported: { "optional-chain": true },
   define: { __VERSION__: JSON.stringify(pkg.version), __APP_FILE__: JSON.stringify(appFile) },
 });
 await writeFile("dist/loader.js", loader.outputFiles[0].contents);
@@ -64,6 +70,14 @@ for (const [name, body] of langFiles) await writeFile(`dist/${name}`, body);
 if (app.outputFiles[0].text.match(/\bcloseChat:/g)?.length !== 1) {
   console.error("widget: the chat UI holds the texts of more than one language (import i18n/en.ts, not i18n/index.ts)");
   process.exit(1);
+}
+// What only the open chat needs stays in the chat UI: the button's close cross (shared.ts CLOSE_ICON), the open panel's
+// stacking (theme.ts resolveTheme) and its print rule (styles.ts).
+for (const [what, text] of [["the close cross", "M6 6l12 12"], ["the open panel's stacking", "--ea-z-index-open"], ["the panel's rules", ".ea-panel"]]) {
+  if (loader.outputFiles[0].text.includes(text)) {
+    console.error(`widget: loader.js holds ${what} (${text}), which only the open chat needs: keep it in the chat UI`);
+    process.exit(1);
+  }
 }
 
 // Type declarations for sites written in TypeScript: served as /widget/embed-assistant.d.ts.
@@ -198,8 +212,19 @@ console.log(`widget ${pkg.version}: loader.js ${kb(loader.outputFiles[0].content
 // Loader 19.0 / 7.9 KB (2026-12-07, 1.0.43; measured 19,342 / 8,045 B, 491 / 255 B more than 18,851 / 7,790): the
 // language choice shared with the chat UI (the button's label and teaser follow the visitor's language), the language
 // file fetched beside the chat UI so it opens in that language, and a 3-second limit on that fetch.
+// Loader, same budgets (2026-12-08, 1.0.44; measured 18,544 / 7,849 B, 852 / 221 B less than 19,396 / 8,070): room for
+// the next widget changes. 95 B gzip: what only the open chat needs left for the chat UI (the button's close cross, the
+// panel's stacking and print rule); the rest runs before the first open. 126 B: `?.` kept as written (the loader's build).
+// The loader names the chat UI's file by its content hash: those 10 hex characters cost 4-8 B of gzip depending on which
+// they are (3,000 random hashes), so a change to the chat UI alone moved the loader's measure. It is measured with a fixed
+// name plus the most the hash costs, or as it is when that is more: what visitors download, never under-counted.
 const BUDGET = { loader: 19 * 1024, loaderGzip: 7.9 * 1024, app: 170 * 1024 };
-const loaderGzip = gzipSync(loader.outputFiles[0].contents).length;
+const HASH_GZIP = 8;
+const loaderGzip = Math.max(
+  gzipSync(loader.outputFiles[0].contents).length,
+  gzipSync(loader.outputFiles[0].text.replace(appFile, appFile.replace(/[0-9a-f]{10}/, "0".repeat(10)))).length + HASH_GZIP,
+);
+console.log(`widget ${pkg.version}: loader.js gzip ${loaderGzip} B with the hash at most (budget ${Math.floor(BUDGET.loaderGzip)} B)`);
 if (loader.outputFiles[0].contents.length > BUDGET.loader || loaderGzip > BUDGET.loaderGzip || appCode.length > BUDGET.app) {
   const limit = (n) => `${(n / 1024).toFixed(1)} KB`;
   console.error(
