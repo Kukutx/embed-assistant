@@ -1,4 +1,4 @@
-# embed-assistant
+# m-ai-a
 
 [English](README.md) · **Italiano**
 
@@ -50,8 +50,8 @@ Un modello di partenza compila solo istruzioni, testi, stile delle risposte, ino
 ## Avvio rapido (Docker, circa 2 minuti)
 
 ```bash
-git clone https://github.com/Kukutx/embed-assistant.git
-cd embed-assistant
+git clone https://github.com/Kukutx/m-ai-a.git
+cd m-ai-a
 ./scripts/quickstart.sh
 ```
 

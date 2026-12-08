@@ -1,6 +1,6 @@
 # MCP
 
-embed-assistant speaks the [Model Context Protocol](https://modelcontextprotocol.io) in both directions:
+m-ai-a speaks the [Model Context Protocol](https://modelcontextprotocol.io) in both directions:
 
 - **As a server** at `/mcp`: IDE agents, desktop assistants and other AI systems can search and read your knowledge base, or get grounded answers, with the same access rules as the website widget.
 - **As a client**: assistants can use the tools of remote MCP servers (ticketing, CRM, booking, internal systems) alongside HTTP actions and page tools.

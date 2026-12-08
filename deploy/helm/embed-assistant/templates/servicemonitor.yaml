@@ -2,16 +2,16 @@
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:
-  name: {{ include "ea.fullname" . }}
+  name: {{ include "ga.fullname" . }}
   labels:
-    {{- include "ea.labels" . | nindent 4 }}
+    {{- include "ga.labels" . | nindent 4 }}
     {{- with .Values.serviceMonitor.labels }}
     {{- toYaml . | nindent 4 }}
     {{- end }}
 spec:
   selector:
     matchLabels:
-      {{- include "ea.selectorLabels" . | nindent 6 }}
+      {{- include "ga.selectorLabels" . | nindent 6 }}
   endpoints:
     - port: http
       path: /metrics

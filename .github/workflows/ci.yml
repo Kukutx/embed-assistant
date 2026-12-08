@@ -118,6 +118,6 @@ jobs:
           chart=deploy/helm/embed-assistant
           helm lint "$chart" -f "$chart/ci/full-values.yaml" --strict
           helm lint "$chart" -f "$chart/ci/existing-secret-values.yaml" --strict
-          helm template ea "$chart" -f "$chart/ci/full-values.yaml" > /dev/null
+          helm template ga "$chart" -f "$chart/ci/full-values.yaml" > /dev/null
           # Without a secret the chart must refuse to render.
-          if helm template ea "$chart" > /dev/null 2>&1; then echo "expected a failure without SECRET_KEY"; exit 1; fi
+          if helm template ga "$chart" > /dev/null 2>&1; then echo "expected a failure without SECRET_KEY"; exit 1; fi

@@ -395,7 +395,7 @@ function modelForm(x, names, markings, first) {
     name: h("input", { name: "name", value: x?.name ?? "", required: true, maxlength: 100 }),
     baseUrl: h("input", { name: "baseUrl", value: x?.baseUrl ?? "", type: "url", maxlength: 2048, placeholder: "https://…/v1" }),
     apiKey: h("input", { name: "apiKey", type: "password", autocomplete: "off", maxlength: 4096, value: "" }),
-    model: h("input", { name: "model", value: x?.model ?? "", required: true, list: "ea-model-names", maxlength: 200 }),
+    model: h("input", { name: "model", value: x?.model ?? "", required: true, list: "ga-model-names", maxlength: 200 }),
     vision: h("input", { type: "checkbox", checked: x?.vision ?? false }),
     contextTokens: h("input", { name: "contextTokens", type: "number", min: MIN_CONTEXT, max: MAX_CONTEXT, step: 1, value: x?.contextTokens ?? "" }),
     enabled: h("input", { type: "checkbox", checked: x?.enabled ?? true }),
@@ -411,7 +411,7 @@ function modelForm(x, names, markings, first) {
       [...new Set([...markings.map((m) => m.id), ...(x?.outputMarking ? [x.outputMarking] : [])])].map((id) => h("option", { value: id, text: markingLabel(id), selected: id === x?.outputMarking })),
     ),
   };
-  const options = h("datalist", { id: "ea-model-names" });
+  const options = h("datalist", { id: "ga-model-names" });
   const aliasBoxes = [...new Set([...names, ...(x?.aliases ?? [])])].map((n) => h("input", { type: "checkbox", value: n, checked: x ? x.aliases.includes(n) : n === "standard" }));
   // A new alias, for assistants that should use this model only (for example "support").
   const aliasRule = tx("Lowercase letters, digits, - and _, starting with a letter (up to 32), for example support.");

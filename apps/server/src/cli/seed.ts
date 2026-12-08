@@ -123,7 +123,7 @@ try {
     );
 
     console.log(`
-embed-assistant is ready.
+m-ai-a is ready.
 
   Admin console   ${cfg.PUBLIC_BASE_URL}/admin/
   Demo page       ${cfg.PUBLIC_BASE_URL}/demo?widget=${widget.id}

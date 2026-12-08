@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Turn on off-site backups for a VM made by create-vm.sh. Run it in OCI Cloud Shell:
 #
-#   bash <(curl -fsSL https://raw.githubusercontent.com/Kukutx/embed-assistant/main/deploy/oracle-cloud/offsite-backup.sh)
+#   bash <(curl -fsSL https://raw.githubusercontent.com/Kukutx/m-ai-a/main/deploy/oracle-cloud/offsite-backup.sh)
 #
 # It creates (or reuses) a private Object Storage bucket "embed-assistant-backups" in the
 # VM's compartment and a write-only pre-authenticated request for it (it can add objects,

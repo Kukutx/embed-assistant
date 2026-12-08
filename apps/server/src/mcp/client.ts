@@ -196,7 +196,7 @@ export class McpClient {
   ): Promise<Record<string, unknown>> {
     const modern = o.modern ?? this.era === "modern";
     const version = o.legacyInit ? null : (o.version ?? this.protocolVersion);
-    const id = `ea-${++counter}`;
+    const id = `ga-${++counter}`;
     const body = {
       jsonrpc: "2.0",
       id,
