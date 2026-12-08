@@ -11,6 +11,7 @@ All notable changes are documented here. The project follows [Semantic Versionin
 - **Console: the keyboard focus stays on a button while it works.** A button switched itself off while its action ran (Save, Delete, Embed and most others), and a switched-off button loses the focus, so keyboard and screen-reader users were sent back to the top of the page after each save, and a dialog opened from such a button gave the focus back to the page when it closed. The button now stays focusable while it works, marked busy (`aria-busy`, `aria-disabled`), and still ignores further presses until it is done.
 - **Console: one form at a time from Edit and New.** A form opens after it reads the item again, and each button waited only for its own read, so on a slow connection clicking Edit and then New (or another Edit) opened two forms, the one read last on top, which could be a different item from the one clicked last. On Assistants and Widgets, Edit, New and the link that opens an item now share one wait: further clicks are ignored until the first form is open.
 - **Console: a field's error message is red again.** The message under a field the server refused showed in the grey of the field's hint, because the hint's colour rule outranked the error colour; only the field's border was red.
+- **Console wording.** Chinese: three texts about single sign-on said «登录» twice («通过单点登录登录»); Italian: the quality-test readiness line said «serve almeno il 80%» (wrong article), now «la soglia è 80%».
 
 ## 1.0.43
 

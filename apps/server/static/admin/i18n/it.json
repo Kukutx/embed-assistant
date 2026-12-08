@@ -1555,7 +1555,7 @@
 "The test \"{0}\" has never been run.": "Il test «{0}» non è mai stato eseguito.",
 "The test \"{0}\" is running.": "Il test «{0}» è in corso.",
 "The last run of \"{0}\" did not finish. Run it again.": "L'ultima esecuzione di «{0}» non si è conclusa. Eseguilo di nuovo.",
-"The last run of \"{0}\" passed {1} of {2} questions ({3}%); at least {4}% is needed.": "L'ultima esecuzione di «{0}» ha superato {1} domande su {2} ({3}%); serve almeno il {4}%.",
+"The last run of \"{0}\" passed {1} of {2} questions ({3}%); at least {4}% is needed.": "L'ultima esecuzione di «{0}» ha superato {1} domande su {2} ({3}%); la soglia è {4}%.",
 "The model {1} changed after the last run of \"{0}\": run it again.": "Il modello {1} è cambiato dopo l'ultima esecuzione di «{0}»: eseguilo di nuovo.",
 "The last runs passed.": "Le ultime esecuzioni sono state superate.",
 "A person confirms that the data protection officer has reviewed the privacy notice and how this chat processes visitors' data.": "Una persona conferma che il responsabile della protezione dei dati ha verificato l'informativa privacy e il modo in cui questa chat tratta i dati dei visitatori.",
