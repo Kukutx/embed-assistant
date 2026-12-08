@@ -16,7 +16,7 @@ import { createTenant, insertAdminKey } from "../src/db/store.js";
 import { createApp } from "../src/http/app.js";
 import { openApiDocument } from "../src/http/define.js";
 import type { Services } from "../src/http/env.js";
-import { apiScopeKey } from "../src/knowledge/apiSyncState.js";
+import { apiScopeKey, shorterListId } from "../src/knowledge/apiSyncState.js";
 import { acceptanceOf, ingestJob, scheduleDueSyncs } from "../src/knowledge/ingest.js";
 import { JobWorker } from "../src/knowledge/jobs.js";
 import { createLogger } from "../src/lib/log.js";
@@ -1021,5 +1021,42 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     expect((await sync(id)).shorterList).toMatchObject({ toRemove: 9, titles: ["Item 4", "Item 5", "Item 6", "Item 7", "Item 8"] });
     list = items(1, 2, 3, 4, 5);
     expect((await sync(id)).shorterList).toMatchObject({ toRemove: 7, titles: ["Item 6", "Item 7", "Item 8", "Item 9", "Item 10"] });
+  });
+
+  it("gives the same list refused by two sources with the same settings two ids", async () => {
+    const a = await create("Twin A", items(...range(6)));
+    const b = await create("Twin B", items(...range(6)));
+    list = items(1, 2);
+    const listA = (await sync(a)).shorterList;
+    const listB = (await sync(b)).shorterList;
+    const { id: idA, ...lookA } = listA;
+    const { id: idB, ...lookB } = listB;
+    expect(lookB).toEqual(lookA);
+    expect(idB).not.toBe(idA);
+    expect(await call(adminKey, "POST", `/sources/${b}/sync`, { acceptShorterList: { id: idA } })).toMatchObject({ status: 409, body: { error: { details: { reason: "changed" } } } });
+    expect(await docs(b)).toEqual(range(6).map(String));
+  });
+});
+
+describe("the id of a refused list", () => {
+  const refused = { items: 3, lastComplete: 10, toRemove: 7, titles: ["Item 4", "Item 5"], scope: "settings", digest: "documents" };
+  const id = shorterListId("src_a", refused);
+
+  it("is the same for the same list of the same source, whatever its titles", () => {
+    expect(id).toMatch(/^[0-9a-f]{32}$/);
+    expect(shorterListId("src_a", { ...refused })).toBe(id);
+    expect(shorterListId("src_a", { ...refused, titles: ["Item 6"] })).toBe(id);
+  });
+
+  it("changes with the source, the settings, the documents removed and each count shown", () => {
+    const others = {
+      source: shorterListId("src_b", refused),
+      settings: shorterListId("src_a", { ...refused, scope: "other settings" }),
+      documents: shorterListId("src_a", { ...refused, digest: "other documents" }),
+      items: shorterListId("src_a", { ...refused, items: 4 }),
+      lastComplete: shorterListId("src_a", { ...refused, lastComplete: 11 }),
+      toRemove: shorterListId("src_a", { ...refused, toRemove: 8 }),
+    };
+    for (const [what, other] of Object.entries(others)) expect(other, what).not.toBe(id);
   });
 });

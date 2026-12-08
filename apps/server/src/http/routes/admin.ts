@@ -459,7 +459,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
         // with come from that refusal, never from the request: it removes exactly those documents, under those
         // settings, or nothing.
         const refused = refusedState(src);
-        if (!refused || shorterListId(refused) !== accept.id) {
+        if (!refused || shorterListId(src.id, refused) !== accept.id) {
           throw conflictBecause("the last sync of this source refused no list, or another one than this id names: there is nothing to accept (read the source again)", "changed");
         }
         const actor = c.get("actor");

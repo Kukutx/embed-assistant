@@ -890,8 +890,8 @@ export const SOURCE_MAX_PAGES = 5000;
  */
 export const ShorterList = z.object({
   /**
-   * This list, as shown: the id an acceptance names. Another list (other documents to remove, other counts,
-   * other settings) has another id; the same list refused again by a later sync keeps it.
+   * This list, as shown: the id an acceptance names. Another list (another source's, other documents to remove,
+   * other counts, other settings) has another id; the same list refused again by a later sync keeps it.
    */
   id: z.string(),
   /** Different items the API listed (one listed twice counts once). */

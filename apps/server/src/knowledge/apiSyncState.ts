@@ -42,15 +42,15 @@ export function refusedState(source: Pick<SourceRow, "type" | "url" | "config" |
 
 /**
  * The id of a refused list (`shorterList.id`), which an acceptance names: it changes with anything accepting the
- * list would do (the documents it removes, the counts shown, the settings it was read with), and stays the same
- * when a later sync refuses the same list again.
+ * list would do (the source it removes from, the documents it removes, the counts shown, the settings it was read
+ * with), and stays the same when a later sync refuses the same list again.
  */
-export function shorterListId(refused: RefusedList): string {
-  return sha256Hex(JSON.stringify([refused.scope, refused.digest, refused.items, refused.lastComplete, refused.toRemove])).slice(0, 32);
+export function shorterListId(sourceId: string, refused: RefusedList): string {
+  return sha256Hex(JSON.stringify([sourceId, refused.scope, refused.digest, refused.items, refused.lastComplete, refused.toRemove])).slice(0, 32);
 }
 
 /** What the source shows of the list the last sync refused (see refusedState). */
-export function refusedList(source: Pick<SourceRow, "type" | "url" | "config" | "max_pages" | "sync_state">): ShorterList | null {
+export function refusedList(source: Pick<SourceRow, "id" | "type" | "url" | "config" | "max_pages" | "sync_state">): ShorterList | null {
   const refused = refusedState(source);
-  return refused && { id: shorterListId(refused), items: refused.items, lastComplete: refused.lastComplete, toRemove: refused.toRemove, titles: refused.titles };
+  return refused && { id: shorterListId(source.id, refused), items: refused.items, lastComplete: refused.lastComplete, toRemove: refused.toRemove, titles: refused.titles };
 }
