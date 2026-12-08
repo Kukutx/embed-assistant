@@ -725,9 +725,11 @@ class App {
       if (e.matches("h2,.ea-subtitle,.ea-meta b")) e.title = e.scrollWidth > e.clientWidth || e.scrollHeight > e.clientHeight ? e.textContent! : "";
     });
     // What has the focus in the panel; none once the visitor moves it out (what had it is still there, see showPaused).
+    // Checked once the change is over: Chromium tells the removal of what had it as a focusout too.
     this.panel.addEventListener("focusin", (e) => (this.lastFocus = e.target as HTMLElement));
     this.panel.addEventListener("focusout", (e) => {
-      if (!this.panel.contains(e.relatedTarget as Node | null) && (e.target as Node).isConnected) this.lastFocus = null;
+      const t = e.target as HTMLElement;
+      if (!this.panel.contains(e.relatedTarget as Node | null)) queueMicrotask(() => t.isConnected && this.lastFocus === t && (this.lastFocus = null));
     });
     ctx.root.appendChild(this.panel);
     if (ctx.options.inline) {

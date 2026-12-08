@@ -2242,46 +2242,70 @@ describe("a paused widget (1.0.44)", () => {
     expect(w.$$(".ea-msg-assistant .ea-content").map((c) => c.textContent)).toEqual(["Controllo l'ordine.", "Sì, siamo qui."]);
   });
 
-  it("a decision that took the approval card away left the focus on the page: the paused screen takes it", async () => {
-    let push: ((type: string, data: Json) => void) | undefined;
-    const w = mount(undefined, {}, (path) => {
+  /** The answer's events, sent by the test with `push` once the stream is open. */
+  const liveRun = () => {
+    const live: { push?: (type: string, data: Json) => void } = {};
+    const route: Route = (path) => {
       if (path === "/v1/runs/run_1/tool-results") return json(undefined, 204);
       if (path !== "/v1/runs/run_1/events") return undefined;
       let seq = 0;
       const enc = new TextEncoder();
       const body = new ReadableStream<Uint8Array>({
         start: (c) =>
-          void (push = (type, data) => c.enqueue(enc.encode(`id: ${++seq}\nevent: ${type}\ndata: ${JSON.stringify({ seq, runId: "run_1", ts: OLD, type, data })}\n\n`))),
+          void (live.push = (type, data) => c.enqueue(enc.encode(`id: ${++seq}
+event: ${type}
+data: ${JSON.stringify({ seq, runId: "run_1", ts: OLD, type, data })}
+
+`))),
       });
       return { ok: true, status: 200, headers: new Headers(), body } as unknown as Response;
-    });
+    };
+    return { live, route };
+  };
+  /** Asks; the answer asks the visitor to confirm an action, with no text: returns the Allow button. */
+  const askedToConfirm = async (w: ReturnType<typeof mount>, live: { push?: (type: string, data: Json) => void }) => {
     w.handle.open();
     await until(() => w.$(".ea-suggestion"));
     w.$<HTMLButtonElement>(".ea-suggestion")!.click();
-    await until(() => push);
-    push!("message.started", { messageId: "msg_a" });
-    push!("tool.input_required", { callId: "c1", name: "cancel_order", title: "Annullo l'ordine", kind: "confirmation", input: {}, timeoutMs: 120000 });
+    await until(() => live.push);
+    live.push!("message.started", { messageId: "msg_a" });
+    live.push!("tool.input_required", { callId: "c1", name: "cancel_order", title: "Annullo l'ordine", kind: "confirmation", input: {}, timeoutMs: 120000 });
     await until(() => w.$(".ea-confirm .ea-btn-primary"));
-    const allow = w.$<HTMLButtonElement>(".ea-confirm .ea-btn-primary")!;
+    return w.$<HTMLButtonElement>(".ea-confirm .ea-btn-primary")!;
+  };
+
+  it("a decision that took the approval card away left the focus on the page: the paused screen takes it", async () => {
+    const { live, route } = liveRun();
+    const w = mount(undefined, {}, route);
+    const allow = await askedToConfirm(w, live);
     allow.focus();
+    // As Chromium does, the removal of the focused button is told as a focusout first, while it is still there.
+    const wrap = allow.closest<HTMLElement>(".ea-msg")!;
+    const replace = wrap.replaceChildren.bind(wrap);
+    wrap.replaceChildren = (...nodes) => {
+      if (allow.isConnected && w.root.activeElement === allow) allow.dispatchEvent(new FocusEvent("focusout", { bubbles: true, composed: true }));
+      replace(...nodes);
+    };
     allow.click();
     await until(() => !w.$(".ea-confirm"));
     await tick();
     expect(w.root.activeElement).toBeNull();
     // The pause stops the answer before the action: nothing was shown, so the paused screen.
-    push!("run.cancelled", { reason: "widget_paused", message: IT.paused });
+    live.push!("run.cancelled", { reason: "widget_paused", message: IT.paused });
     await until(() => w.$("#ea-paused-text"));
     expect(w.root.activeElement).toBe(w.$("#ea-paused-text"));
   });
 
   it("the paused screen leaves the focus where the visitor put it on the page", async () => {
-    const w = mount(undefined, {}, (path, method) => pausedConfig({ paused: null })(path, method) ?? refusedAsk(path, method));
-    w.handle.open();
-    await until(() => w.$(".ea-suggestion"));
+    const { live, route } = liveRun();
+    const w = mount(undefined, {}, route);
+    const allow = await askedToConfirm(w, live);
+    allow.focus();
+    // The visitor goes on in the page; the card goes when the pause stops the answer.
     const page = document.body.appendChild(document.createElement("button"));
-    w.$<HTMLButtonElement>(".ea-suggestion")!.focus();
     page.focus();
-    w.$<HTMLButtonElement>(".ea-suggestion")!.click();
+    await tick();
+    live.push!("run.cancelled", { reason: "widget_paused", message: IT.paused });
     await until(() => w.$("#ea-paused-text"));
     await tick();
     expect(document.activeElement).toBe(page);
