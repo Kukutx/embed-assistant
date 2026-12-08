@@ -641,13 +641,14 @@ export const safely = (handler) => async (event) => {
 
 /**
  * The same for a button that opens a dialog after a request: one at a time and a failure shown, but the button stays
- * enabled, so it keeps the focus and the dialog gives it back when it closes.
+ * enabled, so it keeps the focus and the dialog gives it back when it closes. Openers given the same `gate` (one per
+ * page: Edit and New) open one form at a time: while one is being opened the others do nothing, so quick clicks during
+ * a slow read open the form asked first. Once it is open, the modal dialog keeps the page from being clicked.
  */
-export const opener = (handler) => {
-  let running = false;
+export const opener = (handler, gate = { opening: false }) => {
   return async (event) => {
-    if (running) return;
-    running = true;
+    if (gate.opening) return;
+    gate.opening = true;
     const button = event?.currentTarget instanceof HTMLButtonElement ? event.currentTarget : null;
     button?.setAttribute("aria-busy", "true");
     try {
@@ -655,7 +656,7 @@ export const opener = (handler) => {
     } catch (err) {
       showError(err);
     } finally {
-      running = false;
+      gate.opening = false;
       button?.removeAttribute("aria-busy");
     }
   };

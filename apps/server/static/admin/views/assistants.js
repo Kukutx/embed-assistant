@@ -23,6 +23,9 @@ import {
 } from "../lib/languages.js";
 import { showsAssistantTexts } from "../lib/versionRules.js";
 
+/** One form at a time on this page, shared by Edit, New and the link that opens an assistant (see opener). */
+const forms = { opening: false };
+
 /**
  * What an assistant's form offers: sources, model aliases, actions, MCP servers and playbooks; and the widgets, whose
  * languages say what to check before saving texts in other languages.
@@ -54,7 +57,7 @@ export async function assistants(main) {
       ? h(
           "div",
           { class: "row", style: "margin-bottom:12px" },
-          h("button", { class: "btn primary", type: "button", onclick: opener(() => edit(null)), text: tx("New assistant") }),
+          h("button", { class: "btn primary", type: "button", onclick: opener(() => edit(null), forms), text: tx("New assistant") }),
           h("button", { class: "btn", type: "button", onclick: safely(quickStart), text: tx("Quick setup") }),
         )
       : "",
@@ -81,7 +84,7 @@ export async function assistants(main) {
                   h(
                     "td",
                     { class: "row" },
-                    h("button", { class: "btn", type: "button", onclick: opener(() => edit(a)), text: canWrite ? tx("Edit") : tx("View") }),
+                    h("button", { class: "btn", type: "button", onclick: opener(() => edit(a), forms), text: canWrite ? tx("Edit") : tx("View") }),
                     h("button", { class: "btn", type: "button", onclick: () => versionHistory(a, { sources, actionList, mcpList, playbookList }), text: tx("History") }),
                     canDelete
                       ? h("button", {
@@ -114,7 +117,7 @@ export async function assistants(main) {
   const open = list.find((a) => a.id === hashParam("open"));
   if (open) {
     history.replaceState(null, "", "#/assistants");
-    edit(open).catch(showError);
+    opener(() => edit(open), forms)();
   }
 }
 

@@ -8,6 +8,9 @@ import { siteOrigin } from "../lib/addresses.js";
 import { installation, installationLanguage, interfaceLanguages, languageBar, languageName, saveNotes, versionField, versionNotes, versionTexts, versionValue } from "../lib/languages.js";
 import { showsAssistantTexts, showsWidgetTexts } from "../lib/versionRules.js";
 
+/** One form at a time on this page, shared by Edit, New and the link that opens a widget (see opener). */
+const forms = { opening: false };
+
 export async function widgets(main) {
   const canWrite = allowed("config:write");
   // Deleting a widget deletes its conversations: only an Owner may.
@@ -29,7 +32,7 @@ export async function widgets(main) {
     if (currentPage() === page) widgetForm(now, assistantsNow, () => route(), settings);
   };
   main.append(
-    canWrite ? h("div", { class: "row", style: "margin-bottom:12px" }, h("button", { class: "btn primary", disabled: !assistantsList.length, onclick: opener(() => edit(null)), text: tx("New widget") })) : "",
+    canWrite ? h("div", { class: "row", style: "margin-bottom:12px" }, h("button", { class: "btn primary", disabled: !assistantsList.length, onclick: opener(() => edit(null), forms), text: tx("New widget") })) : "",
     h(
       "div",
       { class: "card" },
@@ -60,7 +63,7 @@ export async function widgets(main) {
                     h("button", { class: "btn", type: "button", onclick: safely(() => showSnippet(w)), text: tx("Embed") }),
                     // In the widget's language, else the console's: the test page itself is in English.
                     h("a", { class: "btn", href: `/demo?widget=${encodeURIComponent(w.id)}&locale=${encodeURIComponent(w.defaultLocale ?? LANG)}`, target: "_blank", rel: "noopener", text: tx("Try") }),
-                    h("button", { class: "btn", type: "button", onclick: opener(() => edit(w)), text: canWrite ? tx("Edit") : tx("View") }),
+                    h("button", { class: "btn", type: "button", onclick: opener(() => edit(w), forms), text: canWrite ? tx("Edit") : tx("View") }),
                     canWrite
                       ? h("button", {
                           class: "btn danger",
@@ -99,7 +102,7 @@ export async function widgets(main) {
   const open = list.find((w) => w.id === hashParam("open"));
   const check = list.find((w) => w.id === hashParam("readiness"));
   if (open || check) history.replaceState(null, "", "#/widgets");
-  if (open) edit(open).catch(showError);
+  if (open) opener(() => edit(open), forms)();
   else if (check) modal(tx("Readiness of {0}", check.name), readinessBox(check.id), { wide: true });
 }
 

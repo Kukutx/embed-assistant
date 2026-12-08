@@ -1,6 +1,7 @@
-// The console with the keyboard and assistive technology: where the focus goes, and what screen readers are told.
+// The console with the keyboard, assistive technology and quick clicks: where the focus goes, what screen readers are
+// told, and which form opens.
 import AxeBuilder from "@axe-core/playwright";
-import { expect, openPage, signIn, test, title } from "./helpers.js";
+import { expect, openPage, seed, signIn, test, title } from "./helpers.js";
 
 test("the skip link jumps over the menu to the page and is a skip link to axe (region)", async ({ page }) => {
   await signIn(page);
@@ -78,4 +79,41 @@ test("a busy button keeps the keyboard focus, after a save and when the dialog i
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(embed).toBeFocused();
+});
+
+test("Edit and New open one form at a time: clicks while a form is being read are ignored", async ({ page }) => {
+  await signIn(page);
+  const headers = { authorization: `Bearer ${seed().adminKey}` };
+  for (const [view, items, newLabel] of [
+    ["assistants", "/v1/admin/assistants", "New assistant"],
+    ["widgets", "/v1/admin/widgets", "New widget"],
+  ]) {
+    const [first] = await (await page.request.get(items, { headers })).json();
+    // The item's read waits until released, as on a slow network.
+    let release;
+    const held = new Promise((r) => (release = r));
+    const path = `**${items}/${first.id}`;
+    await page.route(path, async (route) => {
+      if (route.request().method() === "GET") await held;
+      return route.fallback();
+    });
+    await openPage(page, view);
+    await page.getByRole("row").filter({ has: page.getByText(first.name, { exact: true }) }).getByRole("button", { name: "Edit" }).click();
+    await page.getByRole("button", { name: newLabel }).click();
+    // New reads nothing held: with its own guard it would open its form now.
+    await page.waitForTimeout(1000);
+    await expect(page.getByRole("dialog"), view).toHaveCount(0);
+    release();
+    await expect(page.getByRole("dialog", { name: `Edit ${first.name}` })).toBeVisible();
+    await page.waitForTimeout(500);
+    await expect(page.getByRole("dialog"), view).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await page.unroute(path);
+    // Once it is closed, New opens its form again.
+    await page.getByRole("button", { name: newLabel }).click();
+    await expect(page.getByRole("dialog", { name: newLabel })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  }
 });
