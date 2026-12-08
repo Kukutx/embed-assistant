@@ -843,7 +843,8 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
       summary: "Answer a tool.input_required event",
       description:
         "Send the result of a page tool (`output`, optional `isError`) or the visitor's decision on an action " +
-        "(`approved`). Each call id can be answered once.",
+        "(`approved`). Each call id can be answered once. While the widget is paused it is still accepted (204): the run then ends with " +
+        "run.cancelled (reason `widget_paused`) without performing the action or calling the model again.",
       auth: "session",
       body: ToolResultRequest,
       response: { status: 204, description: "Accepted" },

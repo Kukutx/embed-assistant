@@ -539,8 +539,10 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       description:
         "Stops the chat at once, for an incident or until something is fixed: new conversations, questions, searches and help-center reads get " +
         "403 `widget_paused` (questions are checked on the database, so none is taken once this returned; other server instances follow within " +
-        "seconds for the rest). A question taken before but still waiting for a place or for a tool result ends with run.cancelled (reason " +
-        "`widget_paused`; stored as cancelled, not counted as a failure) without calling the model (again); an answer already being written finishes. " +
+        "seconds for the rest). Once this has returned nothing new starts for the widget: a question taken before ends with run.cancelled (reason " +
+        "`widget_paused`; stored as cancelled, not counted as a failure) before its next model call or tool (a knowledge search, an action, a page " +
+        "tool; an action the visitor approves afterwards is not performed, though tool-results answers 204), keeping as cancelled the answer it " +
+        "had begun; an answer already being written finishes (complete when it calls no tool, without follow-up questions). " +
         "`mode` says what visitors see: `hide`, no button on pages loaded from now on (within a minute: the public config is cached), and a chat " +
         "already open shows a notice at the next question; `notice`, the button stays and the chat shows a fixed notice with the widget's notice " +
         "and links. Conversations a person on the team handles go on (messages, replies), and visitors can still ask for a person (without an AI " +
@@ -559,7 +561,10 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
 
   route(app, {
       method: "post", path: "/v1/admin/widgets/{id}/resume", tag: A, summary: "Resume a paused widget",
-      description: "Questions are taken again at once; pages loaded from now on show the chat as before (within a minute). Nothing to do when it runs. Recorded in the audit log (`widgets.resume`).",
+      description:
+        "Questions, new conversations, searches and help-center reads are taken again at once on every server instance (a pause an instance still " +
+        "holds in its copy of the widget is confirmed on the database first); pages loaded from now on show the chat as before (within a minute). " +
+        "Nothing to do when it runs. Recorded in the audit log (`widgets.resume`).",
       auth: "admin", response: { status: 200, schema: Widget },
     },
     async (c) => {
