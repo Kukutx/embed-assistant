@@ -184,7 +184,7 @@ Choose the second option for assistants that deal with personal data or reserved
 
 ### Pause the chat
 
-To stop the chat at once, for example during an incident, while a knowledge source gives wrong answers, or until a problem with an AI model is fixed, press **Pause** in the widget's row (or at the top of **Edit**). Only an **Owner** or an **Admin** can pause and resume. Choose what visitors see:
+To stop the chat at once, for example during an incident, while a knowledge source gives wrong answers, or until a problem with an AI model is fixed, press **Pause** in the widget's row (or at the top of **Edit**). Only an **Owner** or an **Admin** can pause and resume. The pause stops this widget only: other widgets of the same assistant, and AI tools that use a **Knowledge for AI tools (MCP)** key, keep getting answers, so pause each widget that should stop. Choose what visitors see:
 
 - **Hide the chat** (the default): pages loaded from then on show no chat button (within a minute). If the site opens the chat from its own button or link, visitors read "The assistant is paused for now. Please try again later." in their language.
 - **Show a notice instead**: the button stays, and the chat shows the same sentence instead of the input box. Choose it when visitors need to know where else to get help.
@@ -193,7 +193,7 @@ Either way the paused chat also shows the widget's **Notice** and **Links on the
 
 While the widget is paused:
 
-- The assistant answers nobody: new questions are refused at once, also in a chat already open (it shows the paused message at the next question) and on pages that still show the button. Nothing is sent to an AI model. Searches and the help center are closed too. An answer the AI model is already writing when you press **Pause** finishes; a question still waiting for its turn (when the server is busy), or for the visitor to confirm an action, ends without an answer, and the visitor sees the paused message with the question kept in the box.
+- The assistant answers nobody: new questions are refused at once, also in a chat already open (it shows the paused message at the next question) and on pages that still show the button. Nothing is sent to an AI model. Searches and the help center are closed too (when the server runs as several instances, the others follow within a few seconds). An answer the AI model is already writing when you press **Pause** finishes; a question still waiting for its turn (when the server is busy), or for the visitor to confirm an action, ends without an answer, and the visitor sees the paused message with the question kept in the box.
 - Conversations a person on the team already handles, or that wait for one, go on in the **Inbox**, and the team can still take over a conversation there: the visitor then sees it instead of the paused message. A request for a person in a conversation already started still reaches the team, without the AI summary.
 - The row shows **Paused**, since when and by whom. **Overview → Needs attention** and the readiness check (an **Advice** item that nobody can confirm) keep reminding you until you resume.
 - Saving the widget's form neither resumes it nor changes how it is paused. To switch between hiding the chat and the notice, open **Edit** and press **Change what visitors see**: the chat stays paused. If someone else resumed it since you opened the form, the form says who and when, and nothing is paused again.
