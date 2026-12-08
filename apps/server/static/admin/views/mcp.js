@@ -283,8 +283,14 @@ async function mcpTools(x) {
             )
           : h("p", { class: "small", dir: "auto", text: def?.description || tx("(no description)") }),
         t.state === "changed" ? null : h("details", { class: "small" }, h("summary", { text: tx("Input fields") }), h("pre", { text: JSON.stringify(def?.inputSchema ?? {}, null, 2) })),
+        // The server's word, not checked: who can approve is told what to do with it.
         hints.readOnlyHint
-          ? h("p", { class: "small muted", text: tx("The server says this tool only reads data. That is not checked: untick Ask the visitor before each call only once you know it changes nothing.") })
+          ? h("p", {
+              class: "small muted",
+              text: actions
+                ? tx("The server says this tool only reads data. That is not checked: untick Ask the visitor before each call only once you know it changes nothing.")
+                : tx("The server says this tool only reads data; that is not checked."),
+            })
           : null,
         a
           ? h("p", { class: "small muted", dir: "auto", text: [a.approvedBy ? tx("Approved by {0} on {1}.", a.approvedBy, fmtDate(a.approvedAt)) : tx("Approved automatically at the update of {0}.", fmtDate(a.approvedAt)), a.confirm ? tx("Asks the visitor before each call.") : tx("Runs without asking the visitor.")].join(" ") })

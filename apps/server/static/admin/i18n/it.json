@@ -89,6 +89,7 @@
 "Offered now": "Offerto ora",
 "(no description)": "(nessuna descrizione)",
 "The server says this tool only reads data. That is not checked: untick Ask the visitor before each call only once you know it changes nothing.": "Il server indica che questo strumento legge soltanto i dati. Non è verificato: togli la spunta da «Chiedi conferma al visitatore prima di ogni chiamata» solo quando sai che non modifica nulla.",
+"The server says this tool only reads data; that is not checked.": "Il server indica che questo strumento legge soltanto i dati; non è verificato.",
 "Approved by {0} on {1}.": "Approvato da {0} il {1}.",
 "Approved automatically at the update of {0}.": "Approvato automaticamente con l'aggiornamento del {0}.",
 "Asks the visitor before each call.": "Chiede conferma al visitatore prima di ogni chiamata.",
