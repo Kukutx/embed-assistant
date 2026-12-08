@@ -759,7 +759,8 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
       expect(await queued(), `${type}: ${body}`).toEqual([{ sourceId: id }]);
     }
     // A body sent as JSON, by any JSON type, is read: it must parse, and it may accept the list.
-    for (const type of [json, `${json}; charset=utf-8`, "application/vnd.api+json", "application/problem+json"]) {
+    // Media types are case-insensitive, and space may come before their parameters.
+    for (const type of [json, `${json}; charset=utf-8`, "Application/JSON", "application/json ; charset=UTF-8", "application/vnd.api+json", "application/problem+json"]) {
       expect(await post("{not json", type), type).toBe(400);
       expect(await post('{"acceptShorterList":{"id":"0"}}', type), type).toBe(409);
     }
@@ -824,6 +825,30 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
       ],
     ]);
     expect(await docs(held)).toEqual(["1", "2", "3", "4", "5", "6"]);
+  });
+
+  it("keeps an acceptance whose removal failed for the next attempt, and records nothing until then", async () => {
+    const id = await create("Removal failed", items(...range(6)));
+    list = items(1, 2);
+    await sync(id);
+    await admin("POST", `/sources/${id}/sync`, await accepting(id), 202);
+    // Removing fails inside the sync's last write, after the list was read and checked.
+    await sql.unsafe("CREATE FUNCTION test_refuse_delete() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'removing failed'; END $$");
+    await sql.unsafe(`CREATE TRIGGER test_refuse_delete BEFORE DELETE ON documents FOR EACH ROW WHEN (OLD.source_id = '${id}') EXECUTE FUNCTION test_refuse_delete()`);
+    try {
+      await runOnce();
+    } finally {
+      await sql.unsafe("DROP TRIGGER test_refuse_delete ON documents; DROP FUNCTION test_refuse_delete()");
+    }
+    // Nothing removed, nothing recorded: the acceptance stays on its job.
+    expect(await docs(id)).toEqual(["1", "2", "3", "4", "5", "6"]);
+    expect(await outcomeRows(id)).toEqual([]);
+    expect(await source(id)).toMatchObject({ status: "failed", lastError: "removing failed", documentCount: 6 });
+    expect((await jobsOf(id)).at(-1)).toMatchObject({ status: "queued", attempts: 1, payload: { acceptShorterList: { items: 2, toRemove: 4 } } });
+    // The next attempt applies it, and records it once.
+    await runJobs({ retries: true });
+    expect(await docs(id)).toEqual(["1", "2"]);
+    expect(await outcomeRows(id)).toEqual([["sources.shorter-list-applied", { accepted: 2, items: 2, lastComplete: 6, removed: 4 }]]);
   });
 
   it("offers a refused empty list at once: its sync is not tried again", async () => {
