@@ -1,8 +1,9 @@
 /**
  * A partial read never removes stored pages: sitemap and llms.txt sources get the shorter-list guard and its one-shot
- * acceptance (as api sources), and a sitemap read in part (more files than a sync reads, more pages than the limit)
- * removes nothing and says why. Against Postgres (TEST_DATABASE_URL, whose schema is dropped and recreated) and a test
- * site on this machine.
+ * acceptance (as api sources), a sitemap read in part (more files than a sync reads, more pages than the limit) and a
+ * website crawl that stops at its page limit remove nothing and say why, and crawls read the same pages each time.
+ * The crawl order without a database; the rest against Postgres (TEST_DATABASE_URL, whose schema is dropped and
+ * recreated) and a test site on this machine.
  */
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -14,6 +15,7 @@ import { migrate } from "../src/db/migrate.js";
 import { createTenant, insertAdminKey } from "../src/db/store.js";
 import { createApp } from "../src/http/app.js";
 import type { Services } from "../src/http/env.js";
+import { crawl } from "../src/knowledge/crawl.js";
 import { ingestJob } from "../src/knowledge/ingest.js";
 import { JobWorker } from "../src/knowledge/jobs.js";
 import { createLogger } from "../src/lib/log.js";
@@ -22,6 +24,61 @@ import { createServices } from "../src/services.js";
 
 const DB = process.env.TEST_DATABASE_URL;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+describe("crawl order", () => {
+  /** A site of 1 + 4 + 8 pages: the start page links a0..a3 (last first), each a page two b pages. */
+  const links: Record<string, string[]> = {
+    "https://x.example/w/": ["/w/a3", "/w/a1", "/w/a2", "/w/a0"],
+    ...Object.fromEntries([0, 1, 2, 3].map((i) => [`https://x.example/w/a${i}`, [`/w/b${i}1`, `/w/b${i}0`]])),
+  };
+  /** Crawls with each page answering after `delay(url)` ms; the pages in the order their visits began. */
+  const run = async (maxPages: number, delay: (url: string) => number) => {
+    const order: string[] = [];
+    const r = await crawl(["https://x.example/w/"], { maxPages, accept: () => true }, async (url) => {
+      order.push(url);
+      await sleep(delay(url));
+      return links[url] ?? [];
+    });
+    return { ...r, order };
+  };
+  const a = (url: string) => Number(/\/a(\d)$/.exec(url)?.[1] ?? 0);
+
+  it("reads the same pages whichever answers first: by depth, then by address", async () => {
+    const first = await run(7, (u) => a(u) * 15);
+    const second = await run(7, (u) => (3 - a(u)) * 15);
+    const third = await run(7, () => Math.random() * 20);
+    expect(first.order).toEqual(["https://x.example/w/", ...[0, 1, 2, 3].map((i) => `https://x.example/w/a${i}`), "https://x.example/w/b00", "https://x.example/w/b01"]);
+    expect(second.order).toEqual(first.order);
+    expect(third.order).toEqual(first.order);
+  });
+
+  it("says when it stopped at the limit with pages left to visit, and not when the site fits", async () => {
+    expect(await run(7, () => 0)).toMatchObject({ visited: 7, more: true });
+    // The limit reached at the end of a level, with links found on it.
+    expect(await run(5, () => 0)).toMatchObject({ visited: 5, more: true });
+    expect(await run(13, () => 0)).toMatchObject({ visited: 13, more: false });
+    expect(await run(14, () => 0)).toMatchObject({ visited: 13, more: false });
+  });
+
+  it("puts the seeds first in their order (the start page, then the sitemap's pages), and stops at the first error", async () => {
+    const order: string[] = [];
+    const r = await crawl(["https://x.example/w/", "https://x.example/w/z", "https://x.example/w/c"], { maxPages: 4, accept: () => true }, async (url) => {
+      order.push(url);
+      return links[url] ?? [];
+    });
+    expect(r).toEqual({ visited: 4, more: true });
+    expect(order).toEqual(["https://x.example/w/", "https://x.example/w/z", "https://x.example/w/c", "https://x.example/w/a0"]);
+    let visits = 0;
+    await expect(
+      crawl(["https://x.example/w/"], { maxPages: 13, concurrency: 1, accept: () => true }, async (url) => {
+        visits++;
+        if (url.endsWith("/a1")) throw new Error("lease lost");
+        return links[url] ?? [];
+      }),
+    ).rejects.toThrow("lease lost");
+    expect(visits).toBe(3);
+  });
+});
 
 /** What the test site lists and answers now. */
 const site = {
@@ -286,5 +343,39 @@ describe.skipIf(!DB)("partial lists and crawls remove nothing", () => {
     const read = await source(llms);
     expect(read).toMatchObject({ documentCount: 3, syncNotes: [{ code: "page_limit", params: { limit: 3 } }] });
     expect(read.lastError).toBe('could not read the pages after the first 3 (llms.txt lists more than the page limit: raise "Max pages" in the source\'s settings), so nothing was removed');
+  });
+
+  it("reads the same pages of a site larger than the limit at every sync, removes nothing and says so", async () => {
+    site.sections = [0, 1, 2, 3];
+    const fetchedBy = async (run: () => Promise<unknown>) => {
+      site.fetched = [];
+      await run();
+      return [...site.fetched].sort();
+    };
+    // The sections answer in one order, then in the other: the pages read are the same.
+    site.delay = (p) => Number(/^\/w\/a(\d)$/.exec(p)?.[1] ?? 0) * 30;
+    let id = "";
+    const first = await fetchedBy(async () => (id = await create("Site", "website", `${base}/w/`, { maxPages: 7 })));
+    site.delay = (p) => (3 - Number(/^\/w\/a(\d)$/.exec(p)?.[1] ?? 3)) * 30;
+    const second = await fetchedBy(() => sync(id));
+    expect(first).toEqual(["/w/", "/w/a0", "/w/a1", "/w/a2", "/w/a3", "/w/b00", "/w/b01"]);
+    expect(second).toEqual(first);
+    const after = await source(id);
+    expect(after).toMatchObject({ status: "succeeded", documentCount: 7, syncNotes: [{ code: "page_limit", params: { limit: 7 } }] });
+    expect(after.lastError).toBe('could not read the pages after the first 7 (the site has more than the page limit: raise "Max pages" or narrow the start address), so nothing was removed');
+    expect(await partialAlerts()).toContainEqual(expect.objectContaining({ params: { source: "Site", type: "website", reason: "page_limit", limit: 7 }, target: expect.objectContaining({ id }) }));
+
+    // A new section pushes a page past the limit: it is not read, and it stays.
+    site.delay = () => 0;
+    site.sections = [0, 1, 2, 3, 4];
+    expect(await sync(id)).toMatchObject({ status: "succeeded", documentCount: 8 });
+    expect(await docs(id)).toEqual(["", "a0", "a1", "a2", "a3", "a4", "b00", "b01"]);
+
+    // With a limit that covers the site, a crawl is complete and prunes as before.
+    await admin("PATCH", `/sources/${id}`, { maxPages: 50 });
+    expect(await sync(id)).toMatchObject({ status: "succeeded", lastError: null, documentCount: 16, syncNotes: [] });
+    site.sections = [0, 1, 2, 3];
+    expect(await sync(id)).toMatchObject({ status: "succeeded", lastError: null, documentCount: 13, syncNotes: [] });
+    expect((await partialAlerts()).filter((a) => a.target.id === id)).toEqual([]);
   });
 });

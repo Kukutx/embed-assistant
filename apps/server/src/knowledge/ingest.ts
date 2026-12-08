@@ -792,7 +792,12 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
       for (const sm of robots.sitemaps.slice(0, 5)) {
         fromSitemaps.push(...(await collectSitemapUrls(sm, source.max_pages, fetchOpts).then((r) => r.urls, () => [])));
       }
-      await crawl([source.url!, ...fromSitemaps], { maxPages: source.max_pages, accept: (u) => u === normalizeUrl(source.url!) || allowed(u) }, visit);
+      // A site with more pages than the limit is read in part: the pages not read this time may still be there.
+      // The same pages are read each time (crawl's order), and none is removed until the limit covers the site.
+      const { more } = await crawl([source.url!, ...fromSitemaps], { maxPages: source.max_pages, accept: (u) => u === normalizeUrl(source.url!) || allowed(u) }, visit);
+      if (more) {
+        readPart(`the pages after the first ${source.max_pages} (the site has more than the page limit: raise "Max pages" or narrow the start address)`, { code: "page_limit", params: { limit: source.max_pages } });
+      }
     } else {
       let pages: string[];
       /** sitemap and llms.txt: why the list is incomplete (null when complete). */
