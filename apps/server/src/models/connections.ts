@@ -26,6 +26,7 @@ import { dataLocation } from "./location.js";
 import { isUnreadable, readSecret, SECRET_UNREADABLE, secretMoves, secretOriginChanged } from "../lib/storedSecrets.js";
 import { PRIVATE_ALIAS } from "./registry.js";
 import { availabilityOf, dayOf } from "./expiry.js";
+import { cappedFetch, errorText, readText } from "./limits.js";
 
 export const SYNC_MS = 15_000;
 const ANTHROPIC_URL = "https://api.anthropic.com";
@@ -222,7 +223,8 @@ function refusedTarget(baseUrl: string | null, allowPrivate: boolean): "outbound
 }
 
 export function buildChatModel(t: ConnectionTarget, allowPrivate: boolean, firstTokenTimeoutMs?: number, stallTimeoutMs?: number): ChatModel {
-  const fetch = guardedFetch(allowPrivate);
+  // Answers capped while read (a line of a stream, or the whole of any other answer).
+  const fetch = cappedFetch(guardedFetch(allowPrivate));
   // Where it is: by its address, or outside while private addresses may not be called (connectionLocation).
   // Only an admin's explicit trust lets one outside serve private.
   const privateOverride = t.trustedPrivate ? true : undefined;
@@ -307,7 +309,7 @@ export async function listProviderModels(t: Omit<ProbeTarget, "id" | "model">, a
         ? { authorization: `Bearer ${t.apiKey}` }
         : {};
   const res = await guardedFetch(allowPrivate)(url, { headers, signal: AbortSignal.timeout(20_000) });
-  const text = await res.text();
+  const text = res.ok ? await readText(res) : await errorText(res);
   if (!res.ok) throw new ModelError(`${url} answered ${res.status}`, false, res.status, text.slice(0, 300));
   let body: { data?: { id?: unknown }[]; models?: { name?: unknown; model?: unknown }[] };
   try {

@@ -1,6 +1,7 @@
 import type { ChatChunk, ChatModel, ChatRequest, ChatTurn, EmbeddingModel } from "./types.js";
 import { ModelError, failsOver, isRetryableStatus } from "./types.js";
 import { readSseData } from "./sse.js";
+import { errorText } from "./limits.js";
 import { callDeadline, DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_TIMEOUT_MS, streamError, type CallDeadline } from "./deadline.js";
 import { injectTraceHeaders } from "../lib/telemetry.js";
 
@@ -99,7 +100,7 @@ export class OpenAICompatibleChat implements ChatModel {
       throw Object.assign(new ModelError(`connection failed: ${(err as Error).message}${cause}`, true), { cause: err });
     }
     if (!res.ok || !res.body) {
-      const text = await res.text().catch(() => "");
+      const text = await errorText(res);
       throw new ModelError(`upstream ${res.status}`, failsOver(res.status, text), res.status, text.slice(0, 300));
     }
     const calls = new Map<number, { id: string; name: string; args: string }>();
@@ -237,7 +238,7 @@ export class OpenAICompatibleEmbeddings implements EmbeddingModel {
         body: JSON.stringify({ model: this.o.model, input: batch }),
       });
       if (!res.ok) {
-        const text = await res.text().catch(() => "");
+        const text = await errorText(res);
         throw new ModelError(`embeddings ${res.status}: ${text.slice(0, 300)}`, isRetryableStatus(res.status), res.status);
       }
       const json = (await res.json()) as { data: { index: number; embedding: number[] }[] };

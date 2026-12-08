@@ -19,6 +19,7 @@ import { RunExecutor } from "./runs/executor.js";
 import { noteFailover, noteHelperUsage } from "./runs/timings.js";
 import { maskSecrets } from "./lib/secrets.js";
 import { setFetchUserAgent } from "./knowledge/safeFetch.js";
+import { setResponseLimits } from "./models/limits.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -39,6 +40,7 @@ export function createServices(cfg: Config, overrides: { sql?: Sql; log?: Logger
   setDefaultLanguage(cfg.DEFAULT_LANGUAGE);
   onUnreadableValue((where) => log.warn(where, "a stored value could not be read; its default is used"));
   setFetchUserAgent(cfg.FETCH_USER_AGENT);
+  setResponseLimits({ bodyBytes: cfg.MODEL_RESPONSE_MAX_BYTES, lineBytes: cfg.MODEL_STREAM_LINE_MAX_BYTES });
   const models =
     overrides.models ??
     new ModelRegistry(loadModelsFile(cfg), {
