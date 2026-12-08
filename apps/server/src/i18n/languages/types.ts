@@ -5,7 +5,7 @@
  */
 
 /** Codes of run.failed events that carry a server-written message. */
-export type FailureCode = "model_error" | "timeout" | "internal_error" | "executor_lost" | "widget_paused";
+export type FailureCode = "model_error" | "timeout" | "internal_error" | "executor_lost";
 
 /** Texts the server writes into a conversation, and short texts for the team. */
 export interface Messages {
@@ -13,6 +13,8 @@ export interface Messages {
   extractiveNothing: string;
   refusal: string;
   failed: Record<FailureCode, string>;
+  /** run.cancelled of a question cut off by a pause of the widget (reason `widget_paused`): not a failure. */
+  paused: string;
   /** Defaults of assistant settings, used when the assistant keeps the English default. */
   handoff: string;
   guardrailRefusal: string;

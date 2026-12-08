@@ -576,7 +576,8 @@ responses and in the widget's `error` event.
 **One line per answer.** When an answer ends the server logs `run ended`
 (`info`, or `warn` when it failed) with `requestId` (of the question's
 request), `tenantId`, `runId`, `status`, the failure `code` (`model_error`,
-`timeout`, `internal_error`, `executor_lost`, `cancelled`, or `taken_over`
+`timeout`, `internal_error`, `executor_lost`, `cancelled`, `widget_paused`
+(status `cancelled`: cut off by a pause of the widget), or `taken_over`
 when another instance had already ended it), `modelAlias`, `model` (the
 deployment that answered) and `timings`:
 

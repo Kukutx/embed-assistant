@@ -414,6 +414,9 @@ describe.skipIf(!DB)("widget pause and the questions already taken (postgres)", 
   };
   const visitor = (method: string, path: string, body?: unknown, status = 200) => json(req(method, path, token, body), status);
   const admin = (path: string, body?: unknown) => json(req("POST", `/v1/admin${path}`, adminKey, body), 200);
+  const adminGet = (path: string) => json(req("GET", `/v1/admin${path}`, adminKey), 200);
+  /** Failed answers as Overview (Needs attention) and Usage count them. */
+  const failures = async () => [(await adminGet("/overview")).attention.failedAnswers, (await adminGet("/usage?days=1")).failedRuns];
   const until = async (test: () => Promise<boolean> | boolean, what: string) => {
     for (let i = 0; i < 200; i++) {
       if (await test()) return;
@@ -461,7 +464,7 @@ describe.skipIf(!DB)("widget pause and the questions already taken (postgres)", 
     await sql.end({ timeout: 5 });
   });
 
-  it("a question waiting for a place ends without reaching the model; the answer being written finishes", async () => {
+  it("a question waiting for a place ends without reaching the model, stopped and not failed; the answer being written finishes", async () => {
     model.hold();
     const writing = await ask("first question");
     await until(() => model.calls.includes("first question"), "the first answer started");
@@ -473,10 +476,12 @@ describe.skipIf(!DB)("widget pause and the questions already taken (postgres)", 
     await ended(waiting);
     expect(await runRow(writing)).toMatchObject({ status: "completed", error_code: null });
     expect((await events(writing)).find((e) => e.type === "message.completed")!.data.message.content).toContain("AI: first question");
-    expect(await runRow(waiting)).toMatchObject({ status: "failed", error_code: "widget_paused" });
+    // An administrator's act, not a failure: stopped, with its own code.
+    expect(await runRow(waiting)).toMatchObject({ status: "cancelled", error_code: "widget_paused" });
     const last = (await events(waiting)).at(-1)!;
-    expect(last).toMatchObject({ type: "run.failed", data: { code: "widget_paused", message: "The assistant is paused for now. Please try again later." } });
+    expect(last).toMatchObject({ type: "run.cancelled", data: { reason: "widget_paused", message: "The assistant is paused for now. Please try again later." } });
     expect(model.calls).not.toContain("second question");
+    expect(await failures()).toEqual([0, 0]);
     await admin(`/widgets/${widgetId}/resume`);
   });
 
@@ -488,9 +493,13 @@ describe.skipIf(!DB)("widget pause and the questions already taken (postgres)", 
     await admin(`/widgets/${widgetId}/pause`, { mode: "hide" });
     await visitor("POST", `/v1/runs/${run}/tool-results`, { callId, output: { items: 2 } }, 204);
     await ended(run);
-    expect(await runRow(run)).toMatchObject({ status: "failed", error_code: "widget_paused" });
-    expect((await events(run)).at(-1)).toMatchObject({ type: "run.failed", data: { code: "widget_paused" } });
+    expect(await runRow(run)).toMatchObject({ status: "cancelled", error_code: "widget_paused" });
+    expect((await events(run)).at(-1)).toMatchObject({ type: "run.cancelled", data: { reason: "widget_paused" } });
+    // The answer begun before the tool is stopped with it.
+    const [answer] = await sql<{ status: string }[]>`SELECT m.status FROM messages m JOIN runs r ON r.assistant_message_id = m.id WHERE r.id = ${run}`;
+    expect(answer).toEqual({ status: "cancelled" });
     expect(model.calls).toEqual(["What is in my cart?"]);
+    expect(await failures()).toEqual([0, 0]);
     await admin(`/widgets/${widgetId}/resume`);
   });
 

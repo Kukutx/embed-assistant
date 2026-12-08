@@ -14,8 +14,8 @@ export default {
       timeout: "La réponse a pris trop de temps. Veuillez réessayer.",
       internal_error: "Une erreur s'est produite pendant la réponse. Veuillez réessayer.",
       executor_lost: "La réponse a été interrompue. Veuillez réessayer.",
-      widget_paused: "L'assistant est en pause pour le moment. Veuillez réessayer plus tard.",
     },
+    paused: "L'assistant est en pause pour le moment. Veuillez réessayer plus tard.",
     handoff: "J'ai transmis votre demande à un conseiller. Nous vous répondrons dès que possible.",
     guardrailRefusal: "Désolé, je ne peux pas vous aider sur ce point. Puis-je vous aider autrement ?",
     guardrailSupport:

@@ -341,6 +341,14 @@ describe.skipIf(!DB)("streaming (postgres)", () => {
     expect(evs).toHaveLength(left + 1);
     expect(evs.at(-1)).toMatchObject({ seq: left + 1, type: "run.failed", data: { code: "executor_lost" } });
     expect(evs.at(-1)!.data.message).toMatch(/interrott/);
+    // Cut off by a pause of the widget (1.0.44): stopped for that reason, in the question's language.
+    await A.sql`UPDATE runs SET status = 'cancelled', error_code = 'widget_paused' WHERE id = ${r.run.id}`;
+    const paused = await events(B, token, r.run.id);
+    expect(paused.at(-1)).toMatchObject({ seq: left + 1, type: "run.cancelled", data: { reason: "widget_paused" } });
+    expect(paused.at(-1)!.data.message).toMatch(/sospeso/);
+    // Stopped by the visitor: no reason.
+    await A.sql`UPDATE runs SET error_code = 'cancelled' WHERE id = ${r.run.id}`;
+    expect((await events(B, token, r.run.id)).at(-1)).toEqual(expect.objectContaining({ type: "run.cancelled", data: {} }));
   });
 
   it("stops a run that another instance marked lost, and writes nothing after it", async () => {

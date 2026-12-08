@@ -50,7 +50,7 @@ import { metrics } from "../../lib/metrics.js";
 import { pageUrlOnly, redactPii } from "../../lib/pii.js";
 import { ackGiven, ackNotice, privacyAckOf, privacyAckRequired } from "../../lib/privacyAck.js";
 import { tokensUsedToday } from "../../lib/rateLimit.js";
-import { lostRunMessage, type RefusedRun } from "../../runs/executor.js";
+import { lostRunMessage, pausedRunMessage, type RefusedRun } from "../../runs/executor.js";
 import { RunEventInbox } from "../../runs/events.js";
 import { requestHandoff } from "../../runs/handoff.js";
 import {
@@ -788,13 +788,17 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
   /** The final event of a run that ended without one (its executor stopped first); sent, not stored. */
   async function endedWithoutFinalEvent(runId: string, seq: number, status: string): Promise<RunEvent> {
     const ts = new Date().toISOString();
-    if (status === "cancelled") return { seq, runId, type: "run.cancelled", data: {}, ts } as RunEvent;
     // The answer was stored as complete before its final event was lost: it did complete.
     if (status === "completed") return { seq, runId, type: "run.completed", data: { usage: null }, ts } as RunEvent;
-    const [r] = await sql<{ question: string | null; locale: string | null; default_locale: string | null }[]>`
-      SELECT (SELECT content FROM messages WHERE id = r.user_message_id) AS question, r.context->>'locale' AS locale,
+    const [r] = await sql<{ error_code: string | null; question: string | null; locale: string | null; default_locale: string | null }[]>`
+      SELECT r.error_code, (SELECT content FROM messages WHERE id = r.user_message_id) AS question, r.context->>'locale' AS locale,
         (SELECT default_locale FROM widgets WHERE id = r.widget_id) AS default_locale
       FROM runs r WHERE r.id = ${runId}`;
+    if (status === "cancelled") {
+      // Cut off by a pause of the widget: said as its executor says it, so the widget shows the paused screen.
+      const data = r?.error_code === "widget_paused" ? { reason: "widget_paused", message: pausedRunMessage(r.question, r.locale, r.default_locale) } : {};
+      return { seq, runId, type: "run.cancelled", data, ts } as RunEvent;
+    }
     s.log.warn({ runId, status }, "run ended without a final event; the stream ends it as executor_lost");
     return { seq, runId, type: "run.failed", data: { code: "executor_lost", message: lostRunMessage(r?.question ?? null, r?.locale, r?.default_locale) }, ts } as RunEvent;
   }

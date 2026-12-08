@@ -293,7 +293,7 @@ describe("asking", () => {
   });
 
   it("paused after the question was taken (it waited for a place): the paused screen, the question back in the box", async () => {
-    const s = setup({ events: [ev("run.started", { modelAlias: "standard" }), ev("run.failed", { code: "widget_paused", message: "The assistant is paused for now." })] });
+    const s = setup({ events: [ev("run.started", { modelAlias: "standard" }), ev("run.cancelled", { reason: "widget_paused", message: "The assistant is paused for now." })] });
     await s.chat.send("Where is my parcel?");
     expect(s.view.paused).toHaveBeenCalledOnce();
     expect(s.view.restore).toHaveBeenCalledWith("Where is my parcel?");
@@ -308,6 +308,14 @@ describe("asking", () => {
     expect(t.chat.messages.map((m) => [m.role, m.status])).toEqual([
       ["user", "complete"],
       ["assistant", "failed"],
+    ]);
+    // Stopped for another reason (the visitor, a person taking over): a stopped answer, as before.
+    const u = setup({ events: [ev("run.started", { modelAlias: "standard" }), ev("run.cancelled", {})] });
+    await u.chat.send("Where is my parcel?");
+    expect(u.view.paused).not.toHaveBeenCalled();
+    expect(u.chat.messages.map((m) => [m.role, m.status])).toEqual([
+      ["user", "complete"],
+      ["assistant", "cancelled"],
     ]);
   });
 

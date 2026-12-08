@@ -604,7 +604,7 @@ export class ChatController {
       await client.streamRun(
         created.run.id,
         (e) => {
-          if (e.type === "run.failed" && e.data.code === "widget_paused" && vm.status !== "complete") paused = true;
+          if (e.type === "run.cancelled" && e.data.reason === "widget_paused" && vm.status !== "complete") paused = true;
           this.onEvent(vm, e, false, run);
         },
         abort.signal,

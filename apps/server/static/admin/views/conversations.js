@@ -8,6 +8,8 @@ import { GUARDRAIL_LABELS } from "./insights.js";
 /** Visitor kinds and answer states as the API names them. */
 const SUBJECT_KINDS = { user: tx("signed in"), anonymous: tx("anonymous") };
 const MESSAGE_STATUS = { streaming: tx("in progress"), failed: tx("error"), cancelled: tx("stopped") };
+/** An answer's state; one stopped by a pause of the widget (its run's code) says so, apart from one the visitor stopped. */
+const answerState = (m, t) => (m.status === "cancelled" && t?.error?.code === "widget_paused" ? tx("stopped by the pause") : (MESSAGE_STATUS[m.status] ?? m.status));
 /** Periods of the "Last activity" filter, in days (1 = since midnight). */
 const PERIODS = () => [["", tx("Any time")], ["1", tx("Today")], ["7", tx("Last 7 days")], ["30", tx("Last 30 days")]];
 const DAY = 86_400_000;
@@ -135,7 +137,7 @@ async function transcript(c) {
             { class: "who" },
             m.role === "user" ? tx("Visitor") : m.author ? m.author.name : tx("Assistant"),
             m.feedback ? [" ", h("span", { class: `badge ${m.feedback === "up" ? "ok" : "bad"}`, text: m.feedback === "up" ? tx("helpful") : tx("not helpful") })] : null,
-            m.status !== "complete" ? [" ", h("span", { class: "badge warn", text: MESSAGE_STATUS[m.status] ?? m.status })] : null,
+            m.status !== "complete" ? [" ", h("span", { class: "badge warn", text: answerState(m, traces.get(m.id)) })] : null,
             traceButton(traces.get(m.id)),
             correctButton(page.items, i, c.assistantId),
           ),
@@ -217,7 +219,12 @@ function traceDialog(t) {
         stat(tx("Model"), t.deploymentId ? `${t.modelAlias} → ${t.deploymentId}` : t.modelAlias),
         stat(tx("Assistant version"), `v${t.assistantVersion}`),
       ),
-      t.error ? notice(`${t.error.code}: ${t.error.message ?? ""}`, true) : "",
+      // A pause is an administrator's act, not an error.
+      t.error?.code === "widget_paused"
+        ? notice(tx("Stopped because the widget was paused: the AI model was not asked again."))
+        : t.error
+          ? notice(`${t.error.code}: ${t.error.message ?? ""}`, true)
+          : "",
       t.guardrail ? notice(tx("Stopped by a guardrail: {0}{1}", GUARDRAIL_LABELS[t.guardrail.kind] ?? t.guardrail.kind, t.guardrail.detail ? ` (${t.guardrail.detail})` : "")) : "",
       t.handoff ? notice(tx("Handed off to a person.")) : "",
       section(

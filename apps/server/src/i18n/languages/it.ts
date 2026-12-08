@@ -14,8 +14,8 @@ export default {
       timeout: "La risposta ha richiesto troppo tempo. Riprova.",
       internal_error: "Si è verificato un errore durante la risposta. Riprova.",
       executor_lost: "La risposta si è interrotta. Riprova.",
-      widget_paused: "L'assistente è sospeso per il momento. Riprova più tardi.",
     },
+    paused: "L'assistente è sospeso per il momento. Riprova più tardi.",
     handoff: "Ho inoltrato la tua richiesta a un operatore. Ti risponderemo il prima possibile.",
     guardrailRefusal: "Mi dispiace, non posso aiutarti con questa richiesta. Posso esserti utile in altro modo?",
     guardrailSupport:

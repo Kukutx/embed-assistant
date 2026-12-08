@@ -404,8 +404,8 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       description:
         "Stops the chat at once, for an incident or until something is fixed: new conversations, questions, searches and help-center reads get " +
         "403 `widget_paused` (questions are checked on the database, so none is taken once this returned; other server instances follow within " +
-        "seconds for the rest). A question taken before but still waiting for a place or for a tool result ends with run.failed `widget_paused` " +
-        "without calling the model (again); an answer already being written finishes. " +
+        "seconds for the rest). A question taken before but still waiting for a place or for a tool result ends with run.cancelled (reason " +
+        "`widget_paused`; stored as cancelled, not counted as a failure) without calling the model (again); an answer already being written finishes. " +
         "`mode` says what visitors see: `hide`, no button on pages loaded from now on (within a minute: the public config is cached), and a chat " +
         "already open shows a notice at the next question; `notice`, the button stays and the chat shows a fixed notice with the widget's notice " +
         "and links. Conversations a person on the team handles go on (messages, replies), and visitors can still ask for a person (without an AI " +

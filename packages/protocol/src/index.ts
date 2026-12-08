@@ -87,10 +87,18 @@ export const RunFailureCode = {
   Timeout: "timeout",
   Internal: "internal_error",
   ExecutorLost: "executor_lost",
-  /** The widget was paused after the question was taken (1.0.44): no model answered it. Show it as for `widget_paused`. */
-  WidgetPaused: "widget_paused",
 } as const;
 export type RunFailureCode = (typeof RunFailureCode)[keyof typeof RunFailureCode];
+
+/**
+ * `reason` of a run.cancelled event (1.0.44); absent when the visitor stopped the answer or a person on the team took the
+ * conversation over. Other reasons may be added.
+ */
+export const RunCancelReason = {
+  /** The widget was paused after the question was taken: no model answers it (again). Show it as for `widget_paused`. */
+  WidgetPaused: "widget_paused",
+} as const;
+export type RunCancelReason = (typeof RunCancelReason)[keyof typeof RunCancelReason];
 
 // ---------------------------------------------------------------------------
 // Widget bootstrap
@@ -620,7 +628,8 @@ export const RunEvent = z.discriminatedUnion("type", [
     type: z.literal("run.failed"),
     data: z.object({ code: z.string(), message: z.string() }),
   }),
-  z.object({ ...base, type: z.literal("run.cancelled"), data: z.object({}) }),
+  /** Stopped before it finished: not a failure. With `reason` (and `message`, safe to show, in the answer's language) when the server stopped it. */
+  z.object({ ...base, type: z.literal("run.cancelled"), data: z.object({ reason: z.string().optional(), message: z.string().optional() }) }),
   /** A tool started running (server-side). `title` is a human-readable label. */
   z.object({
     ...base,

@@ -1,4 +1,4 @@
-import { allowConsoleError, expect, expectAccessible, openPage, seed, signIn, signInAs, test } from "./helpers.js";
+import { allowConsoleError, expect, expectAccessible, openPage, seed, signIn, signInAs, test, withTestDatabase } from "./helpers.js";
 
 // Pausing a widget from the console (1.0.44), as an administrator does during an incident, and what a
 // visitor meets meanwhile on a page that embeds it with the real loader.
@@ -186,4 +186,40 @@ test("a form opened before another administrator resumed the widget does not pau
   await expect(status.locator(".notice").first()).toContainText("resumed this widget on");
   await expect(status).toContainText("The chat is running.");
   expect(await stored()).toBeNull();
+});
+
+test("an answer stopped by a pause reads as such in Conversations, not as an error or as stopped by the visitor", async ({ page, request, baseURL }) => {
+  const widgetId = await pausableWidget(request, baseURL, "Pause conversation widget");
+  const question = "Is the registry office open on Saturdays?";
+  await signIn(page);
+  // A visitor's question, answered (the test server answers from the sources).
+  const runId = await page.evaluate(
+    async ([widgetId, question]) => {
+      const post = (path, body, token) =>
+        fetch(path, { method: "POST", headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) }).then((r) => r.json());
+      const { token } = await post("/v1/sessions", { widgetId, anonymousId: "e2e-pause-stopped-visitor-0001" });
+      const conv = await post("/v1/conversations", {}, token);
+      const { run } = await post(`/v1/conversations/${conv.id}/runs`, { content: question }, token);
+      for (let i = 0; i < 100; i++) {
+        const r = await fetch(`/v1/runs/${run.id}`, { headers: { authorization: `Bearer ${token}` } }).then((x) => x.json());
+        if (r.status !== "queued" && r.status !== "running") break;
+        await new Promise((ok) => setTimeout(ok, 100));
+      }
+      return run.id;
+    },
+    [widgetId, question],
+  );
+  // As a pause leaves a question whose answer had begun (this server has no model to stop half-way).
+  await withTestDatabase(async (sql) => {
+    await sql`UPDATE runs SET status = 'cancelled', error_code = 'widget_paused', error_message = 'widget paused' WHERE id = ${runId}`;
+    await sql`UPDATE messages SET status = 'cancelled' WHERE id = (SELECT assistant_message_id FROM runs WHERE id = ${runId})`;
+  });
+  await openPage(page, "conversations");
+  await page.getByRole("button", { name: question }).first().click();
+  const transcript = page.locator("dialog[open]").last();
+  await expect(transcript.locator(".msg .badge.warn")).toHaveText("stopped by the pause");
+  await transcript.getByRole("button", { name: "Details" }).click();
+  const details = page.getByRole("dialog", { name: "Answer details" });
+  await expect(details).toContainText("Stopped because the widget was paused: the AI model was not asked again.");
+  await expect(details.locator(".notice.error")).toHaveCount(0);
 });

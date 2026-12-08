@@ -14,8 +14,8 @@ export default {
       timeout: "La respuesta ha tardado demasiado. Inténtalo de nuevo.",
       internal_error: "Algo ha fallado al responder. Inténtalo de nuevo.",
       executor_lost: "La respuesta se ha interrumpido. Inténtalo de nuevo.",
-      widget_paused: "El asistente está en pausa por ahora. Inténtalo más tarde.",
     },
+    paused: "El asistente está en pausa por ahora. Inténtalo más tarde.",
     handoff: "He pasado tu solicitud a un agente. Te responderemos lo antes posible.",
     guardrailRefusal: "Lo siento, no puedo ayudarte con eso. ¿Puedo ayudarte en algo más?",
     guardrailSupport:

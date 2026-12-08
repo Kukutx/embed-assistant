@@ -144,6 +144,11 @@ export function lostRunMessage(question: string | null, locale: string | null | 
   return messages(answerLanguage(question ?? "", locale, defaultLocale)).failed.executor_lost;
 }
 
+/** The run.cancelled text for a question cut off by a pause of the widget, in the run's language. */
+export function pausedRunMessage(question: string | null, locale: string | null | undefined, defaultLocale: string | null | undefined): string {
+  return messages(answerLanguage(question ?? "", locale, defaultLocale)).paused;
+}
+
 /** What a past question carried, for the history: images are not sent again; files are in <user_files>. */
 function attachedNote(atts: { mediaType: string; name: string | null }[]): string {
   const images = atts.filter((a) => isImage(a.mediaType)).length;
@@ -849,21 +854,21 @@ export class RunExecutor {
       if (flushTimer) clearTimeout(flushTimer);
       this.finishTimings(job, timings, builtin, firstTokenMs, started);
       let takenOver = err instanceof RunTakenOver ? err : signal.aborted && signal.reason instanceof RunTakenOver ? signal.reason : null;
-      const cancelled = !takenOver && signal.aborted && String(signal.reason?.message) === "cancelled";
+      // Cut off by a pause: an administrator's act, so stopped (cancelled, with its own code), not failed.
+      const paused = !takenOver && err instanceof WidgetPaused;
+      const cancelled = paused || (!takenOver && signal.aborted && String(signal.reason?.message) === "cancelled");
       const status = cancelled ? "cancelled" : "failed";
       if (!takenOver) {
         // Stable codes for clients that show their own text; the message is in the run's language.
         const interrupted = signal.aborted && signal.reason instanceof RunInterrupted;
         const failure: FailureCode = interrupted
           ? "executor_lost"
-          : err instanceof WidgetPaused
-            ? "widget_paused"
-            : err instanceof ModelError
-              ? "model_error"
-              : signal.aborted
-                ? "timeout"
-                : "internal_error";
-        const code = cancelled ? "cancelled" : failure;
+          : err instanceof ModelError
+            ? "model_error"
+            : signal.aborted
+              ? "timeout"
+              : "internal_error";
+        const code = paused ? "widget_paused" : cancelled ? "cancelled" : failure;
         try {
           // Only while no other instance ended the run (e.g. marked it lost after a database stall).
           const total = withHelpers(usage, timings);
@@ -879,7 +884,7 @@ export class RunExecutor {
             if (assistantMsg && !answered) await finishMessage(sql, job.tenantId, assistantMsg.id, text, [], cancelled ? "cancelled" : "failed");
             // After the run's real last event, whatever failed before.
             await appending;
-            if (cancelled) await bus.appendNext(job.runId, "run.cancelled", {});
+            if (cancelled) await bus.appendNext(job.runId, "run.cancelled", paused ? { reason: "widget_paused", message: t.paused } : {});
             else await bus.appendNext(job.runId, "run.failed", { code, message: t.failed[failure] });
           } else {
             takenOver = new RunTakenOver("finished");
