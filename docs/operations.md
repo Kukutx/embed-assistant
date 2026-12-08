@@ -116,7 +116,11 @@ a certificate from your organization's own authority: run the check with
   for its own pool. Weekly digests work the same way.
 - **Jobs** (crawling, webhook delivery, evaluations) run on every instance with
   `RUN_WORKER=true` and are claimed with `FOR UPDATE SKIP LOCKED`. Each kind
-  has its own lane, so a long crawl never delays webhooks. Dedicate instances
+  has its own lane, so a long crawl never delays webhooks. Within a lane the
+  tenants take turns: a worker takes the ready job of the tenant whose last job
+  of that kind started longest ago, the oldest first within a tenant, so one
+  tenant's backlog (hundreds of suggestion checks or syncs) never holds another
+  tenant's jobs back (`job_turns`, one row per tenant and kind). Dedicate instances
   with `RUN_WORKER=false` on the web tier and `worker.separate=true` in Helm.
 - **Database**: size the pool with `DATABASE_POOL_MAX` per instance. Each
   instance also keeps one connection for live events (`LISTEN`) and opens one

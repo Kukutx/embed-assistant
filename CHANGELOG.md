@@ -4,7 +4,13 @@ All notable changes are documented here. The project follows [Semantic Versionin
 
 ## 1.0.44 (Unreleased)
 
+### Before you upgrade
+
+- **Migration 051** adds the table `job_turns` (when each tenant's last background job of each kind started), for the turns below. Going back to 1.0.43 leaves it unused and jobs are again taken oldest first; nothing else is lost.
+
 ### Fixes
+
+- **Security: tenants take turns in the background job queue.** Jobs of a kind were taken oldest first across all tenants, so a tenant that queued hundreds of suggestion checks (one per assistant, a source shared by many of them, or the daily round) held every other tenant's checks back until its own were done; the same for syncs and webhook deliveries. A worker now takes the ready job of the tenant whose last job of that kind started longest ago, the oldest first within a tenant: another tenant waits for at most one job of each tenant ahead of it. Each kind keeps its own turns, so in the lane that evaluations and topic analyses share neither waits behind the other's backlog. A single-tenant installation sees no change, apart from that lane alternating its two kinds ([operations](docs/operations.md#scaling)).
 
 - **Security: a test of an API or feed source's settings ends within seconds.** **Test** (`POST /v1/admin/sources/test-api` and `/test-feed`) used the sync's patience: an API answering `429` or `503` was asked again up to 3 times, waiting up to a minute each time, and a feed was read up to 100 pages, each through up to 5 redirects, so one click could hold a request for about 4 minutes and send hundreds of requests to an address the admin picks. A test now tries no request again (a `429` or `503` is the answer, and the console says the API asked to wait), sends at most 10 requests in all, redirects included, and stops after `SOURCE_TEST_TIMEOUT_MS` (new, 10 s by default) with `400`, `reason: timeout` and `details.seconds`, which the console shows ("The API did not answer within 10 seconds, the longest a test waits. A sync waits longer."). A feed with more pages than that is shown with the items of the pages read. Syncs keep their limits ([configuration](docs/configuration.md#limits)).
 

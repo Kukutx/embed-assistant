@@ -92,15 +92,26 @@ export class JobWorker {
       WHERE status = 'running' AND locked_at < now() - ${STALE_AFTER}::interval
       RETURNING id, tenant_id, type, payload, attempts, status`;
     for (const job of reset) if (job.status === "failed") await this.gaveUp(job);
+    // Tenants take turns: the ready job of the tenant whose last job of that type was claimed longest ago (or never),
+    // the oldest first within a tenant, so one tenant's backlog never holds another's jobs back. Each type keeps its
+    // own turns, so neither type of a shared lane waits behind the other's backlog.
     const rows = await this.sql<JobRow[]>`
-      UPDATE jobs SET status = 'running', locked_at = now(), locked_by = ${this.workerId},
-                      attempts = attempts + 1, updated_at = now()
-      WHERE id = (
-        SELECT id FROM jobs WHERE status = 'queued' AND run_after <= now()
-          AND type = ANY(${types})
-        ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1
+      WITH next AS (
+        SELECT j.id FROM jobs j
+        LEFT JOIN job_turns t ON t.type = j.type AND t.tenant_id = j.tenant_id
+        WHERE j.status = 'queued' AND j.run_after <= now() AND j.type = ANY(${types})
+        ORDER BY t.claimed_at NULLS FIRST, j.created_at
+        FOR UPDATE OF j SKIP LOCKED LIMIT 1
+      ), claimed AS (
+        UPDATE jobs SET status = 'running', locked_at = now(), locked_by = ${this.workerId},
+                        attempts = attempts + 1, updated_at = now()
+        WHERE id = (SELECT id FROM next)
+        RETURNING id, tenant_id, type, payload, attempts
+      ), turn AS (
+        INSERT INTO job_turns (type, tenant_id, claimed_at) SELECT type, tenant_id, now() FROM claimed
+        ON CONFLICT (type, tenant_id) DO UPDATE SET claimed_at = EXCLUDED.claimed_at
       )
-      RETURNING id, tenant_id, type, payload, attempts`;
+      SELECT id, tenant_id, type, payload, attempts FROM claimed`;
     const job = rows[0];
     if (!job) return false;
     try {

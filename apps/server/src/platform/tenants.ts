@@ -96,7 +96,7 @@ export async function updateTenant(
 }
 
 /** Tables keyed by tenant without a cascading foreign key to tenants. */
-const LOOSE_TABLES = ["jobs"] as const;
+const LOOSE_TABLES = ["jobs", "job_turns"] as const;
 
 /** Delete a tenant and everything it owns. The tenant must be suspended first. */
 export async function deleteTenant(sql: Sql, id: string): Promise<"deleted" | "not_found" | "active"> {

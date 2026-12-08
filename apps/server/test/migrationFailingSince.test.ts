@@ -26,6 +26,8 @@ describe.skipIf(!DB)("migration 044: when a source's reads started failing, on d
     if (extra) writeFileSync(join(dir, SUGGESTIONS), `${readFileSync(join(MIGRATIONS_DIR, SUGGESTIONS), "utf8")}\n${extra}`);
     return dir;
   };
+  /** What a migration run applies on such a database: 044 and every later migration. */
+  const from044 = () => readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith(".sql") && f >= ADDED).sort();
   const fresh = () => sql.unsafe("DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;");
   const hasColumn = async () => (await sql`SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'knowledge_sources' AND column_name = 'failing_since'`).length === 1;
   const feed = async (tenantId: string) => (await createSource(sql, tenantId, { name: "Feed", type: "suggestions", url: "https://www.example.org/feed", access: ["public"], maxPages: 100, syncIntervalHours: 24 })).id;
@@ -50,7 +52,7 @@ describe.skipIf(!DB)("migration 044: when a source's reads started failing, on d
     await sql`UPDATE knowledge_sources SET status = 'failed', last_error = 'HTTP 500', updated_at = now() - interval '3 hours' WHERE id = ${failing}`;
     await sql`UPDATE knowledge_sources SET status = 'succeeded', last_ingested_at = now() WHERE id = ${fine}`;
 
-    expect(await migrate(sql)).toEqual([ADDED]);
+    expect(await migrate(sql)).toEqual(from044());
     expect(await hasColumn()).toBe(true);
     const [row] = await sql<{ failing_since: Date; updated_at: Date }[]>`SELECT failing_since, updated_at FROM knowledge_sources WHERE id = ${failing}`;
     expect(row!.failing_since).toEqual(row!.updated_at);
@@ -76,7 +78,7 @@ describe.skipIf(!DB)("migration 044: when a source's reads started failing, on d
     await sql`UPDATE knowledge_sources SET failing_since = now() - interval '30 hours' WHERE id = ${failing}`;
     const before = await since(tenantId, failing);
 
-    expect(await migrate(sql)).toEqual([ADDED]);
+    expect(await migrate(sql)).toEqual(from044());
     expect(await since(tenantId, failing)).toEqual(before);
     expect(await migrate(sql)).toEqual([]);
   });
