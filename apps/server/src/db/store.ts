@@ -515,9 +515,10 @@ export async function updateAssistant(
   patch: Partial<Omit<AssistantInput, "style">> & { style?: AnswerStyleUpdate },
   meta: ChangeMeta = {},
 ): Promise<AssistantRow | null> {
-  // Read and write under a row lock, so a concurrent update cannot write back fields it read before this one.
+  // Read and write under a row lock, so a concurrent update cannot write back fields it read before this one. Not
+  // FOR UPDATE: the key never changes, and a new conversation, which only needs the row to stay, does not wait.
   if (!("savepoint" in sql)) return (sql as Sql).begin((tx) => updateAssistant(tx, tenantId, id, patch, meta));
-  const [current] = await sql<AssistantRow[]>`SELECT * FROM assistants WHERE tenant_id = ${tenantId} AND id = ${id} FOR UPDATE`;
+  const [current] = await sql<AssistantRow[]>`SELECT * FROM assistants WHERE tenant_id = ${tenantId} AND id = ${id} FOR NO KEY UPDATE`;
   if (!current) return null;
   const next = {
     name: patch.name ?? current.name,

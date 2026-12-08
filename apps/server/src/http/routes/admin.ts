@@ -336,9 +336,10 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       if (!(await getSource(sql, tid(c), body.sourceId))) throw notFound("source");
       await refuseFeedsAsKnowledge(tid(c), [body.sourceId]);
       const a = await sql.begin(async (tx) => {
-        // The row lock makes concurrent edits of this assistant wait, so the list read here is current.
+        // The row lock makes concurrent edits of this assistant wait, so the list read here is current (a new
+        // conversation does not).
         const [locked] = await tx<{ source_ids: string[] }[]>`
-          SELECT source_ids FROM assistants WHERE tenant_id = ${tid(c)} AND id = ${param(c, "id")} FOR UPDATE`;
+          SELECT source_ids FROM assistants WHERE tenant_id = ${tid(c)} AND id = ${param(c, "id")} FOR NO KEY UPDATE`;
         if (!locked) return null;
         if (locked.source_ids.includes(body.sourceId)) return getAssistant(tx, tid(c), param(c, "id"));
         return updateAssistant(tx, tid(c), param(c, "id"), { sourceIds: [...locked.source_ids, body.sourceId] }, { by: actorName(c), note: body.changeNote });

@@ -378,12 +378,12 @@ describe.skipIf(!DB)("checks of suggested questions while other work goes on (po
   });
 
   /**
-   * Holds each check's write inside its transaction, under the assistant's lock, where it records the run, until
-   * open(); waiting(n): n writes wait there.
+   * Holds each write of `table` (by default where a check records its run, under the assistant's lock) inside its
+   * transaction until open(); waiting(n): n writes wait there.
    */
-  const writeGate = async () => {
+  const writeGate = async (table = "suggestion_runs", event = "INSERT") => {
     await sql.unsafe("CREATE FUNCTION test_wait() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock_shared(4242); RETURN NEW; END $$");
-    await sql.unsafe("CREATE TRIGGER test_wait BEFORE INSERT ON suggestion_runs FOR EACH ROW EXECUTE FUNCTION test_wait()");
+    await sql.unsafe(`CREATE TRIGGER test_wait BEFORE ${event} ON ${table} FOR EACH ROW EXECUTE FUNCTION test_wait()`);
     let open: () => void = () => {};
     let held: () => void = () => {};
     const closed = new Promise<void>((r) => (open = r));
@@ -401,7 +401,7 @@ describe.skipIf(!DB)("checks of suggested questions while other work goes on (po
       end: async () => {
         open();
         await gate;
-        await sql.unsafe("DROP TRIGGER test_wait ON suggestion_runs; DROP FUNCTION test_wait()");
+        await sql.unsafe(`DROP TRIGGER test_wait ON ${table}; DROP FUNCTION test_wait()`);
       },
     };
   };
@@ -423,6 +423,36 @@ describe.skipIf(!DB)("checks of suggested questions while other work goes on (po
     } finally {
       await g.end();
     }
+  });
+
+  it("lets a new conversation of the assistant start while a change of it is saved: a PATCH, a question added from Insights, a source added", async () => {
+    const src = (await admin("POST", "/sources", { name: "Aggiunta", type: "manual" }, 201)).id;
+    const a = await admin("POST", "/assistants", { name: "Saving", mainLanguage: "it", suggestions: ["Orari dell'ufficio tributi"] }, 201);
+    const w = await widget(a.id);
+    await drain();
+    const saves: [string, () => Promise<unknown>][] = [
+      ["PATCH", () => admin("PATCH", `/assistants/${a.id}`, { greeting: "Buongiorno" })],
+      ["Insights", () => admin("POST", `/assistants/${a.id}/suggestions`, { text: "Dove si paga la TARI?" })],
+      ["source", () => admin("POST", `/assistants/${a.id}/sources`, { sourceId: src })],
+    ];
+    for (const [name, save] of saves) {
+      // The save is held where it writes the assistant, with the row locked since it read it.
+      const g = await writeGate("assistants", "UPDATE");
+      try {
+        const saving = save();
+        await g.waiting(1);
+        const conversation = sql`
+          INSERT INTO conversations (id, tenant_id, assistant_id, widget_id, subject_id, subject_kind)
+          VALUES (${newId("conv")}, ${tenantId}, ${a.id}, ${w.id}, ${`anon:${name}`}, 'anonymous')`.then(() => "started");
+        expect(await Promise.race([conversation, sleep(1000).then(() => "waiting")]), name).toBe("started");
+        g.open();
+        await saving;
+      } finally {
+        await g.end();
+      }
+    }
+    expect((await admin("GET", `/assistants/${a.id}`)).sourceIds).toEqual([src]);
+    await drain();
   });
 
   it("makes an earlier check that reaches its write while a later one writes wait for it, then write nothing", async () => {
