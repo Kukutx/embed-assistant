@@ -2,7 +2,6 @@ import type { Context, Hono } from "hono";
 import { z } from "zod";
 import {
   AddSuggestion,
-  SuggestionFeedConfig,
   SuggestionFeedTestInput,
   SuggestionFeedTestResult,
   SuggestionItemPatch,
@@ -57,7 +56,6 @@ import {
   adminGetConversation,
   adminListConversations,
   createAssistant,
-  createSource,
   createWidget,
   deleteAssistant,
   deleteDocument,
@@ -69,11 +67,8 @@ import {
   type AssistantRow,
   assistantTextsOf,
   mainLanguageOf,
-  feedSettingsOf,
-  readsWithHeaders,
   suggestionSourcesOf,
   type SourceRow,
-  type StoredFeedSettings,
   getSource,
   getWidget,
   isPushedSource,
@@ -91,22 +86,21 @@ import {
   updateAssistant,
   updatedStyle,
   updateWidget,
-  updateSource,
   originOf,
 } from "../../db/store.js";
-import { can } from "../../auth/permissions.js";
 import { enqueueJob } from "../../knowledge/jobs.js";
 import { embedSourceDescriptions, upsertDocument } from "../../knowledge/ingest.js";
 import { checkImportRows, deleteAnswer, importAnswers, listAnswers, saveAnswer } from "../../knowledge/answers.js";
+import { createSourceChecked, updateSourceChecked, type SourceWriter } from "../../knowledge/sources.js";
 import { documentProblem, DocumentWithoutTextError, extractDocument } from "../../knowledge/extract.js";
 import { normalizeDate } from "../../knowledge/html.js";
 import { encrypt } from "../../lib/crypto.js";
-import { ApiPageError, ApiThrottled, openHeaders, previewApi, sealHeaders, storedSettings } from "../../knowledge/connectors/jsonApi.js";
-import { ApiError, badRequest, forbidden, notFound } from "../../lib/errors.js";
+import { ApiPageError, ApiThrottled, openHeaders, previewApi } from "../../knowledge/connectors/jsonApi.js";
+import { ApiError, badRequest, notFound } from "../../lib/errors.js";
 import { randomToken } from "../../lib/ids.js";
 import { redactPii } from "../../lib/pii.js";
 import { MAX_SUGGESTIONS, suggestionKey, textHash } from "../../suggestions/choose.js";
-import { FEED_KEEP_DAYS, FEED_MAX_SYNC_HOURS, FEED_PREVIEW_ITEMS, FEED_SYNC_HOURS, feedChanged, feedItems, readFeed } from "../../suggestions/feed.js";
+import { FEED_MAX_SYNC_HOURS, FEED_PREVIEW_ITEMS, FEED_SYNC_HOURS, feedChanged, feedItems, readFeed } from "../../suggestions/feed.js";
 import { suggestionsView } from "../../suggestions/lists.js";
 import { requestSuggestionCheck, sourceChanged } from "../../suggestions/queue.js";
 import { actorName, param, route } from "../define.js";
@@ -127,30 +121,6 @@ function refusePublicSuffix(origins: string[] | undefined): void {
     "a wildcard cannot cover a public suffix such as *.co.uk or *.github.io",
     bad.map((i) => ({ path: `allowedOrigins.${i}`, message: "a wildcard on a public suffix lets in every site under it", code: "custom", reason: "origin_public_suffix" })),
   );
-}
-
-/**
- * api sources store credentials (request headers) and make the server call an API with them, like
- * actions, MCP servers and webhooks: creating, changing and testing them needs config:write.
- */
-function assertApiSourceWrite(c: Context<AppEnv>): void {
-  const role = c.get("actor").role;
-  if (!can(role, "config:write")) throw forbidden(`your role (${role}) does not allow this (api and suggestions sources need config:write)`);
-}
-
-/** A feed read less often would lose its items between two good reads; read only by hand (null) it is allowed. */
-function assertFeedInterval(hours: number | null | undefined): void {
-  if (hours != null && hours > FEED_MAX_SYNC_HOURS) {
-    throw badRequest(`a suggestions source is read at least every ${FEED_MAX_SYNC_HOURS} hours (its items show for ${FEED_KEEP_DAYS} days after a read), or only by hand (null)`, {
-      reason: "feed_interval_too_long",
-      maxHours: FEED_MAX_SYNC_HOURS,
-    });
-  }
-}
-
-/** A feed's settings as stored and returned: header values left out, their names kept. */
-function storedFeed(feed: SuggestionFeedConfig, headerNames: string[]): StoredFeedSettings {
-  return { itemsPath: feed.itemsPath, fields: feed.fields, ...(feed.language ? { language: feed.language } : {}), pagination: feed.pagination, headerNames };
 }
 
 const AttachSource = z.object({ sourceId: z.string().min(1).max(64), changeNote: z.string().trim().max(300).optional() });
@@ -233,6 +203,9 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
     const feeds = await sql<{ id: string }[]>`SELECT id FROM knowledge_sources WHERE tenant_id = ${tenantId} AND id = ANY(${ids}) AND type = 'suggestions'`;
     if (feeds.length) throw badRequest("suggestions sources are not searched: link one through suggestionSources.feedSourceId", { reason: "feed_as_knowledge", feeds: feeds.map((f) => f.id) });
   }
+
+  /** Who saves a source, for the rules in knowledge/sources.ts. */
+  const writer = (c: Context<AppEnv>): SourceWriter => ({ tenantId: tid(c), role: c.get("actor").role, secretsKey: s.secretsKey });
 
   const newSecret = () => `ea_whs_${randomToken(32)}`;
   const snippet = (widgetId: string) =>
@@ -552,13 +525,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       auth: "admin", body: KnowledgeSourceInput, response: { status: 201, schema: KnowledgeSource },
     },
     async (c, { body }) => {
-      if (readsWithHeaders(body.type)) assertApiSourceWrite(c);
-      const { config, feed: feedInput, ...input } = body;
-      const feed = body.type === "suggestions" ? (feedInput ?? SuggestionFeedConfig.parse({})) : null;
-      if (feed) assertFeedInterval(input.syncIntervalHours);
-      const api = body.type === "api" && config ? { config: storedSettings(config, Object.keys(config.headers ?? {})), secretHeadersEnc: sealHeaders(s.secretsKey, config.headers ?? {}) } : {};
-      const fed = feed ? { config: storedFeed(feed, Object.keys(feed.headers ?? {})), secretHeadersEnc: sealHeaders(s.secretsKey, feed.headers ?? {}), syncIntervalHours: input.syncIntervalHours === undefined ? FEED_SYNC_HOURS : input.syncIntervalHours } : {};
-      const src = await createSource(sql, tid(c), { ...input, ...api, ...fed });
+      const src = await createSourceChecked(sql, writer(c), body);
       if (src.description) await embedSourceDescriptions(s.ingest, { tenantId: tid(c), sourceId: src.id });
       if (!isPushedSource(src.type)) {
         await setSourceStatus(sql, tid(c), src.id, "queued");
@@ -590,25 +557,9 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
 
   route(app, { method: "patch", path: "/v1/admin/sources/{id}", tag: A, summary: "Update a knowledge source", auth: "admin", body: KnowledgeSourcePatch, response: { status: 200, schema: KnowledgeSource } },
     async (c, { body }) => {
-      const { config, feed, ...rest } = body;
-      const before = await getSource(sql, tid(c), param(c, "id"));
-      if (!before) throw notFound("source");
-      if (readsWithHeaders(before.type)) assertApiSourceWrite(c);
-      if (before.type === "suggestions") assertFeedInterval(rest.syncIntervalHours);
-      const patch: Parameters<typeof updateSource>[3] = Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined));
-      if (feed && before.type === "suggestions") {
-        // Without headers in the new settings, the stored ones (and their names) stay.
-        patch.config = storedFeed(feed, feed.headers !== undefined ? Object.keys(feed.headers) : (feedSettingsOf(before)?.headerNames ?? []));
-        if (feed.headers !== undefined) patch.secretHeadersEnc = sealHeaders(s.secretsKey, feed.headers);
-      }
-      if (config && before.type === "api") {
-        // Without headers in the new settings, the stored ones (and their names) stay.
-        const current = config.headers === undefined ? before : null;
-        patch.config = storedSettings(config, config.headers !== undefined ? Object.keys(config.headers) : (current?.config?.headerNames ?? []));
-        if (config.headers !== undefined) patch.secretHeadersEnc = sealHeaders(s.secretsKey, config.headers);
-      }
-      const src = await updateSource(sql, tid(c), param(c, "id"), patch);
-      if (!src) throw notFound("source");
+      const saved = await updateSourceChecked(sql, writer(c), param(c, "id"), body);
+      if (!saved) throw notFound("source");
+      const { before, source: src } = saved;
       if (src.description && src.description !== before.description) await embedSourceDescriptions(s.ingest, { tenantId: tid(c), sourceId: src.id });
       // Who may read it, or its description, can change what answers suggested questions.
       await sourceChanged(sql, tid(c), src.id);
