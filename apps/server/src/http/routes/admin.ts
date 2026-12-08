@@ -113,6 +113,7 @@ import { actorName, param, route } from "../define.js";
 import type { AppEnv, Services } from "../env.js";
 import type { WidgetCache } from "../middleware.js";
 import { publicSuffixWildcard } from "../../auth/origin.js";
+import { secretOriginChanged } from "../../lib/storedSecrets.js";
 
 /** Control characters no text file has (tabs and line breaks are fine): a binary file read as text. */
 const BINARY = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
@@ -623,7 +624,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       auth: "admin", body: ApiSourceTestInput, response: { status: 200, schema: ApiSourceTestResult },
     },
     async (c, { body }) => {
-      const headers = await testHeaders(c, body.config.headers, body.sourceId, body.url);
+      const headers = await testHeaders(c, body.config.headers, body.sourceId, body.url, "config.headers");
       try {
         const r = await previewApi(body.url, body.config, { allowPrivate: s.ingest.allowPrivate, headers });
         return c.json({ itemCount: r.itemCount, documents: r.documents.map((d) => ({ externalId: d.externalId, title: d.title, url: d.url, published: d.published, modified: d.modified, content: d.content })) });
@@ -635,16 +636,14 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       }
     });
 
-  /** The headers a test sends: those given, else those stored for `sourceId`, only to that source's own origin. */
-  async function testHeaders(c: Context<AppEnv>, given: Record<string, string> | undefined, sourceId: string | undefined, url: string): Promise<Record<string, string>> {
+  /** The headers a test sends: those given, else those stored for `sourceId`, only to that source's own origin (`field`: where they are given). */
+  async function testHeaders(c: Context<AppEnv>, given: Record<string, string> | undefined, sourceId: string | undefined, url: string, field: string): Promise<Record<string, string>> {
     if (given !== undefined || !sourceId) return given ?? {};
     const src: SourceRow | null = await getSource(sql, tid(c), sourceId);
     if (!src) throw notFound("source");
     // Stored headers (API keys) only ever go to the origin of the source they were saved for.
     const origin = src.url ? originOf(src.url) : null;
-    if (src.secret_headers_enc && (!origin || originOf(url) !== origin)) {
-      throw badRequest(`the stored headers of this source are only sent to ${origin ?? "its own address"}; send the headers again to test another address`);
-    }
+    if (src.secret_headers_enc && (!origin || originOf(url) !== origin)) throw secretOriginChanged(field, "headers", src.url);
     // Headers saved under another SECRET_KEY: a 400 with `reason: "secret_unreadable"` (app.ts).
     return openHeaders(s.secretsKey, src.secret_headers_enc, { kind: "source", id: src.id, tenantId: src.tenant_id }, s.log);
   }
@@ -657,7 +656,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       auth: "admin", body: SuggestionFeedTestInput, response: { status: 200, schema: SuggestionFeedTestResult },
     },
     async (c, { body }) => {
-      const headers = await testHeaders(c, body.feed.headers, body.sourceId, body.url);
+      const headers = await testHeaders(c, body.feed.headers, body.sourceId, body.url, "feed.headers");
       try {
         const read = await readFeed(body.url, body.feed, { allowPrivate: s.ingest.allowPrivate, headers });
         const items = feedItems(read.raw, body.feed).slice(0, FEED_PREVIEW_ITEMS);

@@ -67,7 +67,11 @@ export function adminMcpRoutes(app: Hono<AppEnv>, s: Services): void {
       return c.json(toMcpServer(row, s.secretsKey));
     });
 
-  route(app, { method: "patch", path: "/v1/admin/mcp-servers/{id}", tag: A, summary: "Update an MCP server", auth: "admin", body: McpServerPatch, response: { status: 200, schema: McpServer } },
+  route(app, {
+      method: "patch", path: "/v1/admin/mcp-servers/{id}", tag: A, summary: "Update an MCP server",
+      description: "Leave out `headers` to keep the saved ones; `{}` removes them. Saved headers are sent only to the origin they were saved for: a `url` on another origin without `headers` is a 400 with `details[].reason: \"secret_origin_changed\"` at `headers` (1.0.44).",
+      auth: "admin", body: McpServerPatch, response: { status: 200, schema: McpServer },
+    },
     async (c, { body }) => {
       try {
         const patch = Object.fromEntries(Object.entries(body).filter(([, v]) => v !== undefined));

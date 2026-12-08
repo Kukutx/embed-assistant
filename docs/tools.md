@@ -73,7 +73,7 @@ Create actions in the console (*Actions*) or with `POST /v1/admin/actions`:
 ```
 
 - `{param}` placeholders in the URL are filled from the arguments (URL-encoded). Other arguments go in the query string for `GET`/`DELETE` and in a JSON body otherwise.
-- `headers` are encrypted at rest and never returned by the API (only their names).
+- `headers` are encrypted at rest and never returned by the API (only their names). They are sent only to the origin of the action's `url`: changing `url` to another origin needs them again (`400`, `details[].reason: secret_origin_changed`), and a call whose arguments fill the host with another one is not made (`code: "secret_origin_changed"`, 1.0.44).
 - `confirm: true` makes the widget ask the visitor before the call ("Allow" / "Deny"). Use it for anything that changes data.
 - `requireUser: true` hides the action from anonymous visitors and forwards the signed-in user to your API.
 - Responses are given to the model as text (JSON is compacted, at most 16 KB). HTTP status ≥ 400 is reported to the model as an error.

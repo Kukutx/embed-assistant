@@ -9,7 +9,7 @@ import { McpClient, McpRpcError, modelToolName, toRemoteTool } from "./client.js
 import { httpProblem, outboundProblem, type OutboundCode, type OutboundProblem } from "../lib/outbound.js";
 import { toolResultText } from "./protocol.js";
 import { maskSecrets } from "../lib/secrets.js";
-import { isUnreadable, openSecret, SECRET_UNREADABLE, UnreadableSecretError } from "../lib/storedSecrets.js";
+import { isUnreadable, openSecret, SECRET_UNREADABLE, secretMoves, secretOriginChanged, UnreadableSecretError } from "../lib/storedSecrets.js";
 
 type Tx = Sql | import("postgres").TransactionSql<{}>;
 
@@ -87,6 +87,8 @@ export async function createMcpServer(sql: Tx, key: Buffer, tenantId: string, a:
 export async function updateMcpServer(sql: Tx, key: Buffer, tenantId: string, id: string, p: Partial<McpServerInput>): Promise<McpServerRow | null> {
   const c = await getMcpServer(sql, tenantId, id);
   if (!c) return null;
+  // Saved headers (credentials) go only to the origin they were saved for: another one needs them again.
+  if (p.url !== undefined && p.headers === undefined && c.headers && secretMoves(c.url, p.url)) throw secretOriginChanged("headers", "headers", c.url);
   const headers = p.headers !== undefined ? (Object.keys(p.headers).length ? encrypt(key, JSON.stringify(p.headers)) : null) : c.headers;
   const headerNames = p.headers !== undefined ? Object.keys(p.headers) : c.header_names;
   const allowed = p.allowedTools !== undefined ? p.allowedTools : c.allowed_tools;

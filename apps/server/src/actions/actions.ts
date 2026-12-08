@@ -6,7 +6,7 @@ import { encrypt } from "../lib/crypto.js";
 import { newId } from "../lib/ids.js";
 import { iso } from "../lib/time.js";
 import { safeFetch } from "../knowledge/safeFetch.js";
-import { isUnreadable, readSecret, SECRET_UNREADABLE } from "../lib/storedSecrets.js";
+import { isUnreadable, readSecret, SECRET_ORIGIN_CHANGED, SECRET_UNREADABLE, secretMoves, secretOriginChanged } from "../lib/storedSecrets.js";
 
 type Tx = Sql | import("postgres").TransactionSql<{}>;
 
@@ -75,6 +75,8 @@ export async function createAction(sql: Tx, key: Buffer, tenantId: string, a: Ac
 export async function updateAction(sql: Tx, key: Buffer, tenantId: string, id: string, p: Partial<ActionInput>): Promise<ActionRow | null> {
   const c = await getAction(sql, tenantId, id);
   if (!c) return null;
+  // Saved headers (credentials) go only to the origin they were saved for: another one needs them again.
+  if (p.url !== undefined && p.headers === undefined && c.headers && secretMoves(c.url, p.url)) throw secretOriginChanged("headers", "headers", c.url);
   const headers = p.headers !== undefined ? (Object.keys(p.headers).length ? encrypt(key, JSON.stringify(p.headers)) : null) : c.headers;
   const headerNames = p.headers !== undefined ? Object.keys(p.headers) : c.header_names;
   const rows = await sql<ActionRow[]>`
@@ -112,8 +114,11 @@ export interface ActionOutcome {
   isError: boolean;
   output: string;
   durationMs: number;
-  /** Not called: its saved headers, or the widget's identity secret that signs it, cannot be read. */
-  code?: typeof SECRET_UNREADABLE;
+  /**
+   * Not called: its saved headers, or the widget's identity secret that signs it, cannot be read; or (1.0.44) the
+   * arguments put the address on another origin than the action's own, where its saved headers are not sent.
+   */
+  code?: typeof SECRET_UNREADABLE | typeof SECRET_ORIGIN_CHANGED;
 }
 
 const MAX_OUTPUT = 16_000;
@@ -164,6 +169,10 @@ export async function callAction(
   const sealed = a.headers ? readSecret(o.key, a.headers, { kind: "action", id: a.id, tenantId: a.tenant_id }, o.log) : null;
   if (a.headers && sealed === null) return notCalled("The action's saved headers cannot be read (they were saved under another SECRET_KEY): an administrator must enter them again.");
   const { url, body } = buildActionRequest(a.method, a.url, args);
+  // Saved headers go only to the origin of the saved address, also when its host is filled from the arguments.
+  if (sealed && secretMoves(a.url, url)) {
+    return { status: 0, isError: true, output: "Not called: the arguments put the address on another site than the action's own, where its saved headers are not sent.", durationMs: 0, code: SECRET_ORIGIN_CHANGED };
+  }
   const headers: Record<string, string> = sealed ? (JSON.parse(sealed) as Record<string, string>) : {};
   if (body !== undefined) headers["content-type"] = "application/json";
   if (o.caller.conversationId) headers["ea-conversation-id"] = o.caller.conversationId;

@@ -1685,8 +1685,11 @@ export const ActionTestResult = z.object({
   isError: z.boolean(),
   output: z.string(),
   durationMs: z.number().int(),
-  /** Why it was not called (1.0.43): `secret_unreadable`, its saved headers cannot be read. */
-  code: z.enum(["secret_unreadable"]).optional(),
+  /**
+   * Why it was not called: `secret_unreadable` (1.0.43), its saved headers cannot be read; `secret_origin_changed`
+   * (1.0.44), the arguments put the address on another origin than the action's own, where its saved headers are not sent.
+   */
+  code: z.enum(["secret_unreadable", "secret_origin_changed"]).optional(),
 });
 
 // ---------------------------------------------------------------------------

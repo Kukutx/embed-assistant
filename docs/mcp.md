@@ -63,6 +63,6 @@ Then tick the server in the assistant's settings (`mcpServerIds`).
 - The model sees each tool as `<name>__<tool>` (for example `helpdesk__create_ticket`), with the server's description and JSON Schema. Arguments are validated before the call.
 - `confirm` (default on) asks the visitor before every call, **except** tools the server marks `readOnlyHint`. Only connect servers you trust: their descriptions and annotations are shown to the model.
 - `allowedTools` limits which tools are exposed; `requireUser` hides the server from anonymous visitors.
-- Headers are encrypted at rest and never returned. Requests use the SSRF-safe client (private addresses need `OUTBOUND_ALLOW_PRIVATE_NETWORKS=true`).
+- Headers are encrypted at rest and never returned, and sent only to the origin of the server's `url`: changing it to another origin needs them again (`400`, `details[].reason: secret_origin_changed`, 1.0.44). Requests use the SSRF-safe client (private addresses need `OUTBOUND_ALLOW_PRIVATE_NETWORKS=true`).
 - Results are passed to the model as text (structured content as JSON, max 16 KB). Tools that ask for more input mid-call (elicitation, sampling) return an error to the model, because there is nobody on the server side of that loop.
 - `POST /v1/admin/mcp-servers/{id}/test` calls a tool with sample arguments.

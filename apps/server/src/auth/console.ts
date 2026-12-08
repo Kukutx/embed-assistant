@@ -1,6 +1,7 @@
 /** Console users, single sign-on configuration, login codes and console sessions. */
 import type { ConsoleUser, OwnerAction, Role, SsoConfig } from "@embed-assistant/protocol";
 import type { Sql } from "../db/pool.js";
+import { secretMoves, secretOriginChanged } from "../lib/storedSecrets.js";
 import { encrypt, sha256 } from "../lib/crypto.js";
 import { isUnreadable, readSecret } from "../lib/storedSecrets.js";
 import { OidcError } from "./oidc.js";
@@ -141,6 +142,9 @@ export function ssoChanges(saved: SsoRow | null, next: SsoSettings): OwnerAction
 }
 
 export async function putSso(sql: Tx, key: Buffer, tenantId: string, c: SsoSettings): Promise<SsoRow> {
+  // The saved client secret goes only to the issuer's origin it was saved for: another one needs it again.
+  const saved = c.clientSecret === undefined ? await getSso(sql, tenantId) : null;
+  if (saved?.client_secret_enc && secretMoves(saved.issuer, c.issuer)) throw secretOriginChanged("clientSecret", "client secret", saved.issuer);
   const secret = c.clientSecret !== undefined ? encrypt(key, c.clientSecret) : null;
   const [r] = await sql<SsoRow[]>`
     INSERT INTO sso_configs (tenant_id, enabled, issuer, client_id, client_secret_enc, allowed_domains, auto_provision_role)

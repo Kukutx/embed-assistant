@@ -229,6 +229,11 @@ const FIELD_LABELS = () => ({
   signInUrl: tx("Sign-in page address"),
   signInMessage: tx("Message for visitors who are not signed in"),
   "theme.links": tx("Links on the start screen"),
+  apiKey: tx("API key"),
+  headers: tx("Headers (JSON, stored encrypted)"),
+  "config.headers": tx("Headers (JSON, stored encrypted)"),
+  "feed.headers": tx("Headers (JSON, stored encrypted)"),
+  clientSecret: tx("Client secret"),
 });
 /** Refinements with a stable reason (`details[].reason`). */
 const REASONS = {
@@ -249,6 +254,7 @@ const REASONS = {
   web_url: (f) => tx("{0}: only web addresses starting with https:// or http:// are accepted.", f),
   url_parentheses: (f) => tx("{0}: parentheses in the address must come in pairs.", f),
   privacy_url_needed: () => tx("To ask visitors to confirm they have read the privacy notice, enter its address."),
+  secret_origin_changed: (f) => tx("{0}: what is saved is sent only to the address it was saved for. Enter it again to use this address.", f),
 };
 
 /** The form control for an API path ("theme.links.2.url"), by its name; the nearest named parent otherwise. */

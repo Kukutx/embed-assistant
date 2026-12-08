@@ -125,7 +125,11 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
       return c.json(toAction(a, s.secretsKey));
     });
 
-  route(app, { method: "patch", path: "/v1/admin/actions/{id}", tag: A, summary: "Update an action", auth: "admin", body: ActionPatch, response: { status: 200, schema: Action } },
+  route(app, {
+      method: "patch", path: "/v1/admin/actions/{id}", tag: A, summary: "Update an action",
+      description: "Leave out `headers` to keep the saved ones; `{}` removes them. Saved headers are sent only to the origin they were saved for: a `url` on another origin without `headers` is a 400 with `details[].reason: \"secret_origin_changed\"` at `headers` (1.0.44).",
+      auth: "admin", body: ActionPatch, response: { status: 200, schema: Action },
+    },
     async (c, { body }) => {
       checkAction(body);
       try {
@@ -144,7 +148,11 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
       return c.body(null, 204);
     });
 
-  route(app, { method: "post", path: "/v1/admin/actions/{id}/test", tag: A, summary: "Call an action with test arguments", auth: "admin", body: ActionTestRequest, response: { status: 200, schema: ActionTestResult } },
+  route(app, {
+      method: "post", path: "/v1/admin/actions/{id}/test", tag: A, summary: "Call an action with test arguments",
+      description: "Not called, with `code: \"secret_origin_changed\"` (1.0.44), when the arguments put the address on another origin than the action's own while it has saved headers.",
+      auth: "admin", body: ActionTestRequest, response: { status: 200, schema: ActionTestResult },
+    },
     async (c, { body }) => {
       const a = await getAction(sql, tid(c), param(c, "id"));
       if (!a) throw notFound("action");

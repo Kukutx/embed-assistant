@@ -2,6 +2,16 @@
 
 All notable changes are documented here. The project follows [Semantic Versioning](https://semver.org/); the `/v1` HTTP protocol is backward compatible across 1.x.
 
+## 1.0.44 (Unreleased)
+
+### Before you upgrade
+
+- **A saved key, header or client secret now stays with the address it was saved for: a changed address needs it again.** Changing an AI model's server address to another site (another scheme, host or port) or its kind of server, an MCP server's or an action's address to another site, or the single sign-on issuer to another site, without entering the key, headers or client secret again, is refused with `400` and `details[].reason: secret_origin_changed` at `apiKey`, `headers` or `clientSecret`; the console says so under that field (Italian and Chinese too). Before, the saved one went along to the new address, so an admin could send it to a server of their own and read a secret the API never shows. A new path on the same site keeps it, and an empty value (`apiKey: null`, `headers: {}`) still removes it. Scripts that move such an address must send the secret with it. `api` and suggestions sources keep their rule: moving one to another origin drops its headers.
+
+### Fixes
+
+- **Security: saved secrets are no longer sent to an address the admin picks.** **Load the server's models** and **Test the connection** (`/model-connections/models` and `/test` with `connectionId`) used the saved key with the address and kind of server in the request; now only with the saved provider and origin, otherwise `400 secret_origin_changed` and nothing is called. The same holds for saving (above), and the check reads the row it writes under a lock. An action whose address takes its host from the arguments (`https://{host}/…`) is no longer called with its saved headers on another origin: the call is refused with `code: "secret_origin_changed"`, in conversations and in `/actions/{id}/test`. Testing an `api` or suggestions source's settings with its stored headers at another origin now says why with the same reason (`config.headers`, `feed.headers`), instead of a message alone.
+
 ## 1.0.43
 
 ### Before you upgrade

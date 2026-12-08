@@ -23,7 +23,7 @@ import { ApiError } from "../lib/errors.js";
 import { ErrorCode } from "@embed-assistant/protocol";
 import { maskSecrets } from "../lib/secrets.js";
 import { dataLocation } from "./location.js";
-import { isUnreadable, readSecret, SECRET_UNREADABLE } from "../lib/storedSecrets.js";
+import { isUnreadable, readSecret, SECRET_UNREADABLE, secretMoves, secretOriginChanged } from "../lib/storedSecrets.js";
 import { PRIVATE_ALIAS } from "./registry.js";
 import { availabilityOf, dayOf } from "./expiry.js";
 
@@ -126,6 +126,18 @@ export async function createConnection(d: ConnectionDeps, tenantId: string, inpu
   return row!;
 }
 
+/** The address a connection's calls go to: its own, or the provider's public API. */
+const addressOf = (t: { provider: string; baseUrl: string | null }) => t.baseUrl ?? (t.provider === "anthropic" ? ANTHROPIC_URL : null);
+
+/**
+ * A saved key is sent only to the provider and origin it was saved for: a probe or a change that points it elsewhere
+ * without a new key is refused (400 `secret_origin_changed` at `apiKey`).
+ */
+function assertKeyStays(saved: Pick<ModelConnectionRow, "provider" | "base_url">, next: { provider: string; baseUrl: string | null }): void {
+  const from = { provider: saved.provider, baseUrl: saved.base_url };
+  if (next.provider !== from.provider || secretMoves(addressOf(from), addressOf(next))) throw secretOriginChanged("apiKey", "API key", addressOf(from), from.provider);
+}
+
 export async function updateConnection(d: ConnectionDeps, tenantId: string, id: string, patch: ModelConnectionPatch): Promise<ModelConnectionRow | null> {
   const set: Record<string, unknown> = {};
   if (patch.name !== undefined) set.name = patch.name;
@@ -145,11 +157,19 @@ export async function updateConnection(d: ConnectionDeps, tenantId: string, id: 
   if (patch.outputPricePerMillion !== undefined) set.output_price_per_mtok = patch.outputPricePerMillion;
   if (patch.availableUntil !== undefined) set.available_until = patch.availableUntil;
   if (patch.outputMarking !== undefined) set.output_marking = patch.outputMarking;
-  if (!Object.keys(set).length) return getConnection(d.sql, tenantId, id);
-  const [row] = await d.sql<ModelConnectionRow[]>`
-    UPDATE model_connections SET ${d.sql(set)}, updated_at = now()
-    WHERE tenant_id = ${tenantId} AND id = ${id} RETURNING *`;
-  return row ?? null;
+  // The key check reads the row it writes, under a lock: a save that moved the key meanwhile is seen.
+  return d.sql.begin(async (tx) => {
+    const [c] = await tx<ModelConnectionRow[]>`SELECT * FROM model_connections WHERE tenant_id = ${tenantId} AND id = ${id} FOR NO KEY UPDATE`;
+    if (!c) return null;
+    if (patch.apiKey === undefined && c.api_key_enc) {
+      assertKeyStays(c, { provider: patch.provider ?? c.provider, baseUrl: patch.baseUrl !== undefined ? patch.baseUrl : c.base_url });
+    }
+    if (!Object.keys(set).length) return c;
+    const [row] = await tx<ModelConnectionRow[]>`
+      UPDATE model_connections SET ${tx(set)}, updated_at = now()
+      WHERE tenant_id = ${tenantId} AND id = ${id} RETURNING *`;
+    return row ?? null;
+  });
 }
 
 export async function deleteConnection(sql: Sql, tenantId: string, id: string): Promise<boolean> {
@@ -300,13 +320,17 @@ export async function listProviderModels(t: Omit<ProbeTarget, "id" | "model">, a
   return [...new Set(names.filter((n): n is string => typeof n === "string" && n.length > 0))].sort();
 }
 
-/** The connection's details for a probe: the typed key, or the saved one when the key was left out. */
+/**
+ * The connection's details for a probe: the typed key, or the saved one when the key was left out, and then only
+ * for the provider and origin it was saved for (400 `secret_origin_changed` otherwise).
+ */
 export async function probeTarget(d: ConnectionDeps, tenantId: string, p: ModelConnectionProbe, log?: Pick<Logger, "warn">): Promise<ProbeTarget> {
   let apiKey = p.apiKey ?? null;
   let keyUnreadable = false;
   if (p.apiKey === undefined && p.connectionId) {
     const row = await getConnection(d.sql, tenantId, p.connectionId);
     if (row?.api_key_enc) {
+      assertKeyStays(row, p);
       apiKey = readSecret(d.key, row.api_key_enc, { kind: "model_connection", id: row.id, tenantId, name: row.name }, log);
       keyUnreadable = apiKey === null;
     }
