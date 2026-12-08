@@ -2,7 +2,7 @@
  * An assistant's suggested questions by language (1.0.43): the lists to check, what the last check found, the lists
  * the public config sends in the mode answers are given now, and what the console shows of them.
  */
-import type { AssistantSuggestions, PublicTextVersion } from "@embed-assistant/protocol";
+import { ACCESS_PUBLIC, type AssistantSuggestions, type PublicTextVersion } from "@embed-assistant/protocol";
 import type { Sql } from "../db/pool.js";
 import { assistantTextsOf, mainLanguageOf, suggestionSourcesOf, type AssistantRow } from "../db/store.js";
 import { mainTextsLanguage } from "../i18n/versions.js";
@@ -42,7 +42,9 @@ type ItemsOf = Pick<AssistantRow, "id" | "tenant_id" | "suggestion_sources">;
 
 /**
  * The items of the assistant's feed and, when on, of its most used verified answers, by rank: those read within
- * FEED_KEEP_DAYS, hidden ones included (flagged).
+ * FEED_KEEP_DAYS, hidden ones included (flagged). A verified answer's item only while the answer is there, in the
+ * team's words, in one of the assistant's sources that anyone may read: a change to those takes it off at once,
+ * before the check it asks for runs.
  */
 export async function loadItems(sql: Tx, a: ItemsOf): Promise<ItemCandidate[]> {
   return (await loadItemsOf(sql, [a])).get(a.id)!;
@@ -63,7 +65,12 @@ export async function loadItemsOf(sql: Tx, assistants: readonly ItemsOf[]): Prom
   const rows = await sql<{ id: string; origin: "feed" | "answers"; source_id: string | null; assistant_id: string | null; language: string; text: string; target_url: string | null; hidden: boolean }[]>`
     SELECT i.id, i.origin, i.source_id, i.assistant_id, i.language, i.text, i.target_url, i.hidden FROM suggestion_items i
     WHERE i.tenant_id = ${assistants[0]!.tenant_id} AND i.seen_at > now() - make_interval(days => ${FEED_KEEP_DAYS})
-      AND ((i.origin = 'feed' AND i.source_id = ANY(${[...byFeed.keys()]})) OR (i.origin = 'answers' AND i.assistant_id = ANY(${[...byAnswers]})))
+      AND ((i.origin = 'feed' AND i.source_id = ANY(${[...byFeed.keys()]}))
+        OR (i.origin = 'answers' AND i.assistant_id = ANY(${[...byAnswers]}) AND EXISTS (
+          SELECT 1 FROM verified_answers va
+          JOIN knowledge_sources ks ON ks.id = va.source_id AND ks.tenant_id = va.tenant_id AND ${ACCESS_PUBLIC} = ANY(ks.access)
+          JOIN assistants a ON a.id = i.assistant_id AND a.tenant_id = va.tenant_id AND va.source_id = ANY(a.source_ids)
+          WHERE va.tenant_id = i.tenant_id AND va.id = i.external_id AND NOT va.question_from_visitor)))
     ORDER BY i.rank, i.id`;
   for (const r of rows) {
     const item: ItemCandidate = { text: r.text, origin: r.origin, itemId: r.id, language: r.language, targetUrl: r.target_url, hidden: r.hidden };

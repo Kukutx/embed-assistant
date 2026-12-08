@@ -557,6 +557,52 @@ describe.skipIf(!DB)("suggestion sources: a feed and the verified answers visito
     expect(items).not.toContain("Richiedere la carta d'identità elettronica con lo SPID");
   });
 
+  it("stops suggesting a verified answer as soon as its source is no longer public or read, it is marked a visitor's words or deleted, before the check runs", async () => {
+    const open = (await admin("POST", "/sources", { name: "Risposte aperte", type: "answers" }, 201)).id;
+    const closing = (await admin("POST", "/sources", { name: "Risposte da chiudere", type: "answers" }, 201)).id;
+    const KEPT = "Come si rinnova il passaporto?";
+    const GONE = "Dove si paga il bollo auto?";
+    const CLOSED = "Come si consulta il fascicolo del dipendente?";
+    const MARKED = "Quando passa il camion della differenziata?";
+    const kept = await admin("PUT", `/sources/${open}/answers`, { question: KEPT, answer: "In questura su appuntamento." });
+    const gone = await admin("PUT", `/sources/${open}/answers`, { question: GONE, answer: "In tabaccheria o online." });
+    const closed = await admin("PUT", `/sources/${closing}/answers`, { question: CLOSED, answer: "Dall'area riservata." });
+    const marked = await admin("PUT", `/sources/${open}/answers`, { question: MARKED, answer: "Il martedì e il venerdì mattina." });
+    const a = await admin("POST", "/assistants", { name: "Revoche", mainLanguage: "it", sourceIds: [open, closing], suggestionSources: { feedSourceId: null, verifiedAnswers: true } }, 201);
+    const w = await widget(a.id, { defaultLocale: "it" });
+    for (const answer of [kept, gone, closed, marked]) {
+      const [doc] = await sql<{ document_id: string }[]>`SELECT document_id FROM verified_answers WHERE id = ${answer.id}`;
+      for (const v of ["anon:r1", "anon:r2", "anon:r3"]) {
+        const conv = newId("conv");
+        await sql`INSERT INTO conversations (id, tenant_id, assistant_id, widget_id, subject_id, subject_kind) VALUES (${conv}, ${tenantId}, ${a.id}, ${w.id}, ${v}, 'anonymous')`;
+        await sql`
+          INSERT INTO messages (id, tenant_id, conversation_id, role, content, status, citations)
+          VALUES (${newId("msg")}, ${tenantId}, ${conv}, 'assistant', 'A', 'complete', ${sql.json([{ index: 1, documentId: doc!.document_id, title: "Q", url: null, snippet: "A", verified: true }])})`;
+      }
+    }
+    await drain();
+    const shown = async () => [...(await shownTexts(w.id)).main].sort();
+    const waiting = async () => (await sql`SELECT 1 FROM jobs WHERE type = 'check_suggestions' AND status = 'queued' AND payload->>'assistantId' = ${a.id}`).length;
+    expect(await shown()).toEqual([CLOSED, GONE, KEPT, MARKED].sort());
+    // For signed-in visitors only: off a fresh config while the check it asked for still waits.
+    await admin("PATCH", `/sources/${closing}`, { access: ["users"] });
+    expect(await waiting()).toBe(1);
+    expect(await shown()).toEqual([GONE, KEPT, MARKED].sort());
+    // Marked a visitor's words again: the same.
+    await admin("PUT", `/sources/${open}/answers`, { id: marked.id, question: MARKED, answer: "Il martedì e il venerdì mattina.", questionFromVisitor: true });
+    expect(await shown()).toEqual([GONE, KEPT].sort());
+    // Deleted: the same.
+    expect((await req("DELETE", `/v1/admin/sources/${open}/answers/${gone.id}`)).status).toBe(204);
+    expect(await shown()).toEqual([KEPT]);
+    await drain();
+    expect(await shown()).toEqual([KEPT]);
+    // A source the assistant no longer reads: the same.
+    await admin("PATCH", `/assistants/${a.id}`, { sourceIds: [closing] });
+    expect(await waiting()).toBe(1);
+    expect(await shown()).toEqual([]);
+    await drain();
+  });
+
   it("checks a suggestion against what anyone may read: a page for staff only never makes it ready for quotes", async () => {
     const TRAVEL = "Rimborso delle spese di trasferta";
     const internal = (await admin("POST", "/sources", { name: "Intranet", type: "manual", access: ["staff"] }, 201)).id;
