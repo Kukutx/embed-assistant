@@ -8,7 +8,7 @@ import { assistantTextsOf, mainLanguageOf, suggestionSourcesOf, type AssistantRo
 import { mainTextsLanguage, widgetLanguage } from "../i18n/versions.js";
 import { iso } from "../lib/time.js";
 import { chooseSuggestions, textHash, type AnswerMode, type Candidate, type Checked, type SuggestionOrigin } from "./choose.js";
-import type { UsedAnswer } from "./answersUsed.js";
+import { questionLine, type UsedAnswer } from "./answersUsed.js";
 import { FEED_KEEP_DAYS } from "./feed.js";
 
 type Tx = Sql | import("postgres").TransactionSql<{}>;
@@ -44,8 +44,9 @@ type ItemsOf = Pick<AssistantRow, "id" | "tenant_id" | "suggestion_sources">;
 /**
  * The items of the assistant's feed and, when on, of its most used verified answers, by rank: those read within
  * FEED_KEEP_DAYS, hidden ones included (flagged). A verified answer's item only while the answer is there, in the
- * team's words, in one of the assistant's sources that anyone may read: a change to those takes it off at once,
- * before the check it asks for runs.
+ * team's words, in one of the assistant's sources that anyone may read, and its text is still the answer's first
+ * question line: a change to those takes it off at once, before the check it asks for runs (also the earlier line
+ * a check that read it writes meanwhile).
  */
 export async function loadItems(sql: Tx, a: ItemsOf): Promise<ItemCandidate[]> {
   return (await loadItemsOf(sql, [a])).get(a.id)!;
@@ -63,8 +64,10 @@ export async function loadItemsOf(sql: Tx, assistants: readonly ItemsOf[]): Prom
     if (from.verifiedAnswers) byAnswers.add(a.id);
   }
   if (!byFeed.size && !byAnswers.size) return out;
-  const rows = await sql<{ id: string; origin: "feed" | "answers"; source_id: string | null; assistant_id: string | null; language: string; text: string; target_url: string | null; hidden: boolean }[]>`
-    SELECT i.id, i.origin, i.source_id, i.assistant_id, i.language, i.text, i.target_url, i.hidden FROM suggestion_items i
+  const rows = await sql<{ id: string; origin: "feed" | "answers"; source_id: string | null; assistant_id: string | null; language: string; text: string; target_url: string | null; hidden: boolean; question: string | null }[]>`
+    SELECT i.id, i.origin, i.source_id, i.assistant_id, i.language, i.text, i.target_url, i.hidden,
+      (SELECT va.question FROM verified_answers va WHERE i.origin = 'answers' AND va.tenant_id = i.tenant_id AND va.id = i.external_id) AS question
+    FROM suggestion_items i
     WHERE i.tenant_id = ${assistants[0]!.tenant_id} AND i.seen_at > now() - make_interval(days => ${FEED_KEEP_DAYS})
       AND ((i.origin = 'feed' AND i.source_id = ANY(${[...byFeed.keys()]}))
         OR (i.origin = 'answers' AND i.assistant_id = ANY(${[...byAnswers]}) AND EXISTS (
@@ -74,6 +77,8 @@ export async function loadItemsOf(sql: Tx, assistants: readonly ItemsOf[]): Prom
           WHERE va.tenant_id = i.tenant_id AND va.id = i.external_id AND NOT va.question_from_visitor)))
     ORDER BY i.rank, i.id`;
   for (const r of rows) {
+    // Its first question line rewritten: the earlier wording waits for the check, which writes the new one.
+    if (r.origin === "answers" && questionLine(r.question ?? "") !== r.text) continue;
     const item: ItemCandidate = { text: r.text, origin: r.origin, itemId: r.id, language: r.language, targetUrl: r.target_url, hidden: r.hidden };
     const to = r.origin === "feed" ? (byFeed.get(r.source_id ?? "") ?? []) : [r.assistant_id ?? ""];
     for (const id of to) out.get(id)?.push(item);

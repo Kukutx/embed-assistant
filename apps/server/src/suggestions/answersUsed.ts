@@ -21,6 +21,9 @@ export const ANSWERS_MIN_VISITORS = 3;
 /** Answers kept per assistant at most (more than any list shows, so hidden ones leave room). */
 const ANSWERS_MAX = 30;
 
+/** The suggestion a verified answer's question gives: its first line, as the team wrote it. */
+export const questionLine = (question: string): string => (question.split("\n")[0] ?? "").trim();
+
 export interface UsedAnswer {
   id: string;
   /** The first question line, in the team's words. */
@@ -50,7 +53,7 @@ export async function mostUsedAnswers(sql: Tx, a: Pick<AssistantRow, "id" | "ten
   const main = mainLanguageOf(a) ?? defaultLanguage();
   const out: UsedAnswer[] = [];
   for (const r of rows) {
-    const text = (r.question.split("\n")[0] ?? "").trim();
+    const text = questionLine(r.question);
     // As for a feed's items: a suggestion's length, and nothing that looks like personal data.
     if (text.length < 3 || text.length > 120 || redactPii(text) !== text) continue;
     out.push({ id: r.id, text, language: textLanguage(text, main) ?? main, visitors: r.visitors });

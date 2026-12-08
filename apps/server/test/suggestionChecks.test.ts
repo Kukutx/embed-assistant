@@ -302,6 +302,28 @@ describe.skipIf(!DB)("checks of suggested questions while other work goes on (po
     expect(await items()).toEqual([ZTL, BULKY]);
   });
 
+  it("never shows a verified answer's earlier wording that a check running when its first line was rewritten writes", async () => {
+    const src = (await admin("POST", "/sources", { name: "Risposte corrette", type: "answers" }, 201)).id;
+    const OLD = "Dove si chiede la carta per i servizi?";
+    const NEW = "Dove si richiede la tessera dei servizi comunali?";
+    const card = await admin("PUT", `/sources/${src}/answers`, { question: OLD, answer: "All'ufficio relazioni con il pubblico." });
+    const a = await admin("POST", "/assistants", { name: "Corrected", mainLanguage: "it", sourceIds: [src], suggestionSources: { feedSourceId: null, verifiedAnswers: true } }, 201);
+    const w = await widget(a.id);
+    await cite(a.id, w.id, card.id);
+    await drain();
+    expect((await config(w.id)).assistant.suggestions).toEqual([OLD]);
+    // A check reads the first line and is held in its search; the line is rewritten meanwhile.
+    const go = await hold(() => check(a.id));
+    await admin("PUT", `/sources/${src}/answers`, { id: card.id, question: NEW, answer: "All'ufficio relazioni con il pubblico." });
+    expect(await queued(a.id)).toBe(1);
+    // It ends and writes the earlier line: not shown.
+    expect(await go()).toBeGreaterThan(0);
+    expect((await sql`SELECT text FROM suggestion_items WHERE assistant_id = ${a.id}`).map((r) => r.text)).toEqual([OLD]);
+    expect((await config(w.id)).assistant.suggestions).toEqual([]);
+    expect(await drain()).toBe(1);
+    expect((await config(w.id)).assistant.suggestions).toEqual([NEW]);
+  });
+
   it("forgets the results of earlier sources or blocked terms at once, also of a deleted source; a check of the earlier ones that ends later writes nothing", async () => {
     const before = (await admin("POST", "/sources", { name: "Vecchio sito", type: "manual" }, 201)).id;
     const after = (await admin("POST", "/sources", { name: "Nuovo sito", type: "manual" }, 201)).id;

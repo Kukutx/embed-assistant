@@ -698,6 +698,37 @@ describe.skipIf(!DB)("suggestion sources: a feed and the verified answers visito
     await drain();
   });
 
+  it("stops suggesting a verified answer's earlier wording as soon as its first question line is rewritten; other edits keep it", async () => {
+    const src = (await admin("POST", "/sources", { name: "Risposte riscritte", type: "answers" }, 201)).id;
+    const OLD = "Come si chiede il contrassegno per i disabili?";
+    const NEW = "Come si richiede il contrassegno disabili?";
+    const answer = await admin("PUT", `/sources/${src}/answers`, { question: OLD, answer: "All'ufficio mobilità, con il certificato medico." });
+    const a = await admin("POST", "/assistants", { name: "Riscritte", mainLanguage: "it", sourceIds: [src], suggestionSources: { feedSourceId: null, verifiedAnswers: true } }, 201);
+    const w = await widget(a.id, { defaultLocale: "it" });
+    const [doc] = await sql<{ document_id: string }[]>`SELECT document_id FROM verified_answers WHERE id = ${answer.id}`;
+    for (const v of ["anon:w1", "anon:w2", "anon:w3"]) {
+      const conv = newId("conv");
+      await sql`INSERT INTO conversations (id, tenant_id, assistant_id, widget_id, subject_id, subject_kind) VALUES (${conv}, ${tenantId}, ${a.id}, ${w.id}, ${v}, 'anonymous')`;
+      await sql`
+        INSERT INTO messages (id, tenant_id, conversation_id, role, content, status, citations)
+        VALUES (${newId("msg")}, ${tenantId}, ${conv}, 'assistant', 'A', 'complete', ${sql.json([{ index: 1, documentId: doc!.document_id, title: "Q", url: null, snippet: "A", verified: true }])})`;
+    }
+    await drain();
+    const shown = async () => (await shownTexts(w.id)).main;
+    expect(await shown()).toEqual([OLD]);
+    // The answer and another way of asking change, the first line not: it stays, before and after the check.
+    await admin("PUT", `/sources/${src}/answers`, { id: answer.id, question: `${OLD}
+Contrassegno disabili`, answer: "All'ufficio mobilità, con il certificato del medico legale." });
+    expect(await shown()).toEqual([OLD]);
+    expect(await drain()).toBe(1);
+    expect(await shown()).toEqual([OLD]);
+    // The first line rewritten: the earlier wording is off a fresh config at once, the new one on after the check.
+    await admin("PUT", `/sources/${src}/answers`, { id: answer.id, question: NEW, answer: "All'ufficio mobilità, con il certificato del medico legale." });
+    expect(await shown()).toEqual([]);
+    expect(await drain()).toBe(1);
+    expect(await shown()).toEqual([NEW]);
+  });
+
   it("checks a suggestion against what anyone may read: a page for staff only never makes it ready for quotes", async () => {
     const TRAVEL = "Rimborso delle spese di trasferta";
     const internal = (await admin("POST", "/sources", { name: "Intranet", type: "manual", access: ["staff"] }, 201)).id;
