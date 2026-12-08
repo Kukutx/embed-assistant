@@ -16,7 +16,7 @@ import type { Services } from "../src/http/env.js";
 import { crawlScope, inScope, normalizeUrl, parseRobots, robotsAllows } from "../src/knowledge/crawl.js";
 import { detectKind, DocumentReadError, extractDocument, parseLlmsTxt } from "../src/knowledge/extract.js";
 import { embedSourceDescriptions, embedStale, embedStaleChunks, failSourceSync, ingestSource, scheduleDueSyncs, upsertDocument } from "../src/knowledge/ingest.js";
-import { JobWorker, STOPPED_ERROR } from "../src/knowledge/jobs.js";
+import { enqueueJob, JobWorker, STOPPED_ERROR } from "../src/knowledge/jobs.js";
 import { retrieve, SECTION_COPIES } from "../src/knowledge/retrieve.js";
 import { ExtractiveChat } from "../src/models/extractive.js";
 import { buildUserTurn, toCitation } from "../src/runs/prompt.js";
@@ -274,8 +274,9 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
 
   it("ends a sync as failed when its job is found stale after its last attempt, so the source can be synced again; one that ended stays as it is", async () => {
     const src = await admin("POST", "/sources", { name: "Stopped", type: "url", url: `${base}/setup.md` }, 201);
-    // Its worker stopped during its last attempt (3 at most), with the sync running.
+    // Its worker stopped during its last attempt (3 at most), with the sync running; its lease has expired.
     await sql`UPDATE knowledge_sources SET status = 'running' WHERE id = ${src.id}`;
+    await sql`INSERT INTO source_sync_leases (source_id, holder, expires_at) VALUES (${src.id}, 'stopped-worker', now() - interval '10 minutes')`;
     await sql`UPDATE jobs SET status = 'running', attempts = 3, locked_at = now() - interval '16 minutes' WHERE type = 'ingest_source' AND payload->>'sourceId' = ${src.id}`;
     // Left running, it would never be synced again.
     expect((await admin("POST", `/sources/${src.id}/sync`, undefined, 202)).status).toBe("running");
@@ -289,6 +290,27 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
     await sql`UPDATE knowledge_sources SET status = 'succeeded', last_error = NULL WHERE id = ${src.id}`;
     await failSourceSync(sql, tenantId, src.id, STOPPED_ERROR);
     expect(await admin("GET", `/sources/${src.id}`, undefined, 200)).toMatchObject({ status: "succeeded", lastError: null });
+  });
+
+  it("leaves a source alone when a job of it fails as stale while another sync of it runs or waits", async () => {
+    const syncing = await admin("POST", "/sources", { name: "Syncing", type: "url", url: `${base}/setup.md` }, 201);
+    const waiting = await admin("POST", "/sources", { name: "Waiting", type: "url", url: `${base}/setup.md` }, 201);
+    const stale = sql`status = 'running', attempts = 3, locked_at = now() - interval '16 minutes'`;
+    // A sync of the first runs under a live lease, while a job of it is found stale at its last attempt.
+    await sql`UPDATE knowledge_sources SET status = 'running' WHERE id = ${syncing.id}`;
+    await sql`INSERT INTO source_sync_leases (source_id, holder, expires_at) VALUES (${syncing.id}, 'other-worker', now() + interval '5 minutes')`;
+    await sql`UPDATE jobs SET ${stale} WHERE type = 'ingest_source' AND payload->>'sourceId' = ${syncing.id}`;
+    // A sync of the second waits (its job queued), while an earlier job of it is found stale at its last attempt.
+    const earlier = await enqueueJob(sql, tenantId, "ingest_source", { sourceId: waiting.id });
+    await sql`UPDATE jobs SET ${stale} WHERE id = ${earlier}`;
+    const worker = new JobWorker(sql, s.log, { deliver_webhook: async () => {} }, 1000, undefined, {
+      gaveUp: { ingest_source: (job, error) => failSourceSync(sql, job.tenant_id, String(job.payload.sourceId), error) },
+    });
+    expect(await worker.tick(["deliver_webhook"])).toBe(false);
+    expect((await sql`SELECT count(*)::int AS n FROM jobs WHERE status = 'failed' AND payload->>'sourceId' IN ${sql([syncing.id, waiting.id])}`)[0]!.n).toBe(2);
+    expect(await admin("GET", `/sources/${syncing.id}`, undefined, 200)).toMatchObject({ status: "running", lastError: null });
+    expect(await admin("GET", `/sources/${waiting.id}`, undefined, 200)).toMatchObject({ status: "queued", lastError: null });
+    await sql`DELETE FROM source_sync_leases WHERE source_id = ${syncing.id}`;
   });
 
   it("finds and deletes pushed documents by externalId, only in manual sources", async () => {
