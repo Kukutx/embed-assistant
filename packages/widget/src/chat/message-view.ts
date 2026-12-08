@@ -30,6 +30,8 @@ export interface MessageDeps {
   start(): HTMLElement;
   /** The start-screen links, offered when an answer fails (null: none). */
   links(): HTMLElement | null;
+  /** The focus to the input box. */
+  focusInput(): void;
 }
 
 export class MessageView {
@@ -307,8 +309,17 @@ function confirmCard(d: MessageDeps, vm: ViewMessage): HTMLElement {
   }
   const allow = h("button", { class: "ea-btn ea-btn-primary", type: "button", text: t.allow, disabled: c.busy });
   const deny = h("button", { class: "ea-btn", type: "button", text: t.deny, disabled: c.busy });
-  allow.addEventListener("click", () => void d.chat.decide(vm, true));
-  deny.addEventListener("click", () => void d.chat.decide(vm, false));
+  // The card goes away (drawn first with both buttons off), which would drop the focus to the page: it moves on to the
+  // input box. Not after a tap, where a phone would open its keyboard over the answer.
+  let touch = false;
+  for (const [b, approved] of [[allow, true], [deny, false]] as const) {
+    b.addEventListener("pointerdown", (e) => (touch = e.pointerType === "touch" || e.pointerType === "pen"));
+    b.addEventListener("keydown", () => (touch = false));
+    b.addEventListener("click", () => {
+      if (!touch) d.focusInput();
+      void d.chat.decide(vm, approved);
+    });
+  }
   return h(
     "div",
     { class: "ea-confirm", role: "group", "aria-label": t.approvalNeeded },

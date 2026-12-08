@@ -372,6 +372,44 @@ describe("focus", () => {
     await until(() => send.getAttribute("aria-label") === IT.send);
     expect([w.root.activeElement === send, send.disabled, send.getAttribute("aria-disabled")]).toEqual([true, false, "true"]);
   });
+
+  /** A step that asks the visitor's approval, on screen. */
+  async function approval() {
+    const { w, s } = streaming((path) => (path === "/v1/runs/run_1/tool-results" ? json(undefined, 204) : undefined));
+    w.handle.open();
+    await until(() => w.$(".ea-suggestion"));
+    w.$<HTMLButtonElement>(".ea-suggestion")!.click();
+    await until(() => s.push);
+    s.push!("message.started", { messageId: "msg_a" });
+    s.push!("tool.input_required", { callId: "c1", name: "send_mail", title: "Invia la richiesta", kind: "confirmation", input: { to: "a@example.org" }, timeoutMs: 60000 });
+    await until(() => w.$(".ea-confirm"));
+    const [allow, deny] = w.$$(".ea-confirm .ea-btn") as HTMLButtonElement[];
+    return { w, allow: allow!, deny: deny! };
+  }
+  const decided = (w: ReturnType<typeof mount>) => w.sent.filter((r) => r.path === "/v1/runs/run_1/tool-results").map((r) => r.body);
+
+  for (const [name, which, approved] of [["Allow", "allow", true], ["Don't allow", "deny", false]] as const) {
+    it(`${name} from the keyboard: the card goes away and the focus moves on to the input box`, async () => {
+      const a = await approval();
+      const button = a[which];
+      button.focus();
+      button.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      button.click();
+      await until(() => !a.w.$(".ea-confirm"));
+      expect(decided(a.w)).toEqual([{ callId: "c1", approved }]);
+      expect(a.w.root.activeElement).toBe(a.w.$(".ea-input"));
+    });
+  }
+
+  it("Allow after a tap: the focus stays out of the input box (no phone keyboard over the answer)", async () => {
+    const { w, allow } = await approval();
+    allow.focus();
+    allow.dispatchEvent(new PointerEvent("pointerdown", { pointerType: "touch", bubbles: true }));
+    allow.click();
+    await until(() => !w.$(".ea-confirm"));
+    expect(decided(w)).toEqual([{ callId: "c1", approved: true }]);
+    expect(w.root.activeElement).not.toBe(w.$(".ea-input"));
+  });
 });
 
 describe("views", () => {

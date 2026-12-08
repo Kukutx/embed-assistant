@@ -708,6 +708,7 @@ class App {
       openArticle: (id) => void help.article(id, "chat"),
       start: () => welcome(home),
       links: () => linkList(env),
+      focusInput: () => composer.input.focus(),
     });
 
     // events

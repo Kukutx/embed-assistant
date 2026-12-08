@@ -11,6 +11,7 @@ All notable changes are documented here. The project follows [Semantic Versionin
 ### Fixes
 
 - **Widget: Stop no longer drops the keyboard focus.** After **Stop answering** (or when an answer ended while the focus was on that button), the button turned into a disabled Send and the focus fell to the page, so a keyboard or screen-reader user started again from the top. The button now keeps the focus, marked unavailable (`aria-disabled`) and ignoring presses until there is something to send, and is disabled as before once the focus moves on.
+- **Widget: the focus after Allow or Don't allow.** When a step that asks the visitor's approval was answered, its card went away and the focus fell to the page. It now moves on to the input box; after a tap it stays as it was, so a phone does not open its keyboard over the answer.
 
 ## 1.0.43
 
