@@ -1800,5 +1800,5 @@
 "since {0} by {1}.": "自 {0} 起，由 {1} 操作。",
 "since {0}.": "自 {0} 起。",
 "stopped by the pause": "因暂停而中断",
-"Stopped because the widget was paused: the AI model was not asked again.": "因聊天组件暂停而中断：未再次调用 AI 模型。"
+"Stopped because the widget was paused: after the pause no AI model was asked and no tool was run.": "因聊天组件暂停而中断：暂停后未调用 AI 模型，也未运行任何工具。"
 }

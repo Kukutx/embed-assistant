@@ -30,6 +30,26 @@ async function visitor(browser, widgetId) {
 }
 
 const launcher = (page) => page.locator(".ea-launcher");
+
+/** A visitor's question in a new conversation of `widgetId`, as the widget asks it; waits until its run has ended. */
+async function askAndWait(page, widgetId, question, anonymousId) {
+  return page.evaluate(
+    async ([widgetId, question, anonymousId]) => {
+      const post = (path, body, token) =>
+        fetch(path, { method: "POST", headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) }).then((r) => r.json());
+      const { token } = await post("/v1/sessions", { widgetId, anonymousId });
+      const conv = await post("/v1/conversations", {}, token);
+      const { run } = await post(`/v1/conversations/${conv.id}/runs`, { content: question }, token);
+      for (let i = 0; i < 100; i++) {
+        const r = await fetch(`/v1/runs/${run.id}`, { headers: { authorization: `Bearer ${token}` } }).then((x) => x.json());
+        if (r.status !== "queued" && r.status !== "running") break;
+        await new Promise((ok) => setTimeout(ok, 100));
+      }
+      return run.id;
+    },
+    [widgetId, question, anonymousId],
+  );
+}
 const pausedText = "The assistant is paused for now. Please try again later.";
 
 test("pauses and resumes a widget from the console: the chat hidden, then a notice, then back", async ({ page, browser, request, baseURL }) => {
@@ -193,22 +213,7 @@ test("an answer stopped by a pause reads as such in Conversations, not as an err
   const question = "Is the registry office open on Saturdays?";
   await signIn(page);
   // A visitor's question, answered (the test server answers from the sources).
-  const runId = await page.evaluate(
-    async ([widgetId, question]) => {
-      const post = (path, body, token) =>
-        fetch(path, { method: "POST", headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) }).then((r) => r.json());
-      const { token } = await post("/v1/sessions", { widgetId, anonymousId: "e2e-pause-stopped-visitor-0001" });
-      const conv = await post("/v1/conversations", {}, token);
-      const { run } = await post(`/v1/conversations/${conv.id}/runs`, { content: question }, token);
-      for (let i = 0; i < 100; i++) {
-        const r = await fetch(`/v1/runs/${run.id}`, { headers: { authorization: `Bearer ${token}` } }).then((x) => x.json());
-        if (r.status !== "queued" && r.status !== "running") break;
-        await new Promise((ok) => setTimeout(ok, 100));
-      }
-      return run.id;
-    },
-    [widgetId, question],
-  );
+  const runId = await askAndWait(page, widgetId, question, "e2e-pause-stopped-visitor-0001");
   // As a pause leaves a question whose answer had begun (this server has no model to stop half-way).
   await withTestDatabase(async (sql) => {
     await sql`UPDATE runs SET status = 'cancelled', error_code = 'widget_paused', error_message = 'widget paused' WHERE id = ${runId}`;
@@ -220,6 +225,37 @@ test("an answer stopped by a pause reads as such in Conversations, not as an err
   await expect(transcript.locator(".msg .badge.warn")).toHaveText("stopped by the pause");
   await transcript.getByRole("button", { name: "Details" }).click();
   const details = page.getByRole("dialog", { name: "Answer details" });
-  await expect(details).toContainText("Stopped because the widget was paused: the AI model was not asked again.");
+  await expect(details).toContainText("Stopped because the widget was paused: after the pause no AI model was asked and no tool was run.");
   await expect(details.locator(".notice.error")).toHaveCount(0);
+});
+
+test("a question stopped before its answer began says so on the visitor's message in Conversations, with its details", async ({ page, request, baseURL }) => {
+  const widgetId = await pausableWidget(request, baseURL, "Pause queued question widget");
+  await signIn(page);
+  const paused = "When does the registry office open on Mondays?";
+  const stopped = "Can I pay the waste tax online?";
+  const runs = [await askAndWait(page, widgetId, paused, "e2e-pause-queued-visitor-0001"), await askAndWait(page, widgetId, stopped, "e2e-pause-queued-visitor-0002")];
+  // As a pause, and the visitor's Stop, leave a question still waiting for a place: no answer begun.
+  await withTestDatabase(async (sql) => {
+    for (const [id, code] of [[runs[0], "widget_paused"], [runs[1], "cancelled"]]) {
+      const [{ answer }] = await sql`SELECT assistant_message_id AS answer FROM runs WHERE id = ${id}`;
+      await sql`UPDATE runs SET status = 'cancelled', error_code = ${code}, error_message = ${code}, assistant_message_id = NULL WHERE id = ${id}`;
+      await sql`DELETE FROM messages WHERE id = ${answer}`;
+    }
+  });
+  await openPage(page, "conversations");
+  await page.getByRole("button", { name: paused }).first().click();
+  const transcript = page.locator("dialog[open]").last();
+  await expect(transcript.locator(".msg")).toHaveCount(1);
+  await expect(transcript.locator(".msg .who")).toContainText("Visitor");
+  await expect(transcript.locator(".msg .badge.warn")).toHaveText("stopped by the pause");
+  await transcript.getByRole("button", { name: "Details" }).click();
+  await expect(page.getByRole("dialog", { name: "Answer details" })).toContainText("Stopped because the widget was paused: after the pause no AI model was asked and no tool was run.");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  // Stopped by the visitor while it waited: the same, as stopped.
+  await page.getByRole("button", { name: stopped }).first().click();
+  const other = page.locator("dialog[open]").last();
+  await expect(other.locator(".msg .badge.warn")).toHaveText("stopped");
+  await expect(other.getByRole("button", { name: "Details" })).toBeVisible();
 });
