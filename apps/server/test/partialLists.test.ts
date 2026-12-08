@@ -333,7 +333,8 @@ describe.skipIf(!DB)("partial lists and crawls remove nothing", () => {
     // An index read in full again prunes as before.
     site.index = range(10, 58);
     expect(await sync(id)).toMatchObject({ status: "succeeded", lastError: null, documentCount: 49, syncNotes: [] });
-  });
+    // Five syncs of about 50 sitemap files and pages each: 10 s alone, nearly 60 s under the full suite on a busy machine.
+  }, 120_000);
 
   it("removes nothing when a sitemap or llms.txt lists more pages than the limit, and says so", async () => {
     site.sitemap = range(1, 8);
