@@ -32,11 +32,18 @@ export function apiScopeKey(source: Pick<SourceRow, "url" | "config" | "max_page
   return sha256Hex(JSON.stringify([source.url, source.config, source.max_pages]));
 }
 
-/** The list the last sync refused, while the source is read with the settings that read it; null otherwise. */
+const isCount = (v: unknown) => Number.isInteger(v) && (v as number) >= 0;
+
+/**
+ * The list the last sync refused, while the source is read with the settings that read it; null otherwise. Only a
+ * refusal whose acceptance a sync applies (its counts and the digest of what it removes: see acceptanceOf) is shown
+ * and accepted: one stored without them (by an unreleased build) is none, and the next sync refuses the list again.
+ */
 export function refusedState(source: Pick<SourceRow, "type" | "url" | "config" | "max_pages" | "sync_state">): RefusedList | null {
   if (source.type !== "api") return null;
   const refused = (source.sync_state as ApiSyncState | null | undefined)?.refused;
   if (!refused || refused.scope !== apiScopeKey(source)) return null;
+  if (typeof refused.digest !== "string" || ![refused.items, refused.lastComplete, refused.toRemove].every(isCount) || !Array.isArray(refused.titles)) return null;
   return refused;
 }
 

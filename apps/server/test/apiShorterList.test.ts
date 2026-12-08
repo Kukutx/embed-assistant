@@ -1023,6 +1023,27 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     expect((await sync(id)).shorterList).toMatchObject({ toRemove: 7, titles: ["Item 6", "Item 7", "Item 8", "Item 9", "Item 10"] });
   });
 
+  it("neither shows nor accepts a refused list whose acceptance its sync could not apply", async () => {
+    const id = await create("Incomplete refusal", items(...range(6)));
+    list = items(1, 2);
+    expect((await sync(id)).shorterList).toMatchObject({ items: 2, toRemove: 4 });
+    const st = (await state(id)) as { refused: Record<string, unknown> };
+    // Without the digest of what it removes (as an unreleased build stored them), or with a count missing or wrong.
+    const { digest: _d, ...noDigest } = st.refused;
+    const { toRemove: _t, ...noCount } = st.refused;
+    for (const refused of [noDigest, noCount, { ...st.refused, items: "2" }, { ...st.refused, lastComplete: -1 }, { ...st.refused, titles: null }]) {
+      await sql`UPDATE knowledge_sources SET sync_state = ${sql.json({ ...st, refused } as never)} WHERE id = ${id}`;
+      expect((await source(id)).shorterList, JSON.stringify(refused)).toBeNull();
+      const named = shorterListId(id, refused as never);
+      expect(await call(adminKey, "POST", `/sources/${id}/sync`, { acceptShorterList: { id: named } })).toMatchObject({ status: 409, body: { error: { details: { reason: "changed" } } } });
+      expect((await jobsOf(id)).filter((j) => j.status === "queued")).toEqual([]);
+    }
+    // The next sync refuses the list again, whole: then it can be accepted, and its outcome is recorded.
+    expect((await sync(id)).shorterList).toMatchObject({ items: 2, toRemove: 4 });
+    expect(await sync(id, await accepting(id))).toMatchObject({ status: "succeeded", documentCount: 2 });
+    expect(await outcomeRows(id)).toEqual([["sources.shorter-list-applied", { accepted: 2, items: 2, lastComplete: 6, removed: 4 }]]);
+  });
+
   it("gives the same list refused by two sources with the same settings two ids", async () => {
     const a = await create("Twin A", items(...range(6)));
     const b = await create("Twin B", items(...range(6)));
