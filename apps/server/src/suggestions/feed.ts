@@ -155,9 +155,9 @@ export async function feedChanged(sql: Tx, tenantId: string, sourceId: string): 
 
 /**
  * Stores a read's items: each written (or brought up to date), the others dropped unless a person hid them, so Hide
- * survives an item leaving the list and coming back. Returns whether what can show changed, and how many items show.
+ * survives an item leaving the list and coming back. Returns whether what can show changed, and what shows now.
  */
-export async function storeFeedItems(tx: Tx, tenantId: string, sourceId: string, items: ReadItem[]): Promise<{ changed: boolean; shown: number }> {
+export async function storeFeedItems(tx: Tx, tenantId: string, sourceId: string, items: ReadItem[]): Promise<{ changed: boolean; print: string }> {
   const before = await shownPrint(tx, tenantId, sourceId);
   for (const it of items) {
     await tx`
@@ -170,7 +170,7 @@ export async function storeFeedItems(tx: Tx, tenantId: string, sourceId: string,
     DELETE FROM suggestion_items
     WHERE tenant_id = ${tenantId} AND source_id = ${sourceId} AND NOT hidden AND NOT (external_id = ANY(${items.map((i) => i.externalId)}))`;
   const after = await shownPrint(tx, tenantId, sourceId);
-  return { changed: after.print !== before.print, shown: after.count };
+  return { changed: after !== before, print: after };
 }
 
 /**
@@ -193,14 +193,14 @@ export async function dropStaleItems(tx: Tx, tenantId: string, sourceId: string)
 }
 
 /**
- * The feed's items that can show, in one value, and how many there are. In the order the checks take them
- * (loadItemsOf): a reorder that brings an item into the first ones of its language changes it too.
+ * The feed's items that can show, in one value. In the order the checks take them (loadItemsOf): a reorder that
+ * brings an item into the first ones of its language changes it too.
  */
-export async function shownPrint(sql: Tx, tenantId: string, sourceId: string): Promise<{ print: string; count: number }> {
-  const [r] = await sql<{ h: string | null; n: number }[]>`
-    SELECT md5(string_agg(i.language || ':' || i.text || ':' || coalesce(i.target_url, ''), E'\\n' ORDER BY i.language, i.rank, i.id)) AS h, count(*)::int AS n
+export async function shownPrint(sql: Tx, tenantId: string, sourceId: string): Promise<string> {
+  const [r] = await sql<{ h: string | null }[]>`
+    SELECT md5(string_agg(i.language || ':' || i.text || ':' || coalesce(i.target_url, ''), E'\\n' ORDER BY i.language, i.rank, i.id)) AS h
     FROM suggestion_items i WHERE i.tenant_id = ${tenantId} AND i.source_id = ${sourceId} AND ${shownItem(sql)}`;
-  return { print: r?.h ?? "", count: r?.n ?? 0 };
+  return r?.h ?? "";
 }
 
 /** A read's skipped items, for the source's status: "3 item(s) skipped: 2 too_long, 1 personal_data". */

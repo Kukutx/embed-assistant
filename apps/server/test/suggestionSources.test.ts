@@ -487,6 +487,42 @@ describe.skipIf(!DB)("suggestion sources: a feed and the verified answers visito
     await admin("PATCH", `/assistants/${assistantId}/suggestions/${multa.itemId}`, { hidden: false });
   });
 
+  it("reads a feed in full after an item is hidden and another shown again, as many as before: one the feed left out goes", async () => {
+    const version = feedVersion;
+    try {
+      const feed = (await admin("POST", "/sources", { name: "Ricercati a turno", type: "suggestions", url: FEED_URL, feed: { language: "it" } }, 201)).id;
+      await sync(feed);
+      const a = await admin("POST", "/assistants", { name: "Turno", mainLanguage: "it", suggestionSources: { feedSourceId: feed, verifiedAnswers: false } }, 201);
+      const item = async (node: number) => (await sql<{ id: string }[]>`SELECT id FROM suggestion_items WHERE source_id = ${feed} AND external_id = ${`node/${node}`}`)[0]?.id;
+      const hide = async (node: number, hidden: boolean) => admin("PATCH", `/assistants/${a.id}/suggestions/${await item(node)}`, { hidden });
+      const shown = async () =>
+        (await sql<{ external_id: string }[]>`SELECT external_id FROM suggestion_items WHERE source_id = ${feed} AND NOT hidden ORDER BY external_id`).map((r) => r.external_id);
+      // The identity card is hidden, then the feed leaves it out: it stays, hidden.
+      await hide(412, true);
+      leaving = 412;
+      feedVersion = 20;
+      await sync(feed);
+      const before = await shown();
+      expect(before).not.toContain("node/412");
+      // The nursery is hidden and the identity card shown again: as many items show as after that read.
+      await hide(500, true);
+      await hide(412, false);
+      expect((await shown()).length).toBe(before.length);
+      requests = [];
+      await sync(feed);
+      expect(requests.map((r) => r.status)).toEqual([200, 200]);
+      expect(await item(412)).toBeUndefined();
+      expect(await shown()).toEqual(before.filter((x) => x !== "node/500"));
+      // Nothing changed since that read: its validators count again.
+      requests = [];
+      await sync(feed);
+      expect(requests.map((r) => r.status)).toEqual([304, 304]);
+    } finally {
+      leaving = null;
+      feedVersion = version;
+    }
+  });
+
   it("keeps a feed's items for 7 days while it is down or answers an empty list, then drops them", async () => {
     await sharedFeed();
     feedState = "down";

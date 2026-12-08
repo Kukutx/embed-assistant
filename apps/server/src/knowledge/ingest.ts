@@ -684,8 +684,11 @@ interface FeedSyncState {
   /** Hash of the address and settings the validators belong to. */
   key: string;
   pages: ApiPageRecord[];
-  /** Items that could show after that read: validators count only while they are the same. */
-  shown: number;
+  /**
+   * The items that could show after that read (shownPrint): validators count only while they are the same, none
+   * hidden, shown again or gone since. A count would miss an item shown again in place of one hidden.
+   */
+  print: string;
   /** The skipped items of that read (kept as the status note when nothing changed). */
   note: string | null;
 }
@@ -703,8 +706,8 @@ async function syncFeed(deps: IngestDeps, source: SourceRow, lease: LeaseGuard):
     // Saved headers too: validators got with other credentials do not stand for what these read.
     const key = sha256Hex(JSON.stringify([source.url, settings, Math.min(source.max_pages, FEED_MAX_ITEMS), source.secret_headers_enc ?? ""]));
     const state = source.sync_state as FeedSyncState | null;
-    // Validators only while the items they stand for are all still there (none hidden or dropped since).
-    const known = state?.key === key && state.shown === (await shownPrint(deps.sql, tenantId, sourceId)).count ? state.pages : undefined;
+    // Validators only while what shows is what that read left.
+    const known = state?.key === key && state.print === (await shownPrint(deps.sql, tenantId, sourceId)) ? state.pages : undefined;
     const read = await readFeed(source.url, settings, {
       allowPrivate: deps.allowPrivate,
       headers: openHeaders(deps.secretsKey, source.secret_headers_enc, { kind: "source", id: sourceId, tenantId }, deps.log),
@@ -731,7 +734,7 @@ async function syncFeed(deps: IngestDeps, source: SourceRow, lease: LeaseGuard):
         // Asked for with the items: if asking fails, they are not stored either, and the next read tries again.
         if (stored.changed) await feedChanged(tx, tenantId, sourceId);
         const useful = read.pages.some((p) => p.etag || p.lastModified);
-        const saved: FeedSyncState | null = useful ? { key, pages: read.pages, shown: stored.shown, note } : null;
+        const saved: FeedSyncState | null = useful ? { key, pages: read.pages, print: stored.print, note } : null;
         await tx`UPDATE knowledge_sources SET sync_state = ${saved ? tx.json(saved as never) : null} WHERE tenant_id = ${tenantId} AND id = ${sourceId}`;
         await setSourceStatus(tx, tenantId, sourceId, "succeeded", note);
       });
