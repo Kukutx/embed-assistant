@@ -343,6 +343,8 @@ export interface HelperCall {
   maxOutputTokens?: number;
   timeoutMs?: number;
   signal?: AbortSignal;
+  /** As ChatRequest.beforeFailover: what it throws, complete() throws too (instead of returning null). */
+  beforeFailover?: () => Promise<void>;
 }
 
 /**
@@ -932,7 +934,8 @@ export class ModelRegistry {
 
   /**
    * Small non-streaming helper for auxiliary tasks (query rewriting, suggestions,
-   * summaries). Returns null when no language model serves the alias or the call fails.
+   * summaries). Returns null when no language model serves the alias or the call fails;
+   * throws only what the caller's own beforeFailover throws.
    */
   async complete(alias: string, p: HelperCall): Promise<string | null> {
     return (await this.completeWithReason(alias, p)).text;
@@ -943,6 +946,16 @@ export class ModelRegistry {
     if (!this.hasLanguageModel(alias)) return { text: null, reason: "no_model" };
     const timeout = AbortSignal.timeout(p.timeoutMs ?? DEFAULT_HELPER_TIMEOUTS.handoffSummaryMs);
     const signal = AbortSignal.any([timeout, ...(p.signal ? [p.signal] : [])]);
+    // The caller stopped the call before a failover: that, not a reason, is what it gets.
+    const stopped: { err?: unknown } = {};
+    const check = p.beforeFailover;
+    const beforeFailover = check
+      ? () =>
+          check().catch((err: unknown) => {
+            stopped.err = err;
+            throw err;
+          })
+      : undefined;
     let text = "";
     try {
       for await (const { deploymentId, chunk } of this.stream(alias, {
@@ -952,12 +965,14 @@ export class ModelRegistry {
         sources: [],
         maxOutputTokens: p.maxOutputTokens ?? 400,
         signal,
+        ...(beforeFailover ? { beforeFailover } : {}),
       }, { languageOnly: true, helper: true })) {
         if (chunk.type === "text") text += chunk.text;
         else if (chunk.type === "usage") this.opts.onHelperUsage?.(deploymentId, chunk.inputTokens, chunk.outputTokens);
       }
       return text.trim() ? { text: text.trim() } : { text: null, reason: "empty" };
     } catch (err) {
+      if ("err" in stopped) throw stopped.err;
       const status = err instanceof ModelError ? err.status : undefined;
       return { text: null, reason: timeout.aborted ? "timeout" : "failed", ...(status ? { status } : {}) };
     }
@@ -1016,7 +1031,8 @@ export class ModelRegistry {
    * error BEFORE any text was produced, fail over to the next deployment.
    * After text has streamed we never splice another model's answer in.
    * Deployments that failed several times in a row, or are at their
-   * concurrency cap, are skipped.
+   * concurrency cap, are skipped. Before a failover the caller's
+   * req.beforeFailover is awaited; what it throws ends the call.
    */
   async *stream(alias: string, req: ChatRequest, opts: { languageOnly?: boolean; helper?: boolean } = {}): AsyncGenerator<RoutedChunk> {
     if (alias !== PRIVATE_ALIAS && !this.hasAlias(alias) && !this.hasAlias("standard")) throw new ModelError(`unknown model alias ${alias}`, false);
@@ -1028,8 +1044,14 @@ export class ModelRegistry {
     if (candidates.length === 0) throw new ModelError(`no available deployment for alias ${alias}`, false);
     const root = this.root;
     let lastErr: ModelError | null = null;
+    /** A deployment failed and the caller was not asked yet whether to go on (once per failure). */
+    let failedOver = false;
     let tried = 0;
     for (const d of candidates) {
+      if (failedOver) {
+        failedOver = false;
+        await req.beforeFailover?.();
+      }
       const probe = root.admit(d.id);
       if (probe === null) continue;
       tried++;
@@ -1089,6 +1111,7 @@ export class ModelRegistry {
         else delete root.circuits.get(d.id)?.blocked;
         if (emitted || !me.retryable) throw me;
         lastErr = me;
+        failedOver = true;
         this.opts.onFailover?.(d.id, me, opts.helper === true);
       } finally {
         // Also runs when the consumer stops iterating early.

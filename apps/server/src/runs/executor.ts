@@ -511,6 +511,8 @@ export class RunExecutor {
       const answerIn = statedLanguage(visitor.question, job.context?.locale, job.locale);
       const aux = auxAlias(models, a.model_alias);
       const helpers = helperModels(models, a.model_alias, aux);
+      // Paused meanwhile: no model call goes on to another deployment after one failed (the run ends instead).
+      const beforeFailover = () => this.endIfPaused(job);
 
       // Guardrails: the term list is checked locally; the classifier runs in parallel with retrieval.
       const g = guardrailsOf(a);
@@ -518,8 +520,9 @@ export class RunExecutor {
       const termHit = terms.find(job.userMessage.content) !== null;
       const guard = checkQuestion(
         { models: helpers, log: this.log },
-        { alias: aux, question: visitor.question, previous: [...history].reverse().find((t) => t.role === "user")?.content, guardrails: g, terms, signal, language, own: { assistant: a, visitor: spoken } },
+        { alias: aux, question: visitor.question, previous: [...history].reverse().find((t) => t.role === "user")?.content, guardrails: g, terms, signal, language, own: { assistant: a, visitor: spoken }, beforeFailover },
       );
+      guard.catch(() => {}); // awaited below; this only avoids an unhandled rejection if the run ends first (e.g. paused)
 
       // Playbooks the model may open, loaded while retrieval runs.
       const playbooksLoad =
@@ -550,7 +553,7 @@ export class RunExecutor {
           : null;
 
       const query = a.source_ids.length && !termHit
-        ? await timeInto(timings, "rewriteMs", () => contextualQuery(helpers, { alias: aux, question: visitor.question, history, useModel: a.query_rewrite, signal }))
+        ? await timeInto(timings, "rewriteMs", () => contextualQuery(helpers, { alias: aux, question: visitor.question, history, useModel: a.query_rewrite, signal, beforeFailover }))
         : visitor.question;
       // Paused meanwhile (e.g. while the question was rewritten): the search (its embedding model) is not started.
       if (a.source_ids.length && !termHit) await this.endIfPaused(job);
@@ -615,6 +618,10 @@ export class RunExecutor {
         for (const t of mem.tools) if (!tools.has(t.def.name)) tools.set(t.def.name, t);
       }
 
+      // Loaded meanwhile; awaited here, so the check below comes right before the answer begins.
+      const filesBudget = filesCharBudget(models.contextTokens(a.model_alias));
+      const files = blocked ? undefined : filesForModel(a, await filesLoad, filesBudget);
+      const images = imagesLoad && !blocked ? await imagesLoad : undefined;
       // Paused while the question was prepared (its search, the guardrail check): the model is not called, no answer begun.
       await this.endIfPaused(job);
       // Created and linked together, only while the run is not ended: the reaper then sees the message, or none exists.
@@ -634,8 +641,6 @@ export class RunExecutor {
       await send("message.started", { messageId: assistantMsg.id });
 
       const page = pageForModel(a, job.context);
-      const filesBudget = filesCharBudget(models.contextTokens(a.model_alias));
-      const files = blocked ? undefined : filesForModel(a, await filesLoad, filesBudget);
       // Also with masking off now, text masked earlier (stored messages, memory, files) can hold placeholders:
       // the model is told what they are and tool arguments are checked for them.
       const placeholders = placeholdersGiven(visitor.masked, { history, memory, files, page });
@@ -666,7 +671,7 @@ export class RunExecutor {
             now,
             answerIn,
           }),
-          ...(imagesLoad && !blocked ? { images: await imagesLoad } : {}),
+          ...(images ? { images } : {}),
         },
       ];
 
@@ -721,6 +726,7 @@ export class RunExecutor {
           signal,
           language,
           ...(tools.size && !lastStep ? { tools: [...tools.values()].map((t) => t.def) } : {}),
+          beforeFailover,
         })) {
           deploymentId = dep;
           builtin = quotes;
@@ -799,7 +805,11 @@ export class RunExecutor {
 
       // Paused while the answer was written: it stays complete, and no model is asked for follow-up questions.
       if (a.follow_ups && !refused && !handedOff && !guardrail && !(await widgetPausedNow(sql, job.tenantId, job.widgetId))) {
-        const suggestions = await suggestFollowUps(helpers, { alias: aux, question: visitor.question, answer: text, sources, signal });
+        // Paused while they are asked for: none (the answer stays complete, the run completes).
+        const suggestions = await suggestFollowUps(helpers, { alias: aux, question: visitor.question, answer: text, sources, signal, beforeFailover }).catch((err: unknown) => {
+          if (err instanceof WidgetPaused) return [];
+          throw err;
+        });
         if (suggestions.length) {
           await sql`UPDATE messages SET suggestions = ${sql.json(suggestions)} WHERE id = ${assistantMsg.id}`;
           await send("message.suggestions", { messageId: assistantMsg.id, suggestions });
@@ -919,7 +929,8 @@ export class RunExecutor {
 
   /**
    * Ends the run (WidgetPaused) when its widget is paused now, read on the database whatever caches say. Called before
-   * each model call and each tool: once a pause has returned, nothing new starts.
+   * each model call and each tool, and before a model call goes on to another deployment (beforeFailover): once a pause
+   * has returned, nothing new starts.
    */
   private async endIfPaused(job: RunJob): Promise<void> {
     if (await widgetPausedNow(this.sql, job.tenantId, job.widgetId)) throw new WidgetPaused();

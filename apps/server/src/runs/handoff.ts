@@ -2,7 +2,7 @@ import type { HandoffResult, PageContext } from "@embed-assistant/protocol";
 import type { Logger } from "pino";
 import type { Actor } from "../auth/permissions.js";
 import type { Sql } from "../db/pool.js";
-import { getAssistant, type AssistantRow, type ConversationRow } from "../db/store.js";
+import { getAssistant, widgetPausedNow, type AssistantRow, type ConversationRow } from "../db/store.js";
 import type { ModelRegistry } from "../models/registry.js";
 import { emitWebhook } from "../webhooks/webhooks.js";
 import { auxAlias, helperModels, summarizeForHandoff } from "./assist.js";
@@ -96,16 +96,20 @@ export async function requestHandoff(deps: { sql: Sql; models: ModelRegistry; lo
     sources: m.citations.map((c) => ({ title: c.title, url: c.url })),
     createdAt: m.created_at.toISOString(),
   }));
-  // A paused widget sends nothing to a model: the team gets the request and the transcript, without a summary.
-  const [widget] = await sql<{ paused_at: Date | null }[]>`SELECT paused_at FROM widgets WHERE tenant_id = ${p.tenantId} AND id = ${open.widget_id}`;
+  // A paused widget sends nothing to a model: the team gets the request and the transcript, without a summary
+  // (also when it is paused while the summary is written: no other model is tried after a failure).
+  const paused = () => widgetPausedNow(sql, p.tenantId, open.widget_id);
   const models = deps.models.forTenant(p.tenantId);
   const aux = auxAlias(models, p.assistant.model_alias);
-  const summary = widget?.paused_at ? null : await summarizeForHandoff(helperModels(models, p.assistant.model_alias, aux), {
+  const summary = (await paused()) ? null : await summarizeForHandoff(helperModels(models, p.assistant.model_alias, aux), {
     alias: aux,
     // The team's replies are masked like the visitor's messages.
     transcript: visitorTurns(p.assistant, messages.map((m) => ({ role: m.role, content: m.content, author_name: m.author_name }))),
     reason: open.handoff_reason && forModel(p.assistant, open.handoff_reason),
     language: language.language,
+    beforeFailover: async () => {
+      if (await paused()) throw new Error("widget paused");
+    },
   }).catch(() => null);
 
   await emitWebhook(sql, p.tenantId, "handoff.requested", {

@@ -3,6 +3,7 @@
  * tool), conversations with a person go on, resume restores everything (on every server instance at once).
  */
 import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { generateAdminKey } from "../src/auth/adminKey.js";
 import { createLoginCode, createUser, redeemLoginCode } from "../src/auth/console.js";
@@ -14,7 +15,7 @@ import { createApp } from "../src/http/app.js";
 import type { Services } from "../src/http/env.js";
 import { createLogger } from "../src/lib/log.js";
 import { ModelRegistry } from "../src/models/registry.js";
-import type { ChatChunk, ChatModel, ChatRequest } from "../src/models/types.js";
+import { ModelError, type ChatChunk, type ChatModel, type ChatRequest } from "../src/models/types.js";
 import { createServices } from "../src/services.js";
 
 const DB = process.env.TEST_DATABASE_URL;
@@ -514,11 +515,14 @@ describe.skipIf(!DB)("widget pause and the questions already taken (postgres)", 
   });
 });
 
+/** Arguments of the tools a "Later: <tool>" question calls. */
+const LATER_INPUT: Record<string, Record<string, unknown>> = { cancel_order: { orderId: "A-42" }, wx__get_weather: { city: "Rome" } };
+
 /**
  * Answers by keywords and records every call by kind: an action to cancel an order (confirmed by the visitor), one to
- * read an order's status and a knowledge search, each after a first sentence; else "Writing…" and the answer. `hold()`
- * keeps an answer (or a tool call) waiting until `release()`; `helperGate` keeps the guardrail check or the rewrite of a
- * question for the search waiting.
+ * read an order's status and a knowledge search, each after a first sentence; "Later: <tool>" writes "One moment." and
+ * then calls that tool; else "Writing…" and the answer. `hold()` keeps an answer (or a tool call) waiting until
+ * `release()`; `helperGate` keeps the guardrail check or the rewrite of a question for the search waiting.
  */
 class ToolModel implements ChatModel {
   readonly id = "tools";
@@ -559,6 +563,13 @@ class ToolModel implements ChatModel {
     this.calls.push({ kind: "answer", q: req.question, at: Date.now() });
     const has = (n: string) => req.tools?.some((t) => t.name === n);
     if (req.messages.at(-1)!.role !== "tool") {
+      const later = /^Later: (\w+)$/.exec(req.question)?.[1];
+      if (later && has(later)) {
+        yield { type: "text", text: "One moment." };
+        await this.gate;
+        yield { type: "tool_call", call: { id: `tu_l_${this.calls.length}`, name: later, input: LATER_INPUT[later] ?? {} } };
+        return;
+      }
       if (/cancel order/.test(req.question) && has("cancel_order")) {
         yield { type: "text", text: "Let me cancel it." };
         yield { type: "tool_call", call: { id: `tu_c_${this.calls.length}`, name: "cancel_order", input: { orderId: "A-42" } } };
@@ -585,7 +596,6 @@ class ToolModel implements ChatModel {
 }
 
 describe.skipIf(!DB)("after a pause nothing new starts: no model call, no tool (two server instances, postgres)", () => {
-  const ACTION_PORT = 8941;
   let sqlA: Sql;
   let sqlB: Sql;
   let A: Services;
@@ -595,10 +605,13 @@ describe.skipIf(!DB)("after a pause nothing new starts: no model call, no tool (
   let action: Server;
   /** Requests the actions' server received, and when. */
   const hits: { url: string; at: number }[] = [];
+  /** An MCP server (the legacy protocol, plain JSON replies) with one read-only tool; the tools it was asked to run. */
+  let mcp: Server;
+  const mcpCalls: string[] = [];
   const model = new ToolModel();
   let adminKey: string;
-  /** Widgets of an assistant with actions (and the help center), of one with a knowledge search, of one with a guardrail. */
-  const widget = { shop: "", knowledge: "", rewritten: "", guarded: "" };
+  /** Widgets of an assistant with actions (and the help center), of one with a knowledge search, of one with a guardrail, of one with an MCP server. */
+  const widget = { shop: "", knowledge: "", rewritten: "", guarded: "", agent: "" };
   let shopAssistant = "";
 
   type App = ReturnType<typeof createApp>;
@@ -692,7 +705,28 @@ describe.skipIf(!DB)("after a pause nothing new starts: no model call, no tool (
         rs.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(rq.url!.endsWith("/cancel") ? { cancelled: true } : { status: "shipped" }));
       });
     });
-    await new Promise<void>((r) => action.listen(ACTION_PORT, "127.0.0.1", r));
+    await new Promise<void>((r) => action.listen(0, "127.0.0.1", r));
+    const actions = `http://127.0.0.1:${(action.address() as AddressInfo).port}`;
+    mcp = createServer((rq, rs) => {
+      let raw = "";
+      rq.on("data", (c) => (raw += c));
+      rq.on("end", () => {
+        const m = JSON.parse(raw) as { id?: string; method: string; params?: { name?: string } };
+        const reply = (body: unknown) => rs.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id: m.id, ...(body as object) }));
+        if (m.method === "notifications/initialized") return rs.writeHead(202).end();
+        if (m.method === "initialize") return reply({ result: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "weather", version: "1" } } });
+        if (m.method === "tools/list") {
+          const tool = { name: "get_weather", description: "Weather in a city.", inputSchema: { type: "object", properties: { city: { type: "string" } }, required: ["city"] }, annotations: { readOnlyHint: true } };
+          return reply({ result: { tools: [tool] } });
+        }
+        if (m.method === "tools/call") {
+          mcpCalls.push(m.params?.name ?? "");
+          return reply({ result: { content: [{ type: "text", text: "Sunny" }], isError: false } });
+        }
+        reply({ error: { code: -32601, message: "Method not found" } });
+      });
+    });
+    await new Promise<void>((r) => mcp.listen(0, "127.0.0.1", r));
     sqlA = createSql(DB!, 6);
     await sqlA.unsafe("DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;");
     await migrate(sqlA);
@@ -715,12 +749,12 @@ describe.skipIf(!DB)("after a pause nothing new starts: no model call, no tool (
     adminKey = k.key;
     const cancel = await admin(appA, "POST", "/actions", {
       name: "cancel_order", title: "Cancelling your order", description: "Cancel an order.", method: "POST",
-      url: `http://127.0.0.1:${ACTION_PORT}/orders/{orderId}/cancel`,
+      url: `${actions}/orders/{orderId}/cancel`,
       parameters: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] }, confirm: true,
     }, 201);
     const status = await admin(appA, "POST", "/actions", {
       name: "get_order_status", title: "Checking your order", description: "Look up an order.", method: "GET",
-      url: `http://127.0.0.1:${ACTION_PORT}/orders/{orderId}`,
+      url: `${actions}/orders/{orderId}`,
       parameters: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] },
     }, 201);
     const shop = await admin(appA, "POST", "/assistants", { name: "Shop", followUps: false, queryRewrite: false, actionIds: [cancel.id, status.id] }, 201);
@@ -734,6 +768,9 @@ describe.skipIf(!DB)("after a pause nothing new starts: no model call, no tool (
     widget.knowledge = await newWidget(knowledge.id, "Office");
     widget.rewritten = await newWidget(rewritten.id, "Office, rewritten");
     widget.guarded = await newWidget(guarded.id, "Guarded");
+    const wx = await admin(appA, "POST", "/mcp-servers", { name: "wx", title: "Weather", url: `http://127.0.0.1:${(mcp.address() as AddressInfo).port}/mcp`, confirm: false }, 201);
+    const agent = await admin(appA, "POST", "/assistants", { name: "Agent", followUps: false, queryRewrite: false, mcpServerIds: [wx.id] }, 201);
+    widget.agent = await newWidget(agent.id, "Agent");
   });
 
   afterAll(async () => {
@@ -743,6 +780,7 @@ describe.skipIf(!DB)("after a pause nothing new starts: no model call, no tool (
     await sqlA?.end({ timeout: 5 });
     await sqlB?.end({ timeout: 5 });
     action?.close();
+    mcp?.close();
   });
 
   it("an action the visitor approves after the pause is not performed; the answer begun stays, stopped", async () => {
@@ -785,6 +823,37 @@ describe.skipIf(!DB)("after a pause nothing new starts: no model call, no tool (
     expect(await answerOf(id)).toEqual({ status: "cancelled", content: "Let me check." });
     await resume(appA, widget.shop);
   });
+
+  for (const [what, tool] of [
+    ["a page tool", "fill_form"],
+    ["an MCP server's tool", "wx__get_weather"],
+    ["an action that asks the visitor first", "cancel_order"],
+  ] as const) {
+    it(`${what} the model asks for after the pause does not start, and nobody is asked to confirm it`, async () => {
+      hits.length = 0;
+      mcpCalls.length = 0;
+      model.hold();
+      const w = tool === "wx__get_weather" ? widget.agent : widget.shop;
+      const token = await session(appA, w);
+      const conv = await conversation(appA, token);
+      const page = tool === "fill_form" ? { clientTools: [{ name: "fill_form", description: "Fill in the form on the page", parameters: { type: "object", properties: {} } }] } : {};
+      const r = await json(call(appA, "POST", `/v1/conversations/${conv}/runs`, token, { content: `Later: ${tool}`, ...page }));
+      expect(r.status, JSON.stringify(r.body)).toBe(202);
+      const id = r.body.run.id as string;
+      await until(async () => (await events(id)).some((e) => e.type === "message.delta"), "the answer is being written");
+      await pause(appB, w);
+      model.release();
+      await ended(id);
+      await cutByPause(id);
+      const types = (await events(id)).map((e) => e.type);
+      expect(types).not.toContain("tool.input_required");
+      expect(types).not.toContain("tool.started");
+      expect(hits).toEqual([]);
+      expect(mcpCalls).toEqual([]);
+      expect(await answerOf(id)).toEqual({ status: "cancelled", content: "One moment." });
+      await resume(appA, w);
+    });
+  }
 
   it("a knowledge search the model asks for after the pause is not run", async () => {
     model.hold();
@@ -880,5 +949,250 @@ describe.skipIf(!DB)("after a pause nothing new starts: no model call, no tool (
     expect((await json(call(appA, "POST", "/v1/search", token, { query: "hours" }))).status).toBe(200);
     expect((await json(call(appA, "GET", "/v1/help/collections", token))).status).toBe(200);
     await ended(r.body.run.id);
+  });
+});
+
+type CallKind = "answer" | "classifier" | "rewrite" | "suggestions" | "summary";
+/** What each kind of call answers when it does not fail. */
+const FLAKY_TEXT: Record<Exclude<CallKind, "answer">, string> = { classifier: "ALLOW", rewrite: "registry office opening hours", suggestions: "And on Saturday?", summary: "- The visitor wants help." };
+
+/**
+ * One deployment of two: it fails the kinds of call in `fails` (a 503 before any text, which fails over to the next
+ * deployment) once `release()` lets it; other calls it answers. Records every call by kind.
+ */
+class FlakyModel implements ChatModel {
+  readonly provider = "test";
+  readonly model = "flaky";
+  calls: CallKind[] = [];
+  fails = new Set<CallKind>();
+  private gate: Promise<void> = Promise.resolve();
+  release: () => void = () => {};
+  constructor(readonly id: string) {}
+  hold() {
+    this.gate = new Promise((r) => (this.release = r));
+  }
+  available() {
+    return true;
+  }
+  async *stream(req: ChatRequest): AsyncIterable<ChatChunk> {
+    const kind: CallKind = req.system.startsWith("You suggest follow-up")
+      ? "suggestions"
+      : req.system.startsWith("You rewrite")
+        ? "rewrite"
+        : req.system.startsWith("Summarize a support conversation")
+          ? "summary"
+          : req.maxOutputTokens <= 50
+            ? "classifier"
+            : "answer";
+    this.calls.push(kind);
+    if (this.fails.has(kind)) {
+      await this.gate;
+      throw new ModelError("overloaded (503)", true, 503);
+    }
+    yield { type: "text", text: kind === "answer" ? `${this.id}: ${req.question}` : FLAKY_TEXT[kind] };
+    yield { type: "usage", inputTokens: 1, outputTokens: 1 };
+  }
+}
+
+describe.skipIf(!DB)("after a pause no model call goes on to another deployment (two server instances, postgres)", () => {
+  let sqlA: Sql;
+  let sqlB: Sql;
+  let A: Services;
+  let B: Services;
+  let appA: ReturnType<typeof createApp>;
+  let appB: ReturnType<typeof createApp>;
+  let adminKey = "";
+  /** Tried first; the second deployment answers when it fails. */
+  const first = new FlakyModel("first");
+  const second = new FlakyModel("second");
+  /**
+   * Widgets of an assistant that answers only, one with a guardrail, one that rewrites follow-up questions, one with
+   * both, one with follow-up suggestions, one with a request for a person.
+   */
+  const widget = { plain: "", guarded: "", rewritten: "", both: "", followUps: "", handoff: "" };
+
+  type App = ReturnType<typeof createApp>;
+  const call = (app: App, method: string, path: string, key: string | null, body?: unknown) =>
+    app.request(path, {
+      method,
+      headers: { origin: ORIGIN, ...(key ? { authorization: `Bearer ${key}` } : {}), ...(body !== undefined ? { "content-type": "application/json" } : {}) },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+  const json = async (res: Promise<Response>) => {
+    const r = await res;
+    const text = await r.text();
+    return { status: r.status, body: text ? JSON.parse(text) : null };
+  };
+  const admin = async (app: App, method: string, path: string, body?: unknown, status = 200) => {
+    const r = await json(call(app, method, `/v1/admin${path}`, adminKey, body));
+    expect(r.status, JSON.stringify(r.body)).toBe(status);
+    return r.body;
+  };
+  let visitors = 0;
+  /** A visitor of `w` (on instance A) with a conversation. */
+  const visitor = async (w: string) => {
+    const token = (await json(call(appA, "POST", "/v1/sessions", null, { widgetId: w, anonymousId: `failover-${++visitors}-abcdefghijklmnop` }))).body.token as string;
+    const conv = (await json(call(appA, "POST", "/v1/conversations", token, {}))).body.id as string;
+    const ask = async (content: string) => {
+      const r = await json(call(appA, "POST", `/v1/conversations/${conv}/runs`, token, { content }));
+      expect(r.status, JSON.stringify(r.body)).toBe(202);
+      return r.body.run.id as string;
+    };
+    return { token, conv, ask };
+  };
+  const runRow = async (id: string) =>
+    (await sqlA<{ status: string; error_code: string | null; assistant_message_id: string | null }[]>`SELECT status, error_code, assistant_message_id FROM runs WHERE id = ${id}`)[0]!;
+  const events = (id: string) => sqlA<{ type: string; data: Record<string, any> }[]>`SELECT type, data FROM run_events WHERE run_id = ${id} ORDER BY seq`;
+  const until = async (test: () => Promise<boolean> | boolean, what: string) => {
+    for (let i = 0; i < 400; i++) {
+      if (await test()) return;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    throw new Error(`timed out: ${what}`);
+  };
+  const ended = (id: string) =>
+    until(async () => !["queued", "running"].includes((await runRow(id)).status) && (await events(id)).some((e) => /^run\.(completed|failed|cancelled)$/.test(e.type)), `run ${id} ended`);
+  const cutByPause = async (id: string) => {
+    expect(await runRow(id)).toMatchObject({ status: "cancelled", error_code: "widget_paused" });
+    expect((await events(id)).at(-1)).toMatchObject({ type: "run.cancelled", data: { reason: "widget_paused" } });
+  };
+  /**
+   * `start` asks; the first deployment fails its `kinds` of call, which wait until the pause (on instance B) has
+   * returned. Returns when `done` resolves (the run ended, by default), the widget resumed, with the calls the second
+   * deployment got once the pause had returned.
+   */
+  const failingAfterPause = async (w: string, kinds: CallKind[], start: () => Promise<string | void>, done?: () => Promise<unknown>) => {
+    first.fails = new Set(kinds);
+    first.hold();
+    const before = first.calls.length;
+    const id = await start();
+    await until(() => kinds.every((k) => first.calls.slice(before).includes(k)), `the first deployment was asked (${kinds.join(", ")})`);
+    await admin(appB, "POST", `/widgets/${w}/pause`, { mode: "notice" });
+    const paused = second.calls.length;
+    first.release();
+    if (done) await done();
+    else await ended(id!);
+    first.fails.clear();
+    await admin(appA, "POST", `/widgets/${w}/resume`);
+    return { id: id as string, afterPause: second.calls.slice(paused) };
+  };
+
+  beforeAll(async () => {
+    sqlA = createSql(DB!, 6);
+    await sqlA.unsafe("DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;");
+    await migrate(sqlA);
+    sqlB = createSql(DB!, 6);
+    const env = { SECRET_KEY: "test-secret-key-0123456789abcdefghijkl", DATABASE_URL: DB, LOG_LEVEL: "silent", SERVE_WIDGET: "false", SERVE_CONSOLE: "false" };
+    const registry = () => {
+      const m = new ModelRegistry({ deployments: [], aliases: { standard: [] } });
+      // The one registered last is tried first.
+      m.register(second, ["standard"]);
+      m.register(first, ["standard"]);
+      return m;
+    };
+    A = createServices(loadConfig(env), { sql: sqlA, log: createLogger("silent"), models: registry() });
+    B = createServices(loadConfig(env), { sql: sqlB, log: createLogger("silent"), models: registry() });
+    await A.bus.listen();
+    await B.bus.listen();
+    appA = createApp(A);
+    appB = createApp(B);
+    const tenantId = await createTenant(sqlA, "Failover");
+    const k = generateAdminKey();
+    await insertAdminKey(sqlA, tenantId, "ops-key", k.hash, k.prefix);
+    adminKey = k.key;
+    const source = await admin(appA, "POST", "/sources", { name: "Office", type: "manual" }, 201);
+    await admin(appA, "PUT", `/sources/${source.id}/documents`, { title: "Opening hours", content: "The registry office is open Monday to Friday, 9 to 13." });
+    await admin(appA, "POST", "/webhooks", { url: "https://helpdesk.example/hook", events: ["handoff.requested"] }, 201);
+    const assistants = {
+      plain: { followUps: false, queryRewrite: false },
+      guarded: { followUps: false, queryRewrite: false, guardrails: { moderation: true } },
+      rewritten: { followUps: false, queryRewrite: true, sourceIds: [source.id] },
+      both: { followUps: false, queryRewrite: true, sourceIds: [source.id], guardrails: { moderation: true } },
+      followUps: { followUps: true, queryRewrite: false },
+      handoff: { followUps: false, queryRewrite: false, handoff: { enabled: true, message: "A person will join.", url: null, label: null } },
+    };
+    for (const [name, settings] of Object.entries(assistants) as [keyof typeof widget, object][]) {
+      const a = await admin(appA, "POST", "/assistants", { name, ...settings }, 201);
+      widget[name] = (await admin(appA, "POST", "/widgets", { assistantId: a.id, name, allowedOrigins: [ORIGIN] }, 201)).widget.id;
+    }
+  });
+
+  afterAll(async () => {
+    first.release();
+    await A?.executor.shutdown(1000);
+    await B?.executor.shutdown(1000);
+    await sqlA?.end({ timeout: 5 });
+    await sqlB?.end({ timeout: 5 });
+  });
+
+  it("the answer: the run ends stopped by the pause, the other deployment is not asked", async () => {
+    const { ask } = await visitor(widget.plain);
+    const { id, afterPause } = await failingAfterPause(widget.plain, ["answer"], () => ask("Opening hours?"));
+    await cutByPause(id);
+    expect(afterPause).toEqual([]);
+    // Not paused, the same failure goes on to the other deployment, which answers.
+    first.fails = new Set(["answer"]);
+    const again = await ask("Opening hours?");
+    await ended(again);
+    first.fails.clear();
+    expect((await runRow(again)).status).toBe("completed");
+    expect((await events(again)).find((e) => e.type === "message.completed")!.data.message.content).toBe("second: Opening hours?");
+  });
+
+  it("the guardrail check: the run ends stopped by the pause before an answer begins, the other deployment is not asked", async () => {
+    const { ask } = await visitor(widget.guarded);
+    const { id, afterPause } = await failingAfterPause(widget.guarded, ["classifier"], () => ask("Opening hours?"));
+    await cutByPause(id);
+    expect((await runRow(id)).assistant_message_id).toBeNull();
+    expect(afterPause).toEqual([]);
+  });
+
+  it("the rewrite of a follow-up question for the search: the run ends stopped by the pause, no search, the other deployment is not asked", async () => {
+    const { ask } = await visitor(widget.rewritten);
+    await ended(await ask("When is the registry office open?"));
+    const { id, afterPause } = await failingAfterPause(widget.rewritten, ["rewrite"], () => ask("And on Saturday?"));
+    await cutByPause(id);
+    expect((await events(id)).map((e) => e.type)).not.toContain("retrieval.completed");
+    expect(afterPause).toEqual([]);
+  });
+
+  it("the guardrail check and the rewrite stopped together: the run ends stopped by the pause, the server goes on", async () => {
+    const { ask } = await visitor(widget.both);
+    await ended(await ask("When is the registry office open?"));
+    const { id, afterPause } = await failingAfterPause(widget.both, ["classifier", "rewrite"], () => ask("And on Saturday?"));
+    await cutByPause(id);
+    expect(afterPause).toEqual([]);
+    // The check stopped both calls; the one the run no longer waited for is let go without an unhandled rejection.
+    await new Promise((r) => setTimeout(r, 50));
+    await ended(await ask("And on Sunday?"));
+  });
+
+  it("the follow-up suggestions: none, the answer and its run complete, the other deployment is not asked", async () => {
+    const { ask } = await visitor(widget.followUps);
+    const { id, afterPause } = await failingAfterPause(widget.followUps, ["suggestions"], () => ask("Opening hours?"));
+    expect(await runRow(id)).toMatchObject({ status: "completed", error_code: null });
+    expect((await events(id)).map((e) => e.type)).not.toContain("message.suggestions");
+    expect(afterPause).toEqual([]);
+  });
+
+  it("the summary for the team of a request for a person: none, the request is taken, the other deployment is not asked", async () => {
+    const { token, conv, ask } = await visitor(widget.handoff);
+    await ended(await ask("I need help with a refund"));
+    const jobs = () =>
+      sqlA<{ body: string }[]>`SELECT payload->>'body' AS body FROM jobs WHERE type = 'deliver_webhook' AND payload->>'event' = 'handoff.requested'`.then((rows) =>
+        rows.map((j) => JSON.parse(j.body).data as { conversation: { id: string }; summary: string | null }).filter((d) => d.conversation.id === conv),
+      );
+    let request!: Promise<{ status: number }>;
+    const { afterPause } = await failingAfterPause(
+      widget.handoff,
+      ["summary"],
+      async () => {
+        request = json(call(appA, "POST", `/v1/conversations/${conv}/handoff`, token, { reason: "refund" }));
+      },
+      () => request,
+    );
+    expect((await request).status).toBe(200);
+    expect(await jobs()).toEqual([expect.objectContaining({ summary: null })]);
+    expect(afterPause).toEqual([]);
   });
 });
