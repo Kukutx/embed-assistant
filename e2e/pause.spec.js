@@ -30,6 +30,8 @@ async function visitor(browser, widgetId) {
 }
 
 const launcher = (page) => page.locator(".ea-launcher");
+/** The paused text's focus ring: none when the panel was opened with the mouse, the widget's own from the keyboard. */
+const ring = (page) => page.locator("#ea-paused-text").evaluate((el) => getComputedStyle(el).outlineStyle);
 
 /** A visitor's question in a new conversation of `widgetId`, as the widget asks it; waits until its run has ended. */
 async function askAndWait(page, widgetId, question, anonymousId) {
@@ -125,6 +127,14 @@ test("pauses and resumes a widget from the console: the chat hidden, then a noti
   await expect(notice.page.getByRole("link", { name: /Contact the office/ })).toBeVisible();
   await expect(notice.page.locator(".ea-footer")).toBeHidden();
   await expectAccessible(notice.page);
+  // The text takes the focus at a desktop open: no ring after a click, the widget's ring from the keyboard.
+  await expect(notice.page.locator("#ea-paused-text")).toBeFocused();
+  expect(await ring(notice.page)).toBe("none");
+  await notice.page.evaluate(() => window.EmbedAssistant.close());
+  await launcher(notice.page).focus();
+  await notice.page.keyboard.press("Enter");
+  await expect(notice.page.locator("#ea-paused-text")).toBeFocused();
+  expect(await ring(notice.page)).toBe("solid");
   await notice.close();
 
   // Resume from the widget's own form: the chat answers again.
