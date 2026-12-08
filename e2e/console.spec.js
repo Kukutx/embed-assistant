@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { allowConsoleError, expect, expectAccessible, menuViews, openPage, seed, signIn, storeUnreadableSecret, test, title } from "./helpers.js";
 
 test("refuses a wrong admin key and stays on the sign-in page", async ({ page }) => {
@@ -769,6 +770,53 @@ test("connects an AI model and explains why a private address is refused", async
   await page.getByRole("button", { name: "Disconnect" }).click();
   await page.locator("dialog[open]").getByRole("button", { name: "Disconnect" }).click();
   await expect(main).toContainText("No models connected here yet");
+});
+
+test("saves the vendor details, sets a model's region by hand and exports usage as a spreadsheet", async ({ page }) => {
+  await signIn(page);
+  await openPage(page, "settings");
+  const card = page.getByRole("region", { name: "Vendor details" });
+  await card.getByLabel("Legal name").fill("Example S.r.l.");
+  await card.getByLabel("Hosting country").selectOption("IT");
+  await expect(card).toContainText("In the European Union: models on your own network count as processing data in the EU.");
+  await card.getByRole("button", { name: "Save" }).click();
+  await expect(card.getByText("Saved.", { exact: true })).toBeVisible();
+  await expect(card).toContainText("Last saved by");
+
+  // The automatic region follows the address as it is typed; a choice by hand is saved and shown in the list.
+  await openPage(page, "models");
+  await page.getByRole("button", { name: "Connect a model" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Kind of server").selectOption("other");
+  await dialog.getByLabel("Server address (base URL)").fill("https://eu.api.openai.com/v1");
+  await dialog.getByRole("combobox", { name: /^Model/ }).fill("gpt-eu");
+  const region = dialog.getByLabel("Where it processes the data");
+  await expect(region.getByRole("option").first()).toHaveText("Automatic: In the EU");
+  await region.selectOption("unknown");
+  await dialog.getByRole("button", { name: "Connect", exact: true }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  const row = page.getByRole("row", { name: /gpt-eu/ });
+  await expect(row).toContainText("region not known");
+  await row.getByRole("button", { name: "Disconnect" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Disconnect" }).click();
+
+  // The overview's period as a CSV: a byte order mark, the header and one row per day.
+  await openPage(page, "overview");
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Export" }).first().click()]);
+  expect(download.suggestedFilename()).toMatch(/^usage-\d{4}-\d{2}-\d{2}-\d{4}-\d{2}-\d{2}-day-organisation\.csv$/);
+  const bytes = readFileSync(await download.path());
+  expect([...bytes.subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
+  expect(bytes.subarray(3).toString("utf8").split("\r\n")[0]).toBe(
+    "bucket,bucket_start,bucket_end,organisation_id,organisation_name,conversations,handoffs,resolved_by_assistant,runs,failed_runs,input_tokens,output_tokens,estimated_cost,cost_partial",
+  );
+  // Hours over 90 days are refused, in words.
+  await page.getByRole("button", { name: "90 days" }).click();
+  await expect(page).toHaveURL(/days=90/);
+  await page.getByText("Usage and performance").click();
+  await page.getByLabel("One row per").selectOption("hour");
+  // The second Export, next to its choices.
+  await page.getByRole("button", { name: "Export" }).last().click();
+  await expect(page.getByRole("dialog")).toContainText("at most 31 days");
 });
 
 test("sets up an assistant and its widget in one step", async ({ page, context }) => {
