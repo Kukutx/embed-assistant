@@ -11,7 +11,7 @@
 import type { EvalCase, EvalCaseInput, EvalOutcome, EvalResult, EvalRun, EvalSuite, GuardrailKind } from "@embed-assistant/protocol";
 import type { Logger } from "pino";
 import type { Sql } from "../db/pool.js";
-import { getAssistant } from "../db/store.js";
+import { getAssistant, inTransaction } from "../db/store.js";
 import { held, type JobRow } from "../knowledge/jobs.js";
 import { queryTokens } from "../knowledge/tokenize.js";
 import { badRequest } from "../lib/errors.js";
@@ -24,6 +24,8 @@ import { auxAlias, helperModels } from "../runs/assist.js";
 import { answerOnce, type AnswerInput, type AnswerResult } from "../runs/answer.js";
 import { forModel } from "../runs/visitorText.js";
 import { evalLimits } from "../config.js";
+
+type Tx = Sql | import("postgres").TransactionSql<{}>;
 
 export const MAX_CASES_PER_SUITE = 500;
 /** A judged answer passes at 4 of 5. */
@@ -232,8 +234,9 @@ export async function listCases(sql: Sql, suiteId: string): Promise<CaseRow[]> {
   return sql<CaseRow[]>`SELECT * FROM eval_cases WHERE suite_id = ${suiteId} ORDER BY created_at, id`;
 }
 
-export async function addCases(sql: Sql, suite: SuiteRow, cases: EvalCaseInput[]): Promise<CaseRow[]> {
-  return sql.begin(async (tx) => {
+/** In the caller's transaction, or a new one: the suite's lock, its count against the limit and the new cases all in it. */
+export async function addCases(sql: Tx, suite: SuiteRow, cases: EvalCaseInput[]): Promise<CaseRow[]> {
+  return inTransaction(sql, async (tx) => {
     // Serialize concurrent imports into the same suite so the cap holds.
     await tx`SELECT id FROM eval_suites WHERE id = ${suite.id} FOR UPDATE`;
     const n = Number((await tx<{ n: string }[]>`SELECT count(*) AS n FROM eval_cases WHERE suite_id = ${suite.id}`)[0]?.n ?? 0);
@@ -251,7 +254,7 @@ export async function addCases(sql: Sql, suite: SuiteRow, cases: EvalCaseInput[]
     }
     await tx`UPDATE eval_suites SET updated_at = now() WHERE id = ${suite.id}`;
     return out;
-  }) as Promise<CaseRow[]>;
+  });
 }
 
 export async function updateCase(sql: Sql, suiteId: string, caseId: string, patch: Partial<EvalCaseInput>): Promise<CaseRow | null> {

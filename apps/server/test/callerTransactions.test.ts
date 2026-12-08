@@ -4,11 +4,12 @@
  * inside it. Needs TEST_DATABASE_URL (the schema is dropped and recreated); skipped otherwise.
  */
 import { randomBytes } from "node:crypto";
-import { ApiSourceConfig, KnowledgeSourceInput, KnowledgeSourcePatch } from "@embed-assistant/protocol";
+import { ApiSourceConfig, AssistantInput, EvalCaseInput, KnowledgeSourceInput, KnowledgeSourcePatch } from "@embed-assistant/protocol";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createSql, type Sql } from "../src/db/pool.js";
 import { migrate } from "../src/db/migrate.js";
-import { createSource, createTenant, getSource, updateSource, type SourceRow } from "../src/db/store.js";
+import { createAssistant, createSource, createTenant, getSource, updateSource, type SourceRow } from "../src/db/store.js";
+import { addCases, createSuite, MAX_CASES_PER_SUITE } from "../src/evals/evals.js";
 import { importAnswers, prepareAnswers, saveAnswer, writeAnswers } from "../src/knowledge/answers.js";
 import { questionLines } from "../src/knowledge/answerText.js";
 import { storedSettings } from "../src/knowledge/connectors/jsonApi.js";
@@ -221,6 +222,26 @@ describe.skipIf(!DB)("functions that run in the caller's transaction (postgres)"
       const after = await indexed(sql, src.id);
       expect(after.map((a) => [a.question, a.answer])).toEqual([["Opening hours?", "From 8 to 13."], ["Where to park?", "Behind the town hall."]]);
       for (const a of after) expect(a.content).toContain(a.answer);
+    });
+  });
+
+  describe("addCases", () => {
+    const cases = (n: number, from = 0) => Array.from({ length: n }, (_, i) => EvalCaseInput.parse({ question: `Question ${from + i}?` }));
+
+    it("adds in the caller's transaction, counting the cases it added there against the limit, and rolls back with it", async () => {
+      const a = await createAssistant(sql, tenantId, AssistantInput.parse({ name: "Valutato" }));
+      const suite = await createSuite(sql, tenantId, { name: "Domande", description: "", assistantId: a.id });
+      await addCases(sql, suite, cases(250));
+      const inside = await rolledBack(async (tx) => {
+        const added = await addCases(tx, suite, cases(200, 250));
+        // 450 in the suite now, 200 of them only in this transaction: 60 more are too many.
+        const refused = await addCases(tx, suite, cases(60, 450)).catch((e: unknown) => e);
+        const [n] = await tx<{ n: number }[]>`SELECT count(*)::int AS n FROM eval_cases WHERE suite_id = ${suite.id}`;
+        return { added: added.length, refused, n: n!.n, top: await writtenByTop(tx, "eval_cases", added[0]!.id) };
+      });
+      expect(inside).toMatchObject({ added: 200, n: 450, top: true });
+      expect(inside.refused).toMatchObject({ code: "bad_request", message: `a suite holds at most ${MAX_CASES_PER_SUITE} cases (it has 450)` });
+      expect((await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM eval_cases WHERE suite_id = ${suite.id}`)[0]!.n).toBe(250);
     });
   });
 });
