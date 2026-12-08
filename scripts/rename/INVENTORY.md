@@ -33,7 +33,7 @@ Everything is data in [`rules.json`](rules.json); `rename.mjs` only applies it.
 | Rule | Changes | Files | What |
 |---|---:|---:|---|
 | changelog-entry | 1 | 1 | Entry under *Before you upgrade* of the unreleased version: the image and the chart stay, nothing to do |
-| github-urls | 18 | 12 | `github.com/Kukutx/…`, `raw.githubusercontent.com/Kukutx/…` and the folder a clone creates, `cd m-ai-a` (deploy kits 8, READMEs 4, chart 3, rollout docs 2, the image's source label in the Dockerfile 1). The crawler's user agent keeps the old address inside it (keep entry user-agents) |
+| github-urls | 19 | 13 | `github.com/Kukutx/…`, `raw.githubusercontent.com/Kukutx/…` and the folder a clone creates, `cd m-ai-a` (deploy kits 8, READMEs 4, chart 3, rollout docs 2, the image's source label in the Dockerfile 1, the address in operations.md that fetches `upgrade.sh` 1). The crawler's user agent keeps the old address inside it (keep entry user-agents) |
 | helm-template-names | 53 | 13 | The chart's named templates `ea.fullname`, `ea.labels`… → `ga.*`: internal to the chart, nothing installed refers to them |
 | helm-release-examples | 3 | 2 | `helm install/template ea` → `ga` (docs, CI): the example release name of new installs |
 | console-element-ids | 4 | 2 | Console datalist ids `ea-timezones`, `ea-model-names` → `ga-*` |
@@ -43,28 +43,28 @@ Everything is data in [`rules.json`](rules.json); `rename.mjs` only applies it.
 | project-name | 24 | 18 | README titles, docs prose (mcp, operations, privacy), package descriptions, root package name, comments, the `seed` and start-up log lines, `scripts/smoke.mjs` messages |
 | release-old-image-too, container-image | off | | The image switch, kept for *Follow-ups* 2 |
 
-Total: 109 edits in 44 files, no move. Main f998990 had gained #71, #72 and #73 since the tool was written on 8984f53: their new old names are kept (keep entries installed-paths and crawler-name). A dry run of these rules on main's files (f998990's files checked out in the rename worktree, then put back) planned exactly the branch's changes from main at 96c1ffb, line for line in all 44 files (2026-12-07). Two later changes are by hand, and the script does not make them: the `bearerTokenSecret` example comment in the chart's `values.yaml` (95187bf) and the CI check that a release installed as `ea` keeps its names (`.github/workflows/ci.yml`, job `helm`; keep entry helm-release-check holds the rules off it). On a newer main, apply both again after the run.
+Total: 110 edits in 44 files, no move. Main f998990 had gained #71, #72 and #73 since the tool was written on 8984f53: their new old names are kept (keep entries installed-paths and crawler-name). A dry run of these rules on main's files (f998990's files checked out in the rename worktree, then put back) planned exactly the branch's changes from main at 96c1ffb, line for line in all 44 files (2026-12-07). Two later changes are by hand, and the script does not make them: the `bearerTokenSecret` example comment in the chart's `values.yaml` (95187bf) and the CI check that a release installed as `ea` keeps its names (`.github/workflows/ci.yml`, job `helm`; keep entry helm-release-check holds the rules off it). On a newer main, apply both again after the run. Run again on main after #74 (visitor languages) and #75 (suggested questions), 2026-12-08: the same 109 edits in 44 files; the old names those two added (part names, storage keys, workspace imports, the widget's types) are kept by the existing entries, with the counts below. And after the database and Caddy image pins (#76), 2026-12-08: 110 edits in 44 files, one more than before (the address in operations.md that fetches `upgrade.sh` for installs before 1.0.32); the old names the pins added (the default database in the image docs and CI, an installed path) are kept by the existing entries.
 
 ## What stays: the names the decision lists
 
 | Name on the wire | Keep entry | Matches | Why it stays |
 |---|---|---:|---|
 | Session tokens: issuer `embed-assistant`, audience `embed-assistant:chat` | session-token | 2 | Issued tokens, and the other servers of a rolling update, verify them |
-| `ea-signature` HMAC and canonical string, `ea-user-*` headers | action-headers | 39 | Sites' backends verify them (also `ea-conversation-id`) |
+| `ea-signature` HMAC and canonical string, `ea-user-*` headers | action-headers | 41 | Sites' backends verify them (also `ea-conversation-id`) |
 | Webhook headers and event names | webhook-headers | 27 | Receivers check them; event names hold no old name |
 | MCP client/server name `embed-assistant` | mcp-name | 6 | Also the WWW-Authenticate realm and the client config example key. The title stays too: see *Names users see* |
 | Key prefixes `ea_admin_`, `ea_mcp_`, `ea_cs_` | key-prefixes | 44 | Plus `ea_whs_` (widget secrets) and the secret-masking rule |
-| `EmbedAssistant` global | widget-global | 191 | With `EmbedAssistantConfig`, the type names, `__embedAssistantMount` (loader ↔ chat file, cached apart), `embedAssistantChat` (history state) |
-| `data-*` attributes | data-attributes | 86 | `data-embed-assistant`, `data-embed-assistant-loader`, the `data-ea-*` variants |
-| `--ea-*` CSS properties | css-properties | 685 | Sites set them |
-| `ea-*` part names | part-names | 1135 | Class names in the open shadow root; sites, their tests and our e2e select them |
-| Storage keys | widget-storage-keys, console-storage-keys | 44 + 22 | Visitors' conversations, handoffs, acknowledgements; the console's sign-in, language, theme, brand cache, inbox state, readiness check already shown |
-| Script URL path | loader-url | 33 | `/widget/loader.js`, and `/widget/embed-assistant.d.ts` that sites download |
-| Database default `embed_assistant` | database-default | 32 | Also the test databases named after it |
-| Existing env names | env-names | 11 | `EMBED_ASSISTANT_VERSION` in installed `.env` files; no other env name holds the old name |
-| Workspace packages `@embed-assistant/*` | workspace-scope | 116 | Kept, as the decision says unless there is a reason: not published, and renaming touches ~100 files and every open branch for no effect outside the repo. To rename later: remove this entry, re-run, `pnpm install` |
-| Docker image `ghcr.io/kukutx/embed-assistant` | container-image-name | 8 | Kept (review of 2026-12-07): `ghcr.io/kukutx/m-ai-a` does not exist; only the old name has tags (1.0.14 to 1.0.34, 1.0.40, latest). Installed servers pin a version in `.env`, running `install.sh` again replaces their compose file, and `upgrade.sh`'s rollback tags the image that ran before under the name it ran with. Both compose files, the Helm values, the release workflow, CONTRIBUTING and the rollout docs keep it. The Dockerfile's source label points at the renamed repository |
-| Helm chart `embed-assistant` | scope helm-chart, helm-chart-name, helm-release-check | 10 left + 10 + 2 | Kept (review of 2026-12-07): `.Chart.Name` is the base of every resource name and of the `app.kubernetes.io/name` selector label, so a renamed chart creates an installed release's resources again under new names, or fails on the Deployments' selectors, which cannot change. The folder stays equal to the chart name (`helm lint`); its values, notes, mount path `/etc/embed-assistant` and CI values keep the name, and so do the links to the folder, the docs' example Secret `embed-assistant-env` and the CI check that renders the chart as a release installed as `ea` |
+| `EmbedAssistant` global | widget-global | 193 | With `EmbedAssistantConfig`, the type names, `__embedAssistantMount` (loader ↔ chat file, cached apart), `embedAssistantChat` (history state) |
+| `data-*` attributes | data-attributes | 87 | `data-embed-assistant`, `data-embed-assistant-loader`, the `data-ea-*` variants |
+| `--ea-*` CSS properties | css-properties | 690 | Sites set them |
+| `ea-*` part names | part-names | 1274 | Class names in the open shadow root; sites, their tests and our e2e select them |
+| Storage keys | widget-storage-keys, console-storage-keys | 57 + 23 | Visitors' conversations, handoffs, acknowledgements; the console's sign-in, language, theme, brand cache, inbox state, readiness check already shown |
+| Script URL path | loader-url | 34 | `/widget/loader.js`, and `/widget/embed-assistant.d.ts` that sites download |
+| Database default `embed_assistant` | database-default | 38 | Also the test databases named after it |
+| Existing env names | env-names | 10 | `EMBED_ASSISTANT_VERSION` in installed `.env` files; no other env name holds the old name |
+| Workspace packages `@embed-assistant/*` | workspace-scope | 130 | Kept, as the decision says unless there is a reason: not published, and renaming touches ~100 files and every open branch for no effect outside the repo. To rename later: remove this entry, re-run, `pnpm install` |
+| Docker image `ghcr.io/kukutx/embed-assistant` | container-image-name | 9 | Kept (review of 2026-12-07): `ghcr.io/kukutx/m-ai-a` does not exist; only the old name has tags (1.0.14 to 1.0.34, 1.0.40, latest). Installed servers pin a version in `.env`, running `install.sh` again replaces their compose file, and `upgrade.sh`'s rollback tags the image that ran before under the name it ran with. Both compose files, the Helm values, the release workflow, CONTRIBUTING and the rollout docs keep it. The Dockerfile's source label points at the renamed repository |
+| Helm chart `embed-assistant` | scope helm-chart, helm-chart-name, helm-release-check | 10 left + 13 + 2 | Kept (review of 2026-12-07): `.Chart.Name` is the base of every resource name and of the `app.kubernetes.io/name` selector label, so a renamed chart creates an installed release's resources again under new names, or fails on the Deployments' selectors, which cannot change. The folder stays equal to the chart name (`helm lint`); its values, notes, mount path `/etc/embed-assistant` and CI values keep the name, and so do the links to the folder, the docs' example Secret `embed-assistant-env` and the CI check that renders the chart as a release installed as `ea` |
 | Page event `embed-assistant:loaded` | page-event | 3 | Sites listen for it before calling the API |
 
 ## Kept although the decision does not list them (something outside checks them too)
@@ -77,11 +77,11 @@ Total: 109 edits in 44 files, no move. Main f998990 had gained #71, #72 and #73 
 | telemetry-names | 15 | Log `service`, tracer, default `service.name`, `embed_assistant.*` span attributes |
 | crawler-name, user-agents | 7 + 11 | robots.txt agent and `<meta name>`, and comments calling its robots.txt group the one for every embed-assistant (since #71 a site can also address the operator's `FETCH_USER_AGENT`); User-Agents of crawls, actions, webhooks, SSO, MCP, the smoke check (site firewalls may allow them by name) |
 | deploy-action | 2 | Default deploy-gate action, installed on servers as `/etc/deploy-gate/embed-assistant` |
-| installed-paths | 18 | `/opt/embed-assistant` and the deploy-gate actions `/etc/deploy-gate/embed-assistant`, `…-status`, `…-backup` that the kits installed, also where they are named outside the kits: the status.sh test (#72) reads the status action from `deploy/ssh-deploy/README.md` |
+| installed-paths | 21 | `/opt/embed-assistant` and the deploy-gate actions `/etc/deploy-gate/embed-assistant`, `…-status`, `…-backup` that the kits installed, also where they are named outside the kits: the status.sh test (#72) reads the status action from `deploy/ssh-deploy/README.md` |
 | widget-runtime-props, php-helper | 14 + 26 | `eaName`/`eaNonce`; `ea_widget()`, `ea_b64url()` and `embed_assistant.php` that sites copied |
 | scope installed-state | 63 left | `deploy/single-server`, `oracle-cloud`, `ssh-deploy`: `/opt/embed-assistant`, the image, cron, logs, backup names and their cleanup patterns, the backup's instance metadata key, OCI VM/VCN/bucket/policy names. Running a kit again must find what it installed |
-| scope embed-contract | 172 left | Widget sources, tests and build, examples: all of it is the embed contract |
-| scope history | 20 left | CHANGELOG history and applied migrations |
+| scope embed-contract | 187 left | Widget sources, tests and build, examples: all of it is the embed contract |
+| scope history | 21 left | CHANGELOG history and applied migrations |
 
 ### Names users see (until branding and the commercial name)
 
