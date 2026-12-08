@@ -2,6 +2,7 @@ import { allowed } from "../lib/auth.js";
 import { plural, tx } from "../lib/i18n.js";
 import { accessLabel, address, api, asMessage, busy, busySubmit, confirmAction, csv, errorNotice, field, fmtBytes, fmtDate, fmtNumber, guardUnsaved, h, headRow, modal, notice, parseJson, present, safely, technicalDetails } from "../lib/ui.js";
 import { refreshLater, route } from "../lib/nav.js";
+import { sentences } from "../lib/readiness.js";
 import { answersDialog } from "./answers.js";
 import { outboundProblem } from "./webhooks.js";
 
@@ -35,7 +36,7 @@ export async function knowledge(main) {
                     s.config?.headersUnreadable ? h("div", { class: "small bad", text: tx("Headers not readable: enter them again.") }) : null,
                   ),
                   h("td", { "data-label": tx("Access") }, s.access.map((a) => h("span", { class: "badge", text: accessLabel(a) }))),
-                  h("td", { "data-label": tx("Status") }, badge(s.status), s.lastError ? h("div", { class: "small muted" }, technicalDetails(s.lastError)) : null, shorterList(s)),
+                  h("td", { "data-label": tx("Status") }, badge(s.status), syncNotes(s), s.lastError ? h("div", { class: "small muted" }, technicalDetails(s.lastError)) : null, shorterList(s)),
                   h("td", { "data-label": tx("Documents"), text: fmtNumber(s.documentCount) }),
                   h("td", { class: "small", "data-label": tx("Last update"), text: fmtDate(s.lastIngestedAt) }),
                   h(
@@ -83,6 +84,82 @@ export async function knowledge(main) {
 }
 
 /**
+ * Why the last sync of a crawled source read it only in part, and what to do (the source's `syncNotes`, and
+ * Overview's health): `said` and `todo`, for a code, the source's type and the limit it reached.
+ */
+export function partialRead(code, type, limit) {
+  const n = fmtNumber(limit);
+  if (code === "sitemap_files") {
+    return { said: tx("The sitemap index lists more sitemap files than one sync reads ({0}): nothing was removed.", n), todo: tx("Add the sitemap files you need as sources of their own.") };
+  }
+  if (code !== "page_limit") return null;
+  return type === "website"
+    ? { said: tx("The last sync stopped at the page limit ({0}) with more pages found: nothing was removed.", n), todo: tx("Raise Max pages or narrow the start address.") }
+    : { said: tx("The last sync stopped at the page limit ({0}) with more pages listed: nothing was removed.", n), todo: tx("Raise Max pages.") };
+}
+
+/** Under the status of a source its last sync read only in part: why, in plain words, and what to do. */
+function syncNotes(s) {
+  const lines = (s.syncNotes ?? []).map((n) => partialRead(n.code, s.type, n.params?.limit)).filter(Boolean);
+  return lines.length ? h("div", { class: "status-line" }, lines.map((l) => h("div", { class: "small", text: sentences(l.said, l.todo) }))) : null;
+}
+
+/** An llms.txt index (a `sitemap` source at such an address), as the server tells them apart. */
+const isLlmsTxt = (url) => {
+  try {
+    return /\/llms(-full)?\.txt$/i.test(new URL(url).pathname);
+  } catch {
+    return false;
+  }
+};
+
+/** The words of a refused list, by what lists it: an API's items, a sitemap's or llms.txt's pages. */
+function listWords(s) {
+  const n = (v) => fmtNumber(v);
+  if (s.type === "sitemap" && isLlmsTxt(s.url)) {
+    return {
+      lists: (l) => plural(l.items, tx("llms.txt lists 1 of {0} pages: nothing was removed.", n(l.lastComplete)), tx("llms.txt lists {0} of {1} pages: nothing was removed.", n(l.items), n(l.lastComplete))),
+      none: (l) => plural(l.lastComplete, tx("llms.txt no longer lists any page (there was 1): nothing was removed."), tx("llms.txt no longer lists any page (there were {0}): nothing was removed.", n(l.lastComplete))),
+      now: (l) => plural(l.items, tx("llms.txt now lists 1 page; its last complete sync listed {0}. The next sync removes the documents it no longer lists.", n(l.lastComplete)), tx("llms.txt now lists {0} pages; its last complete sync listed {1}. The next sync removes the documents it no longer lists.", n(l.items), n(l.lastComplete))),
+      nowNone: (l) => tx("llms.txt now lists no pages; its last complete sync listed {0}. The next sync removes every document of this source.", n(l.lastComplete)),
+      why: () => tx("Accept it only if the site really lists fewer pages now, for example after old pages were taken down on purpose."),
+      exactly: () => tx("Exactly these documents are removed, or none: none if by then the sync would remove different ones, or cannot read the whole list."),
+    };
+  }
+  if (s.type === "sitemap") {
+    return {
+      lists: (l) => plural(l.items, tx("The sitemap lists 1 of {0} pages: nothing was removed.", n(l.lastComplete)), tx("The sitemap lists {0} of {1} pages: nothing was removed.", n(l.items), n(l.lastComplete))),
+      none: (l) => plural(l.lastComplete, tx("The sitemap no longer lists any page (there was 1): nothing was removed."), tx("The sitemap no longer lists any page (there were {0}): nothing was removed.", n(l.lastComplete))),
+      now: (l) => plural(l.items, tx("The sitemap now lists 1 page; its last complete sync listed {0}. The next sync removes the documents it no longer lists.", n(l.lastComplete)), tx("The sitemap now lists {0} pages; its last complete sync listed {1}. The next sync removes the documents it no longer lists.", n(l.items), n(l.lastComplete))),
+      nowNone: (l) => tx("The sitemap now lists no pages; its last complete sync listed {0}. The next sync removes every document of this source.", n(l.lastComplete)),
+      why: () => tx("Accept it only if the site really lists fewer pages now, for example after old pages were taken down on purpose."),
+      exactly: () => tx("Exactly these documents are removed, or none: none if by then the sync would remove different ones, or cannot read the whole list."),
+    };
+  }
+  // Measured against the documents the source holds (`held`), or the items of its last complete sync.
+  return {
+    lists: (l) =>
+      l.held
+        ? plural(l.items, tx("The API lists 1 item; the source holds {0} documents: nothing was removed.", n(l.lastComplete)), tx("The API lists {0} items; the source holds {1} documents: nothing was removed.", n(l.items), n(l.lastComplete)))
+        : plural(l.items, tx("The API lists 1 of {0} items: nothing was removed.", n(l.lastComplete)), tx("The API lists {0} of {1} items: nothing was removed.", n(l.items), n(l.lastComplete))),
+    none: (l) =>
+      l.held
+        ? plural(l.lastComplete, tx("The API no longer lists any item; the source holds 1 document: nothing was removed."), tx("The API no longer lists any item; the source holds {0} documents: nothing was removed.", n(l.lastComplete)))
+        : plural(l.lastComplete, tx("The API no longer lists any item (there was 1): nothing was removed."), tx("The API no longer lists any item (there were {0}): nothing was removed.", n(l.lastComplete))),
+    now: (l) =>
+      l.held
+        ? plural(l.items, tx("The API now lists 1 item; the source holds {0} documents. The next sync removes the documents it no longer lists.", n(l.lastComplete)), tx("The API now lists {0} items; the source holds {1} documents. The next sync removes the documents it no longer lists.", n(l.items), n(l.lastComplete)))
+        : plural(l.items, tx("The API now lists 1 item; its last complete sync listed {0}. The next sync removes the documents it no longer lists.", n(l.lastComplete)), tx("The API now lists {0} items; its last complete sync listed {1}. The next sync removes the documents it no longer lists.", n(l.items), n(l.lastComplete))),
+    nowNone: (l) =>
+      l.held
+        ? plural(l.lastComplete, tx("The API now lists no items; the source holds 1 document. The next sync removes every document of this source."), tx("The API now lists no items; the source holds {0} documents. The next sync removes every document of this source.", n(l.lastComplete)))
+        : tx("The API now lists no items; its last complete sync listed {0}. The next sync removes every document of this source.", n(l.lastComplete)),
+    why: () => tx("Accept it only if the API really lists fewer items now, for example when data must be removed by law: on office holders after their mandate ends, or transparency data after its publication period."),
+    exactly: () => tx("Exactly these documents are removed, or none: none if by then the sync would remove different ones, or cannot read the API in full."),
+  };
+}
+
+/**
  * Under a list the last sync refused (much shorter, or empty): what it listed and what it was measured against
  * (the items of the last complete sync, or the documents the source holds), since the status alone reads as up to
  * date, and the action that accepts it, for those who may sync.
@@ -90,14 +167,8 @@ export async function knowledge(main) {
 function shorterList(s) {
   const l = s.shorterList;
   if (!l || s.status === "queued" || s.status === "running") return null;
-  const n = fmtNumber(l.lastComplete);
-  const said = l.held
-    ? l.items
-      ? plural(l.items, tx("The API lists 1 item; the source holds {0} documents: nothing was removed.", n), tx("The API lists {0} items; the source holds {1} documents: nothing was removed.", fmtNumber(l.items), n))
-      : plural(l.lastComplete, tx("The API no longer lists any item; the source holds 1 document: nothing was removed."), tx("The API no longer lists any item; the source holds {0} documents: nothing was removed.", n))
-    : l.items
-      ? plural(l.items, tx("The API lists 1 of {0} items: nothing was removed.", n), tx("The API lists {0} of {1} items: nothing was removed.", fmtNumber(l.items), n))
-      : plural(l.lastComplete, tx("The API no longer lists any item (there was 1): nothing was removed."), tx("The API no longer lists any item (there were {0}): nothing was removed.", n));
+  const w = listWords(s);
+  const said = l.items ? w.lists(l) : w.none(l);
   return h(
     "div",
     { class: "status-line" },
@@ -123,24 +194,15 @@ function acceptShorterList(s) {
   const details = h("div");
   const msg = h("div", { "aria-live": "polite" });
   const more = (n) => plural(n, tx("and 1 more"), tx("and {0} more", fmtNumber(n)));
+  const w = listWords(s);
   const show = (l) => {
     shown = l;
-    const n = fmtNumber(l.lastComplete);
-    headline.textContent = l.held
-      ? l.items
-        ? plural(l.items, tx("The API now lists 1 item; the source holds {0} documents. The next sync removes the documents it no longer lists.", n), tx("The API now lists {0} items; the source holds {1} documents. The next sync removes the documents it no longer lists.", fmtNumber(l.items), n))
-        : plural(l.lastComplete, tx("The API now lists no items; the source holds 1 document. The next sync removes every document of this source."), tx("The API now lists no items; the source holds {0} documents. The next sync removes every document of this source.", n))
-      : l.items
-        ? plural(l.items, tx("The API now lists 1 item; its last complete sync listed {0}. The next sync removes the documents it no longer lists.", n), tx("The API now lists {0} items; its last complete sync listed {1}. The next sync removes the documents it no longer lists.", fmtNumber(l.items), n))
-        : tx("The API now lists no items; its last complete sync listed {0}. The next sync removes every document of this source.", n);
+    headline.textContent = l.items ? w.now(l) : w.nowNone(l);
     details.replaceChildren(
       h("p", { text: plural(l.toRemove, tx("1 document will be removed."), tx("{0} documents will be removed.", fmtNumber(l.toRemove))) }),
       l.titles.length ? h("ul", { class: "small" }, l.titles.map((t) => h("li", { dir: "auto", text: t })), l.toRemove > l.titles.length ? h("li", { class: "muted", text: more(l.toRemove - l.titles.length) }) : null) : "",
-      h("p", {
-        class: "small",
-        text: tx("Accept it only if the API really lists fewer items now, for example when data must be removed by law: on office holders after their mandate ends, or transparency data after its publication period."),
-      }),
-      h("p", { class: "small muted", text: tx("Exactly these documents are removed, or none: none if by then the sync would remove different ones, or cannot read the API in full.") }),
+      h("p", { class: "small", text: w.why() }),
+      h("p", { class: "small muted", text: w.exactly() }),
     );
   };
   const accept = async () => {

@@ -4,6 +4,7 @@ import { api, errorNotice, fmtBytes, fmtDuration, fmtNumber, h, hashParam, headR
 import { fmtDay } from "../lib/readiness.js";
 import { aliasName } from "./models.js";
 import { quickStart } from "./quickstart.js";
+import { partialRead } from "./knowledge.js";
 
 export async function overview(main) {
   const days = [7, 30, 90].includes(Number(hashParam("days"))) ? Number(hashParam("days")) : 7;
@@ -398,6 +399,15 @@ function alertText(a, days) {
         action: tx("Open Knowledge and sync it again; if it fails again, check that the site or API is reachable."),
         link: ["#/knowledge", tx("Knowledge")],
       };
+    case "source_sync_partial": {
+      const r = partialRead(p.reason, p.type, p.limit);
+      return {
+        title: tx("The knowledge source \"{0}\" was read only in part", p.source),
+        meaning: r?.said ?? "",
+        action: r?.todo ?? tx("Open Knowledge and check the source."),
+        link: ["#/knowledge", tx("Knowledge")],
+      };
+    }
     default:
       return { title: a.code, meaning: "", action: "", link: null };
   }

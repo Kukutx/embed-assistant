@@ -1118,6 +1118,103 @@ test("counts a refused API list in the singular and the plural, in the console's
   }
 });
 
+test("words a sitemap's shorter list and a read stopped at the page limit in the console's language", async ({ page, request, browser }) => {
+  // Four real syncs against a site on this machine, then the same pages in three languages.
+  test.slow();
+  // A municipality's site: a sitemap of six news pages (then two), and offices linked from its home page.
+  let listed = [1, 2, 3, 4, 5, 6];
+  const site = createServer((req, res) => {
+    const base = `http://127.0.0.1:${site.address().port}`;
+    const html = (title, body) => res.writeHead(200, { "content-type": "text/html" }).end(`<!doctype html><html><head><title>${title}</title></head><body><main><h1>${title}</h1>${body}</main></body></html>`);
+    if (req.url === "/sitemap.xml") {
+      return res.writeHead(200, { "content-type": "application/xml" }).end(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${listed.map((n) => `<url><loc>${base}/news/${n}</loc></url>`).join("")}</urlset>`);
+    }
+    const news = /^\/news\/(\d+)$/.exec(req.url);
+    if (news) return html(`Notizia ${news[1]}`, `<p>Testo della notizia numero ${news[1]}, pubblicata sul sito del Comune.</p>`);
+    if (req.url === "/site/") return html("Comune", `<p>La pagina iniziale del sito, con i suoi uffici.</p>${[1, 2, 3, 4].map((n) => `<a href="/site/ufficio-${n}">Ufficio ${n}</a>`).join(" ")}`);
+    const office = /^\/site\/ufficio-(\d)$/.exec(req.url);
+    if (office) return html(`Ufficio ${office[1]}`, `<p>Orari e contatti dell'ufficio numero ${office[1]} del Comune.</p>`);
+    res.writeHead(404).end();
+  });
+  await new Promise((resolve) => site.listen(0, "127.0.0.1", resolve));
+  const base = `http://127.0.0.1:${site.address().port}`;
+  const headers = { authorization: `Bearer ${seed().adminKey}` };
+  const read = async (id) => (await request.get(`/v1/admin/sources/${id}`, { headers })).json();
+  const synced = async (id) => {
+    await expect.poll(async () => (await read(id)).status, { timeout: 20_000 }).toMatch(/^(succeeded|failed)$/);
+    return read(id);
+  };
+  const stamp = Date.now();
+  const ids = [];
+  const create = async (data) => {
+    const created = await request.post("/v1/admin/sources", { headers, data });
+    expect(created.status()).toBe(201);
+    const { id } = await created.json();
+    ids.push(id);
+    return id;
+  };
+  try {
+    const news = `Notizie ${stamp}`;
+    const newsId = await create({ name: news, type: "sitemap", url: `${base}/sitemap.xml` });
+    expect(await synced(newsId)).toMatchObject({ status: "succeeded", documentCount: 6 });
+    listed = [1, 2];
+    expect((await request.post(`/v1/admin/sources/${newsId}/sync`, { headers })).status()).toBe(202);
+    expect(await synced(newsId)).toMatchObject({ documentCount: 6, shorterList: { items: 2, lastComplete: 6, toRemove: 4 } });
+    const town = `Sito ${stamp}`;
+    const townId = await create({ name: town, type: "website", url: `${base}/site/`, maxPages: 3 });
+    expect(await synced(townId)).toMatchObject({ status: "succeeded", documentCount: 3, syncNotes: [{ code: "page_limit", params: { limit: 3 } }] });
+
+    const expectations = {
+      en: {
+        list: "The sitemap lists 2 of 6 pages: nothing was removed.",
+        note: "The last sync stopped at the page limit (3) with more pages found: nothing was removed. Raise Max pages or narrow the start address.",
+        health: [`The knowledge source "${town}" was read only in part`, "What to do: Raise Max pages or narrow the start address."],
+      },
+      it: {
+        list: "La sitemap elenca 2 pagine su 6: non è stato eliminato nulla.",
+        note: "L'ultimo aggiornamento si è fermato al numero massimo di pagine (3) e ne ha trovate altre: non è stato eliminato nulla. Aumenta il numero massimo di pagine o scegli un indirizzo di partenza più specifico.",
+        health: [`La fonte «${town}» è stata letta solo in parte`, "Aumenta il numero massimo di pagine o scegli un indirizzo di partenza più specifico."],
+      },
+      zh: {
+        list: "站点地图只列出了 6 个页面中的 2 个：未删除任何内容。",
+        note: "上次同步在达到页数上限（3）时停止，还发现了更多页面：未删除任何内容。请提高“最多页数”，或使用范围更小的起始地址。",
+        health: [`知识来源“${town}”只读取了一部分`, "请提高“最多页数”，或使用范围更小的起始地址。"],
+      },
+    };
+    for (const [lang, t] of Object.entries(expectations)) {
+      const p = lang === "en" ? page : await browser.newPage();
+      await signIn(p, { lang });
+      await openPage(p, "knowledge");
+      await expect(p.locator("tr", { hasText: news }).locator("td").nth(2)).toContainText(t.list);
+      // The server's own words stay folded under the technical details.
+      const status = p.locator("tr", { hasText: town }).locator("td").nth(2);
+      await expect(status).toContainText(t.note);
+      await expect(status.locator("details")).not.toHaveAttribute("open");
+      await openPage(p, "overview");
+      const alert = p.locator("ul.health li", { hasText: town });
+      for (const text of t.health) await expect(alert).toContainText(text);
+      if (p !== page) await p.close();
+    }
+
+    // Accepted after reading what it removes: the sitemap's own words, then exactly the four pages it no longer lists go.
+    await openPage(page, "knowledge");
+    await page.locator("tr", { hasText: news }).getByRole("button", { name: "Accept the shorter list" }).click();
+    const dialog = page.locator("dialog[open]");
+    await expect(dialog.locator("p").first()).toHaveText("The sitemap now lists 2 pages; its last complete sync listed 6. The next sync removes the documents it no longer lists.");
+    await expect(dialog).toContainText("4 documents will be removed.");
+    await expect(dialog.getByRole("listitem")).toHaveText(["Notizia 3", "Notizia 4", "Notizia 5", "Notizia 6"]);
+    await expect(dialog).toContainText("Accept it only if the site really lists fewer pages now, for example after old pages were taken down on purpose.");
+    await expect(dialog).toContainText("Exactly these documents are removed, or none: none if by then the sync would remove different ones, or cannot read the whole list.");
+    await expectAccessible(page);
+    await dialog.getByRole("button", { name: "Accept and sync" }).click();
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
+    expect(await synced(newsId)).toMatchObject({ status: "succeeded", documentCount: 2, shorterList: null });
+  } finally {
+    for (const id of ids) await request.delete(`/v1/admin/sources/${id}`, { headers });
+    site.close();
+  }
+});
+
 /** The rows of a list (in the browser): words cut over two lines in the name and in addresses, widths, actions in view. */
 function measureList(t) {
   const card = t.closest(".card");
