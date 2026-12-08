@@ -104,19 +104,10 @@ function syncNotes(s) {
   return lines.length ? h("div", { class: "status-line" }, lines.map((l) => h("div", { class: "small", text: sentences(l.said, l.todo) }))) : null;
 }
 
-/** An llms.txt index (a `sitemap` source at such an address), as the server tells them apart. */
-const isLlmsTxt = (url) => {
-  try {
-    return /\/llms(-full)?\.txt$/i.test(new URL(url).pathname);
-  } catch {
-    return false;
-  }
-};
-
-/** The words of a refused list, by what lists it: an API's items, a sitemap's or llms.txt's pages. */
-function listWords(s) {
+/** The words of a refused list, by what the server says lists it (`listedBy`): an API's items, a sitemap's or llms.txt's pages. */
+function listWords(l) {
   const n = (v) => fmtNumber(v);
-  if (s.type === "sitemap" && isLlmsTxt(s.url)) {
+  if (l.listedBy === "llms_txt") {
     return {
       lists: (l) => plural(l.items, tx("llms.txt lists 1 of {0} pages: nothing was removed.", n(l.lastComplete)), tx("llms.txt lists {0} of {1} pages: nothing was removed.", n(l.items), n(l.lastComplete))),
       none: (l) => plural(l.lastComplete, tx("llms.txt no longer lists any page (there was 1): nothing was removed."), tx("llms.txt no longer lists any page (there were {0}): nothing was removed.", n(l.lastComplete))),
@@ -126,7 +117,7 @@ function listWords(s) {
       exactly: () => tx("Exactly these documents are removed, or none: none if by then the sync would remove different ones, or cannot read the whole list."),
     };
   }
-  if (s.type === "sitemap") {
+  if (l.listedBy === "sitemap") {
     return {
       lists: (l) => plural(l.items, tx("The sitemap lists 1 of {0} pages: nothing was removed.", n(l.lastComplete)), tx("The sitemap lists {0} of {1} pages: nothing was removed.", n(l.items), n(l.lastComplete))),
       none: (l) => plural(l.lastComplete, tx("The sitemap no longer lists any page (there was 1): nothing was removed."), tx("The sitemap no longer lists any page (there were {0}): nothing was removed.", n(l.lastComplete))),
@@ -167,7 +158,7 @@ function listWords(s) {
 function shorterList(s) {
   const l = s.shorterList;
   if (!l || s.status === "queued" || s.status === "running") return null;
-  const w = listWords(s);
+  const w = listWords(l);
   const said = l.items ? w.lists(l) : w.none(l);
   return h(
     "div",
@@ -194,9 +185,9 @@ function acceptShorterList(s) {
   const details = h("div");
   const msg = h("div", { "aria-live": "polite" });
   const more = (n) => plural(n, tx("and 1 more"), tx("and {0} more", fmtNumber(n)));
-  const w = listWords(s);
   const show = (l) => {
     shown = l;
+    const w = listWords(l);
     headline.textContent = l.items ? w.now(l) : w.nowNone(l);
     details.replaceChildren(
       h("p", { text: plural(l.toRemove, tx("1 document will be removed."), tx("{0} documents will be removed.", fmtNumber(l.toRemove))) }),

@@ -1185,29 +1185,29 @@ test("words a sitemap's shorter list and a read stopped at the page limit in the
       const p = lang === "en" ? page : await browser.newPage();
       await signIn(p, { lang });
       await openPage(p, "knowledge");
-      await expect(p.locator("tr", { hasText: news }).locator("td").nth(2)).toContainText(t.list);
+      await expect(p.getByRole("row").filter({ hasText: news })).toContainText(t.list);
+      const row = p.getByRole("row").filter({ hasText: town });
+      await expect(row).toContainText(t.note);
       // The server's own words stay folded under the technical details.
-      const status = p.locator("tr", { hasText: town }).locator("td").nth(2);
-      await expect(status).toContainText(t.note);
-      await expect(status.locator("details")).not.toHaveAttribute("open");
+      await expect(row.getByText("could not read the pages after the first 3")).toBeHidden();
       await openPage(p, "overview");
-      const alert = p.locator("ul.health li", { hasText: town });
-      for (const text of t.health) await expect(alert).toContainText(text);
+      const alert = p.getByRole("listitem").filter({ hasText: t.health[0] });
+      await expect(alert).toContainText(t.health[1]);
       if (p !== page) await p.close();
     }
 
     // Accepted after reading what it removes: the sitemap's own words, then exactly the four pages it no longer lists go.
     await openPage(page, "knowledge");
-    await page.locator("tr", { hasText: news }).getByRole("button", { name: "Accept the shorter list" }).click();
-    const dialog = page.locator("dialog[open]");
-    await expect(dialog.locator("p").first()).toHaveText("The sitemap now lists 2 pages; its last complete sync listed 6. The next sync removes the documents it no longer lists.");
+    await page.getByRole("row").filter({ hasText: news }).getByRole("button", { name: "Accept the shorter list" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByText("The sitemap now lists 2 pages; its last complete sync listed 6. The next sync removes the documents it no longer lists.")).toBeVisible();
     await expect(dialog).toContainText("4 documents will be removed.");
     await expect(dialog.getByRole("listitem")).toHaveText(["Notizia 3", "Notizia 4", "Notizia 5", "Notizia 6"]);
     await expect(dialog).toContainText("Accept it only if the site really lists fewer pages now, for example after old pages were taken down on purpose.");
     await expect(dialog).toContainText("Exactly these documents are removed, or none: none if by then the sync would remove different ones, or cannot read the whole list.");
     await expectAccessible(page);
     await dialog.getByRole("button", { name: "Accept and sync" }).click();
-    await expect(page.locator("dialog[open]")).toHaveCount(0);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
     expect(await synced(newsId)).toMatchObject({ status: "succeeded", documentCount: 2, shorterList: null });
   } finally {
     for (const id of ids) await request.delete(`/v1/admin/sources/${id}`, { headers });
