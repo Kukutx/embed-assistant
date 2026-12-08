@@ -1,0 +1,272 @@
+/** Vendor settings of the installation and the region of each model: defaults by address, the operator's setting, who may change them. */
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { Role } from "@embed-assistant/protocol";
+import { generateAdminKey } from "../src/auth/adminKey.js";
+import { createLoginCode, createUser, redeemLoginCode } from "../src/auth/console.js";
+import { loadConfig } from "../src/config.js";
+import { createSql, type Sql } from "../src/db/pool.js";
+import { migrate } from "../src/db/migrate.js";
+import { createTenant, insertAdminKey } from "../src/db/store.js";
+import { createApp } from "../src/http/app.js";
+import type { Services } from "../src/http/env.js";
+import { createLogger } from "../src/lib/log.js";
+import { defaultModelsFile, ModelRegistry } from "../src/models/registry.js";
+import { OpenAICompatibleChat } from "../src/models/openaiCompatible.js";
+import { ENDPOINT_FAMILIES } from "../src/models/endpointRegions.js";
+import { defaultRegion, regionOf } from "../src/models/region.js";
+import { createServices } from "../src/services.js";
+
+const SECRET = "test-secret-key-0123456789abcdefghijkl";
+const DB = process.env.TEST_DATABASE_URL;
+
+describe("default region by address", () => {
+  const at = (baseUrl: string | null, provider = "openai-compatible", model?: string, country: string | null = null) => defaultRegion({ provider, baseUrl, model }, country);
+
+  it("knows the public APIs of Anthropic and OpenAI, and OpenAI's EU address", () => {
+    expect(at(null, "anthropic")).toBe("non_eu");
+    expect(at("https://api.anthropic.com", "anthropic")).toBe("non_eu");
+    expect(at("https://api.openai.com/v1")).toBe("non_eu");
+    expect(at("https://eu.api.openai.com/v1")).toBe("eu");
+    // Only the exact host: a look-alike is not OpenAI.
+    expect(at("https://eu.api.openai.com.example.net/v1")).toBe("unknown");
+    expect(at("https://api.openai.com.example.net/v1")).toBe("unknown");
+  });
+
+  it("reads AWS Bedrock regions, outside the EU for London and Zurich, and its inference profiles", () => {
+    expect(at("https://bedrock-runtime.eu-central-1.amazonaws.com/openai/v1")).toBe("eu");
+    expect(at("https://bedrock-runtime.eu-south-1.amazonaws.com/openai/v1")).toBe("eu");
+    expect(at("https://bedrock-runtime.eu-west-2.amazonaws.com/openai/v1")).toBe("non_eu");
+    expect(at("https://bedrock-runtime.eu-central-2.amazonaws.com/openai/v1")).toBe("non_eu");
+    expect(at("https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1")).toBe("non_eu");
+    expect(at("https://bedrock-runtime-fips.us-gov-west-1.amazonaws.com/openai/v1")).toBe("non_eu");
+    // A region this version does not list yet.
+    expect(at("https://bedrock-runtime.eu-east-9.amazonaws.com/openai/v1")).toBe("unknown");
+    // A global or other-geography profile may leave the EU whatever the address; the eu. one stays.
+    expect(at("https://bedrock-runtime.eu-central-1.amazonaws.com/openai/v1", "openai-compatible", "global.anthropic.claude-sonnet-4-5-v1:0")).toBe("non_eu");
+    expect(at("https://bedrock-runtime.eu-central-1.amazonaws.com/openai/v1", "openai-compatible", "us.meta.llama3-3-70b-instruct-v1:0")).toBe("non_eu");
+    expect(at("https://bedrock-runtime.eu-west-1.amazonaws.com/openai/v1", "openai-compatible", "eu.anthropic.claude-sonnet-4-5-v1:0")).toBe("eu");
+    expect(at("https://bedrock-runtime.eu-west-1.amazonaws.com/openai/v1", "openai-compatible", "openai.gpt-oss-120b-1:0")).toBe("eu");
+    // Another AWS service may forward anywhere.
+    expect(at("https://abc.execute-api.eu-central-1.amazonaws.com/v1")).toBe("unknown");
+  });
+
+  it("reads Google Vertex AI regions and its global endpoint", () => {
+    expect(at("https://europe-west4-aiplatform.googleapis.com/v1/projects/p/locations/europe-west4/endpoints/openapi")).toBe("eu");
+    expect(at("https://europe-west8-aiplatform.googleapis.com/v1/projects/p/locations/europe-west8/endpoints/openapi")).toBe("eu");
+    expect(at("https://europe-west2-aiplatform.googleapis.com/v1/projects/p/locations/europe-west2/endpoints/openapi")).toBe("non_eu");
+    expect(at("https://us-central1-aiplatform.googleapis.com/v1/projects/p/locations/us-central1/endpoints/openapi")).toBe("non_eu");
+    expect(at("https://aiplatform.googleapis.com/v1/projects/p/locations/global/endpoints/openapi")).toBe("non_eu");
+    expect(at("https://aiplatform.googleapis.com/v1/projects/p/locations/europe-west4/endpoints/openapi")).toBe("unknown");
+  });
+
+  it("reads Azure addresses that name their region; a resource address does not say where it processes", () => {
+    expect(at("https://mistral-large-ab12.swedencentral.models.ai.azure.com/v1")).toBe("eu");
+    expect(at("https://phi-4-xyz.italynorth.models.ai.azure.com/v1")).toBe("eu");
+    expect(at("https://mistral-large-ab12.uksouth.models.ai.azure.com/v1")).toBe("non_eu");
+    expect(at("https://ep.westeurope.inference.ml.azure.com/v1")).toBe("eu");
+    expect(at("https://my-resource.openai.azure.com/openai/v1")).toBe("unknown");
+    expect(at("https://my-resource.services.ai.azure.com/openai/v1")).toBe("unknown");
+  });
+
+  it("puts a server on this network, and the quotes-only mode, where the installation runs", () => {
+    expect(at("http://localhost:11434/v1", "openai-compatible", undefined, "IT")).toBe("eu");
+    expect(at("http://ollama:11434/v1", "openai-compatible", undefined, "de")).toBe("eu");
+    expect(at("http://10.0.0.5:8000/v1", "openai-compatible", undefined, "CH")).toBe("non_eu");
+    expect(at("http://10.0.0.5:8000/v1", "openai-compatible", undefined, null)).toBe("unknown");
+    expect(defaultRegion({ provider: "builtin" }, "IT")).toBe("eu");
+    expect(defaultRegion({ provider: "builtin" }, null)).toBe("unknown");
+    // A local address in front of Claude relays to somewhere else.
+    expect(at("http://localhost:8080", "anthropic", undefined, "IT")).toBe("unknown");
+  });
+
+  it("does not guess for other addresses", () => {
+    expect(at("https://llm.example.com/v1", "openai-compatible", undefined, "IT")).toBe("unknown");
+    expect(at("https://api.mistral.ai/v1")).toBe("unknown");
+    expect(at("not a url")).toBe("unknown");
+    expect(at(null)).toBe("unknown");
+  });
+
+  it("reads the endpoint families as data: a new one is an entry, not code", () => {
+    const families = [...ENDPOINT_FAMILIES, { family: "Example", suffixes: [".llm.example.net"], name: { label: "^[a-z]+-\\d$" }, eu: ["fra-1"], nonEu: ["nyc-1"] }];
+    expect(defaultRegion({ baseUrl: "https://fra-1.llm.example.net/v1" }, null)).toBe("unknown");
+    expect(defaultRegion({ baseUrl: "https://fra-1.llm.example.net/v1" }, null, families)).toBe("eu");
+    expect(defaultRegion({ baseUrl: "https://nyc-1.llm.example.net/v1" }, null, families)).toBe("non_eu");
+    expect(defaultRegion({ baseUrl: "https://sfo-1.llm.example.net/v1" }, null, families)).toBe("unknown");
+    // Every family answers somehow: a fixed region or a list of names.
+    for (const f of ENDPOINT_FAMILIES) expect(!!f.region !== !!f.name, f.family).toBe(true);
+  });
+
+  it("lets the operator's setting win over the default", () => {
+    expect(regionOf({ provider: "openai-compatible", baseUrl: "https://api.openai.com/v1", region: "eu" }, null)).toEqual({ region: "eu", regionAuto: false });
+    expect(regionOf({ provider: "openai-compatible", baseUrl: "https://api.openai.com/v1", region: null }, null)).toEqual({ region: "non_eu", regionAuto: true });
+  });
+
+  it("takes the server's own models' regions from models.json and *_REGION", () => {
+    const cfg = loadConfig({
+      SECRET_KEY: SECRET,
+      OPENAI_API_KEY: "sk-test-0000000000",
+      OPENAI_BASE_URL: "https://gateway.example.com/v1",
+      OPENAI_REGION: "eu",
+      EMBEDDINGS_BASE_URL: "https://api.openai.com/v1",
+      EMBEDDINGS_MODEL: "text-embedding-3-small",
+      RERANK_BASE_URL: "http://rerank:8000/v1",
+      RERANK_MODEL: "bge",
+      RERANK_REGION: "non_eu",
+    });
+    const info = new ModelRegistry(defaultModelsFile(cfg)).describe("IT").find((a) => a.alias === "standard")!;
+    expect(info.deployments.find((d) => d.id === "openai")!.region).toBe("eu");
+    expect(info.deployments.find((d) => d.id === "extractive")!.region).toBe("eu");
+    expect(info.search!.embeddings!.region).toBe("non_eu");
+    // Set by the operator although the address is on this network.
+    expect(info.search!.reranker!.region).toBe("non_eu");
+    const plain = new ModelRegistry(defaultModelsFile(loadConfig({ SECRET_KEY: SECRET, OPENAI_API_KEY: "sk-test-0000000000" }))).describe(null).find((a) => a.alias === "standard")!;
+    expect(plain.deployments.find((d) => d.id === "openai")!.region).toBe("non_eu");
+    expect(plain.deployments.find((d) => d.id === "extractive")!.region).toBe("unknown");
+  });
+});
+
+describe.skipIf(!DB)("vendor settings and regions (postgres)", () => {
+  let sql: Sql;
+  const PLATFORM = "platform-token-0123456789-abcdefghijklmnop";
+  const built: Services[] = [];
+  let app: ReturnType<typeof createApp>;
+  let platformApp: ReturnType<typeof createApp>;
+  let tenantId: string;
+  let adminKey: string;
+  const tokens: Record<string, string> = {};
+
+  const call = async (a: ReturnType<typeof createApp>, token: string, method: string, path: string, body?: unknown) => {
+    const r = await a.request(path, {
+      method,
+      headers: { authorization: `Bearer ${token}`, ...(body !== undefined ? { "content-type": "application/json" } : {}) },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    const text = await r.text();
+    return { status: r.status, body: text ? JSON.parse(text) : null };
+  };
+  const admin = async (method: string, path: string, body?: unknown, status = 200) => {
+    const r = await call(app, adminKey, method, `/v1/admin${path}`, body);
+    expect(r.status, JSON.stringify(r.body)).toBe(status);
+    return r.body;
+  };
+  const services = (extra: Record<string, string> = {}) => {
+    const cfg = loadConfig({ SECRET_KEY: SECRET, DATABASE_URL: DB, LOG_LEVEL: "silent", SERVE_WIDGET: "false", SERVE_CONSOLE: "false", ...extra });
+    const models = new ModelRegistry({ deployments: [{ id: "extractive", provider: "builtin-extractive" }], aliases: { standard: ["extractive"] } });
+    models.register(new OpenAICompatibleChat({ id: "cloud", model: "m", baseUrl: "https://api.openai.com/v1", requiresKey: false }), ["standard"]);
+    const s = createServices(cfg, { sql, log: createLogger("silent"), models });
+    built.push(s);
+    return createApp(s);
+  };
+
+  beforeAll(async () => {
+    sql = createSql(DB!, 5);
+    await sql.unsafe("DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;");
+    await migrate(sql);
+    app = services();
+    platformApp = services({ PLATFORM_ADMIN_TOKEN: PLATFORM });
+    tenantId = await createTenant(sql, "Comune");
+    const k = generateAdminKey();
+    await insertAdminKey(sql, tenantId, "test", k.hash, k.prefix);
+    adminKey = k.key;
+    for (const role of ["owner", "admin", "editor", "analyst", "agent", "viewer"] as Role[]) {
+      const user = await createUser(sql, tenantId, { email: `${role}@comune.example`, name: `${role} user`, role });
+      tokens[role] = (await redeemLoginCode(sql, await createLoginCode(sql, user!.id), 1, { ip: null, userAgent: null }))!.token;
+    }
+  });
+
+  afterAll(async () => {
+    if (!sql) return;
+    for (const s of built) await s.executor.shutdown(1000);
+    await sql.end({ timeout: 5 });
+  });
+
+  it("starts empty and keeps each field until it is changed or cleared", async () => {
+    const empty = await admin("GET", "/settings/vendor");
+    expect(empty.vendor).toEqual({ legalName: null, address: null, privacyContact: null, securityContact: null, supportPeriodMonths: null, hostingProvider: null, hostingCountry: null });
+    expect(empty).toMatchObject({ editable: true, hostingInEu: null, updatedAt: null, updatedBy: null });
+    expect(empty.countries).toContainEqual({ code: "IT", eu: true });
+    expect(empty.countries).toContainEqual({ code: "CH", eu: false });
+
+    const saved = await admin("PATCH", "/settings/vendor", { legalName: "Esempio S.r.l.", address: "Via Roma 1, 00100 Roma", securityContact: "security@example.com", hostingCountry: "it" });
+    expect(saved.vendor).toMatchObject({ legalName: "Esempio S.r.l.", address: "Via Roma 1, 00100 Roma", securityContact: "security@example.com", hostingCountry: "IT" });
+    expect(saved).toMatchObject({ hostingInEu: true, updatedBy: "test" });
+    // Another field alone: the others stay.
+    const more = await admin("PATCH", "/settings/vendor", { supportPeriodMonths: 60, privacyContact: "dpo@example.com", hostingProvider: "Example Cloud" });
+    expect(more.vendor).toMatchObject({ legalName: "Esempio S.r.l.", supportPeriodMonths: 60, privacyContact: "dpo@example.com", hostingProvider: "Example Cloud", hostingCountry: "IT" });
+    // null clears one.
+    expect((await admin("PATCH", "/settings/vendor", { address: null })).vendor).toMatchObject({ address: null, legalName: "Esempio S.r.l." });
+    expect((await admin("GET", "/settings/vendor")).vendor.address).toBeNull();
+  });
+
+  it("refuses values documents could not use", async () => {
+    for (const body of [{ hostingCountry: "XX" }, { hostingCountry: "Italy" }, { securityContact: "call us" }, { securityContact: "http://example.com/security" }, { supportPeriodMonths: 0 }, { legalName: "" }, { privacyContact: "javascript:alert(1)" }]) {
+      const r = await call(app, adminKey, "PATCH", "/v1/admin/settings/vendor", body);
+      expect(r.status, JSON.stringify(body)).toBe(400);
+    }
+    expect((await admin("PATCH", "/settings/vendor", { securityContact: "https://example.com/security" })).vendor.securityContact).toBe("https://example.com/security");
+  });
+
+  it("lets owners and admins read and change them, no other role", async () => {
+    for (const role of ["owner", "admin"]) {
+      expect((await call(app, tokens[role]!, "GET", "/v1/admin/settings/vendor")).status).toBe(200);
+      expect((await call(app, tokens[role]!, "PATCH", "/v1/admin/settings/vendor", { hostingProvider: `By ${role}` })).status).toBe(200);
+    }
+    for (const role of ["editor", "analyst", "agent", "viewer"]) {
+      const read = await call(app, tokens[role]!, "GET", "/v1/admin/settings/vendor");
+      expect(read.status, role).toBe(403);
+      expect(read.body.error.details).toMatchObject({ permission: "security:manage" });
+      expect((await call(app, tokens[role]!, "PATCH", "/v1/admin/settings/vendor", { hostingProvider: "x" })).status, role).toBe(403);
+    }
+    expect((await admin("GET", "/settings/vendor")).vendor.hostingProvider).toBe("By admin");
+  });
+
+  it("leaves them to the platform operator when the platform API is on", async () => {
+    const tenantSide = await call(platformApp, adminKey, "PATCH", "/v1/admin/settings/vendor", { legalName: "Tenant Ltd" });
+    expect(tenantSide.status).toBe(403);
+    expect(tenantSide.body.error.details).toMatchObject({ reason: "platform_operator" });
+    expect((await call(platformApp, adminKey, "GET", "/v1/admin/settings/vendor")).body).toMatchObject({ editable: false, vendor: { legalName: "Esempio S.r.l." } });
+    const op = await call(platformApp, PLATFORM, "PATCH", "/v1/platform/vendor", { legalName: "Operator S.p.A." });
+    expect(op.status).toBe(200);
+    expect(op.body).toMatchObject({ vendor: { legalName: "Operator S.p.A." }, updatedBy: "platform operator" });
+    expect((await call(platformApp, "wrong-token", "PATCH", "/v1/platform/vendor", { legalName: "x" })).status).toBe(401);
+    // Without the platform API the route does not exist.
+    expect((await call(app, PLATFORM, "GET", "/v1/platform/vendor")).status).toBe(404);
+  });
+
+  it("gives each connection the default region of its address, and keeps the admin's correction", async () => {
+    await admin("PATCH", "/settings/vendor", { hostingCountry: "IT" });
+    const eu = await admin("POST", "/model-connections", { name: "EU OpenAI", provider: "openai-compatible", baseUrl: "https://eu.api.openai.com/v1", model: "gpt-x" }, 201);
+    expect(eu).toMatchObject({ region: "eu", regionAuto: true });
+    const claude = await admin("POST", "/model-connections", { name: "Claude", provider: "anthropic", model: "claude-x", apiKey: "sk-ant-test-000000000000" }, 201);
+    expect(claude).toMatchObject({ region: "non_eu", regionAuto: true });
+    const gw = await admin("POST", "/model-connections", { name: "Gateway", provider: "openai-compatible", baseUrl: "https://llm.example.com/v1", model: "m", region: "eu" }, 201);
+    expect(gw).toMatchObject({ region: "eu", regionAuto: false });
+
+    // The admin's correction stays when other fields, the address included, change.
+    expect(await admin("PATCH", `/model-connections/${eu.id}`, { region: "non_eu" })).toMatchObject({ region: "non_eu", regionAuto: false });
+    expect(await admin("PATCH", `/model-connections/${eu.id}`, { name: "EU OpenAI 2", baseUrl: "https://eu.api.openai.com/v1/" })).toMatchObject({ region: "non_eu", regionAuto: false });
+    expect((await admin("GET", "/model-connections")).find((x: { id: string }) => x.id === eu.id)).toMatchObject({ region: "non_eu", regionAuto: false });
+    // null goes back to the default.
+    expect(await admin("PATCH", `/model-connections/${eu.id}`, { region: null })).toMatchObject({ region: "eu", regionAuto: true });
+    await admin("PATCH", `/model-connections/${eu.id}`, { region: "somewhere" }, 400);
+
+    // The aliases list shows them too, the server's own models by their address.
+    const standard = (await admin("GET", "/models")).find((a: { alias: string }) => a.alias === "standard");
+    const regions = Object.fromEntries(standard.deployments.map((d: { id: string; region: string }) => [d.id, d.region]));
+    expect(regions).toMatchObject({ [eu.id]: "eu", [claude.id]: "non_eu", [gw.id]: "eu", cloud: "non_eu", extractive: "eu" });
+  });
+
+  it("follows the hosting country for models on this network", async () => {
+    const q = "/model-connections/location?provider=openai-compatible&baseUrl=" + encodeURIComponent("http://ollama:11434/v1");
+    await admin("PATCH", "/settings/vendor", { hostingCountry: "IT" });
+    expect(await admin("GET", q)).toMatchObject({ region: "eu" });
+    await admin("PATCH", "/settings/vendor", { hostingCountry: "NO" });
+    expect(await admin("GET", q)).toMatchObject({ region: "non_eu" });
+    await admin("PATCH", "/settings/vendor", { hostingCountry: null });
+    expect(await admin("GET", q)).toMatchObject({ region: "unknown" });
+    // The model decides for a Bedrock inference profile.
+    const bedrock = `/model-connections/location?provider=openai-compatible&baseUrl=${encodeURIComponent("https://bedrock-runtime.eu-central-1.amazonaws.com/openai/v1")}`;
+    expect(await admin("GET", bedrock)).toMatchObject({ location: "external", region: "eu" });
+    expect(await admin("GET", `${bedrock}&model=global.anthropic.claude-x`)).toMatchObject({ region: "non_eu" });
+  });
+});

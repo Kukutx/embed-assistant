@@ -2,7 +2,7 @@ import { recordError, SpanKind, tracer } from "../lib/telemetry.js";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { z } from "zod";
-import { OutputMarking, type ModelAliasInfo, type ModelAliasProblem, type SearchModelInfo } from "@embed-assistant/protocol";
+import { OutputMarking, Region, type ModelAliasInfo, type ModelAliasProblem, type SearchModelInfo } from "@embed-assistant/protocol";
 import type { Config } from "../config.js";
 import { AnthropicChat } from "./anthropic.js";
 import { ExtractiveChat } from "./extractive.js";
@@ -14,6 +14,7 @@ import { ModelError } from "./types.js";
 import { DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_STALL_TIMEOUT_MS } from "./deadline.js";
 import { blockedBy } from "../knowledge/safeFetch.js";
 import { atMost, dataLocation, privacyClass, worstClass, type Placed, type PrivacyClass } from "./location.js";
+import { regionOf } from "./region.js";
 
 /** The alias whose assistants keep their data on this network, or with services trusted for it. */
 export const PRIVATE_ALIAS = "private";
@@ -43,6 +44,8 @@ const DeploymentSchema = z.discriminatedUnion("provider", [
     maxConcurrent: z.number().int().min(1).max(10_000).optional(),
     /** How its answers are marked as AI-generated (OUTPUT_MARKINGS), as the operator knows it; unset = not stated. */
     outputMarking: OutputMarking.optional(),
+    /** Where it processes the data (eu, non_eu, unknown), when the default for its address is wrong. */
+    region: Region.optional(),
   }),
   z.object({
     id: z.string(),
@@ -67,6 +70,8 @@ const DeploymentSchema = z.discriminatedUnion("provider", [
     maxConcurrent: z.number().int().min(1).max(10_000).optional(),
     /** How its answers are marked as AI-generated (OUTPUT_MARKINGS), as the operator knows it; unset = not stated. */
     outputMarking: OutputMarking.optional(),
+    /** Where it processes the data (eu, non_eu, unknown), when the default for its address is wrong. */
+    region: Region.optional(),
   }),
   z.object({ id: z.string(), provider: z.literal("builtin-extractive") }),
 ]);
@@ -85,11 +90,13 @@ const ModelsFileSchema = z.object({
       batchSize: z.number().int().min(1).max(2048).optional(),
       /** Like a deployment's `private`: whether it may get the questions of `private` assistants. */
       private: z.boolean().optional(),
+      /** Like a deployment's `region`. */
+      region: Region.optional(),
     })
     .optional(),
   /** Optional reranker (`POST {baseUrl}/rerank`), applied to the fused search results. */
   rerank: z
-    .object({ id: z.string().default("rerank"), baseUrl: z.string(), model: z.string(), apiKey: z.string().optional(), private: z.boolean().optional() })
+    .object({ id: z.string().default("rerank"), baseUrl: z.string(), model: z.string(), apiKey: z.string().optional(), private: z.boolean().optional(), region: Region.optional() })
     .optional(),
 });
 export type ModelsFile = z.infer<typeof ModelsFileSchema>;
@@ -196,8 +203,8 @@ export function defaultModelsFile(cfg: Config): ModelsFile {
   const fast: string[] = [];
   if (cfg.ANTHROPIC_API_KEY) {
     deployments.push(
-      { id: "anthropic", provider: "anthropic", model: cfg.ANTHROPIC_MODEL, apiKey: cfg.ANTHROPIC_API_KEY, effort: cfg.ANTHROPIC_EFFORT, timeoutMs: cfg.ANTHROPIC_TIMEOUT_MS, private: cfg.ANTHROPIC_PRIVATE, outputMarking: cfg.ANTHROPIC_OUTPUT_MARKING },
-      { id: "anthropic-fast", provider: "anthropic", model: cfg.ANTHROPIC_FAST_MODEL, apiKey: cfg.ANTHROPIC_API_KEY, effort: cfg.ANTHROPIC_EFFORT, timeoutMs: cfg.ANTHROPIC_TIMEOUT_MS, private: cfg.ANTHROPIC_PRIVATE, outputMarking: cfg.ANTHROPIC_OUTPUT_MARKING },
+      { id: "anthropic", provider: "anthropic", model: cfg.ANTHROPIC_MODEL, apiKey: cfg.ANTHROPIC_API_KEY, effort: cfg.ANTHROPIC_EFFORT, timeoutMs: cfg.ANTHROPIC_TIMEOUT_MS, private: cfg.ANTHROPIC_PRIVATE, outputMarking: cfg.ANTHROPIC_OUTPUT_MARKING, region: cfg.ANTHROPIC_REGION },
+      { id: "anthropic-fast", provider: "anthropic", model: cfg.ANTHROPIC_FAST_MODEL, apiKey: cfg.ANTHROPIC_API_KEY, effort: cfg.ANTHROPIC_EFFORT, timeoutMs: cfg.ANTHROPIC_TIMEOUT_MS, private: cfg.ANTHROPIC_PRIVATE, outputMarking: cfg.ANTHROPIC_OUTPUT_MARKING, region: cfg.ANTHROPIC_REGION },
     );
     standard.push("anthropic");
     fast.push("anthropic-fast");
@@ -214,6 +221,7 @@ export function defaultModelsFile(cfg: Config): ModelsFile {
       timeoutMs: cfg.OPENAI_TIMEOUT_MS,
       private: cfg.OPENAI_PRIVATE,
       outputMarking: cfg.OPENAI_OUTPUT_MARKING,
+      region: cfg.OPENAI_REGION,
     });
     standard.push("openai");
     fast.push("openai");
@@ -232,6 +240,7 @@ export function defaultModelsFile(cfg: Config): ModelsFile {
       firstTokenTimeoutMs: cfg.MODEL_FIRST_TOKEN_TIMEOUT_MS ?? cfg.OLLAMA_TIMEOUT_MS,
       private: cfg.OLLAMA_PRIVATE,
       outputMarking: cfg.OLLAMA_OUTPUT_MARKING,
+      region: cfg.OLLAMA_REGION,
     });
     standard.push("ollama");
     fast.push("ollama");
@@ -254,10 +263,11 @@ export function defaultModelsFile(cfg: Config): ModelsFile {
       apiKey: cfg.EMBEDDINGS_API_KEY,
       ...(cfg.EMBEDDINGS_BATCH_SIZE ? { batchSize: cfg.EMBEDDINGS_BATCH_SIZE } : {}),
       private: cfg.EMBEDDINGS_PRIVATE,
+      region: cfg.EMBEDDINGS_REGION,
     };
   }
   if (cfg.RERANK_BASE_URL && cfg.RERANK_MODEL) {
-    file.rerank = { id: "rerank", baseUrl: cfg.RERANK_BASE_URL, model: cfg.RERANK_MODEL, apiKey: cfg.RERANK_API_KEY, private: cfg.RERANK_PRIVATE };
+    file.rerank = { id: "rerank", baseUrl: cfg.RERANK_BASE_URL, model: cfg.RERANK_MODEL, apiKey: cfg.RERANK_API_KEY, private: cfg.RERANK_PRIVATE, region: cfg.RERANK_REGION };
   }
   return file;
 }
@@ -455,9 +465,9 @@ export class ModelRegistry {
       for (const id of ids) if (!this.deployments.has(id)) throw new Error(`alias ${alias} references unknown deployment ${id}`);
     }
     const e = file.embeddings;
-    this.embeddings = e ? new OpenAICompatibleEmbeddings({ id: e.id, baseUrl: e.baseUrl, model: e.model, apiKey: e.apiKey, batchSize: e.batchSize, privateOverride: e.private }) : null;
+    this.embeddings = e ? new OpenAICompatibleEmbeddings({ id: e.id, baseUrl: e.baseUrl, model: e.model, apiKey: e.apiKey, batchSize: e.batchSize, privateOverride: e.private, region: e.region }) : null;
     const r = file.rerank;
-    this.reranker = r ? new HttpReranker({ id: r.id, baseUrl: r.baseUrl, model: r.model, apiKey: r.apiKey, privateOverride: r.private }) : null;
+    this.reranker = r ? new HttpReranker({ id: r.id, baseUrl: r.baseUrl, model: r.model, apiKey: r.apiKey, privateOverride: r.private, region: r.region }) : null;
   }
 
   /** Register or replace a deployment programmatically (tests, plugins). */
@@ -797,7 +807,8 @@ export class ModelRegistry {
     return [...new Set([...Object.keys(this.file.aliases), ...Object.keys(own)])];
   }
 
-  describe(): ModelAliasInfo[] {
+  /** `hostingCountry`: the vendor's (models on this network are where the installation runs), for each model's region. */
+  describe(hostingCountry: string | null = null): ModelAliasInfo[] {
     const own = (this.tenantId && this.tenantAliases.get(this.tenantId)) || {};
     const ownIds = new Set(Object.values(own).flat());
     const names = this.aliasNames();
@@ -813,12 +824,20 @@ export class ModelRegistry {
         ...(ownIds.has(id) ? { connected: true } : {}),
         location: dataLocation(d),
         ...(cls === "trusted" ? { trustedPrivate: true } : {}),
+        region: regionOf(d, hostingCountry).region,
       };
     };
-    const search = (m: (Placed & { id: string; model: string }) | null, limit: PrivacyClass): SearchModelInfo | null => {
+    const search = (m: (Placed & { id: string; model: string; region?: Region | undefined }) | null, limit: PrivacyClass): SearchModelInfo | null => {
       if (!m) return null;
       const p = { baseUrl: m.baseUrl, privateOverride: m.privateOverride };
-      return { id: m.id, model: m.model, location: dataLocation(p), ...(privacyClass(p) === "trusted" ? { trustedPrivate: true } : {}), used: atMost(privacyClass(p), limit) };
+      return {
+        id: m.id,
+        model: m.model,
+        location: dataLocation(p),
+        ...(privacyClass(p) === "trusted" ? { trustedPrivate: true } : {}),
+        used: atMost(privacyClass(p), limit),
+        region: regionOf({ baseUrl: m.baseUrl, model: m.model, region: m.region }, hostingCountry).region,
+      };
     };
     return names.map((alias) => {
       const c = this.chain(alias) ?? { ids: [], unused: [], dropped: [], orderIgnored: false };
@@ -1132,6 +1151,7 @@ function buildDeployment(d: ModelsFile["deployments"][number]): ChatModel {
         firstTokenTimeoutMs: d.firstTokenTimeoutMs,
         stallTimeoutMs: d.stallTimeoutMs,
         privateOverride: d.private,
+        region: d.region,
       });
     case "openai-compatible":
       return new OpenAICompatibleChat({
@@ -1146,6 +1166,7 @@ function buildDeployment(d: ModelsFile["deployments"][number]): ChatModel {
         firstTokenTimeoutMs: d.firstTokenTimeoutMs,
         stallTimeoutMs: d.stallTimeoutMs,
         privateOverride: d.private,
+        region: d.region,
       });
     case "builtin-extractive":
       return new ExtractiveChat(d.id);

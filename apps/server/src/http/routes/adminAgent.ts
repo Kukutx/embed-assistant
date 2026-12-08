@@ -21,6 +21,8 @@ import {
   TenantSettings,
   TIME_ZONE_HINT,
   TenantSettingsPatch,
+  VendorSettingsPatch,
+  VendorSettingsView,
   TopicReport,
   TopicReportRequest,
   Webhook,
@@ -35,7 +37,7 @@ import { generateAdminKey } from "../../auth/adminKey.js";
 import { getAssistant, insertAdminKey, type KeyRow } from "../../db/store.js";
 import { readSecret, SECRET_UNREADABLE } from "../../lib/storedSecrets.js";
 import { canReadQuotes, requireOwner } from "../../auth/permissions.js";
-import { ApiError, badRequest, conflictBecause, notFound } from "../../lib/errors.js";
+import { ApiError, badRequest, conflictBecause, forbidden, notFound } from "../../lib/errors.js";
 import { isSupportedSchema } from "../../lib/jsonSchema.js";
 import { iso, isoOrNull } from "../../lib/time.js";
 import { safeFetch } from "../../knowledge/safeFetch.js";
@@ -44,6 +46,7 @@ import { HANDOFF_TOOL, SEARCH_TOOL } from "../../runs/tools.js";
 import { createTopicReport, getTopicReport, listTopicReports, toTopicReport } from "../../insights/topics.js";
 import { databaseTimeZone, overview } from "../../insights/overview.js";
 import { capacity } from "../../insights/capacity.js";
+import { readVendor, vendorView, writeVendor } from "../../lib/vendor.js";
 import {
   createWebhook,
   deleteWebhook,
@@ -348,6 +351,31 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
       });
       if (brand) forgetLogo(tid(c));
       return c.json(await readSettings(tid(c)));
+    });
+
+  // Who supplies and runs the installation: one set for all tenants. With the platform API on, tenants are its
+  // customers, so only the platform operator changes them (PATCH /v1/platform/vendor).
+  const vendorEditable = !s.cfg.PLATFORM_ADMIN_TOKEN;
+  route(app, {
+      method: "get", path: "/v1/admin/settings/vendor", tag: A, summary: "Vendor settings of the installation",
+      description:
+        "Who supplies and runs this installation, for the documents a data-protection officer or a tender asks for: legal name, address, " +
+        "privacy and security contacts, support period, hosting provider and country. Empty (null) until set. The same for every tenant. " +
+        "`editable` is false when the platform API is on (`PLATFORM_ADMIN_TOKEN`): then the platform operator sets them.",
+      auth: "admin", response: { status: 200, schema: VendorSettingsView },
+    },
+    async (c) => c.json(vendorView(await readVendor(sql), vendorEditable)));
+
+  route(app, {
+      method: "patch", path: "/v1/admin/settings/vendor", tag: A, summary: "Update the vendor settings",
+      description:
+        "Fields left out stay as they are; `null` clears one. `hostingCountry` is an ISO 3166-1 code (EU member states make models on your network count as `eu`). " +
+        "403 with `reason: \"platform_operator\"` when the platform API is on: the platform operator sets them there.",
+      auth: "admin", body: VendorSettingsPatch, response: { status: 200, schema: VendorSettingsView },
+    },
+    async (c, { body }) => {
+      if (!vendorEditable) throw forbidden("the platform operator manages the vendor settings of this installation", { reason: "platform_operator" });
+      return c.json(vendorView(await writeVendor(sql, body, actorName(c)), true));
     });
 
   // ----------------------------------------------------------------- audit log

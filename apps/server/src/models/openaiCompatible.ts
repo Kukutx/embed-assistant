@@ -1,3 +1,4 @@
+import type { Region } from "@embed-assistant/protocol";
 import type { ChatChunk, ChatModel, ChatRequest, ChatTurn, EmbeddingModel } from "./types.js";
 import { ModelError, failsOver, isRetryableStatus } from "./types.js";
 import { readSseData } from "./sse.js";
@@ -28,6 +29,8 @@ export interface OpenAICompatibleOptions {
   outside?: boolean | undefined;
   /** The address guard refuses its address (ChatModel.refusedAddress). */
   refusedAddress?: "outbound" | "address" | undefined;
+  /** Where it processes the data as the operator set it (ChatModel.region). */
+  region?: Region | undefined;
 }
 
 /**
@@ -44,6 +47,7 @@ export class OpenAICompatibleChat implements ChatModel {
   readonly privateOverride: boolean | undefined;
   readonly outside: boolean | undefined;
   readonly refusedAddress: "outbound" | "address" | undefined;
+  readonly region: Region | undefined;
   constructor(private readonly o: OpenAICompatibleOptions) {
     this.id = o.id;
     this.model = o.model;
@@ -53,6 +57,7 @@ export class OpenAICompatibleChat implements ChatModel {
     this.privateOverride = o.privateOverride;
     this.outside = o.outside;
     this.refusedAddress = o.refusedAddress;
+    this.region = o.region;
   }
 
   available(): boolean {
@@ -213,11 +218,13 @@ export class OpenAICompatibleEmbeddings implements EmbeddingModel {
   readonly model: string;
   readonly baseUrl: string;
   readonly privateOverride: boolean | undefined;
+  readonly region: Region | undefined;
   constructor(private readonly o: Omit<OpenAICompatibleOptions, "requiresKey" | "vision"> & { batchSize?: number | undefined }) {
     this.id = o.id;
     this.model = o.model;
     this.baseUrl = o.baseUrl;
     this.privateOverride = o.privateOverride;
+    this.region = o.region;
   }
 
   async embed(texts: string[], signal?: AbortSignal): Promise<number[][]> {

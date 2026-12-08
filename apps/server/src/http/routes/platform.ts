@@ -6,12 +6,13 @@
  */
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import { z } from "zod";
-import { CreatedApiKey, ErrorCode, CreatedTenant, PlatformKeyInput, Tenant, TenantInput, TenantList, TenantPatch, TenantStatus } from "@embed-assistant/protocol";
+import { CreatedApiKey, ErrorCode, CreatedTenant, PlatformKeyInput, Tenant, TenantInput, TenantList, TenantPatch, TenantStatus, VendorSettingsPatch, VendorSettingsView } from "@embed-assistant/protocol";
 import { recordAudit } from "../../lib/audit.js";
 import { safeEqual, sha256 } from "../../lib/crypto.js";
 import { ApiError, conflictBecause, notFound, unauthorized } from "../../lib/errors.js";
 import { activeTraceIds } from "../../lib/telemetry.js";
 import { createTenantWithKey, deleteTenant, getTenant, issueAdminKey, listTenants, toTenant, updateTenant } from "../../platform/tenants.js";
+import { readVendor, vendorView, writeVendor } from "../../lib/vendor.js";
 import { param, route } from "../define.js";
 import type { AppEnv, Services } from "../env.js";
 import { bearer } from "../middleware.js";
@@ -122,6 +123,20 @@ export function platformRoutes(app: Hono<AppEnv>, s: Services): void {
       if (r === "active") throw conflictBecause("suspend the tenant before deleting it", "tenant_active");
       s.log.warn({ tenant: param(c, "id") }, "platform: tenant deleted");
       return c.body(null, 204);
+    });
+
+  route(app, { method: "get", path: "/v1/platform/vendor", tag: "Platform: vendor", summary: "Vendor settings of the installation", auth: "platform", response: { status: 200, schema: VendorSettingsView } },
+    async (c) => c.json(vendorView(await readVendor(sql), true)));
+
+  route(app, {
+      method: "patch", path: "/v1/platform/vendor", tag: "Platform: vendor", summary: "Update the vendor settings",
+      description: "Who supplies and runs the installation, shown to every tenant (`GET /v1/admin/settings/vendor`). Fields left out stay; `null` clears one.",
+      auth: "platform", body: VendorSettingsPatch, response: { status: 200, schema: VendorSettingsView },
+    },
+    async (c, { body }) => {
+      const saved = await writeVendor(sql, body, "platform operator");
+      s.log.info({ fields: Object.keys(body) }, "platform: vendor settings changed");
+      return c.json(vendorView(saved, true));
     });
 
   route(app, {

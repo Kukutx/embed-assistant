@@ -667,8 +667,8 @@ describe("the private alias", () => {
     expect(r.extractiveOnly().searchFor("standard").embeddings?.id).toBe("emb");
     const info = r.describe().find((x) => x.alias === "private")!;
     expect(info.search).toEqual({
-      embeddings: { id: "emb", model: "e", location: "external", used: false },
-      reranker: { id: "rr", model: "r", location: "network", used: true },
+      embeddings: { id: "emb", model: "e", location: "external", used: false, region: "unknown" },
+      reranker: { id: "rr", model: "r", location: "network", used: true, region: "unknown" },
     });
     expect(r.describe().find((x) => x.alias === "standard")!.search!.embeddings).toMatchObject({ used: true });
     // A site's own alias promises nothing.
