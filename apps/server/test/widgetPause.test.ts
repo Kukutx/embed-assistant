@@ -517,13 +517,14 @@ describe.skipIf(!DB)("widget pause and the questions already taken (postgres)", 
 /**
  * Answers by keywords and records every call by kind: an action to cancel an order (confirmed by the visitor), one to
  * read an order's status and a knowledge search, each after a first sentence; else "Writing…" and the answer. `hold()`
- * keeps an answer (or a tool call) waiting until `release()`; `helperGate` keeps the guardrail classifier waiting.
+ * keeps an answer (or a tool call) waiting until `release()`; `helperGate` keeps the guardrail check or the rewrite of a
+ * question for the search waiting.
  */
 class ToolModel implements ChatModel {
   readonly id = "tools";
   readonly provider = "test";
   readonly model = "tools";
-  calls: { kind: "answer" | "classifier" | "suggestions"; q: string; at: number }[] = [];
+  calls: { kind: "answer" | "classifier" | "rewrite" | "suggestions"; q: string; at: number }[] = [];
   private gate: Promise<void> = Promise.resolve();
   release: () => void = () => {};
   helperGate: Promise<void> | null = null;
@@ -534,13 +535,19 @@ class ToolModel implements ChatModel {
     return true;
   }
   /** Calls of a kind made after `t`. */
-  after(t: number, kind: "answer" | "classifier" | "suggestions" = "answer") {
+  after(t: number, kind: "answer" | "classifier" | "rewrite" | "suggestions" = "answer") {
     return this.calls.filter((c) => c.kind === kind && c.at > t);
   }
   async *stream(req: ChatRequest): AsyncIterable<ChatChunk> {
     if (req.system?.startsWith("You suggest follow-up")) {
       this.calls.push({ kind: "suggestions", q: req.question, at: Date.now() });
       yield { type: "text", text: "And on Saturday?" };
+      return;
+    }
+    if (req.system?.startsWith("You rewrite the user's latest message")) {
+      this.calls.push({ kind: "rewrite", q: req.question, at: Date.now() });
+      if (this.helperGate) await this.helperGate;
+      yield { type: "text", text: "registry office opening hours on Saturday" };
       return;
     }
     if ((req.maxOutputTokens ?? 9999) <= 50) {
@@ -591,7 +598,7 @@ describe.skipIf(!DB)("after a pause nothing new starts: no model call, no tool (
   const model = new ToolModel();
   let adminKey: string;
   /** Widgets of an assistant with actions (and the help center), of one with a knowledge search, of one with a guardrail. */
-  const widget = { shop: "", knowledge: "", guarded: "" };
+  const widget = { shop: "", knowledge: "", rewritten: "", guarded: "" };
   let shopAssistant = "";
 
   type App = ReturnType<typeof createApp>;
@@ -720,10 +727,12 @@ describe.skipIf(!DB)("after a pause nothing new starts: no model call, no tool (
     const source = await admin(appA, "POST", "/sources", { name: "Office", type: "manual" }, 201);
     await admin(appA, "PUT", `/sources/${source.id}/documents`, { title: "Opening hours", content: "The registry office is open Monday to Friday, 9 to 13." });
     const knowledge = await admin(appA, "POST", "/assistants", { name: "Office", followUps: true, queryRewrite: false, agenticSearch: true, sourceIds: [source.id] }, 201);
+    const rewritten = await admin(appA, "POST", "/assistants", { name: "Office, rewritten", followUps: false, queryRewrite: true, sourceIds: [source.id] }, 201);
     const guarded = await admin(appA, "POST", "/assistants", { name: "Guarded", followUps: false, queryRewrite: false, guardrails: { moderation: true } }, 201);
     shopAssistant = shop.id;
     widget.shop = await newWidget(shop.id, "Shop");
     widget.knowledge = await newWidget(knowledge.id, "Office");
+    widget.rewritten = await newWidget(rewritten.id, "Office, rewritten");
     widget.guarded = await newWidget(guarded.id, "Guarded");
   });
 
@@ -820,6 +829,27 @@ describe.skipIf(!DB)("after a pause nothing new starts: no model call, no tool (
     // No answer was begun: the visitor sees nothing written for it.
     expect((await runRow(id)).assistant_message_id).toBeNull();
     expect((await events(id)).map((e) => e.type)).not.toContain("message.started");
+  });
+
+  it("a follow-up question paused while it is rewritten for the search: the search (its embedding model) does not start", async () => {
+    const token = await session(appA, widget.rewritten);
+    const conv = await conversation(appA, token);
+    const first = await ask(appA, token, conv, "When is the registry office open?");
+    await ended(first.body.run.id);
+    let release!: () => void;
+    model.helperGate = new Promise((r) => (release = r));
+    const before = model.calls.length;
+    const id = (await ask(appA, token, conv, "And on Saturday?")).body.run.id as string;
+    await until(() => model.calls.slice(before).some((c) => c.kind === "rewrite"), "the question is being rewritten");
+    await pause(appB, widget.rewritten);
+    const pausedAt = Date.now();
+    release();
+    model.helperGate = null;
+    await ended(id);
+    await cutByPause(id);
+    expect((await events(id)).map((e) => e.type)).not.toContain("retrieval.completed");
+    expect(model.after(pausedAt)).toEqual([]);
+    await resume(appA, widget.rewritten);
   });
 
   it("runs cut by a pause count as stopped, not as failed: the runs metric and the health page", async () => {
