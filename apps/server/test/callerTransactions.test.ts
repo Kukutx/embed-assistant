@@ -13,7 +13,7 @@ import { createSql, type Sql } from "../src/db/pool.js";
 import { migrate } from "../src/db/migrate.js";
 import { createAssistant, createSource, createTenant, deleteDocument, getSource, updateSource, type SourceRow } from "../src/db/store.js";
 import { addCases, createSuite, MAX_CASES_PER_SUITE } from "../src/evals/evals.js";
-import { deleteAnswer, importAnswers, prepareAnswers, saveAnswer, writeAnswers } from "../src/knowledge/answers.js";
+import { deleteAnswer, deleteSourceDocument, importAnswers, prepareAnswers, saveAnswer, writeAnswers } from "../src/knowledge/answers.js";
 import { questionLines } from "../src/knowledge/answerText.js";
 import { storedSettings } from "../src/knowledge/connectors/jsonApi.js";
 import { upsertDocument } from "../src/knowledge/ingest.js";
@@ -451,6 +451,30 @@ describe.skipIf(!DB)("functions that run in the caller's transaction (postgres)"
       expect(await answersOf(src.id)).toEqual([["Opening hours?", "From 8 to 13."], ["Tax?", "Pay online."]]);
       await expectAgree(src.id);
     });
+    for (const by of ["id", "externalId"] as const) {
+      it(`a delete from the documents list (by ${by}) that comes between an import's read and its writes waits for it, without a deadlock`, async () => {
+        const { src, x } = await seeded(`Elenco per ${by}`);
+        const gate = shutGate();
+        await gate.ready;
+        let imp: Promise<unknown> | undefined;
+        let del: Promise<boolean> | undefined;
+        try {
+          // The import has read and locked the answers, and waits before its first document write.
+          imp = importAnswers({ ...deps(), sql: importer }, src, rows([["Opening hours?", "From 10 to 11."]]), "import");
+          await atGate();
+          // The document of the answer the import holds: the delete waits for the import before it locks the document.
+          del = deleteSourceDocument(deps(), src, by === "id" ? { id: x.document_id } : { externalId: `answer:${x.id}` });
+          expect(await waitsForAnswersLock(del, 2), "the delete waits for the import").toBe(true);
+        } finally {
+          gate.release();
+        }
+        expect(await outcomes([gate.done, imp, del])).toEqual(["ok", "ok", "ok"]);
+        expect(await del).toBe(true);
+        // Changed by the import, then deleted with its document.
+        expect(await answersOf(src.id)).toEqual([]);
+        await expectAgree(src.id);
+      });
+    }
   });
 
   describe("addCases", () => {

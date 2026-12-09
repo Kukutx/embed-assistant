@@ -5,7 +5,7 @@
  * the model to follow them over other sources.
  */
 import { VERIFIED_ANSWER_MAX, VERIFIED_QUESTION_MAX, type VerifiedAnswer, type VerifiedAnswerImportError } from "@embed-assistant/protocol";
-import { deleteDocument, type SourceRow } from "../db/store.js";
+import { deleteDocument, deleteDocumentByExternalId, type SourceRow } from "../db/store.js";
 import { badRequest, notFound } from "../lib/errors.js";
 import { newId } from "../lib/ids.js";
 import { iso } from "../lib/time.js";
@@ -174,9 +174,10 @@ const lockAnswer = (tx: Tx, id: string) => tx`SELECT pg_advisory_xact_lock(hasht
  * The lock on all of a source's answers. A write of many (writeAnswers) holds it alone and takes no
  * lock per answer: Postgres has room for a few thousand locks across all sessions (64 per connection
  * by default), and an import may write thousands of answers. Single saves and deletes hold it shared,
- * next to their answer's own lock, so they run side by side and wait for a write of many, which
- * waits for them. Taken before the source's row is locked: a transaction that locks the source row
- * first and this lock second can deadlock with a single save.
+ * next to their answer's own lock, and so do deletes from the documents list (deleteSourceDocument),
+ * so they run side by side and wait for a write of many, which waits for them. Taken before the
+ * source's row is locked: a transaction that locks the source row first and this lock second can
+ * deadlock with a single save.
  */
 export const lockSourceAnswers = (tx: Tx, sourceId: string, mode: "alone" | "shared" = "alone") =>
   mode === "alone"
@@ -192,6 +193,29 @@ export async function deleteAnswer(deps: Pick<IngestDeps, "sql">, tenantId: stri
     if (!row) return false;
     if (row.document_id) await deleteDocument(tx, tenantId, sourceId, row.document_id);
     return true;
+  });
+}
+
+/**
+ * Delete a document of a source by its id or external id (the documents list, or the system that
+ * pushed it). In an `answers` source each document is an answer's, and deleting it deletes the answer:
+ * the delete holds the source's answers lock shared, as deleteAnswer does, so it waits for a write of
+ * many (writeAnswers). That write locks the answers it reads, then writes their documents: a delete
+ * that locked a document first and then waited for its answer would deadlock with it.
+ */
+export async function deleteSourceDocument(
+  deps: Pick<IngestDeps, "sql">,
+  source: Pick<SourceRow, "id" | "tenant_id" | "type">,
+  doc: { id: string } | { externalId: string },
+): Promise<boolean> {
+  const del = (sql: Tx | IngestDeps["sql"]) =>
+    "id" in doc
+      ? deleteDocument(sql, source.tenant_id, source.id, doc.id)
+      : deleteDocumentByExternalId(sql, source.tenant_id, source.id, doc.externalId);
+  if (source.type !== "answers") return del(deps.sql);
+  return deps.sql.begin(async (tx) => {
+    await lockSourceAnswers(tx, source.id, "shared");
+    return del(tx);
   });
 }
 
@@ -260,12 +284,14 @@ export async function writeAnswers(
   await lockSourceAnswers(tx, source.id);
   const access = await sourceAccess(tx, source);
   if (!access) throw notFound("source");
-  // Also locked as read, row by row: during a rolling update an older instance's single save or delete
-  // takes only its answer's lock, and the documents list deletes an answer's document with none. Each
-  // then ends before this read or waits for this transaction (an older save that has already written
-  // the document when this one reaches it deadlocks with it: Postgres stops one, the other completes).
-  // Without the row locks, an answer could change between the read and the write and be left apart
-  // from its indexed text. Row locks are kept in the rows, not in the lock table.
+  // Also locked as read, row by row, for writes that do not wait for the lock above: during a rolling
+  // update, an older instance's single saves and deletes (they take only their answer's lock) and the
+  // deletes of its documents list (no lock). Such a write that has already written the answer's row is
+  // waited for here. One that comes later waits for this transaction, unless it has already locked the
+  // answer's document, which this one then writes: the two deadlock, Postgres stops one and the other
+  // completes. Either way no answer changes between this read and the write, so none is left apart
+  // from its indexed text. This version's saves and deletes, also from the documents list, wait for
+  // the lock above before they write. Row locks are kept in the rows, not in the lock table.
   const known = await tx<AnswerRow[]>`
     SELECT * FROM verified_answers WHERE tenant_id = ${source.tenant_id} AND source_id = ${source.id} FOR NO KEY UPDATE`;
   const byKey = new Map(known.map((a) => [key(a.question), a]));

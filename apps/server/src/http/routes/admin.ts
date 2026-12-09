@@ -59,8 +59,6 @@ import {
   createAssistant,
   createWidget,
   deleteAssistant,
-  deleteDocument,
-  deleteDocumentByExternalId,
   deleteSource,
   deleteWidget,
   assistantConfig,
@@ -91,7 +89,7 @@ import {
 } from "../../db/store.js";
 import { enqueueJob } from "../../knowledge/jobs.js";
 import { embedSourceDescriptions, upsertDocument } from "../../knowledge/ingest.js";
-import { checkImportRows, deleteAnswer, importAnswers, listAnswers, saveAnswer } from "../../knowledge/answers.js";
+import { checkImportRows, deleteAnswer, deleteSourceDocument, importAnswers, listAnswers, saveAnswer } from "../../knowledge/answers.js";
 import { createSourceChecked, updateSourceChecked, type SourceWriter } from "../../knowledge/sources.js";
 import { documentProblem, DocumentWithoutTextError, extractDocument } from "../../knowledge/extract.js";
 import { normalizeDate } from "../../knowledge/html.js";
@@ -656,15 +654,17 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       auth: "admin", query: DocByExternalId, response: { status: 204 },
     },
     async (c, { query }) => {
-      if (!(await getSource(sql, tid(c), param(c, "id")))) throw notFound("source");
-      if (!(await deleteDocumentByExternalId(sql, tid(c), param(c, "id"), query.externalId))) throw notFound("document");
+      const src = await getSource(sql, tid(c), param(c, "id"));
+      if (!src) throw notFound("source");
+      if (!(await deleteSourceDocument(s.ingest, src, { externalId: query.externalId }))) throw notFound("document");
       await sourceChanged(sql, tid(c), param(c, "id"));
       return c.body(null, 204);
     });
 
   route(app, { method: "delete", path: "/v1/admin/sources/{id}/documents/{docId}", tag: A, summary: "Delete a document", auth: "admin", response: { status: 204 } },
     async (c) => {
-      if (!(await deleteDocument(sql, tid(c), param(c, "id"), param(c, "docId")))) throw notFound("document");
+      const src = await getSource(sql, tid(c), param(c, "id"));
+      if (!src || !(await deleteSourceDocument(s.ingest, src, { id: param(c, "docId") }))) throw notFound("document");
       await sourceChanged(sql, tid(c), param(c, "id"));
       return c.body(null, 204);
     });
