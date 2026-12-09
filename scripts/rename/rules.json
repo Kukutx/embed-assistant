@@ -1,6 +1,6 @@
 {
   "$comment": "Rules of the rename embed-assistant -> m-ai-a (internal short name ea -> ga), read by rename.mjs. Every old name is renamed; an old name stays only as a compatibility alias (one keep entry each, INVENTORY.md alias table) or as history. Every pattern is a JavaScript regular expression (always global; add flags such as m). Rules run in order, on the paths after the moves; before each rule every 'keep' match in the file is masked, so no rule can change it. Why each entry is here: INVENTORY.md.",
-  "oldNames": "embed-assistant|embed_assistant|[Ee]mbedAssistant|EMBED_ASSISTANT|embedasst|(?<![A-Za-z0-9])(?:ea|EA)[-_]|(?<![A-Za-z0-9_$])ea(?=[A-Z][a-z])",
+  "oldNames": "embed-assistant|embed_assistant|[Ee]mbedAssistant|EMBED_ASSISTANT|embedasst|(?:(?<![A-Za-z0-9])|(?<=\\\\[nrt]))(?:ea|EA)[-_]|(?:(?<![A-Za-z0-9_$])|(?<=\\\\[nrt]))ea(?=[A-Z][a-z])",
   "skip": [
     {
       "files": ["pnpm-lock.yaml"],
@@ -124,35 +124,35 @@
     },
     {
       "id": "short-name-dash",
-      "pattern": "(?<![A-Za-z0-9])ea-",
+      "pattern": "(?:(?<![A-Za-z0-9])|(?<=\\\\[nrt]))ea-",
       "replace": "ga-",
       "excludeScopes": ["history", "deploy-builder"],
-      "why": "Internal short name with a dash: --ga-* properties, ga-* class names, data-ga-* attributes, ga-* headers, element ids, temporary folders. A letter or digit before it (idea-, area-) is another word."
+      "why": "Internal short name with a dash: --ga-* properties, ga-* class names, data-ga-* attributes, ga-* headers, element ids, temporary folders. A letter or digit before it (idea-, area-) is another word. An escape sequence before it (\\nga-) is not a letter."
     },
     {
       "id": "short-name-dash-upper",
-      "pattern": "(?<![A-Za-z0-9])EA-",
+      "pattern": "(?:(?<![A-Za-z0-9])|(?<=\\\\[nrt]))EA-",
       "replace": "GA-",
       "excludeScopes": ["history", "deploy-builder"],
       "why": "Header names as the docs write them: GA-Signature, GA-User-*, GA-Conversation-Id."
     },
     {
       "id": "short-name-underscore",
-      "pattern": "(?<![A-Za-z0-9])ea_",
+      "pattern": "(?:(?<![A-Za-z0-9])|(?<=\\\\[nrt]))ea_",
       "replace": "ga_",
       "excludeScopes": ["history", "deploy-builder"],
       "why": "Key prefixes ga_admin_..., metrics ga_*, notify channels, the sign-in cookie ga_oidc, the PHP helper ga_widget()/ga_b64url()."
     },
     {
       "id": "short-name-upper-underscore",
-      "pattern": "(?<![A-Za-z0-9])EA_",
+      "pattern": "(?:(?<![A-Za-z0-9])|(?<=\\\\[nrt]))EA_",
       "replace": "GA_",
       "excludeScopes": ["history", "deploy-builder"],
       "why": "Upper-case names with the short name, should a branch add one."
     },
     {
       "id": "short-name-camel",
-      "pattern": "(?<![A-Za-z0-9_$])ea(?=[A-Z][a-z])",
+      "pattern": "(?:(?<![A-Za-z0-9_$])|(?<=\\\\[nrt]))ea(?=[A-Z][a-z])",
       "replace": "ga",
       "excludeScopes": ["history", "deploy-builder"],
       "why": "Properties on the shadow root and its stylesheets: gaName, gaNonce."

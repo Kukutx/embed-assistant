@@ -32,8 +32,8 @@ export function opsRoutes(app: Hono<AppEnv>, s: Services): void {
         if (!safeEqual(sha256(token), sha256(s.cfg.METRICS_TOKEN))) throw unauthorized();
       }
       const extra =
-        `# HELP ga_active_runs Runs executing or waiting in this process\n# TYPE ga_active_runs gauge\nea_active_runs ${s.executor.activeCount}\n` +
-        `# HELP ga_queued_runs Runs waiting for a free slot (MAX_CONCURRENT_RUNS)\n# TYPE ga_queued_runs gauge\nea_queued_runs ${s.executor.queuedCount}\n`;
+        `# HELP ga_active_runs Runs executing or waiting in this process\n# TYPE ga_active_runs gauge\nga_active_runs ${s.executor.activeCount}\n` +
+        `# HELP ga_queued_runs Runs waiting for a free slot (MAX_CONCURRENT_RUNS)\n# TYPE ga_queued_runs gauge\nga_queued_runs ${s.executor.queuedCount}\n`;
       return c.text(metrics.render() + "\n" + extra, 200, { "content-type": "text/plain; version=0.0.4" });
     });
 
