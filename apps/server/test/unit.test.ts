@@ -72,7 +72,12 @@ describe("html", () => {
   const servicePage = (index: string) => `<html><head><title>Richiesta Servizio Assistenza Domiciliare (SAD)</title></head><body><main>
     <h1 class="page-title">Richiesta Servizio Assistenza Domiciliare (SAD)</h1>
     <div class="row"><div class="col-md-4 sidebar-single"><div class="container">
-      <div class="container_index_pagina"><h3 class="no_toc">INDICE DELLA PAGINA</h3><div class="sidebar__title_separator"><div class="progress"></div></div></div>
+      <div class="container_index_pagina">
+        <h3 class="no_toc">INDICE DELLA PAGINA</h3>
+        <div class="sidebar__title_separator">
+          <div class="progress"></div>
+        </div>
+      </div>
       ${index}
     </div></div>
     <div class="col-md-8">
@@ -86,7 +91,7 @@ describe("html", () => {
     const page = extractPage(
       servicePage(`<ul data-element="page-index">
         <li><a href="#a_chi_rivolto">A chi è rivolto</a></li>
-        <li><a href="#come_fare">Come fare</a></li>
+        <li><a href="#come_fare">Come fare</a>&nbsp;</li>
         <li><a href="${pageUrl}#cosa_serve">Cosa serve</a></li>
         <li><a href="/prenotazione-appuntamento?servizio=12">Prenota appuntamento</a></li>
         <li><a href="#" onclick="apriModulo()">Richiesta assistenza</a></li>
@@ -123,8 +128,22 @@ describe("html", () => {
     kept(others("/servizi/tari?lang=it", "TARI"), ["TARI uno"]);
     kept(others("/servizi/sad?lang=en", "SAD in inglese"), ["SAD in inglese uno"]);
     kept(others("https://altro.example.it/servizi/sad?lang=it", "Altro sito"), ["Altro sito uno"]);
-    // Two links are a short list, not an index.
-    kept(`<ul><li><a href="#come_fare">Vai a Come fare</a></li><li><a href="#cosa_serve">Vai a Cosa serve</a></li></ul>`, ["Vai a Come fare"]);
+    // Two links to sections are a short list, not an index, even with one link more.
+    kept(`<ul><li><a href="#come_fare">Vai a Come fare</a></li><li><a href="#cosa_serve">Vai a Cosa serve</a></li><li><a href="/modulo-sad.pdf">Scarica il modulo SAD</a></li></ul>`, [
+      "Scarica il modulo SAD",
+    ]);
+    // Tabs: their labels are the only titles of their panes.
+    const tabs = (list: string, link: string) =>
+      `<ul${list}>${["orari", "costi", "dove"].map((id) => `<li><a${link} href="#${id}">Scheda ${id}</a></li>`).join("")}</ul>`;
+    kept(tabs(` class="nav nav-tabs" role="tablist"`, ""), ["Scheda orari"]);
+    kept(tabs("", ` role="tab"`), ["Scheda orari"]);
+    kept(tabs("", ` data-bs-toggle="tab"`), ["Scheda orari"]);
+    kept(tabs("", ` data-toggle="collapse"`), ["Scheda orari"]);
+    // Routes of a single-page app are other pages.
+    kept(`<ul><li><a href="#/servizi/anagrafe">Certificati anagrafici</a></li><li><a href="#!/tari">Pagamento TARI</a></li><li><a href="#/servizi/sad">SAD</a></li></ul>`, [
+      "Certificati anagrafici",
+      "Pagamento TARI",
+    ]);
   });
 
   it("leaves out the heading just before an index, or around it, wherever the index sits", () => {
@@ -139,6 +158,20 @@ describe("html", () => {
     const box = extractPage(`<main><h1>Pagina</h1><div id="toc"><h2>Indice</h2><ol>${toc}</ol></div>${sections}</main>`, url);
     expect(box.text).not.toContain("Indice");
     expect(chunkText(box.text, box.title).map((c) => c.heading)).toEqual(["Pagina › Uno", "Pagina › Due", "Pagina › Tre"]);
+  });
+
+  it("keeps anything around an index that is more than its heading", () => {
+    const toc = `<ul><li><a href="#uno">Uno</a></li><li><a href="#due">Due</a></li><li><a href="#tre">Tre</a></li></ul>`;
+    const sections = `<h3 id="uno">Uno</h3><p>Primo.</p><h3 id="due">Due</h3><p>Secondo.</p><h3 id="tre">Tre</h3><p>Terzo.</p>`;
+    const text = (html: string) => extractPage(`<main>${html}${sections}</main>`, "https://comune.example.it/pagina").text;
+    // A box before the index with a heading and more text.
+    expect(text(`<h1>Pagina</h1><div><div><h3>Contatti</h3><p>Tel 035 123 456, via Roma 1</p></div>${toc}</div>`)).toContain("Tel 035 123 456");
+    // The page's title in a box just before the index.
+    expect(text(`<div class="titolo"><h1>Pagina</h1></div>${toc}`)).toContain("# Pagina");
+    // A section's heading around the index's own label box.
+    const outer = text(`<h1>Pagina</h1><section><h2>Servizi sociali</h2><div class="label"><h4>Indice</h4></div>${toc}</section>`);
+    expect(outer).toContain("## Servizi sociali");
+    expect(outer).not.toContain("Indice");
   });
 
   it("keeps a section heading that an index of its own subsections follows", () => {

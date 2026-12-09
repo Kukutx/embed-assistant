@@ -247,7 +247,9 @@ const PAGE_INDEX_MIN = 3;
  * section titles. Left in, it outranks the sections it points to, and its own heading becomes the
  * parent of every later section. It is dropped with its heading: an element just before it that
  * holds only a heading, or the element around it when nothing but a heading is left there. A list
- * with text besides its links, or with links mostly to other pages, stays.
+ * with text besides its links, or with links mostly to other pages, stays, and so do tabs (their
+ * labels are the panes' only titles). A bare heading right before the list stays too: without
+ * fixed words it cannot be told from the section heading the list belongs to.
  */
 function dropPageIndexes(main: HTMLElement, baseUrl: string): void {
   for (const list of main.querySelectorAll("ul,ol")) {
@@ -261,19 +263,23 @@ function dropPageIndexes(main: HTMLElement, baseUrl: string): void {
 }
 
 function isPageIndex(list: HTMLElement, baseUrl: string): boolean {
-  const items = list.childNodes.filter((n) => n.nodeType === NodeType.ELEMENT_NODE && (n as HTMLElement).tagName?.toLowerCase() === "li");
+  if (list.getAttribute("role") === "tablist") return false;
   const links = list.querySelectorAll("a");
+  if (links.some(togglesPane)) return false;
   const sections = links.filter((a) => samePageSection(a.getAttribute("href"), baseUrl)).length;
-  return items.length >= PAGE_INDEX_MIN && sections >= PAGE_INDEX_MIN && sections * 2 > links.length && !textOutsideLinks(list).trim();
+  return sections >= PAGE_INDEX_MIN && sections * 2 > links.length && !textOutsideLinks(list).trim();
 }
 
-/** `#id`, or this page's own address with `#id`. */
+/** A tab or a collapsible's button (Bootstrap and the like), not a link to a section. */
+const togglesPane = (a: HTMLElement) => a.getAttribute("role") === "tab" || a.hasAttribute("data-toggle") || a.hasAttribute("data-bs-toggle");
+
+/** `#id`, or this page's own address with `#id`; not a route of a single-page app (`#/…`, `#!…`). */
 function samePageSection(href: string | undefined, baseUrl: string): boolean {
   if (!href) return false;
   try {
     const u = new URL(href, baseUrl);
     const page = new URL(baseUrl);
-    return u.hash.length > 1 && u.origin === page.origin && u.pathname === page.pathname && u.search === page.search;
+    return /^#[^/!]/.test(u.hash) && u.origin === page.origin && u.pathname === page.pathname && u.search === page.search;
   } catch {
     return false;
   }
