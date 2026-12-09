@@ -146,10 +146,9 @@ const streamAt = (line: number, total: number) => {
         }
         afterCr = false;
         if (inLine < 7) head += String.fromCharCode(byte);
-        inLine++;
-        inEvent++;
+        // Checked at each byte: a chunk may end the event it overran.
+        if (++inLine > line || ++inEvent > line) return controller.error(new ResponseTooLarge("line", line));
       }
-      if (inLine > line || inEvent > line) return controller.error(new ResponseTooLarge("line", line));
       controller.enqueue(chunk);
     },
   });
