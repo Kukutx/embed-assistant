@@ -110,13 +110,14 @@ export async function updateUser(sql: Tx, tenantId: string, id: string, p: { nam
       },
       updated_at = now()
     WHERE tenant_id = ${tenantId} AND id = ${id} RETURNING *, ${userExtras(sql, "console_users")}`;
-  // A disabled user or a role change takes effect now: end their sessions, their sign-ins waiting for a next step and
-  // their single sign-on login codes not yet redeemed (begun under the old role, or before the disable: re-enabling must
-  // not let them finish).
+  // A disabled user or a role change takes effect now: end their single sign-on login codes not yet redeemed, their
+  // sessions and their sign-ins waiting for a next step (begun under the old role, or before the disable: re-enabling
+  // must not let them finish). The codes first: a redemption at this moment holds its code until its session is
+  // committed, so this waits for it and the session is deleted next.
   if (r && (p.disabled || p.role)) {
+    await sql`DELETE FROM console_login_codes WHERE user_id = ${id}`;
     await sql`DELETE FROM console_sessions WHERE user_id = ${id}`;
     await sql`DELETE FROM console_pending_sign_ins WHERE user_id = ${id}`;
-    await sql`DELETE FROM console_login_codes WHERE user_id = ${id}`;
   }
   // A set-password link sent before someone became an owner or admin may have come from an admin: it ends.
   if (r && privileged(p.role)) await sql`DELETE FROM console_password_links WHERE user_id = ${id}`;

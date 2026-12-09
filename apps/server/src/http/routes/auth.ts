@@ -394,6 +394,8 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
         // The people's rows before their sessions, in id order (as endPasswordWork): each person's own changes take their
         // row first, so they run before or after this, never in a deadlock.
         await tx`SELECT 1 FROM console_users WHERE tenant_id = ${tenantId} ORDER BY id FOR NO KEY UPDATE`;
+        // Codes not yet redeemed, then the sessions (as updateUser): one redeemed at this moment has its session ended too.
+        await tx`DELETE FROM console_login_codes WHERE user_id IN (SELECT id FROM console_users WHERE tenant_id = ${tenantId})`;
         await tx`DELETE FROM console_sessions WHERE method = 'sso' AND user_id IN (SELECT id FROM console_users WHERE tenant_id = ${tenantId})`;
       });
       return c.body(null, 204);

@@ -12,6 +12,7 @@ import { ownerSignedIn } from "../src/auth/localPasswords.js";
 import { PasswordHasher } from "../src/auth/password.js";
 import { newTotpSecret } from "../src/auth/totp.js";
 import { createTenant } from "../src/db/store.js";
+import { rotateSecrets } from "../src/ops/rotateSecrets.js";
 import { backgroundIdle } from "../src/lib/background.js";
 import { encrypt, sha256 } from "../src/lib/crypto.js";
 import { consoleApp, lockWaiters, type ConsoleApp } from "./fixtures/consoleApp.js";
@@ -762,6 +763,79 @@ describe.skipIf(!DB)("console accounts across organizations and at the same mome
     expect((await t.call(owner.token, "PATCH", `/users/${v.id}`, { disabled: true })).status).toBe(200);
     expect((await t.call(owner.token, "PATCH", `/users/${v.id}`, { disabled: false })).status).toBe(200);
     expect((await t.auth("/auth/session", { code })).status).toBe(401);
+  });
+
+  it("leaves no session of a login code redeemed while the person is being disabled, also after re-enabling them", async () => {
+    const owner = await t.user("owner");
+    const v = await t.user("editor");
+    const code = await createLoginCode(t.sql, v.id);
+    // Another statement holds the code's row for a moment: the redemption, then the disable, wait for it.
+    let release!: () => void;
+    const released = new Promise<void>((r) => (release = r));
+    let locked!: () => void;
+    const isLocked = new Promise<void>((r) => (locked = r));
+    const hold = t.sql.begin(async (tx) => {
+      await tx`SELECT 1 FROM console_login_codes WHERE code_hash = ${sha256(code)} FOR UPDATE`;
+      locked();
+      await released;
+    });
+    await isLocked;
+    const redeemed = t.auth("/auth/session", { code });
+    let disabled: ReturnType<typeof t.call> | undefined;
+    try {
+      await lockWaiters(t.sql, 1);
+      disabled = t.call(owner.token, "PATCH", `/users/${v.id}`, { disabled: true });
+      await lockWaiters(t.sql, 2);
+    } finally {
+      release();
+      await hold;
+    }
+    const [r, d] = await Promise.all([redeemed, disabled!]);
+    expect(d.status).toBe(200);
+    expect((await t.call(owner.token, "PATCH", `/users/${v.id}`, { disabled: false })).status).toBe(200);
+    expect(await sessionsOf(v.id)).toBe(0);
+    if (r.body?.token) expect((await t.call(r.body.token, "GET", "/me")).status).toBe(401);
+  });
+
+  it("ends the login codes not yet redeemed when single sign-on is removed", async () => {
+    await t.sql`INSERT INTO sso_configs (tenant_id, enabled, issuer, client_id) VALUES (${t.tenantId}, true, 'https://idp.example.org', 'c')`;
+    const v = await t.user("editor");
+    // The provider sent the person back just before: the console holds a one-time code for 60 seconds.
+    const code = await createLoginCode(t.sql, v.id);
+    expect((await t.admin("DELETE", "/sso")).status).toBe(204);
+    expect((await t.auth("/auth/session", { code })).status).toBe(401);
+  });
+
+  it("rotates the secrets while an organization's people are taken in id order, one after the other, without a deadlock", async () => {
+    const [lo, hi] = [
+      await createUser(t.sql, t.tenantId, { email: "rotate.a@acme.example", name: null, role: "editor" }),
+      await createUser(t.sql, t.tenantId, { email: "rotate.b@acme.example", name: null, role: "editor" }),
+    ].sort((a, b) => (a!.id < b!.id ? -1 : 1));
+    // The lower id written last: a table scan meets the higher one first (checked, as it depends on where rows land).
+    for (const u of [hi, lo]) await t.sql`UPDATE console_users SET totp_secret_enc = ${encrypt(t.s.secretsKey, newTotpSecret())} WHERE id = ${u!.id}`;
+    const scanned = async () => (await t.sql<{ id: string }[]>`SELECT id FROM console_users WHERE totp_secret_enc IS NOT NULL`).map((r) => r.id);
+    for (let i = 0; i < 5 && (await scanned())[0] !== hi!.id; i++) await t.sql`UPDATE console_users SET updated_at = now() WHERE id = ${lo!.id}`;
+    expect(await scanned()).toEqual([hi!.id, lo!.id]);
+    // Turning passwords off (or removing single sign-on) has taken the lower one and goes on to the higher one.
+    let release!: () => void;
+    const released = new Promise<void>((r) => (release = r));
+    let locked!: () => void;
+    const isLocked = new Promise<void>((r) => (locked = r));
+    const people = t.sql.begin(async (tx) => {
+      await tx`SELECT 1 FROM console_users WHERE id = ${lo!.id} FOR NO KEY UPDATE`;
+      locked();
+      await released;
+      await tx`SELECT 1 FROM console_users WHERE id = ${hi!.id} FOR NO KEY UPDATE`;
+    });
+    await isLocked;
+    const rotation = rotateSecrets(t.sql, t.s.secretsKey);
+    try {
+      await lockWaiters(t.sql, 1);
+    } finally {
+      release();
+    }
+    const [p, r] = await Promise.allSettled([people, rotation]);
+    expect([p.status, r.status], JSON.stringify([p, r].map((x) => (x.status === "rejected" ? String(x.reason?.code ?? x.reason) : "ok")))).toEqual(["fulfilled", "fulfilled"]);
   });
 
   it("does not turn passwords off for an owner disabled since their single sign-on", async () => {
