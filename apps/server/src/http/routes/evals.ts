@@ -144,8 +144,11 @@ export function evalRoutes(app: Hono<AppEnv>, s: Services): void {
       const actor = c.get("actor");
       // One run of a suite at a time: the suite's row is held from the check to the new run's job, so a second start
       // (another tab or admin) waits, then finds this run. NO KEY UPDATE (the key does not change): the foreign-key check
-      // of a row that references the suite, such as a case, does not wait for it.
+      // of a row that references the suite, such as a case, does not wait for it. The assistant first, as the new run's
+      // foreign key would take it: deleting it takes the assistant, then its suites, so the two never wait for each other.
       const run = await sql.begin(async (tx) => {
+        const [kept] = await tx`SELECT 1 FROM assistants WHERE tenant_id = ${a.tenant_id} AND id = ${a.id} FOR KEY SHARE`;
+        if (!kept) throw badRequest(`assistant ${a.id} not found`);
         const [locked] = await tx`SELECT 1 FROM eval_suites WHERE tenant_id = ${suite.tenant_id} AND id = ${suite.id} FOR NO KEY UPDATE`;
         if (!locked) throw notFound("evaluation suite");
         const active = await tx`SELECT 1 FROM eval_runs WHERE suite_id = ${suite.id} AND status IN ('queued', 'running') LIMIT 1`;

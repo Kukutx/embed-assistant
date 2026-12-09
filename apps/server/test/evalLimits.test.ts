@@ -211,24 +211,112 @@ describe.skipIf(!DB)("evaluation limits (postgres)", () => {
     expect(await attempt("Fallita", failed)).toEqual({ status: "failed", lockOld: true, answered: ALL.slice(0, 2) });
   });
 
-  it("starts one run when two starts of a suite come at once (two tabs or admins)", async () => {
-    const assistant = await admin("POST", "/assistants", { name: "Doppio", followUps: false, queryRewrite: false, guardrails: { moderation: false, promptInjection: false } }, 201);
-    const suite = await admin("POST", "/evals", { name: "Doppio", assistantId: assistant.id }, 201);
-    await admin("POST", `/evals/${suite.id}/cases`, { cases: [{ question: "Orari del Comune?" }] }, 201);
-    const start = () => app.request(`/v1/admin/evals/${suite.id}/runs`, { method: "POST", headers: { authorization: `Bearer ${adminKey}`, "content-type": "application/json" }, body: "{}" });
-    // A new run takes a moment to be written, so the second start checks while the first one's run is not saved yet.
-    await sql.unsafe("CREATE FUNCTION slow_run() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(0.3); RETURN NEW; END $$");
-    await sql.unsafe("CREATE TRIGGER slow_run BEFORE INSERT ON eval_runs FOR EACH ROW EXECUTE FUNCTION slow_run()");
-    let statuses: number[];
-    try {
-      statuses = (await Promise.all([start(), start()])).map((r) => r.status);
-    } finally {
-      await sql.unsafe("DROP TRIGGER slow_run ON eval_runs; DROP FUNCTION slow_run()");
-    }
-    expect(statuses.sort()).toEqual([202, 409]);
-    const runs = await sql<{ id: string }[]>`SELECT id FROM eval_runs WHERE suite_id = ${suite.id}`;
-    expect(runs).toHaveLength(1);
-    expect(await sql`SELECT 1 FROM jobs WHERE type = 'run_eval' AND payload->>'runId' = ${runs[0]!.id}`).toHaveLength(1);
-    await admin("POST", `/eval-runs/${runs[0]!.id}/cancel`, undefined, 200);
+  describe("starting a run while others change the suite or its assistant", () => {
+    const suiteWithCase = async (name: string) => {
+      const assistant = await admin("POST", "/assistants", { name, followUps: false, queryRewrite: false, guardrails: { moderation: false, promptInjection: false } }, 201);
+      const suite = await admin("POST", "/evals", { name, assistantId: assistant.id }, 201);
+      await admin("POST", `/evals/${suite.id}/cases`, { cases: [{ question: "Orari del Comune?" }] }, 201);
+      return { assistant, suite };
+    };
+    const call = (method: string, path: string) =>
+      app.request(`/v1/admin${path}`, { method, headers: { authorization: `Bearer ${adminKey}`, "content-type": "application/json" }, body: method === "POST" ? "{}" : undefined });
+    const start = (suiteId: string) => call("POST", `/evals/${suiteId}/runs`);
+    /** Runs `fn` while a new run takes a moment to be written (0.3 s, before its foreign-key checks). */
+    const slowRuns = async (fn: () => Promise<void>) => {
+      await sql.unsafe("CREATE FUNCTION slow_run() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(0.3); RETURN NEW; END $$");
+      await sql.unsafe("CREATE TRIGGER slow_run BEFORE INSERT ON eval_runs FOR EACH ROW EXECUTE FUNCTION slow_run()");
+      try {
+        await fn();
+      } finally {
+        await sql.unsafe("DROP TRIGGER slow_run ON eval_runs; DROP FUNCTION slow_run()");
+      }
+    };
+    /** Waits until a statement of this database containing `text` sleeps (PgSleep) or waits for a lock (Lock). */
+    const waiting = async (text: string, on: "PgSleep" | "Lock") => {
+      for (let i = 0; i < 250; i++) {
+        const [x] = await sql<{ n: number }[]>`
+          SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()
+            AND query LIKE ${`%${text}%`} AND ${on} IN (wait_event, wait_event_type)`;
+        if (x!.n) return;
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      throw new Error(`no statement with "${text}" waits on ${on}`);
+    };
+    const runsOf = async (suiteId: string) => sql<{ id: string }[]>`SELECT id FROM eval_runs WHERE suite_id = ${suiteId}`;
+
+    it("starts one run when two starts of a suite come at once (two tabs or admins)", async () => {
+      const { suite } = await suiteWithCase("Doppio");
+      let statuses: number[] = [];
+      // The second start checks while the first one's run is not saved yet.
+      await slowRuns(async () => {
+        statuses = (await Promise.all([start(suite.id), start(suite.id)])).map((r) => r.status);
+      });
+      expect(statuses.sort()).toEqual([202, 409]);
+      const runs = await runsOf(suite.id);
+      expect(runs).toHaveLength(1);
+      expect(await sql`SELECT 1 FROM jobs WHERE type = 'run_eval' AND payload->>'runId' = ${runs[0]!.id}`).toHaveLength(1);
+      await admin("POST", `/eval-runs/${runs[0]!.id}/cancel`, undefined, 200);
+    });
+
+    it("and a delete of its assistant at the same moment both end without an error (no deadlock)", async () => {
+      const { assistant, suite } = await suiteWithCase("Elimina");
+      let statuses: number[] = [];
+      await slowRuns(async () => {
+        const started = start(suite.id);
+        await waiting("INSERT INTO eval_runs", "PgSleep");
+        // The delete takes the assistant, then its suite (cascade); the start holds the suite, then checks the assistant.
+        const deleted = call("DELETE", `/assistants/${assistant.id}`);
+        statuses = [(await started).status, (await deleted).status];
+      });
+      expect(statuses).toEqual([202, 204]);
+      // The run went with the assistant.
+      expect(await runsOf(suite.id)).toHaveLength(0);
+    });
+
+    it("holds the suite so that a case added meanwhile does not wait for it (FOR NO KEY UPDATE)", async () => {
+      const { suite } = await suiteWithCase("Chiave");
+      await slowRuns(async () => {
+        const started = start(suite.id);
+        await waiting("INSERT INTO eval_runs", "PgSleep");
+        await sql`INSERT INTO eval_cases (id, suite_id, tenant_id, question) SELECT 'evc_meanwhile', id, tenant_id, 'Altro?' FROM eval_suites WHERE id = ${suite.id}`;
+        // Written while the start still held the suite: its run was not saved yet.
+        expect(await runsOf(suite.id)).toHaveLength(0);
+        expect((await started).status).toBe(202);
+      });
+      await admin("POST", `/eval-runs/${(await runsOf(suite.id))[0]!.id}/cancel`, undefined, 200);
+    });
+
+    /** The start's answer when `table`'s row is deleted while the start waits for it. */
+    const deletedMeanwhile = async (table: "eval_suites" | "assistants", id: string, suiteId: string) => {
+      let deleted!: () => void;
+      let release!: () => void;
+      const isDeleted = new Promise<void>((r) => (deleted = r));
+      const hold = new Promise<void>((r) => (release = r));
+      const deleting = sql.begin(async (tx) => {
+        await tx`DELETE FROM ${tx(table)} WHERE id = ${id}`;
+        deleted();
+        await hold;
+      });
+      await isDeleted;
+      const started = start(suiteId);
+      try {
+        await waiting(`FROM ${table}`, "Lock");
+      } finally {
+        release();
+        await deleting;
+      }
+      const r = await started;
+      return [r.status, (await r.json()).error.code];
+    };
+
+    it("answers 404 when its suite is deleted while it waits for it", async () => {
+      const { suite } = await suiteWithCase("Via");
+      expect(await deletedMeanwhile("eval_suites", suite.id, suite.id)).toEqual([404, "not_found"]);
+    });
+
+    it("answers 400 when its assistant is deleted while it waits for it", async () => {
+      const { assistant, suite } = await suiteWithCase("Prima");
+      expect(await deletedMeanwhile("assistants", assistant.id, suite.id)).toEqual([400, "bad_request"]);
+    });
   });
 });
