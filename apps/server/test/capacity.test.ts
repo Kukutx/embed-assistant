@@ -1,5 +1,6 @@
 /** Capacity and forecast: who answered, budgets and their projection, storage, cost and alerts. */
-import type { CapacityBudget, CapacityPeriod } from "@embed-assistant/protocol";
+import { readFileSync } from "node:fs";
+import { CapacityAlertCode, type CapacityBudget, type CapacityPeriod } from "@embed-assistant/protocol";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { generateAdminKey } from "../src/auth/adminKey.js";
 import { routePermission } from "../src/auth/permissions.js";
@@ -176,6 +177,13 @@ describe("capacity (unit)", () => {
       { code: "vector_index_invalid", severity: "warning", params: { count: 2, indexes: "chunks_embedding_768, chunks_embedding_1024" }, target: null },
     ]);
     expect(capacityAlerts(input({ invalidVectorIndexes: [] }), thresholds)).toEqual([]);
+  });
+
+  it("has every alert put into words by the console", () => {
+    const overview = readFileSync(new URL("../static/admin/views/overview.js", import.meta.url), "utf8");
+    const words = overview.slice(overview.indexOf("function alertText("), overview.indexOf("function alertList("));
+    // Without its case an alert shows its bare code as the title.
+    for (const code of CapacityAlertCode.options) expect(words, code).toContain(`case "${code}":`);
   });
 
   it("reads the thresholds from the configuration", () => {
