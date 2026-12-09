@@ -92,6 +92,14 @@
       "examples": ["OLD_ISSUER = \"embed-assistant\"", "OLD_AUDIENCE = \"embed-assistant:chat\""],
       "ref": "alias 8, removed in 1.0.48 at the earliest",
       "why": "Chat session tokens issued before the upgrade (issuer embed-assistant, audience embed-assistant:chat, valid up to SESSION_TTL_SECONDS, 12 hours by default) stay valid, so open chats go on; new tokens carry m-ai-a. During a rolling update an old replica refuses a new token once and the widget starts a new session by itself."
+    },
+    {
+      "id": "alias-action-headers",
+      "pattern": "read these headers as ea-\\.\\.\\.|headers\\[`ea-\\$\\{k\\}`\\]",
+      "files": ["apps/server/src/actions/actions.ts"],
+      "examples": ["headers[`ea-${k}`]"],
+      "ref": "alias 9, removed in 1.0.48 at the earliest",
+      "why": "Sites check action calls by the headers ea-signature, ea-user-id, ea-user-email, ea-user-name, ea-user-groups and ea-conversation-id: every one is sent under both names, with the same value (the signature covers the same canonical string)."
     }
   ],
   "moves": [
