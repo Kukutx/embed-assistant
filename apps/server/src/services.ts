@@ -33,8 +33,21 @@ export function serverVersion(): string {
   }
 }
 
+/**
+ * The database goes last when the server stops: the last run events are announced to the other
+ * instances' streams first (for up to 5 seconds, then their connection closes), then the pool closes
+ * (in up to 5 seconds): 10 seconds at most, when the database does not answer.
+ */
+export async function closeDatabase(s: Pick<Services, "bus" | "sql">): Promise<void> {
+  await s.bus.close();
+  await s.sql.end({ timeout: 5 });
+}
+
 /** Wire every dependency from configuration. Tests pass their own sql/models. */
-export function createServices(cfg: Config, overrides: { sql?: Sql; log?: Logger; models?: ModelRegistry; mailer?: Mailer; passwords?: PasswordHasher } = {}): Services {
+export function createServices(
+  cfg: Config,
+  overrides: { sql?: Sql; log?: Logger; models?: ModelRegistry; mailer?: Mailer; passwords?: PasswordHasher; announcer?: () => Sql } = {},
+): Services {
   const log = overrides.log ?? createLogger(cfg.LOG_LEVEL);
   const sql = overrides.sql ?? createSql(cfg.DATABASE_URL, cfg.DATABASE_POOL_MAX);
   for (const w of configWarnings(cfg)) log.warn(w);
@@ -74,7 +87,8 @@ export function createServices(cfg: Config, overrides: { sql?: Sql; log?: Logger
         handoffSummaryMs: cfg.HANDOFF_SUMMARY_TIMEOUT_MS,
       },
     });
-  const bus = new RunEventBus(sql);
+  // Run events are announced on a connection of their own (see RunEventBus), opened with the first.
+  const bus = new RunEventBus(sql, { announcer: overrides.announcer ?? (() => createSql(cfg.DATABASE_URL, 1)) });
   // SECRET_KEY rotation: older keys still decrypt stored secrets and verify session tokens.
   const secretsKey = keyring(
     deriveKey(cfg.SECRET_KEY, "widget-secret-encryption"),
