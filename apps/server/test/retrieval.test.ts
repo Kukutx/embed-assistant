@@ -15,7 +15,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createSql, type Sql } from "../src/db/pool.js";
 import { migrate } from "../src/db/migrate.js";
 import { createSource, createTenant } from "../src/db/store.js";
-import { embedSourceDescriptions, ensureVectorIndex, invalidVectorIndexes, isSharedMemoryError, repairVectorIndexes, upsertDocument } from "../src/knowledge/ingest.js";
+import { embedSourceDescriptions, ensureVectorIndex, invalidVectorIndexes, isSharedMemoryError, repairVectorIndexes, sharedMemoryAdvice, upsertDocument } from "../src/knowledge/ingest.js";
 import { describedSources, retrieve, vectorSupport, type SearchModels } from "../src/knowledge/retrieve.js";
 import { toSearchText } from "../src/knowledge/tokenize.js";
 import { createLogger } from "../src/lib/log.js";
@@ -165,10 +165,13 @@ describe.skipIf(!DB)("retrieval (postgres)", () => {
       try {
         await ensureVectorIndex(tight, 12, { log: watched, wait: true });
         expect(await indexOf(12)).toMatchObject(hnsw(12));
-        // The real error, once, with what to change; then the index was built.
-        expect(lines.filter((l) => l.level >= 40)).toEqual([
-          expect.objectContaining({ dim: 12, code: "53100", err: expect.stringMatching(/^could not resize shared memory segment .*No space left on device/), msg: expect.stringContaining("shm_size: 256mb") }),
+        // The real error, once, with what to change (more than the build asked for); then the index was built.
+        const warnings = lines.filter((l) => l.level >= 40);
+        expect(warnings).toEqual([
+          expect.objectContaining({ dim: 12, code: "53100", err: expect.stringMatching(/^could not resize shared memory segment .* to \d+ bytes: No space left on device/) }),
         ]);
+        const asked = Math.ceil(Number(/ to (\d+) bytes/.exec(String(warnings[0]!.err))![1]) / 1024 ** 2);
+        expect(warnings[0]!.msg).toContain(`more shared memory (/dev/shm) than the ${asked} MB this build asked for: shm_size`);
         expect(lines).toContainEqual(expect.objectContaining({ level: 30, dim: 12, msg: "vector index built" }));
         // No parallel workers for that build only: the pool's connection is back to its default.
         const [after] = await tight<{ workers: string; reset: string }[]>`
@@ -189,6 +192,8 @@ describe.skipIf(!DB)("retrieval (postgres)", () => {
           .unsafe("CREATE INDEX CONCURRENTLY chunks_embedding_10 ON chunks USING hnsw ((embedding::vector(10)) vector_cosine_ops) WHERE embedding_dim = 10")
           .then(() => null, (err: unknown) => err);
         expect(isSharedMemoryError(failed)).toBe(true);
+        // Where Postgres raised it, which is never translated.
+        expect(failed).toMatchObject({ code: "53100", file: "dsm_impl.c", routine: expect.stringMatching(/^dsm_impl/) });
       } finally {
         await tight.end({ timeout: 5 });
       }
@@ -198,7 +203,7 @@ describe.skipIf(!DB)("retrieval (postgres)", () => {
       expect(await repairVectorIndexes(sql, { log: watched, wait: true })).toEqual([10]);
       expect(await indexOf(10)).toMatchObject(hnsw(10));
       expect(lines).toEqual([
-        expect.objectContaining({ level: 40, dim: 10, index: "chunks_embedding_10", msg: expect.stringContaining("is invalid") }),
+        expect.objectContaining({ level: 40, dim: 10, index: "chunks_embedding_10", msg: expect.stringContaining("is invalid or missing") }),
         expect.objectContaining({ level: 30, dim: 10, msg: "vector index built" }),
       ]);
       expect(await invalidVectorIndexes(sql)).toEqual([]);
@@ -266,7 +271,7 @@ describe.skipIf(!DB)("retrieval (postgres)", () => {
       }
     });
 
-    it("is built again by the server when it starts", { timeout: 90_000 }, async () => {
+    it("is built again by the server when it starts, which answers meanwhile", { timeout: 90_000 }, async () => {
       await invalidIndex(6);
       const port = await new Promise<number>((resolve) => {
         const probe = createServer().listen(0, "127.0.0.1", () => {
@@ -274,6 +279,17 @@ describe.skipIf(!DB)("retrieval (postgres)", () => {
           probe.close(() => resolve(p));
         });
       });
+      // A transaction holding chunks keeps the build waiting, as a long build on a large table would take its time.
+      const holder = await sql.reserve();
+      let held = true;
+      const release = async () => {
+        if (!held) return;
+        held = false;
+        await holder`ROLLBACK`;
+        holder.release();
+      };
+      await holder`BEGIN`;
+      await holder`LOCK TABLE chunks IN SHARE UPDATE EXCLUSIVE MODE`;
       const server = fileURLToPath(new URL("..", import.meta.url));
       // One process (tsx's command starts another, which a kill on Windows would leave running).
       const child = spawn(process.execPath, ["--import", "tsx", "src/main.ts"], {
@@ -285,24 +301,33 @@ describe.skipIf(!DB)("retrieval (postgres)", () => {
       const lines: LogLine[] = [];
       let out = "";
       let errors = "";
+      let stopped: number | null | undefined;
+      child.stdout.on("data", (chunk: Buffer) => {
+        out += chunk.toString();
+        for (const l of out.split("\n").slice(lines.length, -1)) lines.push(l.startsWith("{") ? (JSON.parse(l) as LogLine) : { level: 0, msg: l });
+      });
+      child.stderr.on("data", (chunk: Buffer) => void (errors += chunk.toString()));
+      child.on("exit", (code) => void (stopped = code));
+      const until = async (what: string, ok: () => boolean | Promise<boolean>, ms: number) => {
+        const end = Date.now() + ms;
+        while (!(await ok())) {
+          if (stopped !== undefined) throw new Error(`the server stopped (${stopped}) before ${what}:\n${out.slice(-2000)}${errors.slice(-2000)}`);
+          if (Date.now() > end) throw new Error(`no ${what} within ${ms / 1000} s:\n${out.slice(-2000)}${errors.slice(-2000)}`);
+          await new Promise((r) => setTimeout(r, 200));
+        }
+      };
+      const built = () => lines.some((l) => l.msg === "vector index built" && l.dim === 6);
       try {
-        await new Promise<void>((resolve, reject) => {
-          const timer = setTimeout(() => reject(new Error(`no "vector index built" within 75 s:\n${out.slice(-2000)}${errors.slice(-2000)}`)), 75_000);
-          child.stdout.on("data", (chunk: Buffer) => {
-            out += chunk.toString();
-            for (const l of out.split("\n").slice(lines.length, -1)) lines.push(l.startsWith("{") ? (JSON.parse(l) as LogLine) : { level: 0, msg: l });
-            if (lines.some((l) => l.msg === "vector index built" && l.dim === 6)) {
-              clearTimeout(timer);
-              resolve();
-            }
-          });
-          child.stderr.on("data", (chunk: Buffer) => void (errors += chunk.toString()));
-          child.on("exit", (code) => reject(new Error(`the server stopped (${code}):\n${out.slice(-2000)}${errors.slice(-2000)}`)));
-        });
+        // Ready while the build waits: the start does not wait for it.
+        await until("/readyz 200", async () => (await fetch(`http://127.0.0.1:${port}/readyz`).then((r) => r.status, () => 0)) === 200, 45_000);
+        expect(built()).toBe(false);
+        await release();
+        await until('"vector index built"', built, 30_000);
       } finally {
         child.kill();
+        await release();
       }
-      expect(lines).toContainEqual(expect.objectContaining({ level: 40, dim: 6, msg: expect.stringContaining("is invalid") }));
+      expect(lines).toContainEqual(expect.objectContaining({ level: 40, dim: 6, msg: expect.stringContaining("is invalid or missing") }));
       expect(await indexOf(6)).toMatchObject(hnsw(6));
     });
   });
@@ -623,5 +648,23 @@ describe("shared memory errors", () => {
     expect(isSharedMemoryError(new Error(segment))).toBe(false);
     expect(isSharedMemoryError(null)).toBe(false);
     expect(isSharedMemoryError(undefined)).toBe(false);
+  });
+
+  it("are told in any language by where Postgres raised them", () => {
+    // lc_messages = 'it_IT': the message is Italian; the file and the function are not translated.
+    const italian = 'non è stato possibile ridimensionare il segmento di memoria condivisa "/PostgreSQL.3232085780" a 63999392 byte: Spazio esaurito sul device';
+    expect(isSharedMemoryError({ code: "53100", message: italian, file: "dsm_impl.c", routine: "dsm_impl_posix" })).toBe(true);
+    expect(isSharedMemoryError({ code: "53100", message: italian, routine: "dsm_impl_posix_resize" })).toBe(true);
+    // A full data disk, in Italian, raised elsewhere.
+    expect(isSharedMemoryError({ code: "53100", message: 'impossibile estendere il file "base/16384/16402": Spazio esaurito sul device', file: "md.c", routine: "mdextend" })).toBe(false);
+    expect(isSharedMemoryError({ code: "XX000", message: italian, file: "dsm_impl.c", routine: "dsm_impl_posix" })).toBe(false);
+  });
+
+  it("say how much shared memory the database needs", () => {
+    expect(sharedMemoryAdvice({ code: "53100", message: segment })).toBe(
+      "To fix it, give the database more shared memory (/dev/shm) than the 62 MB this build asked for: shm_size on the database service in Docker Compose, --shm-size with docker run, a memory emptyDir on /dev/shm in Kubernetes",
+    );
+    // Without the size (a message in another language): the setting that decides it.
+    expect(sharedMemoryAdvice({ code: "53100", message: "segmento di memoria condivisa", file: "dsm_impl.c" })).toContain("than its maintenance_work_mem setting:");
   });
 });
