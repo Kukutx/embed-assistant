@@ -256,20 +256,24 @@ describe.skipIf(!DB)("saved secrets stay with their origin (postgres)", () => {
 
     hits.length = 0;
     // An address whose site comes from the arguments: the model would choose where the action calls. Refused with or
-    // without headers, in the host, the port or the user part; a placeholder in the path or query is fine.
+    // without headers, in the host, the port or the user part, also after more slashes than two (a URL parser skips
+    // them); a placeholder in the path or query is fine.
     const hostRefused = (res: { error: { details: { path: string; reason: string }[] } }) =>
       expect(res.error.details).toEqual([expect.objectContaining({ path: "url", reason: "placeholder_in_host" })]);
     const anywhere = { name: "ovunque", title: "Ovunque", description: "Sito dagli argomenti", method: "POST" };
-    for (const url of [`http://{host}:${port}/act`, `http://127.0.0.1:{port}/act`, `http://{user}@127.0.0.1:${port}/act`, "https://{tenant}.example.com/api"]) {
+    const extraSlashes = [`http:///{host}:${port}/act`, `http:////{host}:${port}/act`];
+    for (const url of [`http://{host}:${port}/act`, `http://127.0.0.1:{port}/act`, `http://{user}@127.0.0.1:${port}/act`, "https://{tenant}.example.com/api", ...extraSlashes]) {
       hostRefused(await admin("POST", "/actions", { ...anywhere, url }, 400));
       hostRefused(await admin("POST", "/actions", { ...anywhere, url, headers: { "X-Secret": ACT1 } }, 400));
       hostRefused(await admin("PATCH", `/actions/${act.id}`, { url }, 400));
     }
     const pathOnly = await admin("POST", "/actions", { ...anywhere, url: `${A}/act/{id}?q={query}` }, 201);
     // One saved so before 1.0.44 is not called, headers or not, and can still be renamed, turned off or fixed.
-    await sql`UPDATE actions SET url = ${`http://{host}:${port}/act`} WHERE id IN (${pathOnly.id}, ${act.id})`;
-    for (const id of [pathOnly.id, act.id]) {
-      expect(await admin("POST", `/actions/${id}/test`, { arguments: { host: "127.0.0.1" } }, 200)).toMatchObject({ status: 0, isError: true, code: "placeholder_in_host" });
+    for (const saved of [`http://{host}:${port}/act`, ...extraSlashes]) {
+      await sql`UPDATE actions SET url = ${saved} WHERE id IN (${pathOnly.id}, ${act.id})`;
+      for (const id of [pathOnly.id, act.id]) {
+        expect(await admin("POST", `/actions/${id}/test`, { arguments: { host: "127.0.0.1" } }, 200), saved).toMatchObject({ status: 0, isError: true, code: "placeholder_in_host" });
+      }
     }
     expect(hits).toEqual([]);
     await admin("PATCH", `/actions/${pathOnly.id}`, { title: "Rinominata", enabled: false }, 200);

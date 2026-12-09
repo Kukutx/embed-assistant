@@ -8,7 +8,7 @@ import { iso } from "../lib/time.js";
 import { safeFetch } from "../knowledge/safeFetch.js";
 import { shownAddress } from "../lib/addresses.js";
 import { badRequest } from "../lib/errors.js";
-import { isUnreadable, readSecret, SECRET_UNREADABLE, secretMoves, secretOriginChanged } from "../lib/storedSecrets.js";
+import { isUnreadable, readSecret, SECRET_ORIGIN_CHANGED, SECRET_UNREADABLE, secretMoves, secretOriginChanged } from "../lib/storedSecrets.js";
 
 type Tx = Sql | import("postgres").TransactionSql<{}>;
 
@@ -65,11 +65,28 @@ export async function getAction(sql: Tx, tenantId: string, id: string): Promise<
 /** Stable `details[].reason` of an address whose site comes from the arguments, and `code` of a call refused for it (1.0.44). */
 export const PLACEHOLDER_IN_HOST = "placeholder_in_host";
 
+/** Where an address goes: scheme, user part, host and port, as a URL parser reads them; null if it cannot be read. */
+function siteOf(url: string): string | null {
+  try {
+    const u = new URL(url);
+    return `${u.protocol}//${u.username}:${u.password}@${u.host}`;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Whether an address takes its scheme, host, port or user part from a `{placeholder}`: the model fills it, so a visitor
- * who steers the model would choose where the action calls. Placeholders in the path and query are fine.
+ * who steers the model would choose where the action calls. Placeholders in the path and query are fine. Decided as the
+ * call reads it: the placeholders filled with two different values must give the same site (`https:///{host}` too).
  */
-export const placeholderInHost = (url: string): boolean => /^[^:/?#]*:?\/\/[^/?#]*\{|^[^:/?#]*\{/.test(url);
+export function placeholderInHost(url: string): boolean {
+  const names = [...url.matchAll(/\{([A-Za-z0-9_]+)\}/g)].map((m) => m[1]!);
+  if (!names.length) return false;
+  const site = (v: string) => siteOf(buildActionRequest("POST", url, Object.fromEntries(names.map((n) => [n, v]))).url);
+  const one = site("1");
+  return one === null || one !== site("2");
+}
 
 /** Refuses such an address (400 `placeholder_in_host` at `url`). */
 function assertOwnHost(url: string): void {
@@ -137,9 +154,10 @@ export interface ActionOutcome {
   durationMs: number;
   /**
    * Not called: its saved headers, or the widget's identity secret that signs it, cannot be read; or (1.0.44) its
-   * address takes its site from the arguments (saved before that was refused).
+   * address takes its site from the arguments (saved before that was refused), or the call would take its saved headers
+   * to another site.
    */
-  code?: typeof SECRET_UNREADABLE | typeof PLACEHOLDER_IN_HOST;
+  code?: typeof SECRET_UNREADABLE | typeof PLACEHOLDER_IN_HOST | typeof SECRET_ORIGIN_CHANGED;
 }
 
 const MAX_OUTPUT = 16_000;
@@ -194,6 +212,10 @@ export async function callAction(
   const sealed = a.headers ? readSecret(o.key, a.headers, { kind: "action", id: a.id, tenantId: a.tenant_id }, o.log) : null;
   if (a.headers && sealed === null) return notCalled("The action's saved headers cannot be read (they were saved under another SECRET_KEY): an administrator must enter them again.");
   const { url, body } = buildActionRequest(a.method, a.url, args);
+  // Saved headers go only to the site of the saved address, whatever the arguments (a second guard to the one above).
+  if (sealed && secretMoves(a.url, url)) {
+    return { status: 0, isError: true, output: "Not called: the arguments put the address on another site than the action's own, where its saved headers are not sent.", durationMs: 0, code: SECRET_ORIGIN_CHANGED };
+  }
   const headers: Record<string, string> = sealed ? (JSON.parse(sealed) as Record<string, string>) : {};
   if (body !== undefined) headers["content-type"] = "application/json";
   if (o.caller.conversationId) headers["ea-conversation-id"] = o.caller.conversationId;
