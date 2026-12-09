@@ -788,7 +788,7 @@ test("saves the vendor details, sets a model's region by hand and exports usage 
   await page.getByRole("button", { name: "Connect a model" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Kind of server").selectOption("other");
-  await dialog.getByLabel("Server address (base URL)").fill("https://eu.api.openai.com/v1");
+  await dialog.getByLabel("Server address (base URL)").fill("https://bedrock-runtime.eu-central-1.amazonaws.com/openai/v1");
   await dialog.getByRole("combobox", { name: /^Model/ }).fill("gpt-eu");
   const region = dialog.getByLabel("Where it processes the data");
   await expect(region.getByRole("option").first()).toHaveText("Automatic: In the EU");
@@ -799,6 +799,17 @@ test("saves the vendor details, sets a model's region by hand and exports usage 
   await expect(row).toContainText("region not known");
   // In the order of its alias too, as a badge next to where it sends the data.
   await expect(page.getByRole("listitem").filter({ hasText: "gpt-eu" })).toHaveText(/gpt-eu\s*connected here\s*external service\s*region not known/);
+  // Another address: the setting was for the old one, so the region is automatic again, and the list says so once.
+  await row.getByRole("button", { name: "Edit" }).click();
+  await page.getByRole("dialog").getByLabel("Server address (base URL)").fill("https://api.openai.com/v1");
+  await page.getByRole("dialog").getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(row).toContainText("outside the EU");
+  await expect(row).toContainText("Region back to Automatic: the address or model changed.");
+  await openPage(page, "settings");
+  await openPage(page, "models");
+  await expect(row).toContainText("outside the EU");
+  await expect(row).not.toContainText("Region back to Automatic");
   await row.getByRole("button", { name: "Disconnect" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Disconnect" }).click();
 

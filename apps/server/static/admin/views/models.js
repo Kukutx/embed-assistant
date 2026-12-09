@@ -74,7 +74,7 @@ export async function models(main) {
                   "tr",
                   {},
                   h("td", {}, h("strong", { dir: "auto", text: x.name }), h("div", { class: "small muted", text: presetLabel(presetOf(x)) })),
-                  h("td", {}, h("code", { text: x.model }), " ", placeBadge(x), x.baseUrl ? h("div", { class: "small muted mono" }, address(x.baseUrl)) : null),
+                  h("td", {}, h("code", { text: x.model }), " ", placeBadge(x), regionResetNote(x), x.baseUrl ? h("div", { class: "small muted mono" }, address(x.baseUrl)) : null),
                   h("td", {}, x.aliases.map((a) => h("span", { class: "badge", title: ALIAS_INFO()[a] ?? "", text: a })), " "),
                   h(
                     "td",
@@ -140,12 +140,16 @@ const LOCATION = () => ({
   },
   network: { text: tx("on your network"), title: tx("Its address is on your own network: what this model receives stays there, unless that server passes it on.") },
 });
-/** Where a model processes the data, from the API's `region` (1.0.44): the admin's setting or the default for its address. */
+/** Where a model processes the data, from the API's `region` (1.0.45): the admin's setting or the default for its address. */
 const REGION = () => ({
   eu: { text: tx("EU"), title: tx("Processes the data in the European Union."), option: tx("In the EU") },
   non_eu: { text: tx("outside the EU"), title: tx("Processes the data outside the European Union, or may do so."), option: tx("Outside the EU") },
   unknown: { text: tx("region not known"), title: tx("Its address does not say where it processes the data."), option: tx("Not known") },
 });
+/** Connections whose region set by hand the server set back to automatic in the last save (a new address or model). */
+const regionReset = new Set();
+/** Says so once, next to the region, in the list shown after that save. */
+const regionResetNote = (x) => (regionReset.delete(x.id) ? h("div", { class: "small muted", text: tx("Region back to Automatic: the address or model changed.") }) : null);
 const placeBadge = (d) => {
   const at = LOCATION()[d.trustedPrivate && d.location === "external" ? "trusted" : d.location];
   const region = REGION()[d.region];
@@ -604,7 +608,9 @@ function modelForm(x, names, markings, first) {
           if (f.apiKey.value.trim()) body.apiKey = f.apiKey.value.trim();
           msg.replaceChildren();
           try {
-            await api(x ? "PATCH" : "POST", x ? `/model-connections/${x.id}` : "/model-connections", body);
+            const saved = await api(x ? "PATCH" : "POST", x ? `/model-connections/${x.id}` : "/model-connections", body);
+            // The admin's region stayed in the form, but the new address or model set it back to automatic.
+            if (x?.regionAuto === false && body.region === x.region && saved?.regionAuto) regionReset.add(x.id);
             dlg.close();
             route();
             offerRunsAfter(first).catch(showError);

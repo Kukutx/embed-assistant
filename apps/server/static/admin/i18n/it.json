@@ -1788,6 +1788,7 @@
 "Set by an administrator.": "Impostata da un amministratore.",
 "Automatic": "Automatica",
 "Automatic: {0}": "Automatica: {0}",
+"Region back to Automatic: the address or model changed.": "Area tornata su «Automatica»: è cambiato l'indirizzo o il modello.",
 "Where it processes the data": "Dove tratta i dati",
 "In the European Union or outside it. Automatic reads it from the address (a model on your own network is where this server runs: see Settings → Vendor details); choose a value when the provider's contract says otherwise.": "Nell'Unione europea o fuori. «Automatica» la ricava dall'indirizzo (un modello nella tua rete si trova dove gira questo server: vedi Impostazioni → Dati del fornitore); scegli un valore quando il contratto del fornitore dice altro.",
 "Download the figures of these {0} days as a spreadsheet (CSV), one row per day: conversations, questions, tokens and estimated cost.": "Scarica i dati di questi {0} giorni come foglio di calcolo (CSV), una riga per giorno: conversazioni, domande, token e costo stimato.",
