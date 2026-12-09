@@ -7,7 +7,7 @@
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import { z } from "zod";
 import { CreatedApiKey, ErrorCode, CreatedTenant, PlatformKeyInput, Tenant, TenantInput, TenantList, TenantPatch, TenantStatus } from "@embed-assistant/protocol";
-import { recordAudit } from "../../lib/audit.js";
+import { recordAudit, redactForAudit } from "../../lib/audit.js";
 import { safeEqual, sha256 } from "../../lib/crypto.js";
 import { ApiError, conflictBecause, notFound, unauthorized } from "../../lib/errors.js";
 import { activeTraceIds } from "../../lib/telemetry.js";
@@ -56,7 +56,8 @@ export function platformRoutes(app: Hono<AppEnv>, s: Services): void {
       user_agent: c.req.header("user-agent")?.slice(0, 300) ?? null,
       request_id: c.get("requestId") ?? null,
       trace_id: "trace_id" in ids ? ids.trace_id : null,
-      changes,
+      // Like the admin API's entries: no secret field, no credential inside an address.
+      changes: redactForAudit(changes),
     });
   };
 

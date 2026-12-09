@@ -108,63 +108,95 @@ const MAX_STRING = 500;
 const MAX_ITEMS = 50;
 const MAX_JSON = 16 * 1024;
 
-/** An address in a text: a scheme and `//`, up to a space, a quote or an angle bracket. */
-const ADDRESS = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/gi;
-/** A placeholder of a template (`{{id}}` in API sources, `{host}` in actions), not a value. */
-const PLACEHOLDER = /^\{\{?[^{}]*\}\}?$/;
-const PLACEHOLDERS = /\{\{?[^{}]*\}\}?/g;
+/**
+ * An address in a text: a scheme and `//`, up to a space, a quote or an angle bracket. The scheme starts where no
+ * scheme character comes before it and has at most 32 characters, so the search stays linear on any text.
+ */
+const ADDRESS = /(?<![a-z0-9+.-])[a-z][a-z0-9+.-]{0,31}:\/\/[^\s"'<>]+/gi;
+/** A value that is one address as a whole (a `url` field): read to its end, quotes and angle brackets included. */
+const WHOLE_ADDRESS = /^[a-z][a-z0-9+.-]*:\/\/\S+$/i;
+/** A placeholder of a template (`{{field}}` in API sources, `{name}` in actions), not a value. */
+const PLACEHOLDER = /^(?:\{\{[^{}]*\}\}|\{\w+\})$/;
+const PLACEHOLDERS = /\{\{[^{}]*\}\}|\{\w+\}/g;
 const REDACTED = "[redacted]";
+
+/** The address as the URL parser reads it, placeholders aside; null when it refuses it. */
+function parseAddress(address: string): URL | null {
+  try {
+    return new URL(address.replace(PLACEHOLDERS, "x"));
+  } catch {
+    return null;
+  }
+}
+
+/** One address without its user-info, query values and fragment (see redactAddresses). */
+function redactAddress(address: string): string {
+  const scheme = address.slice(0, address.indexOf("://") + 3);
+  const hidden = `${scheme}${REDACTED}`;
+  if (!parseAddress(address)) return hidden;
+  const hash = address.indexOf("#");
+  const beforeHash = hash < 0 ? address : address.slice(0, hash);
+  const fragment = hash < 0 ? "" : address.slice(hash + 1) ? `#${REDACTED}` : "#";
+  const q = beforeHash.indexOf("?");
+  const base = q < 0 ? beforeHash : beforeHash.slice(0, q);
+  // Special schemes skip every slash and backslash after "://" (`https:///user:pass@host`): the authority starts
+  // after them and ends at the next one.
+  const rest = base.slice(scheme.length);
+  const start = rest.length - rest.replace(/^[/\\]+/, "").length;
+  const after = rest.slice(start);
+  const end = after.search(/[/\\]/);
+  const authority = end < 0 ? after : after.slice(0, end);
+  const host = authority.slice(authority.lastIndexOf("@") + 1);
+  const query =
+    q < 0
+      ? ""
+      : `?${beforeHash
+          .slice(q + 1)
+          .split("&")
+          .map((p) => {
+            const eq = p.indexOf("=");
+            if (eq < 0) return p && !PLACEHOLDER.test(p) ? REDACTED : p;
+            const v = p.slice(eq + 1);
+            return v && !PLACEHOLDER.test(v) ? `${p.slice(0, eq)}=${REDACTED}` : p;
+          })
+          .join("&")}`;
+  const safe = `${scheme}${rest.slice(0, start)}${host}${end < 0 ? "" : after.slice(end)}${query}${fragment}`;
+  // A scheme the parser reads otherwise (a backslash inside the user-info of `postgres://`): keep only the scheme.
+  const check = parseAddress(safe);
+  return check && !check.username && !check.password ? safe : hidden;
+}
 
 /**
  * The addresses in a text without the credentials they may carry: the user-info part (`user:password@`) goes, and
  * so does the value of every query parameter (a parameter without `=` as a whole) and the fragment. Every value,
  * not only those whose names look secret: keys travel under any name (`key`, `k`, `sig`, `code`, `X-Amz-Signature`),
  * and who changed which address needs only the names. A template's placeholders stay. An address the URL parser
- * refuses, placeholders aside, keeps only its scheme: where its parts end is unsure. Secrets in the path (some
- * webhook URLs) are not recognised.
+ * refuses, placeholders aside, keeps only its scheme: where its parts end is unsure. A value that is one address is
+ * read to its end; in a longer text an address ends at a space, a quote or an angle bracket. Secrets in the path
+ * (some webhook URLs) are not recognised.
  */
 export function redactAddresses(text: string): string {
   if (!text.includes("://")) return text;
-  return text.replace(ADDRESS, (address) => {
-    const scheme = address.slice(0, address.indexOf("://") + 3);
-    try {
-      new URL(address.replace(PLACEHOLDERS, "x"));
-    } catch {
-      return `${scheme}${REDACTED}`;
-    }
-    const hash = address.indexOf("#");
-    const beforeHash = hash < 0 ? address : address.slice(0, hash);
-    const fragment = hash < 0 ? "" : address.slice(hash + 1) ? `#${REDACTED}` : "#";
-    const q = beforeHash.indexOf("?");
-    const base = q < 0 ? beforeHash : beforeHash.slice(0, q);
-    // The authority ends at the first slash (or backslash, which special schemes read as one).
-    const rest = base.slice(scheme.length);
-    const end = rest.search(/[/\\]/);
-    const authority = end < 0 ? rest : rest.slice(0, end);
-    const host = authority.slice(authority.lastIndexOf("@") + 1);
-    const query =
-      q < 0
-        ? ""
-        : `?${beforeHash
-            .slice(q + 1)
-            .split("&")
-            .map((p) => {
-              const eq = p.indexOf("=");
-              if (eq < 0) return p && !PLACEHOLDER.test(p) ? REDACTED : p;
-              const v = p.slice(eq + 1);
-              return v && !PLACEHOLDER.test(v) ? `${p.slice(0, eq)}=${REDACTED}` : p;
-            })
-            .join("&")}`;
-    return `${scheme}${host}${end < 0 ? "" : rest.slice(end)}${query}${fragment}`;
-  });
+  if (WHOLE_ADDRESS.test(text)) return redactAddress(text);
+  return text.replace(ADDRESS, (address) => redactAddress(address));
+}
+
+/**
+ * The first MAX_STRING characters of a longer value, so redaction never reads more. An address cut inside its
+ * authority goes from its `://` on: the first characters of a credential (`https://user:12`) would read as a host.
+ */
+function cutBeforeRedacting(text: string): string {
+  const cut = text.slice(0, MAX_STRING);
+  const last = cut.lastIndexOf("://");
+  return last >= 0 && /^[/\\]*[^/\\?#\s]*$/.test(cut.slice(last + 3)) ? cut.slice(0, last) : cut;
 }
 
 /** Copy of a request body that is safe to keep: secrets redacted, also inside addresses, long values shortened. */
 export function redactForAudit(value: unknown, depth = 0, parentKey = ""): unknown {
   if (value === null || value === undefined) return value ?? null;
   if (typeof value === "string") {
-    const safe = redactAddresses(value);
-    return safe.length > MAX_STRING ? `${safe.slice(0, MAX_STRING)}… (${safe.length} chars)` : safe;
+    if (value.length <= MAX_STRING) return redactAddresses(value);
+    return `${redactAddresses(cutBeforeRedacting(value))}… (${value.length} chars)`;
   }
   if (typeof value !== "object") return value;
   if (depth >= 6) return "[…]";

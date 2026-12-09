@@ -3,6 +3,7 @@
  * field and the object, and redacts fields by name only when the name says secret: a token budget stays readable.
  * Postgres parts need TEST_DATABASE_URL.
  */
+import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { generateAdminKey } from "../src/auth/adminKey.js";
 import { loadConfig } from "../src/config.js";
@@ -43,6 +44,46 @@ describe("addresses in the audit log", () => {
     // Unencoded "?" and "#" in a password: the URL parser refuses it, so where the host starts is unsure.
     expect(redactAddresses("https://user:mk?pa#ss@host.example.com/x")).toBe("https://[redacted]");
     expect(redactAddresses("see https://user:mk/pass@host.example.com/x")).toBe("see https://[redacted]");
+    // A scheme whose user-info the parser reads past a backslash: nothing of it is kept.
+    expect(redactAddresses("postgres://mkpg:mkpw\\x@db.example.com/app")).toBe("postgres://[redacted]");
+  });
+
+  it("reads a value that is one address to its end, and the user-info after extra slashes", () => {
+    // Quotes, braces and angle brackets in a query (OData, JSON filters, markup) do not end the address.
+    expect(redactAddresses("https://shop.example.com/api?$filter=Type%20eq%20'News'&api_key=mkquote")).toBe(
+      "https://shop.example.com/api?$filter=[redacted]&api_key=[redacted]",
+    );
+    expect(redactAddresses('https://shop.example.com/api?where={"t":"n"}&apikey=mkjson')).toBe("https://shop.example.com/api?where=[redacted]&apikey=[redacted]");
+    expect(redactAddresses("https://shop.example.com/api?q=<b>&key=mkangle")).toBe("https://shop.example.com/api?q=[redacted]&key=[redacted]");
+    // Braces around a value are not a template's placeholder.
+    expect(redactAddresses('https://shop.example.com/api?filter={"token":"mkbrace"}')).toBe("https://shop.example.com/api?filter=[redacted]");
+    // The URL parser skips any slashes and backslashes after "https://", and so does the redaction.
+    expect(redactAddresses("https:///mkuser3:mkpass3@shop.example.com/api")).toBe("https:///shop.example.com/api");
+    expect(redactAddresses("https://\\mkuserb:mkpassb@shop.example.com/api")).toBe("https://\\shop.example.com/api");
+  });
+
+  it("takes linear time on long text, and reads only the part of a long value that is kept", () => {
+    // A long run of scheme characters that does not end in "://" while the text holds one: a search that tries
+    // every word boundary of the run reads to its end each time (seconds at 200,000 characters).
+    let t = performance.now();
+    redactAddresses(`${"a.".repeat(100_000)} ://x`);
+    expect(performance.now() - t).toBeLessThan(1000);
+
+    const doc = `https://mkcut:mkcut@docs.example.com/x?k=mkcutq ${"a.".repeat(1_000_000)} ://x`;
+    t = performance.now();
+    const out = (redactForAudit({ content: doc }) as { content: string }).content;
+    expect(performance.now() - t).toBeLessThan(1000);
+    expect(out.startsWith("https://docs.example.com/x?k=[redacted] a.a.")).toBe(true);
+    expect(out.endsWith(`… (${doc.length} chars)`)).toBe(true);
+    expect(out).not.toContain("mkcut");
+
+    // Cut inside an address's authority, the start of a credential would read as a host: that address goes.
+    const words = "x".repeat(470);
+    const inUserInfo = `${words} https://mkcutuser1234567890abcdef@host.example.com/x`;
+    expect(redactForAudit(inUserInfo)).toBe(`${words} https… (${inUserInfo.length} chars)`);
+    // Cut in its path, the address stays.
+    const inPath = `${words} https://host.example.com/a/long/path/to/a/page`;
+    expect(redactForAudit(inPath)).toBe(`${words} https://host.example.com/a/lo… (${inPath.length} chars)`);
   });
 
   it("redacts every secret field and keeps counts and limits of tokens", () => {
@@ -79,6 +120,8 @@ describe.skipIf(!DB)("addresses in the audit log of each object (postgres)", () 
   let s: Services;
   let app: ReturnType<typeof createApp>;
   let adminKey: string;
+  let tenantId: string;
+  const platformToken = randomBytes(24).toString("hex");
 
   const admin = async (method: string, path: string, body: unknown, status: number) => {
     const r = await app.request(`/v1/admin${path}`, {
@@ -97,11 +140,18 @@ describe.skipIf(!DB)("addresses in the audit log of each object (postgres)", () 
     sql = createSql(DB!, 5);
     await sql.unsafe("DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;");
     await migrate(sql);
-    const cfg = loadConfig({ SECRET_KEY: "test-secret-key-0123456789abcdefghijkl", DATABASE_URL: DB, LOG_LEVEL: "silent", SERVE_WIDGET: "false", SERVE_CONSOLE: "false" });
+    const cfg = loadConfig({
+      SECRET_KEY: "test-secret-key-0123456789abcdefghijkl",
+      DATABASE_URL: DB,
+      LOG_LEVEL: "silent",
+      SERVE_WIDGET: "false",
+      SERVE_CONSOLE: "false",
+      PLATFORM_ADMIN_TOKEN: platformToken,
+    });
     const models = new ModelRegistry({ deployments: [{ id: "extractive", provider: "builtin-extractive" }], aliases: { standard: ["extractive"] } });
     s = createServices(cfg, { sql, log: createLogger("silent"), models });
     app = createApp(s);
-    const tenantId = await createTenant(sql, "Audit");
+    tenantId = await createTenant(sql, "Audit");
     const k = generateAdminKey();
     await insertAdminKey(sql, tenantId, "ci-bot", k.hash, k.prefix);
     adminKey = k.key;
@@ -136,6 +186,44 @@ describe.skipIf(!DB)("addresses in the audit log of each object (postgres)", () 
     expect(rows[0]!.changes).toMatchObject({ url: "https://shop.example.com/path?key=[redacted]&page=[redacted]#[redacted]" });
     expect(rows[9]!.changes).toMatchObject({ baseUrl: "https://llm.example.com/path?key=[redacted]&page=[redacted]#[redacted]" });
   }, 60_000);
+
+  it("keeps no marker of an address with quotes, braces or angle brackets in its query, or slashes before its user-info", async () => {
+    const shapes = (m: string) => [
+      `https://shop.example.com/api?$filter=Type%20eq%20'News'&api_key=${m}quote`,
+      `https://shop.example.com/api?where={"t":"n"}&apikey=${m}json`,
+      `https://shop.example.com/api?q=<b>&key=${m}angle`,
+      `https:///${m}user3:${m}pass3@shop.example.com/api`,
+      `https://\\${m}userb:${m}passb@shop.example.com/api`,
+    ];
+    const kinds: Record<string, (url: string, i: number) => [string, unknown]> = {
+      action: (url, i) => ["/actions", { name: `shape_${i}`, title: "Shape", description: "d", url }],
+      api: (url, i) => ["/sources", { name: `Api ${i}`, type: "api", url, config: { itemsPath: "data", fields: { title: "title", body: "text" } } }],
+      feed: (url, i) => ["/sources", { name: `Feed ${i}`, type: "suggestions", url, access: ["public"] }],
+      mcp: (url, i) => ["/mcp-servers", { name: `shape_${i}`, title: "M", url, confirm: false }],
+      webhook: (url) => ["/webhooks", { url, events: ["handoff.requested"] }],
+      model: (url, i) => ["/model-connections", { name: `Shape ${i}`, provider: "openai-compatible", baseUrl: url, model: "m1" }],
+    };
+    let i = 0;
+    for (const [kind, make] of Object.entries(kinds)) {
+      for (const url of shapes(`mk${kind}`)) {
+        const [path, body] = make(url, ++i);
+        await admin("POST", path, body, 201);
+      }
+    }
+    const stored = JSON.stringify(await sql`SELECT action, changes FROM audit_log`);
+    for (const kind of Object.keys(kinds)) expect(stored).not.toContain(`mk${kind}`);
+  }, 60_000);
+
+  it("redacts the platform operator's changes to a tenant", async () => {
+    const r = await app.request(`/v1/platform/tenants/${tenantId}`, {
+      method: "PATCH",
+      headers: { authorization: `Bearer ${platformToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ metadata: { crm: "https://mkpu:mkpp@crm.example.com/x?id=mkpq", crmToken: "mkpt" } }),
+    });
+    expect(r.status, await r.text()).toBe(200);
+    const [row] = await sql<{ changes: unknown }[]>`SELECT changes FROM audit_log WHERE action = 'tenant.update'`;
+    expect(row!.changes).toEqual({ metadata: { crm: "https://crm.example.com/x?id=[redacted]", crmToken: "[redacted]" } });
+  });
 
   it("keeps a widget's token budget readable", async () => {
     const assistant = await admin("POST", "/assistants", { name: "Help" }, 201);
