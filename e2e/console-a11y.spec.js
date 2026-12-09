@@ -241,3 +241,33 @@ test("a dialog being read gives way: leaving the page, another dialog, the page'
     for (const release of holds) release();
   }
 });
+
+test("Run and Run all give the focus to the run they started", async ({ page }) => {
+  const headers = { authorization: `Bearer ${seed().adminKey}` };
+  const a = await (await page.request.post("/v1/admin/assistants", { headers, data: { name: "Run focus e2e", followUps: false, queryRewrite: false } })).json();
+  for (const name of ["Run focus first", "Run focus second"]) {
+    const suite = await (await page.request.post("/v1/admin/evals", { headers, data: { name, assistantId: a.id } })).json();
+    expect((await page.request.post(`/v1/admin/evals/${suite.id}/cases`, { headers, data: { cases: [{ question: "When is the office open?" }] } })).status()).toBe(201);
+  }
+  try {
+    await signIn(page);
+    await openPage(page, "assistants");
+    await page.getByRole("row").filter({ hasText: "Run focus e2e" }).getByRole("button", { name: "Edit" }).click();
+    await page.getByRole("dialog").getByLabel("Model alias").selectOption("fast");
+    await page.getByRole("dialog").getByRole("button", { name: "Save" }).click();
+    const offer = page.getByRole("dialog", { name: "Run the quality tests again?" });
+    const line = (name) => offer.getByRole("listitem").filter({ hasText: name });
+    await line("Run focus first").getByRole("button", { name: "Run" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(line("Run focus first").getByRole("link", { name: "Started: open" })).toBeFocused();
+    const all = offer.getByRole("button", { name: "Run all" });
+    await all.focus();
+    await page.keyboard.press("Enter");
+    await expect(line("Run focus second").getByRole("link", { name: "Started: open" })).toBeVisible();
+    // Nothing is left to run: the button is off, and the focus is on the first run started, not lost to the page.
+    await expect(all).toBeDisabled();
+    await expect(line("Run focus first").getByRole("link", { name: "Started: open" })).toBeFocused();
+  } finally {
+    await page.request.delete(`/v1/admin/assistants/${a.id}`, { headers });
+  }
+});
