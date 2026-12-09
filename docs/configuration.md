@@ -201,7 +201,7 @@ A used-up budget, a budget that at today's pace runs out before midnight UTC, an
 | `SERVE_WIDGET` / `WIDGET_DIST_DIR` | `true` | Serve `/widget/*`. Disable when you host the files on a CDN: copy the whole folder, `i18n/` included, and have the CDN send `Access-Control-Allow-Origin` for them ([theming](theming.md#languages)). |
 | `SERVE_CONSOLE` | `true` | Serve `/admin/` and `/demo`. |
 | `METRICS_TOKEN` | | Require a bearer token for `/metrics`. Without it `/metrics` is public (a warning is logged at start in production): set it, or block the path at the proxy. |
-| `SHUTDOWN_GRACE_MS` | `25000` | On SIGTERM, answers in progress get this long to finish; then they stop with `run.failed` `executor_lost` ("the answer was interrupted", in the visitor's language). Keep it about 15 seconds below the orchestrator's limit, see [operations](operations.md#stopping-and-restarting). |
+| `SHUTDOWN_GRACE_MS` | `25000` | On SIGTERM, answers in progress get this long to finish; then they stop with `run.failed` `executor_lost` ("the answer was interrupted", in the visitor's language). Keep it about 20 seconds below the orchestrator's limit, see [operations](operations.md#stopping-and-restarting). |
 | `API_SOURCE_PAGE_DELAY_MS` | `250` | Pause between the requests of one `api` source sync. |
 | `PLATFORM_ADMIN_TOKEN` | | At least 32 characters. Enables the [platform API](operations.md#tenants) to create, suspend and delete tenants. Unset: that API does not exist. |
 | `INGEST_ALLOW_PRIVATE_NETWORKS` | `false` | Allow knowledge sources (websites, sitemaps and llms.txt, single pages, API sources) to read private/loopback addresses (for sites and APIs on your internal network; keep off on shared hosts). |

@@ -83,7 +83,7 @@ export class RateLimiter {
       room >= 0
         ? previous > room
           ? start + span * (1 - room / previous)
-          : now // room again: a request counted meanwhile was rolled back
+          : now // not reached (a refusal leaves no room, and counts only grow); a fallback that also avoids dividing by 0
         : start + span + span * (1 - (limit - 1) / current);
     return Math.max(1, Math.ceil((Math.round(at) - now) / 1000));
   }

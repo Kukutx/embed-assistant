@@ -168,12 +168,12 @@ On SIGTERM (a rolling update, `docker compose stop`, a node drain) an instance:
 
 The orchestrator must wait longer than that, or it kills the process first
 and those answers are only marked failed about 12 seconds later
-(`RUN_REAPER_STALE_MS`) by another instance. Keep `SHUTDOWN_GRACE_MS` about 15 seconds below its limit:
+(`RUN_REAPER_STALE_MS`) by another instance. Keep `SHUTDOWN_GRACE_MS` about 20 seconds below its limit (those 15 seconds and a few to spare):
 
 | Runs on | Its limit | With the default 25 s |
 | --- | --- | --- |
-| Kubernetes (Helm chart) | `terminationGracePeriodSeconds` (60), which also covers `preStopSleepSeconds` (5) before SIGTERM | fits; up to `40000` fits too |
-| Kubernetes defaults | 30 seconds | lower it to `15000`, or raise the grace period |
+| Kubernetes (Helm chart) | `terminationGracePeriodSeconds` (60), which also covers `preStopSleepSeconds` (5) before SIGTERM | fits; up to `35000` fits too |
+| Kubernetes defaults | 30 seconds | lower it to `10000`, or raise the grace period |
 | Docker Compose | `stop_grace_period` (60 s in `docker-compose.yml`; Docker's own default is 10 s) | fits |
 
 An answer from a slow local model can take a minute or more: raise both
