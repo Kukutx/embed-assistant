@@ -34,6 +34,11 @@ export async function purgeExpired(sql: Sql, defaultDays: number): Promise<numbe
     DELETE FROM topic_reports x USING tenants t
     WHERE t.id = x.tenant_id AND coalesce(t.retention_days, ${defaultDays}) > 0
       AND x.created_at < now() - make_interval(days => coalesce(t.retention_days, ${defaultDays}))`;
+  // The usage ledger holds only numbers, but follows the same period: its UTC days that ended before it.
+  await sql`
+    DELETE FROM usage_ledger x USING tenants t
+    WHERE t.id = x.tenant_id AND coalesce(t.retention_days, ${defaultDays}) > 0
+      AND x.day < ((now() - make_interval(days => coalesce(t.retention_days, ${defaultDays}))) AT TIME ZONE 'UTC')::date`;
   // Images uploaded but never sent with a question.
   await sql`DELETE FROM attachments WHERE message_id IS NULL AND created_at < now() - interval '24 hours'`;
   await sql`DELETE FROM jobs WHERE status IN ('succeeded', 'failed') AND updated_at < now() - interval '30 days'`;

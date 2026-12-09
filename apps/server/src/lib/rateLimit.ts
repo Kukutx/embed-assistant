@@ -107,13 +107,12 @@ export class RateLimiter {
   }
 }
 
-/** Tokens used today (UTC) by a widget's runs. */
+/** Tokens used today (UTC) by a widget, from the usage ledger: deleting a conversation does not give them back. */
 export async function tokensUsedToday(sql: Sql, tenantId: string, widgetId: string): Promise<number> {
   const rows = await sql<{ total: string | null }[]>`
-    SELECT sum(coalesce(input_tokens, 0) + coalesce(output_tokens, 0)) AS total
-    FROM runs
-    WHERE tenant_id = ${tenantId} AND widget_id = ${widgetId}
-      AND created_at >= date_trunc('day', now() AT TIME ZONE 'utc') AT TIME ZONE 'utc'`;
+    SELECT input_tokens + output_tokens AS total
+    FROM usage_ledger
+    WHERE tenant_id = ${tenantId} AND widget_id = ${widgetId} AND day = (now() AT TIME ZONE 'UTC')::date`;
   return Number(rows[0]?.total ?? 0);
 }
 
