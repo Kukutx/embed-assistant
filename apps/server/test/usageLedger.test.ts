@@ -408,7 +408,7 @@ describe.skipIf(!DB)("migration 052: the ledger from the runs already stored (po
 
   beforeAll(() => {
     sql = createSql(DB!, 2);
-    dir = mkdtempSync(join(tmpdir(), "ea-migrations-"));
+    dir = mkdtempSync(join(tmpdir(), "ga-migrations-"));
     for (const f of readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith(".sql") && f < LEDGER)) copyFileSync(join(MIGRATIONS_DIR, f), join(dir, f));
   });
 
