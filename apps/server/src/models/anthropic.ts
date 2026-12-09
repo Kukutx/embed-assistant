@@ -166,6 +166,8 @@ export class AnthropicChat implements ChatModel {
         throw toModelError(err, emitted, deadline);
       }
       reported = true;
+      // No message_delta: the SDK ended the stream quietly (a stop while the caller was busy), so the final count never came.
+      if (billed && stopReason === null) outputTokens = Math.max(outputTokens, estimateTokens(wrote));
       yield { type: "usage", inputTokens, outputTokens };
     } finally {
       // Ended early (stopped, failed, or the caller stopped reading): what was billed still counts.

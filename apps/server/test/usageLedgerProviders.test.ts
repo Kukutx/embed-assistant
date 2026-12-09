@@ -45,8 +45,8 @@ async function until<T>(read: () => Promise<T> | T, done: (v: T) => boolean, ms 
   return v;
 }
 
-/** How the fake APIs answer: in full, in full without a usage chunk, holding after the first words, cutting off there, or refusing (500). */
-type Mode = "full" | "no-usage" | "hold" | "cut" | "error";
+/** How the fake APIs answer: in full, in full without a usage chunk, holding after the first words (or after many), cutting off there, or refusing (500). */
+type Mode = "full" | "no-usage" | "hold" | "many-hold" | "cut" | "error";
 const api = { mode: "full" as Mode, calls: 0, waiting: [] as (() => void)[] };
 const release = () => {
   for (const f of api.waiting.splice(0)) f();
@@ -66,7 +66,7 @@ function respond(res: ServerResponse, first: () => void, finish: () => void) {
     res.end();
   };
   if (api.mode === "cut") setTimeout(() => res.destroy(), 20);
-  else if (api.mode === "hold") api.waiting.push(end);
+  else if (api.mode === "hold" || api.mode === "many-hold") api.waiting.push(end);
   else setTimeout(end, 10);
 }
 
@@ -80,6 +80,7 @@ const anthropicApi = createServer((rq, res) => {
         sse(res, "message_start", { message: { id: "msg_t", type: "message", role: "assistant", content: [], model: "claude-t", stop_reason: null, stop_sequence: null, usage: { input_tokens: INPUT - 1000, cache_read_input_tokens: 1000, output_tokens: 1 } } });
         sse(res, "content_block_start", { index: 0, content_block: { type: "text", text: "" } });
         sse(res, "content_block_delta", { index: 0, delta: { type: "text_delta", text: FIRST } });
+        if (api.mode === "many-hold") for (let i = 0; i < 49; i++) sse(res, "content_block_delta", { index: 0, delta: { type: "text_delta", text: "x".repeat(40) } });
       },
       () => {
         sse(res, "content_block_delta", { index: 0, delta: { type: "text_delta", text: REST } });
@@ -117,7 +118,7 @@ const request = (signal: AbortSignal, partial: { inputTokens: number; outputToke
 });
 
 /** Reads a call as the executor does: usage chunks and early-end reports, and stops where told. */
-async function read(model: ChatModel, how: "all" | "stop-reading" | "abort") {
+async function read(model: ChatModel, how: "all" | "stop-reading" | "abort" | "busy-abort") {
   const ctl = new AbortController();
   const partial: { inputTokens: number; outputTokens: number }[] = [];
   const usage: ChatChunk[] = [];
@@ -127,6 +128,11 @@ async function read(model: ChatModel, how: "all" | "stop-reading" | "abort") {
       if (chunk.type === "usage") usage.push(chunk);
       if (chunk.type === "text" && how === "stop-reading") break;
       if (chunk.type === "text" && how === "abort") ctl.abort(new Error("stopped"));
+      if (chunk.type === "text" && how === "busy-abort" && !ctl.signal.aborted) {
+        // Stopped while the caller is busy with a piece (storing it): no read is waiting.
+        ctl.abort(new Error("stopped"));
+        await sleep(100);
+      }
     }
   } catch (err) {
     error = err;
@@ -188,6 +194,16 @@ describe("adapters: the tokens of a call that ends early", () => {
       expect(r.error).toBeDefined();
       expect(r.partial).toEqual([expected]);
     }
+    release();
+  });
+
+  it("estimates the output written when a stop ends the Anthropic stream quietly (the caller busy, no read waiting)", async () => {
+    api.mode = "many-hold";
+    const r = await read(anthropic, "busy-abort");
+    const counts = [...r.usage.flatMap((c) => (c.type === "usage" ? [c] : [])), ...r.partial];
+    // Once, with the input billed and at least the first words written (the SDK may have read more).
+    expect(counts.map((c) => c.inputTokens)).toEqual([INPUT]);
+    expect(counts[0]!.outputTokens).toBeGreaterThanOrEqual(estimateTokens(FIRST.length));
     release();
   });
 
