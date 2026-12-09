@@ -2,9 +2,10 @@ import { allowed } from "../lib/auth.js";
 import { LANG, plural, tx } from "../lib/i18n.js";
 import { api, busy, downloadFile, errorNotice, fmtBytes, fmtDuration, fmtNumber, h, hashParam, headRow, present, showError, technicalDetails, viewerZone } from "../lib/ui.js";
 import { csvSeparator } from "./answers.js";
-import { fmtDay, pauseText } from "../lib/readiness.js";
+import { fmtDay, pauseText, sentences } from "../lib/readiness.js";
 import { aliasName } from "./models.js";
 import { quickStart } from "./quickstart.js";
+import { listWords, partialRead } from "./knowledge.js";
 
 export async function overview(main) {
   const days = [7, 30, 90].includes(Number(hashParam("days"))) ? Number(hashParam("days")) : 7;
@@ -440,6 +441,27 @@ function alertText(a, days) {
         action: tx("Open Knowledge and sync it again; if it fails again, check that the site or API is reachable."),
         link: ["#/knowledge", tx("Knowledge")],
       };
+    case "source_list_refused": {
+      // The words of the source's own list (its shorterList), which is accepted in Knowledge.
+      const list = { ...p, held: p.measure === "held" };
+      return {
+        title: tx("The knowledge source \"{0}\" lists much less than before", p.source),
+        meaning: listWords(list).lists(list),
+        action: tx("Accept the shorter list only if the source really lists less now, for example after pages were taken down on purpose; otherwise there is nothing to do."),
+        link: ["#/knowledge", tx("Knowledge")],
+      };
+    }
+    case "source_sync_partial": {
+      const r = partialRead(p.reason, p.type, p, !!p.goneRemoved);
+      // The pages found gone that the read removed come first, as under the source's status.
+      const gone = p.goneRemoved ? partialRead("gone_removed", p.type, { count: p.goneRemoved }).said : "";
+      return {
+        title: tx("The knowledge source \"{0}\" was read only in part", p.source),
+        meaning: sentences(gone, r?.said ?? ""),
+        action: r?.todo ?? tx("Open Knowledge and check the source."),
+        link: ["#/knowledge", tx("Knowledge")],
+      };
+    }
     default:
       return { title: a.code, meaning: "", action: "", link: null };
   }

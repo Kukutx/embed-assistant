@@ -40,6 +40,7 @@ import { storedText } from "../i18n/messages.js";
 import { iso, isoOrNull } from "../lib/time.js";
 import { newId } from "../lib/ids.js";
 import { isUnreadable } from "../lib/storedSecrets.js";
+import { refusedList, syncNotes } from "../knowledge/apiSyncState.js";
 import { checkedFields, forgetChecks, requestSuggestionCheck, resultFields } from "../suggestions/queue.js";
 import type { Sql } from "./pool.js";
 
@@ -274,7 +275,7 @@ export interface SourceRow {
   config: ApiSourceSettings | null;
   /** api and suggestions sources: request headers, encrypted (never returned). */
   secret_headers_enc: string | null;
-  /** api sources: validators of the last complete read (see ingest.ts). */
+  /** api sources: what the last syncs left for the next one, and a list a sync refused (see apiSyncState.ts). */
   sync_state?: unknown;
   status: KnowledgeSource["status"];
   last_error: string | null;
@@ -403,6 +404,8 @@ export const toSource = (r: SourceRow, key: Buffer): KnowledgeSource => ({
   syncIntervalHours: r.sync_interval_hours,
   config: r.type === "api" && r.config ? { ...r.config, headersUnreadable: isUnreadable(key, r.secret_headers_enc) } : null,
   feed: r.type === "suggestions" && r.config ? { ...feedSettingsOf(r)!, headersUnreadable: isUnreadable(key, r.secret_headers_enc) } : null,
+  shorterList: refusedList(r),
+  syncNotes: syncNotes(r),
   lastIngestedAt: isoOrNull(r.last_ingested_at),
   createdAt: iso(r.created_at),
 });
@@ -1086,6 +1089,26 @@ export async function deleteSource(sql: Tx, tenantId: string, id: string, by: st
     if (gone) await detachFeed(tx, tenantId, id, { by, note: `Removed with the deleted source "${gone.name}"` });
     return !!gone;
   });
+}
+
+/**
+ * Queues a sync of a crawled source: marks it queued and adds its `ingest_source` job, in one statement, unless
+ * a sync of it is queued or running already (then false: two requests at once queue one sync). `exclusive`:
+ * not while a job of an earlier sync of it waits either (a failed attempt waiting to be tried again).
+ */
+export async function queueSourceSync(sql: Tx, tenantId: string, id: string, payload: Record<string, unknown> = {}, exclusive = false): Promise<boolean> {
+  const rows = await sql`
+    WITH queued AS (
+      UPDATE knowledge_sources SET status = 'queued', last_error = NULL, updated_at = now()
+      WHERE tenant_id = ${tenantId} AND id = ${id} AND status NOT IN ('queued', 'running')
+        AND NOT (${exclusive} AND EXISTS (
+          SELECT 1 FROM jobs
+          WHERE tenant_id = ${tenantId} AND type = 'ingest_source' AND status IN ('queued', 'running') AND payload->>'sourceId' = ${id}))
+      RETURNING tenant_id)
+    INSERT INTO jobs (id, tenant_id, type, payload)
+    SELECT ${newId("job")}, tenant_id, 'ingest_source', ${sql.json({ ...payload, sourceId: id } as never)} FROM queued
+    RETURNING id`;
+  return rows.length > 0;
 }
 
 export async function setSourceStatus(

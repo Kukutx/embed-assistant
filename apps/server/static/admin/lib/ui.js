@@ -226,6 +226,7 @@ const CONFLICTS = () => ({
   already_handled: tx("Someone else has already handled this. Reload the page to see the current state."),
   not_open: tx("This item is not open any more: it changed meanwhile. Close this window to see the list as it is now."),
   changed: tx("This item changed while you were reading it. Close this window to see the list as it is now."),
+  already_running: tx("This is already running or waiting to run. Try again once it has finished."),
 });
 /** Actions only an Owner may take (403 `owner_only`, by `details.action`); without one, the admin keys of 1.0.42. */
 const OWNER_ONLY = () => ({
@@ -575,6 +576,16 @@ export function modal(title, content, { wide = false } = {}) {
   return dlg;
 }
 
+/**
+ * Turns a dialog of `modal` that asked a question into a message once there is nothing left to do in it: its own
+ * title (heading and accessible name), and the focus on its Close (the caller removes its other buttons).
+ */
+export function asMessage(dlg, title) {
+  dlg.querySelector(".top h2").textContent = title;
+  dlg.setAttribute("aria-label", title);
+  dlg.querySelector(".top button").focus();
+}
+
 /** The element that had the focus last (see modal). */
 let lastFocus = null;
 document.addEventListener("focusin", (e) => (lastFocus = e.target));
@@ -586,14 +597,15 @@ let dialogMessages = 0;
  * Asks before an action that cannot be undone, in the console's own dialog (the browser's confirm()
  * blocks the page and cannot be styled or translated). Resolves true only when the action button
  * is pressed; Cancel, Escape, Close and leaving the page resolve false. Cancel has the focus, so Enter does not act.
+ * `details` (elements) go under the message.
  */
-export function confirmAction(message, actionLabel, { danger = true } = {}) {
+export function confirmAction(message, actionLabel, { danger = true, details = null } = {}) {
   return new Promise((resolve) => {
     let ok = false;
     const cancel = h("button", { class: "btn", type: "button", text: tx("Cancel"), onclick: () => dlg.close() });
     const act = h("button", { class: `btn ${danger ? "danger-solid" : "primary"}`, type: "button", text: actionLabel, onclick: () => { ok = true; dlg.close(); } });
     const id = `dlg-msg-${++dialogMessages}`;
-    const dlg = modal(tx("Please confirm"), h("div", { class: "confirm" }, h("p", { id, text: message }), h("div", { class: "row end" }, cancel, act)));
+    const dlg = modal(tx("Please confirm"), h("div", { class: "confirm" }, h("p", { id, text: message }), details, h("div", { class: "row end" }, cancel, act)));
     // Screen readers read the message with the dialog's name when focus lands on Cancel.
     dlg.setAttribute("aria-describedby", id);
     dlg.classList.add("narrow");
