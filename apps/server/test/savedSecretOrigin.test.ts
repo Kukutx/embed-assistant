@@ -13,7 +13,7 @@ import { loadConfig } from "../src/config.js";
 import { encrypt } from "../src/lib/crypto.js";
 import { secretMoves } from "../src/lib/storedSecrets.js";
 import { readApiPages } from "../src/knowledge/connectors/jsonApi.js";
-import { ApiSourceConfig } from "@embed-assistant/protocol";
+import { ApiSourceConfig } from "@m-ai-a/protocol";
 import { createSql, type Sql } from "../src/db/pool.js";
 import { migrate } from "../src/db/migrate.js";
 import { createTenant, insertAdminKey } from "../src/db/store.js";
