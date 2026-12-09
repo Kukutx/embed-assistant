@@ -4,6 +4,7 @@ import type { ChatChunk, ChatModel, ChatRequest, ChatTurn } from "./types.js";
 import { ModelError, failsOver } from "./types.js";
 import { injectTraceHeaders } from "../lib/telemetry.js";
 import { callDeadline, DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_TIMEOUT_MS, type CallDeadline } from "./deadline.js";
+import { estimateTokens } from "./usageEstimate.js";
 
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
@@ -112,48 +113,66 @@ export class AnthropicChat implements ChatModel {
     let outputTokens = 0;
     let stopReason: string | null = null;
     let emitted = false;
+    /** The API took the call (message_start): its input is billed from here. */
+    let billed = false;
+    /** Characters the model wrote (text, thinking, tool input), to estimate output an early end leaves unreported. */
+    let wrote = 0;
+    let reported = false;
     try {
-      for await (const event of stream) {
-        switch (event.type) {
-          case "message_start":
-            inputTokens =
-              (event.message.usage.input_tokens ?? 0) +
-              (event.message.usage.cache_read_input_tokens ?? 0) +
-              (event.message.usage.cache_creation_input_tokens ?? 0);
-            break;
-          case "content_block_delta":
-            // Thinking and tool input count as the model answering, not only text.
-            deadline.started();
-            if (event.delta.type === "text_delta") {
-              emitted = true;
-              yield { type: "text", text: event.delta.text };
-            }
-            break;
-          case "message_delta":
-            outputTokens = event.usage.output_tokens ?? outputTokens;
-            stopReason = event.delta.stop_reason ?? stopReason;
-            if (event.delta.stop_reason === "refusal") yield { type: "refusal" };
-            break;
-        }
-      }
-      // Read in full: no stall while the caller handles the tool calls below.
-      deadline.done();
-      if (stopReason === "tool_use") {
-        // Tool calls come from the assembled message, so inputs are complete JSON.
-        const final = await stream.finalMessage();
-        yield { type: "raw", provider: this.provider, content: final.content };
-        for (const block of final.content) {
-          if (block.type === "tool_use") {
-            const input = block.input && typeof block.input === "object" ? (block.input as Record<string, unknown>) : {};
-            yield { type: "tool_call", call: { id: block.id, name: block.name, input } };
+      try {
+        for await (const event of stream) {
+          switch (event.type) {
+            case "message_start":
+              billed = true;
+              inputTokens =
+                (event.message.usage.input_tokens ?? 0) +
+                (event.message.usage.cache_read_input_tokens ?? 0) +
+                (event.message.usage.cache_creation_input_tokens ?? 0);
+              outputTokens = event.message.usage.output_tokens ?? 0;
+              break;
+            case "content_block_delta":
+              // Thinking and tool input count as the model answering, not only text.
+              deadline.started();
+              if (event.delta.type === "text_delta") wrote += event.delta.text.length;
+              else if (event.delta.type === "thinking_delta") wrote += event.delta.thinking.length;
+              else if (event.delta.type === "input_json_delta") wrote += event.delta.partial_json.length;
+              if (event.delta.type === "text_delta") {
+                emitted = true;
+                yield { type: "text", text: event.delta.text };
+              }
+              break;
+            case "message_delta":
+              outputTokens = event.usage.output_tokens ?? outputTokens;
+              stopReason = event.delta.stop_reason ?? stopReason;
+              if (event.delta.stop_reason === "refusal") yield { type: "refusal" };
+              break;
           }
         }
+        // Read in full: no stall while the caller handles the tool calls below.
+        deadline.done();
+        if (stopReason === "tool_use") {
+          // Tool calls come from the assembled message, so inputs are complete JSON.
+          const final = await stream.finalMessage();
+          yield { type: "raw", provider: this.provider, content: final.content };
+          for (const block of final.content) {
+            if (block.type === "tool_use") {
+              const input = block.input && typeof block.input === "object" ? (block.input as Record<string, unknown>) : {};
+              yield { type: "tool_call", call: { id: block.id, name: block.name, input } };
+            }
+          }
+        }
+      } catch (err) {
+        if (req.signal.aborted) throw err;
+        throw toModelError(err, emitted, deadline);
       }
-    } catch (err) {
-      if (req.signal.aborted) throw err;
-      throw toModelError(err, emitted, deadline);
+      reported = true;
+      // No message_delta: the SDK ended the stream quietly (a stop while the caller was busy), so the final count never came.
+      if (billed && stopReason === null) outputTokens = Math.max(outputTokens, estimateTokens(wrote));
+      yield { type: "usage", inputTokens, outputTokens };
+    } finally {
+      // Ended early (stopped, failed, or the caller stopped reading): what was billed still counts.
+      if (billed && !reported) req.onPartialUsage?.({ inputTokens, outputTokens: Math.max(outputTokens, estimateTokens(wrote)) });
     }
-    yield { type: "usage", inputTokens, outputTokens };
   }
 }
 
