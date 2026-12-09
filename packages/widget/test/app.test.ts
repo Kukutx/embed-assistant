@@ -1361,13 +1361,13 @@ describe("a person taking over a conversation nobody asked a person for", () => 
     expect(followed).toBe(false);
   });
 
-  /** The settings of a widget paused with the notice (1.0.44), else as `route` answers. */
+  /** The settings of a widget paused with the notice (1.0.45), else as `route` answers. */
   const pausedTo =
     (route: Route): Route =>
     (path, method, body, init) =>
       path.endsWith("/config") ? json({ ...config(), paused: { mode: "notice" } }) : route(path, method, body, init);
 
-  it("paused meanwhile: the paused screen, until a person takes the conversation over (1.0.44)", async () => {
+  it("paused meanwhile: the paused screen, until a person takes the conversation over (1.0.45)", async () => {
     const { follows, route } = unasked();
     const w = mount(undefined, {}, pausedTo(route));
     w.handle.open();
@@ -1380,7 +1380,7 @@ describe("a person taking over a conversation nobody asked a person for", () => 
     expect(w.$(".ea-footer")!.hidden).toBe(false);
   });
 
-  it("paused, with a conversation a person already handles: the chat, not the paused screen (1.0.44)", async () => {
+  it("paused, with a conversation a person already handles: the chat, not the paused screen (1.0.45)", async () => {
     const { route } = unasked();
     const w = mount(
       undefined,
@@ -2020,7 +2020,7 @@ describe("phones", () => {
   });
 });
 
-describe("a paused widget (1.0.44)", () => {
+describe("a paused widget (1.0.45)", () => {
   /** The settings say paused (`mode`), or not (null), as `state.paused` says when they are read. */
   const pausedConfig =
     (state: { paused: string | null }, theme: Json = {}): Route =>

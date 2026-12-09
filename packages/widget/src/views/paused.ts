@@ -1,4 +1,4 @@
-/** The paused screen: the widget is paused by its administrators (1.0.44). */
+/** The paused screen: the widget is paused by its administrators (1.0.45). */
 import { I, h } from "../dom.js";
 import type { Env } from "../state.js";
 import { linkList, noticeCard } from "./home.js";

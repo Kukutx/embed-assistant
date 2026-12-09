@@ -71,7 +71,7 @@ export const ErrorCode = {
    */
   PrivacyAckRequired: "privacy_ack_required",
   /**
-   * 403 (1.0.44): the widget is paused by its administrators. New conversations, questions, searches and help-center
+   * 403 (1.0.45): the widget is paused by its administrators. New conversations, questions, searches and help-center
    * reads are refused; a conversation a person on the team handles goes on (messages, replies, its events).
    */
   WidgetPaused: "widget_paused",
@@ -91,7 +91,7 @@ export const RunFailureCode = {
 export type RunFailureCode = (typeof RunFailureCode)[keyof typeof RunFailureCode];
 
 /**
- * `reason` of a run.cancelled event (1.0.44); absent when the visitor stopped the answer or a person on the team took the
+ * `reason` of a run.cancelled event (1.0.45); absent when the visitor stopped the answer or a person on the team took the
  * conversation over. Other reasons may be added.
  */
 export const RunCancelReason = {
@@ -262,7 +262,7 @@ export const PublicWidgetConfig = z.object({
     .nullable()
     .optional(),
   /**
-   * The widget is paused by its administrators (1.0.44); absent or null = it runs. `hide`: show no button and open
+   * The widget is paused by its administrators (1.0.45); absent or null = it runs. `hide`: show no button and open
    * nothing by itself; `notice`: the chat shows a fixed notice (with `theme.notice` and `theme.links`) instead of
    * the input box. Either way new questions get 403 `widget_paused`; a conversation a person handles goes on.
    */

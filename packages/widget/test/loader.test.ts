@@ -421,7 +421,7 @@ describe("loader, texts in more than one language (1.0.43)", () => {
   });
 });
 
-describe("loader, a paused widget (1.0.44)", () => {
+describe("loader, a paused widget (1.0.45)", () => {
   const launcher = () => host().shadowRoot!.querySelector<HTMLButtonElement>(".ea-launcher")!;
   const teaser = () => host().shadowRoot!.querySelector(".ea-teaser");
   const withTeaser = (paused: unknown) => ({ ...config, theme: { ...(config.theme as object), teaser: "Domande?", teaserDelay: 0 }, paused });

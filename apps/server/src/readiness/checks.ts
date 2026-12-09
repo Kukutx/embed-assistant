@@ -158,7 +158,7 @@ export interface ReadinessContext {
     features: { history: boolean; storage: string; voice: boolean; attachments: boolean; feedback: boolean };
     /** `everyone`, or `signed-in` (the site sends who the visitor is). */
     access: string;
-    /** Paused since `at` (ISO) by `by`, with what visitors see; null while it runs (1.0.44). */
+    /** Paused since `at` (ISO) by `by`, with what visitors see; null while it runs (1.0.45). */
     paused: { at: string; by: string | null; mode: string } | null;
   };
   assistant: {
@@ -497,7 +497,7 @@ export const CHECKS: CheckDef[] = [
       return todo("nobody");
     },
   },
-  // 1.0.44: a paused widget answers nobody. A warning while it lasts, gone on resume; nobody confirms it.
+  // 1.0.45: a paused widget answers nobody. A warning while it lasts, gone on resume; nobody confirms it.
   {
     id: "paused",
     severity: "advice",

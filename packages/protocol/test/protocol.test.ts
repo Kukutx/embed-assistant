@@ -422,7 +422,7 @@ describe("texts per language (1.0.43)", () => {
   });
 });
 
-describe("pausing a widget (1.0.44)", () => {
+describe("pausing a widget (1.0.45)", () => {
   const config = { widgetId: "wgt_1", assistant: { name: "A", greeting: "Hi", suggestions: [], placeholder: null, disclaimer: null }, theme: {}, defaultLocale: null, features: { feedback: true, sources: true, history: true }, protocolVersion: "1" };
 
   it("reads a public config with and without the pause (an older server sends none)", () => {

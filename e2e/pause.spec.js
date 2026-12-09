@@ -1,6 +1,6 @@
 import { allowConsoleError, expect, expectAccessible, openPage, seed, signIn, signInAs, test, withTestDatabase } from "./helpers.js";
 
-// Pausing a widget from the console (1.0.44), as an administrator does during an incident, and what a
+// Pausing a widget from the console (1.0.45), as an administrator does during an incident, and what a
 // visitor meets meanwhile on a page that embeds it with the real loader.
 
 /** A widget of its own (the seeded one stays as the other tests expect it), with a notice and a link. */
