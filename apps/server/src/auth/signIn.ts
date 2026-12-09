@@ -88,7 +88,8 @@ export const signInFailed = () =>
 
 export type FailureCause = "password" | "code";
 /** Why an attempt on a known account failed, as `auth.login-denied` records it. */
-export type DeniedReason = "password" | "second-factor" | "disabled" | "passwords_off";
+/** `busy`: counted, but the password was not checked (the hash queue was full: the answer was 503). */
+export type DeniedReason = "password" | "second-factor" | "disabled" | "passwords_off" | "busy";
 
 /** The row of console_sign_in_holds that counts an e-mail's attempts in the current hour (all addresses). */
 const ACCOUNT_ROW = "*";
@@ -328,12 +329,20 @@ export class SignIns {
     const candidates = all.filter(qualifies).slice(0, MAX_ACCOUNTS_PER_SIGN_IN);
     const attempt = await this.attempt(this.subject(input.email), this.address(meta), "password");
     const accepted: AccountRow[] = [];
-    if (attempt.allowed) {
-      for (const a of candidates) if (await passwords.verify(a.password_hash!, input.password)) accepted.push(a);
-      if (!candidates.length) await passwords.dummy(input.password);
-    } else {
-      // Refused without looking, in the time the checks would take.
-      for (let i = 0; i < Math.max(1, candidates.length); i++) await passwords.dummy(input.password);
+    try {
+      if (attempt.allowed) {
+        for (const a of candidates) if (await passwords.verify(a.password_hash!, input.password)) accepted.push(a);
+        if (!candidates.length) await passwords.dummy(input.password);
+      } else {
+        // Refused without looking, in the time the checks would take.
+        for (let i = 0; i < Math.max(1, candidates.length); i++) await passwords.dummy(input.password);
+      }
+    } catch (err) {
+      // The hash queue was full (503 busy): the attempt counted above is still recorded, and a hold it started too.
+      if (err instanceof ApiError && err.code === ErrorCode.Busy) {
+        this.recordAttempt(all, attempt, meta, "password", (a) => (a.disabled ? "disabled" : !a.local_passwords ? "passwords_off" : "busy"));
+      }
+      throw err;
     }
     if (!accepted.length) {
       // One count for every refusal: the public metrics must not tell known e-mails from unknown ones.

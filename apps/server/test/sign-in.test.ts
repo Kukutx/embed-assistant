@@ -304,10 +304,24 @@ describe.skipIf(!DB)("password sign-in (postgres)", () => {
       expect(await t.sql`SELECT 1 FROM audit_log WHERE action = 'users.unlocked' AND target_id = ${u.id}`).toHaveLength(1);
     });
 
+    /** Runs `fn` with the server's password checks going through `queue` (the hasher's own work is unchanged). */
+    const withQueue = async <T>(queue: HashQueue, fn: () => Promise<T>): Promise<T> => {
+      const real = t.s.passwords;
+      t.s.passwords = Object.assign(Object.create(Object.getPrototypeOf(real)), real, { queue });
+      try {
+        return await fn();
+      } finally {
+        t.s.passwords = real;
+      }
+    };
+
     it("holds a burst of attempts sent at the same moment after the first 10", async () => {
       const u = await account("editor");
       const a = ip();
-      const answers = await Promise.all(Array.from({ length: 20 }, () => t.auth("/auth/password", { email: u.email, password: OTHER }, { ip: a })));
+      // A queue with room for the whole burst: what a full one answers is the next test's.
+      const answers = await withQueue(new HashQueue(2, 50), () =>
+        Promise.all(Array.from({ length: 20 }, () => t.auth("/auth/password", { email: u.email, password: OTHER }, { ip: a }))),
+      );
       // Any other answer, with its status and error, so a failure says what came back.
       expect(answers.filter((r) => r.status !== 401).map((r) => ({ status: r.status, error: r.body?.error }))).toEqual([]);
       await backgroundIdle();
@@ -315,6 +329,37 @@ describe.skipIf(!DB)("password sign-in (postgres)", () => {
       expect((await audits(u.id, "auth.locked")).map((x) => x.changes)).toEqual([{ cause: "password", seconds: 900 }]);
       expect((await signIn(u.email, PW, a)).status).toBe(401);
       expect((await signIn(u.email, PW, ip())).body.next).toBe("done");
+    });
+
+    it("counts and records a burst the full password queue refused, and holds it after the first 10", async () => {
+      const u = await account("editor");
+      const a = ip();
+      // No room at all (as a burst on the WebAssembly hasher, 1 running and 10 waiting, meets in the end): every answer is
+      // 503 busy, never 500, and every attempt still counts, with its audit entry and the hold's.
+      const answers = await withQueue(new HashQueue(0, 0), () =>
+        Promise.all(Array.from({ length: 20 }, () => t.auth("/auth/password", { email: u.email, password: OTHER }, { ip: a }))),
+      );
+      expect(new Set(answers.map((r) => `${r.status} ${r.body?.error?.details?.reason}`))).toEqual(new Set(["503 password_queue"]));
+      await backgroundIdle();
+      expect((await audits(u.id, "auth.login-denied")).map((x) => x.changes)).toEqual(Array.from({ length: 10 }, () => ({ reason: "busy" })));
+      expect((await audits(u.id, "auth.locked")).map((x) => x.changes)).toEqual([{ cause: "password", seconds: 900 }]);
+      expect((await signIn(u.email, PW, a)).status).toBe(401);
+      expect((await signIn(u.email, PW, ip())).body.next).toBe("done");
+    });
+
+    it("makes the fixed hash for unknown e-mails again when a full queue refused it", async () => {
+      const h = new PasswordHasher({ params: t.passwords.params });
+      const open = h.queue;
+      const set = (q: HashQueue) => ((h as unknown as { queue: HashQueue }).queue = q);
+      try {
+        set(new HashQueue(0, 0));
+        await expect(h.dummy(PW)).rejects.toMatchObject({ status: 503 });
+        // The queue has room again: an unknown e-mail answers as a known one does, not 503 for good.
+        set(open);
+        await expect(h.dummy(PW)).resolves.toBeUndefined();
+      } finally {
+        await h.close();
+      }
     });
 
     it("does not count attempts refused while held off", async () => {

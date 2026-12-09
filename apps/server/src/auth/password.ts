@@ -214,11 +214,15 @@ export class PasswordHasher {
 
   /** One hash against a fixed value, so a sign-in for an unknown e-mail takes as long as one for a known one. */
   async dummy(password: string): Promise<void> {
-    // Made once, with today's parameters (not counted: it is not part of a request's work).
+    // Made once, with today's parameters (not counted: it is not part of a request's work). A failed attempt (a full
+    // queue) is not kept: the next call makes it again, so unknown e-mails do not keep answering otherwise than known ones.
     this.dummyHash ??= (async () => {
       const salt = nodeCrypto.randomBytes(SALT_BYTES);
       return encodePhc(this.params, salt, await this.compute(nodeCrypto.randomBytes(24).toString("base64url"), salt, this.params, TAG_BYTES, false));
-    })();
+    })().catch((err: unknown) => {
+      this.dummyHash = null;
+      throw err;
+    });
     await this.verify(await this.dummyHash, password || " ");
   }
 

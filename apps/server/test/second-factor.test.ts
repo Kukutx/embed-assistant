@@ -207,7 +207,10 @@ describe.skipIf(!DB)("second factor (postgres)", () => {
       const answers = await Promise.all(Array.from({ length: 12 }, () => t.auth("/auth/second-factor", { pending: p, code: "000000" }, { ip: ip() })));
       await backgroundIdle();
       expect(answers.filter((r) => r.status === 401 || r.status === 410)).toHaveLength(12);
-      expect(wrongChecks() - before).toBe(5);
+      // At most 5: the 5th check ends the sign-in, so a check reserved before it but not yet run finds it gone (410).
+      expect(wrongChecks() - before).toBeGreaterThan(0);
+      expect(wrongChecks() - before).toBeLessThanOrEqual(5);
+      expect(await t.sql`SELECT 1 FROM console_pending_sign_ins WHERE token_hash = ${sha256(p)}`).toHaveLength(0);
     });
 
     it("checks at most 20 codes for one account, also when they arrive together from many addresses", async () => {
