@@ -1,6 +1,7 @@
 import type { Region } from "@m-ai-a/protocol";
 import { injectTraceHeaders } from "../lib/telemetry.js";
 import { ModelError, isRetryableStatus } from "./types.js";
+import { errorText } from "./limits.js";
 
 export interface Reranker {
   readonly id: string;
@@ -47,7 +48,7 @@ export class HttpReranker implements Reranker {
       body: JSON.stringify({ model: this.o.model, query, documents, top_n: topN }),
     });
     if (!res.ok) {
-      const text = await res.text().catch(() => "");
+      const text = await errorText(res);
       throw new ModelError(`rerank ${res.status}: ${text.slice(0, 300)}`, isRetryableStatus(res.status), res.status);
     }
     return parseRerank(await res.json(), documents.length);

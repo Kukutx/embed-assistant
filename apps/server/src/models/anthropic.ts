@@ -217,7 +217,7 @@ function toModelError(err: unknown, emitted: boolean, deadline: CallDeadline): M
   if (err instanceof Anthropic.APIError && err.status) {
     return new ModelError(`anthropic ${err.status}`, !emitted && failsOver(err.status, err.message), err.status, err.message.slice(0, 300));
   }
-  return new ModelError(`anthropic: ${(err as Error)?.message ?? String(err)}`, !emitted);
+  return Object.assign(new ModelError(`anthropic: ${(err as Error)?.message ?? String(err)}`, !emitted), { cause: err });
 }
 
 const CACHEABLE = new Set(["text", "image", "tool_use", "tool_result"]);

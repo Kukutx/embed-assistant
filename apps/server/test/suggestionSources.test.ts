@@ -360,6 +360,35 @@ describe.skipIf(!DB)("suggestion sources: a feed and the verified answers visito
     expect(v.lists.find((l: { language: string }) => l.language === "en").items).toEqual([expect.objectContaining({ text: CIE_EN, origin: "feed", answered: true })]);
   });
 
+  it("shows a feed's items only while anyone may read the feed, as for verified answers; opening it again asks for a check", async () => {
+    await sharedFeed();
+    await drain();
+    const waiting = async () => (await sql`SELECT 1 FROM jobs WHERE type = 'check_suggestions' AND status = 'queued' AND payload->>'assistantId' = ${assistantId}`).length;
+    const feedItems = async () => (await view(assistantId)).lists.flatMap((l: { items: { origin: string }[] }) => l.items).filter((i: { origin: string }) => i.origin === "feed");
+    const before = await shownTexts(widgetId);
+    expect(before.main).toContain(CIE);
+    expect(before.en).toEqual([CIE_EN]);
+    try {
+      // Every suggested question shows to anyone who opens the widget: a feed for staff or signed-in visitors shows none.
+      for (const access of [["staff"], ["users"]]) {
+        await admin("PATCH", `/sources/${feedId}`, { access });
+        const shown = await shownTexts(widgetId);
+        expect(shown.main, access[0]).not.toContain(CIE);
+        expect(shown.en ?? [], access[0]).toEqual([]);
+        expect(await feedItems(), access[0]).toEqual([]);
+        await drain();
+      }
+      // Public again (also with another tag): checked again at once, then shown as before.
+      await admin("PATCH", `/sources/${feedId}`, { access: ["public", "staff"] });
+      expect(await waiting()).toBe(1);
+      await drain();
+      expect(await shownTexts(widgetId)).toEqual(before);
+    } finally {
+      await admin("PATCH", `/sources/${feedId}`, { access: ["public"] });
+      await drain();
+    }
+  });
+
   it("gives each language the widget offers its own list, flags and notice, and no list to a language it does not offer", async () => {
     await sharedFeed();
     const lengths = (c: { suggestions?: string[]; suggestionsQuotesReady?: boolean[] }) => [c.suggestions?.length, c.suggestionsQuotesReady?.length];

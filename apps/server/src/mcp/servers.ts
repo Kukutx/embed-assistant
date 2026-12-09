@@ -9,7 +9,8 @@ import { cachedTools, McpClient, McpRpcError, modelToolName } from "./client.js"
 import { httpProblem, outboundProblem, type OutboundCode, type OutboundProblem } from "../lib/outbound.js";
 import { toolResultText } from "./protocol.js";
 import { maskSecrets } from "../lib/secrets.js";
-import { isUnreadable, openSecret, SECRET_UNREADABLE, UnreadableSecretError } from "../lib/storedSecrets.js";
+import { shownAddress } from "../lib/addresses.js";
+import { isUnreadable, openSecret, SECRET_UNREADABLE, secretMoves, secretOriginChanged, UnreadableSecretError } from "../lib/storedSecrets.js";
 import { approvedInUse, toolsShown, type StoredApproval } from "./approval.js";
 
 type Tx = Sql | import("postgres").TransactionSql<{}>;
@@ -42,12 +43,12 @@ export interface McpServerRow {
 /** A stored "cannot be read" error no longer holds once the headers can be read (SECRET_KEY_PREVIOUS, entered again). */
 const lastErrorOf = (r: McpServerRow, key: Buffer) => (r.last_error_code === SECRET_UNREADABLE && !isUnreadable(key, r.headers) ? null : r.last_error);
 
-/** `key` reads the stored headers, to say when they cannot be read. */
-export const toMcpServer = (r: McpServerRow, key: Buffer): McpServer => ({
+/** `key` reads the stored headers, to say when they cannot be read; without `whole`, only the address's origin (roles without config:write). */
+export const toMcpServer = (r: McpServerRow, key: Buffer, whole = true): McpServer => ({
   id: r.id,
   name: r.name,
   title: r.title,
-  url: r.url,
+  url: shownAddress(r.url, whole),
   headerNames: r.header_names,
   headersUnreadable: isUnreadable(key, r.headers),
   confirm: r.confirm,
@@ -94,6 +95,8 @@ export async function updateMcpServer(sql: Tx, key: Buffer, tenantId: string, id
   return inTransaction(sql, async (tx) => {
     const [c] = await tx<McpServerRow[]>`SELECT * FROM mcp_servers WHERE tenant_id = ${tenantId} AND id = ${id} FOR NO KEY UPDATE`;
     if (!c) return null;
+    // Saved headers (credentials) go only to the origin they were saved for: another one needs them again.
+    if (p.url !== undefined && p.headers === undefined && c.headers && secretMoves(c.url, p.url)) throw secretOriginChanged("headers", "headers", c.url);
     const headers = p.headers !== undefined ? (Object.keys(p.headers).length ? encrypt(key, JSON.stringify(p.headers)) : null) : c.headers;
     const headerNames = p.headers !== undefined ? Object.keys(p.headers) : c.header_names;
     const allowed = p.allowedTools !== undefined ? p.allowedTools : c.allowed_tools;

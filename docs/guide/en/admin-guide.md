@@ -253,7 +253,7 @@ The list shows **Source**, **Access** (its access tags), **Status** (**ready**, 
 
 1. **Add knowledge**.
 2. **Name** (for example "Help pages") and **Type**: **Website (follow links)**.
-3. **URL**: the start page of the section to cover, for example `https://www.example.com/help/`. Only pages under that folder are read.
+3. **URL**: the start page of the section to cover, for example `https://www.example.com/help/`. Only pages under that folder are read. Never put a key or token in it: the addresses of its pages are shown to visitors as sources.
 4. **Access tags**: leave `public` for content anyone may read.
 5. **Max pages** (200 by default) and **Keep in sync**: **Only when I click Sync**, **Every 6 hours**, **Daily** or **Weekly**. **Daily**, selected already, suits most sites.
 6. **Add**. Reading runs in the background; the page refreshes by itself until the status is **up to date**.
@@ -317,7 +317,7 @@ A list your systems publish of what visitors look for, such as the most searched
 3. Press **Test**: you see how many items were read and the first ten by rank, each marked **Used** or **Skipped** with the reason (no text, shorter than 3 or longer than 120 characters, looks like personal data, listed already). Of a list with many pages, a test reads only the first ones and shows their items.
 4. **Add**, then choose the feed in each assistant that should show it (**Assistants → Edit → Suggested questions: also show**).
 
-At most 100 items are read. An item shows only while the assistant's sources answer it. A feed that fails or returns an empty list keeps its last items for 7 days; its **Status** says why it failed. For the same reason **Keep in sync** offers no **Weekly** for a feed.
+At most 100 items are read. An item shows only while the assistant's sources answer it, and only while the feed's **Access tags** include `public`: suggested questions show to everyone who opens the widget. A feed that fails or returns an empty list keeps its last items for 7 days; its **Status** says why it failed. For the same reason **Keep in sync** offers no **Weekly** for a feed.
 
 ### Verified answers
 
@@ -382,6 +382,7 @@ When sources are synced, your knowledge (pages, documents) goes to the search mo
 ### Replace a key, test a model
 
 - **New key** (expired, revoked, moved to another account): **Edit**, paste it in **API key** (empty keeps the old one), **Test the connection**, **Save**.
+- **Another server address or kind of server**: a saved key is sent only to the address it was saved for. When the address moves to another site, or you change **Kind of server**, paste the key again: otherwise **Save**, **Load the server's models** and **Test the connection** say so under **API key**. A new path on the same site keeps the key. The same holds for the headers of actions and MCP servers, and for the client secret of single sign-on.
 - **Test** in the list checks a saved model in one click. Use it after every alert on the Overview.
 - **Available until** (optional): the last day the model or its key can be used, when the provider has announced the model's retirement or the key has an expiry date. From 60 days before, the list shows **ending soon** and the Overview and the readiness check warn you. The model keeps answering: connect the next one in time.
 - **Where it processes the data**: **Automatic** reads it from the address: **In the EU** for AWS or Google regions in the EU, **Outside the EU** for Claude, OpenAI's standard address and regions outside the EU (London and Zurich included), **Not known** for other providers and for OpenAI's European address, whose region is Europe with Switzerland, not only the EU. A model on your network counts where your server runs (**Settings → Vendor details → Hosting country**). A relay on your network that passes the questions to another provider (LiteLLM, for example) counts there too, though it may send them elsewhere: set its region by hand. When the provider's contract says otherwise, choose **In the EU**, **Outside the EU** or **Not known**. An Azure "EU Data Zone" follows the EU Data Boundary, which may include Norway and Switzerland: check before choosing **In the EU**. Your choice holds for that address and model: when you change either, it goes back to **Automatic**, and the list says so after saving. The list shows it next to each model (**EU**, **outside the EU**, **region not known**).
@@ -552,6 +553,8 @@ The **Passwords** card shows whether **Allow passwords in this organization** is
 - **Lost their phone or passkey**: **Use a recovery code** at sign-in; with none left, **Reset second factor**.
 - **"E-mail or password is wrong, or there were too many attempts"**: check the e-mail, wait a few minutes, or **Unlock**.
 - **Nobody can get in** (the only Owner lost their second factor, or single sign-on stopped working while passwords are off): sign in with an admin key (**Other ways to sign in**), or ask whoever runs the server to use the `console-access` command ([operations](../../operations.md#console-access)).
+
+The address of a webhook, action, MCP server, AI model server, or API or feed source may hold a key (a Slack or Teams webhook address is one). People who cannot change it (Editors, Analysts, Agents and Viewers) see only its site, such as `https://hooks.example.com`. Website, page and sitemap sources show their whole address to everyone, since their pages are cited to visitors.
 
 **Common mistakes.** Inviting an e-mail different from the one in the identity provider. Making everyone an admin. Giving operators the **Editor** role: editors cannot answer visitors. Giving a manager who only needs numbers the **Analyst** role: analysts read and export conversations; **Viewer** shows the statistics only. Sending a set-password link through a shared mailbox or channel: whoever opens it first sets the password.
 

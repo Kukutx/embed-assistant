@@ -24,9 +24,11 @@ import { ErrorCode } from "@m-ai-a/protocol";
 import { maskSecrets } from "../lib/secrets.js";
 import { ANTHROPIC_API_URL, dataLocation } from "./location.js";
 import { regionOf, storedRegion } from "./region.js";
-import { isUnreadable, readSecret, SECRET_UNREADABLE } from "../lib/storedSecrets.js";
+import { isUnreadable, readSecret, SECRET_UNREADABLE, secretMoves, secretOriginChanged } from "../lib/storedSecrets.js";
 import { PRIVATE_ALIAS } from "./registry.js";
 import { availabilityOf, dayOf } from "./expiry.js";
+import { cappedFetch, errorText, readText } from "./limits.js";
+import { shownAddress } from "../lib/addresses.js";
 
 export const SYNC_MS = 15_000;
 
@@ -78,13 +80,14 @@ export function connectionLocation(t: { provider: string; baseUrl: string | null
 
 /**
  * `key` reads the stored key, to say when it cannot be read; `warnDays`: MODEL_EXPIRY_WARNING_DAYS; `timeZone`: the viewer's,
- * in which the days to `availableUntil` are counted; `hostingCountry`: the vendor's (models on this network are there).
+ * in which the days to `availableUntil` are counted; `hostingCountry`: the vendor's (models on this network are there);
+ * without `whole`, only the base URL's origin (roles without config:write).
  */
-export const toModelConnection = (r: ModelConnectionRow, allowPrivate: boolean, key: Buffer, warnDays = 60, timeZone = "UTC", hostingCountry: string | null = null): ModelConnection => ({
+export const toModelConnection = (r: ModelConnectionRow, allowPrivate: boolean, key: Buffer, warnDays = 60, timeZone = "UTC", hostingCountry: string | null = null, whole = true): ModelConnection => ({
   id: r.id,
   name: r.name,
   provider: r.provider,
-  baseUrl: r.base_url,
+  baseUrl: r.base_url === null ? null : shownAddress(r.base_url, whole),
   model: r.model,
   hasApiKey: r.api_key_enc !== null,
   apiKeyHint: r.api_key_hint,
@@ -129,6 +132,18 @@ export async function createConnection(d: ConnectionDeps, tenantId: string, inpu
   return row!;
 }
 
+/** The address a connection's calls go to: its own, or the provider's public API. */
+const addressOf = (t: { provider: string; baseUrl: string | null }) => t.baseUrl ?? (t.provider === "anthropic" ? ANTHROPIC_API_URL : null);
+
+/**
+ * A saved key is sent only to the provider and origin it was saved for: a probe or a change that points it elsewhere
+ * without a new key is refused (400 `secret_origin_changed` at `apiKey`).
+ */
+function assertKeyStays(saved: Pick<ModelConnectionRow, "provider" | "base_url">, next: { provider: string; baseUrl: string | null }): void {
+  const from = { provider: saved.provider, baseUrl: saved.base_url };
+  if (next.provider !== from.provider || secretMoves(addressOf(from), addressOf(next))) throw secretOriginChanged("apiKey", "API key", addressOf(from), from.provider);
+}
+
 export async function updateConnection(d: ConnectionDeps, tenantId: string, id: string, patch: ModelConnectionPatch): Promise<ModelConnectionRow | null> {
   const set: Record<string, unknown> = {};
   if (patch.name !== undefined) set.name = patch.name;
@@ -148,20 +163,28 @@ export async function updateConnection(d: ConnectionDeps, tenantId: string, id: 
   if (patch.outputPricePerMillion !== undefined) set.output_price_per_mtok = patch.outputPricePerMillion;
   if (patch.availableUntil !== undefined) set.available_until = patch.availableUntil;
   if (patch.outputMarking !== undefined) set.output_marking = patch.outputMarking;
-  // A region set by hand is for one address and model: another one goes back to its default, unless the same request
-  // sets another region (the console sends every field, the region it showed included).
-  const moved = [
-    patch.baseUrl !== undefined ? d.sql`base_url IS DISTINCT FROM ${patch.baseUrl}::text` : null,
-    patch.model !== undefined ? d.sql`model IS DISTINCT FROM ${patch.model}::text` : null,
-  ].filter((x) => x !== null);
-  const region = patch.region === undefined ? d.sql`region` : d.sql`${patch.region}::text`;
-  if (patch.region !== undefined && !moved.length) set.region = patch.region;
-  const regionSet = moved.length ? d.sql`, region = CASE WHEN (${moved.reduce((a, b) => d.sql`${a} OR ${b}`)}) AND region IS NOT DISTINCT FROM ${region} THEN NULL ELSE ${region} END` : d.sql``;
-  if (!Object.keys(set).length) return getConnection(d.sql, tenantId, id);
-  const [row] = await d.sql<ModelConnectionRow[]>`
-    UPDATE model_connections SET ${d.sql(set)}${regionSet}, updated_at = now()
-    WHERE tenant_id = ${tenantId} AND id = ${id} RETURNING *`;
-  return row ?? null;
+  // The key check reads the row it writes, under a lock: a save that moved the key meanwhile is seen.
+  return d.sql.begin(async (tx) => {
+    const [c] = await tx<ModelConnectionRow[]>`SELECT * FROM model_connections WHERE tenant_id = ${tenantId} AND id = ${id} FOR NO KEY UPDATE`;
+    if (!c) return null;
+    if (patch.apiKey === undefined && c.api_key_enc) {
+      assertKeyStays(c, { provider: patch.provider ?? c.provider, baseUrl: patch.baseUrl !== undefined ? patch.baseUrl : c.base_url });
+    }
+    // A region set by hand is for one address and model: another one goes back to its default, unless the same request
+    // sets another region (the console sends every field, the region it showed included).
+    const moved = [
+      patch.baseUrl !== undefined ? tx`base_url IS DISTINCT FROM ${patch.baseUrl}::text` : null,
+      patch.model !== undefined ? tx`model IS DISTINCT FROM ${patch.model}::text` : null,
+    ].filter((x) => x !== null);
+    const region = patch.region === undefined ? tx`region` : tx`${patch.region}::text`;
+    if (patch.region !== undefined && !moved.length) set.region = patch.region;
+    const regionSet = moved.length ? tx`, region = CASE WHEN (${moved.reduce((a, b) => tx`${a} OR ${b}`)}) AND region IS NOT DISTINCT FROM ${region} THEN NULL ELSE ${region} END` : tx``;
+    if (!Object.keys(set).length) return c;
+    const [row] = await tx<ModelConnectionRow[]>`
+      UPDATE model_connections SET ${tx(set)}${regionSet}, updated_at = now()
+      WHERE tenant_id = ${tenantId} AND id = ${id} RETURNING *`;
+    return row ?? null;
+  });
 }
 
 export async function deleteConnection(sql: Sql, tenantId: string, id: string): Promise<boolean> {
@@ -216,7 +239,8 @@ function refusedTarget(baseUrl: string | null, allowPrivate: boolean): "outbound
 }
 
 export function buildChatModel(t: ConnectionTarget, allowPrivate: boolean, firstTokenTimeoutMs?: number, stallTimeoutMs?: number): ChatModel {
-  const fetch = guardedFetch(allowPrivate);
+  // Answers capped while read (a line of a stream, or the whole of any other answer).
+  const fetch = cappedFetch(guardedFetch(allowPrivate));
   // Where it is: by its address, or outside while private addresses may not be called (connectionLocation).
   // Only an admin's explicit trust lets one outside serve private.
   const privateOverride = t.trustedPrivate ? true : undefined;
@@ -302,7 +326,7 @@ export async function listProviderModels(t: Omit<ProbeTarget, "id" | "model">, a
         ? { authorization: `Bearer ${t.apiKey}` }
         : {};
   const res = await guardedFetch(allowPrivate)(url, { headers, signal: AbortSignal.timeout(20_000) });
-  const text = await res.text();
+  const text = res.ok ? await readText(res) : await errorText(res);
   if (!res.ok) throw new ModelError(`${url} answered ${res.status}`, false, res.status, text.slice(0, 300));
   let body: { data?: { id?: unknown }[]; models?: { name?: unknown; model?: unknown }[] };
   try {
@@ -315,13 +339,17 @@ export async function listProviderModels(t: Omit<ProbeTarget, "id" | "model">, a
   return [...new Set(names.filter((n): n is string => typeof n === "string" && n.length > 0))].sort();
 }
 
-/** The connection's details for a probe: the typed key, or the saved one when the key was left out. */
+/**
+ * The connection's details for a probe: the typed key, or the saved one when the key was left out, and then only
+ * for the provider and origin it was saved for (400 `secret_origin_changed` otherwise).
+ */
 export async function probeTarget(d: ConnectionDeps, tenantId: string, p: ModelConnectionProbe, log?: Pick<Logger, "warn">): Promise<ProbeTarget> {
   let apiKey = p.apiKey ?? null;
   let keyUnreadable = false;
   if (p.apiKey === undefined && p.connectionId) {
     const row = await getConnection(d.sql, tenantId, p.connectionId);
     if (row?.api_key_enc) {
+      assertKeyStays(row, p);
       apiKey = readSecret(d.key, row.api_key_enc, { kind: "model_connection", id: row.id, tenantId, name: row.name }, log);
       keyUnreadable = apiKey === null;
     }

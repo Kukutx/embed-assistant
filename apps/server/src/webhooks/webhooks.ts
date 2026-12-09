@@ -1,4 +1,5 @@
 import { createHmac, randomBytes } from "node:crypto";
+import { STATUS_CODES } from "node:http";
 import type { Logger } from "pino";
 import type { Webhook, WebhookEventType, WebhookInput } from "@m-ai-a/protocol";
 import type { Sql } from "../db/pool.js";
@@ -8,6 +9,8 @@ import { iso } from "../lib/time.js";
 import { enqueueJob, type JobRow } from "../knowledge/jobs.js";
 import { safeFetch } from "../knowledge/safeFetch.js";
 import { isUnreadable, openSecret } from "../lib/storedSecrets.js";
+import { shownAddress } from "../lib/addresses.js";
+import { maskSecrets } from "../lib/secrets.js";
 
 type Tx = Sql | import("postgres").TransactionSql<{}>;
 
@@ -23,10 +26,10 @@ export interface WebhookRow {
   updated_at: Date;
 }
 
-/** `key` reads the signing secret, to say when it cannot be read. */
-export const toWebhook = (r: WebhookRow, key: Buffer): Webhook => ({
+/** `key` reads the signing secret, to say when it cannot be read; without `whole`, only the address's origin (roles without config:write). */
+export const toWebhook = (r: WebhookRow, key: Buffer, whole = true): Webhook => ({
   id: r.id,
-  url: r.url,
+  url: shownAddress(r.url, whole),
   description: r.description,
   events: r.events,
   enabled: r.enabled,
@@ -96,6 +99,18 @@ export async function emitWebhook(sql: Tx, tenantId: string, type: WebhookEventT
   return hooks.length;
 }
 
+/**
+ * What a failed delivery stores and shows: the status and its standard reason phrase ("HTTP 500 Internal Server
+ * Error"). Never the receiver's answer: it may hold anything, and roles that only read configuration see deliveries.
+ */
+export const deliveryError = (status: number): string => `HTTP ${status}${STATUS_CODES[status] ? ` ${STATUS_CODES[status]}` : ""}`;
+
+/** A stored delivery error as shown: one saved before 1.0.45 ("HTTP 500: <the receiver's answer>") as deliveryError. */
+export function shownDeliveryError(stored: string | null): string | null {
+  const old = stored ? /^HTTP (\d{3}): /.exec(stored) : null;
+  return old ? deliveryError(Number(old[1])) : stored;
+}
+
 /** `webhook-signature` value per the Standard Webhooks specification. */
 export function signWebhook(secret: string, id: string, timestamp: number, body: string): string {
   const key = Buffer.from(secret.startsWith("whsec_") ? secret.slice(6) : secret, "base64");
@@ -124,5 +139,9 @@ export async function deliverWebhook(deps: { sql: Sql; key: Buffer; log: Logger;
       "webhook-signature": signWebhook(secret, p.eventId, ts, p.body),
     },
   });
-  if (res.status < 200 || res.status >= 300) throw new Error(`HTTP ${res.status}: ${res.body.slice(0, 200)}`);
+  if (res.status < 200 || res.status >= 300) {
+    // The receiver's answer goes to the server logs only (shortened, key-like strings hidden).
+    deps.log.warn({ webhook: hook.id, status: res.status, body: maskSecrets(res.body.slice(0, 300)) }, "webhook delivery failed");
+    throw new Error(deliveryError(res.status));
+  }
 }

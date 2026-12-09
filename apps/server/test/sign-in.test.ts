@@ -3,7 +3,9 @@
  * one answer for every failure, holds per account and address, the account-wide slow-down, notices,
  * set-password links, forgot password, the request rules of /auth and the audit log.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { ErrorCode } from "@m-ai-a/protocol";
+import { ApiError } from "../src/lib/errors.js";
 import { sha256 } from "../src/lib/crypto.js";
 import { backgroundIdle } from "../src/lib/background.js";
 import { createTenant } from "../src/db/store.js";
@@ -377,6 +379,9 @@ describe.skipIf(!DB)("password sign-in (postgres)", () => {
       const open = h.queue;
       const set = (q: HashQueue) => ((h as unknown as { queue: HashQueue }).queue = q);
       try {
+        // Made when the hasher was created: as if that had failed, it is made at the first use.
+        await h.dummy(PW);
+        (h as unknown as { dummyHash: Promise<string> | null }).dummyHash = null;
         set(new HashQueue(0, 0));
         await expect(h.dummy(PW)).rejects.toMatchObject({ status: 503 });
         // The queue has room again: an unknown e-mail answers as a known one does, not 503 for good.
@@ -385,6 +390,59 @@ describe.skipIf(!DB)("password sign-in (postgres)", () => {
       } finally {
         await h.close();
       }
+    });
+
+    it("makes the fixed hash for unknown e-mails when it starts: the first unknown e-mail takes one hash, as a known one does", async () => {
+      const h = new PasswordHasher({ params: t.passwords.params });
+      try {
+        const runs = vi.spyOn(h.queue, "run");
+        await h.dummy(PW);
+        expect(runs).toHaveBeenCalledTimes(1);
+      } finally {
+        await h.close();
+      }
+    });
+
+    it("signs in when the queue is full at the rehash, and stores today's hash at a later sign-in", async () => {
+      const u = await t.user("editor");
+      const older = new PasswordHasher({ params: { ...t.passwords.params, passes: t.passwords.params.passes + 1 } });
+      try {
+        await t.sql`UPDATE console_users SET password_hash = ${await older.hash(PW)} WHERE id = ${u.id}`;
+      } finally {
+        await older.close();
+      }
+      const stored = async () => (await t.sql<{ password_hash: string }[]>`SELECT password_hash FROM console_users WHERE id = ${u.id}`)[0]!.password_hash;
+      const before = await stored();
+      const real = t.s.passwords;
+      t.s.passwords = Object.assign(Object.create(Object.getPrototypeOf(real)), real, {
+        hash: () => Promise.reject(new ApiError(ErrorCode.Busy, "the server is busy checking passwords; try again in a moment", { reason: "password_queue" }, 1, 503)),
+      });
+      try {
+        const r = await signIn(u.email, PW);
+        expect(r.status, r.body?.error?.details?.reason).toBe(200);
+        expect(r.body.next).toBe("done");
+      } finally {
+        t.s.passwords = real;
+      }
+      expect((await stored()) === before, "the hash waits for a later sign-in").toBe(true);
+      expect((await signIn(u.email, PW)).body.next).toBe("done");
+      expect(t.passwords.needsRehash(await stored())).toBe(false);
+    });
+
+    it("answers 503 with Retry-After when the database ended a transaction to be tried again (deadlock, serialization)", async () => {
+      const u = await account();
+      for (const code of ["40P01", "40001"]) {
+        const spy = vi.spyOn(signIns(t.s), "signIn").mockRejectedValueOnce(Object.assign(new Error("deadlock detected"), { name: "PostgresError", code }));
+        try {
+          const r = await signIn(u.email, PW);
+          expect(r.status, code).toBe(503);
+          expect(r.headers.get("retry-after"), code).toBe("1");
+          expect(r.body.error, code).toMatchObject({ code: "busy", details: { reason: "retry" } });
+        } finally {
+          spy.mockRestore();
+        }
+      }
+      expect((await signIn(u.email, PW)).body.next).toBe("done");
     });
 
     it("does not count attempts refused while held off", async () => {

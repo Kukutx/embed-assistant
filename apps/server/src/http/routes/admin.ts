@@ -78,6 +78,7 @@ import {
   listMessages,
   listSources,
   listWidgets,
+  readsWithHeaders,
   pauseWidget,
   resumeWidget,
   setSourceStatus,
@@ -92,6 +93,7 @@ import {
   originOf,
   queueSourceSync,
 } from "../../db/store.js";
+import { seesWholeAddress, WHOLE_ADDRESS_NOTE } from "../../auth/permissions.js";
 import { isListSource, refusedState, shorterListId } from "../../knowledge/apiSyncState.js";
 import { embedSourceDescriptions, upsertDocument, type ShorterListAcceptance } from "../../knowledge/ingest.js";
 import { checkImportRows, deleteAnswer, deleteSourceDocument, importAnswers, listAnswers, saveAnswer } from "../../knowledge/answers.js";
@@ -112,6 +114,7 @@ import { actorName, param, route } from "../define.js";
 import type { AppEnv, Services } from "../env.js";
 import type { WidgetCache } from "../middleware.js";
 import { publicSuffixWildcard } from "../../auth/origin.js";
+import { secretOriginChanged } from "../../lib/storedSecrets.js";
 import { hostingCountry } from "../../lib/vendor.js";
 
 /** Control characters no text file has (tabs and line breaks are fine): a binary file read as text. */
@@ -128,6 +131,9 @@ function refusePublicSuffix(origins: string[] | undefined): void {
     bad.map((i) => ({ path: `allowedOrigins.${i}`, message: "a wildcard on a public suffix lets in every site under it", code: "custom", reason: "origin_public_suffix" })),
   );
 }
+
+/** Whether the caller sees a source's whole address: an api or suggestions source's may carry a key (seesWholeAddress). */
+const wholeAddress = (c: Context<AppEnv>, type: SourceRow["type"]) => !readsWithHeaders(type) || seesWholeAddress(c.get("actor").role);
 
 const AttachSource = z.object({ sourceId: z.string().min(1).max(64), changeNote: z.string().trim().max(300).optional() });
 const CreatedWidget = z.object({ widget: Widget, identitySecret: z.string(), embedSnippet: z.string() });
@@ -499,8 +505,8 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
     });
 
   // ------------------------------------------------------------------ knowledge
-  route(app, { method: "get", path: "/v1/admin/sources", tag: A, summary: "List knowledge sources", auth: "admin", response: { status: 200, schema: z.array(KnowledgeSource) } },
-    async (c) => c.json((await listSources(sql, tid(c))).map((r) => toSource(r, s.secretsKey))));
+  route(app, { method: "get", path: "/v1/admin/sources", tag: A, summary: "List knowledge sources", description: WHOLE_ADDRESS_NOTE, auth: "admin", response: { status: 200, schema: z.array(KnowledgeSource) } },
+    async (c) => c.json((await listSources(sql, tid(c))).map((r) => toSource(r, s.secretsKey, wholeAddress(c, r.type)))));
 
   route(app, {
       method: "post", path: "/v1/admin/sources", tag: A, summary: "Create a knowledge source",
@@ -518,11 +524,11 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       return c.json(toSource(src, s.secretsKey), 201);
     });
 
-  route(app, { method: "get", path: "/v1/admin/sources/{id}", tag: A, summary: "Get a knowledge source", auth: "admin", response: { status: 200, schema: KnowledgeSource } },
+  route(app, { method: "get", path: "/v1/admin/sources/{id}", tag: A, summary: "Get a knowledge source", description: WHOLE_ADDRESS_NOTE, auth: "admin", response: { status: 200, schema: KnowledgeSource } },
     async (c) => {
       const src = await getSource(sql, tid(c), param(c, "id"));
       if (!src) throw notFound("source");
-      return c.json(toSource(src, s.secretsKey));
+      return c.json(toSource(src, s.secretsKey, wholeAddress(c, src.type)));
     });
 
   route(app, {
@@ -570,7 +576,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       } else if (accept) {
         throw running();
       }
-      return c.json(toSource(src, s.secretsKey), 202);
+      return c.json(toSource(src, s.secretsKey, wholeAddress(c, src.type)), 202);
     });
 
   route(app, { method: "patch", path: "/v1/admin/sources/{id}", tag: A, summary: "Update a knowledge source", auth: "admin", body: KnowledgeSourcePatch, response: { status: 200, schema: KnowledgeSource } },
@@ -593,7 +599,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       auth: "admin", body: ApiSourceTestInput, response: { status: 200, schema: ApiSourceTestResult },
     },
     async (c, { body }) => {
-      const headers = await testHeaders(c, body.config.headers, body.sourceId, body.url);
+      const headers = await testHeaders(c, body.config.headers, body.sourceId, body.url, "config.headers");
       const limits = testLimits(s.cfg.SOURCE_TEST_TIMEOUT_MS);
       try {
         const r = await previewApi(body.url, body.config, { allowPrivate: s.ingest.allowPrivate, headers, ...limits });
@@ -617,16 +623,14 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
     return new ApiError(ErrorCode.BadRequest, `could not read the ${what}: ${(err as Error).message}`, reason ? { reason, ...(status ? { status } : {}) } : undefined);
   }
 
-  /** The headers a test sends: those given, else those stored for `sourceId`, only to that source's own origin. */
-  async function testHeaders(c: Context<AppEnv>, given: Record<string, string> | undefined, sourceId: string | undefined, url: string): Promise<Record<string, string>> {
+  /** The headers a test sends: those given, else those stored for `sourceId`, only to that source's own origin (`field`: where they are given). */
+  async function testHeaders(c: Context<AppEnv>, given: Record<string, string> | undefined, sourceId: string | undefined, url: string, field: string): Promise<Record<string, string>> {
     if (given !== undefined || !sourceId) return given ?? {};
     const src: SourceRow | null = await getSource(sql, tid(c), sourceId);
     if (!src) throw notFound("source");
     // Stored headers (API keys) only ever go to the origin of the source they were saved for.
     const origin = src.url ? originOf(src.url) : null;
-    if (src.secret_headers_enc && (!origin || originOf(url) !== origin)) {
-      throw badRequest(`the stored headers of this source are only sent to ${origin ?? "its own address"}; send the headers again to test another address`);
-    }
+    if (src.secret_headers_enc && (!origin || originOf(url) !== origin)) throw secretOriginChanged(field, "headers", src.url);
     // Headers saved under another SECRET_KEY: a 400 with `reason: "secret_unreadable"` (app.ts).
     return openHeaders(s.secretsKey, src.secret_headers_enc, { kind: "source", id: src.id, tenantId: src.tenant_id }, s.log);
   }
@@ -640,7 +644,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       auth: "admin", body: SuggestionFeedTestInput, response: { status: 200, schema: SuggestionFeedTestResult },
     },
     async (c, { body }) => {
-      const headers = await testHeaders(c, body.feed.headers, body.sourceId, body.url);
+      const headers = await testHeaders(c, body.feed.headers, body.sourceId, body.url, "feed.headers");
       const limits = testLimits(s.cfg.SOURCE_TEST_TIMEOUT_MS);
       try {
         const read = await readFeed(body.url, body.feed, { allowPrivate: s.ingest.allowPrivate, headers, ...limits });

@@ -38,6 +38,7 @@ import { deleteModelOrder, listModelOrders, saveModelOrder } from "../../models/
 import { defaultRegion } from "../../models/region.js";
 import { hostingCountry } from "../../lib/vendor.js";
 import { param, route } from "../define.js";
+import { seesWholeAddress, WHOLE_ADDRESS_NOTE } from "../../auth/permissions.js";
 import type { AppEnv, Services } from "../env.js";
 
 const tid = (c: Context<AppEnv>) => c.get("tenantId");
@@ -59,12 +60,13 @@ export function adminModelRoutes(app: Hono<AppEnv>, s: Services): void {
       description:
         "`tz`: the viewer's time zone (IANA), in which `daysLeft` and `availability` count the days to `availableUntil`; absent or unknown: UTC. " +
         "`region`: where each processes the data, as an admin set it or else the default for its address (`regionAuto`); a model on your network " +
-        "is where the installation runs (the vendor's hosting country).",
+        `is where the installation runs (the vendor's hosting country). ${WHOLE_ADDRESS_NOTE}`,
       auth: "admin", query: ModelConnectionListQuery, response: { status: 200, schema: z.array(ModelConnection) },
     },
     async (c, { query }) => {
       const [rows, country] = await Promise.all([listConnections(sql, tid(c)), hostingCountry(sql)]);
-      return c.json(rows.map((r) => toModelConnection(r, deps.allowPrivate, deps.key, s.cfg.MODEL_EXPIRY_WARNING_DAYS, query.tz, country)));
+      const whole = seesWholeAddress(c.get("actor").role);
+      return c.json(rows.map((r) => toModelConnection(r, deps.allowPrivate, deps.key, s.cfg.MODEL_EXPIRY_WARNING_DAYS, query.tz, country, whole)));
     });
 
   route(app, {
@@ -117,7 +119,8 @@ export function adminModelRoutes(app: Hono<AppEnv>, s: Services): void {
   route(app, {
       method: "patch", path: "/v1/admin/model-connections/{id}", tag: A, summary: "Update a connected AI model",
       description:
-        "Leave out `apiKey` to keep the stored key; `null` removes it. The same `private_external` rule as on create applies to the result when the change sets `provider`, `baseUrl`, `aliases` or `trustedPrivate`. " +
+        "Leave out `apiKey` to keep the stored key; `null` removes it. The stored key is kept only with its provider and origin: a change of `provider`, or of `baseUrl` to another origin, " +
+        "without `apiKey` is a 400 with `details[].reason: \"secret_origin_changed\"` at `apiKey` (1.0.45). The same `private_external` rule as on create applies to the result when the change sets `provider`, `baseUrl`, `aliases` or `trustedPrivate`. " +
         "A `region` set holds for its address and model: a change of `baseUrl` or `model` goes back to the default for the new address, unless it sets another `region` too; `region: null` goes back to the default.",
       auth: "admin", body: ModelConnectionPatch, response: { status: 200, schema: ModelConnection },
     },
@@ -160,7 +163,9 @@ export function adminModelRoutes(app: Hono<AppEnv>, s: Services): void {
 
   route(app, {
       method: "post", path: "/v1/admin/model-connections/test", tag: A, summary: "Try connection details",
-      description: "Sends a one-line prompt with the given details (saved or not) and reports the reply or the error. Leave out `apiKey` and pass `connectionId` to use a saved connection's key.",
+      description:
+        "Sends a one-line prompt with the given details (saved or not) and reports the reply or the error. Leave out `apiKey` and pass `connectionId` to use a saved connection's key: " +
+        "only with its saved provider and origin, otherwise a 400 with `details[].reason: \"secret_origin_changed\"` (1.0.45).",
       auth: "admin", body: ModelConnectionProbe, response: { status: 200, schema: ModelConnectionTestResult },
     },
     async (c, { body }) => {
@@ -171,7 +176,9 @@ export function adminModelRoutes(app: Hono<AppEnv>, s: Services): void {
 
   route(app, {
       method: "post", path: "/v1/admin/model-connections/models", tag: A, summary: "List the models a server offers",
-      description: "Calls the server's model list (`GET {baseUrl}/models`; for Anthropic `GET /v1/models`) so the console can offer the names to pick from.",
+      description:
+        "Calls the server's model list (`GET {baseUrl}/models`; for Anthropic `GET /v1/models`) so the console can offer the names to pick from. " +
+        "A saved connection's key (`connectionId` without `apiKey`) is used only with its saved provider and origin, otherwise a 400 with `details[].reason: \"secret_origin_changed\"` (1.0.45).",
       auth: "admin", body: ModelConnectionProbe, response: { status: 200, schema: ModelList },
     },
     async (c, { body }) => {

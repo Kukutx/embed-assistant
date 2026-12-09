@@ -276,6 +276,11 @@ const FIELD_LABELS = () => ({
   signInUrl: tx("Sign-in page address"),
   signInMessage: tx("Message for visitors who are not signed in"),
   "theme.links": tx("Links on the start screen"),
+  apiKey: tx("API key"),
+  headers: tx("Headers (JSON, stored encrypted)"),
+  "config.headers": tx("Headers (JSON, stored encrypted)"),
+  "feed.headers": tx("Headers (JSON, stored encrypted)"),
+  clientSecret: tx("Client secret"),
 });
 /** Refinements with a stable reason (`details[].reason`). */
 const REASONS = {
@@ -296,6 +301,8 @@ const REASONS = {
   web_url: (f) => tx("{0}: only web addresses starting with https:// or http:// are accepted.", f),
   url_parentheses: (f) => tx("{0}: parentheses in the address must come in pairs.", f),
   privacy_url_needed: () => tx("To ask visitors to confirm they have read the privacy notice, enter its address."),
+  secret_origin_changed: (f) => tx("{0}: what is saved is sent only to the address it was saved for. Enter it again to use this address.", f),
+  placeholder_in_host: (f) => tx("{0}: write the site in the address. Only the path and the query may take values from the arguments.", f),
   country: (f) => tx("{0}: choose a country from the list.", f),
   range_empty: () => tx("The end of the period must come after its start."),
   range_too_long: (f, d) => tx("This period is too long for these figures: at most {0} days. Choose a longer step (a day or a month) or a shorter period.", fmtNumber(d.maximum)),
@@ -329,6 +336,13 @@ function pathLabel(path, form) {
     if (base) return tx("{0}, line {1}", base, Number(item[2]) + 1);
   }
   return el?.dataset.label ?? null;
+}
+
+/** Why a test call was not made (its `code`), in words; null for any other code. */
+export function notCalledText(code) {
+  if (code === "secret_unreadable") return tx("Headers not readable: enter them again.");
+  // In a test both mean that the arguments move the call to another site: the address has to change, not the headers.
+  return code === "placeholder_in_host" || code === "secret_origin_changed" ? REASONS.placeholder_in_host(pathLabel("url")) : null;
 }
 
 /** One validation problem in words, or null when its kind is unknown. */

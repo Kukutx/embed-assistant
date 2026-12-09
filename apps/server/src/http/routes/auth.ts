@@ -99,12 +99,13 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
   };
 
   /**
-   * An enabled owner finished a single sign-on: recorded, and the organization's passwords turned off once per set-up
-   * (in its own transaction, after the one that linked them). A failure is logged: the next owner sign-in tries again.
+   * An enabled owner finished a single sign-on with the configuration saved at `revision`: recorded, and the
+   * organization's passwords turned off once per set-up (in its own transaction, after the one that linked them). A
+   * failure is logged: the next owner sign-in tries again.
    */
-  const afterOwnerSignIn = async (c: Context<AppEnv>, tenantId: string, issuer: string) => {
+  const afterOwnerSignIn = async (c: Context<AppEnv>, tenantId: string, issuer: string, revision: Date) => {
     try {
-      if (await sql.begin((tx) => ownerSignedIn(tx, tenantId, issuer))) {
+      if (await sql.begin((tx) => ownerSignedIn(tx, tenantId, issuer, revision))) {
         await passwordsTurnedOff(s, tenantId, c.req.routePath, {
           ip: c.get("clientAddress") ?? null,
           userAgent: c.req.header("user-agent") ?? null,
@@ -220,7 +221,7 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
         return fail(result.reason);
       }
       await audit(c, sso.tenant_id, "auth.login", { id: result.user.id, name: result.user.email });
-      if (result.user.role === "owner") await afterOwnerSignIn(c, sso.tenant_id, identity.issuer);
+      if (result.user.role === "owner") await afterOwnerSignIn(c, sso.tenant_id, identity.issuer, sso.updated_at);
       return c.redirect(consoleUrl({ code: await createLoginCode(sql, result.user.id) }), 302);
     } catch (err) {
       if (!(err instanceof OidcError)) s.log.error({ err }, "single sign-on failed");
@@ -390,6 +391,11 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
         const [t] = await tx<{ local_passwords: boolean }[]>`SELECT local_passwords FROM tenants WHERE id = ${tenantId} FOR NO KEY UPDATE`;
         if (t && !t.local_passwords) throw passwordsOffRefusal();
         await tx`DELETE FROM sso_configs WHERE tenant_id = ${tenantId}`;
+        // The people's rows before their sessions, in id order (as endPasswordWork): each person's own changes take their
+        // row first, so they run before or after this, never in a deadlock.
+        await tx`SELECT 1 FROM console_users WHERE tenant_id = ${tenantId} ORDER BY id FOR NO KEY UPDATE`;
+        // Codes not yet redeemed, then the sessions (as updateUser): one redeemed at this moment has its session ended too.
+        await tx`DELETE FROM console_login_codes WHERE user_id IN (SELECT id FROM console_users WHERE tenant_id = ${tenantId})`;
         await tx`DELETE FROM console_sessions WHERE method = 'sso' AND user_id IN (SELECT id FROM console_users WHERE tenant_id = ${tenantId})`;
       });
       return c.body(null, 204);

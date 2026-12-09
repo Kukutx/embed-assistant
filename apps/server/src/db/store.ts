@@ -40,6 +40,7 @@ import { storedText } from "../i18n/messages.js";
 import { iso, isoOrNull } from "../lib/time.js";
 import { newId } from "../lib/ids.js";
 import { isUnreadable } from "../lib/storedSecrets.js";
+import { shownAddress } from "../lib/addresses.js";
 import { refusedList, syncNotes } from "../knowledge/apiSyncState.js";
 import { checkedFields, forgetChecks, requestSuggestionCheck, resultFields } from "../suggestions/queue.js";
 import type { Sql } from "./pool.js";
@@ -390,12 +391,13 @@ export const toMessage = (r: MessageRow): Message => ({
 });
 
 /** `key` reads an api source's stored headers, to say when they cannot be read. */
-export const toSource = (r: SourceRow, key: Buffer): KnowledgeSource => ({
+/** `whole`: whether the caller may see the whole address (see sourceAddressWhole); otherwise only its origin. */
+export const toSource = (r: SourceRow, key: Buffer, whole = true): KnowledgeSource => ({
   id: r.id,
   name: r.name,
   type: r.type,
   description: r.description ?? null,
-  url: r.url,
+  url: r.url === null ? null : shownAddress(r.url, whole),
   access: r.access,
   status: r.status,
   lastError: r.last_error,

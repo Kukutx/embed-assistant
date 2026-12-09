@@ -14,6 +14,7 @@ import { rotateSecrets } from "../src/ops/rotateSecrets.js";
 import { signIns } from "../src/http/routes/signIn.js";
 import { metrics } from "../src/lib/metrics.js";
 import { issueLink } from "../src/auth/links.js";
+import { createSql } from "../src/db/pool.js";
 import { consoleApp, lockWaiters, type ConsoleApp } from "./fixtures/consoleApp.js";
 
 const DB = process.env.TEST_DATABASE_URL;
@@ -215,10 +216,47 @@ describe.skipIf(!DB)("second factor (postgres)", () => {
       const u = await withTotp();
       const p = (await signIn(u.email)).body.pending;
       const before = wrongChecks();
-      const answers = await Promise.all(Array.from({ length: 12 }, () => t.auth("/auth/second-factor", { pending: p, code: "000000" }, { ip: ip() })));
+      // The person's row held: every request reserves its check, then waits for the row before its code is looked at.
+      let release!: () => void;
+      const released = new Promise<void>((r) => (release = r));
+      let locked!: () => void;
+      const isLocked = new Promise<void>((r) => (locked = r));
+      const hold = t.sql.begin(async (tx) => {
+        await tx`SELECT 1 FROM console_users WHERE id = ${u.id} FOR UPDATE`;
+        locked();
+        await released;
+      });
+      await isLocked;
+      const early: { status: number; reason: string }[] = [];
+      const requests = Array.from({ length: 12 }, () =>
+        t.auth("/auth/second-factor", { pending: p, code: "000000" }, { ip: ip() }).then((r) => {
+          early.push({ status: r.status, reason: r.body?.error?.details?.reason });
+          return r;
+        }),
+      );
+      let waiting = 0;
+      // Its own connection: the requests may take all of the pool's.
+      const probe = createSql(DB!, 1);
+      try {
+        // Every request either answered at once or waits for the row.
+        for (const until = Date.now() + 8000; Date.now() < until; await new Promise((r) => setTimeout(r, 20))) {
+          [{ n: waiting }] = await probe<{ n: number }[]>`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+          if (early.length + waiting >= 12) break;
+        }
+        // Exactly 5 got a check; the other 7 had none left and were answered at once, no code looked at.
+        expect({ waiting, answered: early.length }).toEqual({ waiting: 5, answered: 7 });
+        expect(early).toEqual(Array.from({ length: 7 }, () => ({ status: 410, reason: "pending_expired" })));
+        expect(wrongChecks() - before).toBe(0);
+      } finally {
+        release();
+        await hold;
+        await probe.end({ timeout: 5 });
+      }
+      const answers = await Promise.all(requests);
       await backgroundIdle();
       expect(answers.filter((r) => r.status === 401 || r.status === 410)).toHaveLength(12);
-      // At most 5: the 5th check ends the sign-in, so a check reserved before it but not yet run finds it gone (410).
+      // The 5th check ends the sign-in (once); a check reserved before it but run after finds it gone (410).
+      expect(answers.filter((r) => r.body?.error?.details?.reason === "too_many_codes")).toHaveLength(1);
       expect(wrongChecks() - before).toBeGreaterThan(0);
       expect(wrongChecks() - before).toBeLessThanOrEqual(5);
       expect(await t.sql`SELECT 1 FROM console_pending_sign_ins WHERE token_hash = ${sha256(p)}`).toHaveLength(0);

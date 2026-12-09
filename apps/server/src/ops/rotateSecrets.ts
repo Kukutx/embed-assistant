@@ -83,8 +83,9 @@ export async function rotateSecrets(sql: Sql, key: Buffer, opts: { dryRun?: bool
   for (const c of ENCRYPTED_COLUMNS) {
     const report: RotationReport = { table: c.table, column: c.column, total: 0, rotated: 0, unreadable: 0 };
     await sql.begin(async (tx) => {
+      // In id order, as other changes that take many rows of a table do (an organization's people): no deadlock with them.
       const rows = await tx<{ id: string; value: string }[]>`
-        SELECT ${tx(c.id)} AS id, ${tx(c.column)} AS value FROM ${tx(c.table)} WHERE ${tx(c.column)} IS NOT NULL FOR UPDATE`;
+        SELECT ${tx(c.id)} AS id, ${tx(c.column)} AS value FROM ${tx(c.table)} WHERE ${tx(c.column)} IS NOT NULL ORDER BY ${tx(c.id)} FOR UPDATE`;
       report.total = rows.length;
       for (const r of rows) {
         if (isCurrent(key, r.value)) continue;
@@ -147,8 +148,9 @@ export async function moveSecretsSalt(sql: Sql, key: Buffer, to: "new" | "old"):
   return sql.begin(async (tx) => {
     const out: SaltMove[] = [];
     for (const c of ENCRYPTED_COLUMNS) {
+      // In id order, as in rotateSecrets: no deadlock with a change that takes an organization's people.
       const rows = await tx<{ id: string; value: string }[]>`
-        SELECT ${tx(c.id)} AS id, ${tx(c.column)} AS value FROM ${tx(c.table)} WHERE ${tx(c.column)} IS NOT NULL FOR UPDATE`;
+        SELECT ${tx(c.id)} AS id, ${tx(c.column)} AS value FROM ${tx(c.table)} WHERE ${tx(c.column)} IS NOT NULL ORDER BY ${tx(c.id)} FOR UPDATE`;
       let moved = 0;
       for (const r of rows) {
         if (!pick(r.value)) continue;
