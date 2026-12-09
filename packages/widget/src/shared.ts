@@ -320,7 +320,7 @@ export function shortLabel(value: string | null | undefined, max = 40): string {
 /**
  * Fill the floating button, a toggle for the panel: icon (+ label when set) while closed, `cross` while open (the chat
  * UI passes CLOSE_ICON; the loader draws the button closed only, so it does not ship the icon).
- * Its name never changes (the open state is aria-expanded): the visible label, else data-ea-name (set by the loader).
+ * Its name never changes (the open state is aria-expanded): the visible label, else data-ga-name (set by the loader).
  */
 export function renderLauncher(el: HTMLButtonElement, look: Look, opened: boolean, cross = ""): void {
   const full = shortLabel(look.launcherLabel);

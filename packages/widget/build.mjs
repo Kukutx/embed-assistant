@@ -74,7 +74,7 @@ if (app.outputFiles[0].text.match(/\bcloseChat:/g)?.length !== 1) {
 // What only the open chat needs stays in the chat UI: the button's close cross (shared.ts CLOSE_ICON, by its value), the
 // open panel's stacking (theme.ts resolveTheme) and its print rule (styles.ts).
 const { CLOSE_ICON } = await import(`data:text/javascript;base64,${Buffer.from(look.outputFiles[0].contents).toString("base64")}`);
-for (const [what, text] of [["the close cross (CLOSE_ICON)", CLOSE_ICON], ["the open panel's stacking (--ea-z-index-open)", "--ea-z-index-open"], ["the panel's rules (.ea-panel)", ".ea-panel"]]) {
+for (const [what, text] of [["the close cross (CLOSE_ICON)", CLOSE_ICON], ["the open panel's stacking (--ga-z-index-open)", "--ga-z-index-open"], ["the panel's rules (.ga-panel)", ".ga-panel"]]) {
   if (!text || loader.outputFiles[0].text.includes(text)) {
     console.error(`widget: loader.js holds ${what}, which only the open chat needs: keep it in the chat UI`);
     process.exit(1);
@@ -235,8 +235,8 @@ console.log(`widget ${pkg.version}: loader.js ${kb(loader.outputFiles[0].content
 // Loader 20.0 / 8.3 KB (2026-12-09, 1.0.45; measured 20,198 / 8,468 B, 1,028 / 411 B more than 19,170 / 8,057 after the
 // rename): the old names the widget still reads until 1.0.48 (scripts/rename/INVENTORY.md, aliases 1 to 6). Lower it
 // again when they go.
-// Loader, same budgets (2026-12-09, 1.0.45; measured @RAW@ / @GZ@ B, @DRAW@ / @DGZ@ B less than @MRAW@ / @MGZ@ with the pause): room for
-// the next widget changes. 95 B gzip: what only the open chat needs left for the chat UI (the button's close cross, the
+// Loader, same budgets (2026-12-09, 1.0.45; measured 19,351 / 8,256 B, 872 / 229 B less than 20,223 / 8,485 with the pause): room
+// for the next widget changes. 95 B gzip: what only the open chat needs left for the chat UI (the button's close cross, the
 // panel's stacking and print rule); the rest runs before the first open. 126 B: `?.` kept as written (the loader's build).
 // The loader names the chat UI's file by its content hash: those 10 hex characters cost 4-8 B of gzip depending on which
 // they are (3,000 random hashes), so a change to the chat UI alone moved the loader's measure. It is measured with a fixed

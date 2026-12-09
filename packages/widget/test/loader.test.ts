@@ -164,8 +164,8 @@ describe("loader options", () => {
     config = { ...config, theme: { ...(config.theme as object), preset: "institutional", zIndexOpen: 1500 } };
     const app = fakeApp();
     await load({ "data-widget-id": "wgt_1", "data-z-index-open": "0" });
-    expect(baseTheme()).toMatch(/--ea-z-index: ?1035/);
-    expect(baseTheme()).not.toMatch(/--ea-z-index-open/);
+    expect(baseTheme()).toMatch(/--ga-z-index: ?1035/);
+    expect(baseTheme()).not.toMatch(/--ga-z-index-open/);
     api().open();
     await vi.waitFor(() => expect(app.ctx()).toBeDefined());
     expect(app.ctx().options.zIndexOpen).toBe(0);

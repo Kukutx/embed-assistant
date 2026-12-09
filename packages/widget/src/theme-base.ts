@@ -213,14 +213,14 @@ export function focusHalo(state: ThemeState, dark: boolean): string {
 
 /**
  * Tokens that come from the state rather than the preset: accent, the button's stacking, offsets, saved radius, launcher
- * shape, focus halo. The open panel's stacking (--ea-z-index-open) is the chat UI's: theme.ts themeCss.
+ * shape, focus halo. The open panel's stacking (--ga-z-index-open) is the chat UI's: theme.ts themeCss.
  */
 export function stateTokens(state: ThemeState): Record<string, string> {
   const t: Record<string, string> = {
-    "--ea-accent": state.accent,
-    "--ea-accent-text": contrastText(state.accent),
-    "--ea-z-index": String(state.zIndex),
-    "--ea-focus-halo": focusHalo(state, false),
+    "--ga-accent": state.accent,
+    "--ga-accent-text": contrastText(state.accent),
+    "--ga-z-index": String(state.zIndex),
+    "--ga-focus-halo": focusHalo(state, false),
   };
   if (state.preset === "default" && Number.isFinite(state.radius)) t["--ga-radius"] = `${state.radius}px`;
   if (state.offsetX !== undefined) t["--ga-offset-x"] = `${state.offsetX}px`;

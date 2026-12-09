@@ -238,10 +238,10 @@ describe("theme resolution", () => {
 
   it("the open panel stacks with its own token; the button, the hint and an inline chat keep the button's", () => {
     const s = resolveChatTheme({ zIndex: 1035, zIndexOpen: 5000 }, undefined, false, "#2563eb");
-    expect(stateTokens(s)).toMatchObject({ "--ea-z-index": "1035" });
-    expect(stateTokens(s)).not.toHaveProperty("--ea-z-index-open");
-    expect(token(themeCss(s), "--ea-z-index-open")).toBe("5000");
-    expect(token(themeCss(state({ zIndexOpen: undefined })), "--ea-z-index-open")).toBe(String(DEFAULT_Z_INDEX_OPEN));
+    expect(stateTokens(s)).toMatchObject({ "--ga-z-index": "1035" });
+    expect(stateTokens(s)).not.toHaveProperty("--ga-z-index-open");
+    expect(token(themeCss(s), "--ga-z-index-open")).toBe("5000");
+    expect(token(themeCss(state({ zIndexOpen: undefined })), "--ga-z-index-open")).toBe(String(DEFAULT_Z_INDEX_OPEN));
     // The declarations of the rule that starts with the selector (a line or a "}" before it).
     const rule = (selector: string) => new RegExp(`(?:^|[}\\n])${selector.replace(/\./g, "\\.")}(?:,[^{]*)?\\{([^}]*)`).exec(STYLES)?.[1] ?? "";
     expect(rule(".ga-panel")).toContain("z-index:var(--ga-z-index-open)");

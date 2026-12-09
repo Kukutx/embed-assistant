@@ -310,8 +310,8 @@ function confirmCard(d: MessageDeps, vm: ViewMessage): HTMLElement {
     const text = typeof v === "string" ? v : JSON.stringify(v);
     dl.append(h("dt", { text: k }), h("dd", { text: text.length > 200 ? `${text.slice(0, 200)}…` : text }));
   }
-  const allow = h("button", { class: "ea-btn ea-btn-primary", type: "button", text: t.allow, disabled: c.busy });
-  const deny = h("button", { class: "ea-btn", type: "button", text: t.deny, disabled: c.busy });
+  const allow = h("button", { class: "ga-btn ga-btn-primary", type: "button", text: t.allow, disabled: c.busy });
+  const deny = h("button", { class: "ga-btn", type: "button", text: t.deny, disabled: c.busy });
   // The card goes away (drawn first with both buttons off), which would drop the focus to the page. It moves on without
   // scrolling the page: to the input box, or after a tap to the answer itself, so a phone opens no keyboard over it and
   // a screen reader keeps its place.
@@ -320,7 +320,7 @@ function confirmCard(d: MessageDeps, vm: ViewMessage): HTMLElement {
     b.addEventListener("pointerdown", (e) => (touch = e.pointerType === "touch" || e.pointerType === "pen"));
     b.addEventListener("keydown", () => (touch = false));
     b.addEventListener("click", () => {
-      const answer = b.closest<HTMLElement>(".ea-msg");
+      const answer = b.closest<HTMLElement>(".ga-msg");
       if (!touch) d.focusInput();
       else if (answer) {
         answer.tabIndex = -1;
