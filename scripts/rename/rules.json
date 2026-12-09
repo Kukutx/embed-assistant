@@ -207,7 +207,7 @@
       "id": "alias-install-kit",
       "pattern": "embed-assistant|embed_assistant|EMBED_ASSISTANT",
       "line": "1\\.0\\.4[58]",
-      "count": { "deploy/single-server/README.md": 7, "deploy/single-server/backup.sh": 6, "deploy/single-server/docker-compose.yml": 6, "deploy/single-server/install.sh": 12, "deploy/single-server/status.sh": 1, "deploy/single-server/upgrade.sh": 10, "deploy/ssh-deploy/README.md": 4, "docker-compose.yml": 5 },
+      "count": { "deploy/single-server/README.md": 8, "deploy/single-server/backup.sh": 6, "deploy/single-server/docker-compose.yml": 6, "deploy/single-server/install.sh": 12, "deploy/single-server/status.sh": 1, "deploy/single-server/upgrade.sh": 10, "deploy/ssh-deploy/README.md": 4, "docker-compose.yml": 5 },
       "files": ["deploy/single-server/**", "deploy/ssh-deploy/**", "docker-compose.yml"],
       "examples": ["OLD_DIR=/opt/embed-assistant", "${POSTGRES_DB:-embed_assistant}", "EMBED_ASSISTANT_VERSION"],
       "ref": "aliases 13 and 17 to 23, removed in 1.0.48 at the earliest",

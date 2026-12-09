@@ -53,7 +53,7 @@ Ten minutes after it starts, 1.0.45 moves the stored secrets (model connection A
 - **Any other way** (an `upgrade.sh` from before 1.0.45, because `install.sh` was not run again; or `docker compose` by hand), in the install folder, in this order:
   1. `docker compose stop server`
   2. `docker compose run --rm --no-deps server node dist/cli/rotateSecrets.js --before-1.0.45` (`.env` still names 1.0.45)
-  3. Set the version line in `.env` to the earlier version, then `docker compose up -d server` (or run the old `./upgrade.sh <version>`).
+  3. If `docker-compose.yml` names the image `ghcr.io/kukutx/m-ai-a` (a compose file of 1.0.45 or later), set it back to `ghcr.io/kukutx/embed-assistant`: versions before 1.0.45 exist only under that name. Then set the version line in `.env` to the earlier version and run `docker compose up -d server` (or the old `./upgrade.sh <version>`).
 
   The order matters: a 1.0.45 server still running would move the secrets forward again.
 
