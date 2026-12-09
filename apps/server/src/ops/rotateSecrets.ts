@@ -148,8 +148,9 @@ export async function moveSecretsSalt(sql: Sql, key: Buffer, to: "new" | "old"):
   return sql.begin(async (tx) => {
     const out: SaltMove[] = [];
     for (const c of ENCRYPTED_COLUMNS) {
+      // In id order, as in rotateSecrets: no deadlock with a change that takes an organization's people.
       const rows = await tx<{ id: string; value: string }[]>`
-        SELECT ${tx(c.id)} AS id, ${tx(c.column)} AS value FROM ${tx(c.table)} WHERE ${tx(c.column)} IS NOT NULL FOR UPDATE`;
+        SELECT ${tx(c.id)} AS id, ${tx(c.column)} AS value FROM ${tx(c.table)} WHERE ${tx(c.column)} IS NOT NULL ORDER BY ${tx(c.id)} FOR UPDATE`;
       let moved = 0;
       for (const r of rows) {
         if (!pick(r.value)) continue;
