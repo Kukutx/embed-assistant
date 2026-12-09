@@ -133,12 +133,15 @@ function keepFocus(oldPages, page) {
   const rows = (root) => [...root.querySelectorAll("tr")].filter((r) => rowName(r) === rowName(el));
   const next = row && rows(page)[rows(old).indexOf(row)];
   if (next) {
-    // In the same cell (other cells may gain or lose controls, such as a status's details): the same place first,
-    // then one before, one after, two before…; then the rest of the row.
+    // In the same cell (other cells may gain or lose controls, such as a status's details): a control the cell did not
+    // have, which took its place (Enable for Disable, while the button before it may have gone), then the same place,
+    // one before, one after, two before…; then the rest of the row.
     const cell = el.closest("td, th");
-    const at = [...cell.querySelectorAll(FOCUSABLE)].indexOf(el);
+    const before = [...cell.querySelectorAll(FOCUSABLE)];
+    const known = new Set(before.map(identity));
+    const at = before.indexOf(el);
     const nearest = [...(next.cells[cell.cellIndex]?.querySelectorAll(FOCUSABLE) ?? [])]
-      .map((c, i) => [Math.abs(i - at) * 2 - (i < at ? 1 : 0), c])
+      .map((c, i) => [(known.has(identity(c)) ? 1e3 : 0) + Math.abs(i - at) * 2 - (i < at ? 1 : 0), c])
       .sort((a, b) => a[0] - b[0])
       .map(([, c]) => c);
     if (nearest.some(take) || [...next.querySelectorAll(FOCUSABLE)].some(take)) return;

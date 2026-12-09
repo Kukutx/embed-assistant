@@ -369,9 +369,11 @@ test("a page drawn again keeps the focus near where it was: a control switched o
   const gone = await (await page.request.post("/v1/admin/sources", { headers, data: { name: "Focus delete e2e", type: "answers" } })).json();
   try {
     await signIn(page);
-    // Team: Disable becomes Enable, in the same place of the row.
+    // Team: Disable becomes Enable, and the set-password link before it goes (a disabled person gets none), so
+    // Remove is now where Disable was: the focus goes to Enable, which took its place.
     await openPage(page, "team");
     const person = page.getByRole("row").filter({ hasText: email });
+    await expect(person.getByRole("button", { name: /^(Send set-password link|Copy link)$/ })).toBeVisible();
     await person.getByRole("button", { name: "Disable" }).focus();
     await page.keyboard.press("Enter");
     await expect(person.getByRole("button", { name: "Enable" })).toBeFocused();
