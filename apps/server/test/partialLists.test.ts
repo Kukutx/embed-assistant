@@ -94,11 +94,21 @@ const site = {
   llms: [] as string[],
   /** /w/: the start page's links to /w/a<i>, each linking /w/b<i>0 and /w/b<i>1. */
   sections: [0, 1, 2, 3],
-  /** /robots.txt, when set (else 404). */
+  /** /robots.txt, when set (else 404), or the status it answers instead. */
   robots: null as string | null,
-  /** /wsm.xml: a sitemap of website pages by name (/w/<name>), or the status it answers instead. */
+  robotsStatus: null as number | null,
+  /** /wsm.xml: a sitemap of website pages by name (/w/<name>) or path (/…), or the status it answers instead. */
   websiteSitemap: [] as string[],
   websiteSitemapStatus: null as number | null,
+  /** /widx.xml: a sitemap index of one file per entry (/wf/<i>.xml), each listing that website page (as websiteSitemap). */
+  websiteIndex: [] as string[],
+  /** The start page /w/ answers this status instead, when set. */
+  startStatus: null as number | null,
+  /** /w/<name> answers 500 (a server error) or 410 (gone) for these names. */
+  failWebsite: [] as string[],
+  goneWebsite: [] as string[],
+  /** /p/<name> answers 404 for these names. */
+  gonePages: [] as string[],
   /** How long a page of the website waits before it answers, by path. */
   delay: (_path: string) => 0,
   /** Paths of the website fetched, in order. */
@@ -147,8 +157,9 @@ describe.skipIf(!DB)("partial lists and crawls remove nothing", () => {
     (await sql<{ action: string; changes: Record<string, unknown> }[]>`SELECT action, changes FROM audit_log WHERE target_id = ${id} AND action LIKE 'sources.shorter-list%' ORDER BY id`).map((r) => [r.action, r.changes]);
   const pages = (...names: (string | number)[]) => names.map(String);
   const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => String(from + i));
-  const partialAlerts = async () =>
-    ((await admin("GET", "/capacity?days=7&tz=UTC")).alerts as { code: string; params: Record<string, unknown>; target: { id: string } }[]).filter((a) => a.code === "source_sync_partial");
+  const alertsOf = async (code: string) =>
+    ((await admin("GET", "/capacity?days=7&tz=UTC")).alerts as { code: string; params: Record<string, unknown>; target: { id: string } }[]).filter((a) => a.code === code);
+  const partialAlerts = () => alertsOf("source_sync_partial");
 
   beforeAll(async () => {
     server = createServer(async (rq, rs) => {
@@ -157,22 +168,34 @@ describe.skipIf(!DB)("partial lists and crawls remove nothing", () => {
       const html = (title: string, body: string) =>
         rs.writeHead(200, { "content-type": "text/html" }).end(`<!doctype html><html><head><title>${title}</title></head><body><main><h1>${title}</h1>${body}</main></body></html>`);
       const urlset = (names: string[]) => `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${names.map((n) => `<url><loc>${base}/p/${n}</loc></url>`).join("")}</urlset>`;
+      const websiteUrlset = (names: string[]) => `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${names.map((n) => `<url><loc>${base}${n.startsWith("/") ? n : `/w/${n}`}</loc></url>`).join("")}</urlset>`;
       if (u.pathname === "/sm.xml") return xml(urlset(site.sitemap));
-      if (u.pathname === "/robots.txt") return site.robots === null ? void rs.writeHead(404).end() : void rs.writeHead(200, { "content-type": "text/plain" }).end(site.robots);
+      if (u.pathname === "/robots.txt") {
+        if (site.robotsStatus) return void rs.writeHead(site.robotsStatus).end("busy");
+        return site.robots === null ? void rs.writeHead(404).end() : void rs.writeHead(200, { "content-type": "text/plain" }).end(site.robots);
+      }
       if (u.pathname === "/wsm.xml") {
         if (site.websiteSitemapStatus) return void rs.writeHead(site.websiteSitemapStatus).end("unavailable");
-        return xml(`<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${site.websiteSitemap.map((n) => `<url><loc>${base}/w/${n}</loc></url>`).join("")}</urlset>`);
+        return xml(websiteUrlset(site.websiteSitemap));
       }
+      if (u.pathname === "/widx.xml") return xml(`<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${site.websiteIndex.map((_, i) => `<sitemap><loc>${base}/wf/${i}.xml</loc></sitemap>`).join("")}</sitemapindex>`);
+      const websiteFile = /^\/wf\/(\d+)\.xml$/.exec(u.pathname);
+      if (websiteFile) return xml(websiteUrlset([site.websiteIndex[Number(websiteFile[1])]!]));
       if (u.pathname === "/idx.xml") return xml(`<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${site.index.map((n) => `<sitemap><loc>${base}/f/${n}.xml</loc></sitemap>`).join("")}</sitemapindex>`);
       const file = /^\/f\/([\w-]+)\.xml$/.exec(u.pathname);
       if (file) return file[1] === site.failFile ? void rs.writeHead(500).end("down") : xml(urlset([file[1]!]));
       if (u.pathname === "/llms.txt") return void rs.writeHead(200, { "content-type": "text/plain" }).end(`# Site\n\n${site.llms.map((n) => `- [Page ${n}](/p/${n})`).join("\n")}\n`);
       const page = /^\/p\/([\w-]+)$/.exec(u.pathname);
       if (page && site.failPages.includes(page[1]!)) return void rs.writeHead(500).end("down");
+      if (page && site.gonePages.includes(page[1]!)) return void rs.writeHead(404).end("not found");
       if (page) return html(`Page ${page[1]}`, `<p>This is page ${page[1]}, with enough text to be stored and searched.</p>`);
       if (u.pathname.startsWith("/w/")) {
         site.fetched.push(u.pathname);
         await sleep(site.delay(u.pathname));
+        const name = u.pathname.slice(3);
+        if (u.pathname === "/w/" && site.startStatus) return void rs.writeHead(site.startStatus).end("moved");
+        if (site.failWebsite.includes(name)) return void rs.writeHead(500).end("down");
+        if (site.goneWebsite.includes(name)) return void rs.writeHead(410).end("gone");
         if (u.pathname === "/w/") return html("Start", `<p>The start page of the test site, linking its sections.</p>${site.sections.map((i) => `<a href="/w/a${i}">a${i}</a>`).join(" ")}`);
         const section = /^\/w\/a(\d)$/.exec(u.pathname);
         if (section && site.sections.includes(Number(section[1]))) return html(`Section a${section[1]}`, `<p>Section a${section[1]} of the test site, with two pages.</p><a href="/w/b${section[1]}1">1</a> <a href="/w/b${section[1]}0">0</a>`);
@@ -225,12 +248,17 @@ describe.skipIf(!DB)("partial lists and crawls remove nothing", () => {
     expect(short.lastError).toBe("the sitemap listed 2 pages, less than half of the 6 of the last complete sync, so nothing was removed (if the sitemap really lists fewer pages now, accept the shorter list)");
     expect(short.shorterList).toEqual({ id: expect.stringMatching(/^[0-9a-f]{32}$/), items: 2, lastComplete: 6, held: false, toRemove: 4, titles: ["Page 3", "Page 4", "Page 5", "Page 6"], listedBy: "sitemap" });
     expect(await docs(id)).toEqual(range(1, 6));
+    // Overview's health says so too, with what the console words it by.
+    expect(await alertsOf("source_list_refused")).toEqual([
+      { code: "source_list_refused", severity: "warning", params: { source: "Sitemap", listedBy: "sitemap", items: 2, lastComplete: 6, measure: "last_sync" }, target: { type: "source", id, name: "Sitemap" } },
+    ]);
 
     // Accepted: that sync removes the four shown, and the next one measures against the accepted list.
     const accepted = await sync(id, { acceptShorterList: { id: short.shorterList.id } });
     expect(accepted).toMatchObject({ status: "succeeded", lastError: null, documentCount: 2, shorterList: null });
     expect(await docs(id)).toEqual(["1", "2"]);
     expect(await outcomeRows(id)).toEqual([["sources.shorter-list-applied", { accepted: 2, items: 2, lastComplete: 6, removed: 4 }]]);
+    expect(await alertsOf("source_list_refused")).toEqual([]);
     expect(await sync(id)).toMatchObject({ status: "succeeded", lastError: null, documentCount: 2, shorterList: null });
 
     // A complete list that is not much shorter prunes as before.
@@ -250,6 +278,7 @@ describe.skipIf(!DB)("partial lists and crawls remove nothing", () => {
     const first = await sync(id);
     expect(first).toMatchObject({ status: "succeeded", documentCount: 6, shorterList: { items: 2, lastComplete: 6, held: true, toRemove: 4, listedBy: "sitemap" } });
     expect(first.lastError).toBe("the sitemap listed 2 pages, less than half of the 6 documents the source holds, so nothing was removed (if the sitemap really lists fewer pages now, accept the shorter list)");
+    expect((await alertsOf("source_list_refused")).filter((a) => a.target.id === id)).toMatchObject([{ params: { items: 2, lastComplete: 6, measure: "held" } }]);
     // The same list refused again is measured the same: its id stays, and it can be accepted.
     const second = await sync(id);
     expect(second.shorterList).toEqual(first.shorterList);
@@ -458,4 +487,129 @@ describe.skipIf(!DB)("partial lists and crawls remove nothing", () => {
     expect(await sync(id)).toMatchObject({ status: "succeeded", lastError: null, documentCount: 13, syncNotes: [] });
     expect((await partialAlerts()).filter((a) => a.target.id === id)).toEqual([]);
   });
+
+  it("counts only the pages of its folder in a site's sitemap, and removes nothing when that sitemap has more than the limit", async () => {
+    site.sections = [0];
+    site.robots = `User-agent: *\nSitemap: ${base}/wsm.xml\n`;
+    site.websiteSitemap = ["o1"];
+    const id = await create("Site in a larger site", "website", `${base}/w/`, { maxPages: 10 });
+    expect(await docs(id)).toEqual(["", "a0", "b00", "b01", "o1"]);
+    // The site's sitemap grows outside the start page's folder: ten pages there come first, and o1 is still read.
+    site.websiteSitemap = [...range(0, 9).map((n) => `/elsewhere/x${n}`), "o1"];
+    expect(await sync(id)).toMatchObject({ status: "succeeded", lastError: null, syncNotes: [] });
+    expect(await docs(id)).toEqual(["", "a0", "b00", "b01", "o1"]);
+
+    // More pages of its folder than the limit in the sitemap, though the crawl itself ends within it: the pages after
+    // the limit are unknown, so the one stored stays.
+    site.sections = [];
+    site.websiteSitemap = ["o1", "o2", "o3"];
+    const small = await create("Site with a long sitemap", "website", `${base}/w/`, { maxPages: 10 });
+    expect(await docs(small)).toEqual(["", "o1", "o2", "o3"]);
+    await admin("PATCH", `/sources/${small}`, { maxPages: 3 });
+    // The start page listed first: the start page and o1, o2 are the three read, and o3 is listed after them.
+    site.websiteSitemap = ["/w/", "o1", "o2", "o3"];
+    const cut = await sync(small);
+    expect(cut).toMatchObject({ status: "succeeded", syncNotes: [{ code: "page_limit", params: { limit: 3 } }] });
+    expect(await docs(small)).toEqual(["", "o1", "o2", "o3"]);
+    site.robots = null;
+    site.websiteSitemap = [];
+    site.sections = [0, 1, 2, 3];
+  }, 60_000);
+
+  it("removes nothing when a sitemap index the site lists has more files than a sync reads", async () => {
+    site.sections = [0];
+    site.robots = `User-agent: *\nSitemap: ${base}/widx.xml\n`;
+    site.websiteIndex = ["/elsewhere/y0", "o2"];
+    const id = await create("Site with an index", "website", `${base}/w/`, { maxPages: 200 });
+    expect(await docs(id)).toEqual(["", "a0", "b00", "b01", "o2"]);
+    // 55 files and the index: the file listing o2 is not read this time, and o2 stays.
+    site.websiteIndex = [...range(0, 53).map((n) => `/elsewhere/y${n}`), "o2"];
+    const after = await sync(id);
+    expect(after).toMatchObject({ status: "succeeded", documentCount: 5, syncNotes: [{ code: "sitemap_files", params: { limit: 50 } }] });
+    expect(after.lastError).toBe("could not read the sitemap files after the first 50 (a sitemap index the site lists has more than a sync reads), so nothing was removed");
+    expect(await docs(id)).toEqual(["", "a0", "b00", "b01", "o2"]);
+    site.robots = null;
+    site.websiteIndex = [];
+    site.sections = [0, 1, 2, 3];
+  }, 120_000);
+
+  it("reads no page while robots.txt cannot be read, and changes nothing", async () => {
+    site.sections = [0];
+    site.robots = `User-agent: *\nSitemap: ${base}/wsm.xml\n`;
+    site.websiteSitemap = ["o3"];
+    const id = await create("Site with busy rules", "website", `${base}/w/`, { maxPages: 50 });
+    expect(await docs(id)).toEqual(["", "a0", "b00", "b01", "o3"]);
+    // A server error or 429 means the site's rules are unknown: no page is read (RFC 9309), the sync fails, nothing goes.
+    for (const status of [503, 429]) {
+      site.robotsStatus = status;
+      site.fetched = [];
+      const busy = await sync(id);
+      expect(busy).toMatchObject({ status: "failed", documentCount: 5, lastError: `robots.txt answered HTTP ${status}: the site's rules are unknown, so no page was read and nothing changed` });
+      expect(site.fetched).toEqual([]);
+      expect(await docs(id)).toEqual(["", "a0", "b00", "b01", "o3"]);
+    }
+    // A robots.txt the site does not have (404) sets no rules, as before: the crawl is complete, and o3 (no longer
+    // listed by any sitemap) goes.
+    site.robotsStatus = 404;
+    expect(await sync(id)).toMatchObject({ status: "succeeded", lastError: null, documentCount: 4 });
+    site.robotsStatus = null;
+    site.robots = null;
+    site.websiteSitemap = [];
+    site.sections = [0, 1, 2, 3];
+  }, 60_000);
+
+  it("removes nothing below a page that could not be read, nor after a start page that could not be read", async () => {
+    site.sections = [0, 1];
+    site.robots = `User-agent: *\nSitemap: ${base}/wsm.xml\n`;
+    site.websiteSitemap = ["o1"];
+    const id = await create("Site with a busy section", "website", `${base}/w/`, { maxPages: 50 });
+    const all = ["", "a0", "a1", "b00", "b01", "b10", "b11", "o1"];
+    expect(await docs(id)).toEqual(all);
+    // Section a1 answers 500 once: the pages only it links to are not reached, and they stay.
+    site.failWebsite = ["a1"];
+    const busy = await sync(id);
+    expect(busy).toMatchObject({ status: "succeeded", documentCount: 8, syncNotes: [{ code: "pages_unread", params: { count: 1 } }] });
+    expect(busy.lastError).toBe("1 page(s) failed; could not read the pages linked only from the 1 page(s) that failed, so nothing was removed");
+    expect(await docs(id)).toEqual(all);
+    expect((await partialAlerts()).filter((a) => a.target.id === id)).toMatchObject([{ params: { type: "website", reason: "pages_unread", count: 1 } }]);
+    site.failWebsite = [];
+
+    // The start page moved (404) or fails: what it leads to is unknown, so nothing goes, not even the start page.
+    for (const status of [404, 500]) {
+      site.startStatus = status;
+      const moved = await sync(id);
+      expect(moved).toMatchObject({ status: "succeeded", documentCount: 8, syncNotes: [{ code: "start_unread", params: { url: `${base}/w/` } }] });
+      expect(moved.lastError).toBe(`1 page(s) failed; could not read the start page (HTTP ${status}): the pages it leads to are unknown, so nothing was removed`);
+      expect(await docs(id)).toEqual(all);
+    }
+    site.startStatus = null;
+    // Read in full again: a section taken down goes, with its pages, as before.
+    site.sections = [0];
+    expect(await sync(id)).toMatchObject({ status: "succeeded", lastError: null, documentCount: 5, syncNotes: [] });
+    site.robots = null;
+    site.websiteSitemap = [];
+    site.sections = [0, 1, 2, 3];
+  }, 60_000);
+
+  it("removes the document of a page it found gone also in a read in part", async () => {
+    // A website over its page limit: the start page, then a0 and a1 of four sections.
+    site.sections = [0, 1, 2, 3];
+    const id = await create("Site over its limit", "website", `${base}/w/`, { maxPages: 3 });
+    expect(await docs(id)).toEqual(["", "a0", "a1"]);
+    // a0 is taken down (410): its document goes; the rest of the partial read removes nothing.
+    site.goneWebsite = ["a0"];
+    const partial = await sync(id);
+    expect(partial).toMatchObject({ status: "succeeded", syncNotes: [{ code: "page_limit", params: { limit: 3 } }] });
+    expect(await docs(id)).toEqual(["", "a1"]);
+    site.goneWebsite = [];
+
+    // A sitemap over its page limit: a page it lists that answers 404 goes; one answering 500 stays.
+    site.sitemap = range(1, 8);
+    const list = await create("Sitemap over its limit", "sitemap", `${base}/sm.xml`, { maxPages: 5 });
+    expect(await docs(list)).toEqual(range(1, 5));
+    site.gonePages = ["2"];
+    expect(await sync(list)).toMatchObject({ status: "succeeded", syncNotes: [{ code: "page_limit", params: { limit: 5 } }] });
+    expect(await docs(list)).toEqual(["1", "3", "4", "5"]);
+    site.gonePages = [];
+  }, 60_000);
 });

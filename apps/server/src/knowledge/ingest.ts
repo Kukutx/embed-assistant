@@ -12,7 +12,7 @@ import { newId } from "../lib/ids.js";
 import type { EmbeddingModel } from "../models/types.js";
 import { chunkText } from "./chunk.js";
 import { extractDocument, parseLlmsTxt, UnsupportedDocumentError } from "./extract.js";
-import { crawl, crawlScope, fetchRobots, inScope, normalizeUrl, robotsAllows } from "./crawl.js";
+import { crawl, crawlScope, fetchRobots, inScope, normalizeUrl, RobotsUnreachable, robotsAllows } from "./crawl.js";
 import { API_READER_VERSION, bodyFieldsLabel, openHeaders, syncApi, type ApiPageRecord } from "./connectors/jsonApi.js";
 import { parseSitemap } from "./html.js";
 import { blockedBy, conditionalHeaders, safeFetch } from "./safeFetch.js";
@@ -554,6 +554,10 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
     const seen = new Set<string>();
     /** Documents of pages that failed this time (not gone): kept as they were, not pruned. */
     const kept = new Set<string>();
+    /** Pages visited that are gone (404, 410) or now ask for a sign-in (401, 403): their documents go, also in a read in part. */
+    const gone = new Set<string>();
+    /** website: why the start page could not be read (then nothing is removed); null when it was read. */
+    let startFailure: string | null = null;
     /** The content hash each document seen in this crawl holds. */
     const hashes = new Map<string, string>();
     let keepAll = false;
@@ -675,6 +679,7 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
         }
         if (startUrl && url !== startUrl && SKIPPABLE_STATUS.has(res.status)) {
           skipped++;
+          gone.add(url);
           deps.log.info({ url, status: res.status }, "ingest: linked page skipped");
           return [];
         }
@@ -708,6 +713,9 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
         failures++;
         if (isPrivateRefusal(err)) privateRefused = true;
         deps.log.warn({ url, err: (err as Error).message }, "ingest: page failed");
+        // A website's start page that cannot be read, even one gone, removes nothing: the pages it leads to are unknown.
+        if (url === startUrl) startFailure = (err as Error).message;
+        else if (err instanceof PageFailure && err.gone) gone.add(url);
         // A page that could not be read this time (a timeout, a busy reader, a server error) keeps
         // what it had: only a page that is gone, or now asks for a sign-in, loses its document.
         if (!(err instanceof PageFailure && err.gone)) {
@@ -787,13 +795,30 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
       await judgeList(result.distinct, result.pageError, failures > 0);
     } else if (source.type === "website") {
       const scope = crawlScope(source.url!);
-      const robots = await fetchRobots(scope.origin, fetchOpts);
+      // While robots.txt cannot be read, the site's rules are unknown and no page may be read (RFC 9309): the sync
+      // fails and changes nothing, and its job tries again.
+      const robots = await fetchRobots(scope.origin, fetchOpts).catch((err: unknown) => {
+        if (err instanceof RobotsUnreachable) throw new Error(`${err.message}: the site's rules are unknown, so no page was read and nothing changed`);
+        throw err;
+      });
       const allowed = (u: string) => inScope(u, scope) && robotsAllows(robots, new URL(u).pathname + new URL(u).search);
+      /** Pages a sitemap lists that this crawl may read (in the start page's folder, allowed by robots.txt). */
+      const inCrawl = (u: string) => {
+        const n = normalizeUrl(u);
+        return !!n && allowed(n);
+      };
+      /** More pages than the limit: in a sitemap the site lists, or found by the crawl. */
+      let overLimit = false;
+      let filesLeft = false;
       // Pages listed in the site's sitemaps are crawled too (orphans that no link reaches).
       const fromSitemaps: string[] = [];
       for (const sm of robots.sitemaps.slice(0, 5)) {
         try {
-          fromSitemaps.push(...(await collectSitemapUrls(sm, source.max_pages, fetchOpts, { skipGone: true })).urls);
+          // Only the pages this crawl may read count against the limit: a sitemap of the whole site lists many others.
+          const listed = await collectSitemapUrls(sm, source.max_pages, fetchOpts, { skipGone: true, accept: inCrawl });
+          fromSitemaps.push(...listed.urls);
+          if (listed.more) overLimit = true;
+          if (listed.filesLeft) filesLeft = true;
         } catch (err) {
           // A sitemap that could not be read (a server error, a timeout) may list pages no link reaches: the read is
           // partial, and nothing is removed. One the site no longer has (404, 410) lists nothing, and is skipped.
@@ -801,11 +826,20 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
           readPart(`the sitemap ${sm} (${why})`, { code: "sitemap_unread", params: { url: sm } });
         }
       }
+      // A sitemap index with more files than a sync reads: the pages the other files list are unknown.
+      if (filesLeft) readPart(`the sitemap files after the first ${MAX_SITEMAP_FILES} (a sitemap index the site lists has more than a sync reads)`, { code: "sitemap_files", params: { limit: MAX_SITEMAP_FILES } });
       // A site with more pages than the limit is read in part: the pages not read this time may still be there.
       // The same pages are read each time (crawl's order), and none is removed until the limit covers the site.
       const { more } = await crawl([source.url!, ...fromSitemaps], { maxPages: source.max_pages, accept: (u) => u === normalizeUrl(source.url!) || allowed(u) }, visit);
-      if (more) {
+      if (more || overLimit) {
         readPart(`the pages after the first ${source.max_pages} (the site has more than the page limit: raise "Max pages" or narrow the start address)`, { code: "page_limit", params: { limit: source.max_pages } });
+      }
+      // A page that could not be read (not gone) hides the pages only it links to: they may still be there. A start
+      // page that could not be read, even one gone, hides them all.
+      if (startFailure !== null) {
+        readPart(`the start page (${startFailure}): the pages it leads to are unknown`, { code: "start_unread", params: { url: source.url! } });
+      } else if (failures) {
+        readPart(`the pages linked only from the ${failures} page(s) that failed`, { code: "pages_unread", params: { count: failures } });
       }
     } else {
       let pages: string[];
@@ -850,7 +884,8 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
     if (seen.size === 0 && !emptyList) throw new Error(`no pages could be ingested (${failures} failed)${privateRefused ? `: ${privateNetworkMessage("INGEST_ALLOW_PRIVATE_NETWORKS")}` : ""}`);
     // Only prune when most pages succeeded, so a flaky crawl doesn't wipe the index.
     // Many sign-in walls at once look like a blocked crawler rather than private pages: keep the index then.
-    let prune = !keepAll && failures <= attempted * 0.2 && skipped <= attempted * 0.5;
+    const healthy = failures <= attempted * 0.2 && skipped <= attempted * 0.5;
+    let prune = !keepAll && healthy;
     let removed = 0;
     // Pruning and the final status are written under the lease, in one transaction.
     await lease.write(async (tx) => {
@@ -875,6 +910,11 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
       if (prune) {
         removed = (await tx`DELETE FROM documents WHERE source_id = ${sourceId} AND NOT (external_id = ANY(${keep}))`).count;
         await tx`DELETE FROM page_validators WHERE source_id = ${sourceId} AND NOT (external_id = ANY(${keep}))`;
+      } else if (gone.size && healthy && !refusal) {
+        // A read in part still removes the documents of the pages it found gone or now behind a sign-in (a page taken
+        // down on purpose, by law), unless another page of this read stored the same document. Not with a list it
+        // refused: accepting that list removes them.
+        removed = await removeGone(tx, sourceId, [...gone], keep);
       }
       // Why this read was partial, while the source keeps the settings it read with.
       const partial = partialNotes.length ? { scope: apiScopeKey(source), notes: partialNotes } : null;
@@ -1130,6 +1170,23 @@ async function storedIds(sql: Sql, sourceId: string, url: string): Promise<strin
 }
 
 /**
+ * Removes the documents the pages at `urls` stored (see storedIds), but none in `keep`, with those pages' records.
+ * Returns how many documents went.
+ */
+async function removeGone(tx: Tx, sourceId: string, urls: string[], keep: string[]): Promise<number> {
+  const kept = new Set(keep);
+  const ids = (
+    await tx<{ external_id: string }[]>`
+      SELECT external_id FROM documents WHERE source_id = ${sourceId} AND url = ANY(${urls})
+      UNION SELECT external_id FROM page_validators WHERE source_id = ${sourceId} AND url = ANY(${urls})`
+  )
+    .map((r) => r.external_id)
+    .filter((id) => !kept.has(id));
+  await tx`DELETE FROM page_validators WHERE source_id = ${sourceId} AND (url = ANY(${urls}) OR external_id = ANY(${ids}))`;
+  return ids.length ? (await tx`DELETE FROM documents WHERE source_id = ${sourceId} AND external_id = ANY(${ids})`).count : 0;
+}
+
+/**
  * The validators of a page stored by the current reader, while its document still holds the content
  * this page stored (another page or a push may have replaced it since).
  */
@@ -1181,12 +1238,13 @@ export const MAX_SITEMAP_FILES = 50;
  * are listed, the files left are read only until one more page turns up, and one that cannot be read counts as
  * more); `filesLeft`: files the index lists were not read. Either leaves the list incomplete. Before that, a file
  * that answers an error fails the read; with `skipGone`, one the site no longer has (404, 410) lists nothing instead.
+ * With `accept`, only the pages it takes are listed and counted against `max`.
  */
 async function collectSitemapUrls(
   root: string,
   max: number,
   opts: { allowPrivate: boolean },
-  { skipGone = false } = {},
+  { skipGone = false, accept }: { skipGone?: boolean; accept?: (url: string) => boolean } = {},
 ): Promise<{ urls: string[]; more: boolean; filesLeft: boolean }> {
   const urls: string[] = [];
   const listed = new Set<string>();
@@ -1213,7 +1271,7 @@ async function collectSitemapUrls(
     }
     pending.push(...parsed.sitemaps);
     for (const u of parsed.urls) {
-      if (listed.has(u)) continue;
+      if (listed.has(u) || (accept && !accept(u))) continue;
       if (urls.length >= max) {
         more = true;
         break;

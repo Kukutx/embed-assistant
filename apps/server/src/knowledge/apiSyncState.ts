@@ -102,7 +102,11 @@ export function shorterListId(sourceId: string, refused: RefusedList): string {
 export function syncNotes(source: Pick<SourceRow, "status" | "url" | "config" | "max_pages" | "sync_state">): SourceSyncNote[] {
   const partial = (source.sync_state as ApiSyncState | null | undefined)?.partial;
   if (source.status !== "succeeded" || !partial || partial.scope !== apiScopeKey(source) || !Array.isArray(partial.notes)) return [];
-  return partial.notes.filter((n) => (n.code === "sitemap_unread" ? typeof n.params?.url === "string" : (n.code === "page_limit" || n.code === "sitemap_files") && isCount(n.params?.limit)));
+  return partial.notes.filter((n) => {
+    if (n.code === "sitemap_unread" || n.code === "start_unread") return typeof n.params?.url === "string";
+    if (n.code === "pages_unread") return isCount(n.params?.count);
+    return (n.code === "page_limit" || n.code === "sitemap_files") && isCount(n.params?.limit);
+  });
 }
 
 /** What the source shows of the list the last sync refused (see refusedState). */

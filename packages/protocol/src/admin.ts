@@ -929,16 +929,20 @@ export const SourceSyncInput = z.object({
 export type SourceSyncInput = z.infer<typeof SourceSyncInput>;
 
 /**
- * Why the last sync of a crawled source read it only in part, so that it removed nothing (1.0.44): a code with its
- * figures, for clients to word in their own language (`lastError` holds the server's own words). `page_limit`: it
- * stopped at the source's page (`api`: item) limit, `maxPages`, with more found (`website`) or listed (`sitemap`,
- * `api`); `sitemap_files`: the sitemap index lists more sitemap files than a sync reads (`limit`: 50);
- * `sitemap_unread`: a sitemap the site lists in its robots.txt could not be read (`website`; `url`: its address).
+ * Why the last sync of a crawled source read it only in part, so that it removed nothing but the documents of the
+ * pages it found gone (1.0.44): a code with its figures, for clients to word in their own language (`lastError` holds
+ * the server's own words). `page_limit`: it stopped at the source's page (`api`: item) limit, `maxPages`, with more
+ * found (`website`) or listed (`sitemap`, `api`); `sitemap_files`: a sitemap index lists more sitemap files than a
+ * sync reads (`limit`: 50); `sitemap_unread`: a sitemap the site lists in its robots.txt could not be read
+ * (`website`; `url`: its address); `pages_unread`: pages of a website crawl could not be read, so the pages only they
+ * link to are unknown (`count`); `start_unread`: a website's start page could not be read (`url`: its address).
  */
 export const SourceSyncNote = z.discriminatedUnion("code", [
   z.object({ code: z.literal("page_limit"), params: z.object({ limit: z.number().int() }) }),
   z.object({ code: z.literal("sitemap_files"), params: z.object({ limit: z.number().int() }) }),
   z.object({ code: z.literal("sitemap_unread"), params: z.object({ url: z.string() }) }),
+  z.object({ code: z.literal("pages_unread"), params: z.object({ count: z.number().int() }) }),
+  z.object({ code: z.literal("start_unread"), params: z.object({ url: z.string() }) }),
 ]);
 export type SourceSyncNote = z.infer<typeof SourceSyncNote>;
 
@@ -1973,6 +1977,7 @@ export const CapacityAlertCode = z.enum([
   "storage_high",
   "source_sync_failed",
   "source_sync_partial",
+  "source_list_refused",
   "search_keyword_only",
   "private_alias_missing",
   "private_model_dropped",

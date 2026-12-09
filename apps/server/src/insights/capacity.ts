@@ -4,14 +4,14 @@
  * stable codes that the console puts into plain words. Periods follow the overview (whole
  * calendar days in the viewer's time zone); budgets follow their own UTC days.
  */
-import type { CapacityAlert, CapacityBudget, CapacityDeployment, CapacityPeriod, CapacityReport, ModelAliasProblem, ModelKind, SourceSyncNote } from "@embed-assistant/protocol";
+import type { CapacityAlert, CapacityBudget, CapacityDeployment, CapacityPeriod, CapacityReport, ModelAliasProblem, ModelKind, ShorterList, SourceSyncNote } from "@embed-assistant/protocol";
 import { publicSuffixWildcard } from "../auth/origin.js";
 import type { Config } from "../config.js";
 import type { Sql } from "../db/pool.js";
 import { connectionLocation } from "../models/connections.js";
 import { dataLocation, isLocalModelUrl } from "../models/location.js";
 import { keywordOnlySearches } from "../knowledge/searchHealth.js";
-import { syncNotes } from "../knowledge/apiSyncState.js";
+import { refusedList, syncNotes } from "../knowledge/apiSyncState.js";
 import type { SourceRow } from "../db/store.js";
 import { iso } from "../lib/time.js";
 import type { ModelRegistry } from "../models/registry.js";
@@ -127,6 +127,8 @@ export interface AlertInput {
   failedSources: { id: string; name: string; error: string | null }[];
   /** Crawled sources whose last sync read them only in part, and why (one entry per reason). */
   partialSources?: { id: string; name: string; type: string; note: SourceSyncNote }[];
+  /** List sources whose last sync refused a much shorter list, which can be accepted (see the source's shorterList). */
+  refusedSources?: { id: string; name: string; list: ShorterList }[];
   /** Searches that used keyword matches only in the last hour (this server process), and the embeddings deployment. */
   keywordOnly?: { failures: number; lastAt: string | null; target: { id: string; name: string } | null };
   /** Problems of the model aliases the tenant's assistants use (ModelRegistry.aliasProblems), with those assistants' names. */
@@ -230,6 +232,13 @@ export function capacityAlerts(i: AlertInput, t: CapacityThresholds): CapacityAl
     // The note's own figures: `limit`, or the `url` of a sitemap that could not be read.
     const params = { source: src.name, type: src.type, reason: src.note.code, ...src.note.params };
     out.push({ code: "source_sync_partial", severity: "warning", params, target: { type: "source", id: src.id, name: src.name } });
+  }
+  for (const src of i.refusedSources ?? []) {
+    // What lists it, its items and what they were measured against (`measure`: the documents held, or the last
+    // complete sync), for the console to word; the list itself is accepted in Knowledge.
+    const { listedBy, items, lastComplete, held } = src.list;
+    const params = { source: src.name, listedBy, items, lastComplete, measure: held ? "held" : "last_sync" };
+    out.push({ code: "source_list_refused", severity: "warning", params, target: { type: "source", id: src.id, name: src.name } });
   }
   for (const p of i.aliasProblems ?? []) {
     const alias = { type: "alias" as const, id: p.alias, name: p.alias };
@@ -390,10 +399,11 @@ export async function capacity(d: CapacityDeps, tenantId: string, days: number, 
       FROM model_connections WHERE tenant_id = ${tenantId}`,
     () => sql<{ name: string; model_alias: string }[]>`SELECT name, model_alias FROM assistants WHERE tenant_id = ${tenantId} ORDER BY name`,
     () => (d.key ? unreadableSecrets(sql, d.key, tenantId) : Promise.resolve([])),
-    // Sources whose last sync noted a partial read (see syncNotes: only under the settings it read with).
+    // Sources whose last sync noted a partial read or refused a list (see syncNotes and refusedList: only under the
+    // settings it read with). A refused empty list fails the sync: its alert is the failed one.
     () => sql<Pick<SourceRow, "id" | "name" | "type" | "status" | "url" | "config" | "max_pages" | "sync_state">[]>`
       SELECT id, name, type, status, url, config, max_pages, sync_state FROM knowledge_sources
-      WHERE tenant_id = ${tenantId} AND status = 'succeeded' AND sync_state ? 'partial' ORDER BY name`,
+      WHERE tenant_id = ${tenantId} AND status = 'succeeded' AND (sync_state ? 'partial' OR sync_state ? 'refused') ORDER BY name`,
   ]);
 
   // Who each deployment is: a console connection, else the server's configuration.
@@ -609,6 +619,10 @@ export async function capacity(d: CapacityDeps, tenantId: string, days: number, 
       storage,
       failedSources,
       partialSources: partialRows.flatMap((r) => syncNotes(r).map((note) => ({ id: r.id, name: r.name, type: r.type, note }))),
+      refusedSources: partialRows.flatMap((r) => {
+        const list = refusedList(r);
+        return list ? [{ id: r.id, name: r.name, list }] : [];
+      }),
       keywordOnly: { failures: keyword.failures, lastAt: keyword.lastAt, target: keyword.deploymentId ? { id: keyword.deploymentId, name: nameOf(keyword.deploymentId) } : null },
       // The assistants' aliases; for a model that cannot be called, every alias that lists it.
       aliasProblems: models

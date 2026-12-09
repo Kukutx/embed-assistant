@@ -4,7 +4,7 @@
  * (https://x.example/help/ crawls /help/...), honours robots.txt for `*` and
  * our own agent, and skips assets that cannot hold an answer.
  */
-import { DEFAULT_USER_AGENT, fetchUserAgent, safeFetch } from "./safeFetch.js";
+import { blockedBy, DEFAULT_USER_AGENT, fetchUserAgent, safeFetch } from "./safeFetch.js";
 
 export const CRAWLER_AGENT = "embed-assistant";
 
@@ -103,13 +103,25 @@ export function inScope(url: string, scope: { origin: string; prefix: string }):
   return u.origin === scope.origin && u.pathname.startsWith(scope.prefix) && !ASSET.test(u.pathname);
 }
 
+/** robots.txt could not be read (a server error, 429, a timeout, no connection): the site's rules are unknown. */
+export class RobotsUnreachable extends Error {}
+
+/**
+ * The site's robots.txt rules. One the site does not have (a 4xx) sets none (RFC 9309, "unavailable"), as one the
+ * guard refuses (the start page is refused the same, with the guard's words). One that cannot be read throws
+ * RobotsUnreachable (RFC 9309, "unreachable": nothing may be crawled).
+ */
 export async function fetchRobots(origin: string, opts: { allowPrivate: boolean }): Promise<Robots> {
+  let res: Awaited<ReturnType<typeof safeFetch>>;
   try {
-    const res = await safeFetch(`${origin}/robots.txt`, { ...opts, accept: "text/plain,*/*;q=0.5", maxBytes: 512 * 1024 });
-    return res.status < 400 ? parseRobots(res.body) : { allow: [], disallow: [], sitemaps: [] };
-  } catch {
-    return { allow: [], disallow: [], sitemaps: [] };
+    res = await safeFetch(`${origin}/robots.txt`, { ...opts, accept: "text/plain,*/*;q=0.5", maxBytes: 512 * 1024 });
+  } catch (err) {
+    if (blockedBy(err)) return { allow: [], disallow: [], sitemaps: [] };
+    throw new RobotsUnreachable(`robots.txt could not be read (${(err as Error).message})`);
   }
+  // 429 asks to come back later, as a server error does.
+  if (res.status >= 500 || res.status === 429) throw new RobotsUnreachable(`robots.txt answered HTTP ${res.status}`);
+  return res.status < 400 ? parseRobots(res.body) : { allow: [], disallow: [], sitemaps: [] };
 }
 
 /**
