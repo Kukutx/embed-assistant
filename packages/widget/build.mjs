@@ -202,7 +202,7 @@ console.log(`widget ${pkg.version}: loader.js ${kb(loader.outputFiles[0].content
 // Loader 19.0 / 7.9 KB (2026-12-07, 1.0.43; measured 19,342 / 8,045 B, 491 / 255 B more than 18,851 / 7,790): the
 // language choice shared with the chat UI (the button's label and teaser follow the visitor's language), the language
 // file fetched beside the chat UI so it opens in that language, and a 3-second limit on that fetch.
-// Loader 20.0 / 8.3 KB (2026-12-09, 1.0.44; measured 20,198 / 8,468 B, 1,028 / 411 B more than 19,170 / 8,057 after the
+// Loader 20.0 / 8.3 KB (2026-12-09, 1.0.45; measured 20,198 / 8,468 B, 1,028 / 411 B more than 19,170 / 8,057 after the
 // rename): the old names the widget still reads until 1.0.48 (scripts/rename/INVENTORY.md, aliases 1 to 6). Lower it
 // again when they go.
 const BUDGET = { loader: 20 * 1024, loaderGzip: 8.3 * 1024, app: 170 * 1024 };
