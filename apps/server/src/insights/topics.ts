@@ -471,13 +471,16 @@ export function digestPayload(r: ReportRow, publicBaseUrl: string) {
   };
 }
 
+/** The digests lock of instances before 1.0.45, taken as well during a rolling update. */
+const OLD_DIGESTS_LOCK = "embed-assistant:digests"; // alias until 1.0.48
+
 /** Weekly digests: a scheduled report for every active tenant that asked for one and had none in the last 7 days. */
 export async function scheduleDigests(sql: Sql): Promise<number> {
   return sql.begin(async (tx) => {
     // One scheduler at a time across instances; those before 1.0.45 lock the old name (both until 1.0.48).
     const [lock] = await tx<{ ok: boolean }[]>`
       SELECT pg_try_advisory_xact_lock(hashtextextended('m-ai-a:digests', 0))
-        AND pg_try_advisory_xact_lock(hashtextextended('embed-assistant:digests', 0)) AS ok`;
+        AND pg_try_advisory_xact_lock(hashtextextended(${OLD_DIGESTS_LOCK}, 0)) AS ok`;
     if (!lock?.ok) return 0;
     const due = await tx<{ id: string }[]>`
       SELECT t.id FROM tenants t

@@ -8,7 +8,7 @@ import { DEFAULT_USER_AGENT, fetchUserAgent, safeFetch } from "./safeFetch.js";
 
 export const CRAWLER_AGENT = "m-ai-a";
 /** Rules sites wrote for our name before 1.0.45 apply to us as well (robots.txt and meta tags), until 1.0.48. */
-export const OLD_CRAWLER_AGENT = "embed-assistant";
+export const OLD_CRAWLER_AGENT = "embed-assistant"; // alias until 1.0.48
 
 /** Names robots.txt rules may use for us: ours, and the product name of FETCH_USER_AGENT when set (its text before "/"). */
 export function crawlerNames(ua = fetchUserAgent()): string[] {

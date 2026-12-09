@@ -82,7 +82,26 @@ const inScope = (e) => {
   for (const s of e.excludeScopes ?? []) if (!scopes.has(s)) fail(`${e.id}: unknown keep scope ${s}`);
   return (path) => inc(path) && !exc(path) && !(e.excludeScopes ?? []).some((s) => scopes.get(s)(path));
 };
-const keep = R.keep.map((k) => ({ ...k, re: compile(k, "keep"), applies: inScope(k) }));
+// A keep entry holds an old name only on the lines its "line" pattern marks (the alias's own lines, which say
+// so in a comment), and at most "count" times per file: an old name added elsewhere, even next to an alias, is
+// renamed, and one copied onto a marked line stops the run.
+const keep = R.keep.map((k) => {
+  if (typeof k.line !== "string" || !k.line || !k.count || typeof k.count !== "object") fail(`keep ${k.id}: give "line" (what marks its lines) and "count" (its matches per file)`);
+  let line;
+  try {
+    line = new RegExp(k.line);
+  } catch (err) {
+    fail(`keep ${k.id}: line: ${err.message}`);
+  }
+  return { ...k, re: compile(k, "keep"), line, applies: inScope(k) };
+});
+/** A keep entry's matches in a text: only those on a line its "line" pattern marks. */
+const matchesOf = (k, text) =>
+  [...text.matchAll(k.re)].filter((m) => {
+    if (!m[0]) return false;
+    const end = text.indexOf("\n", m.index);
+    return k.line.test(text.slice(text.lastIndexOf("\n", m.index - 1) + 1, end < 0 ? text.length : end));
+  });
 // A rule with "enabled": false is kept in the table for later and not run (its "why" says when to switch it on).
 const disabled = R.rules.filter((r) => r.enabled === false);
 const rules = R.rules
@@ -120,7 +139,7 @@ function protectedSpans(text, path) {
   const spans = [];
   for (const k of keep) {
     if (!k.applies(path)) continue;
-    for (const m of text.matchAll(k.re)) if (m[0]) spans.push([m.index, m.index + m[0].length]);
+    for (const m of matchesOf(k, text)) spans.push([m.index, m.index + m[0].length]);
   }
   spans.sort((a, b) => a[0] - b[0]);
   const merged = [];
@@ -153,7 +172,7 @@ function mask(text, path) {
 }
 const keepMatches = (text, path) => {
   const all = new Map();
-  for (const k of keep) if (k.applies(path)) all.set(k.id, [...text.matchAll(k.re)].map((m) => m[0]));
+  for (const k of keep) if (k.applies(path)) all.set(k.id, matchesOf(k, text).map((m) => m[0]));
   return all;
 };
 
@@ -197,7 +216,7 @@ for (const from of files) {
     const spans = protectedSpans(text, path);
     for (const m of text.matchAll(r.re)) {
       if (!m[0] || !spans.some(([s, e]) => m.index < e && m.index + m[0].length > s)) continue;
-      const by = keep.filter((k) => k.applies(path) && [...text.matchAll(k.re)].some((x) => m.index < x.index + x[0].length && m.index + m[0].length > x.index)).map((k) => k.id);
+      const by = keep.filter((k) => k.applies(path) && matchesOf(k, text).some((x) => m.index < x.index + x[0].length && m.index + m[0].length > x.index)).map((k) => k.id);
       held.push({ rule: r.id, by, where: `${path}:${text.slice(0, m.index).split("\n").length}`, text: m[0] });
     }
     if (!count) continue;
@@ -221,6 +240,9 @@ for (const from of files) {
       else left.splice(i, 1);
     }
     if (list.length) bump(keepCounts.get(id), area(from), list.length);
+    // More than the entry counts: an old name copied onto an alias line, or a new alias not counted yet.
+    const max = keep.find((k) => k.id === id).count[path] ?? 0;
+    if (list.length > max) problems.push(`${path}: ${list.length} matches of keep ${id}, at most ${max} expected: rename the extra old names, or count a new alias in rules.json`);
   }
   // Old names left must be explained by a keep entry or a keep scope.
   const scope = scopeOf(path);

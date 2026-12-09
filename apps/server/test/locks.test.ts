@@ -55,7 +55,7 @@ describe.skipIf(!DB)("locks (postgres)", () => {
     let taken!: () => void;
     const ready = new Promise<void>((r) => (taken = r));
     const old = sql.begin(async (tx) => {
-      await tx`SELECT pg_advisory_xact_lock(hashtextextended('embed-assistant:old-lock', 0)), pg_advisory_xact_lock(hashtextextended('embed-assistant:digests', 0))`;
+      await tx`SELECT pg_advisory_xact_lock(hashtextextended('embed-assistant:old-lock', 0)), pg_advisory_xact_lock(hashtextextended('embed-assistant:digests', 0))`; // alias until 1.0.48
       taken();
       await held;
     });

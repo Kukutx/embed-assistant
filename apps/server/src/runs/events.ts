@@ -9,8 +9,8 @@ const CONV_CHANNEL = "ga_conversation_events";
  * Instances before 1.0.45 use the old channel names: during a rolling update every instance
  * listens and notifies on both, so streams follow runs on either. Removed in 1.0.48.
  */
-const OLD_CHANNEL = "ea_run_events";
-const OLD_CONV_CHANNEL = "ea_conversation_events";
+const OLD_CHANNEL = "ea_run_events"; // alias until 1.0.48
+const OLD_CONV_CHANNEL = "ea_conversation_events"; // alias until 1.0.48
 /** Emitted when the notification connection is (re)established: notifications may have been missed. */
 const RESYNC = Symbol("resync");
 

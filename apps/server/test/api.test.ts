@@ -272,9 +272,9 @@ describe.skipIf(!DB)("API (postgres)", () => {
     // Dashboards made before 1.0.45 read the old names: every metric is served under both (alias until 1.0.48).
     for (const name of ["ga_runs_total", "ga_active_runs", "ga_queued_runs", "ga_run_duration_ms"]) {
       expect(metricsText, name).toContain(`# TYPE ${name} `);
-      expect(metricsText, name).toContain(`# TYPE ${name.replace(/^ga_/, "ea_")} `);
+      expect(metricsText, name).toContain(`# TYPE ${name.replace(/^ga_/, "ea_")} `); // alias until 1.0.48
     }
-    expect(metricsText).toMatch(/^ea_active_runs \d+$/m);
+    expect(metricsText).toMatch(/^ea_active_runs \d+$/m); // alias until 1.0.48
     const doc = await json(app.request("/openapi.json"), 200);
     expect(doc.paths["/v1/conversations/{id}/runs"].post.requestBody).toBeTruthy();
     const usage = await json(admin("GET", "/usage"), 200);

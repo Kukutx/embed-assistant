@@ -13,7 +13,7 @@ export function generateAdminKey(scopes: string[] = ["admin"]): { key: string; h
 }
 
 /** Keys and console sessions made before 1.0.45 start with ea_ instead of ga_: still valid, an alias until 1.0.48. */
-export const hasKeyPrefix = (key: string, prefix: string): boolean => key.startsWith(prefix) || key.startsWith("ea_" + prefix.slice(3));
+export const hasKeyPrefix = (key: string, prefix: string): boolean => key.startsWith(prefix) || key.startsWith("ea_" + prefix.slice(3)); // alias until 1.0.48
 
 export const isApiKey = (key: string): boolean => hasKeyPrefix(key, ADMIN_KEY_PREFIX) || hasKeyPrefix(key, MCP_KEY_PREFIX);
 

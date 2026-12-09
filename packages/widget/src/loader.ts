@@ -57,7 +57,7 @@ function movePrefix(from: string, to: string): void {
   // makes window.MAiAConfig an element, which must not configure anything.
   const plain = (x: unknown): x is object => !!x && Object.getPrototypeOf(x) === Object.prototype;
   // The page API is window.MAiA; under its old name it is the same object (an alias until 1.0.48).
-  const names = ["MAiA", "EmbedAssistant"];
+  const names = ["MAiA", "EmbedAssistant"]; // alias until 1.0.48
   try {
     // Loaded twice. An element with id="MAiA" or a frame named so is not an installed API.
     if (names.some((n) => typeof own(w[n], "open") === "function" && typeof own(w[n], "version") === "string")) {
@@ -80,7 +80,7 @@ function movePrefix(from: string, to: string): void {
   const script = isScript(found) ? found : null;
   const ds = script?.dataset;
   // MAiAConfig, else the same under its old name (an alias until 1.0.48).
-  const cfgName = w.MAiAConfig === undefined ? "EmbedAssistantConfig" : "MAiAConfig";
+  const cfgName = w.MAiAConfig === undefined ? "EmbedAssistantConfig" : "MAiAConfig"; // alias until 1.0.48
   const globalCfg = plain(w[cfgName]) ? w[cfgName] : undefined;
   if (w[cfgName] !== undefined && !globalCfg) console.warn(`[m-ai-a] window.${cfgName} ignored: not a plain object`);
   const text = (v: unknown) => (typeof v === "string" || typeof v === "number" || typeof v === "boolean" ? String(v) : undefined);
@@ -138,7 +138,7 @@ function movePrefix(from: string, to: string): void {
     // The chat UI uses only its string values.
     strings: plain(strings) ? (strings as Record<string, string>) : undefined,
   };
-  movePrefix("embed-assistant:", "m-ai-a:");
+  movePrefix("embed-assistant:", "m-ai-a:"); // alias until 1.0.48
   const assetBase = script?.src ? script.src.replace(/[^/]*$/, "") : `${options.apiBase}/widget/`;
   /** A value the chat UI keeps for this widget (client.ts), in the storage it uses. */
   const stored = (name: string) => {
@@ -370,11 +370,11 @@ box-shadow:0 0 0 2px var(--ga-focus-halo,#fff),0 0 0 7px var(--ga-focus-halo,#ff
       app?.destroy();
       host.remove();
       delete window.MAiA;
-      delete window.EmbedAssistant;
+      delete window.EmbedAssistant; // alias until 1.0.48
     },
     push: (...commands) => commands.forEach(run),
   };
-  window.MAiA = window.EmbedAssistant = api;
+  window.MAiA = window.EmbedAssistant = api; // alias until 1.0.48
   queue.forEach(run);
 
   // ---------------------------------------------------------------- teaser

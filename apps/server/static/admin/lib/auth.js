@@ -128,7 +128,7 @@ function toSignInPage(error) {
 export async function signOut() {
   if (!(await mayLeave())) return;
   const key = getKey();
-  if (key?.startsWith("ga_cs_") || key?.startsWith("ea_cs_")) await api("POST", "/logout").catch(() => {});
+  if (key?.startsWith("ga_cs_") || key?.startsWith("ea_cs_")) await api("POST", "/logout").catch(() => {}); // alias until 1.0.48
   toSignInPage();
 }
 

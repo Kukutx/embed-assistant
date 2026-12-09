@@ -72,7 +72,7 @@ describe.skipIf(!DB)("console sign-in (postgres)", () => {
     const set = start.headers.get("set-cookie")!.split(";")[0]!;
     expect(set).toMatch(/^ga_oidc=/);
     // A sign-in started before the upgrade carries the cookie under its old name.
-    const cookie = tamper?.oldCookie ? set.replace(/^ga_oidc=/, "ea_oidc=") : set;
+    const cookie = tamper?.oldCookie ? set.replace(/^ga_oidc=/, "ea_oidc=") : set; // alias until 1.0.48
     expect(start.headers.get("set-cookie")).toMatch(/HttpOnly/i);
     expect(loc.searchParams.get("code_challenge_method")).toBe("S256");
     expect(loc.searchParams.get("redirect_uri")).toBe("http://localhost:8787/auth/oidc/callback");
@@ -81,7 +81,7 @@ describe.skipIf(!DB)("console sign-in (postgres)", () => {
     const state = tamper?.state ?? loc.searchParams.get("state")!;
     const cb = await app.request(`/auth/oidc/callback?code=${code}&state=${encodeURIComponent(state)}`, { headers: { cookie } });
     expect(cb.status).toBe(302);
-    if (tamper?.oldCookie) expect(cb.headers.get("set-cookie")).toMatch(/ea_oidc=;/);
+    if (tamper?.oldCookie) expect(cb.headers.get("set-cookie")).toMatch(/ea_oidc=;/); // alias until 1.0.48
     const back = new URL(cb.headers.get("location")!);
     expect(back.pathname).toBe("/admin/");
     return Object.fromEntries(new URLSearchParams(back.hash.split("?")[1]));
@@ -260,10 +260,10 @@ describe.skipIf(!DB)("console sign-in (postgres)", () => {
     expect(r.error, r.error).toBeUndefined();
     expect(r.code).toBeTruthy();
     const [user] = await sql<{ id: string }[]>`SELECT id FROM console_users WHERE email = 'ed@acme.test'`;
-    const oldSession = `ea_cs_${"s".repeat(43)}`;
+    const oldSession = `ea_cs_${"s".repeat(43)}`; // alias until 1.0.48
     await sql`INSERT INTO console_sessions (token_hash, user_id, expires_at) VALUES (${sha256(oldSession)}, ${user!.id}, now() + interval '1 hour')`;
     expect((await call(oldSession, "GET", "/me")).body).toMatchObject({ type: "user", email: "ed@acme.test" });
-    const oldKey = `ea_admin_${"k".repeat(43)}`;
+    const oldKey = `ea_admin_${"k".repeat(43)}`; // alias until 1.0.48
     await insertAdminKey(sql, tenantId, "made before the rename", sha256(oldKey), oldKey.slice(0, 15));
     expect((await call(oldKey, "GET", "/me")).status).toBe(200);
     // Only the two prefixes: another shape is not a key.

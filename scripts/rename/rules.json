@@ -1,6 +1,6 @@
 {
   "$comment": "Rules of the rename embed-assistant -> m-ai-a (internal short name ea -> ga), read by rename.mjs. Every old name is renamed; an old name stays only as a compatibility alias (one keep entry each, INVENTORY.md alias table) or as history. Every pattern is a JavaScript regular expression (always global; add flags such as m). Rules run in order, on the paths after the moves; before each rule every 'keep' match in the file is masked, so no rule can change it. Why each entry is here: INVENTORY.md.",
-  "oldNames": "embed-assistant|embed_assistant|[Ee]mbedAssistant|EMBED_ASSISTANT|embedasst|(?:(?<![A-Za-z0-9])|(?<=\\\\[nrt]))(?:ea|EA)[-_]|(?:(?<![A-Za-z0-9_$])|(?<=\\\\[nrt]))ea(?=[A-Z][a-z])",
+  "oldNames": "embed-assistant|embed_assistant|[Ee]mbedAssistant|EMBED_ASSISTANT|embedasst|(?:(?<![A-Za-z0-9])|(?<=\\\\[A-Za-z]))(?:ea|EA)[-_]|(?:(?<![A-Za-z0-9_$])|(?<=\\\\[A-Za-z]))ea(?=[A-Z][a-z])",
   "skip": [
     {
       "files": ["pnpm-lock.yaml"],
@@ -32,6 +32,8 @@
     {
       "id": "alias-host-attributes",
       "pattern": "\"data-embed-assistant\"|data-ea-\\$\\{name\\}",
+      "line": "alias until 1\\.0\\.48",
+      "count": { "packages/widget/src/loader.ts": 1, "packages/widget/src/theme-base.ts": 1 },
       "files": ["packages/widget/src/loader.ts", "packages/widget/src/theme-base.ts"],
       "examples": ["\"data-embed-assistant\"", "data-ea-${name}"],
       "ref": "alias 3, removed in 1.0.48 at the earliest",
@@ -40,6 +42,8 @@
     {
       "id": "alias-page-api",
       "pattern": "\\bEmbedAssistant(?:Config|Api)?\\b",
+      "line": "alias until 1\\.0\\.48",
+      "count": { "packages/widget/build.mjs": 4, "packages/widget/src/loader.ts": 4, "packages/widget/src/shared.ts": 1 },
       "files": ["packages/widget/src/loader.ts", "packages/widget/src/shared.ts", "packages/widget/build.mjs"],
       "examples": ["window.EmbedAssistant", "\"EmbedAssistantConfig\""],
       "ref": "alias 4, removed in 1.0.48 at the earliest",
@@ -48,6 +52,8 @@
     {
       "id": "alias-loaded-event",
       "pattern": "\"embed-assistant:loaded\"",
+      "line": "alias until 1\\.0\\.48",
+      "count": { "packages/widget/src/loader.ts": 1 },
       "files": ["packages/widget/src/loader.ts"],
       "examples": ["\"embed-assistant:loaded\""],
       "ref": "alias 5, removed in 1.0.48 at the earliest",
@@ -56,6 +62,8 @@
     {
       "id": "alias-widget-storage",
       "pattern": "movePrefix\\(\"embed-assistant:\"",
+      "line": "alias until 1\\.0\\.48",
+      "count": { "packages/widget/src/loader.ts": 1 },
       "files": ["packages/widget/src/loader.ts"],
       "examples": ["movePrefix(\"embed-assistant:\""],
       "ref": "alias 6, removed in 1.0.48 at the earliest",
@@ -64,6 +72,8 @@
     {
       "id": "alias-console-storage",
       "pattern": "\"embed-assistant-admin-\"",
+      "line": "alias until 1\\.0\\.48",
+      "count": { "apps/server/static/admin/theme.js": 2 },
       "files": ["apps/server/static/admin/theme.js"],
       "examples": ["\"embed-assistant-admin-\""],
       "ref": "alias 6, removed in 1.0.48 at the earliest",
@@ -72,6 +82,8 @@
     {
       "id": "alias-tokens",
       "pattern": "\"--ea-brand\"|var\\(--ea-(?:\\$2|\\$\\{m\\[1\\]\\}),|\\(--ea-\\[\\\\w-\\]\\+|var\\(--ea-x, v\\)",
+      "line": "alias until 1\\.0\\.48",
+      "count": { "packages/widget/src/theme-base.ts": 3, "packages/widget/test/old-tokens.ts": 2 },
       "files": ["packages/widget/src/theme-base.ts", "packages/widget/test/old-tokens.ts"],
       "examples": ["\"--ea-brand\"", "var(--ea-$2,"],
       "ref": "alias 1, removed in 1.0.48 at the earliest",
@@ -80,6 +92,8 @@
     {
       "id": "alias-key-prefixes",
       "pattern": "with ea_ instead of ga_|\"ea_\" \\+ prefix\\.slice\\(3\\)|\"ea_cs_\"|\\(\\?:ga\\|ea\\)_\\(\\?:admin|and ea_admin_\\.\\.\\.",
+      "line": "alias until 1\\.0\\.48",
+      "count": { "apps/server/src/auth/adminKey.ts": 2, "apps/server/src/lib/secrets.ts": 2, "apps/server/static/admin/lib/auth.js": 1 },
       "files": ["apps/server/src/auth/adminKey.ts", "apps/server/src/lib/secrets.ts", "apps/server/static/admin/lib/auth.js"],
       "examples": ["\"ea_\" + prefix.slice(3)", "\"ea_cs_\""],
       "ref": "alias 7, removed in 1.0.48 at the earliest",
@@ -88,6 +102,8 @@
     {
       "id": "alias-session-token",
       "pattern": "OLD_ISSUER = \"embed-assistant\"|OLD_AUDIENCE = \"embed-assistant:chat\"",
+      "line": "alias until 1\\.0\\.48",
+      "count": { "apps/server/src/auth/session.ts": 2 },
       "files": ["apps/server/src/auth/session.ts"],
       "examples": ["OLD_ISSUER = \"embed-assistant\"", "OLD_AUDIENCE = \"embed-assistant:chat\""],
       "ref": "alias 8, removed in 1.0.48 at the earliest",
@@ -96,6 +112,8 @@
     {
       "id": "alias-action-headers",
       "pattern": "read these headers as ea-\\.\\.\\.|headers\\[`ea-\\$\\{k\\}`\\]",
+      "line": "alias until 1\\.0\\.48",
+      "count": { "apps/server/src/actions/actions.ts": 2 },
       "files": ["apps/server/src/actions/actions.ts"],
       "examples": ["headers[`ea-${k}`]"],
       "ref": "alias 9, removed in 1.0.48 at the earliest",
@@ -104,6 +122,8 @@
     {
       "id": "alias-state-cookie",
       "pattern": "OLD_STATE_COOKIE = \"ea_oidc\"",
+      "line": "alias until 1\\.0\\.48",
+      "count": { "apps/server/src/http/routes/auth.ts": 1 },
       "files": ["apps/server/src/http/routes/auth.ts"],
       "examples": ["OLD_STATE_COOKIE = \"ea_oidc\""],
       "ref": "alias 10, removed in 1.0.48 at the earliest",
@@ -111,15 +131,19 @@
     },
     {
       "id": "alias-channels-locks",
-      "pattern": "OLD_CHANNEL = \"ea_run_events\"|OLD_CONV_CHANNEL = \"ea_conversation_events\"|`embed-assistant:\\$\\{task\\}`|'embed-assistant:digests'",
+      "pattern": "OLD_CHANNEL = \"ea_run_events\"|OLD_CONV_CHANNEL = \"ea_conversation_events\"|OLD_LOCK_PREFIX = \"embed-assistant:\"|OLD_DIGESTS_LOCK = \"embed-assistant:digests\"",
+      "line": "alias until 1\\.0\\.48",
+      "count": { "apps/server/src/insights/topics.ts": 1, "apps/server/src/lib/maintenance.ts": 1, "apps/server/src/runs/events.ts": 2 },
       "files": ["apps/server/src/runs/events.ts", "apps/server/src/lib/maintenance.ts", "apps/server/src/insights/topics.ts"],
-      "examples": ["OLD_CHANNEL = \"ea_run_events\"", "`embed-assistant:${task}`", "'embed-assistant:digests'"],
+      "examples": ["OLD_CHANNEL = \"ea_run_events\"", "OLD_LOCK_PREFIX = \"embed-assistant:\"", "OLD_DIGESTS_LOCK = \"embed-assistant:digests\""],
       "ref": "alias 11, removed in 1.0.48 at the earliest",
       "why": "During a rolling update instances before 1.0.45 share the database with new ones: run and conversation notices go out and are heard on both channels (a run notice copied to the old channel is marked n:1 so new instances ignore the copy), and periodic tasks take both advisory locks, so no task runs twice."
     },
     {
       "id": "alias-metrics",
       "pattern": "read the ea_ names|\"\\$1ea_\"",
+      "line": "alias until 1\\.0\\.48",
+      "count": { "apps/server/src/http/routes/ops.ts": 2 },
       "files": ["apps/server/src/http/routes/ops.ts"],
       "examples": ["\"$1ea_\""],
       "ref": "alias 14, removed in 1.0.48 at the earliest",
@@ -128,6 +152,8 @@
     {
       "id": "alias-crawler-name",
       "pattern": "OLD_CRAWLER_AGENT = \"embed-assistant\"|\\|embed-assistant\\)\\$|formerly embed-assistant-ingest",
+      "line": "alias until 1\\.0\\.48",
+      "count": { "apps/server/src/knowledge/crawl.ts": 1, "apps/server/src/knowledge/html.ts": 1, "apps/server/src/knowledge/safeFetch.ts": 1 },
       "files": ["apps/server/src/knowledge/crawl.ts", "apps/server/src/knowledge/html.ts", "apps/server/src/knowledge/safeFetch.ts"],
       "examples": ["OLD_CRAWLER_AGENT = \"embed-assistant\"", "formerly embed-assistant-ingest"],
       "ref": "alias 15, removed in 1.0.48 at the earliest",
@@ -136,6 +162,8 @@
     {
       "id": "alias-types-file",
       "pattern": "rel === \"embed-assistant\\.d\\.ts\"",
+      "line": "alias until 1\\.0\\.48",
+      "count": { "apps/server/src/http/app.ts": 1 },
       "files": ["apps/server/src/http/app.ts"],
       "examples": ["rel === \"embed-assistant.d.ts\""],
       "ref": "alias 16, removed in 1.0.48 at the earliest",
@@ -144,6 +172,8 @@
     {
       "id": "alias-php-helper",
       "pattern": "'ea_widget'|function ea_widget",
+      "line": "alias until 1\\.0\\.48",
+      "count": { "examples/php/m_ai_a.php": 2 },
       "files": ["examples/php/m_ai_a.php"],
       "examples": ["function ea_widget", "'ea_widget'"],
       "ref": "alias 16, removed in 1.0.48 at the earliest",
@@ -151,7 +181,9 @@
     },
     {
       "id": "alias-database-name",
-      "pattern": "\"embed_assistant\"\\]|keep \\(embed_assistant\\)|Installs before 1\\.0\\.45 keep embed_assistant|keeps embed_assistant\\.|POSTGRES_DB:-embed_assistant\\}",
+      "pattern": "embed_assistant",
+      "line": "before 1\\.0\\.45",
+      "count": { ".env.example": 1, "apps/server/src/db/startup.ts": 3, "scripts/dev.sh": 2 },
       "files": ["apps/server/src/db/startup.ts", ".env.example", "scripts/dev.sh"],
       "examples": ["DEFAULT_DATABASES = [\"m_ai_a\", \"embed_assistant\"]", "Installs before 1.0.45 keep embed_assistant", "${POSTGRES_DB:-embed_assistant}"],
       "ref": "alias 12, removed in 1.0.48 at the earliest",
@@ -160,10 +192,22 @@
     {
       "id": "alias-tests",
       "pattern": "ea_oidc|ea_cs_|ea_admin_|ea_run_events|ea_conversation_events|ea_active_runs|\"ea_\"|embed-assistant:(?:old-lock|digests)|embed-assistant\\.d\\.ts|embed_assistant",
+      "line": "alias(?:es)? until 1\\.0\\.48|before 1\\.0\\.45",
+      "count": { "apps/server/test/api.test.ts": 2, "apps/server/test/locks.test.ts": 2, "apps/server/test/smoke.test.ts": 1, "apps/server/test/sso.test.ts": 7, "apps/server/test/startup.test.ts": 5, "apps/server/test/streaming.test.ts": 8 },
       "files": ["apps/server/test/sso.test.ts", "apps/server/test/locks.test.ts", "apps/server/test/streaming.test.ts", "apps/server/test/startup.test.ts", "apps/server/test/api.test.ts", "apps/server/test/smoke.test.ts"],
       "examples": ["ea_oidc", "'embed-assistant:digests'", "ea_run_events", "/widget/embed-assistant.d.ts"],
       "ref": "aliases 7, 10, 11, 12, 14 and 16, removed in 1.0.48 at the earliest",
       "why": "Tests of the aliases where they work against Postgres or over HTTP (old keys, sessions and sign-in cookie; both locks; both notify channels; the old database name; old metric names; the old type declarations address). They name the old names on purpose and go with the aliases."
+    },
+    {
+      "id": "alias-docs",
+      "pattern": "`EA-(?:Signature|Conversation-Id|User-Id)`|`ea_admin_`|`ea_mcp_`|formerly embed-assistant-ingest|`embed-assistant`|`embed_assistant\\.\\*`|`ea_runs_total`|`--ea-\\*`|`\\[data-embed-assistant\\]`|`data-ea-\\*`|`ea-\\*`|`window\\.EmbedAssistant(?:Config)?`|`embed-assistant:loaded`|`embed_assistant\\.php`|`ea_widget\\(\\.\\.\\.\\)`",
+      "line": "1\\.0\\.4[58]",
+      "count": { "docs/api.md": 2, "docs/configuration.md": 4, "docs/guide/en/website-integration.md": 10, "docs/guide/it/integrazione-sito.md": 10, "docs/operations.md": 1, "docs/theming.md": 5, "docs/tools.md": 3 },
+      "files": ["docs/tools.md", "docs/api.md", "docs/configuration.md", "docs/operations.md", "docs/theming.md", "docs/guide/en/website-integration.md", "docs/guide/it/integrazione-sito.md"],
+      "examples": ["`EA-Signature`", "`window.EmbedAssistant`", "`--ea-*`", "`ea_widget(...)`"],
+      "ref": "aliases 1 to 16, removed in 1.0.48 at the earliest",
+      "why": "The notes that tell sites and operators which old names still work until 1.0.48 and what to switch to (theming, website integration in English and Italian, action headers, keys, crawler, tracing, metrics). They go with the aliases."
     }
   ],
   "moves": [
@@ -212,35 +256,35 @@
     },
     {
       "id": "short-name-dash",
-      "pattern": "(?:(?<![A-Za-z0-9])|(?<=\\\\[nrt]))ea-",
+      "pattern": "(?:(?<![A-Za-z0-9])|(?<=\\\\[A-Za-z]))ea-",
       "replace": "ga-",
       "excludeScopes": ["history", "deploy-builder"],
       "why": "Internal short name with a dash: --ga-* properties, ga-* class names, data-ga-* attributes, ga-* headers, element ids, temporary folders. A letter or digit before it (idea-, area-) is another word. An escape sequence before it (\\nga-) is not a letter."
     },
     {
       "id": "short-name-dash-upper",
-      "pattern": "(?:(?<![A-Za-z0-9])|(?<=\\\\[nrt]))EA-",
+      "pattern": "(?:(?<![A-Za-z0-9])|(?<=\\\\[A-Za-z]))EA-",
       "replace": "GA-",
       "excludeScopes": ["history", "deploy-builder"],
       "why": "Header names as the docs write them: GA-Signature, GA-User-*, GA-Conversation-Id."
     },
     {
       "id": "short-name-underscore",
-      "pattern": "(?:(?<![A-Za-z0-9])|(?<=\\\\[nrt]))ea_",
+      "pattern": "(?:(?<![A-Za-z0-9])|(?<=\\\\[A-Za-z]))ea_",
       "replace": "ga_",
       "excludeScopes": ["history", "deploy-builder"],
       "why": "Key prefixes ga_admin_..., metrics ga_*, notify channels, the sign-in cookie ga_oidc, the PHP helper ga_widget()/ga_b64url()."
     },
     {
       "id": "short-name-upper-underscore",
-      "pattern": "(?:(?<![A-Za-z0-9])|(?<=\\\\[nrt]))EA_",
+      "pattern": "(?:(?<![A-Za-z0-9])|(?<=\\\\[A-Za-z]))EA_",
       "replace": "GA_",
       "excludeScopes": ["history", "deploy-builder"],
       "why": "Upper-case names with the short name, should a branch add one."
     },
     {
       "id": "short-name-camel",
-      "pattern": "(?:(?<![A-Za-z0-9_$])|(?<=\\\\[nrt]))ea(?=[A-Z][a-z])",
+      "pattern": "(?:(?<![A-Za-z0-9_$])|(?<=\\\\[A-Za-z]))ea(?=[A-Z][a-z])",
       "replace": "ga",
       "excludeScopes": ["history", "deploy-builder"],
       "why": "Properties on the shadow root and its stylesheets: gaName, gaNonce."

@@ -178,9 +178,9 @@ export async function callAction(
     const mac = createHmac("sha256", o.signingSecret).update(`${t}.${a.method}.${url}.${headers["ga-user-id"] ?? ""}.${body ?? ""}`).digest("hex");
     headers["ga-signature"] = `t=${t},v1=${mac}`;
   }
-  // Sites built before 1.0.45 read these headers as ea-...: sent under both names until 1.0.48.
+  // Sites built before 1.0.45 read these headers as ea-...: sent under both names (alias until 1.0.48).
   for (const k of ["conversation-id", "user-id", "user-email", "user-name", "user-groups", "signature"]) {
-    if (headers[`ga-${k}`] !== undefined) headers[`ea-${k}`] = headers[`ga-${k}`]!;
+    if (headers[`ga-${k}`] !== undefined) headers[`ea-${k}`] = headers[`ga-${k}`]!; // alias until 1.0.48
   }
   try {
     const res = await safeFetch(url, {

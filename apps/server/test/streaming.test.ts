@@ -314,8 +314,8 @@ describe.skipIf(!DB)("streaming (postgres)", () => {
       expect(got.b.at(-1)).toEqual({ runId, seq: null, event: null });
       // Instances before 1.0.45 notify on ea_run_events (alias until 1.0.48); a copy marked n:1 came from a new instance and is not delivered twice.
       const old = { i: "old-instance", r: runId, s: 7, e: { seq: 7, runId, type: "message.delta", data: { messageId: "msg_x", text: "y" }, ts: new Date().toISOString() } };
-      await A.sql`SELECT pg_notify('ea_run_events', ${JSON.stringify(old)})`;
-      await A.sql`SELECT pg_notify('ea_run_events', ${JSON.stringify({ ...old, i: "new-instance", n: 1, s: 8 })})`;
+      await A.sql`SELECT pg_notify('ea_run_events', ${JSON.stringify(old)})`; // alias until 1.0.48
+      await A.sql`SELECT pg_notify('ea_run_events', ${JSON.stringify({ ...old, i: "new-instance", n: 1, s: 8 })})`; // alias until 1.0.48
       await sleep(200);
       expect(got.b.slice(-1).map((x) => [x.seq, x.event?.type])).toEqual([[7, "message.delta"]]);
       // Another writer appends after the last event.
@@ -331,7 +331,7 @@ describe.skipIf(!DB)("streaming (postgres)", () => {
     const heard: { channel: string; payload: string }[] = [];
     const listener = postgres(DB!, { max: 1, onnotice: () => {} });
     try {
-      for (const channel of ["ea_run_events", "ea_conversation_events"]) await listener.listen(channel, (payload) => heard.push({ channel, payload }));
+      for (const channel of ["ea_run_events", "ea_conversation_events"]) await listener.listen(channel, (payload) => heard.push({ channel, payload })); // alias until 1.0.48
       const token = await session(A, "old-channel-visitor-abcdefg");
       const conv = await conversation(A, token);
       const runId = `run_old_${Date.now()}`;
@@ -341,15 +341,15 @@ describe.skipIf(!DB)("streaming (postgres)", () => {
       await A.s.bus.append(runId, 1, "run.started", { modelAlias: "stream" });
       let woke = false;
       const off = B.s.bus.onConversation(conv, () => (woke = true));
-      await A.sql`SELECT pg_notify('ea_conversation_events', ${conv})`;
+      await A.sql`SELECT pg_notify('ea_conversation_events', ${conv})`; // alias until 1.0.48
       await sleep(300);
       off();
       expect(woke).toBe(true);
       await A.s.bus.appendConversation(conv, "conversation.updated", { conversation: {} } as never);
       await sleep(300);
-      const run = heard.find((h) => h.channel === "ea_run_events")!;
+      const run = heard.find((h) => h.channel === "ea_run_events")!; // alias until 1.0.48
       expect(JSON.parse(run.payload)).toMatchObject({ n: 1, r: runId, s: 1, e: { type: "run.started" } });
-      expect(heard.filter((h) => h.channel === "ea_conversation_events").map((h) => h.payload)).toContain(conv);
+      expect(heard.filter((h) => h.channel === "ea_conversation_events").map((h) => h.payload)).toContain(conv); // alias until 1.0.48
     } finally {
       await listener.end({ timeout: 1 });
     }

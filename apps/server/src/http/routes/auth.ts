@@ -46,7 +46,7 @@ import { matchesEtag } from "../middleware.js";
 
 const STATE_COOKIE = "ga_oidc";
 /** A sign-in started before 1.0.45 carries the old cookie name: read and cleared too, until 1.0.48. */
-const OLD_STATE_COOKIE = "ea_oidc";
+const OLD_STATE_COOKIE = "ea_oidc"; // alias until 1.0.48
 const STATE_PATH = "/auth/oidc";
 
 interface PendingLogin extends AuthRequest {

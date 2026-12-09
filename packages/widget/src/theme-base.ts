@@ -90,7 +90,7 @@ export function resolveTheme(options: ThemeOptions, saved: SavedTheme | undefine
 }
 
 /** Host page custom properties that may hold the brand colour: ours first, then Bootstrap (Italia) and common names. */
-const HOST_COLOR_VARS = ["--ga-brand", "--ea-brand", "--bs-primary", "--primary", "--color-primary", "--theme-primary"];
+const HOST_COLOR_VARS = ["--ga-brand", "--ea-brand", "--bs-primary", "--primary", "--color-primary", "--theme-primary"]; // alias until 1.0.48
 const probed = new Map<string, string | undefined>();
 
 /** A host colour usable as accent: not Bootstrap's stock blue ("not customised"), not near-white (a white theme-color). */
@@ -155,14 +155,14 @@ export function setStyleNonce(root: ShadowRoot, nonce: string | undefined): void
  * declaration exists yet (the launcher before the chat UI loads) tries the old name too.
  */
 export function withOldTokens(css: string): string {
-  css = css.replace(/(:host[^{}]*\{)([^{}]*)/g, (_, sel: string, body: string) => sel + body.replace(/(--ga-([\w-]+)):([^;]+)/g, "$1:var(--ea-$2,$3)"));
+  css = css.replace(/(:host[^{}]*\{)([^{}]*)/g, (_, sel: string, body: string) => sel + body.replace(/(--ga-([\w-]+)):([^;]+)/g, "$1:var(--ea-$2,$3)")); // alias until 1.0.48
   let out = "";
   const open: boolean[] = [];
   for (let i = 0; i < css.length; i++) {
     const m = css[i] == "(" && css.slice(i - 3, i) == "var" ? /^\(--ga-([\w-]+),/.exec(css.slice(i, i + 64)) : null;
     if (css[i] == "(") open.push(!!m);
     if (m) {
-      out += `${m[0]}var(--ea-${m[1]},`;
+      out += `${m[0]}var(--ea-${m[1]},`; // alias until 1.0.48
       i += m[0].length - 1;
     } else out += css[i] == ")" && open.pop() ? "))" : css[i];
   }
@@ -242,5 +242,5 @@ export function applyBaseTheme(root: ShadowRoot, state: ThemeState): void {
 /** A structural attribute on the host, data-ga-<name>; under its old name too, an alias until 1.0.48 (sites' CSS selects it). */
 export function setHostAttr(host: Element, name: string, value: string): void {
   host.setAttribute(`data-ga-${name}`, value);
-  host.setAttribute(`data-ea-${name}`, value);
+  host.setAttribute(`data-ea-${name}`, value); // alias until 1.0.48
 }

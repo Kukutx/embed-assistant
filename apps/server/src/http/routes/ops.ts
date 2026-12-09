@@ -35,8 +35,8 @@ export function opsRoutes(app: Hono<AppEnv>, s: Services): void {
         `# HELP ga_active_runs Runs executing or waiting in this process\n# TYPE ga_active_runs gauge\nga_active_runs ${s.executor.activeCount}\n` +
         `# HELP ga_queued_runs Runs waiting for a free slot (MAX_CONCURRENT_RUNS)\n# TYPE ga_queued_runs gauge\nga_queued_runs ${s.executor.queuedCount}\n`;
       const body = metrics.render() + "\n" + extra;
-      // Dashboards and alerts made before 1.0.45 read the ea_ names: every metric is also served under its old name until 1.0.48.
-      return c.text(body + "\n" + body.replace(/^(# (?:HELP|TYPE) )?ga_/gm, "$1ea_"), 200, { "content-type": "text/plain; version=0.0.4" });
+      // Dashboards and alerts made before 1.0.45 read the ea_ names: every metric is also served under its old name (alias until 1.0.48).
+      return c.text(body + "\n" + body.replace(/^(# (?:HELP|TYPE) )?ga_/gm, "$1ea_"), 200, { "content-type": "text/plain; version=0.0.4" }); // alias until 1.0.48
     });
 
   app.get("/openapi.json", (c) => {

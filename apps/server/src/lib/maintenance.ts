@@ -1,6 +1,9 @@
 import postgres from "postgres";
 import type { Sql } from "../db/pool.js";
 
+/** The lock names of instances before 1.0.45, taken as well during a rolling update. */
+const OLD_LOCK_PREFIX = "embed-assistant:"; // alias until 1.0.48
+
 /**
  * Run a periodic task on one instance at a time. The instance that takes the task's advisory
  * lock runs it; the others skip this round. The lock is held by a transaction on a connection of
@@ -16,7 +19,7 @@ export async function withMaintenanceLock<T>(sql: Sql, task: string, fn: () => P
       // Instances before 1.0.45 lock the old name: both are taken during a rolling update (until 1.0.48).
       const [row] = await tx<{ ok: boolean }[]>`
         SELECT pg_try_advisory_xact_lock(hashtextextended(${`m-ai-a:${task}`}, 0))
-          AND pg_try_advisory_xact_lock(hashtextextended(${`embed-assistant:${task}`}, 0)) AS ok`;
+          AND pg_try_advisory_xact_lock(hashtextextended(${OLD_LOCK_PREFIX + task}, 0)) AS ok`;
       if (!row?.ok) return { ran: false as const };
       return { ran: true as const, value: await fn() };
     });

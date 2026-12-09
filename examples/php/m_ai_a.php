@@ -38,9 +38,9 @@ if (!function_exists('ga_widget')) {
     }
 }
 
-if (!function_exists('ea_widget')) {
+if (!function_exists('ea_widget')) { // alias until 1.0.48
     /** The name before 1.0.45, for pages that still call it: removed in 1.0.48 at the earliest. */
-    function ea_widget(array $cfg, string $src, ?string $nonce = null): void
+    function ea_widget(array $cfg, string $src, ?string $nonce = null): void // alias until 1.0.48
     {
         ga_widget($cfg, $src, $nonce);
     }

@@ -61,8 +61,8 @@ describe("start-up database errors", () => {
     // Names that need quotes in SQL get them.
     expect(databaseProblem(pgError("3D000", "x"), target("postgres://u:p@h/My-DB"))!.message).toMatch(/CREATE DATABASE "My-DB";/);
     // A database of a default name on the same server (an install from before 1.0.45 keeps embed_assistant): use it, never an empty one.
-    const moved = databaseProblem(pgError("3D000", 'database "m_ai_a" does not exist'), target("postgres://u:p@h/m_ai_a"), null, ["embed_assistant"])!.message;
-    expect(moved).toMatch(/^The database "m_ai_a" does not exist on the PostgreSQL server at h:5432, but "embed_assistant" does: set the database in DATABASE_URL \(POSTGRES_DB with Docker Compose\) to embed_assistant/);
+    const moved = databaseProblem(pgError("3D000", 'database "m_ai_a" does not exist'), target("postgres://u:p@h/m_ai_a"), null, ["embed_assistant"])!.message; // embed_assistant: installs before 1.0.45
+    expect(moved).toMatch(/^The database "m_ai_a" does not exist on the PostgreSQL server at h:5432, but "embed_assistant" does: set the database in DATABASE_URL \(POSTGRES_DB with Docker Compose\) to embed_assistant/); // installs before 1.0.45
     expect(moved).not.toContain("CREATE DATABASE");
     // Anything else is left as it is (the error and its stack are printed as before), also on an old
     // server, unless it is a feature that server lacks.

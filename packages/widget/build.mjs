@@ -129,14 +129,13 @@ ${PUBLIC.map(pick).join("\n").replace(/^(?=.)/gm, "  ")}
     /** Your own wording for any of the widget's texts, by key (e.g. for a language it does not ship). */
     strings?: Record<string, string>;
   }
-  /** The old names, aliases until 1.0.48. */
-  type EmbedAssistantApi = MAiAApi;
-  type EmbedAssistantConfig = MAiAConfig;
+  type EmbedAssistantApi = MAiAApi; // the old name, an alias until 1.0.48
+  type EmbedAssistantConfig = MAiAConfig; // the old name, an alias until 1.0.48
   interface Window {
     MAiA?: MAiAApi;
     MAiAConfig?: MAiAConfig;
-    EmbedAssistant?: MAiAApi;
-    EmbedAssistantConfig?: MAiAConfig;
+    EmbedAssistant?: MAiAApi; // the old name, an alias until 1.0.48
+    EmbedAssistantConfig?: MAiAConfig; // the old name, an alias until 1.0.48
   }
 }
 `,

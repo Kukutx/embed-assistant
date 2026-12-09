@@ -246,7 +246,7 @@ describe.skipIf(!DB)("deployment check (postgres)", () => {
 
   it("serves the type declarations under their name before 1.0.45 too (alias until 1.0.48)", async () => {
     const now = await fetch(`${base}/widget/m-ai-a.d.ts`);
-    const old = await fetch(`${base}/widget/embed-assistant.d.ts`);
+    const old = await fetch(`${base}/widget/embed-assistant.d.ts`); // alias until 1.0.48
     expect([now.status, old.status]).toEqual([200, 200]);
     expect(await old.text()).toBe(await now.text());
   });

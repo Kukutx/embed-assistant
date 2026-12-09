@@ -11,7 +11,7 @@ if [ ! -f .env ]; then
 fi
 set -a; . ./.env; set +a
 # The database as Docker Compose names it: a .env from before 1.0.45 has no POSTGRES_DB and keeps embed_assistant.
-db_name="${POSTGRES_DB:-embed_assistant}"
+db_name="${POSTGRES_DB:-embed_assistant}" # the name of installs before 1.0.45
 export DATABASE_URL="${DATABASE_URL:-postgres://postgres:postgres@localhost:5432/${db_name}}"
 export INGEST_ALLOW_PRIVATE_NETWORKS="${INGEST_ALLOW_PRIVATE_NETWORKS:-true}"
 

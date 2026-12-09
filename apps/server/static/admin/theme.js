@@ -4,9 +4,9 @@ for (const kind of ["localStorage", "sessionStorage"]) {
   try {
     const s = window[kind];
     const old = [];
-    for (let i = 0; i < s.length; i++) if (s.key(i)?.startsWith("embed-assistant-admin-")) old.push(s.key(i));
+    for (let i = 0; i < s.length; i++) if (s.key(i)?.startsWith("embed-assistant-admin-")) old.push(s.key(i)); // alias until 1.0.48
     for (const k of old) {
-      const now = `m-ai-a-admin-${k.slice("embed-assistant-admin-".length)}`;
+      const now = `m-ai-a-admin-${k.slice("embed-assistant-admin-".length)}`; // alias until 1.0.48
       if (s.getItem(now) === null) s.setItem(now, s.getItem(k));
       s.removeItem(k);
     }
