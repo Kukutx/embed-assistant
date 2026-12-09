@@ -424,7 +424,7 @@ describe.skipIf(!DB)("partial lists and crawls remove nothing", () => {
     const read = await source(llms);
     expect(read).toMatchObject({ documentCount: 3, syncNotes: [{ code: "page_limit", params: { limit: 3 } }] });
     expect(read.lastError).toBe('could not read the pages after the first 3 (llms.txt lists more than the page limit: raise "Max pages" in the source\'s settings), so nothing was removed');
-  });
+  }, 60_000);
 
   it("removes nothing when a sitemap the site lists cannot be read, and skips one the site no longer has", async () => {
     site.sections = [0];

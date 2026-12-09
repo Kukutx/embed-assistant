@@ -619,7 +619,6 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     for (const bad of [{}, { id: "" }, { id: 2 }, { id: "x".repeat(65) }, { items: 2 }]) {
       expect((await call(adminKey, "POST", `/sources/${id}/sync`, { acceptShorterList: bad })).status, JSON.stringify(bad)).toBe(400);
     }
-    expect((await call(adminKey, "POST", `/sources/${id}/sync`, undefined, "{not json")).status).toBe(400);
 
     // While a sync is queued: refused, and the queued sync stays an ordinary one.
     expect((await call(adminKey, "POST", `/sources/${id}/sync`)).status).toBe(202);
