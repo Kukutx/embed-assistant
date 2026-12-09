@@ -489,7 +489,37 @@ test("a page drawn again after a save shows what the server has, not the text se
   }
 });
 
-test("a read-only field is never taken for a draft: an Admin's single sign-on shows what the server has after a redraw", async ({ page }) => {
+test("a draft kept through a redraw stays unsaved: the next redraw keeps it and leaving the page asks first", async ({ page }) => {
+  const headers = { authorization: `Bearer ${seed().adminKey}` };
+  const email = `draft-row-${Date.now()}@example.com`;
+  const user = await (await page.request.post("/v1/admin/users", { headers, data: { email, name: "Draft row e2e", role: "viewer" } })).json();
+  const shown = page.locator("section.page:not(.pending)");
+  try {
+    await signIn(page);
+    await openPage(page, "team");
+    const invite = shown.locator("form", { has: page.getByRole("button", { name: "Invite", exact: true }) });
+    await invite.locator('input[name="email"]').fill("not-sent-yet@example.com");
+    await invite.locator('input[name="name"]').fill("Not sent yet");
+    // Two actions on a row, each drawing the page again: the Invite form keeps what was typed both times.
+    const person = shown.getByRole("row").filter({ hasText: email });
+    await person.getByRole("button", { name: "Disable" }).click();
+    await expect(person.getByRole("button", { name: "Enable" })).toBeVisible();
+    await person.getByRole("button", { name: "Enable" }).click();
+    await expect(person.getByRole("button", { name: "Disable" })).toBeVisible();
+    await expect(invite.locator('input[name="email"]')).toHaveValue("not-sent-yet@example.com");
+    await expect(invite.locator('input[name="name"]')).toHaveValue("Not sent yet");
+    // Still not sent: another page asks first.
+    await page.locator('.nav [data-view="overview"]').click();
+    const ask = page.locator("dialog[open]").last();
+    await expect(ask).toContainText("You have changes that are not saved. Leave without saving them?");
+    await ask.getByRole("button", { name: "Leave without saving" }).click();
+    await expect(page).toHaveURL(/#\/overview$/);
+  } finally {
+    await page.request.delete(`/v1/admin/users/${user.id}`, { headers });
+  }
+});
+
+test("a read-only field is never taken for a draft:an Admin's single sign-on shows what the server has after a redraw", async ({ page }) => {
   const headers = { authorization: `Bearer ${seed().adminKey}` };
   const email = `read-only-${Date.now()}@example.com`;
   const user = await (await page.request.post("/v1/admin/users", { headers, data: { email, name: "Read-only e2e", role: "viewer" } })).json();

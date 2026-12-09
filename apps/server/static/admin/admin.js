@@ -6,7 +6,7 @@ import { pageTitle } from "./lib/brand.js";
 import { tx } from "./lib/i18n.js";
 import { cancelRefresh, registerShell } from "./lib/nav.js";
 import { GROUPS, VIEWS } from "./lib/pages.js";
-import { KEY, app, brand, errorText, field, getKey, h, icon, inSavedForm, langSelect, mayLeave, notice, roleName, skipLink, supportLine, themeSelect } from "./lib/ui.js";
+import { KEY, app, brand, errorText, field, getKey, h, icon, inSavedForm, langSelect, markUnsaved, mayLeave, notice, roleName, skipLink, supportLine, themeSelect } from "./lib/ui.js";
 import { stopWaiting, watchWaiting } from "./lib/waiting.js";
 
 // ------------------------------------------------------------------ shell + router
@@ -107,7 +107,8 @@ const take = (x) => {
 // Text typed in a text area or text box (the search of Knowledge, which redraws itself while a source syncs) goes
 // to the same field on the new page when that one is empty, with the focus and cursor if it had them. Not text that
 // cannot be a draft: a read-only field, or a guarded form with nothing unsaved (saved, or as drawn), whose new page
-// shows what the server has now (an invitation sent, the default look restored, single sign-on removed).
+// shows what the server has now (an invitation sent, the default look restored, single sign-on removed). A draft put
+// back leaves its form unsaved, so leaving still asks and the next redraw keeps it too.
 const TYPED = "textarea, input:not([type]), input[type=text], input[type=search], input[type=url], input[type=email], input[type=tel]";
 const isDraft = (field) => field.value && !field.readOnly && !field.disabled && !inSavedForm(field);
 function keepDrafts(oldPages, page) {
@@ -116,6 +117,7 @@ function keepDrafts(oldPages, page) {
       const next = isDraft(field) ? counterpart(field, old, page) : null;
       if (!next || next.value) continue;
       next.value = field.value;
+      markUnsaved(next);
       if (document.activeElement !== field) continue;
       next.focus({ preventScroll: true });
       // An e-mail box has no cursor position.
