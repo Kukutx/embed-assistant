@@ -10,7 +10,7 @@ import { compactRunEvents, purgeExpired } from "./lib/retention.js";
 import { withMaintenanceLock } from "./lib/maintenance.js";
 import { purgeAudit } from "./lib/audit.js";
 import { purgeSessions } from "./auth/console.js";
-import { createServices, serverVersion } from "./services.js";
+import { closeDatabase, createServices, serverVersion } from "./services.js";
 import { initTelemetry } from "./lib/telemetry.js";
 import { deliverWebhook } from "./webhooks/webhooks.js";
 import { failEvalRun, runEvalJob } from "./evals/evals.js";
@@ -135,7 +135,7 @@ async function shutdown(signal: string) {
   s.connections.stop();
   server.close();
   await Promise.allSettled([worker?.stop(), s.executor.shutdown(cfg.SHUTDOWN_GRACE_MS)]);
-  await sql.end({ timeout: 5 });
+  await closeDatabase(s);
   await telemetry?.shutdown().catch(() => {});
   process.exit(0);
 }
