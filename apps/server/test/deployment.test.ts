@@ -1,9 +1,9 @@
 /**
  * Deployment checks without a database: the startup configuration check, models.json errors,
  * model time limits for local servers, client addresses for per-IP limits, the TRUST_PROXY
- * warning, recency questions and evaluation time limits.
+ * warning, recency questions, evaluation time limits and the database of the compose files.
  */
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
@@ -215,6 +215,17 @@ describe("client addresses and per-IP keys", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("compose files", () => {
+  it.each(["docker-compose.yml", "deploy/single-server/docker-compose.yml"])("give the database room in /dev/shm to build the vector index in parallel (%s)", (file) => {
+    const text = readFileSync(new URL(`../../../${file}`, import.meta.url), "utf8");
+    // The db service: from its name to the next service.
+    const db = /^ {2}db:\r?\n((?: {4}.*\r?\n|[ \t]*\r?\n)*)/m.exec(text)?.[1] ?? "";
+    expect(db).toContain("image: ${POSTGRES_IMAGE:-");
+    // Docker's default is 64 MB: a parallel build takes about maintenance_work_mem (64 MB by default) and more.
+    expect(db).toMatch(/^ {4}shm_size: 256mb$/m);
   });
 });
 

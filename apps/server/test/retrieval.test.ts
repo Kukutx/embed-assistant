@@ -2,14 +2,20 @@
  * Retrieval against Postgres: vector search that still finds a tenant's rows among many
  * tenants (HNSW filtered after the search), questions about the latest items, sources told apart
  * by their descriptions, passages that match equally in the same order on any plan, and the vector
- * index built concurrently (an interrupted, invalid build is replaced).
+ * index built concurrently (an interrupted, invalid build is replaced; one that runs out of shared
+ * memory is built again without parallel workers; an invalid one is built again at start-up).
  */
+import { spawn } from "node:child_process";
+import { createServer } from "node:net";
+import type { AddressInfo } from "node:net";
+import { fileURLToPath } from "node:url";
+import pino from "pino";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createSql, type Sql } from "../src/db/pool.js";
 import { migrate } from "../src/db/migrate.js";
 import { createSource, createTenant } from "../src/db/store.js";
-import { embedSourceDescriptions, ensureVectorIndex, upsertDocument } from "../src/knowledge/ingest.js";
+import { embedSourceDescriptions, ensureVectorIndex, invalidVectorIndexes, isSharedMemoryError, repairVectorIndexes, upsertDocument } from "../src/knowledge/ingest.js";
 import { describedSources, retrieve, vectorSupport, type SearchModels } from "../src/knowledge/retrieve.js";
 import { toSearchText } from "../src/knowledge/tokenize.js";
 import { createLogger } from "../src/lib/log.js";
@@ -28,6 +34,15 @@ function random(seed: number) {
   };
 }
 const vector = (rnd: () => number) => Array.from({ length: DIM }, rnd);
+
+type LogLine = { level: number; msg: string; [k: string]: unknown };
+/** A logger that keeps its lines (info and above). */
+function recording() {
+  const lines: LogLine[] = [];
+  return { lines, log: pino({ level: "info" }, { write: (line: string) => void lines.push(JSON.parse(line) as LogLine) }) };
+}
+/** The key of the advisory lock a vector index build holds (with its dimension), as running servers take it. */
+const VECTOR_INDEX_LOCK = 7243002;
 
 describe.skipIf(!DB)("retrieval (postgres)", () => {
   let sql: Sql;
@@ -119,6 +134,170 @@ describe.skipIf(!DB)("retrieval (postgres)", () => {
     expect(await state()).toMatchObject({ valid: false });
     await ensureVectorIndex(sql, 8, { log, wait: true });
     expect(await state()).toMatchObject({ valid: true, def: expect.stringMatching(/hnsw .*vector\(8\).*WHERE \(embedding_dim = 8\)/) });
+  });
+
+  describe("vector index builds that fail", () => {
+    const indexOf = async (dim: number) =>
+      (await sql<{ valid: boolean; def: string }[]>`SELECT indisvalid AS valid, pg_get_indexdef(indexrelid) AS def FROM pg_index WHERE indexrelid = to_regclass(${`chunks_embedding_${dim}`})`)[0];
+    const hnsw = (dim: number) => ({ valid: true, def: expect.stringMatching(new RegExp(`hnsw .*vector\\(${dim}\\).*WHERE \\(embedding_dim = ${dim}\\)`)) });
+    /**
+     * A pool whose index builds run out of shared memory, as in a Docker container with its 64 MB /dev/shm: parallel
+     * workers even for this small table, and each build asks for far more than any /dev/shm holds (Linux refuses the
+     * request at once, with the real error).
+     */
+    const tightPool = () =>
+      postgres(DB!, { max: 1, onnotice: () => {}, transform: { undefined: null }, connection: { min_parallel_table_scan_size: "0", maintenance_work_mem: "1TB" } }) as unknown as Sql;
+    /** An INVALID index under the name of a dimension's vector index, as an interrupted build leaves it. */
+    const invalidIndex = async (dim: number) => {
+      await sql.unsafe(`CREATE UNIQUE INDEX CONCURRENTLY chunks_embedding_${dim} ON chunks ((1))`).catch(() => {});
+      expect(await indexOf(dim)).toMatchObject({ valid: false });
+    };
+
+    it("builds it again without parallel workers when the database has too little shared memory, and says how to fix that", async () => {
+      const tight = tightPool();
+      const { lines, log: watched } = recording();
+      try {
+        await ensureVectorIndex(tight, 12, { log: watched, wait: true });
+        expect(await indexOf(12)).toMatchObject(hnsw(12));
+        // The real error, once, with what to change; then the index was built.
+        expect(lines.filter((l) => l.level >= 40)).toEqual([
+          expect.objectContaining({ dim: 12, code: "53100", err: expect.stringMatching(/^could not resize shared memory segment .*No space left on device/), msg: expect.stringContaining("shm_size: 256mb") }),
+        ]);
+        expect(lines).toContainEqual(expect.objectContaining({ level: 30, dim: 12, msg: "vector index built" }));
+        // No parallel workers for that build only: the pool's connection is back to its default.
+        const [after] = await tight<{ workers: string; reset: string }[]>`
+          SELECT current_setting('max_parallel_maintenance_workers') AS workers, (SELECT reset_val FROM pg_settings WHERE name = 'max_parallel_maintenance_workers') AS reset`;
+        expect(after!.reset).not.toBe("0");
+        expect(after!.workers).toBe(after!.reset);
+      } finally {
+        await tight.end({ timeout: 5 });
+      }
+    });
+
+    it("finds an index that a build out of shared memory left invalid, and builds it again as the server starts", async () => {
+      const tight = tightPool();
+      try {
+        // What a server before 1.0.45 left behind: its build failed and the INVALID index stayed.
+        const failed = await tight
+          .unsafe("CREATE INDEX CONCURRENTLY chunks_embedding_10 ON chunks USING hnsw ((embedding::vector(10)) vector_cosine_ops) WHERE embedding_dim = 10")
+          .then(() => null, (err: unknown) => err);
+        expect(isSharedMemoryError(failed)).toBe(true);
+      } finally {
+        await tight.end({ timeout: 5 });
+      }
+      expect(await indexOf(10)).toMatchObject({ valid: false });
+      expect(await invalidVectorIndexes(sql)).toEqual([10]);
+      const { lines, log: watched } = recording();
+      expect(await repairVectorIndexes(sql, { log: watched, wait: true })).toEqual([10]);
+      expect(await indexOf(10)).toMatchObject(hnsw(10));
+      expect(lines).toEqual([
+        expect.objectContaining({ level: 40, dim: 10, index: "chunks_embedding_10", msg: expect.stringContaining("is invalid") }),
+        expect.objectContaining({ level: 30, dim: 10, msg: "vector index built" }),
+      ]);
+      expect(await invalidVectorIndexes(sql)).toEqual([]);
+    });
+
+    it("leaves out an index that another server is building", async () => {
+      await invalidIndex(9);
+      // A build in progress holds this lock, and its index is invalid until it ends.
+      const other = await sql.reserve();
+      try {
+        await other`SELECT pg_advisory_lock(${VECTOR_INDEX_LOCK}::int, 9)`;
+        expect(await invalidVectorIndexes(sql)).toEqual([]);
+        expect(await repairVectorIndexes(sql, { log, wait: true })).toEqual([]);
+      } finally {
+        await other`SELECT pg_advisory_unlock(${VECTOR_INDEX_LOCK}::int, 9)`;
+        other.release();
+      }
+      expect(await invalidVectorIndexes(sql)).toEqual([9]);
+      await repairVectorIndexes(sql, { log, wait: true });
+      expect(await indexOf(9)).toMatchObject(hnsw(9));
+    });
+
+    it("does not hold up the start: the build goes on in the background", async () => {
+      await invalidIndex(11);
+      // A transaction holding chunks makes the build wait, as a long build on a large table would take its time.
+      const holder = await sql.reserve();
+      let repaired: number[] | "waiting" = "waiting";
+      try {
+        await holder`BEGIN`;
+        await holder`LOCK TABLE chunks IN SHARE UPDATE EXCLUSIVE MODE`;
+        repaired = await Promise.race([repairVectorIndexes(sql, { log }), new Promise<"waiting">((r) => setTimeout(r, 5_000, "waiting"))]);
+      } finally {
+        await holder`ROLLBACK`;
+        holder.release();
+      }
+      expect(repaired).toEqual([11]);
+      // The same build, joined: one per dimension in a process.
+      await ensureVectorIndex(sql, 11, { log, wait: true });
+      expect(await indexOf(11)).toMatchObject(hnsw(11));
+    });
+
+    it("logs a build that fails again once, and leaves it for the next start", async () => {
+      // A passage whose vector does not have the dimension it claims: the build cannot read it, every time.
+      const t = tenants[0]!;
+      await sql`INSERT INTO documents (id, tenant_id, source_id, external_id, title, url, content_hash) VALUES ('doc_bad7', ${t.id}, ${t.source}, 'doc_bad7', 'Bad', NULL, 'bad7')`;
+      await sql`INSERT INTO chunks (id, tenant_id, source_id, document_id, ord, heading, content, search_text, access, embedding, embedding_model, embedding_dim)
+        VALUES ('chk_bad7', ${t.id}, ${t.source}, 'doc_bad7', 0, NULL, 'bad', 'bad', ${["public"]}, '[1,2,3]'::vector, 'fake-7', 7)`;
+      try {
+        await ensureVectorIndex(sql, 7, { log, wait: true });
+        expect(await indexOf(7)).toMatchObject({ valid: false });
+        const { lines, log: watched } = recording();
+        expect(await repairVectorIndexes(sql, { log: watched, wait: true })).toEqual([7]);
+        // Found, tried once (not as a shared memory problem), logged; still invalid, and nothing more runs.
+        expect(lines).toEqual([
+          expect.objectContaining({ level: 40, dim: 7, msg: expect.stringContaining("is invalid") }),
+          expect.objectContaining({ level: 40, dim: 7, err: expect.stringContaining("expected 7 dimensions"), msg: "creating the vector index failed; will try again" }),
+        ]);
+        expect(await indexOf(7)).toMatchObject({ valid: false });
+        await new Promise((r) => setTimeout(r, 500));
+        expect(lines).toHaveLength(2);
+      } finally {
+        await sql`DELETE FROM chunks WHERE id = 'chk_bad7'`;
+        await sql`DELETE FROM documents WHERE id = 'doc_bad7'`;
+        await sql.unsafe("DROP INDEX IF EXISTS chunks_embedding_7");
+      }
+    });
+
+    it("is built again by the server when it starts", { timeout: 90_000 }, async () => {
+      await invalidIndex(6);
+      const port = await new Promise<number>((resolve) => {
+        const probe = createServer().listen(0, "127.0.0.1", () => {
+          const { port: p } = probe.address() as AddressInfo;
+          probe.close(() => resolve(p));
+        });
+      });
+      const server = fileURLToPath(new URL("..", import.meta.url));
+      // One process (tsx's command starts another, which a kill on Windows would leave running).
+      const child = spawn(process.execPath, ["--import", "tsx", "src/main.ts"], {
+        cwd: server,
+        // Only what the server needs: no keys of this machine reach it.
+        env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, DATABASE_URL: DB, SECRET_KEY: "test-secret-key-0123456789abcdefghijkl", HOST: "127.0.0.1", PORT: String(port), LOG_LEVEL: "info", RUN_WORKER: "false" },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      const lines: LogLine[] = [];
+      let out = "";
+      let errors = "";
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error(`no "vector index built" within 75 s:\n${out.slice(-2000)}${errors.slice(-2000)}`)), 75_000);
+          child.stdout.on("data", (chunk: Buffer) => {
+            out += chunk.toString();
+            for (const l of out.split("\n").slice(lines.length, -1)) lines.push(l.startsWith("{") ? (JSON.parse(l) as LogLine) : { level: 0, msg: l });
+            if (lines.some((l) => l.msg === "vector index built" && l.dim === 6)) {
+              clearTimeout(timer);
+              resolve();
+            }
+          });
+          child.stderr.on("data", (chunk: Buffer) => void (errors += chunk.toString()));
+          child.on("exit", (code) => reject(new Error(`the server stopped (${code}):\n${out.slice(-2000)}${errors.slice(-2000)}`)));
+        });
+      } finally {
+        child.kill();
+      }
+      expect(lines).toContainEqual(expect.objectContaining({ level: 40, dim: 6, msg: expect.stringContaining("is invalid") }));
+      expect(await indexOf(6)).toMatchObject(hnsw(6));
+    });
   });
 
   describe("questions about the latest items", () => {
@@ -373,5 +552,20 @@ describe.skipIf(!DB)("retrieval (postgres)", () => {
         expect(found.map((p) => p.documentId)).toEqual(news.slice(0, 6).map((d) => `doc_${d}`));
       }
     });
+  });
+});
+
+describe("shared memory errors", () => {
+  const segment = 'could not resize shared memory segment "/PostgreSQL.3232085780" to 63999392 bytes: No space left on device';
+  it("are told by the SQLSTATE and the message together", () => {
+    expect(isSharedMemoryError({ code: "53100", message: segment })).toBe(true);
+    expect(isSharedMemoryError({ code: "53200", message: 'could not resize shared memory segment "/PostgreSQL.1" to 1048576 bytes: Cannot allocate memory' })).toBe(true);
+    // A full data disk: building with one process would fail the same way.
+    expect(isSharedMemoryError({ code: "53100", message: 'could not extend file "base/16384/16402": No space left on device' })).toBe(false);
+    // The words alone, under another code.
+    expect(isSharedMemoryError({ code: "XX000", message: segment })).toBe(false);
+    expect(isSharedMemoryError(new Error(segment))).toBe(false);
+    expect(isSharedMemoryError(null)).toBe(false);
+    expect(isSharedMemoryError(undefined)).toBe(false);
   });
 });

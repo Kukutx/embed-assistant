@@ -268,6 +268,15 @@ function alertText(a, days) {
           : tx("Ask whoever manages the server to check the search model (embeddings) in the server's configuration: it may be stopped or unreachable."),
         link: null,
       };
+    case "vector_index_invalid":
+      return {
+        title: tx("Search by meaning runs without its index"),
+        meaning: tx("An earlier build of the index failed, so searching your knowledge is slower, more so as it grows."),
+        technical: p.indexes || null,
+        // Built again when the server starts; the server's log says why a build failed.
+        action: tx("Ask whoever manages the server to restart it, which builds the index again; if this comes back, the server's log says why the build failed."),
+        link: null,
+      };
     case "failed_answers":
       return {
         title: tx("{0}% of answers failed ({1} of {2})", p.percent, num(p.count), num(p.total)),

@@ -10,6 +10,14 @@ Node.js process; all state is in Postgres.
 volume you back up, and set `PUBLIC_BASE_URL` to the HTTPS URL behind your
 reverse proxy (`TRUST_PROXY=true` there).
 
+**Shared memory for Postgres in a container**: building the vector index with
+parallel workers takes about `maintenance_work_mem` (64 MB by default) of
+`/dev/shm`, and Docker gives a container 64 MB. Both compose files give the
+database `shm_size: 256mb` (raise it with `maintenance_work_mem`); with
+`docker run` use `--shm-size=256m`, on Kubernetes a memory `emptyDir` on
+`/dev/shm`. With too little, the server builds the index with one process,
+more slowly, and logs a warning naming `shm_size`.
+
 **One VM with HTTPS** (a free Oracle Cloud Arm instance, any VPS):
 [`deploy/single-server`](../deploy/single-server/) installs Docker, Postgres,
 the server and Caddy (automatic certificates), opens the firewall and
@@ -269,6 +277,7 @@ now; `warning`: it needs attention soon), `params` for the message and the
 | `storage_high` (critical when full) | Attachments reached `CAPACITY_ALERT_STORAGE_PERCENT` of the cap | `percent`, `used`, `cap` |
 | `model_fallbacks` | `CAPACITY_ALERT_FALLBACK_PERCENT` of answers needed a backup; often a key, credit or quota problem of the main model | `percent`, `count`, `total`, `deployment` (the one that failed most), `cause` (`key`, `credit`, `rate_limit`, `not_found`, `timeout`, `server`, `other`) |
 | `search_keyword_only` | In the last hour the knowledge search could not use the embeddings model (down, or too slow) and used keyword matches only, so answers may miss passages worded differently. Counted by each server process since it started; target: the embeddings model | `failures` (in the last hour), `lastAt` |
+| `vector_index_invalid` | A build of the vector index failed (interrupted, or out of memory or disk) and left it invalid, so search by meaning runs without it, more slowly as the knowledge grows. Every start of the server builds it again (in the background); if the alert stays, the server's log says why the build fails. Only for the dimensions of the tenant's passages; an index being built is not counted | `count`, `indexes` (their names) |
 | `failed_answers` | `CAPACITY_ALERT_FAILED_PERCENT` of answers failed | `percent`, `count`, `total`, `previousPercent` |
 | `budget_runs_out_today` | At today's pace a widget's budget runs out before midnight UTC | `widget`, `budget`, `used`, `runsOutAt`, `resetsAt` |
 | `source_sync_failed` | A knowledge source's last sync failed | `source`, `error` |

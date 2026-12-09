@@ -171,6 +171,13 @@ describe("capacity (unit)", () => {
     expect(capacityAlerts(input({ keywordOnly: { failures: 0, lastAt: null, target: null } }), thresholds)).toEqual([]);
   });
 
+  it("warns about a vector index left invalid, whatever the answers", () => {
+    expect(capacityAlerts(input({ current: period({ answers: 1 }), invalidVectorIndexes: [768, 1024] }), thresholds)).toEqual([
+      { code: "vector_index_invalid", severity: "warning", params: { count: 2, indexes: "chunks_embedding_768, chunks_embedding_1024" }, target: null },
+    ]);
+    expect(capacityAlerts(input({ invalidVectorIndexes: [] }), thresholds)).toEqual([]);
+  });
+
   it("reads the thresholds from the configuration", () => {
     expect(thresholds).toEqual({ minAnswers: 10, fallbackPercent: 10, failedPercent: 5, firstTokenMs: 10_000, budgetPercent: 80, budgetDays: 7, storagePercent: 80 });
     const t = capacityThresholds(loadConfig({ SECRET_KEY: SECRET, CAPACITY_ALERT_FAILED_PERCENT: "20", CAPACITY_ALERT_MIN_ANSWERS: "50" }));
@@ -382,6 +389,41 @@ describe.skipIf(!DB)("capacity (postgres)", () => {
     expect(Date.now() - Date.parse(alert.params.lastAt)).toBeLessThan(60_000);
     // The other tenant's searches did not fail.
     expect((await admin("a", "GET", "/capacity?days=7", undefined, 200)).alerts.map((a: { code: string }) => a.code)).not.toContain("search_keyword_only");
+  });
+
+  it("warns when search by meaning runs without its index, to the tenants whose passages it serves", async () => {
+    const src = await admin("b", "POST", "/sources", { name: "Index", type: "manual" }, 201);
+    await admin("b", "PUT", `/sources/${src.id}/documents`, { title: "Fees", content: "The fees of the office are listed here." }, 200);
+    // A passage whose vector does not fit its dimension: the build of that dimension's index fails, and leaves it invalid.
+    await sql`UPDATE chunks SET embedding = '[1,2,3]'::vector, embedding_model = 'fake-5', embedding_dim = 5 WHERE source_id = ${src.id}`;
+    const codes = async (t: "a" | "b") => (await admin(t, "GET", "/capacity?days=7", undefined, 200)).alerts.map((a: { code: string }) => a.code);
+    try {
+      await sql
+        .unsafe("CREATE INDEX CONCURRENTLY chunks_embedding_5 ON chunks USING hnsw ((embedding::vector(5)) vector_cosine_ops) WHERE embedding_dim = 5")
+        .catch(() => {});
+      const r = await admin("b", "GET", "/capacity?days=7", undefined, 200);
+      expect(r.alerts.find((a: { code: string }) => a.code === "vector_index_invalid")).toEqual({
+        code: "vector_index_invalid",
+        severity: "warning",
+        params: { count: 1, indexes: "chunks_embedding_5" },
+        target: null,
+      });
+      // Tenant a has no passages of that dimension.
+      expect(await codes("a")).not.toContain("vector_index_invalid");
+      // While a server builds it (and holds the build's lock), it is not a problem yet.
+      const builder = await sql.reserve();
+      try {
+        await builder`SELECT pg_advisory_lock(7243002, 5)`;
+        expect(await codes("b")).not.toContain("vector_index_invalid");
+      } finally {
+        await builder`SELECT pg_advisory_unlock(7243002, 5)`;
+        builder.release();
+      }
+    } finally {
+      await sql.unsafe("DROP INDEX IF EXISTS chunks_embedding_5");
+      await admin("b", "DELETE", `/sources/${src.id}`, undefined);
+    }
+    expect(await codes("b")).not.toContain("vector_index_invalid");
   });
 
   it("counts a connection on a private address as outside while this server may not call such addresses", async () => {

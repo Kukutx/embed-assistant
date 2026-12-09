@@ -13,6 +13,9 @@ services:
       - "127.0.0.1:${DB_PORT:-5432}:5432" # localhost only, for scripts/dev.sh
     volumes:
       - db-data:/var/lib/postgresql/data
+    # Shared memory (/dev/shm) for parallel work, such as building the vector index: Docker gives 64 MB, too
+    # little for a build that uses maintenance_work_mem (64 MB by default) in parallel. Raise it with maintenance_work_mem.
+    shm_size: 256mb
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d embed_assistant"]
       interval: 5s

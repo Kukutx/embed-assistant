@@ -2,6 +2,18 @@
 
 All notable changes are documented here. The project follows [Semantic Versioning](https://semver.org/); the `/v1` HTTP protocol is backward compatible across 1.x.
 
+## 1.0.45 (Unreleased)
+
+### Before you upgrade
+
+- **Docker Compose installs get more shared memory for the database** (`shm_size: 256mb` on the `db` service of both compose files). It takes effect when the database container is created again from the new `docker-compose.yml`, which stops the database for a few seconds: on a single server run `install.sh` again (it replaces that file; `upgrade.sh` changes only the server's version), elsewhere `docker compose up -d` with the new file. Until then nothing breaks: the vector index is built with one process, more slowly.
+
+### Fixes
+
+- **The vector index is built when the database has little shared memory.** Postgres builds the vector index with parallel workers, which share about `maintenance_work_mem` (64 MB by default) through `/dev/shm`, and a Docker container has 64 MB there unless it sets `shm_size`. On about 11,000 passages the build failed ("could not resize shared memory segment … No space left on device", SQLSTATE `53100`) and left an invalid index, so search by meaning ran without it, more slowly, and only a log line said so. Such a build is now tried again at once without parallel workers (for that build only), and the warning names the cause and the fix (`shm_size`). See [operations](docs/operations.md#deploying).
+- **An invalid vector index is built again when the server starts.** One that an earlier build left invalid (out of shared memory, or interrupted by a restart) stayed so until a document was saved. Each start now looks for one and builds it again, in the background (the server answers meanwhile), once: a build that fails again is logged and tried at the next start. An index that another server is building is left to it.
+- **The overview says when search by meaning runs without its index.** **Health and forecast** shows "Search by meaning runs without its index" (Italian *La ricerca per significato funziona senza il suo indice*) while one is invalid and not being built, to the organizations whose passages it serves, with what to do: restart the server, and if it comes back, read why in the server's log. In the capacity report it is the alert `vector_index_invalid` (warning) with `count` and `indexes`.
+
 ## 1.0.44
 
 ### Before you upgrade
