@@ -4,7 +4,7 @@
  * (https://x.example/help/ crawls /help/...), honours robots.txt for `*` and
  * our own agent, and skips assets that cannot hold an answer.
  */
-import { DEFAULT_USER_AGENT, fetchUserAgent, safeFetch } from "./safeFetch.js";
+import { blockedBy, DEFAULT_USER_AGENT, fetchUserAgent, safeFetch } from "./safeFetch.js";
 
 export const CRAWLER_AGENT = "m-ai-a";
 /** Rules sites wrote for our name before 1.0.45 apply to us as well (robots.txt and meta tags), until 1.0.48. */
@@ -106,46 +106,85 @@ export function inScope(url: string, scope: { origin: string; prefix: string }):
   return u.origin === scope.origin && u.pathname.startsWith(scope.prefix) && !ASSET.test(u.pathname);
 }
 
+/** robots.txt could not be read (a server error, 429, a timeout, no connection): the site's rules are unknown. */
+export class RobotsUnreachable extends Error {}
+
+/**
+ * The site's robots.txt rules. One the site does not have (a 4xx) sets none (RFC 9309, "unavailable"), as one the
+ * guard refuses (the start page is refused the same, with the guard's words). One that cannot be read throws
+ * RobotsUnreachable (RFC 9309, "unreachable": nothing may be crawled).
+ */
 export async function fetchRobots(origin: string, opts: { allowPrivate: boolean }): Promise<Robots> {
+  let res: Awaited<ReturnType<typeof safeFetch>>;
   try {
-    const res = await safeFetch(`${origin}/robots.txt`, { ...opts, accept: "text/plain,*/*;q=0.5", maxBytes: 512 * 1024 });
-    return res.status < 400 ? parseRobots(res.body) : { allow: [], disallow: [], sitemaps: [] };
-  } catch {
-    return { allow: [], disallow: [], sitemaps: [] };
+    res = await safeFetch(`${origin}/robots.txt`, { ...opts, accept: "text/plain,*/*;q=0.5", maxBytes: 512 * 1024 });
+  } catch (err) {
+    if (blockedBy(err)) return { allow: [], disallow: [], sitemaps: [] };
+    throw new RobotsUnreachable(`robots.txt could not be read (${(err as Error).message})`);
   }
+  // 429 asks to come back later, as a server error does.
+  if (res.status >= 500 || res.status === 429) throw new RobotsUnreachable(`robots.txt answered HTTP ${res.status}`);
+  return res.status < 400 ? parseRobots(res.body) : { allow: [], disallow: [], sitemaps: [] };
 }
 
 /**
- * Visit pages breadth-first from `seeds` with `concurrency` requests at a time,
- * up to `maxPages`. `visit` fetches and stores one page and returns its links; it handles
- * its own page errors, so an error it throws ends the crawl. Returns how many pages were visited.
+ * Visit pages from `seeds` with `concurrency` requests at a time, up to `maxPages`, in an order that does not
+ * depend on how fast pages answer, so two crawls of an unchanged site read the same pages: the seeds in their
+ * order first (the start page, then the pages of the site's sitemaps in sitemap order), then level by level the
+ * pages linked from the level before, each level by address. `visit` fetches and stores one page and returns its
+ * links; it handles its own page errors, so an error it throws ends the crawl. Returns how many pages were visited,
+ * and `more` when it stopped at `maxPages` with pages found that it did not visit.
  */
 export async function crawl(
   seeds: string[],
   o: { maxPages: number; concurrency?: number; accept: (url: string) => boolean },
   visit: (url: string) => Promise<string[]>,
-): Promise<number> {
+): Promise<{ visited: number; more: boolean }> {
   const concurrency = o.concurrency ?? 4;
   const queued = new Set<string>();
-  const queue: string[] = [];
-  const add = (u: string | null) => {
-    if (!u || queued.has(u) || queued.size >= o.maxPages * 5 || !o.accept(u)) return;
-    queued.add(u);
-    queue.push(u);
+  /** The addresses of `urls` not queued yet that the crawl may visit, in order; at most 5 times maxPages are kept. */
+  const enqueue = (urls: (string | null)[]): string[] => {
+    const level: string[] = [];
+    for (const u of urls) {
+      if (!u || queued.has(u) || queued.size >= o.maxPages * 5 || !o.accept(u)) continue;
+      queued.add(u);
+      level.push(u);
+    }
+    return level;
   };
-  seeds.forEach((s) => add(normalizeUrl(s)));
+  let level = enqueue(seeds.map((s) => normalizeUrl(s)));
   let visited = 0;
+  while (level.length) {
+    const batch = level.slice(0, o.maxPages - visited);
+    const links = await visitAll(batch, concurrency, visit);
+    visited += batch.length;
+    if (batch.length < level.length) return { visited, more: true };
+    // Code-unit order, the same on every server whatever its locale.
+    const found = [...new Set(batch.flatMap((url, i) => links[i]!.map((l) => normalizeUrl(l, url))))].filter((u): u is string => !!u).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    level = enqueue(found);
+    if (visited >= o.maxPages) return { visited, more: level.length > 0 };
+  }
+  return { visited, more: false };
+}
+
+/**
+ * Visits `urls` in their order, `concurrency` at a time, and returns the links of each, by position. After the
+ * first error a visit throws, no new visit starts, and it rejects with that error once those under way settle.
+ */
+function visitAll(urls: string[], concurrency: number, visit: (url: string) => Promise<string[]>): Promise<string[][]> {
+  const links: string[][] = new Array(urls.length);
+  let next = 0;
   let inFlight = 0;
-  /** The first error a visit threw: no new visits start, and the crawl rejects with it once in-flight ones settle. */
   let failure: { error: unknown } | null = null;
-  await new Promise<void>((resolve, reject) => {
+  return new Promise((resolve, reject) => {
     const pump = () => {
-      while (!failure && inFlight < concurrency && queue.length && visited < o.maxPages) {
-        const url = queue.shift()!;
-        visited++;
+      while (!failure && inFlight < concurrency && next < urls.length) {
+        const i = next++;
         inFlight++;
-        visit(url)
-          .then((links) => links.forEach((l) => add(normalizeUrl(l, url))))
+        visit(urls[i]!)
+          .then((l) => {
+            links[i] = l;
+          })
           .catch((error: unknown) => {
             failure ??= { error };
           })
@@ -154,12 +193,11 @@ export async function crawl(
             pump();
           });
       }
-      if (inFlight === 0) {
+      if (inFlight === 0 && (failure || next >= urls.length)) {
         if (failure) reject(failure.error);
-        else resolve();
+        else resolve(links);
       }
     };
     pump();
   });
-  return visited;
 }

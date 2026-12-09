@@ -169,6 +169,7 @@ export async function team(main) {
                 h("button", {
                   class: "btn",
                   type: "button",
+                  "data-focus-key": "disabled",
                   text: u.disabled ? tx("Enable") : tx("Disable"),
                   onclick: safely(async () => {
                     if (!u.disabled && !(await confirmAction(tx("Disable {0}? They are signed out and cannot sign in until someone enables them again.", who), tx("Disable")))) return;

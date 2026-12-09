@@ -10,6 +10,16 @@ Node.js process; all state is in Postgres.
 volume you back up, and set `PUBLIC_BASE_URL` to the HTTPS URL behind your
 reverse proxy (`TRUST_PROXY=true` there).
 
+**Shared memory for Postgres in a container**: when a dimension has enough
+passages for parallel workers, the vector index is built in one shared memory
+segment of about `maintenance_work_mem` (64 MB by default) in `/dev/shm`, and
+Docker gives a container 64 MB there. Both compose files give the database
+`shm_size: 256mb`; keep it above `maintenance_work_mem` if you raise that. With
+`docker run` use `--shm-size=256m`, on Kubernetes a memory `emptyDir` on
+`/dev/shm`. With too little, the server builds the index with one process,
+more slowly, and logs a warning saying how much shared memory the build asked
+for.
+
 **One VM with HTTPS** (a free Oracle Cloud Arm instance, any VPS):
 [`deploy/single-server`](../deploy/single-server/) installs Docker, Postgres,
 the server and Caddy (automatic certificates), opens the firewall and
@@ -308,7 +318,9 @@ like the rest of the overview.
 - **Daily token budget**, per widget, counted per UTC day as it is enforced:
   today's use, when it runs out at today's pace (measured over at least an
   hour), the average of the last 7 complete days against the budget and,
-  when use is growing, in how many days the trend reaches it.
+  when use is growing, in how many days the trend reaches it. Budgets are
+  counted in the usage ledger (since 1.0.45), so answers whose conversation
+  was deleted still count; the other figures here count the answers stored.
 - **Storage**: attachment bytes against `UPLOAD_STORAGE_PER_TENANT` when set,
   knowledge sources, documents and passages.
 - **Estimated cost**, only when at least one model connected in the console
@@ -331,9 +343,12 @@ now; `warning`: it needs attention soon), `params` for the message and the
 | `storage_high` (critical when full) | Attachments reached `CAPACITY_ALERT_STORAGE_PERCENT` of the cap | `percent`, `used`, `cap` |
 | `model_fallbacks` | `CAPACITY_ALERT_FALLBACK_PERCENT` of answers needed a backup; often a key, credit or quota problem of the main model | `percent`, `count`, `total`, `deployment` (the one that failed most), `cause` (`key`, `credit`, `rate_limit`, `not_found`, `timeout`, `server`, `other`) |
 | `search_keyword_only` | In the last hour the knowledge search could not use the embeddings model (down, or too slow) and used keyword matches only, so answers may miss passages worded differently. Counted by each server process since it started; target: the embeddings model | `failures` (in the last hour), `lastAt` |
+| `vector_index_invalid` | A build of the vector index failed (interrupted, or out of memory or disk) and left it invalid, or a dimension of the passages has no index at all, so search by meaning runs without it, more slowly as the knowledge grows. Every start of the server builds it again (in the background); if the alert stays, the server's log says why the build fails. Only for the dimensions of the tenant's passages (read from them at most every 5 minutes per server, so a new model's dimension can take that long to show); an index being built is not counted, nor a missing one with pgvector before 0.5 (no HNSW) | `count`, `indexes` (their names) |
 | `failed_answers` | `CAPACITY_ALERT_FAILED_PERCENT` of answers failed | `percent`, `count`, `total`, `previousPercent` |
 | `budget_runs_out_today` | At today's pace a widget's budget runs out before midnight UTC | `widget`, `budget`, `used`, `runsOutAt`, `resetsAt` |
-| `source_sync_failed` | A knowledge source's last sync failed | `source`, `error` |
+| `source_sync_failed` | A knowledge source's last sync failed | `source`, `error`, `documents` (what the source still holds: 0 when nothing was ever read, so answers have nothing from it) |
+| `source_sync_partial` | A knowledge source's last sync read it only in part, so it removed nothing but the pages it found gone (1.0.45): one alert per reason, while the source keeps the address and page limit it was read with | `source`, `type` (the source's), `reason` (`page_limit`: it stopped at **Max pages** with more pages found or listed, or an API source at **Max items**; `sitemap_files`: a sitemap index lists more files than a sync reads; `sitemap_unread`: a sitemap a website lists in its robots.txt could not be read; `pages_unread`: pages of a website could not be read (or, read before, now ask for a sign-in), so the pages only they link to were not reached; `start_unread`: a website's start page could not be read), `limit` (`page_limit`, `sitemap_files`), `url` (`sitemap_unread`, `start_unread`), `count` (`pages_unread`), `goneRemoved` (the documents of pages found gone that the read removed, when it did) |
+| `source_list_refused` | A list source's (API, sitemap, llms.txt) last sync refused a much shorter list, so it removed nothing; it can be accepted in Knowledge (1.0.45). A refused empty list fails the sync: its alert is `source_sync_failed` | `source`, `listedBy` (`api`, `sitemap`, `llms_txt`), `items` (what the list holds), `lastComplete` and `measure` (what it was measured against: `last_sync`, the items of the last complete sync, or `held`, the documents the source holds) |
 | `slow_first_token` | The slowest 5% wait more than `CAPACITY_ALERT_FIRST_TOKEN_MS` for the first words | `p95Ms`, `thresholdMs` |
 | `budget_average_high` | A widget's 7-day average reached `CAPACITY_ALERT_BUDGET_PERCENT` of its budget | `widget`, `budget`, `used`, `average`, `percent` |
 | `budget_trend` | On a growing trend, a widget's daily use reaches its budget within `CAPACITY_ALERT_BUDGET_DAYS` days | `widget`, `budget`, `used`, `average`, `days` |
@@ -385,7 +400,14 @@ and others not yet, and tidies the database as at every start (it removes readin
 widgets that do not exist, unless no widget is loaded yet).
 
 Pending migrations are applied when the server starts. Practise a restore
-regularly; a backup you have never restored is a hope, not a backup.
+regularly; a backup you have never restored is a hope, not a backup. Restore
+whole dumps into an empty database as above: a dump made with 1.0.45 or later
+brings its usage ledger, and one made before gets it from migration 052 when
+the server starts. Do not restore data only (`--data-only`) into an existing
+schema: the ledger would not match the answers. A dump made with 1.0.45 or
+later holds the ledger too, so the triggers on `runs` would count its answers a
+second time (or the ledger's rows would be refused as duplicates); a dump made
+before, restored with `--disable-triggers`, would leave its answers out.
 
 Knowledge from crawled sites can always be rebuilt with a sync, but uploaded
 files and pushed documents exist only in the database.
@@ -602,7 +624,7 @@ operators manage them over the platform API:
 | Call | |
 | --- | --- |
 | `POST /v1/platform/tenants` `{ name, externalId?, metadata?, adminKeyName? }` | Create a tenant; returns its first admin key once. |
-| `GET /v1/platform/tenants?limit=&cursor=&status=&externalId=&q=` | List with 30-day usage (conversations, tokens). |
+| `GET /v1/platform/tenants?limit=&cursor=&status=&externalId=&q=` | List with 30-day usage: conversations stored, and tokens of the last 30 UTC days from the usage ledger (deleted conversations included). |
 | `GET /v1/platform/tenants/{id}` | One tenant. |
 | `PATCH /v1/platform/tenants/{id}` `{ name?, externalId?, metadata?, status? }` | Rename, relabel, `suspended` or `active`. |
 | `POST /v1/platform/tenants/{id}/keys` `{ name }` | Recovery admin key for a tenant locked out of its console. |

@@ -47,7 +47,7 @@ Written for whoever looks after the assistant, technical or not. It answers two 
 | "At this pace, … runs out of today's token budget at about …" | It will run out later today | Raise the budget, or warn colleagues that answers will be quotes only for the rest of the day |
 | "… uses on average …% of its daily token budget" / "… uses more tokens every day" | Over the last 7 days use is close to the budget, or growing towards it | Plan a higher budget, or find out why questions are growing |
 | "Attachment storage is …% full" | Files attached by visitors are filling the space allowed | Ask technical support to raise the limit, or keep conversations for less time |
-| "The knowledge source … could not be updated" | Answers keep using the last copy that was read | **Knowledge** → **Sync**; if it fails again, check that the site or API is reachable |
+| "The knowledge source … could not be updated" | Answers keep using the last copy that was read; if no page was ever read, the assistant has nothing from this source | **Knowledge** → **Sync**; if it fails again, check that the site or API is reachable |
 | "Assistants on the alias … have no model that keeps the data in-house" | They answer with quotes from your knowledge only, so nothing leaves your network | In **AI models** connect a model on your network for this alias, or ask technical support to configure one |
 | "No model serves the alias …" | The assistants on this alias (the alert names them) answer with the models of the `standard` alias: no model serves it, or none of its models can be called | Connect a model for this alias (if a model of it "cannot be called", see that alert), or give these assistants another alias. Only `private` keeps the data on your network |
 | "No model on your network is left to answer the alias …" | The questions of this alias go to the outside services trusted with private data | Connect a model on your network for this alias, or check its order in **AI models**. The alert stays until a model on your network answers a question: **Test** does not clear it, saving the model with another address, model or key does |
@@ -173,7 +173,7 @@ Choose the second option for assistants that deal with personal data or reserved
   - **Ask visitors to confirm they have read the privacy notice** (off by default; needs the address above): before their first question (or before asking for or writing to a person), visitors see a short text with the link and an **I have read** button. It is asked once per visitor and widget, and again from every visitor when the address or any text, in any language, changes, or after the days set in **Ask again after (days)**. It is an acknowledgement, not a consent. Without your own text, visitors read "I have read the privacy notice" in their language. With **Add a language** you write the text for a language, by its code alone (`it`, `en`, `pt`…: visitors on `pt-BR` and `pt-PT` read `pt`): words in [square brackets] become the link to the notice, [words](https://…) link another page such as the terms of use. To add a line, for example for minors, paste the whole text your data protection officer approved. The AI notice stays visible under the input box.
 - **Links on the start screen**: up to 6 (help pages, contact form, online services), each with an icon.
 - **Texts in other languages**: as for assistants (see [Texts in other languages](#texts-in-other-languages)), **+ Add a language** adds a tab with the same texts in one more language: the button text and hint message, the start screen texts and links, and the message for visitors who are not signed in. An address left empty (notice link, privacy notice, sign-in page) uses the main one, and no links of its own shows the main links. With texts in other languages, choose a **Default UI language** instead of **auto**: the main texts need a language.
-- **Daily token budget**: the most tokens this widget may use per day, counted for this widget only. Empty uses the budget in **Settings**. When it runs out, the widget answers only with quotes and links from your knowledge until midnight UTC.
+- **Daily token budget**: the most tokens this widget may use per day, counted for this widget only. Empty uses the budget in **Settings**. When it runs out, the widget answers only with quotes and links from your knowledge until midnight UTC. Answers in conversations deleted afterwards still count.
 
 ### Features
 
@@ -289,6 +289,25 @@ For lists your systems already publish (news, events, services, opening hours). 
 
 If the API changes (a field renamed, a much shorter list), the source protects what it has: nothing is deleted, and the error under its **Status** (open **Technical details**) says which field or count to check. Show the message to whoever runs that system.
 
+When the list really is shorter now (for example data that must be removed by law once its publication period ends), press **Accept the shorter list** under the source's **Status** (the line above it says how many items the API lists now, and how many it listed before or how many documents the source holds). After you change a source's settings to narrow it (a filter, for example), its next sync may refuse the shorter list in the same way: accept it once. It shows these numbers again, how many documents will be removed and the first of their titles; **Accept and sync** removes exactly those documents in that one sync. If by then the sync would remove other documents (the API lists other items), or cannot read the API in full, nothing is removed, and the source offers the new list. If another sync changed the list while the window was open, your acceptance is not sent: the window says so, and shows the new list to check when there is one. If a sync is under way, your acceptance is not sent either; when someone else accepted the list, that sync may remove those documents, so check the source once it has ended. Owners, admins and editors can accept; the **Audit log** records who did and how many documents were removed.
+
+### Sitemaps, llms.txt and large sites
+
+A **Sitemap or llms.txt** source protects its pages the same way: when the file suddenly lists less than half of the pages it listed at its last complete sync (a site that sends a cut list looks the same), nothing is deleted, and the line under **Status** says how many pages it lists now and how many before, and **Overview** shows it under **Health and forecast**. When the site really has fewer pages now, **Accept the shorter list** works as for an API source (above).
+
+A sync that could not read all of a source deletes nothing either, except the pages it found taken off the site (they answered that they no longer exist, or now ask for a sign-in): those are deleted as in any sync, so a page withdrawn by law does not wait for a complete read. Then the line under **Status** first says how many such pages were deleted, and the reasons below say that nothing else was. The line says why the read was partial and what to do, and **Overview** shows it under **Health and forecast**:
+
+- **The last sync stopped at the page limit (200) with more pages found**: the site has more pages than **Max pages**. Each sync reads the same pages (the closest to the start page first); the others are missing from answers, and pages taken off the site stay until a sync reads the whole site. Raise **Max pages** (**Edit**, up to 5000), or use the start page of a smaller section.
+- **The last sync stopped at the page limit (200) with more pages listed**: the same for a sitemap or llms.txt that lists more pages than **Max pages**. Raise **Max pages**.
+- **The sitemap index lists more sitemap files than one sync reads (50)**: add the sitemap files you need as sources of their own (each sitemap file listed in the index has its own address).
+- **A sitemap the site lists could not be read** (a website source; its address is shown below the line): the pages that only this sitemap lists are not removed. Sync again later; if it keeps failing, ask whoever runs the site to fix the sitemap.
+- **A page could not be read, so the pages linked only from it were not reached** (a website source): a page answered an error or did not answer, or a page read before now asks for a sign-in (often a firewall), so the pages below it are kept (a page asking for a sign-in is deleted itself). Sync again later; if it keeps happening, ask whoever runs the site why some pages do not open.
+- **The start page could not be read** (a website source; its address is shown below the line): nothing is deleted. Check the address with **Edit**; if the site moved the page, enter its new address.
+
+A website source also reads the site's `robots.txt` first, the file where a site says what may be read. While that file answers an error, the site's rules are unknown, so the sync reads no page, fails and changes nothing; it tries again on its own.
+
+An API source that lists more items than **Max items** says so the same way: **The last sync stopped at the item limit (200) with more items listed**. Raise **Max items**.
+
 ### Feeds of suggested questions
 
 A list your systems publish of what visitors look for, such as the most searched pages of a portal, can become suggested questions. Only **Owner** and **Admin** can add, change or test a feed, as for API sources: its items reach every visitor.
@@ -316,7 +335,7 @@ You can also **Filter**, **Edit** and **Delete** answers, and **Import CSV** / *
 
 - A start page too high (the home page reads unrelated sections) or too deep (misses pages next to it).
 - Pages behind a login, or built only by JavaScript: nothing, or almost nothing, is read.
-- **Max pages** too low: part of the site is missing.
+- **Max pages** too low: part of the site is missing (the line under **Status** says so).
 - **Only when I click Sync** and then nobody clicks: content gets old.
 - Adding a source but not ticking it in the assistant.
 - Restricted tags on public information: anonymous visitors get no answers from it.

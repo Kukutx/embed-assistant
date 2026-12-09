@@ -137,7 +137,9 @@ test("the tools a refresh marks say why, and a tick box shows the keyboard focus
   try {
     await signInAs(page, "admin");
     await openPage(page, "mcp");
-    await page.getByRole("row", { name: /Help desk/ }).getByRole("button", { name: "Tools" }).click();
+    // Opened with the keyboard: the dialog starts on its first field, and the ring shows where the focus is.
+    await page.getByRole("row", { name: /Help desk/ }).getByRole("button", { name: "Tools" }).focus();
+    await page.keyboard.press("Enter");
     const dialog = page.getByRole("dialog", { name: "Tools of Help desk" });
     const item = (name) => dialog.getByRole("listitem").filter({ hasText: name });
     await expect(item("help_page").getByText("The server's text had invisible characters.", { exact: false })).toBeVisible();

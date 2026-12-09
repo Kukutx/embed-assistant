@@ -26,6 +26,7 @@ import {
   KnowledgeSource,
   KnowledgeSourceInput,
   KnowledgeSourcePatch,
+  SourceSyncInput,
   FileUploadResult,
   ConversationSort,
   HandoffState,
@@ -89,9 +90,10 @@ import {
   updatedStyle,
   updateWidget,
   originOf,
+  queueSourceSync,
 } from "../../db/store.js";
-import { enqueueJob } from "../../knowledge/jobs.js";
-import { embedSourceDescriptions, upsertDocument } from "../../knowledge/ingest.js";
+import { isListSource, refusedState, shorterListId } from "../../knowledge/apiSyncState.js";
+import { embedSourceDescriptions, upsertDocument, type ShorterListAcceptance } from "../../knowledge/ingest.js";
 import { checkImportRows, deleteAnswer, deleteSourceDocument, importAnswers, listAnswers, saveAnswer } from "../../knowledge/answers.js";
 import { createSourceChecked, updateSourceChecked, type SourceWriter } from "../../knowledge/sources.js";
 import { documentProblem, DocumentWithoutTextError, extractDocument } from "../../knowledge/extract.js";
@@ -101,6 +103,7 @@ import { ApiPageError, ApiThrottled, openHeaders, previewApi } from "../../knowl
 import { ApiError, badRequest, conflictBecause, notFound } from "../../lib/errors.js";
 import { randomToken } from "../../lib/ids.js";
 import { redactPii } from "../../lib/pii.js";
+import { usageSince, utcDaysStart } from "../../lib/usageLedger.js";
 import { MAX_SUGGESTIONS, suggestionKey, textHash } from "../../suggestions/choose.js";
 import { FEED_MAX_SYNC_HOURS, FEED_PREVIEW_ITEMS, FEED_SYNC_HOURS, feedChanged, feedItems, readFeed } from "../../suggestions/feed.js";
 import { suggestionsView } from "../../suggestions/lists.js";
@@ -511,11 +514,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
     async (c, { body }) => {
       const src = await createSourceChecked(sql, writer(c), body);
       if (src.description) await embedSourceDescriptions(s.ingest, { tenantId: tid(c), sourceId: src.id });
-      if (!isPushedSource(src.type)) {
-        await setSourceStatus(sql, tid(c), src.id, "queued");
-        await enqueueJob(sql, tid(c), "ingest_source", { sourceId: src.id });
-        src.status = "queued";
-      }
+      if (!isPushedSource(src.type) && (await queueSourceSync(sql, tid(c), src.id))) src.status = "queued";
       return c.json(toSource(src, s.secretsKey), 201);
     });
 
@@ -526,15 +525,50 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       return c.json(toSource(src, s.secretsKey));
     });
 
-  route(app, { method: "post", path: "/v1/admin/sources/{id}/sync", tag: A, summary: "Re-crawl a source now", auth: "admin", response: { status: 202, schema: KnowledgeSource } },
-    async (c) => {
+  route(app, {
+      method: "post", path: "/v1/admin/sources/{id}/sync", tag: A, summary: "Re-crawl a source now",
+      description:
+        "Without a body, or with one not sent as JSON, one that does not parse or one not a JSON object, an ordinary sync (nothing happens while one is queued or running). " +
+        "`api` and `sitemap` sources: `acceptShorterList` accepts, for this one sync, the list the last sync refused, by the `id` of the source's `shorterList` as it was read: " +
+        "409 `changed` when the source refuses no list or another one by then, 409 `already_running` while a sync of the source is queued, running or waiting to be tried again.",
+      auth: "admin", body: SourceSyncInput, bodyOptional: true, response: { status: 202, schema: KnowledgeSource },
+    },
+    async (c, { body }) => {
       const src = await getSource(sql, tid(c), param(c, "id"));
       if (!src) throw notFound("source");
       if (isPushedSource(src.type)) throw badRequest(`${src.type} sources are not crawled: update them with PUT /${src.type === "answers" ? "answers" : "documents"}`);
-      if (src.status !== "queued" && src.status !== "running") {
-        await setSourceStatus(sql, tid(c), src.id, "queued");
-        await enqueueJob(sql, tid(c), "ingest_source", { sourceId: src.id });
+      const accept = body.acceptShorterList;
+      const running = () => conflictBecause("a sync of this source is queued, running or waiting to be tried again: accept the shorter list when it has ended", "already_running");
+      let acceptShorterList: ShorterListAcceptance | undefined;
+      if (accept) {
+        if (!isListSource(src.type)) {
+          throw badRequest("only api and sitemap sources refuse a shorter list", [{ path: "acceptShorterList", message: "only api and sitemap sources refuse a shorter list", code: "custom" }]);
+        }
+        if (src.status === "queued" || src.status === "running") throw running();
+        // The admin accepts the list they read (its id), and only while it is the one the last sync refused: a
+        // sync since may have refused another one. What the accepted sync would remove and the settings it read
+        // with come from that refusal, never from the request: it removes exactly those documents, under those
+        // settings, or nothing.
+        const refused = refusedState(src);
+        if (!refused || shorterListId(src.id, refused) !== accept.id) {
+          throw conflictBecause("the last sync of this source refused no list, or another one than this id names: there is nothing to accept (read the source again)", "changed");
+        }
+        const actor = c.get("actor");
+        acceptShorterList = {
+          items: refused.items,
+          toRemove: refused.toRemove,
+          digest: refused.digest,
+          scope: refused.scope,
+          actor: { type: actor.type, id: actor.id, name: actor.type === "user" ? (actor.email ?? actor.name) : actor.name },
+          requestId: c.get("requestId") ?? null,
+        };
+      }
+      // An acceptance is not queued while another sync job of the source waits (a failed attempt to be tried again may carry one).
+      if (await queueSourceSync(sql, tid(c), src.id, acceptShorterList ? { acceptShorterList } : {}, !!acceptShorterList)) {
         src.status = "queued";
+        src.last_error = null;
+      } else if (accept) {
+        throw running();
       }
       return c.json(toSource(src, s.secretsKey), 202);
     });
@@ -841,11 +875,12 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
   route(app, { method: "get", path: "/v1/admin/usage", tag: A, summary: "Usage and quality summary", auth: "admin", query: UsageQuery, response: { status: 200, schema: UsageSummary } },
     async (c, { query }) => {
       const to = new Date();
-      const from = new Date(to.getTime() - query.days * 86400_000);
-      const [r] = await sql<{ runs: string; failed: string; inp: string | null; out: string | null; p50: number | null; p95: number | null }[]>`
-        SELECT count(*) AS runs,
-               count(*) FILTER (WHERE status = 'failed') AS failed,
-               sum(input_tokens) AS inp, sum(output_tokens) AS out,
+      // Whole UTC days, today the last: answers and tokens come from the usage ledger, which counts per UTC day and
+      // keeps those of deleted conversations. Failures, speed and feedback are those of the answers still stored.
+      const from = utcDaysStart(query.days, to);
+      const used = await usageSince(sql, tid(c), from);
+      const [r] = await sql<{ failed: string; p50: number | null; p95: number | null }[]>`
+        SELECT count(*) FILTER (WHERE status = 'failed') AS failed,
                percentile_cont(0.5) WITHIN GROUP (ORDER BY first_token_ms) AS p50,
                percentile_cont(0.95) WITHIN GROUP (ORDER BY first_token_ms) AS p95
         FROM runs WHERE tenant_id = ${tid(c)} AND created_at >= ${from}`;
@@ -855,10 +890,10 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       const body: UsageSummary = {
         from: from.toISOString(),
         to: to.toISOString(),
-        runs: Number(r?.runs ?? 0),
+        runs: used.runs,
         failedRuns: Number(r?.failed ?? 0),
-        inputTokens: Number(r?.inp ?? 0),
-        outputTokens: Number(r?.out ?? 0),
+        inputTokens: used.inputTokens,
+        outputTokens: used.outputTokens,
         feedbackUp: Number(f?.up ?? 0),
         feedbackDown: Number(f?.down ?? 0),
         p50FirstTokenMs: r?.p50 ?? null,

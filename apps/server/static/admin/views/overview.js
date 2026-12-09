@@ -1,10 +1,11 @@
 import { allowed } from "../lib/auth.js";
 import { LANG, plural, tx } from "../lib/i18n.js";
-import { api, busy, downloadFile, errorNotice, fmtBytes, fmtDuration, fmtNumber, h, hashParam, headRow, present, showError, technicalDetails, viewerZone } from "../lib/ui.js";
+import { api, busy, downloadFile, errorNotice, fmtBytes, fmtDuration, fmtNumber, h, hashParam, headRow, opener, present, showError, technicalDetails, viewerZone } from "../lib/ui.js";
 import { csvSeparator } from "./answers.js";
-import { fmtDay, pauseText } from "../lib/readiness.js";
+import { fmtDay, pauseText, sentences } from "../lib/readiness.js";
 import { aliasName } from "./models.js";
 import { quickStart } from "./quickstart.js";
+import { listWords, partialRead } from "./knowledge.js";
 
 export async function overview(main) {
   const days = [7, 30, 90].includes(Number(hashParam("days"))) ? Number(hashParam("days")) : 7;
@@ -296,6 +297,15 @@ function alertText(a, days) {
           : tx("Ask whoever manages the server to check the search model (embeddings) in the server's configuration: it may be stopped or unreachable."),
         link: null,
       };
+    case "vector_index_invalid":
+      return {
+        title: tx("Search by meaning runs without its index"),
+        meaning: tx("An earlier build of the index failed, so searching your knowledge is slower, more so as it grows."),
+        technical: p.indexes || null,
+        // Built again when the server starts; the server's log says why a build failed.
+        action: tx("Ask whoever manages the server to restart it, which builds the index again; if this comes back, the server's log says why the build failed."),
+        link: null,
+      };
     case "failed_answers":
       return {
         title: tx("{0}% of answers failed ({1} of {2})", p.percent, num(p.count), num(p.total)),
@@ -426,11 +436,33 @@ function alertText(a, days) {
     case "source_sync_failed":
       return {
         title: tx("The knowledge source \"{0}\" could not be updated", p.source),
-        meaning: tx("Answers use the last copy that was read."),
+        // documents: what the source still holds (servers before 1.0.44 leave it out).
+        meaning: p.documents === 0 ? tx("No page has been read: the assistant has no content from this source.") : tx("Answers use the last copy that was read."),
         technical: p.error ?? null,
         action: tx("Open Knowledge and sync it again; if it fails again, check that the site or API is reachable."),
         link: ["#/knowledge", tx("Knowledge")],
       };
+    case "source_list_refused": {
+      // The words of the source's own list (its shorterList), which is accepted in Knowledge.
+      const list = { ...p, held: p.measure === "held" };
+      return {
+        title: tx("The knowledge source \"{0}\" lists much less than before", p.source),
+        meaning: listWords(list).lists(list),
+        action: tx("Accept the shorter list only if the source really lists less now, for example after pages were taken down on purpose; otherwise there is nothing to do."),
+        link: ["#/knowledge", tx("Knowledge")],
+      };
+    }
+    case "source_sync_partial": {
+      const r = partialRead(p.reason, p.type, p, !!p.goneRemoved);
+      // The pages found gone that the read removed come first, as under the source's status.
+      const gone = p.goneRemoved ? partialRead("gone_removed", p.type, { count: p.goneRemoved }).said : "";
+      return {
+        title: tx("The knowledge source \"{0}\" was read only in part", p.source),
+        meaning: sentences(gone, r?.said ?? ""),
+        action: r?.todo ?? tx("Open Knowledge and check the source."),
+        link: ["#/knowledge", tx("Knowledge")],
+      };
+    }
     default:
       return { title: a.code, meaning: "", action: "", link: null };
   }
@@ -637,7 +669,8 @@ function usageDetails(usage, models, days, exportFrom) {
     h(
       "div",
       { class: "grid" },
-      stat(tx("Answers"), fmtNumber(usage.runs)),
+      // From the usage ledger: answers of deleted conversations count too (the health report counts those stored).
+      stat(tx("Answers (deleted ones too)"), fmtNumber(usage.runs)),
       stat(tx("Failed"), fmtNumber(usage.failedRuns)),
       stat(tx("Tokens in / out"), `${fmtNumber(usage.inputTokens)} / ${fmtNumber(usage.outputTokens)}`),
       stat(tx("First words (typical wait)"), usage.p50FirstTokenMs ? fmtDuration(usage.p50FirstTokenMs) : "—"),
@@ -692,7 +725,8 @@ async function setupCard(models) {
       : h(
           "div",
           { class: "row", style: "margin:4px 0 12px" },
-          h("button", { class: "btn primary", type: "button", onclick: () => quickStart(), text: tx("Quick setup") }),
+          // One Quick setup at a time, also on a double click during a slow read (see opener).
+          h("button", { class: "btn primary", type: "button", onclick: opener((e, signal) => quickStart(signal)), text: tx("Quick setup") }),
           h("span", { class: "muted small", text: tx("Template, website and embed code in one step.") }),
         ),
     h(
