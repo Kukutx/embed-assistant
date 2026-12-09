@@ -391,6 +391,9 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
         const [t] = await tx<{ local_passwords: boolean }[]>`SELECT local_passwords FROM tenants WHERE id = ${tenantId} FOR NO KEY UPDATE`;
         if (t && !t.local_passwords) throw passwordsOffRefusal();
         await tx`DELETE FROM sso_configs WHERE tenant_id = ${tenantId}`;
+        // The people's rows before their sessions, in id order (as endPasswordWork): each person's own changes take their
+        // row first, so they run before or after this, never in a deadlock.
+        await tx`SELECT 1 FROM console_users WHERE tenant_id = ${tenantId} ORDER BY id FOR NO KEY UPDATE`;
         await tx`DELETE FROM console_sessions WHERE method = 'sso' AND user_id IN (SELECT id FROM console_users WHERE tenant_id = ${tenantId})`;
       });
       return c.body(null, 204);
