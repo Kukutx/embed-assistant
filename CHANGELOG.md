@@ -12,7 +12,7 @@ All notable changes are documented here. The project follows [Semantic Versionin
 
 - **Resume paused widgets first, or remove their code from the sites.** 1.0.44 ignores the pause (migration `046_widget_pause` only adds columns): a paused widget answers again at once, its button shows again, and nothing in its console says it was paused. Back on 1.0.45 it is paused again as before.
 
-## 1.0.44 (Unreleased)
+## 1.0.44
 
 ### Before you upgrade
 
@@ -30,6 +30,11 @@ All notable changes are documented here. The project follows [Semantic Versionin
 ### Changed
 
 - **Removing single sign-on** signs out only the people who signed in with it; password sessions and admin keys keep working.
+
+### Dependencies
+
+- Server: `@anthropic-ai/sdk` 1.16, `hono` 4.13.23, `jose` 6.2.19, `postgres` 4.2, `tldts` 7.6.4, `undici` 8.14. Development: `@playwright/test` 1.65.2, `eslint` 10.16, `globals` 17.15.
+- Two packages that development tools bring in are held on fixed versions of the same major with pnpm overrides: `cross-spawn` 7.1.2 and `minimatch` 11.0.10, for their security alerts. Neither is in the server image.
 
 ### Fixes
 
