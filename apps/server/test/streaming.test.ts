@@ -220,11 +220,22 @@ describe.skipIf(!DB)("streaming (postgres)", () => {
   });
 
   afterAll(async () => {
+    // Every instance is shut down and its pool closed, also after one whose shutdown failed; the first failure is thrown.
+    let failed: unknown = null;
     for (const i of instances) {
-      await i.s.executor.shutdown(1000);
-      await i.s.bus.close();
-      await i.sql.end({ timeout: 5 });
+      try {
+        await i.s.executor.shutdown(1000);
+      } catch (err) {
+        failed ??= err;
+      } finally {
+        // The bus has its own connection: close it too, then the pool.
+        await i.s.bus.close().catch((err: unknown) => {
+          failed ??= err;
+        });
+        await i.sql.end({ timeout: 5 });
+      }
     }
+    if (failed) throw failed;
   });
 
   it("costs one query per streamed piece of text, on the answering instance and on another", async () => {

@@ -190,8 +190,11 @@ describe.skipIf(!DB)("answerMode in the public config (postgres)", () => {
 
   afterAll(async () => {
     if (!sql) return;
-    await s.executor.shutdown(1000);
-    await sql.end({ timeout: 5 });
+    try {
+      await s?.executor.shutdown(1000);
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
   });
 
   it("is absent while a model answers, and quotes with every model failing; a text-only client shows the notice in its language", async () => {
