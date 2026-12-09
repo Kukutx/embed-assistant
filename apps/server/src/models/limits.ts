@@ -1,34 +1,39 @@
 /**
  * Size limits of what model servers answer, so that one (a console connection's address is an admin's choice) cannot
- * fill the memory: MODEL_RESPONSE_MAX_BYTES for an answer read whole (a model list, an error), MODEL_STREAM_LINE_MAX_BYTES
- * for a line of a streamed answer. Set at start-up; the defaults hold until then.
+ * fill the memory: MODEL_RESPONSE_MAX_BYTES for an answer read whole (a model list), MODEL_STREAM_LINE_MAX_BYTES for a
+ * line or one event of a streamed answer (and a tool call's arguments), MODEL_STREAM_MAX_BYTES for a streamed answer in
+ * all; an error answer is cut at ERROR_BYTES whatever its type. Set at start-up; the defaults hold until then.
  */
 import { ModelError } from "./types.js";
 
 export const DEFAULT_RESPONSE_MAX_BYTES = 2 * 1024 * 1024;
 export const DEFAULT_STREAM_LINE_MAX_BYTES = 1024 * 1024;
+export const DEFAULT_STREAM_MAX_BYTES = 16 * 1024 * 1024;
 
 /** An error answer is read for the logs only: this much of it is enough. */
 const ERROR_BYTES = 16 * 1024;
 
-const limits = { body: DEFAULT_RESPONSE_MAX_BYTES, line: DEFAULT_STREAM_LINE_MAX_BYTES };
+const limits = { body: DEFAULT_RESPONSE_MAX_BYTES, line: DEFAULT_STREAM_LINE_MAX_BYTES, stream: DEFAULT_STREAM_MAX_BYTES };
 
-export function setResponseLimits(l: { bodyBytes?: number | undefined; lineBytes?: number | undefined }): void {
+export function setResponseLimits(l: { bodyBytes?: number | undefined; lineBytes?: number | undefined; streamBytes?: number | undefined }): void {
   limits.body = l.bodyBytes ?? DEFAULT_RESPONSE_MAX_BYTES;
   limits.line = l.lineBytes ?? DEFAULT_STREAM_LINE_MAX_BYTES;
+  limits.stream = l.streamBytes ?? DEFAULT_STREAM_MAX_BYTES;
 }
 
-export const responseLimits = (): { bodyBytes: number; lineBytes: number } => ({ bodyBytes: limits.body, lineBytes: limits.line });
+export const responseLimits = (): { bodyBytes: number; lineBytes: number; streamBytes: number } => ({ bodyBytes: limits.body, lineBytes: limits.line, streamBytes: limits.stream });
 
-/** A model server's answer, or a line of its stream, went past its limit. Before any text, the next model answers. */
+const TOO_LARGE = {
+  answer: (n: number) => `the answer is larger than ${n} bytes (MODEL_RESPONSE_MAX_BYTES)`,
+  line: (n: number) => `the answer stream has a line or an event longer than ${n} bytes (MODEL_STREAM_LINE_MAX_BYTES)`,
+  stream: (n: number) => `the streamed answer is larger than ${n} bytes (MODEL_STREAM_MAX_BYTES)`,
+  tool: (n: number) => `a tool call's arguments are longer than ${n} bytes (MODEL_STREAM_LINE_MAX_BYTES)`,
+};
+
+/** A model server's answer, a line or an event of its stream, or the stream in all went past its limit. Before any text, the next model answers. */
 export class ResponseTooLarge extends ModelError {
-  constructor(what: "answer" | "line", limit: number) {
-    super(
-      what === "line"
-        ? `the answer stream has a line longer than ${limit} bytes (MODEL_STREAM_LINE_MAX_BYTES)`
-        : `the answer is larger than ${limit} bytes (MODEL_RESPONSE_MAX_BYTES)`,
-      true,
-    );
+  constructor(what: keyof typeof TOO_LARGE, limit: number) {
+    super(TOO_LARGE[what](limit), true);
     this.name = "ResponseTooLarge";
   }
 }
@@ -73,32 +78,85 @@ export const errorText = (res: Response): Promise<string> => readText(res, ERROR
 const LF = 10;
 const CR = 13;
 
+/** Lets the first `max` bytes through and ends the body there (an error answer, read for the logs only). */
+const cutAt = (max: number) => {
+  let seen = 0;
+  return new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      if (seen + chunk.byteLength >= max) {
+        controller.enqueue(chunk.subarray(0, max - seen));
+        seen = max;
+        return controller.terminate();
+      }
+      seen += chunk.byteLength;
+      controller.enqueue(chunk);
+    },
+  });
+};
+
+/** Fails the body past `max` bytes in all. */
+const wholeAt = (max: number) => {
+  let seen = 0;
+  return new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      seen += chunk.byteLength;
+      if (seen > max) return controller.error(new ResponseTooLarge("answer", max));
+      controller.enqueue(chunk);
+    },
+  });
+};
+
 /**
- * A fetch whose answers are capped while they are read: a streamed one (text/event-stream) by the length of each line,
- * any other as a whole. Past a limit the body fails with ResponseTooLarge, which the reader (the Anthropic SDK, the
- * OpenAI-compatible client, readText) passes on.
+ * Fails a Server-Sent Events body past a line or an event (every line up to a blank one: data lines, comments) longer
+ * than `line` bytes, or past `total` bytes in all.
  */
-export function cappedFetch(f: typeof fetch): typeof fetch {
+const streamAt = (line: number, total: number) => {
+  let inLine = 0;
+  let inEvent = 0;
+  let seen = 0;
+  let afterCr = false;
+  return new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      seen += chunk.byteLength;
+      if (seen > total) return controller.error(new ResponseTooLarge("stream", total));
+      for (const byte of chunk) {
+        if (byte === LF && afterCr) {
+          // The LF of a CRLF: the line already ended.
+          afterCr = false;
+          continue;
+        }
+        if (byte === LF || byte === CR) {
+          // An empty line ends the event.
+          if (inLine === 0) inEvent = 0;
+          inLine = 0;
+          afterCr = byte === CR;
+          continue;
+        }
+        afterCr = false;
+        inLine++;
+        inEvent++;
+      }
+      if (inLine > line || inEvent > line) return controller.error(new ResponseTooLarge("line", line));
+      controller.enqueue(chunk);
+    },
+  });
+};
+
+/**
+ * A fetch whose answers are capped while they are read: an error answer is cut at ERROR_BYTES whatever its type (client
+ * libraries read it whole), a streamed one (text/event-stream) by line, by event and in all, any other as a whole. Past a
+ * limit the body fails with ResponseTooLarge, which the reader (the Anthropic SDK, the OpenAI-compatible client,
+ * readText) passes on. Without `f`, the global fetch at the time of each call.
+ */
+export function cappedFetch(f?: typeof fetch): typeof fetch {
   return (async (input: string | URL | Request, init?: RequestInit) => {
-    const res = await f(input as never, init);
+    const res = await (f ?? fetch)(input as never, init);
     if (!res.body) return res;
-    const stream = /text\/event-stream/i.test(res.headers.get("content-type") ?? "");
-    const max = stream ? limits.line : limits.body;
-    let run = 0;
-    const capped = res.body.pipeThrough(
-      new TransformStream<Uint8Array, Uint8Array>({
-        transform(chunk, controller) {
-          if (stream) {
-            for (const byte of chunk) run = byte === LF || byte === CR ? 0 : run + 1;
-            if (run > max) return controller.error(new ResponseTooLarge("line", max));
-          } else {
-            run += chunk.byteLength;
-            if (run > max) return controller.error(new ResponseTooLarge("answer", max));
-          }
-          controller.enqueue(chunk);
-        },
-      }),
-    );
-    return new Response(capped, { status: res.status, statusText: res.statusText, headers: res.headers });
+    const capped = !res.ok
+      ? cutAt(ERROR_BYTES)
+      : /text\/event-stream/i.test(res.headers.get("content-type") ?? "")
+        ? streamAt(limits.line, limits.stream)
+        : wholeAt(limits.body);
+    return new Response(res.body.pipeThrough(capped), { status: res.status, statusText: res.statusText, headers: res.headers });
   }) as typeof fetch;
 }

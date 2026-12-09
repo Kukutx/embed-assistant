@@ -111,8 +111,10 @@ const EnvSchema = z.object({
    * (`too_large`), not read further.
    */
   MODEL_RESPONSE_MAX_BYTES: z.coerce.number().int().min(65_536).max(268_435_456).default(2_097_152),
-  /** The longest line of a model's streamed answer (bytes); a longer one stops the answer (before any text, the next model answers). */
+  /** The longest line, or event, of a model's streamed answer (bytes); a longer one stops the answer (before any text, the next model answers). */
   MODEL_STREAM_LINE_MAX_BYTES: z.coerce.number().int().min(16_384).max(268_435_456).default(1_048_576),
+  /** The most a model's streamed answer may hold in all (bytes); past it the answer stops (before any text, the next model answers). */
+  MODEL_STREAM_MAX_BYTES: z.coerce.number().int().min(1_048_576).max(1_073_741_824).default(16_777_216),
   /** Failures in a row before a deployment is skipped for a while (0 = never skip). */
   MODEL_CIRCUIT_FAILURES: z.coerce.number().int().min(0).max(100).default(3),
   /** How long a failing deployment is skipped (ms). */

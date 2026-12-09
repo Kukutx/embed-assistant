@@ -40,7 +40,7 @@ export function createServices(cfg: Config, overrides: { sql?: Sql; log?: Logger
   setDefaultLanguage(cfg.DEFAULT_LANGUAGE);
   onUnreadableValue((where) => log.warn(where, "a stored value could not be read; its default is used"));
   setFetchUserAgent(cfg.FETCH_USER_AGENT);
-  setResponseLimits({ bodyBytes: cfg.MODEL_RESPONSE_MAX_BYTES, lineBytes: cfg.MODEL_STREAM_LINE_MAX_BYTES });
+  setResponseLimits({ bodyBytes: cfg.MODEL_RESPONSE_MAX_BYTES, lineBytes: cfg.MODEL_STREAM_LINE_MAX_BYTES, streamBytes: cfg.MODEL_STREAM_MAX_BYTES });
   const models =
     overrides.models ??
     new ModelRegistry(loadModelsFile(cfg), {
