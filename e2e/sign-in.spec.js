@@ -1,7 +1,8 @@
 // The sign-in page and its steps in a real browser: a new installation (the admin key first), the ways to sign in
 // failing to load, the code step (6 digits, a code used twice, the last try, too many codes, back with the e-mail),
 // "Sign in again" with a password and a code in its dialog, and in Team the first owner, an Admin's invitation
-// of an Admin, and the key's name in the account menu.
+// of an Admin, and the key's name in the account menu. Also: a browser without Element.checkVisibility, a refresh
+// that comes after Sign out, and a late 401 for a request sent before "Sign in again".
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -47,7 +48,11 @@ async function withTotp(request, baseURL, role = "admin") {
     return codeAt(setup.secret, last);
   };
   const usedCode = () => codeAt(setup.secret, last);
-  return { ...u, fresh, usedCode, codes: (await done.json()).recoveryCodes };
+  /** Waits until a fresh code is within the window (at most 30 s). */
+  const ready = async () => {
+    while (Math.max(last, stepNow() - 1) + 1 > stepNow() + 1) await new Promise((r) => setTimeout(r, 500));
+  };
+  return { ...u, fresh, usedCode, ready, codes: (await done.json()).recoveryCodes };
 }
 
 const english = (page) => page.addInitScript(() => localStorage.getItem("m-ai-a-admin-lang") || localStorage.setItem("m-ai-a-admin-lang", "en"));
@@ -78,7 +83,41 @@ test("a new installation offers the admin key first, with the password folded", 
   await page.getByRole("button", { name: "Sign in with key" }).click();
   await expect(title(page)).toBeVisible();
   // Signed in with a key: the menu names it as a key, not as a person.
-  await expect(page.locator(".side .who .name")).toHaveText("Admin key (seed)");
+  await expect(page.locator(".side .who .name")).toHaveText("seed");
+  await expect(page.locator(".side .who .role")).toHaveText("Admin key · Owner");
+  await expect(page.locator(".side .who .avatar svg.icon")).toHaveCount(1);
+});
+
+test("the password form shows in a browser without Element.checkVisibility (Safari before 17.4)", async ({ page }) => {
+  await english(page);
+  await page.addInitScript(() => {
+    delete Element.prototype.checkVisibility;
+  });
+  await page.route("**/auth/methods", (route) =>
+    route.fulfill({ json: { sso: { enabled: false, tenantRequired: false }, password: { enabled: true, forgotPassword: false }, keyFirst: false } }),
+  );
+  await page.goto("/admin/");
+  await expect(page.locator('.login input[autocomplete="current-password"]')).toBeVisible();
+  await expect(page.locator(".login input[type=email]")).toBeFocused();
+  await expect(page.getByText("The ways to sign in could not be loaded")).toHaveCount(0);
+});
+
+test("after Sign out, a refresh that was waiting does not draw a page over the sign-in card", async ({ page }) => {
+  await signIn(page);
+  // A source that syncs: Knowledge refreshes itself every few seconds.
+  await withTestDatabase((sql) => sql`UPDATE knowledge_sources SET status = 'running'`);
+  try {
+    await openPage(page, "knowledge");
+    await page.locator("summary.who").click();
+    await page.getByRole("button", { name: "Sign out" }).click();
+    const fields = page.locator('.login input[autocomplete="current-password"], .login input[name="adminKey"]').first();
+    await expect(fields).toBeVisible();
+    await page.waitForTimeout(4500);
+    await expect(fields).toBeVisible();
+    await expect(page.locator(".login section.page")).toHaveCount(0);
+  } finally {
+    await withTestDatabase((sql) => sql`UPDATE knowledge_sources SET status = 'idle' WHERE status = 'running'`);
+  }
 });
 
 test("when the ways to sign in cannot be loaded, it says so and offers to try again", async ({ page }) => {
@@ -114,9 +153,13 @@ test("after a recovery code, says how many are left; Sign in again asks the same
   // The session ends on the server; the next request asks to sign in again.
   allowConsoleError(page, /status of 401/);
   await withTestDatabase((sql) => sql`DELETE FROM console_sessions WHERE user_id = ${p.id}`);
+  const me = await page.evaluate(async () => (await import("/admin/lib/auth.js")).me);
+  const bodies = [];
+  page.on("request", (r) => r.url().endsWith("/auth/password") && bodies.push(r.postDataJSON()));
   await page.locator(".nav [data-view]").nth(1).click();
   const dlg = page.getByRole("dialog", { name: "Sign in again" });
   await expect(dlg).toBeVisible();
+  await expect(dlg.getByText("Your session ended. Sign in again to go on: what you typed is kept.")).toBeVisible();
   const email = dlg.locator("input[type=email]");
   await expect(email).toHaveValue(p.email);
   await expect(email).toHaveAttribute("readonly", "");
@@ -126,9 +169,13 @@ test("after a recovery code, says how many are left; Sign in again asks the same
   await expect(dlg.locator('input[name="adminKey"]')).toBeHidden();
   await password.fill(PW);
   await dlg.locator("form.signin-form button[type=submit]").click();
-  // The code step shows in the dialog, not on the page.
+  // The code step shows in the dialog, not on the page; its way back is "Back".
   const code = dlg.locator('input[autocomplete="one-time-code"]');
   await expect(code).toBeFocused();
+  await expect(dlg.getByRole("button", { name: "Back", exact: true })).toBeVisible();
+  // The same person in the same organization.
+  expect(bodies).toHaveLength(1);
+  expect(bodies[0]).toMatchObject({ email: p.email, tenant: me.tenantId });
   await code.fill(p.fresh());
   await dlg.locator("button[type=submit]:visible").click();
   await expect(dlg).toHaveCount(0);
@@ -151,7 +198,7 @@ test("the code step: 6 digits, a code used twice, the last try, too many codes, 
   // Five digits: said here, nothing sent.
   await code.fill("12345");
   await submit.click();
-  await expect(message).toHaveText("The code has 6 digits.");
+  await expect(message).toHaveText("The code must have 6 digits.");
   await expect(code).toBeFocused();
   expect(sent).toBe(0);
 
@@ -168,7 +215,8 @@ test("the code step: 6 digits, a code used twice, the last try, too many codes, 
   }
   await code.fill("000000");
   await submit.click();
-  await expect(message).toHaveText("The code is wrong. Check that your phone's time is correct. Last try: another wrong code ends this sign-in.");
+  await expect(message.locator("strong")).toHaveText("Last try: if the next code is wrong too, you will have to start the sign-in again.");
+  await expect(message).toContainText("The code is wrong. Check that your phone's time is correct.");
   await code.fill("000000");
   await submit.click();
   await expect(message).toHaveText("Too many wrong codes. For your safety, sign in again from the start.");
@@ -203,13 +251,58 @@ test("Team: the first person invited is an Owner when there is none, and an Admi
   // An Admin invites an Admin: the link comes from an Owner, and the page says so.
   const other = await page.context().newPage();
   await signInAs(other, "admin");
+  // Only an Owner gets Owner as the default, also where the organization has no Owner account.
+  await other.route("**/v1/admin/users", async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    const res = await route.fetch();
+    route.fulfill({ response: res, json: (await res.json()).filter((u) => u.role !== "owner") });
+  });
   await openPage(other, "team");
   const card = other.locator(".card", { has: other.getByRole("heading", { name: "Invite" }) });
+  await expect(card.locator('select[name="role"]')).toHaveValue("editor");
+  await other.unroute("**/v1/admin/users");
   const email = unique("invited-admin");
   await card.locator('input[name="email"]').fill(email);
   await card.locator('select[name="role"]').selectOption("admin");
   await card.getByRole("button", { name: "Invite" }).click();
-  await expect(other.locator("section.page:not(.pending) .card", { has: other.getByRole("heading", { name: "Invite" }) }).getByText(`An Owner sends ${email} the set-password link.`)).toBeVisible();
+  await expect(other.locator("section.page:not(.pending) .card", { has: other.getByRole("heading", { name: "Invite" }) }).getByText(`The set-password link will be sent to ${email} by an Owner.`)).toBeVisible();
   await expect(other.locator("tr", { hasText: email }).getByText("An Owner sends the set-password link.")).toBeVisible();
   await other.close();
+});
+
+test("a late 401 for a request sent before Sign in again keeps the new session", async ({ page, request, baseURL }) => {
+  test.setTimeout(120_000);
+  allowConsoleError(page, /status of 401/);
+  const p = await withTotp(request, baseURL);
+  await passwordSignIn(page, p.email);
+  await page.locator('input[autocomplete="one-time-code"]').fill(p.fresh());
+  await page.locator(".login form button[type=submit]:visible").click();
+  await expect(title(page)).toBeVisible();
+  await withTestDatabase((sql) => sql`DELETE FROM console_sessions WHERE user_id = ${p.id}`);
+  await page.locator(".nav [data-view]").nth(1).click();
+  const dlg = page.getByRole("dialog", { name: "Sign in again" });
+  await expect(dlg).toBeVisible();
+  // The next code must be in the window before the late request starts.
+  await p.ready();
+  // A request without a session (as a page's poll would send) whose 401 comes after Sign in again.
+  await page.route("**/v1/admin/**", async (route) => {
+    if (route.request().headers().authorization === "Bearer null") await new Promise((r) => setTimeout(r, 6000));
+    await route.continue();
+  });
+  await page.evaluate(() => {
+    window.__late = import("/admin/lib/ui.js").then(({ api }) => api("GET", "/me").then(() => "ok", (e) => e.message));
+  });
+  await dlg.locator('input[autocomplete="current-password"]').fill(PW);
+  await dlg.locator("form.signin-form button[type=submit]").click();
+  await dlg.locator('input[autocomplete="one-time-code"]').fill(p.fresh());
+  await dlg.locator("button[type=submit]:visible").click();
+  await expect(dlg).toHaveCount(0);
+  const token = () => page.evaluate(() => sessionStorage.getItem("m-ai-a-admin-key"));
+  expect(await token()).toBeTruthy();
+  await page.evaluate(() => window.__late);
+  // The late answer leaves the new session as it is.
+  expect(await token()).toBeTruthy();
+  await expect(dlg).toHaveCount(0);
+  await page.locator(".nav [data-view]").first().click();
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
 });

@@ -12,6 +12,7 @@ import { metrics } from "../src/lib/metrics.js";
 import { defaultLanguage, setDefaultLanguage } from "../src/i18n/messages.js";
 import { signIns } from "../src/http/routes/signIn.js";
 import { issueLink } from "../src/auth/links.js";
+import { PER_IP } from "../src/auth/limits.js";
 import { consoleApp, lockWaiters, type ConsoleApp } from "./fixtures/consoleApp.js";
 
 const DB = process.env.TEST_DATABASE_URL;
@@ -75,6 +76,17 @@ describe.skipIf(!DB)("password sign-in (postgres)", () => {
       expect((await t.auth("/auth/methods")).body.keyFirst).toBe(true);
       await t.sql`UPDATE console_users SET password_hash = ${await t.passwords.hash(PW)} WHERE id = ${u.id}`;
       expect((await t.auth("/auth/methods")).body.keyFirst).toBe(false);
+    });
+
+    it("answers the sign-in methods uncached, and only so often per address", async () => {
+      const ip = "203.0.113.77";
+      const first = await t.auth("/auth/methods", undefined, { ip });
+      expect(first.status).toBe(200);
+      expect(first.headers.get("cache-control")).toBe("no-store");
+      for (let i = 1; i < PER_IP.methods.limit; i++) expect((await t.auth("/auth/methods", undefined, { ip })).status).toBe(200);
+      expect((await t.auth("/auth/methods", undefined, { ip })).status).toBe(429);
+      // Another address is not affected.
+      expect((await t.auth("/auth/methods", undefined, { ip: "203.0.113.78" })).status).toBe(200);
     });
 
     it("accepts JSON only, so a cross-site form cannot post a sign-in", async () => {

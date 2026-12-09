@@ -120,7 +120,7 @@ export async function team(main) {
           "td",
           { "data-label": tx("Status") },
           u.disabled ? h("span", { class: "badge bad", text: tx("disabled") }) : u.lastLoginAt ? h("span", { class: "badge ok", text: tx("active") }) : h("span", { class: "badge warn", text: tx("invited") }),
-          u.signInHeld ? [h("span", { class: "badge warn", text: tx("sign-in held") }), h("div", { class: "small muted", text: tx("Several sign-ins failed, so new attempts wait. Unlock lets them try again at once.") })] : null,
+          u.signInHeld ? [h("span", { class: "badge warn", text: tx("sign-in held") }), h("div", { class: "small muted", text: tx("Unlock lets them try again at once.") })] : null,
         ),
         h(
           "td",
@@ -129,7 +129,7 @@ export async function team(main) {
           // Who sends this person's link, when it is not whoever is looking.
           passwords && !u.password && !u.sso && !u.disabled && !signInReset ? h("div", { class: "muted", text: tx("An Owner sends the set-password link.") }) : null,
         ),
-        h("td", { class: "small", "data-label": tx("Second factor"), text: secondFactorCell(u) }),
+        h("td", { class: "small", "data-label": tx("Two-step verification"), text: secondFactorCell(u) }),
         h("td", { class: "small", "data-label": tx("Last sign-in"), text: u.lastLoginAt ? fmtDate(u.lastLoginAt) : tx("never") }),
         h(
           "td",
@@ -138,18 +138,18 @@ export async function team(main) {
             ? null
             : [
                 passwords && !u.disabled && signInReset
-                  ? h("button", { class: "btn", type: "button", text: mail ? tx("Send set-password link") : u.password ? tx("New password link") : tx("Copy link"), onclick: safely(() => passwordLink(u, mail)) })
+                  ? h("button", { class: "btn", type: "button", text: mail ? tx("Send set-password link") : u.password ? tx("New password") : tx("Copy link"), onclick: safely(() => passwordLink(u, mail)) })
                   : null,
                 u.secondFactors?.length && signInReset
                   ? h("button", {
                       class: "btn",
                       type: "button",
-                      text: tx("Reset second factor"),
+                      text: tx("Reset verification"),
                       onclick: safely(async () => {
-                        const text = tx("Reset the second factor of {0}? Their authenticator app, passkeys and recovery codes are removed and they are signed out. They set one up again at their next sign-in.", who);
-                        if (!(await confirmAction(text, tx("Reset second factor")))) return;
+                        const text = tx("Reset the two-step verification of {0}? Their authenticator app, passkeys and recovery codes are removed and they are signed out. They set it up again at their next sign-in.", who);
+                        if (!(await confirmAction(text, tx("Reset two-step verification")))) return;
                         await api("DELETE", `/users/${u.id}/second-factors`);
-                        announce(tx("Second factor of {0} reset.", who));
+                        announce(tx("Two-step verification of {0} reset.", who));
                         await backToRow(u.id);
                       }),
                     })
@@ -194,7 +194,7 @@ export async function team(main) {
   if (!users.length) rows.append(h("tr", {}, h("td", { colspan: 7, class: "muted", text: tx("No console users yet. Invite people below.") })));
 
   main.append(
-    h("div", { class: "card" }, h("h2", { text: tx("People") }), h("table", { class: "stacked" }, headRow(tx("Person"), tx("Role"), tx("Status"), tx("Sign-in"), tx("Second factor"), tx("Last sign-in"), ""), rows)),
+    h("div", { class: "card" }, h("h2", { text: tx("People") }), h("table", { class: "stacked" }, headRow(tx("Person"), tx("Role"), tx("Status"), tx("Sign-in"), tx("Two-step verification"), tx("Last sign-in"), ""), rows)),
     h("div", { class: "card" }, h("h2", { text: tx("Invite") }), inviteForm({ mail, passwords, sso: sso.enabled, firstOwner: isOwner() && !users.some((u) => u.role === "owner") })),
     ssoCard(sso, { passwords }),
   );
@@ -231,7 +231,7 @@ function passwordsCard(sso, { on, users }) {
     class: "muted small check-hint",
     text: [
       on
-        ? tx("People can also sign in with a password of the console's own; Owners and Admins add a second factor.")
+        ? tx("People can also sign in with a password of the console's own; Owners and Admins also use two-step verification.")
         : tx("Passwords are off because this organization uses single sign-on: everyone signs in with it."),
       why,
     ]
@@ -292,7 +292,7 @@ function inviteForm({ mail, passwords, sso, firstOwner }) {
             saved();
             // Where passwords are allowed, the invited person gets a link to set one (for an Owner or Admin, from an Owner).
             const fromOwner = passwords && !isOwner() && (u.role === "owner" || u.role === "admin");
-            if (fromOwner) invited = tx("An Owner sends {0} the set-password link.", u.email);
+            if (fromOwner) invited = tx("The set-password link will be sent to {0} by an Owner.", u.email);
             route();
             if (passwords && !fromOwner) await passwordLink(u, mail).catch(showError);
           } catch (err) {
@@ -412,7 +412,7 @@ function ssoCard(sso, { passwords }) {
     "div",
     { class: "card" },
     h("h2", { text: tx("Single sign-on (OpenID Connect)") }),
-    h("p", { text: tx("People sign in with their work account at your identity provider. Ask its administrators to require multi-factor authentication there: the console does not ask for a second factor after single sign-on.") }),
+    h("p", { text: tx("People sign in with their work account at your identity provider. Ask its administrators to require multi-factor authentication there: the console does not ask for two-step verification after single sign-on.") }),
     h("p", { class: "muted small", text: tx("Works with Microsoft Entra ID, Google Workspace, Okta, Auth0, Keycloak, Authentik, Zitadel and any OpenID Connect provider. Create a web application there with this redirect URI:") }),
     h("div", { class: "row", style: "margin-bottom:12px" }, h("code", { text: sso.redirectUri }), copyButton(sso.redirectUri)),
     // Nothing to keep yet: without a provider the rest of the form is for an Owner.

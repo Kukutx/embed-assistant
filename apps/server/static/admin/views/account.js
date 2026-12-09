@@ -23,7 +23,7 @@ export async function account(main) {
   if (sec.password && sec.localPasswords) {
     main.append(passwordCard(), factorCard(sec));
   } else {
-    main.append(h("div", { class: "card" }, h("h2", { text: tx("Password and second factor") }), h("p", { text: tx("Your organization's sign-in service handles your password and second factor.") })));
+    main.append(h("div", { class: "card" }, h("h2", { text: tx("Password and two-step verification") }), h("p", { text: tx("Your organization's sign-in service handles your password and two-step verification.") })));
   }
   main.append(sessionsCard(sec));
 }
@@ -133,10 +133,10 @@ function factorCard(sec) {
   return h(
     "div",
     { class: "card" },
-    h("h2", { text: tx("Second factor") }),
+    h("h2", { text: tx("Two-step verification") }),
     missing
       ? notice(
-          sec.secondFactorDueAt ? tx("Owners and admins must use a second factor when they sign in with a password. Set one up by {0}.", fmtDate(sec.secondFactorDueAt)) : tx("Owners and admins must use a second factor when they sign in with a password."),
+          sec.secondFactorDueAt ? tx("Owners and admins must use two-step verification when they sign in with a password. Set it up by {0}.", fmtDate(sec.secondFactorDueAt)) : tx("Owners and admins must use two-step verification when they sign in with a password."),
           true,
         )
       : null,

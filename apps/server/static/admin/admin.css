@@ -68,7 +68,8 @@ svg.icon{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-w
 .who-text{display:grid;min-width:0;line-height:1.3}
 /* A long account name wraps to a second line; the whole name is in the title. */
 .who .name{font-weight:600;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
-.who .name.key{-webkit-line-clamp:3}
+/* Signed in with a key: a key in the circle, not a letter. */
+.who .avatar .icon,.account[open] .who .avatar .icon{margin:0;color:inherit;transform:none}
 .who .role{font-size:12px;color:var(--muted)}
 .account-menu{position:absolute;left:10px;right:10px;bottom:calc(100% + 4px);display:grid;grid-template-columns:minmax(0,1fr);gap:10px;padding:12px;background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow-lg)}
 .account-menu label{font-size:12px;color:var(--muted)}
@@ -187,12 +188,20 @@ td.row .btn{padding:4px 10px;font-size:13px}
 /* The actions of a row stay in view when a wide table scrolls sideways. */
 td.row:last-child{position:sticky;right:0;background:var(--panel)}
 tbody tr:hover td.row:last-child{background:color-mix(in srgb,var(--hover) 60%,var(--panel))}
+/* A row that gets the focus back after its action: the ring is drawn inside its cells, so the sticky actions do not cut it (phones show rows as cards, with the usual ring). */
+@media (min-width:601px){tbody tr[tabindex]:focus-visible{outline:none}
+tbody tr[tabindex]:focus-visible>td{box-shadow:inset 0 2px 0 var(--accent-ink),inset 0 -2px 0 var(--accent-ink)}
+tbody tr[tabindex]:focus-visible>td:first-child{box-shadow:inset 2px 2px 0 var(--accent-ink),inset 0 -2px 0 var(--accent-ink)}
+tbody tr[tabindex]:focus-visible>td:last-child{box-shadow:inset -2px 2px 0 var(--accent-ink),inset 0 -2px 0 var(--accent-ink)}}
 /* Addresses (address() in lib/ui.js) break after their punctuation only in a narrow card (below); elsewhere they wrap as before. */
 .addr wbr{display:none}
 /* A narrow card (a narrow window, or the menu beside it; phones have their own layout below): cells and column names are tighter,
    row actions and column names wrap, addresses break after their punctuation, the other columns keep whole words and the main
-   column at least 9rem. A table still too wide scrolls under its actions, shaded at their edge while something is hidden there. */
+   column at least 9rem. */
 @media (min-width:601px){
+  /* At any width: a table wider than its card scrolls under its actions, shaded at their edge while something is hidden there. */
+  table:has(td.row)>thead th:last-child{position:sticky;right:0;background:var(--panel)}
+  td.row:last-child::before,table:has(td.row)>thead th:last-child::before{content:"";position:absolute;top:0;bottom:0;right:100%;width:12px;background:linear-gradient(to left,color-mix(in srgb,var(--fg) 14%,transparent),transparent);opacity:0;pointer-events:none;animation:hidden-under linear both;animation-timeline:--card-x}
   @container (max-width:64rem){
     .addr wbr{display:inline}
     table:has(td.row) :is(th,td){padding-inline:6px}
@@ -200,9 +209,7 @@ tbody tr:hover td.row:last-child{background:color-mix(in srgb,var(--hover) 60%,v
     th{white-space:normal;word-break:keep-all}
     td.row{white-space:normal;padding-bottom:4px}
     td.row>*{margin-bottom:6px}
-    table:has(td.row)>thead th:last-child{position:sticky;right:0;background:var(--panel)}
     td.row:last-child,table:has(td.row)>thead th:last-child{box-shadow:inset 1px 0 0 var(--border)}
-    td.row:last-child::before,table:has(td.row)>thead th:last-child::before{content:"";position:absolute;top:0;bottom:0;right:100%;width:12px;background:linear-gradient(to left,color-mix(in srgb,var(--fg) 14%,transparent),transparent);opacity:0;pointer-events:none;animation:hidden-under linear both;animation-timeline:--card-x}
     table:has(td.row) td{overflow-wrap:break-word}
     table:has(td.row) td:first-child{min-width:9rem}
     table:has(td.row) :is(td:first-child,td.mono,td .mono){overflow-wrap:anywhere}

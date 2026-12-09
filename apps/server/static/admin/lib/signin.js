@@ -60,17 +60,17 @@ export function signInErrorText(err) {
     case "pending_expired":
       return tx("This sign-in has expired. Start again.");
     case "code_wrong":
-      return lastTry(err, tx("The code is wrong. Check that your phone's time is correct."));
+      return tx("The code is wrong. Check that your phone's time is correct.");
     case "code_used":
-      return lastTry(err, tx("This code was already used. Wait for the next code (at most 30 seconds)."));
+      return tx("This code was already used. Wait for the next code (at most 30 seconds).");
     case "too_many_codes":
       return tx("Too many wrong codes. For your safety, sign in again from the start.");
     case "held":
       return tx("Too many wrong codes. Wait {0} minutes and try again.", Math.max(1, Math.ceil((err.retryAfter ?? 60) / 60)));
     case "not_postponable":
-      return tx("A second factor is required now: set one up.");
+      return tx("Two-step verification is required now: set it up.");
     case "secret_unreadable":
-      return tx("Your authenticator app cannot be checked on this server. Use a recovery code, or ask an administrator to reset your second factor.");
+      return tx("Your authenticator app cannot be checked on this server. Use a recovery code, or ask an administrator to reset your two-step verification.");
     case "no_passkey":
       return tx("No passkey of this account works on this address of the console. Use a code.");
     case "passkey_invalid":
@@ -82,8 +82,12 @@ export function signInErrorText(err) {
       return null;
   }
 }
-/** A wrong code with one try left says so: the next wrong one ends the sign-in. */
-const lastTry = (err, text) => (err.details?.left === 1 ? `${text} ${tx("Last try: another wrong code ends this sign-in.")}` : text);
+/** A refused code's message. With one try left it says that first, on a line of its own: the next wrong code ends the sign-in. */
+function lastTry(err, text) {
+  const box = notice(text, true);
+  if (err.details?.left === 1) box.prepend(h("strong", { style: "display:block;margin-bottom:4px", text: tx("Last try: if the next code is wrong too, you will have to start the sign-in again.") }));
+  return box;
+}
 /** Refusals after which this sign-in cannot go on: only going back is left. */
 const ENDED = new Set(["pending_expired", "too_many_codes"]);
 const RULES = () => ({
@@ -95,7 +99,7 @@ const RULES = () => ({
 });
 const failure = (err) => {
   const text = passkeyCancelText(err) ?? signInErrorText(err);
-  return text ? notice(text, true) : errorNotice(err);
+  return text ? lastTry(err, text) : errorNotice(err);
 };
 
 /** "Show password" for the password fields of one form. */
@@ -182,7 +186,8 @@ function recoveryCodeUsed(left) {
   dlg.classList.add("narrow");
 }
 
-const backButton = (flow) => h("button", { class: "btn ghost block", type: "button", text: tx("Back to sign-in"), onclick: () => flow.back() });
+/** "Back to sign-in" on the page; the dialog of "Sign in again" names its own ("Back"). */
+const backButton = (flow) => h("button", { class: "btn ghost block", type: "button", text: flow.backLabel ?? tx("Back to sign-in"), onclick: () => flow.back() });
 
 /** The step cannot go on (it expired, or too many wrong codes): only "Back to sign-in" is left, with the focus. */
 function endStep(card, back) {
@@ -196,7 +201,7 @@ function endStep(card, back) {
  * Why a setup step failed. One that ended may also have been ended by a factor set up meanwhile (in another
  * tab): the server keeps nothing of it to tell the two apart, so the text names both.
  */
-const setupFailure = (err) => (reason(err) === "pending_expired" ? notice(tx("This sign-in has ended: it expired, or a second factor was set up meanwhile (in another tab, say). Sign in again."), true) : failure(err));
+const setupFailure = (err) => (reason(err) === "pending_expired" ? notice(tx("This sign-in has ended: it expired, or two-step verification was set up meanwhile (in another tab, say). Sign in again."), true) : failure(err));
 
 /** After a setup step failed: its message, and only "Back to sign-in" once the step has ended. */
 function setupFailed(err, msg, back) {
@@ -208,7 +213,7 @@ function setupFailed(err, msg, back) {
 function sixDigits(input, msg) {
   const code = input.value.replace(/\s/g, "");
   if (/^\d{6}$/.test(code)) return code;
-  msg.replaceChildren(notice(tx("The code has 6 digits."), true));
+  msg.replaceChildren(notice(tx("The code must have 6 digits."), true));
   input.setAttribute("aria-invalid", "true");
   input.select();
   input.focus();
@@ -220,7 +225,7 @@ function secondFactorView(step, flow) {
   const code = h("input", { name: "code", autocomplete: "one-time-code", inputmode: "numeric", maxlength: 7, required: true, spellcheck: "false" });
   const codeField = field(tx("Code from your authenticator app"), code);
   const recovery = h("input", { name: "recovery", autocomplete: "off", maxlength: 20, spellcheck: "false", autocapitalize: "characters" });
-  const recoveryField = field(tx("Recovery code"), recovery, tx("One of the codes you saved when you set up the second factor. Each works once."));
+  const recoveryField = field(tx("Recovery code"), recovery, tx("One of the codes you saved when you set up two-step verification. Each works once."));
   for (const i of [code, recovery]) i.addEventListener("input", () => i.removeAttribute("aria-invalid"));
   let useRecovery = !step.methods.includes("totp");
   const toggle = h("button", { class: "btn ghost block", type: "button" });
@@ -244,7 +249,7 @@ function secondFactorView(step, flow) {
   const back = backButton(flow);
   const failed = (err) => {
     const r = reason(err);
-    msg.replaceChildren(r === "code_wrong" && useRecovery ? notice(lastTry(err, tx("This recovery code is wrong or was already used.")), true) : failure(err));
+    msg.replaceChildren(r === "code_wrong" && useRecovery ? lastTry(err, tx("This recovery code is wrong or was already used.")) : failure(err));
     if (ENDED.has(r)) return endStep(back.parentNode, back);
     const input = useRecovery ? recovery : code;
     input.select();
@@ -294,7 +299,7 @@ function secondFactorView(step, flow) {
     passkey,
     toggle,
   );
-  flow.show(tx("Second factor"), form, back);
+  flow.show(tx("Two-step verification"), form, back);
   // Without an authenticator app, a passkey is the first way offered.
   if (passkey && !step.methods.includes("totp")) {
     codeField.hidden = recoveryField.hidden = true;
@@ -337,10 +342,10 @@ function setupView(step, flow) {
       })
     : null;
   flow.show(
-    tx("Set up a second factor"),
+    tx("Set up two-step verification"),
     // After an owner or admin reset it, say why it is asked again.
-    step.afterReset ? h("p", { text: tx("Your second factor was reset: set it up again.") }) : null,
-    h("p", { class: "muted", text: tx("Owners and admins must use a second factor when they sign in with a password.") }),
+    step.afterReset ? h("p", { text: tx("Your two-step verification was reset: set it up again.") }) : null,
+    h("p", { class: "muted", text: tx("Owners and admins must use two-step verification when they sign in with a password.") }),
     msg,
     h(
       "button",
@@ -459,7 +464,11 @@ export function totpSetupPanel(setup, onCode, { ended } = {}) {
           try {
             await onCode(value);
           } catch (err) {
-            if (ended && ENDED.has(reason(err))) return ended(err, msg);
+            if (ended && ENDED.has(reason(err))) {
+              // The key of an ended setup is of no use any more: only the message stays.
+              for (const el of panel.querySelectorAll(":scope > :not(form)")) el.hidden = true;
+              return ended(err, msg);
+            }
             msg.replaceChildren(failure(err));
             code.select();
             code.focus();

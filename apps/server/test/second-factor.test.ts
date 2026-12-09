@@ -189,6 +189,9 @@ describe.skipIf(!DB)("second factor (postgres)", () => {
       expect(again.status).toBe(401);
       expect(again.body.error.details).toEqual({ reason: "code_used", left: 4 });
       expect(again.body.error.message).toMatch(/already used/);
+      // A used code is a failed attempt all the same: recorded, and counted toward holds.
+      await backgroundIdle();
+      expect((await audits(u.id, "auth.login-denied")).map((a) => a.changes)).toEqual([{ reason: "second-factor" }]);
       // Two steps ahead: outside the window, so wrong. One step ahead: inside.
       const ahead = await code(second.pending, codeOf(u.secret, Date.now() + 60_000));
       expect(ahead.status).toBe(401);

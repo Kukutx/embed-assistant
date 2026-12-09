@@ -217,7 +217,7 @@ const OWNER_ONLY = () => ({
   "sso.disable": tx("Only an Owner can switch single sign-on off."),
   "sso.settings": tx("Only an Owner can change single sign-on."),
   "settings.local-passwords": tx("Only an Owner can turn passwords on or off."),
-  "users.sign-in-reset": tx("Only an Owner can send a set-password link to an Owner or Admin, or reset their second factor."),
+  "users.sign-in-reset": tx("Only an Owner can send a set-password link to an Owner or Admin, or reset their two-step verification."),
 });
 /** What the console calls a value, by its API path, when the form does not say it. */
 const FIELD_LABELS = () => ({
@@ -393,7 +393,7 @@ export function errorNotice(err, form) {
     markField(err.field, err.message);
     err.field.focus();
   }
-  return h("div", { class: "notice error pre", role: "alert" }, p.text, technicalDetails(p.technical));
+  return h("div", { class: "notice error pre", role: "alert", "data-session-ended": err?.code === "session_ended" }, p.text, technicalDetails(p.technical));
 }
 
 let fieldMessages = 0;
@@ -514,6 +514,8 @@ export function readOnly(form) {
 
 // ------------------------------------------------------------------ dialogs
 export function modal(title, content, { wide = false } = {}) {
+  // Where the focus goes back when the dialog closes: the control that opened it, also when it was busy (disabled) meanwhile.
+  const opener = document.activeElement && document.activeElement !== document.body ? document.activeElement : lastFocus;
   // Asks first when a form in it has unsaved changes (see guardUnsaved).
   const close = async () => {
     if (await mayLeave(dlg)) dlg.close();
@@ -538,11 +540,19 @@ export function modal(title, content, { wide = false } = {}) {
   dlg.addEventListener("close", () => {
     window.removeEventListener("hashchange", leave);
     dlg.remove();
+    // Unless something took the focus meanwhile (a row after its action, a new page), it goes back to the opener.
+    setTimeout(() => {
+      if ((!document.activeElement || document.activeElement === document.body) && opener?.isConnected && !opener.disabled) opener.focus();
+    });
   });
   document.body.append(dlg);
   dlg.showModal();
   return dlg;
 }
+
+/** The element that had the focus last (see modal). */
+let lastFocus = null;
+document.addEventListener("focusin", (e) => (lastFocus = e.target));
 
 /** Ids that tie a dialog to its message (aria-describedby). */
 let dialogMessages = 0;
@@ -588,11 +598,16 @@ export function showError(what) {
   const id = `dlg-msg-${++dialogMessages}`;
   const body = what instanceof Error ? errorNotice(what) : h("p", { class: "notice error pre", text: what });
   body.id = id;
-  // A refusal by a rule (the last owner, an owner-only action, a clash) is not a failure: its title says so.
+  // A refusal by a rule (the last owner, an owner-only action, a clash) is not a failure: its title and a plain notice
+  // say so, and the Close in the title bar is the only button.
   const refused = what instanceof ApiError && (what.status === 403 || what.status === 409);
-  const dlg = modal(refused ? tx("This cannot be done") : tx("Something went wrong"), h("div", {}, body, h("div", { class: "row end" }, h("button", { class: "btn", type: "button", text: tx("Close"), onclick: () => dlg.close() }))));
+  if (refused) body.classList.remove("error");
+  const dlg = modal(
+    refused ? tx("This cannot be done") : tx("Something went wrong"),
+    h("div", {}, body, refused ? null : h("div", { class: "row end" }, h("button", { class: "btn", type: "button", text: tx("Close"), onclick: () => dlg.close() }))),
+  );
   dlg.setAttribute("aria-describedby", id);
-  dlg.classList.add("narrow");
+  dlg.classList.add("narrow", "shown-error");
   return dlg;
 }
 
@@ -731,6 +746,7 @@ const ICONS = {
   account: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 21a7.5 7.5 0 0 1 15 0",
   logo: "M5 5h14v10H10l-5 4z",
   chevron: "M7 14l5-5 5 5",
+  key: "M21 2l-2 2m-7.6 7.6a5.5 5.5 0 1 1-7.8 7.8 5.5 5.5 0 0 1 7.8-7.8zm0 0 4.1-4.1m0 0 3 3L22 7l-3-3m-3.5 3.5L19 4",
 };
 export function icon(name) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");

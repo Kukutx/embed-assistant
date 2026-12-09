@@ -1,7 +1,7 @@
 // Who is signed in, what they may open, and the sign-in page (password, single sign-on or admin key).
 import { cachedBrand, currentBrand, pageTitle } from "./brand.js";
 import { readSignInBrand, tx } from "./i18n.js";
-import { render, route } from "./nav.js";
+import { cancelRefresh, render, route } from "./nav.js";
 import { VIEWS } from "./pages.js";
 import { WAY_KEY, passwordForm, signInCard } from "./signin.js";
 import { KEY, announce, api, busySubmit, errorNotice, field, getKey, h, hasUnsaved, mayLeave, modal, notice, onSessionEnd, setBrand } from "./ui.js";
@@ -72,14 +72,14 @@ function keyForm({ submitLabel, onKey, submitClass = "btn" }) {
     msg,
     h("button", { class: submitClass, type: "submit", text: submitLabel }),
   );
-  return { form, input };
+  return { form, input, hint: form.querySelector(".hint") };
 }
 
 /** "Other ways to sign in": a fold that starts closed. */
 const otherWays = (...content) => h("details", { class: "fold other-ways" }, h("summary", { text: tx("Other ways to sign in") }), ...content);
 
 /** The first empty field of a form on screen (the e-mail, or the password once the e-mail is there). */
-const firstEmpty = (el) => [...el.querySelectorAll("input")].find((i) => !i.value && !i.readOnly && i.checkVisibility()) ?? el.querySelector("input");
+const firstEmpty = (el) => [...el.querySelectorAll("input")].find((i) => !i.value && !i.readOnly && (i.checkVisibility?.() ?? i.offsetParent !== null)) ?? el.querySelector("input");
 
 /**
  * The sign-in page: e-mail and password first where the organization allows them, single sign-on below,
@@ -92,29 +92,32 @@ export function loginView(error) {
   const msg = h("div", {}, error ? notice(error, true) : null);
   const methods = h("div");
   const others = h("div");
-  const { form, input } = keyForm({ submitLabel: tx("Sign in with key"), submitClass: "btn block", onKey: () => (msg.replaceChildren(), signedIn()) });
+  const { form, input, hint } = keyForm({ submitLabel: tx("Sign in with key"), submitClass: "btn block", onKey: () => (msg.replaceChildren(), signedIn()) });
   const load = (again = false) => {
     methods.replaceChildren(h("div", { class: "loading", role: "status" }, h("span", { class: "spinner" }), tx("Loading…")));
     others.replaceChildren();
+    // Only a failed request says "could not be loaded": a mistake in showing the answer is not hidden behind it.
+    const show = (o) => {
+      const parts = [];
+      if (o.password?.enabled) parts.push(passwordForm({ forgotPassword: o.password.forgotPassword }));
+      if (o.sso?.enabled) parts.push(ssoForm(o.sso, { primary: !parts.length }));
+      const ways = parts.flatMap((p, i) => (i ? [h("p", { class: "or", text: tx("or") }), p] : [p]));
+      if (o.keyFirst || !parts.length) {
+        form.querySelector('[type="submit"]').classList.add("primary");
+        // The notice says where the key is; "your administrator gives it to you" would not be true here.
+        if (hint) hint.hidden = !!o.keyFirst;
+        methods.replaceChildren(...(o.keyFirst ? [notice(tx("No account has a password yet: sign in with the admin key. The installation guide says where to find it."))] : []), form);
+        if (parts.length) others.replaceChildren(otherWays(...ways));
+        input.focus();
+        return;
+      }
+      methods.replaceChildren(...ways);
+      others.replaceChildren(otherWays(form));
+      firstEmpty(methods)?.focus();
+    };
     fetch("/auth/methods")
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
-      .then((o) => {
-        const parts = [];
-        if (o.password?.enabled) parts.push(passwordForm({ forgotPassword: o.password.forgotPassword }));
-        if (o.sso?.enabled) parts.push(ssoForm(o.sso, { primary: !parts.length }));
-        const ways = parts.flatMap((p, i) => (i ? [h("p", { class: "or", text: tx("or") }), p] : [p]));
-        if (o.keyFirst || !parts.length) {
-          form.querySelector('[type="submit"]').classList.add("primary");
-          methods.replaceChildren(...(o.keyFirst ? [notice(tx("No account has a password yet: sign in with the admin key. The installation guide says where to find it."))] : []), form);
-          if (parts.length) others.replaceChildren(otherWays(...ways));
-          input.focus();
-          return;
-        }
-        methods.replaceChildren(...ways);
-        others.replaceChildren(otherWays(form));
-        firstEmpty(methods)?.focus();
-      })
-      .catch(() => {
+      .then(show, () => {
         // The page cannot tell which ways this server offers: say so, and keep the key where it usually is.
         const retry = h("button", { class: "btn primary block", type: "button", text: tx("Try again"), onclick: () => load(true) });
         methods.replaceChildren(notice(tx("The ways to sign in could not be loaded. Check the connection and try again."), true), retry);
@@ -156,6 +159,8 @@ function signInBrand() {
 
 /** Leaves the console for the sign-in page: dialogs close, the key is forgotten. */
 function toSignInPage(error) {
+  // A refresh still waiting (a source that syncs, say) would draw a page over the sign-in card.
+  cancelRefresh();
   sessionStorage.removeItem(KEY);
   sessionStorage.removeItem(WAY_KEY);
   me = null;
@@ -174,9 +179,11 @@ export async function signOut() {
 // When the server refuses the key of a signed-in session (it expired or was revoked), the page and
 // any open form stay as they are and a dialog asks to sign in again (the password, or a key): after that, Save works.
 let asking = false;
-onSessionEnd(() => {
+onSessionEnd((key) => {
   // Not signed in yet: this is the sign-in itself, which shows its own message.
   if (!me) return false;
+  // A late answer to a request sent with an older key (before "Sign in again"): the session in use is fine.
+  if (key !== getKey()) return true;
   sessionStorage.removeItem(KEY);
   if (!asking) signInAgain();
   return true;
@@ -197,6 +204,12 @@ function signInAgain() {
     me = next;
     setBrand(next.brand, "console");
     dlg.close();
+    // The messages that asked to sign in again are answered now: they go, and so do error dialogs that only said that.
+    for (const el of document.querySelectorAll("[data-session-ended]")) {
+      const shown = el.closest("dialog.shown-error");
+      if (shown) shown.close();
+      else el.remove();
+    }
     const open = document.querySelector("dialog[open]");
     // Nothing typed is waiting: show the page again with fresh data.
     if (!open && !hasUnsaved()) route();
@@ -210,13 +223,14 @@ function signInAgain() {
       body.firstChild.focus();
     },
     back: () => start(),
+    backLabel: tx("Back"),
     done,
   };
   const start = () => {
     const { form, input } = keyForm({ submitLabel: tx("Sign in"), submitClass: withPassword ? "btn block" : "btn", onKey: done });
     const password = withPassword ? passwordForm({ forgotPassword: false, account: before, flow }) : null;
     body.replaceChildren(
-      notice(tx("Your session ended or the key was revoked. Sign in again to go on: what you typed is kept."), true),
+      notice(withPassword ? tx("Your session ended. Sign in again to go on: what you typed is kept.") : tx("Your session ended or the key was revoked. Sign in again to go on: what you typed is kept."), true),
       password ?? form,
       password ? otherWays(form) : null,
       h("p", { class: "small muted", style: "margin-top:14px", text: tx("To sign in with single sign-on or as someone else, go to the sign-in page. Changes not saved yet are lost.") }),
