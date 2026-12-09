@@ -2,11 +2,11 @@
 
 All notable changes are documented here. The project follows [Semantic Versioning](https://semver.org/); the `/v1` HTTP protocol is backward compatible across 1.x.
 
-## 1.0.44 (Unreleased)
+## 1.0.45 (Unreleased)
 
 ### Before you upgrade
 
-- **Migration 051** adds the table `job_turns` (when each tenant's last background job of each kind started), for the turns below. Going back to 1.0.43 leaves it unused and jobs are again taken oldest first; nothing else is lost.
+- **Migration 051** adds the table `job_turns` (when each tenant's last background job of each kind started), for the turns below. Going back to 1.0.44 leaves it unused and jobs are again taken oldest first; nothing else is lost. An instance running 1.0.44 or earlier (after going back, or during a rolling update) that deletes a tenant leaves that tenant's rows in `job_turns`. They change no other tenant's turn and take a few bytes each; `DELETE FROM job_turns t WHERE NOT EXISTS (SELECT 1 FROM tenants WHERE id = t.tenant_id);` removes them.
 
 ### Fixes
 
