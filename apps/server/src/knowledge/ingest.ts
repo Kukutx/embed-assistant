@@ -468,6 +468,17 @@ export async function failSourceSync(sql: Sql, tenantId: string, sourceId: strin
 }
 
 /**
+ * The job worker's gaveUp for `ingest_source`: a sync job failed as stale after its last attempt. An accepted shorter
+ * list it still carried is recorded as not applied (once, as any outcome), and the sync is ended as failed.
+ */
+export const ingestGaveUp = (deps: IngestDeps) => async (job: Pick<JobRow, "id" | "tenant_id" | "payload">, error: string): Promise<void> => {
+  const sourceId = String(job.payload.sourceId);
+  const accept = acceptanceOf(job.payload);
+  if (accept) await acceptanceFailed(deps, job.tenant_id, sourceId, { accept, attempt: { jobId: job.id, last: true }, settled: false }, error, true);
+  await failSourceSync(deps.sql, job.tenant_id, sourceId, error);
+};
+
+/**
  * Crawl a url, sitemap (or llms.txt) or website source. Documents not seen in a successful crawl are removed.
  *
  * One sync per source at a time, across workers and processes. A sync claims its source with a lease

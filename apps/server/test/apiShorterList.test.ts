@@ -17,8 +17,8 @@ import { createApp } from "../src/http/app.js";
 import { openApiDocument } from "../src/http/define.js";
 import type { Services } from "../src/http/env.js";
 import { apiScopeKey, shorterListId } from "../src/knowledge/apiSyncState.js";
-import { acceptanceOf, ingestJob, scheduleDueSyncs } from "../src/knowledge/ingest.js";
-import { JobWorker } from "../src/knowledge/jobs.js";
+import { acceptanceOf, ingestGaveUp, ingestJob, scheduleDueSyncs } from "../src/knowledge/ingest.js";
+import { JobWorker, STOPPED_ERROR } from "../src/knowledge/jobs.js";
 import { createLogger } from "../src/lib/log.js";
 import { ModelRegistry } from "../src/models/registry.js";
 import { createServices } from "../src/services.js";
@@ -554,6 +554,28 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
       ["sources.shorter-list-not-applied", { accepted: 2, items: null, lastComplete: null, removed: 0, reason: "failed", error: "HTTP 500" }],
       ["sources.shorter-list-not-applied", { accepted: 2, items: 5, lastComplete: 6, removed: 1, reason: "not_needed" }],
     ]);
+  });
+
+  it("records an accepted sync whose job stopped at its last attempt as not applied, once", async () => {
+    const id = await create("Stopped", items(...range(6)));
+    list = items(1, 2);
+    await sync(id);
+    await admin("POST", `/sources/${id}/sync`, await accepting(id), 202);
+    // Its worker stopped during the last attempt: the job is found stale and failed, and its gaveUp ends the sync.
+    await sql`UPDATE jobs SET status = 'running', attempts = 3, locked_at = now() - interval '1 hour' WHERE status = 'queued' AND payload->>'sourceId' = ${id}`;
+    await sql`UPDATE knowledge_sources SET status = 'running' WHERE id = ${id}`;
+    const gaveUp = ingestGaveUp(s.ingest);
+    await new JobWorker(sql, s.log, { ingest_source: ingestJob(s.ingest) }, undefined, undefined, { gaveUp: { ingest_source: gaveUp } }).tick(["ingest_source"]);
+    expect(await source(id)).toMatchObject({ status: "failed", lastError: STOPPED_ERROR, documentCount: 6 });
+    const notApplied = ["sources.shorter-list-not-applied", { accepted: 2, items: null, lastComplete: null, removed: 0, reason: "failed", error: STOPPED_ERROR }];
+    expect(await outcomeRows(id)).toEqual([notApplied]);
+    const [job] = (await jobsOf(id)).slice(-1);
+    expect(job).toMatchObject({ status: "failed", attempts: 3, payload: { sourceId: id } });
+    expect(job!.payload).not.toHaveProperty("acceptShorterList");
+    // Ended again (two workers found it stale at once): still one entry.
+    const [row] = await sql<{ id: string; tenant_id: string }[]>`SELECT id, tenant_id FROM jobs WHERE payload->>'sourceId' = ${id} ORDER BY created_at DESC, id DESC LIMIT 1`;
+    await gaveUp({ id: row!.id, tenant_id: row!.tenant_id, payload: { sourceId: id, acceptShorterList: { items: 2, toRemove: 4, digest: "d", scope: "s", actor: { type: "user", id: null, name: null } } } }, STOPPED_ERROR);
+    expect(await outcomeRows(id)).toEqual([notApplied]);
   });
 
   it("forgets a refused list when the API answers that nothing changed since its last complete read", async () => {
