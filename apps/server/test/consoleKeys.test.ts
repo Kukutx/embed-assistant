@@ -67,12 +67,21 @@ class El {
   contains() {
     return false;
   }
-  /** Tag names only (all the console code here asks for). */
+  /** Tag names, classes (`.dlg-body`) and one inside another (`.top h2`): all the console code here asks for. */
   querySelector(sel: string) {
     return this.querySelectorAll(sel)[0] ?? null;
   }
-  querySelectorAll(sel: string) {
-    return /^[a-z]+$/.test(sel) ? this.all(sel) : [];
+  querySelectorAll(sel: string): El[] {
+    const steps = sel.trim().split(/\s+/);
+    if (!steps.every((s) => /^(\.[\w-]+|[a-z][a-z0-9]*)$/.test(s))) return [];
+    const fits = (el: El, s: string) => (s.startsWith(".") ? el.className.split(/\s+/).includes(s.slice(1)) : el.tagName === s.toUpperCase());
+    let found: El[] = [this];
+    for (const s of steps) found = [...new Set(found.flatMap((el) => el.below().filter((c) => fits(c, s))))];
+    return found;
+  }
+  /** Every element below this one. */
+  below(): El[] {
+    return this.children.flatMap((c) => (typeof c === "string" ? [] : [c, ...c.below()]));
   }
   focus() {}
   select() {}
