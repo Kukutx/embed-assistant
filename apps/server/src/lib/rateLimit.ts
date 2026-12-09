@@ -6,7 +6,7 @@ import { ApiError } from "./errors.js";
 
 /**
  * Counters in Postgres: correct across any number of server instances without
- * adding Redis. One statement per check.
+ * adding Redis. One statement per check, and one more to refuse.
  *
  * Rates (`hit`) slide: a request counts against the last `windowSeconds`, as
  * this window's count plus the previous window's weighted by the share of it
@@ -55,21 +55,21 @@ export class RateLimiter {
     // The share of the previous window still inside the last `windowSeconds`.
     const weight = 1 - (now - start.getTime()) / span;
     const stored = this.storedKey(key);
-    const [r] = await tx<{ counted: number | null; previous: number; current: number }[]>`
-      WITH r AS (SELECT coalesce((SELECT count FROM rate_limits WHERE key = ${stored} AND window_start = ${previous}), 0) AS count),
-      p AS (SELECT count * ${weight}::float8 AS n FROM r),
-      c AS (SELECT count FROM rate_limits WHERE key = ${stored} AND window_start = ${start}),
-      counted AS (
-        INSERT INTO rate_limits (key, window_start, count)
-        SELECT ${stored}, ${start}, 1 FROM p WHERE p.n + 1 <= ${limit}
-        ON CONFLICT (key, window_start) DO UPDATE SET count = rate_limits.count + 1
-          WHERE (SELECT n FROM p) + rate_limits.count + 1 <= ${limit}
-        RETURNING count)
-      SELECT (SELECT count FROM counted) AS counted, (SELECT count FROM r) AS previous, coalesce((SELECT count FROM c), 0) AS current`;
-    if (r?.counted == null) {
-      const retryAfter = this.slideAfter(r?.previous ?? 0, r?.current ?? limit, limit, start.getTime(), span, now);
-      throw new ApiError(ErrorCode.RateLimited, "too many requests, slow down", { limit, windowSeconds }, retryAfter);
-    }
+    const counted = await tx<{ count: number }[]>`
+      WITH p AS (SELECT coalesce((SELECT count FROM rate_limits WHERE key = ${stored} AND window_start = ${previous}), 0) * ${weight}::float8 AS n)
+      INSERT INTO rate_limits (key, window_start, count)
+      SELECT ${stored}, ${start}, 1 FROM p WHERE p.n + 1 <= ${limit}
+      ON CONFLICT (key, window_start) DO UPDATE SET count = rate_limits.count + 1
+        WHERE (SELECT n FROM p) + rate_limits.count + 1 <= ${limit}
+      RETURNING count`;
+    if (counted.length) return;
+    // Refused. The counts as they are now, for Retry-After: the statement above may have waited for
+    // another request's count to commit, and its own reading of them was taken before.
+    const rows = await tx<{ window_start: Date; count: number }[]>`
+      SELECT window_start, count FROM rate_limits WHERE key = ${stored} AND window_start IN (${previous}, ${start})`;
+    const countOf = (at: Date) => rows.find((r) => r.window_start.getTime() === at.getTime())?.count ?? 0;
+    const retryAfter = this.slideAfter(countOf(previous), countOf(start), limit, start.getTime(), span, now);
+    throw new ApiError(ErrorCode.RateLimited, "too many requests, slow down", { limit, windowSeconds }, retryAfter);
   }
 
   /**
@@ -80,9 +80,11 @@ export class RateLimiter {
   private slideAfter(previous: number, current: number, limit: number, start: number, span: number, now: number): number {
     const room = limit - 1 - current;
     const at =
-      room >= 0 && previous > room
-        ? start + span * (1 - room / previous)
-        : start + span + (current > limit - 1 ? span * (1 - (limit - 1) / current) : 0);
+      room >= 0
+        ? previous > room
+          ? start + span * (1 - room / previous)
+          : now // room again: a request counted meanwhile was rolled back
+        : start + span + span * (1 - (limit - 1) / current);
     return Math.max(1, Math.ceil((Math.round(at) - now) / 1000));
   }
 

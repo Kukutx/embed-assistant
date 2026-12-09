@@ -248,8 +248,9 @@ describe.skipIf(!DB)("hardening (postgres)", () => {
       const over = await ask(t3, c4, "Quarta domanda");
       expect(Number(over.headers.get("retry-after"))).toBeGreaterThan(0);
       expect((await json(over, 429)).error.code).toBe("rate_limited");
-      const counted = await sql<{ count: number }[]>`SELECT count FROM rate_limits WHERE key LIKE 'run:ip:%'`;
-      expect(counted.map((r) => r.count)).toEqual([3]);
+      // Three counted, in one clock hour or across two.
+      const [counted] = await sql<{ n: number }[]>`SELECT coalesce(sum(count), 0)::int AS n FROM rate_limits WHERE key LIKE 'run:ip:%'`;
+      expect(counted!.n).toBe(3);
       // The question refused for the allowance was not stored.
       expect(await sql`SELECT 1 FROM messages WHERE conversation_id = ${c4}`).toHaveLength(0);
       await json(req("POST", `/v1/runs/${third.run.id}/cancel`, { token: t3 }), 202);
@@ -280,6 +281,52 @@ describe.skipIf(!DB)("hardening (postgres)", () => {
     // Two hours on, the burst has slid out entirely.
     now = Date.UTC(2026, 11, 8, 12, 0, 0);
     for (let k = 0; k < 6; k++) await limiter.hit(key, 6, 3600);
+  });
+
+  it("refuses while the last hour still counts, and says when there is room from the counts as they are", async () => {
+    let now = Date.UTC(2026, 11, 8, 9, 59, 59);
+    const limiter = new RateLimiter(sql, Buffer.from("sliding-window-test-secret"), () => now);
+    const fresh = (name: string) => `test:ip:${name}-${Date.now()}`;
+    // A full hour just before: the next hour's first request does not fit yet, though that hour has no count of its own.
+    const burst = fresh("burst");
+    for (let k = 0; k < 6; k++) await limiter.hit(burst, 6, 3600);
+    now = Date.UTC(2026, 11, 8, 10, 0, 1);
+    await expect(limiter.hit(burst, 6, 3600)).rejects.toBeInstanceOf(ApiError);
+
+    // This hour full and nothing before: room once a third of it has slid out of the last hour, at 14:20.
+    const full = fresh("full");
+    now = Date.UTC(2026, 11, 8, 13, 10, 0);
+    for (let k = 0; k < 3; k++) await limiter.hit(full, 3, 3600);
+    expect(((await limiter.hit(full, 3, 3600).catch((err: unknown) => err)) as ApiError).retryAfterSeconds).toBe(70 * 60);
+    now = Date.UTC(2026, 11, 8, 14, 19, 0);
+    await expect(limiter.hit(full, 3, 3600)).rejects.toBeInstanceOf(ApiError);
+    now = Date.UTC(2026, 11, 8, 14, 20, 1);
+    await limiter.hit(full, 3, 3600);
+
+    // Requests counted in transactions at the same time (as questions are): the one refused waited for the
+    // others' counts, and says when there is room from them, not from what it read before waiting.
+    const busy = fresh("busy");
+    now = Date.UTC(2026, 11, 8, 20, 0, 0);
+    for (let k = 0; k < 4; k++) await limiter.hit(busy, 10, 3600);
+    now = Date.UTC(2026, 11, 8, 21, 30, 0); // half of 20:00's 4 still count
+    for (let k = 0; k < 5; k++) await limiter.hit(busy, 10, 3600);
+    const outcomes = await Promise.all(
+      [0, 1, 2, 3].map(async (k) => {
+        await sleep(k * 30);
+        return sql
+          .begin(async (tx) => {
+            await limiter.hit(busy, 10, 3600, tx);
+            await sleep(300);
+          })
+          .then(
+            () => "counted",
+            (err: unknown) => (err as ApiError).retryAfterSeconds,
+          );
+      }),
+    );
+    // 2 + 8 counted: the next fits once 20:00's 4 weigh 1, at 21:45.
+    expect(outcomes.filter((x) => x === "counted")).toHaveLength(3);
+    expect(outcomes.filter((x) => x !== "counted")).toEqual([15 * 60]);
   });
 
   it("caps uploads per visitor per day, per tenant and per IP", async () => {
