@@ -99,7 +99,7 @@ export function forwardedClientIp(xff: string | undefined, hops: number): string
 }
 
 /** The eight 16-bit groups of a valid IPv6 address (an embedded IPv4 tail included). */
-function ipv6Groups(ip: string): number[] | null {
+export function ipv6Groups(ip: string): number[] | null {
   let s = ip.toLowerCase();
   const v4 = /^(.*:)(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(s);
   if (v4) {

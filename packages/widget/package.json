@@ -1,6 +1,6 @@
 {
-  "name": "@m-ai-a/widget",
-  "version": "1.0.43",
+  "name": "@embed-assistant/widget",
+  "version": "1.0.44",
   "description": "Framework-agnostic chat widget for m-ai-a: one script tag, Shadow DOM, streaming, accessible.",
   "license": "Apache-2.0",
   "type": "module",

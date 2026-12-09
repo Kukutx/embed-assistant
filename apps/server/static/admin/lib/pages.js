@@ -1,6 +1,7 @@
 // The pages of the console, in menu order and groups, with the permission each one needs.
 // The first page the signed-in key may open is the landing page.
 import { tx } from "./i18n.js";
+import { account } from "../views/account.js";
 import { actions } from "../views/actions.js";
 import { assistants } from "../views/assistants.js";
 import { auditLog } from "../views/audit.js";
@@ -42,4 +43,6 @@ export const VIEWS = {
   team: { title: tx("Team and sign-in"), render: team, perm: "security:manage" },
   audit: { title: tx("Audit log"), render: auditLog, perm: "security:manage" },
   settings: { title: tx("Settings"), render: settings, perm: "security:manage" },
+  // Not in the menu: opened from the account menu.
+  account: { title: tx("My account"), render: account, perm: null },
 };

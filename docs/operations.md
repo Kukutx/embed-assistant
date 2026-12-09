@@ -301,7 +301,7 @@ What to keep:
 | Item | Why |
 | --- | --- |
 | The Postgres database | Everything: configuration, knowledge, conversations, audit log. |
-| `SECRET_KEY` (and any `SECRET_KEY_PREVIOUS`) | Stored secrets (AI model keys, widget identity secrets, action, MCP and API source headers, webhook and SSO secrets) are encrypted with it. A restored database without its key loses those secrets: they must be entered again ([below](#restored-under-another-key)). Keep it in your secret manager, separately from the database backups. |
+| `SECRET_KEY` (and any `SECRET_KEY_PREVIOUS`) | Stored secrets (AI model keys, widget identity secrets, action, MCP and API source headers, webhook and SSO secrets, people's authenticator apps) are encrypted with it, and console recovery codes are checked with a key derived from it. A restored database without its key loses those secrets: they must be entered again ([below](#restored-under-another-key)). Keep it in your secret manager, separately from the database backups. |
 | `models.json` and your environment | To recreate the deployment. |
 
 **Recommended**: continuous archiving with point-in-time recovery (managed
@@ -342,6 +342,12 @@ missing until someone enters it again; nothing else is lost:
 | API source headers | The source is not updated | Knowledge: Edit, enter the headers |
 | Webhook signing secret | Nothing is delivered (deliveries are retried for about 4 hours) | Webhooks: Rotate secret, then give the new one to the receiving side |
 | Single sign-on client secret | Single sign-on stops; admin API keys still sign in | Team and sign-in: enter the client secret |
+| A person's authenticator app | Their codes cannot be checked; the sign-in page asks for a recovery code | Team and sign-in: Reset second factor (or [`console-access`](#console-access)) |
+
+Console recovery codes are not encrypted but checked with a key derived
+from `SECRET_KEY`: under another key they stop working too. People who have
+neither a readable authenticator app nor a working code need a reset of their
+second factor; a person who also used passkeys signs in with one.
 
 The server says which ones: at start the log has one warning per secret
 (`a saved secret cannot be read`, with its kind in `secret`, its `id` and
@@ -511,11 +517,16 @@ schedule. No downtime, no lost sessions:
    It reports, per table, how many values were re-encrypted, and exits with
    code 2 if a value cannot be decrypted with any configured key (see
    [restored under another key](#restored-under-another-key)).
-3. After the longest session lifetime (`SESSION_TTL_SECONDS`, 12 hours by
+3. Recovery codes cannot be re-encrypted (only a keyed hash of each is
+   stored). They keep working while the old key is in `SECRET_KEY_PREVIOUS`:
+   ask the people who sign in with a password to make new ones in **My
+   account** (**Make new recovery codes**) before you remove it.
+4. After the longest session lifetime (`SESSION_TTL_SECONDS`, 12 hours by
    default), remove `SECRET_KEY_PREVIOUS` and redeploy.
 
 Single sign-on attempts in progress during the switch (a few minutes) may
-need to be retried. Rotating `SECRET_KEY` does not change widget identity
+need to be retried, and held sign-in attempts start over (they are keyed with
+`SECRET_KEY`). Rotating `SECRET_KEY` does not change widget identity
 secrets, admin keys or webhook signing secrets themselves; rotate those
 individually in the console or API if they may have leaked.
 
@@ -554,6 +565,49 @@ cap only as a safety net above what the retention keeps.
 Keep the platform token out of tenant hands: it controls every tenant. Put
 the platform API behind your internal network if you can (it lives under
 `/v1/platform/`).
+
+## Console access
+
+People sign in to the console with single sign-on or with a password of the
+console's own ([access.md](access.md)). For the e-mails that passwords need
+(set-password links, forgot password, notices), set `SMTP_URL` and
+`MAIL_FROM` ([configuration](configuration.md#data)); without them, admins copy
+links and hand them over. Behind a reverse proxy, set `TRUST_PROXY`: sign-in
+attempts are held per client address, and without it every person shares the
+proxy's.
+
+### The `console-access` command
+
+When nobody can get into an organization's console (its only owner lost
+their second factor, or single sign-on stopped working while its passwords
+are off), whoever runs the server can let people back in. It adds no power:
+they already hold `SECRET_KEY` and the database. It only works typed by a
+person in a terminal: it asks for the e-mail (or the organization id) again
+before it changes anything, has no `--yes`, and does nothing when it is not
+run interactively.
+
+```bash
+# In the image (docker compose exec allocates a terminal; with kubectl use exec -it):
+docker compose exec server node dist/cli/consoleAccess.js list --tenant ten_…
+# From a source checkout:
+pnpm --filter @embed-assistant/server console-access list --tenant ten_…
+```
+
+| Command | What it does |
+| --- | --- |
+| `list --tenant <id>` | The organization's people: role, how they sign in, second factors, and whether passwords are allowed. |
+| `password-link --tenant <id> --email <e-mail>` | Prints a set-password link once (an invitation for someone without a password, else a reset); a new link ends older ones. Refused while the organization's passwords are off, and for a disabled person. |
+| `reset-second-factor --tenant <id> --email <e-mail>` | Removes the person's authenticator app, passkeys and recovery codes and signs them out; they are told by e-mail, and an owner or admin sets up a new factor at the next sign-in. |
+| `unlock --tenant <id> --email <e-mail>` | Lets the e-mail's held sign-in attempts through again, also when it has accounts in other organizations. |
+| `passwords-on --tenant <id> [--keep-passwords]` | Turns the organization's passwords back on: the way in when single sign-on stopped working while they were off. Without `--keep-passwords` the passwords people had are cleared, so follow with `password-link`. |
+
+The organization id (`ten_…`) is `tenantId` in `GET /v1/admin/me` (with an
+admin key of that organization), or in the platform API's tenant list. The
+link is printed only on the terminal: it is never logged or stored, and it is
+as good as the password it sets, so hand it over safely. Every run for an
+existing organization, refused ones included, is written to that
+organization's audit log as `auth.recovery-cli`, by actor type `system` named
+`server command line (<user>@<host>)`, with the command and the e-mail.
 
 ## Readiness check
 

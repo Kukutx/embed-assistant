@@ -1,11 +1,12 @@
-import { allowConsoleError, expect, expectAccessible, menuViews, openPage, seed, signIn, storeUnreadableSecret, test, title } from "./helpers.js";
+import { adminKeyForm, allowConsoleError, expect, expectAccessible, menuViews, openPage, seed, signIn, storeUnreadableSecret, test, title } from "./helpers.js";
 
 test("refuses a wrong admin key and stays on the sign-in page", async ({ page }) => {
   await page.goto("/admin/");
-  await page.locator('input[type="password"]').fill("ga_admin_wrong");
+  const form = await adminKeyForm(page);
+  await form.locator("input").fill("ea_admin_wrong");
   // The refused key is a 401 from the API; the browser logs that failed request on its own.
   allowConsoleError(page, /status of 401 .*\/v1\/admin\/me$/);
-  await page.locator('form button[type="submit"]').last().click();
+  await form.locator('button[type="submit"]').click();
   await expect(page.locator(".login .notice")).toBeVisible();
   await expect(page.locator(".nav")).toHaveCount(0);
 });
@@ -988,7 +989,7 @@ test("signs out", async ({ page }) => {
   await signIn(page);
   await page.locator("summary.who").click();
   await page.getByRole("button", { name: "Sign out" }).click();
-  await expect(page.locator('input[type="password"]')).toBeVisible();
+  await expect(page.locator('.login input[autocomplete="current-password"]')).toBeVisible();
   await expect(page.locator(".nav")).toHaveCount(0);
 });
 

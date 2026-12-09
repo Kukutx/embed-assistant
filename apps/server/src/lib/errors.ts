@@ -31,9 +31,11 @@ export class ApiError extends Error {
     message: string,
     readonly details?: unknown,
     readonly retryAfterSeconds?: number,
+    /** Another status than the code's usual one (e.g. 503 for `busy` when the server itself is at capacity). */
+    status?: number,
   ) {
     super(message);
-    this.status = STATUS[code];
+    this.status = status ?? STATUS[code];
   }
 }
 

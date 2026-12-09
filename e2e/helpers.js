@@ -61,14 +61,26 @@ export const test = base.extend({
 });
 export { expect };
 
+/**
+ * The admin key form of the sign-in page, in any language: under "Other ways to sign in" when the page
+ * also offers a password or single sign-on (it is opened here), otherwise the page itself.
+ */
+export async function adminKeyForm(page) {
+  await expect(page.locator(".login .loading")).toHaveCount(0);
+  const other = page.locator(".login details.other-ways");
+  if ((await other.count()) && (await other.getAttribute("open")) === null) await other.locator("summary").click();
+  return page.locator('.login form:has(input[placeholder="ea_admin_…"])');
+}
+
 /** Opens the console in English and signs in with the admin key the seed printed. */
 export async function signIn(page, { lang = "en" } = {}) {
   await page.addInitScript((l) => {
     if (!localStorage.getItem("m-ai-a-admin-lang")) localStorage.setItem("m-ai-a-admin-lang", l);
   }, lang);
   await page.goto("/admin/");
-  await page.locator('input[type="password"]').fill(adminKey());
-  await page.locator('form button[type="submit"]').last().click();
+  const form = await adminKeyForm(page);
+  await form.locator("input").fill(adminKey());
+  await form.locator('button[type="submit"]').click();
   await expect(title(page)).toBeVisible();
 }
 
