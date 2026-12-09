@@ -1279,7 +1279,7 @@ test("words a sitemap's shorter list and a read stopped at the page limit in the
         note: "上次同步在达到页数上限（3）时停止，还发现了更多页面：未删除任何内容。请提高“最多页数”，或使用范围更小的起始地址。",
         unread: "无法读取网站列出的一个站点地图：未删除任何内容。请稍后重新同步；如果仍然失败，请联系网站管理员修复站点地图。",
         // Chinese has no singular: one page takes the sentence with the number.
-        pages: "有 1 个页面无法读取，因此仅由其链接的页面未被访问：未删除任何内容。请稍后重新同步；如果仍然出现，请询问网站管理员为何有些页面无法打开。",
+        pages: "有 1 个页面无法读取，因此仅由其链接的页面未被访问：未删除任何内容。请稍后重新同步；如果仍然出现，请询问网站管理员为何页面无法打开。",
         health: [`知识来源“${town}”只读取了一部分`, "请提高“最多页数”，或使用范围更小的起始地址。"],
         refused: (name) => `知识来源“${name}”列出的内容比之前少得多`,
       },
