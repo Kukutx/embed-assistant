@@ -101,7 +101,8 @@ test("a busy button ignores the clicks its own handler does not guard: Import CS
     await expect(importButton).toHaveAttribute("aria-busy", "true");
     let reopened = false;
     page.on("filechooser", () => (reopened = true));
-    await importButton.click();
+    // Playwright waits for a button marked aria-disabled to be enabled before it clicks; a person's click does not.
+    await importButton.click({ force: true });
     await page.waitForTimeout(500);
     expect(reopened, "the file picker opened again during the import").toBe(false);
     release();
