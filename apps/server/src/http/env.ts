@@ -44,5 +44,10 @@ export interface AppEnv {
     actor: Actor;
     /** Console session token of the caller, when signed in with SSO. */
     consoleToken: string;
+    /**
+     * What the audit log records as the change, in place of the request body: set by a route whose body does not
+     * say exactly what changed (defaults left out, a long list). Stored as given: the route keeps secrets out of it.
+     */
+    auditChanges: unknown;
   };
 }

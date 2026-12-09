@@ -1,6 +1,6 @@
 import type { Context, Hono } from "hono";
 import { z } from "zod";
-import { ErrorCode, McpServer, McpServerInput, McpServerPatch, McpToolApprovalInput, McpToolReview } from "@embed-assistant/protocol";
+import { ErrorCode, MCP_APPROVE_MAX, McpServer, McpServerInput, McpServerPatch, McpToolApprovalInput, McpToolReview } from "@embed-assistant/protocol";
 import { can } from "../../auth/permissions.js";
 import { ApiError, conflictBecause, forbidden, notFound } from "../../lib/errors.js";
 import { approveMcpTools, toolStatuses } from "../../mcp/approval.js";
@@ -106,15 +106,16 @@ export function adminMcpRoutes(app: Hono<AppEnv>, s: Services): void {
 
   const review = (c: Context<AppEnv>, row: Parameters<typeof toolStatuses>[0]): McpToolReview => {
     const blocked = approveBlocked(c);
-    return { canApprove: blocked === null, approveBlocked: blocked, tools: toolStatuses(row) };
+    return { canApprove: blocked === null, approveBlocked: blocked, maxPerApproval: MCP_APPROVE_MAX, tools: toolStatuses(row) };
   };
 
   route(app, {
       method: "get", path: "/v1/admin/mcp-servers/{id}/tools", tag: A, summary: "The server's tools, as listed now and as approved",
       description:
-        "A tool is offered to assistants only once a person approved it, and the model sees the definition approved (name, title, description, input schema). " +
-        "`state`: `approved`; `new`, never approved (not offered); `changed`, listed now with another definition (the model still sees the approved one); " +
-        "`removed`, approved but no longer listed (not offered). `canApprove` says whether the caller may approve: API keys read only (`approveBlocked: person_only`).",
+        "A tool is offered to assistants only while it is approved as the server lists it now (`inUse`), and the model sees that definition (name, title, description, input schema). " +
+        "`state`: `approved`; `new`, never approved (not offered); `changed`, listed now with another definition (not offered until a person approves the change); " +
+        "`removed`, approved but no longer listed (not offered). `current.warnings` says what the refresh noticed (invisible characters removed, a repeated name, a schema that cannot be checked). " +
+        "`canApprove` says whether the caller may approve: API keys read only (`approveBlocked: person_only`); `maxPerApproval` is the most tools one approval may name.",
       auth: "admin", response: { status: 200, schema: McpToolReview },
     },
     async (c) => {
@@ -130,16 +131,20 @@ export function adminMcpRoutes(app: Hono<AppEnv>, s: Services): void {
         "whether the visitor is asked before each call (default on; the server's read-only hint is not trusted, so a tool runs unasked only when a person sets it off here). " +
         "An approval never covers another tool, one the server adds later included. Approving an approved tool again changes its `confirm`. " +
         "Only a person signed in to the console as Owner or Admin may approve: an API key gets 403 with `reason: person_only`. " +
-        "When a tool is no longer listed or changed since it was shown, 409 with `reason: changed` and `tools` (their names), and nothing is approved. Audited.",
+        "When a tool is no longer listed or changed since it was shown, 409 with `reason: changed` and `tools` (their names), and nothing is approved. " +
+        "Audited with every tool named, its digest and `confirm`; `approvedBy` is the person's e-mail address (their user id when they have none).",
       auth: "admin", body: McpToolApprovalInput, response: { status: 200, schema: McpToolReview },
     },
     async (c, { body }) => {
       if (approveBlocked(c) === "person_only") {
         throw forbidden("only a person signed in to the console can approve tools, not an API key", { reason: "person_only" });
       }
-      const done = await approveMcpTools(sql, tid(c), param(c, "id"), body.tools, actorName(c));
+      const actor = c.get("actor");
+      const done = await approveMcpTools(sql, tid(c), param(c, "id"), body.tools, actor.email ?? actor.id);
       if (!done) throw notFound("MCP server");
       if ("changed" in done) throw conflictBecause("these tools changed since they were shown, or are no longer listed: nothing was approved", "changed", { tools: done.changed });
+      // The audit keeps each tool as approved, `confirm` included when the request left it out, and all of them.
+      c.set("auditChanges", { tools: body.tools });
       return c.json(review(c, done.row));
     });
 

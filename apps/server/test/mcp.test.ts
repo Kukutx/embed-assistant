@@ -60,7 +60,7 @@ describe.skipIf(!DB)("MCP (postgres)", () => {
   let legacyUrl: string;
   const legacyLog: { method: string; session: string | undefined; version: string | undefined }[] = [];
   let adminKey: string;
-  /** A person signed in to the console as Admin: only a person approves the tools of a remote server (1.0.44). */
+  /** A person signed in to the console as Admin: only a person approves the tools of a remote server (1.0.45). */
   let personToken: string;
   let mcpKey: string;
   let staffKey: string;

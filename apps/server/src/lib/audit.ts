@@ -4,7 +4,8 @@
  *
  * Entries are written by one middleware, so new admin routes are covered
  * without extra code. The request body is stored as the "changes", with
- * secret values redacted and long text shortened. Entries can be listed via
+ * secret values redacted and long text shortened, unless the route sets its
+ * own (`auditChanges`, stored as given). Entries can be listed via
  * `GET /v1/admin/audit-log` and streamed to a SIEM with the `audit.recorded`
  * webhook event. There is no API to edit or delete them; the retention job
  * removes entries older than AUDIT_RETENTION_DAYS.
@@ -233,9 +234,9 @@ export function auditTrail(s: Services): MiddlewareHandler<AppEnv> {
     const actor = c.get("actor");
     if (!a || !actor) return;
     try {
-      let changes: unknown = null;
+      let changes: unknown = c.get("auditChanges") ?? null;
       const type = c.req.header("content-type") ?? "";
-      if (type.includes("application/json") && !BODY_NOT_RECORDED.has(`${c.req.method} ${c.req.routePath.slice("/v1/admin".length)}`)) {
+      if (changes === null && type.includes("application/json") && !BODY_NOT_RECORDED.has(`${c.req.method} ${c.req.routePath.slice("/v1/admin".length)}`)) {
         // The route already parsed the body; Hono caches it, so this does not read the stream again.
         changes = redactForAudit(await c.req.json().catch(() => null));
         if (JSON.stringify(changes ?? null).length > MAX_JSON) changes = { truncated: true };
