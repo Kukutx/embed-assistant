@@ -882,7 +882,7 @@ const SourceDescription = z.string().trim().max(SOURCE_DESCRIPTION_MAX);
 export const SOURCE_MAX_PAGES = 5000;
 
 /**
- * List sources (`api`, and `sitemap` for a sitemap.xml or llms.txt, 1.0.44): the last sync refused the list, so it
+ * List sources (`api`, and `sitemap` for a sitemap.xml or llms.txt, 1.0.45): the last sync refused the list, so it
  * removed nothing. The list held less than half of the items (pages) of the last complete sync, or of the documents
  * the source holds when they are more, or none (a partial list answered with `200` looks the same). When the list
  * really is shorter now, accept it once with `POST /v1/admin/sources/{id}/sync` and
@@ -930,7 +930,7 @@ export type SourceSyncInput = z.infer<typeof SourceSyncInput>;
 
 /**
  * Why the last sync of a crawled source read it only in part, so that it removed nothing but the documents of the
- * pages it found gone (1.0.44): a code with its figures, for clients to word in their own language (`lastError` holds
+ * pages it found gone (1.0.45): a code with its figures, for clients to word in their own language (`lastError` holds
  * the server's own words). `page_limit`: it stopped at the source's page (`api`: item) limit, `maxPages`, with more
  * found (`website`) or listed (`sitemap`, `api`); `sitemap_files`: a sitemap index lists more sitemap files than a
  * sync reads (`limit`: 50); `sitemap_unread`: a sitemap the site lists in its robots.txt could not be read
@@ -963,12 +963,12 @@ export const KnowledgeSource = z.object({
   syncIntervalHours: z.number().int().nullable(),
   /** `api` sources: how the API is read; null for other types. */
   config: ApiSourceSettings.nullable().optional(),
-  /** `api` and `sitemap` sources: the list the last sync refused, which can be accepted; null otherwise. Left out before 1.0.44. */
+  /** `api` and `sitemap` sources: the list the last sync refused, which can be accepted; null otherwise. Left out before 1.0.45. */
   shorterList: ShorterList.nullable().optional(),
   /**
    * Crawled sources: why their last sync read them only in part (nothing was removed); empty when it read them in
    * full, while a sync is queued or running, after a failed sync, and once the address or page limit changes. Left
-   * out before 1.0.44.
+   * out before 1.0.45.
    */
   syncNotes: z.array(SourceSyncNote).optional(),
   lastIngestedAt: Timestamp.nullable(),

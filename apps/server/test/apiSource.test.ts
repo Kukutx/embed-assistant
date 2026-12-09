@@ -487,7 +487,7 @@ describe.skipIf(!DB)("api sources (postgres)", () => {
       expect(short.lastError).toMatch(/^the API returned 2 items, less than half of the 5 of the last complete sync, so nothing was removed/);
       expect(await state()).toMatchObject({ goodItems: 5 });
 
-      // A 200 with an empty list changes nothing (the sync fails; its job is not tried again, 1.0.44).
+      // A 200 with an empty list changes nothing (the sync fails; its job is not tried again, 1.0.45).
       feed = [];
       await sync();
       expect(await source()).toMatchObject({ status: "failed", lastError: "the API returned no items", documentCount: 5 });
@@ -505,7 +505,7 @@ describe.skipIf(!DB)("api sources (postgres)", () => {
       expect(await source()).toMatchObject({ status: "succeeded", documentCount: 3 });
       expect((await source()).lastError).toMatch(/^the API returned 1 items, less than half of the 3 documents the source holds, so nothing was removed/);
 
-      // After a change of the settings (here the item limit) too, 1.0.44: the smaller list is refused, and accepted once.
+      // After a change of the settings (here the item limit) too, 1.0.45: the smaller list is refused, and accepted once.
       await admin("PATCH", `/sources/${feedId}`, { maxPages: 400 }, 200);
       await sync();
       const changed = await source();

@@ -837,7 +837,7 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
     await runJobs();
   });
 
-  it("takes the sync requests it took before 1.0.44, and reads a body only when it is sent as JSON", async () => {
+  it("takes the sync requests it took before 1.0.45, and reads a body only when it is sent as JSON", async () => {
     const id = await create("Bodies", items(...range(6)));
     // A list to accept: a body read by mistake would accept it.
     list = items(1, 2);
@@ -873,7 +873,7 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
       [acceptance, "application/jsonx"],
       ["{not json", "text/json"],
       [JSON.stringify({ note: "a\u0000b" }), "text/plain"],
-      // Sent as JSON but not JSON, or with fields the route does not read: as before 1.0.44, an ordinary sync.
+      // Sent as JSON but not JSON, or with fields the route does not read: as before 1.0.45, an ordinary sync.
       ["{not json", json],
       ['{"acceptShorterList":', "application/vnd.api+json"],
       [JSON.stringify({ note: "a\u0000b" }), json],
