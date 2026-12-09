@@ -5,7 +5,7 @@
  * the model to follow them over other sources.
  */
 import { VERIFIED_ANSWER_MAX, VERIFIED_QUESTION_MAX, type VerifiedAnswer, type VerifiedAnswerImportError } from "@m-ai-a/protocol";
-import { deleteDocument, type SourceRow } from "../db/store.js";
+import { deleteDocument, deleteDocumentByExternalId, type SourceRow } from "../db/store.js";
 import { badRequest, notFound } from "../lib/errors.js";
 import { newId } from "../lib/ids.js";
 import { iso } from "../lib/time.js";
@@ -66,9 +66,10 @@ export async function listAnswers(deps: Pick<IngestDeps, "sql">, tenantId: strin
 
 /**
  * Add an answer, or replace the one with `id`. The row and its indexed document are written in one
- * transaction that holds a lock per answer (deleting takes it too), so concurrent saves and deletes
- * of one answer always leave the row and the indexed text in agreement. An unchanged answer is a
- * no-op that keeps its date. Returns null when `id` names no answer of this source.
+ * transaction that holds the answer's lock (deleting takes it too), so concurrent saves and deletes
+ * of one answer always leave the row and the indexed text in agreement, and its source's answers lock
+ * shared, so it waits for a write of many (writeAnswers). An unchanged answer is a no-op that keeps
+ * its date. Returns null when `id` names no answer of this source.
  */
 export async function saveAnswer(
   deps: IngestDeps,
@@ -82,6 +83,7 @@ export async function saveAnswer(
   const answer = input.answer.trim();
   const [prepared] = await prepareAnswers(deps, source, [{ lines, answer }]);
   const saved = await deps.sql.begin(async (tx) => {
+    await lockSourceAnswers(tx, source.id, "shared");
     await lockAnswer(tx, id);
     const access = await sourceAccess(tx, source);
     if (!access) return null;
@@ -113,7 +115,7 @@ const answerDocument = (lines: string[], answer: string) => ({ title: lines[0]!,
  * Chunks and vectors of answers whose indexed text is new, computed before the write transaction:
  * embedding calls take time, and the transaction holds locks. Undefined for text already indexed.
  */
-async function prepareAnswers(
+export async function prepareAnswers(
   deps: IngestDeps,
   source: Pick<SourceRow, "id" | "tenant_id">,
   rows: { lines: string[]; answer: string }[],
@@ -125,7 +127,7 @@ async function prepareAnswers(
   return out;
 }
 
-/** Write one answer and its indexed document (the caller holds the answer's lock). */
+/** Write one answer and its indexed document (the caller holds the answer's lock, or its source's answers lock alone). */
 async function writeAnswer(
   deps: IngestDeps,
   tx: Tx,
@@ -168,14 +170,52 @@ async function writeAnswer(
 
 const lockAnswer = (tx: Tx, id: string) => tx`SELECT pg_advisory_xact_lock(hashtext(${`answer:${id}`}))`;
 
+/**
+ * The lock on all of a source's answers. A write of many (writeAnswers) holds it alone and takes no
+ * lock per answer: Postgres has room for a few thousand locks across all sessions (64 per connection
+ * by default), and an import may write thousands of answers. Single saves and deletes hold it shared,
+ * next to their answer's own lock, and so do deletes from the documents list (deleteSourceDocument),
+ * so they run side by side and wait for a write of many, which waits for them. Taken before the
+ * source's row is locked: a transaction that locks the source row first and this lock second can
+ * deadlock with a single save.
+ */
+export const lockSourceAnswers = (tx: Tx, sourceId: string, mode: "alone" | "shared" = "alone") =>
+  mode === "alone"
+    ? tx`SELECT pg_advisory_xact_lock(hashtext(${`answers-import:${sourceId}`}))`
+    : tx`SELECT pg_advisory_xact_lock_shared(hashtext(${`answers-import:${sourceId}`}))`;
+
 export async function deleteAnswer(deps: Pick<IngestDeps, "sql">, tenantId: string, sourceId: string, id: string): Promise<boolean> {
   return deps.sql.begin(async (tx) => {
+    await lockSourceAnswers(tx, sourceId, "shared");
     await lockAnswer(tx, id);
     const [row] = await tx<{ document_id: string | null }[]>`
       DELETE FROM verified_answers WHERE tenant_id = ${tenantId} AND source_id = ${sourceId} AND id = ${id} RETURNING document_id`;
     if (!row) return false;
     if (row.document_id) await deleteDocument(tx, tenantId, sourceId, row.document_id);
     return true;
+  });
+}
+
+/**
+ * Delete a document of a source by its id or external id (the documents list, or the system that
+ * pushed it). In an `answers` source each document is an answer's, and deleting it deletes the answer:
+ * the delete holds the source's answers lock shared, as deleteAnswer does, so it waits for a write of
+ * many (writeAnswers). That write locks the answers it reads, then writes their documents: a delete
+ * that locked a document first and then waited for its answer would deadlock with it.
+ */
+export async function deleteSourceDocument(
+  deps: Pick<IngestDeps, "sql">,
+  source: Pick<SourceRow, "id" | "tenant_id" | "type">,
+  doc: { id: string } | { externalId: string },
+): Promise<boolean> {
+  const del = (sql: Tx | IngestDeps["sql"]) =>
+    "id" in doc
+      ? deleteDocument(sql, source.tenant_id, source.id, doc.id)
+      : deleteDocumentByExternalId(sql, source.tenant_id, source.id, doc.externalId);
+  if (source.type !== "answers") return del(deps.sql);
+  return deps.sql.begin(async (tx) => {
+    await lockSourceAnswers(tx, source.id, "shared");
+    return del(tx);
   });
 }
 
@@ -219,33 +259,52 @@ export async function importAnswers(
   actor: string | null,
 ): Promise<{ created: number; updated: number; unchanged: number }> {
   const prepared = await prepareAnswers(deps, source, rows);
-  const done = await deps.sql.begin(async (tx) => {
-    // One import at a time per source, so two never add the same question twice.
-    await tx`SELECT pg_advisory_xact_lock(hashtext(${`answers-import:${source.id}`}))`;
-    const access = await sourceAccess(tx, source);
-    if (!access) throw notFound("source");
-    const known = await tx<AnswerRow[]>`SELECT * FROM verified_answers WHERE tenant_id = ${source.tenant_id} AND source_id = ${source.id}`;
-    const byKey = new Map(known.map((a) => [key(a.question), a.id]));
-    const out = { created: 0, updated: 0, unchanged: 0 };
-    let vectorDim: number | null = null;
-    for (const [i, r] of rows.entries()) {
-      const k = key(r.lines.join("\n"));
-      const id = byKey.get(k);
-      let existing: AnswerRow | undefined;
-      if (id) {
-        // A single save or delete of this answer waits for the import, and the other way round.
-        await lockAnswer(tx, id);
-        [existing] = await tx<AnswerRow[]>`SELECT * FROM verified_answers WHERE tenant_id = ${source.tenant_id} AND source_id = ${source.id} AND id = ${id}`;
-      }
-      const w = await writeAnswer(deps, tx, { ...source, access }, existing?.id ?? newId("ans"), existing, r.lines, r.answer, actor, prepared[i]);
-      vectorDim ??= w.vectorDim;
-      byKey.set(k, w.row.id);
-      if (!existing) out.created++;
-      else if (w.changed) out.updated++;
-      else out.unchanged++;
-    }
-    return { out, vectorDim };
-  });
-  await ensureVectorIndex(deps.sql, done.vectorDim, { log: deps.log }).catch((err) => deps.log.warn({ err }, "creating the vector index failed"));
-  return done.out;
+  const { vectorDim, ...counts } = await deps.sql.begin((tx) => writeAnswers(deps, tx, source, rows, prepared, actor));
+  await ensureVectorIndex(deps.sql, vectorDim, { log: deps.log }).catch((err) => deps.log.warn({ err }, "creating the vector index failed"));
+  return counts;
+}
+
+/**
+ * Add or replace many answers of a source in the caller's transaction (an import): a row whose first
+ * question line matches an existing answer (or an earlier row) replaces it, the others are added.
+ * `prepared` holds their chunks and vectors (prepareAnswers, before the transaction), row by row.
+ * Holds the source's answers lock alone (lockSourceAnswers): one write of many at a time per source,
+ * so two never add the same question twice, and no single save or delete changes an answer between
+ * the read here and the write. A caller that also locks the source's row takes lockSourceAnswers
+ * first. The caller builds the vector index after commit (`vectorDim`, ensureVectorIndex).
+ */
+export async function writeAnswers(
+  deps: IngestDeps,
+  tx: Tx,
+  source: Pick<SourceRow, "id" | "tenant_id" | "access">,
+  rows: { lines: string[]; answer: string }[],
+  prepared: (PreparedDocument | undefined)[],
+  actor: string | null,
+): Promise<{ created: number; updated: number; unchanged: number; vectorDim: number | null }> {
+  await lockSourceAnswers(tx, source.id);
+  const access = await sourceAccess(tx, source);
+  if (!access) throw notFound("source");
+  // Also locked as read, row by row, for writes that do not wait for the lock above: during a rolling
+  // update, an older instance's single saves and deletes (they take only their answer's lock) and the
+  // deletes of its documents list (no lock). Such a write that has already written the answer's row is
+  // waited for here. One that comes later waits for this transaction, unless it has already locked the
+  // answer's document, which this one then writes: the two deadlock, Postgres stops one and the other
+  // completes. Either way no answer changes between this read and the write, so none is left apart
+  // from its indexed text. This version's saves and deletes, also from the documents list, wait for
+  // the lock above before they write. Row locks are kept in the rows, not in the lock table.
+  const known = await tx<AnswerRow[]>`
+    SELECT * FROM verified_answers WHERE tenant_id = ${source.tenant_id} AND source_id = ${source.id} FOR NO KEY UPDATE`;
+  const byKey = new Map(known.map((a) => [key(a.question), a]));
+  const out = { created: 0, updated: 0, unchanged: 0, vectorDim: null as number | null };
+  for (const [i, r] of rows.entries()) {
+    const k = key(r.lines.join("\n"));
+    const existing = byKey.get(k);
+    const w = await writeAnswer(deps, tx, { ...source, access }, existing?.id ?? newId("ans"), existing, r.lines, r.answer, actor, prepared[i]);
+    out.vectorDim ??= w.vectorDim;
+    byKey.set(k, w.row);
+    if (!existing) out.created++;
+    else if (w.changed) out.updated++;
+    else out.unchanged++;
+  }
+  return out;
 }
