@@ -15,6 +15,7 @@ export default {
       internal_error: "Une erreur s'est produite pendant la réponse. Veuillez réessayer.",
       executor_lost: "La réponse a été interrompue. Veuillez réessayer.",
     },
+    paused: "L'assistant est en pause pour le moment. Veuillez réessayer plus tard.",
     handoff: "J'ai transmis votre demande à un conseiller. Nous vous répondrons dès que possible.",
     guardrailRefusal: "Désolé, je ne peux pas vous aider sur ce point. Puis-je vous aider autrement ?",
     guardrailSupport:

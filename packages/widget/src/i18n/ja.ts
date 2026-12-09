@@ -112,6 +112,7 @@ export default {
   attachLimit: "1 ファイルあたり最大 {size}。",
   signInRequired: "アシスタントを利用するには、サイトにログインしてください。",
   signIn: "ログイン",
+  paused: "アシスタントは現在一時停止中です。後でもう一度お試しください。",
   stillWriting: "回答を作成中です…",
   waitingPrevious: "前の回答が終わるのを待っています…",
   fileUnavailable: "現在このファイルをダウンロードできません。しばらくしてからもう一度お試しください。",

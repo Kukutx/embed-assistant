@@ -9,6 +9,7 @@
  *   composer.ts                         input, attachments, dictation, footer notice
  *   views/home.ts, help.ts, history.ts  start screen, help center, conversation list
  *   views/signin.ts                     sign-in screen (widgets for signed-in users only)
+ *   views/paused.ts                     paused screen (the widget is paused)
  */
 import type { PublicWidgetConfig } from "@m-ai-a/protocol";
 import { ApiError, Client, notTheirs } from "./client.js";
@@ -45,6 +46,7 @@ import { applyTheme, resolveTheme, setStyle } from "./theme.js";
 import { HelpView } from "./views/help.js";
 import { showHistory } from "./views/history.js";
 import { linkList, welcome, type HomeDeps } from "./views/home.js";
+import { pausedScreen } from "./views/paused.js";
 import { signInScreen, signInText } from "./views/signin.js";
 
 /** Languages written right to left: the panel mirrors for them. */
@@ -100,6 +102,12 @@ class App {
   private accessSeq = 0;
   /** The settings as the server sent them; env.cfg holds them in the language in use (i18n/versions.ts). */
   private raw: PublicWidgetConfig | null = null;
+  /** The element in the panel that had the focus last, while the visitor did not move it out of the panel. */
+  private lastFocus: HTMLElement | null = null;
+  /** The pause this widget assumed when the server refused something (its cached settings did not say so yet). */
+  private assumedPause: PublicWidgetConfig["paused"] = null;
+  /** When the settings were read, or a question refused because the widget is paused (ms). */
+  private settingsAt = 0;
   /** Interface texts by language (English here, the others fetched when first used). */
   private readonly langs: StringsStore;
   /** The language in use (shared.ts chooseLanguage), a code the widget ships. */
@@ -215,6 +223,7 @@ class App {
     else if (v === "chat") {
       if (!this.chat.messages.length && !this.chat.running) this.renderChat();
     } else if (v === "signin") this.showSignIn(true);
+    else if (v === "paused") this.showPaused(true);
     else if (v === "history") void showHistory(this.screen, this.chat, false);
     else if (v === "help") void this.help.show();
     else if (v === "article") void this.help.article(this.help.shown, this.help.from, false);
@@ -236,6 +245,8 @@ class App {
     ask: (q) => {
       this.open();
       void this.ready().then(async () => {
+        // Paused: the paused screen (open) says so; nothing is asked.
+        if (this.pausedNow()) return;
         if (!this.client.signInOnly || (await this.allowed())) await this.chat.send(q);
       });
     },
@@ -252,7 +263,7 @@ class App {
       this.open();
       void this.ready().then(async () => {
         // Without the help center there is nothing to show beyond the chat itself.
-        if (!tabsOn(this.env) || (this.client.signInOnly && !(await this.allowed()))) return;
+        if (!tabsOn(this.env) || this.pausedNow() || (this.client.signInOnly && !(await this.allowed()))) return;
         if (o?.articleId) return void this.help.article(o.articleId, "help");
         this.help.open((o?.query ?? "").trim().slice(0, 500));
       });
@@ -294,8 +305,14 @@ class App {
         this.composer.syncPlaceholder();
         this.syncHandoff();
         this.composer.syncAttach();
+        // A person joined while the paused screen was shown: their conversation goes on.
+        if (this.nav.view === "paused" && !this.pausedNow()) this.renderChat();
       },
       signIn: () => this.showSignIn(),
+      paused: (keep) => this.pausedByServer(keep),
+      taken: () => {
+        if (this.raw?.paused && this.raw.paused === this.assumedPause) this.raw = { ...this.raw, paused: null };
+      },
       ackNeeded: () => this.built && this.ack.needed(),
       ackGiven: (version, days) => this.built && this.ack.given(version, days),
       ackVersion: () => (this.built ? this.ack.acknowledged() : null),
@@ -380,6 +397,7 @@ class App {
       .config()
       .then(async (cfg) => {
         this.raw = cfg;
+        this.settingsAt = Date.now();
         this.env.cfg = localized(cfg, this.lang);
         // The config says how answers are written now, until the next answer says otherwise.
         delete this.env.answers;
@@ -417,8 +435,23 @@ class App {
     this.syncLauncher();
     this.pushHistory();
     this.ctx.emit("open");
+    // Paused: the settings are read again at an open a minute later (they are cached for a minute), so a resume shows the chat.
+    if (this.raw?.paused && Date.now() - this.settingsAt > 60e3) this.configPromise = null;
     this.ready()
       .then(async () => {
+        // Paused: the stored conversation is read first. A person may handle it (it goes on, shown now), and it is
+        // followed meanwhile, so a person taking it over replaces the paused screen with it.
+        if (this.pausedNow() && chat.conversationId && !chat.messages.length) await chat.load(chat.conversationId, () => !this.pausedNow() && nav.view === "chat");
+        // Paused: nothing can be asked (the screen says so and links where to get help); focus moves on.
+        if (this.pausedNow()) {
+          this.showPaused(true);
+          return this.focusIfIdle(desktop);
+        }
+        // Resumed since: back to the chat, the focus in it (the paused text it had is gone).
+        if (nav.view === "paused") {
+          this.renderChat();
+          this.focusIfIdle(desktop);
+        }
         // Signed-in users only: the sign-in screen hides the input, so focus moves on.
         if (this.client.signInOnly && !(await this.checkAccess(true))) return this.focusIfIdle(desktop);
         if (tabsOn(this.env) && nav.view === "chat" && !chat.messages.length && !chat.running) {
@@ -455,10 +488,16 @@ class App {
     if (desktop && this.opened && (!active || active === this.composer.input || active === this.ctx.launcher)) this.focusView();
   }
 
-  /** Focus on a desktop open: the input if shown, else the view's search box or first control, else the close button. */
+  /**
+   * Focus on a desktop open: the input if shown, else the paused screen's text (read first, before its links), the view's
+   * search box or first control, else the close button.
+   */
   private focusView() {
     const el = this.composer.footer.hidden
-      ? (this.body.querySelector<HTMLElement>(".ga-search-input") ?? this.body.querySelector<HTMLElement>("button:not([hidden]),a[href],input,textarea") ?? this.closeBtn)
+      ? (this.body.querySelector<HTMLElement>("#ga-paused-text") ??
+        this.body.querySelector<HTMLElement>(".ga-search-input") ??
+        this.body.querySelector<HTMLElement>("button:not([hidden]),a[href],input,textarea") ??
+        this.closeBtn)
       : this.composer.input;
     el.focus({ preventScroll: true });
   }
@@ -573,6 +612,8 @@ class App {
     let shown = false;
     void this.ready()
       .then(() => {
+        // Paused with the chat hidden (loader.ts): the button stays for the visitor's request, so the replies can be read.
+        if (this.ctx.launcher) this.ctx.launcher.hidden = false;
         // Not before the page says who the visitor is, where the request needs it (identify() may come later).
         if (this.client.awaitsIdentity) return void (this.watching === abort && (this.watching = null));
         return this.client.followConversation(
@@ -682,6 +723,13 @@ class App {
     this.panel.addEventListener("pointerover", (ev) => {
       const e = ev.target as HTMLElement;
       if (e.matches("h2,.ga-subtitle,.ga-meta b")) e.title = e.scrollWidth > e.clientWidth || e.scrollHeight > e.clientHeight ? e.textContent! : "";
+    });
+    // What has the focus in the panel; none once the visitor moves it out (what had it is still there, see showPaused).
+    // Checked once the change is over: Chromium tells the removal of what had it as a focusout too.
+    this.panel.addEventListener("focusin", (e) => (this.lastFocus = e.target as HTMLElement));
+    this.panel.addEventListener("focusout", (e) => {
+      const t = e.target as HTMLElement;
+      if (!this.panel.contains(e.relatedTarget as Node | null)) queueMicrotask(() => t.isConnected && this.lastFocus === t && (this.lastFocus = null));
     });
     ctx.root.appendChild(this.panel);
     if (ctx.options.inline) {
@@ -935,7 +983,7 @@ class App {
     const { human } = this.chat;
     const t = env.t;
     const v = this.nav.view;
-    const main = v === "chat" || v === "home" || v === "signin";
+    const main = v === "chat" || v === "home" || v === "signin" || v === "paused";
     const status = human.mode === "human" && human.agentName ? t.handoffWith.replace("{name}", human.agentName) : human.pending || human.mode === "human" ? t.handoffWaiting : null;
     const text = main ? (status ?? env.cfg?.theme?.subtitle?.trim() ?? "") : "";
     this.subtitle.textContent = text;
@@ -952,8 +1000,8 @@ class App {
     const v = nav.view;
     const st = help.st;
     const inCollection = help.inCollection();
-    // The sign-in screen offers nothing but signing in.
-    const gate = v === "signin";
+    // The sign-in screen offers nothing but signing in; the paused screen, nothing to ask.
+    const gate = v === "signin" || v === "paused";
     this.composer.footer.hidden = v !== "chat";
     this.tabBar.hidden = !tabs || gate || v === "chat" || v === "article";
     this.tabBtns.messages.hidden = !env.cfg?.features.history;
@@ -1022,6 +1070,53 @@ class App {
     if (!atOpen && was !== "signin" && this.opened) this.announce(signInText(this.env));
   }
 
+  /**
+   * Paused for this visitor: the settings say so (or the server refused a question), unless the conversation is one
+   * a person handles or was asked for (that goes on).
+   */
+  private pausedNow(): boolean {
+    const { chat } = this;
+    if (!this.raw?.paused || chat.human.mode === "human") return false;
+    return !chat.conversationId || chat.human.note()?.c !== chat.conversationId;
+  }
+
+  /**
+   * The server refused something because the widget is paused: the paused screen, or a banner beside a request for a
+   * person; `keep`: an answer the pause stopped stays, with the pause's notice under it (the message view draws it).
+   */
+  private pausedByServer(keep?: boolean) {
+    // The server says so before the settings do (they are cached for a minute): kept until they are read again, or
+    // until the server takes a question again.
+    if (this.raw && !this.raw.paused) this.raw = { ...this.raw, paused: (this.assumedPause = { mode: "notice" }) };
+    this.settingsAt = Date.now();
+    // Read out as the paused screen is.
+    if (keep) {
+      if (this.opened) this.announce(this.env.t.paused);
+    }
+    // Waiting for a person: the conversation stays, with the reason above the input.
+    else if (this.pausedNow()) this.showPaused();
+    else this.showBanner(this.env.t.paused);
+  }
+
+  /** Instead of the chat while the widget is paused; `atOpen`: the opening of the panel already tells. */
+  private showPaused(atOpen = false) {
+    if (!this.built) return;
+    const was = this.nav.view;
+    const active = this.ctx.root.activeElement;
+    this.nav.view = "paused";
+    // The screen says why: an error banner about it would repeat it.
+    this.clearBanner();
+    this.body.replaceChildren(pausedScreen(this.env));
+    this.body.scrollTop = 0;
+    this.chrome();
+    // Focus on something now hidden or gone (e.g. the input) moves to the screen, not back to the page; so does focus the
+    // page got when what had it in the panel was removed (e.g. the approval card after a decision).
+    const fell = !active && this.lastFocus && !this.lastFocus.isConnected;
+    if (fell || (active && this.panel.contains(active) && (!active.isConnected || active.closest("[hidden]"))))
+      this.body.querySelector<HTMLElement>(".ga-signin-text")?.focus({ preventScroll: true });
+    if (!atOpen && was !== "paused" && this.opened) this.announce(this.env.t.paused);
+  }
+
   private showHome() {
     this.nav.view = "home";
     this.nav.tab = "home";
@@ -1055,7 +1150,9 @@ class App {
     try {
       await this.chat.human.request();
     } catch (err) {
-      if (!this.chat.ackRefused(err)) this.showBanner(err instanceof ApiError && err.code === "rate_limited" ? errorText(this.env.t, err) : this.env.t.handoffFailed);
+      // Paused, and no conversation to ask in yet (the server takes a request in one already started).
+      if (err instanceof ApiError && err.code === "widget_paused") this.pausedByServer();
+      else if (!this.chat.ackRefused(err)) this.showBanner(err instanceof ApiError && err.code === "rate_limited" ? errorText(this.env.t, err) : this.env.t.handoffFailed);
     } finally {
       this.syncHandoff();
     }
