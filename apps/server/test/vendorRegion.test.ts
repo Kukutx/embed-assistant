@@ -10,6 +10,7 @@ import { createTenant, insertAdminKey } from "../src/db/store.js";
 import { createApp } from "../src/http/app.js";
 import type { Services } from "../src/http/env.js";
 import { createLogger } from "../src/lib/log.js";
+import { PLATFORM_OPERATOR, readVendor, writeVendor } from "../src/lib/vendor.js";
 import { defaultModelsFile, ModelRegistry } from "../src/models/registry.js";
 import { OpenAICompatibleChat } from "../src/models/openaiCompatible.js";
 import { ENDPOINT_FAMILIES } from "../src/models/endpointRegions.js";
@@ -56,6 +57,13 @@ describe("default region by address", () => {
     expect(at("https://bedrock-runtime.eu-central-1.amazonaws.com/openai/v1", "openai-compatible", encodeURIComponent(app))).toBe("unknown");
     // From an address outside the EU it stays outside, whatever it wraps.
     expect(at("https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1", "openai-compatible", app.replaceAll("eu-central-1", "us-east-1"))).toBe("non_eu");
+    // A prompt router may route to a cross-Region or global profile: from an EU address not known, from outside the EU outside.
+    for (const router of ["arn:aws:bedrock:eu-central-1:123456789012:prompt-router/abcd1234", "arn:aws:bedrock:eu-central-1:aws:default-prompt-router/anthropic.claude:1"]) {
+      expect(at("https://bedrock-runtime.eu-central-1.amazonaws.com/anthropic", "anthropic", router)).toBe("unknown");
+      expect(at("https://bedrock-runtime.eu-central-1.amazonaws.com/openai/v1", "openai-compatible", encodeURIComponent(router))).toBe("unknown");
+      expect(at("https://bedrock-runtime.eu-central-1.amazonaws.com/openai/v1", "openai-compatible", router.toUpperCase())).toBe("unknown");
+      expect(at("https://bedrock-runtime.us-east-1.amazonaws.com/anthropic", "anthropic", router.replaceAll("eu-central-1", "us-east-1"))).toBe("non_eu");
+    }
     // Bedrock's own endpoints, also through a VPC endpoint and on api.aws.
     expect(at("https://bedrock-mantle.eu-west-1.api.aws/v1")).toBe("eu");
     expect(at("https://bedrock-runtime.eu-north-1.api.aws/openai/v1")).toBe("eu");
@@ -211,6 +219,9 @@ describe.skipIf(!DB)("vendor settings and regions (postgres)", () => {
     expect(empty).toMatchObject({ editable: true, hostingInEu: null, updatedAt: null, updatedBy: null });
     expect(empty.countries).toContainEqual({ code: "IT", eu: true });
     expect(empty.countries).toContainEqual({ code: "CH", eu: false });
+    // Clearing what was never set saves nothing: still no one saved them, and no stored row.
+    expect(await admin("PATCH", "/settings/vendor", { legalName: null, hostingCountry: null })).toMatchObject({ updatedAt: null, updatedBy: null });
+    expect(await sql`SELECT 1 FROM instance_settings WHERE key = 'vendor'`).toHaveLength(0);
 
     const saved = await admin("PATCH", "/settings/vendor", { legalName: "Esempio S.r.l.", address: "Via Roma 1, 00100 Roma", securityContact: "security@example.com", hostingCountry: "it" });
     expect(saved.vendor).toMatchObject({ legalName: "Esempio S.r.l.", address: "Via Roma 1, 00100 Roma", securityContact: "security@example.com", hostingCountry: "IT" });
@@ -347,9 +358,27 @@ describe.skipIf(!DB)("vendor settings and regions (postgres)", () => {
       await call(platformApp, PLATFORM, "PATCH", `/v1/platform/tenants/${other}`, { status: "suspended" });
       expect((await call(platformApp, PLATFORM, "DELETE", `/v1/platform/tenants/${other}`)).status).toBe(204);
       expect((await call(platformApp, PLATFORM, "GET", "/v1/platform/vendor")).body).toMatchObject({ updatedBy: null, vendor: { hostingProvider: "Operator cloud" } });
+      // A person's name left without their organisation is not shown to a tenant; only the operator's is.
+      await sql`UPDATE instance_settings SET updated_by = 'Altro owner', updated_by_tenant = NULL WHERE key = 'vendor'`;
+      expect((await call(app, tokens.owner!, "GET", "/v1/admin/settings/vendor")).body).toMatchObject({ updatedBy: null });
     } finally {
       await sql`DELETE FROM tenants WHERE id = ${other}`;
     }
     expect((await call(app, tokens.owner!, "PATCH", "/v1/admin/settings/vendor", { hostingProvider: null })).status).toBe(200);
+  });
+
+  it("checks for another tenant in the write itself, so a change sent as one is created changes nothing", async () => {
+    const before = await readVendor(sql);
+    const other = await createTenant(sql, "Nuovo Ente");
+    try {
+      // The request passed its checks while this was the only tenant; by the time it writes, it is not.
+      expect(await writeVendor(sql, { hostingCountry: "US" }, { name: "owner user", tenantId })).toBeNull();
+      expect(await readVendor(sql)).toEqual(before);
+      // The operator's change still holds.
+      expect(await writeVendor(sql, { hostingProvider: "Operator cloud" }, { name: PLATFORM_OPERATOR, tenantId: null })).toMatchObject({ changed: true });
+    } finally {
+      await sql`DELETE FROM tenants WHERE id = ${other}`;
+    }
+    expect(await writeVendor(sql, { hostingProvider: null }, { name: "owner user", tenantId })).toMatchObject({ changed: true, vendor: { hostingProvider: null } });
   });
 });

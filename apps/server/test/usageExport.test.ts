@@ -298,6 +298,17 @@ describe.skipIf(!DB)("usage export (postgres)", () => {
     for (let i = 1; i < e.items.length; i++) expect(Date.parse(e.items[i - 1]!.bucketEnd)).toBe(Date.parse(e.items[i]!.bucketStart));
   });
 
+  it("starts a day at its first midnight where clocks go back at midnight (Azores)", async () => {
+    // Atlantic/Azores: at 01:00 UTC on 25 October 2026 clocks go back from 01:00 (UTC+0) to 00:00 (UTC-1), so the 25th
+    // starts at its first 00:00 (+00:00); the conversation at 00:30 UTC is in it, and the 24th ends there.
+    const e = await exp("from=2026-10-24&to=2026-10-26&bucket=day&tz=Atlantic/Azores");
+    expect(e.items.map((r) => [r.bucket, r.bucketStart, r.bucketEnd])).toEqual([
+      ["2026-10-24", "2026-10-24T00:00:00+00:00", "2026-10-25T00:00:00+00:00"],
+      ["2026-10-25", "2026-10-25T00:00:00+00:00", "2026-10-26T00:00:00-01:00"],
+    ]);
+    expect(Date.parse(e.items[1]!.bucketStart)).toBeLessThanOrEqual(Date.parse("2026-10-25T00:30:00Z"));
+  });
+
   it("gives an hour cut by a half-hour clock change only its own part (Lord Howe)", async () => {
     // Australia/Lord_Howe: at 15:00 UTC on 4 April 2026 clocks go back from 02:00 (UTC+11) to 01:30 (UTC+10:30).
     const c = await conversation("a", "A", "WA", "2026-04-04T14:10:00Z");

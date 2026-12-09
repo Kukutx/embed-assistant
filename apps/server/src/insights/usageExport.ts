@@ -235,6 +235,7 @@ export async function usageExport(d: UsageExportDeps, tenantId: string, q: Usage
 
   // Each bucket ends where the next one starts. A day or a month by the rule of its start: one across a clock change
   // has 23 or 25 hours, and where clocks change at midnight (Santiago, Cairo) the next day starts at 01:00 or 00:00.
+  // Where they go back at midnight (Azores, Havana) the first hour of the day happens twice: it starts at the first.
   // An hour is an hour, unless the clock moves by half an hour (Lord Howe): then it starts or ends at the change, the
   // first quarter hour in or out of it (offsets and their changes fall on quarter hours).
   const starts = [...new Set([...rows.values()].map((r) => r.at.toISOString()))];
@@ -249,8 +250,10 @@ export async function usageExport(d: UsageExportDeps, tenantId: string, q: Usage
       FROM (SELECT b, coalesce((SELECT min(q) FROM generate_series(b, b + interval '45 minutes', interval '15 minutes') q WHERE date_trunc('hour', q, ${tz}) = b), b) AS s
         FROM unnest(${starts}::timestamptz[]) AS b) x`
         : await sql<{ b: Date; s: Date; e: Date }[]>`
-      SELECT b, b AS s, date_trunc(${bucket}, (b AT TIME ZONE ${tz}) + ${step}::interval) AT TIME ZONE ${tz} AS e
-      FROM unnest(${starts}::timestamptz[]) AS b`;
+      SELECT b, coalesce((SELECT min(q) FROM generate_series(b - interval '1 hour', b, interval '15 minutes') q WHERE date_trunc(${bucket}, q, ${tz}) = b), b) AS s,
+        coalesce((SELECT min(q) FROM generate_series(n - interval '1 hour', n, interval '15 minutes') q WHERE date_trunc(${bucket}, q, ${tz}) = n), n) AS e
+      FROM (SELECT b, date_trunc(${bucket}, (b AT TIME ZONE ${tz}) + ${step}::interval) AT TIME ZONE ${tz} AS n
+        FROM unnest(${starts}::timestamptz[]) AS b) x`;
     for (const x of list) edges.set(x.b.toISOString(), { s: x.s, e: x.e });
   }
   const out = [...rows.values()].map(({ at, ...r }) => {

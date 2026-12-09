@@ -44,8 +44,8 @@ export const ENDPOINT_FAMILIES: EndpointFamily[] = [
     eu: ["eu-central-1", "eu-west-1", "eu-west-3", "eu-north-1", "eu-south-1", "eu-south-2"],
     nonEu: ["eu-west-2", "eu-central-2"],
     nonEuPattern: "^(?:us|us-gov|ca|sa|mx|ap|me|af|il|cn)-[a-z]+-\\d+$",
-    // An application inference profile (its ARN) may wrap a global or US profile.
-    modelProfile: { pattern: "^([a-z]{2,6}(?:-[a-z]+)?)\\.[a-z0-9-]+\\.", eu: ["eu"], unsaid: "application-inference-profile/" },
+    // An application inference profile or a prompt router (its ARN) may wrap or route to a global or US profile.
+    modelProfile: { pattern: "^([a-z]{2,6}(?:-[a-z]+)?)\\.[a-z0-9-]+\\.", eu: ["eu"], unsaid: "(?:application-inference-profile|prompt-router|default-prompt-router)/" },
   },
   {
     family: "Google Vertex AI",

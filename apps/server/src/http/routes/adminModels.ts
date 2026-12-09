@@ -118,7 +118,7 @@ export function adminModelRoutes(app: Hono<AppEnv>, s: Services): void {
       method: "patch", path: "/v1/admin/model-connections/{id}", tag: A, summary: "Update a connected AI model",
       description:
         "Leave out `apiKey` to keep the stored key; `null` removes it. The same `private_external` rule as on create applies to the result when the change sets `provider`, `baseUrl`, `aliases` or `trustedPrivate`. " +
-        "A `region` set stays when the address changes; `region: null` goes back to the default for the address.",
+        "A `region` set holds for its address and model: a change of `baseUrl` or `model` goes back to the default for the new address, unless it sets another `region` too; `region: null` goes back to the default.",
       auth: "admin", body: ModelConnectionPatch, response: { status: 200, schema: ModelConnection },
     },
     async (c, { body }) => {

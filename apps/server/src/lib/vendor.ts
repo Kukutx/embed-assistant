@@ -71,20 +71,25 @@ export const hostingCountry = async (sql: Tx): Promise<string | null> => (await 
 /**
  * Applies a change in one statement (fields left out stay; null clears one), so two saves of different fields both hold.
  * `by`: who saves (`tenantId` null for the platform operator). A change of nothing keeps who saved them and when
- * (`changed: false`).
+ * (`changed: false`). A tenant's change holds only while it is the installation's only tenant, checked in the same
+ * statement, so one sent as a second tenant is created changes nothing once that tenant exists: null.
  */
-export async function writeVendor(sql: Tx, patch: VendorSettingsPatch, by: { name: string | null; tenantId: string | null }): Promise<StoredVendor & { changed: boolean }> {
+export async function writeVendor(sql: Tx, patch: VendorSettingsPatch, by: { name: string | null; tenantId: string | null }): Promise<(StoredVendor & { changed: boolean }) | null> {
   const change = Object.fromEntries(FIELDS.filter((k) => patch[k] !== undefined).map((k) => [k, patch[k]]));
   const json = sql.json(change as never);
-  const [row] = await sql<Row[]>`
-    INSERT INTO instance_settings (key, value, updated_at, updated_by, updated_by_tenant)
-    SELECT ${KEY}, jsonb_strip_nulls(${json}::jsonb), now(), ${by.name}, ${by.tenantId}
-    WHERE jsonb_strip_nulls(${json}::jsonb) <> '{}'::jsonb OR EXISTS (SELECT 1 FROM instance_settings WHERE key = ${KEY})
-    ON CONFLICT (key) DO UPDATE SET value = jsonb_strip_nulls(instance_settings.value || ${json}::jsonb),
-      updated_at = now(), updated_by = EXCLUDED.updated_by, updated_by_tenant = EXCLUDED.updated_by_tenant
-    WHERE instance_settings.value IS DISTINCT FROM jsonb_strip_nulls(instance_settings.value || ${json}::jsonb)
-    RETURNING value, updated_at, updated_by, updated_by_tenant`;
-  return row ? { ...stored(row), changed: true } : { ...(await readVendor(sql)), changed: false };
+  const [r] = await sql<(Partial<Row> & { allowed: boolean })[]>`
+    WITH allowed AS (SELECT ${by.tenantId}::text IS NULL OR (SELECT count(*) FROM (SELECT 1 FROM tenants LIMIT 2) t) <= 1 AS ok),
+    w AS (
+      INSERT INTO instance_settings (key, value, updated_at, updated_by, updated_by_tenant)
+      SELECT ${KEY}, jsonb_strip_nulls(${json}::jsonb), now(), ${by.name}, ${by.tenantId}
+      WHERE (SELECT ok FROM allowed) AND (jsonb_strip_nulls(${json}::jsonb) <> '{}'::jsonb OR EXISTS (SELECT 1 FROM instance_settings WHERE key = ${KEY}))
+      ON CONFLICT (key) DO UPDATE SET value = jsonb_strip_nulls(instance_settings.value || ${json}::jsonb),
+        updated_at = now(), updated_by = EXCLUDED.updated_by, updated_by_tenant = EXCLUDED.updated_by_tenant
+      WHERE instance_settings.value IS DISTINCT FROM jsonb_strip_nulls(instance_settings.value || ${json}::jsonb)
+      RETURNING value, updated_at, updated_by, updated_by_tenant)
+    SELECT (SELECT ok FROM allowed) AS allowed, w.* FROM (SELECT 1) one LEFT JOIN w ON true`;
+  if (!r!.allowed) return null;
+  return r!.updated_at ? { ...stored(r as Row), changed: true } : { ...(await readVendor(sql)), changed: false };
 }
 
 const COUNTRIES = COUNTRY_CODES.map((code) => ({ code, eu: isEuCountry(code) }));

@@ -394,10 +394,10 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
     },
     async (c, { body }) => {
       if (platformApi) throw forbidden("the platform operator manages the vendor settings of this installation", { reason: "platform_operator" });
-      if (!(await tenantMayChangeVendor(sql, false))) {
-        throw forbidden("the vendor settings are shared by every organisation on this installation: its operator sets them", { reason: "shared_installation" });
-      }
-      return c.json(vendorView(await writeVendor(sql, body, { name: actorName(c), tenantId: tid(c) }), true, tid(c)));
+      // Checked in the write itself: a second organisation created meanwhile leaves the settings unchanged.
+      const saved = await writeVendor(sql, body, { name: actorName(c), tenantId: tid(c) });
+      if (!saved) throw forbidden("the vendor settings are shared by every organisation on this installation: its operator sets them", { reason: "shared_installation" });
+      return c.json(vendorView(saved, true, tid(c)));
     });
 
   // ----------------------------------------------------------------- audit log

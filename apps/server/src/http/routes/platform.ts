@@ -136,7 +136,8 @@ export function platformRoutes(app: Hono<AppEnv>, s: Services): void {
       auth: "platform", body: VendorSettingsPatch, response: { status: 200, schema: VendorSettingsView },
     },
     async (c, { body }) => {
-      const saved = await writeVendor(sql, body, { name: PLATFORM_OPERATOR, tenantId: null });
+      // The operator's change is never refused.
+      const saved = (await writeVendor(sql, body, { name: PLATFORM_OPERATOR, tenantId: null }))!;
       if (saved.changed) {
         s.log.info({ fields: Object.keys(body) }, "platform: vendor settings changed");
         // Every tenant sees them, so every tenant's audit log says who changed them, as for its own change.

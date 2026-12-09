@@ -149,7 +149,7 @@ const REGION = () => ({
 /** Connections whose region set by hand the server set back to automatic in the last save (a new address or model). */
 const regionReset = new Set();
 /** Says so once, next to the region, in the list shown after that save. */
-const regionResetNote = (x) => (regionReset.delete(x.id) ? h("div", { class: "small muted", text: tx("Region back to Automatic: the address or model changed.") }) : null);
+const regionResetNote = (x) => (regionReset.delete(x.id) ? h("div", { class: "small muted cell-note", text: tx("Region back to Automatic: the address or model changed.") }) : null);
 const placeBadge = (d) => {
   const at = LOCATION()[d.trustedPrivate && d.location === "external" ? "trusted" : d.location];
   const region = REGION()[d.region];
