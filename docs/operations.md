@@ -379,6 +379,11 @@ createdb m_ai_a
 pg_restore --no-owner --dbname "$DATABASE_URL" ga-2026-11-20.dump
 ```
 
+Stop the server (every instance, separate workers included) while the restore runs, or restore in
+one transaction (add `--single-transaction`): a server that starts meanwhile finds some tables loaded
+and others not yet, and tidies the database as at every start (it removes readiness confirmations of
+widgets that do not exist, unless no widget is loaded yet).
+
 Pending migrations are applied when the server starts. Practise a restore
 regularly; a backup you have never restored is a hope, not a backup.
 
@@ -692,6 +697,7 @@ services and education).
 | `retention` | blocking | conversations are kept forever (`forever`) | Settings (owners) or `DEFAULT_RETENTION_DAYS` |
 | `safeguards` | blocking, can be confirmed | a safeguard the assistant's template turns on is off (`off`: moderation, prompt-injection checks, masking of personal data); confirm a deliberate difference, with a note on why | Assistants |
 | `handoff` | blocking | handoff is on and nobody receives the requests: no contact page, nobody who answers in the Inbox, no webhook for `handoff.requested` (`nobody`) | Assistants → Human handoff, Team, Webhooks |
+| `paused` | advice, not confirmable | the widget is paused (`paused`; `params`: `since`, `by`, `mode`): it answers nobody until it is resumed ([pausing a widget](api.md#pausing-a-widget)); only while it lasts | Widgets → Resume |
 | `model_expiry` | advice; blocking once a date has passed | a model connection that may answer the assistant is near its *Available until* date (`expiring`) or past it (`expired`) | AI models |
 | `output_marking` | advice | a model that may write the assistant's answers (failovers included) marks nothing (`none`), or nobody stated how (`not_stated`); `params.models` lists them, `connected: false` for the server's own. Only while a language model answers and answers may be longer than 200 tokens (the threshold of the AI Act's Code of Practice; they may be up to 4096) | AI models → How answers are marked; the server's own: `outputMarking` in `models.json` or `*_OUTPUT_MARKING` |
 | `quality_tests` | advice | no quality test with questions (`no_suite`), never run (`never_run`), running (`running`), last run not finished (`run_failed`), fewer than `READINESS_EVAL_PASS_PERCENT` of the questions passed (`below`), the assistant had another model alias at the last run (`alias_changed`), the last run did not record which model answered (`model_not_recorded`: runs before 1.0.43), or the model that answers first now is not the one that answered most questions of the last run (`model_changed`: another connection or order, the first one turned off or removed, or calling another provider, address or model; failovers after it do not count) | Quality tests |
@@ -738,8 +744,9 @@ data is processed (`PRIVACY_REVIEW_COVERS` in `checks.ts`). A change to any of t
   of their runs in the last 90 days that may see questions those two may not, within the assistant's data
   limit); the embeddings and reranking models. As configured: a model paused after failures or refused by the
   address guard for now still counts, and for `private` the models a pause may let in (a trusted failover
-  answering first, the search models it allows). A new API key does not count; another connection, order,
-  address or model does. Fewer of them does not: the review holds while each model is one it covered (a model
+  answering first, the search models it allows). A new API key does not count, nor does another order of the
+  same models (the review covers which models may receive the text, not which one answers first); another
+  connection, address or model does. Fewer of them does not: the review holds while each model is one it covered (a model
   disconnected, an alias whose last run left the 90 days), and opens again once one is new;
 - masking of personal data;
 - how long conversations are kept;
@@ -816,7 +823,8 @@ responses and in the widget's `error` event.
 **One line per answer.** When an answer ends the server logs `run ended`
 (`info`, or `warn` when it failed) with `requestId` (of the question's
 request), `tenantId`, `runId`, `status`, the failure `code` (`model_error`,
-`timeout`, `internal_error`, `executor_lost`, `cancelled`, or `taken_over`
+`timeout`, `internal_error`, `executor_lost`, `cancelled`, `widget_paused`
+(status `cancelled`: cut off by a pause of the widget), or `taken_over`
 when another instance had already ended it), `modelAlias`, `model` (the
 deployment that answered) and `timings`:
 

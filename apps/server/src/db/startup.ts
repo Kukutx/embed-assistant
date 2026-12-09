@@ -1,12 +1,14 @@
 /**
- * The database at start-up: check the PostgreSQL version, then apply migrations. A failure people
- * often meet when installing (no connection, a wrong password, no pgvector...) becomes one line
- * for whoever runs the server, saying what to do; the driver's message follows as the detail.
+ * The database at start-up: check the PostgreSQL version, apply migrations, then remove what an older
+ * version left. A failure people often meet when installing (no connection, a wrong password, no
+ * pgvector...) becomes one line for whoever runs the server, saying what to do; the driver's message
+ * follows as the detail.
  */
 import { isIP } from "node:net";
 import postgres from "postgres";
 import { migrate } from "./migrate.js";
 import type { Sql } from "./pool.js";
+import { dropOrphanConfirmations } from "./store.js";
 
 /** The oldest PostgreSQL supported. Older ones may still work, with a warning (they are past their end of life). */
 export const MIN_POSTGRES = 15;
@@ -213,9 +215,10 @@ export function postgresVersionWarning(major: number): string | null {
 }
 
 /**
- * Checks the server's version and applies migrations; a failure throws DatabaseStartupError (see
- * startupProblem). `warn` gets the warning for an old server after the migrations, or before an
- * unknown error (a known one says what to do, the version included where it matters).
+ * Checks the server's version, applies migrations and removes what an older version left; a failure
+ * throws DatabaseStartupError (see startupProblem). `warn` gets what that removed, if anything, and
+ * the warning for an old server after the migrations, or before an unknown error (a known one says
+ * what to do, the version included where it matters).
  */
 export async function prepareDatabase(sql: Sql, url: string, warn: (message: string) => void): Promise<string[]> {
   let major: number | null = null;
@@ -224,6 +227,10 @@ export async function prepareDatabase(sql: Sql, url: string, warn: (message: str
     const [row] = await sql<{ version: string }[]>`SELECT current_setting('server_version_num') AS version`;
     major = Math.floor(Number(row?.version) / 10_000) || null;
     applied = await migrate(sql);
+    // A version before 1.0.43, run again after a rollback, deletes widgets and assistants without their readiness
+    // confirmations (the reviewer's name and note).
+    const removed = await dropOrphanConfirmations(sql, null);
+    if (removed) warn(`Removed ${removed} readiness confirmation${removed === 1 ? "" : "s"} of widgets that no longer exist (deleted by a version before 1.0.43, after a rollback).`);
   } catch (err) {
     const existing = (err as { code?: unknown })?.code === "3D000" ? await defaultDatabases(sql) : [];
     const problem = databaseProblem(err, targetOf(sql, url), major, existing);

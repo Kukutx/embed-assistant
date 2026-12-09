@@ -3,7 +3,7 @@
  * The full theme (all preset tokens, readable link colours, variants) is applied by the app: see theme.ts.
  */
 import { accessibleAccent, contrastText, luminance, toHex } from "./color.js";
-import { DEFAULT_Z_INDEX, DEFAULT_Z_INDEX_OPEN, PRESET_BASE, presetName, type PresetName } from "./presets.js";
+import { DEFAULT_Z_INDEX, PRESET_BASE, presetName, type PresetName } from "./presets.js";
 
 export interface ThemeState {
   preset: PresetName;
@@ -14,8 +14,11 @@ export interface ThemeState {
   radius?: number | undefined;
   /** Stacking of the button: embed option > saved theme > preset > DEFAULT_Z_INDEX. */
   zIndex: number;
-  /** Stacking of the open panel: embed option > saved theme > preset > DEFAULT_Z_INDEX_OPEN. */
-  zIndexOpen: number;
+  /**
+   * Stacking of the open panel: embed option > saved theme > preset > DEFAULT_Z_INDEX_OPEN. Resolved by the chat UI only
+   * (theme.ts resolveTheme): the loader never shows the panel.
+   */
+  zIndexOpen?: number | undefined;
   /** Distance (px) from the side and the bottom of the window: embed option > saved theme; absent = token default. */
   offsetX?: number | undefined;
   offsetY?: number | undefined;
@@ -62,7 +65,7 @@ export interface ThemeOptions {
 export const intIn = (v: unknown, max: number): number | undefined =>
   typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= max ? v : undefined;
 
-const MAX_Z = 2147483647;
+export const MAX_Z = 2147483647;
 
 /**
  * Accent precedence: explicit embed colour > host page brand colour ("auto", or a preset that asks for it)
@@ -81,7 +84,6 @@ export function resolveTheme(options: ThemeOptions, saved: SavedTheme | undefine
     dark: mode === "dark" || (mode === "auto" && prefersDark),
     radius: saved?.radius,
     zIndex: intIn(options.zIndex, MAX_Z) ?? intIn(saved?.zIndex, MAX_Z) ?? base.zIndex ?? DEFAULT_Z_INDEX,
-    zIndexOpen: intIn(options.zIndexOpen, MAX_Z) ?? intIn(saved?.zIndexOpen, MAX_Z) ?? base.zIndexOpen ?? DEFAULT_Z_INDEX_OPEN,
     offsetX: intIn(options.offsetX, 400) ?? intIn(saved?.offsetX, 400),
     offsetY: intIn(options.offsetY, 400) ?? intIn(saved?.offsetY, 400),
     launcherShape: launcherShape(options.launcherShape) ?? launcherShape(saved?.launcherShape),
@@ -209,13 +211,15 @@ export function focusHalo(state: ThemeState, dark: boolean): string {
   return contrastText(toHex((dark && base.dark?.["--ga-focus"]) || base.tokens?.["--ga-focus"]) ?? state.accent);
 }
 
-/** Tokens that come from the state rather than the preset: accent, stacking, offsets, saved radius, launcher shape, focus halo. */
+/**
+ * Tokens that come from the state rather than the preset: accent, the button's stacking, offsets, saved radius, launcher
+ * shape, focus halo. The open panel's stacking (--ga-z-index-open) is the chat UI's: theme.ts themeCss.
+ */
 export function stateTokens(state: ThemeState): Record<string, string> {
   const t: Record<string, string> = {
     "--ga-accent": state.accent,
     "--ga-accent-text": contrastText(state.accent),
     "--ga-z-index": String(state.zIndex),
-    "--ga-z-index-open": String(state.zIndexOpen),
     "--ga-focus-halo": focusHalo(state, false),
   };
   if (state.preset === "default" && Number.isFinite(state.radius)) t["--ga-radius"] = `${state.radius}px`;

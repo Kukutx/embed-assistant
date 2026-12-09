@@ -12,6 +12,7 @@ import { webUrl } from "../links.js";
 import { citationNumbers, plainText, renderMarkdown, safeUrl } from "../markdown.js";
 import type { MountContext } from "../shared.js";
 import { tabsOn, type Env, type Nav } from "../state.js";
+import { pausedScreen } from "../views/paused.js";
 import type { ChatController } from "./controller.js";
 import type { ViewMessage } from "./model.js";
 
@@ -30,6 +31,8 @@ export interface MessageDeps {
   start(): HTMLElement;
   /** The start-screen links, offered when an answer fails (null: none). */
   links(): HTMLElement | null;
+  /** The focus to the input box, without scrolling the page. */
+  focusInput(): void;
 }
 
 export class MessageView {
@@ -195,7 +198,7 @@ function fillMessage(d: MessageDeps, wrap: HTMLElement, vm: ViewMessage) {
   if (vm.tools.length) {
     const list = h("div", { class: "ga-tools" });
     for (const { state, title } of vm.tools) {
-      const icon = state === "running" ? h("span", { class: "ga-spin" }) : h("span", { html: state === "error" || state === "declined" ? I.x : state === "waiting" ? I.tool : I.ok });
+      const icon = state === "running" ? h("span", { class: "ga-spin" }) : h("span", { html: state === "error" || state === "declined" || state === "stopped" ? I.x : state === "waiting" ? I.tool : I.ok });
       const label = state === "declined" ? `${title} · ${t.declined}` : title;
       list.appendChild(h("span", { class: `ga-tool${state === "error" ? " ga-tool-error" : ""}` }, icon, h("span", { text: label })));
     }
@@ -224,6 +227,8 @@ function fillMessage(d: MessageDeps, wrap: HTMLElement, vm: ViewMessage) {
   // Only under passages: the "nothing found" answer of the same mode quotes none.
   if (done && vm.quotes && vm.citations.length) note(t.quotesOnly);
   if (stopped) note(t.stopped);
+  // Stopped by a pause: what the paused screen says, and where to get help meanwhile.
+  if (stopped && vm.paused) wrap.appendChild(pausedScreen(env, true));
   if (vm.error) {
     const err = h("div", { class: "ga-error", role: "alert" }, h("span", { text: vm.error }));
     if (vm.retryText) {
@@ -307,8 +312,24 @@ function confirmCard(d: MessageDeps, vm: ViewMessage): HTMLElement {
   }
   const allow = h("button", { class: "ga-btn ga-btn-primary", type: "button", text: t.allow, disabled: c.busy });
   const deny = h("button", { class: "ga-btn", type: "button", text: t.deny, disabled: c.busy });
-  allow.addEventListener("click", () => void d.chat.decide(vm, true));
-  deny.addEventListener("click", () => void d.chat.decide(vm, false));
+  // The card goes away (drawn first with both buttons off), which would drop the focus to the page. It moves on without
+  // scrolling the page: to the input box, or after a tap to the answer itself, so a phone opens no keyboard over it and
+  // a screen reader keeps its place.
+  let touch = false;
+  for (const [b, approved] of [[allow, true], [deny, false]] as const) {
+    b.addEventListener("pointerdown", (e) => (touch = e.pointerType === "touch" || e.pointerType === "pen"));
+    b.addEventListener("keydown", () => (touch = false));
+    b.addEventListener("click", () => {
+      const answer = b.closest<HTMLElement>(".ga-msg");
+      if (!touch) d.focusInput();
+      else if (answer) {
+        answer.tabIndex = -1;
+        answer.addEventListener("blur", () => answer.removeAttribute("tabindex"), { once: true });
+        answer.focus({ preventScroll: true });
+      }
+      void d.chat.decide(vm, approved);
+    });
+  }
   return h(
     "div",
     { class: "ga-confirm", role: "group", "aria-label": t.approvalNeeded },

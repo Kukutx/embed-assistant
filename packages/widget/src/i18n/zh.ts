@@ -112,6 +112,7 @@ export default {
   attachLimit: "单个文件最大 {size}。",
   signInRequired: "使用助手前，请先登录网站。",
   signIn: "登录",
+  paused: "助手暂时停用，请稍后再试。",
   stillWriting: "回答仍在生成中…",
   waitingPrevious: "正在等待上一个回答完成…",
   fileUnavailable: "暂时无法下载此文件，请稍后再试。",
