@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { exportJWK, generateKeyPair, SignJWT } from "jose";
+import { decodeJwt, exportJWK, generateKeyPair, SignJWT } from "jose";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { generateAdminKey } from "../src/auth/adminKey.js";
 import { createLoginCode, createUser, redeemLoginCode } from "../src/auth/console.js";
@@ -14,7 +14,7 @@ import { migrate } from "../src/db/migrate.js";
 import { createTenant, insertAdminKey } from "../src/db/store.js";
 import { createApp } from "../src/http/app.js";
 import type { Services } from "../src/http/env.js";
-import { sha256 } from "../src/lib/crypto.js";
+import { deriveKey, oldSaltKey, sha256 } from "../src/lib/crypto.js";
 import { createLogger } from "../src/lib/log.js";
 import { ModelRegistry } from "../src/models/registry.js";
 import { createServices } from "../src/services.js";
@@ -71,8 +71,8 @@ describe.skipIf(!DB)("console sign-in (postgres)", () => {
     if (!loc.href.startsWith(issuer)) return Object.fromEntries(new URLSearchParams(loc.hash.split("?")[1]));
     const set = start.headers.get("set-cookie")!.split(";")[0]!;
     expect(set).toMatch(/^ga_oidc=/);
-    // A sign-in started before the upgrade carries the cookie under its old name.
-    const cookie = tamper?.oldCookie ? set.replace(/^ga_oidc=/, "ea_oidc=") : set; // alias until 1.0.48
+    // A sign-in started before the upgrade: the cookie under its old name, its state signed with the old HKDF salt.
+    const cookie = tamper?.oldCookie ? `ea_oidc=${await oldSaltState(set.slice("ga_oidc=".length))}` : set; // alias until 1.0.48
     expect(start.headers.get("set-cookie")).toMatch(/HttpOnly/i);
     expect(loc.searchParams.get("code_challenge_method")).toBe("S256");
     expect(loc.searchParams.get("redirect_uri")).toBe("http://localhost:8787/auth/oidc/callback");
@@ -85,6 +85,12 @@ describe.skipIf(!DB)("console sign-in (postgres)", () => {
     const back = new URL(cb.headers.get("location")!);
     expect(back.pathname).toBe("/admin/");
     return Object.fromEntries(new URLSearchParams(back.hash.split("?")[1]));
+  }
+
+  /** The state as a server before 1.0.45 signed it: the same claims, the key of the old HKDF salt (alias until 1.0.48). */
+  async function oldSaltState(jwt: string): Promise<string> {
+    const key = new Uint8Array(oldSaltKey(deriveKey(s.cfg.SECRET_KEY, "oidc-state"))!);
+    return new SignJWT(decodeJwt(jwt)).setProtectedHeader({ alg: "HS256" }).sign(key);
   }
 
   async function session(claims: Record<string, unknown>): Promise<string> {
