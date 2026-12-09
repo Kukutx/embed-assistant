@@ -4,7 +4,7 @@
  * save (queueing the first read, embedding the description, checking suggested questions again) stays with the
  * caller, who does it at the right moment: after commit, or inside its own transaction.
  */
-import { SuggestionFeedConfig, type KnowledgeSourceInput, type KnowledgeSourcePatch, type Role } from "@embed-assistant/protocol";
+import { SuggestionFeedConfig, type KnowledgeSourceInput, type KnowledgeSourcePatch, type Role } from "@m-ai-a/protocol";
 import { can } from "../auth/permissions.js";
 import type { Sql } from "../db/pool.js";
 import { createSource, feedSettingsOf, getSource, readsWithHeaders, updateSource, type SourceRow, type StoredFeedSettings } from "../db/store.js";

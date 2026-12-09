@@ -4,7 +4,7 @@
  * inside it. Needs TEST_DATABASE_URL (the schema is dropped and recreated); skipped otherwise.
  */
 import { randomBytes } from "node:crypto";
-import { ActionInput, ApiSourceConfig, AssistantInput, EvalCaseInput, KnowledgeSourceInput, KnowledgeSourcePatch, McpServerInput, PlaybookInput } from "@embed-assistant/protocol";
+import { ActionInput, ApiSourceConfig, AssistantInput, EvalCaseInput, KnowledgeSourceInput, KnowledgeSourcePatch, McpServerInput, PlaybookInput } from "@m-ai-a/protocol";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createAction, updateAction } from "../src/actions/actions.js";
