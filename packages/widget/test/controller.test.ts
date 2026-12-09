@@ -1389,6 +1389,26 @@ describe("an answer still being written when the conversation loads (e.g. after 
     await vi.waitFor(() => expect(s.chat.running).toBeNull());
   });
 
+  it("stopped by a pause while followed again: it stays, stopped, with the pause's notice", async () => {
+    const s = setup({
+      events: [
+        ev("message.started", { messageId: "msg_a" }),
+        ev("message.delta", { messageId: "msg_a", text: "The off" }),
+        ev("run.cancelled", { reason: "widget_paused", message: "The assistant is paused for now." }),
+      ],
+    });
+    s.client.listMessages.mockResolvedValueOnce({ items: [question, writing({ runId: "run_9" })], nextCursor: null });
+    await s.chat.load("conv_1");
+    await vi.waitFor(() => expect(s.chat.running).toBeNull());
+    expect(s.chat.messages.map((m) => [m.role, m.status, m.content])).toEqual([
+      ["user", "complete", "Q1"],
+      ["assistant", "cancelled", "The off"],
+    ]);
+    expect(s.chat.messages[1]!.paused).toBe(true);
+    expect(s.view.paused).toHaveBeenCalledExactlyOnceWith(true);
+    expect(s.view.restore).not.toHaveBeenCalled();
+  });
+
   it("an answer not started yet (still queued): the conversation's active run is followed from its first event", async () => {
     const s = setup({ hold: true });
     s.client.listMessages.mockResolvedValueOnce({ items: [question], nextCursor: null });

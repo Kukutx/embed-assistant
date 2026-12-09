@@ -740,17 +740,25 @@ export class ChatController {
           // Events this browser already handled only rebuild the answer (no host events or read-outs).
           const seen = this.seen(run.runId);
           let first = true;
+          let paused = false;
           try {
             await client.streamRun(
               run.runId,
               (e) => {
                 if (first) Object.assign(vm, { content: "", tools: [] });
                 first = false;
+                if (e.type === "run.cancelled" && e.data.reason === "widget_paused" && vm.status !== "complete") paused = true;
                 this.onEvent(vm, e, e.seq <= seen, run);
               },
               abort.signal,
               (lost) => this.connection(vm, lost),
             );
+            // Stopped by a pause: the answer stays, stopped, the pause's notice under it (asked before the reload, the
+            // question is not put back in the box).
+            if (paused && !left()) {
+              vm.paused = true;
+              view.paused(true);
+            }
             return;
           } catch (err) {
             // A run this session cannot follow: checked like an answer written elsewhere.
