@@ -67,6 +67,18 @@ const VIEWER_ROUTES = [
   "GET /v1/admin/mcp-servers",
   "GET /v1/admin/mcp-servers/{id}",
   "GET /v1/admin/me",
+  "GET /v1/admin/me/security",
+  // Each person's own sign-in (password, second factor, sessions): every role, viewers included.
+  "PUT /v1/admin/me/password",
+  "POST /v1/admin/me/totp",
+  "POST /v1/admin/me/totp/confirm",
+  "DELETE /v1/admin/me/totp",
+  "POST /v1/admin/me/recovery-codes",
+  "DELETE /v1/admin/me/sessions",
+  "POST /v1/admin/me/passkeys/options",
+  "POST /v1/admin/me/passkeys",
+  "PATCH /v1/admin/me/passkeys/{id}",
+  "DELETE /v1/admin/me/passkeys/{id}",
   "GET /v1/admin/model-connections",
   "GET /v1/admin/model-connections/location",
   "GET /v1/admin/model-connections/output-markings",
@@ -327,7 +339,7 @@ describe.skipIf(!DB)("owner-only actions and the viewer role (postgres)", () => 
 
     it("answers 200 on every route a viewer may read", async () => {
       const reads = adminRoutes().filter((r) => VIEWER_ROUTES.includes(`${r.method} ${r.path}`) && r.method === "GET");
-      expect(reads.length).toBe(VIEWER_ROUTES.length - 1);
+      expect(reads.length).toBe(VIEWER_ROUTES.filter((x) => x.startsWith("GET ")).length);
       const failed: string[] = [];
       for (const r of reads) {
         const res = await viewer("GET", fill(r.path));

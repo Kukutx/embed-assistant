@@ -66,9 +66,11 @@ export const metrics = {
   budgetFallbacks: new Counter("ea_budget_extractive_runs_total", "Runs answered in extractive mode because the daily token budget was used up"),
   rejected: new Counter("ea_rejected_total", "Requests refused by a capacity limit, by reason"),
   privatePeer: new Counter("ea_private_peer_requests_total", "Requests from a private or loopback address while TRUST_PROXY is off (production)"),
+  mailFailed: new Counter("ea_mail_failed_total", "Console e-mails the mail server refused or could not take, by kind"),
+  signIns: new Counter("ea_console_password_sign_ins_total", "Console password sign-in steps by outcome (held: refused without checking, while an address is held off)"),
   render(): string {
     return (
-      [this.runs, this.failovers, this.tokens, this.ttft, this.duration, this.http, this.tools, this.webhooks, this.mcp, this.guardrails, this.evals, this.circuitOpen, this.budgetFallbacks, this.rejected, this.privatePeer]
+      [this.runs, this.failovers, this.tokens, this.ttft, this.duration, this.http, this.tools, this.webhooks, this.mcp, this.guardrails, this.evals, this.circuitOpen, this.budgetFallbacks, this.rejected, this.privatePeer, this.mailFailed, this.signIns]
         .map((m) => m.render())
         .join("\n\n") + "\n"
     );
