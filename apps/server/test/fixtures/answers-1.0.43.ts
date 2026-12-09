@@ -1,14 +1,15 @@
 /**
- * A single save and delete of a verified answer as 1.0.43 wrote them (apps/server/src/knowledge/answers.ts at 1.0.43),
- * for tests of an older instance next to this one during a rolling update. They take only the answer's own lock,
- * not the source's answers lock that this version's single saves and deletes share. Their locks and writes are
+ * A single save, delete and import of verified answers as 1.0.43 wrote them (apps/server/src/knowledge/answers.ts at
+ * 1.0.43), for tests of an older instance next to this one during a rolling update. The save and delete take only the
+ * answer's own lock, not the source's answers lock that this version's single saves and deletes share; the import
+ * holds that lock alone, then the lock of each existing answer it writes. Their locks and writes are
  * kept as they were; only what the tests do not use (the answer returned, the vector index) is left out.
  */
 import { deleteDocument, type SourceRow } from "../../src/db/store.js";
 import { visitorWords, type VisitorMark } from "../../src/knowledge/answers.js";
 import { indexedText, questionLines } from "../../src/knowledge/answerText.js";
 import { currentDocumentHashes, documentHash, prepareDocument, upsertDocument, type IngestDeps, type PreparedDocument } from "../../src/knowledge/ingest.js";
-import { badRequest } from "../../src/lib/errors.js";
+import { badRequest, notFound } from "../../src/lib/errors.js";
 import { newId } from "../../src/lib/ids.js";
 
 type Tx = import("postgres").TransactionSql<{}>;
@@ -106,5 +107,39 @@ export async function deleteAnswer(deps: Pick<IngestDeps, "sql">, tenantId: stri
     if (!row) return false;
     if (row.document_id) await deleteDocument(tx, tenantId, sourceId, row.document_id);
     return true;
+  });
+}
+
+const key = (question: string) => (questionLines(question)[0] ?? "").toLowerCase().replace(/\s+/g, " ");
+
+export async function importAnswers(
+  deps: IngestDeps,
+  source: Pick<SourceRow, "id" | "tenant_id" | "access">,
+  rows: { lines: string[]; answer: string }[],
+  actor: string | null,
+): Promise<{ created: number; updated: number; unchanged: number }> {
+  const prepared = await prepareAnswers(deps, source, rows);
+  return deps.sql.begin(async (tx) => {
+    await tx`SELECT pg_advisory_xact_lock(hashtext(${`answers-import:${source.id}`}))`;
+    const access = await sourceAccess(tx, source);
+    if (!access) throw notFound("source");
+    const known = await tx<AnswerRow[]>`SELECT * FROM verified_answers WHERE tenant_id = ${source.tenant_id} AND source_id = ${source.id}`;
+    const byKey = new Map(known.map((a) => [key(a.question), a.id]));
+    const out = { created: 0, updated: 0, unchanged: 0 };
+    for (const [i, r] of rows.entries()) {
+      const k = key(r.lines.join("\n"));
+      const id = byKey.get(k);
+      let existing: AnswerRow | undefined;
+      if (id) {
+        await lockAnswer(tx, id);
+        [existing] = await tx<AnswerRow[]>`SELECT * FROM verified_answers WHERE tenant_id = ${source.tenant_id} AND source_id = ${source.id} AND id = ${id}`;
+      }
+      const w = await writeAnswer(deps, tx, { ...source, access }, existing?.id ?? newId("ans"), existing, r.lines, r.answer, actor, prepared[i]);
+      byKey.set(k, w.row.id);
+      if (!existing) out.created++;
+      else if (w.changed) out.updated++;
+      else out.unchanged++;
+    }
+    return out;
   });
 }

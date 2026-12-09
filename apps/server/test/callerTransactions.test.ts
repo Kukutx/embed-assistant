@@ -286,7 +286,10 @@ describe.skipIf(!DB)("functions that run in the caller's transaction (postgres)"
     const GATE = 5353;
     /** Writes of an older instance (1.0.43): held after each statement on answers or a deleted document while the gate is shut. */
     let older: Sql;
-    /** An import's connection: held before its first document write (its answers read and locked) while the gate is shut. */
+    /**
+     * A connection held before its first document write while the gate is shut: an import's (its answers read and
+     * locked), or a single save's (its locks taken).
+     */
     let importer: Sql;
     const olderDeps = () => ({ sql: older, log, embeddings: null, allowPrivate: true });
     const answersSource = (name: string) => createSource(sql, tenantId, { name, type: "answers", url: null, access: ["public"], maxPages: 10 });
@@ -475,6 +478,49 @@ describe.skipIf(!DB)("functions that run in the caller's transaction (postgres)"
         await expectAgree(src.id);
       });
     }
+
+    it("this version's save that comes while an older instance's import holds the source waits for it before it takes its answer's lock", async () => {
+      const { src, x } = await seeded("Import precedente");
+      const gate = shutGate();
+      await gate.ready;
+      let imp: Promise<unknown> | undefined;
+      let save: Promise<unknown> | undefined;
+      try {
+        // The older import holds the source's answers lock and waits after adding its first row; it takes the lock of
+        // the existing answer next.
+        imp = olderAnswers.importAnswers(olderDeps(), src, rows([["Tax?", "Pay online."], ["Opening hours?", "From 10 to 11."]]), "older");
+        await atGate();
+        save = saveAnswer(deps(), src, { id: x.id, question: "Opening hours?", answer: "From 8 to 13." }, "staff");
+        expect(await waitsForAnswersLock(save, 2), "the save waits for the older import").toBe(true);
+      } finally {
+        gate.release();
+      }
+      expect(await outcomes([gate.done, imp, save])).toEqual(["ok", "ok", "ok"]);
+      // The save came last.
+      expect(await answersOf(src.id)).toEqual([["Opening hours?", "From 8 to 13."], ["Tax?", "Pay online."]]);
+      await expectAgree(src.id);
+    });
+
+    it("an import that comes while this version's save is under way waits for it before it locks any answer, and both complete", async () => {
+      const { src, x } = await seeded("Salvataggio in corso");
+      const gate = shutGate();
+      await gate.ready;
+      let save: Promise<unknown> | undefined;
+      let imp: Promise<unknown> | undefined;
+      try {
+        // The save holds the source's answers lock shared and its answer's lock, and waits before its document write.
+        save = saveAnswer({ ...deps(), sql: importer }, src, { id: x.id, question: "Opening hours?", answer: "From 8 to 13." }, "staff");
+        await atGate();
+        imp = importAnswers(deps(), src, rows([["Opening hours?", "From 10 to 11."], ["Tax?", "Pay online."]]), "import");
+        expect(await waitsForAnswersLock(imp, 2), "the import waits for the save").toBe(true);
+      } finally {
+        gate.release();
+      }
+      expect(await outcomes([gate.done, save, imp])).toEqual(["ok", "ok", "ok"]);
+      // The import came last.
+      expect(await answersOf(src.id)).toEqual([["Opening hours?", "From 10 to 11."], ["Tax?", "Pay online."]]);
+      await expectAgree(src.id);
+    });
   });
 
   describe("addCases", () => {
