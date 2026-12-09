@@ -105,6 +105,26 @@ data: [DONE]
         return endless(path, rs, { "content-type": "text/event-stream" }, `${START}event: content_block_delta\r\n`, `data: ${"d".repeat(1000)}\r\n`);
       case "/anth-comments/v1/messages": // comment lines, never a blank line
         return endless(path, rs, { "content-type": "text/event-stream" }, START, `: ${"c".repeat(1000)}\n`);
+      // Blocks that end but hand nothing on (no data, no event name): the SDK holds their lines with the next event.
+      case "/anth-comment-blocks/v1/messages":
+        return endless(path, rs, { "content-type": "text/event-stream" }, START, `: ${"c".repeat(1000)}\n\n`);
+      case "/anth-id-blocks/v1/messages":
+        return endless(path, rs, { "content-type": "text/event-stream" }, START, `id: ${"i".repeat(1000)}\n\n`);
+      case "/anth-unnamed-blocks/v1/messages":
+        return endless(path, rs, { "content-type": "text/event-stream" }, START, `: ${"c".repeat(1000)}\nevent: \n\n`);
+      case "/anth-nrn/v1/messages": {
+        // A whole answer whose events end with LF then CRLF (a blank line to the SDK too), after many pings.
+        const events: [string, object][] = [
+          ...Array.from({ length: 2000 }, (): [string, object] => ["ping", { type: "ping" }]),
+          ["content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }],
+          ["content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "OK" } }],
+          ["content_block_stop", { type: "content_block_stop", index: 0 }],
+          ["message_delta", { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 1 } }],
+          ["message_stop", { type: "message_stop" }],
+        ];
+        rs.writeHead(200, { "content-type": "text/event-stream" });
+        return void rs.end(START + events.map(([name, data]) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\r\n`).join(""));
+      }
       case "/anth-err-sse/v1/messages": // an error answer labelled as a stream, in complete events: only the error cut ends it early
         return endless(path, rs, { "content-type": "text/event-stream" }, "", `data: ${"e".repeat(1000)}\n\n`, 500);
       case "/anth-json/v1/messages": // not a stream, and endless
@@ -236,6 +256,19 @@ describe("model server answers within limits", () => {
       expect(await testConnection(target(path, "anthropic"), true), path).toMatchObject({ ok: false, code: "too_large" });
       expect(sent[`${path}/v1/messages`], path).toBeLessThan(MB8);
     }
+  });
+
+  it("counts blocks that hand no event on into the next event, as the Claude client holds them", async () => {
+    setResponseLimits({ lineBytes: 64 * 1024 });
+    for (const path of ["/anth-comment-blocks", "/anth-id-blocks", "/anth-unnamed-blocks"]) {
+      expect(await testConnection(target(path, "anthropic"), true), path).toMatchObject({ ok: false, code: "too_large" });
+      expect(sent[`${path}/v1/messages`], path).toBeLessThan(MB8);
+    }
+  });
+
+  it("ends an event at a blank line after LF where the Claude client does: a long answer in such events is read", async () => {
+    setResponseLimits({ lineBytes: 4 * 1024 });
+    expect(await testConnection(target("/anth-nrn", "anthropic"), true)).toMatchObject({ ok: true });
   });
 
   it("cuts an error answer whatever its type, also one labelled as a stream", async () => {

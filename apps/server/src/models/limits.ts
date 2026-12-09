@@ -106,15 +106,23 @@ const wholeAt = (max: number) => {
   });
 };
 
+/** Whether a line (its first 7 bytes in `head`, `size` in all) makes its block an event a reader hands on. */
+const deliversEvent = (head: string, size: number): boolean =>
+  head.startsWith("data:") || (size === 4 && head === "data") || (head.startsWith("event:") && size > (head[6] === " " ? 7 : 6));
+
 /**
- * Fails a Server-Sent Events body past a line or an event (every line up to a blank one: data lines, comments) longer
- * than `line` bytes, or past `total` bytes in all.
+ * Fails a Server-Sent Events body past a line or an event longer than `line` bytes, or past `total` bytes in all. Lines
+ * end at LF, CR or CRLF and a blank line ends an event, as the readers have them (the Anthropic SDK, readSseData). The
+ * event counts every line since the last blank line that ended a block with a `data` field or a named `event`: a block
+ * of comments or other fields only hands nothing on, so the Anthropic SDK holds its lines with the next one.
  */
 const streamAt = (line: number, total: number) => {
   let inLine = 0;
   let inEvent = 0;
   let seen = 0;
   let afterCr = false;
+  let head = "";
+  let delivers = false;
   return new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, controller) {
       seen += chunk.byteLength;
@@ -126,13 +134,18 @@ const streamAt = (line: number, total: number) => {
           continue;
         }
         if (byte === LF || byte === CR) {
-          // An empty line ends the event.
-          if (inLine === 0) inEvent = 0;
+          if (inLine === 0) {
+            // A blank line: an event with data or a name is handed on, and what was held for it let go.
+            if (delivers) inEvent = 0;
+            delivers = false;
+          } else if (deliversEvent(head, inLine)) delivers = true;
           inLine = 0;
+          head = "";
           afterCr = byte === CR;
           continue;
         }
         afterCr = false;
+        if (inLine < 7) head += String.fromCharCode(byte);
         inLine++;
         inEvent++;
       }
