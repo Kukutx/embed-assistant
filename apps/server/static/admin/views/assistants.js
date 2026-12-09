@@ -23,9 +23,6 @@ import {
 } from "../lib/languages.js";
 import { showsAssistantTexts } from "../lib/versionRules.js";
 
-/** One form at a time on this page, shared by Edit, New and the link that opens an assistant (see opener). */
-const forms = { opening: false };
-
 /**
  * What an assistant's form offers: sources, model aliases, actions, MCP servers and playbooks; and the widgets, whose
  * languages say what to check before saving texts in other languages.
@@ -40,13 +37,14 @@ export async function assistants(main) {
     // The installation's languages, and a new assistant's texts in its language.
     installation(),
   ]);
+  /** One dialog at a time on this page as shown: Edit, New, Quick setup and the link that opens an assistant (see opener). */
+  const forms = { opening: false };
   // The form opens with the assistant, and what it offers, as saved now: another administrator may have saved them
-  // since this page loaded (a source attached since then shows, so a save keeps it). Not when the person has left this
-  // page meanwhile: the form belongs to the page it was asked on.
-  const edit = async (a) => {
-    const page = currentPage();
+  // since this page loaded (a source attached since then shows, so a save keeps it). Not once the opener gave it up
+  // (the person left the page, say): the form belongs to the page it was asked on.
+  const edit = async (a, signal) => {
     const [now, [s, m, acts, mcps, books, widgetList]] = await Promise.all([a && api("GET", `/assistants/${a.id}`), formLists()]);
-    if (currentPage() === page) assistantForm(now, s, m, acts, mcps, () => route(), books, widgetList);
+    if (!signal.aborted) assistantForm(now, s, m, acts, mcps, () => route(), books, widgetList);
   };
   // Read-only roles see the settings but get no buttons that would be refused.
   const canWrite = allowed("config:write");
@@ -57,8 +55,8 @@ export async function assistants(main) {
       ? h(
           "div",
           { class: "row", style: "margin-bottom:12px" },
-          h("button", { class: "btn primary", type: "button", onclick: opener(() => edit(null), forms), text: tx("New assistant") }),
-          h("button", { class: "btn", type: "button", onclick: safely(quickStart), text: tx("Quick setup") }),
+          h("button", { class: "btn primary", type: "button", onclick: opener((e, signal) => edit(null, signal), forms), text: tx("New assistant") }),
+          h("button", { class: "btn", type: "button", onclick: opener((e, signal) => quickStart(signal), forms), text: tx("Quick setup") }),
         )
       : "",
     h(
@@ -84,7 +82,7 @@ export async function assistants(main) {
                   h(
                     "td",
                     { class: "row" },
-                    h("button", { class: "btn", type: "button", onclick: opener(() => edit(a), forms), text: canWrite ? tx("Edit") : tx("View") }),
+                    h("button", { class: "btn", type: "button", onclick: opener((e, signal) => edit(a, signal), forms), text: canWrite ? tx("Edit") : tx("View") }),
                     h("button", { class: "btn", type: "button", onclick: () => versionHistory(a, { sources, actionList, mcpList, playbookList }), text: tx("History") }),
                     canDelete
                       ? h("button", {
@@ -117,7 +115,7 @@ export async function assistants(main) {
   const open = list.find((a) => a.id === hashParam("open"));
   if (open) {
     history.replaceState(null, "", "#/assistants");
-    opener(() => edit(open), forms)();
+    opener((e, signal) => edit(open, signal), forms)();
   }
 }
 

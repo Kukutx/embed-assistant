@@ -611,6 +611,7 @@
 "Skip to main content": "跳到主要内容",
 "Sign-in failed": "登录失败",
 "The server cannot be reached. Check the connection and try again.": "无法连接服务器。请检查网络连接后重试。",
+"The server did not answer in time. Try again.": "服务器没有及时响应。请重试。",
 "The file is empty.": "文件是空的。",
 "The file could not be read: it may be damaged or protected by a password, or have no text in it.": "无法读取文件：文件可能已损坏、有密码保护，或不含文字。",
 "This kind of file is not accepted, or its content does not match its name.": "不接受此类文件，或文件内容与文件名不符。",

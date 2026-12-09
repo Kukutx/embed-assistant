@@ -1,15 +1,12 @@
 import { allowed, isOwner } from "../lib/auth.js";
 import { contrast, currentBrand } from "../lib/brand.js";
 import { LANG, tx } from "../lib/i18n.js";
-import { address, api, busySubmit, confirmAction, copyButton, currentPage, errorNotice, field, guardUnsaved, h, hashParam, headRow, lines, markField, MAX_TOKEN_BUDGET, modal, opener, ownerNote, readOnly, safely, savedMeanwhile, showError, THEMES } from "../lib/ui.js";
+import { address, api, busySubmit, confirmAction, copyButton, errorNotice, field, guardUnsaved, h, hashParam, headRow, lines, markField, MAX_TOKEN_BUDGET, modal, opener, ownerNote, readOnly, safely, savedMeanwhile, showError, THEMES } from "../lib/ui.js";
 import { readinessBox, showReadinessIfOpen } from "../lib/readiness.js";
 import { route } from "../lib/nav.js";
 import { siteOrigin } from "../lib/addresses.js";
 import { installation, installationLanguage, interfaceLanguages, languageBar, languageName, saveNotes, versionField, versionNotes, versionTexts, versionValue } from "../lib/languages.js";
 import { showsAssistantTexts, showsWidgetTexts } from "../lib/versionRules.js";
-
-/** One form at a time on this page, shared by Edit, New and the link that opens a widget (see opener). */
-const forms = { opening: false };
 
 export async function widgets(main) {
   const canWrite = allowed("config:write");
@@ -23,16 +20,17 @@ export async function widgets(main) {
     // The installation's languages, for the widget's language and the texts in other languages.
     installation(),
   ]);
+  /** One dialog at a time on this page as shown: Edit, New, Embed and the link that opens a widget (see opener). */
+  const forms = { opening: false };
   // The form opens with the widget, and the assistants it offers, as saved now: another administrator may have saved
-  // them since this page loaded (an assistant made and chosen since then shows, so a save keeps it). Not when the
-  // person has left this page meanwhile: the form belongs to the page it was asked on.
-  const edit = async (w) => {
-    const page = currentPage();
+  // them since this page loaded (an assistant made and chosen since then shows, so a save keeps it). Not once the
+  // opener gave it up (the person left the page, say): the form belongs to the page it was asked on.
+  const edit = async (w, signal) => {
     const [now, assistantsNow] = await Promise.all([w && api("GET", `/widgets/${w.id}`), api("GET", "/assistants")]);
-    if (currentPage() === page) widgetForm(now, assistantsNow, () => route(), settings);
+    if (!signal.aborted) widgetForm(now, assistantsNow, () => route(), settings);
   };
   main.append(
-    canWrite ? h("div", { class: "row", style: "margin-bottom:12px" }, h("button", { class: "btn primary", disabled: !assistantsList.length, onclick: opener(() => edit(null), forms), text: tx("New widget") })) : "",
+    canWrite ? h("div", { class: "row", style: "margin-bottom:12px" }, h("button", { class: "btn primary", disabled: !assistantsList.length, onclick: opener((e, signal) => edit(null, signal), forms), text: tx("New widget") })) : "",
     h(
       "div",
       { class: "card" },
@@ -60,10 +58,10 @@ export async function widgets(main) {
                   h(
                     "td",
                     { class: "row" },
-                    h("button", { class: "btn", type: "button", onclick: safely(() => showSnippet(w)), text: tx("Embed") }),
+                    h("button", { class: "btn", type: "button", onclick: opener((e, signal) => showSnippet(w, signal), forms), text: tx("Embed") }),
                     // In the widget's language, else the console's: the test page itself is in English.
                     h("a", { class: "btn", href: `/demo?widget=${encodeURIComponent(w.id)}&locale=${encodeURIComponent(w.defaultLocale ?? LANG)}`, target: "_blank", rel: "noopener", text: tx("Try") }),
-                    h("button", { class: "btn", type: "button", onclick: opener(() => edit(w), forms), text: canWrite ? tx("Edit") : tx("View") }),
+                    h("button", { class: "btn", type: "button", onclick: opener((e, signal) => edit(w, signal), forms), text: canWrite ? tx("Edit") : tx("View") }),
                     canWrite
                       ? h("button", {
                           class: "btn danger",
@@ -102,7 +100,7 @@ export async function widgets(main) {
   const open = list.find((w) => w.id === hashParam("open"));
   const check = list.find((w) => w.id === hashParam("readiness"));
   if (open || check) history.replaceState(null, "", "#/widgets");
-  if (open) opener(() => edit(open), forms)();
+  if (open) opener((e, signal) => edit(open, signal), forms)();
   else if (check) modal(tx("Readiness of {0}", check.name), readinessBox(check.id), { wide: true });
 }
 
@@ -114,8 +112,10 @@ export function secretBox(secret, { title = tx("Identity secret (shown once)"), 
   return h("div", { class: "secret" }, h("strong", { text: title }), h("p", { class: "small muted", text }), h("pre", { text: secret }), copyButton(secret));
 }
 
-async function showSnippet(w) {
+/** The widget's code and readiness, once read; not when `signal` (see opener) was aborted meanwhile. */
+async function showSnippet(w, signal) {
   const { html } = await api("GET", `/widgets/${w.id}/snippet`);
+  if (signal?.aborted) return;
   modal(
     tx("Embed {0}", w.name),
     h(

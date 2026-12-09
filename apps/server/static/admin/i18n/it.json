@@ -611,6 +611,7 @@
 "Skip to main content": "Vai al contenuto principale",
 "Sign-in failed": "Accesso non riuscito",
 "The server cannot be reached. Check the connection and try again.": "Il server non è raggiungibile. Controlla la connessione e riprova.",
+"The server did not answer in time. Try again.": "Il server non ha risposto in tempo. Riprova.",
 "The file is empty.": "Il file è vuoto.",
 "The file could not be read: it may be damaged or protected by a password, or have no text in it.": "Non è stato possibile leggere il file: potrebbe essere danneggiato, protetto da password o senza testo.",
 "This kind of file is not accepted, or its content does not match its name.": "Questo tipo di file non è accettato, oppure il contenuto non corrisponde al nome.",

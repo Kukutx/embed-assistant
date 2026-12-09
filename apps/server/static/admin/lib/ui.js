@@ -183,6 +183,7 @@ const ERROR_TEXTS = () => ({
   model_unavailable: tx("No AI model can answer right now. Try again in a moment, or check AI models."),
   internal_error: tx("Something went wrong on the server. Try again; if it keeps happening, tell whoever runs the server."),
   unreachable: tx("The server cannot be reached. Check the connection and try again."),
+  timeout: tx("The server did not answer in time. Try again."),
   file_empty: tx("The file is empty."),
   file_unreadable: tx("The file could not be read: it may be damaged or protected by a password, or have no text in it."),
   file_type: tx("This kind of file is not accepted, or its content does not match its name."),
@@ -531,6 +532,8 @@ export function modal(title, content, { wide = false } = {}) {
   document.body.append(dlg);
   dlg.showModal();
   focusStart(dlg);
+  // A dialog asked meanwhile would open over this one (see opener).
+  for (const attempt of opening) attempt.abort("dialog");
   return dlg;
 }
 
@@ -639,11 +642,20 @@ export const safely = (handler) => async (event) => {
   }
 };
 
+/** How long a button that opens a dialog after a request waits for it (see opener) before it gives up and says so. */
+const OPEN_WAIT_MS = 30_000;
+const LATE = Symbol("late");
+/** Dialogs being opened by openers: one that opens meanwhile gives them up (see modal). */
+const opening = new Set();
+
 /**
  * The same for a button that opens a dialog after a request: one at a time and a failure shown, but the button stays
  * enabled, so it keeps the focus and the dialog gives it back when it closes. Openers given the same `gate` (one per
- * page: Edit and New) open one form at a time: while one is being opened the others do nothing, so quick clicks during
- * a slow read open the form asked first. Once it is open, the modal dialog keeps the page from being clicked.
+ * page shown: Edit, New and the other buttons that read before their dialog) open one dialog at a time: while one is
+ * being opened the others do nothing, so quick clicks during a slow read open the dialog asked first. Once it is open,
+ * the modal dialog keeps the page from being clicked. The handler gets an AbortSignal and opens nothing once it is
+ * aborted: when another dialog opened meanwhile (one that needs no request, such as a confirmation), when the person
+ * left the page, or after OPEN_WAIT_MS, when the person is told and the page's buttons work again.
  */
 export const opener = (handler, gate = { opening: false }) => {
   return async (event) => {
@@ -651,11 +663,24 @@ export const opener = (handler, gate = { opening: false }) => {
     gate.opening = true;
     const button = event?.currentTarget instanceof HTMLButtonElement ? event.currentTarget : null;
     button?.setAttribute("aria-busy", "true");
+    const attempt = new AbortController();
+    const left = () => attempt.abort("left");
+    opening.add(attempt);
+    window.addEventListener("hashchange", left);
+    let timer;
     try {
-      await handler(event);
+      const late = new Promise((resolve) => (timer = setTimeout(resolve, OPEN_WAIT_MS, LATE)));
+      if ((await Promise.race([handler(event, attempt.signal), late])) === LATE && !attempt.signal.aborted) {
+        attempt.abort("late");
+        throw new ApiError(0, { error: { code: "timeout", message: "no answer in time" } });
+      }
     } catch (err) {
-      showError(err);
+      // Not on the page the person went to.
+      if (attempt.signal.reason !== "left") showError(err);
     } finally {
+      clearTimeout(timer);
+      opening.delete(attempt);
+      window.removeEventListener("hashchange", left);
       gate.opening = false;
       button?.removeAttribute("aria-busy");
     }

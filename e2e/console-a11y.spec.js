@@ -117,3 +117,95 @@ test("Edit and New open one form at a time: clicks while a form is being read ar
     await expect(page.getByRole("dialog")).toHaveCount(0);
   }
 });
+
+test("a dialog being read gives way: leaving the page, another dialog, the page's other buttons, no answer in time", async ({ page }) => {
+  // Time runs as usual, and can jump ahead.
+  await page.clock.install();
+  await signIn(page);
+  const headers = { authorization: `Bearer ${seed().adminKey}` };
+  const [assistant] = await (await page.request.get("/v1/admin/assistants", { headers })).json();
+  const [widget] = await (await page.request.get("/v1/admin/widgets", { headers })).json();
+  // Each item's read waits until released, as on a slow network or a server that hangs.
+  const holds = [];
+  const hold = async (items, id) => {
+    let release;
+    const held = new Promise((r) => (release = r));
+    holds.push(release);
+    await page.unroute(`**/v1/admin/${items}/${id}`);
+    await page.route(`**/v1/admin/${items}/${id}`, async (route) => {
+      if (route.request().method() === "GET") await held;
+      return route.fallback();
+    });
+    return release;
+  };
+  const row = (name) => page.getByRole("row").filter({ has: page.getByText(name, { exact: true }) });
+  const dialogs = page.getByRole("dialog");
+  const closeAll = async () => {
+    await page.keyboard.press("Escape");
+    await expect(dialogs).toHaveCount(0);
+  };
+  try {
+    // Leaving the page gives the form up: it does not open when its read ends after the person came back.
+    let release = await hold("assistants", assistant.id);
+    await openPage(page, "assistants");
+    await row(assistant.name).getByRole("button", { name: "Edit" }).click();
+    await openPage(page, "overview");
+    await openPage(page, "assistants");
+    release();
+    await page.waitForTimeout(1000);
+    await expect(dialogs).toHaveCount(0);
+    // Nor does it hold the page shown since: New opens at once.
+    release = await hold("assistants", assistant.id);
+    await row(assistant.name).getByRole("button", { name: "Edit" }).click();
+    await openPage(page, "overview");
+    await openPage(page, "assistants");
+    await page.getByRole("button", { name: "New assistant" }).click();
+    await expect(page.getByRole("dialog", { name: "New assistant" })).toBeVisible();
+    await closeAll();
+    release();
+
+    // A dialog that needs no read (History) opens over nothing: the form being read gives way to it.
+    release = await hold("assistants", assistant.id);
+    await row(assistant.name).getByRole("button", { name: "Edit" }).click();
+    await row(assistant.name).getByRole("button", { name: "History" }).click();
+    await expect(page.getByRole("dialog", { name: `History of ${assistant.name}` })).toBeVisible();
+    release();
+    await page.waitForTimeout(1000);
+    await expect(dialogs).toHaveCount(1);
+    await closeAll();
+
+    // The page's other buttons that read first wait for the form asked first.
+    for (const [view, items, item, other] of [
+      ["assistants", "assistants", assistant, () => page.getByRole("button", { name: "Quick setup" })],
+      ["widgets", "widgets", widget, () => row(widget.name).getByRole("button", { name: "Embed" })],
+    ]) {
+      release = await hold(items, item.id);
+      await openPage(page, view);
+      await row(item.name).getByRole("button", { name: "Edit" }).click();
+      await other().click();
+      await page.waitForTimeout(1000);
+      await expect(dialogs, view).toHaveCount(0);
+      release();
+      await expect(page.getByRole("dialog", { name: `Edit ${item.name}` })).toBeVisible();
+      await page.waitForTimeout(500);
+      await expect(dialogs, view).toHaveCount(1);
+      await closeAll();
+    }
+
+    // A read with no answer: after a while the person is told, and the page's buttons work again.
+    release = await hold("widgets", widget.id);
+    await row(widget.name).getByRole("button", { name: "Edit" }).click();
+    await page.clock.fastForward(31_000);
+    await expect(page.getByRole("dialog", { name: "Something went wrong" })).toContainText("The server did not answer in time. Try again.");
+    await closeAll();
+    await page.getByRole("button", { name: "New widget" }).click();
+    await expect(page.getByRole("dialog", { name: "New widget" })).toBeVisible();
+    await closeAll();
+    // The read given up opens nothing when it ends.
+    release();
+    await page.waitForTimeout(1000);
+    await expect(dialogs).toHaveCount(0);
+  } finally {
+    for (const release of holds) release();
+  }
+});
