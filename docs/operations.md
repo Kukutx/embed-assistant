@@ -320,7 +320,11 @@ pg_restore --no-owner --dbname "$DATABASE_URL" ga-2026-11-20.dump
 ```
 
 Pending migrations are applied when the server starts. Practise a restore
-regularly; a backup you have never restored is a hope, not a backup.
+regularly; a backup you have never restored is a hope, not a backup. Restore
+whole dumps as above. A data-only restore (`--data-only`) into an existing
+schema fires the usage ledger's triggers on `runs`: the restored answers would
+be counted a second time (or the ledger's own rows would clash), so give it
+`--disable-triggers`.
 
 Knowledge from crawled sites can always be rebuilt with a sync, but uploaded
 files and pushed documents exist only in the database.
