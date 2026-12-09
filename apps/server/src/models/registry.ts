@@ -1002,6 +1002,8 @@ export class ModelRegistry {
         maxOutputTokens: p.maxOutputTokens ?? 400,
         signal,
         ...(beforeFailover ? { beforeFailover } : {}),
+        // A helper call that ends early still used tokens (the run's totals and budget count them).
+        onPartialUsage: (u, dep) => this.opts.onHelperUsage?.(dep ?? "unknown", u.inputTokens, u.outputTokens),
       }, { languageOnly: true, helper: true })) {
         if (chunk.type === "text") text += chunk.text;
         else if (chunk.type === "usage") this.opts.onHelperUsage?.(deploymentId, chunk.inputTokens, chunk.outputTokens);
@@ -1118,7 +1120,13 @@ export class ModelRegistry {
       });
       let finish = "stop";
       try {
-        for await (const chunk of d.stream(d.vision ? req : withoutImages(req))) {
+        const call = d.vision ? req : withoutImages(req);
+        // A call that ends early still used tokens: told like a usage chunk, to the listener and the caller.
+        const onPartialUsage = (u: { inputTokens: number; outputTokens: number }) => {
+          this.root.usageListener?.({ deployment: d.id, tenantId: this.tenantId, inputTokens: u.inputTokens, outputTokens: u.outputTokens, helper: opts.helper === true });
+          req.onPartialUsage?.(u, d.id);
+        };
+        for await (const chunk of d.stream({ ...call, onPartialUsage })) {
           if (chunk.type === "text" || chunk.type === "tool_call") {
             emitted = true;
             settle("ok");

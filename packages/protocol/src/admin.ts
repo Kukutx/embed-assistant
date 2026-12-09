@@ -1744,9 +1744,12 @@ export const ReleaseRequest = z.object({
 });
 
 export const UsageSummary = z.object({
+  /** Midnight UTC: the period is whole UTC days, today the last (1.0.45). */
   from: Timestamp,
   to: Timestamp,
+  /** Answers and tokens from the usage ledger: answers whose conversation was deleted since still count. */
   runs: z.number().int(),
+  /** Failures, feedback and first-token times: of the answers still stored. */
   failedRuns: z.number().int(),
   inputTokens: z.number().int(),
   outputTokens: z.number().int(),
@@ -3179,7 +3182,7 @@ export const Tenant = z.object({
   createdAt: Timestamp,
   updatedAt: Timestamp,
   suspendedAt: Timestamp.nullable(),
-  /** Usage over the last 30 days. */
+  /** Usage over the last 30 days: conversations stored; tokens of the last 30 UTC days from the usage ledger, deleted conversations included. */
   usage: z.object({ conversations: z.number().int(), inputTokens: z.number().int(), outputTokens: z.number().int() }),
 });
 export type Tenant = z.infer<typeof Tenant>;

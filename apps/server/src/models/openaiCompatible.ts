@@ -5,6 +5,7 @@ import { readSseData } from "./sse.js";
 import { errorText, ResponseTooLarge, responseLimits } from "./limits.js";
 import { callDeadline, DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_TIMEOUT_MS, streamError, type CallDeadline } from "./deadline.js";
 import { injectTraceHeaders } from "../lib/telemetry.js";
+import { estimateInputTokens, estimateTokens } from "./usageEstimate.js";
 
 export interface OpenAICompatibleOptions {
   id: string;
@@ -112,80 +113,94 @@ export class OpenAICompatibleChat implements ChatModel {
     let emitted = false;
     // A stream that stops without [DONE] or a finish reason was cut off (e.g. the model server crashed).
     let finished = false;
+    /** Characters the model wrote (text, reasoning, tool arguments), to estimate output an early end leaves unreported. */
+    let wrote = 0;
+    let reported = false;
+    let complete = false;
+    // The server took the call: from here its prompt is billed, also when the answer ends early.
     try {
-      for await (const data of readSseData(res.body)) {
-        if (data === "[DONE]") {
-          finished = true;
-          break;
-        }
-        let parsed: {
-          choices?: {
-            delta?: {
-              content?: string | null;
-              reasoning_content?: string | null;
-              reasoning?: string | null;
-              tool_calls?: { index?: number; id?: string; function?: { name?: string; arguments?: string } }[];
-            };
-            finish_reason?: string | null;
-          }[];
-          usage?: { prompt_tokens?: number; completion_tokens?: number } | null;
-          error?: { message?: string } | string;
-        };
-        try {
-          parsed = JSON.parse(data);
-        } catch {
-          continue;
-        }
-        if (parsed.error) {
-          const message = typeof parsed.error === "string" ? parsed.error : parsed.error.message;
-          throw new ModelError("stream error", !emitted, undefined, String(message ?? "unknown").slice(0, 300));
-        }
-        const choice = parsed.choices?.[0];
-        if (choice?.finish_reason) finished = true;
-        const d = choice?.delta;
-        // Reasoning and tool calls count as the model answering, not only text.
-        if (d?.content || d?.reasoning_content || d?.reasoning || d?.tool_calls?.length) deadline.started();
-        const delta = d?.content;
-        if (delta) {
-          emitted = true;
-          yield { type: "text", text: delta };
-        }
-        for (const tc of d?.tool_calls ?? []) {
-          const i = tc.index ?? 0;
-          const cur = calls.get(i) ?? { id: "", name: "", args: "" };
-          if (tc.id) cur.id = tc.id;
-          if (tc.function?.name) cur.name += tc.function.name;
-          if (tc.function?.arguments) cur.args += tc.function.arguments;
-          // Arguments sent in many small pieces: as long as a line at most (MODEL_STREAM_LINE_MAX_BYTES).
-          if (cur.name.length + cur.args.length > responseLimits().lineBytes) throw new ResponseTooLarge("tool", responseLimits().lineBytes);
-          calls.set(i, cur);
-        }
-        if (choice?.finish_reason === "content_filter") yield { type: "refusal" };
-        if (parsed.usage) {
-          yield {
-            type: "usage",
-            inputTokens: parsed.usage.prompt_tokens ?? 0,
-            outputTokens: parsed.usage.completion_tokens ?? 0,
-          };
-        }
-      }
-      if (!finished) throw new ModelError("stream ended before the answer was finished", !emitted);
-      // Read in full: no stall while the caller handles the tool calls below.
-      deadline.done();
-    } catch (err) {
-      if (req.signal.aborted) throw err;
-      throw streamError(err, emitted, deadline);
-    }
-    for (const [i, c] of [...calls.entries()].sort((a, b) => a[0] - b[0])) {
-      if (!c.name) continue;
-      let input: Record<string, unknown> = {};
       try {
-        const v = c.args.trim() ? (JSON.parse(c.args) as unknown) : {};
-        if (v && typeof v === "object" && !Array.isArray(v)) input = v as Record<string, unknown>;
-      } catch {
-        input = { __invalid_json: c.args.slice(0, 2000) };
+        for await (const data of readSseData(res.body)) {
+          if (data === "[DONE]") {
+            finished = true;
+            break;
+          }
+          let parsed: {
+            choices?: {
+              delta?: {
+                content?: string | null;
+                reasoning_content?: string | null;
+                reasoning?: string | null;
+                tool_calls?: { index?: number; id?: string; function?: { name?: string; arguments?: string } }[];
+              };
+              finish_reason?: string | null;
+            }[];
+            usage?: { prompt_tokens?: number; completion_tokens?: number } | null;
+            error?: { message?: string } | string;
+          };
+          try {
+            parsed = JSON.parse(data);
+          } catch {
+            continue;
+          }
+          if (parsed.error) {
+            const message = typeof parsed.error === "string" ? parsed.error : parsed.error.message;
+            throw new ModelError("stream error", !emitted, undefined, String(message ?? "unknown").slice(0, 300));
+          }
+          const choice = parsed.choices?.[0];
+          if (choice?.finish_reason) finished = true;
+          const d = choice?.delta;
+          // Reasoning and tool calls count as the model answering, not only text.
+          if (d?.content || d?.reasoning_content || d?.reasoning || d?.tool_calls?.length) deadline.started();
+          wrote += (d?.content?.length ?? 0) + (d?.reasoning_content?.length ?? 0) + (d?.reasoning?.length ?? 0);
+          for (const tc of d?.tool_calls ?? []) wrote += tc.function?.arguments?.length ?? 0;
+          const delta = d?.content;
+          if (delta) {
+            emitted = true;
+            yield { type: "text", text: delta };
+          }
+          for (const tc of d?.tool_calls ?? []) {
+            const i = tc.index ?? 0;
+            const cur = calls.get(i) ?? { id: "", name: "", args: "" };
+            if (tc.id) cur.id = tc.id;
+            if (tc.function?.name) cur.name += tc.function.name;
+            if (tc.function?.arguments) cur.args += tc.function.arguments;
+            // Arguments sent in many small pieces: as long as a line at most (MODEL_STREAM_LINE_MAX_BYTES).
+            if (cur.name.length + cur.args.length > responseLimits().lineBytes) throw new ResponseTooLarge("tool", responseLimits().lineBytes);
+            calls.set(i, cur);
+          }
+          if (choice?.finish_reason === "content_filter") yield { type: "refusal" };
+          if (parsed.usage) {
+            reported = true;
+            yield {
+              type: "usage",
+              inputTokens: parsed.usage.prompt_tokens ?? 0,
+              outputTokens: parsed.usage.completion_tokens ?? 0,
+            };
+          }
+        }
+        if (!finished) throw new ModelError("stream ended before the answer was finished", !emitted);
+        // Read in full: no stall while the caller handles the tool calls below.
+        deadline.done();
+      } catch (err) {
+        if (req.signal.aborted) throw err;
+        throw streamError(err, emitted, deadline);
       }
-      yield { type: "tool_call", call: { id: c.id || `call_${i}`, name: c.name, input } };
+      for (const [i, c] of [...calls.entries()].sort((a, b) => a[0] - b[0])) {
+        if (!c.name) continue;
+        let input: Record<string, unknown> = {};
+        try {
+          const v = c.args.trim() ? (JSON.parse(c.args) as unknown) : {};
+          if (v && typeof v === "object" && !Array.isArray(v)) input = v as Record<string, unknown>;
+        } catch {
+          input = { __invalid_json: c.args.slice(0, 2000) };
+        }
+        yield { type: "tool_call", call: { id: c.id || `call_${i}`, name: c.name, input } };
+      }
+      complete = true;
+    } finally {
+      // Ended early without the usage chunk (stopped, failed, cut off, or the caller stopped reading): an estimate.
+      if (!reported && !complete) req.onPartialUsage?.({ inputTokens: estimateInputTokens(req), outputTokens: estimateTokens(wrote) });
     }
   }
 }
