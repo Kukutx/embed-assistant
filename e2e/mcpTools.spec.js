@@ -71,7 +71,7 @@ test("a person approves each tool as shown, and a changed tool is off, with both
     const status = dialog.getByRole("listitem").filter({ hasText: "status" });
     await expect(lookup.getByText("Not approved yet: the assistant does not use it.")).toBeVisible();
     // What the AI model reads about each input field is in view, not folded away.
-    await expect(lookup.getByText("Case number", { exact: false })).toBeVisible();
+    await expect(lookup.getByRole("listitem").filter({ hasText: "Case number" })).toBeVisible();
     // The server says "read-only": a person decides, and the box starts ticked.
     await expect(status.getByText("The server says this tool only reads data.", { exact: false })).toBeVisible();
     await expect(status.getByLabel("Ask the visitor before each call")).toBeChecked();
