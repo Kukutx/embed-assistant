@@ -42,16 +42,18 @@ test("read-only roles see no stray \"null\" on any page or in the verified answe
   const source = await made.json();
   try {
     await signInAs(page, "viewer");
-    // A control left out for this role must leave nothing: append() writes null as the text "null".
+    // A control left out for this role must leave nothing: append() writes null as the text "null", on a line of its own
+    // between blocks (getByText cannot see a bare text node next to elements, the rendered text can).
+    const strayNull = /^\s*(null\s*)+$/m;
     for (const view of await menuViews(page)) {
       await openPage(page, view);
-      await expect(page.getByRole("main").getByText("null", { exact: true }), view).toHaveCount(0);
+      await expect(page.getByRole("main"), view).not.toContainText(strayNull, { useInnerText: true });
     }
     await openPage(page, "knowledge");
     await page.getByRole("row").filter({ has: page.getByText("Answers e2e", { exact: true }) }).getByRole("button", { name: "Answers" }).click();
     const dialog = page.getByRole("dialog", { name: "Answers e2e · verified answers" });
     await expect(dialog.getByRole("button", { name: "Export CSV" })).toBeVisible();
-    await expect(dialog.getByText("null", { exact: true })).toHaveCount(0);
+    await expect(dialog).not.toContainText(strayNull, { useInnerText: true });
   } finally {
     await page.request.delete(`/v1/admin/sources/${source.id}`, { headers });
   }
