@@ -26,6 +26,7 @@ import type { Locale } from "./i18n/index.js";
 import type { Strings } from "./i18n/types.js";
 import { localized } from "./i18n/versions.js";
 import {
+  CLOSE_ICON,
   DEFAULT_ACCENT,
   baseLanguage,
   chooseLanguage,
@@ -329,7 +330,7 @@ class App {
         this.composer.clearPending();
         if (this.nav.view === "chat") this.renderChat();
         this.composer.syncSendButton();
-        if (focus && this.nav.view === "chat") this.composer.input.focus();
+        if (focus && this.nav.view === "chat") this.composer.focus();
       },
     };
   }
@@ -563,7 +564,7 @@ class App {
     const l = this.ctx.launcher;
     if (!l) return;
     // Also sets aria-expanded and the button's name (which never changes).
-    renderLauncher(l, resolveLook(this.ctx.options, this.env.cfg?.theme), this.opened);
+    renderLauncher(l, resolveLook(this.ctx.options, this.env.cfg?.theme), this.opened, CLOSE_ICON);
     // Replies from a person not seen yet: a badge on the launcher.
     if (this.unread && !this.opened) l.appendChild(h("span", { class: "ga-badge", "aria-hidden": "true", text: this.unread > 9 ? "9+" : String(this.unread) }));
     if (this.unread && !this.opened) l.setAttribute("aria-describedby", "ga-unread");
@@ -755,6 +756,7 @@ class App {
       openArticle: (id) => void help.article(id, "chat"),
       start: () => welcome(home),
       links: () => linkList(env),
+      focusInput: () => composer.focus(),
     });
 
     // events
@@ -1134,7 +1136,7 @@ class App {
 
   private showChat() {
     this.renderChat();
-    this.composer.input.focus();
+    this.composer.focus();
   }
 
   private newChat() {

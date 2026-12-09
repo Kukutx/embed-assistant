@@ -160,21 +160,15 @@ describe("loader options", () => {
     expect(baseTheme()).toMatch(/--ga-offset-y: ?96px/);
   });
 
-  it("open panel z-index: the tag, then the saved theme, then the default above the button's", async () => {
-    const open = () => /--ga-z-index-open: ?(\d+)/.exec(baseTheme())?.[1];
-    config = { ...config, theme: { ...(config.theme as object), preset: "institutional" } };
-    await load({ "data-widget-id": "wgt_1" });
-    expect(open()).toBe("2147483646");
-    expect(baseTheme()).toMatch(/--ga-z-index: ?1035/);
-    window.MAiA!.destroy();
-    document.head.innerHTML = "";
-    config = { ...config, theme: { ...(config.theme as object), zIndexOpen: 1500 } };
-    await load({ "data-widget-id": "wgt_1" });
-    expect(open()).toBe("1500");
-    window.MAiA!.destroy();
-    document.head.innerHTML = "";
+  it("open panel z-index: the chat UI's (theme.test.ts); the loader passes the tag's on and leaves the token out", async () => {
+    config = { ...config, theme: { ...(config.theme as object), preset: "institutional", zIndexOpen: 1500 } };
+    const app = fakeApp();
     await load({ "data-widget-id": "wgt_1", "data-z-index-open": "0" });
-    expect(open()).toBe("0");
+    expect(baseTheme()).toMatch(/--ga-z-index: ?1035/);
+    expect(baseTheme()).not.toMatch(/--ga-z-index-open/);
+    api().open();
+    await vi.waitFor(() => expect(app.ctx()).toBeDefined());
+    expect(app.ctx().options.zIndexOpen).toBe(0);
   });
 
   it("the button and the hint stack at the button's z-index; the panel's own rule is in the chat UI styles", async () => {
