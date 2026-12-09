@@ -98,8 +98,11 @@ describe.skipIf(!DB)("API (postgres)", () => {
 
   afterAll(async () => {
     if (!sql) return;
-    await s.executor.shutdown(5000);
-    await sql.end({ timeout: 5 });
+    try {
+      await s?.executor.shutdown(5000);
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
   });
 
   it("rejects missing or wrong admin keys", async () => {

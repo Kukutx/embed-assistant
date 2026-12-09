@@ -137,8 +137,11 @@ describe.skipIf(!DB)("privacy acknowledgement over the public API (postgres)", (
 
   afterAll(async () => {
     if (!sql) return;
-    await s.executor.shutdown(1000);
-    await sql.end({ timeout: 5 });
+    try {
+      await s?.executor.shutdown(1000);
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
   });
 
   it("is off by default: no acknowledgement in the config, questions go through as before", async () => {

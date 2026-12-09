@@ -174,9 +174,12 @@ describe.skipIf(!DB)("model connections (postgres)", () => {
     local?.closeAllConnections?.();
     local?.close();
     if (!sql) return;
-    s.connections.stop();
-    await s.executor.shutdown(5000);
-    await sql.end({ timeout: 5 });
+    try {
+      s?.connections.stop();
+      await s?.executor.shutdown(5000);
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
   });
 
   it("lists a server's models and tries the details before saving", async () => {

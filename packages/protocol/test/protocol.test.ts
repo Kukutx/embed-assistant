@@ -143,11 +143,11 @@ describe("protocol", () => {
       intro: "Rispondo sui servizi online.",
       suggestionsTitle: "Domande frequenti",
       linksTitle: "Servizi online",
-      privacyUrl: "https://www.comune.example.it/privacy",
+      privacyUrl: "https://www.comune.example.com/privacy",
       feedbackStyle: "text",
       messageMeta: "name-time",
       sections: true,
-      links: [{ label: "Anagrafe", url: "https://www.comune.example.it/anagrafe", icon: "user" }],
+      links: [{ label: "Anagrafe", url: "https://www.comune.example.com/anagrafe", icon: "user" }],
     };
     const ok = theme(all);
     expect(ok.success && ok.data.theme).toMatchObject({ ...all, subtitle: "Comune di Esempio", links: [{ label: "Anagrafe", icon: "user", description: null }] });
@@ -192,8 +192,8 @@ describe("protocol", () => {
   it("validates the access mode, open to everyone by default", () => {
     const widget = (extra: object) => WidgetInput.safeParse({ assistantId: "ast_1", name: "W", ...extra });
     expect(WidgetInput.parse({ assistantId: "ast_1", name: "W" })).toMatchObject({ access: "everyone", signInUrl: null, signInMessage: null });
-    const ok = widget({ access: "signed-in", signInUrl: " https://www.comune.example.it/accedi ", signInMessage: "Accedi con SPID\no CIE." });
-    expect(ok.success && ok.data).toMatchObject({ access: "signed-in", signInUrl: "https://www.comune.example.it/accedi", signInMessage: "Accedi con SPID o CIE." });
+    const ok = widget({ access: "signed-in", signInUrl: " https://www.comune.example.com/accedi ", signInMessage: "Accedi con SPID\no CIE." });
+    expect(ok.success && ok.data).toMatchObject({ access: "signed-in", signInUrl: "https://www.comune.example.com/accedi", signInMessage: "Accedi con SPID o CIE." });
     expect(widget({ access: "staff" }).success).toBe(false);
     expect(widget({ signInUrl: "javascript:alert(1)" }).success).toBe(false);
     expect(widget({ signInUrl: "/login" }).success).toBe(false);
@@ -319,8 +319,8 @@ describe("text rules", () => {
   });
 
   it("privacy acknowledgement: links open web pages only, and addresses keep their parentheses", () => {
-    const NOTICE = "https://www.comune.example.it/privacy_(gdpr)";
-    const theme = (extra: object) => WidgetInput.safeParse({ assistantId: "ast_1", name: "W", theme: { privacyUrl: "https://www.comune.example.it/privacy", ...extra } });
+    const NOTICE = "https://www.comune.example.com/privacy_(gdpr)";
+    const theme = (extra: object) => WidgetInput.safeParse({ assistantId: "ast_1", name: "W", theme: { privacyUrl: "https://www.comune.example.com/privacy", ...extra } });
     const texts = (it: string) => theme({ privacyAck: { enabled: true, texts: { it } } });
     // An address with parentheses in pairs is one link, as the 428's markdown writes it.
     expect(ackParts(`Ho letto l'[informativa privacy](${NOTICE})`)).toEqual([
