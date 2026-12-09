@@ -8,18 +8,41 @@
  *
  *   node dist/cli/rotateSecrets.js --before-1.0.45
  */
+import { parseArgs } from "node:util";
 import { loadConfigOrExit } from "../config.js";
 import { createSql } from "../db/pool.js";
 import { deriveKey, keyring } from "../lib/crypto.js";
 import { moveSecretsSalt, rotateSecrets } from "../ops/rotateSecrets.js";
+import { commandName } from "./command.js";
 
-const cfg = loadConfigOrExit();
-const dryRun = process.argv.includes("--dry-run");
-const back = process.argv.includes("--before-1.0.45");
+const cmd = commandName("rotate-secrets");
+const usage = [
+  `${cmd}                  re-encrypt the stored secrets with SECRET_KEY`,
+  `${cmd} --dry-run        only count what would be re-encrypted`,
+  `${cmd} --before-1.0.45  move them back for a version before 1.0.45 (no 1.0.45 server running)`,
+].join("\n");
+// The options are read before anything else: a mistyped one, or a look at the usage, changes nothing.
+let options: { "dry-run"?: boolean; "before-1.0.45"?: boolean; help?: boolean };
+try {
+  ({ values: options } = parseArgs({
+    args: process.argv.slice(2),
+    options: { "dry-run": { type: "boolean" }, "before-1.0.45": { type: "boolean" }, help: { type: "boolean", short: "h" } },
+  }));
+} catch (err) {
+  console.error(`${(err as Error).message}. Nothing was changed.\n${usage}`);
+  process.exit(2);
+}
+if (options.help) {
+  console.log(usage);
+  process.exit(0);
+}
+const dryRun = options["dry-run"] === true;
+const back = options["before-1.0.45"] === true;
 if (dryRun && back) {
   console.error("--before-1.0.45 has no dry run");
   process.exit(2);
 }
+const cfg = loadConfigOrExit();
 const sql = createSql(cfg.DATABASE_URL, 1);
 const key = keyring(
   deriveKey(cfg.SECRET_KEY, "widget-secret-encryption"),
