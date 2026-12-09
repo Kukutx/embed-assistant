@@ -140,6 +140,22 @@
       "examples": ["OLD_CRAWLER_AGENT = \"embed-assistant\"", "formerly embed-assistant-ingest"],
       "ref": "alias 15, removed in 1.0.48 at the earliest",
       "why": "Sites wrote robots.txt groups (User-agent: embed-assistant), meta tags (<meta name=\"embed-assistant\">) and firewall rules for the old crawler name: the crawler still follows those rules, and its default User-Agent names the old product in its comment, so rules that allow or block it keep matching."
+    },
+    {
+      "id": "alias-types-file",
+      "pattern": "rel === \"embed-assistant\\.d\\.ts\"",
+      "files": ["apps/server/src/http/app.ts"],
+      "examples": ["rel === \"embed-assistant.d.ts\""],
+      "ref": "alias 16, removed in 1.0.48 at the earliest",
+      "why": "Sites written in TypeScript download the widget's type declarations from /widget/embed-assistant.d.ts: the server answers that path with /widget/m-ai-a.d.ts."
+    },
+    {
+      "id": "alias-php-helper",
+      "pattern": "'ea_widget'|function ea_widget",
+      "files": ["examples/php/m_ai_a.php"],
+      "examples": ["function ea_widget", "'ea_widget'"],
+      "ref": "alias 16, removed in 1.0.48 at the earliest",
+      "why": "PHP pages call ea_widget(...) from the helper they copied: a site that takes the new m_ai_a.php keeps working, ea_widget calls ga_widget."
     }
   ],
   "moves": [

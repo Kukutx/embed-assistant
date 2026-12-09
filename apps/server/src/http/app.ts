@@ -157,7 +157,9 @@ export function createApp(s: Services): Hono<AppEnv> {
       // Content-hashed bundles are immutable; the loader and unhashed aliases revalidate quickly.
       cacheControl: (rel) => (/\.[0-9a-f]{8,}\.js$/.test(rel) ? "public, max-age=31536000, immutable" : "public, max-age=300"),
     });
-    app.get("/widget/*", async (c) => (await serveWidget(c, c.req.path.slice("/widget/".length))) ?? c.notFound());
+    // Type declarations under their name before 1.0.45 too, until 1.0.48.
+    const widgetFile = (rel: string) => (rel === "embed-assistant.d.ts" ? "m-ai-a.d.ts" : rel);
+    app.get("/widget/*", async (c) => (await serveWidget(c, widgetFile(c.req.path.slice("/widget/".length)))) ?? c.notFound());
   }
 
   if (s.cfg.SERVE_CONSOLE) {

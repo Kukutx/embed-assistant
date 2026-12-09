@@ -37,3 +37,11 @@ if (!function_exists('ga_widget')) {
         echo '<script src="' . $attr($src) . '"' . $nonceAttr . " async></script>\n";
     }
 }
+
+if (!function_exists('ea_widget')) {
+    /** The name before 1.0.45, for pages that still call it: removed in 1.0.48 at the earliest. */
+    function ea_widget(array $cfg, string $src, ?string $nonce = null): void
+    {
+        ga_widget($cfg, $src, $nonce);
+    }
+}
