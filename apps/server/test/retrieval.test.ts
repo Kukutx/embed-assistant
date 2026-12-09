@@ -147,13 +147,19 @@ describe.skipIf(!DB)("retrieval (postgres)", () => {
      */
     const tightPool = () =>
       postgres(DB!, { max: 1, onnotice: () => {}, transform: { undefined: null }, connection: { min_parallel_table_scan_size: "0", maintenance_work_mem: "1TB" } }) as unknown as Sql;
+    /** Postgres on Linux with POSIX shared memory (Docker, CI) refuses such a request; elsewhere it would not fail. */
+    const refusesLargeSharedMemory = async () => {
+      const [r] = await sql<{ ok: boolean }[]>`SELECT version() ILIKE '%linux%' AND current_setting('dynamic_shared_memory_type') = 'posix' AS ok`;
+      return r!.ok;
+    };
     /** An INVALID index under the name of a dimension's vector index, as an interrupted build leaves it. */
     const invalidIndex = async (dim: number) => {
       await sql.unsafe(`CREATE UNIQUE INDEX CONCURRENTLY chunks_embedding_${dim} ON chunks ((1))`).catch(() => {});
       expect(await indexOf(dim)).toMatchObject({ valid: false });
     };
 
-    it("builds it again without parallel workers when the database has too little shared memory, and says how to fix that", async () => {
+    it("builds it again without parallel workers when the database has too little shared memory, and says how to fix that", async (ctx) => {
+      if (!(await refusesLargeSharedMemory())) ctx.skip();
       const tight = tightPool();
       const { lines, log: watched } = recording();
       try {
@@ -174,7 +180,8 @@ describe.skipIf(!DB)("retrieval (postgres)", () => {
       }
     });
 
-    it("finds an index that a build out of shared memory left invalid, and builds it again as the server starts", async () => {
+    it("finds an index that a build out of shared memory left invalid, and builds it again as the server starts", async (ctx) => {
+      if (!(await refusesLargeSharedMemory())) ctx.skip();
       const tight = tightPool();
       try {
         // What a server before 1.0.45 left behind: its build failed and the INVALID index stayed.
