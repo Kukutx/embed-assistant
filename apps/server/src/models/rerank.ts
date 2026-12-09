@@ -1,3 +1,4 @@
+import type { Region } from "@m-ai-a/protocol";
 import { injectTraceHeaders } from "../lib/telemetry.js";
 import { ModelError, isRetryableStatus } from "./types.js";
 
@@ -8,6 +9,8 @@ export interface Reranker {
   readonly baseUrl?: string | undefined;
   /** The operator's say on data privacy: true = may get a private assistant's data, false = counts as outside (models/location.ts). */
   readonly privateOverride?: boolean | undefined;
+  /** Where it processes the texts as the operator set it (models/region.ts); unset: the default for its address. */
+  readonly region?: Region | undefined;
   /** Indices of `documents`, most relevant first (at most `topN`). */
   rerank(query: string, documents: string[], topN: number, signal?: AbortSignal): Promise<number[]>;
 }
@@ -22,11 +25,13 @@ export class HttpReranker implements Reranker {
   readonly model: string;
   readonly baseUrl: string;
   readonly privateOverride: boolean | undefined;
-  constructor(private readonly o: { id: string; baseUrl: string; model: string; apiKey?: string | undefined; privateOverride?: boolean | undefined }) {
+  readonly region: Region | undefined;
+  constructor(private readonly o: { id: string; baseUrl: string; model: string; apiKey?: string | undefined; privateOverride?: boolean | undefined; region?: Region | undefined }) {
     this.id = o.id;
     this.model = o.model;
     this.baseUrl = o.baseUrl;
     this.privateOverride = o.privateOverride;
+    this.region = o.region;
   }
 
   async rerank(query: string, documents: string[], topN: number, signal?: AbortSignal): Promise<number[]> {

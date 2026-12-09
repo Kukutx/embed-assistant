@@ -30,7 +30,7 @@ export interface RouteSpec<B extends z.ZodType | undefined, Q extends z.ZodType 
   /** Media types of a non-JSON request body (read by the handler itself), for the OpenAPI document. */
   rawBody?: string[];
   query?: Q;
-  response: { status: number; schema?: z.ZodType; description?: string; contentType?: string };
+  response: { status: number; schema?: z.ZodType; description?: string; contentType?: string; also?: { contentType: string }[] };
   /** Error code for text no database can store in the body (default bad_request; e.g. file_binary for an imported file). */
   unstorableCode?: ErrorCode;
   /** An owner-only action: other roles get 403 `owner_only`, even with the route's permission. */
@@ -192,7 +192,13 @@ export function openApiDocument(baseUrl: string, version: string): Record<string
         [String(r.response.status)]: {
           description: r.response.description ?? "OK",
           ...(r.response.schema
-            ? { content: { [r.response.contentType ?? "application/json"]: { schema: toSchema(r.response.schema, "output") } } }
+            ? {
+                content: {
+                  [r.response.contentType ?? "application/json"]: { schema: toSchema(r.response.schema, "output") },
+                  // Other formats of the same answer (a CSV of a JSON report), as text.
+                  ...Object.fromEntries((r.response.also ?? []).map((a) => [a.contentType, { schema: { type: "string" } }])),
+                },
+              }
             : r.response.contentType?.startsWith("image/")
               ? { content: { [r.response.contentType]: { schema: { type: "string", format: "binary" } } } }
               : {}),
