@@ -9,7 +9,8 @@ import { migrate } from "../src/db/migrate.js";
 import { createTenant, insertAdminKey } from "../src/db/store.js";
 import { createApp } from "../src/http/app.js";
 import type { Services } from "../src/http/env.js";
-import { budgetForecast, capacityAlerts, capacityThresholds, daysToReach, failoverCause, isLocalModelUrl, type AlertInput } from "../src/insights/capacity.js";
+import { budgetForecast, capacity, capacityAlerts, capacityThresholds, daysToReach, failoverCause, isLocalModelUrl, type AlertInput } from "../src/insights/capacity.js";
+import { overview, periodBounds } from "../src/insights/overview.js";
 import { retrieve } from "../src/knowledge/retrieve.js";
 import { keywordOnlySearches, noteKeywordOnlySearch } from "../src/knowledge/searchHealth.js";
 import { createLogger } from "../src/lib/log.js";
@@ -431,5 +432,29 @@ describe.skipIf(!DB)("capacity (postgres)", () => {
       ["Trusted", "outbound"],
     ]);
     expect(later.find((a) => a.code === "alias_missing")).toMatchObject({ severity: "critical", params: { alias: "support", assistants: "Help desk" }, target: { id: "support" } });
+  });
+
+  it("counts an answer written in the same millisecond as the report", async () => {
+    const w = await widget("b", "Same instant", null);
+    // In one transaction now() does not move: the answer and the report share the same instant.
+    await sql.begin(async (tx) => {
+      const db = tx as unknown as Sql;
+      const [x] = await tx<{ id: string }[]>`
+        INSERT INTO runs (id, tenant_id, conversation_id, widget_id, user_message_id, status, model_alias, assistant_version, deployment_id, created_at, finished_at)
+        VALUES (${newId("run")}, ${tenants.b}, ${w.conversationId}, ${w.id}, 'msg_none', 'completed', 'standard', 1, 'same-instant', now(), now())
+        RETURNING id`;
+      const { from, to } = await periodBounds(db, 7, "UTC");
+      const [row] = await tx<{ inside: boolean }[]>`SELECT created_at < ${to} AS inside FROM runs WHERE id = ${x!.id}`;
+      expect(row!.inside).toBe(true);
+
+      const r = await capacity({ sql: db, models: s.models, cfg: s.cfg }, tenants.b, 7, "UTC");
+      expect(r.deployments.find((d) => d.id === "same-instant")).toMatchObject({ answers: 1 });
+      expect(r.daily).toHaveLength(7);
+      const [all] = await tx<{ n: number }[]>`SELECT count(*)::int AS n FROM runs WHERE tenant_id = ${tenants.b} AND created_at >= ${from}`;
+      const o = await overview(db, tenants.b, 7, "UTC");
+      expect(o.current.questions).toBe(all!.n);
+      expect(o.daily).toHaveLength(7);
+      await tx`DELETE FROM runs WHERE id = ${x!.id}`;
+    });
   });
 });

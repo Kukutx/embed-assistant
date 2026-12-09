@@ -14,7 +14,9 @@ import { createTenant, insertAdminKey } from "../src/db/store.js";
 import { createApp } from "../src/http/app.js";
 import type { Services } from "../src/http/env.js";
 import { messages } from "../src/i18n/messages.js";
+import { ApiError } from "../src/lib/errors.js";
 import { createLogger } from "../src/lib/log.js";
+import { RateLimiter } from "../src/lib/rateLimit.js";
 import { ModelRegistry } from "../src/models/registry.js";
 import type { ChatChunk, ChatModel, ChatRequest } from "../src/models/types.js";
 import { createServices } from "../src/services.js";
@@ -212,6 +214,122 @@ describe.skipIf(!DB)("hardening (postgres)", () => {
     const again = await json(ask(t2, c3, "Terza domanda"), 202);
     await json(req("POST", `/v1/runs/${again.run.id}/cancel`, { token: t2 }), 202);
     await settle(t2, again.run.id);
+  });
+
+  it("leaves room by default for visitors who share an IP (offices, schools, mobile carriers)", () => {
+    expect(loadConfig({ SECRET_KEY: "test-secret-key-0123456789abcdefghijkl", DATABASE_URL: DB })).toMatchObject({
+      MAX_ACTIVE_RUNS_PER_IP: 40,
+      RATE_LIMIT_RUNS_PER_HOUR_IP: 3000,
+      RATE_LIMIT_SESSIONS_PER_HOUR_IP: 1500,
+    });
+  });
+
+  it("counts only questions whose answer starts towards the network's hourly allowance", async () => {
+    await admin("PATCH", `/assistants/${assistantId}`, { modelAlias: "slow" }, 200);
+    await sleep(100); // the places of earlier runs are freed just after they end
+    await sql`DELETE FROM rate_limits WHERE key LIKE 'run:ip:%'`;
+    cfg().RATE_LIMIT_RUNS_PER_HOUR_IP = 3;
+    try {
+      const t1 = await session("office-visitor-one-abcdefgh");
+      const t2 = await session("office-visitor-two-abcdefgh");
+      const t3 = await session("office-visitor-three-abcdef");
+      const [c1, c2, c3, c4] = [await conversation(t1), await conversation(t2), await conversation(t3), await conversation(t3)];
+      const r1 = await json(ask(t1, c1, "Prima domanda"), 202);
+      // Refused: an answer is already being written in this conversation...
+      expect((await json(ask(t1, c1, "Ancora?"), 409)).error.details).toEqual({ reason: "run_active" });
+      const r2 = await json(ask(t2, c2, "Seconda domanda"), 202);
+      // ...and two answers are in progress on this network (MAX_ACTIVE_RUNS_PER_IP=2).
+      for (let k = 0; k < 4; k++) expect((await json(ask(t3, c3, "Terza domanda"), 429)).error.code).toBe("busy");
+      for (const [t, r] of [[t1, r1], [t2, r2]] as const) {
+        await json(req("POST", `/v1/runs/${r.run.id}/cancel`, { token: t }), 202);
+        await settle(t, r.run.id);
+      }
+      await sleep(50);
+      // The refusals used none of the allowance: the third answer starts...
+      const third = await json(ask(t3, c3, "Terza domanda"), 202);
+      // ...and the fourth is over it.
+      const over = await ask(t3, c4, "Quarta domanda");
+      expect(Number(over.headers.get("retry-after"))).toBeGreaterThan(0);
+      expect((await json(over, 429)).error.code).toBe("rate_limited");
+      // Three counted, in one clock hour or across two.
+      const [counted] = await sql<{ n: number }[]>`SELECT coalesce(sum(count), 0)::int AS n FROM rate_limits WHERE key LIKE 'run:ip:%'`;
+      expect(counted!.n).toBe(3);
+      // The question refused for the allowance was not stored.
+      expect(await sql`SELECT 1 FROM messages WHERE conversation_id = ${c4}`).toHaveLength(0);
+      await json(req("POST", `/v1/runs/${third.run.id}/cancel`, { token: t3 }), 202);
+      await settle(t3, third.run.id);
+    } finally {
+      cfg().RATE_LIMIT_RUNS_PER_HOUR_IP = 3000;
+    }
+  });
+
+  it("counts requests over the last hour as it slides: a burst at :59 and one at :01 count together", async () => {
+    let now = Date.UTC(2026, 11, 8, 9, 59, 0);
+    const limiter = new RateLimiter(sql, Buffer.from("sliding-window-test-secret"), () => now);
+    const key = `test:ip:sliding-${Date.now()}`;
+    for (let k = 0; k < 5; k++) await limiter.hit(key, 6, 3600);
+    // Two minutes later, in the next clock hour: 58 of the 60 minutes of 9:00 are still in the last hour.
+    now = Date.UTC(2026, 11, 8, 10, 1, 0);
+    await limiter.hit(key, 6, 3600);
+    const refused = await limiter.hit(key, 6, 3600).catch((err: unknown) => err);
+    expect(refused).toBeInstanceOf(ApiError);
+    expect(refused).toMatchObject({ code: "rate_limited", details: { limit: 6, windowSeconds: 3600 } });
+    // Room again once a fifth of 9:00's requests has slid out (10:12), not at 11:00.
+    expect((refused as ApiError).retryAfterSeconds).toBe(11 * 60);
+    // Refused requests do not count: asking on while refused does not keep a network out.
+    for (let k = 0; k < 5; k++) await expect(limiter.hit(key, 6, 3600)).rejects.toBeInstanceOf(ApiError);
+    now = Date.UTC(2026, 11, 8, 10, 12, 1);
+    await limiter.hit(key, 6, 3600);
+    await expect(limiter.hit(key, 6, 3600)).rejects.toBeInstanceOf(ApiError);
+    // Two hours on, the burst has slid out entirely.
+    now = Date.UTC(2026, 11, 8, 12, 0, 0);
+    for (let k = 0; k < 6; k++) await limiter.hit(key, 6, 3600);
+  });
+
+  it("refuses while the last hour still counts, and says when there is room from the counts as they are", async () => {
+    let now = Date.UTC(2026, 11, 8, 9, 59, 59);
+    const limiter = new RateLimiter(sql, Buffer.from("sliding-window-test-secret"), () => now);
+    const fresh = (name: string) => `test:ip:${name}-${Date.now()}`;
+    // A full hour just before: the next hour's first request does not fit yet, though that hour has no count of its own.
+    const burst = fresh("burst");
+    for (let k = 0; k < 6; k++) await limiter.hit(burst, 6, 3600);
+    now = Date.UTC(2026, 11, 8, 10, 0, 1);
+    await expect(limiter.hit(burst, 6, 3600)).rejects.toBeInstanceOf(ApiError);
+
+    // This hour full and nothing before: room once a third of it has slid out of the last hour, at 14:20.
+    const full = fresh("full");
+    now = Date.UTC(2026, 11, 8, 13, 10, 0);
+    for (let k = 0; k < 3; k++) await limiter.hit(full, 3, 3600);
+    expect(((await limiter.hit(full, 3, 3600).catch((err: unknown) => err)) as ApiError).retryAfterSeconds).toBe(70 * 60);
+    now = Date.UTC(2026, 11, 8, 14, 19, 0);
+    await expect(limiter.hit(full, 3, 3600)).rejects.toBeInstanceOf(ApiError);
+    now = Date.UTC(2026, 11, 8, 14, 20, 1);
+    await limiter.hit(full, 3, 3600);
+
+    // Requests counted in transactions at the same time (as questions are): the one refused waited for the
+    // others' counts, and says when there is room from them, not from what it read before waiting.
+    const busy = fresh("busy");
+    now = Date.UTC(2026, 11, 8, 20, 0, 0);
+    for (let k = 0; k < 4; k++) await limiter.hit(busy, 10, 3600);
+    now = Date.UTC(2026, 11, 8, 21, 30, 0); // half of 20:00's 4 still count
+    for (let k = 0; k < 5; k++) await limiter.hit(busy, 10, 3600);
+    const outcomes = await Promise.all(
+      [0, 1, 2, 3].map(async (k) => {
+        await sleep(k * 30);
+        return sql
+          .begin(async (tx) => {
+            await limiter.hit(busy, 10, 3600, tx);
+            await sleep(300);
+          })
+          .then(
+            () => "counted",
+            (err: unknown) => (err as ApiError).retryAfterSeconds,
+          );
+      }),
+    );
+    // 2 + 8 counted: the next fits once 20:00's 4 weigh 1, at 21:45.
+    expect(outcomes.filter((x) => x === "counted")).toHaveLength(3);
+    expect(outcomes.filter((x) => x !== "counted")).toEqual([15 * 60]);
   });
 
   it("caps uploads per visitor per day, per tenant and per IP", async () => {
