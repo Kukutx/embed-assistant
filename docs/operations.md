@@ -119,9 +119,10 @@ a certificate from your organization's own authority: run the check with
   has its own lane, so a long crawl never delays webhooks. Dedicate instances
   with `RUN_WORKER=false` on the web tier and `worker.separate=true` in Helm.
 - **Database**: size the pool with `DATABASE_POOL_MAX` per instance. Each
-  instance also keeps one connection for live events (`LISTEN`) and opens one
-  more while a maintenance task runs, so plan for `DATABASE_POOL_MAX + 2` per
-  instance; the sum over all instances must stay below the server's
+  instance also keeps one connection for live events (`LISTEN`), one for
+  announcing them while answers stream (closed after 30 idle seconds), and
+  opens one more while a maintenance task runs, so plan for
+  `DATABASE_POOL_MAX + 3` per instance; the sum over all instances must stay below the server's
   `max_connections`. A pooler such as PgBouncer must run in **session** mode:
   transaction mode breaks `LISTEN` (streams on other instances would stop
   receiving events) and the session lock taken while the vector index is
@@ -130,8 +131,9 @@ a certificate from your organization's own authority: run the check with
   answer is stored and announced with its content in the notification (up to
   7.5 KB). Postgres commits transactions that notify one at a time across the
   database server, so an instance has one statement that notifies in flight
-  at a time: events stored meanwhile are announced together right after, a
-  few milliseconds later. A stream on any instance reads the
+  at a time, on that connection of its own so it never waits behind a slow
+  query of the pool: events stored meanwhile are announced together right
+  after, a few milliseconds later. A stream on any instance reads the
   table only to start or resume (`Last-Event-ID`), after a missed
   notification, or for a larger event. While nothing arrives, a stream
   checks the run every 2 seconds; if the run ended without its final event
@@ -239,13 +241,16 @@ follow-up suggestions on. Seconds, p50 / p95, 1.0.43 → 1.0.44; no errors.
 | --- | --- | --- |
 | 100 | 0.7 / 1.4 → 0.4 / 1.0 | 3.1 / 4.0 → 2.5 / 3.1 |
 | 200 | 4.5 / 8.6 → 2.4 / 3.5 | 10.5 / 38.6 → 4.9 / 5.6 |
-| 100, the PC 87–100 % busy | 4.0 / 5.8 → 0.7 / 1.6 | 11.4 / 30.0 → 2.9 / 3.7 |
+| 100, default limits, the PC 87–100 % busy | 4.0 / 5.8 → 0.7 / 1.6 | 11.4 / 30.0 → 2.9 / 3.7 |
+| 100, default limits, the PC 77–87 % busy | 2.0 / 3.3 → 1.6 / 3.7 | 4.8 / 6.4 → 3.9 / 5.7 |
 
 The first two rows ran with `MAX_CONCURRENT_RUNS=1000`, so every answer was
-written at once, while the PC was 40–90 % busy; the third with the default
-limits. With the default `MAX_CONCURRENT_RUNS=100`, 200 visitors at once
-wait for a place (first words about 4.5 s with either version), and at 50
-the two versions differ by less than the noise. With 1.0.43 Postgres spent
+written at once, while the PC was 40–90 % busy. The last two ran with the
+default limits, one pair each, at different times: the gain is large while
+the machine is short of processor time and small while it is not. With the
+default `MAX_CONCURRENT_RUNS=100`, 200 visitors at once wait for a place
+(first words about 4.5 s with either version), and at 50 the two versions
+differ by less than the noise. With 1.0.43 Postgres spent
 most of its waiting on the lock that puts commits with `NOTIFY` in line;
 with 1.0.44 that wait is gone and writes wait for the disk (the WAL), the
 next limit. The server's event store alone (pool of 10, another instance
