@@ -156,13 +156,16 @@ export class RunEventBus {
     return !this.announcing && !this.queued.length;
   }
 
-  /** Before the pool closes: the last announcements are sent (for up to `maxMs`), then their connection closes. */
+  /**
+   * Before the pool closes: the last announcements are sent (for up to `maxMs`), then their connection
+   * closes, at once when some could not be sent: those left go through the pool, which closes next.
+   */
   async close(maxMs = FLUSH_MAX_MS): Promise<boolean> {
     const sent = await this.flush(maxMs);
     this.closed = true;
     const announcer = this.announcer;
     this.announcer = null;
-    await announcer?.end({ timeout: 5 }).catch(() => {});
+    await announcer?.end({ timeout: sent ? 5 : 0 }).catch(() => {});
     return sent;
   }
 

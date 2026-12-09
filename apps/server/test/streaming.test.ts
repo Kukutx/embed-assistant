@@ -100,6 +100,8 @@ interface Instance {
   /** Statements sent, and those that sent notifications. */
   queries: { n: number; notify: number; trace: [connection: number, query: string][] | null };
   logs: Record<string, any>[];
+  /** Its announcing connection: its application_name, and how many were opened. */
+  announcer: { name: string; opened: number };
 }
 
 type Ev = { seq: number; runId: string; type: string; data: Record<string, any>; ts: string };
@@ -113,14 +115,19 @@ describe.skipIf(!DB)("streaming (postgres)", () => {
   let A: Instance;
   let B: Instance;
 
-  /** One server instance with its own pool, like a replica; it counts its queries and keeps its log lines. */
-  async function instance(): Promise<Instance> {
+  /**
+   * One server instance with its own pool, like a replica; it counts its queries and keeps its log lines.
+   * `serverAnnouncer`: the announcing connection createServices opens itself (not counted or traced).
+   */
+  async function instance(opts: { serverAnnouncer?: boolean } = {}): Promise<Instance> {
     const queries: Instance["queries"] = { n: 0, notify: 0, trace: null };
     const logs: Record<string, any>[] = [];
-    const client = (max: number, tag?: number) =>
+    const announcer = { name: `test-announcer-${instances.length}-${Date.now()}`, opened: 0 };
+    const client = (max: number, tag?: number, name?: string) =>
       postgres(DB!, {
         max,
         onnotice: () => {},
+        ...(name ? { connection: { application_name: name } } : {}),
         transform: { undefined: null },
         infer: true,
         debug: (connection: number, query: string) => {
@@ -141,9 +148,10 @@ describe.skipIf(!DB)("streaming (postgres)", () => {
     models.register(new ScriptModel([["Prima ", 20], ["parte ", 600], ["e fine.", 0]]), ["script"]);
     const log = pino({ level: "info" }, { write: (line: string) => void logs.push(JSON.parse(line) as Record<string, any>) });
     // Its announcing connection is counted too, marked ANNOUNCER in the trace.
-    const s = createServices(cfg, { sql, log, models, announcer: () => client(1, ANNOUNCER) });
+    const own = () => (announcer.opened++, client(1, ANNOUNCER, announcer.name));
+    const s = createServices(cfg, { sql, log, models, ...(opts.serverAnnouncer ? {} : { announcer: own }) });
     await s.bus.listen();
-    const inst = { sql, s, app: createApp(s), queries, logs };
+    const inst = { sql, s, app: createApp(s), queries, logs, announcer };
     instances.push(inst);
     return inst;
   }
@@ -390,7 +398,7 @@ describe.skipIf(!DB)("streaming (postgres)", () => {
     // Meanwhile slow queries take 3 of the pool's 5 connections, again and again (a heavy report, say).
     let slowing = true;
     const slow = Array.from({ length: 3 }, async () => {
-      while (slowing) await A.sql`SELECT pg_sleep(0.6)`;
+      while (slowing) await A.sql`SELECT pg_sleep(2)`;
     });
     await sleep(100);
     A.queries.trace = [];
@@ -416,10 +424,11 @@ describe.skipIf(!DB)("streaming (postgres)", () => {
       await endRuns(runIds);
     }
     for (const id of runIds) expect(got.get(id)).toEqual(seqs);
-    // Each announcement reached the other instance soon after its event was stored, never a slow query later.
+    // Each announcement reached the other instance soon after its event was stored, never a slow query later
+    // (2 s); the bound leaves room for a busy machine, the trace below is the exact check.
     const delays = [...stored].map(([k, t]) => Math.max(0, received.get(k)! - t));
     report(`slow pool: ${delays.length} announcements, delay max ${Math.max(...delays)} ms`);
-    expect(Math.max(...delays)).toBeLessThan(400);
+    expect(Math.max(...delays)).toBeLessThan(1000);
     // Every statement that notifies went over the announcing connection, and nothing else did.
     const notifies = trace.filter(([, q]) => q.includes("pg_notify("));
     expect(notifies.length).toBeGreaterThan(0);
@@ -446,6 +455,15 @@ describe.skipIf(!DB)("streaming (postgres)", () => {
         await blocker.end({ timeout: 5 });
       },
     };
+  };
+  /** Waits up to `ms` until no connection named `name` is open on the database server; returns how many are. */
+  const closedWithin = async (name: string, ms: number) => {
+    let n = 0;
+    for (const until = Date.now() + ms; Date.now() < until; await sleep(50)) {
+      [{ n }] = await A.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM pg_stat_activity WHERE application_name = ${name}`;
+      if (n === 0) break;
+    }
+    return n;
   };
   /** Waits up to `ms` for `n` announcements: soon after their commit, they are there. */
   const atLeast = async (got: RunAnnouncement[], n: number, ms: number) => {
@@ -479,10 +497,75 @@ describe.skipIf(!DB)("streaming (postgres)", () => {
       expect(got.map((x) => x.runId).sort()).toEqual([...all].sort());
       expect(got.every((x) => x.event?.type === "run.started")).toBe(true);
       await first;
+      // Its connection is closed too.
+      expect(C.announcer.opened).toBe(1);
+      expect(await closedWithin(C.announcer.name, 2000)).toBe(0);
     } finally {
       await row.end();
       offs.forEach((off) => off());
       await endRuns(all);
+    }
+  });
+
+  it("when the database does not answer, gives up on the announcements after the limit and closes within 10 seconds", async () => {
+    const D = await instance();
+    const [held, ...others] = await handRuns("stuck-visitor-abcdefghijklm", "stuck", 6);
+    const all = [held!, ...others];
+    const got: RunAnnouncement[] = [];
+    const offs = all.map((id) => B.s.bus.subscribe(id, (x) => got.push(x)));
+    // The held run's row stays locked the whole time: its statement, on the announcing connection, never ends.
+    const row = await holdRow(held!);
+    try {
+      const first = D.s.bus.append(held!, 1, "run.started", { modelAlias: "stream" });
+      const failed = first.then(() => false, () => true);
+      await sleep(100);
+      for (const id of others) await D.s.bus.append(id, 1, "run.started", { modelAlias: "stream" });
+      const t0 = Date.now();
+      await D.s.executor.shutdown(0);
+      await closeDatabase(D.s);
+      const took = Date.now() - t0;
+      report(`closing with the database stuck: ${took} ms`);
+      // 5 seconds for the announcements, then the announcing connection is dropped at once, then the pool closes.
+      expect(took).toBeGreaterThanOrEqual(4900);
+      expect(took).toBeLessThan(8000);
+      // The statement that waited is dropped; the announcements that waited behind it went through the pool
+      // before it closed, without opening another announcing connection.
+      expect(await failed).toBe(true);
+      await atLeast(got, others.length, 1000);
+      expect(got.map((x) => x.runId).sort()).toEqual([...others].sort());
+      expect(D.announcer.opened).toBe(1);
+      // Once the row is let go, the server ends that connection's session too.
+      await row.end();
+      expect(await closedWithin(D.announcer.name, 3000)).toBe(0);
+    } finally {
+      await row.end();
+      offs.forEach((off) => off());
+      await endRuns(all);
+    }
+  }, 30_000);
+
+  it("the server announces on a connection of its own by default", async () => {
+    const E = await instance({ serverAnnouncer: true });
+    const [runId] = await handRuns("default-announcer-visitor-ab", "defaultann", 1);
+    const got: RunAnnouncement[] = [];
+    const off = B.s.bus.subscribe(runId!, (x) => got.push(x));
+    E.queries.trace = [];
+    try {
+      // The second is stored while the first is announced, so through the pool.
+      await Promise.all([
+        E.s.bus.append(runId!, 1, "run.started", { modelAlias: "stream" }),
+        E.s.bus.append(runId!, 2, "message.delta", { messageId: "msg_x", text: "ciao " }),
+      ]);
+      expect(await E.s.bus.flush()).toBe(true);
+      await atLeast(got, 2, 1000);
+      expect(got.map((x) => x.seq)).toEqual([1, 2]);
+      // Stored through the pool, announced elsewhere: no statement on the pool notifies.
+      expect(E.queries.trace.some(([, q]) => q.includes("INSERT INTO run_events"))).toBe(true);
+      expect(E.queries.trace.filter(([, q]) => q.includes("pg_notify("))).toEqual([]);
+    } finally {
+      E.queries.trace = null;
+      off();
+      await endRuns([runId!]);
     }
   });
 

@@ -33,7 +33,7 @@ export function serverVersion(): string {
 /**
  * The database goes last when the server stops: the last run events are announced to the other
  * instances' streams first (for up to 5 seconds, then their connection closes), then the pool closes
- * (in up to 5 seconds).
+ * (in up to 5 seconds): 10 seconds at most, when the database does not answer.
  */
 export async function closeDatabase(s: Pick<Services, "bus" | "sql">): Promise<void> {
   await s.bus.close();
