@@ -34,6 +34,10 @@ helm install ga deploy/helm/m-ai-a \
   --set 'ingress.hosts[0].paths[0].path=/' --set 'ingress.hosts[0].paths[0].pathType=Prefix'
 ```
 
+A release installed before 1.0.45 sets `nameOverride` to the chart's name then, `embed-assistant`, to keep
+its resource names: see the [chart's README](../deploy/helm/m-ai-a/README.md), which also has the steps to go
+back below 1.0.45.
+
 The chart does not run Postgres. Use a managed Postgres 15+ with the
 `pgvector` extension, or your Postgres operator.
 
@@ -370,7 +374,12 @@ indexes by hand first with `CREATE INDEX CONCURRENTLY`, or upgrade in a short
 maintenance window.
 
 Rolling back the image is safe after an additive migration; the database is
-not rolled back.
+not rolled back. Going back below 1.0.45 needs one step first: ten minutes after it starts,
+1.0.45 moves the stored secrets to a key that earlier versions cannot read. Move
+them back with the 1.0.45 image while no 1.0.45 server runs: `upgrade.sh` of
+1.0.45 or later does it; otherwise follow the steps for
+[a single server](../deploy/single-server/README.md#going-back-to-a-version-before-1045) (also Docker
+Compose by hand, SSH deploy and Oracle Cloud) or [Helm](../deploy/helm/m-ai-a/README.md#going-back-to-a-version-before-1045).
 
 ### The database image
 

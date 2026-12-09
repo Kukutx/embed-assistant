@@ -44,13 +44,11 @@ Everything is data in [`rules.json`](rules.json); `rename.mjs` only applies it.
   - the three guards (*Guards*). They write each new name and each alias by hand, so that they fail when a name changes.
 - **keep**: the aliases. An entry has:
   - a `pattern`;
-  - a `line`, a regex the match's line must also match. Code lines carry the comment `alias until 1.0.48`, the database-name lines `before 1.0.45`, and doc lines name 1.0.45 or 1.0.48;
+  - a `line`, a regex the match's line must also match. Code lines carry the comment `alias until 1.0.48`, the database-name lines `before 1.0.45`, and doc lines name 1.0.45 or 1.0.48. The old image's line in the release workflow is part of a list and holds no comment: its entry matches the whole line;
   - a `count` per file: the most matches that file may hold. More stops the run; fewer is fine, so older branches can run it too.
 
   Before every rule, each keep match is masked, so no rule can change it. After all rules, each file must still hold every keep match it had, or nothing is written. Because of `line` and `count`, an old name that only happens to equal an alias, but is not on a marked alias line, is converted like any other. A rule whose whole pattern matches a keep entry's example is refused at start.
-- **keepScopes**: files where no rule runs (`excludeScopes`), and where the old names left over are explained:
-  - `history`: the CHANGELOG and the applied migrations;
-  - `deploy-builder`: temporary, removed when chore/rename-ga-deploy is merged.
+- **keepScopes**: files where no rule runs (`excludeScopes`), and where the old names left over are explained: `history`, the CHANGELOG and the applied migrations.
 - **moves**: `examples/php/embed_assistant.php` → `examples/php/m_ai_a.php`.
 - **rules**: ordered `pattern → replace`, with optional `files`, `exclude`, `excludeScopes`, `unless` and `enabled: false`.
   - The short-name rules convert `ea-`/`ea_`/`EA-`/`EA_` only where no letter or digit comes before, so `idea-` and `area_` stay. An escape sequence (`\nea_…`, `\bea_…`) counts as no letter.
@@ -83,10 +81,10 @@ Everything is data in [`rules.json`](rules.json); `rename.mjs` only applies it.
 | short-name-dash-upper | 23 | 8 | apps/server/static 10, docs 8, apps/server/src 4, packages/protocol 1 |
 | short-name-underscore | 104 | 43 | apps/server/src 38, docs 22, apps/server/test 16, docs/guide 14, examples 8, apps/server/static 3, e2e 2, packages/protocol 1 |
 | short-name-camel | 14 | 4 | packages/widget 13, docs 1 |
-| upper-name, short-name-upper-underscore, short-name-examples, helm-template-names | 0 | 0 | Their names are only in the deploy files, for now in scope deploy-builder |
+| upper-name, short-name-upper-underscore, short-name-examples, helm-template-names | 0 | 0 | Their names were only in the deploy files, out of these runs (below); they convert what a branch adds |
 | move php-helper-file | 1 file | | `examples/php/embed_assistant.php` → `examples/php/m_ai_a.php` |
 
-Total: 2,703 edits in 222 files and one move. On main af54d15 the current rules plan exactly the branch's mechanical commit c48d302. They also plan two lines that c48d302 missed and later commits fixed by hand: the `\nea_active_runs` in `ops.ts` and the `\bea_admin_` in `e2e/start-server.mjs`. The lock file comes from `pnpm install`. Made by hand on top: the aliases, the three guards, the docs and the CHANGELOG entry.
+Total: 2,703 edits in 222 files and one move, outside the deploy files (install kits, compose files, workflows, Dockerfile, Helm chart, the HKDF salt): those were renamed by hand on chore/rename-ga-deploy, with their aliases, and merged here (dd71447). On main af54d15 the current rules plan exactly the branch's mechanical commit c48d302. They also plan two lines that c48d302 missed and later commits fixed by hand: the `\nea_active_runs` in `ops.ts` and the `\bea_admin_` in `e2e/start-server.mjs`. The lock file comes from `pnpm install`. Made by hand on top: the aliases, the three guards, the docs and the CHANGELOG entry.
 
 ## The aliases
 
@@ -107,15 +105,24 @@ Each alias is removed in 1.0.48 at the earliest, once every known install runs 1
 | 10 | Cookie `ea_oidc` | `ga_oidc` | alias-state-cookie | A console sign-in started before the upgrade (10 min). The callback reads and clears both | sso.test.ts | 1.0.48 |
 | 11 | Channels `ea_run_events`, `ea_conversation_events`; lock keys `embed-assistant:<task>`, `embed-assistant:digests` | `ga_…`, `m-ai-a:…` | alias-channels-locks | 1.0.44 instances on the same database during a rolling update: LISTEN and NOTIFY on both channels (the copy on the old channel is marked `n:1` so new instances ignore it), and periodic tasks take both locks | streaming.test.ts; locks.test.ts | 1.0.48 |
 | 12 | Database `embed_assistant` | `m_ai_a` for new installs | alias-database-name | Existing installs keep their database. See *Decisions* | startup.test.ts | 1.0.48 (the start-up hint; existing installs keep the database) |
-| 13 | `EMBED_ASSISTANT_VERSION` | `M_AI_A_VERSION` | added with chore/rename-ga-deploy | Installed `.env` files written by `install.sh` | that branch's guards | 1.0.48 |
+| 13 | Version line `EMBED_ASSISTANT_VERSION` in `.env` | `M_AI_A_VERSION` | alias-install-kit | `.env` files that `install.sh` wrote before 1.0.45: the compose files read `${M_AI_A_VERSION:-${EMBED_ASSISTANT_VERSION:-latest}}`, `install.sh` run again renames the line, `upgrade.sh` writes the one the compose file reads | server wireNames | 1.0.48 |
 | 14 | Metrics `ea_*` | `ga_*` | alias-metrics | Dashboards and alerts. See *Decisions* | api.test.ts | 1.0.48 |
 | 15a | Crawler name `embed-assistant` in robots.txt groups and `<meta name>` | `m-ai-a` | alias-crawler-name | Sites' robots.txt and meta tags. See *Decisions* | server wireNames | 1.0.48 |
 | 15b | `embed-assistant-ingest` in the crawler's default User-Agent (`FETCH_USER_AGENT`, `safeFetch.ts`): `m-ai-a-ingest/1.0 (+https://github.com/kukutx/m-ai-a; formerly embed-assistant-ingest)` | `m-ai-a-ingest` | alias-crawler-name | Sites' firewall rules that allow or block the crawler by name. See *Decisions* | server wireNames | 1.0.48 |
 | 16a | `/widget/embed-assistant.d.ts` | `/widget/m-ai-a.d.ts` | alias-types-file | TypeScript sites that download the declarations; same body | smoke.test.ts; widget wireNames | 1.0.48 |
 | 16b | `ea_widget()` | `ga_widget()` | alias-php-helper | PHP pages that call the copied helper: a one-line wrapper in `m_ai_a.php` | server wireNames (literal); `php -l` | 1.0.48 |
+| 17 | Image `ghcr.io/kukutx/embed-assistant` | `ghcr.io/kukutx/m-ai-a` | alias-image, alias-install-kit | Servers and Helm releases installed before 1.0.45 pull the old name: every release publishes both; the kit pulls a version that exists only under the old name and tags it under the new one | server wireNames | 1.0.48 |
+| 18 | Helm chart `embed-assistant` | `m-ai-a` | alias-helm-chart | Releases installed before 1.0.45: the chart's name is part of every resource name and of the Deployments' selector, which cannot change. `nameOverride: embed-assistant` keeps them; an upgrade without it stops before changing anything | CI job `helm` (a release installed as `ea` with the override, a new one as `ga`); server wireNames | the upgrade check 1.0.48; the override stays for those releases |
+| 19 | HKDF salt `embed-assistant` | `m-ai-a` | alias-secret-salt | Stored secrets, chat session tokens and the single sign-on state written before 1.0.45: the old salt's key decrypts and verifies, never encrypts. Each server moves the stored secrets to the new salt 10 minutes after it starts, once no server before 1.0.45 is connected (those connect as `postgres.js`, new ones as `m-ai-a`); `rotateSecrets.js --before-1.0.45` moves them back for a rollback | secretSalt.test.ts; server wireNames (both salts' vectors); sso.test.ts | 1.0.48 |
+| 20 | Install folder `/opt/embed-assistant` | `/opt/m-ai-a` | alias-install-kit | `install.sh` run again moves it and leaves a link at the old path | server wireNames | 1.0.48 |
+| 21 | Compose project `embed-assistant`, database default `embed_assistant` in the compose files | `m_ai_a` for new installs | alias-install-kit | The volumes and database of installs before 1.0.45: `install.sh` and `upgrade.sh` write `COMPOSE_PROJECT_NAME` and `POSTGRES_DB` into `.env`; the compose files default to `embed_assistant` | server wireNames | the compose default 1.0.48; installs keep their names in `.env` |
+| 22 | Deploy-gate actions `embed-assistant`, `-status`, `-backup` | `m-ai-a`, `-status`, `-backup` | alias-install-kit, alias-deploy-gate | Deploy keys of servers set up before 1.0.45 may run only the old actions: `install.sh` makes them run the new ones, and the Deploy and Operations workflows fall back to them | server wireNames | 1.0.48 |
+| 23 | Backups `embed-assistant-*.dump`, cron file `embed-assistant-backup`, log `/var/log/embed-assistant-backup.log` | `m-ai-a-*` | alias-install-kit | The 14-day cleanup removes both names, `install.sh` replaces the old cron file, `status.sh` reads either log | server wireNames | 1.0.48 |
+| 24 | Oracle Cloud VM, network, bucket `embed-assistant-backups`, lifecycle policy | `m-ai-a`, `m-ai-a-backups` | alias-oracle-cloud | `create-vm.sh` and `offsite-backup.sh` find resources made before 1.0.45 under the old names; the lifecycle rule covers both backup names | server wireNames | 1.0.48 |
+| 25 | Instance metadata key `embed_assistant_backup_url` | `m_ai_a_backup_url` | alias-oracle-cloud, alias-install-kit | A `backup.sh` of either version finds the upload address: `offsite-backup.sh` writes both keys, `backup.sh` reads both (with only the old key it uploads under the old name, which that bucket's rule deletes) | server wireNames | 1.0.48 |
 | | Tests and doc notes of these aliases | | alias-tests, alias-docs | They name the old names on purpose and go with the aliases | | with the aliases |
 
-The aliases of the deploy files (alias 13, the image, the Helm chart, the secret salt, installed paths) come with chore/rename-ga-deploy. They get rows here when it is merged.
+Rows 13 and 17 to 25 come from chore/rename-ga-deploy (the deploy files' rename, merged in dd71447); its report has the reasoning and the mutation proofs of each.
 
 ### Decisions
 
@@ -153,7 +160,6 @@ The aliases of the deploy files (alias 13, the image, the Helm chart, the secret
   - the 1.0.45 entry, which names the old names on purpose;
   - the applied migrations.
 - **This folder and the three guards** (skip).
-- **Until chore/rename-ga-deploy is merged:** the deploy files (scope `deploy-builder`).
 - **Third-party names:** none in the tree. cPanel's `ea-nodejs` is not used.
 
 Final search (`ea-`, `ea_`, `EA_`, `--ea-`, `data-ea-`, `embed-assistant`, `embed_assistant`, `EmbedAssistant`, `EMBED_ASSISTANT`): every match is on a marked alias line, in a guard, in this folder or in history.
@@ -165,10 +171,10 @@ Final search (`ea-`, `ea_`, `EA_`, `--ea-`, `data-ea-`, `embed-assistant`, `embe
   - the action headers under both names;
   - webhook signatures and event names, and the MCP name;
   - key prefixes, old keys accepted and masked;
-  - the HKDF vector;
+  - the HKDF vectors of both salts;
   - the crawler name and the old robots group and meta tag, and the User-Agent;
   - metric names, the default database, every env name of `config.ts`;
-  - the literals: one row per name written in code, including each alias constant.
+  - the literals: one row per name written in code, including each alias constant, and for the deploy files each new name next to the old one it still reads (59 rows).
 - **`packages/widget/test/wireNames.test.ts`** checks:
   - the loader path and `window.MAiA`;
   - `window.EmbedAssistant` with its queue and event, `EmbedAssistantConfig`;
@@ -182,7 +188,8 @@ Final search (`ea-`, `ea_`, `EA_`, `--ea-`, `data-ea-`, `embed-assistant`, `embe
   - the old script-tag snippet: queued `on` and `setContext`, `embed-assistant:loaded`, `[data-embed-assistant]{--ea-accent}`, a `data-ea-scheme` variant, and a conversation kept under the old key that survives a reload;
   - the single-page-app snippet with `EmbedAssistantConfig`.
 - **Database-backed tests of the aliases:**
-  - `sso.test.ts`: old cookie, old session and key;
+  - `sso.test.ts`: old cookie signed with the old salt, old session and key;
+  - `secretSalt.test.ts`: stored secrets of the old salt are read, moved to the new one only when no older server is connected, and moved back;
   - `locks.test.ts`: both locks;
   - `streaming.test.ts`: both channels, and the marked copy is ignored;
   - `startup.test.ts`: the hint for the database name;
@@ -192,6 +199,7 @@ Final search (`ea-`, `ea_`, `EA_`, `--ea-`, `data-ea-`, `embed-assistant`, `embe
   - `ADMIN_KEY_PREFIX` changed to `gx_admin_`: server wireNames "keep their prefixes" failed (a new name).
   - The copy of the `ea-` action headers removed: server wireNames "action calls" failed (an alias).
   - The move of the old storage prefix removed: widget wireNames "moves what it kept under embed-assistant:" failed (an alias).
+  - The old salt's key removed from the single sign-on callback: sso.test.ts "accepts what was made before the rename" failed with "the sign-in expired" (an alias).
 
 ## Removing the aliases (1.0.48 at the earliest)
 
@@ -202,4 +210,4 @@ When every known install runs 1.0.45 or later:
 3. Run `node scripts/rename/rename.mjs --check`, then the guards: an old name left behind now stops the script.
 4. Add a CHANGELOG entry under *Before you upgrade*.
 
-The database name of existing installs stays.
+What installs keep for good stays: their database and compose project names in `.env`, and `nameOverride: embed-assistant` on Helm releases installed before 1.0.45.
