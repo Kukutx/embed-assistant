@@ -27,7 +27,8 @@ export const present = (...kids) => kids.flat().filter((c) => c !== null && c !=
 export const hashParam = (name) => new URLSearchParams(location.hash.split("?")[1] ?? "").get(name);
 /** The page open now (`#/view/…?…`), as the shell names it. */
 export const currentPage = () => (location.hash.replace(/^#\//, "") || "overview").split(/[/?]/)[0];
-export const fmtDate = (s) => (s ? new Date(s).toLocaleString(LANG) : "—");
+/** A date and time to the minute (seconds only add noise in lists and messages). */
+export const fmtDate = (s) => (s ? new Date(s).toLocaleString(LANG, { year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "—");
 /** The browser's IANA time zone for the server's day counts (`tz`); UTC when it has none or gives an offset. */
 export const viewerZone = () => {
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -215,6 +216,8 @@ const CONFLICTS = () => ({
   has_password: tx("This person already has a password: send them a link to set a new one."),
   passwords_off: tx("This organization does not allow passwords: people sign in with single sign-on."),
   user_disabled: tx("This person is disabled: enable them first."),
+  password_changed: tx("Your password was changed meanwhile (in another tab, or with a link): sign in again with the new one."),
+  no_session: tx("Your session has ended: sign in again, then add the passkey."),
   email_shared: tx("This e-mail also signs in to another organization on this server: its held attempts end on their own."),
   sso_required: tx("Set up and enable single sign-on first: otherwise people could sign in only with admin keys."),
   sso_owner_required: tx("An Owner must sign in with single sign-on first: otherwise no Owner could sign in."),
@@ -234,7 +237,7 @@ const OWNER_ONLY = () => ({
   "sso.disable": tx("Only an Owner can switch single sign-on off."),
   "sso.settings": tx("Only an Owner can change single sign-on."),
   "settings.local-passwords": tx("Only an Owner can turn passwords on or off."),
-  "users.sign-in-reset": tx("Only an Owner can send a set-password link to an Owner or Admin, or reset their second factor."),
+  "users.sign-in-reset": tx("Only an Owner can send a set-password link to an Owner or Admin, or reset their two-step verification."),
 });
 /** What the console calls a value, by its API path, when the form does not say it. */
 const FIELD_LABELS = () => ({
@@ -415,7 +418,7 @@ export function errorNotice(err, form) {
     markField(err.field, err.message);
     err.field.focus();
   }
-  return h("div", { class: "notice error pre", role: "alert" }, p.text, technicalDetails(p.technical));
+  return h("div", { class: "notice error pre", role: "alert", "data-session-ended": err?.code === "session_ended" }, p.text, technicalDetails(p.technical));
 }
 
 let fieldMessages = 0;
@@ -536,6 +539,8 @@ export function readOnly(form) {
 
 // ------------------------------------------------------------------ dialogs
 export function modal(title, content, { wide = false } = {}) {
+  // Where the focus goes back when the dialog closes: the control that opened it, also when it was busy (disabled) meanwhile.
+  const opener = document.activeElement && document.activeElement !== document.body ? document.activeElement : lastFocus;
   // Asks first when a form in it has unsaved changes (see guardUnsaved).
   const close = async () => {
     if (await mayLeave(dlg)) dlg.close();
@@ -560,11 +565,19 @@ export function modal(title, content, { wide = false } = {}) {
   dlg.addEventListener("close", () => {
     window.removeEventListener("hashchange", leave);
     dlg.remove();
+    // Unless something took the focus meanwhile (a row after its action, a new page), it goes back to the opener.
+    setTimeout(() => {
+      if ((!document.activeElement || document.activeElement === document.body) && opener?.isConnected && !opener.disabled) opener.focus();
+    });
   });
   document.body.append(dlg);
   dlg.showModal();
   return dlg;
 }
+
+/** The element that had the focus last (see modal). */
+let lastFocus = null;
+document.addEventListener("focusin", (e) => (lastFocus = e.target));
 
 /** Ids that tie a dialog to its message (aria-describedby). */
 let dialogMessages = 0;
@@ -610,9 +623,16 @@ export function showError(what) {
   const id = `dlg-msg-${++dialogMessages}`;
   const body = what instanceof Error ? errorNotice(what) : h("p", { class: "notice error pre", text: what });
   body.id = id;
-  const dlg = modal(tx("Something went wrong"), h("div", {}, body, h("div", { class: "row end" }, h("button", { class: "btn", type: "button", text: tx("Close"), onclick: () => dlg.close() }))));
+  // A refusal by a rule (the last owner, an owner-only action, a clash) is not a failure: its title and a plain notice
+  // say so, and the Close in the title bar is the only button.
+  const refused = what instanceof ApiError && (what.status === 403 || what.status === 409);
+  if (refused) body.classList.remove("error");
+  const dlg = modal(
+    refused ? tx("This cannot be done") : tx("Something went wrong"),
+    h("div", {}, body, refused ? null : h("div", { class: "row end" }, h("button", { class: "btn", type: "button", text: tx("Close"), onclick: () => dlg.close() }))),
+  );
   dlg.setAttribute("aria-describedby", id);
-  dlg.classList.add("narrow");
+  dlg.classList.add("narrow", "shown-error");
   return dlg;
 }
 
@@ -751,6 +771,7 @@ const ICONS = {
   account: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 21a7.5 7.5 0 0 1 15 0",
   logo: "M5 5h14v10H10l-5 4z",
   chevron: "M7 14l5-5 5 5",
+  key: "M21 2l-2 2m-7.6 7.6a5.5 5.5 0 1 1-7.8 7.8 5.5 5.5 0 0 1 7.8-7.8zm0 0 4.1-4.1m0 0 3 3L22 7l-3-3m-3.5 3.5L19 4",
 };
 export function icon(name) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");

@@ -2821,6 +2821,8 @@ export const AuthMethods = z.object({
   sso: z.object({ enabled: z.boolean(), tenantRequired: z.boolean() }),
   /** `enabled`: some organization allows passwords; `forgotPassword`: the server can send e-mail. */
   password: z.object({ enabled: z.boolean(), forgotPassword: z.boolean() }),
+  /** No console account has a password and no single sign-on is set up (a new installation): the admin key comes first. */
+  keyFirst: z.boolean(),
 });
 export type AuthMethods = z.infer<typeof AuthMethods>;
 
@@ -2847,9 +2849,18 @@ export const SignInStep = z.discriminatedUnion("next", [
     next: z.literal("done"),
     /** Shown once, right after a second factor was set up. */
     recoveryCodes: z.array(z.string()).optional(),
+    /** After signing in with a recovery code: how many are left. */
+    recoveryCodesLeft: z.number().int().min(0).optional(),
   }),
   z.object({ next: z.literal("second-factor"), pending: z.string(), methods: z.array(SecondFactorMethod) }),
-  z.object({ next: z.literal("setup"), pending: z.string(), postponable: z.boolean(), dueAt: Timestamp.nullable() }),
+  z.object({
+    next: z.literal("setup"),
+    pending: z.string(),
+    postponable: z.boolean(),
+    dueAt: Timestamp.nullable(),
+    /** An owner or admin reset the person's second factor since it was last set up. */
+    afterReset: z.boolean().optional(),
+  }),
 ]);
 export type SignInStep = z.infer<typeof SignInStep>;
 
