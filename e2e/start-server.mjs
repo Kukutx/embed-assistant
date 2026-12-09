@@ -24,7 +24,8 @@ await admin.end();
 
 const port = process.env.E2E_PORT ?? "8788";
 // PUBLIC_BASE_URL makes the seeded widget accept this origin, so the demo page can embed it.
-const env = { ...process.env, NODE_ENV: "production", DATABASE_URL: url.href, PORT: port, PUBLIC_BASE_URL: `http://localhost:${port}`, LOG_LEVEL: "warn" };
+// API sources read a test API that the tests start on this machine (a private address).
+const env = { ...process.env, NODE_ENV: "production", DATABASE_URL: url.href, PORT: port, PUBLIC_BASE_URL: `http://localhost:${port}`, LOG_LEVEL: "warn", INGEST_ALLOW_PRIVATE_NETWORKS: "true" };
 // A fixed key for a throwaway database; never used outside these tests.
 env.SECRET_KEY = "e2e-only-secret-key-not-for-real-use-0123456789";
 // E-mail goes to a sink on a free port; tests read e2e/.mail.jsonl (set-password links, notices).
