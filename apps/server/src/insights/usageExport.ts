@@ -233,23 +233,34 @@ export async function usageExport(d: UsageExportDeps, tenantId: string, q: Usage
     r.resolved! += c.resolved;
   }
 
-  // Each bucket's end in local time (a day across a clock change has 23 or 25 hours); an hour is an hour.
+  // Each bucket ends where the next one starts. A day or a month by the rule of its start: one across a clock change
+  // has 23 or 25 hours, and where clocks change at midnight (Santiago, Cairo) the next day starts at 01:00 or 00:00.
+  // An hour is an hour, unless the clock moves by half an hour (Lord Howe): then it starts or ends at the change, the
+  // first quarter hour in or out of it (offsets and their changes fall on quarter hours).
   const starts = [...new Set([...rows.values()].map((r) => r.at.toISOString()))];
-  const ends = new Map<string, Date>();
+  const edges = new Map<string, { s: Date; e: Date }>();
   if (starts.length) {
     const step = `1 ${bucket}`;
-    const list = await sql<{ b: Date; e: Date }[]>`
-      SELECT b, CASE WHEN ${bucket} = 'hour' THEN b + interval '1 hour' ELSE ((b AT TIME ZONE ${tz}) + ${step}::interval) AT TIME ZONE ${tz} END AS e
+    const list =
+      bucket === "hour"
+        ? await sql<{ b: Date; s: Date; e: Date }[]>`
+      SELECT b, s, coalesce((SELECT min(q) FROM generate_series(s + interval '15 minutes', s + interval '1 hour', interval '15 minutes') q
+        WHERE date_trunc('hour', q, ${tz}) <> b), s + interval '1 hour') AS e
+      FROM (SELECT b, coalesce((SELECT min(q) FROM generate_series(b, b + interval '45 minutes', interval '15 minutes') q WHERE date_trunc('hour', q, ${tz}) = b), b) AS s
+        FROM unnest(${starts}::timestamptz[]) AS b) x`
+        : await sql<{ b: Date; s: Date; e: Date }[]>`
+      SELECT b, b AS s, date_trunc(${bucket}, (b AT TIME ZONE ${tz}) + ${step}::interval) AT TIME ZONE ${tz} AS e
       FROM unnest(${starts}::timestamptz[]) AS b`;
-    for (const x of list) ends.set(x.b.toISOString(), x.e);
+    for (const x of list) edges.set(x.b.toISOString(), { s: x.s, e: x.e });
   }
   const out = [...rows.values()].map(({ at, ...r }) => {
-    const start = withOffset(at, tz);
+    const edge = edges.get(at.toISOString()) ?? { s: at, e: at };
+    const start = withOffset(edge.s, tz);
     return {
       ...r,
       bucket: label(start.local, bucket),
       bucketStart: start.iso,
-      bucketEnd: withOffset(ends.get(at.toISOString()) ?? at, tz).iso,
+      bucketEnd: withOffset(edge.e, tz).iso,
       inputTokens: Math.round(r.inputTokens),
       outputTokens: Math.round(r.outputTokens),
       estimatedCost: r.estimatedCost === null ? null : round6(r.estimatedCost),

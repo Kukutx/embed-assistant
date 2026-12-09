@@ -51,7 +51,7 @@ const exportOf = (rows: UsageExportRow[], by: UsageExport["by"] = "assistant"): 
 
 describe("usage CSV", () => {
   it("quotes text, doubles quotes, keeps line breaks inside a cell and stops formulas", () => {
-    const csv = usageCsv(exportOf([row({ groupName: 'Ufficio "Anagrafe", sede\ncentrale' }), row({ groupName: '=HYPERLINK("https://example.com","x")' }), row({ groupName: "+39 06 1234" }), row({ groupName: "-1+2" }), row({ groupName: "@SUM(A1)" }), row({ groupName: "\tcmd" })]), "comma");
+    const csv = usageCsv(exportOf([row({ groupName: 'Ufficio "Anagrafe", sede\ncentrale' }), row({ groupName: '=HYPERLINK("https://example.com","x")' }), row({ groupName: "+39 06 1234" }), row({ groupName: "-1+2" }), row({ groupName: "@SUM(A1)" }), row({ groupName: "\tcmd" }), row({ groupName: "\rcmd" })]), "comma");
     expect(csv.startsWith("﻿")).toBe(true);
     const lines = csv.slice(1).split("\r\n");
     expect(lines[0]).toBe("bucket,bucket_start,bucket_end,assistant_id,assistant_name,conversations,handoffs,resolved_by_assistant,runs,failed_runs,input_tokens,output_tokens,estimated_cost,cost_partial");
@@ -61,6 +61,7 @@ describe("usage CSV", () => {
     expect(lines[4]).toContain(`"'-1+2"`);
     expect(lines[5]).toContain(`"'@SUM(A1)"`);
     expect(lines[6]).toContain(`"'\tcmd"`);
+    expect(lines[7]).toContain(`"'\rcmd"`);
     expect(lines.at(-1)).toBe("");
   });
 
@@ -273,7 +274,51 @@ describe.skipIf(!DB)("usage export (postgres)", () => {
     expect(byId[ids.priced!]).toMatchObject({ groupName: "Priced", runs: 0, inputTokens: 100, outputTokens: 50, estimatedCost: 0.0007, costPartial: false });
     // A model on your network costs nothing; a run stopped before any model has none.
     expect(byId.ollama).toMatchObject({ runs: 1, estimatedCost: 0, costPartial: false });
-    expect(byId.none).toMatchObject({ groupName: null, runs: 1, failedRuns: 0 });
+    // A row without a model has no conversation figures either: they are not any model's.
+    expect(byId.none).toMatchObject({ groupName: null, runs: 1, failedRuns: 0, conversations: null, handoffs: null, resolved: null });
+    expect(e.items.every((r) => r.conversations === null && r.handoffs === null && r.resolved === null)).toBe(true);
+  });
+
+  it("ends each day where the next one starts where clocks change at midnight (Santiago)", async () => {
+    // America/Santiago: on 6 September 2026 clocks go from 00:00 (UTC-4) to 01:00 (UTC-3), so that day starts at 01:00.
+    const before = await conversation("a", "A", "WA", "2026-09-06T02:00:00Z");
+    await run("a", before, "WA", "2026-09-06T02:01:00Z", { dep: "ollama", inp: 1, out: 1 });
+    const during = await conversation("a", "A", "WA", "2026-09-06T12:00:00Z");
+    await run("a", during, "WA", "2026-09-06T12:01:00Z", { dep: "ollama", inp: 2, out: 2 });
+    // 00:30 on 7 September (UTC-3): the next day, though within 24 hours of the 6th's start.
+    const after = await conversation("a", "A", "WA", "2026-09-07T03:30:00Z");
+    await run("a", after, "WA", "2026-09-07T03:31:00Z", { dep: "ollama", inp: 4, out: 4 });
+    const e = await exp("from=2026-09-05&to=2026-09-08&bucket=day&tz=America/Santiago");
+    expect(e.items.map((r) => [r.bucket, r.bucketStart, r.bucketEnd, r.inputTokens])).toEqual([
+      ["2026-09-05", "2026-09-05T00:00:00-04:00", "2026-09-06T01:00:00-03:00", 1],
+      ["2026-09-06", "2026-09-06T01:00:00-03:00", "2026-09-07T00:00:00-03:00", 2],
+      ["2026-09-07", "2026-09-07T00:00:00-03:00", "2026-09-08T00:00:00-03:00", 4],
+    ]);
+    // Each bucket ends where the next starts.
+    for (let i = 1; i < e.items.length; i++) expect(Date.parse(e.items[i - 1]!.bucketEnd)).toBe(Date.parse(e.items[i]!.bucketStart));
+  });
+
+  it("gives an hour cut by a half-hour clock change only its own part (Lord Howe)", async () => {
+    // Australia/Lord_Howe: at 15:00 UTC on 4 April 2026 clocks go back from 02:00 (UTC+11) to 01:30 (UTC+10:30).
+    const c = await conversation("a", "A", "WA", "2026-04-04T14:10:00Z");
+    await run("a", c, "WA", "2026-04-04T14:10:00Z", { dep: "ollama", inp: 1, out: 1 });
+    await run("a", c, "WA", "2026-04-04T15:10:00Z", { dep: "ollama", inp: 2, out: 2 });
+    const e = await exp("from=2026-04-04T14:00:00Z&to=2026-04-04T16:00:00Z&bucket=hour&tz=Australia/Lord_Howe");
+    expect(e.items.map((r) => [r.bucket, r.bucketStart, r.bucketEnd, r.inputTokens])).toEqual([
+      ["2026-04-05 01:00", "2026-04-05T01:00:00+11:00", "2026-04-05T01:30:00+10:30", 1],
+      ["2026-04-05 01:30", "2026-04-05T01:30:00+10:30", "2026-04-05T02:00:00+10:30", 2],
+    ]);
+  });
+
+  it("counts model calls outside runs only within the range", async () => {
+    await sql`INSERT INTO model_usage (tenant_id, hour, deployment_id, input_tokens, output_tokens)
+      VALUES (${tenants.a}, '2026-08-10T10:00:00Z', 'cloud', 7, 3), (${tenants.a}, '2026-08-12T10:00:00Z', 'cloud', 11, 5), (${tenants.a}, '2026-08-14T10:00:00Z', 'cloud', 13, 7)`;
+    try {
+      const e = await exp("from=2026-08-11&to=2026-08-13&bucket=day");
+      expect(e.items.map((r) => [r.bucket, r.inputTokens, r.outputTokens])).toEqual([["2026-08-12", 11, 5]]);
+    } finally {
+      await sql`DELETE FROM model_usage WHERE tenant_id = ${tenants.a} AND hour < '2026-09-01'`;
+    }
   });
 
   it("limits the range by bucket, counted in local days", async () => {
