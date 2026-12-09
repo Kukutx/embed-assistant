@@ -179,4 +179,13 @@ describe("rotate-secrets: its options", () => {
       expect(r.stderr).not.toContain("Invalid configuration");
     }
   }, 60_000);
+
+  it("refuses a dry run of the move back, before anything is read", () => {
+    for (const args of [["--dry-run", "--before-1.0.45"], ["--before-1.0.45", "--dry-run"]]) {
+      const r = run(...args);
+      expect(r.status, args.join(" ")).toBe(2);
+      expect(r.stderr).toContain("--before-1.0.45 has no dry run");
+      expect(r.stderr).not.toContain("Invalid configuration");
+    }
+  }, 60_000);
 });
