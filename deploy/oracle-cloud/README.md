@@ -29,6 +29,8 @@ Settings: `NAME`, `OCPUS`, `MEMORY_GB`, `RETRY_MINUTES`, `COMPARTMENT_ID`
 nothing if the instance exists. `NAME` is `m-ai-a`; a VM or network made before
 1.0.45 is named `embed-assistant`, and both scripts find it under that name
 (the bucket `embed-assistant-backups` too) until 1.0.48.
+The VM runs the [single-server kit](../single-server/): to go back to a version
+before 1.0.45, follow [its steps](../single-server/README.md#going-back-to-a-version-before-1045).
 
 ## Off-site backups
 

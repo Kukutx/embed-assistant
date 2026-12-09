@@ -40,8 +40,10 @@ The workflow runs `ssh deploy@<host> m-ai-a <version>`, which runs [`upgrade.sh`
 
 Another app on the same server gets its own `/etc/deploy-gate/<name>` and its own key, whose `authorized_keys` line names only that action (`command="/usr/local/bin/deploy-gate <name>",restrict ...`); its workflow runs `ssh deploy@<host> <name> [argument]`. A key can run only the actions its line lists.
 
+For a second safeguard, put the secret in a GitHub environment (Settings, Environments) instead of the repository, limited to the `main` branch or with required reviewers, and add `environment: <name>` to the job.
+
 ### Set up before 1.0.45
 
 Servers set up before 1.0.45 have the actions `embed-assistant`, `embed-assistant-status` and `embed-assistant-backup`, and their deploy key may run only those. Nothing has to change: without `DEPLOY_ACTION`, the workflows ask for `m-ai-a` first and, when the key may not run it, for `embed-assistant` (until 1.0.48). Running [`install.sh`](../single-server/install.sh) again adds the `m-ai-a` actions and makes the old ones aliases of them. To move the key to the new names, replace the three old names with `m-ai-a m-ai-a-status m-ai-a-backup` in the key's `command=` line in `/home/deploy/.ssh/authorized_keys`.
 
-For a second safeguard, put the secret in a GitHub environment (Settings, Environments) instead of the repository, limited to the `main` branch or with required reviewers, and add `environment: <name>` to the job.
+Going back to a version before 1.0.45 with the workflow (version `1.0.44`) is safe once `install.sh` has been run again: the server's `upgrade.sh` then moves the stored secrets back first. With an `upgrade.sh` from before 1.0.45, follow [these steps](../single-server/README.md#going-back-to-a-version-before-1045) on the server instead.
