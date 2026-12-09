@@ -11,7 +11,7 @@ image:
 imagePullSecrets: []
 
 # A release installed before 1.0.45, when the chart was named embed-assistant, keeps its resource names and the
-# Deployments' selector (which cannot change) with nameOverride: embed-assistant. Its upgrade stops with this
+# Deployments' selector (which cannot change) with nameOverride: embed-assistant, the name before 1.0.45. Its upgrade stops with this
 # advice, before changing anything, while the value is missing.
 nameOverride: ""
 fullnameOverride: ""

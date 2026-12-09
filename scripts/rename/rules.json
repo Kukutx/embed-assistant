@@ -20,12 +20,6 @@
       "id": "history",
       "files": ["CHANGELOG.md", "apps/server/migrations/**"],
       "why": "Released history and applied migrations are not rewritten. The CHANGELOG entry of the rename names the old names on purpose."
-    },
-    {
-      "id": "deploy-builder",
-      "files": ["deploy/**", ".github/workflows/**", "Dockerfile", "docker-compose*.yml", "apps/server/src/lib/crypto.ts"],
-      "why": "Temporary, while a second builder renames these paths on chore/rename-ga-deploy (install kits, Helm chart, workflows, image, the secret salt). Removed when that branch is merged here.",
-      "ref": "brief A, 2026-12-09"
     }
   ],
   "keep": [
@@ -208,6 +202,66 @@
       "examples": ["`EA-Signature`", "`window.EmbedAssistant`", "`--ea-*`", "`ea_widget(...)`"],
       "ref": "aliases 1 to 16, removed in 1.0.48 at the earliest",
       "why": "The notes that tell sites and operators which old names still work until 1.0.48 and what to switch to (theming, website integration in English and Italian, action headers, keys, crawler, tracing, metrics). They go with the aliases."
+    },
+    {
+      "id": "alias-install-kit",
+      "pattern": "embed-assistant|embed_assistant|EMBED_ASSISTANT",
+      "line": "1\\.0\\.4[58]",
+      "count": { "deploy/single-server/README.md": 7, "deploy/single-server/backup.sh": 6, "deploy/single-server/docker-compose.yml": 6, "deploy/single-server/install.sh": 12, "deploy/single-server/status.sh": 1, "deploy/single-server/upgrade.sh": 10, "deploy/ssh-deploy/README.md": 4, "docker-compose.yml": 5 },
+      "files": ["deploy/single-server/**", "deploy/ssh-deploy/**", "docker-compose.yml"],
+      "examples": ["OLD_DIR=/opt/embed-assistant", "${POSTGRES_DB:-embed_assistant}", "EMBED_ASSISTANT_VERSION"],
+      "ref": "aliases 13 and 17 to 23, removed in 1.0.48 at the earliest",
+      "why": "Servers installed before 1.0.45 with the single-server kit or Docker Compose keep their folder (moved, linked), compose project, database, version line, backups, cron file, log and deploy-gate actions: the kit and the compose files still read or replace the old names, on the lines that say so."
+    },
+    {
+      "id": "alias-oracle-cloud",
+      "pattern": "embed-assistant|embed_assistant|EMBED_ASSISTANT",
+      "line": "1\\.0\\.4[58]",
+      "count": { "deploy/oracle-cloud/README.md": 2, "deploy/oracle-cloud/create-vm.sh": 3, "deploy/oracle-cloud/offsite-backup.sh": 11 },
+      "files": ["deploy/oracle-cloud/**"],
+      "examples": ["NAME=embed-assistant", "BUCKET=embed-assistant-backups", "embed_assistant_backup_url"],
+      "ref": "aliases 24 and 25, removed in 1.0.48 at the earliest",
+      "why": "Oracle Cloud resources made before 1.0.45 (VM, network, bucket, lifecycle policy) are found under their old names, the lifecycle rule covers both backup names, and the instance metadata carries the upload address under both keys for a backup.sh of either version."
+    },
+    {
+      "id": "alias-deploy-gate",
+      "pattern": "embed-assistant",
+      "line": "1\\.0\\.4[58]",
+      "count": { ".github/workflows/deploy.yml": 2, ".github/workflows/operations.yml": 2 },
+      "files": [".github/workflows/deploy.yml", ".github/workflows/operations.yml"],
+      "examples": ["ACTION=embed-assistant"],
+      "ref": "alias 22, removed in 1.0.48 at the earliest",
+      "why": "Deploy keys of servers set up before 1.0.45 may run only the actions embed-assistant, -status and -backup: without DEPLOY_ACTION the workflows fall back to them when the gate refuses m-ai-a."
+    },
+    {
+      "id": "alias-image",
+      "pattern": "ghcr\\.io/kukutx/embed-assistant",
+      "line": "^\\s+ghcr\\.io/kukutx/embed-assistant\\s*$|1\\.0\\.4[58]",
+      "count": { ".github/workflows/release.yml": 1 },
+      "files": [".github/workflows/release.yml"],
+      "examples": ["ghcr.io/kukutx/embed-assistant"],
+      "ref": "alias 17, removed in 1.0.48 at the earliest",
+      "why": "Every release is also published as ghcr.io/kukutx/embed-assistant, the image that servers and Helm releases installed before 1.0.45 pull. The image list line holds no comment (it is part of the list)."
+    },
+    {
+      "id": "alias-helm-chart",
+      "pattern": "ea-embed-assistant|embed-assistant|(?<=helm template )ea(?= )",
+      "line": "1\\.0\\.4[58]",
+      "count": { ".github/workflows/ci.yml": 7, "deploy/helm/m-ai-a/README.md": 2, "deploy/helm/m-ai-a/templates/_helpers.tpl": 3, "deploy/helm/m-ai-a/values.yaml": 3 },
+      "files": ["deploy/helm/**", ".github/workflows/ci.yml"],
+      "examples": ["nameOverride: embed-assistant", "ea-embed-assistant"],
+      "ref": "alias 18 (the upgrade check removed in 1.0.48 at the earliest; nameOverride stays for releases installed before 1.0.45)",
+      "why": "A Helm release installed before 1.0.45 (chart embed-assistant) keeps its resource names and selector with nameOverride: embed-assistant; an upgrade without it stops before changing anything, and CI renders such a release."
+    },
+    {
+      "id": "alias-secret-salt",
+      "pattern": "\"embed-assistant\"",
+      "line": "alias until 1\\.0\\.48|before 1\\.0\\.45",
+      "count": { "apps/server/src/lib/crypto.ts": 1, "apps/server/test/secretSalt.test.ts": 2 },
+      "files": ["apps/server/src/lib/crypto.ts", "apps/server/test/secretSalt.test.ts"],
+      "examples": ["const OLD_SALT = \"embed-assistant\";"],
+      "ref": "alias 19, removed in 1.0.48 at the earliest",
+      "why": "Stored secrets and chat session tokens written before 1.0.45 used the HKDF salt embed-assistant: its key still decrypts and verifies them (never encrypts) until the server has moved the stored secrets to the new salt."
     }
   ],
   "moves": [
@@ -223,77 +277,77 @@
       "id": "page-api",
       "pattern": "EmbedAssistant",
       "replace": "MAiA",
-      "excludeScopes": ["history", "deploy-builder"],
+      "excludeScopes": ["history"],
       "why": "The page API and its types: window.MAiA, MAiAConfig, MAiAApi. The old globals stay as aliases (keep entries page-api-*)."
     },
     {
       "id": "page-api-camel",
       "pattern": "embedAssistant",
       "replace": "mAiA",
-      "excludeScopes": ["history", "deploy-builder"],
+      "excludeScopes": ["history"],
       "why": "camelCase forms: __mAiAMount (loader to chat file), mAiAChat (history state), dataset.mAiALoader."
     },
     {
       "id": "upper-name",
       "pattern": "EMBED_ASSISTANT",
       "replace": "M_AI_A",
-      "excludeScopes": ["history", "deploy-builder"],
+      "excludeScopes": ["history"],
       "why": "Environment names (M_AI_A_VERSION; the old one is still read, alias env-version)."
     },
     {
       "id": "snake-name",
       "pattern": "embed_assistant",
       "replace": "m_ai_a",
-      "excludeScopes": ["history", "deploy-builder"],
+      "excludeScopes": ["history"],
       "why": "The default and test database names, span attributes m_ai_a.*, m_ai_a.php."
     },
     {
       "id": "project-name",
       "pattern": "embed-assistant",
       "replace": "m-ai-a",
-      "excludeScopes": ["history", "deploy-builder"],
+      "excludeScopes": ["history"],
       "why": "The project's name everywhere: workspace packages @m-ai-a/*, data-m-ai-a, storage keys, events, the MCP and crawler names, user agents, titles, prose."
     },
     {
       "id": "short-name-dash",
       "pattern": "(?:(?<![A-Za-z0-9])|(?<=\\\\[A-Za-z]))ea-",
       "replace": "ga-",
-      "excludeScopes": ["history", "deploy-builder"],
+      "excludeScopes": ["history"],
       "why": "Internal short name with a dash: --ga-* properties, ga-* class names, data-ga-* attributes, ga-* headers, element ids, temporary folders. A letter or digit before it (idea-, area-) is another word. An escape sequence before it (\\nga-) is not a letter."
     },
     {
       "id": "short-name-dash-upper",
       "pattern": "(?:(?<![A-Za-z0-9])|(?<=\\\\[A-Za-z]))EA-",
       "replace": "GA-",
-      "excludeScopes": ["history", "deploy-builder"],
+      "excludeScopes": ["history"],
       "why": "Header names as the docs write them: GA-Signature, GA-User-*, GA-Conversation-Id."
     },
     {
       "id": "short-name-underscore",
       "pattern": "(?:(?<![A-Za-z0-9])|(?<=\\\\[A-Za-z]))ea_",
       "replace": "ga_",
-      "excludeScopes": ["history", "deploy-builder"],
+      "excludeScopes": ["history"],
       "why": "Key prefixes ga_admin_..., metrics ga_*, notify channels, the sign-in cookie ga_oidc, the PHP helper ga_widget()/ga_b64url()."
     },
     {
       "id": "short-name-upper-underscore",
       "pattern": "(?:(?<![A-Za-z0-9])|(?<=\\\\[A-Za-z]))EA_",
       "replace": "GA_",
-      "excludeScopes": ["history", "deploy-builder"],
+      "excludeScopes": ["history"],
       "why": "Upper-case names with the short name, should a branch add one."
     },
     {
       "id": "short-name-camel",
       "pattern": "(?:(?<![A-Za-z0-9_$])|(?<=\\\\[A-Za-z]))ea(?=[A-Z][a-z])",
       "replace": "ga",
-      "excludeScopes": ["history", "deploy-builder"],
+      "excludeScopes": ["history"],
       "why": "Properties on the shadow root and its stylesheets: gaName, gaNonce."
     },
     {
       "id": "short-name-examples",
       "pattern": "\\b(helm (?:install|upgrade|template|uninstall|status|rollback|test) |postgres://|/srv/|\"node )ea(?=[ :/])",
       "replace": "$1ga",
-      "excludeScopes": ["history", "deploy-builder"],
+      "excludeScopes": ["history"],
       "why": "The short name alone in examples: a Helm release, a database user, an install folder."
     },
     {
@@ -301,7 +355,6 @@
       "files": ["deploy/helm/**"],
       "pattern": "\"ea\\.([A-Za-z]+)\"",
       "replace": "\"ga.$1\"",
-      "excludeScopes": ["deploy-builder"],
       "why": "Internal short name: the chart's named templates (ga.fullname, ga.labels...)."
     }
   ]

@@ -17,12 +17,12 @@
 
 {{/*
 Stops the upgrade of a release installed before 1.0.45 without nameOverride: embed-assistant, before anything
-changes. The chart was named embed-assistant then: without the value its resources would be created again under
+changes. The chart was named embed-assistant before 1.0.45: without the value its resources would be created again under
 new names, or its Deployment would need another selector, which cannot change. Helm's lookup sees the cluster on
 install and upgrade only (helm template and a client-side dry run render as for a new release).
 */}}
 {{- define "ga.keepInstalledName" -}}
-{{- $old := "embed-assistant" -}}
+{{- $old := "embed-assistant" -}} {{- /* alias until 1.0.48 */ -}}
 {{- if and .Release.IsUpgrade (not .Values.nameOverride) -}}
 {{- $full := .Values.fullnameOverride | default (ternary .Release.Name (printf "%s-%s" .Release.Name $old) (contains $old .Release.Name)) | trunc 63 | trimSuffix "-" -}}
 {{- $web := lookup "apps/v1" "Deployment" .Release.Namespace $full -}}

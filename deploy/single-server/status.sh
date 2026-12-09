@@ -26,7 +26,7 @@ df -h . | awk 'NR==2 { print $4 " free of " $2 " (" $5 " used)" }'
 echo "== backups"
 ls -t backups/*.dump 2>/dev/null | head -3 | while read -r f; do echo "$(basename "$f")  $(du -h "$f" | cut -f1)"; done
 # The log of installs before 1.0.45 until the first backup since (until 1.0.48).
-for log in /var/log/m-ai-a-backup.log /var/log/embed-assistant-backup.log; do
+for log in /var/log/m-ai-a-backup.log /var/log/embed-assistant-backup.log; do  # alias until 1.0.48
   if [ -f "$log" ]; then tail -1 "$log"; break; fi
 done
 echo "== model end dates"

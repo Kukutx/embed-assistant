@@ -23,7 +23,7 @@ const KEY = "salt-secret-key-0123456789abcdefghijklmnop";
 const PREVIOUS = "prev-secret-key-0123456789abcdefghijklmnop";
 const OTHER = "other-secret-key-0123456789abcdefghijklmnop";
 /** A key of a server before 1.0.45, derived as it derived it. */
-const before = (secret: string, purpose: string) => Buffer.from(hkdfSync("sha256", secret, "embed-assistant", purpose, 32));
+const before = (secret: string, purpose: string) => Buffer.from(hkdfSync("sha256", secret, "embed-assistant", purpose, 32)); // the salt before 1.0.45
 const PURPOSE = "widget-secret-encryption";
 
 describe("the salt of 1.0.45", () => {

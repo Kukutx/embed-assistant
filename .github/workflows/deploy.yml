@@ -73,7 +73,7 @@ jobs:
           gate 2>~/gate.err || status=$?
           cat ~/gate.err >&2
           if [ "$status" = 2 ] && grep -qE '^(this key may not run|unknown action): m-ai-a$' ~/gate.err; then
-            ACTION=embed-assistant
+            ACTION=embed-assistant  # alias until 1.0.48
             gate
           else
             exit "$status"

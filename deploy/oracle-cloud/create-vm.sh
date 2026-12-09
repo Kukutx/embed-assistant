@@ -36,7 +36,7 @@ val() { local v; v=$("$@" 2>/dev/null || true); [ "$v" = "null" ] && v=""; print
 named() { [ -n "$(val oci compute instance list -c "$C" --display-name "$1" --query 'data[0].id' --raw-output)$(val oci network vcn list -c "$C" --display-name "$1" --query 'data[0].id' --raw-output)" ]; }
 if [ -z "$NAME" ]; then
   NAME=m-ai-a
-  if ! named m-ai-a && named embed-assistant; then NAME=embed-assistant; fi
+  if ! named m-ai-a && named embed-assistant; then NAME=embed-assistant; fi  # alias until 1.0.48
 fi
 
 say "Checking for an existing instance"

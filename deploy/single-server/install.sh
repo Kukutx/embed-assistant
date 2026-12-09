@@ -19,7 +19,7 @@
 # its database, volumes (COMPOSE_PROJECT_NAME), version and deploy-gate actions (as aliases).
 set -euo pipefail
 
-OLD_DIR=/opt/embed-assistant
+OLD_DIR=/opt/embed-assistant  # alias until 1.0.48
 move=""
 if [ -z "${DIR:-}" ]; then
   DIR=/opt/m-ai-a
@@ -79,7 +79,7 @@ pull_server() {
   local ref
   ref=$(docker compose config --images server | head -1)
   case "$ref" in
-    ghcr.io/kukutx/m-ai-a:*) docker pull -q "ghcr.io/kukutx/embed-assistant:${ref#*:}" >/dev/null && docker tag "ghcr.io/kukutx/embed-assistant:${ref#*:}" "$ref" ;;
+    ghcr.io/kukutx/m-ai-a:*) docker pull -q "ghcr.io/kukutx/embed-assistant:${ref#*:}" >/dev/null && docker tag "ghcr.io/kukutx/embed-assistant:${ref#*:}" "$ref" ;;  # alias until 1.0.48
     *) docker compose pull -q server ;;
   esac
 }
@@ -120,9 +120,9 @@ touch .env && chmod 600 .env
 # another database: an install made before 1.0.45 has the database embed_assistant (when its volume exists).
 setenv COMPOSE_PROJECT_NAME "$(project_of "$DIR")"
 project=$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' .env | tail -1 | tr -d "\"' ")
-if docker volume inspect "${project}_db-data" >/dev/null 2>&1; then setenv POSTGRES_DB embed_assistant; else setenv POSTGRES_DB m_ai_a; fi
+if docker volume inspect "${project}_db-data" >/dev/null 2>&1; then setenv POSTGRES_DB embed_assistant; else setenv POSTGRES_DB m_ai_a; fi  # alias until 1.0.48
 # The version line of installs before 1.0.45 keeps its value under the new name.
-if ! grep -q '^M_AI_A_VERSION=' .env; then sed -i 's/^EMBED_ASSISTANT_VERSION=/M_AI_A_VERSION=/' .env; fi
+if ! grep -q '^M_AI_A_VERSION=' .env; then sed -i 's/^EMBED_ASSISTANT_VERSION=/M_AI_A_VERSION=/' .env; fi  # alias until 1.0.48
 if [ -z "${DOMAIN:-}" ]; then
   DOMAIN=$(grep -s '^DOMAIN=' .env | cut -d= -f2- || true)
 fi
@@ -186,13 +186,13 @@ say "Daily backup at 03:30"
 echo "30 3 * * * root $DIR/backup.sh >> /var/log/m-ai-a-backup.log 2>&1" > /etc/cron.d/m-ai-a-backup
 chmod 644 /etc/cron.d/m-ai-a-backup
 # The cron file of installs before 1.0.45 would back up a second time.
-rm -f /etc/cron.d/embed-assistant-backup
+rm -f /etc/cron.d/embed-assistant-backup  # alias until 1.0.48
 
 # Deploy-gate actions (../ssh-deploy), where they were set up: m-ai-a, -status and -backup run this
 # install's scripts; the names of installs before 1.0.45 stay as aliases of them (until 1.0.48),
 # since deploy keys list the actions they may run.
 gate=/etc/deploy-gate
-if [ -e "$gate/m-ai-a" ] || [ -e "$gate/embed-assistant" ]; then
+if [ -e "$gate/m-ai-a" ] || [ -e "$gate/embed-assistant" ]; then  # alias until 1.0.48
   say "Deploy-gate actions"
   # Only the upgrade takes an argument (the version); status and backup take none.
   for action in m-ai-a:upgrade.sh m-ai-a-status:status.sh m-ai-a-backup:backup.sh; do
@@ -201,13 +201,13 @@ if [ -e "$gate/m-ai-a" ] || [ -e "$gate/embed-assistant" ]; then
     [ "$name" != m-ai-a ] || args=' "$@"'
     printf '#!/bin/sh\nexec %s%s\n' "$DIR/${action#*:}" "$args" > "$gate/$name"
     chmod 755 "$gate/$name"
-    old="$gate/embed-assistant${name#m-ai-a}"
+    old="$gate/embed-assistant${name#m-ai-a}"  # alias until 1.0.48
     if [ -e "$old" ]; then
       printf '#!/bin/sh\nexec %s%s\n' "$gate/$name" "$args" > "$old"
       chmod 755 "$old"
     fi
   done
-  echo "Actions: m-ai-a, m-ai-a-status, m-ai-a-backup (the embed-assistant ones run them)."
+  echo "Actions: m-ai-a, m-ai-a-status, m-ai-a-backup (the embed-assistant ones run them)."  # alias until 1.0.48
 fi
 
 say "Done"

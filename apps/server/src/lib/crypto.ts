@@ -3,7 +3,7 @@ import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes, ti
 /** HKDF salt of every key derived from SECRET_KEY. */
 const SALT = "m-ai-a";
 /** Salt of servers before 1.0.45: read only, until every stored secret is moved (removed in 1.0.48 at the earliest). */
-const OLD_SALT = "embed-assistant";
+const OLD_SALT = "embed-assistant";  // alias until 1.0.48
 
 const hkdf = (secret: string, salt: string, purpose: string) => Buffer.from(hkdfSync("sha256", secret, salt, purpose, 32));
 

@@ -28,16 +28,16 @@ addenv() {
 }
 # Installs before 1.0.45 name in .env the database and the compose project (volumes) they use, so that
 # the compose file's defaults can change later (1.0.48) without reaching another database or volume.
-grep -q '^POSTGRES_DB=' .env || addenv POSTGRES_DB embed_assistant
+grep -q '^POSTGRES_DB=' .env || addenv POSTGRES_DB embed_assistant  # alias until 1.0.48
 grep -q '^COMPOSE_PROJECT_NAME=' .env || addenv COMPOSE_PROJECT_NAME "$(basename "$PWD" | tr 'A-Z' 'a-z' | tr -cd 'a-z0-9_-' | sed 's/^[_-]*//')"
 
 # The version line is M_AI_A_VERSION; a compose file from before 1.0.45 (not replaced by install.sh
 # since) reads EMBED_ASSISTANT_VERSION only, so that one stays while it is there (until 1.0.48).
 key=M_AI_A_VERSION
-grep -q 'M_AI_A_VERSION' docker-compose.yml || key=EMBED_ASSISTANT_VERSION
+grep -q 'M_AI_A_VERSION' docker-compose.yml || key=EMBED_ASSISTANT_VERSION  # alias until 1.0.48
 setversion() {
-  if grep -qE '^(M_AI_A|EMBED_ASSISTANT)_VERSION=' .env; then
-    sed -i -E "s/^(M_AI_A|EMBED_ASSISTANT)_VERSION=.*/$key=$1/" .env
+  if grep -qE '^(M_AI_A|EMBED_ASSISTANT)_VERSION=' .env; then  # alias until 1.0.48
+    sed -i -E "s/^(M_AI_A|EMBED_ASSISTANT)_VERSION=.*/$key=$1/" .env  # alias until 1.0.48
   else
     addenv "$key" "$1"
   fi
@@ -45,7 +45,7 @@ setversion() {
 # Put the version line back exactly as it was (quotes and comments included), or remove it if there was none.
 restoreversion() {
   # The copy holds the secrets in .env: only the owner may read it (umask in a subshell, so after-upgrade.sh keeps yours).
-  (umask 077 && awk -v line="$1" '/^(M_AI_A|EMBED_ASSISTANT)_VERSION=/ { if (line != "" && !done) print line; done = 1; next } { print } END { if (line != "" && !done) print line }' .env >.env.restore)
+  (umask 077 && awk -v line="$1" '/^(M_AI_A|EMBED_ASSISTANT)_VERSION=/ { if (line != "" && !done) print line; done = 1; next } { print } END { if (line != "" && !done) print line }' .env >.env.restore)  # alias until 1.0.48
   # A rename replaces .env in one step: an interruption leaves the old file or the new one, never half of it.
   mv -f .env.restore .env
 }
@@ -56,7 +56,7 @@ pull_server() {
   local ref
   ref=$(docker compose config --images server | head -1)
   case "$ref" in
-    ghcr.io/kukutx/m-ai-a:*) docker pull -q "ghcr.io/kukutx/embed-assistant:${ref#*:}" >/dev/null && docker tag "ghcr.io/kukutx/embed-assistant:${ref#*:}" "$ref" ;;
+    ghcr.io/kukutx/m-ai-a:*) docker pull -q "ghcr.io/kukutx/embed-assistant:${ref#*:}" >/dev/null && docker tag "ghcr.io/kukutx/embed-assistant:${ref#*:}" "$ref" ;;  # alias until 1.0.48
     *) docker compose pull -q server ;;
   esac
 }
@@ -90,7 +90,7 @@ if record_fields_ok && . ./.upgrade-previous && { [ -n "$previous_image" ] && [ 
   echo "an earlier upgrade did not finish: its starting point is kept to go back to" >&2
 else
   # The line the compose file reads: its own name first, then the other (the compose file of 1.0.45 reads both).
-  previous_line=$(grep -m1 "^$key=" .env || grep -m1 -E '^(M_AI_A|EMBED_ASSISTANT)_VERSION=' .env || true)
+  previous_line=$(grep -m1 "^$key=" .env || grep -m1 -E '^(M_AI_A|EMBED_ASSISTANT)_VERSION=' .env || true)  # alias until 1.0.48
   previous_image=
   previous_ref=
   running=$(docker compose ps -q server 2>/dev/null | head -1)

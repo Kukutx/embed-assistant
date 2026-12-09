@@ -39,9 +39,9 @@ Nothing here is tied to the host. To move to a managed database (Supabase, Neon,
 
 Servers installed before 1.0.45 (as embed-assistant) keep their data. Run `install.sh` once, before or after upgrading to 1.0.45: it brings the `upgrade.sh` that can [go back below 1.0.45](#going-back-to-a-version-before-1045).
 
-- `install.sh` run again moves `/opt/embed-assistant` to `/opt/m-ai-a` and leaves a link at the old path. It writes the compose project name (`COMPOSE_PROJECT_NAME=embed-assistant`) and the database name (`POSTGRES_DB=embed_assistant`) into `.env`, so the same volumes and the same database stay in use. It renames the version line to `M_AI_A_VERSION`, replaces the backup cron file with `/etc/cron.d/m-ai-a-backup`, and turns the deploy-gate actions into aliases of the new ones (see [`../ssh-deploy`](../ssh-deploy/)).
+- On a server installed before 1.0.45, `install.sh` run again moves `/opt/embed-assistant` to `/opt/m-ai-a` and leaves a link at the old path. It writes the compose project name (`COMPOSE_PROJECT_NAME=embed-assistant`) and the database name (`POSTGRES_DB=embed_assistant`) into `.env`, so the same volumes and the same database stay in use. It renames the version line to `M_AI_A_VERSION`, replaces the backup cron file with `/etc/cron.d/m-ai-a-backup`, and turns the deploy-gate actions into aliases of the new ones (see [`../ssh-deploy`](../ssh-deploy/)).
 - `upgrade.sh` writes `POSTGRES_DB` and `COMPOSE_PROJECT_NAME` into `.env` when they are missing, and keeps the version line that the compose file reads.
-- Each release is published both as `ghcr.io/kukutx/m-ai-a` and as `ghcr.io/kukutx/embed-assistant`. Both scripts pull a version that exists only under the old name and tag it under the new one.
+- Each release is published both as `ghcr.io/kukutx/m-ai-a` and, until 1.0.48, as `ghcr.io/kukutx/embed-assistant`. Both scripts pull a version that exists only under the old name and tag it under the new one.
 
 The old names keep working until 1.0.48 at the earliest: the database default, the path link, the version line `EMBED_ASSISTANT_VERSION` and the old deploy-gate actions.
 

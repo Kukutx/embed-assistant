@@ -124,11 +124,11 @@ jobs:
       - name: Installed releases keep their resource names
         run: |
           # A release installed before 1.0.45 (the chart was embed-assistant) as ea has resources named ea-embed-assistant, and Deployments
-          # select their pods by app.kubernetes.io/name, which cannot change: with nameOverride=embed-assistant both stay.
+          # select their pods by app.kubernetes.io/name, which cannot change: with nameOverride=embed-assistant (the name before 1.0.45) both stay.
           chart=deploy/helm/m-ai-a
-          rendered=$(helm template ea "$chart" -f "$chart/ci/full-values.yaml" --set nameOverride=embed-assistant)
-          grep -q '^  name: ea-embed-assistant$' <<<"$rendered" || { echo "the release's resource names changed"; exit 1; }
-          grep -q '^ *app.kubernetes.io/name: embed-assistant$' <<<"$rendered" || { echo "the selector label changed"; exit 1; }
+          rendered=$(helm template ea "$chart" -f "$chart/ci/full-values.yaml" --set nameOverride=embed-assistant)  # a release installed before 1.0.45
+          grep -q '^  name: ea-embed-assistant$' <<<"$rendered" || { echo "the release's resource names changed"; exit 1; }  # a release installed before 1.0.45
+          grep -q '^ *app.kubernetes.io/name: embed-assistant$' <<<"$rendered" || { echo "the selector label changed"; exit 1; }  # a release installed before 1.0.45
           # A new release is named after the chart.
           rendered=$(helm template ga "$chart" -f "$chart/ci/full-values.yaml")
           grep -q '^  name: ga-m-ai-a$' <<<"$rendered" || { echo "a new release is not named ga-m-ai-a"; exit 1; }
