@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Renames the project embed-assistant to m-ai-a (internal short name ea to ga) by the rules in rules.json,
-// keeping every name on the wire. Safe to run again: a second run changes nothing.
+// Renames the project embed-assistant to m-ai-a (internal short name ea to ga) by the rules in rules.json.
+// Old names stay only where a keep entry protects them (the compatibility aliases) or in history (keep scopes).
+// Safe to run again: a second run changes nothing; on a branch that adds old names, a run converts them.
 //
 //   node scripts/rename/rename.mjs --dry-run     list the planned moves and edits, change nothing
 //   node scripts/rename/rename.mjs               apply them (moves with git mv); needs a clean working tree
