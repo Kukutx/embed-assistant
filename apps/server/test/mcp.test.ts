@@ -11,6 +11,7 @@ import type { AddressInfo } from "node:net";
 import { serve, type ServerType } from "@hono/node-server";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { generateAdminKey } from "../src/auth/adminKey.js";
+import { createLoginCode, createUser, redeemLoginCode } from "../src/auth/console.js";
 import { loadConfig } from "../src/config.js";
 import { createSql, type Sql } from "../src/db/pool.js";
 import { migrate } from "../src/db/migrate.js";
@@ -59,6 +60,8 @@ describe.skipIf(!DB)("MCP (postgres)", () => {
   let legacyUrl: string;
   const legacyLog: { method: string; session: string | undefined; version: string | undefined }[] = [];
   let adminKey: string;
+  /** A person signed in to the console as Admin: only a person approves the tools of a remote server (1.0.45). */
+  let personToken: string;
   let mcpKey: string;
   let staffKey: string;
   const model = new ToolModel();
@@ -178,6 +181,8 @@ describe.skipIf(!DB)("MCP (postgres)", () => {
     const k = generateAdminKey();
     await insertAdminKey(sql, tenantId, "test", k.hash, k.prefix);
     adminKey = k.key;
+    const person = await createUser(sql, tenantId, { email: "admin@example.com", name: "Admin", role: "admin" });
+    personToken = (await redeemLoginCode(sql, await createLoginCode(sql, person!.id), 1, { ip: null, userAgent: null }))!.token;
   });
 
   afterAll(async () => {
@@ -320,6 +325,17 @@ describe.skipIf(!DB)("MCP (postgres)", () => {
     const broken = await admin("POST", "/mcp-servers", { name: "down", title: "Down", url: "http://127.0.0.1:1/mcp" }, 201);
     expect(broken.lastError).toBeTruthy();
     expect((await admin("POST", `/mcp-servers/${wx.id}/test`, { tool: "get_weather", arguments: { city: "Paris" } }, 200)).output).toBe("Sunny in Paris");
+    // A person approves the tools as listed; get_weather, which the server marks read-only, set to run without asking.
+    const approve = async (id: string, tools: { name: string; digest: string }[], confirm = true) => {
+      const r = await app.request(`/v1/admin/mcp-servers/${id}/approve`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${personToken}`, "content-type": "application/json" },
+        body: JSON.stringify({ tools: tools.map((t) => ({ name: t.name, digest: t.digest, confirm })) }),
+      });
+      expect(r.status, await r.text()).toBe(200);
+    };
+    await approve(kb.id, kb.tools);
+    await approve(wx.id, wx.tools.filter((t: { name: string }) => t.name === "get_weather"), false);
 
     await admin("POST", "/assistants", { name: "x", mcpServerIds: ["mcp_missing"] }, 400);
     const a = await admin("POST", "/assistants", { name: "Agent", modelAlias: "agent", mcpServerIds: [kb.id, wx.id, broken.id] }, 201);
@@ -341,7 +357,7 @@ describe.skipIf(!DB)("MCP (postgres)", () => {
     expect(sent).toEqual(expect.arrayContaining(["kb__search_knowledge", "kb__ask", "legacy__get_weather"]));
     expect(sent).not.toContain("legacy__delete_everything");
 
-    // Legacy server, confirm=true but the tool is read-only: runs directly.
+    // Legacy server, confirm=true, but a person set the read-only tool to run without asking: runs directly.
     const run2 = (await (await req("POST", `/v1/conversations/${conv}/runs`, token, { content: "weather in Rome?" })).json()).run;
     const started = await waitEvent(run2.id, "tool.started");
     expect(started).toMatchObject({ name: "legacy__get_weather" });

@@ -529,7 +529,7 @@ describe.skipIf(!DB)("widget pause and the questions already taken (postgres)", 
 });
 
 /** Arguments of the tools a "Later: <tool>" question calls. */
-const LATER_INPUT: Record<string, Record<string, unknown>> = { cancel_order: { orderId: "A-42" }, wx__get_weather: { city: "Rome" } };
+const LATER_INPUT: Record<string, Record<string, unknown>> = { cancel_order: { orderId: "A-42" }, wx__get_weather: { city: "Rome" }, wxa__get_weather: { city: "Rome" } };
 
 /**
  * Answers by keywords and records every call by kind: an action to cancel an order (confirmed by the visitor), one to
@@ -623,8 +623,11 @@ describe.skipIf(!DB)("after a pause nothing new starts: no model call, no tool (
   const mcpCalls: string[] = [];
   const model = new ToolModel();
   let adminKey: string;
-  /** Widgets of an assistant with actions (and the help center), of one with a knowledge search, of one with a guardrail, of one with an MCP server. */
-  const widget = { shop: "", knowledge: "", rewritten: "", guarded: "", agent: "" };
+  /**
+   * Widgets of an assistant with actions (and the help center), of one with a knowledge search, of one with a guardrail,
+   * of one with an MCP server, and of one with an MCP server whose tool asks the visitor first.
+   */
+  const widget = { shop: "", knowledge: "", rewritten: "", guarded: "", agent: "", agentAsks: "" };
   let shopAssistant = "";
 
   type App = ReturnType<typeof createApp>;
@@ -781,9 +784,21 @@ describe.skipIf(!DB)("after a pause nothing new starts: no model call, no tool (
     widget.knowledge = await newWidget(knowledge.id, "Office");
     widget.rewritten = await newWidget(rewritten.id, "Office, rewritten");
     widget.guarded = await newWidget(guarded.id, "Guarded");
-    const wx = await admin(appA, "POST", "/mcp-servers", { name: "wx", title: "Weather", url: `http://127.0.0.1:${(mcp.address() as AddressInfo).port}/mcp`, confirm: false }, 201);
-    const agent = await admin(appA, "POST", "/assistants", { name: "Agent", followUps: false, queryRewrite: false, mcpServerIds: [wx.id] }, 201);
-    widget.agent = await newWidget(agent.id, "Agent");
+    // The model is offered a remote tool only once a person approves it as listed (1.0.45); a call asks the visitor
+    // first when both the server and the approval say so.
+    const person = await createUser(sqlA, tenantId, { email: "approver@pause.example", name: "Approver", role: "admin" });
+    const personToken = (await redeemLoginCode(sqlA, await createLoginCode(sqlA, person!.id), 1, { ip: null, userAgent: null }))!.token;
+    const mcpAgent = async (name: string, confirm: boolean) => {
+      const server = await admin(appA, "POST", "/mcp-servers", { name, title: "Weather", url: `http://127.0.0.1:${(mcp.address() as AddressInfo).port}/mcp`, confirm }, 201);
+      const approved = await json(call(appA, "POST", `/v1/admin/mcp-servers/${server.id}/approve`, personToken, {
+        tools: (server.tools as { name: string; digest: string }[]).map((t) => ({ name: t.name, digest: t.digest, confirm })),
+      }));
+      expect(approved.status, JSON.stringify(approved.body)).toBe(200);
+      const agent = await admin(appA, "POST", "/assistants", { name: `Agent ${name}`, followUps: false, queryRewrite: false, mcpServerIds: [server.id] }, 201);
+      return newWidget(agent.id, `Agent ${name}`);
+    };
+    widget.agent = await mcpAgent("wx", false);
+    widget.agentAsks = await mcpAgent("wxa", true);
   });
 
   afterAll(async () => {
@@ -840,13 +855,14 @@ describe.skipIf(!DB)("after a pause nothing new starts: no model call, no tool (
   for (const [what, tool] of [
     ["a page tool", "fill_form"],
     ["an MCP server's tool", "wx__get_weather"],
+    ["an MCP server's tool that asks the visitor first", "wxa__get_weather"],
     ["an action that asks the visitor first", "cancel_order"],
   ] as const) {
     it(`${what} the model asks for after the pause does not start, and nobody is asked to confirm it`, async () => {
       hits.length = 0;
       mcpCalls.length = 0;
       model.hold();
-      const w = tool === "wx__get_weather" ? widget.agent : widget.shop;
+      const w = tool === "wx__get_weather" ? widget.agent : tool === "wxa__get_weather" ? widget.agentAsks : widget.shop;
       const token = await session(appA, w);
       const conv = await conversation(appA, token);
       const page = tool === "fill_form" ? { clientTools: [{ name: "fill_form", description: "Fill in the form on the page", parameters: { type: "object", properties: {} } }] } : {};
