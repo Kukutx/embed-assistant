@@ -363,6 +363,8 @@ function modelProblem(code, status) {
       return status ? tx("The provider's server returned an error ({0}). Try again later.", status) : tx("The provider's server returned an error. Try again later.");
     case "secret_unreadable":
       return tx("Key not readable: enter it again.");
+    case "too_large":
+      return tx("The server's answer is larger than this server accepts: check the address, or ask whoever manages the server to raise the limit.");
     default:
       return null;
   }
@@ -377,7 +379,8 @@ function testResult(r) {
 /** A failed request about a model (listing its models), with the API's code in words when it gives one. */
 function requestProblem(err, form) {
   const d = err.details && !Array.isArray(err.details) ? err.details : null;
-  const why = modelProblem(d?.code, d?.status);
+  // The API's stable code is details.reason (older servers: code).
+  const why = modelProblem(d?.reason ?? d?.code, d?.status);
   return why ? h("div", { class: "notice error", role: "alert" }, why, technicalDetails(err.message)) : errorNotice(err, form);
 }
 

@@ -2,6 +2,7 @@ import type { Region } from "@m-ai-a/protocol";
 import type { ChatChunk, ChatModel, ChatRequest, ChatTurn, EmbeddingModel } from "./types.js";
 import { ModelError, failsOver, isRetryableStatus } from "./types.js";
 import { readSseData } from "./sse.js";
+import { errorText, ResponseTooLarge, responseLimits } from "./limits.js";
 import { callDeadline, DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_TIMEOUT_MS, streamError, type CallDeadline } from "./deadline.js";
 import { injectTraceHeaders } from "../lib/telemetry.js";
 import { estimateInputTokens, estimateTokens } from "./usageEstimate.js";
@@ -105,7 +106,7 @@ export class OpenAICompatibleChat implements ChatModel {
       throw Object.assign(new ModelError(`connection failed: ${(err as Error).message}${cause}`, true), { cause: err });
     }
     if (!res.ok || !res.body) {
-      const text = await res.text().catch(() => "");
+      const text = await errorText(res);
       throw new ModelError(`upstream ${res.status}`, failsOver(res.status, text), res.status, text.slice(0, 300));
     }
     const calls = new Map<number, { id: string; name: string; args: string }>();
@@ -164,6 +165,8 @@ export class OpenAICompatibleChat implements ChatModel {
             if (tc.id) cur.id = tc.id;
             if (tc.function?.name) cur.name += tc.function.name;
             if (tc.function?.arguments) cur.args += tc.function.arguments;
+            // Arguments sent in many small pieces: as long as a line at most (MODEL_STREAM_LINE_MAX_BYTES).
+            if (cur.name.length + cur.args.length > responseLimits().lineBytes) throw new ResponseTooLarge("tool", responseLimits().lineBytes);
             calls.set(i, cur);
           }
           if (choice?.finish_reason === "content_filter") yield { type: "refusal" };
@@ -259,7 +262,7 @@ export class OpenAICompatibleEmbeddings implements EmbeddingModel {
         body: JSON.stringify({ model: this.o.model, input: batch }),
       });
       if (!res.ok) {
-        const text = await res.text().catch(() => "");
+        const text = await errorText(res);
         throw new ModelError(`embeddings ${res.status}: ${text.slice(0, 300)}`, isRetryableStatus(res.status), res.status);
       }
       const json = (await res.json()) as { data: { index: number; embedding: number[] }[] };

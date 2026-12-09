@@ -12,6 +12,7 @@ import type { VectorSearchOptions } from "../knowledge/retrieve.js";
 import type { ChatChunk, ChatModel, ChatRequest, EmbeddingModel } from "./types.js";
 import { ModelError } from "./types.js";
 import { DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_STALL_TIMEOUT_MS } from "./deadline.js";
+import { cappedFetch } from "./limits.js";
 import { blockedBy } from "../knowledge/safeFetch.js";
 import { atMost, dataLocation, privacyClass, worstClass, type Placed, type PrivacyClass } from "./location.js";
 import { regionOf } from "./region.js";
@@ -1199,6 +1200,8 @@ function buildDeployment(d: ModelsFile["deployments"][number]): ChatModel {
         firstTokenTimeoutMs: d.firstTokenTimeoutMs,
         stallTimeoutMs: d.stallTimeoutMs,
         privateOverride: d.private,
+        // Answers read within the limits, as for console connections.
+        fetch: cappedFetch(),
         region: d.region,
       });
     case "openai-compatible":
@@ -1214,6 +1217,7 @@ function buildDeployment(d: ModelsFile["deployments"][number]): ChatModel {
         firstTokenTimeoutMs: d.firstTokenTimeoutMs,
         stallTimeoutMs: d.stallTimeoutMs,
         privateOverride: d.private,
+        fetch: cappedFetch(),
         region: d.region,
       });
     case "builtin-extractive":

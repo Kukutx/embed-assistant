@@ -1,7 +1,7 @@
 import type { Context, Hono } from "hono";
 import { z } from "zod";
 import { ErrorCode, MCP_APPROVE_MAX, McpServer, McpServerInput, McpServerPatch, McpToolApprovalInput, McpToolReview } from "@m-ai-a/protocol";
-import { can } from "../../auth/permissions.js";
+import { can, seesWholeAddress, WHOLE_ADDRESS_NOTE } from "../../auth/permissions.js";
 import { ApiError, conflictBecause, forbidden, notFound } from "../../lib/errors.js";
 import { approveMcpTools, toolStatuses } from "../../mcp/approval.js";
 import { McpClient } from "../../mcp/client.js";
@@ -50,8 +50,8 @@ export function adminMcpRoutes(app: Hono<AppEnv>, s: Services): void {
   const A = "Admin";
   const deps: McpDeps = { sql, key: s.secretsKey, allowPrivate: s.cfg.OUTBOUND_ALLOW_PRIVATE_NETWORKS, version: s.version, log: s.log };
 
-  route(app, { method: "get", path: "/v1/admin/mcp-servers", tag: A, summary: "List remote MCP servers", auth: "admin", response: { status: 200, schema: z.array(McpServer) } },
-    async (c) => c.json((await listMcpServers(sql, tid(c))).map((r) => toMcpServer(r, s.secretsKey))));
+  route(app, { method: "get", path: "/v1/admin/mcp-servers", tag: A, summary: "List remote MCP servers", description: WHOLE_ADDRESS_NOTE, auth: "admin", response: { status: 200, schema: z.array(McpServer) } },
+    async (c) => c.json((await listMcpServers(sql, tid(c))).map((r) => toMcpServer(r, s.secretsKey, seesWholeAddress(c.get("actor").role)))));
 
   route(app, {
       method: "post", path: "/v1/admin/mcp-servers", tag: A, summary: "Connect a remote MCP server",
@@ -70,14 +70,18 @@ export function adminMcpRoutes(app: Hono<AppEnv>, s: Services): void {
       }
     });
 
-  route(app, { method: "get", path: "/v1/admin/mcp-servers/{id}", tag: A, summary: "Get an MCP server", auth: "admin", response: { status: 200, schema: McpServer } },
+  route(app, { method: "get", path: "/v1/admin/mcp-servers/{id}", tag: A, summary: "Get an MCP server", description: WHOLE_ADDRESS_NOTE, auth: "admin", response: { status: 200, schema: McpServer } },
     async (c) => {
       const row = await getMcpServer(sql, tid(c), param(c, "id"));
       if (!row) throw notFound("MCP server");
-      return c.json(toMcpServer(row, s.secretsKey));
+      return c.json(toMcpServer(row, s.secretsKey, seesWholeAddress(c.get("actor").role)));
     });
 
-  route(app, { method: "patch", path: "/v1/admin/mcp-servers/{id}", tag: A, summary: "Update an MCP server", auth: "admin", body: McpServerPatch, response: { status: 200, schema: McpServer } },
+  route(app, {
+      method: "patch", path: "/v1/admin/mcp-servers/{id}", tag: A, summary: "Update an MCP server",
+      description: "Leave out `headers` to keep the saved ones; `{}` removes them. Saved headers are sent only to the origin they were saved for: a `url` on another origin without `headers` is a 400 with `details[].reason: \"secret_origin_changed\"` at `headers` (1.0.45).",
+      auth: "admin", body: McpServerPatch, response: { status: 200, schema: McpServer },
+    },
     async (c, { body }) => {
       try {
         const patch = Object.fromEntries(Object.entries(body).filter(([, v]) => v !== undefined));

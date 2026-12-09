@@ -253,7 +253,7 @@ L'elenco mostra **Fonte**, **Accesso** (i tag di accesso), **Stato** (**pronta**
 
 1. Premi **Aggiungi una fonte**.
 2. **Nome** (ad esempio «Pagine dei servizi») e **Tipo**: **Sito web (segue i link)**.
-3. **URL**: la pagina di partenza della sezione da coprire, ad esempio `https://www.example.com/servizi/`. Vengono lette solo le pagine contenute in quella cartella.
+3. **URL**: la pagina di partenza della sezione da coprire, ad esempio `https://www.example.com/servizi/`. Vengono lette solo le pagine contenute in quella cartella. Non inserire mai una chiave o un token: gli indirizzi delle sue pagine vengono mostrati ai visitatori come fonti.
 4. **Tag di accesso**: lascia `public` per i contenuti che chiunque può leggere.
 5. **Numero massimo di pagine** (200 per impostazione predefinita) e **Aggiornamento automatico**: **Solo manualmente**, **Ogni 6 ore**, **Ogni giorno** oppure **Ogni settimana**. **Ogni giorno**, già selezionato, va bene per la maggior parte dei siti.
 6. Premi **Aggiungi**. La lettura avviene in background; la pagina si aggiorna da sola finché lo stato non diventa **aggiornata**.
@@ -317,7 +317,7 @@ Un elenco pubblicato dai vostri sistemi con ciò che cercano i visitatori, come 
 3. Premi **Prova**: vedi quanti elementi sono stati letti e i primi dieci per posizione, ciascuno indicato come **Usato** o **Scartato** con il motivo (nessun testo, meno di 3 o più di 120 caratteri, sembra un dato personale, già presente).
 4. Premi **Aggiungi**, poi scegli il feed in ogni assistente che deve mostrarlo (**Assistenti → Modifica → Domande suggerite: mostra anche**).
 
-Si leggono al massimo 100 elementi. Un elemento si vede solo finché le fonti dell'assistente vi rispondono. Un feed che non risponde o restituisce un elenco vuoto conserva i suoi ultimi elementi per 7 giorni; il suo **Stato** dice perché la lettura non è riuscita. Per lo stesso motivo, per un feed **Aggiornamento automatico** non offre **Ogni settimana**.
+Si leggono al massimo 100 elementi. Un elemento si vede solo finché le fonti dell'assistente vi rispondono, e solo finché i **Tag di accesso** del feed comprendono `public`: le domande suggerite si vedono da chiunque apra il widget. Un feed che non risponde o restituisce un elenco vuoto conserva i suoi ultimi elementi per 7 giorni; il suo **Stato** dice perché la lettura non è riuscita. Per lo stesso motivo, per un feed **Aggiornamento automatico** non offre **Ogni settimana**.
 
 ### Risposte verificate
 
@@ -382,6 +382,7 @@ A ogni aggiornamento delle fonti, i tuoi contenuti (pagine, documenti) vanno al 
 ### Sostituire una chiave, provare un modello
 
 - **Nuova chiave** (scaduta, revocata, cambio di account): **Modifica**, incollala in **Chiave API** (se lasci vuoto resta quella vecchia), **Prova la connessione**, **Salva**.
+- **Un altro indirizzo o un altro tipo di server**: una chiave salvata viene inviata solo all'indirizzo per cui è stata salvata. Se l'indirizzo passa a un altro sito, o cambi **Tipo di server**, incolla di nuovo la chiave: altrimenti **Salva**, **Carica i modelli del server** e **Prova la connessione** lo segnalano sotto **Chiave API**. Un percorso diverso sullo stesso sito mantiene la chiave. Lo stesso vale per le intestazioni delle azioni e dei server MCP e per il segreto client del single sign-on.
 - **Prova** nell'elenco verifica con un clic un modello già salvato. Usalo dopo ogni avviso della Panoramica.
 - **Utilizzabile fino al** (facoltativo): l'ultimo giorno in cui si possono usare il modello o la sua chiave, quando il fornitore ha annunciato il ritiro del modello o la chiave ha una scadenza. Da 60 giorni prima l'elenco mostra **in scadenza**, e la Panoramica e la verifica prima della pubblicazione lo segnalano. Il modello continua a rispondere: collega per tempo quello successivo.
 - **Dove tratta i dati**: **Automatica** la ricava dall'indirizzo: **Nell'UE** per le regioni AWS o Google nell'UE, **Fuori dall'UE** per Claude, per l'indirizzo standard di OpenAI e per le regioni fuori dall'UE (comprese Londra e Zurigo), **Non nota** per gli altri fornitori e per l'indirizzo europeo di OpenAI, la cui area è l'Europa compresa la Svizzera, non solo l'UE. Un modello nella tua rete conta dove gira il tuo server (**Impostazioni → Dati del fornitore → Paese dell'hosting**). Conta lì anche un intermediario nella tua rete che inoltra le domande a un altro fornitore (ad esempio LiteLLM), anche se può mandarle altrove: imposta la sua area a mano. Se il contratto del fornitore dice altro, scegli **Nell'UE**, **Fuori dall'UE** o **Non nota**. Una «EU Data Zone» di Azure segue l'EU Data Boundary, che può comprendere Norvegia e Svizzera: verifica prima di scegliere **Nell'UE**. La scelta vale per quell'indirizzo e quel modello: se cambi l'uno o l'altro torna su **Automatica**, e dopo il salvataggio l'elenco lo segnala. L'elenco la mostra accanto a ogni modello (**UE**, **fuori dall'UE**, **area non nota**).
@@ -552,6 +553,8 @@ Il riquadro **Password** mostra se **Consenti le password in questa organizzazio
 - **Ha perso il telefono o la passkey**: **Usa un codice di recupero** all'accesso; se non ne ha più, **Azzera secondo fattore**.
 - **«E-mail o password errate, oppure troppi tentativi»**: controlla l'e-mail, attendi qualche minuto, oppure **Sblocca**.
 - **Nessuno riesce ad accedere** (l'unico Proprietario ha perso il secondo fattore, o il single sign-on ha smesso di funzionare con le password disattivate): accedi con una chiave di amministrazione (**Altri modi per accedere**), oppure chiedi a chi gestisce il server di usare il comando `console-access` ([documentazione tecnica](../../operations.md#console-access), in inglese).
+
+L'indirizzo di un webhook, di un'azione, di un server MCP, di un server di modelli di IA o di una fonte API o feed può contenere una chiave (l'indirizzo di un webhook di Slack o Teams lo è). Chi non può modificarlo (Redattori, Analisti, Operatori e Visualizzatori) ne vede solo il sito, per esempio `https://hooks.example.com`. Le fonti sito web, pagina e sitemap mostrano a tutti l'indirizzo intero, perché le loro pagine vengono citate ai visitatori.
 
 **Errori frequenti.** Invitare un indirizzo diverso da quello registrato nel sistema di autenticazione. Rendere tutti amministratori. Dare agli operatori il ruolo **Redattore**: i redattori non possono rispondere ai visitatori. Dare il ruolo **Analista** a un responsabile a cui servono solo i numeri: l'analista legge ed esporta le conversazioni; **Visualizzatore** mostra solo le statistiche. Mandare un link per la password a una casella o a un canale condiviso: chi lo apre per primo imposta la password.
 

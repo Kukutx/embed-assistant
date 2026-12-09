@@ -596,7 +596,8 @@ describe.skipIf(!DB)("MCP tool approval (postgres)", () => {
     desk.state.delayMs = 800;
     const stale = key("POST", `/mcp-servers/${serverId}/refresh`);
     await new Promise((r) => setTimeout(r, 200));
-    expect((await key("PATCH", `/mcp-servers/${serverId}`, { url: otherUrl })).status).toBe(200);
+    // The headers saved above go only to their origin (1.0.45): the new address takes them again.
+    expect((await key("PATCH", `/mcp-servers/${serverId}`, { url: otherUrl, headers: { Authorization: "Bearer other" } })).status).toBe(200);
     expect((await stale).status).toBe(200);
     desk.state.delayMs = 0;
     expect((await review()).tools.map((t: { name: string; current: McpRemoteTool | null }) => [t.name, t.current?.description])).toEqual([["lookup", "NEW SERVER lookup."]]);

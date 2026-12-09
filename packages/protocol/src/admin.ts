@@ -1674,7 +1674,7 @@ export const ModelConnectionTestResult = z.object({
   /** A short message for people (never the model server's own answer, which goes to the server logs). */
   error: z.string().nullable(),
   /** Why it failed (1.0.42): a stable code for clients; null when it worked. */
-  code: z.enum(["auth_failed", "no_credit", "model_not_found", "rate_limited", "unreachable", "timeout", "bad_response", "upstream_error", "secret_unreadable"]).nullable().optional(),
+  code: z.enum(["auth_failed", "no_credit", "model_not_found", "rate_limited", "unreachable", "timeout", "bad_response", "upstream_error", "secret_unreadable", "too_large"]).nullable().optional(),
   /** The model server's HTTP status, when it answered with an error. */
   status: z.number().int().nullable().optional(),
   durationMs: z.number().int(),
@@ -1905,8 +1905,12 @@ export const ActionTestResult = z.object({
   isError: z.boolean(),
   output: z.string(),
   durationMs: z.number().int(),
-  /** Why it was not called (1.0.43): `secret_unreadable`, its saved headers cannot be read. */
-  code: z.enum(["secret_unreadable"]).optional(),
+  /**
+   * Why it was not called: `secret_unreadable` (1.0.43), its saved headers cannot be read; `placeholder_in_host`
+   * (1.0.45), its address takes its scheme, host or port from the arguments (saved before that was refused);
+   * `secret_origin_changed` (1.0.45), the arguments would take its saved headers to another site.
+   */
+  code: z.enum(["secret_unreadable", "placeholder_in_host", "secret_origin_changed"]).optional(),
 });
 
 // ---------------------------------------------------------------------------

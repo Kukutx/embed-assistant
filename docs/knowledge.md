@@ -12,6 +12,8 @@ Where assistants get their answers from. Every source has a type:
 | `manual` | Files uploaded in the console and documents pushed with `PUT /v1/admin/sources/{id}/documents` |
 | `answers` | Verified answers written by the team |
 
+Do not put a secret in the address of a `website`, `sitemap` or `url` source (a token in the query, a private path): its page addresses are shown to visitors as citations, and every console role sees it. Keys belong in the headers of an `api` source, which go only to its origin.
+
 `website`, `sitemap`, `url` and `api` sources are read in the background when they are created, on demand (`POST /v1/admin/sources/{id}/sync`) and, with `syncIntervalHours`, on a schedule. What is no longer there is removed, but a sync that failed too often to be sure keeps what it had, and so does a sync that read only part of a source ([below](#sitemap-llmstxt-and-website-sources)).
 
 ## Search
@@ -184,7 +186,7 @@ The suggested questions on the chat's start screen are checked against the sourc
 
 An assistant can also show, after its typed questions and in this order (**Assistants → Edit → Suggested questions: also show**, `suggestionSources` in the [API](api.md#admin-api); both off by default):
 
-- **The items of a feed** (`feedSourceId`): a knowledge source of type `suggestions`, below.
+- **The items of a feed** (`feedSourceId`): a knowledge source of type `suggestions`, below. Only while the feed's access includes `public` (1.0.45), as for verified answers: a feed for staff or signed-in visitors shows no item, since suggested questions show to everyone who opens the widget. Making it public again checks its items at once.
 - **The verified answers visitors use most** (`verifiedAnswers`): the first question line of each verified answer in the assistant's sources that its answers cited for at least 3 different visitors in the last 30 days, most visitors first (one person asking ten times counts once). Only answers in a source anyone may read (`public` access) count: a staff-only or signed-in answer's question is never shown to every visitor. A line still marked *A visitor's words* is left out until a person rewrites it, and so is a line shorter than 3 or longer than 120 characters or that looks like personal data. Its language is the one the server detects in the line, else the assistant's main language. They are counted again at each check; one whose answer is deleted, marked *A visitor's words* again, or in a source that is no longer `public` or no longer the assistant's stops showing on a fresh config (cached up to a minute), before that check, and so does the earlier wording of one whose first question line is rewritten (the new line, if it qualifies, shows after the check; one a person hid stays hidden).
   - **Answers saved before 1.0.43 carry no mark,** also those copied from visitors then: before turning this on, check that the first question line of each verified answer is written as the team would ask, since it is shown to every visitor as written.
   - **Known limit:** visitors are counted by the identity the chat gives them, and an anonymous visitor's id is chosen by their browser, so one determined person can make an answer look used by several visitors. It can only bring forward a question line the team wrote, never a visitor's words.

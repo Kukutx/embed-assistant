@@ -23,6 +23,7 @@ import { noteFailover, noteHelperUsage } from "./runs/timings.js";
 import { usageMeter } from "./insights/usageMeter.js";
 import { maskSecrets } from "./lib/secrets.js";
 import { setFetchUserAgent } from "./knowledge/safeFetch.js";
+import { setResponseLimits } from "./models/limits.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -56,6 +57,7 @@ export function createServices(
   setDefaultLanguage(cfg.DEFAULT_LANGUAGE);
   onUnreadableValue((where) => log.warn(where, "a stored value could not be read; its default is used"));
   setFetchUserAgent(cfg.FETCH_USER_AGENT);
+  setResponseLimits({ bodyBytes: cfg.MODEL_RESPONSE_MAX_BYTES, lineBytes: cfg.MODEL_STREAM_LINE_MAX_BYTES, streamBytes: cfg.MODEL_STREAM_MAX_BYTES });
   // A package without the common-password list fails here, not at someone's first password.
   commonPasswords();
   setPasskeyHost(new URL(cfg.PUBLIC_BASE_URL).hostname);

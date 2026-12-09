@@ -38,7 +38,7 @@ import { callAction, createAction, deleteAction, getAction, listActions, toActio
 import { generateAdminKey } from "../../auth/adminKey.js";
 import { getAssistant, insertAdminKey, type KeyRow } from "../../db/store.js";
 import { readSecret, SECRET_UNREADABLE } from "../../lib/storedSecrets.js";
-import { canReadQuotes, requireOwner } from "../../auth/permissions.js";
+import { canReadQuotes, requireOwner, seesWholeAddress, WHOLE_ADDRESS_NOTE } from "../../auth/permissions.js";
 import { setLocalPasswords } from "../../auth/localPasswords.js";
 import { ApiError, badRequest, conflictBecause, forbidden, notFound } from "../../lib/errors.js";
 import { isSupportedSchema } from "../../lib/jsonSchema.js";
@@ -57,6 +57,7 @@ import {
   getWebhook,
   listWebhooks,
   newWebhookSecret,
+  shownDeliveryError,
   signWebhook,
   toWebhook,
   updateWebhook,
@@ -105,14 +106,15 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
     if (a.parameters && !isSupportedSchema(a.parameters)) throw badRequest("parameters is not a supported JSON Schema");
   };
 
-  route(app, { method: "get", path: "/v1/admin/actions", tag: A, summary: "List actions (tools)", auth: "admin", response: { status: 200, schema: z.array(Action) } },
-    async (c) => c.json((await listActions(sql, tid(c))).map((a) => toAction(a, s.secretsKey))));
+  route(app, { method: "get", path: "/v1/admin/actions", tag: A, summary: "List actions (tools)", description: WHOLE_ADDRESS_NOTE, auth: "admin", response: { status: 200, schema: z.array(Action) } },
+    async (c) => c.json((await listActions(sql, tid(c))).map((a) => toAction(a, s.secretsKey, seesWholeAddress(c.get("actor").role)))));
 
   route(app, {
       method: "post", path: "/v1/admin/actions", tag: A, summary: "Create an action",
       description:
         "An HTTP endpoint the assistant may call as a tool. Requests are signed with the widget identity secret " +
-        "(`GA-Signature: t=<unix>,v1=<hex HMAC-SHA256 of \"<t>.<METHOD>.<url>.<GA-User-Id>.<body>\">`). Attach it to an assistant via actionIds.",
+        "(`GA-Signature: t=<unix>,v1=<hex HMAC-SHA256 of \"<t>.<METHOD>.<url>.<GA-User-Id>.<body>\">`). Attach it to an assistant via actionIds. " +
+        "The scheme, host and port of `url` cannot be `{placeholders}` (the model would choose where it calls): 400 with `details[].reason: \"placeholder_in_host\"` (1.0.45); the path and query may hold them.",
       auth: "admin", body: ActionInput, response: { status: 201, schema: Action },
     },
     async (c, { body }) => {
@@ -125,14 +127,20 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
       }
     });
 
-  route(app, { method: "get", path: "/v1/admin/actions/{id}", tag: A, summary: "Get an action", auth: "admin", response: { status: 200, schema: Action } },
+  route(app, { method: "get", path: "/v1/admin/actions/{id}", tag: A, summary: "Get an action", description: WHOLE_ADDRESS_NOTE, auth: "admin", response: { status: 200, schema: Action } },
     async (c) => {
       const a = await getAction(sql, tid(c), param(c, "id"));
       if (!a) throw notFound("action");
-      return c.json(toAction(a, s.secretsKey));
+      return c.json(toAction(a, s.secretsKey, seesWholeAddress(c.get("actor").role)));
     });
 
-  route(app, { method: "patch", path: "/v1/admin/actions/{id}", tag: A, summary: "Update an action", auth: "admin", body: ActionPatch, response: { status: 200, schema: Action } },
+  route(app, {
+      method: "patch", path: "/v1/admin/actions/{id}", tag: A, summary: "Update an action",
+      description:
+        "Leave out `headers` to keep the saved ones; `{}` removes them. Saved headers are sent only to the origin they were saved for: a `url` on another origin without `headers` is a 400 with `details[].reason: \"secret_origin_changed\"` at `headers` (1.0.45). " +
+        "A new `url` whose scheme, host or port is a `{placeholder}` is a 400 with `placeholder_in_host` at `url`.",
+      auth: "admin", body: ActionPatch, response: { status: 200, schema: Action },
+    },
     async (c, { body }) => {
       checkAction(body);
       try {
@@ -151,7 +159,11 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
       return c.body(null, 204);
     });
 
-  route(app, { method: "post", path: "/v1/admin/actions/{id}/test", tag: A, summary: "Call an action with test arguments", auth: "admin", body: ActionTestRequest, response: { status: 200, schema: ActionTestResult } },
+  route(app, {
+      method: "post", path: "/v1/admin/actions/{id}/test", tag: A, summary: "Call an action with test arguments",
+      description: "Not called, with `code: \"placeholder_in_host\"` (1.0.45), when the action's address, saved before that was refused, takes its scheme, host or port from the arguments; with `code: \"secret_origin_changed\"` when the arguments would take its saved headers to another site.",
+      auth: "admin", body: ActionTestRequest, response: { status: 200, schema: ActionTestResult },
+    },
     async (c, { body }) => {
       const a = await getAction(sql, tid(c), param(c, "id"));
       if (!a) throw notFound("action");
@@ -166,8 +178,8 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
     });
 
   // ------------------------------------------------------------------ webhooks
-  route(app, { method: "get", path: "/v1/admin/webhooks", tag: A, summary: "List webhooks", auth: "admin", response: { status: 200, schema: z.array(Webhook) } },
-    async (c) => c.json((await listWebhooks(sql, tid(c))).map((w) => toWebhook(w, s.secretsKey))));
+  route(app, { method: "get", path: "/v1/admin/webhooks", tag: A, summary: "List webhooks", description: WHOLE_ADDRESS_NOTE, auth: "admin", response: { status: 200, schema: z.array(Webhook) } },
+    async (c) => c.json((await listWebhooks(sql, tid(c))).map((w) => toWebhook(w, s.secretsKey, seesWholeAddress(c.get("actor").role)))));
 
   route(app, {
       method: "post", path: "/v1/admin/webhooks", tag: A, summary: "Create a webhook",
@@ -249,13 +261,13 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
       }
     });
 
-  route(app, { method: "get", path: "/v1/admin/webhooks/{id}/deliveries", tag: A, summary: "Recent deliveries of a webhook", auth: "admin", response: { status: 200, schema: z.array(WebhookDelivery) } },
+  route(app, { method: "get", path: "/v1/admin/webhooks/{id}/deliveries", tag: A, summary: "Recent deliveries of a webhook", description: "`lastError`: the status and its standard phrase (`HTTP 500 Internal Server Error`), or why it could not be sent; never what the receiver answered (1.0.45).", auth: "admin", response: { status: 200, schema: z.array(WebhookDelivery) } },
     async (c) => {
       const rows = await sql<{ id: string; payload: { event: string }; status: "queued"; attempts: number; last_error: string | null; created_at: Date; updated_at: Date }[]>`
         SELECT id, payload, status, attempts, last_error, created_at, updated_at FROM jobs
         WHERE tenant_id = ${tid(c)} AND type = 'deliver_webhook' AND payload->>'webhookId' = ${param(c, "id")}
         ORDER BY created_at DESC LIMIT 50`;
-      return c.json(rows.map((r) => ({ id: r.id, event: r.payload.event, status: r.status, attempts: r.attempts, lastError: r.last_error, createdAt: iso(r.created_at), updatedAt: iso(r.updated_at) })));
+      return c.json(rows.map((r) => ({ id: r.id, event: r.payload.event, status: r.status, attempts: r.attempts, lastError: shownDeliveryError(r.last_error), createdAt: iso(r.created_at), updatedAt: iso(r.updated_at) })));
     });
 
   // ------------------------------------------------------------------ API keys

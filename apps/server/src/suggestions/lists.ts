@@ -43,10 +43,11 @@ type ItemsOf = Pick<AssistantRow, "id" | "tenant_id" | "suggestion_sources">;
 
 /**
  * The items of the assistant's feed and, when on, of its most used verified answers, by rank: those read within
- * FEED_KEEP_DAYS, hidden ones included (flagged). A verified answer's item only while the answer is there, in the
- * team's words, in one of the assistant's sources that anyone may read, and its text is still the answer's first
- * question line: a change to those takes it off at once, before the check it asks for runs (also the earlier line
- * a check that read it writes meanwhile).
+ * FEED_KEEP_DAYS, hidden ones included (flagged). Every suggested question shows to anyone who opens the widget, so
+ * both come only from sources that anyone may read: a feed's items while its access includes `public` (1.0.45), a
+ * verified answer's item while the answer is there, in the team's words, in one of the assistant's sources that
+ * anyone may read, and its text is still the answer's first question line. A change to those takes it off at once,
+ * before the check it asks for runs (also the earlier line a check that read it writes meanwhile).
  */
 export async function loadItems(sql: Tx, a: ItemsOf): Promise<ItemCandidate[]> {
   return (await loadItemsOf(sql, [a])).get(a.id)!;
@@ -69,7 +70,8 @@ export async function loadItemsOf(sql: Tx, assistants: readonly ItemsOf[]): Prom
       (SELECT va.question FROM verified_answers va WHERE i.origin = 'answers' AND va.tenant_id = i.tenant_id AND va.id = i.external_id) AS question
     FROM suggestion_items i
     WHERE i.tenant_id = ${assistants[0]!.tenant_id} AND i.seen_at > now() - make_interval(days => ${FEED_KEEP_DAYS})
-      AND ((i.origin = 'feed' AND i.source_id = ANY(${[...byFeed.keys()]}))
+      AND ((i.origin = 'feed' AND i.source_id = ANY(${[...byFeed.keys()]}) AND EXISTS (
+          SELECT 1 FROM knowledge_sources fs WHERE fs.id = i.source_id AND fs.tenant_id = i.tenant_id AND ${ACCESS_PUBLIC} = ANY(fs.access)))
         OR (i.origin = 'answers' AND i.assistant_id = ANY(${[...byAnswers]}) AND EXISTS (
           SELECT 1 FROM verified_answers va
           JOIN knowledge_sources ks ON ks.id = va.source_id AND ks.tenant_id = va.tenant_id AND ${ACCESS_PUBLIC} = ANY(ks.access)

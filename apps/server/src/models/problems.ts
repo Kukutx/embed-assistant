@@ -4,8 +4,9 @@
  */
 import { outboundProblem } from "../lib/outbound.js";
 import { ModelError } from "./types.js";
+import { tooLarge } from "./limits.js";
 
-export type ModelProblemCode = "auth_failed" | "no_credit" | "model_not_found" | "rate_limited" | "unreachable" | "timeout" | "bad_response" | "upstream_error";
+export type ModelProblemCode = "auth_failed" | "no_credit" | "model_not_found" | "rate_limited" | "unreachable" | "timeout" | "bad_response" | "upstream_error" | "too_large";
 
 export interface ModelProblem {
   code: ModelProblemCode;
@@ -18,6 +19,8 @@ const CREDIT = /credit balance|billing|quota|insufficient[ _](?:funds|credit|bal
 const NO_MODEL = /model.{0,80}(?:not (?:found|loaded|exist)|does not exist|unknown)|model_not_found|no models? (?:is |are )?loaded/i;
 
 export function modelProblem(err: unknown, allowPrivate: boolean): ModelProblem {
+  // Past MODEL_RESPONSE_MAX_BYTES or MODEL_STREAM_LINE_MAX_BYTES, also when a client library wrapped it.
+  if (tooLarge(err)) return { code: "too_large", status: null, message: "The server's answer is larger than this server accepts (MODEL_RESPONSE_MAX_BYTES, MODEL_STREAM_LINE_MAX_BYTES)." };
   if (err instanceof ModelError && err.status) {
     const status = err.status;
     const text = err.detail ?? "";

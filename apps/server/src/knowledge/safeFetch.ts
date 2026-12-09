@@ -40,17 +40,76 @@ for (const [net, prefix] of [
   ["fe80::", 10],
   ["ff00::", 8],
   ["64:ff9b::", 96],
+  // NAT64 for local use (RFC 8215).
+  ["64:ff9b:1::", 48],
   ["2001:db8::", 32],
 ] as const) {
   blocked.addSubnet(net, prefix, "ipv6");
 }
 
-/** Cloud metadata services: never reachable, even where private networks are allowed. */
+/**
+ * Cloud metadata services and link-local addresses: never reachable, even where private networks are allowed. All of
+ * 169.254.0.0/16 (AWS, GCP, Azure IMDS at .169.254, ECS and EKS at .170.x, Tencent at .0.23) and fe80::/10, Azure's
+ * wire server, Oracle Cloud, Alibaba Cloud and the AWS IPv6 endpoint.
+ */
 const metadata = new BlockList();
-for (const a of ["169.254.169.254", "169.254.170.2", "100.100.100.200"]) metadata.addAddress(a, "ipv4");
+metadata.addSubnet("169.254.0.0", 16, "ipv4");
+for (const a of ["168.63.129.16", "192.0.0.192", "100.100.100.200"]) metadata.addAddress(a, "ipv4");
+metadata.addSubnet("fe80::", 10, "ipv6");
 metadata.addAddress("fd00:ec2::254", "ipv6");
 
 const mappedIpv4 = (address: string) => /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address)?.[1];
+
+/** A valid IPv6 address (isIP 6) as a 128-bit number; null for anything else. */
+function ipv6Bits(address: string): bigint | null {
+  let text = address.toLowerCase().replace(/%.*$/, "");
+  // A dotted IPv4 tail ("::ffff:1.2.3.4") as two groups.
+  const dotted = /(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(text);
+  if (dotted) {
+    const [a, b, c, d] = dotted.slice(1).map(Number) as [number, number, number, number];
+    text = `${text.slice(0, dotted.index)}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+  }
+  const halves = text.split("::");
+  if (halves.length > 2) return null;
+  const head = halves[0] ? halves[0].split(":") : [];
+  const tail = halves.length === 2 && halves[1] ? halves[1].split(":") : [];
+  const fill = halves.length === 2 ? 8 - head.length - tail.length : 0;
+  const groups = [...head, ...Array<string>(Math.max(fill, 0)).fill("0"), ...tail];
+  if (groups.length !== 8 || !groups.every((g) => /^[0-9a-f]{1,4}$/.test(g))) return null;
+  return groups.reduce((n, g) => (n << 16n) | BigInt(parseInt(g, 16)), 0n);
+}
+
+/** `length` bits of a 128-bit address from bit `from` (0 = most significant). */
+const bitsAt = (n: bigint, from: number, length: number): number => Number((n >> BigInt(128 - from - length)) & ((1n << BigInt(length)) - 1n));
+const dottedIpv4 = (v: number) => [v >>> 24, (v >>> 16) & 255, (v >>> 8) & 255, v & 255].join(".");
+
+/**
+ * The IPv4 addresses an IPv6 address may carry: IPv4-mapped (::ffff:0:0/96), IPv4-translated (::ffff:0:0:0/96) and
+ * IPv4-compatible (::/96) forms, NAT64 with the well-known prefix (64:ff9b::/96) and the local-use one (64:ff9b:1::/48,
+ * at each place RFC 6052 allows for a prefix inside it: /48, /56, /64, /96), 6to4 (2002::/16), Teredo (2001::/32: server and
+ * client) and ISATAP interface ids.
+ */
+export function embeddedIpv4(address: string): string[] {
+  const n = ipv6Bits(address);
+  if (n === null) return [];
+  const out: number[] = [];
+  const top = bitsAt(n, 0, 64);
+  const word = (i: number) => bitsAt(n, i * 16, 16);
+  if (top === 0 && (word(4) === 0 || word(4) === 0xffff) && (word(5) === 0 || word(5) === 0xffff)) out.push(bitsAt(n, 96, 32));
+  if (word(0) === 0x64 && word(1) === 0xff9b && bitsAt(n, 32, 64) === 0) out.push(bitsAt(n, 96, 32));
+  if (word(0) === 0x64 && word(1) === 0xff9b && word(2) === 1) {
+    out.push((bitsAt(n, 48, 16) << 16) | bitsAt(n, 72, 16)); // /48
+    out.push((bitsAt(n, 56, 8) << 24) | bitsAt(n, 72, 24)); // /56
+    out.push(bitsAt(n, 72, 32)); // /64
+    out.push(bitsAt(n, 96, 32)); // /96
+  }
+  if (word(0) === 0x2002) out.push(bitsAt(n, 16, 32));
+  // Teredo (2001::/32): the server's address as is, the client's inverted.
+  if (word(0) === 0x2001 && word(1) === 0) out.push(bitsAt(n, 32, 32), ~bitsAt(n, 96, 32));
+  // ISATAP: an interface id of 0:5efe or 200:5efe (u/g bits aside) carries an IPv4 address after any /64.
+  if ((word(4) & 0xfcff) === 0 && word(5) === 0x5efe) out.push(bitsAt(n, 96, 32));
+  return [...new Set(out.map((v) => dottedIpv4(v >>> 0)))];
+}
 
 export function isPrivateAddress(address: string): boolean {
   const family = isIP(address);
@@ -66,10 +125,7 @@ export function isPrivateAddress(address: string): boolean {
 export function isMetadataAddress(address: string): boolean {
   const family = isIP(address);
   if (family === 4) return metadata.check(address, "ipv4");
-  if (family === 6) {
-    const mapped = mappedIpv4(address);
-    return mapped ? metadata.check(mapped, "ipv4") : metadata.check(address, "ipv6");
-  }
+  if (family === 6) return metadata.check(address, "ipv6") || embeddedIpv4(address).some((v4) => metadata.check(v4, "ipv4"));
   return false;
 }
 
