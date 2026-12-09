@@ -93,6 +93,8 @@ Every action request carries:
 | `GA-Conversation-Id` | The conversation that triggered the call |
 | `GA-User-Id`, `GA-User-Email`, `GA-User-Name` (URL-encoded), `GA-User-Groups` (comma-separated) | Only with `requireUser`, for signed-in users |
 
+Until 1.0.48 at the earliest each of these headers also comes under its name before 1.0.45 (`EA-Signature`, `EA-Conversation-Id`, `EA-User-Id`...), with the same value: a backend that checks the old names keeps working; switch it to the `GA-` names.
+
 The HMAC key is the widget's **identity secret** (the one your backend already uses to sign user tokens). The signed string is:
 
 ```

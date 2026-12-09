@@ -10,7 +10,8 @@
 //   --held to list every match a keep entry held back (by default: all but the broad rules' long lists)
 //
 // It stops without writing when a rule would change a protected (keep) name, when a rule targets one,
-// or when an old name is left that no keep entry or keep scope explains (--allow-unclassified to list them only).
+// when a file holds more matches of a keep entry than its count, or when an old name is left that no keep
+// entry or keep scope explains (--allow-unclassified to list them only).
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";

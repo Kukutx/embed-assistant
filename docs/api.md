@@ -207,7 +207,7 @@ Every error is `{ "error": { "code", "message", "requestId", "details?" } }`. `m
 
 For operators of a multi-tenant installation, enabled by `PLATFORM_ADMIN_TOKEN`: `/v1/platform/tenants` to create (with a first admin key), list with usage, rename, suspend, reactivate and delete tenants, and issue recovery keys. See [operations.md](operations.md#tenants).
 
-Keys have a scope: `admin` keys (`ga_admin_…`) can use the whole admin API; `mcp` keys (`ga_mcp_…`) can only use the MCP endpoint `/mcp` ([mcp.md](mcp.md)) and get `401` here. Admin endpoints have no CORS: call them from your backend or the bundled console.
+Keys have a scope: `admin` keys (`ga_admin_…`) can use the whole admin API; `mcp` keys (`ga_mcp_…`) can only use the MCP endpoint `/mcp` ([mcp.md](mcp.md)) and get `401` here. Keys made before 1.0.45 start with `ea_admin_` and `ea_mcp_` and keep working. Admin endpoints have no CORS: call them from your backend or the bundled console.
 
 ## Compatibility
 

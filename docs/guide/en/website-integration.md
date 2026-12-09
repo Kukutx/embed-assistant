@@ -2,7 +2,7 @@
 
 How to add the chat to a website, and test it before visitors see it. For whoever edits the site: a web team, a site editor with access to the templates, or the supplier who manages the site. Most of it is copy and paste; the parts that need a developer are marked.
 
-Contents: [What you need](#what-you-need) · [Add the code](#1-add-the-code) · [PHP sites](#php-sites) · [Options](#options-on-the-page) · [Page context](#page-context) · [Signed-in users](#signed-in-users) · [Content Security Policy](#content-security-policy) · [Cookie banner, stacking, position](#cookie-banner-stacking-and-position) · [Test before going live](#test-before-going-live) · [Removing it](#removing-it)
+Contents: [What you need](#what-you-need) · [Add the code](#1-add-the-code) · [PHP sites](#php-sites) · [Options](#options-on-the-page) · [Page context](#page-context) · [Signed-in users](#signed-in-users) · [Content Security Policy](#content-security-policy) · [Cookie banner, stacking, position](#cookie-banner-stacking-and-position) · [Test before going live](#test-before-going-live) · [Older code](#pages-with-the-code-of-an-older-version) · [Removing it](#removing-it)
 
 ## What you need
 
@@ -192,6 +192,19 @@ Test first on a test or staging site whose address is in **Allowed websites**, t
 9. With **Only people signed in to the site**: signed out you see the sign-in message; signed in you can chat; after signing out the sign-in message comes back.
 
 Then tell the console administrator the date of going live, so they watch the **Overview** and the **Inbox** in the first days.
+
+## Pages with the code of an older version
+
+Before 1.0.45 the names were different. Until 1.0.48 at the earliest the old ones still work, so a page needs no change now; switch to the new ones when you next edit it:
+
+| Before 1.0.45 | Now |
+|---|---|
+| `window.EmbedAssistant`, `window.EmbedAssistantConfig`, the event `embed-assistant:loaded` | `window.MAiA`, `window.MAiAConfig`, `m-ai-a:loaded` | <!-- alias until 1.0.48 -->
+| `[data-embed-assistant]`, `data-ea-*`, `--ea-*` in the site's stylesheet | `[data-m-ai-a]`, `data-ga-*`, `--ga-*` ([theming](../../theming.md)) | <!-- alias until 1.0.48 -->
+| `embed_assistant.php` and `ea_widget(...)` | `m_ai_a.php` and `ga_widget(...)` | <!-- alias until 1.0.48 -->
+| `EA-Signature`, `EA-User-Id`... checked by your backend | `GA-Signature`, `GA-User-Id`... ([tools](../../tools.md)) | <!-- alias until 1.0.48 -->
+
+Conversations kept in visitors' browsers carry over by themselves. The address `/widget/loader.js` and the `data-*` options of the script tag did not change.
 
 ## Removing it
 

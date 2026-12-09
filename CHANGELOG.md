@@ -2,6 +2,27 @@
 
 All notable changes are documented here. The project follows [Semantic Versioning](https://semver.org/); the `/v1` HTTP protocol is backward compatible across 1.x.
 
+## 1.0.45
+
+### Before you upgrade
+
+- **Every name is now m-ai-a, short name `ga`; what sites, integrations and dashboards use keeps working until 1.0.48 at the earliest.** 1.0.43 renamed the project but kept the old names (`embed-assistant`, `ea`) on the wire; this version renames those too. Each old name that a site, a backend or a monitoring setup may still use stays as an alias, removed in 1.0.48 at the earliest, once every known install runs 1.0.45 or later. Nothing has to change on the day of the upgrade; switch these before 1.0.48:
+  - **Pages:** `window.EmbedAssistant` and `window.EmbedAssistantConfig` are now `window.MAiA` and `window.MAiAConfig`, the event `embed-assistant:loaded` is `m-ai-a:loaded`; in the site's stylesheet `[data-embed-assistant]` is `[data-m-ai-a]`, `data-ea-*` is `data-ga-*` and `--ea-*` is `--ga-*` (where a site sets both, `--ga-*` wins). The PHP helper is `m_ai_a.php` with `ga_widget()` (it still has `ea_widget()`); the type declarations are `/widget/m-ai-a.d.ts` (the old address answers too, `EmbedAssistantApi` and `EmbedAssistantConfig` stay as type aliases). What the widget kept in visitors' browsers under `embed-assistant:` moves to `m-ai-a:` at the first page load, so open chats carry on. The loader's address `/widget/loader.js` and the `data-*` options of the script tag do not change.
+  - **The class names inside the widget changed from `ea-*` to `ga-*`, with no alias:** a script or end-to-end test that selects them must switch (they are inside the widget's shadow root and were never a documented interface; use the `--ga-*` tokens and `data-ga-*` variants to style it).
+  - **Action backends:** action requests carry `GA-Signature`, `GA-Conversation-Id` and `GA-User-Id`, `-Email`, `-Name`, `-Groups`; the same values also come as `EA-…`, so a check on the old names keeps working.
+  - **Keys:** admin and MCP keys made before keep working (`ea_admin_…`, `ea_mcp_…`); new ones start with `ga_admin_` and `ga_mcp_`. Console sessions and a single sign-on started before the upgrade go on.
+  - **Sites' crawler rules:** `robots.txt` groups and `<meta name>` tags for `embed-assistant` still apply to the crawler, together with those for `m-ai-a`. The built-in `FETCH_USER_AGENT` is `m-ai-a-ingest/1.0 (+https://github.com/kukutx/m-ai-a; formerly embed-assistant-ingest)`, so firewall rules written for the old name still match.
+- **Dashboards and alerts: switch the `ea_*` metrics to `ga_*`.** `/metrics` serves every metric under both names until 1.0.48. Traces and logs have no alias: span attributes are `m_ai_a.*` (were `embed_assistant.*`), the tracer and the default `OTEL_SERVICE_NAME` are `m-ai-a` (set `OTEL_SERVICE_NAME=embed-assistant` to keep traces under the old service), and the log field `service` is `m-ai-a`. The MCP server and client introduce themselves as `m-ai-a`; MCP clients find the server by the name in their own configuration, which does not change.
+- **Several instances, rolling update.** Instances of 1.0.44 and 1.0.45 on the same database listen and notify on both names of the run and conversation channels and take both names of the maintenance locks, so streams follow runs started on either and no periodic task runs twice. A chat session started on a 1.0.45 instance carries the new name, and a 1.0.44 instance refuses it: the widget starts a new session by itself, once, while both versions run. Sessions started before the upgrade stay valid on 1.0.45 until they expire.
+- **The database keeps its name.** New installs name it `m_ai_a` (`POSTGRES_DB` in `.env.example`); existing installs keep `embed_assistant`: never change `POSTGRES_DB` on an existing install. A server that finds no database under the configured name but one named `m_ai_a` or `embed_assistant` on the same PostgreSQL says which to set, instead of suggesting to create an empty one.
+
+### Rolling back to 1.0.44
+
+- **Keys made on 1.0.45 (`ga_admin_…`, `ga_mcp_…`) are refused by 1.0.44:** make new ones there; keys made before 1.0.45 keep working. Console users sign in again.
+- **Pages switched to the new names stop working on 1.0.44** (`window.MAiA`, `m-ai-a:loaded`, `[data-m-ai-a]`, `--ga-*`, `ga_widget()`), and so do backends that check only the `GA-` headers: switch them back first. Pages still on the old names keep working.
+- **Open chats start afresh:** 1.0.44 does not read what the widget moved to `m-ai-a:` in visitors' browsers; the conversations stay in the console. A chat session issued by 1.0.45 is refused once and the widget starts a new one.
+- `/metrics` serves only the `ea_*` names again; traces and logs carry `embed-assistant` again.
+
 ## 1.0.43
 
 ### Before you upgrade

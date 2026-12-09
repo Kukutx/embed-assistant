@@ -202,7 +202,7 @@ A used-up budget, a budget that at today's pace runs out before midnight UTC, an
 | `PLATFORM_ADMIN_TOKEN` | | At least 32 characters. Enables the [platform API](operations.md#tenants) to create, suspend and delete tenants. Unset: that API does not exist. |
 | `INGEST_ALLOW_PRIVATE_NETWORKS` | `false` | Allow knowledge sources (websites, sitemaps and llms.txt, single pages, API sources) to read private/loopback addresses (for sites and APIs on your internal network; keep off on shared hosts). |
 | `OUTBOUND_ALLOW_PRIVATE_NETWORKS` | `false` | Allow actions, webhooks, MCP servers, single sign-on and models connected in the console to call private/loopback addresses (for services on your internal network; keep off on shared hosts). |
-| `FETCH_USER_AGENT` | `m-ai-a-ingest/1.0 (+https://github.com/kukutx/m-ai-a)` | The `User-Agent` of the requests that read knowledge sources (pages, sitemaps, `robots.txt`, API sources), so site admins see who reads their site: your organisation's name and a page about the assistant, e.g. `ComuneDiEsempio-assistente/1.0 (+https://www.example.com/assistente)`. Printable ASCII, up to 256 characters. Its first word (before `/`) also names a `robots.txt` group: one naming it is followed instead of the `m-ai-a` group, and either instead of `*`. Webhooks, actions, MCP servers and single sign-on keep their own. |
+| `FETCH_USER_AGENT` | `m-ai-a-ingest/1.0 (+https://github.com/kukutx/m-ai-a; formerly embed-assistant-ingest)` | The `User-Agent` of the requests that read knowledge sources (pages, sitemaps, `robots.txt`, API sources), so site admins see who reads their site: your organisation's name and a page about the assistant, e.g. `ComuneDiEsempio-assistente/1.0 (+https://www.example.com/assistente)`. Printable ASCII, up to 256 characters. Its first word (before `/`) also names a `robots.txt` group: one naming it is followed instead of the `m-ai-a` group, and either instead of `*`. Until 1.0.48 at the earliest, groups and `<meta name>` tags for `embed-assistant` (the name before 1.0.45) count as `m-ai-a` ones, and the built-in value names it in its comment so that firewall rules written for it still match. Webhooks, actions, MCP servers and single sign-on keep their own. |
 
 ## Data
 
@@ -248,7 +248,7 @@ Tracing is off until an OTLP endpoint is set. It uses the standard OpenTelemetry
 |---|---|
 | `OTEL_EXPORTER_OTLP_ENDPOINT` or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | Turns tracing on, e.g. `http://otel-collector:4318`. OTLP over HTTP (protobuf). |
 | `OTEL_EXPORTER_OTLP_HEADERS` | Auth headers for hosted backends, e.g. `x-honeycomb-team=…`. |
-| `OTEL_SERVICE_NAME` | Defaults to `m-ai-a`. |
+| `OTEL_SERVICE_NAME` | Defaults to `m-ai-a` (`embed-assistant` before 1.0.45: set it to keep traces under the old service). Span attributes are `m_ai_a.*` (`embed_assistant.*` before 1.0.45). |
 | `OTEL_TRACES_SAMPLER` / `OTEL_TRACES_SAMPLER_ARG` | e.g. `parentbased_traceidratio` and `0.1` to keep 10 %. |
 | `OTEL_BSP_SCHEDULE_DELAY`, `OTEL_BSP_MAX_QUEUE_SIZE`, `OTEL_BSP_MAX_EXPORT_BATCH_SIZE`, `OTEL_BSP_EXPORT_TIMEOUT` | Batching of exported spans (milliseconds and counts), as in the OpenTelemetry specification. |
 | `OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT`, `OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT` (or the general `OTEL_ATTRIBUTE_*` ones), `OTEL_SPAN_EVENT_COUNT_LIMIT`, `OTEL_SPAN_LINK_COUNT_LIMIT`, `OTEL_EVENT_ATTRIBUTE_COUNT_LIMIT`, `OTEL_LINK_ATTRIBUTE_COUNT_LIMIT` | Span limits, as in the OpenTelemetry specification. |
