@@ -25,7 +25,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) first: setup, checks and the rules for c
 
 ## Traps
 
-- The server and the widget import the protocol's `dist/`: after changing `packages/protocol`, run `pnpm --filter @embed-assistant/protocol build` before typechecking them.
+- The server and the widget import the protocol's `dist/`: after changing `packages/protocol`, run `pnpm --filter @m-ai-a/protocol build` before typechecking them.
 - `packages/widget/build.mjs` enforces bundle budgets (the numbers are there). The loader runs on every page view: keep libraries and anything not needed before the chat opens out of it.
 - Database tests drop and recreate the schema of `TEST_DATABASE_URL`: never point it at a real database. One file: `node scripts/test-db.mjs inbox`. Agents working in parallel need one test database each.
 - On Windows use the Node scripts (`scripts/test-db.mjs`); `scripts/*.sh` need a POSIX shell.

@@ -8,7 +8,7 @@
  * against Postgres (TEST_DATABASE_URL; the schema is dropped and recreated).
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { ReadinessItem } from "@embed-assistant/protocol";
+import type { ReadinessItem } from "@m-ai-a/protocol";
 import { generateAdminKey } from "../src/auth/adminKey.js";
 import { loadConfig } from "../src/config.js";
 import { createSql, type Sql } from "../src/db/pool.js";

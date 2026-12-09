@@ -1,6 +1,6 @@
 // What models see of text that people wrote (visitors, the team) or that came with them (the page,
 // memory, files): the one place that masks it for prompts.
-import type { PageContext } from "@embed-assistant/protocol";
+import type { PageContext } from "@m-ai-a/protocol";
 import { hasPiiPlaceholder, redactPii } from "../lib/pii.js";
 import type { ChatTurn } from "../models/types.js";
 

@@ -6,7 +6,7 @@
  */
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import { z } from "zod";
-import { CreatedApiKey, ErrorCode, CreatedTenant, PlatformKeyInput, Tenant, TenantInput, TenantList, TenantPatch, TenantStatus } from "@embed-assistant/protocol";
+import { CreatedApiKey, ErrorCode, CreatedTenant, PlatformKeyInput, Tenant, TenantInput, TenantList, TenantPatch, TenantStatus } from "@m-ai-a/protocol";
 import { recordAudit } from "../../lib/audit.js";
 import { safeEqual, sha256 } from "../../lib/crypto.js";
 import { ApiError, conflictBecause, notFound, unauthorized } from "../../lib/errors.js";

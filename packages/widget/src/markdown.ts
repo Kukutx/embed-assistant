@@ -372,7 +372,7 @@ function blocks(lines: string[], opts: RenderOptions, level: (marks: number) => 
         i++;
       }
       table.appendChild(tbody);
-      const wrap = region(el("div", "ea-table"), opts.labels?.table ?? "Table");
+      const wrap = region(el("div", "ga-table"), opts.labels?.table ?? "Table");
       wrap.appendChild(table);
       frag.appendChild(wrap);
       continue;
@@ -455,9 +455,9 @@ function paragraph(text: string, opts: RenderOptions, action: boolean): HTMLPara
     const first = p.firstChild;
     const a = first?.nodeName === "A" ? first : first?.nodeName === "STRONG" && first.firstChild?.nodeName === "A" ? first.firstChild : null;
     if (a) {
-      (a as HTMLAnchorElement).classList.add("ea-link-action");
+      (a as HTMLAnchorElement).classList.add("ga-link-action");
       // Its source numbers stay beside it.
-      p.className = "ea-action";
+      p.className = "ga-action";
     }
   }
   return p;

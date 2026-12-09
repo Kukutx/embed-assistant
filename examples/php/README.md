@@ -1,12 +1,12 @@
 # PHP
 
-[`embed_assistant.php`](embed_assistant.php) prints the widget on any PHP page (plain PHP, Laravel, WordPress,
+[`m_ai_a.php`](m_ai_a.php) prints the widget on any PHP page (plain PHP, Laravel, WordPress,
 Drupal, a CMS template):
 
 ```php
-<?php require_once __DIR__ . '/embed_assistant.php'; ?>
+<?php require_once __DIR__ . '/m_ai_a.php'; ?>
 ...
-<?php ea_widget(
+<?php ga_widget(
     [
         'widgetId' => 'wgt_…',
         'preset'   => 'institutional',
@@ -19,7 +19,7 @@ Drupal, a CMS template):
 ); ?>
 ```
 
-It writes `window.EmbedAssistantConfig` and the loader `<script>`, so options can come from your own settings or
+It writes `window.MAiAConfig` and the loader `<script>`, so options can come from your own settings or
 database without building HTML by hand. The options are those of the `data-*` attributes, in camelCase
 (see the [README](../../README.md#embed-it) and [docs/theming.md](../../docs/theming.md)).
 

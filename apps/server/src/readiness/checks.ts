@@ -9,7 +9,7 @@
  * was given (its `covers`, kept as a fingerprint): when that changes, the item opens again.
  */
 import { createHash } from "node:crypto";
-import { marksOutput, PRIVACY_ACK_TEXTS, type ModelAvailability, type ReadinessConfirmation, type ReadinessItem, type ReadinessSeverity } from "@embed-assistant/protocol";
+import { marksOutput, PRIVACY_ACK_TEXTS, type ModelAvailability, type ReadinessConfirmation, type ReadinessItem, type ReadinessSeverity } from "@m-ai-a/protocol";
 import { FEED_KEEP_DAYS, FEED_SYNC_HOURS } from "../suggestions/feed.js";
 import { saysAi } from "./aiNotice.js";
 

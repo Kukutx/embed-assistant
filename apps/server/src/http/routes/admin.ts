@@ -44,7 +44,7 @@ import {
   WidgetInput,
   WidgetPatch,
   WidgetSecret,
-} from "@embed-assistant/protocol";
+} from "@m-ai-a/protocol";
 import { getVersion, listVersions, rowAtVersion } from "../../assistants/versions.js";
 import { answerOnce } from "../../runs/answer.js";
 import { metrics } from "../../lib/metrics.js";
@@ -234,7 +234,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
     if (feeds.length) throw badRequest("suggestions sources are not searched: link one through suggestionSources.feedSourceId", { reason: "feed_as_knowledge", feeds: feeds.map((f) => f.id) });
   }
 
-  const newSecret = () => `ea_whs_${randomToken(32)}`;
+  const newSecret = () => `ga_whs_${randomToken(32)}`;
   const snippet = (widgetId: string) =>
     `<script src="${s.cfg.PUBLIC_BASE_URL}/widget/loader.js" data-widget-id="${widgetId}" async></script>`;
 

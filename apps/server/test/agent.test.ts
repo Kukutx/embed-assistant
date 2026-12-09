@@ -271,10 +271,10 @@ describe.skipIf(!DB)("agent features (postgres)", () => {
     const hit = hits.find((h) => h.url === "/orders/A-42")!;
     expect(hit.method).toBe("GET");
     expect(hit.headers.authorization).toBe("Bearer shop-api-token");
-    const sig = /^t=(\d+),v1=([0-9a-f]{64})$/.exec(String(hit.headers["ea-signature"]))!;
+    const sig = /^t=(\d+),v1=([0-9a-f]{64})$/.exec(String(hit.headers["ga-signature"]))!;
     const expected = createHmac("sha256", identitySecret).update(`${sig[1]}.GET.${base}/orders/A-42..`).digest("hex");
     expect(sig[2]).toBe(expected);
-    expect(hit.headers["ea-user-id"]).toBeUndefined(); // anonymous, requireUser=false
+    expect(hit.headers["ga-user-id"]).toBeUndefined(); // anonymous, requireUser=false
 
     // The transcript sent to the model on step 2 carries the tool call and its result.
     const second = model.requests.at(-1)!;
@@ -530,7 +530,7 @@ describe.skipIf(!DB)("agent features (postgres)", () => {
 
   it("scopes API keys", async () => {
     const created = await json(admin("POST", "/keys", { name: "mcp client", scopes: ["mcp"], access: ["public"] }), 201);
-    expect(created.key).toMatch(/^ea_mcp_/);
+    expect(created.key).toMatch(/^ga_mcp_/);
     expect((await admin("GET", "/assistants", undefined, created.key)).status).toBe(401);
     const adminCreated = await json(admin("POST", "/keys", { name: "ops", scopes: ["mcp"] }), 201);
     const list = await json(admin("GET", "/keys"), 200);

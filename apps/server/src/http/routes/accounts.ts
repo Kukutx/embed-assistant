@@ -5,7 +5,7 @@
  * another admin's password could take that account over.
  */
 import type { Context, Hono } from "hono";
-import { PasswordLinkInput, PasswordLinkResult, type Role } from "@embed-assistant/protocol";
+import { PasswordLinkInput, PasswordLinkResult, type Role } from "@m-ai-a/protocol";
 import { getUser, type UserRow } from "../../auth/console.js";
 import { LINK_SECONDS } from "../../auth/limits.js";
 import { issueLink, linkUrl } from "../../auth/links.js";

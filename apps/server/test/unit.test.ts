@@ -219,13 +219,13 @@ describe("SSRF guard", () => {
       rs.end("unexpected");
     });
     try {
-      const doc = await safeFetch(`${first.url}/same`, { allowPrivate: true, headers: { authorization: "Bearer secret", "ea-user-id": "u1" } });
+      const doc = await safeFetch(`${first.url}/same`, { allowPrivate: true, headers: { authorization: "Bearer secret", "ga-user-id": "u1" } });
       expect(doc.body).toBe("other");
       expect(seen).toHaveLength(3);
       expect(seen[0]!.authorization).toBe("Bearer secret");
       expect(seen[1]!.authorization).toBe("Bearer secret"); // same-origin hop keeps them
       expect(seen[2]!.authorization).toBeUndefined();
-      expect(seen[2]!["ea-user-id"]).toBeUndefined();
+      expect(seen[2]!["ga-user-id"]).toBeUndefined();
     } finally {
       first.close();
       other.close();
@@ -266,7 +266,7 @@ describe("crypto", () => {
 });
 
 describe("user tokens", () => {
-  const secret = "ea_whs_test_secret_value_long_enough";
+  const secret = "ga_whs_test_secret_value_long_enough";
   const sign = (claims: Record<string, unknown>, alg = "HS256", key = secret) =>
     new SignJWT(claims).setProtectedHeader({ alg }).sign(new TextEncoder().encode(key));
   const now = () => Math.floor(Date.now() / 1000);

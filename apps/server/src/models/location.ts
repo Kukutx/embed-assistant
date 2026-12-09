@@ -1,6 +1,6 @@
 // Where a model sends the data: a server on this network, or a service outside it.
 import { isIPv4 } from "node:net";
-import type { DataLocation } from "@embed-assistant/protocol";
+import type { DataLocation } from "@m-ai-a/protocol";
 import { parse } from "tldts";
 
 /** Loopback (0.0.0.0 too: it reaches this host), 10/8, 172.16/12, 192.168/16, 169.254/16. */

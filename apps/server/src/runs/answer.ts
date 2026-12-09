@@ -4,7 +4,7 @@
  * side effects. Actions, MCP tools and page tools never run here; a handoff is
  * only recorded. Used by evaluations and the MCP `ask` tool.
  */
-import type { Citation, GuardrailKind } from "@embed-assistant/protocol";
+import type { Citation, GuardrailKind } from "@m-ai-a/protocol";
 import type { Logger } from "pino";
 import { guardrailsOf, styleOf, type AssistantRow } from "../db/store.js";
 import type { Sql } from "../db/pool.js";

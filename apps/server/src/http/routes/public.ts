@@ -8,7 +8,7 @@ import {
   PROTOCOL_VERSION,
   PublicWidgetConfig,
   Session,
-} from "@embed-assistant/protocol";
+} from "@m-ai-a/protocol";
 import { UserTokenError, verifyUserToken } from "../../auth/userToken.js";
 import { getAssistant, widgetLocaleOf, type WidgetRow } from "../../db/store.js";
 import { publicTextsOf } from "../../i18n/versions.js";

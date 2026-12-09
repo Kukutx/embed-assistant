@@ -94,7 +94,7 @@ function mount(locale = "it") {
   const host = document.createElement("div");
   document.body.appendChild(host);
   const root = host.attachShadow({ mode: "open" });
-  const handle = window.__embedAssistantMount!({
+  const handle = window.__mAiAMount!({
     options: { widgetId: "wgt_1", apiBase: "https://api.example", locale, launcher: false, open: false, pageContext: false } as never,
     root,
     host,
@@ -109,7 +109,7 @@ function mount(locale = "it") {
 }
 const runs = (s: ReturnType<typeof server>) => s.sent.filter((r) => r.path.endsWith("/runs"));
 const shown = (w: ReturnType<typeof mount>) => {
-  const el = w.$(".ea-ack");
+  const el = w.$(".ga-ack");
   return !!el && !el.hidden;
 };
 
@@ -131,14 +131,14 @@ describe("rv-o: storage blocked", () => {
     Object.defineProperty(window, "localStorage", { configurable: true, get() { throw new DOMException("denied", "SecurityError"); } });
     const w = mount();
     w.handle.open();
-    await until(() => w.$(".ea-suggestion"));
+    await until(() => w.$(".ga-suggestion"));
     expect(shown(w)).toBe(true);
-    w.$<HTMLButtonElement>(".ea-ack-btn")!.click();
+    w.$<HTMLButtonElement>(".ga-ack-btn")!.click();
     const hiddenAfterClick = !shown(w);
-    const input = w.$<HTMLTextAreaElement>(".ea-input")!;
+    const input = w.$<HTMLTextAreaElement>(".ga-input")!;
     input.value = "Orari?";
     input.dispatchEvent(new Event("input"));
-    w.$<HTMLButtonElement>(".ea-send")!.click();
+    w.$<HTMLButtonElement>(".ga-send")!.click();
     await new Promise((r) => setTimeout(r, 300));
     expect(hiddenAfterClick).toBe(true);
     expect(s.sent.filter((r) => r.path.endsWith("/privacy-ack")).map((r) => r.body)).toEqual([{ version: "v1" }]);
@@ -151,9 +151,9 @@ describe("rv-o: storage blocked", () => {
     Object.defineProperty(window, "localStorage", { configurable: true, get() { throw new DOMException("denied", "SecurityError"); } });
     const w = mount();
     w.handle.open();
-    await until(() => w.$(".ea-suggestion"));
-    w.$<HTMLButtonElement>(".ea-suggestion")!.click();
-    await until(() => w.$(".ea-msg-assistant .ea-actions"));
+    await until(() => w.$(".ga-suggestion"));
+    w.$<HTMLButtonElement>(".ga-suggestion")!.click();
+    await until(() => w.$(".ga-msg-assistant .ga-actions"));
     expect(runs(s).length).toBe(1);
   });
 });

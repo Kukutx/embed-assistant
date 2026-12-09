@@ -24,34 +24,34 @@ export function welcome(d: HomeDeps, home = false): HTMLElement {
   const cfg = env.cfg;
   const theme = cfg?.theme;
   const t = env.t;
-  const box = h("div", { class: "ea-welcome" });
+  const box = h("div", { class: "ga-welcome" });
   const full = home || !tabsOn(env);
   const sections = env.vars!.sections;
   const quotes = quotesNow(env);
   // Answers are only quotes now: said first, in the language of the texts shown (the server's text).
   const langs = cfg?.languages;
   const quotesNote = quotes ? (langs?.[env.lang] ?? langs?.[cfg?.mainLocale ?? ""])?.quotesNotice : undefined;
-  if (quotesNote) box.appendChild(h("div", { class: "ea-notice", role: "note", html: I.info }, h("span", { class: "ea-notice-text", text: quotesNote })));
+  if (quotesNote) box.appendChild(h("div", { class: "ga-notice", role: "note", html: I.info }, h("span", { class: "ga-notice-text", text: quotesNote })));
   // An announcement (service status, holiday hours…) comes first, so nobody asks about it in vain.
   if (full && theme?.notice) {
     const url = webUrl(theme.noticeUrl);
-    const body = h("span", { class: "ea-notice-text", text: theme.notice });
-    const notice = url ? link(t, url, "card", { class: "ea-notice" }, body) : h("div", { class: "ea-notice", role: "note" }, body);
+    const body = h("span", { class: "ga-notice-text", text: theme.notice });
+    const notice = url ? link(t, url, "card", { class: "ga-notice" }, body) : h("div", { class: "ga-notice", role: "note" }, body);
     notice.insertAdjacentHTML("afterbegin", I.info);
     // A link keeps its link role (screen readers list it with the other links); the note role goes on a wrapper.
     box.appendChild(url ? h("div", { role: "note" }, notice) : notice);
   }
   const greeting = cfg?.assistant.greeting ?? "";
   // Long greetings get a smaller size, so the suggestions stay in view.
-  box.appendChild(h("h2", { text: greeting, class: greeting.length > 70 ? "ea-long" : undefined }));
-  if (theme?.intro?.trim()) box.appendChild(h("p", { class: "ea-intro", text: theme.intro.trim() }));
+  box.appendChild(h("h2", { text: greeting, class: greeting.length > 70 ? "ga-long" : undefined }));
+  if (theme?.intro?.trim()) box.appendChild(h("p", { class: "ga-intro", text: theme.intro.trim() }));
   if (home) {
     const last = [...d.chat.messages].reverse().find((m) => m.role !== "notice" && m.content);
     const ask = h(
       "button",
-      { class: "ea-ask", type: "button" },
-      h("span", { class: "ea-ask-text" }, h("b", { text: last ? t.continueChat : t.askQuestion }), last ? h("span", { text: plainText(last.content).slice(0, 120) }) : null),
-      h("span", { class: "ea-ask-go", html: I.send }),
+      { class: "ga-ask", type: "button" },
+      h("span", { class: "ga-ask-text" }, h("b", { text: last ? t.continueChat : t.askQuestion }), last ? h("span", { text: plainText(last.content).slice(0, 120) }) : null),
+      h("span", { class: "ga-ask-go", html: I.send }),
     );
     ask.addEventListener("click", () => d.showChat());
     box.appendChild(ask);
@@ -63,14 +63,14 @@ export function welcome(d: HomeDeps, home = false): HTMLElement {
   }
   // With sections, each list gets a heading ("Frequently asked questions", "Online services").
   const section = (title: string, list: HTMLElement) =>
-    sections ? h("div", { class: "ea-section" }, h("h3", { class: "ea-section-title", text: title }), list) : list;
+    sections ? h("div", { class: "ga-section" }, h("h3", { class: "ga-section-title", text: title }), list) : list;
   // While answers are only quotes, only the questions the sources answer that way (none when the server does not say).
   const ready = cfg?.assistant.suggestionsQuotesReady;
   const sugg = (cfg?.assistant.suggestions ?? []).filter((_, i) => !quotes || ready?.[i] === true);
   if (sugg.length) {
-    const list = h("div", { class: "ea-suggestions" });
+    const list = h("div", { class: "ga-suggestions" });
     for (const s of sugg) {
-      const b = h("button", { class: "ea-suggestion", type: "button" }, h("span", { text: s }));
+      const b = h("button", { class: "ga-suggestion", type: "button" }, h("span", { text: s }));
       b.insertAdjacentHTML("beforeend", I.arrow);
       b.addEventListener("click", () => d.chat.send(s));
       list.appendChild(b);
@@ -86,7 +86,7 @@ export function welcome(d: HomeDeps, home = false): HTMLElement {
 export function linkList(env: Env): HTMLElement | null {
   const links = (env.cfg?.theme?.links ?? []).map((l) => ({ ...l, href: webUrl(l.url) })).filter((l) => l.href);
   if (!links.length) return null;
-  const list = h("div", { class: "ea-links" });
+  const list = h("div", { class: "ga-links" });
   for (const l of links) {
     // Absent or unknown: the generic link icon.
     const icon = LINK_ICONS[l.icon ?? "link"] ?? LINK_ICONS.link!;
@@ -94,8 +94,8 @@ export function linkList(env: Env): HTMLElement | null {
       env.t,
       l.href!,
       "card",
-      { class: "ea-link-card" },
-      h("span", { class: "ea-link-text" }, h("b", { text: l.label }), l.description ? h("span", { text: l.description }) : null),
+      { class: "ga-link-card" },
+      h("span", { class: "ga-link-text" }, h("b", { text: l.label }), l.description ? h("span", { text: l.description }) : null),
     );
     a.insertAdjacentHTML("afterbegin", icon);
     list.appendChild(a);
