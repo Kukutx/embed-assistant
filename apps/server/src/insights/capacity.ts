@@ -126,7 +126,7 @@ export interface AlertInput {
   storage: CapacityReport["storage"];
   failedSources: { id: string; name: string; error: string | null }[];
   /** Crawled sources whose last sync read them only in part, and why (one entry per reason). */
-  partialSources?: { id: string; name: string; type: string; note: SourceSyncNote }[];
+  partialSources?: { id: string; name: string; type: string; note: SourceSyncNote; goneRemoved?: number }[];
   /** List sources whose last sync refused a much shorter list, which can be accepted (see the source's shorterList). */
   refusedSources?: { id: string; name: string; list: ShorterList }[];
   /** Searches that used keyword matches only in the last hour (this server process), and the embeddings deployment. */
@@ -229,8 +229,9 @@ export function capacityAlerts(i: AlertInput, t: CapacityThresholds): CapacityAl
     out.push({ code: "source_sync_failed", severity: "warning", params: { source: src.name, error: src.error }, target: { type: "source", id: src.id, name: src.name } });
   }
   for (const src of i.partialSources ?? []) {
-    // The note's own figures: `limit`, or the `url` of a sitemap that could not be read.
-    const params = { source: src.name, type: src.type, reason: src.note.code, ...src.note.params };
+    // The note's own figures (`limit`, `count`, or the `url` of a sitemap that could not be read), and `goneRemoved`:
+    // the pages found gone that the read removed.
+    const params = { source: src.name, type: src.type, reason: src.note.code, ...src.note.params, ...(src.goneRemoved ? { goneRemoved: src.goneRemoved } : {}) };
     out.push({ code: "source_sync_partial", severity: "warning", params, target: { type: "source", id: src.id, name: src.name } });
   }
   for (const src of i.refusedSources ?? []) {
@@ -618,7 +619,13 @@ export async function capacity(d: CapacityDeps, tenantId: string, days: number, 
       budgets,
       storage,
       failedSources,
-      partialSources: partialRows.flatMap((r) => syncNotes(r).map((note) => ({ id: r.id, name: r.name, type: r.type, note }))),
+      // One alert per reason; the pages found gone that a read in part removed are said in each.
+      partialSources: partialRows.flatMap((r) => {
+        const notes = syncNotes(r);
+        const gone = notes.find((n) => n.code === "gone_removed");
+        const goneRemoved = gone && "count" in gone.params ? gone.params.count : undefined;
+        return notes.filter((n) => n !== gone).map((note) => ({ id: r.id, name: r.name, type: r.type, note, ...(goneRemoved ? { goneRemoved } : {}) }));
+      }),
       refusedSources: partialRows.flatMap((r) => {
         const list = refusedList(r);
         return list ? [{ id: r.id, name: r.name, list }] : [];

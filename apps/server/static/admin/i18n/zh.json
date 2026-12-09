@@ -2060,9 +2060,18 @@
 "llms.txt now lists no pages; the source holds {0} documents. The next sync removes every document of this source.": "llms.txt 现在没有列出任何页面，此来源有 {0} 个文档。下次同步将删除此来源的所有文档。",
 "A page could not be read, so the pages linked only from it were not reached: nothing was removed.": "有一个页面无法读取，因此仅由它链接的页面未被访问：未删除任何内容。",
 "{0} pages could not be read, so the pages linked only from them were not reached: nothing was removed.": "有 {0} 个页面无法读取，因此仅由其链接的页面未被访问：未删除任何内容。",
-"Sync again later; if it keeps happening, ask whoever runs the site why some pages do not open.": "请稍后重新同步；如果仍然出现，请询问网站管理员为何有些页面无法打开。",
+"Sync again later; if it keeps happening, ask whoever runs the site why some pages do not open.": "请稍后重新同步；如果仍然出现，请询问网站管理员为何页面无法打开。",
 "The start page could not be read: nothing was removed.": "无法读取起始页面：未删除任何内容。",
 "Check the start address (Edit); if the site moved the page, enter its new address.": "请检查起始地址（编辑）；如果网站移动了该页面，请填写新地址。",
 "The knowledge source \"{0}\" lists much less than before": "知识来源“{0}”列出的内容比之前少得多",
-"Accept the shorter list only if the source really lists less now, for example after pages were taken down on purpose; otherwise there is nothing to do.": "仅当该来源现在确实列出更少内容时（例如有意下线页面之后）才接受较短的列表；否则无需任何操作。"
+"Accept the shorter list only if the source really lists less now, for example after pages were taken down on purpose; otherwise there is nothing to do.": "仅当该来源现在确实列出更少内容时（例如有意下线页面之后）才接受较短的列表；否则无需任何操作。",
+"A sitemap the site lists could not be read: nothing else was removed.": "无法读取网站列出的一个站点地图：未删除其他内容。",
+"The sitemap index lists more sitemap files than one sync reads ({0}): nothing else was removed.": "站点地图索引列出的站点地图文件超过了每次同步读取的上限（{0} 个）：未删除其他内容。",
+"A page could not be read, so the pages linked only from it were not reached: nothing else was removed.": "有一个页面无法读取，因此仅由它链接的页面未被访问：未删除其他内容。",
+"{0} pages could not be read, so the pages linked only from them were not reached: nothing else was removed.": "有 {0} 个页面无法读取，因此仅由其链接的页面未被访问：未删除其他内容。",
+"The start page could not be read: nothing else was removed.": "无法读取起始页面：未删除其他内容。",
+"The last sync stopped at the page limit ({0}) with more pages found: nothing else was removed.": "上次同步在达到页数上限（{0}）时停止，还发现了更多页面：未删除其他内容。",
+"The last sync stopped at the page limit ({0}) with more pages listed: nothing else was removed.": "上次同步在达到页数上限（{0}）时停止，列表中还有更多页面：未删除其他内容。",
+"1 page found gone was removed (it no longer exists, or now asks for a sign-in).": "已删除 1 个已不存在（或现在需要登录）的页面。",
+"{0} pages found gone were removed (they no longer exist, or now ask for a sign-in).": "已删除 {0} 个已不存在（或现在需要登录）的页面。"
 }

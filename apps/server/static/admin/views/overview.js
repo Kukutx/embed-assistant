@@ -1,7 +1,7 @@
 import { allowed } from "../lib/auth.js";
 import { LANG, plural, tx } from "../lib/i18n.js";
 import { api, errorNotice, fmtBytes, fmtDuration, fmtNumber, h, hashParam, headRow, present, technicalDetails, viewerZone } from "../lib/ui.js";
-import { fmtDay, pauseText } from "../lib/readiness.js";
+import { fmtDay, pauseText, sentences } from "../lib/readiness.js";
 import { aliasName } from "./models.js";
 import { quickStart } from "./quickstart.js";
 import { listWords, partialRead } from "./knowledge.js";
@@ -417,10 +417,12 @@ function alertText(a, days) {
       };
     }
     case "source_sync_partial": {
-      const r = partialRead(p.reason, p.type, p);
+      const r = partialRead(p.reason, p.type, p, !!p.goneRemoved);
+      // The pages found gone that the read removed come first, as under the source's status.
+      const gone = p.goneRemoved ? partialRead("gone_removed", p.type, { count: p.goneRemoved }).said : "";
       return {
         title: tx("The knowledge source \"{0}\" was read only in part", p.source),
-        meaning: r?.said ?? "",
+        meaning: sentences(gone, r?.said ?? ""),
         action: r?.todo ?? tx("Open Knowledge and check the source."),
         link: ["#/knowledge", tx("Knowledge")],
       };

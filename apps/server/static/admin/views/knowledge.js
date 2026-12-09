@@ -94,38 +94,81 @@ export async function knowledge(main) {
 /**
  * Why the last sync of a crawled source read it only in part, and what to do (the source's `syncNotes`, and
  * Overview's health): `said` and `todo`, for a code, the source's type and the note's figures (`limit`, `url`).
+ * `goneRemoved`: the read removed pages found gone (`gone_removed`), so the reasons say that nothing else went.
  */
-export function partialRead(code, type, params = {}) {
+export function partialRead(code, type, params = {}, goneRemoved = false) {
   const n = fmtNumber(params.limit);
-  if (code === "sitemap_unread") {
-    return { said: tx("A sitemap the site lists could not be read: nothing was removed."), todo: tx("Sync again later; if it keeps failing, ask whoever runs the site to fix the sitemap."), url: params.url };
-  }
-  if (code === "sitemap_files") {
-    return { said: tx("The sitemap index lists more sitemap files than one sync reads ({0}): nothing was removed.", n), todo: tx("Add the sitemap files you need as sources of their own.") };
-  }
-  if (code === "pages_unread") {
+  if (code === "gone_removed") {
     return {
       said: plural(
         params.count,
-        tx("A page could not be read, so the pages linked only from it were not reached: nothing was removed."),
-        tx("{0} pages could not be read, so the pages linked only from them were not reached: nothing was removed.", fmtNumber(params.count)),
+        tx("1 page found gone was removed (it no longer exists, or now asks for a sign-in)."),
+        tx("{0} pages found gone were removed (they no longer exist, or now ask for a sign-in).", fmtNumber(params.count)),
       ),
+    };
+  }
+  if (code === "sitemap_unread") {
+    return {
+      said: goneRemoved ? tx("A sitemap the site lists could not be read: nothing else was removed.") : tx("A sitemap the site lists could not be read: nothing was removed."),
+      todo: tx("Sync again later; if it keeps failing, ask whoever runs the site to fix the sitemap."),
+      url: params.url,
+    };
+  }
+  if (code === "sitemap_files") {
+    return {
+      said: goneRemoved
+        ? tx("The sitemap index lists more sitemap files than one sync reads ({0}): nothing else was removed.", n)
+        : tx("The sitemap index lists more sitemap files than one sync reads ({0}): nothing was removed.", n),
+      todo: tx("Add the sitemap files you need as sources of their own."),
+    };
+  }
+  if (code === "pages_unread") {
+    const count = fmtNumber(params.count);
+    return {
+      said: goneRemoved
+        ? plural(
+            params.count,
+            tx("A page could not be read, so the pages linked only from it were not reached: nothing else was removed."),
+            tx("{0} pages could not be read, so the pages linked only from them were not reached: nothing else was removed.", count),
+          )
+        : plural(
+            params.count,
+            tx("A page could not be read, so the pages linked only from it were not reached: nothing was removed."),
+            tx("{0} pages could not be read, so the pages linked only from them were not reached: nothing was removed.", count),
+          ),
       todo: tx("Sync again later; if it keeps happening, ask whoever runs the site why some pages do not open."),
     };
   }
   if (code === "start_unread") {
-    return { said: tx("The start page could not be read: nothing was removed."), todo: tx("Check the start address (Edit); if the site moved the page, enter its new address."), url: params.url };
+    return {
+      said: goneRemoved ? tx("The start page could not be read: nothing else was removed.") : tx("The start page could not be read: nothing was removed."),
+      todo: tx("Check the start address (Edit); if the site moved the page, enter its new address."),
+      url: params.url,
+    };
   }
   if (code !== "page_limit") return null;
   if (type === "api") return { said: tx("The last sync stopped at the item limit ({0}) with more items listed: nothing was removed.", n), todo: tx("Raise Max items.") };
-  return type === "website"
-    ? { said: tx("The last sync stopped at the page limit ({0}) with more pages found: nothing was removed.", n), todo: tx("Raise Max pages or narrow the start address.") }
-    : { said: tx("The last sync stopped at the page limit ({0}) with more pages listed: nothing was removed.", n), todo: tx("Raise Max pages.") };
+  if (type === "website") {
+    return {
+      said: goneRemoved
+        ? tx("The last sync stopped at the page limit ({0}) with more pages found: nothing else was removed.", n)
+        : tx("The last sync stopped at the page limit ({0}) with more pages found: nothing was removed.", n),
+      todo: tx("Raise Max pages or narrow the start address."),
+    };
+  }
+  return {
+    said: goneRemoved
+      ? tx("The last sync stopped at the page limit ({0}) with more pages listed: nothing else was removed.", n)
+      : tx("The last sync stopped at the page limit ({0}) with more pages listed: nothing was removed.", n),
+    todo: tx("Raise Max pages."),
+  };
 }
 
 /** Under the status of a source its last sync read only in part: why, in plain words, and what to do (and which sitemap). */
 function syncNotes(s) {
-  const lines = (s.syncNotes ?? []).map((n) => partialRead(n.code, s.type, n.params)).filter(Boolean);
+  const notes = s.syncNotes ?? [];
+  const goneRemoved = notes.some((n) => n.code === "gone_removed");
+  const lines = notes.map((n) => partialRead(n.code, s.type, n.params, goneRemoved)).filter(Boolean);
   return lines.length
     ? h("div", { class: "status-line" }, lines.map((l) => h("div", { class: "small" }, sentences(l.said, l.todo), l.url ? h("div", { class: "muted" }, address(l.url)) : null)))
     : null;

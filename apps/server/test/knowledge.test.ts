@@ -741,7 +741,7 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
     await ingestSource(s.ingest, tenantId, src.id);
     expect(await admin("GET", `/sources/${src.id}`)).toMatchObject({
       status: "succeeded",
-      lastError: "1 page(s) failed; could not read the pages linked only from the 1 page(s) that failed, so nothing was removed",
+      lastError: "1 page(s) failed; could not read the pages linked only from the 1 page(s) that could not be read, so nothing was removed",
       syncNotes: [{ code: "pages_unread", params: { count: 1 } }],
     });
     expect((await admin("GET", `/sources/${src.id}/documents`)).map((d: { title: string }) => d.title)).toContain("After hidden");

@@ -104,7 +104,7 @@ export function syncNotes(source: Pick<SourceRow, "status" | "url" | "config" | 
   if (source.status !== "succeeded" || !partial || partial.scope !== apiScopeKey(source) || !Array.isArray(partial.notes)) return [];
   return partial.notes.filter((n) => {
     if (n.code === "sitemap_unread" || n.code === "start_unread") return typeof n.params?.url === "string";
-    if (n.code === "pages_unread") return isCount(n.params?.count);
+    if (n.code === "pages_unread" || n.code === "gone_removed") return isCount(n.params?.count);
     return (n.code === "page_limit" || n.code === "sitemap_files") && isCount(n.params?.limit);
   });
 }

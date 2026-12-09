@@ -606,6 +606,8 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
     const gone = new Set<string>();
     /** website: why the start page could not be read (then nothing is removed); null when it was read. */
     let startFailure: string | null = null;
+    /** website: linked pages that stored a document before and now ask for a sign-in: the pages only they led to are unknown. */
+    let closed = 0;
     /** The content hash each document seen in this crawl holds. */
     const hashes = new Map<string, string>();
     let keepAll = false;
@@ -729,6 +731,12 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
           skipped++;
           gone.add(url);
           deps.log.info({ url, status: res.status }, "ingest: linked page skipped");
+          // A page read before that now asks for a sign-in (often a firewall, for a while) hides the pages it linked
+          // to, as a failed page does: its own document goes, the read is partial. One never read before hid nothing.
+          if (res.status === 401 || res.status === 403) {
+            const before = await storedIds(deps.sql, sourceId, url).catch(() => null);
+            if (!before || before.length) closed++;
+          }
           return [];
         }
         if (res.status >= 400) throw new PageFailure(`HTTP ${res.status}`, SKIPPABLE_STATUS.has(res.status));
@@ -886,8 +894,8 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
       // page that could not be read, even one gone, hides them all.
       if (startFailure !== null) {
         readPart(`the start page (${startFailure}): the pages it leads to are unknown`, { code: "start_unread", params: { url: source.url! } });
-      } else if (failures) {
-        readPart(`the pages linked only from the ${failures} page(s) that failed`, { code: "pages_unread", params: { count: failures } });
+      } else if (failures || closed) {
+        readPart(`the pages linked only from the ${failures + closed} page(s) that could not be read`, { code: "pages_unread", params: { count: failures + closed } });
       }
     } else {
       let pages: string[];
@@ -963,6 +971,12 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
         // down on purpose, by law), unless another page of this read stored the same document. Not with a list it
         // refused: accepting that list removes them.
         removed = await removeGone(tx, sourceId, [...gone], keep);
+        if (removed) {
+          // Said first, and the reasons say nothing else went.
+          partialNotes.unshift({ code: "gone_removed", params: { count: removed } });
+          for (let i = 0; i < notes.length; i++) notes[i] = notes[i]!.replace(/, so nothing was removed$/, ", so nothing else was removed");
+          notes.unshift(`removed the ${removed} document(s) of pages found gone`);
+        }
       }
       // Why this read was partial, while the source keeps the settings it read with.
       const partial = partialNotes.length ? { scope: apiScopeKey(source), notes: partialNotes } : null;
@@ -1291,16 +1305,13 @@ async function storedIds(sql: Sql, sourceId: string, url: string): Promise<strin
 }
 
 /**
- * Removes the documents the pages at `urls` stored (see storedIds), but none in `keep`, with those pages' records.
- * Returns how many documents went.
+ * A read in part: removes the documents whose own address is one of `urls` (pages found gone), but none in `keep`,
+ * and those pages' records. A gone address that stored another document (its canonical page, a redirect's target)
+ * loses only its record: that page may still be there, past where this read stopped. Returns how many documents went.
  */
 async function removeGone(tx: Tx, sourceId: string, urls: string[], keep: string[]): Promise<number> {
   const kept = new Set(keep);
-  const ids = (
-    await tx<{ external_id: string }[]>`
-      SELECT external_id FROM documents WHERE source_id = ${sourceId} AND url = ANY(${urls})
-      UNION SELECT external_id FROM page_validators WHERE source_id = ${sourceId} AND url = ANY(${urls})`
-  )
+  const ids = (await tx<{ external_id: string }[]>`SELECT external_id FROM documents WHERE source_id = ${sourceId} AND url = ANY(${urls})`)
     .map((r) => r.external_id)
     .filter((id) => !kept.has(id));
   await tx`DELETE FROM page_validators WHERE source_id = ${sourceId} AND (url = ANY(${urls}) OR external_id = ANY(${ids}))`;

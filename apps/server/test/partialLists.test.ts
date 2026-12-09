@@ -107,6 +107,10 @@ const site = {
   /** /w/<name> answers 500 (a server error) or 410 (gone) for these names. */
   failWebsite: [] as string[],
   goneWebsite: [] as string[],
+  /** /w/<name> answers 403 (now behind a sign-in, or a firewall) for these names. */
+  closedWebsite: [] as string[],
+  /** A section's canonical address (/w/a<i> -> path), by name. */
+  canonical: {} as Record<string, string>,
   /** /p/<name> answers 404 for these names. */
   gonePages: [] as string[],
   /** How long a page of the website waits before it answers, by path. */
@@ -165,8 +169,10 @@ describe.skipIf(!DB)("partial lists and crawls remove nothing", () => {
     server = createServer(async (rq, rs) => {
       const u = new URL(rq.url ?? "/", "http://x");
       const xml = (body: string) => rs.writeHead(200, { "content-type": "application/xml" }).end(`<?xml version="1.0" encoding="UTF-8"?>\n${body}`);
-      const html = (title: string, body: string) =>
-        rs.writeHead(200, { "content-type": "text/html" }).end(`<!doctype html><html><head><title>${title}</title></head><body><main><h1>${title}</h1>${body}</main></body></html>`);
+      const html = (title: string, body: string, canonical?: string) =>
+        rs
+          .writeHead(200, { "content-type": "text/html" })
+          .end(`<!doctype html><html><head><title>${title}</title>${canonical ? `<link rel="canonical" href="${canonical}">` : ""}</head><body><main><h1>${title}</h1>${body}</main></body></html>`);
       const urlset = (names: string[]) => `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${names.map((n) => `<url><loc>${base}/p/${n}</loc></url>`).join("")}</urlset>`;
       const websiteUrlset = (names: string[]) => `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${names.map((n) => `<url><loc>${base}${n.startsWith("/") ? n : `/w/${n}`}</loc></url>`).join("")}</urlset>`;
       if (u.pathname === "/sm.xml") return xml(urlset(site.sitemap));
@@ -196,9 +202,10 @@ describe.skipIf(!DB)("partial lists and crawls remove nothing", () => {
         if (u.pathname === "/w/" && site.startStatus) return void rs.writeHead(site.startStatus).end("moved");
         if (site.failWebsite.includes(name)) return void rs.writeHead(500).end("down");
         if (site.goneWebsite.includes(name)) return void rs.writeHead(410).end("gone");
+        if (site.closedWebsite.includes(name)) return void rs.writeHead(403).end("forbidden");
         if (u.pathname === "/w/") return html("Start", `<p>The start page of the test site, linking its sections.</p>${site.sections.map((i) => `<a href="/w/a${i}">a${i}</a>`).join(" ")}`);
         const section = /^\/w\/a(\d)$/.exec(u.pathname);
-        if (section && site.sections.includes(Number(section[1]))) return html(`Section a${section[1]}`, `<p>Section a${section[1]} of the test site, with two pages.</p><a href="/w/b${section[1]}1">1</a> <a href="/w/b${section[1]}0">0</a>`);
+        if (section && site.sections.includes(Number(section[1]))) return html(`Section a${section[1]}`, `<p>Section a${section[1]} of the test site, with two pages.</p><a href="/w/b${section[1]}1">1</a> <a href="/w/b${section[1]}0">0</a>`, site.canonical[name]);
         const orphan = /^\/w\/(o\d+)$/.exec(u.pathname);
         if (orphan) return html(`Orphan ${orphan[1]}`, `<p>Page ${orphan[1]}, listed in the site's sitemap and linked from no page.</p>`);
         const leaf = /^\/w\/b(\d)(\d)$/.exec(u.pathname);
@@ -569,7 +576,7 @@ describe.skipIf(!DB)("partial lists and crawls remove nothing", () => {
     site.failWebsite = ["a1"];
     const busy = await sync(id);
     expect(busy).toMatchObject({ status: "succeeded", documentCount: 8, syncNotes: [{ code: "pages_unread", params: { count: 1 } }] });
-    expect(busy.lastError).toBe("1 page(s) failed; could not read the pages linked only from the 1 page(s) that failed, so nothing was removed");
+    expect(busy.lastError).toBe("1 page(s) failed; could not read the pages linked only from the 1 page(s) that could not be read, so nothing was removed");
     expect(await docs(id)).toEqual(all);
     expect((await partialAlerts()).filter((a) => a.target.id === id)).toMatchObject([{ params: { type: "website", reason: "pages_unread", count: 1 } }]);
     site.failWebsite = [];
@@ -599,7 +606,10 @@ describe.skipIf(!DB)("partial lists and crawls remove nothing", () => {
     // a0 is taken down (410): its document goes; the rest of the partial read removes nothing.
     site.goneWebsite = ["a0"];
     const partial = await sync(id);
-    expect(partial).toMatchObject({ status: "succeeded", syncNotes: [{ code: "page_limit", params: { limit: 3 } }] });
+    // It says how many it removed, and that nothing else went.
+    expect(partial).toMatchObject({ status: "succeeded", syncNotes: [{ code: "gone_removed", params: { count: 1 } }, { code: "page_limit", params: { limit: 3 } }] });
+    expect(partial.lastError).toBe('removed the 1 document(s) of pages found gone; could not read the pages after the first 3 (the site has more than the page limit: raise "Max pages" or narrow the start address), so nothing else was removed');
+    expect((await partialAlerts()).filter((a) => a.target.id === id)).toMatchObject([{ params: { reason: "page_limit", limit: 3, goneRemoved: 1 } }]);
     expect(await docs(id)).toEqual(["", "a1"]);
     site.goneWebsite = [];
 
@@ -608,8 +618,58 @@ describe.skipIf(!DB)("partial lists and crawls remove nothing", () => {
     const list = await create("Sitemap over its limit", "sitemap", `${base}/sm.xml`, { maxPages: 5 });
     expect(await docs(list)).toEqual(range(1, 5));
     site.gonePages = ["2"];
-    expect(await sync(list)).toMatchObject({ status: "succeeded", syncNotes: [{ code: "page_limit", params: { limit: 5 } }] });
+    expect(await sync(list)).toMatchObject({ status: "succeeded", syncNotes: [{ code: "gone_removed", params: { count: 1 } }, { code: "page_limit", params: { limit: 5 } }] });
     expect(await docs(list)).toEqual(["1", "3", "4", "5"]);
     site.gonePages = [];
+  }, 60_000);
+
+  it("keeps a live page when an address of it is gone, and a document this read stored though its own address is gone", async () => {
+    // a0's canonical page is b11: its document is b11's.
+    site.sections = [0, 1, 2];
+    site.canonical = { a0: "/w/b11" };
+    const id = await create("Site with a duplicate address", "website", `${base}/w/`, { maxPages: 50 });
+    const all = ["", "a1", "a2", "b00", "b01", "b10", "b11", "b20", "b21"];
+    expect(await docs(id)).toEqual(all);
+    // a0 is taken down while the read stops before b11 (the start page, a0, a1, a2, b10): b11 is still there, and stays.
+    site.goneWebsite = ["a0"];
+    await admin("PATCH", `/sources/${id}`, { maxPages: 5 });
+    expect(await sync(id)).toMatchObject({ status: "succeeded", syncNotes: [{ code: "page_limit", params: { limit: 5 } }] });
+    expect(await docs(id)).toEqual(all);
+    // b11 itself answers 410 while a0, read first, stores its document again: this read keeps what it stored.
+    site.goneWebsite = ["b11"];
+    await admin("PATCH", `/sources/${id}`, { maxPages: 8 });
+    expect(await sync(id)).toMatchObject({ status: "succeeded", syncNotes: [{ code: "page_limit", params: { limit: 8 } }] });
+    expect(await docs(id)).toEqual(all);
+    site.goneWebsite = [];
+    site.canonical = {};
+    site.sections = [0, 1, 2, 3];
+  }, 60_000);
+
+  it("keeps the pages below a page that now asks for a sign-in, and removes that page", async () => {
+    site.sections = [0, 1];
+    const id = await create("Site behind a firewall", "website", `${base}/w/`, { maxPages: 50 });
+    expect(await docs(id)).toEqual(["", "a0", "a1", "b00", "b01", "b10", "b11"]);
+    // a1, read before, answers 403 (a firewall): the pages only it links to are unknown, so they stay; a1 goes.
+    site.closedWebsite = ["a1"];
+    const closed = await sync(id);
+    expect(closed).toMatchObject({ status: "succeeded", syncNotes: [{ code: "gone_removed", params: { count: 1 } }, { code: "pages_unread", params: { count: 1 } }] });
+    expect(closed.lastError).toBe("removed the 1 document(s) of pages found gone; could not read the pages linked only from the 1 page(s) that could not be read, so nothing else was removed");
+    expect(await docs(id)).toEqual(["", "a0", "b00", "b01", "b10", "b11"]);
+    // Still behind a sign-in at the next sync: a page that stored nothing hides nothing, so the read is complete.
+    expect(await sync(id)).toMatchObject({ status: "succeeded", lastError: null, syncNotes: [] });
+    expect(await docs(id)).toEqual(["", "a0", "b00", "b01"]);
+    site.closedWebsite = [];
+    site.sections = [0, 1, 2, 3];
+  }, 60_000);
+
+  it("removes nothing of the pages found gone when most pages ask for a sign-in (a crawler that is blocked)", async () => {
+    site.sections = [0, 1, 2, 3];
+    const id = await create("Site that blocks the crawler", "website", `${base}/w/`, { maxPages: 50 });
+    const all = ["", "a0", "a1", "a2", "a3", "b00", "b01", "b10", "b11", "b20", "b21", "b30", "b31"];
+    expect(await docs(id)).toEqual(all);
+    site.closedWebsite = ["a0", "a1", "a2", "a3"];
+    expect(await sync(id)).toMatchObject({ status: "succeeded", syncNotes: [{ code: "pages_unread", params: { count: 4 } }] });
+    expect(await docs(id)).toEqual(all);
+    site.closedWebsite = [];
   }, 60_000);
 });

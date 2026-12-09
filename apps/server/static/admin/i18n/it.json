@@ -2064,5 +2064,14 @@
 "The start page could not be read: nothing was removed.": "Non è stato possibile leggere la pagina di partenza: non è stato eliminato nulla.",
 "Check the start address (Edit); if the site moved the page, enter its new address.": "Controlla l'indirizzo di partenza (Modifica); se il sito ha spostato la pagina, inserisci il nuovo indirizzo.",
 "The knowledge source \"{0}\" lists much less than before": "La fonte «{0}» elenca molto meno di prima",
-"Accept the shorter list only if the source really lists less now, for example after pages were taken down on purpose; otherwise there is nothing to do.": "Accetta l'elenco più corto solo se la fonte ora elenca davvero meno, per esempio dopo che delle pagine sono state tolte di proposito; altrimenti non serve fare nulla."
+"Accept the shorter list only if the source really lists less now, for example after pages were taken down on purpose; otherwise there is nothing to do.": "Accetta l'elenco più corto solo se la fonte ora elenca davvero meno, per esempio dopo che delle pagine sono state tolte di proposito; altrimenti non serve fare nulla.",
+"A sitemap the site lists could not be read: nothing else was removed.": "Non è stato possibile leggere una sitemap indicata dal sito: non è stato eliminato nient'altro.",
+"The sitemap index lists more sitemap files than one sync reads ({0}): nothing else was removed.": "L'indice della sitemap elenca più file sitemap di quanti ne legga un aggiornamento ({0}): non è stato eliminato nient'altro.",
+"A page could not be read, so the pages linked only from it were not reached: nothing else was removed.": "Non è stato possibile leggere una pagina, quindi le pagine collegate solo da lì non sono state raggiunte: non è stato eliminato nient'altro.",
+"{0} pages could not be read, so the pages linked only from them were not reached: nothing else was removed.": "Non è stato possibile leggere {0} pagine, quindi le pagine collegate solo da lì non sono state raggiunte: non è stato eliminato nient'altro.",
+"The start page could not be read: nothing else was removed.": "Non è stato possibile leggere la pagina di partenza: non è stato eliminato nient'altro.",
+"The last sync stopped at the page limit ({0}) with more pages found: nothing else was removed.": "L'ultimo aggiornamento si è fermato al numero massimo di pagine ({0}) e ne ha trovate altre: non è stato eliminato nient'altro.",
+"The last sync stopped at the page limit ({0}) with more pages listed: nothing else was removed.": "L'ultimo aggiornamento si è fermato al numero massimo di pagine ({0}) e l'elenco ne contiene altre: non è stato eliminato nient'altro.",
+"1 page found gone was removed (it no longer exists, or now asks for a sign-in).": "È stata eliminata 1 pagina che non esiste più (o che ora chiede l'accesso).",
+"{0} pages found gone were removed (they no longer exist, or now ask for a sign-in).": "Sono state eliminate {0} pagine che non esistono più (o che ora chiedono l'accesso)."
 }
