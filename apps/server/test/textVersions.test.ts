@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
-import { DEFAULT_SUPPORT_MESSAGE, MAX_TEXT_LANGUAGES, PRIVACY_ACK_TEXTS } from "@embed-assistant/protocol";
+import { DEFAULT_SUPPORT_MESSAGE, MAX_TEXT_LANGUAGES, PRIVACY_ACK_TEXTS } from "@m-ai-a/protocol";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { rowAtVersion } from "../src/assistants/versions.js";
 import { generateAdminKey } from "../src/auth/adminKey.js";
@@ -223,7 +223,7 @@ describe("the server's language files", () => {
   it("fail the build when a text is missing (a scratch copy with one key deleted)", () => {
     const here = fileURLToPath(new URL("../src/i18n/languages/", import.meta.url));
     const tsc = join(dirname(createRequire(import.meta.url).resolve("typescript/package.json")), "bin", "tsc");
-    const dir = mkdtempSync(join(tmpdir(), "ea-lang-"));
+    const dir = mkdtempSync(join(tmpdir(), "ga-lang-"));
     try {
       for (const f of ["types.ts", "ja.ts"]) copyFileSync(join(here, f), join(dir, f));
       writeFileSync(join(dir, "tsconfig.json"), JSON.stringify({ compilerOptions: { strict: true, noEmit: true, module: "nodenext", moduleResolution: "nodenext", types: [] }, include: ["*.ts"] }));

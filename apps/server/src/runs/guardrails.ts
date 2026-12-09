@@ -10,7 +10,7 @@
  *   and the error is counted, because an outage of the classifier must not take
  *   the assistant down; the local term list still applies.
  */
-import type { GuardrailConfig, GuardrailKind } from "@embed-assistant/protocol";
+import type { GuardrailConfig, GuardrailKind } from "@m-ai-a/protocol";
 import type { Logger } from "pino";
 import { metrics } from "../lib/metrics.js";
 import type { ModelRegistry } from "../models/registry.js";

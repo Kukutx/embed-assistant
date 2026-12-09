@@ -233,6 +233,25 @@ input[aria-invalid="true"],textarea[aria-invalid="true"],select[aria-invalid="tr
 .login .card{padding:28px}
 .login .brand{padding:0 0 18px}
 .login-lang{text-align:center;margin-top:12px}
+.login .btn.block{width:100%;justify-content:center}
+.login form>div:empty{display:none}
+.login .card>.btn.block,.login .card>div>.btn.block{margin-top:8px}
+.login form .notice{margin-bottom:0}
+.login .or{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:12.5px;margin:16px 0 8px}
+.login .or::before,.login .or::after{content:"";flex:1;border-top:1px solid var(--border)}
+.login .other-ways{margin-top:18px;font-size:13.5px}
+.login .other-ways>summary{color:var(--muted)}
+.login .other-ways[open]>summary{margin-bottom:10px}
+.login label.check{display:flex;align-items:center;gap:8px;font-weight:400;font-size:13px;margin:-4px 0 10px}
+.login label.check input{width:auto;margin:0}
+.totp-setup .qr{display:block;margin:8px auto 12px;width:200px;max-width:100%;height:auto;background:#fff;padding:8px;border-radius:8px}
+.totp-setup .key{font-size:14px;letter-spacing:.04em;overflow-wrap:anywhere}
+.totp-setup>.row{margin-bottom:16px}
+.recovery-codes ol.codes{columns:2;column-gap:28px;font-size:15px;padding-left:24px;margin:8px 0 14px}
+.recovery-codes ol.codes li{padding:2px 0;break-inside:avoid}
+.recovery-codes label.check{display:flex;align-items:center;gap:8px;font-weight:400;margin:14px 0 4px}
+.recovery-codes label.check input{width:auto;margin:0}
+@media print{.login-lang,.recovery-codes .row,.recovery-codes label.check,.recovery-codes .btn{display:none}}
 .login-lang select{width:auto;font-size:12.5px;padding:4px 8px}
 .login-lang .support{margin-bottom:10px}
 /* Settings: console look */

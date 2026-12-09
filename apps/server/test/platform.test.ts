@@ -86,7 +86,7 @@ describe.skipIf(!DB)("platform API and secret rotation (postgres)", () => {
 
     const acme = await p("POST", "/tenants", { name: "Acme", externalId: "cus_123", metadata: { plan: "enterprise", region: "eu" } }, 201);
     expect(acme.tenant).toMatchObject({ name: "Acme", externalId: "cus_123", status: "active", metadata: { plan: "enterprise" }, usage: { conversations: 0 } });
-    expect(acme.adminKey).toMatch(/^ea_admin_/);
+    expect(acme.adminKey).toMatch(/^ga_admin_/);
     await p("POST", "/tenants", { name: "Acme again", externalId: "cus_123" }, 409);
     await p("POST", "/tenants", { name: "Beta" }, 201);
     await p("POST", "/tenants", { name: "Gamma" }, 201);
@@ -167,6 +167,8 @@ describe.skipIf(!DB)("platform API and secret rotation (postgres)", () => {
     const report = await rotateSecrets(sql, during.s.secretsKey);
     expect(report.map((r) => [r.table, r.rotated > 0, r.unreadable])).toEqual([
       ["widgets", true, 0], ["actions", true, 0], ["webhooks", true, 0], ["mcp_servers", false, 0], ["sso_configs", false, 0], ["model_connections", true, 0], ["knowledge_sources", true, 0],
+      // Authenticator secrets of console users (none in this test).
+      ["console_users", false, 0],
     ]);
     expect((await rotateSecrets(sql, during.s.secretsKey)).every((r) => r.rotated === 0)).toBe(true);
 

@@ -3,7 +3,7 @@
  * Supported: HTML, Markdown, plain text (and CSV/JSON as text), PDF, DOCX.
  * Parsers load lazily so the server starts fast and only pays for what it uses.
  */
-import { toStorableText } from "@embed-assistant/protocol";
+import { toStorableText } from "@m-ai-a/protocol";
 import { bomEncoding, decodeText } from "./decode.js";
 import { extractPage, normalizeDate } from "./html.js";
 import { KNOWLEDGE_LIMITS, type ParseLimits, ParseError, parseInWorker } from "./parse.js";

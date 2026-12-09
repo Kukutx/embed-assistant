@@ -6,7 +6,7 @@
  * and the versions the admin wrote in the visitor's language (see ownVersion). The texts of each language are in
  * languages/; the last fallback is the installation's default language (DEFAULT_LANGUAGE), not a fixed one.
  */
-import { type AssistantTextVersion, baseLanguage, type HandoffConfig, inLanguage, textInLanguage } from "@embed-assistant/protocol";
+import { type AssistantTextVersion, baseLanguage, type HandoffConfig, inLanguage, textInLanguage } from "@m-ai-a/protocol";
 import { templateTexts } from "../templates/assistants.js";
 import { isLanguage, LANGUAGE_FILES, LANGUAGES, type Language, type Messages } from "./languages/index.js";
 

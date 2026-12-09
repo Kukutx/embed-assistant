@@ -95,7 +95,7 @@ function mount(locale = "it") {
   const host = document.createElement("div");
   document.body.appendChild(host);
   const root = host.attachShadow({ mode: "open" });
-  const handle = window.__embedAssistantMount!({
+  const handle = window.__mAiAMount!({
     options: { widgetId: "wgt_1", apiBase: "https://api.example", locale, launcher: false, open: false, pageContext: false } as never,
     root,
     host,
@@ -110,7 +110,7 @@ function mount(locale = "it") {
 }
 const runs = (s: ReturnType<typeof server>) => s.sent.filter((r) => r.path.endsWith("/runs"));
 const shown = (w: ReturnType<typeof mount>) => {
-  const el = w.$(".ea-ack");
+  const el = w.$(".ga-ack");
   return !!el && !el.hidden;
 };
 
@@ -128,7 +128,7 @@ afterEach(() => {
 describe("storage that keeps an older acknowledgement but refuses writes (quota full)", () => {
   it("re-acknowledging a new version when setItem throws still lets the visitor ask", async () => {
     window.localStorage.clear();
-    window.localStorage.setItem("embed-assistant:wgt_1:privacyAck", `v0,${Date.now()}`);
+    window.localStorage.setItem("m-ai-a:wgt_1:privacyAck", `v0,${Date.now()}`);
     const s = server({ version: "v1", url: NOTICE, texts: {}, reaskDays: null });
     const real = window.localStorage;
     let throws = 0;
@@ -152,17 +152,17 @@ describe("storage that keeps an older acknowledgement but refuses writes (quota 
     try {
       const w = mount();
       w.handle.open();
-      await until(() => w.$(".ea-suggestion"));
+      await until(() => w.$(".ga-suggestion"));
       expect(shown(w)).toBe(true);
-      w.$<HTMLButtonElement>(".ea-ack-btn")!.click();
-      const input = w.$<HTMLTextAreaElement>(".ea-input")!;
+      w.$<HTMLButtonElement>(".ga-ack-btn")!.click();
+      const input = w.$<HTMLTextAreaElement>(".ga-input")!;
       input.value = "Orari?";
       input.dispatchEvent(new Event("input"));
-      w.$<HTMLButtonElement>(".ea-send")!.click();
+      w.$<HTMLButtonElement>(".ga-send")!.click();
       await until(() => runs(s).length > 0).catch(() => {});
       // The write was refused and the older record stays; the acknowledgement given here counts all the same.
       expect(throws).toBeGreaterThan(0);
-      expect(window.localStorage.getItem("embed-assistant:wgt_1:privacyAck")?.split(",")[0]).toBe("v0");
+      expect(window.localStorage.getItem("m-ai-a:wgt_1:privacyAck")?.split(",")[0]).toBe("v0");
       expect(shown(w)).toBe(false);
       expect(s.sent.filter((r) => r.path.endsWith("/privacy-ack")).map((r) => r.body)).toEqual([{ version: "v1" }]);
       expect(runs(s).length).toBeGreaterThan(0);

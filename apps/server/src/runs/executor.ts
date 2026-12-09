@@ -1,6 +1,6 @@
 import { withSpan } from "../lib/telemetry.js";
 import type { Logger } from "pino";
-import type { ClientToolDef, PageContext } from "@embed-assistant/protocol";
+import type { ClientToolDef, PageContext } from "@m-ai-a/protocol";
 import { listActions } from "../actions/actions.js";
 import type { Sql } from "../db/pool.js";
 import { finishMessage, guardrailsOf, insertMessage, styleOf, toMessage, type AssistantRow, type MessageRow } from "../db/store.js";
@@ -253,8 +253,8 @@ export class RunExecutor {
           "gen_ai.agent.id": job.assistant.id,
           "gen_ai.agent.name": job.assistant.name,
           "gen_ai.conversation.id": job.conversationId,
-          "embed_assistant.run_id": job.runId,
-          "embed_assistant.tenant_id": job.tenantId,
+          "m_ai_a.run_id": job.runId,
+          "m_ai_a.tenant_id": job.tenantId,
         },
       },
       () => {
@@ -541,11 +541,11 @@ export class RunExecutor {
       const query = a.source_ids.length && !termHit
         ? await timeInto(timings, "rewriteMs", () => contextualQuery(helpers, { alias: aux, question: visitor.question, history, useModel: a.query_rewrite, signal }))
         : visitor.question;
-      const retrieveFor = (q: string) =>
+      const retrieveFor = (q: string, exclude: string[] = []) =>
         timeInto(timings, "retrievalMs", () =>
-          withSpan("retrieval", { attributes: { "embed_assistant.source_count": a.source_ids.length } }, async (span) => {
-            const r = await retrieve(sql, searchModels.searchFor(a.model_alias), this.log, { tenantId: job.tenantId, sourceIds: a.source_ids, access: job.access, query: q });
-            span.setAttribute("embed_assistant.passages", r.length);
+          withSpan("retrieval", { attributes: { "m_ai_a.source_count": a.source_ids.length } }, async (span) => {
+            const r = await retrieve(sql, searchModels.searchFor(a.model_alias), this.log, { tenantId: job.tenantId, sourceIds: a.source_ids, access: job.access, query: q, exclude });
+            span.setAttribute("m_ai_a.passages", r.length);
             return r;
           }),
         );

@@ -14,7 +14,7 @@
  * SEED_SUGGESTIONS, SEED_DISCLAIMER. The demo widget allows PUBLIC_BASE_URL's own site, and local
  * development servers only when PUBLIC_BASE_URL is this computer.
  */
-import { AssistantInput, DEFAULT_HANDOFF_MESSAGE } from "@embed-assistant/protocol";
+import { AssistantInput, DEFAULT_HANDOFF_MESSAGE } from "@m-ai-a/protocol";
 import { generateAdminKey } from "../auth/adminKey.js";
 import { loadConfigOrExit } from "../config.js";
 import { createSql } from "../db/pool.js";
@@ -102,7 +102,7 @@ try {
     await setSourceStatus(sql, tenantId, source.id, "succeeded");
 
     const assistant = await createAssistant(sql, tenantId, AssistantInput.parse(assistantInput(opts.texts, [source.id])));
-    const secret = `ea_whs_${randomToken(32)}`;
+    const secret = `ga_whs_${randomToken(32)}`;
     const widget = await createWidget(
       sql,
       tenantId,

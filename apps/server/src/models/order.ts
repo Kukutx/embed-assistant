@@ -1,5 +1,5 @@
 // Saved model orders: per tenant and alias, which deployments to try first and which to leave out.
-import type { ModelOrder, ModelOrderInput } from "@embed-assistant/protocol";
+import type { ModelOrder, ModelOrderInput } from "@m-ai-a/protocol";
 import type { Sql } from "../db/pool.js";
 import { iso } from "../lib/time.js";
 

@@ -2,7 +2,7 @@
 
 ```
 ┌──────────── host page (any site) ────────────┐
-│ <script loader.js>  ── window.EmbedAssistant │
+│ <script loader.js>  ── window.MAiA │
 │   Shadow DOM: launcher ──lazy──> chat UI     │
 └───────────────┬──────────────────────────────┘
                 │ fetch + SSE, /v1 (versioned, OpenAPI)
