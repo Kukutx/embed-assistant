@@ -132,13 +132,15 @@ function keepFocus(oldPages, page) {
   const rows = (root) => [...root.querySelectorAll("tr")].filter((r) => rowName(r) === rowName(el));
   const next = row && rows(page)[rows(old).indexOf(row)];
   if (next) {
-    const at = [...row.querySelectorAll(FOCUSABLE)].indexOf(el);
-    // The same place first, then one before, one after, two before…
-    const nearest = [...next.querySelectorAll(FOCUSABLE)]
+    // In the same cell (other cells may gain or lose controls, such as a status's details): the same place first,
+    // then one before, one after, two before…; then the rest of the row.
+    const cell = el.closest("td, th");
+    const at = [...cell.querySelectorAll(FOCUSABLE)].indexOf(el);
+    const nearest = [...(next.cells[cell.cellIndex]?.querySelectorAll(FOCUSABLE) ?? [])]
       .map((c, i) => [Math.abs(i - at) * 2 - (i < at ? 1 : 0), c])
       .sort((a, b) => a[0] - b[0])
       .map(([, c]) => c);
-    if (nearest.some(take)) return;
+    if (nearest.some(take) || [...next.querySelectorAll(FOCUSABLE)].some(take)) return;
   }
   const title = page.querySelector("#page-title");
   title.tabIndex = -1;
