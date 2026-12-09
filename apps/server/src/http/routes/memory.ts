@@ -1,7 +1,7 @@
 /** Long-term memory: signed-in users see and erase what the assistant remembers; admins can review it per subject. */
 import type { Context, Hono } from "hono";
 import { z } from "zod";
-import { MemoryList } from "@embed-assistant/protocol";
+import { MemoryList } from "@m-ai-a/protocol";
 import { deleteAllMemories, deleteMemory, listMemories, toMemory } from "../../memory/memories.js";
 import { notFound } from "../../lib/errors.js";
 import { param, route } from "../define.js";

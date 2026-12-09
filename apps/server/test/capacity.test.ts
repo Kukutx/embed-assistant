@@ -1,5 +1,5 @@
 /** Capacity and forecast: who answered, budgets and their projection, storage, cost and alerts. */
-import type { CapacityBudget, CapacityPeriod } from "@embed-assistant/protocol";
+import type { CapacityBudget, CapacityPeriod } from "@m-ai-a/protocol";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { generateAdminKey } from "../src/auth/adminKey.js";
 import { routePermission } from "../src/auth/permissions.js";

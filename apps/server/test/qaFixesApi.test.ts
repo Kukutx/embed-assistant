@@ -6,7 +6,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { SignJWT } from "jose";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ATTACHMENT_MAX_BYTES, DEFAULT_HANDOFF_MESSAGE } from "@embed-assistant/protocol";
+import { ATTACHMENT_MAX_BYTES, DEFAULT_HANDOFF_MESSAGE } from "@m-ai-a/protocol";
 import { generateAdminKey } from "../src/auth/adminKey.js";
 import { createLoginCode, createUser, redeemLoginCode } from "../src/auth/console.js";
 import { loadConfig, type Config } from "../src/config.js";

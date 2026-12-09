@@ -52,6 +52,7 @@ class AgentModel implements ChatModel {
       } else if (/my cart/.test(q) && has("get_cart")) yield call("get_cart", {});
       else if (/human/.test(q) && has("handoff_to_human")) yield call("handoff_to_human", { reason: "wants a person" });
       else if (/search harder/.test(q) && has("search_knowledge")) yield call("search_knowledge", { query: "warranty period" });
+      else if (/zebracard, again/i.test(q) && has("search_knowledge")) yield call("search_knowledge", { query: "zebracard" });
       else yield { type: "text", text: `Answer to: ${q} [1]` };
     }
     yield { type: "usage", inputTokens: 10, outputTokens: 5 };
@@ -273,10 +274,10 @@ describe.skipIf(!DB)("agent features (postgres)", () => {
     const hit = hits.find((h) => h.url === "/orders/A-42")!;
     expect(hit.method).toBe("GET");
     expect(hit.headers.authorization).toBe("Bearer shop-api-token");
-    const sig = /^t=(\d+),v1=([0-9a-f]{64})$/.exec(String(hit.headers["ea-signature"]))!;
+    const sig = /^t=(\d+),v1=([0-9a-f]{64})$/.exec(String(hit.headers["ga-signature"]))!;
     const expected = createHmac("sha256", identitySecret).update(`${sig[1]}.GET.${base}/orders/A-42..`).digest("hex");
     expect(sig[2]).toBe(expected);
-    expect(hit.headers["ea-user-id"]).toBeUndefined(); // anonymous, requireUser=false
+    expect(hit.headers["ga-user-id"]).toBeUndefined(); // anonymous, requireUser=false
 
     // The transcript sent to the model on step 2 carries the tool call and its result.
     const second = model.requests.at(-1)!;
@@ -370,6 +371,33 @@ describe.skipIf(!DB)("agent features (postgres)", () => {
     // The question shows its language: the search result ends with it (sources are often in another one).
     const turn = model.requests.at(-1)!.messages.at(-1)!;
     expect(turn.role === "tool" && turn.results[0]!.content).toMatch(/\n\n\(Answer in English, the language of the question\.\)$/);
+  });
+
+  it("gives a follow-up search the sections of a page it has not given yet", async () => {
+    // One page in four sections on the same subject: the first search gives two of them (the limit per document).
+    const [docs] = await sql<{ id: string }[]>`SELECT id FROM knowledge_sources WHERE name = 'Docs'`;
+    const sections = ["at the registry office", "a passport and a photo", "22 euros at the desk", "within six working days"];
+    const content = ["Requirements", "Documents", "Costs", "Times"].map((h, i) => `## ${h}\n\nThe zebracard: ${sections[i]}.`).join("\n\n");
+    await json(admin("PUT", `/sources/${docs!.id}/documents`, { title: "Zebracard", content }), 200);
+    const given = (text: string) => sections.filter((x) => text.includes(x));
+
+    // In the widget: the search reads the two sections it did not give yet, and the citations hold all four.
+    // A visitor of its own, so the runs of this file stay under the per-visitor limit.
+    const token = (await json(req("POST", "/v1/sessions", { body: { widgetId, anonymousId: "agent-test-follow-up-search-abcdef" } }), 201)).token as string;
+    const conv = await newConv(token);
+    // A short question, so its words are covered by each section and the first search finds two of them.
+    const run = await ask(token, conv, "Zebracard, again?");
+    const evs = await allEvents(run.run.id);
+    const retrievals = evs.filter((e) => e.type === "retrieval.completed");
+    expect(retrievals.map((e) => e.data.sources.length)).toEqual([2, 4]);
+    expect(given(retrievals.at(-1)!.data.sources.map((x: { snippet: string }) => x.snippet).join(" "))).toEqual(sections);
+    const turn = model.requests.at(-1)!.messages.at(-1)!;
+    expect(turn.role === "tool" && given(turn.results[0]!.content)).toHaveLength(2);
+
+    // In the console's preview (the answer without the widget), the same.
+    const r = await json(admin("POST", "/assistants/preview", { assistantId, question: "Zebracard, again?" }), 200);
+    expect(r.answer).not.toContain("No new passages");
+    expect(given(r.answer)).toHaveLength(2);
   });
 
   it("rewrites follow-up questions for retrieval and redacts personal data", async () => {
@@ -505,7 +533,7 @@ describe.skipIf(!DB)("agent features (postgres)", () => {
 
   it("scopes API keys", async () => {
     const created = await json(admin("POST", "/keys", { name: "mcp client", scopes: ["mcp"], access: ["public"] }), 201);
-    expect(created.key).toMatch(/^ea_mcp_/);
+    expect(created.key).toMatch(/^ga_mcp_/);
     expect((await admin("GET", "/assistants", undefined, created.key)).status).toBe(401);
     const adminCreated = await json(admin("POST", "/keys", { name: "ops", scopes: ["mcp"] }), 201);
     const list = await json(admin("GET", "/keys"), 200);

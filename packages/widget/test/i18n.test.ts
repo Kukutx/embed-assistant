@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { PublicWidgetConfig } from "@embed-assistant/protocol";
+import type { PublicWidgetConfig } from "@m-ai-a/protocol";
 import { LOCALES, STRINGS } from "../src/i18n/index.js";
 import { LAUNCHER_TEXTS, ships } from "../src/i18n/launcher.js";
 import { LANGUAGE_FILE_WAIT_MS, StringsStore, stringsFrom } from "../src/i18n/load.js";
@@ -53,7 +53,7 @@ describe("texts in every language", () => {
   it("fail the build when a text is missing, or a language has no loader texts (a scratch copy with one deleted)", () => {
     const here = fileURLToPath(new URL("../src/i18n/", import.meta.url));
     const tsc = join(dirname(createRequire(import.meta.url).resolve("typescript/package.json")), "bin", "tsc");
-    const dir = mkdtempSync(join(tmpdir(), "ea-widget-lang-"));
+    const dir = mkdtempSync(join(tmpdir(), "ga-widget-lang-"));
     try {
       // The language files, the table and the loader's texts: no DOM, no other package.
       for (const f of readdirSync(here).filter((f) => f !== "load.ts" && f !== "versions.ts")) copyFileSync(join(here, f), join(dir, f));

@@ -1,5 +1,5 @@
 /** Console brand: validation, the settings API, the caller's brand and the public sign-in brand; renaming API keys. */
-import { BRAND_LOGO_MAX_BYTES, ConsoleBrand, ConsoleBrandPatch, isSafeContact } from "@embed-assistant/protocol";
+import { BRAND_LOGO_MAX_BYTES, ConsoleBrand, ConsoleBrandPatch, isSafeContact } from "@m-ai-a/protocol";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { generateAdminKey } from "../src/auth/adminKey.js";
 import { routePermission } from "../src/auth/permissions.js";

@@ -15,6 +15,23 @@
 {{- end -}}
 {{- end -}}
 
+{{/*
+Stops the upgrade of a release installed before 1.0.45 without nameOverride: embed-assistant, before anything
+changes. The chart was named embed-assistant before 1.0.45: without the value its resources would be created again under
+new names, or its Deployment would need another selector, which cannot change. Helm's lookup sees the cluster on
+install and upgrade only (helm template and a client-side dry run render as for a new release).
+*/}}
+{{- define "ga.keepInstalledName" -}}
+{{- $old := "embed-assistant" -}} {{- /* alias until 1.0.48 */ -}}
+{{- if and .Release.IsUpgrade (not .Values.nameOverride) -}}
+{{- $full := .Values.fullnameOverride | default (ternary .Release.Name (printf "%s-%s" .Release.Name $old) (contains $old .Release.Name)) | trunc 63 | trimSuffix "-" -}}
+{{- $web := lookup "apps/v1" "Deployment" .Release.Namespace $full -}}
+{{- if and $web (eq (dig "spec" "selector" "matchLabels" "app.kubernetes.io/name" "" $web) $old) -}}
+{{- fail (printf "release %s was installed before 1.0.45, as %s: upgrade it with --set nameOverride=%s and keep that in its values, so that its resources keep their names" .Release.Name $old $old) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "ga.labels" -}}
 helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
 app.kubernetes.io/name: {{ include "ga.name" . }}
@@ -75,7 +92,7 @@ containers:
         value: {{ if eq .component "worker" }}"true"{{ else if $v.worker.separate }}"false"{{ else }}"true"{{ end }}
       {{- if $v.models }}
       - name: MODELS_CONFIG
-        value: /etc/embed-assistant/models.json
+        value: /etc/m-ai-a/models.json
       {{- end }}
       {{- range $k, $val := $v.env }}
       - name: {{ $k }}
@@ -109,7 +126,7 @@ containers:
         mountPath: /tmp
       {{- if $v.models }}
       - name: models
-        mountPath: /etc/embed-assistant
+        mountPath: /etc/m-ai-a
         readOnly: true
       {{- end }}
       {{- with $v.extraVolumeMounts }}

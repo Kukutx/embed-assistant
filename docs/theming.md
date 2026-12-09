@@ -22,7 +22,7 @@ the assistant can match any site: a public administration portal, a shop, a SaaS
 | `data-z-index-open` | Stacking order of the open panel, `0` to `2147483647` (default 2147483646, above accessibility and cookie widgets) |
 | `data-offset-x`, `data-offset-y` | Distance in px (`0` to `400`) from the side and the bottom of the window |
 
-The same options exist in `window.EmbedAssistantConfig` (`preset`, `accentColor`, `accentProbe`, `mode`, `zIndex`,
+The same options exist in `window.MAiAConfig` (`preset`, `accentColor`, `accentProbe`, `mode`, `zIndex`,
 `zIndexOpen`, `offsetX`, `offsetY`) and, except the probe, in the widget's settings (`theme`). An option on the page wins over
 the setting. All embed attributes: [README](../README.md#embed-it).
 
@@ -74,10 +74,10 @@ modals above the open chat, as before 1.0.43, set `zIndexOpen` to the button's l
 
 Order of precedence:
 
-1. `data-accent-color="#…"` (or `accentColor` in `EmbedAssistantConfig`);
+1. `data-accent-color="#…"` (or `accentColor` in `MAiAConfig`);
 2. the site's brand colour, with `data-accent-color="auto"` or a preset that asks for it (`institutional`), the
    first found of:
-   1. `--ea-brand` on the page's root element (`:root { --ea-brand: #0b5d1e }`): set it to choose explicitly;
+   1. `--ga-brand` on the page's root element (`:root { --ga-brand: #0b5d1e }`): set it to choose explicitly;
    2. `--bs-primary`, `--primary`, `--color-primary`, `--theme-primary`;
    3. the background of a hidden `.btn.btn-primary` element, created once and removed at once (sites that compile
       their colour into Bootstrap's buttons, as Bootstrap Italia themes do). `data-accent-probe` changes the
@@ -104,55 +104,60 @@ Set any token on the widget's host element from the site's own stylesheet. These
 console settings:
 
 ```css
-[data-embed-assistant] {
-  --ea-font: "Inter", system-ui, sans-serif;
-  --ea-radius: 10px;
-  --ea-header-bg: #0b3d91;
-  --ea-header-fg: #ffffff;
-  --ea-offset-x: 80px; /* leave room for another floating button */
+[data-m-ai-a] {
+  --ga-font: "Inter", system-ui, sans-serif;
+  --ga-radius: 10px;
+  --ga-header-bg: #0b3d91;
+  --ga-header-fg: #ffffff;
+  --ga-offset-x: 80px; /* leave room for another floating button */
 }
 ```
 
-A side offset (`--ea-offset-x`, `data-offset-x`) applies on phones too, where 96px puts the button near the middle
+A side offset (`--ga-offset-x`, `data-offset-x`) applies on phones too, where 96px puts the button near the middle
 of the screen. Keep it for wide screens with a media query in the site's stylesheet, instead of `data-offset-x`:
 
 ```css
-@media (min-width: 768px) { [data-embed-assistant] { --ea-offset-x: 96px } }
+@media (min-width: 768px) { [data-m-ai-a] { --ga-offset-x: 96px } }
 ```
 
 | Group | Tokens |
 |---|---|
-| Colour | `--ea-accent`, `--ea-accent-text`, `--ea-accent-link`, `--ea-focus`, `--ea-focus-halo`, `--ea-composer-focus` (border of the text box while it has focus; default `--ea-focus`), `--ea-bg`, `--ea-fg`, `--ea-muted`, `--ea-faint`, `--ea-border`, `--ea-surface`, `--ea-surface-2`, `--ea-code-bg`, `--ea-danger`, `--ea-shadow` |
-| Type | `--ea-font`, `--ea-font-mono`, `--ea-font-size` (on touch screens and phones the text fields use at least 16px, so the page does not zoom in), `--ea-line-height`, `--ea-title-size`, `--ea-title-weight`, `--ea-heading-size`, `--ea-heading-weight`, `--ea-heading-color`, `--ea-label-color`, `--ea-label-weight` |
-| Shape | `--ea-radius` (all other radii derive from it: `--ea-radius-sm`, `--ea-radius-md`, `--ea-radius-bubble`, `--ea-radius-input`), `--ea-radius-control`, `--ea-radius-pill`, `--ea-avatar-radius` (header icon on the solid header; round by default) |
-| Layout | `--ea-width`, `--ea-max-height`, `--ea-offset-x`, `--ea-offset-y`, `--ea-z-index` (button and hint), `--ea-z-index-open` (open panel), `--ea-launcher-size`, `--ea-gap` |
-| Header | `--ea-header-bg`, `--ea-header-fg`, `--ea-header-border`, `--ea-header-button`, `--ea-header-button-hover` |
-| Messages | `--ea-user-bg`, `--ea-user-fg`, `--ea-disclaimer-align` |
-| Launcher | `--ea-launcher-bg`, `--ea-launcher-fg`, `--ea-launcher-radius`, `--ea-launcher-pill-radius`, `--ea-launcher-border`, `--ea-launcher-shadow` |
+| Colour | `--ga-accent`, `--ga-accent-text`, `--ga-accent-link`, `--ga-focus`, `--ga-focus-halo`, `--ga-composer-focus` (border of the text box while it has focus; default `--ga-focus`), `--ga-bg`, `--ga-fg`, `--ga-muted`, `--ga-faint`, `--ga-border`, `--ga-surface`, `--ga-surface-2`, `--ga-code-bg`, `--ga-danger`, `--ga-shadow` |
+| Type | `--ga-font`, `--ga-font-mono`, `--ga-font-size` (on touch screens and phones the text fields use at least 16px, so the page does not zoom in), `--ga-line-height`, `--ga-title-size`, `--ga-title-weight`, `--ga-heading-size`, `--ga-heading-weight`, `--ga-heading-color`, `--ga-label-color`, `--ga-label-weight` |
+| Shape | `--ga-radius` (all other radii derive from it: `--ga-radius-sm`, `--ga-radius-md`, `--ga-radius-bubble`, `--ga-radius-input`), `--ga-radius-control`, `--ga-radius-pill`, `--ga-avatar-radius` (header icon on the solid header; round by default) |
+| Layout | `--ga-width`, `--ga-max-height`, `--ga-offset-x`, `--ga-offset-y`, `--ga-z-index` (button and hint), `--ga-z-index-open` (open panel), `--ga-launcher-size`, `--ga-gap` |
+| Header | `--ga-header-bg`, `--ga-header-fg`, `--ga-header-border`, `--ga-header-button`, `--ga-header-button-hover` |
+| Messages | `--ga-user-bg`, `--ga-user-fg`, `--ga-disclaimer-align` |
+| Launcher | `--ga-launcher-bg`, `--ga-launcher-fg`, `--ga-launcher-radius`, `--ga-launcher-pill-radius`, `--ga-launcher-border`, `--ga-launcher-shadow` |
 
-`--ea-z-index`, `--ea-z-index-open`, `--ea-offset-x`/`-y`, `--ea-accent`, `--ea-accent-text` and `--ea-focus-halo` are
-written from the settings above; a site rule on `[data-embed-assistant]` still wins. `--ea-focus-halo` is the second tone of the
-focus ring (white or near-black, whichever stands out from `--ea-focus`): the ring stays visible on any
-background, a coloured footer included. If you change `--ea-focus`, set `--ea-focus-halo` too.
+`--ga-z-index`, `--ga-z-index-open`, `--ga-offset-x`/`-y`, `--ga-accent`, `--ga-accent-text` and `--ga-focus-halo` are
+written from the settings above; a site rule on `[data-m-ai-a]` still wins. `--ga-focus-halo` is the second tone of the
+focus ring (white or near-black, whichever stands out from `--ga-focus`): the ring stays visible on any
+background, a coloured footer included. If you change `--ga-focus`, set `--ga-focus-halo` too.
 
-Dark mode has its own values for the colour tokens: target `[data-embed-assistant][data-ea-scheme=dark]`.
+Dark mode has its own values for the colour tokens: target `[data-m-ai-a][data-ga-scheme=dark]`.
+
+Before 1.0.45 the tokens were `--ea-*`, the host element `[data-embed-assistant]` and the variants `data-ea-*`.
+Until 1.0.48 at the earliest the widget still reads each `--ea-*` token where no `--ga-*` one is set, and the host
+element carries both attribute names, so a site's stylesheet keeps working; switch it to the new names. The classes
+inside the widget changed from `ea-*` to `ga-*` in 1.0.45 with no alias: a script or test that selects them must switch.
 
 ## Layout variants
 
 Attributes on the host element, set from the saved theme when it has a value, else from the preset. A site can
-style them with its own CSS selectors, e.g. `[data-embed-assistant][data-ea-header=solid]`.
+style them with its own CSS selectors, e.g. `[data-m-ai-a][data-ga-header=solid]`.
 
 | Attribute | Values | Saved theme field |
 |---|---|---|
-| `data-ea-scheme` | `light`, `dark` | `mode` |
-| `data-ea-header` | `plain` (default), `solid` (header in the brand colour) | |
-| `data-ea-suggestions` | `cards` (default), `list` (rows with a divider) | |
-| `data-ea-messages` | `bubble` (default), `boxed` (answers in a box with a coloured rule) | |
-| `data-ea-feedback` | `icons` (default), `text` (text buttons) | `feedbackStyle` |
-| `data-ea-meta` | `none` (default: the time under the visitor's messages), `name-time` ("You · 11:39"). In both, every message has a muted line under it: "Name · AI · 11:39" under the assistant's answers, "● Marco · 11:39" under replies by people on the team | `messageMeta` |
-| `data-ea-sections` | `false` (default), `true` (headings on the start screen) | `sections` |
+| `data-ga-scheme` | `light`, `dark` | `mode` |
+| `data-ga-header` | `plain` (default), `solid` (header in the brand colour) | |
+| `data-ga-suggestions` | `cards` (default), `list` (rows with a divider) | |
+| `data-ga-messages` | `bubble` (default), `boxed` (answers in a box with a coloured rule) | |
+| `data-ga-feedback` | `icons` (default), `text` (text buttons) | `feedbackStyle` |
+| `data-ga-meta` | `none` (default: the time under the visitor's messages), `name-time` ("You · 11:39"). In both, every message has a muted line under it: "Name · AI · 11:39" under the assistant's answers, "● Marco · 11:39" under replies by people on the team | `messageMeta` |
+| `data-ga-sections` | `false` (default), `true` (headings on the start screen) | `sections` |
 
-The host element also carries `lang` (the language of the button and the hint, see [Languages](#languages)) and `data-embed-assistant`.
+The host element also carries `lang` (the language of the button and the hint, see [Languages](#languages)) and `data-m-ai-a`.
 In code: `resolveVariants(state)` in `theme.ts` returns the same values; the comment at the top of that file is the
 reference.
 
@@ -191,12 +196,12 @@ interface in the first language of the order in [configuration](configuration.md
 - **The menu:** the header's ⋯ menu gets a "Language" group, each language named in its own words ("Italiano",
   "English"), the one in use checked. Choosing one shows the interface and the start screen in it at once; a
   conversation on screen stays as it is. The choice goes with each question (the page context's `locale`) and is
-  kept in the browser as `embed-assistant:<widgetId>:lang`, where the widget keeps the conversation (local or
+  kept in the browser as `m-ai-a:<widgetId>:lang`, where the widget keeps the conversation (local or
   session storage), and dropped with the visitor's other data when someone else signs in or the visitor signs out.
 - **Texts:** each field of the version, or the main text without one. Suggested questions only in their own
   language (a question in another language would bring an answer in that language); links are replaced as a
   whole.
-- **The page still wins:** `data-launcher-label`, `data-teaser` and `EmbedAssistantConfig.strings` stay over the
+- **The page still wins:** `data-launcher-label`, `data-teaser` and `MAiAConfig.strings` stay over the
   saved texts.
 
 The host element's `lang` follows the language in use. Hosting the widget files yourself (a CDN): copy the whole
@@ -212,7 +217,7 @@ label) in `i18n/launcher.ts`, which the build also asks for. The server needs it
 
 ## Fonts
 
-The widget never downloads fonts (no third-party requests, no GDPR question). `--ea-font` lists the families
+The widget never downloads fonts (no third-party requests, no GDPR question). `--ga-font` lists the families
 to use; a family is used when the site has loaded it (for example Titillium Web on Italian PA sites), otherwise
 the next one applies. Every preset ends with the system font (`system-ui`, then each platform's own and CJK fonts).
 
@@ -231,7 +236,7 @@ styles, first), `launcher` and `base-theme` (loader), `theme` (full theme, last)
   declared tokens, the colour and contrast rules, the accent and z-index precedence, the variants and the
   stylesheet helper; `loader.test.ts` the embed options and hostile pages; `client.test.ts` the storage;
   `i18n.test.ts` the language files, the choice of language and the texts of each language.
-- In DevTools, select the `[data-embed-assistant]` element: its attributes show the variants, and
-  `$0.shadowRoot.adoptedStyleSheets` the stylesheets by name (`eaName`).
-- The server keeps the widget files in memory: after `pnpm --filter @embed-assistant/widget build`, restart the
+- In DevTools, select the `[data-m-ai-a]` element: its attributes show the variants, and
+  `$0.shadowRoot.adoptedStyleSheets` the stylesheets by name (`gaName`).
+- The server keeps the widget files in memory: after `pnpm --filter @m-ai-a/widget build`, restart the
   server (`docker compose restart server`) to serve the new build.

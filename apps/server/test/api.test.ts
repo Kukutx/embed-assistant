@@ -107,7 +107,7 @@ describe.skipIf(!DB)("API (postgres)", () => {
 
   it("rejects missing or wrong admin keys", async () => {
     expect((await app.request("/v1/admin/assistants")).status).toBe(401);
-    expect((await req("GET", "/v1/admin/assistants", { token: "ea_admin_nope" })).status).toBe(401);
+    expect((await req("GET", "/v1/admin/assistants", { token: "ga_admin_nope" })).status).toBe(401);
   });
 
   it("sets up knowledge, an assistant and a widget through the admin API", async () => {
@@ -270,7 +270,14 @@ describe.skipIf(!DB)("API (postgres)", () => {
   it("serves health, metrics and an OpenAPI document", async () => {
     expect((await app.request("/healthz")).status).toBe(200);
     expect((await app.request("/readyz")).status).toBe(200);
-    expect(await (await app.request("/metrics")).text()).toContain("ea_runs_total");
+    const metricsText = await (await app.request("/metrics")).text();
+    expect(metricsText).toContain("ga_runs_total");
+    // Dashboards made before 1.0.45 read the old names: every metric is served under both (alias until 1.0.48).
+    for (const name of ["ga_runs_total", "ga_active_runs", "ga_queued_runs", "ga_run_duration_ms"]) {
+      expect(metricsText, name).toContain(`# TYPE ${name} `);
+      expect(metricsText, name).toContain(`# TYPE ${name.replace(/^ga_/, "ea_")} `); // alias until 1.0.48
+    }
+    expect(metricsText).toMatch(/^ea_active_runs \d+$/m); // alias until 1.0.48
     const doc = await json(app.request("/openapi.json"), 200);
     expect(doc.paths["/v1/conversations/{id}/runs"].post.requestBody).toBeTruthy();
     const usage = await json(admin("GET", "/usage"), 200);

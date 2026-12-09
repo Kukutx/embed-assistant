@@ -3,7 +3,7 @@
  * Generic: where the items are, which fields make the document and how pages follow
  * each other all come from the source's settings (ApiSourceConfig).
  */
-import type { ApiDateOrder, ApiSourceConfig, ApiSourceSettings } from "@embed-assistant/protocol";
+import type { ApiDateOrder, ApiSourceConfig, ApiSourceSettings } from "@m-ai-a/protocol";
 import { parse } from "node-html-parser";
 import { encrypt, sha256Hex } from "../../lib/crypto.js";
 import { openSecret, type SecretOwner } from "../../lib/storedSecrets.js";

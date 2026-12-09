@@ -2,7 +2,7 @@
  * The conversation and its answers: loading it, asking a question and streaming the answer, stopping it,
  * approvals and the page's own tools. No DOM: what the visitor sees goes through ChatView.
  */
-import type { ClientToolDef, PageContext, RunEvent } from "@embed-assistant/protocol";
+import type { ClientToolDef, PageContext, RunEvent } from "@m-ai-a/protocol";
 import { ApiError, needsSignIn, pause, privacyAckVersion, type Client } from "../client.js";
 import { errorText, maskedData, uploadCode, uploadErrorText } from "../format.js";
 import type { Strings } from "../i18n/types.js";
@@ -1122,7 +1122,7 @@ export class ChatController {
       this.markCall(runId, body.callId, "a");
     } catch (err) {
       // 409: answered already, or the run no longer waits for it.
-      if (!(err instanceof ApiError && err.status === 409)) console.warn("[embed-assistant] could not send tool result", err);
+      if (!(err instanceof ApiError && err.status === 409)) console.warn("[m-ai-a] could not send tool result", err);
     }
   }
 }

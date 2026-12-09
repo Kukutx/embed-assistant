@@ -3,7 +3,7 @@
  * language, every demo site's knowledge answers its own evaluation questions, and
  * installing the gallery twice changes nothing.
  */
-import { AssistantInput } from "@embed-assistant/protocol";
+import { AssistantInput } from "@m-ai-a/protocol";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { generateAdminKey } from "../src/auth/adminKey.js";
 import { loadConfig } from "../src/config.js";

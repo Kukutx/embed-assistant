@@ -1,5 +1,5 @@
 /** The Help tab of the help center: collections, the articles of one, search results; and the article reader. */
-import type { HelpArticleSummary, HelpCollection } from "@embed-assistant/protocol";
+import type { HelpArticleSummary, HelpCollection } from "@m-ai-a/protocol";
 import { I, h, link, loading, markdownOptions } from "../dom.js";
 import { errorText, formatDate } from "../format.js";
 import type { Strings } from "../i18n/types.js";
@@ -9,8 +9,8 @@ import type { Screen } from "../state.js";
 
 /** A search box for the help articles. */
 export function searchForm(t: Strings, value: string, onSearch: (q: string) => void): HTMLFormElement {
-  const input = h("input", { class: "ea-search-input", type: "search", value, placeholder: t.searchHelp, "aria-label": t.searchHelp, maxlength: "500", enterkeyhint: "search" });
-  const form = h("form", { class: "ea-search", role: "search" }, input);
+  const input = h("input", { class: "ga-search-input", type: "search", value, placeholder: t.searchHelp, "aria-label": t.searchHelp, maxlength: "500", enterkeyhint: "search" });
+  const form = h("form", { class: "ga-search", role: "search" }, input);
   form.insertAdjacentHTML("afterbegin", I.search);
   form.addEventListener("submit", (e) => {
     e.preventDefault();
@@ -72,15 +72,15 @@ export class HelpView {
     s.nav.tab = "help";
     const st = this.st;
     const seq = ++st.seq;
-    const list = h("div", { class: "ea-help-list" }, loading());
+    const list = h("div", { class: "ga-help-list" }, loading());
     const form = searchForm(s.env.t, st.q, (q) => {
       st.q = q;
       void this.show();
     });
-    s.body.replaceChildren(h("div", { class: "ea-help" }, form, list));
+    s.body.replaceChildren(h("div", { class: "ga-help" }, form, list));
     s.body.scrollTop = 0;
     s.chrome();
-    const empty = () => h("div", { class: "ea-empty", text: s.env.t.noArticles });
+    const empty = () => h("div", { class: "ga-empty", text: s.env.t.noArticles });
     try {
       if (st.q) {
         const r = await s.client.helpArticles({ q: st.q });
@@ -96,7 +96,7 @@ export class HelpView {
         list.replaceChildren(
           ...st.collections.map((c) => {
             const count = c.articleCount === 1 ? t.oneArticle : t.articleCount.replace("{n}", String(c.articleCount));
-            const b = h("button", { class: "ea-help-row", type: "button" }, h("span", { class: "ea-help-row-text" }, h("b", { text: c.name }), h("span", { text: count })));
+            const b = h("button", { class: "ga-help-row", type: "button" }, h("span", { class: "ga-help-row-text" }, h("b", { text: c.name }), h("span", { text: count })));
             b.insertAdjacentHTML("beforeend", I.chevron);
             b.addEventListener("click", () => {
               st.collection = c;
@@ -122,12 +122,12 @@ export class HelpView {
     const page = await s.client.helpArticles({ collection, cursor });
     if (seq !== this.st.seq) return;
     if (!cursor) list.replaceChildren();
-    list.querySelector(".ea-more")?.remove();
+    list.querySelector(".ga-more")?.remove();
     if (!page.items.length && !cursor) list.appendChild(empty());
     for (const a of page.items) list.appendChild(this.articleRow(a));
     if (page.nextCursor) {
       const next = page.nextCursor;
-      const more = h("button", { class: "ea-link-btn ea-more", type: "button", text: s.env.t.showMore });
+      const more = h("button", { class: "ga-link-btn ga-more", type: "button", text: s.env.t.showMore });
       more.addEventListener("click", () => {
         more.disabled = true;
         void this.loadArticles(list, collection, next, seq, empty).catch((err) => {
@@ -141,7 +141,7 @@ export class HelpView {
   }
 
   private articleRow(a: HelpArticleSummary): HTMLElement {
-    const b = h("button", { class: "ea-help-row", type: "button" }, h("span", { class: "ea-help-row-text" }, h("b", { text: a.title }), a.snippet ? h("span", { class: "ea-help-snippet", text: a.snippet }) : null));
+    const b = h("button", { class: "ga-help-row", type: "button" }, h("span", { class: "ga-help-row-text" }, h("b", { text: a.title }), a.snippet ? h("span", { class: "ga-help-snippet", text: a.snippet }) : null));
     b.insertAdjacentHTML("beforeend", I.chevron);
     b.addEventListener("click", () => void this.article(a.id, "help"));
     return b;
@@ -164,16 +164,16 @@ export class HelpView {
       const date = a.date ? formatDate(s.env.lang, a.date) : null;
       const art = h(
         "article",
-        { class: "ea-article" },
+        { class: "ga-article" },
         h("h2", { text: a.title }),
-        date ? h("div", { class: "ea-article-date", text: date }) : null,
-        h("div", { class: "ea-content" }, renderMarkdown(a.content, markdownOptions(t))),
+        date ? h("div", { class: "ga-article-date", text: date }) : null,
+        h("div", { class: "ga-content" }, renderMarkdown(a.content, markdownOptions(t))),
       );
       const url = webUrl(a.url);
-      if (url) art.appendChild(link(t, url, "card", { class: "ea-link-card" }, h("span", { class: "ea-link-text" }, h("b", { text: t.openOriginal }))));
-      const ask = h("button", { class: "ea-btn ea-btn-primary", type: "button", text: t.askQuestion });
+      if (url) art.appendChild(link(t, url, "card", { class: "ga-link-card" }, h("span", { class: "ga-link-text" }, h("b", { text: t.openOriginal }))));
+      const ask = h("button", { class: "ga-btn ga-btn-primary", type: "button", text: t.askQuestion });
       ask.addEventListener("click", () => s.newChat());
-      art.appendChild(h("div", { class: "ea-article-ask" }, h("span", { text: t.stillNeedHelp }), ask));
+      art.appendChild(h("div", { class: "ga-article-ask" }, h("span", { text: t.stillNeedHelp }), ask));
       s.body.replaceChildren(art);
       art.querySelector("h2")?.setAttribute("tabindex", "-1");
       if (focus) art.querySelector<HTMLElement>("h2")?.focus({ preventScroll: true });

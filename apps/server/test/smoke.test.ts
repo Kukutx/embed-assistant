@@ -192,9 +192,10 @@ describe.skipIf(!DB)("deployment check (postgres)", () => {
     servers.push(http);
     base = await listen(http);
     // Widget files shaped like the build's: the loader names the chat UI file it loads.
-    const widgetDir = mkdtempSync(join(tmpdir(), "ea-smoke-widget-"));
+    const widgetDir = mkdtempSync(join(tmpdir(), "ga-smoke-widget-"));
     writeFileSync(join(widgetDir, "loader.js"), `void "${APP}";`);
     writeFileSync(join(widgetDir, APP), "void 0;");
+    writeFileSync(join(widgetDir, "m-ai-a.d.ts"), "export {};\n");
     const cfg = loadConfig({
       SECRET_KEY: "test-secret-key-0123456789abcdefghijkl",
       DATABASE_URL: DB,
@@ -245,6 +246,13 @@ describe.skipIf(!DB)("deployment check (postgres)", () => {
 
   const conversations = async () => Number((await sql<{ n: string }[]>`SELECT count(*) AS n FROM conversations`)[0]!.n);
   const site = (id: string) => ["--widget", id, "--origin", SITE];
+
+  it("serves the type declarations under their name before 1.0.45 too (alias until 1.0.48)", async () => {
+    const now = await fetch(`${base}/widget/m-ai-a.d.ts`);
+    const old = await fetch(`${base}/widget/embed-assistant.d.ts`); // alias until 1.0.48
+    expect([now.status, old.status]).toEqual([200, 200]);
+    expect(await old.text()).toBe(await now.text());
+  });
 
   it("passes every check on a correct setup, in plain text and as JSON", async () => {
     const text = await smoke([base, ...site(widget)]);
@@ -327,7 +335,7 @@ describe.skipIf(!DB)("deployment check (postgres)", () => {
   it("fails when a proxy answers the admin API without a key, and warns about public metrics", async () => {
     const url = await proxy({
       answer: (req) =>
-        req.url?.startsWith("/v1/admin/") ? { status: 200, type: "application/json", body: "[]" } : req.url === "/metrics" ? { status: 200, body: "# HELP ea_runs Runs\n" } : undefined,
+        req.url?.startsWith("/v1/admin/") ? { status: 200, type: "application/json", body: "[]" } : req.url === "/metrics" ? { status: 200, body: "# HELP ga_runs Runs\n" } : undefined,
     });
     const r = await smoke([url, "--json"]);
     expect(r.code).toBe(1);

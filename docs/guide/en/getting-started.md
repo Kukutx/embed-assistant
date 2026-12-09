@@ -50,7 +50,7 @@ Everyone who uses the console has one role. You see only the pages your role all
 
 **Team and sign-in**, **Audit log** and **Settings** are for **Owner** and **Admin** only.
 
-Personal accounts need **single sign-on** with your organization's identity provider (see the [admin guide](admin-guide.md#team-and-sign-in)). Without it, the console accepts only **admin keys**: long codes that start with `ea_admin_` and have every right. Keep them for the installation and for emergencies, and do not share them.
+Personal accounts need **single sign-on** with your organization's identity provider (see the [admin guide](admin-guide.md#team-and-sign-in)). Without it, the console accepts only **admin keys**: long codes that start with `ga_admin_` and have every right. Keep them for the installation and for emergencies, and do not share them.
 
 ## Signing in to the console
 

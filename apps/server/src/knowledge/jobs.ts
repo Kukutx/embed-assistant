@@ -104,7 +104,7 @@ export class JobWorker {
     const job = rows[0];
     if (!job) return false;
     try {
-      const ended = await withSpan(`job ${job.type}`, { attributes: { "embed_assistant.job_id": job.id, "embed_assistant.job_attempt": job.attempts } }, () =>
+      const ended = await withSpan(`job ${job.type}`, { attributes: { "m_ai_a.job_id": job.id, "m_ai_a.job_attempt": job.attempts } }, () =>
         this.beating(job, () => this.handlers[job.type]!(job)),
       );
       // Left behind at the longest run time: nothing is recorded, the stale reset takes the job.

@@ -1,6 +1,6 @@
 /** Guardrails (blocked terms, topics, moderation, prompt injection) and evaluation suites. */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { GuardrailConfig } from "@embed-assistant/protocol";
+import { GuardrailConfig } from "@m-ai-a/protocol";
 import { generateAdminKey } from "../src/auth/adminKey.js";
 import { loadConfig } from "../src/config.js";
 import { createSql, type Sql } from "../src/db/pool.js";

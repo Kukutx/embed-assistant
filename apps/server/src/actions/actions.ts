@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import type { Action, ActionInput } from "@embed-assistant/protocol";
+import type { Action, ActionInput } from "@m-ai-a/protocol";
 import type { Sql } from "../db/pool.js";
 import { detachFromAssistants, inTransaction } from "../db/store.js";
 import { encrypt } from "../lib/crypto.js";
@@ -140,7 +140,7 @@ export function buildActionRequest(method: string, template: string, args: Recor
 
 /**
  * Call an action endpoint. Every request is signed so the receiver can verify it
- * came from this assistant: `EA-Signature: t=<unix>,v1=<hex HMAC-SHA256(secret, "<t>.<METHOD>.<url>.<EA-User-Id>.<body>")>`,
+ * came from this assistant: `GA-Signature: t=<unix>,v1=<hex HMAC-SHA256(secret, "<t>.<METHOD>.<url>.<GA-User-Id>.<body>")>`,
  * where the secret is the widget's identity secret (the host backend already has it). The user id
  * part is empty when no user is forwarded, so a captured request cannot be replayed as another user.
  */
@@ -166,17 +166,21 @@ export async function callAction(
   const { url, body } = buildActionRequest(a.method, a.url, args);
   const headers: Record<string, string> = sealed ? (JSON.parse(sealed) as Record<string, string>) : {};
   if (body !== undefined) headers["content-type"] = "application/json";
-  if (o.caller.conversationId) headers["ea-conversation-id"] = o.caller.conversationId;
+  if (o.caller.conversationId) headers["ga-conversation-id"] = o.caller.conversationId;
   if (a.require_user && o.caller.subjectKind === "user") {
-    headers["ea-user-id"] = o.caller.subjectId;
-    if (o.caller.email) headers["ea-user-email"] = o.caller.email;
-    if (o.caller.name) headers["ea-user-name"] = encodeURIComponent(o.caller.name);
-    if (o.caller.groups?.length) headers["ea-user-groups"] = o.caller.groups.join(",");
+    headers["ga-user-id"] = o.caller.subjectId;
+    if (o.caller.email) headers["ga-user-email"] = o.caller.email;
+    if (o.caller.name) headers["ga-user-name"] = encodeURIComponent(o.caller.name);
+    if (o.caller.groups?.length) headers["ga-user-groups"] = o.caller.groups.join(",");
   }
   if (o.signingSecret) {
     const t = Math.floor(Date.now() / 1000);
-    const mac = createHmac("sha256", o.signingSecret).update(`${t}.${a.method}.${url}.${headers["ea-user-id"] ?? ""}.${body ?? ""}`).digest("hex");
-    headers["ea-signature"] = `t=${t},v1=${mac}`;
+    const mac = createHmac("sha256", o.signingSecret).update(`${t}.${a.method}.${url}.${headers["ga-user-id"] ?? ""}.${body ?? ""}`).digest("hex");
+    headers["ga-signature"] = `t=${t},v1=${mac}`;
+  }
+  // Sites built before 1.0.45 read these headers as ea-...: sent under both names (alias until 1.0.48).
+  for (const k of ["conversation-id", "user-id", "user-email", "user-name", "user-groups", "signature"]) {
+    if (headers[`ga-${k}`] !== undefined) headers[`ea-${k}`] = headers[`ga-${k}`]!; // alias until 1.0.48
   }
   try {
     const res = await safeFetch(url, {
@@ -187,7 +191,7 @@ export async function callAction(
       timeoutMs: a.timeout_ms,
       maxBytes: 1024 * 1024,
       accept: "application/json, text/plain;q=0.9, */*;q=0.5",
-      userAgent: "embed-assistant-action/1.0",
+      userAgent: "m-ai-a-action/1.0",
     });
     const isError = res.status >= 400;
     let output = res.body.trim();

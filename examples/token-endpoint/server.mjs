@@ -1,6 +1,6 @@
 // Minimal token endpoint with zero dependencies (Node.js 18+).
 // Your real app would read the user from its own session instead of a header.
-//   ASSISTANT_IDENTITY_SECRET=ea_whs_... node server.mjs
+//   ASSISTANT_IDENTITY_SECRET=ga_whs_... node server.mjs
 import { createHmac } from "node:crypto";
 import { createServer } from "node:http";
 

@@ -44,7 +44,7 @@ export interface SavedTheme {
 export type LauncherShape = "circle" | "square";
 const launcherShape = (v: unknown): LauncherShape | undefined => (v === "circle" || v === "square" ? v : undefined);
 
-/** Embed options that affect the theme (data-* / EmbedAssistantConfig). */
+/** Embed options that affect the theme (data-* / MAiAConfig). */
 export interface ThemeOptions {
   preset?: string | undefined;
   accentColor?: string | undefined;
@@ -90,7 +90,7 @@ export function resolveTheme(options: ThemeOptions, saved: SavedTheme | undefine
 }
 
 /** Host page custom properties that may hold the brand colour: ours first, then Bootstrap (Italia) and common names. */
-const HOST_COLOR_VARS = ["--ea-brand", "--bs-primary", "--primary", "--color-primary", "--theme-primary"];
+const HOST_COLOR_VARS = ["--ga-brand", "--ea-brand", "--bs-primary", "--primary", "--color-primary", "--theme-primary"]; // alias until 1.0.48
 const probed = new Map<string, string | undefined>();
 
 /** A host colour usable as accent: not Bootstrap's stock blue ("not customised"), not near-white (a white theme-color). */
@@ -100,7 +100,7 @@ const brand = (value: string | null | undefined): string | undefined => {
 };
 
 /**
- * Brand colour of the host page, the first found: --ea-brand, the CSS variables above, the background of a
+ * Brand colour of the host page, the first found: --ga-brand, the CSS variables above, the background of a
  * probe element (".btn.btn-primary"), <meta name="theme-color">. Cheap to call again (the probe runs once).
  */
 export function hostAccent(probe = ".btn.btn-primary"): string | undefined {
@@ -139,14 +139,34 @@ export const cssBlock = (selector: string, tokens: Record<string, string>): stri
     .map(([k, v]) => `${k}:${v}`)
     .join(";")}}`;
 
-type NamedSheet = CSSStyleSheet & { eaName?: string };
+type NamedSheet = CSSStyleSheet & { gaName?: string };
 
 /**
  * Nonce for the <style> fallback of setStyle (data-nonce, or the loader script's own nonce). Kept on the root,
  * not in this module, because the loader and the chat UI are separate bundles with their own module state.
  */
 export function setStyleNonce(root: ShadowRoot, nonce: string | undefined): void {
-  (root as ShadowRoot & { eaNonce?: string | undefined }).eaNonce = nonce;
+  (root as ShadowRoot & { gaNonce?: string | undefined }).gaNonce = nonce;
+}
+
+/**
+ * Alias until 1.0.48: a token a site sets under its old name still applies where it sets none under the new one.
+ * Each token declared on :host takes its value from the old name first, and a fallback read where no :host
+ * declaration exists yet (the launcher before the chat UI loads) tries the old name too.
+ */
+export function withOldTokens(css: string): string {
+  css = css.replace(/(:host[^{}]*\{)([^{}]*)/g, (_, sel: string, body: string) => sel + body.replace(/(--ga-([\w-]+)):([^;]+)/g, "$1:var(--ea-$2,$3)")); // alias until 1.0.48
+  let out = "";
+  const open: boolean[] = [];
+  for (let i = 0; i < css.length; i++) {
+    const m = css[i] == "(" && css.slice(i - 3, i) == "var" ? /^\(--ga-([\w-]+),/.exec(css.slice(i, i + 64)) : null;
+    if (css[i] == "(") open.push(!!m);
+    if (m) {
+      out += `${m[0]}var(--ea-${m[1]},`; // alias until 1.0.48
+      i += m[0].length - 1;
+    } else out += css[i] == ")" && open.pop() ? "))" : css[i];
+  }
+  return out;
 }
 
 /**
@@ -155,23 +175,24 @@ export function setStyleNonce(root: ShadowRoot, nonce: string | undefined): void
  * to a page's CSP (style-src); without them, a <style> carrying the nonce.
  */
 export function setStyle(root: ShadowRoot, name: string, css: string, first = false): void {
+  css = withOldTokens(css);
   if ("adoptedStyleSheets" in ShadowRoot.prototype && "replaceSync" in CSSStyleSheet.prototype) {
     // Found by name on the sheet itself: the other bundle may have created it.
-    let sheet: NamedSheet | undefined = root.adoptedStyleSheets.find((s) => (s as NamedSheet).eaName === name);
+    let sheet: NamedSheet | undefined = root.adoptedStyleSheets.find((s) => (s as NamedSheet).gaName === name);
     if (!sheet) {
       sheet = new CSSStyleSheet();
-      sheet.eaName = name;
+      sheet.gaName = name;
     }
     sheet.replaceSync(css);
     const others = root.adoptedStyleSheets.filter((s) => s !== sheet);
     root.adoptedStyleSheets = first ? [sheet, ...others] : [...others, sheet];
     return;
   }
-  let style = root.querySelector<HTMLStyleElement>(`style[data-ea-${name}]`);
+  let style = root.querySelector<HTMLStyleElement>(`style[data-ga-${name}]`);
   if (!style) {
     style = document.createElement("style");
-    style.setAttribute(`data-ea-${name}`, "");
-    const nonce = (root as ShadowRoot & { eaNonce?: string }).eaNonce;
+    style.setAttribute(`data-ga-${name}`, "");
+    const nonce = (root as ShadowRoot & { gaNonce?: string }).gaNonce;
     if (nonce) style.setAttribute("nonce", nonce);
   }
   style.textContent = css;
@@ -180,29 +201,29 @@ export function setStyle(root: ShadowRoot, name: string, css: string, first = fa
 }
 
 /**
- * Colour around the focus ring (--ea-focus-halo): white or near-black, whichever stands out from the ring.
+ * Colour around the focus ring (--ga-focus-halo): white or near-black, whichever stands out from the ring.
  * Here the ring is the preset's focus colour or the accent; the full theme (theme.ts) redoes it for the chat UI's ring.
  */
 export function focusHalo(state: ThemeState, dark: boolean): string {
   const base = PRESET_BASE[state.preset];
-  return contrastText(toHex((dark && base.dark?.["--ea-focus"]) || base.tokens?.["--ea-focus"]) ?? state.accent);
+  return contrastText(toHex((dark && base.dark?.["--ga-focus"]) || base.tokens?.["--ga-focus"]) ?? state.accent);
 }
 
 /** Tokens that come from the state rather than the preset: accent, stacking, offsets, saved radius, launcher shape, focus halo. */
 export function stateTokens(state: ThemeState): Record<string, string> {
   const t: Record<string, string> = {
-    "--ea-accent": state.accent,
-    "--ea-accent-text": contrastText(state.accent),
-    "--ea-z-index": String(state.zIndex),
-    "--ea-z-index-open": String(state.zIndexOpen),
-    "--ea-focus-halo": focusHalo(state, false),
+    "--ga-accent": state.accent,
+    "--ga-accent-text": contrastText(state.accent),
+    "--ga-z-index": String(state.zIndex),
+    "--ga-z-index-open": String(state.zIndexOpen),
+    "--ga-focus-halo": focusHalo(state, false),
   };
-  if (state.preset === "default" && Number.isFinite(state.radius)) t["--ea-radius"] = `${state.radius}px`;
-  if (state.offsetX !== undefined) t["--ea-offset-x"] = `${state.offsetX}px`;
-  if (state.offsetY !== undefined) t["--ea-offset-y"] = `${state.offsetY}px`;
+  if (state.preset === "default" && Number.isFinite(state.radius)) t["--ga-radius"] = `${state.radius}px`;
+  if (state.offsetX !== undefined) t["--ga-offset-x"] = `${state.offsetX}px`;
+  if (state.offsetY !== undefined) t["--ga-offset-y"] = `${state.offsetY}px`;
   // An explicit shape wins over the preset's launcher radii.
-  if (state.launcherShape === "square") Object.assign(t, { "--ea-launcher-radius": "4px", "--ea-launcher-pill-radius": "4px" });
-  if (state.launcherShape === "circle") Object.assign(t, { "--ea-launcher-radius": "50%", "--ea-launcher-pill-radius": "26px" });
+  if (state.launcherShape === "square") Object.assign(t, { "--ga-launcher-radius": "4px", "--ga-launcher-pill-radius": "4px" });
+  if (state.launcherShape === "circle") Object.assign(t, { "--ga-launcher-radius": "50%", "--ga-launcher-pill-radius": "26px" });
   return t;
 }
 
@@ -213,7 +234,13 @@ export function applyBaseTheme(root: ShadowRoot, state: ThemeState): void {
     root,
     "base-theme",
     cssBlock(":host", { ...base.tokens, ...stateTokens(state) }) +
-      cssBlock(":host([data-ea-scheme=dark])", { ...base.dark, "--ea-focus-halo": focusHalo(state, true) }),
+      cssBlock(":host([data-ga-scheme=dark])", { ...base.dark, "--ga-focus-halo": focusHalo(state, true) }),
   );
-  (root.host as HTMLElement).setAttribute("data-ea-scheme", state.dark ? "dark" : "light");
+  setHostAttr(root.host, "scheme", state.dark ? "dark" : "light");
+}
+
+/** A structural attribute on the host, data-ga-<name>; under its old name too, an alias until 1.0.48 (sites' CSS selects it). */
+export function setHostAttr(host: Element, name: string, value: string): void {
+  host.setAttribute(`data-ga-${name}`, value);
+  host.setAttribute(`data-ea-${name}`, value); // alias until 1.0.48
 }
