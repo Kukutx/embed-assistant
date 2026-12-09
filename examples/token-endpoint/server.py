@@ -1,5 +1,5 @@
 # Minimal token endpoint using only the Python standard library.
-#   ASSISTANT_IDENTITY_SECRET=ea_whs_... python3 server.py
+#   ASSISTANT_IDENTITY_SECRET=ga_whs_... python3 server.py
 import base64, hashlib, hmac, json, os, time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 

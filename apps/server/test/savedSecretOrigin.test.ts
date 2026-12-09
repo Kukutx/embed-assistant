@@ -268,7 +268,7 @@ describe.skipIf(!DB)("saved secrets stay with their origin (postgres)", () => {
       hostRefused(await admin("PATCH", `/actions/${act.id}`, { url }, 400));
     }
     const pathOnly = await admin("POST", "/actions", { ...anywhere, url: `${A}/act/{id}?q={query}` }, 201);
-    // One saved so before 1.0.44 is not called, headers or not, and can still be renamed, turned off or fixed.
+    // One saved so before 1.0.45 is not called, headers or not, and can still be renamed, turned off or fixed.
     for (const saved of [`http://{host}:${port}/act`, ...extraSlashes]) {
       await sql`UPDATE actions SET url = ${saved} WHERE id IN (${pathOnly.id}, ${act.id})`;
       for (const id of [pathOnly.id, act.id]) {

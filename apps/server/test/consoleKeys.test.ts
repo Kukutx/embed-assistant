@@ -1,7 +1,7 @@
 /**
  * Console: API keys with full admin access and the other owner-only actions are left to owners (the
  * server refuses others with 403 owner_only), and error reasons added in 1.0.42 read as plain sentences, as do
- * the reasons an action test was not called (1.0.44). The console modules run on a small stand-in for the
+ * the reasons an action test was not called (1.0.45). The console modules run on a small stand-in for the
  * browser's DOM, in English.
  */
 import { beforeAll, describe, expect, it } from "vitest";
@@ -97,8 +97,8 @@ let signedInWith: { type: "user" | "api_key"; id: string } = { type: "user", id:
 /** What POST /actions/act_1/test answers: set per test. */
 let actionResult: unknown = {};
 const KEYS = [
-  { id: "key_admin", name: "Helpdesk bridge", prefix: "ea_live_ab", scopes: ["admin"], access: ["public"], lastUsedAt: null, createdAt: "2026-12-01T10:00:00Z" },
-  { id: "key_mcp", name: "Docs for AI tools", prefix: "ea_live_cd", scopes: ["mcp"], access: ["public"], lastUsedAt: null, createdAt: "2026-12-01T10:00:00Z" },
+  { id: "key_admin", name: "Helpdesk bridge", prefix: "ga_live_ab", scopes: ["admin"], access: ["public"], lastUsedAt: null, createdAt: "2026-12-01T10:00:00Z" },
+  { id: "key_mcp", name: "Docs for AI tools", prefix: "ga_live_cd", scopes: ["mcp"], access: ["public"], lastUsedAt: null, createdAt: "2026-12-01T10:00:00Z" },
 ];
 
 beforeAll(async () => {
@@ -129,7 +129,7 @@ beforeAll(async () => {
   g.location = { hash: "#/settings", pathname: "/admin/", search: "" };
   g.history = { replaceState() {} };
   Object.defineProperty(globalThis, "navigator", { value: { languages: ["en"], language: "en" }, configurable: true });
-  (g.sessionStorage as { setItem: (k: string, v: string) => void }).setItem("embed-assistant-admin-key", "ea_cs_test");
+  (g.sessionStorage as { setItem: (k: string, v: string) => void }).setItem("m-ai-a-admin-key", "ga_cs_test");
   const answers: Record<string, () => unknown> = {
     "/v1/admin/me": () => ({ ...signedInWith, name: "Anna", role, permissions: ["config:read", "config:write", "keys:manage"], tenantId: "ten_1", brand: {} }),
     "/v1/admin/settings": () => ({ retentionDays: null, dailyTokenBudget: null, weeklyDigest: false, serverDefaults: {}, brand: {} }),

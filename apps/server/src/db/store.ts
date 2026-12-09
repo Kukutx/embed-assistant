@@ -22,7 +22,7 @@ import type {
   Widget,
   WidgetInput,
   WidgetTextVersion,
-} from "@embed-assistant/protocol";
+} from "@m-ai-a/protocol";
 import {
   AnswerStyle,
   AssistantTextVersion as AssistantTextVersionSchema,
@@ -34,7 +34,7 @@ import {
   MAX_TEXT_LANGUAGES,
   SuggestionSources as SuggestionSourcesSchema,
   WidgetTextVersion as WidgetTextVersionSchema,
-} from "@embed-assistant/protocol";
+} from "@m-ai-a/protocol";
 import { storedText } from "../i18n/messages.js";
 import { iso, isoOrNull } from "../lib/time.js";
 import { newId } from "../lib/ids.js";
@@ -959,8 +959,9 @@ export async function createSource(
   return rows[0]!;
 }
 
+/** In the caller's transaction, or a new one. */
 export async function updateSource(
-  sql: Sql,
+  sql: Tx,
   tenantId: string,
   id: string,
   p: {
@@ -976,7 +977,7 @@ export async function updateSource(
     secretHeadersEnc?: string | null;
   },
 ): Promise<SourceRow | null> {
-  return sql.begin(async (tx) => {
+  return inTransaction(sql, async (tx) => {
     // Lock the row first: what is read below is written back (a secret rotation may be rewriting it).
     await tx`SELECT 1 FROM knowledge_sources WHERE tenant_id = ${tenantId} AND id = ${id} FOR UPDATE`;
     const c = await getSource(tx, tenantId, id);

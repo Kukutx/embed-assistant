@@ -55,7 +55,7 @@ function run(
   via?: (script: string) => [string, string[]],
   database = false,
 ): { out: string; err: string; status: number | null; calls: string } {
-  const dir = mkdtempSync(join(tmpdir(), "ea-status-"));
+  const dir = mkdtempSync(join(tmpdir(), "ga-status-"));
   const bin = join(dir, "bin");
   mkdirSync(bin);
   copyFileSync(SCRIPT, join(dir, "status.sh"));
@@ -81,11 +81,11 @@ function run(
 /** The status action as deploy/ssh-deploy/README.md writes it to /etc/deploy-gate, given one argument as the gate may. */
 function viaGate(arg: string): (script: string) => [string, string[]] {
   const readme = readFileSync(join(REPO, "deploy", "ssh-deploy", "README.md"), "utf8");
-  const action = /printf '([^']*)' > \/etc\/deploy-gate\/embed-assistant-status/.exec(readme)?.[1];
-  expect(action).toContain("/opt/embed-assistant/status.sh");
+  const action = /printf '([^']*)' > \/etc\/deploy-gate\/m-ai-a-status/.exec(readme)?.[1];
+  expect(action).toContain("/opt/m-ai-a/status.sh");
   return (script) => {
     const file = join(script, "..", "action");
-    writeFileSync(file, action!.replace(/\\n/g, "\n").replace("/opt/embed-assistant/status.sh", `'${slash(script)}'`));
+    writeFileSync(file, action!.replace(/\\n/g, "\n").replace("/opt/m-ai-a/status.sh", `'${slash(script)}'`));
     return ["sh", [file, arg]];
   };
 }
@@ -96,7 +96,7 @@ const expectNoNames = (text: string) => {
 
 describe.skipIf(!hasBash)("status.sh: model end dates", () => {
   it("reads the bundled database when the server uses it, and by default prints counts and the earliest day only", () => {
-    for (const env of ["POSTGRES_PASSWORD=x\n", "DATABASE_URL=postgres://postgres:x@db:5432/embed_assistant\n"]) {
+    for (const env of ["POSTGRES_PASSWORD=x\n", "DATABASE_URL=postgres://postgres:x@db:5432/m_ai_a\n"]) {
       const { out, err, calls } = run(env);
       expect(calls).toContain("psql");
       expect(out, env).toContain(SUMMARY);
@@ -132,7 +132,7 @@ describe.skipIf(!hasBash)("status.sh: model end dates", () => {
   });
 
   it("does not report the bundled database when DATABASE_URL names another one", () => {
-    const { out, calls } = run('DATABASE_URL="postgres://app:x@db.managed.example:5432/embed_assistant"\n');
+    const { out, calls } = run('DATABASE_URL="postgres://app:x@db.managed.example:5432/m_ai_a"\n');
     expect(out).toContain("not read (the server uses the database in DATABASE_URL");
     expect(out).not.toContain("within 60 days");
     expect(calls).not.toContain("psql");

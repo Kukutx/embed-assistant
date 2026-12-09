@@ -4,7 +4,7 @@
  * the keyword search alone (what a run gets while the embeddings provider is down)? A job per assistant stores the
  * results; the public config and the console read them.
  */
-import { ACCESS_PUBLIC } from "@embed-assistant/protocol";
+import { ACCESS_PUBLIC } from "@m-ai-a/protocol";
 import type { Logger } from "pino";
 import type { Sql } from "../db/pool.js";
 import { getAssistant, guardrailsOf, styleOf, type AssistantRow } from "../db/store.js";

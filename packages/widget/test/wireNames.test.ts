@@ -1,15 +1,18 @@
 // @vitest-environment happy-dom
-// Names that sites already embed: the snippet, the page API, the attributes, the CSS tokens and parts, the
-// storage keys. Sites are not updated with the server, so none of them may change (decision of 2026-12-07; the rename
-// embed-assistant -> m-ai-a keeps them, see scripts/rename/INVENTORY.md; the rename script never edits this file).
+// Names that sites embed: the snippet, the page API, the attributes, the CSS tokens, the storage keys. Sites are not
+// updated with the server. Since 1.0.45 the names are m-ai-a (short name ga); each old one a page may still use
+// (EmbedAssistant, embed-assistant, ea) stays as an alias until 1.0.48 at the earliest and is tested here next to its
+// new name (scripts/rename/INVENTORY.md, the alias table; the rename script never edits this file). A page written
+// for the old names is also run end to end in a browser: e2e/legacy-embed.spec.js.
 // Every expected value is written out here on purpose: never derive it from the code under test.
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Client } from "../src/client.js";
 import { DEFAULT_Z_INDEX, DEFAULT_Z_INDEX_OPEN } from "../src/presets.js";
-import type { AppHandle, EmbedAssistantApi, MountContext } from "../src/shared.js";
+import type { AppHandle, MAiAApi, MountContext } from "../src/shared.js";
 import { applyTheme } from "../src/theme.js";
+import { withOldTokens } from "../src/theme-base.js";
 
 const g = globalThis as unknown as Record<string, unknown>;
 g.__VERSION__ = "test";
@@ -29,7 +32,7 @@ async function embed(attrs: Record<string, string>, src = "https://assistant.exa
   await import("../src/loader.js");
   await new Promise((r) => setTimeout(r, 0));
 }
-const api = () => window.EmbedAssistant as EmbedAssistantApi;
+const api = () => window.MAiA as MAiAApi;
 
 beforeEach(() => {
   fetchMock.mockClear();
@@ -37,15 +40,15 @@ beforeEach(() => {
   mounted = undefined;
   // The hook the chat file installs; the loader looks for it under this name.
   const handle = { open() {}, close() {}, toggle() {}, ask() {}, setContext() {}, identify() {}, search: async () => [], showHelp() {}, destroy() {}, isOpen: () => false };
-  window.__embedAssistantMount = (ctx) => ((mounted = ctx), handle as unknown as AppHandle);
+  window.__mAiAMount = (ctx) => ((mounted = ctx), handle as unknown as AppHandle);
 });
 afterEach(() => {
   try {
-    window.EmbedAssistant?.destroy?.();
+    window.MAiA?.destroy?.();
   } catch {
     /* not installed */
   }
-  for (const k of ["EmbedAssistant", "EmbedAssistantConfig", "__embedAssistantMount"]) delete g[k];
+  for (const k of ["MAiA", "MAiAConfig", "EmbedAssistant", "EmbedAssistantConfig", "__mAiAMount"]) delete g[k];
   document.head.innerHTML = "";
   document.body.innerHTML = "";
   localStorage.clear();
@@ -60,11 +63,11 @@ describe("the embed snippet", () => {
     expect(fetchMock.mock.calls[0]![0]).toBe("https://assistant.example.com/v1/widgets/wgt_1/config");
   });
 
-  it("installs window.EmbedAssistant with the documented methods and tells the page", async () => {
+  it("installs window.MAiA with the documented methods and tells the page", async () => {
     const loaded = vi.fn();
-    window.addEventListener("embed-assistant:loaded", loaded);
+    window.addEventListener("m-ai-a:loaded", loaded);
     await embed({ "data-widget-id": "wgt_1" });
-    window.removeEventListener("embed-assistant:loaded", loaded);
+    window.removeEventListener("m-ai-a:loaded", loaded);
     expect(loaded).toHaveBeenCalledOnce();
     expect(typeof api().version).toBe("string");
     for (const m of ["open", "close", "toggle", "ask", "search", "showHelp", "setContext", "identify", "on", "registerTool", "unregisterTool", "destroy", "push"]) {
@@ -72,9 +75,9 @@ describe("the embed snippet", () => {
     }
   });
 
-  it("marks its host element with data-embed-assistant=<widget id>", async () => {
+  it("marks its host element with data-m-ai-a=<widget id>", async () => {
     await embed({ "data-widget-id": "wgt_1" });
-    expect(document.querySelector("[data-embed-assistant]")?.getAttribute("data-embed-assistant")).toBe("wgt_1");
+    expect(document.querySelector("[data-m-ai-a]")?.getAttribute("data-m-ai-a")).toBe("wgt_1");
   });
 
   it("reads every data-* option sites use", async () => {
@@ -136,10 +139,10 @@ describe("the embed snippet", () => {
     });
   });
 
-  it("takes window.EmbedAssistantConfig and runs calls queued in window.EmbedAssistant", async () => {
+  it("takes window.MAiAConfig and runs calls queued in window.MAiA", async () => {
     const opened = vi.fn();
-    g.EmbedAssistantConfig = { widgetId: "wgt_2", locale: "en" };
-    g.EmbedAssistant = [["on", "open", opened], ["open"]];
+    g.MAiAConfig = { widgetId: "wgt_2", locale: "en" };
+    g.MAiA = [["on", "open", opened], ["open"]];
     await embed({}, "https://assistant.example.com/widget/loader.js");
     expect(fetchMock.mock.calls[0]![0]).toBe("https://assistant.example.com/v1/widgets/wgt_2/config");
     await vi.waitFor(() => expect(mounted?.options.widgetId).toBe("wgt_2"));
@@ -147,59 +150,139 @@ describe("the embed snippet", () => {
     expect(opened).toHaveBeenCalled();
   });
 
-  it("writes its messages for the site's developer under [embed-assistant]", async () => {
+  it("answers to the page API's old names: window.EmbedAssistant, its queue, the embed-assistant:loaded event (alias until 1.0.48)", async () => {
+    const loaded = vi.fn();
+    const opened = vi.fn();
+    window.addEventListener("embed-assistant:loaded", loaded);
+    g.EmbedAssistant = [["on", "open", opened]];
+    await embed({ "data-widget-id": "wgt_1" });
+    window.removeEventListener("embed-assistant:loaded", loaded);
+    expect(loaded).toHaveBeenCalledOnce();
+    expect(g.EmbedAssistant).toBe(window.MAiA);
+    api().open();
+    await vi.waitFor(() => expect(mounted).toBeDefined());
+    mounted!.emit("open");
+    expect(opened).toHaveBeenCalled();
+  });
+
+  it("takes window.EmbedAssistantConfig when there is no window.MAiAConfig (alias until 1.0.48)", async () => {
+    g.EmbedAssistantConfig = { widgetId: "wgt_3", locale: "en" };
+    await embed({});
+    expect(fetchMock.mock.calls[0]![0]).toBe("https://assistant.example.com/v1/widgets/wgt_3/config");
+  });
+
+  it("marks its host element with data-embed-assistant too (alias until 1.0.48)", async () => {
+    await embed({ "data-widget-id": "wgt_1" });
+    expect(document.querySelector("[data-embed-assistant]")?.getAttribute("data-embed-assistant")).toBe("wgt_1");
+  });
+
+  it("is not loaded twice when a page has the old global", async () => {
+    await embed({ "data-widget-id": "wgt_1" });
+    const first = window.MAiA;
+    delete g.MAiA;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await embed({ "data-widget-id": "wgt_1" });
+    expect(g.EmbedAssistant).toBe(first);
+    expect(document.querySelectorAll("[data-m-ai-a]")).toHaveLength(1);
+    warn.mockRestore();
+  });
+
+  it("writes its messages for the site's developer under [m-ai-a]", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     await embed({});
-    expect(warn).toHaveBeenCalledWith("[embed-assistant] missing data-widget-id");
+    expect(warn).toHaveBeenCalledWith("[m-ai-a] missing data-widget-id");
   });
 });
 
 describe("what the browser keeps", () => {
-  it("names each widget's storage keys embed-assistant:<widget id>:<name>", () => {
-    expect(new Client("https://a.example", "wgt_1", "it").key("conversation")).toBe("embed-assistant:wgt_1:conversation");
+  it("names each widget's storage keys m-ai-a:<widget id>:<name>", () => {
+    expect(new Client("https://a.example", "wgt_1", "it").key("conversation")).toBe("m-ai-a:wgt_1:conversation");
   });
 
-  it("reopens a chat waiting for a person from embed-assistant:<widget id>:handoff", async () => {
-    localStorage.setItem("embed-assistant:wgt_1:handoff", JSON.stringify({ c: "conv_1", t: Date.now() }));
+  it("reopens a chat waiting for a person from m-ai-a:<widget id>:handoff", async () => {
+    localStorage.setItem("m-ai-a:wgt_1:handoff", JSON.stringify({ c: "conv_1", t: Date.now() }));
     await embed({ "data-widget-id": "wgt_1" });
     await vi.waitFor(() => expect(mounted).toBeDefined());
   });
 
-  it("keeps the other names it uses in the page exactly as before", () => {
+  it("moves what it kept under embed-assistant: to m-ai-a:, once; a value under the new name wins (alias until 1.0.48)", async () => {
+    localStorage.setItem("embed-assistant:wgt_1:conversation", "conv_old");
+    localStorage.setItem("embed-assistant:wgt_1:handoff", "kept-new");
+    localStorage.setItem("m-ai-a:wgt_1:handoff", "new");
+    sessionStorage.setItem("embed-assistant:teaser:wgt_1", "1");
+    await embed({ "data-widget-id": "wgt_1" });
+    expect(localStorage.getItem("m-ai-a:wgt_1:conversation")).toBe("conv_old");
+    expect(localStorage.getItem("m-ai-a:wgt_1:handoff")).toBe("new");
+    expect(sessionStorage.getItem("m-ai-a:teaser:wgt_1")).toBe("1");
+    for (const s of [localStorage, sessionStorage]) for (let i = 0; i < s.length; i++) expect(s.key(i)).not.toMatch(/^embed-assistant:/);
+  });
+
+  it("keeps the other names it uses in the page", () => {
     const src = sources();
     for (const literal of [
-      "`embed-assistant:teaser:${options.widgetId}`", // teaser seen, per session
-      'const HISTORY_KEY = "embedAssistantChat"', // the back button's history entry
-      "window.__embedAssistantMount =", // hook between the loader and the chat file, cached apart
-      "eaName", // stylesheet names, read by the loader and the chat file
-      "eaNonce",
+      "`m-ai-a:teaser:${options.widgetId}`", // teaser seen, per session
+      'const HISTORY_KEY = "mAiAChat"', // the back button's history entry
+      "window.__mAiAMount =", // hook between the loader and the chat file, cached apart
+      "gaName", // stylesheet names, read by the loader and the chat file
+      "gaNonce",
     ]) expect(src, literal).toContain(literal);
   });
 });
 
 describe("what sites style", () => {
-  it("sets the data-ea-* variants on the host element", () => {
+  it("sets the data-ga-* variants on the host element", () => {
     const host = document.createElement("div");
     const root = host.attachShadow({ mode: "open" });
     applyTheme(root, { preset: "default", accent: "#2563eb", dark: true, zIndex: DEFAULT_Z_INDEX, zIndexOpen: DEFAULT_Z_INDEX_OPEN });
-    for (const a of ["data-ea-scheme", "data-ea-header", "data-ea-suggestions", "data-ea-messages", "data-ea-feedback", "data-ea-meta", "data-ea-sections"]) {
+    for (const a of ["data-ga-scheme", "data-ga-header", "data-ga-suggestions", "data-ga-messages", "data-ga-feedback", "data-ga-meta", "data-ga-sections"]) {
       expect(host.hasAttribute(a), a).toBe(true);
     }
-    expect(host.getAttribute("data-ea-scheme")).toBe("dark");
+    expect(host.getAttribute("data-ga-scheme")).toBe("dark");
   });
 
-  it("still reads every documented --ea-* token", () => {
+  it("sets the data-ea-* variants too, for sites' CSS written before 1.0.45 (alias until 1.0.48)", () => {
+    const host = document.createElement("div");
+    const root = host.attachShadow({ mode: "open" });
+    applyTheme(root, { preset: "default", accent: "#2563eb", dark: true, zIndex: DEFAULT_Z_INDEX, zIndexOpen: DEFAULT_Z_INDEX_OPEN });
+    for (const a of ["data-ga-scheme", "data-ga-header", "data-ga-suggestions", "data-ga-messages", "data-ga-feedback", "data-ga-meta", "data-ga-sections"]) {
+      expect(host.getAttribute(a.replace("-ga-", "-ea-")), a).toBe(host.getAttribute(a));
+    }
+  });
+
+  it("reads each --ea-* token a site sets where it reads the --ga-* one (alias until 1.0.48)", () => {
+    // Declared on :host: the old token comes first, the widget's value is the fallback.
+    expect(withOldTokens(":host{--ga-bg:#fff;--ga-accent:var(--x)}")).toBe(":host{--ga-bg:var(--ea-bg,#fff);--ga-accent:var(--ea-accent,var(--x))}");
+    // Read with a fallback: the old token comes before the fallback, nested parentheses kept.
+    expect(withOldTokens(".a{color:var(--ga-fg,rgb(0,0,0));width:calc(var(--ga-width,10px) + 1px)}")).toBe(
+      ".a{color:var(--ga-fg,var(--ea-fg,rgb(0,0,0)));width:calc(var(--ga-width,var(--ea-width,10px)) + 1px)}",
+    );
+    // Every sheet goes through it (setStyle): the tokens the theme declares read their old names first.
+    expect(sources()).toContain("css = withOldTokens(css);");
+    const host = document.createElement("div");
+    const root = host.attachShadow({ mode: "open" });
+    applyTheme(root, { preset: "default", accent: "#2563eb", dark: false, zIndex: DEFAULT_Z_INDEX, zIndexOpen: DEFAULT_Z_INDEX_OPEN });
+    const css = [...root.adoptedStyleSheets].flatMap((s) => [...s.cssRules].map((r) => r.cssText)).join("\n") + [...root.querySelectorAll("style")].map((s) => s.textContent).join("\n");
+    const declared = TOKENS.filter((t) => css.includes(`${t}:`) || css.includes(`${t}: `));
+    expect(declared.length).toBeGreaterThan(3);
+    for (const t of declared) expect(css, t).toContain(`var(${t.replace("--ga-", "--ea-")}`);
+    // The page's brand colour, for accent "auto".
+    expect(sources()).toContain('"--ga-brand", "--ea-brand"');
+  });
+
+  it("still reads every documented --ga-* token", () => {
     const src = sources();
     for (const t of TOKENS) expect(src.includes(`var(${t}`) || src.includes(`var(${t},`), t).toBe(true);
   });
 
-  it("still has every ea-* part sites and tests select", () => {
+  it("still has every ga-* class our tests and theming.md select (ea-* before 1.0.45, no alias: CHANGELOG)", () => {
     const src = sources();
     for (const p of PARTS) expect(new RegExp(`\\.${p}(?![\\w-])`).test(src), p).toBe(true);
   });
 
-  it("serves its type declarations as embed-assistant.d.ts", () => {
-    expect(readFileSync(join(import.meta.dirname, "..", "build.mjs"), "utf8")).toContain('"dist/embed-assistant.d.ts"');
+  it("serves its type declarations as m-ai-a.d.ts, with the old names as aliases", () => {
+    const build = readFileSync(join(import.meta.dirname, "..", "build.mjs"), "utf8");
+    expect(build).toContain('"dist/m-ai-a.d.ts"');
+    for (const t of ["type EmbedAssistantApi = MAiAApi;", "type EmbedAssistantConfig = MAiAConfig;", "EmbedAssistant?: MAiAApi;", "EmbedAssistantConfig?: MAiAConfig;"]) expect(build, t).toContain(t);
   });
 });
 
@@ -217,33 +300,33 @@ function sources(): string {
   return out.join("\n");
 }
 
-/** The design tokens of docs/theming.md (sites set them on [data-embed-assistant]). */
+/** The design tokens of docs/theming.md (sites set them on [data-m-ai-a]). */
 const TOKENS = [
-  "--ea-accent", "--ea-accent-text", "--ea-accent-link", "--ea-focus", "--ea-focus-halo", "--ea-composer-focus", "--ea-bg", "--ea-fg",
-  "--ea-muted", "--ea-faint", "--ea-border", "--ea-surface", "--ea-surface-2", "--ea-code-bg", "--ea-danger", "--ea-shadow",
-  "--ea-font", "--ea-font-mono", "--ea-font-size", "--ea-line-height", "--ea-title-size", "--ea-title-weight", "--ea-heading-size",
-  "--ea-heading-weight", "--ea-heading-color", "--ea-label-color", "--ea-label-weight",
-  "--ea-radius", "--ea-radius-sm", "--ea-radius-md", "--ea-radius-bubble", "--ea-radius-input", "--ea-radius-control", "--ea-radius-pill", "--ea-avatar-radius",
-  "--ea-width", "--ea-max-height", "--ea-offset-x", "--ea-offset-y", "--ea-z-index", "--ea-z-index-open", "--ea-launcher-size", "--ea-gap",
-  "--ea-header-bg", "--ea-header-fg", "--ea-header-border", "--ea-header-button", "--ea-header-button-hover",
-  "--ea-user-bg", "--ea-user-fg", "--ea-disclaimer-align",
-  "--ea-launcher-bg", "--ea-launcher-fg", "--ea-launcher-radius", "--ea-launcher-pill-radius", "--ea-launcher-border", "--ea-launcher-shadow",
+  "--ga-accent", "--ga-accent-text", "--ga-accent-link", "--ga-focus", "--ga-focus-halo", "--ga-composer-focus", "--ga-bg", "--ga-fg",
+  "--ga-muted", "--ga-faint", "--ga-border", "--ga-surface", "--ga-surface-2", "--ga-code-bg", "--ga-danger", "--ga-shadow",
+  "--ga-font", "--ga-font-mono", "--ga-font-size", "--ga-line-height", "--ga-title-size", "--ga-title-weight", "--ga-heading-size",
+  "--ga-heading-weight", "--ga-heading-color", "--ga-label-color", "--ga-label-weight",
+  "--ga-radius", "--ga-radius-sm", "--ga-radius-md", "--ga-radius-bubble", "--ga-radius-input", "--ga-radius-control", "--ga-radius-pill", "--ga-avatar-radius",
+  "--ga-width", "--ga-max-height", "--ga-offset-x", "--ga-offset-y", "--ga-z-index", "--ga-z-index-open", "--ga-launcher-size", "--ga-gap",
+  "--ga-header-bg", "--ga-header-fg", "--ga-header-border", "--ga-header-button", "--ga-header-button-hover",
+  "--ga-user-bg", "--ga-user-fg", "--ga-disclaimer-align",
+  "--ga-launcher-bg", "--ga-launcher-fg", "--ga-launcher-radius", "--ga-launcher-pill-radius", "--ga-launcher-border", "--ga-launcher-shadow",
 ];
 
-/** The widget's part (class) names on 2026-12-07: the shadow root is open, so sites and their tests select them. */
+/** The widget's class names inside its shadow root (ea-* before 1.0.45): our end-to-end tests and theming.md examples select them. */
 const PARTS = (
-  "ea-ack ea-ack-btn ea-ack-text ea-action ea-actions ea-actions-text ea-ai ea-article ea-article-ask ea-article-date ea-ask ea-ask-go " +
-  "ea-ask-text ea-attach ea-attach-hint ea-author-dot ea-avatar ea-avatar-img ea-badge ea-banner ea-banner-text ea-body ea-btn " +
-  "ea-btn-primary ea-bubble ea-caret ea-cite ea-composer ea-confirm ea-confirm-row ea-content ea-copy ea-count ea-dark ea-dir " +
-  "ea-disclaimer ea-dots ea-drop ea-empty ea-error ea-error-alt ea-expand ea-expanded ea-file ea-file-icon ea-file-label ea-file-text " +
-  "ea-flash ea-followup ea-followups ea-followups-label ea-footer ea-handoff ea-header ea-help ea-help-list ea-help-row " +
-  "ea-help-row-text ea-help-snippet ea-history ea-history-item ea-history-new ea-history-open ea-icon-btn ea-image ea-image-missing " +
-  "ea-images ea-inline ea-input ea-intro ea-launcher ea-launcher-label ea-left ea-link-action ea-link-btn ea-link-card ea-link-text " +
-  "ea-links ea-loading ea-long ea-look-icon ea-look-img ea-memory ea-memory-hint ea-memory-item ea-memory-list ea-menu ea-menu-item " +
-  "ea-menu-wrap ea-meta ea-mic ea-mic-on ea-more ea-msg ea-msg-assistant ea-msg-user ea-note ea-notes-btn ea-notes-open ea-notice " +
-  "ea-notice-text ea-open ea-panel ea-pill ea-rate ea-rate-btn ea-search ea-search-input ea-section ea-section-title ea-send " +
-  "ea-signin ea-signin-btn ea-signin-icon ea-signin-text ea-source ea-source-date ea-source-text ea-source-verified ea-sources " +
-  "ea-sources-label ea-spin ea-sr ea-status ea-subtitle ea-suggestion ea-suggestions ea-system ea-tab ea-table ea-tabs ea-teaser " +
-  "ea-teaser-close ea-teaser-text ea-title ea-title-sub ea-title-text ea-tool ea-tool-error ea-tools ea-tray ea-tray-bad " +
-  "ea-tray-error ea-tray-file ea-tray-item ea-tray-x ea-unread-sr ea-welcome"
+  "ga-ack ga-ack-btn ga-ack-text ga-action ga-actions ga-actions-text ga-ai ga-article ga-article-ask ga-article-date ga-ask ga-ask-go " +
+  "ga-ask-text ga-attach ga-attach-hint ga-author-dot ga-avatar ga-avatar-img ga-badge ga-banner ga-banner-text ga-body ga-btn " +
+  "ga-btn-primary ga-bubble ga-caret ga-cite ga-composer ga-confirm ga-confirm-row ga-content ga-copy ga-count ga-dark ga-dir " +
+  "ga-disclaimer ga-dots ga-drop ga-empty ga-error ga-error-alt ga-expand ga-expanded ga-file ga-file-icon ga-file-label ga-file-text " +
+  "ga-flash ga-followup ga-followups ga-followups-label ga-footer ga-handoff ga-header ga-help ga-help-list ga-help-row " +
+  "ga-help-row-text ga-help-snippet ga-history ga-history-item ga-history-new ga-history-open ga-icon-btn ga-image ga-image-missing " +
+  "ga-images ga-inline ga-input ga-intro ga-launcher ga-launcher-label ga-left ga-link-action ga-link-btn ga-link-card ga-link-text " +
+  "ga-links ga-loading ga-long ga-look-icon ga-look-img ga-memory ga-memory-hint ga-memory-item ga-memory-list ga-menu ga-menu-item " +
+  "ga-menu-wrap ga-meta ga-mic ga-mic-on ga-more ga-msg ga-msg-assistant ga-msg-user ga-note ga-notes-btn ga-notes-open ga-notice " +
+  "ga-notice-text ga-open ga-panel ga-pill ga-rate ga-rate-btn ga-search ga-search-input ga-section ga-section-title ga-send " +
+  "ga-signin ga-signin-btn ga-signin-icon ga-signin-text ga-source ga-source-date ga-source-text ga-source-verified ga-sources " +
+  "ga-sources-label ga-spin ga-sr ga-status ga-subtitle ga-suggestion ga-suggestions ga-system ga-tab ga-table ga-tabs ga-teaser " +
+  "ga-teaser-close ga-teaser-text ga-title ga-title-sub ga-title-text ga-tool ga-tool-error ga-tools ga-tray ga-tray-bad " +
+  "ga-tray-error ga-tray-file ga-tray-item ga-tray-x ga-unread-sr ga-welcome"
 ).split(" ");

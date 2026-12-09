@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { OutputMarking } from "@embed-assistant/protocol";
+import { OutputMarking } from "@m-ai-a/protocol";
 import { LANGUAGES, type Language } from "./i18n/languages/index.js";
 import { readModelsFile } from "./models/registry.js";
 
@@ -36,8 +36,8 @@ const EnvSchema = z.object({
   DATABASE_URL: z
     .string()
     .min(1)
-    .refine((v) => /^postgres(ql)?:\/\//i.test(v.trim()), "must start with postgres:// or postgresql://, e.g. postgres://user:password@db.example.org:5432/embed_assistant")
-    .default("postgres://postgres:postgres@localhost:5432/embed_assistant"),
+    .refine((v) => /^postgres(ql)?:\/\//i.test(v.trim()), "must start with postgres:// or postgresql://, e.g. postgres://user:password@db.example.org:5432/m_ai_a")
+    .default("postgres://postgres:postgres@localhost:5432/m_ai_a"),
   DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(200).default(10),
   /** Root secret. Session tokens and stored widget secrets are derived from it. */
   SECRET_KEY: z.string().min(32, "SECRET_KEY must be at least 32 characters"),
@@ -200,14 +200,30 @@ const EnvSchema = z.object({
   /** On SIGTERM, answers in progress get this long to finish before they are stopped (ms). */
   SHUTDOWN_GRACE_MS: z.coerce.number().int().min(0).max(600_000).default(25_000),
   SESSION_TTL_SECONDS: z.coerce.number().int().min(300).max(7 * 86400).default(12 * 3600),
-  /** Console sign-in (single sign-on) lasts this many hours. */
+  /** A console sign-in (single sign-on or password) lasts this many hours. */
   CONSOLE_SESSION_HOURS: z.coerce.number().int().min(1).max(24 * 30).default(12),
+  /**
+   * Mail server for console e-mails (set-password links, notices), e.g. smtps://user:password@mail.example.com:465.
+   * A secret: keep it with SECRET_KEY. Set together with MAIL_FROM; unset, admins hand links over themselves.
+   */
+  SMTP_URL: z
+    .string()
+    .trim()
+    .refine((v) => /^smtps?:\/\/[^/\s]+/i.test(v), "must start with smtp:// or smtps://, e.g. smtps://user:password@mail.example.com:465")
+    .optional(),
+  /** Sender of console e-mails, e.g. "Assistant console <no-reply@example.com>". */
+  MAIL_FROM: z
+    .string()
+    .trim()
+    .max(320)
+    .refine((v) => /^[^\r\n<>@]*<[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+>$|^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(v), "an e-mail address, optionally with a name: Assistant console <no-reply@example.com>")
+    .optional(),
   /** Allow ingestion from private/loopback addresses (development only). */
   INGEST_ALLOW_PRIVATE_NETWORKS: bool.default(false),
   /**
    * User-Agent of the requests that read knowledge sources (pages, sitemaps, robots.txt, APIs), so site
    * admins see who reads them, e.g. "ComuneDiEsempio-assistente/1.0 (+https://www.example.com/assistente)".
-   * Unset: the built-in one. Its first word also selects the robots.txt group, besides "embed-assistant".
+   * Unset: the built-in one. Its first word also selects the robots.txt group, besides "m-ai-a".
    */
   FETCH_USER_AGENT: z
     .string()
@@ -347,6 +363,9 @@ export function checkConfig(cfg: Config, env: NodeJS.ProcessEnv = process.env): 
     }
     if (set.RERANK_API_KEY && !set.RERANK_BASE_URL) warnings.push("RERANK_API_KEY is set without RERANK_BASE_URL and is ignored");
   }
+
+  if (cfg.SMTP_URL && !cfg.MAIL_FROM) errors.push("SMTP_URL is set but MAIL_FROM is not: set both to send console e-mails, or neither");
+  if (!cfg.SMTP_URL && cfg.MAIL_FROM) errors.push("MAIL_FROM is set but SMTP_URL is not: set both to send console e-mails, or neither");
 
   if (set.TRUST_PROXY_HOPS && !cfg.TRUST_PROXY) warnings.push("TRUST_PROXY_HOPS is set but TRUST_PROXY is off, so X-Forwarded-For is not read");
 

@@ -29,12 +29,13 @@ import {
   WebhookPatch,
   AuditEventList,
   type GuardrailKind,
-} from "@embed-assistant/protocol";
+} from "@m-ai-a/protocol";
 import { callAction, createAction, deleteAction, getAction, listActions, toAction, updateAction } from "../../actions/actions.js";
 import { generateAdminKey } from "../../auth/adminKey.js";
 import { getAssistant, insertAdminKey, type KeyRow } from "../../db/store.js";
 import { readSecret, SECRET_UNREADABLE } from "../../lib/storedSecrets.js";
 import { canReadQuotes, requireOwner, seesWholeAddress, WHOLE_ADDRESS_NOTE } from "../../auth/permissions.js";
+import { setLocalPasswords } from "../../auth/localPasswords.js";
 import { ApiError, badRequest, conflictBecause, notFound } from "../../lib/errors.js";
 import { isSupportedSchema } from "../../lib/jsonSchema.js";
 import { iso, isoOrNull } from "../../lib/time.js";
@@ -106,8 +107,8 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
       method: "post", path: "/v1/admin/actions", tag: A, summary: "Create an action",
       description:
         "An HTTP endpoint the assistant may call as a tool. Requests are signed with the widget identity secret " +
-        "(`EA-Signature: t=<unix>,v1=<hex HMAC-SHA256 of \"<t>.<METHOD>.<url>.<EA-User-Id>.<body>\">`). Attach it to an assistant via actionIds. " +
-        "The scheme, host and port of `url` cannot be `{placeholders}` (the model would choose where it calls): 400 with `details[].reason: \"placeholder_in_host\"` (1.0.44); the path and query may hold them.",
+        "(`GA-Signature: t=<unix>,v1=<hex HMAC-SHA256 of \"<t>.<METHOD>.<url>.<GA-User-Id>.<body>\">`). Attach it to an assistant via actionIds. " +
+        "The scheme, host and port of `url` cannot be `{placeholders}` (the model would choose where it calls): 400 with `details[].reason: \"placeholder_in_host\"` (1.0.45); the path and query may hold them.",
       auth: "admin", body: ActionInput, response: { status: 201, schema: Action },
     },
     async (c, { body }) => {
@@ -130,7 +131,7 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
   route(app, {
       method: "patch", path: "/v1/admin/actions/{id}", tag: A, summary: "Update an action",
       description:
-        "Leave out `headers` to keep the saved ones; `{}` removes them. Saved headers are sent only to the origin they were saved for: a `url` on another origin without `headers` is a 400 with `details[].reason: \"secret_origin_changed\"` at `headers` (1.0.44). " +
+        "Leave out `headers` to keep the saved ones; `{}` removes them. Saved headers are sent only to the origin they were saved for: a `url` on another origin without `headers` is a 400 with `details[].reason: \"secret_origin_changed\"` at `headers` (1.0.45). " +
         "A new `url` whose scheme, host or port is a `{placeholder}` is a 400 with `placeholder_in_host` at `url`.",
       auth: "admin", body: ActionPatch, response: { status: 200, schema: Action },
     },
@@ -154,7 +155,7 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
 
   route(app, {
       method: "post", path: "/v1/admin/actions/{id}/test", tag: A, summary: "Call an action with test arguments",
-      description: "Not called, with `code: \"placeholder_in_host\"` (1.0.44), when the action's address, saved before that was refused, takes its scheme, host or port from the arguments; with `code: \"secret_origin_changed\"` when the arguments would take its saved headers to another site.",
+      description: "Not called, with `code: \"placeholder_in_host\"` (1.0.45), when the action's address, saved before that was refused, takes its scheme, host or port from the arguments; with `code: \"secret_origin_changed\"` when the arguments would take its saved headers to another site.",
       auth: "admin", body: ActionTestRequest, response: { status: 200, schema: ActionTestResult },
     },
     async (c, { body }) => {
@@ -235,7 +236,7 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
           timeoutMs: 10_000,
           maxBytes: 64 * 1024,
           accept: "*/*",
-          userAgent: "embed-assistant-webhooks/1.0",
+          userAgent: "m-ai-a-webhooks/1.0",
           headers: {
             "content-type": "application/json",
             "webhook-id": id,
@@ -254,7 +255,7 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
       }
     });
 
-  route(app, { method: "get", path: "/v1/admin/webhooks/{id}/deliveries", tag: A, summary: "Recent deliveries of a webhook", description: "`lastError`: the status and its standard phrase (`HTTP 500 Internal Server Error`), or why it could not be sent; never what the receiver answered (1.0.44).", auth: "admin", response: { status: 200, schema: z.array(WebhookDelivery) } },
+  route(app, { method: "get", path: "/v1/admin/webhooks/{id}/deliveries", tag: A, summary: "Recent deliveries of a webhook", description: "`lastError`: the status and its standard phrase (`HTTP 500 Internal Server Error`), or why it could not be sent; never what the receiver answered (1.0.45).", auth: "admin", response: { status: 200, schema: z.array(WebhookDelivery) } },
     async (c) => {
       const rows = await sql<{ id: string; payload: { event: string }; status: "queued"; attempts: number; last_error: string | null; created_at: Date; updated_at: Date }[]>`
         SELECT id, payload, status, attempts, last_error, created_at, updated_at FROM jobs
@@ -319,8 +320,8 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
 
   // ------------------------------------------------------------------ settings
   const readSettings = async (tenantId: string): Promise<TenantSettings> => {
-    const [t] = await sql<{ retention_days: number | null; daily_token_budget: number | null; weekly_digest: boolean; console_brand: unknown }[]>`
-      SELECT retention_days, daily_token_budget, weekly_digest, console_brand FROM tenants WHERE id = ${tenantId}`;
+    const [t] = await sql<{ retention_days: number | null; daily_token_budget: number | null; weekly_digest: boolean; console_brand: unknown; local_passwords: boolean }[]>`
+      SELECT retention_days, daily_token_budget, weekly_digest, console_brand, local_passwords FROM tenants WHERE id = ${tenantId}`;
     return {
       retentionDays: t?.retention_days ?? null,
       dailyTokenBudget: t?.daily_token_budget ?? null,
@@ -328,6 +329,7 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
       // What applies when a value is null; 0 in the configuration means none.
       serverDefaults: { retentionDays: s.cfg.DEFAULT_RETENTION_DAYS || null, dailyTokenBudget: s.cfg.DEFAULT_DAILY_TOKEN_BUDGET || null },
       brand: toBrand(t?.console_brand),
+      localPasswords: t?.local_passwords ?? true,
     };
   };
   route(app, { method: "get", path: "/v1/admin/settings", tag: A, summary: "Tenant settings", auth: "admin", response: { status: 200, schema: TenantSettings } },
@@ -335,7 +337,10 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
 
   route(app, {
       method: "patch", path: "/v1/admin/settings", tag: A, summary: "Update tenant settings",
-      description: "Only owners change `retentionDays`: from another role, a value other than the saved one is refused with `owner_only` (the same value is accepted).",
+      description:
+        "Only owners change `retentionDays` and `localPasswords`: from another role, a value other than the saved one is refused with `owner_only` (the same value is accepted). " +
+        "Turning `localPasswords` off needs single sign-on enabled (`409 sso_required`) with an enabled owner who has signed in with it (`409 sso_owner_required`); " +
+        "it ends sign-ins waiting for a second factor, set-password links and password sessions. Turning it on clears the passwords people had, unless `keepPasswords: true`.",
       auth: "admin", body: TenantSettingsPatch, response: { status: 200, schema: TenantSettings },
     },
     async (c, { body }) => {
@@ -348,13 +353,21 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
       await sql.begin(async (tx) => {
         if (body.retentionDays !== undefined) {
           // Compared under the row lock, so a value changed meanwhile by an owner is not written back.
-          const [t] = await tx<{ retention_days: number | null }[]>`SELECT retention_days FROM tenants WHERE id = ${tid(c)} FOR UPDATE`;
+          const [t] = await tx<{ retention_days: number | null }[]>`SELECT retention_days FROM tenants WHERE id = ${tid(c)} FOR NO KEY UPDATE`;
           if ((t?.retention_days ?? null) !== body.retentionDays) requireOwner(c.get("actor").role, "settings.retention");
+        }
+        if (body.localPasswords !== undefined) {
+          // The organization's row first (as every change of passwords and single sign-on takes them).
+          const [t] = await tx<{ local_passwords: boolean }[]>`SELECT local_passwords FROM tenants WHERE id = ${tid(c)} FOR NO KEY UPDATE`;
+          if (t && t.local_passwords !== body.localPasswords) {
+            requireOwner(c.get("actor").role, "settings.local-passwords");
+            await setLocalPasswords(tx, tid(c), body.localPasswords, body.keepPasswords === true);
+          }
         }
         if (Object.keys(set).length) await tx`UPDATE tenants SET ${tx(set)} WHERE id = ${tid(c)}`;
         if (brand) {
           // The brand is merged field by field, under the row lock taken above or here.
-          await tx`SELECT 1 FROM tenants WHERE id = ${tid(c)} FOR UPDATE`;
+          await tx`SELECT 1 FROM tenants WHERE id = ${tid(c)} FOR NO KEY UPDATE`;
           await writeBrand(tx, tid(c), mergeBrand(await readBrand(tx, tid(c)), brand));
         }
       });

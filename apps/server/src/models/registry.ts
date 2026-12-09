@@ -2,7 +2,7 @@ import { recordError, SpanKind, tracer } from "../lib/telemetry.js";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { z } from "zod";
-import { OutputMarking, type ModelAliasInfo, type ModelAliasProblem, type SearchModelInfo } from "@embed-assistant/protocol";
+import { OutputMarking, type ModelAliasInfo, type ModelAliasProblem, type SearchModelInfo } from "@m-ai-a/protocol";
 import type { Config } from "../config.js";
 import { AnthropicChat } from "./anthropic.js";
 import { ExtractiveChat } from "./extractive.js";
@@ -1054,9 +1054,9 @@ export class ModelRegistry {
           "gen_ai.provider.name": d.provider,
           "gen_ai.request.model": d.model,
           "gen_ai.request.max_tokens": req.maxOutputTokens,
-          "embed_assistant.deployment": d.id,
-          "embed_assistant.model_alias": alias,
-          ...(req.tools?.length ? { "embed_assistant.tool_count": req.tools.length } : {}),
+          "m_ai_a.deployment": d.id,
+          "m_ai_a.model_alias": alias,
+          ...(req.tools?.length ? { "m_ai_a.tool_count": req.tools.length } : {}),
         },
       });
       let finish = "stop";

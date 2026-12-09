@@ -69,7 +69,7 @@ describe("configuration errors at start-up", () => {
     // The driver would read these as a local PostgreSQL (127.0.0.1:5432) and fail there.
     for (const url of ["mysql://app:pw@db.example.com/assistant", "db.example.com:5432/assistant"]) {
       expect(captured(() => exitOnConfigProblem(problem(url))).written, url).toBe(
-        "Invalid configuration: DATABASE_URL: must start with postgres:// or postgresql://, e.g. postgres://user:password@db.example.org:5432/embed_assistant\n",
+        "Invalid configuration: DATABASE_URL: must start with postgres:// or postgresql://, e.g. postgres://user:password@db.example.org:5432/m_ai_a\n",
       );
     }
     for (const url of ["postgres://app@db/x", "postgresql://app@db/x", "POSTGRESQL://app@db/x"]) expect(loadConfig({ SECRET_KEY: SECRET, DATABASE_URL: url }).DATABASE_URL).toBe(url);
@@ -161,19 +161,19 @@ describe("FETCH_USER_AGENT", () => {
     setFetchUserAgent("Comune-assistente/1.0 (+https://www.example.com)");
     await safeFetch(`${base}/b`, { allowPrivate: true });
     // A request that names its own (webhooks, actions) keeps it.
-    await safeFetch(`${base}/c`, { allowPrivate: true, userAgent: "embed-assistant-webhooks/1.0" });
-    expect(seen).toEqual([DEFAULT_USER_AGENT, "Comune-assistente/1.0 (+https://www.example.com)", "embed-assistant-webhooks/1.0"]);
-    expect(crawlerNames()).toEqual(["embed-assistant", "comune-assistente"]);
+    await safeFetch(`${base}/c`, { allowPrivate: true, userAgent: "m-ai-a-webhooks/1.0" });
+    expect(seen).toEqual([DEFAULT_USER_AGENT, "Comune-assistente/1.0 (+https://www.example.com)", "m-ai-a-webhooks/1.0"]);
+    expect(crawlerNames()).toEqual(["m-ai-a", "comune-assistente"]);
     expect(robotsAllows(parseRobots("User-agent: *\nDisallow:\n\nUser-agent: Comune-assistente\nDisallow: /privato"), "/privato/x")).toBe(false);
-    // The group naming this server wins over the one for every embed-assistant: their rules are not combined.
+    // The group naming this server wins over the one for every m-ai-a: their rules are not combined.
     // Groups naming it alike are (RFC 9309): "comune" is a start of its name.
-    const robots = "User-agent: embed-assistant\nDisallow: /\n\nUser-agent: Comune-assistente\nDisallow: /privato\n\nUser-agent: comune\nAllow: /privato/aperto";
+    const robots = "User-agent: m-ai-a\nDisallow: /\n\nUser-agent: Comune-assistente\nDisallow: /privato\n\nUser-agent: comune\nAllow: /privato/aperto";
     expect(["/pubblico", "/privato/x", "/privato/aperto"].map((p) => robotsAllows(parseRobots(robots), p))).toEqual([true, false, true]);
     setFetchUserAgent(null);
     expect(fetchUserAgent()).toBe(DEFAULT_USER_AGENT);
-    expect(crawlerNames()).toEqual(["embed-assistant"]);
+    expect(crawlerNames()).toEqual(["m-ai-a"]);
     expect(robotsAllows(parseRobots("User-agent: *\nDisallow:\n\nUser-agent: Comune-assistente\nDisallow: /privato"), "/privato/x")).toBe(true);
-    // Without a name of its own, the server follows the group for every embed-assistant.
+    // Without a name of its own, the server follows the group for every m-ai-a.
     expect(robotsAllows(parseRobots(robots), "/pubblico")).toBe(false);
   });
 

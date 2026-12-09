@@ -1,4 +1,4 @@
-embed-assistant {{ .Chart.AppVersion }} is deployed as {{ include "ga.fullname" . }}.
+m-ai-a {{ .Chart.AppVersion }} is deployed as {{ include "ga.fullname" . }}.
 
 1. Database migrations run automatically when the pods start (one at a time,
    under a Postgres advisory lock).

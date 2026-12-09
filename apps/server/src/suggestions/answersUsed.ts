@@ -5,7 +5,7 @@
  * a visitor's words (copied from Insights, not rewritten) is left out until a person edits that line. Only answers
  * anyone may read (a `public` source) are suggested: a staff-only or signed-in answer's question never is.
  */
-import { ACCESS_PUBLIC } from "@embed-assistant/protocol";
+import { ACCESS_PUBLIC } from "@m-ai-a/protocol";
 import type { Sql } from "../db/pool.js";
 import { mainLanguageOf, suggestionSourcesOf, type AssistantRow } from "../db/store.js";
 import { defaultLanguage, textLanguage } from "../i18n/messages.js";

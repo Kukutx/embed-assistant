@@ -4,7 +4,7 @@
  */
 import { afterAll, describe, expect, it } from "vitest";
 import { createSql, type Sql } from "../src/db/pool.js";
-import { databaseProblem, DatabaseStartupError, exitOnDatabaseProblem, postgresVersionWarning, prepareDatabase, targetOf } from "../src/db/startup.js";
+import { databaseProblem, DatabaseStartupError, defaultDatabases, exitOnDatabaseProblem, postgresVersionWarning, prepareDatabase, targetOf } from "../src/db/startup.js";
 
 const DB = process.env.TEST_DATABASE_URL;
 const URL_ = "postgres://app:secret-pw@db.example.com:5433/assistant";
@@ -60,6 +60,10 @@ describe("start-up database errors", () => {
     expect(postgresVersionWarning(13)).not.toBeNull();
     // Names that need quotes in SQL get them.
     expect(databaseProblem(pgError("3D000", "x"), target("postgres://u:p@h/My-DB"))!.message).toMatch(/CREATE DATABASE "My-DB";/);
+    // A database of a default name on the same server (an install from before 1.0.45 keeps embed_assistant): use it, never an empty one.
+    const moved = databaseProblem(pgError("3D000", 'database "m_ai_a" does not exist'), target("postgres://u:p@h/m_ai_a"), null, ["embed_assistant"])!.message; // embed_assistant: installs before 1.0.45
+    expect(moved).toMatch(/^The database "m_ai_a" does not exist on the PostgreSQL server at h:5432, but "embed_assistant" does: set the database in DATABASE_URL \(POSTGRES_DB with Docker Compose\) to embed_assistant/); // installs before 1.0.45
+    expect(moved).not.toContain("CREATE DATABASE");
     // Anything else is left as it is (the error and its stack are printed as before), also on an old
     // server, unless it is a feature that server lacks.
     expect(databaseProblem(pgError("42P07", 'relation "x" already exists'), t, 16)).toBeNull();
@@ -129,6 +133,18 @@ describe("start-up database errors", () => {
       const err = await prepareDatabase(sql, url, () => {}).catch((e: unknown) => e);
       expect(err).toMatchObject({ message: expect.stringMatching(/^Cannot connect to the database at 127\.0\.0\.1:1:/), detail: expect.stringMatching(/ECONNREFUSED/) });
       expect(JSON.stringify(err) + String(err)).not.toMatch(/123|abc/);
+    } finally {
+      await sql.end({ timeout: 1 });
+    }
+  });
+
+  it.skipIf(!DB)("finds a database of a default name on the same server (postgres)", async () => {
+    const u = new URL(DB!);
+    const existing = decodeURIComponent(u.pathname.slice(1));
+    u.pathname = `${u.pathname}_missing`;
+    const sql = createSql(u.href, 1);
+    try {
+      expect(await defaultDatabases(sql, [existing, `${existing}_none`])).toEqual([existing]);
     } finally {
       await sql.end({ timeout: 1 });
     }

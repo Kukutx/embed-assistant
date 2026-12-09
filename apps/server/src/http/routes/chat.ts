@@ -25,7 +25,7 @@ import {
   isTerminalEvent,
   type PageContext,
   type RunEvent,
-} from "@embed-assistant/protocol";
+} from "@m-ai-a/protocol";
 import {
   createConversation,
   getAssistant,

@@ -435,7 +435,7 @@ export const PageContext = z
 export type PageContext = z.infer<typeof PageContext>;
 
 /**
- * A tool implemented by the HOST PAGE (registered with `EmbedAssistant.registerTool`).
+ * A tool implemented by the HOST PAGE (registered with `MAiA.registerTool`).
  * The model may call it; the widget runs the handler in the visitor's browser and
  * posts the result to POST /v1/runs/{id}/tool-results.
  */

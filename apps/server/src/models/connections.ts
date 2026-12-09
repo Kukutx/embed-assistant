@@ -7,7 +7,7 @@
  * makes, and every SYNC_MS (so changes made on another replica arrive within that time).
  */
 import { createHash } from "node:crypto";
-import type { DataLocation, ModelConnection, ModelConnectionInput, ModelConnectionPatch, ModelConnectionProbe } from "@embed-assistant/protocol";
+import type { DataLocation, ModelConnection, ModelConnectionInput, ModelConnectionPatch, ModelConnectionProbe } from "@m-ai-a/protocol";
 import type { Logger } from "pino";
 import type { Sql } from "../db/pool.js";
 import { guardedFetch, refusedBeforeLookup } from "../knowledge/safeFetch.js";
@@ -20,7 +20,7 @@ import type { ModelRegistry, TenantDeployment, TenantOrder } from "./registry.js
 import { ModelError, type ChatModel } from "./types.js";
 import { modelProblem, type ModelProblemCode } from "./problems.js";
 import { ApiError } from "../lib/errors.js";
-import { ErrorCode } from "@embed-assistant/protocol";
+import { ErrorCode } from "@m-ai-a/protocol";
 import { maskSecrets } from "../lib/secrets.js";
 import { dataLocation } from "./location.js";
 import { isUnreadable, readSecret, SECRET_UNREADABLE, secretMoves, secretOriginChanged } from "../lib/storedSecrets.js";

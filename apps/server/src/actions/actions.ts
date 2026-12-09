@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import type { Action, ActionInput } from "@embed-assistant/protocol";
+import type { Action, ActionInput } from "@m-ai-a/protocol";
 import type { Sql } from "../db/pool.js";
 import { detachFromAssistants, inTransaction } from "../db/store.js";
 import { encrypt } from "../lib/crypto.js";
@@ -62,7 +62,7 @@ export async function getAction(sql: Tx, tenantId: string, id: string): Promise<
   return rows[0] ?? null;
 }
 
-/** Stable `details[].reason` of an address whose site comes from the arguments, and `code` of a call refused for it (1.0.44). */
+/** Stable `details[].reason` of an address whose site comes from the arguments, and `code` of a call refused for it (1.0.45). */
 export const PLACEHOLDER_IN_HOST = "placeholder_in_host";
 
 /** Where an address goes: scheme, user part, host and port, as a URL parser reads them; null if it cannot be read. */
@@ -119,24 +119,29 @@ export async function createAction(sql: Tx, key: Buffer, tenantId: string, a: Ac
 }
 
 export async function updateAction(sql: Tx, key: Buffer, tenantId: string, id: string, p: Partial<ActionInput>): Promise<ActionRow | null> {
-  const c = await getAction(sql, tenantId, id);
-  if (!c) return null;
-  // A new address only: an action saved so before can still be renamed or turned off (it is not called meanwhile).
-  if (p.url !== undefined) assertOwnHost(p.url);
-  // Saved headers (credentials) go only to the origin they were saved for: another one needs them again.
-  if (p.url !== undefined && p.headers === undefined && c.headers && secretMoves(c.url, p.url)) throw secretOriginChanged("headers", "headers", c.url);
-  const headers = p.headers !== undefined ? (Object.keys(p.headers).length ? encrypt(key, JSON.stringify(p.headers)) : null) : c.headers;
-  const headerNames = p.headers !== undefined ? Object.keys(p.headers) : c.header_names;
-  const rows = await sql<ActionRow[]>`
-    UPDATE actions SET
-      name = ${p.name ?? c.name}, title = ${p.title ?? c.title}, description = ${p.description ?? c.description},
-      parameters = ${sql.json((p.parameters ?? c.parameters) as never)}, method = ${p.method ?? c.method}, url = ${p.url ?? c.url},
-      headers = ${headers}, header_names = ${headerNames}, confirm = ${p.confirm ?? c.confirm},
-      require_user = ${p.requireUser ?? c.require_user}, timeout_ms = ${p.timeoutMs ?? c.timeout_ms},
-      enabled = ${p.enabled ?? c.enabled}, updated_at = now()
-    WHERE tenant_id = ${tenantId} AND id = ${id}
-    RETURNING *`;
-  return rows[0] ?? null;
+  // Read and write under a row lock, in one transaction (the caller's, or a new one): a save that began meanwhile waits,
+  // then reads this one's values instead of writing back what it read before. NO KEY UPDATE, not FOR UPDATE: the id
+  // never changes, and a row that refers to this one (a foreign key takes FOR KEY SHARE) need not wait.
+  return inTransaction(sql, async (tx) => {
+    const [c] = await tx<ActionRow[]>`SELECT * FROM actions WHERE tenant_id = ${tenantId} AND id = ${id} FOR NO KEY UPDATE`;
+    if (!c) return null;
+    // A new address only: an action saved so before can still be renamed or turned off (it is not called meanwhile).
+    if (p.url !== undefined) assertOwnHost(p.url);
+    // Saved headers (credentials) go only to the origin they were saved for: another one needs them again.
+    if (p.url !== undefined && p.headers === undefined && c.headers && secretMoves(c.url, p.url)) throw secretOriginChanged("headers", "headers", c.url);
+    const headers = p.headers !== undefined ? (Object.keys(p.headers).length ? encrypt(key, JSON.stringify(p.headers)) : null) : c.headers;
+    const headerNames = p.headers !== undefined ? Object.keys(p.headers) : c.header_names;
+    const rows = await tx<ActionRow[]>`
+      UPDATE actions SET
+        name = ${p.name ?? c.name}, title = ${p.title ?? c.title}, description = ${p.description ?? c.description},
+        parameters = ${tx.json((p.parameters ?? c.parameters) as never)}, method = ${p.method ?? c.method}, url = ${p.url ?? c.url},
+        headers = ${headers}, header_names = ${headerNames}, confirm = ${p.confirm ?? c.confirm},
+        require_user = ${p.requireUser ?? c.require_user}, timeout_ms = ${p.timeoutMs ?? c.timeout_ms},
+        enabled = ${p.enabled ?? c.enabled}, updated_at = now()
+      WHERE tenant_id = ${tenantId} AND id = ${id}
+      RETURNING *`;
+    return rows[0] ?? null;
+  });
 }
 
 /** Deletes it and takes it off the assistants that use it (a new version of each, by `by`). */
@@ -163,7 +168,7 @@ export interface ActionOutcome {
   output: string;
   durationMs: number;
   /**
-   * Not called: its saved headers, or the widget's identity secret that signs it, cannot be read; or (1.0.44) its
+   * Not called: its saved headers, or the widget's identity secret that signs it, cannot be read; or (1.0.45) its
    * address takes its site from the arguments (saved before that was refused), or the call would take its saved headers
    * to another site.
    */
@@ -194,7 +199,7 @@ export function buildActionRequest(method: string, template: string, args: Recor
 
 /**
  * Call an action endpoint. Every request is signed so the receiver can verify it
- * came from this assistant: `EA-Signature: t=<unix>,v1=<hex HMAC-SHA256(secret, "<t>.<METHOD>.<url>.<EA-User-Id>.<body>")>`,
+ * came from this assistant: `GA-Signature: t=<unix>,v1=<hex HMAC-SHA256(secret, "<t>.<METHOD>.<url>.<GA-User-Id>.<body>")>`,
  * where the secret is the widget's identity secret (the host backend already has it). The user id
  * part is empty when no user is forwarded, so a captured request cannot be replayed as another user.
  */
@@ -212,7 +217,7 @@ export async function callAction(
   },
 ): Promise<ActionOutcome> {
   const started = Date.now();
-  // Saved before 1.0.44 with the site in the arguments: the model would choose where it calls.
+  // Saved before 1.0.45 with the site in the arguments: the model would choose where it calls.
   const placeholderRefused: ActionOutcome = { status: 0, isError: true, output: "Not called: the action's address takes its site from the arguments. An administrator must write the site in the address.", durationMs: 0, code: PLACEHOLDER_IN_HOST };
   if (argumentsMoveSite(a.url)) return placeholderRefused;
   // A secret saved under another SECRET_KEY (logged once where it was read): not called without it.
@@ -229,17 +234,21 @@ export async function callAction(
   if (placeholderBeforePath(a.url)) return placeholderRefused;
   const headers: Record<string, string> = sealed ? (JSON.parse(sealed) as Record<string, string>) : {};
   if (body !== undefined) headers["content-type"] = "application/json";
-  if (o.caller.conversationId) headers["ea-conversation-id"] = o.caller.conversationId;
+  if (o.caller.conversationId) headers["ga-conversation-id"] = o.caller.conversationId;
   if (a.require_user && o.caller.subjectKind === "user") {
-    headers["ea-user-id"] = o.caller.subjectId;
-    if (o.caller.email) headers["ea-user-email"] = o.caller.email;
-    if (o.caller.name) headers["ea-user-name"] = encodeURIComponent(o.caller.name);
-    if (o.caller.groups?.length) headers["ea-user-groups"] = o.caller.groups.join(",");
+    headers["ga-user-id"] = o.caller.subjectId;
+    if (o.caller.email) headers["ga-user-email"] = o.caller.email;
+    if (o.caller.name) headers["ga-user-name"] = encodeURIComponent(o.caller.name);
+    if (o.caller.groups?.length) headers["ga-user-groups"] = o.caller.groups.join(",");
   }
   if (o.signingSecret) {
     const t = Math.floor(Date.now() / 1000);
-    const mac = createHmac("sha256", o.signingSecret).update(`${t}.${a.method}.${url}.${headers["ea-user-id"] ?? ""}.${body ?? ""}`).digest("hex");
-    headers["ea-signature"] = `t=${t},v1=${mac}`;
+    const mac = createHmac("sha256", o.signingSecret).update(`${t}.${a.method}.${url}.${headers["ga-user-id"] ?? ""}.${body ?? ""}`).digest("hex");
+    headers["ga-signature"] = `t=${t},v1=${mac}`;
+  }
+  // Sites built before 1.0.45 read these headers as ea-...: sent under both names (alias until 1.0.48).
+  for (const k of ["conversation-id", "user-id", "user-email", "user-name", "user-groups", "signature"]) {
+    if (headers[`ga-${k}`] !== undefined) headers[`ea-${k}`] = headers[`ga-${k}`]!; // alias until 1.0.48
   }
   try {
     const res = await safeFetch(url, {
@@ -250,7 +259,7 @@ export async function callAction(
       timeoutMs: a.timeout_ms,
       maxBytes: 1024 * 1024,
       accept: "application/json, text/plain;q=0.9, */*;q=0.5",
-      userAgent: "embed-assistant-action/1.0",
+      userAgent: "m-ai-a-action/1.0",
     });
     const isError = res.status >= 400;
     let output = res.body.trim();

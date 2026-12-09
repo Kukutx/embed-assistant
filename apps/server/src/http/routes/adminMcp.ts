@@ -1,6 +1,6 @@
 import type { Context, Hono } from "hono";
 import { z } from "zod";
-import { ErrorCode, McpServer, McpServerInput, McpServerPatch } from "@embed-assistant/protocol";
+import { ErrorCode, McpServer, McpServerInput, McpServerPatch } from "@m-ai-a/protocol";
 import { ApiError, conflictBecause, notFound } from "../../lib/errors.js";
 import { McpClient } from "../../mcp/client.js";
 import { toolResultText } from "../../mcp/protocol.js";
@@ -70,7 +70,7 @@ export function adminMcpRoutes(app: Hono<AppEnv>, s: Services): void {
 
   route(app, {
       method: "patch", path: "/v1/admin/mcp-servers/{id}", tag: A, summary: "Update an MCP server",
-      description: "Leave out `headers` to keep the saved ones; `{}` removes them. Saved headers are sent only to the origin they were saved for: a `url` on another origin without `headers` is a 400 with `details[].reason: \"secret_origin_changed\"` at `headers` (1.0.44).",
+      description: "Leave out `headers` to keep the saved ones; `{}` removes them. Saved headers are sent only to the origin they were saved for: a `url` on another origin without `headers` is a 400 with `details[].reason: \"secret_origin_changed\"` at `headers` (1.0.45).",
       auth: "admin", body: McpServerPatch, response: { status: 200, schema: McpServer },
     },
     async (c, { body }) => {

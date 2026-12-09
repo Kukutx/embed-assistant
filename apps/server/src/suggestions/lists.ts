@@ -2,7 +2,7 @@
  * An assistant's suggested questions by language (1.0.43): the lists to check, what the last check found, the lists
  * the public config sends in the mode answers are given now, and what the console shows of them.
  */
-import { ACCESS_PUBLIC, type AssistantSuggestions, type PublicTextVersion } from "@embed-assistant/protocol";
+import { ACCESS_PUBLIC, type AssistantSuggestions, type PublicTextVersion } from "@m-ai-a/protocol";
 import type { Sql } from "../db/pool.js";
 import { assistantTextsOf, mainLanguageOf, suggestionSourcesOf, type AssistantRow } from "../db/store.js";
 import { mainTextsLanguage, widgetLanguage } from "../i18n/versions.js";
@@ -44,7 +44,7 @@ type ItemsOf = Pick<AssistantRow, "id" | "tenant_id" | "suggestion_sources">;
 /**
  * The items of the assistant's feed and, when on, of its most used verified answers, by rank: those read within
  * FEED_KEEP_DAYS, hidden ones included (flagged). Every suggested question shows to anyone who opens the widget, so
- * both come only from sources that anyone may read: a feed's items while its access includes `public` (1.0.44), a
+ * both come only from sources that anyone may read: a feed's items while its access includes `public` (1.0.45), a
  * verified answer's item while the answer is there, in the team's words, in one of the assistant's sources that
  * anyone may read, and its text is still the answer's first question line. A change to those takes it off at once,
  * before the check it asks for runs (also the earlier line a check that read it writes meanwhile).

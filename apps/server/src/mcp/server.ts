@@ -7,7 +7,7 @@
  *   and must carry matching MCP-Protocol-Version / Mcp-Method / Mcp-Name headers;
  * - 2025-03-26 .. 2025-11-25 clients use the `initialize` handshake; no session id is minted.
  *
- * Auth: `Authorization: Bearer ea_mcp_…` (or an admin key). The key's access tags
+ * Auth: `Authorization: Bearer ga_mcp_…` (or an admin key). The key's access tags
  * decide which knowledge it can read, exactly like a signed-in visitor's groups.
  */
 import type { Context, Hono } from "hono";
@@ -234,7 +234,7 @@ const rpcError = (c: Context, status: number, id: JsonRpcId, code: number, messa
   c.json({ jsonrpc: "2.0", id, error: { code, message, ...(data !== undefined ? { data } : {}) } }, status as 400, headers);
 
 export function mcpRoutes(app: Hono<AppEnv>, s: Services): void {
-  const serverInfo = { name: "embed-assistant", title: "embed-assistant knowledge", version: s.version };
+  const serverInfo = { name: "m-ai-a", title: "m-ai-a knowledge", version: s.version };
   const selfOrigin = new URL(s.cfg.PUBLIC_BASE_URL).origin;
 
   app.on(["GET", "DELETE", "PUT", "PATCH"], "/mcp", (c) =>
@@ -248,7 +248,7 @@ export function mcpRoutes(app: Hono<AppEnv>, s: Services): void {
 
     // Authenticate before parsing anything else.
     const token = bearer(c);
-    const challenge = { "www-authenticate": 'Bearer realm="embed-assistant", error="invalid_token"' };
+    const challenge = { "www-authenticate": 'Bearer realm="m-ai-a", error="invalid_token"' };
     if (!token || !isApiKey(token)) return rpcError(c, 401, null, ERR.invalidRequest, "Missing or invalid API key", undefined, challenge);
     const key = await findAdminKey(s.sql, hashAdminKey(token));
     if (!key) return rpcError(c, 401, null, ERR.invalidRequest, "Missing or invalid API key", undefined, challenge);

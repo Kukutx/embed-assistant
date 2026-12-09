@@ -1,5 +1,5 @@
 /** Console users, single sign-on configuration, login codes and console sessions. */
-import type { ConsoleUser, OwnerAction, Role, SsoConfig } from "@embed-assistant/protocol";
+import type { ConsoleUser, OwnerAction, Role, SsoConfig } from "@m-ai-a/protocol";
 import type { Sql } from "../db/pool.js";
 import { secretMoves, secretOriginChanged } from "../lib/storedSecrets.js";
 import { encrypt, sha256 } from "../lib/crypto.js";
@@ -7,10 +7,11 @@ import { isUnreadable, readSecret } from "../lib/storedSecrets.js";
 import { OidcError } from "./oidc.js";
 import { newId, randomToken } from "../lib/ids.js";
 import { iso, isoOrNull } from "../lib/time.js";
+import { HOLD_KEEP_DAYS, SECOND_FACTOR_GRACE_DAYS } from "./limits.js";
 
 type Tx = Sql | import("postgres").TransactionSql<{}>;
 
-export const CONSOLE_SESSION_PREFIX = "ea_cs_";
+export const CONSOLE_SESSION_PREFIX = "ga_cs_";
 
 export interface UserRow {
   id: string;
@@ -24,7 +25,37 @@ export interface UserRow {
   created_at: Date;
   updated_at: Date;
   last_login_at: Date | null;
+  /** argon2id PHC string; null: no password (single sign-on only, or an invitation not taken up). */
+  password_hash: string | null;
+  password_changed_at: Date | null;
+  /** Who issued the set-password link that set the password: `user:<id>`, `api_key:<id>`, `system:…`, `forgot-password`. */
+  password_from: string | null;
+  /** An owner or admin without a second factor must set one up from then on (null: at once). */
+  second_factor_due_at: Date | null;
+  totp_secret_enc: string | null;
+  totp_pending_enc: string | null;
+  totp_last_step: string | null;
+  totp_confirmed_at: Date | null;
+  lock_notice_at: Date | null;
+  code_notice_at: Date | null;
+  /** Read with userExtras(): the user has a passkey. */
+  has_passkey?: boolean;
+  /** Set by the caller (SignIns.heldUsers): sign-in attempts are held off or slowed down. */
+  held?: boolean;
 }
+
+/** The host passkeys are made for (PUBLIC_BASE_URL's), set when the services start; passkeys of another host do not count. */
+let passkeyHost: string | null = null;
+export const setPasskeyHost = (host: string): void => {
+  passkeyHost = host;
+};
+
+/** Columns computed for a user row (alias `t`): has_passkey (a passkey for this host). */
+export const userExtras = (sql: Tx, t: string) =>
+  sql`EXISTS (SELECT 1 FROM console_passkeys p WHERE p.user_id = ${sql(t)}.id ${passkeyHost ? sql`AND p.rp_id = ${passkeyHost}` : sql``}) AS has_passkey`;
+
+/** The second factors a user has (recovery codes are a way back in, not a factor). */
+export const secondFactors = (r: UserRow): ("totp" | "passkey")[] => [...(r.totp_secret_enc ? (["totp"] as const) : []), ...(r.has_passkey ? (["passkey"] as const) : [])];
 
 export const toConsoleUser = (r: UserRow): ConsoleUser => ({
   id: r.id,
@@ -35,14 +66,19 @@ export const toConsoleUser = (r: UserRow): ConsoleUser => ({
   lastLoginAt: isoOrNull(r.last_login_at),
   createdAt: iso(r.created_at),
   updatedAt: iso(r.updated_at),
+  password: r.password_hash !== null,
+  sso: r.oidc_subject !== null,
+  secondFactors: secondFactors(r),
+  secondFactorDueAt: isoOrNull(r.second_factor_due_at),
+  ...(r.held !== undefined ? { signInHeld: r.held } : {}),
 });
 
 export async function listUsers(sql: Tx, tenantId: string): Promise<UserRow[]> {
-  return sql<UserRow[]>`SELECT * FROM console_users WHERE tenant_id = ${tenantId} ORDER BY lower(email)`;
+  return sql<UserRow[]>`SELECT u.*, ${userExtras(sql, "u")} FROM console_users u WHERE tenant_id = ${tenantId} ORDER BY lower(email)`;
 }
 
 export async function getUser(sql: Tx, tenantId: string, id: string): Promise<UserRow | null> {
-  const [r] = await sql<UserRow[]>`SELECT * FROM console_users WHERE tenant_id = ${tenantId} AND id = ${id}`;
+  const [r] = await sql<UserRow[]>`SELECT u.*, ${userExtras(sql, "u")} FROM console_users u WHERE tenant_id = ${tenantId} AND id = ${id}`;
   return r ?? null;
 }
 
@@ -54,21 +90,75 @@ export async function createUser(sql: Tx, tenantId: string, u: { email: string; 
   return r ?? null;
 }
 
+/** Owners and admins: what a link from someone else may not hand over. */
+const privileged = (role: Role | undefined) => role === "owner" || role === "admin";
+
 export async function updateUser(sql: Tx, tenantId: string, id: string, p: { name?: string | null; role?: Role; disabled?: boolean }): Promise<UserRow | null> {
+  // Under the person's row lock: a set-password link being used at the same moment is seen whole (it locks the row first too).
+  const [before] = await sql<{ role: Role; password_from: string | null }[]>`
+    SELECT role, password_from FROM console_users WHERE tenant_id = ${tenantId} AND id = ${id} FOR NO KEY UPDATE`;
   const [r] = await sql<UserRow[]>`
     UPDATE console_users SET
       name = ${p.name !== undefined ? p.name : sql`name`},
       role = ${p.role ?? sql`role`},
       disabled = ${p.disabled ?? sql`disabled`},
+      second_factor_due_at = ${
+        p.role === "owner" || p.role === "admin"
+          ? sql`CASE WHEN role NOT IN ('owner', 'admin') AND totp_secret_enc IS NULL
+              AND NOT EXISTS (SELECT 1 FROM console_passkeys k WHERE k.user_id = console_users.id)
+              THEN now() + make_interval(days => ${SECOND_FACTOR_GRACE_DAYS}) ELSE second_factor_due_at END`
+          : sql`second_factor_due_at`
+      },
       updated_at = now()
-    WHERE tenant_id = ${tenantId} AND id = ${id} RETURNING *`;
+    WHERE tenant_id = ${tenantId} AND id = ${id} RETURNING *, ${userExtras(sql, "console_users")}`;
   // A disabled user or a role change takes effect now: end their sessions.
   if (r && (p.disabled || p.role)) await sql`DELETE FROM console_sessions WHERE user_id = ${id}`;
+  // A set-password link sent before someone became an owner or admin may have come from an admin: it ends.
+  if (r && privileged(p.role)) await sql`DELETE FROM console_password_links WHERE user_id = ${id}`;
+  // A password set through an admin's link (the admin may have used it): not carried into an owner or admin role,
+  // nor the factors added with it. An owner sends a new link.
+  if (r && before && privileged(p.role) && !privileged(before.role) && (await fromNonOwner(sql, tenantId, before.password_from))) {
+    await sql`
+      UPDATE console_users SET password_hash = NULL, password_changed_at = NULL, password_from = NULL, second_factor_due_at = NULL,
+        totp_secret_enc = NULL, totp_pending_enc = NULL, totp_confirmed_at = NULL, totp_last_step = NULL, updated_at = now()
+      WHERE id = ${id}`;
+    await sql`DELETE FROM console_passkeys WHERE user_id = ${id}`;
+    await sql`DELETE FROM console_recovery_codes WHERE user_id = ${id}`;
+    await sql`DELETE FROM console_pending_sign_ins WHERE user_id = ${id}`;
+    return getUser(sql, tenantId, id);
+  }
   return r ?? null;
+}
+
+/** Whether a password came through a link issued by a person who is not an enabled owner of the organization now. */
+async function fromNonOwner(sql: Tx, tenantId: string, from: string | null): Promise<boolean> {
+  if (!from?.startsWith("user:")) return false;
+  const [o] = await sql`SELECT 1 FROM console_users WHERE id = ${from.slice("user:".length)} AND tenant_id = ${tenantId} AND role = 'owner' AND NOT disabled`;
+  return !o;
 }
 
 export async function deleteUser(sql: Tx, tenantId: string, id: string): Promise<boolean> {
   return (await sql`DELETE FROM console_users WHERE tenant_id = ${tenantId} AND id = ${id} RETURNING id`).length > 0;
+}
+
+/**
+ * Locks the organization's row for a change to its users: changes that could leave it without an enabled
+ * owner run one at a time. NO KEY UPDATE: rows that only reference the organization are not held up.
+ */
+export async function lockTenantUsers(tx: Tx, tenantId: string): Promise<void> {
+  await tx`SELECT 1 FROM tenants WHERE id = ${tenantId} FOR NO KEY UPDATE`;
+}
+
+/**
+ * Whether changing `user` to `next` (null: removing it) would leave the organization without an enabled
+ * owner. Call it under lockTenantUsers, with the user read under the same lock.
+ */
+export async function wouldRemoveLastOwner(tx: Tx, user: UserRow, next: { role: Role; disabled: boolean } | null): Promise<boolean> {
+  if (user.role !== "owner" || user.disabled) return false;
+  if (next && next.role === "owner" && !next.disabled) return false;
+  const [r] = await tx<{ n: number }[]>`
+    SELECT count(*)::int AS n FROM console_users WHERE tenant_id = ${user.tenant_id} AND role = 'owner' AND NOT disabled AND id <> ${user.id}`;
+  return r!.n === 0;
 }
 
 // ------------------------------------------------------------------ SSO config
@@ -82,12 +172,14 @@ export interface SsoRow {
   allowed_domains: string[];
   auto_provision_role: Role | null;
   updated_at: Date;
+  /** When setting it up turned the organization's passwords off (once per setup). */
+  passwords_off_at: Date | null;
 }
 
 export const ssoRedirectUri = (publicBaseUrl: string) => `${publicBaseUrl.replace(/\/+$/, "")}/auth/oidc/callback`;
 
 /** `key` reads the client secret, to say when it cannot be read. */
-export const toSsoConfig = (r: SsoRow | null, publicBaseUrl: string, key: Buffer): SsoConfig => ({
+export const toSsoConfig = (r: SsoRow | null, publicBaseUrl: string, key: Buffer, ownerLinked = false): SsoConfig => ({
   enabled: r?.enabled ?? false,
   issuer: r?.issuer ?? "",
   clientId: r?.client_id ?? "",
@@ -97,6 +189,8 @@ export const toSsoConfig = (r: SsoRow | null, publicBaseUrl: string, key: Buffer
   autoProvisionRole: r?.auto_provision_role ?? null,
   redirectUri: ssoRedirectUri(publicBaseUrl),
   updatedAt: r ? iso(r.updated_at) : null,
+  passwordsOffAt: isoOrNull(r?.passwords_off_at ?? null),
+  ownerLinked,
 });
 
 export async function getSso(sql: Tx, tenantId: string): Promise<SsoRow | null> {
@@ -236,24 +330,43 @@ export async function redeemLoginCode(
     const [c] = await tx<{ user_id: string }[]>`
       DELETE FROM console_login_codes WHERE code_hash = ${sha256(code)} AND expires_at > now() RETURNING user_id`;
     if (!c) return null;
-    const [user] = await tx<UserRow[]>`SELECT * FROM console_users WHERE id = ${c.user_id} AND NOT disabled`;
+    const [user] = await tx<UserRow[]>`SELECT u.*, ${userExtras(tx, "u")} FROM console_users u WHERE id = ${c.user_id} AND NOT disabled`;
     if (!user) return null;
-    const token = CONSOLE_SESSION_PREFIX + randomToken(32);
-    const [s] = await tx<{ expires_at: Date }[]>`
-      INSERT INTO console_sessions (token_hash, user_id, expires_at, ip, user_agent)
-      VALUES (${sha256(token)}, ${user.id}, now() + make_interval(hours => ${hours}), ${meta.ip}, ${meta.userAgent?.slice(0, 300) ?? null})
-      RETURNING expires_at`;
-    return { token, expiresAt: s!.expires_at, user };
+    return { ...(await createSession(tx, user.id, hours, meta, "sso", null)), user };
   });
 }
 
-/** The active, enabled user behind a console session token. */
+export type SignInMethod = "sso" | "password";
+export type SecondFactor = "totp" | "passkey" | "recovery";
+
+/** A new console session token (shown once; only its hash is stored), with how the user signed in. */
+export async function createSession(
+  tx: Tx,
+  userId: string,
+  hours: number,
+  meta: { ip: string | null; userAgent: string | null },
+  method: SignInMethod,
+  factor: SecondFactor | null,
+): Promise<{ token: string; expiresAt: Date }> {
+  const token = CONSOLE_SESSION_PREFIX + randomToken(32);
+  const [s] = await tx<{ expires_at: Date }[]>`
+    INSERT INTO console_sessions (token_hash, user_id, expires_at, ip, user_agent, method, factor)
+    VALUES (${sha256(token)}, ${userId}, now() + make_interval(hours => ${hours}), ${meta.ip}, ${meta.userAgent?.slice(0, 300) ?? null}, ${method}, ${factor})
+    RETURNING expires_at`;
+  return { token, expiresAt: s!.expires_at };
+}
+
+/**
+ * The active, enabled user behind a console session token. A password session counts only while the
+ * organization allows passwords (also one opened by a sign-in that finished as they were turned off).
+ */
 export async function findSessionUser(sql: Tx, token: string): Promise<UserRow | null> {
   const hash = sha256(token);
   const [r] = await sql<(UserRow & { last_seen_at: Date })[]>`
     SELECT u.*, s.last_seen_at FROM console_sessions s JOIN console_users u ON u.id = s.user_id
       JOIN tenants t ON t.id = u.tenant_id
-    WHERE s.token_hash = ${hash} AND s.expires_at > now() AND NOT u.disabled AND t.status = 'active'`;
+    WHERE s.token_hash = ${hash} AND s.expires_at > now() AND NOT u.disabled AND t.status = 'active'
+      AND (s.method = 'sso' OR t.local_passwords)`;
   if (r && Date.now() - r.last_seen_at.getTime() > 60_000) {
     await sql`UPDATE console_sessions SET last_seen_at = now() WHERE token_hash = ${hash}`;
   }
@@ -267,4 +380,8 @@ export async function endSession(sql: Tx, token: string): Promise<void> {
 export async function purgeSessions(sql: Tx): Promise<void> {
   await sql`DELETE FROM console_sessions WHERE expires_at < now()`;
   await sql`DELETE FROM console_login_codes WHERE expires_at < now()`;
+  await sql`DELETE FROM console_password_links WHERE expires_at < now() OR used_at IS NOT NULL`;
+  await sql`DELETE FROM console_pending_sign_ins WHERE expires_at < now()`;
+  // Holds untouched for longer than the longest hold.
+  await sql`DELETE FROM console_sign_in_holds WHERE updated_at < now() - make_interval(days => ${HOLD_KEEP_DAYS}) AND (held_until IS NULL OR held_until < now())`;
 }

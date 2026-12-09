@@ -28,7 +28,7 @@ describe("delivery errors", () => {
     expect(deliveryError(500)).toBe("HTTP 500 Internal Server Error");
     expect(deliveryError(404)).toBe("HTTP 404 Not Found");
     expect(deliveryError(599)).toBe("HTTP 599");
-    // As stored before 1.0.44, shown without the receiver's answer; other errors as they are.
+    // As stored before 1.0.45, shown without the receiver's answer; other errors as they are.
     expect(shownDeliveryError(`HTTP 502: ${ANSWER}`)).toBe("HTTP 502 Bad Gateway");
     expect(shownDeliveryError("fetch failed")).toBe("fetch failed");
     expect(shownDeliveryError(null)).toBeNull();
@@ -111,7 +111,7 @@ describe.skipIf(!DB)("webhook deliveries that fail (postgres)", () => {
     // The operator's log keeps the start of the answer, key-like strings hidden.
     expect(logged.some((l) => l.includes("webhook delivery failed") && l.includes("receiver-says"))).toBe(true);
 
-    // A delivery that failed before 1.0.44 is shown without the answer stored with it.
+    // A delivery that failed before 1.0.45 is shown without the answer stored with it.
     await sql`UPDATE jobs SET last_error = ${`HTTP 500: ${ANSWER}`} WHERE type = 'deliver_webhook'`;
     const old = await call(viewer, "GET", `/webhooks/${hook.id}/deliveries`);
     expect(old.body[0].lastError).toBe("HTTP 500 Internal Server Error");
