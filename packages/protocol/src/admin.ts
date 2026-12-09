@@ -1298,6 +1298,29 @@ export type KnowledgeDocument = z.infer<typeof KnowledgeDocument>;
 export const DataLocation = z.enum(["network", "external"]);
 export type DataLocation = z.infer<typeof DataLocation>;
 
+/**
+ * Where a model or search provider processes the data (1.0.45): `eu` in a member state of the European Union,
+ * `non_eu` outside it or possibly outside it (a global endpoint), `unknown` when its address does not say.
+ * A default comes from the address (docs/configuration.md); the operator can correct it. Nothing is enforced by it yet.
+ */
+export const Region = z.enum(["eu", "non_eu", "unknown"]);
+export type Region = z.infer<typeof Region>;
+
+/** Member states of the European Union, as ISO 3166-1 alpha-2 codes (Greece is GR). */
+export const EU_COUNTRIES: readonly string[] = ["AT", "BE", "BG", "CY", "CZ", "DE", "DK", "EE", "ES", "FI", "FR", "GR", "HR", "HU", "IE", "IT", "LT", "LU", "LV", "MT", "NL", "PL", "PT", "RO", "SE", "SI", "SK"];
+/** True for the code of an EU member state (any case). */
+export const isEuCountry = (code: string | null | undefined): boolean => !!code && EU_COUNTRIES.includes(code.toUpperCase());
+
+/** ISO 3166-1 alpha-2 country codes (officially assigned). */
+export const COUNTRY_CODES: readonly string[] = (
+  "AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN " +
+  "CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM " +
+  "HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK " +
+  "ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW " +
+  "SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI " +
+  "VN VU WF WS YE YT ZA ZM ZW"
+).split(" ");
+
 export const ModelDeploymentInfo = z.object({
   id: z.string(),
   provider: z.string(),
@@ -1310,6 +1333,8 @@ export const ModelDeploymentInfo = z.object({
   location: DataLocation.optional(),
   /** An outside service the operator trusts with the data of `private` assistants (a setting, not the address). */
   trustedPrivate: z.boolean().optional(),
+  /** Where it processes the data: the operator's setting, else the default for its address (1.0.45). */
+  region: Region.optional(),
 });
 export type ModelDeploymentInfo = z.infer<typeof ModelDeploymentInfo>;
 
@@ -1340,6 +1365,8 @@ export const SearchModelInfo = z.object({
   trustedPrivate: z.boolean().optional(),
   /** False when it would send the text further than the alias's models do: search goes without it (keywords only, or no reranking). */
   used: z.boolean(),
+  /** Where it processes the text: the server's setting (`EMBEDDINGS_REGION`, `RERANK_REGION`, `region`), else the default for its address (1.0.45). */
+  region: Region.optional(),
 });
 export type SearchModelInfo = z.infer<typeof SearchModelInfo>;
 
@@ -1473,6 +1500,10 @@ export const ModelConnection = z.object({
   daysLeft: z.number().int().nullable().optional(),
   /** How its answers are marked as AI-generated (an id of OUTPUT_MARKINGS); null = not stated. Absent before 1.0.43. */
   outputMarking: z.string().nullable().optional(),
+  /** Where it processes the data: the admin's setting, else the default for its address (`regionAuto`). Absent before 1.0.45. */
+  region: Region.optional(),
+  /** True when `region` is the default for its address (no setting saved). Absent before 1.0.45. */
+  regionAuto: z.boolean().optional(),
   createdAt: Timestamp,
   updatedAt: Timestamp,
 });
@@ -1501,6 +1532,8 @@ const ModelConnectionFields = {
   availableUntil: CalendarDay.nullable(),
   /** How its answers are marked as AI-generated (an id of OUTPUT_MARKINGS); null = not stated. */
   outputMarking: OutputMarking.nullable(),
+  /** Where it processes the data, when the default for its address is wrong; null = the default (1.0.45). A change of address or model sets it back to null, unless it sets another value too. */
+  region: Region.nullable(),
 };
 export const ModelConnectionInput = z.object({
   name: ModelConnectionFields.name,
@@ -1517,6 +1550,7 @@ export const ModelConnectionInput = z.object({
   outputPricePerMillion: ModelConnectionFields.outputPricePerMillion.default(null),
   availableUntil: ModelConnectionFields.availableUntil.default(null),
   outputMarking: ModelConnectionFields.outputMarking.default(null),
+  region: ModelConnectionFields.region.default(null),
 });
 export type ModelConnectionInput = z.infer<typeof ModelConnectionInput>;
 export const ModelConnectionPatch = z.object(ModelConnectionFields).partial();
@@ -1537,6 +1571,8 @@ export const ModelLocationQuery = z.object({
   provider: ModelProvider,
   /** Any text: an address that is not a valid http(s) URL is outside. */
   baseUrl: z.string().max(2048).optional(),
+  /** The model's name, for addresses where it decides the region (an AWS Bedrock inference profile such as `eu.` or `global.`). */
+  model: z.string().max(200).optional(),
 });
 export type ModelLocationQuery = z.infer<typeof ModelLocationQuery>;
 
@@ -1546,7 +1582,11 @@ export type ModelLocationQuery = z.infer<typeof ModelLocationQuery>;
  */
 const ViewerTimeZone = z.string().max(64).optional();
 export const ModelConnectionListQuery = z.object({ tz: ViewerTimeZone });
-export const ModelLocation = z.object({ location: DataLocation });
+export const ModelLocation = z.object({
+  location: DataLocation,
+  /** The default region for these details (what `regionAuto` gives once saved). Absent before 1.0.45. */
+  region: Region.optional(),
+});
 export type ModelLocation = z.infer<typeof ModelLocation>;
 export const ModelConnectionTestResult = z.object({
   ok: z.boolean(),
@@ -1637,6 +1677,81 @@ export const UsageSummary = z.object({
   p95FirstTokenMs: z.number().nullable(),
 });
 export type UsageSummary = z.infer<typeof UsageSummary>;
+
+/** The time each row of a usage export covers, in the export's time zone. */
+export const UsageBucket = z.enum(["hour", "day", "month"]);
+export type UsageBucket = z.infer<typeof UsageBucket>;
+/** What the rows of a usage export are split by: the whole organisation, or each assistant, widget or model connection. */
+export const UsageGroup = z.enum(["organisation", "assistant", "widget", "connection"]);
+export type UsageGroup = z.infer<typeof UsageGroup>;
+/** The longest range one usage export covers, in days of its time zone, by bucket. */
+export const USAGE_EXPORT_MAX_DAYS: Readonly<Record<UsageBucket, number>> = { hour: 31, day: 366, month: 366 };
+
+const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const INSTANT_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/i;
+/** A calendar day (its start in the export's time zone) or a moment with its offset, RFC 3339. */
+const UsageTime = z
+  .string()
+  .max(40)
+  .refine(
+    (v) => (DAY_PATTERN.test(v) ? CalendarDay.safeParse(v).success : INSTANT_PATTERN.test(v) && !Number.isNaN(Date.parse(v))),
+    because("a day such as 2026-11-01, or a moment with its offset such as 2026-11-01T00:00:00+01:00", "time"),
+  );
+/** True for a calendar day (YYYY-MM-DD), which a usage export reads in its time zone. */
+export const isCalendarDay = (v: string): boolean => DAY_PATTERN.test(v);
+
+export const UsageExportQuery = z.object({
+  /** Start, included: a day (its midnight in `tz`) or a moment with its offset. */
+  from: UsageTime,
+  /** End, left out: a day (its midnight in `tz`, so `to=2026-12-01` ends with 30 November) or a moment. Default: now. */
+  to: UsageTime.optional(),
+  bucket: UsageBucket.default("day"),
+  by: UsageGroup.default("organisation"),
+  /** IANA time zone of the buckets and of `from` and `to` given as days, as for the overview; default UTC. */
+  tz: z.string().max(64).refine(isTimeZone, because(TIME_ZONE_HINT, "time_zone")).default("UTC"),
+  format: z.enum(["json", "csv"]).default("json"),
+  /** CSV only: `semicolon` also writes decimals with a comma, as spreadsheets in Italian and many other languages expect. */
+  separator: z.enum(["comma", "semicolon"]).default("comma"),
+});
+export type UsageExportQuery = z.infer<typeof UsageExportQuery>;
+
+export const UsageExportRow = z.object({
+  /** The bucket's start as a local label: `2026-10-25 02:00` (hour), `2026-10-25` (day), `2026-10` (month). */
+  bucket: z.string(),
+  /** Start and end of the bucket with the time zone's offset (an hour repeated when clocks go back has two rows). */
+  bucketStart: Timestamp,
+  bucketEnd: Timestamp,
+  /** The tenant, assistant, widget or deployment id; null for runs no model answered (`by=connection`). */
+  groupId: z.string().nullable(),
+  groupName: z.string().nullable(),
+  /** Conversations started in the bucket, those handed to a person, and those resolved by the assistant (as on the overview); null with `by=connection`. */
+  conversations: z.number().int().nullable(),
+  handoffs: z.number().int().nullable(),
+  resolved: z.number().int().nullable(),
+  /** Questions (runs) started in the bucket, and those that failed: stopped runs (a cancel, a paused widget) are not failures. */
+  runs: z.number().int(),
+  failedRuns: z.number().int(),
+  inputTokens: z.number().int(),
+  outputTokens: z.number().int(),
+  /** At the prices of the connected models (any currency); null when no connected model has a price. */
+  estimatedCost: z.number().nullable(),
+  /** Some tokens of the row ran on an outside model without a price, so the cost is too low. */
+  costPartial: z.boolean(),
+});
+export type UsageExportRow = z.infer<typeof UsageExportRow>;
+
+export const UsageExport = z.object({
+  from: Timestamp,
+  to: Timestamp,
+  timeZone: z.string(),
+  bucket: UsageBucket,
+  by: UsageGroup,
+  /** True when a connected model has a price, so `estimatedCost` is filled. */
+  costEstimated: z.boolean(),
+  /** Buckets and groups without activity are left out; oldest bucket first. */
+  items: z.array(UsageExportRow),
+});
+export type UsageExport = z.infer<typeof UsageExport>;
 
 // ---------------------------------------------------------------------------
 // Actions: HTTP endpoints the assistant can call as tools
@@ -2084,6 +2199,69 @@ export const TenantSettingsPatch = TenantSettings.omit({ serverDefaults: true })
     keepPasswords: z.boolean(),
   })
   .partial();
+
+// ---------------------------------------------------------------------------
+// Vendor settings: who supplies and runs this installation (one set per installation)
+// ---------------------------------------------------------------------------
+
+/** A security contact for security.txt (RFC 9116): an e-mail address (optionally `mailto:`) or an https:// page. */
+export const isSecurityContact = (value: string): boolean =>
+  /^(?:mailto:)?[^\s@/?#:]+@[^\s@/?#]+\.[^\s@/?#]+$/i.test(value) || (/^https:\/\/\S+$/i.test(value) && isWebUrl(value));
+
+/**
+ * The vendor's identity and commitments, for the documents a data-protection officer or a tender asks for
+ * (1.0.45). Empty by default: documents show what is missing. null = not set.
+ */
+export const VendorSettings = z.object({
+  /** The company's legal name. */
+  legalName: z.string().nullable(),
+  /** Its registered address, on one line. */
+  address: z.string().nullable(),
+  /** The data-protection officer's or privacy contact: a name, an e-mail address or a page. */
+  privacyContact: z.string().nullable(),
+  /** Where to report a vulnerability (security.txt `Contact`): an e-mail address or an https:// page. */
+  securityContact: z.string().nullable(),
+  /** How long each version receives security updates after its release, in months. */
+  supportPeriodMonths: z.number().int().nullable(),
+  /** Who hosts the installation (a cloud provider, a data centre, the customer itself). */
+  hostingProvider: z.string().nullable(),
+  /** The country the installation runs in (ISO 3166-1 alpha-2): models on its network count as `eu` only in an EU member state. */
+  hostingCountry: z.string().nullable(),
+});
+export type VendorSettings = z.infer<typeof VendorSettings>;
+
+/** Fields left out stay as they are; null clears one. */
+export const VendorSettingsPatch = z
+  .object({
+    legalName: VisibleLine().min(1).max(200).nullable(),
+    address: VisibleLine().min(1).max(500).nullable(),
+    privacyContact: VisibleLine().min(1).max(300).refine(isSafeContact, because("a link must be an https:// address or an e-mail address", "contact_scheme")).nullable(),
+    securityContact: OneLine().min(1).max(300).refine(isSecurityContact, because("must be an e-mail address or an https:// address", "contact_scheme")).nullable(),
+    supportPeriodMonths: z.number().int().min(1).max(600).nullable(),
+    hostingProvider: VisibleLine().min(1).max(200).nullable(),
+    hostingCountry: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .refine((v) => COUNTRY_CODES.includes(v), because("must be an ISO 3166-1 country code such as IT", "country"))
+      .nullable(),
+  })
+  .partial();
+export type VendorSettingsPatch = z.infer<typeof VendorSettingsPatch>;
+
+export const VendorSettingsView = z.object({
+  vendor: VendorSettings,
+  /** False when this caller cannot change them here: the operator manages them (PATCH /v1/platform/vendor), with the platform API on or more than one tenant. */
+  editable: z.boolean(),
+  /** The hosting country is an EU member state; null without a country. */
+  hostingInEu: z.boolean().nullable(),
+  updatedAt: Timestamp.nullable(),
+  /** Who saved them last, as the console names people (or "platform operator"); null when a person of another tenant did. */
+  updatedBy: z.string().nullable(),
+  /** The country codes the server accepts, with whether each is in the EU, for a form to offer. */
+  countries: z.array(z.object({ code: z.string(), eu: z.boolean() })),
+});
+export type VendorSettingsView = z.infer<typeof VendorSettingsView>;
 
 const CountedQuestion = z.object({ question: z.string(), count: z.number().int(), lastAskedAt: Timestamp });
 

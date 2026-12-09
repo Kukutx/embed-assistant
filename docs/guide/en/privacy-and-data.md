@@ -88,7 +88,7 @@ Only if technical support has configured them:
 
 **Voice input** (off by default): if the widget offers the microphone, speech is recognized by the visitor's browser; Chrome and Edge send the audio to their maker's online service. The server receives only the resulting text.
 
-To see which model provider answers: **AI models** in the console, table **Which model answers**. Models marked "server configuration" are set by technical support, who can tell you the provider and region.
+To see which model provider answers: **AI models** in the console, table **Which model answers**. Models marked "server configuration" are set by technical support, who can tell you the provider and region. Each model shows where it processes the data (**EU**, **outside the EU**, **region not known**): read from its address, or set by an administrator from the provider's contract.
 
 ## Retention
 
