@@ -115,7 +115,7 @@ if (!cfg.METRICS_TOKEN && cfg.NODE_ENV === "production") {
 const app = createApp(s);
 const server = serve({ fetch: app.fetch, hostname: cfg.HOST, port: cfg.PORT }, (info) => {
   const models = s.models.describe().map((m) => `${m.alias}=${m.deployments.filter((d) => d.available).map((d) => d.id).join(">")}`);
-  log.info({ port: info.port, version: s.version, models }, `embed-assistant listening on ${cfg.PUBLIC_BASE_URL}`);
+  log.info({ port: info.port, version: s.version, models }, `m-ai-a listening on ${cfg.PUBLIC_BASE_URL}`);
 });
 
 let stopping = false;

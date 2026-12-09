@@ -1,4 +1,4 @@
-# embed-assistant
+# m-ai-a
 
 **English** · [Italiano](README.it.md)
 
@@ -50,8 +50,8 @@ Templates only fill in instructions, texts, answer style, handoff, blocked topic
 ## Quick start (Docker, about 2 minutes)
 
 ```bash
-git clone https://github.com/Kukutx/embed-assistant.git
-cd embed-assistant
+git clone https://github.com/Kukutx/m-ai-a.git
+cd m-ai-a
 ./scripts/quickstart.sh
 ```
 

@@ -1,9 +1,9 @@
 # Privacy and data protection
 
-What embed-assistant stores, where personal data goes, how long it is kept and
+What m-ai-a stores, where personal data goes, how long it is kept and
 how to answer requests from the people it is about. Written for the team that
 runs it and for the privacy, security or procurement review of a customer.
-Under the GDPR the organization that deploys embed-assistant is usually the
+Under the GDPR the organization that deploys m-ai-a is usually the
 controller; the hosting and model providers it configures are its processors.
 This page describes the software; it is not legal advice.
 

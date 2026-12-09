@@ -1,6 +1,6 @@
 # Operations
 
-How to run embed-assistant in production: deployment, scaling, backups,
+How to run m-ai-a in production: deployment, scaling, backups,
 upgrades, key rotation and tenant management. The server is one stateless
 Node.js process; all state is in Postgres.
 
@@ -25,9 +25,9 @@ models config as a ConfigMap and a separate worker Deployment if you want one.
 ```bash
 kubectl create secret generic embed-assistant-env \
   --from-literal=SECRET_KEY="$(openssl rand -base64 48)" \
-  --from-literal=DATABASE_URL='postgres://ea:...@postgres:5432/embed_assistant?sslmode=require' \
+  --from-literal=DATABASE_URL='postgres://ga:...@postgres:5432/embed_assistant?sslmode=require' \
   --from-literal=ANTHROPIC_API_KEY='...'
-helm install ea deploy/helm/embed-assistant \
+helm install ga deploy/helm/embed-assistant \
   --set existingSecret=embed-assistant-env \
   --set publicBaseUrl=https://assistant.example.com \
   --set ingress.enabled=true --set ingress.hosts[0].host=assistant.example.com \
@@ -305,7 +305,7 @@ Postgres backups, or `pgBackRest` / `WAL-G` for self-managed servers), plus a
 daily logical dump kept elsewhere:
 
 ```bash
-pg_dump --format=custom --no-owner "$DATABASE_URL" > ea-$(date +%F).dump
+pg_dump --format=custom --no-owner "$DATABASE_URL" > ga-$(date +%F).dump
 ```
 
 **Restore** into an empty database with the same major Postgres version and
@@ -314,7 +314,7 @@ the `vector` extension available, then start the server with the same
 
 ```bash
 createdb embed_assistant
-pg_restore --no-owner --dbname "$DATABASE_URL" ea-2026-11-20.dump
+pg_restore --no-owner --dbname "$DATABASE_URL" ga-2026-11-20.dump
 ```
 
 Pending migrations are applied when the server starts. Practise a restore
@@ -371,6 +371,120 @@ maintenance window.
 
 Rolling back the image is safe after an additive migration; the database is
 not rolled back.
+
+### The database image
+
+The Docker Compose files run the database on `POSTGRES_IMAGE`, by default
+`pgvector/pgvector:0.8.7-pg16-bookworm`: the image every compose install ran until
+1.0.43, and the one CI tests. A moving tag can change more than pgvector: on
+2026-12-08 `pg16` moved to pgvector 1.0 on Debian trixie, whose C library has another
+collation version (2.41 instead of bookworm's 2.36) and may sort some text differently,
+so indexes on text columns built under one may be out of order under the other. `upgrade.sh` pulls only
+the server's image and never changes the database's. Set `POSTGRES_IMAGE` in `.env`,
+not in `docker-compose.yml`: `install.sh` replaces that file on every run.
+
+The commands below run in the install directory (`/opt/embed-assistant`) with `sudo`,
+since `.env` is readable by root only, and act on the bundled database service and its
+database `embed_assistant`, as `backup.sh` does. A block in parentheses stops at the
+first command that fails (`set -e`). If `DATABASE_URL` in `.env` names another Postgres
+server, its OS and pgvector are managed there and none of this applies. If the Deploy
+workflow upgrades this server (`DEPLOY_HOST` set, [deploy/ssh-deploy](../deploy/ssh-deploy/README.md)),
+clear that variable before a block that stops the server, wait until a Deploy run
+already in progress has finished (Actions → Deploy), and set the variable again once the
+block has succeeded: an upgrade meanwhile would start the server early.
+
+- **Installed before 1.0.43:** your `docker-compose.yml` still names the moving tag
+  `pgvector/pgvector:pg16`, and a plain `docker compose pull` moves the database to
+  whatever that tag is now. Point the file at the pinned image and fetch it; this
+  restarts nothing:
+
+  ```sh
+  sudo sed -i 's#^    image: pgvector/pgvector:pg16$#    image: ${POSTGRES_IMAGE:-pgvector/pgvector:0.8.7-pg16-bookworm}#' docker-compose.yml
+  if sudo docker compose config --images | grep -qx 'pgvector/pgvector:pg16'; then
+    echo "docker-compose.yml still names pgvector/pgvector:pg16: change the db image line by hand"
+  else
+    sudo docker compose pull db
+  fi
+  ```
+
+  Then see which collation version each database was created with and which one the
+  running image provides:
+
+  ```sh
+  sudo docker compose exec -T db psql -U postgres -c "SELECT datname, datcollversion AS created_with, pg_database_collation_actual_version(oid) AS image_provides FROM pg_database WHERE datallowconn AND datcollversion IS NOT NULL"
+  ```
+
+  If every row shows 2.36 in both columns, that is all: the database container moves to
+  the pinned image, with the same OS, at the next `upgrade.sh`. Upgrade with `upgrade.sh`,
+  never with a plain `docker compose pull`. (`install.sh` of 1.0.43 or later writes the
+  same file, but it also pulls and starts the newest server, without `upgrade.sh`'s
+  rollback.) Any other value (trixie's is 2.41) means the database runs on, or was
+  created or moved under, another C library, even if Postgres logs no warning: do the
+  next point before any upgrade.
+
+  An install from before 1.0.32 has no `upgrade.sh`. Fetch it first; this starts nothing:
+
+  ```sh
+  sudo curl -fsSL -o upgrade.sh https://raw.githubusercontent.com/Kukutx/m-ai-a/main/deploy/single-server/upgrade.sh
+  sudo chmod +x upgrade.sh
+  ```
+- **Another collation version** (the query above shows a value other than 2.36, or
+  Postgres logs `database "embed_assistant" has a collation version mismatch`): go back
+  to the default OS, which CI tests, with the server stopped until every index is
+  rebuilt. The indexes are rebuilt once, whichever way the OS changed; `REINDEX`
+  rebuilds every index, which takes a while on a large database.
+
+  First, in `.env`, remove `POSTGRES_IMAGE`, or set the image you keep. A database
+  created on the new image already has pgvector 1.0: if
+
+  ```sh
+  sudo docker compose exec -T db psql -tA -U postgres -d embed_assistant -c "SELECT extversion FROM pg_extension WHERE extname = 'vector'"
+  ```
+
+  prints `1.0.0`, set `POSTGRES_IMAGE=pgvector/pgvector:1.0.0-pg16-bookworm` instead,
+  the default's OS without taking pgvector back to 0.8.7. Then:
+
+  ```sh
+  (
+    set -e
+    sudo ./backup.sh                       # see Backups and restore
+    sudo docker compose stop server
+    sudo docker compose up -d --wait db    # recreates the database container on that image and waits until it answers
+    dbs=$(sudo docker compose exec -T db psql -tA -U postgres -c "SELECT datname FROM pg_database WHERE datallowconn")
+    printf '%s\n' "$dbs" | while IFS= read -r db; do
+      sudo docker compose exec -T db psql -v ON_ERROR_STOP=1 -U postgres -d "$db" \
+        -c "REINDEX DATABASE \"$db\"" -c "ALTER DATABASE \"$db\" REFRESH COLLATION VERSION" </dev/null
+    done
+    sudo docker compose start server
+  )
+  ```
+
+  If a command fails, the block stops there: the server stays stopped and a database not
+  yet done keeps its old collation version. Fix what the error names and run the block
+  again. If it stopped at `up` and the database is not running, start it first with
+  `sudo docker compose up -d --wait db` (the server stays stopped), since `backup.sh`
+  needs it.
+
+  To stay on trixie instead, set `POSTGRES_IMAGE=pgvector/pgvector:1.0.0-pg16-trixie`
+  in `.env` and run the same block; that image carries pgvector 1.0, so then run the
+  block of the next point too.
+- **pgvector 1.0**, when you choose to: from the default image,
+  `POSTGRES_IMAGE=pgvector/pgvector:1.0.0-pg16-bookworm` keeps Postgres and the OS.
+  CI tests pgvector 1.0. It needs Postgres 15 or later, as this server does.
+
+  ```sh
+  (
+    set -e
+    sudo ./backup.sh
+    sudo docker compose stop server
+    sudo docker compose up -d --wait db
+    sudo docker compose exec -T db psql -v ON_ERROR_STOP=1 -U postgres -d embed_assistant -c "ALTER EXTENSION vector UPDATE"
+    sudo docker compose start server
+  )
+  ```
+
+  If you stayed on trixie, this image changes the OS back to bookworm: run the previous
+  point's block with it first, then this one.
 
 ## Rotating `SECRET_KEY`
 

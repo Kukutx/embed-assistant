@@ -1,5 +1,5 @@
 /**
- * embed-assistant wire protocol, version 1.
+ * m-ai-a wire protocol, version 1.
  *
  * This module is the single source of truth for everything that crosses the
  * network between a host page, the widget and the server. The server validates

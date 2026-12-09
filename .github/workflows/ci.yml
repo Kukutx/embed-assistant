@@ -14,16 +14,23 @@ permissions:
 
 jobs:
   test:
+    name: test (${{ matrix.node }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        # The oldest supported Node.js and the one the Docker image runs.
-        node: [22, 26]
+        # The oldest supported Node.js with the database image the compose files pin, and the
+        # Node.js the Docker image runs with the newest pgvector and Postgres. Pinned tags, so an
+        # upstream release cannot turn main red overnight; db-canary.yml tries the moving tags.
+        include:
+          - node: 22
+            db: pgvector/pgvector:0.8.7-pg16-bookworm
+          - node: 26
+            db: pgvector/pgvector:1.0.0-pg18-trixie
     services:
       postgres:
-        image: pgvector/pgvector:pg16
+        image: ${{ matrix.db }}
         env:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: embed_assistant_test
@@ -51,7 +58,7 @@ jobs:
     timeout-minutes: 15
     services:
       postgres:
-        image: pgvector/pgvector:pg16
+        image: pgvector/pgvector:0.8.7-pg16-bookworm
         env:
           POSTGRES_PASSWORD: postgres
         ports: ["5432:5432"]
@@ -90,6 +97,15 @@ jobs:
           push: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      - name: CI tests the database image the compose files pin
+        run: |
+          # Dependabot updates the compose files only: an update that leaves CI on the old image fails here.
+          pinned() { sed -n 's/^ *image: ${POSTGRES_IMAGE:-\(.*\)}$/\1/p' "$1"; }
+          want=$(pinned docker-compose.yml)
+          [ -n "$want" ] || { echo "docker-compose.yml names no default database image"; exit 1; }
+          [ "$(pinned deploy/single-server/docker-compose.yml)" = "$want" ] || { echo "the two compose files pin different database images"; exit 1; }
+          grep -qxF "            db: $want" .github/workflows/ci.yml || { echo "test (22) does not run on $want: update ci.yml"; exit 1; }
+          grep -qxF "        image: $want" .github/workflows/ci.yml || { echo "e2e does not run on $want: update ci.yml"; exit 1; }
 
   helm:
     runs-on: ubuntu-latest
@@ -102,6 +118,13 @@ jobs:
           chart=deploy/helm/embed-assistant
           helm lint "$chart" -f "$chart/ci/full-values.yaml" --strict
           helm lint "$chart" -f "$chart/ci/existing-secret-values.yaml" --strict
-          helm template ea "$chart" -f "$chart/ci/full-values.yaml" > /dev/null
+          helm template ga "$chart" -f "$chart/ci/full-values.yaml" > /dev/null
           # Without a secret the chart must refuse to render.
-          if helm template ea "$chart" > /dev/null 2>&1; then echo "expected a failure without SECRET_KEY"; exit 1; fi
+          if helm template ga "$chart" > /dev/null 2>&1; then echo "expected a failure without SECRET_KEY"; exit 1; fi
+      - name: Installed releases keep their resource names
+        run: |
+          # A release installed as ea has resources named ea-embed-assistant, and Deployments select their pods by app.kubernetes.io/name, which cannot change.
+          chart=deploy/helm/embed-assistant
+          rendered=$(helm template ea "$chart" -f "$chart/ci/full-values.yaml")
+          grep -q '^  name: ea-embed-assistant$' <<<"$rendered" || { echo "the release's resource names changed"; exit 1; }
+          grep -q '^ *app.kubernetes.io/name: embed-assistant$' <<<"$rendered" || { echo "the selector label changed"; exit 1; }

@@ -1,8 +1,8 @@
-{{- define "ea.name" -}}
+{{- define "ga.name" -}}
 {{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" -}}
 {{- end -}}
 
-{{- define "ea.fullname" -}}
+{{- define "ga.fullname" -}}
 {{- if .Values.fullnameOverride -}}
 {{- .Values.fullnameOverride | trunc 63 | trimSuffix "-" -}}
 {{- else -}}
@@ -15,40 +15,40 @@
 {{- end -}}
 {{- end -}}
 
-{{- define "ea.labels" -}}
+{{- define "ga.labels" -}}
 helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
-app.kubernetes.io/name: {{ include "ea.name" . }}
+app.kubernetes.io/name: {{ include "ga.name" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end -}}
 
-{{- define "ea.selectorLabels" -}}
-app.kubernetes.io/name: {{ include "ea.name" . }}
+{{- define "ga.selectorLabels" -}}
+app.kubernetes.io/name: {{ include "ga.name" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 
-{{- define "ea.serviceAccountName" -}}
+{{- define "ga.serviceAccountName" -}}
 {{- if .Values.serviceAccount.create -}}
-{{- default (include "ea.fullname" .) .Values.serviceAccount.name -}}
+{{- default (include "ga.fullname" .) .Values.serviceAccount.name -}}
 {{- else -}}
 {{- default "default" .Values.serviceAccount.name -}}
 {{- end -}}
 {{- end -}}
 
-{{- define "ea.secretName" -}}
-{{- default (include "ea.fullname" .) .Values.existingSecret -}}
+{{- define "ga.secretName" -}}
+{{- default (include "ga.fullname" .) .Values.existingSecret -}}
 {{- end -}}
 
-{{- define "ea.image" -}}
+{{- define "ga.image" -}}
 {{- printf "%s:%s" .Values.image.repository (default .Chart.AppVersion .Values.image.tag) -}}
 {{- end -}}
 
 {{/* Pod spec shared by the web and worker Deployments. Call with (dict "root" $ "component" "web"|"worker"). */}}
-{{- define "ea.podSpec" -}}
+{{- define "ga.podSpec" -}}
 {{- $root := .root -}}
 {{- $v := $root.Values -}}
-serviceAccountName: {{ include "ea.serviceAccountName" $root }}
+serviceAccountName: {{ include "ga.serviceAccountName" $root }}
 {{- with $v.imagePullSecrets }}
 imagePullSecrets: {{- toYaml . | nindent 2 }}
 {{- end }}
@@ -59,7 +59,7 @@ securityContext: {{- toYaml $v.podSecurityContext | nindent 2 }}
 terminationGracePeriodSeconds: {{ $v.terminationGracePeriodSeconds }}
 containers:
   - name: {{ .component }}
-    image: {{ include "ea.image" $root }}
+    image: {{ include "ga.image" $root }}
     imagePullPolicy: {{ $v.image.pullPolicy }}
     securityContext: {{- toYaml $v.securityContext | nindent 6 }}
     ports:
@@ -83,7 +83,7 @@ containers:
       {{- end }}
     envFrom:
       - secretRef:
-          name: {{ include "ea.secretName" $root }}
+          name: {{ include "ga.secretName" $root }}
       {{- with $v.extraEnvFrom }}
       {{- toYaml . | nindent 6 }}
       {{- end }}
@@ -121,7 +121,7 @@ volumes:
   {{- if $v.models }}
   - name: models
     configMap:
-      name: {{ include "ea.fullname" $root }}-models
+      name: {{ include "ga.fullname" $root }}-models
   {{- end }}
   {{- with $v.extraVolumes }}
   {{- toYaml . | nindent 2 }}

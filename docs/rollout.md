@@ -15,7 +15,7 @@ Pick **one** job, usually questions about one product's help pages or documentat
 Any host with Docker and a public HTTPS address works (a small VM with 2 vCPU and 4 GB is plenty for a pilot; see [Capacity](operations.md#capacity)).
 
 ```bash
-git clone https://github.com/Kukutx/embed-assistant && cd embed-assistant
+git clone https://github.com/Kukutx/m-ai-a && cd m-ai-a
 ./scripts/quickstart.sh                 # creates .env with a random SECRET_KEY, starts Postgres and the server
 ```
 

@@ -19,3 +19,12 @@ updates:
   - package-ecosystem: docker
     directory: /
     schedule: { interval: monthly }
+  # The images the compose files pin (the database, Caddy), read from the defaults of
+  # ${VAR:-image}. Weekly, as the canary; a major update gets its own PR.
+  - package-ecosystem: docker-compose
+    directories: ["/", "/deploy/single-server"]
+    schedule: { interval: weekly }
+    groups:
+      compose-minor-and-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
