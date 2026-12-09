@@ -249,16 +249,20 @@ async function buildVectorIndex(sql: Sql, dim: number, log?: Logger): Promise<bo
     const [lock] = await conn<{ ok: boolean }[]>`SELECT pg_try_advisory_lock(${VECTOR_INDEX_LOCK}::int, ${dim}::int) AS ok`;
     if (!lock?.ok) return false;
     try {
+      const valid = async () =>
+        (await conn<{ valid: boolean }[]>`SELECT indisvalid AS valid FROM pg_index WHERE indexrelid = to_regclass(${name})`)[0]?.valid ?? null;
+      // Built already (by another process, or before a restart): nothing to wait for.
+      if (await valid()) return true;
       // Then one build on chunks at a time: wait while another dimension's is running. Asked again and
       // again rather than waited for in one statement, which that build would wait for in turn (a deadlock).
       while (!(await conn<{ ok: boolean }[]>`SELECT pg_try_advisory_lock(${VECTOR_INDEX_LOCK}::int, ${VECTOR_INDEX_TABLE_LOCK}::int) AS ok`)[0]?.ok) {
         await new Promise((r) => setTimeout(r, TABLE_LOCK_POLL_MS));
       }
       try {
-        const [idx] = await conn<{ valid: boolean }[]>`SELECT indisvalid AS valid FROM pg_index WHERE indexrelid = to_regclass(${name})`;
-        if (idx?.valid) return true;
+        const before = await valid();
+        if (before) return true;
         // An interrupted build leaves an INVALID index that is never used: drop it and build again.
-        if (idx) await conn.unsafe(`DROP INDEX CONCURRENTLY IF EXISTS ${name}`);
+        if (before === false) await conn.unsafe(`DROP INDEX CONCURRENTLY IF EXISTS ${name}`);
         const create = () =>
           conn.unsafe(`CREATE INDEX CONCURRENTLY IF NOT EXISTS ${name} ON chunks USING hnsw ((embedding::vector(${dim})) vector_cosine_ops) WHERE embedding_dim = ${dim}`);
         try {
