@@ -199,7 +199,9 @@ tbody tr[tabindex]:focus-visible>td:last-child{box-shadow:inset -2px 2px 0 var(-
    row actions and column names wrap, addresses break after their punctuation, the other columns keep whole words and the main
    column at least 9rem. */
 @media (min-width:601px){
-  /* At any width: a table wider than its card scrolls under its actions, shaded at their edge while something is hidden there. */
+  /* At any width: a table with row actions lets its column names wrap before it grows wider than its card; one still wider
+     scrolls under its actions, shaded at their edge while something is hidden there. */
+  table:has(td.row) th{white-space:normal;word-break:keep-all}
   table:has(td.row)>thead th:last-child{position:sticky;right:0;background:var(--panel)}
   td.row:last-child::before,table:has(td.row)>thead th:last-child::before{content:"";position:absolute;top:0;bottom:0;right:100%;width:12px;background:linear-gradient(to left,color-mix(in srgb,var(--fg) 14%,transparent),transparent);opacity:0;pointer-events:none;animation:hidden-under linear both;animation-timeline:--card-x}
   @container (max-width:64rem){
