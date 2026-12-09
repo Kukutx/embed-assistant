@@ -73,7 +73,8 @@ Create actions in the console (*Actions*) or with `POST /v1/admin/actions`:
 ```
 
 - `{param}` placeholders in the URL are filled from the arguments (URL-encoded). Other arguments go in the query string for `GET`/`DELETE` and in a JSON body otherwise.
-- `headers` are encrypted at rest and never returned by the API (only their names). They are sent only to the origin of the action's `url`: changing `url` to another origin needs them again (`400`, `details[].reason: secret_origin_changed`), and an address whose scheme, host or port is a `{placeholder}` cannot be saved with headers (`400`, `details[].reason: host_from_arguments`): the model would choose where they go. An action saved so before 1.0.44 is not called with its headers on another origin (`code: "secret_origin_changed"`).
+- `headers` are encrypted at rest and never returned by the API (only their names). They are sent only to the origin of the action's `url`: changing `url` to another origin needs them again (`400`, `details[].reason: secret_origin_changed`, 1.0.44).
+- `{placeholder}`s may stand in the path and the query only. An address whose scheme, host or port is one cannot be saved (`400`, `details[].reason: placeholder_in_host` at `url`): the model fills placeholders, so a visitor who steers it would choose where the action calls. An action saved so before 1.0.44 is not called (`code: "placeholder_in_host"`) until its address names the site.
 - `confirm: true` makes the widget ask the visitor before the call ("Allow" / "Deny"). Use it for anything that changes data.
 - `requireUser: true` hides the action from anonymous visitors and forwards the signed-in user to your API.
 - Responses are given to the model as text (JSON is compacted, at most 16 KB). HTTP status ≥ 400 is reported to the model as an error.

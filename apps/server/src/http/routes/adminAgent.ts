@@ -107,7 +107,7 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
       description:
         "An HTTP endpoint the assistant may call as a tool. Requests are signed with the widget identity secret " +
         "(`EA-Signature: t=<unix>,v1=<hex HMAC-SHA256 of \"<t>.<METHOD>.<url>.<EA-User-Id>.<body>\">`). Attach it to an assistant via actionIds. " +
-        "With headers, the scheme, host and port of `url` cannot be `{placeholders}`: 400 with `details[].reason: \"host_from_arguments\"` (1.0.44).",
+        "The scheme, host and port of `url` cannot be `{placeholders}` (the model would choose where it calls): 400 with `details[].reason: \"placeholder_in_host\"` (1.0.44); the path and query may hold them.",
       auth: "admin", body: ActionInput, response: { status: 201, schema: Action },
     },
     async (c, { body }) => {
@@ -131,7 +131,7 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
       method: "patch", path: "/v1/admin/actions/{id}", tag: A, summary: "Update an action",
       description:
         "Leave out `headers` to keep the saved ones; `{}` removes them. Saved headers are sent only to the origin they were saved for: a `url` on another origin without `headers` is a 400 with `details[].reason: \"secret_origin_changed\"` at `headers` (1.0.44). " +
-        "With headers, the scheme, host and port of `url` cannot be `{placeholders}` (`host_from_arguments` at `url`).",
+        "A new `url` whose scheme, host or port is a `{placeholder}` is a 400 with `placeholder_in_host` at `url`.",
       auth: "admin", body: ActionPatch, response: { status: 200, schema: Action },
     },
     async (c, { body }) => {
@@ -154,7 +154,7 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
 
   route(app, {
       method: "post", path: "/v1/admin/actions/{id}/test", tag: A, summary: "Call an action with test arguments",
-      description: "Not called, with `code: \"secret_origin_changed\"` (1.0.44), when the arguments put the address on another origin than the action's own while it has saved headers.",
+      description: "Not called, with `code: \"placeholder_in_host\"` (1.0.44), when the action's address, saved before that was refused, takes its scheme, host or port from the arguments.",
       auth: "admin", body: ActionTestRequest, response: { status: 200, schema: ActionTestResult },
     },
     async (c, { body }) => {

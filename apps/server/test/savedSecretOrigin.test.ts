@@ -240,7 +240,7 @@ describe.skipIf(!DB)("saved secrets stay with their origin (postgres)", () => {
     expect(hits).toEqual([]);
   });
 
-  it("actions: a new origin needs the headers again, also when the arguments pick the host", async () => {
+  it("actions: a new origin needs the headers again; an address whose site comes from the arguments is refused", async () => {
     const act = await admin("POST", "/actions", { name: "ordine", title: "Ordine", description: "Stato di un ordine", method: "POST", url: `${A}/act`, headers: { "X-Secret": ACT1 } }, 201);
     refusedAt(await admin("PATCH", `/actions/${act.id}`, { url: `${B}/act` }, 400), "headers");
     expect(await admin("POST", `/actions/${act.id}/test`, { arguments: {} }, 200)).toMatchObject({ status: 200, isError: false });
@@ -254,23 +254,27 @@ describe.skipIf(!DB)("saved secrets stay with their origin (postgres)", () => {
     expect(carried(ACT1)).toEqual([hostOf(A)]);
     expect(carried(ACT2)).toEqual([hostOf(B)]);
 
-    // A host filled from the arguments, with saved headers: refused when saved, created or changed.
-    const anywhere = { name: "ovunque", title: "Ovunque", description: "Host dagli argomenti", method: "POST", url: `http://{host}:${port}/act` };
-    const hostRefused = (res: { error: { details: { path: string; reason: string }[] } }) =>
-      expect(res.error.details).toEqual([expect.objectContaining({ path: "url", reason: "host_from_arguments" })]);
-    hostRefused(await admin("POST", "/actions", { ...anywhere, headers: { "X-Secret": ACT1 } }, 400));
-    const bare = await admin("POST", "/actions", anywhere, 201);
-    hostRefused(await admin("PATCH", `/actions/${bare.id}`, { headers: { "X-Secret": ACT1 } }, 400));
-    hostRefused(await admin("PATCH", `/actions/${act.id}`, { url: `http://{host}:${port}/act`, headers: { "X-Secret": ACT2 } }, 400));
-    await admin("PATCH", `/actions/${act.id}`, { url: `${B}/act/{id}` }, 200);
-    hostRefused(await admin("PATCH", `/actions/${act.id}`, { url: `http://{host}:${port}/act` }, 400));
-    // A path placeholder is fine.
-    await admin("PATCH", `/actions/${bare.id}`, { url: `${A}/act/{id}`, headers: { "X-Secret": ACT1 } }, 200);
-    // One saved so before 1.0.44 is not called with its headers on the origin its arguments choose.
-    await sql`UPDATE actions SET url = ${`http://{host}:${port}/act`} WHERE id = ${bare.id}`;
     hits.length = 0;
-    expect(await admin("POST", `/actions/${bare.id}/test`, { arguments: { host: "127.0.0.1" } }, 200)).toMatchObject({ status: 0, isError: true, code: "secret_origin_changed" });
+    // An address whose site comes from the arguments: the model would choose where the action calls. Refused with or
+    // without headers, in the host, the port or the user part; a placeholder in the path or query is fine.
+    const hostRefused = (res: { error: { details: { path: string; reason: string }[] } }) =>
+      expect(res.error.details).toEqual([expect.objectContaining({ path: "url", reason: "placeholder_in_host" })]);
+    const anywhere = { name: "ovunque", title: "Ovunque", description: "Sito dagli argomenti", method: "POST" };
+    for (const url of [`http://{host}:${port}/act`, `http://127.0.0.1:{port}/act`, `http://{user}@127.0.0.1:${port}/act`, "https://{tenant}.example.com/api"]) {
+      hostRefused(await admin("POST", "/actions", { ...anywhere, url }, 400));
+      hostRefused(await admin("POST", "/actions", { ...anywhere, url, headers: { "X-Secret": ACT1 } }, 400));
+      hostRefused(await admin("PATCH", `/actions/${act.id}`, { url }, 400));
+    }
+    const pathOnly = await admin("POST", "/actions", { ...anywhere, url: `${A}/act/{id}?q={query}` }, 201);
+    // One saved so before 1.0.44 is not called, headers or not, and can still be renamed, turned off or fixed.
+    await sql`UPDATE actions SET url = ${`http://{host}:${port}/act`} WHERE id IN (${pathOnly.id}, ${act.id})`;
+    for (const id of [pathOnly.id, act.id]) {
+      expect(await admin("POST", `/actions/${id}/test`, { arguments: { host: "127.0.0.1" } }, 200)).toMatchObject({ status: 0, isError: true, code: "placeholder_in_host" });
+    }
     expect(hits).toEqual([]);
+    await admin("PATCH", `/actions/${pathOnly.id}`, { title: "Rinominata", enabled: false }, 200);
+    await admin("PATCH", `/actions/${pathOnly.id}`, { url: `${A}/act` }, 200);
+    expect(await admin("POST", `/actions/${pathOnly.id}/test`, { arguments: {} }, 200)).toMatchObject({ status: 200, isError: false });
   });
 
   it("single sign-on: a new issuer origin needs the client secret again", async () => {

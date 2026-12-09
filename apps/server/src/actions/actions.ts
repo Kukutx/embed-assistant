@@ -8,7 +8,7 @@ import { iso } from "../lib/time.js";
 import { safeFetch } from "../knowledge/safeFetch.js";
 import { shownAddress } from "../lib/addresses.js";
 import { badRequest } from "../lib/errors.js";
-import { isUnreadable, readSecret, SECRET_ORIGIN_CHANGED, SECRET_UNREADABLE, secretMoves, secretOriginChanged } from "../lib/storedSecrets.js";
+import { isUnreadable, readSecret, SECRET_UNREADABLE, secretMoves, secretOriginChanged } from "../lib/storedSecrets.js";
 
 type Tx = Sql | import("postgres").TransactionSql<{}>;
 
@@ -62,22 +62,25 @@ export async function getAction(sql: Tx, tenantId: string, id: string): Promise<
   return rows[0] ?? null;
 }
 
-/** Stable `details[].reason` of an action whose host would come from its arguments while it sends saved headers. */
-export const HOST_FROM_ARGUMENTS = "host_from_arguments";
+/** Stable `details[].reason` of an address whose site comes from the arguments, and `code` of a call refused for it (1.0.44). */
+export const PLACEHOLDER_IN_HOST = "placeholder_in_host";
 
 /**
- * Refuses an address whose scheme, host or port holds a `{placeholder}` while the action sends saved headers: the model
- * would choose where they go (400 `host_from_arguments` at `url`).
+ * Whether an address takes its scheme, host, port or user part from a `{placeholder}`: the model fills it, so a visitor
+ * who steers the model would choose where the action calls. Placeholders in the path and query are fine.
  */
-function assertOwnHost(url: string, withHeaders: boolean): void {
-  if (!withHeaders || !/^[^:/?#]+:\/\/[^/?#]*\{/.test(url)) return;
-  const message = "the address takes its site from the arguments, so the saved headers would go wherever the model says: write the site in the address, or remove the headers";
-  throw badRequest(message, [{ path: "url", message, code: "custom", reason: HOST_FROM_ARGUMENTS }]);
+export const placeholderInHost = (url: string): boolean => /^[^:/?#]*:?\/\/[^/?#]*\{|^[^:/?#]*\{/.test(url);
+
+/** Refuses such an address (400 `placeholder_in_host` at `url`). */
+function assertOwnHost(url: string): void {
+  if (!placeholderInHost(url)) return;
+  const message = "the address takes its site from the arguments, so the model would choose where the action calls: write the site in the address (placeholders may stay in the path and query)";
+  throw badRequest(message, [{ path: "url", message, code: "custom", reason: PLACEHOLDER_IN_HOST }]);
 }
 
 export async function createAction(sql: Tx, key: Buffer, tenantId: string, a: ActionInput): Promise<ActionRow> {
   const names = Object.keys(a.headers);
-  assertOwnHost(a.url, names.length > 0);
+  assertOwnHost(a.url);
   const rows = await sql<ActionRow[]>`
     INSERT INTO actions (id, tenant_id, name, title, description, parameters, method, url, headers, header_names,
                          confirm, require_user, timeout_ms, enabled)
@@ -91,7 +94,8 @@ export async function createAction(sql: Tx, key: Buffer, tenantId: string, a: Ac
 export async function updateAction(sql: Tx, key: Buffer, tenantId: string, id: string, p: Partial<ActionInput>): Promise<ActionRow | null> {
   const c = await getAction(sql, tenantId, id);
   if (!c) return null;
-  assertOwnHost(p.url ?? c.url, p.headers !== undefined ? Object.keys(p.headers).length > 0 : !!c.headers);
+  // A new address only: an action saved so before can still be renamed or turned off (it is not called meanwhile).
+  if (p.url !== undefined) assertOwnHost(p.url);
   // Saved headers (credentials) go only to the origin they were saved for: another one needs them again.
   if (p.url !== undefined && p.headers === undefined && c.headers && secretMoves(c.url, p.url)) throw secretOriginChanged("headers", "headers", c.url);
   const headers = p.headers !== undefined ? (Object.keys(p.headers).length ? encrypt(key, JSON.stringify(p.headers)) : null) : c.headers;
@@ -132,10 +136,10 @@ export interface ActionOutcome {
   output: string;
   durationMs: number;
   /**
-   * Not called: its saved headers, or the widget's identity secret that signs it, cannot be read; or (1.0.44) the
-   * arguments put the address on another origin than the action's own, where its saved headers are not sent.
+   * Not called: its saved headers, or the widget's identity secret that signs it, cannot be read; or (1.0.44) its
+   * address takes its site from the arguments (saved before that was refused).
    */
-  code?: typeof SECRET_UNREADABLE | typeof SECRET_ORIGIN_CHANGED;
+  code?: typeof SECRET_UNREADABLE | typeof PLACEHOLDER_IN_HOST;
 }
 
 const MAX_OUTPUT = 16_000;
@@ -180,16 +184,16 @@ export async function callAction(
   },
 ): Promise<ActionOutcome> {
   const started = Date.now();
+  // Saved before 1.0.44 with the site in the arguments: the model would choose where it calls.
+  if (placeholderInHost(a.url)) {
+    return { status: 0, isError: true, output: "Not called: the action's address takes its site from the arguments. An administrator must write the site in the address.", durationMs: 0, code: PLACEHOLDER_IN_HOST };
+  }
   // A secret saved under another SECRET_KEY (logged once where it was read): not called without it.
   const notCalled = (output: string): ActionOutcome => ({ status: 0, isError: true, output, durationMs: 0, code: SECRET_UNREADABLE });
   if (o.signingUnreadable) return notCalled("The widget's identity secret cannot be read (it was saved under another SECRET_KEY): an administrator must rotate it.");
   const sealed = a.headers ? readSecret(o.key, a.headers, { kind: "action", id: a.id, tenantId: a.tenant_id }, o.log) : null;
   if (a.headers && sealed === null) return notCalled("The action's saved headers cannot be read (they were saved under another SECRET_KEY): an administrator must enter them again.");
   const { url, body } = buildActionRequest(a.method, a.url, args);
-  // Saved headers go only to the origin of the saved address, also when its host is filled from the arguments.
-  if (sealed && secretMoves(a.url, url)) {
-    return { status: 0, isError: true, output: "Not called: the arguments put the address on another site than the action's own, where its saved headers are not sent.", durationMs: 0, code: SECRET_ORIGIN_CHANGED };
-  }
   const headers: Record<string, string> = sealed ? (JSON.parse(sealed) as Record<string, string>) : {};
   if (body !== undefined) headers["content-type"] = "application/json";
   if (o.caller.conversationId) headers["ea-conversation-id"] = o.caller.conversationId;
