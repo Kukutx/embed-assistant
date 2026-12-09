@@ -69,14 +69,20 @@ export function route<B extends z.ZodType | undefined = undefined, Q extends z.Z
     // Text no database can store (NUL, unpaired surrogates) is refused wherever it comes from.
     for (const [name, value] of Object.entries(c.req.param() as Record<string, string>)) unstorable(value, name, "path");
     if (spec.body) {
-      let raw: unknown;
-      try {
-        raw = spec.bodyOptional ? await optionalBody(c) : await c.req.json();
-      } catch {
-        throw badRequest("request body must be valid JSON");
+      if (spec.bodyOptional) {
+        // Only what the route reads is checked: the fields it does not know are dropped first.
+        body = parseOr400(spec.body, await optionalBody(c), "body");
+        unstorable(body, "", "body", 0, spec.unstorableCode);
+      } else {
+        let raw: unknown;
+        try {
+          raw = await c.req.json();
+        } catch {
+          throw badRequest("request body must be valid JSON");
+        }
+        unstorable(raw, "", "body", 0, spec.unstorableCode);
+        body = parseOr400(spec.body, raw, "body");
       }
-      unstorable(raw, "", "body", 0, spec.unstorableCode);
-      body = parseOr400(spec.body, raw, "body");
     }
     if (spec.query) {
       const q = c.req.query();
@@ -89,14 +95,17 @@ export function route<B extends z.ZodType | undefined = undefined, Q extends z.Z
 
 /**
  * The body of a `bodyOptional` route: read only when it is sent as JSON (`application/json` or a `+json` type),
- * and then a JSON object or `{}`; anything else is `{}`, whatever it holds (a form, text). Throws for a body sent
- * as JSON that does not parse.
+ * and then a JSON object; anything else is `{}`, whatever it holds (a form, text, JSON that does not parse), as
+ * these routes took any body before they read one.
  */
 async function optionalBody(c: Context<AppEnv>): Promise<unknown> {
   if (!/^application\/(?:[\w.-]+\+)?json\s*(?:;|$)/i.test(c.req.header("content-type") ?? "")) return {};
-  const text = await c.req.text();
-  if (!text.trim()) return {};
-  const value: unknown = JSON.parse(text);
+  let value: unknown;
+  try {
+    value = JSON.parse(await c.req.text());
+  } catch {
+    return {};
+  }
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
 }
 

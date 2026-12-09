@@ -873,21 +873,24 @@ describe.skipIf(!DB)("accepting a shorter api list", () => {
       [acceptance, "application/jsonx"],
       ["{not json", "text/json"],
       [JSON.stringify({ note: "a\u0000b" }), "text/plain"],
+      // Sent as JSON but not JSON, or with fields the route does not read: as before 1.0.44, an ordinary sync.
+      ["{not json", json],
+      ['{"acceptShorterList":', "application/vnd.api+json"],
+      [JSON.stringify({ note: "a\u0000b" }), json],
     ];
     for (const [body, type] of ordinary) {
       expect(await post(body, type), `${type}: ${body}`).toBe(202);
       expect(await queued(), `${type}: ${body}`).toEqual([{ sourceId: id }]);
     }
-    // A body sent as JSON, by any JSON type, is read: it must parse, and it may accept the list.
+    // A body sent as JSON, by any JSON type, is read: it may accept the list.
     // Media types are case-insensitive, and space may come before their parameters.
     for (const type of [json, `${json}; charset=utf-8`, "Application/JSON", "application/json ; charset=UTF-8", "application/vnd.api+json", "application/problem+json"]) {
-      expect(await post("{not json", type), type).toBe(400);
       expect(await post('{"acceptShorterList":{"id":"0"}}', type), type).toBe(409);
     }
     expect(await post(acceptance, "application/vnd.api+json")).toBe(202);
     expect(await queued()).toMatchObject([{ sourceId: id, acceptShorterList: { items: 2, toRemove: 4 } }]);
-    // What else a body sent as JSON is refused for: an acceptance that is not one, text no database can store.
-    for (const body of ['{"acceptShorterList":null}', '{"acceptShorterList":{}}', JSON.stringify({ note: "a\u0000b" })]) {
+    // Only an acceptance that is not one is refused: of the wrong shape, or with text no database can store.
+    for (const body of ['{"acceptShorterList":null}', '{"acceptShorterList":{}}', JSON.stringify({ acceptShorterList: { id: "a\u0000b" } })]) {
       expect(await post(body, json), body).toBe(400);
     }
 
