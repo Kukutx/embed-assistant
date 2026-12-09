@@ -254,8 +254,11 @@ describe.skipIf(!DB)("owner-only actions and the viewer role (postgres)", () => 
 
   afterAll(async () => {
     if (!sql) return;
-    await s.executor.shutdown(1000);
-    await sql.end({ timeout: 5 });
+    try {
+      await s?.executor.shutdown(1000);
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
   });
 
   describe("owner-only actions", () => {

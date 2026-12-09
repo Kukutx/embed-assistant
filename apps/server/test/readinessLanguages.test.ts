@@ -53,6 +53,7 @@ function ready(languages: ReadinessLanguages): ReadinessContext {
       privacyAck: { enabled: false, texts: {}, reaskDays: null },
       features: { history: true, storage: "local", voice: false, attachments: false, feedback: true },
       access: "everyone",
+      paused: null,
     },
     assistant: {
       id: "ast_1",
@@ -331,8 +332,11 @@ describe.skipIf(!DB)("readiness: texts in other languages over the API", () => {
   });
   afterAll(async () => {
     if (!sql) return;
-    await s.executor.shutdown(1000);
-    await sql.end({ timeout: 5 });
+    try {
+      await s?.executor.shutdown(1000);
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
   });
 
   it("reads the saved assistant and widgets, and follows each fix", async () => {

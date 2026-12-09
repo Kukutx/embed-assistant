@@ -3,7 +3,7 @@ import type { Logger } from "pino";
 import type { ClientToolDef, PageContext } from "@m-ai-a/protocol";
 import { listActions } from "../actions/actions.js";
 import type { Sql } from "../db/pool.js";
-import { finishMessage, guardrailsOf, insertMessage, styleOf, toMessage, type AssistantRow, type MessageRow } from "../db/store.js";
+import { finishMessage, guardrailsOf, insertMessage, styleOf, toMessage, widgetPausedNow, type AssistantRow, type MessageRow } from "../db/store.js";
 import { retrieve } from "../knowledge/retrieve.js";
 import { readSecret } from "../lib/storedSecrets.js";
 import { newId } from "../lib/ids.js";
@@ -98,6 +98,16 @@ export class RunInterrupted extends Error {
 }
 
 /**
+ * The widget was paused after the question was taken: the run ends (`widget_paused`) before its next model call or
+ * tool, so nothing new starts after a pause. A model's answer already streaming finishes (and keeps what it wrote).
+ */
+export class WidgetPaused extends Error {
+  constructor() {
+    super("widget paused");
+  }
+}
+
+/**
  * The run was ended elsewhere while this executor still ran it (marked lost by another instance
  * after a database stall, or deleted): it stops without writing anything more.
  */
@@ -143,6 +153,11 @@ const INPUT_POLL_MS = 400;
 /** The run.failed text for a run whose executor was lost, in the run's language. */
 export function lostRunMessage(question: string | null, locale: string | null | undefined, defaultLocale: string | null | undefined): string {
   return messages(answerLanguage(question ?? "", locale, defaultLocale)).failed.executor_lost;
+}
+
+/** The run.cancelled text for a question cut off by a pause of the widget, in the run's language. */
+export function pausedRunMessage(question: string | null, locale: string | null | undefined, defaultLocale: string | null | undefined): string {
+  return messages(answerLanguage(question ?? "", locale, defaultLocale)).paused;
 }
 
 /** What a past question carried, for the history: images are not sent again; files are in <user_files>. */
@@ -471,6 +486,8 @@ export class RunExecutor {
       await this.acquire(signal);
       slot = true;
       timings.queueMs = Date.now() - queued;
+      // Paused while the question waited for a place: it ends here, no model is called.
+      await this.endIfPaused(job);
       const [run] = await sql<{ status: string; created_at: Date }[]>`
         UPDATE runs SET status = CASE WHEN status = 'queued' THEN 'running' ELSE status END, started_at = now(), heartbeat_at = now()
         WHERE id = ${job.runId} RETURNING status, created_at`;
@@ -506,6 +523,8 @@ export class RunExecutor {
       const answerIn = statedLanguage(visitor.question, job.context?.locale, job.locale);
       const aux = auxAlias(models, a.model_alias);
       const helpers = helperModels(models, a.model_alias, aux);
+      // Paused meanwhile: no model call goes on to another deployment after one failed (the run ends instead).
+      const beforeFailover = () => this.endIfPaused(job);
 
       // Guardrails: the term list is checked locally; the classifier runs in parallel with retrieval.
       const g = guardrailsOf(a);
@@ -513,8 +532,9 @@ export class RunExecutor {
       const termHit = terms.find(job.userMessage.content) !== null;
       const guard = checkQuestion(
         { models: helpers, log: this.log },
-        { alias: aux, question: visitor.question, previous: [...history].reverse().find((t) => t.role === "user")?.content, guardrails: g, terms, signal, language, own: { assistant: a, visitor: spoken } },
+        { alias: aux, question: visitor.question, previous: [...history].reverse().find((t) => t.role === "user")?.content, guardrails: g, terms, signal, language, own: { assistant: a, visitor: spoken }, beforeFailover },
       );
+      guard.catch(() => {}); // awaited below; this only avoids an unhandled rejection if the run ends first (e.g. paused)
 
       // Playbooks the model may open, loaded while retrieval runs.
       const playbooksLoad =
@@ -545,8 +565,10 @@ export class RunExecutor {
           : null;
 
       const query = a.source_ids.length && !termHit
-        ? await timeInto(timings, "rewriteMs", () => contextualQuery(helpers, { alias: aux, question: visitor.question, history, useModel: a.query_rewrite, signal }))
+        ? await timeInto(timings, "rewriteMs", () => contextualQuery(helpers, { alias: aux, question: visitor.question, history, useModel: a.query_rewrite, signal, beforeFailover }))
         : visitor.question;
+      // Paused meanwhile (e.g. while the question was rewritten): the search (its embedding model) is not started.
+      if (a.source_ids.length && !termHit) await this.endIfPaused(job);
       const retrieveFor = (q: string, exclude: string[] = []) =>
         timeInto(timings, "retrievalMs", () =>
           withSpan("retrieval", { attributes: { "m_ai_a.source_count": a.source_ids.length } }, async (span) => {
@@ -608,6 +630,12 @@ export class RunExecutor {
         for (const t of mem.tools) if (!tools.has(t.def.name)) tools.set(t.def.name, t);
       }
 
+      // Loaded meanwhile; awaited here, so the check below comes right before the answer begins.
+      const filesBudget = filesCharBudget(models.contextTokens(a.model_alias));
+      const files = blocked ? undefined : filesForModel(a, await filesLoad, filesBudget);
+      const images = imagesLoad && !blocked ? await imagesLoad : undefined;
+      // Paused while the question was prepared (its search, the guardrail check): the model is not called, no answer begun.
+      await this.endIfPaused(job);
       // Created and linked together, only while the run is not ended: the reaper then sees the message, or none exists.
       assistantMsg = await sql.begin(async (tx) => {
         const m = await insertMessage(tx, {
@@ -625,8 +653,6 @@ export class RunExecutor {
       await send("message.started", { messageId: assistantMsg.id });
 
       const page = pageForModel(a, job.context);
-      const filesBudget = filesCharBudget(models.contextTokens(a.model_alias));
-      const files = blocked ? undefined : filesForModel(a, await filesLoad, filesBudget);
       // Also with masking off now, text masked earlier (stored messages, memory, files) can hold placeholders:
       // the model is told what they are and tool arguments are checked for them.
       const placeholders = placeholdersGiven(visitor.masked, { history, memory, files, page });
@@ -657,7 +683,7 @@ export class RunExecutor {
             now,
             answerIn,
           }),
-          ...(imagesLoad && !blocked ? { images: await imagesLoad } : {}),
+          ...(images ? { images } : {}),
         },
       ];
 
@@ -716,6 +742,7 @@ export class RunExecutor {
           signal,
           language,
           ...(tools.size && !lastStep ? { tools: [...tools.values()].map((t) => t.def) } : {}),
+          beforeFailover,
         })) {
           deploymentId = dep;
           builtin = quotes;
@@ -754,6 +781,8 @@ export class RunExecutor {
         }
         transcript.push({ role: "tool", results });
         answerStart = text.length;
+        // Paused meanwhile (e.g. while a page tool ran): the model is not called again.
+        await this.endIfPaused(job);
       }
       // "Let me look that up." before a search reads oddly in the saved answer; keep it only
       // when nothing followed the tool call (e.g. a handoff after the answer).
@@ -790,8 +819,13 @@ export class RunExecutor {
       const answerMode = !deploymentId ? null : job.extractiveOnly || builtin ? "quotes" : "model";
       await send("message.completed", { message: answer, answerMode });
 
-      if (a.follow_ups && !refused && !handedOff && !guardrail) {
-        const suggestions = await suggestFollowUps(helpers, { alias: aux, question: visitor.question, answer: text, sources, signal });
+      // Paused while the answer was written: it stays complete, and no model is asked for follow-up questions.
+      if (a.follow_ups && !refused && !handedOff && !guardrail && !(await widgetPausedNow(sql, job.tenantId, job.widgetId))) {
+        // Paused while they are asked for: none (the answer stays complete, the run completes).
+        const suggestions = await suggestFollowUps(helpers, { alias: aux, question: visitor.question, answer: text, sources, signal, beforeFailover }).catch((err: unknown) => {
+          if (err instanceof WidgetPaused) return [];
+          throw err;
+        });
         if (suggestions.length) {
           await sql`UPDATE messages SET suggestions = ${sql.json(suggestions)} WHERE id = ${assistantMsg.id}`;
           await send("message.suggestions", { messageId: assistantMsg.id, suggestions });
@@ -858,13 +892,21 @@ export class RunExecutor {
       if (flushTimer) clearTimeout(flushTimer);
       this.finishTimings(job, timings, builtin, firstTokenMs, started);
       let takenOver = err instanceof RunTakenOver ? err : signal.aborted && signal.reason instanceof RunTakenOver ? signal.reason : null;
-      const cancelled = !takenOver && signal.aborted && String(signal.reason?.message) === "cancelled";
+      // Cut off by a pause: an administrator's act, so stopped (cancelled, with its own code), not failed.
+      const paused = !takenOver && err instanceof WidgetPaused;
+      const cancelled = paused || (!takenOver && signal.aborted && String(signal.reason?.message) === "cancelled");
       const status = cancelled ? "cancelled" : "failed";
       if (!takenOver) {
         // Stable codes for clients that show their own text; the message is in the run's language.
         const interrupted = signal.aborted && signal.reason instanceof RunInterrupted;
-        const failure: FailureCode = interrupted ? "executor_lost" : err instanceof ModelError ? "model_error" : signal.aborted ? "timeout" : "internal_error";
-        const code = cancelled ? "cancelled" : failure;
+        const failure: FailureCode = interrupted
+          ? "executor_lost"
+          : err instanceof ModelError
+            ? "model_error"
+            : signal.aborted
+              ? "timeout"
+              : "internal_error";
+        const code = paused ? "widget_paused" : cancelled ? "cancelled" : failure;
         try {
           // Only while no other instance ended the run (e.g. marked it lost after a database stall).
           const total = withHelpers(usage, timings);
@@ -881,7 +923,7 @@ export class RunExecutor {
             if (assistantMsg && !answered) await finishMessage(sql, job.tenantId, assistantMsg.id, text, [], cancelled ? "cancelled" : "failed");
             // After the run's real last event, whatever failed before.
             await appending;
-            if (cancelled) await bus.appendNext(job.runId, "run.cancelled", {});
+            if (cancelled) await bus.appendNext(job.runId, "run.cancelled", paused ? { reason: "widget_paused", message: t.paused } : {});
             else await bus.appendNext(job.runId, "run.failed", { code, message: t.failed[failure] });
           } else {
             takenOver = new RunTakenOver("finished");
@@ -903,6 +945,15 @@ export class RunExecutor {
       clearTimeout(timeout);
       metrics.duration.observe(Date.now() - started);
     }
+  }
+
+  /**
+   * Ends the run (WidgetPaused) when its widget is paused now, read on the database whatever caches say. Called before
+   * each model call and each tool, and before a model call goes on to another deployment (beforeFailover): once a pause
+   * has returned, nothing new starts.
+   */
+  private async endIfPaused(job: RunJob): Promise<void> {
+    if (await widgetPausedNow(this.sql, job.tenantId, job.widgetId)) throw new WidgetPaused();
   }
 
   /** Adds a deleted run's tokens to the usage ledger (nothing when the run is still stored: then it was ended elsewhere). */
@@ -963,6 +1014,8 @@ export class RunExecutor {
     }
     // Tool-call ids come from the model provider; namespace them for the public API.
     const callId = `call_${call.id.replace(/[^A-Za-z0-9_-]/g, "").slice(-40) || newId("call")}`;
+    // Paused: no tool starts (a search, an action, a page tool), and nobody is asked to confirm one.
+    await this.endIfPaused(job);
 
     if (tool.kind === "client" || tool.confirm) {
       const kind = tool.kind === "client" ? "client" : "confirmation";
@@ -992,6 +1045,8 @@ export class RunExecutor {
         await send("tool.completed", { callId, name: call.name, isError: false });
         return { content: "The user declined this action. It was not performed. Ask how else you can help.", isError: false };
       }
+      // Approved after a pause: the action is not performed.
+      await this.endIfPaused(job);
     } else {
       await send("tool.started", { callId, name: call.name, title: tool.title });
     }
