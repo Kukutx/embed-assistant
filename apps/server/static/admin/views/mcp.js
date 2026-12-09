@@ -60,8 +60,10 @@ export async function mcpServers(main) {
                             "div",
                             { class: off ? "muted" : "" },
                             h("code", { text: t.name }),
-                            t.readOnly ? h("span", { class: "badge", text: tx("read-only") }) : null,
                             waiting ? h("span", { class: "badge warn", text: TOOL_STATE()[t.approval][1] }) : null,
+                            // Only for a tool in use: whether a call asks the visitor, as the server works it out.
+                            t.confirm === true ? h("span", { class: "badge", text: tx("asks first") }) : null,
+                            t.confirm === false ? h("span", { class: "badge warn", text: tx("runs without asking") }) : null,
                             off ? tx(" (hidden)") : "",
                           );
                         })
@@ -80,7 +82,6 @@ export async function mcpServers(main) {
                         : h("span", { class: "badge ok", text: x.protocolVersion ?? tx("connected") }),
                     x.pendingTools ? h("div", {}, h("span", { class: "badge warn", text: plural(x.pendingTools, tx("1 tool to approve"), tx("{0} tools to approve", x.pendingTools)) })) : null,
                     x.enabled ? null : h("span", { class: "badge", text: tx("disabled") }),
-                    x.confirm ? h("span", { class: "badge warn", text: tx("asks first") }) : null,
                     x.requireUser ? h("span", { class: "badge", text: tx("signed-in only") }) : null,
                     h("div", { class: "muted", text: x.refreshedAt ? tx("Checked {0}", fmtDate(x.refreshedAt)) : "" }),
                   ),
@@ -198,9 +199,59 @@ function mcpForm(x) {
 const TOOL_STATE = () => ({
   approved: ["ok", tx("Approved"), tx("The assistant can use it. The AI model reads the text that was approved.")],
   new: ["warn", tx("New"), tx("Not approved yet: the assistant does not use it.")],
-  changed: ["warn", tx("Modified"), tx("The server changed it after it was approved. Until you approve the change, the AI model keeps reading the approved text.")],
+  changed: ["warn", tx("Modified"), tx("The server changed it after it was approved: the assistant does not use it until you approve the change.")],
   removed: ["", tx("Removed"), tx("Approved, but the server no longer offers it.")],
 });
+
+/** What the refresh noticed in the server's listing (McpRemoteTool.warnings). */
+const TOOL_WARNINGS = () => ({
+  hidden_characters: tx("The server's text had invisible characters. They were removed: what you read here is what the AI model reads."),
+  duplicate_name: tx("The server lists more than one tool with this name. Only the first is kept: the one shown here."),
+  schema_unchecked: tx("Its input fields use features that cannot be checked: what the AI model sends reaches the server unchecked."),
+});
+
+/**
+ * The input fields of a JSON Schema with what the AI model reads about each (name, type, required, default,
+ * description), nested ones as a.b and list items as a[]. Presentation only: the raw schema is shown too.
+ */
+function schemaFields(schema, path = "", out = [], depth = 0) {
+  if (!schema || typeof schema !== "object" || depth > 5 || out.length >= 100) return out;
+  const required = new Set(Array.isArray(schema.required) ? schema.required : []);
+  const props = schema.properties && typeof schema.properties === "object" ? schema.properties : {};
+  for (const [k, v] of Object.entries(props)) {
+    const p = path ? `${path}.${k}` : k;
+    const type = Array.isArray(v?.type) ? v.type.join(" | ") : (v?.type ?? (Array.isArray(v?.enum) ? "enum" : ""));
+    out.push({ path: p, type, required: required.has(k), def: v && "default" in v ? JSON.stringify(v.default) : null, description: typeof v?.description === "string" ? v.description : "" });
+    schemaFields(v, p, out, depth + 1);
+    if (v?.items && typeof v.items === "object") schemaFields(v.items, `${p}[]`, out, depth + 1);
+  }
+  return out;
+}
+
+/** A tool's input fields as a list, open, then its JSON Schema folded away. */
+function inputFields(schema) {
+  const fields = schemaFields(schema);
+  return [
+    h("p", { class: "small" }, h("strong", { text: tx("Input fields") })),
+    typeof schema?.description === "string" && schema.description ? h("p", { class: "small", dir: "auto", text: schema.description }) : null,
+    fields.length
+      ? h(
+          "ul",
+          { class: "small" },
+          fields.map((f) =>
+            h(
+              "li",
+              { dir: "auto" },
+              h("code", { text: f.path }),
+              [f.type, f.required ? tx("required") : null, f.def !== null ? tx("default {0}", f.def) : null].filter(Boolean).map((x) => ` · ${x}`).join(""),
+              f.description ? `: ${f.description}` : "",
+            ),
+          ),
+        )
+      : h("p", { class: "small muted", text: tx("No input fields.") }),
+    h("details", { class: "small" }, h("summary", { text: tx("Input schema (JSON)") }), h("pre", { text: JSON.stringify(schema ?? {}, null, 2) })),
+  ];
+}
 
 /** What changed in a tool, by API field. */
 const TOOL_FIELDS = () => ({ title: tx("Title"), description: tx("Description"), inputSchema: tx("Input fields"), annotations: tx("Hints from the server") });
@@ -216,18 +267,28 @@ const toolValue = (def, key) => {
  * approves each tool as shown, and sets whether the visitor is asked before each call. The rules are the server's.
  */
 async function mcpTools(x) {
-  const first = await api("GET", `/mcp-servers/${x.id}/tools`);
+  let shown = await api("GET", `/mcp-servers/${x.id}/tools`);
   const body = h("div", { class: "readiness" });
+  // As many requests as the server's limit per approval needs (maxPerApproval), one after the other.
   const approve = async (items, done) => {
+    const size = shown.maxPerApproval || items.length;
+    let approved = 0;
     try {
-      const r = await api("POST", `/mcp-servers/${x.id}/approve`, { tools: items });
+      let r = shown;
+      for (let i = 0; i < items.length; i += size) {
+        r = await api("POST", `/mcp-servers/${x.id}/approve`, { tools: items.slice(i, i + size) });
+        approved += Math.min(size, items.length - i);
+      }
       // Said to screen readers once (announce); the notice stays in view.
       render(r, h("p", { class: "notice", text: done }));
       announce(done);
     } catch (err) {
-      // Changed since shown: nothing was approved; the tools are shown again as they are now.
+      // Changed since shown: nothing more was approved; the tools are shown again as they are now.
       if (err?.status !== 409) throw err;
-      render(await api("GET", `/mcp-servers/${x.id}/tools`), h("div", { class: "notice error", role: "alert", text: tx("The server changed these tools while you were reading: nothing was approved. Check them again below.") }));
+      const why = approved
+        ? tx("{0} tools were approved. The server changed the others while you were reading: they were not approved. Check them again below.", approved)
+        : tx("The server changed these tools while you were reading: nothing was approved. Check them again below.");
+      render(await api("GET", `/mcp-servers/${x.id}/tools`), h("div", { class: "notice error", role: "alert", text: why }));
     }
     route();
   };
@@ -262,11 +323,12 @@ async function mcpTools(x) {
         h("strong", {}, h("code", { text: t.name })),
         t.allowed ? null : h("span", { class: "muted small rd-who", text: `· ${tx("hidden (not in Allowed tools)")}` }),
         h("p", { class: "small", text: meaning }),
+        (t.current?.warnings ?? []).map((w) => h("p", { class: "small rd-outdated", text: TOOL_WARNINGS()[w] ?? w })),
         t.state === "changed"
           ? h(
               "table",
               { class: "stacked cmp" },
-              headRow(tx("What changed"), tx("Approved (what the AI model reads)"), tx("Offered now")),
+              headRow(tx("What changed"), tx("Approved"), tx("Offered now")),
               h(
                 "tbody",
                 {},
@@ -275,14 +337,14 @@ async function mcpTools(x) {
                     "tr",
                     {},
                     h("td", { "data-label": tx("What changed") }, h("strong", { text: TOOL_FIELDS()[k] ?? k })),
-                    h("td", { "data-label": tx("Approved (what the AI model reads)") }, h("div", { class: "cmp-value", dir: "auto", text: toolValue(t.approved, k) })),
+                    h("td", { "data-label": tx("Approved") }, h("div", { class: "cmp-value", dir: "auto", text: toolValue(t.approved, k) })),
                     h("td", { "data-label": tx("Offered now") }, h("div", { class: "cmp-value", dir: "auto", text: toolValue(t.current, k) })),
                   ),
                 ),
               ),
             )
           : h("p", { class: "small", dir: "auto", text: def?.description || tx("(no description)") }),
-        t.state === "changed" ? null : h("details", { class: "small" }, h("summary", { text: tx("Input fields") }), h("pre", { text: JSON.stringify(def?.inputSchema ?? {}, null, 2) })),
+        t.state === "changed" ? null : inputFields(def?.inputSchema),
         // The server's word, not checked: who can approve is told what to do with it.
         hints.readOnlyHint
           ? h("p", {
@@ -292,14 +354,25 @@ async function mcpTools(x) {
                 : tx("The server says this tool only reads data; that is not checked."),
             })
           : null,
+        // How a call runs is said only for a tool in use, as the server works it out (both switches).
         a
-          ? h("p", { class: "small muted", dir: "auto", text: [a.approvedBy ? tx("Approved by {0} on {1}.", a.approvedBy, fmtDate(a.approvedAt)) : tx("Approved automatically at the update of {0}.", fmtDate(a.approvedAt)), a.confirm ? tx("Asks the visitor before each call.") : tx("Runs without asking the visitor.")].join(" ") })
+          ? h("p", {
+              class: "small muted",
+              dir: "auto",
+              text: [
+                a.approvedBy ? tx("Approved by {0} on {1}.", a.approvedBy, fmtDate(a.approvedAt)) : tx("Approved automatically at the update of {0}.", fmtDate(a.approvedAt)),
+                t.inUse ? (t.current?.confirm ? tx("Asks the visitor before each call.") : tx("Runs without asking the visitor.")) : null,
+              ]
+                .filter(Boolean)
+                .join(" "),
+            })
           : null,
         actions,
       ),
     );
   };
   const render = (r, note = null) => {
+    shown = r;
     // The tools the list counts as waiting (pendingTools): new or changed, and not hidden by Allowed tools.
     const waiting = r.tools.filter((t) => (t.state === "new" || t.state === "changed") && t.allowed);
     const all =
@@ -320,13 +393,14 @@ async function mcpTools(x) {
         note,
         h("p", { class: "muted", text: tx("The assistant uses a tool only once a person approves it, and the AI model reads the text that was approved. A tool the server adds or changes waits here until it is approved.") }),
         r.approveBlocked === "person_only" ? h("p", { class: "notice", text: tx("Only a person signed in to the console as Owner or Admin can approve tools. With an admin key you can see them, not approve them.") }) : null,
+        r.approveBlocked === "permission" ? h("p", { class: "notice", text: tx("Only an Owner or Admin can approve tools. With your role you can see them, not approve them.") }) : null,
         x.confirm ? null : h("p", { class: "small muted", text: tx("This server is set never to ask the visitor (Edit), so the setting of each tool has no effect.") }),
         all ? h("div", { class: "row" }, all) : null,
         r.tools.length ? h("ul", { class: "rd-list" }, r.tools.map((t) => item(t, r.canApprove))) : h("p", { class: "muted", text: tx("The server lists no tools. Refresh it, or check its connection.") }),
       ].filter(Boolean),
     );
   };
-  render(first);
+  render(shown);
   modal(tx("Tools of {0}", x.title), body, { wide: true });
 }
 
