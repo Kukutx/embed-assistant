@@ -29,7 +29,7 @@ env.SECRET_KEY = "e2e-only-secret-key-not-for-real-use-0123456789";
 for (const k of ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL", "OLLAMA_BASE_URL", "EMBEDDINGS_BASE_URL", "RERANK_BASE_URL", "LOCAL_EMBEDDINGS", "MODELS_CONFIG"]) delete env[k];
 
 const seeded = execFileSync(process.execPath, [join(server, "dist", "cli", "seed.js")], { env, encoding: "utf8" });
-const adminKey = /\bea_admin_\S+/.exec(seeded)?.[0];
+const adminKey = /\bga_admin_\S+/.exec(seeded)?.[0];
 const widgetId = /\/demo\?widget=(wgt_\w+)/.exec(seeded)?.[1];
 // The output holds the admin key and widget secrets, so it is not repeated in the error.
 if (!adminKey || !widgetId) throw new Error(`the seed output has no ${adminKey ? "demo widget link" : "admin key"}; check apps/server/src/cli/seed.ts`);
