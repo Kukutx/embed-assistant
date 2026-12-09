@@ -135,8 +135,6 @@ export function evalRoutes(app: Hono<AppEnv>, s: Services): void {
     async (c, { body }) => {
       const suite = await suiteOr404(c);
       if (!Number(suite.case_count)) throw badRequest("the suite has no cases");
-      const active = await sql`SELECT 1 FROM eval_runs WHERE suite_id = ${suite.id} AND status IN ('queued', 'running') LIMIT 1`;
-      if (active.length) throw conflictBecause("a run of this suite is already in progress", "already_running");
       const a = await assistantOr400(c, body.assistantId ?? suite.assistant_id);
       if (body.version !== undefined) {
         const saved = await getVersion(sql, a.tenant_id, a.id, body.version);
@@ -144,15 +142,28 @@ export function evalRoutes(app: Hono<AppEnv>, s: Services): void {
         if (!s.models.forTenant(a.tenant_id).hasAlias(saved.config.modelAlias)) throw badRequest(`version ${body.version} uses the model alias "${saved.config.modelAlias}", which is no longer configured`);
       }
       const actor = c.get("actor");
-      const run = await createRun(sql, {
-        suite,
-        assistantId: a.id,
-        assistantVersion: body.version ?? a.version,
-        pinned: body.version !== undefined,
-        judge: body.judge,
-        createdBy: actor.name ?? actor.email ?? actor.id,
+      // One run of a suite at a time: the suite's row is held from the check to the new run's job, so a second start
+      // (another tab or admin) waits, then finds this run. NO KEY UPDATE (the key does not change): the foreign-key check
+      // of a row that references the suite, such as a case, does not wait for it. The assistant first, as the new run's
+      // foreign key would take it: deleting it takes the assistant, then its suites, so the two never wait for each other.
+      const run = await sql.begin(async (tx) => {
+        const [kept] = await tx`SELECT 1 FROM assistants WHERE tenant_id = ${a.tenant_id} AND id = ${a.id} FOR KEY SHARE`;
+        if (!kept) throw badRequest(`assistant ${a.id} not found`);
+        const [locked] = await tx`SELECT 1 FROM eval_suites WHERE tenant_id = ${suite.tenant_id} AND id = ${suite.id} FOR NO KEY UPDATE`;
+        if (!locked) throw notFound("evaluation suite");
+        const active = await tx`SELECT 1 FROM eval_runs WHERE suite_id = ${suite.id} AND status IN ('queued', 'running') LIMIT 1`;
+        if (active.length) throw conflictBecause("a run of this suite is already in progress", "already_running");
+        const created = await createRun(tx, {
+          suite,
+          assistantId: a.id,
+          assistantVersion: body.version ?? a.version,
+          pinned: body.version !== undefined,
+          judge: body.judge,
+          createdBy: actor.name ?? actor.email ?? actor.id,
+        });
+        await enqueueJob(tx, suite.tenant_id, "run_eval", { runId: created.id });
+        return created;
       });
-      await enqueueJob(sql, suite.tenant_id, "run_eval", { runId: run.id });
       return c.json(toEvalRun(run), 202);
     });
 

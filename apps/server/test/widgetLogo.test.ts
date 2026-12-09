@@ -16,7 +16,7 @@ import { createServices } from "../src/services.js";
 
 const DB = process.env.TEST_DATABASE_URL;
 const BASE = "https://assistant.example.org";
-const SITE = "https://www.comune.example.it";
+const SITE = "https://www.comune.example.com";
 
 /** A 1×1 PNG, and a JPEG from its start to its end marker: what the server checks. */
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64");
@@ -73,8 +73,11 @@ describe.skipIf(!DB)("widget icon from the organization logo (postgres)", () => 
 
   afterAll(async () => {
     if (!sql) return;
-    await s.executor.shutdown(1000);
-    await sql.end({ timeout: 5 });
+    try {
+      await s?.executor.shutdown(1000);
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
   });
 
   it("leaves widgets with a built-in icon as they are, and serves no logo for them", async () => {

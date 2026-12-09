@@ -9,10 +9,14 @@ import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFil
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createSql, type Sql } from "../src/db/pool.js";
 import { migrate } from "../src/db/migrate.js";
 import { createTenant } from "../src/db/store.js";
+
+// Every test starts bash and stand-in programs (node for the database ones), several seconds each and more under the
+// full suite: a time limit of this file's own.
+vi.setConfig({ testTimeout: 60_000 });
 
 const REPO = join(import.meta.dirname, "..", "..", "..");
 const SCRIPT = join(REPO, "deploy", "single-server", "status.sh");
@@ -168,15 +172,19 @@ describe.skipIf(!hasBash || !DB)("status.sh: model end dates from the database (
     await sql?.end({ timeout: 5 });
   });
 
-  it("by default reads no name, also one with a tab or a line break, on every path", () => {
-    for (const [what, r] of [
-      ["default", run("POSTGRES_PASSWORD=x\n", [], undefined, true)],
-      ["status action", run("POSTGRES_PASSWORD=x\n", [], viaGate("--names"), true)],
-    ] as const) {
-      expect(r.err, what).toBe("");
-      expect(r.out, what).toContain(`== model end dates\n2 within 60 days (1 ended); the earliest: ${day(-3)}, ended 3 days ago\n`);
-      expectNoNames(r.out);
-    }
+  /** The default output: counts and the earliest day, no name. */
+  const namesNothing = (r: ReturnType<typeof run>) => {
+    expect(r.err).toBe("");
+    expect(r.out).toContain(`== model end dates\n2 within 60 days (1 ended); the earliest: ${day(-3)}, ended 3 days ago\n`);
+    expectNoNames(r.out);
+  };
+
+  it("by default reads no name, also one with a tab or a line break", () => {
+    namesNothing(run("POSTGRES_PASSWORD=x\n", [], undefined, true));
+  });
+
+  it("reads no name on the Operations workflow's path either (the status action passes no argument on)", () => {
+    namesNothing(run("POSTGRES_PASSWORD=x\n", [], viaGate("--names"), true));
   });
 
   it("with --names, one line per connection, a tab or line break in a name read as a space", () => {
