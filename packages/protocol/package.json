@@ -1,6 +1,6 @@
 {
   "name": "@embed-assistant/protocol",
-  "version": "1.0.43",
+  "version": "1.0.44",
   "description": "Versioned wire protocol (schemas, types, SSE events) shared by the m-ai-a server, widget and SDKs.",
   "license": "Apache-2.0",
   "type": "module",
