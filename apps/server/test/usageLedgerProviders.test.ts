@@ -45,8 +45,8 @@ async function until<T>(read: () => Promise<T> | T, done: (v: T) => boolean, ms 
   return v;
 }
 
-/** How the fake APIs answer: in full, holding after the first words, cutting off there, or refusing (500). */
-type Mode = "full" | "hold" | "cut" | "error";
+/** How the fake APIs answer: in full, in full without a usage chunk, holding after the first words, cutting off there, or refusing (500). */
+type Mode = "full" | "no-usage" | "hold" | "cut" | "error";
 const api = { mode: "full" as Mode, calls: 0, waiting: [] as (() => void)[] };
 const release = () => {
   for (const f of api.waiting.splice(0)) f();
@@ -99,7 +99,7 @@ const openaiApi = createServer((rq, res) => {
       () => data(res, { choices: [{ delta: { role: "assistant", content: FIRST } }] }),
       () => {
         data(res, { choices: [{ delta: { content: REST }, finish_reason: "stop" }] });
-        data(res, { choices: [], usage: { prompt_tokens: INPUT, completion_tokens: OUTPUT } });
+        if (api.mode !== "no-usage") data(res, { choices: [], usage: { prompt_tokens: INPUT, completion_tokens: OUTPUT } });
         data(res, "[DONE]");
       },
     ),
@@ -159,6 +159,11 @@ describe("adapters: the tokens of a call that ends early", () => {
     api.mode = "full";
     expect(await read(anthropic, "all")).toMatchObject({ partial: [], usage: [{ inputTokens: INPUT, outputTokens: OUTPUT }], error: undefined });
     expect(await read(openai, "all")).toMatchObject({ partial: [], usage: [{ inputTokens: INPUT, outputTokens: OUTPUT }], error: undefined });
+  });
+
+  it("estimates nothing for an answer that ends normally without a usage chunk (a server that ignores include_usage)", async () => {
+    api.mode = "no-usage";
+    expect(await read(openai, "all")).toMatchObject({ partial: [], usage: [], error: undefined });
   });
 
   it("reports what was billed when the caller stops reading (a blocked term, a hand-off)", async () => {
