@@ -109,16 +109,19 @@ const MAX_ITEMS = 50;
 const MAX_JSON = 16 * 1024;
 
 /**
- * An address in a text: a scheme and `//`, up to a space, a quote or an angle bracket. The scheme starts where no
- * scheme character comes before it and has at most 32 characters, so the search stays linear on any text.
+ * An address in a text: a scheme and `//`, up to a space, a quote or an angle bracket. The scheme has at most 32
+ * characters, so the search stays linear on any text; it may start inside a word (`1https://`, a longer run of
+ * letters before `https://`), and the address is redacted all the same.
  */
-const ADDRESS = /(?<![a-z0-9+.-])[a-z][a-z0-9+.-]{0,31}:\/\/[^\s"'<>]+/gi;
+const ADDRESS = /[a-z][a-z0-9+.-]{0,31}:\/\/[^\s"'<>]+/gi;
 /** A value that is one address as a whole (a `url` field): read to its end, quotes and angle brackets included. */
 const WHOLE_ADDRESS = /^[a-z][a-z0-9+.-]*:\/\/\S+$/i;
 /** A placeholder of a template (`{{field}}` in API sources, `{name}` in actions), not a value. */
 const PLACEHOLDER = /^(?:\{\{[^{}]*\}\}|\{\w+\})$/;
 const PLACEHOLDERS = /\{\{[^{}]*\}\}|\{\w+\}/g;
 const REDACTED = "[redacted]";
+/** How many addresses inside addresses are followed; an address nested deeper keeps only its scheme. */
+const MAX_NESTING = 4;
 
 /** The address as the URL parser reads it, placeholders aside; null when it refuses it. */
 function parseAddress(address: string): URL | null {
@@ -130,7 +133,7 @@ function parseAddress(address: string): URL | null {
 }
 
 /** One address without its user-info, query values and fragment (see redactAddresses). */
-function redactAddress(address: string): string {
+function redactAddress(address: string, nesting: number): string {
   const scheme = address.slice(0, address.indexOf("://") + 3);
   const hidden = `${scheme}${REDACTED}`;
   if (!parseAddress(address)) return hidden;
@@ -160,7 +163,11 @@ function redactAddress(address: string): string {
             return v && !PLACEHOLDER.test(v) ? `${p.slice(0, eq)}=${REDACTED}` : p;
           })
           .join("&")}`;
-  const safe = `${scheme}${rest.slice(0, start)}${host}${end < 0 ? "" : after.slice(end)}${query}${fragment}`;
+  // An address inside the path (a proxy's target, a list of addresses) loses its user-info too.
+  const path = end < 0 ? "" : after.slice(end);
+  if (path.includes("://") && nesting >= MAX_NESTING) return hidden;
+  const safePath = path.includes("://") ? redactNested(path, nesting + 1) : path;
+  const safe = `${scheme}${rest.slice(0, start)}${host}${safePath}${query}${fragment}`;
   // A scheme the parser reads otherwise (a backslash inside the user-info of `postgres://`): keep only the scheme.
   const check = parseAddress(safe);
   return check && !check.username && !check.password ? safe : hidden;
@@ -172,21 +179,29 @@ function redactAddress(address: string): string {
  * not only those whose names look secret: keys travel under any name (`key`, `k`, `sig`, `code`, `X-Amz-Signature`),
  * and who changed which address needs only the names. A template's placeholders stay. An address the URL parser
  * refuses, placeholders aside, keeps only its scheme: where its parts end is unsure. A value that is one address is
- * read to its end; in a longer text an address ends at a space, a quote or an angle bracket. Secrets in the path
- * (some webhook URLs) are not recognised.
+ * read to its end; in a longer text an address ends at a space, a quote or an angle bracket. Addresses in an
+ * address's path are redacted the same way. Secrets in the path (some webhook URLs) are not recognised.
  */
 export function redactAddresses(text: string): string {
+  return redactNested(text, 0);
+}
+
+function redactNested(text: string, nesting: number): string {
   if (!text.includes("://")) return text;
-  if (WHOLE_ADDRESS.test(text)) return redactAddress(text);
-  return text.replace(ADDRESS, (address) => redactAddress(address));
+  if (WHOLE_ADDRESS.test(text)) return redactAddress(text, nesting);
+  return text.replace(ADDRESS, (address) => redactAddress(address, nesting));
 }
 
 /**
- * The first MAX_STRING characters of a longer value, so redaction never reads more. An address cut inside its
- * authority goes from its `://` on: the first characters of a credential (`https://user:12`) would read as a host.
+ * The first MAX_STRING characters of a longer value, so redaction never reads more. Never half a character: a
+ * lone surrogate makes the whole entry unstorable (jsonb refuses it), and the change would go unrecorded. An
+ * address cut inside its authority goes from its `://` on: the first characters of a credential (`https://user:12`)
+ * would read as a host.
  */
 function cutBeforeRedacting(text: string): string {
-  const cut = text.slice(0, MAX_STRING);
+  let cut = text.slice(0, MAX_STRING);
+  const lastUnit = cut.charCodeAt(cut.length - 1);
+  if (lastUnit >= 0xd800 && lastUnit <= 0xdbff) cut = cut.slice(0, -1);
   const last = cut.lastIndexOf("://");
   return last >= 0 && /^[/\\]*[^/\\?#\s]*$/.test(cut.slice(last + 3)) ? cut.slice(0, last) : cut;
 }

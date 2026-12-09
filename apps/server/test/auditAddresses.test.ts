@@ -46,6 +46,8 @@ describe("addresses in the audit log", () => {
     expect(redactAddresses("see https://user:mk/pass@host.example.com/x")).toBe("see https://[redacted]");
     // A scheme whose user-info the parser reads past a backslash: nothing of it is kept.
     expect(redactAddresses("postgres://mkpg:mkpw\\x@db.example.com/app")).toBe("postgres://[redacted]");
+    // An empty host: refused, though without its user-info it would read as another address (host "p").
+    expect(redactAddresses("https://mkuser:mkpass@/p#x")).toBe("https://[redacted]");
   });
 
   it("reads a value that is one address to its end, and the user-info after extra slashes", () => {
@@ -62,11 +64,40 @@ describe("addresses in the audit log", () => {
     expect(redactAddresses("https://\\mkuserb:mkpassb@shop.example.com/api")).toBe("https://\\shop.example.com/api");
   });
 
+  it("redacts an address inside another's path, and one glued to a word", () => {
+    // A proxy's target and a list of addresses in one value: the inner address loses its user-info too.
+    expect(redactAddresses("https://proxy.example.org/fetch/https://user:mkproxy@internal.example.org/x")).toBe(
+      "https://proxy.example.org/fetch/https://internal.example.org/x",
+    );
+    expect(redactAddresses("https://a.example.org/x,https://user:mklist@b.example.org/")).toBe("https://a.example.org/x,https://b.example.org/");
+    expect(redactAddresses("see https://a.example.org/r/https://user:mktext@b.example.org/y?key=mkq here")).toBe(
+      "see https://a.example.org/r/https://b.example.org/y?key=[redacted] here",
+    );
+    // Past four addresses inside addresses, the last one followed keeps only its scheme.
+    expect(redactAddresses(`https://a.example.org${"/https://h.example.org".repeat(4)}/https://user:mkdeep@x.example.org/`)).toBe(
+      `https://a.example.org${"/https://h.example.org".repeat(3)}/https://[redacted]`,
+    );
+    expect(redactAddresses("step 1https://user:mkdigit@host.example.org/")).toBe("step 1https://host.example.org/");
+    const word = "x".repeat(40);
+    expect(redactAddresses(`${word}https://user:mklong@host.example.org/`)).toBe(`${word}https://host.example.org/`);
+  });
+
+  it("never cuts a character in half", () => {
+    // A lone half of an emoji makes the entry unstorable (jsonb refuses it): the cut leaves it out.
+    const value = `${"a".repeat(499)}😀b`;
+    expect(redactForAudit(value)).toBe(`${"a".repeat(499)}… (${value.length} chars)`);
+    expect(redactForAudit(`a${"😀".repeat(300)}`)).toBe(`a${"😀".repeat(249)}… (601 chars)`);
+  });
+
   it("takes linear time on long text, and reads only the part of a long value that is kept", () => {
     // A long run of scheme characters that does not end in "://" while the text holds one: a search that tries
     // every word boundary of the run reads to its end each time (seconds at 200,000 characters).
     let t = performance.now();
     redactAddresses(`${"a.".repeat(100_000)} ://x`);
+    expect(performance.now() - t).toBeLessThan(1000);
+    // The same with letters and digits, where an address may start at every letter.
+    t = performance.now();
+    redactAddresses(`${"a1".repeat(50_000)} ://x`);
     expect(performance.now() - t).toBeLessThan(1000);
 
     const doc = `https://mkcut:mkcut@docs.example.com/x?k=mkcutq ${"a.".repeat(1_000_000)} ://x`;
@@ -81,6 +112,10 @@ describe("addresses in the audit log", () => {
     const words = "x".repeat(470);
     const inUserInfo = `${words} https://mkcutuser1234567890abcdef@host.example.com/x`;
     expect(redactForAudit(inUserInfo)).toBe(`${words} https… (${inUserInfo.length} chars)`);
+    // Also after an extra slash, where "https:///user:1234" would read as host "user", port 1234.
+    const slashWords = "x".repeat(478);
+    const afterSlash = `${slashWords} https:///mkslash:12345678@host.example.com/x`;
+    expect(redactForAudit(afterSlash)).toBe(`${slashWords} https… (${afterSlash.length} chars)`);
     // Cut in its path, the address stays.
     const inPath = `${words} https://host.example.com/a/long/path/to/a/page`;
     expect(redactForAudit(inPath)).toBe(`${words} https://host.example.com/a/lo… (${inPath.length} chars)`);
@@ -213,6 +248,14 @@ describe.skipIf(!DB)("addresses in the audit log of each object (postgres)", () 
     const stored = JSON.stringify(await sql`SELECT action, changes FROM audit_log`);
     for (const kind of Object.keys(kinds)) expect(stored).not.toContain(`mk${kind}`);
   }, 60_000);
+
+  it("records a change whose body holds a long text of emoji", async () => {
+    // Unknown fields are dropped before the route but recorded; cut in half, an emoji left the change unrecorded.
+    const hook = await admin("POST", "/webhooks", { url: "https://hooks.example.com/emoji", events: ["handoff.requested"], note: `a${"😀".repeat(300)}` }, 201);
+    const rows = await sql<{ changes: { note: string } }[]>`SELECT changes FROM audit_log WHERE action = 'webhooks.create' AND target_id = ${hook.webhook!.id}`;
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.changes.note).toBe(`a${"😀".repeat(249)}… (601 chars)`);
+  });
 
   it("redacts the platform operator's changes to a tenant", async () => {
     const r = await app.request(`/v1/platform/tenants/${tenantId}`, {
