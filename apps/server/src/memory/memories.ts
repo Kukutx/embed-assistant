@@ -4,7 +4,7 @@
  * Opt-in per assistant, never for anonymous visitors, visible to and erasable
  * by the user, removed by subject erasure and by the retention period.
  */
-import type { Memory } from "@embed-assistant/protocol";
+import type { Memory } from "@m-ai-a/protocol";
 import type { Sql } from "../db/pool.js";
 import { newId } from "../lib/ids.js";
 import { redactPii } from "../lib/pii.js";

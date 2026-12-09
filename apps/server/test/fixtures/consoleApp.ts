@@ -15,7 +15,7 @@ import type { MailMessage, Mailer } from "../../src/lib/mail.js";
 import { PasswordHasher } from "../../src/auth/password.js";
 import { ModelRegistry } from "../../src/models/registry.js";
 import { createServices } from "../../src/services.js";
-import type { Role } from "@embed-assistant/protocol";
+import type { Role } from "@m-ai-a/protocol";
 
 export const PUBLIC_BASE_URL = "https://console.example.com";
 export const ORIGIN = "https://console.example.com";

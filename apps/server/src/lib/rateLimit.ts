@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { ErrorCode } from "@embed-assistant/protocol";
+import { ErrorCode } from "@m-ai-a/protocol";
 import type { Sql } from "../db/pool.js";
 import { ApiError } from "./errors.js";
 

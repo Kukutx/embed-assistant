@@ -2,7 +2,7 @@
  * An assistant's suggested questions by language (1.0.43): the lists to check, what the last check found, the lists
  * the public config sends in the mode answers are given now, and what the console shows of them.
  */
-import { ACCESS_PUBLIC, type AssistantSuggestions, type PublicTextVersion } from "@embed-assistant/protocol";
+import { ACCESS_PUBLIC, type AssistantSuggestions, type PublicTextVersion } from "@m-ai-a/protocol";
 import type { Sql } from "../db/pool.js";
 import { assistantTextsOf, mainLanguageOf, suggestionSourcesOf, type AssistantRow } from "../db/store.js";
 import { mainTextsLanguage, widgetLanguage } from "../i18n/versions.js";

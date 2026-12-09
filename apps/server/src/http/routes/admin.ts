@@ -2,7 +2,6 @@ import type { Context, Hono } from "hono";
 import { z } from "zod";
 import {
   AddSuggestion,
-  SuggestionFeedConfig,
   SuggestionFeedTestInput,
   SuggestionFeedTestResult,
   SuggestionItemPatch,
@@ -44,11 +43,12 @@ import {
   WidgetInput,
   WidgetPatch,
   WidgetSecret,
-} from "@embed-assistant/protocol";
+} from "@m-ai-a/protocol";
+import { assertWidgetAssistant, refuseFeedsAsKnowledge, validateAssistantRefs } from "../../assistants/refs.js";
 import { getVersion, listVersions, rowAtVersion } from "../../assistants/versions.js";
 import { answerOnce } from "../../runs/answer.js";
 import { metrics } from "../../lib/metrics.js";
-import { listTemplates, templateById } from "../../templates/assistants.js";
+import { listTemplates } from "../../templates/assistants.js";
 import { defaultLanguage, selfTranslatingTexts } from "../../i18n/messages.js";
 import { LANGUAGE_FILES, LANGUAGES } from "../../i18n/languages/index.js";
 import { getAttachmentData, attachmentResponse } from "../../attachments/attachments.js";
@@ -57,11 +57,8 @@ import {
   adminGetConversation,
   adminListConversations,
   createAssistant,
-  createSource,
   createWidget,
   deleteAssistant,
-  deleteDocument,
-  deleteDocumentByExternalId,
   deleteSource,
   deleteWidget,
   assistantConfig,
@@ -69,11 +66,8 @@ import {
   type AssistantRow,
   assistantTextsOf,
   mainLanguageOf,
-  feedSettingsOf,
-  readsWithHeaders,
   suggestionSourcesOf,
   type SourceRow,
-  type StoredFeedSettings,
   getSource,
   getWidget,
   isPushedSource,
@@ -91,23 +85,22 @@ import {
   updateAssistant,
   updatedStyle,
   updateWidget,
-  updateSource,
   originOf,
 } from "../../db/store.js";
-import { can } from "../../auth/permissions.js";
 import { enqueueJob } from "../../knowledge/jobs.js";
 import { embedSourceDescriptions, upsertDocument } from "../../knowledge/ingest.js";
-import { checkImportRows, deleteAnswer, importAnswers, listAnswers, saveAnswer } from "../../knowledge/answers.js";
+import { checkImportRows, deleteAnswer, deleteSourceDocument, importAnswers, listAnswers, saveAnswer } from "../../knowledge/answers.js";
+import { createSourceChecked, updateSourceChecked, type SourceWriter } from "../../knowledge/sources.js";
 import { documentProblem, DocumentWithoutTextError, extractDocument } from "../../knowledge/extract.js";
 import { normalizeDate } from "../../knowledge/html.js";
 import { encrypt } from "../../lib/crypto.js";
-import { ApiPageError, ApiThrottled, openHeaders, previewApi, sealHeaders, storedSettings } from "../../knowledge/connectors/jsonApi.js";
-import { ApiError, badRequest, forbidden, notFound } from "../../lib/errors.js";
+import { ApiPageError, ApiThrottled, openHeaders, previewApi } from "../../knowledge/connectors/jsonApi.js";
+import { ApiError, badRequest, notFound } from "../../lib/errors.js";
 import { randomToken } from "../../lib/ids.js";
 import { redactPii } from "../../lib/pii.js";
 import { usageSince, utcDaysStart } from "../../lib/usageLedger.js";
 import { MAX_SUGGESTIONS, suggestionKey, textHash } from "../../suggestions/choose.js";
-import { FEED_KEEP_DAYS, FEED_MAX_SYNC_HOURS, FEED_PREVIEW_ITEMS, FEED_SYNC_HOURS, feedChanged, feedItems, readFeed } from "../../suggestions/feed.js";
+import { FEED_MAX_SYNC_HOURS, FEED_PREVIEW_ITEMS, FEED_SYNC_HOURS, feedChanged, feedItems, readFeed } from "../../suggestions/feed.js";
 import { suggestionsView } from "../../suggestions/lists.js";
 import { requestSuggestionCheck, sourceChanged } from "../../suggestions/queue.js";
 import { actorName, param, route } from "../define.js";
@@ -130,30 +123,6 @@ function refusePublicSuffix(origins: string[] | undefined): void {
   );
 }
 
-/**
- * api sources store credentials (request headers) and make the server call an API with them, like
- * actions, MCP servers and webhooks: creating, changing and testing them needs config:write.
- */
-function assertApiSourceWrite(c: Context<AppEnv>): void {
-  const role = c.get("actor").role;
-  if (!can(role, "config:write")) throw forbidden(`your role (${role}) does not allow this (api and suggestions sources need config:write)`);
-}
-
-/** A feed read less often would lose its items between two good reads; read only by hand (null) it is allowed. */
-function assertFeedInterval(hours: number | null | undefined): void {
-  if (hours != null && hours > FEED_MAX_SYNC_HOURS) {
-    throw badRequest(`a suggestions source is read at least every ${FEED_MAX_SYNC_HOURS} hours (its items show for ${FEED_KEEP_DAYS} days after a read), or only by hand (null)`, {
-      reason: "feed_interval_too_long",
-      maxHours: FEED_MAX_SYNC_HOURS,
-    });
-  }
-}
-
-/** A feed's settings as stored and returned: header values left out, their names kept. */
-function storedFeed(feed: SuggestionFeedConfig, headerNames: string[]): StoredFeedSettings {
-  return { itemsPath: feed.itemsPath, fields: feed.fields, ...(feed.language ? { language: feed.language } : {}), pagination: feed.pagination, headerNames };
-}
-
 const AttachSource = z.object({ sourceId: z.string().min(1).max(64), changeNote: z.string().trim().max(300).optional() });
 const CreatedWidget = z.object({ widget: Widget, identitySecret: z.string(), embedSnippet: z.string() });
 const Snippet = z.object({ html: z.string() });
@@ -174,68 +143,10 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
   const { sql } = s;
   const A = "Admin";
 
-  async function validateAssistantRefs(
-    tenantId: string,
-    input: {
-      modelAlias?: string;
-      sourceIds?: string[];
-      actionIds?: string[];
-      mcpServerIds?: string[];
-      playbookIds?: string[];
-      templateId?: string | null;
-      suggestionSources?: { feedSourceId: string | null };
-    },
-  ) {
-    if (input.templateId && !templateById(input.templateId)) throw badRequest(`unknown template "${input.templateId}"`, { templateId: input.templateId });
-    const feedId = input.suggestionSources?.feedSourceId;
-    if (feedId) {
-      const [feed] = await sql<{ type: string }[]>`SELECT type FROM knowledge_sources WHERE tenant_id = ${tenantId} AND id = ${feedId}`;
-      // On the field, so the console marks it (a feed deleted while the form was open): pick another or None.
-      if (!feed) throw badRequest("unknown suggestions source", [{ path: "suggestionSources.feedSourceId", message: "no such suggestions source", code: "custom", reason: "unknown_feed", missing: [feedId] }]);
-      if (feed.type !== "suggestions") throw badRequest("suggestionSources.feedSourceId must be a source of type suggestions", { reason: "not_a_feed" });
-    }
-    if (input.playbookIds?.length) {
-      const rows = await sql<{ id: string }[]>`
-        SELECT id FROM playbooks WHERE tenant_id = ${tenantId} AND id = ANY(${input.playbookIds})`;
-      const found = new Set(rows.map((r) => r.id));
-      const missing = input.playbookIds.filter((id) => !found.has(id));
-      if (missing.length) throw badRequest("unknown playbooks", { missing });
-    }
-    if (input.mcpServerIds?.length) {
-      const rows = await sql<{ id: string }[]>`
-        SELECT id FROM mcp_servers WHERE tenant_id = ${tenantId} AND id = ANY(${input.mcpServerIds})`;
-      const found = new Set(rows.map((r) => r.id));
-      const missing = input.mcpServerIds.filter((id) => !found.has(id));
-      if (missing.length) throw badRequest("unknown MCP servers", { missing });
-    }
-    if (input.actionIds?.length) {
-      const rows = await sql<{ id: string }[]>`
-        SELECT id FROM actions WHERE tenant_id = ${tenantId} AND id = ANY(${input.actionIds})`;
-      const found = new Set(rows.map((r) => r.id));
-      const missing = input.actionIds.filter((id) => !found.has(id));
-      if (missing.length) throw badRequest("unknown actions", { missing });
-    }
-    const models = s.models.forTenant(tenantId);
-    if (input.modelAlias !== undefined && !models.hasAlias(input.modelAlias)) {
-      throw badRequest(`unknown model alias "${input.modelAlias}"`, { aliases: models.describe().map((m) => m.alias) });
-    }
-    if (input.sourceIds?.length) {
-      const rows = await sql<{ id: string }[]>`
-        SELECT id FROM knowledge_sources WHERE tenant_id = ${tenantId} AND id = ANY(${input.sourceIds})`;
-      const found = new Set(rows.map((r) => r.id));
-      const missing = input.sourceIds.filter((id) => !found.has(id));
-      if (missing.length) throw badRequest("unknown knowledge sources", { missing });
-      await refuseFeedsAsKnowledge(tenantId, input.sourceIds);
-    }
-  }
+  /** Who saves a source, for the rules in knowledge/sources.ts. */
+  const writer = (c: Context<AppEnv>): SourceWriter => ({ tenantId: tid(c), role: c.get("actor").role, secretsKey: s.secretsKey });
 
-  /** A suggestions source holds no knowledge: an assistant shows it through suggestionSources.feedSourceId. */
-  async function refuseFeedsAsKnowledge(tenantId: string, ids: string[]) {
-    const feeds = await sql<{ id: string }[]>`SELECT id FROM knowledge_sources WHERE tenant_id = ${tenantId} AND id = ANY(${ids}) AND type = 'suggestions'`;
-    if (feeds.length) throw badRequest("suggestions sources are not searched: link one through suggestionSources.feedSourceId", { reason: "feed_as_knowledge", feeds: feeds.map((f) => f.id) });
-  }
-
-  const newSecret = () => `ea_whs_${randomToken(32)}`;
+  const newSecret = () => `ga_whs_${randomToken(32)}`;
   const snippet = (widgetId: string) =>
     `<script src="${s.cfg.PUBLIC_BASE_URL}/widget/loader.js" data-widget-id="${widgetId}" async></script>`;
 
@@ -268,7 +179,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
 
   route(app, { method: "post", path: "/v1/admin/assistants", tag: A, summary: "Create an assistant", auth: "admin", body: AssistantInput, response: { status: 201, schema: Assistant } },
     async (c, { body }) => {
-      await validateAssistantRefs(tid(c), body);
+      await validateAssistantRefs(sql, s.models, tid(c), body);
       return c.json(toAssistant(await createAssistant(sql, tid(c), body, { by: actorName(c), note: body.changeNote })), 201);
     });
 
@@ -290,7 +201,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
         base = rowAtVersion({ id: "ast_preview", tenant_id: tid(c), version: 0, created_at: now, updated_at: now } as AssistantRow, defaults, 0);
       }
       const draft = stripUndefined(body.draft);
-      await validateAssistantRefs(tid(c), draft);
+      await validateAssistantRefs(sql, s.models, tid(c), draft);
       const saved = assistantConfig(base);
       const style = draft.style ? updatedStyle(draft.style, saved.style) : saved.style;
       const assistant = rowAtVersion(base, { ...saved, ...draft, style }, base.version);
@@ -321,7 +232,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
 
   route(app, { method: "patch", path: "/v1/admin/assistants/{id}", tag: A, summary: "Update an assistant", auth: "admin", body: AssistantPatch, response: { status: 200, schema: Assistant } },
     async (c, { body }) => {
-      await validateAssistantRefs(tid(c), body);
+      await validateAssistantRefs(sql, s.models, tid(c), body);
       const { changeNote, ...patch } = body;
       const a = await updateAssistant(sql, tid(c), param(c, "id"), stripUndefined(patch), { by: actorName(c), note: changeNote });
       if (!a) throw notFound("assistant");
@@ -335,7 +246,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
     },
     async (c, { body }) => {
       if (!(await getSource(sql, tid(c), body.sourceId))) throw notFound("source");
-      await refuseFeedsAsKnowledge(tid(c), [body.sourceId]);
+      await refuseFeedsAsKnowledge(sql, tid(c), [body.sourceId]);
       const a = await sql.begin(async (tx) => {
         // The row lock makes concurrent edits of this assistant wait, so the list read here is current (a new
         // conversation does not).
@@ -493,7 +404,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       auth: "admin", body: WidgetInput, response: { status: 201, schema: CreatedWidget },
     },
     async (c, { body }) => {
-      if (!(await getAssistant(sql, tid(c), body.assistantId))) throw badRequest("unknown assistantId");
+      await assertWidgetAssistant(sql, tid(c), body.assistantId);
       refusePublicSuffix(body.allowedOrigins);
       const secret = newSecret();
       const w = await createWidget(sql, tid(c), body, encrypt(s.secretsKey, secret));
@@ -516,7 +427,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
 
   route(app, { method: "patch", path: "/v1/admin/widgets/{id}", tag: A, summary: "Update a widget", auth: "admin", body: WidgetPatch, response: { status: 200, schema: Widget } },
     async (c, { body }) => {
-      if (body.assistantId && !(await getAssistant(sql, tid(c), body.assistantId))) throw badRequest("unknown assistantId");
+      if (body.assistantId) await assertWidgetAssistant(sql, tid(c), body.assistantId);
       refusePublicSuffix(body.allowedOrigins);
       const w = await updateWidget(sql, tid(c), param(c, "id"), stripUndefined(body));
       if (!w) throw notFound("widget");
@@ -553,13 +464,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       auth: "admin", body: KnowledgeSourceInput, response: { status: 201, schema: KnowledgeSource },
     },
     async (c, { body }) => {
-      if (readsWithHeaders(body.type)) assertApiSourceWrite(c);
-      const { config, feed: feedInput, ...input } = body;
-      const feed = body.type === "suggestions" ? (feedInput ?? SuggestionFeedConfig.parse({})) : null;
-      if (feed) assertFeedInterval(input.syncIntervalHours);
-      const api = body.type === "api" && config ? { config: storedSettings(config, Object.keys(config.headers ?? {})), secretHeadersEnc: sealHeaders(s.secretsKey, config.headers ?? {}) } : {};
-      const fed = feed ? { config: storedFeed(feed, Object.keys(feed.headers ?? {})), secretHeadersEnc: sealHeaders(s.secretsKey, feed.headers ?? {}), syncIntervalHours: input.syncIntervalHours === undefined ? FEED_SYNC_HOURS : input.syncIntervalHours } : {};
-      const src = await createSource(sql, tid(c), { ...input, ...api, ...fed });
+      const src = await createSourceChecked(sql, writer(c), body);
       if (src.description) await embedSourceDescriptions(s.ingest, { tenantId: tid(c), sourceId: src.id });
       if (!isPushedSource(src.type)) {
         await setSourceStatus(sql, tid(c), src.id, "queued");
@@ -591,25 +496,9 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
 
   route(app, { method: "patch", path: "/v1/admin/sources/{id}", tag: A, summary: "Update a knowledge source", auth: "admin", body: KnowledgeSourcePatch, response: { status: 200, schema: KnowledgeSource } },
     async (c, { body }) => {
-      const { config, feed, ...rest } = body;
-      const before = await getSource(sql, tid(c), param(c, "id"));
-      if (!before) throw notFound("source");
-      if (readsWithHeaders(before.type)) assertApiSourceWrite(c);
-      if (before.type === "suggestions") assertFeedInterval(rest.syncIntervalHours);
-      const patch: Parameters<typeof updateSource>[3] = Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined));
-      if (feed && before.type === "suggestions") {
-        // Without headers in the new settings, the stored ones (and their names) stay.
-        patch.config = storedFeed(feed, feed.headers !== undefined ? Object.keys(feed.headers) : (feedSettingsOf(before)?.headerNames ?? []));
-        if (feed.headers !== undefined) patch.secretHeadersEnc = sealHeaders(s.secretsKey, feed.headers);
-      }
-      if (config && before.type === "api") {
-        // Without headers in the new settings, the stored ones (and their names) stay.
-        const current = config.headers === undefined ? before : null;
-        patch.config = storedSettings(config, config.headers !== undefined ? Object.keys(config.headers) : (current?.config?.headerNames ?? []));
-        if (config.headers !== undefined) patch.secretHeadersEnc = sealHeaders(s.secretsKey, config.headers);
-      }
-      const src = await updateSource(sql, tid(c), param(c, "id"), patch);
-      if (!src) throw notFound("source");
+      const saved = await updateSourceChecked(sql, writer(c), param(c, "id"), body);
+      if (!saved) throw notFound("source");
+      const { before, source: src } = saved;
       if (src.description && src.description !== before.description) await embedSourceDescriptions(s.ingest, { tenantId: tid(c), sourceId: src.id });
       // Who may read it, or its description, can change what answers suggested questions.
       await sourceChanged(sql, tid(c), src.id);
@@ -766,15 +655,17 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       auth: "admin", query: DocByExternalId, response: { status: 204 },
     },
     async (c, { query }) => {
-      if (!(await getSource(sql, tid(c), param(c, "id")))) throw notFound("source");
-      if (!(await deleteDocumentByExternalId(sql, tid(c), param(c, "id"), query.externalId))) throw notFound("document");
+      const src = await getSource(sql, tid(c), param(c, "id"));
+      if (!src) throw notFound("source");
+      if (!(await deleteSourceDocument(s.ingest, src, { externalId: query.externalId }))) throw notFound("document");
       await sourceChanged(sql, tid(c), param(c, "id"));
       return c.body(null, 204);
     });
 
   route(app, { method: "delete", path: "/v1/admin/sources/{id}/documents/{docId}", tag: A, summary: "Delete a document", auth: "admin", response: { status: 204 } },
     async (c) => {
-      if (!(await deleteDocument(sql, tid(c), param(c, "id"), param(c, "docId")))) throw notFound("document");
+      const src = await getSource(sql, tid(c), param(c, "id"));
+      if (!src || !(await deleteSourceDocument(s.ingest, src, { id: param(c, "docId") }))) throw notFound("document");
       await sourceChanged(sql, tid(c), param(c, "id"));
       return c.body(null, 204);
     });

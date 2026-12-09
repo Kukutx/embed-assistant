@@ -1,5 +1,5 @@
 import type { Context, Hono } from "hono";
-import { ReadinessConfirmation, ReadinessConfirmInput, ReadinessList, ReadinessQuery, ReadinessWithdrawInput, WidgetReadiness, WidgetReadinessQuery } from "@embed-assistant/protocol";
+import { ReadinessConfirmation, ReadinessConfirmInput, ReadinessList, ReadinessQuery, ReadinessWithdrawInput, WidgetReadiness, WidgetReadinessQuery } from "@m-ai-a/protocol";
 import { badRequest, conflictBecause, notFound } from "../../lib/errors.js";
 import { getWidget } from "../../db/store.js";
 import { confirmItem, confirmProblem, readinessItem, widgetReadiness, withdrawItem, type ReadinessDeps } from "../../readiness/readiness.js";

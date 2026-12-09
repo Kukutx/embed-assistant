@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Create an Always Free Arm VM on Oracle Cloud and install embed-assistant on it.
+# Create an Always Free Arm VM on Oracle Cloud and install m-ai-a on it.
 # Run it in OCI Cloud Shell (already signed in; nothing to configure):
 #
 #   bash <(curl -fsSL https://raw.githubusercontent.com/Kukutx/m-ai-a/main/deploy/oracle-cloud/create-vm.sh) "ssh-ed25519 AAAA... you@host"
 #
 # The argument is the SSH public key that may log in as `ubuntu`. The script creates (or
-# reuses) a VCN "embed-assistant" with ports 22, 80 and 443 open, launches a
+# reuses) a VCN "m-ai-a" with ports 22, 80 and 443 open, launches a
 # VM.Standard.A1.Flex instance (OCPUS, default 1; MEMORY_GB, default 6) with Ubuntu 24.04,
 # and keeps retrying while the region answers "Out of host capacity" (RETRY_MINUTES,
 # default 180). On first boot the VM runs deploy/single-server/install.sh, so the console is
@@ -16,7 +16,7 @@
 set -euo pipefail
 
 PUBKEY=${1:-}
-NAME=${NAME:-embed-assistant}
+NAME=${NAME:-}
 OCPUS=${OCPUS:-1}
 MEMORY_GB=${MEMORY_GB:-6}
 RETRY_MINUTES=${RETRY_MINUTES:-180}
@@ -32,6 +32,13 @@ trap 'echo "Stopped at line $LINENO (exit code $?)."' ERR
 say() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 val() { local v; v=$("$@" 2>/dev/null || true); [ "$v" = "null" ] && v=""; printf '%s' "$v"; }
 
+# NAME: m-ai-a, or embed-assistant for a VM or network made before 1.0.45 under that name (until 1.0.48).
+named() { [ -n "$(val oci compute instance list -c "$C" --display-name "$1" --query 'data[0].id' --raw-output)$(val oci network vcn list -c "$C" --display-name "$1" --query 'data[0].id' --raw-output)" ]; }
+if [ -z "$NAME" ]; then
+  NAME=m-ai-a
+  if ! named m-ai-a && named embed-assistant; then NAME=embed-assistant; fi  # alias until 1.0.48
+fi
+
 say "Checking for an existing instance"
 for state in RUNNING PROVISIONING STARTING STOPPED; do
   ID=$(val oci compute instance list -c "$C" --display-name "$NAME" --lifecycle-state "$state" --query 'data[0].id' --raw-output)
@@ -43,7 +50,7 @@ if [ -z "$ID" ]; then
   VCN=$(val oci network vcn list -c "$C" --display-name "$NAME" --lifecycle-state AVAILABLE --query 'data[0].id' --raw-output)
   if [ -z "$VCN" ]; then
     VCN=$(oci network vcn create -c "$C" --display-name "$NAME" --cidr-blocks '["10.20.0.0/16"]' \
-      --dns-label embedasst --wait-for-state AVAILABLE --query data.id --raw-output)
+      --dns-label gavcn --wait-for-state AVAILABLE --query data.id --raw-output)
   fi
   IGW=$(val oci network internet-gateway list -c "$C" --vcn-id "$VCN" --query 'data[0].id' --raw-output)
   if [ -z "$IGW" ]; then
@@ -85,10 +92,10 @@ if [ -z "$ID" ]; then
 #!/bin/bash
 # Retry: on first boot apt may still be locked by the image's own updates.
 # The log holds the first admin key, so only root may read it.
-install -m 600 /dev/null /var/log/embed-assistant-install.log
+install -m 600 /dev/null /var/log/m-ai-a-install.log
 for i in 1 2 3 4 5; do
   curl -fsSL $RAW/deploy/single-server/install.sh -o /root/install.sh &&
-    bash /root/install.sh >> /var/log/embed-assistant-install.log 2>&1 && break
+    bash /root/install.sh >> /var/log/m-ai-a-install.log 2>&1 && break
   sleep 60
 done
 EOF

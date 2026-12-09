@@ -14,7 +14,7 @@
 import { context, propagation, SpanKind, SpanStatusCode, trace, type Attributes, type Span } from "@opentelemetry/api";
 import type { Sampler, SpanLimits, SpanProcessor } from "@opentelemetry/sdk-trace";
 
-export const tracer = trace.getTracer("embed-assistant");
+export const tracer = trace.getTracer("m-ai-a");
 
 export interface TelemetryHandle {
   shutdown(): Promise<void>;
@@ -38,7 +38,7 @@ export async function initTelemetry(version: string, env: NodeJS.ProcessEnv = pr
   });
   return registerTracing({
     spanProcessors: [new BatchSpanProcessor({ exporter: new OTLPTraceExporter(), ...batch })],
-    attributes: { "service.name": env.OTEL_SERVICE_NAME || "embed-assistant", "service.version": version },
+    attributes: { "service.name": env.OTEL_SERVICE_NAME || "m-ai-a", "service.version": version },
     env,
   });
 }

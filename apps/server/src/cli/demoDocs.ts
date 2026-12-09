@@ -19,7 +19,7 @@ Every widget has a list of allowed origins, such as https://www.example.com. Req
 Optional attributes on the script tag: data-locale (for example zh or it), data-position (bottom-right or bottom-left), data-accent-color, data-open (open on load) and data-launcher="false" to hide the default button and open the chat from your own button.
 
 ## JavaScript API
-After loading, window.EmbedAssistant offers open(), close(), toggle(), ask(question), setContext({ url, title, attributes }), identify(getUserToken) and on(event, handler).`,
+After loading, window.MAiA offers open(), close(), toggle(), ask(question), setContext({ url, title, attributes }), identify(getUserToken) and on(event, handler).`,
   },
   {
     slug: "identity",
@@ -32,7 +32,7 @@ Without any setup, visitors are anonymous. They only get answers from knowledge 
 ## Signed-in users
 To recognise a signed-in user, your backend signs a short JSON Web Token with the widget's identity secret (HS256). Claims: sub (your user id, required), exp (required, at most one hour ahead), and optionally name, email and groups.
 
-Pass a function that returns a fresh token: EmbedAssistant.identify(async () => (await fetch("/my-backend/assistant-token")).text()).
+Pass a function that returns a fresh token: MAiA.identify(async () => (await fetch("/my-backend/assistant-token")).text()).
 
 Any language that can sign a JWT works: Node.js, Python, Go, Java, C#, Ruby, Rust and others.
 
