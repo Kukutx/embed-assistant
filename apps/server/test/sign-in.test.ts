@@ -4,7 +4,7 @@
  * set-password links, forgot password, the request rules of /auth and the audit log.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { ErrorCode } from "@embed-assistant/protocol";
+import { ErrorCode } from "@m-ai-a/protocol";
 import { ApiError } from "../src/lib/errors.js";
 import { sha256 } from "../src/lib/crypto.js";
 import { backgroundIdle } from "../src/lib/background.js";
