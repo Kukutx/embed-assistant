@@ -109,7 +109,7 @@ Look at **Knowledge**: the **Status** column and the error under it.
 | Website source: **failed**, and the technical details say **robots.txt answered HTTP …** | The site's `robots.txt`, which says what may be read, answered an error; no page was read and nothing changed | Wait: the sync tries again on its own; if it keeps failing, ask whoever runs the site to check `robots.txt` |
 | Stuck on **queued** or **updating** for a long time | A very large site, or a server busy with other syncs | Wait; if nothing moves for an hour, call technical support |
 
-The Overview alert "The knowledge source … could not be updated" means the same. Meanwhile, answers use the last copy that was read.
+The Overview alert "The knowledge source … could not be updated" means the same. Meanwhile, answers use the last copy that was read; when no page was ever read, the alert says so, and the assistant has nothing from this source until a sync succeeds.
 
 ## The chat on the site
 

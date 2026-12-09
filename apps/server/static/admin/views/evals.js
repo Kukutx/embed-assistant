@@ -628,11 +628,15 @@ export async function offerQualityRuns(assistantIds, intro) {
   const start = async (r) => {
     try {
       await api("POST", `/evals/${r.s.id}/runs`, {});
-      r.button.replaceWith(open(r.s, tx("Started: open")));
+      r.link = open(r.s, tx("Started: open"));
     } catch (err) {
       if (err?.status !== 409 || err.details?.reason !== "already_running") throw err;
-      r.button.replaceWith(open(r.s, tx("Already running: open")));
+      r.link = open(r.s, tx("Already running: open"));
     }
+    // The link takes the button's place, and its focus: a button taken away drops it to the page.
+    const focused = document.activeElement === r.button;
+    r.button.replaceWith(r.link);
+    if (focused) r.link.focus();
     // A failure said on the line before (by Run all) no longer holds.
     r.msg.replaceChildren();
   };
@@ -644,14 +648,17 @@ export async function offerQualityRuns(assistantIds, intro) {
   });
   const all = h("button", { class: "btn primary", type: "button", text: tx("Run all") });
   // Each suite on its own: one that fails says why on its line, and the others still start.
+  // safely() keeps it busy, and focused, while it runs; it is turned off once nothing is left to run, after giving
+  // its focus to the first run started (a button turned off drops it to the page).
   all.onclick = safely(async () => {
-    all.disabled = true;
     for (const r of rows) {
       if (!r.button.isConnected) continue;
       r.msg.replaceChildren();
       await start(r).catch((err) => r.msg.replaceChildren(errorNotice(err)));
     }
-    all.disabled = rows.every((r) => !r.button.isConnected);
+    if (rows.some((r) => r.button.isConnected)) return;
+    if (document.activeElement === all) rows[0].link.focus();
+    all.disabled = true;
   });
   const dlg = modal(
     tx("Run the quality tests again?"),

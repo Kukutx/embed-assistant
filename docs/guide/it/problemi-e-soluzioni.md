@@ -109,7 +109,7 @@ Guarda **Base di conoscenza**: la colonna **Stato** e l'errore riportato sotto.
 | Fonte sito web: **non riuscita**, e i dettagli tecnici dicono **robots.txt answered HTTP …** | Il file `robots.txt` del sito, che dice cosa si può leggere, ha risposto con un errore; non è stata letta nessuna pagina e non è cambiato nulla | Attendi: l'aggiornamento riprova da solo; se continua a non riuscire, chiedi a chi gestisce il sito di controllare il `robots.txt` |
 | Ferma a lungo su **in coda** o **aggiornamento in corso** | Un sito molto grande, oppure un server impegnato con altri aggiornamenti | Attendi; se dopo un'ora non cambia nulla, avvisa l'assistenza tecnica |
 
-L'avviso della Panoramica «Non è stato possibile aggiornare la fonte …» ha lo stesso significato. Nel frattempo le risposte usano l'ultima copia letta.
+L'avviso della Panoramica «Non è stato possibile aggiornare la fonte …» ha lo stesso significato. Nel frattempo le risposte usano l'ultima copia letta; se non è mai stata letta nessuna pagina, l'avviso lo dice e l'assistente non ha contenuti da questa fonte finché un aggiornamento non riesce.
 
 ## La chat nel sito
 
