@@ -162,16 +162,17 @@ On SIGTERM (a rolling update, `docker compose stop`, a node drain) an instance:
    (default 25 seconds);
 3. stops the rest: they end with `run.failed` and the code `executor_lost`
    ("the answer was interrupted, try again" in the visitor's language), the
-   same as when an instance is lost;
-4. closes the database pool (up to 5 seconds) and exits.
+   same as when an instance is lost (up to 5 seconds);
+4. sends the last run events to the other instances and closes the database
+   (up to 10 seconds, when the database does not answer), and exits.
 
 The orchestrator must wait longer than that, or it kills the process first
 and those answers are only marked failed about 12 seconds later
-(`RUN_REAPER_STALE_MS`) by another instance. Keep `SHUTDOWN_GRACE_MS` about 10 seconds below its limit:
+(`RUN_REAPER_STALE_MS`) by another instance. Keep `SHUTDOWN_GRACE_MS` about 15 seconds below its limit:
 
 | Runs on | Its limit | With the default 25 s |
 | --- | --- | --- |
-| Kubernetes (Helm chart) | `terminationGracePeriodSeconds` (60), which also covers `preStopSleepSeconds` (5) before SIGTERM | fits; up to `45000` fits too |
+| Kubernetes (Helm chart) | `terminationGracePeriodSeconds` (60), which also covers `preStopSleepSeconds` (5) before SIGTERM | fits; up to `40000` fits too |
 | Kubernetes defaults | 30 seconds | lower it to `15000`, or raise the grace period |
 | Docker Compose | `stop_grace_period` (60 s in `docker-compose.yml`; Docker's own default is 10 s) | fits |
 
@@ -204,7 +205,7 @@ stream), so scale out with replicas and give Postgres its own machine. The
 model provider's rate limits usually bind long before this.
 
 Since 1.0.41 streamed text is written at once for the first words, then every
-150 ms or 400 characters (since 1.0.44 every 250 ms after the answer's first
+150 ms or 400 characters (since 1.0.45 every 250 ms after the answer's first
 second), and each event is announced with its content, so streams no longer
 read each event back.
 In the test suite (`test/streaming.test.ts`, the same stand-in answer: 60
@@ -222,20 +223,20 @@ OLLAMA_BASE_URL=http://localhost:9912 DEFAULT_DAILY_TOKEN_BUDGET=0 \
 BASE=http://localhost:8787 WIDGET=wgt_... VUS=400 QUESTIONS=3 node scripts/loadtest/run.mjs
 ```
 
-### Measured again for 1.0.44
+### Measured again for 1.0.45
 
 The table above was measured on 2026-11-20 on another machine, before the
-streaming changes of 1.0.41 and 1.0.44: it is kept for comparison, and so is
+streaming changes of 1.0.41 and 1.0.45: it is kept for comparison, and so is
 the figure of about 400 visitors. Measure on a Linux server like yours before
 quoting how many visitors one instance serves.
 
-On 2026-12-08 1.0.43 and 1.0.44 ran the same load in turns on a Windows 11 PC
+On 2026-12-08 1.0.43 and 1.0.45 ran the same load in turns on a Windows 11 PC
 (Intel Core Ultra 7 355, 8 cores, 32 GB; Node.js 26; Postgres 18.7 in Docker
 with 8 CPUs and 7.8 GB, shared with other test databases) that was also busy
 with other work: one instance with `DATABASE_POOL_MAX=10`. A stand-in model
 streams 60 words 30 ms apart; each visitor, from an IP address of its own,
 opens a conversation and asks 3 questions in a row, with query rewriting and
-follow-up suggestions on. Seconds, p50 / p95, 1.0.43 → 1.0.44; no errors.
+follow-up suggestions on. Seconds, p50 / p95, 1.0.43 → 1.0.45; no errors.
 
 | Visitors at once | First words | Whole answer |
 | --- | --- | --- |
@@ -252,10 +253,10 @@ default `MAX_CONCURRENT_RUNS=100`, 200 visitors at once wait for a place
 (first words about 4.5 s with either version), and at 50 the two versions
 differ by less than the noise. With 1.0.43 Postgres spent
 most of its waiting on the lock that puts commits with `NOTIFY` in line;
-with 1.0.44 that wait is gone and writes wait for the disk (the WAL), the
+with 1.0.45 that wait is gone and writes wait for the disk (the WAL), the
 next limit. The server's event store alone (pool of 10, another instance
 listening) took about 520 to 630 events a second on 1.0.43 whether 10, 50
-or 200 answers were writing, and 1,040, 1,440 and 2,690 on 1.0.44, each one
+or 200 answers were writing, and 1,040, 1,440 and 2,690 on 1.0.45, each one
 reaching the other instance in order with its content. Measured again on
 2026-12-09 with announcements on their own connection: the same within the
 noise of the busy PC (490 to 1,230 events a second, against 120 to 370 on
@@ -266,7 +267,7 @@ twice and resumed at once ended complete, with no gaps or repeats.
 
 Visitors behind one IP address, with the default limits: on 1.0.43, of 25
 and 50 visitors asking at once 60 % and 80 % of the questions were refused
-as busy, and each refusal used up the hourly allowance; on 1.0.44 none of
+as busy, and each refusal used up the hourly allowance; on 1.0.45 none of
 25 and 20 to 23 % of 50 (past `MAX_ACTIVE_RUNS_PER_IP`, 40), without using
 it up.
 
