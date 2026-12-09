@@ -216,6 +216,8 @@ describe("monitoring", () => {
       "ga_budget_extractive_runs_total",
       "ga_rejected_total",
       "ga_private_peer_requests_total",
+      "ga_mail_failed_total",
+      "ga_console_password_sign_ins_total",
     ]) expect(text, name).toContain(`# HELP ${name} `);
   });
 });
