@@ -1,5 +1,5 @@
 /** English: see types.ts. */
-import { DEFAULT_HANDOFF_MESSAGE, DEFAULT_REFUSAL_MESSAGE, DEFAULT_SUPPORT_MESSAGE } from "@embed-assistant/protocol";
+import { DEFAULT_HANDOFF_MESSAGE, DEFAULT_REFUSAL_MESSAGE, DEFAULT_SUPPORT_MESSAGE } from "@m-ai-a/protocol";
 import type { ServerLanguage } from "./types.js";
 
 export default {

@@ -1,13 +1,13 @@
 // Applies the console theme picked in the menu before the page paints (no flash of the other theme).
 try {
-  const theme = localStorage.getItem("embed-assistant-admin-theme");
+  const theme = localStorage.getItem("m-ai-a-admin-theme");
   if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
 } catch {}
 // Applies the last brand (accent colours, tab icon, name) before the page paints; lib/brand.js keeps it.
 // Loaded after admin.css, so the brand's colours come later and win.
 try {
-  const cache = JSON.parse(localStorage.getItem("embed-assistant-admin-brand") || "{}");
-  const entry = (sessionStorage.getItem("embed-assistant-admin-key") && cache.console) || cache.signin;
+  const cache = JSON.parse(localStorage.getItem("m-ai-a-admin-brand") || "{}");
+  const entry = (sessionStorage.getItem("m-ai-a-admin-key") && cache.console) || cache.signin;
   if (entry && typeof entry.css === "string" && entry.css) {
     const style = document.createElement("style");
     style.id = "brand-style";

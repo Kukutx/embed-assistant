@@ -13,7 +13,7 @@ export async function withMaintenanceLock<T>(sql: Sql, task: string, fn: () => P
   const lock = lockConnection(sql);
   try {
     const result = await lock.begin(async (tx) => {
-      const [row] = await tx<{ ok: boolean }[]>`SELECT pg_try_advisory_xact_lock(hashtextextended(${`embed-assistant:${task}`}, 0)) AS ok`;
+      const [row] = await tx<{ ok: boolean }[]>`SELECT pg_try_advisory_xact_lock(hashtextextended(${`m-ai-a:${task}`}, 0)) AS ok`;
       if (!row?.ok) return { ran: false as const };
       return { ran: true as const, value: await fn() };
     });

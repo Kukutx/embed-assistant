@@ -116,11 +116,11 @@ With `features.helpCenter` on, the widget shows Home, Messages and Help tabs at 
 - `GET /v1/help/articles?collection=&cursor=&limit=`: articles by title, in pages (`nextCursor`). With `q=`, the best matches first, each with the passage that matched; searches count in Insights.
 - `GET /v1/help/articles/{id}`: one article as markdown (`content`), with its `url` when it came from a website.
 
-Visitors only see documents they could also get as sources in an answer, so signed-in users with more access groups see more articles. In an answer, a source that has no web page of its own (an uploaded file, an article written in the console) opens in the widget's reader. From the page, `EmbedAssistant.showHelp()` opens the Help tab, `showHelp({ query })` a search and `showHelp({ articleId })` one article (a citation's or search result's `documentId`), for "?" links next to your own forms.
+Visitors only see documents they could also get as sources in an answer, so signed-in users with more access groups see more articles. In an answer, a source that has no web page of its own (an uploaded file, an article written in the console) opens in the widget's reader. From the page, `MAiA.showHelp()` opens the Help tab, `showHelp({ query })` a search and `showHelp({ articleId })` one article (a citation's or search result's `documentId`), for "?" links next to your own forms.
 
 ### Search without an answer
 
-`POST /v1/search` with `{ "query": "reset password", "limit": 5 }` (session token, like the chat endpoints) returns `{ results: Citation[] }`: the passages the assistant would read, best first, from the knowledge this visitor may read, without calling a language model. Use it for a search box, or to suggest articles before a contact form. In the page: `await EmbedAssistant.search("reset password")`. Searches (and those that found nothing) appear in Insights. Admins can test retrieval with `GET /v1/admin/assistants/{id}/search?q=…&access=staff` or *Knowledge → Test search* in the console.
+`POST /v1/search` with `{ "query": "reset password", "limit": 5 }` (session token, like the chat endpoints) returns `{ results: Citation[] }`: the passages the assistant would read, best first, from the knowledge this visitor may read, without calling a language model. Use it for a search box, or to suggest articles before a contact form. In the page: `await MAiA.search("reset password")`. Searches (and those that found nothing) appear in Insights. Admins can test retrieval with `GET /v1/admin/assistants/{id}/search?q=…&access=staff` or *Knowledge → Test search* in the console.
 
 Rules:
 
@@ -137,7 +137,7 @@ Rules:
 
 ## Admin API
 
-`Authorization: Bearer ea_admin_…` (create the first key with `seed.js --new-admin-key`, more in the console under *Settings*), or a console session token `ea_cs_…` from single sign-on, limited by the person's role ([access.md](access.md)). Resources:
+`Authorization: Bearer ga_admin_…` (create the first key with `seed.js --new-admin-key`, more in the console under *Settings*), or a console session token `ga_cs_…` from single sign-on, limited by the person's role ([access.md](access.md)). Resources:
 
 | Path | |
 |---|---|
@@ -207,7 +207,7 @@ Every error is `{ "error": { "code", "message", "requestId", "details?" } }`. `m
 
 For operators of a multi-tenant installation, enabled by `PLATFORM_ADMIN_TOKEN`: `/v1/platform/tenants` to create (with a first admin key), list with usage, rename, suspend, reactivate and delete tenants, and issue recovery keys. See [operations.md](operations.md#tenants).
 
-Keys have a scope: `admin` keys (`ea_admin_…`) can use the whole admin API; `mcp` keys (`ea_mcp_…`) can only use the MCP endpoint `/mcp` ([mcp.md](mcp.md)) and get `401` here. Admin endpoints have no CORS: call them from your backend or the bundled console.
+Keys have a scope: `admin` keys (`ga_admin_…`) can use the whole admin API; `mcp` keys (`ga_mcp_…`) can only use the MCP endpoint `/mcp` ([mcp.md](mcp.md)) and get `401` here. Admin endpoints have no CORS: call them from your backend or the bundled console.
 
 ## Compatibility
 

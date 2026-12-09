@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const server = join(root, "apps", "server");
-const url = new URL(process.env.E2E_DATABASE_URL ?? "postgres://postgres:postgres@localhost:5432/embed_assistant_e2e");
+const url = new URL(process.env.E2E_DATABASE_URL ?? "postgres://postgres:postgres@localhost:5432/m_ai_a_e2e");
 const database = url.pathname.slice(1);
 // The database is dropped and recreated, so refuse any name that does not mark it as a test database.
 if (!/^[a-z0-9_]*e2e[a-z0-9_]*$/.test(database)) throw new Error(`E2E_DATABASE_URL must name a throwaway database with "e2e" in its name, not ${database}`);

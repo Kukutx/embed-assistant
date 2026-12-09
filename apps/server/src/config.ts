@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { OutputMarking } from "@embed-assistant/protocol";
+import { OutputMarking } from "@m-ai-a/protocol";
 import { LANGUAGES, type Language } from "./i18n/languages/index.js";
 import { readModelsFile } from "./models/registry.js";
 
@@ -36,8 +36,8 @@ const EnvSchema = z.object({
   DATABASE_URL: z
     .string()
     .min(1)
-    .refine((v) => /^postgres(ql)?:\/\//i.test(v.trim()), "must start with postgres:// or postgresql://, e.g. postgres://user:password@db.example.org:5432/embed_assistant")
-    .default("postgres://postgres:postgres@localhost:5432/embed_assistant"),
+    .refine((v) => /^postgres(ql)?:\/\//i.test(v.trim()), "must start with postgres:// or postgresql://, e.g. postgres://user:password@db.example.org:5432/m_ai_a")
+    .default("postgres://postgres:postgres@localhost:5432/m_ai_a"),
   DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(200).default(10),
   /** Root secret. Session tokens and stored widget secrets are derived from it. */
   SECRET_KEY: z.string().min(32, "SECRET_KEY must be at least 32 characters"),
@@ -198,7 +198,7 @@ const EnvSchema = z.object({
   /**
    * User-Agent of the requests that read knowledge sources (pages, sitemaps, robots.txt, APIs), so site
    * admins see who reads them, e.g. "ComuneDiEsempio-assistente/1.0 (+https://www.example.com/assistente)".
-   * Unset: the built-in one. Its first word also selects the robots.txt group, besides "embed-assistant".
+   * Unset: the built-in one. Its first word also selects the robots.txt group, besides "m-ai-a".
    */
   FETCH_USER_AGENT: z
     .string()

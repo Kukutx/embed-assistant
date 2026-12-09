@@ -33,12 +33,12 @@ importers:
       '@anthropic-ai/sdk':
         specifier: ^1.16.0
         version: 1.16.0(zod@4.6.7)
-      '@embed-assistant/protocol':
-        specifier: workspace:*
-        version: link:../../packages/protocol
       '@hono/node-server':
         specifier: ^2.1.11
         version: 2.1.11(hono@4.13.23)
+      '@m-ai-a/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
       '@opentelemetry/api':
         specifier: 1.10.0
         version: 1.10.0
@@ -116,7 +116,7 @@ importers:
 
   packages/widget:
     devDependencies:
-      '@embed-assistant/protocol':
+      '@m-ai-a/protocol':
         specifier: workspace:*
         version: link:../protocol
       esbuild:

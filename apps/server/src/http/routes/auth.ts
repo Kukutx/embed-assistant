@@ -3,7 +3,7 @@
  *
  * Browser flow: /auth/oidc/start -> identity provider -> /auth/oidc/callback,
  * which redirects to the console with a one-time code; the console exchanges
- * it at POST /auth/session for a bearer session token (`ea_cs_...`) that it
+ * it at POST /auth/session for a bearer session token (`ga_cs_...`) that it
  * sends to the admin API like an API key. The admin API never uses cookies,
  * so it needs no CSRF protection; the only cookie is the short-lived, signed
  * sign-in state scoped to /auth/oidc.
@@ -12,7 +12,7 @@ import type { Context, Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { jwtVerify, SignJWT } from "jose";
 import { z } from "zod";
-import { ConsoleLogin, ConsoleUser, ConsoleUserInput, ConsoleUserPatch, Me, SignInBrand, SsoConfig, SsoConfigInput } from "@embed-assistant/protocol";
+import { ConsoleLogin, ConsoleUser, ConsoleUserInput, ConsoleUserPatch, Me, SignInBrand, SsoConfig, SsoConfigInput } from "@m-ai-a/protocol";
 import {
   createLoginCode,
   createUser,
@@ -44,7 +44,7 @@ import { param, route } from "../define.js";
 import type { AppEnv, Services } from "../env.js";
 import { matchesEtag } from "../middleware.js";
 
-const STATE_COOKIE = "ea_oidc";
+const STATE_COOKIE = "ga_oidc";
 const STATE_PATH = "/auth/oidc";
 
 interface PendingLogin extends AuthRequest {

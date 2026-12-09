@@ -6,7 +6,7 @@
  *
  * All requests go through the SSRF-safe fetcher. Responses may be JSON or SSE.
  */
-import type { McpRemoteTool } from "@embed-assistant/protocol";
+import type { McpRemoteTool } from "@m-ai-a/protocol";
 import { safeFetch } from "../knowledge/safeFetch.js";
 import {
   encodeHeaderValue,
@@ -80,7 +80,7 @@ export class McpClient {
   constructor(private readonly conn: McpConnection) {}
 
   private clientInfo() {
-    return { name: "embed-assistant", version: this.conn.clientVersion };
+    return { name: "m-ai-a", version: this.conn.clientVersion };
   }
 
   /** Establish the protocol era (once per client). */
@@ -184,7 +184,7 @@ export class McpClient {
       timeoutMs: 10_000,
       maxBytes: 64 * 1024,
       accept: "application/json, text/event-stream",
-      userAgent: `embed-assistant-mcp/${this.conn.clientVersion}`,
+      userAgent: `m-ai-a-mcp/${this.conn.clientVersion}`,
       ...(signal ? { signal } : {}),
     });
   }
@@ -216,7 +216,7 @@ export class McpClient {
       timeoutMs: this.conn.timeoutMs ?? 30_000,
       maxBytes: 2 * 1024 * 1024,
       accept: "application/json, text/event-stream",
-      userAgent: `embed-assistant-mcp/${this.conn.clientVersion}`,
+      userAgent: `m-ai-a-mcp/${this.conn.clientVersion}`,
       stopWhen: (b) => b.includes(`"${id}"`) && parseSseMessages(b).some((m) => m.id === id),
       ...(o.signal ? { signal: o.signal } : {}),
     });

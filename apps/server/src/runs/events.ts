@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
-import type { ConversationEvent, ConversationEventType, RunEvent, RunEventType } from "@embed-assistant/protocol";
+import type { ConversationEvent, ConversationEventType, RunEvent, RunEventType } from "@m-ai-a/protocol";
 import type { Sql } from "../db/pool.js";
 
-const CHANNEL = "ea_run_events";
-const CONV_CHANNEL = "ea_conversation_events";
+const CHANNEL = "ga_run_events";
+const CONV_CHANNEL = "ga_conversation_events";
 /** Emitted when the notification connection is (re)established: notifications may have been missed. */
 const RESYNC = Symbol("resync");
 

@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { ATTACHMENT_FILE_MAX_BYTES, ATTACHMENT_MAX_BYTES, ErrorCode, STORABLE_TEXT_HINT, type ErrorBody } from "@embed-assistant/protocol";
+import { ATTACHMENT_FILE_MAX_BYTES, ATTACHMENT_MAX_BYTES, ErrorCode, STORABLE_TEXT_HINT, type ErrorBody } from "@m-ai-a/protocol";
 import { auditTrail } from "../lib/audit.js";
 import { ApiError } from "../lib/errors.js";
 import { UnreadableSecretError } from "../lib/storedSecrets.js";

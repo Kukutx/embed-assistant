@@ -10,7 +10,7 @@ export async function actions(main) {
   // Changing and testing actions needs config:write; other roles may look at them.
   const write = allowed("config:write");
   main.append(
-    h("p", { class: "muted", text: tx("HTTP endpoints the assistant can call as tools: look up an order, create a ticket, book a demo. Requests are signed (EA-Signature) with the widget identity secret.") }),
+    h("p", { class: "muted", text: tx("HTTP endpoints the assistant can call as tools: look up an order, create a ticket, book a demo. Requests are signed (GA-Signature) with the widget identity secret.") }),
     write ? h("div", { class: "row", style: "margin-bottom:12px" }, h("button", { class: "btn primary", type: "button", onclick: () => actionForm(null), text: tx("New action") })) : null,
     h(
       "div",
@@ -118,7 +118,7 @@ function actionForm(x) {
     field(tx("Parameters (JSON Schema)"), f.parameters),
     field(tx("Headers (JSON, stored encrypted)"), f.headers, x?.headersUnreadable ? h("span", { class: "bad", text: tx("Headers not readable: enter them again.") }) : null),
     h("label", { class: "check" }, f.confirm, tx("Ask the visitor before each call (use for anything that changes data)")),
-    h("label", { class: "check" }, f.requireUser, tx("Signed-in users only; forward their identity as EA-User-* headers")),
+    h("label", { class: "check" }, f.requireUser, tx("Signed-in users only; forward their identity as GA-User-* headers")),
     h("label", { class: "check" }, f.enabled, tx("Action enabled")),
     msg,
     write ? h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit", text: x ? tx("Save") : tx("Create") })) : null,

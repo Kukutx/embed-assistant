@@ -10,7 +10,7 @@
  * removes entries older than AUDIT_RETENTION_DAYS.
  */
 import type { MiddlewareHandler } from "hono";
-import type { AuditEvent } from "@embed-assistant/protocol";
+import type { AuditEvent } from "@m-ai-a/protocol";
 import type { Sql } from "../db/pool.js";
 import type { AppEnv, Services } from "../http/env.js";
 import { emitWebhook } from "../webhooks/webhooks.js";

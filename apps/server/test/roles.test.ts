@@ -5,7 +5,7 @@
  */
 import { Hono } from "hono";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ROLE_PERMISSIONS, SsoConfigInput, type Role } from "@embed-assistant/protocol";
+import { ROLE_PERMISSIONS, SsoConfigInput, type Role } from "@m-ai-a/protocol";
 import { generateAdminKey } from "../src/auth/adminKey.js";
 import { createLoginCode, createUser, redeemLoginCode } from "../src/auth/console.js";
 import { canManageRole, routePermission } from "../src/auth/permissions.js";

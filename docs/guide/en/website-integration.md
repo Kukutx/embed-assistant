@@ -35,11 +35,11 @@ Look, start screen, language and features are set in the console, not in the cod
 
 ## PHP sites
 
-For sites built in PHP, the helper `embed_assistant.php` in [examples/php](../../../examples/php/) prints the code safely, taking the options from your own settings or database. Copy the file into your project, then in the page template, before `</body>`:
+For sites built in PHP, the helper `m_ai_a.php` in [examples/php](../../../examples/php/) prints the code safely, taking the options from your own settings or database. Copy the file into your project, then in the page template, before `</body>`:
 
 ```php
-<?php require_once __DIR__ . '/embed_assistant.php'; ?>
-<?php ea_widget(
+<?php require_once __DIR__ . '/m_ai_a.php'; ?>
+<?php ga_widget(
     [
         'widgetId' => 'wgt_…',
         'locale'   => 'en',
@@ -68,7 +68,7 @@ You can add attributes to the script tag. An attribute on the page wins over the
 | `data-offset-x`, `data-offset-y` | Distance in pixels from the side and the bottom (0 to 400) | `data-offset-y="96"` |
 | `data-storage` | `session`: forget the conversation when the tab closes (shared computers) | `data-storage="session"` |
 | `data-open` | Open the chat when the page loads (for a help page) | `data-open` |
-| `data-launcher="false"` | No floating button: open the chat from your own button with `EmbedAssistant.open()` | |
+| `data-launcher="false"` | No floating button: open the chat from your own button with `MAiA.open()` | |
 | `data-target` | Show the chat inside an element of the page instead of a floating window | `data-target="#help"` |
 | `data-page-context="false"` | Do not send the page address and title with questions | |
 
@@ -77,8 +77,8 @@ The full list, for developers, is in the main [README](../../../README.md#embed-
 Your own button that opens the chat, or asks a question:
 
 ```html
-<button type="button" onclick="EmbedAssistant.open()">Ask the assistant</button>
-<button type="button" onclick="EmbedAssistant.ask('How do I reset my password?')">Forgot your password?</button>
+<button type="button" onclick="MAiA.open()">Ask the assistant</button>
+<button type="button" onclick="MAiA.ask('How do I reset my password?')">Forgot your password?</button>
 ```
 
 ## Page context
@@ -89,8 +89,8 @@ A developer can add a few labels that help the assistant, for example the sectio
 
 ```html
 <script>
-  window.EmbedAssistant = window.EmbedAssistant || [];
-  EmbedAssistant.push(["setContext", { attributes: { section: "billing", plan: "business" } }]);
+  window.MAiA = window.MAiA || [];
+  MAiA.push(["setContext", { attributes: { section: "billing", plan: "business" } }]);
 </script>
 ```
 
@@ -115,15 +115,15 @@ In the page (on every page, after the user has signed in):
 
 ```html
 <script>
-  window.EmbedAssistant = window.EmbedAssistant || [];
-  EmbedAssistant.push(["identify", async () => {
+  window.MAiA = window.MAiA || [];
+  MAiA.push(["identify", async () => {
     const res = await fetch("/api/assistant-token", { credentials: "include" });
     return res.ok ? res.text() : null; // null = not signed in
   }]);
 </script>
 ```
 
-On sign-out, call `EmbedAssistant.identify(null)`. Changing identity starts a new conversation, so nobody sees someone else's chat.
+On sign-out, call `MAiA.identify(null)`. Changing identity starts a new conversation, so nobody sees someone else's chat.
 
 A token endpoint in plain PHP, for example `/api/assistant-token`, reading the user from your session (adapt the two marked lines):
 
@@ -135,11 +135,11 @@ $userId = $_SESSION['user_id'] ?? null;                 // adapt: your session's
 if ($userId === null) { http_response_code(401); exit; }
 $secret = getenv('ASSISTANT_IDENTITY_SECRET');          // adapt: where you keep the identity secret
 
-function ea_b64url($data) { return rtrim(strtr(base64_encode($data), '+/', '-_'), '='); }
+function ga_b64url($data) { return rtrim(strtr(base64_encode($data), '+/', '-_'), '='); }
 $now = time();
-$head = ea_b64url(json_encode(['alg' => 'HS256', 'typ' => 'JWT']));
-$body = ea_b64url(json_encode(['sub' => (string) $userId, 'iat' => $now, 'exp' => $now + 600]));
-$sig  = ea_b64url(hash_hmac('sha256', "$head.$body", $secret, true));
+$head = ga_b64url(json_encode(['alg' => 'HS256', 'typ' => 'JWT']));
+$body = ga_b64url(json_encode(['sub' => (string) $userId, 'iat' => $now, 'exp' => $now + 600]));
+$sig  = ga_b64url(hash_hmac('sha256', "$head.$body", $secret, true));
 
 header('Content-Type: text/plain');
 header('Cache-Control: no-store');
@@ -174,7 +174,7 @@ Details for developers: [security](../../security.md#host-pages-and-content-secu
 - **Cookies.** The chat sets no cookies. It keeps, in the browser's local storage, a random visitor id, a short-lived session token and the id of the open conversation, so the visitor finds their conversation again. Most sites list these as strictly necessary items in their cookie policy rather than asking for consent: decide it with your data protection officer (see [privacy](privacy-and-data.md#in-the-visitors-browser)). With `data-storage="session"` they are deleted when the tab closes.
 - **The cookie banner must stay on top.** If the chat button covers the banner, or a menu covers the chat, set a stacking order: **Widgets → Edit → Stacking order (z-index)**, or `data-z-index` on the page, lower than the banner's and higher than your fixed header. The `institutional` style uses 1035, which sits above typical sticky headers and below menus, modals and cookie banners of Bootstrap-based sites. Without a value, the chat is above everything.
 - **The open chat stays on top.** Once a visitor opens it, the chat is above accessibility tools and cookie banners, whatever the button's stacking order, so their buttons and tooltips do not cover it. If something on your site must stay above the open chat, set **Widgets → Edit → Stacking order of the open chat (z-index)**, or `data-z-index-open`, lower than that element's.
-- **Other floating buttons.** If the chat button overlaps a "back to top" button, a chatbot of another service or an accessibility tool, move it with **Distance from the side** and **Distance from the bottom** (or `data-offset-x` / `data-offset-y`), for example 96 pixels from the bottom. A distance from the side applies on phones too, where it moves the button towards the middle of the screen: to keep it for wide screens only, set it in your stylesheet instead: `@media (min-width: 768px) { [data-embed-assistant] { --ea-offset-x: 96px } }`.
+- **Other floating buttons.** If the chat button overlaps a "back to top" button, a chatbot of another service or an accessibility tool, move it with **Distance from the side** and **Distance from the bottom** (or `data-offset-x` / `data-offset-y`), for example 96 pixels from the bottom. A distance from the side applies on phones too, where it moves the button towards the middle of the screen: to keep it for wide screens only, set it in your stylesheet instead: `@media (min-width: 768px) { [data-m-ai-a] { --ga-offset-x: 96px } }`.
 - **Printing.** The chat is hidden when a page is printed.
 
 ## Test before going live
@@ -195,4 +195,4 @@ Then tell the console administrator the date of going live, so they watch the **
 
 ## Removing it
 
-Delete the script tag (or the `ea_widget(...)` call). The chat disappears at the next page load. Conversations stay in the console until the retention period deletes them.
+Delete the script tag (or the `ga_widget(...)` call). The chat disappears at the next page load. Conversations stay in the console until the retention period deletes them.

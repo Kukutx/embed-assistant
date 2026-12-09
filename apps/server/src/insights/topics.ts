@@ -4,7 +4,7 @@
  * Runs as a background job; the weekly digest is the same report on a schedule.
  */
 import type { Logger } from "pino";
-import type { QuestionTopic, TopicReport } from "@embed-assistant/protocol";
+import type { QuestionTopic, TopicReport } from "@m-ai-a/protocol";
 import type { Sql } from "../db/pool.js";
 import { retrieve } from "../knowledge/retrieve.js";
 import { queryTokens } from "../knowledge/tokenize.js";
@@ -475,7 +475,7 @@ export function digestPayload(r: ReportRow, publicBaseUrl: string) {
 export async function scheduleDigests(sql: Sql): Promise<number> {
   return sql.begin(async (tx) => {
     // One scheduler at a time across instances.
-    const [lock] = await tx<{ ok: boolean }[]>`SELECT pg_try_advisory_xact_lock(hashtextextended('embed-assistant:digests', 0)) AS ok`;
+    const [lock] = await tx<{ ok: boolean }[]>`SELECT pg_try_advisory_xact_lock(hashtextextended('m-ai-a:digests', 0)) AS ok`;
     if (!lock?.ok) return 0;
     const due = await tx<{ id: string }[]>`
       SELECT t.id FROM tenants t

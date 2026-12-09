@@ -8,7 +8,7 @@ import { appendFileSync } from "node:fs";
 import { pino } from "pino";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import type { RunEvent } from "@embed-assistant/protocol";
+import type { RunEvent } from "@m-ai-a/protocol";
 import { generateAdminKey } from "../src/auth/adminKey.js";
 import { loadConfig } from "../src/config.js";
 import type { Sql } from "../src/db/pool.js";
@@ -309,7 +309,7 @@ describe.skipIf(!DB)("streaming (postgres)", () => {
       expect(got.b.map((x) => [x.seq, x.event?.type ?? null])).toEqual([[1, "run.started"], [2, null]]);
       expect(got.b[0]!.event).toEqual((await B.s.bus.since(runId, 0))[0]);
       // Older instances notify with the bare run id: a cue to read the table.
-      await A.sql`SELECT pg_notify('ea_run_events', ${runId})`;
+      await A.sql`SELECT pg_notify('ga_run_events', ${runId})`;
       await sleep(200);
       expect(got.b.at(-1)).toEqual({ runId, seq: null, event: null });
       // Another writer appends after the last event.

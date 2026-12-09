@@ -6,7 +6,7 @@
  */
 import { DEFAULT_USER_AGENT, fetchUserAgent, safeFetch } from "./safeFetch.js";
 
-export const CRAWLER_AGENT = "embed-assistant";
+export const CRAWLER_AGENT = "m-ai-a";
 
 /** Names robots.txt rules may use for us: ours, and the product name of FETCH_USER_AGENT when set (its text before "/"). */
 export function crawlerNames(ua = fetchUserAgent()): string[] {
@@ -26,9 +26,9 @@ export interface Robots {
 
 /**
  * The rules of the most specific group that applies to us: our User-Agent's name (FETCH_USER_AGENT),
- * else `embed-assistant`, else `*`. Groups naming the same of these are combined (RFC 9309); groups
+ * else `m-ai-a`, else `*`. Groups naming the same of these are combined (RFC 9309); groups
  * naming different ones are not, so a site's rules for this server are not narrowed by those for
- * every embed-assistant.
+ * every m-ai-a.
  */
 export function parseRobots(txt: string): Robots {
   const groups: { agents: string[]; allow: string[]; disallow: string[] }[] = [];

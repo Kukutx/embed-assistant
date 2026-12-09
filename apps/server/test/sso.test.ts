@@ -88,7 +88,7 @@ describe.skipIf(!DB)("console sign-in (postgres)", () => {
     const res = await app.request("/auth/session", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: r.code }) });
     expect(res.status).toBe(200);
     const j = await res.json();
-    expect(j.token).toMatch(/^ea_cs_/);
+    expect(j.token).toMatch(/^ga_cs_/);
     // A code works once.
     const again = await app.request("/auth/session", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: r.code }) });
     expect(again.status).toBe(401);

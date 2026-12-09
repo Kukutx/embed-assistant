@@ -1,5 +1,5 @@
 import { jwtVerify, errors as joseErrors } from "jose";
-import { UserTokenClaims } from "@embed-assistant/protocol";
+import { UserTokenClaims } from "@m-ai-a/protocol";
 
 /** Host tokens may live at most this long, so a leaked token is only briefly useful. */
 export const MAX_USER_TOKEN_LIFETIME_SECONDS = 3600;

@@ -16,8 +16,8 @@ export interface SessionClaims {
   locale?: string | null;
 }
 
-const ISSUER = "embed-assistant";
-const AUDIENCE = "embed-assistant:chat";
+const ISSUER = "m-ai-a";
+const AUDIENCE = "m-ai-a:chat";
 
 /** Chat session tokens: short-lived HS256 JWTs signed with a key derived from SECRET_KEY. */
 export class SessionSigner {

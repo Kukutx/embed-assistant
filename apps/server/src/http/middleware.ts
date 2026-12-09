@@ -1,6 +1,6 @@
 import type { Context, MiddlewareHandler } from "hono";
 import { getConnInfo } from "@hono/node-server/conninfo";
-import { ErrorCode } from "@embed-assistant/protocol";
+import { ErrorCode } from "@m-ai-a/protocol";
 import { hashAdminKey, ADMIN_KEY_PREFIX } from "../auth/adminKey.js";
 import { CONSOLE_SESSION_PREFIX, findSessionUser } from "../auth/console.js";
 import { isOriginAllowed } from "../auth/origin.js";
@@ -57,7 +57,7 @@ export function requestContext(s: Services): MiddlewareHandler<AppEnv> {
     await withIncomingContext(headers, () =>
       tracer.startActiveSpan(
         `${c.req.method}`,
-        { kind: SpanKind.SERVER, attributes: { "http.request.method": c.req.method, "url.path": c.req.path, "embed_assistant.request_id": requestId } },
+        { kind: SpanKind.SERVER, attributes: { "http.request.method": c.req.method, "url.path": c.req.path, "m_ai_a.request_id": requestId } },
         async (span) => {
           try {
             await next();
@@ -71,7 +71,7 @@ export function requestContext(s: Services): MiddlewareHandler<AppEnv> {
             span.setAttribute("http.response.status_code", c.res.status);
             if (c.res.status >= 500) span.setStatus({ code: SpanStatusCode.ERROR });
             const tenant = c.get("tenantId");
-            if (tenant) span.setAttribute("embed_assistant.tenant_id", tenant);
+            if (tenant) span.setAttribute("m_ai_a.tenant_id", tenant);
             span.end();
           }
         },

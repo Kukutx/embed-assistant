@@ -1,5 +1,5 @@
 /** Console users, single sign-on configuration, login codes and console sessions. */
-import type { ConsoleUser, OwnerAction, Role, SsoConfig } from "@embed-assistant/protocol";
+import type { ConsoleUser, OwnerAction, Role, SsoConfig } from "@m-ai-a/protocol";
 import type { Sql } from "../db/pool.js";
 import { encrypt, sha256 } from "../lib/crypto.js";
 import { isUnreadable, readSecret } from "../lib/storedSecrets.js";
@@ -9,7 +9,7 @@ import { iso, isoOrNull } from "../lib/time.js";
 
 type Tx = Sql | import("postgres").TransactionSql<{}>;
 
-export const CONSOLE_SESSION_PREFIX = "ea_cs_";
+export const CONSOLE_SESSION_PREFIX = "ga_cs_";
 
 export interface UserRow {
   id: string;

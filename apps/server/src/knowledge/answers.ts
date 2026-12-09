@@ -4,7 +4,7 @@
  * normal hybrid search finds it; retrieval marks those passages as verified and the prompt tells
  * the model to follow them over other sources.
  */
-import { VERIFIED_ANSWER_MAX, VERIFIED_QUESTION_MAX, type VerifiedAnswer, type VerifiedAnswerImportError } from "@embed-assistant/protocol";
+import { VERIFIED_ANSWER_MAX, VERIFIED_QUESTION_MAX, type VerifiedAnswer, type VerifiedAnswerImportError } from "@m-ai-a/protocol";
 import { deleteDocument, type SourceRow } from "../db/store.js";
 import { badRequest, notFound } from "../lib/errors.js";
 import { newId } from "../lib/ids.js";

@@ -128,7 +128,7 @@ export interface FetchedDocument {
 }
 
 /** User-Agent of requests that do not name their own (reading knowledge sources). */
-export const DEFAULT_USER_AGENT = "embed-assistant-ingest/1.0 (+https://github.com/kukutx/embed-assistant)";
+export const DEFAULT_USER_AGENT = "m-ai-a-ingest/1.0 (+https://github.com/kukutx/m-ai-a)";
 let userAgent = DEFAULT_USER_AGENT;
 
 /** Set from FETCH_USER_AGENT at start-up; null restores the built-in one. */

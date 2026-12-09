@@ -104,7 +104,7 @@ describe.skipIf(!DB)("API (postgres)", () => {
 
   it("rejects missing or wrong admin keys", async () => {
     expect((await app.request("/v1/admin/assistants")).status).toBe(401);
-    expect((await req("GET", "/v1/admin/assistants", { token: "ea_admin_nope" })).status).toBe(401);
+    expect((await req("GET", "/v1/admin/assistants", { token: "ga_admin_nope" })).status).toBe(401);
   });
 
   it("sets up knowledge, an assistant and a widget through the admin API", async () => {
@@ -267,7 +267,7 @@ describe.skipIf(!DB)("API (postgres)", () => {
   it("serves health, metrics and an OpenAPI document", async () => {
     expect((await app.request("/healthz")).status).toBe(200);
     expect((await app.request("/readyz")).status).toBe(200);
-    expect(await (await app.request("/metrics")).text()).toContain("ea_runs_total");
+    expect(await (await app.request("/metrics")).text()).toContain("ga_runs_total");
     const doc = await json(app.request("/openapi.json"), 200);
     expect(doc.paths["/v1/conversations/{id}/runs"].post.requestBody).toBeTruthy();
     const usage = await json(admin("GET", "/usage"), 200);

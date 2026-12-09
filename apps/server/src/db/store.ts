@@ -22,7 +22,7 @@ import type {
   Widget,
   WidgetInput,
   WidgetTextVersion,
-} from "@embed-assistant/protocol";
+} from "@m-ai-a/protocol";
 import {
   AnswerStyle,
   AssistantTextVersion as AssistantTextVersionSchema,
@@ -34,7 +34,7 @@ import {
   MAX_TEXT_LANGUAGES,
   SuggestionSources as SuggestionSourcesSchema,
   WidgetTextVersion as WidgetTextVersionSchema,
-} from "@embed-assistant/protocol";
+} from "@m-ai-a/protocol";
 import { storedText } from "../i18n/messages.js";
 import { iso, isoOrNull } from "../lib/time.js";
 import { newId } from "../lib/ids.js";

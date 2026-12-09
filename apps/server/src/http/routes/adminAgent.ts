@@ -29,7 +29,7 @@ import {
   WebhookPatch,
   AuditEventList,
   type GuardrailKind,
-} from "@embed-assistant/protocol";
+} from "@m-ai-a/protocol";
 import { callAction, createAction, deleteAction, getAction, listActions, toAction, updateAction } from "../../actions/actions.js";
 import { generateAdminKey } from "../../auth/adminKey.js";
 import { getAssistant, insertAdminKey, type KeyRow } from "../../db/store.js";
@@ -105,7 +105,7 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
       method: "post", path: "/v1/admin/actions", tag: A, summary: "Create an action",
       description:
         "An HTTP endpoint the assistant may call as a tool. Requests are signed with the widget identity secret " +
-        "(`EA-Signature: t=<unix>,v1=<hex HMAC-SHA256 of \"<t>.<METHOD>.<url>.<EA-User-Id>.<body>\">`). Attach it to an assistant via actionIds.",
+        "(`GA-Signature: t=<unix>,v1=<hex HMAC-SHA256 of \"<t>.<METHOD>.<url>.<GA-User-Id>.<body>\">`). Attach it to an assistant via actionIds.",
       auth: "admin", body: ActionInput, response: { status: 201, schema: Action },
     },
     async (c, { body }) => {
@@ -223,7 +223,7 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
           timeoutMs: 10_000,
           maxBytes: 64 * 1024,
           accept: "*/*",
-          userAgent: "embed-assistant-webhooks/1.0",
+          userAgent: "m-ai-a-webhooks/1.0",
           headers: {
             "content-type": "application/json",
             "webhook-id": id,

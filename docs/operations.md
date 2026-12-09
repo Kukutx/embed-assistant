@@ -15,7 +15,7 @@ reverse proxy (`TRUST_PROXY=true` there).
 the server and Caddy (automatic certificates), opens the firewall and
 schedules daily backups with one command.
 
-**Kubernetes**: the Helm chart in [`deploy/helm/embed-assistant`](../deploy/helm/embed-assistant)
+**Kubernetes**: the Helm chart in [`deploy/helm/m-ai-a`](../deploy/helm/m-ai-a)
 runs the server with a hardened pod (non-root, read-only root filesystem, no
 capabilities, no service account token), startup/liveness/readiness probes,
 a rolling update that never drops below the desired replicas, a
@@ -23,12 +23,12 @@ PodDisruptionBudget, optional HPA, Ingress, NetworkPolicy, ServiceMonitor, a
 models config as a ConfigMap and a separate worker Deployment if you want one.
 
 ```bash
-kubectl create secret generic embed-assistant-env \
+kubectl create secret generic m-ai-a-env \
   --from-literal=SECRET_KEY="$(openssl rand -base64 48)" \
-  --from-literal=DATABASE_URL='postgres://ga:...@postgres:5432/embed_assistant?sslmode=require' \
+  --from-literal=DATABASE_URL='postgres://ga:...@postgres:5432/m_ai_a?sslmode=require' \
   --from-literal=ANTHROPIC_API_KEY='...'
-helm install ga deploy/helm/embed-assistant \
-  --set existingSecret=embed-assistant-env \
+helm install ga deploy/helm/m-ai-a \
+  --set existingSecret=m-ai-a-env \
   --set publicBaseUrl=https://assistant.example.com \
   --set ingress.enabled=true --set ingress.hosts[0].host=assistant.example.com \
   --set 'ingress.hosts[0].paths[0].path=/' --set 'ingress.hosts[0].paths[0].pathType=Prefix'
@@ -313,7 +313,7 @@ the `vector` extension available, then start the server with the same
 `SECRET_KEY`:
 
 ```bash
-createdb embed_assistant
+createdb m_ai_a
 pg_restore --no-owner --dbname "$DATABASE_URL" ga-2026-11-20.dump
 ```
 
@@ -383,9 +383,9 @@ so indexes on text columns built under one may be out of order under the other. 
 the server's image and never changes the database's. Set `POSTGRES_IMAGE` in `.env`,
 not in `docker-compose.yml`: `install.sh` replaces that file on every run.
 
-The commands below run in the install directory (`/opt/embed-assistant`) with `sudo`,
+The commands below run in the install directory (`/opt/m-ai-a`) with `sudo`,
 since `.env` is readable by root only, and act on the bundled database service and its
-database `embed_assistant`, as `backup.sh` does. A block in parentheses stops at the
+database `m_ai_a`, as `backup.sh` does. A block in parentheses stops at the
 first command that fails (`set -e`). If `DATABASE_URL` in `.env` names another Postgres
 server, its OS and pgvector are managed there and none of this applies. If the Deploy
 workflow upgrades this server (`DEPLOY_HOST` set, [deploy/ssh-deploy](../deploy/ssh-deploy/README.md)),
@@ -429,7 +429,7 @@ block has succeeded: an upgrade meanwhile would start the server early.
   sudo chmod +x upgrade.sh
   ```
 - **Another collation version** (the query above shows a value other than 2.36, or
-  Postgres logs `database "embed_assistant" has a collation version mismatch`): go back
+  Postgres logs `database "m_ai_a" has a collation version mismatch`): go back
   to the default OS, which CI tests, with the server stopped until every index is
   rebuilt. The indexes are rebuilt once, whichever way the OS changed; `REINDEX`
   rebuilds every index, which takes a while on a large database.
@@ -438,7 +438,7 @@ block has succeeded: an upgrade meanwhile would start the server early.
   created on the new image already has pgvector 1.0: if
 
   ```sh
-  sudo docker compose exec -T db psql -tA -U postgres -d embed_assistant -c "SELECT extversion FROM pg_extension WHERE extname = 'vector'"
+  sudo docker compose exec -T db psql -tA -U postgres -d m_ai_a -c "SELECT extversion FROM pg_extension WHERE extname = 'vector'"
   ```
 
   prints `1.0.0`, set `POSTGRES_IMAGE=pgvector/pgvector:1.0.0-pg16-bookworm` instead,
@@ -478,7 +478,7 @@ block has succeeded: an upgrade meanwhile would start the server early.
     sudo ./backup.sh
     sudo docker compose stop server
     sudo docker compose up -d --wait db
-    sudo docker compose exec -T db psql -v ON_ERROR_STOP=1 -U postgres -d embed_assistant -c "ALTER EXTENSION vector UPDATE"
+    sudo docker compose exec -T db psql -v ON_ERROR_STOP=1 -U postgres -d m_ai_a -c "ALTER EXTENSION vector UPDATE"
     sudo docker compose start server
   )
   ```
@@ -675,15 +675,15 @@ start): set the token, or block the path at the proxy. Useful alerts:
 
 | Signal | Metric |
 | --- | --- |
-| Answers failing | `rate(ea_runs_total{status="failed"}[5m])` relative to all runs |
-| Slow first token | `histogram_quantile(0.95, rate(ea_time_to_first_token_ms_bucket[5m]))` |
-| Model provider trouble | `rate(ea_model_failovers_total[5m]) > 0` |
-| Model deployment paused after failures | `increase(ea_model_circuit_open_total[15m]) > 0` |
-| Daily token budget used up (answers in extractive mode) | `increase(ea_budget_extractive_runs_total[1h]) > 0` |
-| Questions waiting or refused for capacity (the widget gets 429 `busy`) | `ea_queued_runs > 0`, `rate(ea_rejected_total[5m])` by `reason` |
-| Webhooks failing | `rate(ea_webhook_deliveries_total{status="error"}[15m])` |
-| Guardrail classifier unavailable | `rate(ea_guardrail_checks_total{result="error"}[15m])` |
-| Spend | `increase(ea_model_tokens_total[1d])` by deployment |
+| Answers failing | `rate(ga_runs_total{status="failed"}[5m])` relative to all runs |
+| Slow first token | `histogram_quantile(0.95, rate(ga_time_to_first_token_ms_bucket[5m]))` |
+| Model provider trouble | `rate(ga_model_failovers_total[5m]) > 0` |
+| Model deployment paused after failures | `increase(ga_model_circuit_open_total[15m]) > 0` |
+| Daily token budget used up (answers in extractive mode) | `increase(ga_budget_extractive_runs_total[1h]) > 0` |
+| Questions waiting or refused for capacity (the widget gets 429 `busy`) | `ga_queued_runs > 0`, `rate(ga_rejected_total[5m])` by `reason` |
+| Webhooks failing | `rate(ga_webhook_deliveries_total{status="error"}[15m])` |
+| Guardrail classifier unavailable | `rate(ga_guardrail_checks_total{result="error"}[15m])` |
+| Spend | `increase(ga_model_tokens_total[1d])` by deployment |
 
 Traces go to any OpenTelemetry backend ([configuration.md](configuration.md#tracing-opentelemetry)),
 and every log line is JSON with a request id that also appears in error

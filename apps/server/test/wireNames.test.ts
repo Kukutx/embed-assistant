@@ -1,12 +1,12 @@
 // Names on the wire: sites, their backends, MCP clients, monitoring and installed servers already use them,
 // and they are not updated with this server, so none of them may change (decision of 2026-12-07; the rename
-// embed-assistant -> m-ai-a keeps them, see scripts/rename/INVENTORY.md; the rename script never edits this file).
+// m-ai-a -> m-ai-a keeps them, see scripts/rename/INVENTORY.md; the rename script never edits this file).
 // Every expected value is written out here on purpose: never derive it from the code under test.
 // The widget's names (page API, data-* attributes, CSS tokens, parts, storage keys) are in packages/widget/test/wireNames.test.ts.
 import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { WebhookEventType } from "@embed-assistant/protocol";
+import { WebhookEventType } from "@m-ai-a/protocol";
 import { SignJWT } from "jose";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { callAction, type ActionRow } from "../src/actions/actions.js";
@@ -43,10 +43,10 @@ const SECRET_KEY = "wire-names-test-secret-0123456789abcdef";
 describe("session tokens", () => {
   const claims = { tenantId: "ten_1", widgetId: "wgt_1", assistantId: "ast_1", subjectId: "anon_1", subjectKind: "anonymous" as const, subjectName: null, access: ["public"] };
 
-  it("are issued by embed-assistant for the audience embed-assistant:chat", async () => {
+  it("are issued by m-ai-a for the audience m-ai-a:chat", async () => {
     const { token } = await new SessionSigner(new Uint8Array(32).fill(7), 600).sign(claims);
     const payload = JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString("utf8"));
-    expect(payload).toMatchObject({ iss: "embed-assistant", aud: "embed-assistant:chat" });
+    expect(payload).toMatchObject({ iss: "m-ai-a", aud: "m-ai-a:chat" });
   });
 
   it("issued before the rename stay valid", async () => {
@@ -55,8 +55,8 @@ describe("session tokens", () => {
     const old = await new SignJWT({ tid: "ten_1", wid: "wgt_1", aid: "ast_1", knd: "anonymous", nam: null, acc: ["public"] })
       .setProtectedHeader({ alg: "HS256", typ: "JWT" })
       .setSubject("anon_1")
-      .setIssuer("embed-assistant")
-      .setAudience("embed-assistant:chat")
+      .setIssuer("m-ai-a")
+      .setAudience("m-ai-a:chat")
       .setIssuedAt(now)
       .setExpirationTime(now + 600)
       .sign(key);
@@ -84,8 +84,8 @@ describe("action calls", () => {
     updated_at: new Date(),
   };
 
-  it("are signed with EA-Signature over <t>.<METHOD>.<url>.<EA-User-Id>.<body> and carry the EA-User-* headers", async () => {
-    const secret = "ea_whs_wire_names_test_secret";
+  it("are signed with GA-Signature over <t>.<METHOD>.<url>.<GA-User-Id>.<body> and carry the GA-User-* headers", async () => {
+    const secret = "ga_whs_wire_names_test_secret";
     await callAction(action, { order: "A-42" }, {
       key: Buffer.alloc(32),
       signingSecret: secret,
@@ -95,15 +95,15 @@ describe("action calls", () => {
     const { url, opts } = sent[0]!;
     const h = opts.headers as Record<string, string>;
     expect(h).toMatchObject({
-      "ea-user-id": "user_7",
-      "ea-user-email": "ada@example.com",
-      "ea-user-name": "Ada%20Lovelace",
-      "ea-user-groups": "staff,vip",
-      "ea-conversation-id": "conv_1",
+      "ga-user-id": "user_7",
+      "ga-user-email": "ada@example.com",
+      "ga-user-name": "Ada%20Lovelace",
+      "ga-user-groups": "staff,vip",
+      "ga-conversation-id": "conv_1",
     });
-    const [, t, mac] = /^t=(\d+),v1=([0-9a-f]{64})$/.exec(h["ea-signature"] ?? "")!;
+    const [, t, mac] = /^t=(\d+),v1=([0-9a-f]{64})$/.exec(h["ga-signature"] ?? "")!;
     expect(mac).toBe(createHmac("sha256", secret).update(`${t}.POST.${url}.user_7.${opts.body}`).digest("hex"));
-    expect(opts.userAgent).toBe("embed-assistant-action/1.0");
+    expect(opts.userAgent).toBe("m-ai-a-action/1.0");
   });
 });
 
@@ -131,31 +131,31 @@ describe("webhooks", () => {
 });
 
 describe("MCP", () => {
-  it("introduces itself as embed-assistant to MCP servers", () => {
+  it("introduces itself as m-ai-a to MCP servers", () => {
     const client = new McpClient({ clientVersion: "1.0.0" } as ConstructorParameters<typeof McpClient>[0]);
-    expect((client as unknown as { clientInfo(): { name: string } }).clientInfo().name).toBe("embed-assistant");
+    expect((client as unknown as { clientInfo(): { name: string } }).clientInfo().name).toBe("m-ai-a");
   });
 });
 
 describe("keys and secrets", () => {
   it("keep their prefixes", () => {
-    expect([ADMIN_KEY_PREFIX, MCP_KEY_PREFIX, CONSOLE_SESSION_PREFIX]).toEqual(["ea_admin_", "ea_mcp_", "ea_cs_"]);
-    expect(generateAdminKey(["admin"]).key).toMatch(/^ea_admin_/);
-    expect(generateAdminKey(["mcp"]).key).toMatch(/^ea_mcp_/);
-    expect(maskSecrets("echo ea_admin_abcdef123456 and ea_mcp_abcdef123456")).toBe("echo [hidden] and [hidden]");
+    expect([ADMIN_KEY_PREFIX, MCP_KEY_PREFIX, CONSOLE_SESSION_PREFIX]).toEqual(["ga_admin_", "ga_mcp_", "ga_cs_"]);
+    expect(generateAdminKey(["admin"]).key).toMatch(/^ga_admin_/);
+    expect(generateAdminKey(["mcp"]).key).toMatch(/^ga_mcp_/);
+    expect(maskSecrets("echo ga_admin_abcdef123456 and ga_mcp_abcdef123456")).toBe("echo [hidden] and [hidden]");
   });
 
   it("derive the same keys from SECRET_KEY, so stored secrets stay readable", () => {
-    // HKDF over SECRET_KEY with the salt "embed-assistant": this value was computed on 2026-12-07.
+    // HKDF over SECRET_KEY with the salt "m-ai-a": this value was computed on 2026-12-07.
     expect(deriveKey(SECRET_KEY, "session").toString("hex")).toBe("dd7a4717e5216e98450e3f550c70af5ecbd7e214438c2c717dd83a92f57e452c");
   });
 });
 
 describe("crawling", () => {
-  it("answers to embed-assistant in robots.txt and in <meta name>", () => {
-    expect(CRAWLER_AGENT).toBe("embed-assistant");
-    expect(robotsAllows(parseRobots("User-agent: *\nAllow: /\n\nUser-agent: embed-assistant\nDisallow: /private"), "/private/a")).toBe(false);
-    expect(extractPage('<html><head><meta name="embed-assistant" content="noindex"></head><body><p>x</p></body></html>', "https://www.example.com/").noindex).toBe(true);
+  it("answers to m-ai-a in robots.txt and in <meta name>", () => {
+    expect(CRAWLER_AGENT).toBe("m-ai-a");
+    expect(robotsAllows(parseRobots("User-agent: *\nAllow: /\n\nUser-agent: m-ai-a\nDisallow: /private"), "/private/a")).toBe(false);
+    expect(extractPage('<html><head><meta name="m-ai-a" content="noindex"></head><body><p>x</p></body></html>', "https://www.example.com/").noindex).toBe(true);
   });
 });
 
@@ -163,35 +163,35 @@ describe("monitoring", () => {
   it("keeps the metric names", () => {
     const text = metrics.render();
     for (const name of [
-      "ea_runs_total",
-      "ea_model_failovers_total",
-      "ea_model_tokens_total",
-      "ea_time_to_first_token_ms",
-      "ea_run_duration_ms",
-      "ea_http_requests_total",
-      "ea_tool_calls_total",
-      "ea_webhook_deliveries_total",
-      "ea_mcp_tool_calls_total",
-      "ea_guardrail_checks_total",
-      "ea_eval_cases_total",
-      "ea_model_circuit_open_total",
-      "ea_budget_extractive_runs_total",
-      "ea_rejected_total",
-      "ea_private_peer_requests_total",
+      "ga_runs_total",
+      "ga_model_failovers_total",
+      "ga_model_tokens_total",
+      "ga_time_to_first_token_ms",
+      "ga_run_duration_ms",
+      "ga_http_requests_total",
+      "ga_tool_calls_total",
+      "ga_webhook_deliveries_total",
+      "ga_mcp_tool_calls_total",
+      "ga_guardrail_checks_total",
+      "ga_eval_cases_total",
+      "ga_model_circuit_open_total",
+      "ga_budget_extractive_runs_total",
+      "ga_rejected_total",
+      "ga_private_peer_requests_total",
     ]) expect(text, name).toContain(`# HELP ${name} `);
   });
 });
 
 describe("configuration", () => {
-  it("defaults to the database embed_assistant", () => {
-    expect(loadConfig({ SECRET_KEY }).DATABASE_URL).toBe("postgres://postgres:postgres@localhost:5432/embed_assistant");
+  it("defaults to the database m_ai_a", () => {
+    expect(loadConfig({ SECRET_KEY }).DATABASE_URL).toBe("postgres://postgres:postgres@localhost:5432/m_ai_a");
   });
 
   it("reads the same environment variables", () => {
     const schema = read("apps/server/src/config.ts");
     for (const name of ENV_NAMES) expect(schema, name).toMatch(new RegExp(`^\\s+${name}:`, "m"));
     for (const file of ["docker-compose.yml", "deploy/single-server/docker-compose.yml", "deploy/single-server/install.sh", "deploy/single-server/upgrade.sh"]) {
-      expect(read(file), file).toContain("EMBED_ASSISTANT_VERSION");
+      expect(read(file), file).toContain("M_AI_A_VERSION");
     }
   });
 });
@@ -201,97 +201,97 @@ const LITERALS: [file: string, literal: string, why: string][] = [
   ["apps/server/src/webhooks/webhooks.ts", '"webhook-id"', "Standard Webhooks header"],
   ["apps/server/src/webhooks/webhooks.ts", '"webhook-timestamp"', "Standard Webhooks header"],
   ["apps/server/src/webhooks/webhooks.ts", '"webhook-signature"', "Standard Webhooks header"],
-  ["apps/server/src/mcp/server.ts", 'name: "embed-assistant"', "MCP server name"],
-  ["apps/server/src/mcp/server.ts", 'realm="embed-assistant"', "MCP WWW-Authenticate realm"],
-  ["apps/server/src/http/routes/admin.ts", "`ea_whs_${", "widget identity and webhook secret prefix"],
-  ["apps/server/src/http/routes/auth.ts", 'STATE_COOKIE = "ea_oidc"', "sign-in state cookie"],
-  ["apps/server/src/runs/events.ts", 'CHANNEL = "ea_run_events"', "notify channel shared across versions"],
-  ["apps/server/src/runs/events.ts", 'CONV_CHANNEL = "ea_conversation_events"', "notify channel shared across versions"],
-  ["apps/server/src/insights/topics.ts", "'embed-assistant:digests'", "advisory lock shared across versions"],
-  ["apps/server/src/lib/maintenance.ts", "`embed-assistant:${task}`", "advisory lock shared across versions"],
-  ["apps/server/src/http/routes/ops.ts", "ea_active_runs", "metric"],
-  ["apps/server/src/http/routes/ops.ts", "ea_queued_runs", "metric"],
-  ["apps/server/src/lib/log.ts", 'service: "embed-assistant"', "log service name"],
-  ["apps/server/src/lib/telemetry.ts", 'getTracer("embed-assistant")', "tracer name"],
-  ["apps/server/src/lib/telemetry.ts", 'OTEL_SERVICE_NAME || "embed-assistant"', "default service.name"],
-  ["apps/server/src/runs/executor.ts", '"embed_assistant.run_id"', "span attribute"],
-  ["apps/server/src/knowledge/safeFetch.ts", '"embed-assistant-ingest/1.0 (+https://github.com/kukutx/embed-assistant)"', "crawler user agent"],
-  ["apps/server/src/auth/oidc.ts", '"embed-assistant-sso/1.0"', "SSO user agent"],
-  ["apps/server/src/webhooks/webhooks.ts", '"embed-assistant-webhooks/1.0"', "webhook user agent"],
-  ["apps/server/src/mcp/client.ts", "`embed-assistant-mcp/${", "MCP client user agent"],
+  ["apps/server/src/mcp/server.ts", 'name: "m-ai-a"', "MCP server name"],
+  ["apps/server/src/mcp/server.ts", 'realm="m-ai-a"', "MCP WWW-Authenticate realm"],
+  ["apps/server/src/http/routes/admin.ts", "`ga_whs_${", "widget identity and webhook secret prefix"],
+  ["apps/server/src/http/routes/auth.ts", 'STATE_COOKIE = "ga_oidc"', "sign-in state cookie"],
+  ["apps/server/src/runs/events.ts", 'CHANNEL = "ga_run_events"', "notify channel shared across versions"],
+  ["apps/server/src/runs/events.ts", 'CONV_CHANNEL = "ga_conversation_events"', "notify channel shared across versions"],
+  ["apps/server/src/insights/topics.ts", "'m-ai-a:digests'", "advisory lock shared across versions"],
+  ["apps/server/src/lib/maintenance.ts", "`m-ai-a:${task}`", "advisory lock shared across versions"],
+  ["apps/server/src/http/routes/ops.ts", "ga_active_runs", "metric"],
+  ["apps/server/src/http/routes/ops.ts", "ga_queued_runs", "metric"],
+  ["apps/server/src/lib/log.ts", 'service: "m-ai-a"', "log service name"],
+  ["apps/server/src/lib/telemetry.ts", 'getTracer("m-ai-a")', "tracer name"],
+  ["apps/server/src/lib/telemetry.ts", 'OTEL_SERVICE_NAME || "m-ai-a"', "default service.name"],
+  ["apps/server/src/runs/executor.ts", '"m_ai_a.run_id"', "span attribute"],
+  ["apps/server/src/knowledge/safeFetch.ts", '"m-ai-a-ingest/1.0 (+https://github.com/kukutx/m-ai-a)"', "crawler user agent"],
+  ["apps/server/src/auth/oidc.ts", '"m-ai-a-sso/1.0"', "SSO user agent"],
+  ["apps/server/src/webhooks/webhooks.ts", '"m-ai-a-webhooks/1.0"', "webhook user agent"],
+  ["apps/server/src/mcp/client.ts", "`m-ai-a-mcp/${", "MCP client user agent"],
   ["apps/server/src/http/app.ts", 'app.get("/widget/*"', "the loader's address, /widget/loader.js"],
-  ["apps/server/static/admin/lib/ui.js", '"embed-assistant-admin-key"', "console sign-in in the browser"],
-  ["apps/server/static/admin/lib/ui.js", '"embed-assistant-admin-theme"', "console theme in the browser"],
-  ["apps/server/static/admin/lib/i18n.js", '"embed-assistant-admin-lang"', "console language in the browser"],
-  ["apps/server/static/admin/lib/i18n.js", '"embed-assistant-admin-install-lang"', "installation language cached in the browser"],
-  ["apps/server/static/admin/lib/waiting.js", '"embed-assistant-waiting"', "inbox notification tag"],
-  ["apps/server/static/admin/lib/brand.js", '"embed-assistant-admin-brand"', "console brand cache in the browser"],
-  ["apps/server/static/admin/lib/waiting.js", '"embed-assistant-admin-inbox-alerts"', "console inbox alerts in the browser"],
-  ["apps/server/static/admin/lib/readiness.js", '"embed-assistant-admin-readiness-shown"', "readiness check already shown, in the browser"],
-  [".github/workflows/deploy.yml", "vars.DEPLOY_ACTION || 'embed-assistant'", "deploy-gate action on installed servers"],
-  [".github/workflows/operations.yml", "vars.DEPLOY_ACTION || 'embed-assistant'", "deploy-gate status and backup actions on installed servers"],
-  ["deploy/ssh-deploy/README.md", "> /etc/deploy-gate/embed-assistant-status", "status action the Operations workflow runs"],
+  ["apps/server/static/admin/lib/ui.js", '"m-ai-a-admin-key"', "console sign-in in the browser"],
+  ["apps/server/static/admin/lib/ui.js", '"m-ai-a-admin-theme"', "console theme in the browser"],
+  ["apps/server/static/admin/lib/i18n.js", '"m-ai-a-admin-lang"', "console language in the browser"],
+  ["apps/server/static/admin/lib/i18n.js", '"m-ai-a-admin-install-lang"', "installation language cached in the browser"],
+  ["apps/server/static/admin/lib/waiting.js", '"m-ai-a-waiting"', "inbox notification tag"],
+  ["apps/server/static/admin/lib/brand.js", '"m-ai-a-admin-brand"', "console brand cache in the browser"],
+  ["apps/server/static/admin/lib/waiting.js", '"m-ai-a-admin-inbox-alerts"', "console inbox alerts in the browser"],
+  ["apps/server/static/admin/lib/readiness.js", '"m-ai-a-admin-readiness-shown"', "readiness check already shown, in the browser"],
+  [".github/workflows/deploy.yml", "vars.DEPLOY_ACTION || 'm-ai-a'", "deploy-gate action on installed servers"],
+  [".github/workflows/operations.yml", "vars.DEPLOY_ACTION || 'm-ai-a'", "deploy-gate status and backup actions on installed servers"],
+  ["deploy/ssh-deploy/README.md", "> /etc/deploy-gate/m-ai-a-status", "status action the Operations workflow runs"],
   // User agents not covered above.
-  ["apps/server/src/http/routes/adminAgent.ts", 'userAgent: "embed-assistant-webhooks/1.0"', "user agent of the console's test webhook"],
-  ["scripts/smoke.mjs", '"user-agent": "embed-assistant-smoke"', "user agent of the deployment check"],
+  ["apps/server/src/http/routes/adminAgent.ts", 'userAgent: "m-ai-a-webhooks/1.0"', "user agent of the console's test webhook"],
+  ["scripts/smoke.mjs", '"user-agent": "m-ai-a-smoke"', "user agent of the deployment check"],
   // Span attributes: dashboards and trace queries select them.
-  ["apps/server/src/runs/executor.ts", '"embed_assistant.tenant_id"', "span attribute"],
-  ["apps/server/src/runs/executor.ts", '"embed_assistant.source_count"', "span attribute"],
-  ["apps/server/src/runs/executor.ts", '"embed_assistant.passages"', "span attribute"],
-  ["apps/server/src/http/middleware.ts", '"embed_assistant.request_id"', "span attribute"],
-  ["apps/server/src/http/middleware.ts", '"embed_assistant.tenant_id"', "span attribute"],
-  ["apps/server/src/knowledge/jobs.ts", '"embed_assistant.job_id"', "span attribute"],
-  ["apps/server/src/knowledge/jobs.ts", '"embed_assistant.job_attempt"', "span attribute"],
-  ["apps/server/src/models/registry.ts", '"embed_assistant.deployment"', "span attribute"],
-  ["apps/server/src/models/registry.ts", '"embed_assistant.model_alias"', "span attribute"],
-  ["apps/server/src/models/registry.ts", '"embed_assistant.tool_count"', "span attribute"],
+  ["apps/server/src/runs/executor.ts", '"m_ai_a.tenant_id"', "span attribute"],
+  ["apps/server/src/runs/executor.ts", '"m_ai_a.source_count"', "span attribute"],
+  ["apps/server/src/runs/executor.ts", '"m_ai_a.passages"', "span attribute"],
+  ["apps/server/src/http/middleware.ts", '"m_ai_a.request_id"', "span attribute"],
+  ["apps/server/src/http/middleware.ts", '"m_ai_a.tenant_id"', "span attribute"],
+  ["apps/server/src/knowledge/jobs.ts", '"m_ai_a.job_id"', "span attribute"],
+  ["apps/server/src/knowledge/jobs.ts", '"m_ai_a.job_attempt"', "span attribute"],
+  ["apps/server/src/models/registry.ts", '"m_ai_a.deployment"', "span attribute"],
+  ["apps/server/src/models/registry.ts", '"m_ai_a.model_alias"', "span attribute"],
+  ["apps/server/src/models/registry.ts", '"m_ai_a.tool_count"', "span attribute"],
   // The console's keys in the browser that the files above do not name: read before the page paints, and per tenant or person.
-  ["apps/server/static/admin/theme.js", 'localStorage.getItem("embed-assistant-admin-theme")', "console theme, read before the page paints"],
-  ["apps/server/static/admin/theme.js", 'localStorage.getItem("embed-assistant-admin-brand")', "console brand cache, read before the page paints"],
-  ["apps/server/static/admin/theme.js", 'sessionStorage.getItem("embed-assistant-admin-key")', "console sign-in, read before the page paints"],
-  ["apps/server/static/admin/lib/waiting.js", "`embed-assistant-admin-waiting:${", "console inbox waiting state per tenant"],
-  ["apps/server/static/admin/views/inbox.js", "`embed-assistant-admin-visitor-name:${", "console visitor names per person"],
+  ["apps/server/static/admin/theme.js", 'localStorage.getItem("m-ai-a-admin-theme")', "console theme, read before the page paints"],
+  ["apps/server/static/admin/theme.js", 'localStorage.getItem("m-ai-a-admin-brand")', "console brand cache, read before the page paints"],
+  ["apps/server/static/admin/theme.js", 'sessionStorage.getItem("m-ai-a-admin-key")', "console sign-in, read before the page paints"],
+  ["apps/server/static/admin/lib/waiting.js", "`m-ai-a-admin-waiting:${", "console inbox waiting state per tenant"],
+  ["apps/server/static/admin/views/inbox.js", "`m-ai-a-admin-visitor-name:${", "console visitor names per person"],
   // Installed servers: the image they pull, the database they made, the version line in their .env.
-  ["docker-compose.yml", "image: ghcr.io/kukutx/embed-assistant:${EMBED_ASSISTANT_VERSION:-latest}", "image of the compose install"],
-  ["deploy/single-server/docker-compose.yml", "image: ghcr.io/kukutx/embed-assistant:${EMBED_ASSISTANT_VERSION:-latest}", "image of the single-server install"],
-  ["deploy/helm/embed-assistant/values.yaml", "repository: ghcr.io/kukutx/embed-assistant", "image of the Helm chart"],
-  [".github/workflows/release.yml", "images: ghcr.io/kukutx/embed-assistant", "image name the release publishes"],
-  ["docker-compose.yml", "POSTGRES_DB: embed_assistant", "database of the compose install"],
-  ["docker-compose.yml", '"pg_isready -U postgres -d embed_assistant"', "database of the compose install"],
-  ["docker-compose.yml", "@db:5432/embed_assistant", "database of the compose install"],
-  ["deploy/single-server/docker-compose.yml", "POSTGRES_DB: embed_assistant", "database of the single-server install"],
-  ["deploy/single-server/docker-compose.yml", '"pg_isready -U postgres -d embed_assistant"', "database of the single-server install"],
-  ["deploy/single-server/docker-compose.yml", "@db:5432/embed_assistant}", "database of the single-server install"],
-  ["deploy/single-server/backup.sh", "--no-owner embed_assistant >", "database the backups dump"],
-  ["deploy/single-server/backup.sh", '.get("embed_assistant_backup_url"', "instance metadata key that deploy/oracle-cloud/offsite-backup.sh sets"],
-  ["deploy/single-server/status.sh", "psql -U postgres -d embed_assistant ", "database status.sh reads"],
-  ["deploy/single-server/install.sh", "setenv EMBED_ASSISTANT_VERSION ", "version line written at install"],
-  ["deploy/single-server/upgrade.sh", "if grep -q '^EMBED_ASSISTANT_VERSION=' .env; then", "version line read by upgrade.sh"],
-  ["deploy/single-server/upgrade.sh", 'sed -i "s/^EMBED_ASSISTANT_VERSION=.*/EMBED_ASSISTANT_VERSION=$1/" .env', "version line written by upgrade.sh"],
-  ["deploy/single-server/upgrade.sh", 'echo "EMBED_ASSISTANT_VERSION=$1" >> .env', "version line written by upgrade.sh"],
-  ["deploy/single-server/upgrade.sh", "'/^EMBED_ASSISTANT_VERSION=/ {", "version line restored by a rollback"],
-  ["deploy/single-server/upgrade.sh", "previous_line=$(grep -m1 '^EMBED_ASSISTANT_VERSION=' .env", "version line a rollback goes back to"],
+  ["docker-compose.yml", "image: ghcr.io/kukutx/m-ai-a:${M_AI_A_VERSION:-latest}", "image of the compose install"],
+  ["deploy/single-server/docker-compose.yml", "image: ghcr.io/kukutx/m-ai-a:${M_AI_A_VERSION:-latest}", "image of the single-server install"],
+  ["deploy/helm/m-ai-a/values.yaml", "repository: ghcr.io/kukutx/m-ai-a", "image of the Helm chart"],
+  [".github/workflows/release.yml", "images: ghcr.io/kukutx/m-ai-a", "image name the release publishes"],
+  ["docker-compose.yml", "POSTGRES_DB: m_ai_a", "database of the compose install"],
+  ["docker-compose.yml", '"pg_isready -U postgres -d m_ai_a"', "database of the compose install"],
+  ["docker-compose.yml", "@db:5432/m_ai_a", "database of the compose install"],
+  ["deploy/single-server/docker-compose.yml", "POSTGRES_DB: m_ai_a", "database of the single-server install"],
+  ["deploy/single-server/docker-compose.yml", '"pg_isready -U postgres -d m_ai_a"', "database of the single-server install"],
+  ["deploy/single-server/docker-compose.yml", "@db:5432/m_ai_a}", "database of the single-server install"],
+  ["deploy/single-server/backup.sh", "--no-owner m_ai_a >", "database the backups dump"],
+  ["deploy/single-server/backup.sh", '.get("m_ai_a_backup_url"', "instance metadata key that deploy/oracle-cloud/offsite-backup.sh sets"],
+  ["deploy/single-server/status.sh", "psql -U postgres -d m_ai_a ", "database status.sh reads"],
+  ["deploy/single-server/install.sh", "setenv M_AI_A_VERSION ", "version line written at install"],
+  ["deploy/single-server/upgrade.sh", "if grep -q '^M_AI_A_VERSION=' .env; then", "version line read by upgrade.sh"],
+  ["deploy/single-server/upgrade.sh", 'sed -i "s/^M_AI_A_VERSION=.*/M_AI_A_VERSION=$1/" .env', "version line written by upgrade.sh"],
+  ["deploy/single-server/upgrade.sh", 'echo "M_AI_A_VERSION=$1" >> .env', "version line written by upgrade.sh"],
+  ["deploy/single-server/upgrade.sh", "'/^M_AI_A_VERSION=/ {", "version line restored by a rollback"],
+  ["deploy/single-server/upgrade.sh", "previous_line=$(grep -m1 '^M_AI_A_VERSION=' .env", "version line a rollback goes back to"],
   // Installed servers: what the kits created, which running a kit again must find.
-  ["deploy/single-server/install.sh", "DIR=${DIR:-/opt/embed-assistant}", "install folder"],
-  ["deploy/single-server/install.sh", '$DIR/backup.sh >> /var/log/embed-assistant-backup.log 2>&1" > /etc/cron.d/embed-assistant-backup', "backup cron file and its log"],
-  ["deploy/single-server/install.sh", "chmod 644 /etc/cron.d/embed-assistant-backup", "backup cron file"],
-  ["deploy/single-server/backup.sh", 'name="embed-assistant-$(date -u +%Y%m%d-%H%M%S).dump"', "backup file name"],
-  ["deploy/single-server/backup.sh", "find backups -name 'embed-assistant-*.dump' -mtime +14 -delete", "cleanup of backups older than 14 days"],
-  ["deploy/single-server/status.sh", "[ -f /var/log/embed-assistant-backup.log ] && tail -1 /var/log/embed-assistant-backup.log", "backup log status.sh reads"],
-  ["deploy/oracle-cloud/offsite-backup.sh", '--extended-metadata "{\\"embed_assistant_backup_url\\":', "instance metadata key that backup.sh reads"],
-  ["deploy/oracle-cloud/create-vm.sh", "NAME=${NAME:-embed-assistant}", "Oracle Cloud VM and network name"],
-  ["deploy/oracle-cloud/offsite-backup.sh", "NAME=${NAME:-embed-assistant}", "Oracle Cloud VM the backup setup finds by name"],
-  ["deploy/oracle-cloud/offsite-backup.sh", "BUCKET=${BUCKET:-embed-assistant-backups}", "Oracle Cloud bucket of the backups"],
-  ["deploy/ssh-deploy/README.md", 'exec /opt/embed-assistant/upgrade.sh "$@"\\n\' > /etc/deploy-gate/embed-assistant', "upgrade action the Deploy workflow runs"],
-  ["deploy/ssh-deploy/README.md", "exec /opt/embed-assistant/backup.sh\\n' > /etc/deploy-gate/embed-assistant-backup", "backup action the Operations workflow runs"],
-  ["deploy/ssh-deploy/README.md", 'deploy-gate embed-assistant embed-assistant-status embed-assistant-backup\\"', "actions the deploy key may run"],
+  ["deploy/single-server/install.sh", "DIR=${DIR:-/opt/m-ai-a}", "install folder"],
+  ["deploy/single-server/install.sh", '$DIR/backup.sh >> /var/log/m-ai-a-backup.log 2>&1" > /etc/cron.d/m-ai-a-backup', "backup cron file and its log"],
+  ["deploy/single-server/install.sh", "chmod 644 /etc/cron.d/m-ai-a-backup", "backup cron file"],
+  ["deploy/single-server/backup.sh", 'name="m-ai-a-$(date -u +%Y%m%d-%H%M%S).dump"', "backup file name"],
+  ["deploy/single-server/backup.sh", "find backups -name 'm-ai-a-*.dump' -mtime +14 -delete", "cleanup of backups older than 14 days"],
+  ["deploy/single-server/status.sh", "[ -f /var/log/m-ai-a-backup.log ] && tail -1 /var/log/m-ai-a-backup.log", "backup log status.sh reads"],
+  ["deploy/oracle-cloud/offsite-backup.sh", '--extended-metadata "{\\"m_ai_a_backup_url\\":', "instance metadata key that backup.sh reads"],
+  ["deploy/oracle-cloud/create-vm.sh", "NAME=${NAME:-m-ai-a}", "Oracle Cloud VM and network name"],
+  ["deploy/oracle-cloud/offsite-backup.sh", "NAME=${NAME:-m-ai-a}", "Oracle Cloud VM the backup setup finds by name"],
+  ["deploy/oracle-cloud/offsite-backup.sh", "BUCKET=${BUCKET:-m-ai-a-backups}", "Oracle Cloud bucket of the backups"],
+  ["deploy/ssh-deploy/README.md", 'exec /opt/m-ai-a/upgrade.sh "$@"\\n\' > /etc/deploy-gate/m-ai-a', "upgrade action the Deploy workflow runs"],
+  ["deploy/ssh-deploy/README.md", "exec /opt/m-ai-a/backup.sh\\n' > /etc/deploy-gate/m-ai-a-backup", "backup action the Operations workflow runs"],
+  ["deploy/ssh-deploy/README.md", 'deploy-gate m-ai-a m-ai-a-status m-ai-a-backup\\"', "actions the deploy key may run"],
 ];
 
 describe("installed Helm releases", () => {
   // .Chart.Name is the base of every resource name and of the app.kubernetes.io/name selector label.
-  it("keep the chart named embed-assistant, in a folder of that name", () => {
-    expect(read("deploy/helm/embed-assistant/Chart.yaml")).toMatch(/^name: embed-assistant$/m);
-    const helpers = read("deploy/helm/embed-assistant/templates/_helpers.tpl");
+  it("keep the chart named m-ai-a, in a folder of that name", () => {
+    expect(read("deploy/helm/m-ai-a/Chart.yaml")).toMatch(/^name: m-ai-a$/m);
+    const helpers = read("deploy/helm/m-ai-a/templates/_helpers.tpl");
     expect(helpers.split("default .Chart.Name .Values.nameOverride").length - 1).toBe(2);
     // Both label sets: the selector one cannot change on an installed Deployment.
     expect(helpers.split('\napp.kubernetes.io/name: {{ include "ga.name" . }}\n').length - 1).toBe(2);

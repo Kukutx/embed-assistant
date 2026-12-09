@@ -2,9 +2,9 @@
 // English is written in the code; i18n/<lang>.json maps each English text to its translation.
 // Missing entries fall back to English, so a partial translation never breaks the console.
 export const LANGS = { en: "English", it: "Italiano", zh: "中文" };
-const LANG_KEY = "embed-assistant-admin-lang";
+const LANG_KEY = "m-ai-a-admin-lang";
 /** The installation's language as /auth/brand last said it, so a later visit does not wait for it. */
-const INSTALL_KEY = "embed-assistant-admin-install-lang";
+const INSTALL_KEY = "m-ai-a-admin-install-lang";
 /** A console language for a language tag (`it-IT` → `it`), or null when the console has none. */
 const consoleLanguage = (tag) => {
   const base = String(tag ?? "").toLowerCase().split(/[-_]/)[0];

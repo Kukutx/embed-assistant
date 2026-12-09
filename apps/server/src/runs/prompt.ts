@@ -1,4 +1,4 @@
-import type { AnswerStyle, Citation } from "@embed-assistant/protocol";
+import type { AnswerStyle, Citation } from "@m-ai-a/protocol";
 import { answerPart } from "../knowledge/answerText.js";
 import type { SourcePassage, TextTurn } from "../models/types.js";
 import type { ModelFile, ModelPage, ModelText } from "./visitorText.js";

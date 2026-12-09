@@ -28,7 +28,7 @@ export function extractPage(html: string, baseUrl: string): ExtractedPage {
   const canonicalHref = root.querySelector("link[rel='canonical']")?.getAttribute("href");
   const robots = root
     .querySelectorAll("meta[name]")
-    .filter((m) => /^(robots|embed-assistant)$/i.test(m.getAttribute("name") ?? ""))
+    .filter((m) => /^(robots|m-ai-a)$/i.test(m.getAttribute("name") ?? ""))
     .map((m) => (m.getAttribute("content") ?? "").toLowerCase())
     .join(",");
   const links = root

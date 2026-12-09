@@ -1,7 +1,7 @@
 /** Playbooks: plain-language procedures an assistant opens when a request matches. */
 import type { Context, Hono } from "hono";
 import { z } from "zod";
-import { Playbook, PlaybookInput, PlaybookPatch } from "@embed-assistant/protocol";
+import { Playbook, PlaybookInput, PlaybookPatch } from "@m-ai-a/protocol";
 import { conflictBecause, notFound } from "../../lib/errors.js";
 import { createPlaybook, deletePlaybook, getPlaybook, listPlaybooks, toPlaybook, updatePlaybook } from "../../playbooks/playbooks.js";
 import { actorName, param, route } from "../define.js";

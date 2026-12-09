@@ -20,7 +20,7 @@ describe.skipIf(!DB)("migration 044: when a source's reads started failing, on d
   const dirs: string[] = [];
   /** A folder with the migrations before 044; `extra` is added to 043, as a build that added the column there did. */
   const before044 = (extra = "") => {
-    const dir = mkdtempSync(join(tmpdir(), "ea-migrations-"));
+    const dir = mkdtempSync(join(tmpdir(), "ga-migrations-"));
     dirs.push(dir);
     for (const f of readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith(".sql") && f < ADDED)) copyFileSync(join(MIGRATIONS_DIR, f), join(dir, f));
     if (extra) writeFileSync(join(dir, SUGGESTIONS), `${readFileSync(join(MIGRATIONS_DIR, SUGGESTIONS), "utf8")}\n${extra}`);

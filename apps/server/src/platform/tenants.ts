@@ -1,5 +1,5 @@
 /** Tenant lifecycle for operators of a multi-tenant installation. */
-import type { Tenant } from "@embed-assistant/protocol";
+import type { Tenant } from "@m-ai-a/protocol";
 import { generateAdminKey } from "../auth/adminKey.js";
 import type { Sql } from "../db/pool.js";
 import { insertAdminKey } from "../db/store.js";

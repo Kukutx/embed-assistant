@@ -35,11 +35,11 @@ Aspetto, schermata iniziale, lingua e funzioni si impostano dalla console, non n
 
 ## Siti in PHP
 
-Per i siti realizzati in PHP, il file `embed_assistant.php` in [examples/php](../../../examples/php/) scrive il codice in modo sicuro e permette di prendere le opzioni dalle vostre impostazioni o dal database. Copia il file nel progetto e, nel modello di pagina, prima di `</body>`:
+Per i siti realizzati in PHP, il file `m_ai_a.php` in [examples/php](../../../examples/php/) scrive il codice in modo sicuro e permette di prendere le opzioni dalle vostre impostazioni o dal database. Copia il file nel progetto e, nel modello di pagina, prima di `</body>`:
 
 ```php
-<?php require_once __DIR__ . '/embed_assistant.php'; ?>
-<?php ea_widget(
+<?php require_once __DIR__ . '/m_ai_a.php'; ?>
+<?php ga_widget(
     [
         'widgetId' => 'wgt_…',
         'locale'   => 'it',
@@ -68,7 +68,7 @@ Puoi aggiungere attributi al tag `script`. Un attributo nella pagina prevale sul
 | `data-offset-x`, `data-offset-y` | Distanza in pixel dal lato e dal fondo della finestra (da 0 a 400) | `data-offset-y="96"` |
 | `data-storage` | `session`: dimentica la conversazione alla chiusura della scheda (computer condivisi) | `data-storage="session"` |
 | `data-open` | Apre la chat al caricamento della pagina (per una pagina di assistenza) | `data-open` |
-| `data-launcher="false"` | Nessun pulsante fluttuante: la chat si apre da un vostro pulsante con `EmbedAssistant.open()` | |
+| `data-launcher="false"` | Nessun pulsante fluttuante: la chat si apre da un vostro pulsante con `MAiA.open()` | |
 | `data-target` | Mostra la chat dentro un elemento della pagina invece che in una finestra fluttuante | `data-target="#assistenza"` |
 | `data-page-context="false"` | Non invia indirizzo e titolo della pagina insieme alle domande | |
 
@@ -77,8 +77,8 @@ L'elenco completo, per gli sviluppatori, è nel [README](../../../README.it.md#i
 Un vostro pulsante che apre la chat o fa direttamente una domanda:
 
 ```html
-<button type="button" onclick="EmbedAssistant.open()">Chiedi all'assistente</button>
-<button type="button" onclick="EmbedAssistant.ask('Come reimposto la password?')">Password dimenticata?</button>
+<button type="button" onclick="MAiA.open()">Chiedi all'assistente</button>
+<button type="button" onclick="MAiA.ask('Come reimposto la password?')">Password dimenticata?</button>
 ```
 
 ## Contesto della pagina
@@ -89,8 +89,8 @@ Uno sviluppatore può aggiungere alcune etichette utili all'assistente, ad esemp
 
 ```html
 <script>
-  window.EmbedAssistant = window.EmbedAssistant || [];
-  EmbedAssistant.push(["setContext", { attributes: { sezione: "pagamenti", profilo: "imprese" } }]);
+  window.MAiA = window.MAiA || [];
+  MAiA.push(["setContext", { attributes: { sezione: "pagamenti", profilo: "imprese" } }]);
 </script>
 ```
 
@@ -115,15 +115,15 @@ Nella pagina (in tutte le pagine, dopo l'accesso dell'utente):
 
 ```html
 <script>
-  window.EmbedAssistant = window.EmbedAssistant || [];
-  EmbedAssistant.push(["identify", async () => {
+  window.MAiA = window.MAiA || [];
+  MAiA.push(["identify", async () => {
     const res = await fetch("/api/assistant-token", { credentials: "include" });
     return res.ok ? res.text() : null; // null = utente non autenticato
   }]);
 </script>
 ```
 
-All'uscita dell'utente chiama `EmbedAssistant.identify(null)`. Il cambio di identità avvia una nuova conversazione, così nessuno vede la chat di un altro.
+All'uscita dell'utente chiama `MAiA.identify(null)`. Il cambio di identità avvia una nuova conversazione, così nessuno vede la chat di un altro.
 
 Un endpoint per il token in PHP semplice, ad esempio `/api/assistant-token`, che legge l'utente dalla sessione (adatta le due righe indicate):
 
@@ -135,11 +135,11 @@ $userId = $_SESSION['user_id'] ?? null;                 // da adattare: l'identi
 if ($userId === null) { http_response_code(401); exit; }
 $secret = getenv('ASSISTANT_IDENTITY_SECRET');          // da adattare: dove conservate il segreto di identità
 
-function ea_b64url($data) { return rtrim(strtr(base64_encode($data), '+/', '-_'), '='); }
+function ga_b64url($data) { return rtrim(strtr(base64_encode($data), '+/', '-_'), '='); }
 $now = time();
-$head = ea_b64url(json_encode(['alg' => 'HS256', 'typ' => 'JWT']));
-$body = ea_b64url(json_encode(['sub' => (string) $userId, 'iat' => $now, 'exp' => $now + 600]));
-$sig  = ea_b64url(hash_hmac('sha256', "$head.$body", $secret, true));
+$head = ga_b64url(json_encode(['alg' => 'HS256', 'typ' => 'JWT']));
+$body = ga_b64url(json_encode(['sub' => (string) $userId, 'iat' => $now, 'exp' => $now + 600]));
+$sig  = ga_b64url(hash_hmac('sha256', "$head.$body", $secret, true));
 
 header('Content-Type: text/plain');
 header('Cache-Control: no-store');
@@ -174,7 +174,7 @@ Dettagli per gli sviluppatori: [security](../../security.md#host-pages-and-conte
 - **Cookie.** La chat non imposta cookie. Nella memoria locale del browser conserva un identificativo casuale del visitatore, un token di sessione di breve durata e l'identificativo della conversazione aperta, così il visitatore ritrova la sua conversazione. Di solito i siti li indicano nella cookie policy come strumenti tecnici strettamente necessari, senza chiedere il consenso: decidilo con il vostro responsabile della protezione dei dati (vedi [privacy e dati](privacy-e-dati.md#nel-browser-del-visitatore)). Con `data-storage="session"` vengono cancellati alla chiusura della scheda.
 - **Il banner dei cookie deve restare in primo piano.** Se il pulsante della chat copre il banner, o se un menu copre la chat, imposta il livello di sovrapposizione: **Widget → Modifica → Livello di sovrapposizione (z-index)**, oppure `data-z-index` nella pagina, con un valore inferiore a quello del banner e superiore a quello dell'intestazione fissa del sito. Lo stile `institutional` usa 1035, che nei siti basati su Bootstrap (come quelli realizzati con Bootstrap Italia) sta sopra le intestazioni fisse e sotto menu, finestre modali e banner dei cookie. Senza un valore, la chat sta sopra tutto.
 - **La chat aperta resta in primo piano.** Quando il visitatore la apre, la chat sta sopra gli strumenti per l'accessibilità e i banner dei cookie, qualunque sia il livello del pulsante, così i loro pulsanti e suggerimenti non la coprono. Se un elemento del sito deve restare sopra la chat aperta, imposta **Widget → Modifica → Livello di sovrapposizione della chat aperta (z-index)**, oppure `data-z-index-open`, con un valore inferiore a quello dell'elemento.
-- **Altri pulsanti fluttuanti.** Se il pulsante della chat si sovrappone a «Torna su», alla chat di un altro servizio o agli strumenti per l'accessibilità, spostalo con **Distanza dal lato** e **Distanza dal fondo** (oppure `data-offset-x` / `data-offset-y`), ad esempio 96 pixel dal fondo. La distanza dal lato vale anche sui telefoni, dove porta il pulsante verso il centro dello schermo: per usarla solo sugli schermi larghi, impostala invece nel foglio di stile del sito: `@media (min-width: 768px) { [data-embed-assistant] { --ea-offset-x: 96px } }`.
+- **Altri pulsanti fluttuanti.** Se il pulsante della chat si sovrappone a «Torna su», alla chat di un altro servizio o agli strumenti per l'accessibilità, spostalo con **Distanza dal lato** e **Distanza dal fondo** (oppure `data-offset-x` / `data-offset-y`), ad esempio 96 pixel dal fondo. La distanza dal lato vale anche sui telefoni, dove porta il pulsante verso il centro dello schermo: per usarla solo sugli schermi larghi, impostala invece nel foglio di stile del sito: `@media (min-width: 768px) { [data-m-ai-a] { --ga-offset-x: 96px } }`.
 - **Stampa.** La chat viene nascosta quando si stampa la pagina.
 
 ## Prove prima della pubblicazione
@@ -195,4 +195,4 @@ Comunica poi all'amministratore della console la data di pubblicazione, perché 
 
 ## Rimozione
 
-Elimina il tag `script` (o la chiamata `ea_widget(...)`). La chat sparisce al successivo caricamento della pagina. Le conversazioni restano nella console finché non scade il periodo di conservazione.
+Elimina il tag `script` (o la chiamata `ga_widget(...)`). La chat sparisce al successivo caricamento della pagina. Le conversazioni restano nella console finché non scade il periodo di conservazione.

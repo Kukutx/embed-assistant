@@ -66,7 +66,7 @@ if (app.outputFiles[0].text.match(/\bcloseChat:/g)?.length !== 1) {
   process.exit(1);
 }
 
-// Type declarations for sites written in TypeScript: served as /widget/embed-assistant.d.ts.
+// Type declarations for sites written in TypeScript: served as /widget/m-ai-a.d.ts.
 // Built from the public types in shared.ts so they cannot drift from the code.
 const shared = await readFile(new URL("./src/shared.ts", import.meta.url), "utf8");
 // \r?\n: a Windows checkout has CRLF line endings, and a "}\r" line would never end the type below.
@@ -81,21 +81,21 @@ const pick = (name) => {
   else while (!sharedLines[to].trimEnd().endsWith(";")) to++;
   return sharedLines.slice(from, to + 1).join("\n").replace(/^export /m, "");
 };
-const PUBLIC = ["PageContextInput", "UserTokenProvider", "EventName", "ToolRegistration", "Listener", "SearchResult", "EmbedAssistantApi"];
+const PUBLIC = ["PageContextInput", "UserTokenProvider", "EventName", "ToolRegistration", "Listener", "SearchResult", "MAiAApi"];
 await writeFile(
-  "dist/embed-assistant.d.ts",
-  `// embed-assistant widget ${pkg.version}: types of window.EmbedAssistant and window.EmbedAssistantConfig.
+  "dist/m-ai-a.d.ts",
+  `// m-ai-a widget ${pkg.version}: types of window.MAiA and window.MAiAConfig.
 // Add this file to your project (or reference it) to type the global API.
 export {};
 declare global {
 ${PUBLIC.map(pick).join("\n").replace(/^(?=.)/gm, "  ")}
   /** Options for loading the widget without data-* attributes (set before loader.js runs). */
-  interface EmbedAssistantConfig {
+  interface MAiAConfig {
     widgetId: string;
     apiBase?: string;
     locale?: string;
     position?: "bottom-right" | "bottom-left";
-    /** "#rrggbb", or "auto" to use the host page brand colour (--ea-brand, --bs-primary, .btn-primary, meta theme-color). */
+    /** "#rrggbb", or "auto" to use the host page brand colour (--ga-brand, --bs-primary, .btn-primary, meta theme-color). */
     accentColor?: string;
     /** Element read for the host brand colour, "tag.class.class" (default ".btn.btn-primary"; "" = none). */
     accentProbe?: string;
@@ -130,8 +130,8 @@ ${PUBLIC.map(pick).join("\n").replace(/^(?=.)/gm, "  ")}
     strings?: Record<string, string>;
   }
   interface Window {
-    EmbedAssistant?: EmbedAssistantApi;
-    EmbedAssistantConfig?: EmbedAssistantConfig;
+    MAiA?: MAiAApi;
+    MAiAConfig?: MAiAConfig;
   }
 }
 `,
