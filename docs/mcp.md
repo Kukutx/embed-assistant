@@ -1,6 +1,6 @@
 # MCP
 
-embed-assistant speaks the [Model Context Protocol](https://modelcontextprotocol.io) in both directions:
+m-ai-a speaks the [Model Context Protocol](https://modelcontextprotocol.io) in both directions:
 
 - **As a server** at `/mcp`: IDE agents, desktop assistants and other AI systems can search and read your knowledge base, or get grounded answers, with the same access rules as the website widget.
 - **As a client**: assistants can use the tools of remote MCP servers (ticketing, CRM, booking, internal systems) alongside HTTP actions and page tools.
@@ -15,10 +15,10 @@ Both use Streamable HTTP. The current protocol revision (2026-07-28, stateless) 
 ```json
 {
   "mcpServers": {
-    "embed-assistant": {
+    "m-ai-a": {
       "type": "http",
       "url": "https://assistant.example.com/mcp",
-      "headers": { "Authorization": "Bearer ea_mcp_…" }
+      "headers": { "Authorization": "Bearer ga_mcp_…" }
     }
   }
 }
@@ -37,7 +37,7 @@ Protocol behaviour:
 - 2026-07-28 requests carry `_meta["io.modelcontextprotocol/protocolVersion"]` and must send matching `MCP-Protocol-Version`, `Mcp-Method` and (for `tools/call`) `Mcp-Name` headers; mismatches get `400` with error `-32020`, unknown versions `-32022` with the supported list, unknown methods `404`/`-32601`. Results include `resultType`, and `tools/list` includes `ttlMs`/`cacheScope`.
 - Older clients call `initialize` first; the server answers with the newest older revision it shares with the client.
 - Requests with an `Origin` header other than this server's own origin are rejected (`403`), which protects against DNS rebinding from browsers.
-- Limits: 120 tool calls per minute and 500 `ask` calls per day per key. Calls are counted in `/metrics` as `ea_mcp_tool_calls_total`.
+- Limits: 120 tool calls per minute and 500 `ask` calls per day per key. Calls are counted in `/metrics` as `ga_mcp_tool_calls_total`.
 
 Authentication uses the API key as a bearer token. OAuth 2.1 with protected-resource metadata is not implemented yet; clients that only support OAuth can't connect.
 

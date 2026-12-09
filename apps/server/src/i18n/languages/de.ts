@@ -25,6 +25,7 @@ export default {
     draftNothingNew: "Der Besucher hat seit der letzten Antwort des Teams nichts geschrieben.",
     draftFailed: "Das Modell hat keinen Entwurf geliefert. Versuchen Sie es erneut oder prüfen Sie das Modell unter KI-Modelle.",
     teamName: "Support-Team",
+    quotesModeNotice: "Der Assistent antwortet mit Auszügen aus seinen Quellen, ohne eine Zusammenfassung zu schreiben.",
   },
   newAssistant: {
     greeting: "Hallo! Wie kann ich Ihnen helfen?",

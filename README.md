@@ -1,4 +1,4 @@
-# embed-assistant
+# m-ai-a
 
 **English** · [Italiano](README.it.md)
 
@@ -6,12 +6,12 @@ A self-hostable AI assistant you can add to **any** website or web app with one 
 
 It is built to be generic and boring to operate:
 
-- **Any site, any stack.** One `<script>` tag (or `window.EmbedAssistantConfig`). The UI lives in a Shadow DOM, so it never clashes with your CSS or framework. No adapters to maintain.
+- **Any site, any stack.** One `<script>` tag (or `window.MAiAConfig`). The UI lives in a Shadow DOM, so it never clashes with your CSS or framework. No adapters to maintain.
 - **Any model.** Claude via the official Anthropic SDK, any OpenAI-compatible endpoint (OpenAI, Azure OpenAI, vLLM, LiteLLM, LM Studio, Ollama…), and a built-in offline mode that answers by quoting your docs. Assistants use *aliases* with automatic failover, so you can switch vendors without touching anything else.
 - **Grounded answers with citations.** Crawl a website or sitemap, or push documents from any system over HTTP. Hybrid search (multilingual keyword search, plus vectors when you configure embeddings, plus an optional reranker). **Verified answers** written by your team take precedence, and a wrong answer can be corrected from the conversation it appeared in.
 - **Knows who is asking, safely.** Your backend signs a short JWT; the assistant only searches knowledge that user may read. Filtering happens in SQL before the model sees anything.
 - **One dependency.** Besides the Node.js server, only Postgres (with pgvector). No Redis, no queue service. Multi-instance safe.
-- **Takes actions, not just answers.** Call your HTTP APIs as tools (signed requests, optional visitor confirmation), run functions in the visitor's page (`EmbedAssistant.registerTool`), and hand the conversation to a person with a summary. Write **playbooks** (procedures in plain language) that it follows step by step, and pick its tone and answer length. See [docs/tools.md](docs/tools.md).
+- **Takes actions, not just answers.** Call your HTTP APIs as tools (signed requests, optional visitor confirmation), run functions in the visitor's page (`MAiA.registerTool`), and hand the conversation to a person with a summary. Write **playbooks** (procedures in plain language) that it follows step by step, and pick its tone and answer length. See [docs/tools.md](docs/tools.md).
 - **People can step in live.** Handed-off chats wait in the console inbox; an agent takes over (with an AI-drafted reply to edit if they want one) and the visitor sees their replies instantly, then hands back to the AI. Helpdesks can do the same through the API and webhooks.
 - **Speaks MCP both ways.** Other AI tools (IDE agents, desktop assistants) can search your knowledge and get grounded answers through `/mcp`; assistants can use the tools of any remote MCP server. See [docs/mcp.md](docs/mcp.md).
 - **Fits into your systems.** [Standard Webhooks](https://www.standardwebhooks.com/) for conversations, answers, feedback, handoffs, syncs and audit entries; scoped API keys; NDJSON export.
@@ -23,7 +23,7 @@ It is built to be generic and boring to operate:
 - **Reads files and screenshots.** Visitors can add a PDF, Word or text file, or paste a screenshot of an error, with the "+" button (optional). Files are read as text, so any language model can use them; images go to vision models (Claude, GPT, or local ones like Qwen-VL).
 - **Help center tabs.** Optionally, the panel gets Home, Messages and Help tabs: Home leads to a new or ongoing conversation, Messages lists past ones, and Help lets visitors browse, search and read your knowledge as articles. The default stays a single chat.
 - **Voice input.** An optional microphone button dictates questions with the browser's speech recognition.
-- **Search without chat.** `POST /v1/search` (or `EmbedAssistant.search()`) returns the best passages for a query with the same access rules, for your own search box.
+- **Search without chat.** `POST /v1/search` (or `MAiA.search()`) returns the best passages for a query with the same access rules, for your own search box.
 - **Privacy built in.** Optional masking of e-mails, phone numbers, Italian tax codes and VAT numbers, card numbers and IBANs before storage, retention policies, and per-visitor erasure.
 - **Open protocol.** Versioned HTTP + Server-Sent Events API with an OpenAPI document. Build your own UI, bot or integration in any language.
 
@@ -50,8 +50,8 @@ Templates only fill in instructions, texts, answer style, handoff, blocked topic
 ## Quick start (Docker, about 2 minutes)
 
 ```bash
-git clone https://github.com/Kukutx/embed-assistant.git
-cd embed-assistant
+git clone https://github.com/Kukutx/m-ai-a.git
+cd m-ai-a
 ./scripts/quickstart.sh
 ```
 
@@ -82,7 +82,7 @@ Add your site's origin (for example `https://www.example.com`) to the widget's *
 | `data-widget-id` | Required. |
 | `data-locale` | UI language (`en`, `zh`, `it`, `es`, `fr`, `de`, `ja`, `pt` built in; any other with your own `strings`, below). Defaults to the widget's default language, then the page's `<html lang>`, then the visitor's browser. Answers always follow the user's language. Right-to-left languages (Arabic, Hebrew, Persian, Urdu...) mirror the panel. |
 | `data-position` | `bottom-right` or `bottom-left`. |
-| `data-accent-color` | Hex color, e.g. `#0f766e`, or `auto` to use the site's own brand colour (`--ea-brand`, `--bs-primary`, `--primary`, a `.btn-primary` button, `<meta name="theme-color">`). |
+| `data-accent-color` | Hex color, e.g. `#0f766e`, or `auto` to use the site's own brand colour (`--ga-brand`, `--bs-primary`, `--primary`, a `.btn-primary` button, `<meta name="theme-color">`). |
 | `data-accent-probe` | Element read for the brand colour, as `tag.class.class` (default `.btn.btn-primary`; empty = none). |
 | `data-preset` | Design preset: `default`, `institutional` (public administration, Bootstrap Italia look), `minimal` or `rounded`. Every detail can be tuned with CSS variables: see [docs/theming.md](docs/theming.md). |
 | `data-mode` | `light`, `dark` or `auto`. |
@@ -104,32 +104,32 @@ Add your site's origin (for example `https://www.example.com`) to the widget's *
 | `data-nonce` | Nonce for the widget's `<style>` elements in browsers without constructed stylesheets, on pages whose CSP needs one. Default: the loader script's own `nonce`. See [docs/security.md](docs/security.md#host-pages-and-content-security-policy). |
 | `data-api-base` | API origin, when it differs from the server that serves `loader.js`. |
 
-JavaScript API, available as soon as the loader runs (calls are queued until the UI loads). Code that may run before the loader can queue calls in an array, replayed once it is installed: `window.EmbedAssistant = window.EmbedAssistant || []; EmbedAssistant.push(["on", "ready", fn], ["open"]);` (`push` keeps working afterwards).
+JavaScript API, available as soon as the loader runs (calls are queued until the UI loads). Code that may run before the loader can queue calls in an array, replayed once it is installed: `window.MAiA = window.MAiA || []; MAiA.push(["on", "ready", fn], ["open"]);` (`push` keeps working afterwards).
 
 ```js
-EmbedAssistant.open();                       // also: close(), toggle()
-EmbedAssistant.ask("How do I export my data?");
-const hits = await EmbedAssistant.search("export data"); // knowledge search, no AI answer
-EmbedAssistant.showHelp({ query: "export" });  // help center tabs: search, or { articleId: hits[0].documentId }
-EmbedAssistant.setContext({ attributes: { plan: "pro", page: "billing" } });
-EmbedAssistant.identify(async () => (await fetch("/api/assistant-token")).text());
-EmbedAssistant.on("message", (m) => analytics.track("assistant_answer", m));
-EmbedAssistant.on("handoff", ({ conversationId }) => openSupportChat(conversationId));
-EmbedAssistant.on("feedback", (f) => analytics.track("assistant_feedback", f)); // also: "reset" (new conversation)
+MAiA.open();                       // also: close(), toggle()
+MAiA.ask("How do I export my data?");
+const hits = await MAiA.search("export data"); // knowledge search, no AI answer
+MAiA.showHelp({ query: "export" });  // help center tabs: search, or { articleId: hits[0].documentId }
+MAiA.setContext({ attributes: { plan: "pro", page: "billing" } });
+MAiA.identify(async () => (await fetch("/api/assistant-token")).text());
+MAiA.on("message", (m) => analytics.track("assistant_answer", m));
+MAiA.on("handoff", ({ conversationId }) => openSupportChat(conversationId));
+MAiA.on("feedback", (f) => analytics.track("assistant_feedback", f)); // also: "reset" (new conversation)
 
 // Let the assistant use something only the page knows or can do.
-EmbedAssistant.registerTool({
+MAiA.registerTool({
   name: "get_cart",
   description: "Items in the visitor's shopping cart.",
   handler: async () => store.cart.items(),
 });
 ```
 
-`EmbedAssistant.on("error", ({ code, message, requestId }) => …)` reports failures; `requestId` matches the server logs.
+`MAiA.on("error", ({ code, message, requestId }) => …)` reports failures; `requestId` matches the server logs.
 
-Single-page apps (React, Vue, Svelte, Angular…) can set `window.EmbedAssistantConfig = { widgetId: "wgt_…" }` and inject the script once. See [examples/](examples/).
+Single-page apps (React, Vue, Svelte, Angular…) can set `window.MAiAConfig = { widgetId: "wgt_…" }` and inject the script once. See [examples/](examples/).
 
-`EmbedAssistantConfig.strings` replaces any of the widget's own texts, for a language it does not ship or for your own wording, e.g. `{ locale: "ar", strings: { askQuestion: "اطرح سؤالاً", searchHelp: "ابحث في المساعدة" } }`. The keys are those of the built-in English texts ([packages/widget/src/i18n/en.ts](packages/widget/src/i18n/en.ts)); missing ones come from the next built-in language in that order (`data-locale`, the widget's default, the page, the browser), else the language of the widget's texts, else English. The AI tag under each answer cannot be changed. Greeting, suggestions, placeholder and disclaimer are set per assistant in the console.
+`MAiAConfig.strings` replaces any of the widget's own texts, for a language it does not ship or for your own wording, e.g. `{ locale: "ar", strings: { askQuestion: "اطرح سؤالاً", searchHelp: "ابحث في المساعدة" } }`. The keys are those of the built-in English texts ([packages/widget/src/i18n/en.ts](packages/widget/src/i18n/en.ts)); missing ones come from the next built-in language in that order (`data-locale`, the widget's default, the page, the browser), else the language of the widget's texts, else English. The AI tag under each answer cannot be changed. Greeting, suggestions, placeholder and disclaimer are set per assistant in the console.
 
 ## Signed-in users
 
@@ -195,7 +195,7 @@ Requirements: Node.js 22.19+ (tested on 22 and 26), pnpm 10 (`npm install -g pnp
 ```bash
 ./scripts/dev.sh          # Postgres in Docker, build, seed, server with auto-reload on :8787
 pnpm test                 # unit tests
-pnpm test:db              # + API tests against Postgres (TEST_DATABASE_URL, default .../embed_assistant_test; any OS)
+pnpm test:db              # + API tests against Postgres (TEST_DATABASE_URL, default .../m_ai_a_test; any OS)
 pnpm openapi > openapi.json
 ```
 

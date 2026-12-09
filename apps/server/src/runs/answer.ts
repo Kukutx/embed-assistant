@@ -4,12 +4,13 @@
  * side effects. Actions, MCP tools and page tools never run here; a handoff is
  * only recorded. Used by evaluations and the MCP `ask` tool.
  */
-import type { Citation, GuardrailKind } from "@embed-assistant/protocol";
+import type { Citation, GuardrailKind } from "@m-ai-a/protocol";
 import type { Logger } from "pino";
 import { guardrailsOf, styleOf, type AssistantRow } from "../db/store.js";
 import type { Sql } from "../db/pool.js";
-import { coversPassage, retrieve } from "../knowledge/retrieve.js";
+import { coversPassage, parallelSections, retrieve } from "../knowledge/retrieve.js";
 import { metrics } from "../lib/metrics.js";
+import { quoteSettingsOf } from "../models/extractive.js";
 import type { FirstModel, ModelRegistry } from "../models/registry.js";
 import type { ChatTurn, SourcePassage, TextTurn, ToolCall, ToolResult } from "../models/types.js";
 import { auxAlias, contextualQuery, helperModels } from "./assist.js";
@@ -62,11 +63,21 @@ export interface AnswerResult {
  * Extra knowledge searches append passages with new numbers so earlier
  * citations stay valid. Returns the text for the model and the new passages.
  */
-export function knowledgeSearch(sources: SourcePassage[], find: (q: string) => Promise<SourcePassage[]>, opts: { max?: number; now?: PromptClock } = {}) {
+export function knowledgeSearch(
+  sources: SourcePassage[],
+  find: (q: string, exclude: string[]) => Promise<SourcePassage[]>,
+  opts: { max?: number; now?: PromptClock } = {},
+) {
   const max = opts.max ?? 30;
   const seen = new Set(sources.map((x) => `${x.documentId}:${x.content.slice(0, 200)}`));
   return async (q: string): Promise<{ text: string; fresh: SourcePassage[] }> => {
-    const found = await find(q.slice(0, 300));
+    // Passages already given, and the copies of their text set aside for them, are left out of the search itself:
+    // its per-document limit goes to new passages, and a copy set aside (often an older summary) does not come back as new.
+    // A same-named section of another page set aside with them ("Opening hours" of another office) holds that page's own facts: it stays findable.
+    const given = sources
+      .flatMap((s) => [s, ...(s.copies ?? []).filter((c) => !parallelSections(s, c))])
+      .flatMap((s) => (s.chunkId ? [s.chunkId] : []));
+    const found = await find(q.slice(0, 300), given);
     const fresh: SourcePassage[] = [];
     for (const f of found) {
       const k = `${f.documentId}:${f.content.slice(0, 200)}`;
@@ -77,7 +88,15 @@ export function knowledgeSearch(sources: SourcePassage[], find: (q: string) => P
       fresh.push({ ...f, index: sources.length + fresh.length + 1 });
     }
     sources.push(...fresh);
-    if (!fresh.length) return { text: found.length ? "No new passages (the results were already provided as sources)." : "No matching passages found.", fresh };
+    if (!fresh.length) {
+      // The passages given were left out of the search, so finding nothing may only mean they were all it would find.
+      const text = found.length
+        ? "No new passages (the results were already provided as sources)."
+        : given.length
+          ? "No new passages beyond the sources already provided."
+          : "No matching passages found.";
+      return { text, fresh };
+    }
     return { text: sourcesBlock(fresh), fresh };
   };
 }
@@ -118,7 +137,8 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
 
   // Search models only as private as the assistant's own.
   const searchModels = deps.models.searchFor(a.model_alias);
-  const find = (q: string) => retrieve(deps.sql, searchModels, deps.log, { tenantId: p.tenantId, sourceIds: a.source_ids, access, query: q });
+  const find = (q: string, exclude: string[] = []) =>
+    retrieve(deps.sql, searchModels, deps.log, { tenantId: p.tenantId, sourceIds: a.source_ids, access, query: q, exclude });
   const lastUser = [...history].reverse().find((t) => t.role === "user")?.content;
   /** The text the search used: answers that only quote passages judge them against it. */
   let searched: string = question;
@@ -175,8 +195,7 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
       messages: transcript,
       question,
       sources,
-      quotesFloor: styleOf(a).quotesMinRelevance ?? deps.models.quotesMinRelevance,
-      quotesMinSimilarity: deps.models.quotesMinSimilarity,
+      ...quoteSettingsOf(styleOf(a), deps.models),
       quotesQuery: searched,
       maxOutputTokens: p.maxOutputTokens ?? 2048,
       signal,

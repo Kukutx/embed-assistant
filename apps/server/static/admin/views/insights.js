@@ -1,7 +1,8 @@
 // ------------------------------------------------------------------ insights
 import { allowed } from "../lib/auth.js";
 import { LANG, plural, tx } from "../lib/i18n.js";
-import { api, fmtDate, fmtNumber, h, hashParam, maskedText, present, safely } from "../lib/ui.js";
+import { languageName } from "../lib/languages.js";
+import { api, busySubmit, errorNotice, field, fmtDate, fmtNumber, guardUnsaved, h, hashParam, maskedText, modal, present, safely } from "../lib/ui.js";
 import { verifyAnswerDialog, withoutCitations } from "./answers.js";
 import { addToSuite } from "./evals.js";
 import { topicsCard } from "./knowledge.js";
@@ -132,10 +133,85 @@ function quoteLists(ins, { list, question, act }) {
     list(
       tx("Top questions"),
       null,
-      ins.topQuestions.map((q) => h("tr", {}, question(maskedText(q.question)), h("td", { class: "small muted", text: `${fmtNumber(q.count)}×` }))),
+      ins.topQuestions.map((q) =>
+        h(
+          "tr",
+          {},
+          question(maskedText(q.question)),
+          h("td", { class: "small muted", text: `${fmtNumber(q.count)}×` }),
+          // Shown to visitors only once a person adds it, masked, and rewrites it if needed.
+          allowed("config:write") ? h("td", { class: "row" }, act(tx("Add to suggested questions"), () => addSuggestionDialog(maskedText(q.question)))) : null,
+        ),
+      ),
       tx("No questions yet."),
     ),
   ];
+}
+
+/**
+ * Adds a visitor's question to an assistant's suggested questions, in the list of a language. The server masks
+ * personal data; while the text stays as the visitor wrote it, the console shows where it came from.
+ */
+async function addSuggestionDialog(question) {
+  const list = await api("GET", "/assistants");
+  if (!list.length) {
+    location.hash = "#/assistants";
+    return;
+  }
+  const asked = question.trim();
+  const pick = h("select", { name: "assistant" }, list.map((a) => h("option", { value: a.id, text: a.name })));
+  const lang = h("select", { name: "language" });
+  const text = h("textarea", { name: "text", value: asked, rows: 2, maxlength: 120, required: true, dir: "auto" });
+  const mark = h("span", { class: "visitor-words", role: "status" });
+  const current = h("p", { class: "small muted", dir: "auto" });
+  const langField = field(tx("Language"), lang);
+  const chosen = () => list.find((a) => a.id === pick.value);
+  const showList = () => {
+    const a = chosen();
+    const items = (lang.value ? a.texts?.[lang.value]?.suggestions : a.suggestions) ?? [];
+    current.textContent = items.length ? tx("Already suggested: {0}", items.join(" · ")) : tx("No suggested questions in this language yet.");
+  };
+  const fill = () => {
+    const a = chosen();
+    const versions = Object.keys(a.texts ?? {}).filter((code) => code !== a.mainLanguage);
+    lang.replaceChildren(h("option", { value: "", text: a.mainLanguage ? languageName(a.mainLanguage) : tx("Main texts") }), ...versions.map((code) => h("option", { value: code, text: languageName(code) })));
+    langField.hidden = !versions.length;
+    showList();
+  };
+  const showMark = () => {
+    mark.textContent = text.value.trim() === asked ? tx("A visitor's words: rewrite them as the team would ask.") : "";
+  };
+  pick.addEventListener("change", fill);
+  lang.addEventListener("change", showList);
+  text.addEventListener("input", showMark);
+  fill();
+  showMark();
+  const msg = h("div");
+  const form = h(
+    "form",
+    {
+      onsubmit: (e) =>
+        busySubmit(e, async () => {
+          const sent = text.value.trim();
+          try {
+            await api("POST", `/assistants/${pick.value}/suggestions`, { text: sent, ...(lang.value ? { language: lang.value } : {}), fromVisitor: sent === asked });
+            saved?.();
+            dlg.close();
+          } catch (err) {
+            msg.replaceChildren(errorNotice(err, form));
+          }
+        }),
+    },
+    field(tx("Assistant"), pick),
+    langField,
+    field(tx("Suggested question"), text, mark),
+    current,
+    h("p", { class: "muted small", text: tx("Personal data such as e-mail addresses and phone numbers is masked when saved. Visitors see it on the chat's start screen, in this language.") }),
+    msg,
+    h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit", text: tx("Add") })),
+  );
+  const saved = guardUnsaved(form);
+  const dlg = modal(tx("Add to suggested questions"), form);
 }
 
 export const GUARDRAIL_LABELS = {

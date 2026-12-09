@@ -15,7 +15,9 @@ import { createApp } from "../src/http/app.js";
 import type { Services } from "../src/http/env.js";
 import { crawlScope, inScope, normalizeUrl, parseRobots, robotsAllows } from "../src/knowledge/crawl.js";
 import { detectKind, DocumentReadError, extractDocument, parseLlmsTxt } from "../src/knowledge/extract.js";
-import { embedSourceDescriptions, embedStale, embedStaleChunks, ingestSource, scheduleDueSyncs, upsertDocument } from "../src/knowledge/ingest.js";
+import { embedSourceDescriptions, embedStale, embedStaleChunks, failSourceSync, ingestSource, scheduleDueSyncs, upsertDocument } from "../src/knowledge/ingest.js";
+import { enqueueJob, JobWorker, STOPPED_ERROR } from "../src/knowledge/jobs.js";
+import { lockSourceAnswers } from "../src/knowledge/answers.js";
 import { retrieve, SECTION_COPIES } from "../src/knowledge/retrieve.js";
 import { ExtractiveChat } from "../src/models/extractive.js";
 import { buildUserTurn, toCitation } from "../src/runs/prompt.js";
@@ -102,7 +104,7 @@ describe("document extraction", () => {
     expect(robotsAllows(r, "/search?q=x")).toBe(false);
     expect(robotsAllows(r, "/docs")).toBe(true);
     // A group for our own agent replaces the * group.
-    expect(robotsAllows(parseRobots("User-agent: *\nDisallow: /\nUser-agent: embed-assistant\nDisallow: /tmp"), "/docs")).toBe(true);
+    expect(robotsAllows(parseRobots("User-agent: *\nDisallow: /\nUser-agent: m-ai-a\nDisallow: /tmp"), "/docs")).toBe(true);
     expect(normalizeUrl("/a/b?utm_source=x&id=2#top", "https://x.example/c")).toBe("https://x.example/a/b?id=2");
     expect(normalizeUrl("mailto:a@b.c")).toBeNull();
     const scope = crawlScope("https://x.example/help/start");
@@ -271,6 +273,47 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
     expect(empty.status).toBe(400);
   });
 
+  it("ends a sync as failed when its job is found stale after its last attempt, so the source can be synced again; one that ended stays as it is", async () => {
+    const src = await admin("POST", "/sources", { name: "Stopped", type: "url", url: `${base}/setup.md` }, 201);
+    // Its worker stopped during its last attempt (3 at most), with the sync running; its lease has expired.
+    await sql`UPDATE knowledge_sources SET status = 'running' WHERE id = ${src.id}`;
+    await sql`INSERT INTO source_sync_leases (source_id, holder, expires_at) VALUES (${src.id}, 'stopped-worker', now() - interval '10 minutes')`;
+    await sql`UPDATE jobs SET status = 'running', attempts = 3, locked_at = now() - interval '16 minutes' WHERE type = 'ingest_source' AND payload->>'sourceId' = ${src.id}`;
+    // Left running, it would never be synced again.
+    expect((await admin("POST", `/sources/${src.id}/sync`, undefined, 202)).status).toBe("running");
+    const worker = new JobWorker(sql, s.log, { deliver_webhook: async () => {} }, 1000, undefined, {
+      gaveUp: { ingest_source: (job, error) => failSourceSync(sql, job.tenant_id, String(job.payload.sourceId), error) },
+    });
+    expect(await worker.tick(["deliver_webhook"])).toBe(false);
+    expect(await admin("GET", `/sources/${src.id}`, undefined, 200)).toMatchObject({ status: "failed", lastError: STOPPED_ERROR });
+    expect((await admin("POST", `/sources/${src.id}/sync`, undefined, 202)).status).toBe("queued");
+    // One that has ended (its sync ended after all) keeps its status.
+    await sql`UPDATE knowledge_sources SET status = 'succeeded', last_error = NULL WHERE id = ${src.id}`;
+    await failSourceSync(sql, tenantId, src.id, STOPPED_ERROR);
+    expect(await admin("GET", `/sources/${src.id}`, undefined, 200)).toMatchObject({ status: "succeeded", lastError: null });
+  });
+
+  it("leaves a source alone when a job of it fails as stale while another sync of it runs or waits", async () => {
+    const syncing = await admin("POST", "/sources", { name: "Syncing", type: "url", url: `${base}/setup.md` }, 201);
+    const waiting = await admin("POST", "/sources", { name: "Waiting", type: "url", url: `${base}/setup.md` }, 201);
+    const stale = sql`status = 'running', attempts = 3, locked_at = now() - interval '16 minutes'`;
+    // A sync of the first runs under a live lease, while a job of it is found stale at its last attempt.
+    await sql`UPDATE knowledge_sources SET status = 'running' WHERE id = ${syncing.id}`;
+    await sql`INSERT INTO source_sync_leases (source_id, holder, expires_at) VALUES (${syncing.id}, 'other-worker', now() + interval '5 minutes')`;
+    await sql`UPDATE jobs SET ${stale} WHERE type = 'ingest_source' AND payload->>'sourceId' = ${syncing.id}`;
+    // A sync of the second waits (its job queued), while an earlier job of it is found stale at its last attempt.
+    const earlier = await enqueueJob(sql, tenantId, "ingest_source", { sourceId: waiting.id });
+    await sql`UPDATE jobs SET ${stale} WHERE id = ${earlier}`;
+    const worker = new JobWorker(sql, s.log, { deliver_webhook: async () => {} }, 1000, undefined, {
+      gaveUp: { ingest_source: (job, error) => failSourceSync(sql, job.tenant_id, String(job.payload.sourceId), error) },
+    });
+    expect(await worker.tick(["deliver_webhook"])).toBe(false);
+    expect((await sql`SELECT count(*)::int AS n FROM jobs WHERE status = 'failed' AND payload->>'sourceId' IN ${sql([syncing.id, waiting.id])}`)[0]!.n).toBe(2);
+    expect(await admin("GET", `/sources/${syncing.id}`, undefined, 200)).toMatchObject({ status: "running", lastError: null });
+    expect(await admin("GET", `/sources/${waiting.id}`, undefined, 200)).toMatchObject({ status: "queued", lastError: null });
+    await sql`DELETE FROM source_sync_leases WHERE source_id = ${syncing.id}`;
+  });
+
   it("finds and deletes pushed documents by externalId, only in manual sources", async () => {
     const src = await admin("POST", "/sources", { name: "CMS", type: "manual" }, 201);
     await admin("PUT", `/sources/${src.id}/documents`, { externalId: "cms-1", title: "Opening hours", content: "We are open from 9 to 17." }, 200);
@@ -391,6 +434,45 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
     const [first, second] = list as { id: string; documentId: string }[];
     await admin("DELETE", `/sources/${src.id}/answers/${first!.id}`, undefined, 204);
     await admin("DELETE", `/sources/${src.id}/documents/${second!.documentId}`, undefined, 204);
+    expect(await admin("GET", `/sources/${src.id}/answers`, undefined, 200)).toEqual([]);
+    expect(await admin("GET", `/sources/${src.id}/documents`, undefined, 200)).toEqual([]);
+  });
+
+  it("deletes an answer's document from the documents list after a write of many to its answers", async () => {
+    const src = await admin("POST", "/sources", { name: "Risposte in attesa", type: "answers" }, 201);
+    const items = [{ question: "Opening hours?", answer: "From 9 to 12." }, { question: "Where to park?", answer: "Behind the town hall." }];
+    await admin("POST", `/sources/${src.id}/answers/import`, { items }, 200);
+    const [a, b] = (await admin("GET", `/sources/${src.id}/answers`, undefined, 200)) as { id: string; documentId: string }[];
+    // A write of many (an import) holds the source's answers.
+    let release!: () => void;
+    const released = new Promise<void>((r) => (release = r));
+    let locked!: () => void;
+    const holds = new Promise<void>((r) => (locked = r));
+    const writing = sql.begin(async (tx) => {
+      await lockSourceAnswers(tx, src.id);
+      locked();
+      await released;
+    });
+    await holds;
+    const deletes = [
+      admin("DELETE", `/sources/${src.id}/documents/${a!.documentId}`, undefined, 204),
+      admin("DELETE", `/sources/${src.id}/documents?externalId=${encodeURIComponent(`answer:${b!.id}`)}`, undefined, 204),
+    ];
+    try {
+      // Both deletes wait for it before they lock the document.
+      for (let i = 0; ; i++) {
+        const [w] = await sql<{ n: number }[]>`
+          SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+            AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`;
+        if (w!.n === 2) break;
+        if (i > 300) throw new Error(`${w!.n} of the 2 deletes waited for the write of many`);
+        await new Promise((ok) => setTimeout(ok, 10));
+      }
+    } finally {
+      release();
+      await Promise.allSettled([writing, ...deletes]);
+    }
+    await Promise.all(deletes);
     expect(await admin("GET", `/sources/${src.id}/answers`, undefined, 200)).toEqual([]);
     expect(await admin("GET", `/sources/${src.id}/documents`, undefined, 200)).toEqual([]);
   });

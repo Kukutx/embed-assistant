@@ -59,8 +59,9 @@ describe.skipIf(!DB)("retrieval (postgres)", () => {
     }
     await ensureVectorIndex(sql, DIM, { log, wait: true });
     await sql`ANALYZE chunks`;
-    // Without seq scans and sorts the ordered HNSW scan is the plan, as it is on a large table.
-    indexed = postgres(DB!, { max: 2, onnotice: () => {}, transform: { undefined: null }, connection: { enable_seqscan: "off", enable_bitmapscan: "off", enable_sort: "off" } }) as unknown as Sql;
+    // Without seq scans and sorts the ordered HNSW scan is the plan, as it is on a large table. One connection, so a
+    // check after a search reads the session that search used.
+    indexed = postgres(DB!, { max: 1, onnotice: () => {}, transform: { undefined: null }, connection: { enable_seqscan: "off", enable_bitmapscan: "off", enable_sort: "off" } }) as unknown as Sql;
   });
 
   afterAll(async () => {
@@ -89,8 +90,26 @@ describe.skipIf(!DB)("retrieval (postgres)", () => {
     expect(new Set(found.map((p) => p.documentId)).size).toBe(PER_TENANT);
     expect(found.every((p) => p.documentId.startsWith("doc_17_"))).toBe(true);
     // The settings are local to the search's transaction.
-    const [after] = await indexed<{ ef: string }[]>`SELECT current_setting('hnsw.ef_search', true) AS ef`;
+    const [after] = await indexed<{ ef: string | null; scan: string | null; reset: string | null }[]>`
+      SELECT current_setting('hnsw.ef_search', true) AS ef, current_setting('hnsw.iterative_scan', true) AS scan,
+        (SELECT reset_val FROM pg_settings WHERE name = 'hnsw.iterative_scan') AS reset`;
     expect(after!.ef ?? "40").toBe("40");
+    expect(after!.scan).toBe(after!.reset);
+  });
+
+  it("turns the iterative scan off when asked, where the database scans iteratively by default (pgvector 1.0)", async () => {
+    // pgvector 1.0 scans iteratively by default (strict_order): the same default, set on this pool's one connection.
+    const scanning = postgres(DB!, { max: 1, onnotice: () => {}, transform: { undefined: null }, connection: { enable_seqscan: "off", enable_bitmapscan: "off", enable_sort: "off", "hnsw.iterative_scan": "strict_order" } }) as unknown as Sql;
+    try {
+      const target = tenants[17]!;
+      const plain = await retrieve(scanning, { embeddings, vectorSearch: { efSearch: 40, iterativeScan: "off" } }, log, { tenantId: target.id, sourceIds: [target.source], access: ["public"], query: "zzqxv", limit: PER_TENANT });
+      expect(plain.length).toBeLessThan(PER_TENANT);
+      // Off for that search only: the connection keeps its own setting.
+      const [after] = await scanning<{ scan: string }[]>`SELECT current_setting('hnsw.iterative_scan', true) AS scan`;
+      expect(after!.scan).toBe("strict_order");
+    } finally {
+      await scanning.end({ timeout: 5 });
+    }
   });
 
   it("replaces an invalid index left by an interrupted build", async () => {
@@ -353,6 +372,55 @@ describe.skipIf(!DB)("retrieval (postgres)", () => {
         const found = await retrieve(db, { embeddings: null }, log, { tenantId, sourceIds: [source], access: ["public"], query: "Quali sono le ultime notizie?" });
         expect(found.map((p) => p.documentId)).toEqual(news.slice(0, 6).map((d) => `doc_${d}`));
       }
+    });
+  });
+
+  describe("a follow-up search in the same answer", () => {
+    let tenantId: string;
+    let source: string;
+    /** One service page in four sections, all about the same thing: a search gives two of them (the limit per document). */
+    const SECTIONS = ["Requisiti", "Documenti necessari", "Costi", "Tempi di rilascio"];
+    const chunk = (i: number) => `chk_cie_${i}`;
+    const all = SECTIONS.map((_, i) => chunk(i));
+    const ask = async (query: string, models: SearchModels, exclude?: string[]) =>
+      (await retrieve(sql, models, log, { tenantId, sourceIds: [source], access: ["public"], query, ...(exclude ? { exclude } : {}) })).map((p) => p.chunkId!);
+    const KEYWORDS = "carta d'identità elettronica";
+
+    beforeAll(async () => {
+      tenantId = await createTenant(sql, "Comune di Prova");
+      source = (await createSource(sql, tenantId, { name: "Servizi", type: "manual", url: null, access: ["public"], maxPages: 100 })).id;
+      await sql`
+        INSERT INTO documents (id, tenant_id, source_id, external_id, title, url, content_hash, published_at)
+        VALUES ('doc_cie', ${tenantId}, ${source}, 'cie', 'Carta d''identità elettronica', NULL, 'cie', '2026-01-15')`;
+      const texts = SECTIONS.map((h, i) => `${h} per la carta d'identità elettronica: sezione ${i + 1} della pagina.`);
+      await sql`
+        INSERT INTO chunks (id, tenant_id, source_id, document_id, ord, heading, content, search_text, access, embedding, embedding_model, embedding_dim)
+        SELECT c, ${tenantId}, ${source}, 'doc_cie', o, h, x, s, ${["public"]}, ${`[${query.join(",")}]`}::vector, 'fake-16', ${DIM}
+        FROM unnest(${all}::text[], ${SECTIONS.map((_, i) => i)}::int[], ${SECTIONS}::text[], ${texts}::text[], ${texts.map((x) => toSearchText(`Carta d'identità elettronica ${x}`))}::text[]) AS u(c, o, h, x, s)`;
+    });
+
+    it("gives the page's other sections when the first ones are left out (keywords)", async () => {
+      const first = await ask(KEYWORDS, { embeddings: null });
+      expect(first).toHaveLength(2);
+      const next = await ask(KEYWORDS, { embeddings: null }, first);
+      expect([...first, ...next].sort()).toEqual(all);
+      expect(await ask(KEYWORDS, { embeddings: null }, all)).toEqual([]);
+      // A missing id in the list leaves out nothing more (in SQL, `<> ALL` with a null in the list matches no row).
+      expect((await ask(KEYWORDS, { embeddings: null }, [...first, null as unknown as string, ""])).sort()).toEqual([...next].sort());
+    });
+
+    it("gives the page's other sections when the first ones are left out (vectors)", async () => {
+      // A question with no word in the page: only the vector search finds it.
+      const first = await ask("zzqxv", { embeddings });
+      expect(first).toHaveLength(2);
+      const next = await ask("zzqxv", { embeddings }, first);
+      expect([...first, ...next].sort()).toEqual(all);
+    });
+
+    it("gives a newest document's next section when its first one is left out", async () => {
+      const latest = "Quali sono le ultime notizie?";
+      expect(await ask(latest, { embeddings: null })).toEqual([chunk(0)]);
+      expect(await ask(latest, { embeddings: null }, [chunk(0)])).toEqual([chunk(1)]);
     });
   });
 });

@@ -6,7 +6,7 @@ Indice: [Prima di cominciare](#prima-di-cominciare) · [Panoramica](#panoramica)
 
 ## Prima di cominciare
 
-- **Salvare significa pubblicare.** Non esistono bozze né un passaggio di pubblicazione separato: quando premi **Salva**, i visitatori ricevono subito la modifica. Prova prima le modifiche (con il riquadro **Prova** dell'assistente o con il pulsante **Prova** del widget).
+- **Salvare significa pubblicare.** Non esistono bozze né un passaggio di pubblicazione separato: quando premi **Salva**, i visitatori ricevono la modifica entro un minuto, nelle pagine che aprono da quel momento. Prova prima le modifiche (con il riquadro **Prova** dell'assistente o con il pulsante **Prova** del widget).
 - **Le operazioni distruttive chiedono conferma.** La finestra **Conferma l'operazione** spiega che cosa succederà: leggila prima di premere il pulsante rosso. In questa guida le operazioni che non si possono annullare sono indicate con **Non si può annullare**.
 - **Il ruolo decide che cosa funziona.** La maggior parte delle pagine nasconde i pulsanti che il tuo ruolo non può usare e, dove puoi solo consultare, mostra **Visualizza** al posto di **Modifica**. Se un pulsante del genere compare comunque, premendolo ottieni solo un messaggio di errore. Vedi i [ruoli](per-iniziare.md#ruoli).
 - **Ogni modifica viene registrata** nel **Registro delle attività**, con chi l'ha fatta e quando.
@@ -112,13 +112,19 @@ Sopra **Testi per i visitatori** c'è una barra con una scheda per lingua. La pr
 
 I visitatori leggono i testi della loro lingua quando ne ha di propri, altrimenti i testi principali. Sopra **Salva**, **Prima di salvare, verifica:** elenca ciò che potrebbe non comparire come ti aspetti: testi solo nella lingua principale, una lingua in cui la chat non ha un'interfaccia (i testi restano salvati ma non vengono mostrati), nessuna lingua scelta per i testi principali, testi nella stessa lingua dei testi principali (non usati), oppure un widget in un'altra lingua senza testi in quella lingua. Il salvataggio funziona comunque. La [verifica prima della pubblicazione](#verifica-prima-della-pubblicazione) di ogni widget elenca gli stessi punti, per ciò che è salvato, come consiglio.
 
+### Domande suggerite e fonti
+
+Il server verifica in background ogni domanda suggerita sulle fonti dell'assistente: dopo una modifica delle domande, delle fonti o dei loro contenuti, e una volta al giorno. Apri **Cosa vedono ora i visitatori**, sotto **Testi per i visitatori**, per vedere per ogni lingua a quali domande rispondono le fonti (**Le fonti rispondono**, oppure **Nessuna risposta nelle fonti**: riformula la domanda o aggiungi il contenuto) e quali si vedono quando nessun modello di IA risponde (**Mostrata** o **Nascosta quando nessun modello di IA risponde**). Quando risponde un modello, i visitatori le vedono tutte; quando le risposte sono solo citazioni delle fonti, solo quelle a cui le fonti rispondono, anche cercando soltanto per parole. Mostra l'assistente come è salvato: dopo una modifica, le indicazioni si aggiornano entro pochi minuti. La [verifica prima della pubblicazione](#verifica-prima-della-pubblicazione) di ogni widget dà consigli sugli stessi punti, nelle lingue che quel widget offre: una domanda scritta dal team a cui le fonti non rispondono, una lingua che resta senza domande suggerite quando le risposte sono solo citazioni, e un feed la cui lettura non riesce da un giorno o i cui elementi stanno per sparire (restano visibili 7 giorni dall'ultima lettura riuscita, quindi un feed aggiornato solo a mano va aggiornato entro quel termine).
+
+In **Domande suggerite: mostra anche** l'assistente può aggiungere, dopo le domande scritte dal team: gli elementi di un **Feed di domande suggerite** (una fonte aggiunta in Base di conoscenza, vedi [Feed di domande suggerite](#feed-di-domande-suggerite)) e **Le risposte verificate più usate dai visitatori** (citate per almeno 3 visitatori negli ultimi 30 giorni, con la domanda come l'ha scritta il team; solo risposte di fonti che chiunque può leggere). Le risposte salvate prima della versione 1.0.43 non sono segnate come parole di un visitatore, anche se copiate da un visitatore: prima di selezionare l'opzione, rileggi la prima riga della domanda delle tue risposte verificate, perché i visitatori la vedono così com'è scritta. Si vedono solo se le fonti vi rispondono, fino a 6 domande suggerite in tutto. In **Cosa vedono ora i visitatori**, **Nascondi** ne toglie una definitivamente, anche quando il feed la riporta; **Mostra di nuovo** la ripristina. Nascondere un elemento del feed lo nasconde per tutti gli assistenti che mostrano quel feed.
+
 ### Provare una modifica prima di salvarla
 
 Accanto al modulo, il riquadro **Prova** risponde con le impostazioni presenti nel modulo, salvate o no. Fai le domande dei visitatori e premi **Chiedi**; **Ricomincia** azzera la prova. Non viene salvato nulla e le azioni non vengono eseguite, ma si consumano token del modello. Sotto ogni risposta trovi le fonti ed eventuali indicazioni come **Rifiutata** o **Ha chiesto un operatore**.
 
 ### Annullare una modifica
 
-**Cronologia** elenca ogni salvataggio come una versione, con chi l'ha salvata e che cosa è cambiato. **Confronta** mostra le differenze con la versione pubblicata (i testi in altre lingue, una riga per lingua); **Ripristina** riporta in uso una versione precedente salvandola come nuova versione, pubblicata subito.
+**Cronologia** elenca ogni salvataggio come una versione, con chi l'ha salvata e che cosa è cambiato. **Confronta** mostra le differenze con la versione pubblicata (i testi in altre lingue, una riga per lingua); **Ripristina** riporta in uso una versione precedente salvandola come nuova versione, pubblicata come un salvataggio.
 
 **Che cosa dovresti vedere.** Nel riquadro **Prova** le risposte citano le pagine che ti aspetti, gli argomenti bloccati vengono rifiutati con cortesia e, per una domanda non coperta dalle fonti, l'assistente dichiara di non avere l'informazione invece di inventarla.
 
@@ -132,7 +138,7 @@ Accanto al modulo, il riquadro **Prova** risponde con le impostazioni presenti n
 **Che cosa non fare.**
 
 - **Eliminare** un assistente in uso. **Non si può annullare**: vengono eliminati i suoi widget (la chat sparisce da tutti i siti che li usano) e con essi tutte le relative conversazioni, oltre ai test di qualità e alla cronologia delle versioni. Il messaggio di conferma elenca tutto questo. Può farlo solo il **Proprietario**. Per sospendere la chat per un periodo, chiedi piuttosto al gruppo web di togliere il codice dal sito.
-- Ripristinare una versione precedente senza averla prima confrontata: viene pubblicata subito.
+- Ripristinare una versione precedente senza averla prima confrontata: viene pubblicata come un salvataggio, senza bozza.
 
 ## Widget
 
@@ -187,7 +193,7 @@ Scegli la seconda opzione per gli assistenti che trattano dati personali o servi
 Non esiste un pulsante «pubblica»: la chat funziona appena il codice è nel sito. Per questo **Incorpora** mostra anche la **Verifica prima della pubblicazione**: che cosa è pronto e che cosa manca, ciascun punto con l'indicazione di che cosa fare e un pulsante che apre la pagina in cui farlo. La verifica compare anche dopo il salvataggio di un widget o di un assistente, se resta aperto qualcosa di bloccante (una volta sola: di nuovo solo se manca qualcos'altro o se lo stesso punto è aperto per un altro motivo), al termine della **Configurazione rapida** e nella **Panoramica**.
 
 - **Da fare** (in rosso): non pubblicare la chat senza averlo completato. Per esempio: nessun sito autorizzato, nessun indirizzo dell'informativa privacy, conversazioni conservate senza limiti di tempo, passaggio a un operatore attivo senza nessuno che riceva le richieste, base di conoscenza non aggiornata.
-- **Consiglio** (in arancione): è opportuno farlo. Per esempio: nessun test di qualità, l'ultima esecuzione sotto la soglia oppure un altro modello di IA che risponde per primo da allora; un modello di IA vicino alla data di fine; non indicato come il modello contrassegna le risposte generate dall'IA; testi in altre lingue che i visitatori non leggerebbero come ti aspetti (vedi [Testi in altre lingue](#testi-in-altre-lingue)).
+- **Consiglio** (in arancione): è opportuno farlo. Per esempio: nessun test di qualità, l'ultima esecuzione sotto la soglia oppure un altro modello di IA che risponde per primo da allora; un modello di IA vicino alla data di fine; non indicato come il modello contrassegna le risposte generate dall'IA; testi in altre lingue che i visitatori non leggerebbero come ti aspetti (vedi [Testi in altre lingue](#testi-in-altre-lingue)); una domanda suggerita a cui la base di conoscenza non risponde, una lingua che resta senza domande suggerite quando le risposte sono solo citazioni, oppure un feed di domande suggerite la cui lettura non riesce da un giorno o i cui elementi stanno per sparire (vedi [Domande suggerite e fonti](#domande-suggerite-e-fonti)).
 - **Decide una persona**: il server non può saperlo, quindi non li segna mai come completati. La verifica del responsabile della protezione dei dati (DPO) sull'informativa privacy e sul trattamento dei dati degli utenti e, per i siti che possono usare anche i minorenni (servizi pubblici, scuole), la conferma che le protezioni sono attive e che le condizioni d'uso del modello di IA consentono questi utenti. Chi ha la risposta preme **Conferma…** e indica chi ha deciso e in base a quale documento; la console registra il nome e la data, e **Annulla la conferma** riapre il punto. La nota resta anche nel registro delle attività e parte con l'evento webhook `audit.recorded`, se inviate gli eventi del registro a un altro sistema.
 - **Conferma che è voluto…** compare su alcuni punti calcolati che possono essere una scelta: le risposte con sole citazioni (nessun modello di IA), un avviso scritto da te, in una qualsiasi delle lingue offerte dal widget, che dice con altre parole che le risposte vengono dall'IA (la verifica riconosce «intelligenza artificiale», «IA», «chatbot», «assistente virtuale» e gli stessi termini nelle altre lingue del widget; «automatico» da solo non indica l'IA), oppure una protezione del modello di partenza disattivata di proposito.
 - Una conferma vale per ciò che copriva: il testo dell'avviso (e quelli delle altre lingue), le protezioni e, per la verifica del DPO, le impostazioni che cambiano il trattamento dei dati personali dei visitatori: i siti autorizzati, i modelli e i servizi di IA che li ricevono, il mascheramento dei dati personali, la durata di conservazione delle conversazioni, la memoria, il passaggio a un operatore, i webhook, l'indirizzo dell'informativa privacy (anche quello proprio di una lingua) e la presa visione chiesta prima della prima domanda (attiva o no, i suoi testi, quando viene chiesta di nuovo), la cronologia delle conversazioni, i pulsanti di valutazione (il visitatore può aggiungere un commento), il riepilogo settimanale delle analisi, azioni e server MCP (anche un'azione che inizia a inoltrare l'identità dell'utente autenticato), allegati, voce e accesso riservato agli utenti autenticati. Testi, tono, fonti e aspetto non la riaprono, e nemmeno un modello o servizio di IA che non riceve più i dati: solo uno nuovo la riapre. Se uno di questi cambia, il punto si riapre e mostra chi lo aveva confermato: controllalo e conferma di nuovo. Una conferma vale per ciò che hai letto: se qualcuno salva una modifica del punto mentre lo stai confermando, non viene confermato nulla e la finestra mostra il punto com'è ora, da leggere prima di confermare.
@@ -215,6 +221,7 @@ Non esiste un pulsante «pubblica»: la chat funziona appena il codice è nel si
 | **Sitemap o llms.txt** | Tutte le pagine elencate in un file `sitemap.xml` o `llms.txt` | Come sopra |
 | **Pagina singola** | Una sola pagina | Come sopra |
 | **API (JSON)** | Un elenco pubblicato da un vostro sistema (notizie, eventi, servizi, prodotti): ogni elemento diventa un documento | Come sopra |
+| **Domande suggerite (feed)** | Un elenco di domande suggerite pubblicato da un vostro sistema, come i contenuti più ricercati di un portale. Non viene mai cercato: gli assistenti ne mostrano gli elementi come domande suggerite | Come sopra (ogni giorno, per impostazione predefinita) |
 | **Caricamento manuale o tramite API** | I file che carichi (PDF, Word `.docx`, Markdown, HTML, testo, CSV o JSON; fino a 20 MB ciascuno) e i documenti inviati dai vostri sistemi | Quando carichi |
 | **Risposte verificate** | Domande con la risposta scritta dalla redazione | Quando salvi |
 
@@ -278,6 +285,17 @@ Anche un aggiornamento che non è riuscito a leggere tutta la fonte non elimina 
 Una fonte sito web legge prima il file `robots.txt` del sito, dove il sito dice cosa si può leggere. Finché quel file risponde con un errore, le regole del sito non sono note: l'aggiornamento non legge nessuna pagina, non riesce e non cambia nulla; riprova da solo.
 
 Una fonte API che elenca più elementi del **Numero massimo di elementi** lo dice allo stesso modo: **L'ultimo aggiornamento si è fermato al numero massimo di elementi (200) e l'API ne elenca altri**. Aumenta il **Numero massimo di elementi**.
+
+### Feed di domande suggerite
+
+Un elenco pubblicato dai vostri sistemi con ciò che cercano i visitatori, come i contenuti più ricercati di un portale, può diventare domande suggerite. Solo **Proprietario** e **Amministratore** possono aggiungere, modificare o provare un feed, come per le fonti API: i suoi elementi arrivano a ogni visitatore.
+
+1. **Aggiungi una fonte**, tipo **Domande suggerite (feed)**, **URL** dell'elenco.
+2. In **Impostazioni del feed** i valori predefiniti leggono un feed `content_feed`; per un altro elenco modifica **Percorso degli elementi**, **Campo del testo** (la frase che vedono i visitatori), **Campo della lingua**, **Campo della posizione** e gli eventuali **Campo della pagina (facoltativo)** e **Campo ID (facoltativo)**. **Lingua degli elementi che non la indicano**: vuoto vuol dire la lingua dell'installazione. **Intestazioni (JSON, salvate cifrate)** se l'elenco richiede una chiave di accesso.
+3. Premi **Prova**: vedi quanti elementi sono stati letti e i primi dieci per posizione, ciascuno indicato come **Usato** o **Scartato** con il motivo (nessun testo, meno di 3 o più di 120 caratteri, sembra un dato personale, già presente).
+4. Premi **Aggiungi**, poi scegli il feed in ogni assistente che deve mostrarlo (**Assistenti → Modifica → Domande suggerite: mostra anche**).
+
+Si leggono al massimo 100 elementi. Un elemento si vede solo finché le fonti dell'assistente vi rispondono. Un feed che non risponde o restituisce un elenco vuoto conserva i suoi ultimi elementi per 7 giorni; il suo **Stato** dice perché la lettura non è riuscita. Per lo stesso motivo, per un feed **Aggiornamento automatico** non offre **Ogni settimana**.
 
 ### Risposte verificate
 
@@ -348,6 +366,8 @@ A ogni aggiornamento delle fonti, i tuoi contenuti (pagine, documenti) vanno al 
 - **Dopo un cambio di modello** (un modello nuovo; un altro indirizzo o modello; un modello riattivato o con altri alias), e dopo che hai cambiato l'**Alias del modello** di un assistente, la console propone di eseguire di nuovo i test di qualità degli assistenti interessati: premi **Esegui** o **Esegui tutti** (ogni esecuzione consuma token del modello, quindi non parte nulla da sola), poi confronta con gli ultimi risultati.
 
 ### Il subentro automatico
+
+Finché nessun modello risponde (nessuno collegato, tutti in errore, oppure il limite di token del widget esaurito), la schermata iniziale della chat lo dice ai visitatori, sopra il messaggio di benvenuto: *L'assistente risponde con i passaggi delle fonti, senza scrivere un riassunto.* L'avviso sparisce quando un modello torna a rispondere (entro circa un minuto).
 
 Se il primo modello di un alias va in errore prima di iniziare a scrivere (chiave rifiutata, credito esaurito, troppe richieste, modello non trovato, nessuna risposta in tempo, errori del fornitore), risponde automaticamente il successivo, fino alla modalità **Solo citazioni**. Il visitatore non vede errori, ma la risposta può arrivare da un altro modello o essere fatta di sole citazioni. Un modello che sbaglia più volte di seguito viene saltato per una breve pausa e poi riprovato. Nella Panoramica, **Risposte di riserva** e l'avviso «Il …% delle risposte è stato dato da un sistema di riserva» segnalano che sta succedendo e perché.
 
@@ -441,10 +461,11 @@ Fai clic sul titolo. Vedi chi ha scritto ogni messaggio (**Visitatore**, **Assis
 
 - **Valori**: **Conversazioni**, **Risolte dall'assistente**, **Domande**, **Risposte basate sulle fonti**, **Passate a un operatore**, **Soddisfazione**, **Valutazioni**.
 - **Argomenti**: premi **Analizza gli ultimi … giorni** per raggruppare le domande per esigenza. In cima ci sono i gruppi che vanno peggio, con la quota di problemi e un **Articolo suggerito** da scrivere o aggiornare, con una traccia. L'analisi avviene in background e invia le domande al modello di IA.
-- **Lacune nei contenuti**: le domande che non hanno trovato contenuti, dalle più frequenti. **Scrivi la risposta** salva una risposta verificata; **Aggiungi a una serie di test** la trasforma in una domanda di prova.
+- **Lacune nei contenuti**: le domande che non hanno trovato contenuti, dalle più frequenti. **Scrivi la risposta** salva una risposta verificata; **Aggiungi a una serie di test** la trasforma in una domanda di prova. Una domanda copiata da un visitatore resta segnata come *Parole di un visitatore* finché non ne riscrivi la prima riga, e fino ad allora non viene proposta come domanda suggerita.
 - **Ricerche senza risultati**: ricerche fatte in un campo di ricerca collegato all'assistente che non hanno trovato nulla.
 - **Risposte valutate non utili**, con il commento del visitatore, e **Correggi questa risposta**.
-- **Domande più frequenti**, **Strumenti** usati, **Protezioni** (domande rifiutate e risposte sostituite).
+- **Domande più frequenti**: **Aggiungi alle domande suggerite** ne inserisce una tra le domande suggerite di un assistente, nella lingua che scegli, con i dati personali mascherati. Riformulala come la chiederebbe la redazione: finché non lo fai, resta segnata come parole di un visitatore.
+- **Strumenti** usati, **Protezioni** (domande rifiutate e risposte sostituite).
 
 Il ruolo **Visualizzatore** (solo statistiche) vede i valori, gli argomenti e gli strumenti, ma non ciò che hanno scritto i visitatori: al posto di lacune nei contenuti, ricerche senza risultati, risposte valutate e domande più frequenti vede un riquadro, **Che cosa hanno scritto i visitatori**, che ne spiega il motivo. I valori comprendono comunque tutto. Gli argomenti raggruppati in base alle parole in comune (quando nessun modello di IA ha potuto raggrupparli) prendono il nome da una domanda di un visitatore, perciò il visualizzatore li vede come **Gruppo 1**, **Gruppo 2**…, senza articolo suggerito; lo stesso vale per tutti gli argomenti delle analisi fatte prima di questa versione. Il visualizzatore legge invece le risposte verificate e le domande di prova: le domande copiate lì da un visitatore si salvano con indirizzi e-mail, codici fiscali, IBAN, partite IVA, numeri di carta e di telefono mascherati.
 
@@ -454,29 +475,64 @@ Il ruolo **Visualizzatore** (solo statistiche) vede i valori, gli argomenti e gl
 
 ## Utenti e accesso
 
-**A che cosa serve.** Gestisce gli account personali della console, i ruoli e il single sign-on con il sistema di autenticazione della tua organizzazione (ad esempio Microsoft Entra ID, Google Workspace, Okta o Keycloak). La pagina è visibile solo a **Proprietario** e **Amministratore**.
+**A che cosa serve.** Gestisce gli account personali della console, i ruoli, il modo in cui ciascuno accede e il secondo fattore. La pagina è visibile solo a **Proprietario** e **Amministratore**.
 
-Senza single sign-on nessuno può accedere con un account personale: funzionano solo le chiavi di amministrazione, che hanno tutti i permessi. Configurarlo è il primo passo per dare a ciascuno il ruolo adatto.
+Si accede in due modi: con il **single sign-on**, tramite il sistema di autenticazione della tua organizzazione (ad esempio Microsoft Entra ID, Google Workspace, Okta o Keycloak), oppure con **una password propria della console**. Proprietari e amministratori che usano la password hanno bisogno anche di un **secondo fattore**: un'app di autenticazione sul telefono oppure una passkey (impronta, volto o PIN del dispositivo, o una chiave di sicurezza). Ogni organizzazione consente le password finché non configura il single sign-on. Le chiavi di amministrazione funzionano sempre.
+
+### Invitare una persona
+
+1. In **Invita**: **E-mail**, **Nome**, **Ruolo** → **Invita**.
+2. Se le password sono consentite, la console invia alla persona un link per impostare la password via e-mail. Se il server non può inviare e-mail, una finestra mostra il link una sola volta: **Copia** e consegnalo tu alla persona, in privato. Il link di invito vale 72 ore e si usa una sola volta.
+3. La persona apre il link e sceglie una password (da 15 a 128 caratteri: va bene una frase che ricorda). Un **Proprietario** o un **Amministratore** configura subito un secondo fattore (**App di autenticazione** o **Passkey**) e conserva i dieci **Codici di recupero** mostrati una sola volta (copia, scarica o stampa).
+4. Con il single sign-on, la persona sceglie **Accedi con single sign-on** con la stessa e-mail.
+
+La persona risulta «invitato» fino al primo accesso, poi «attivo». La colonna **Accesso** indica come accede ciascuno, **Secondo fattore** quale ha (o entro quando deve configurarlo).
+
+Solo il **Proprietario** invia il link a un Proprietario o a un Amministratore: quando un Amministratore ne invita uno, la console avvisa che il link lo invia un Proprietario.
+
+### Gestire le persone
+
+1. Per cambiare ruolo, sceglilo nella riga della persona: vale subito e chiude le sue sessioni aperte. Chi diventa Proprietario o Amministratore senza secondo fattore può rimandarlo per 7 giorni (**Più tardi**), poi deve configurarlo. Se la sua password era stata impostata con il link di un Amministratore, viene cancellata insieme al secondo fattore: invia un nuovo link.
+2. **Disattiva** blocca temporaneamente l'accesso (un'assenza lunga); **Attiva** lo ripristina. **Rimuovi** elimina l'account; le risposte già date restano nelle conversazioni.
+3. **Invia link per la password** (o **Copia link** senza e-mail): una nuova password per chi non può usare **Password dimenticata?**, oppure un nuovo invito. Per chi ha già una password il link vale 30 minuti. Un nuovo link annulla quelli precedenti.
+4. **Azzera secondo fattore**: per chi ha perso il telefono o la passkey e non ha più codici di recupero. App di autenticazione, passkey e codici di recupero vengono rimossi e la persona esce dalla console; un Proprietario o un Amministratore ne configura uno nuovo al prossimo accesso. La persona riceve un'e-mail.
+5. **Sblocca** compare quando la riga mostra **accesso sospeso** (molte password o codici sbagliati). Lascia passare subito i tentativi della persona; altrimenti la sospensione finisce da sola dopo 15 minuti (di più dopo codici sbagliati ripetuti).
+
+Per un Proprietario o un Amministratore, solo il **Proprietario** invia il link per la password o azzera il secondo fattore.
+
+### Il mio account
+
+Chi accede con la password trova **Il mio account** nel menu dell'account: **Cambia password**, configurazione o sostituzione dell'**App di autenticazione**, **Aggiungi una passkey**, **Genera nuovi codici di recupero** e **Sessioni** con **Esci dalle altre sessioni**. Proprietari e amministratori non possono rimuovere il loro ultimo secondo fattore.
 
 ### Configurare il single sign-on (con il tuo servizio informatico)
 
 Se ne occupa il **Proprietario** (anche per cambiare il provider o rimuoverlo).
 
-1. Il servizio informatico crea un'applicazione web nel sistema di autenticazione, con l'indirizzo di reindirizzamento indicato in questa pagina (**Copia**).
+1. Il servizio informatico crea un'applicazione web nel sistema di autenticazione, con l'indirizzo di reindirizzamento indicato in questa pagina (**Copia**). Chiedi di richiedere l'autenticazione a più fattori per questa applicazione: dopo il single sign-on la console non chiede un secondo fattore.
 2. Compila **URL dell'emittente**, **ID client** e **Segreto client** forniti dal servizio informatico.
 3. **Domini e-mail consentiti**: i domini della tua organizzazione.
 4. **Crea gli account al primo accesso**: **Disattivata: solo persone invitate** è la scelta più sicura.
-5. Lascia selezionato **Single sign-on attivo** e premi **Salva**. Poi esci e prova **Accedi con single sign-on**; la chiave di amministrazione continua a funzionare.
+5. Lascia selezionato **Single sign-on attivo** e premi **Salva**. Poi prova **Accedi con single sign-on** in una finestra privata del browser prima di uscire; la chiave di amministrazione continua a funzionare.
+6. Quando un Proprietario accede per la prima volta con il single sign-on, le password della tua organizzazione vengono disattivate: da quel momento tutti accedono con il single sign-on, e i Proprietari ricevono un'e-mail.
 
-### Invitare e gestire le persone
+### Password
 
-1. In **Invita**: **E-mail** (quella usata con il single sign-on), **Nome**, **Ruolo** → **Invita**. La persona risulta «invitato» fino al primo accesso, poi «attivo».
-2. Per cambiare ruolo, sceglilo nella riga della persona: vale subito e chiude le sue sessioni aperte.
-3. **Disattiva** blocca temporaneamente l'accesso (un'assenza lunga); **Attiva** lo ripristina. **Rimuovi** elimina l'account; le risposte già date restano nelle conversazioni.
+Il riquadro **Password** mostra se **Consenti le password in questa organizzazione** è selezionato. Lo cambia solo il **Proprietario**.
 
-**Errori frequenti.** Invitare un indirizzo diverso da quello registrato nel sistema di autenticazione. Rendere tutti amministratori. Dare agli operatori il ruolo **Redattore**: i redattori non possono rispondere ai visitatori. Dare il ruolo **Analista** a un responsabile a cui servono solo i numeri: l'analista legge ed esporta le conversazioni; **Visualizzatore** mostra solo le statistiche.
+- **Per consentire di nuovo le password**, selezionalo. Il riquadro elenca le persone che hanno ancora una password di prima: seleziona **Mantieni le loro password** per lasciargliela usare, altrimenti serve un nuovo link. I secondi fattori restano.
+- **Per disattivare le password**, il single sign-on deve essere attivo e un Proprietario deve avervi effettuato l'accesso dopo l'ultima modifica; se manca qualcosa, il riquadro lo dice. Chi ha effettuato l'accesso con la password esce dalla console e i link per la password smettono di funzionare.
+- **Con le password disattivate**, il single sign-on non si può disattivare, rimuovere o spostare su un altro provider, i suoi domini e-mail devono includere un Proprietario che vi accede, e l'ultimo di questi Proprietari non può essere declassato, disattivato o rimosso. Attiva prima le password. Dopo aver cambiato il segreto client, provalo in una finestra privata prima di uscire.
 
-**Che cosa non fare.** **Rimuovi il single sign-on**: tutti escono subito dalla console (le chiavi di amministrazione continuano a funzionare). Nessuno può modificare o rimuovere sé stesso, così non ci si chiude fuori per errore: mantieni almeno due proprietari. Solo il **Proprietario** cambia il periodo di conservazione, elimina un assistente o un widget e configura, cambia, attiva o disattiva e rimuove il single sign-on: chi controlla il sistema di autenticazione può accedere come qualsiasi persona invitata, un client, un segreto o un dominio e-mail sbagliato impedisce a tutti di accedere con il single sign-on, e disattivarlo lascia fuori chi accede solo tramite il single sign-on. L'**Amministratore** vede il single sign-on in sola lettura, con una riga che spiega perché.
+### Se qualcuno non riesce ad accedere
+
+- **Ha dimenticato la password**: **Password dimenticata?** nella pagina di accesso (presente quando il server può inviare e-mail), oppure inviagli un link per la password.
+- **Ha perso il telefono o la passkey**: **Usa un codice di recupero** all'accesso; se non ne ha più, **Azzera secondo fattore**.
+- **«E-mail o password errate, oppure troppi tentativi»**: controlla l'e-mail, attendi qualche minuto, oppure **Sblocca**.
+- **Nessuno riesce ad accedere** (l'unico Proprietario ha perso il secondo fattore, o il single sign-on ha smesso di funzionare con le password disattivate): accedi con una chiave di amministrazione (**Altri modi per accedere**), oppure chiedi a chi gestisce il server di usare il comando `console-access` ([documentazione tecnica](../../operations.md#console-access), in inglese).
+
+**Errori frequenti.** Invitare un indirizzo diverso da quello registrato nel sistema di autenticazione. Rendere tutti amministratori. Dare agli operatori il ruolo **Redattore**: i redattori non possono rispondere ai visitatori. Dare il ruolo **Analista** a un responsabile a cui servono solo i numeri: l'analista legge ed esporta le conversazioni; **Visualizzatore** mostra solo le statistiche. Mandare un link per la password a una casella o a un canale condiviso: chi lo apre per primo imposta la password.
+
+**Che cosa non fare.** **Rimuovi il single sign-on**: chi accede con il single sign-on esce subito dalla console (password e chiavi di amministrazione continuano a funzionare); con le password disattivate non è consentito. Nessuno può modificare o rimuovere sé stesso, così non ci si chiude fuori per errore: mantieni almeno due proprietari. L'ultimo proprietario non disattivato non può essere declassato, disattivato o rimosso, neppure con una chiave di amministrazione: prima rendi proprietario un'altra persona. Solo il **Proprietario** cambia il periodo di conservazione, elimina un assistente o un widget, attiva o disattiva le password e configura, cambia, attiva o disattiva e rimuove il single sign-on: chi controlla il sistema di autenticazione può accedere come qualsiasi persona invitata, un client, un segreto o un dominio e-mail sbagliato impedisce a tutti di accedere con il single sign-on, e disattivarlo lascia fuori chi accede solo tramite il single sign-on. L'**Amministratore** vede il single sign-on e il riquadro Password in sola lettura, con una riga che spiega perché.
 
 ## Impostazioni
 
@@ -494,7 +550,7 @@ Premi **Salva**. I dati scaduti vengono eliminati definitivamente da un'attivit�
 
 Serve a dare alla console l'aspetto di uno strumento della tua organizzazione. Lo vede chiunque acceda, con qualsiasi ruolo; possono modificarlo solo **Proprietario** e **Amministratore**.
 
-- **Nome**: sostituisce «embed-assistant» nel menu, nella pagina di accesso e nella scheda del browser («Impostazioni · *il tuo nome*»). Al massimo 60 caratteri.
+- **Nome**: sostituisce «m-ai-a» nel menu, nella pagina di accesso e nella scheda del browser («Impostazioni · *il tuo nome*»). Al massimo 60 caratteri.
 - **Sottotitolo**: la riga sotto il nome. Se resta vuoto, compare «Console di amministrazione» nella lingua di ciascuno.
 - **Logo o icona**: **Scegli un'immagine…** (PNG, JPEG o WebP, fino a 200 KB; i file SVG non sono accettati). Compare accanto al nome e come icona della scheda del browser. È preferibile un'immagine quadrata; le altre forme vengono adattate su un riquadro bianco. **Rimuovi il logo** ripristina l'icona predefinita. Anche i widget possono mostrare questo logo sul pulsante e nell'intestazione (**Widget → Modifica → Icona del pulsante e dell'intestazione → Logo dell'organizzazione**).
 - **Colore principale**: pulsanti, link ed evidenziazioni. Il colore del testo sui pulsanti e una tonalità più chiara per il tema scuro vengono calcolati automaticamente. Se il colore è troppo chiaro per essere letto su fondo bianco, compare un avviso: scegli una tonalità più scura. **Predefinito** ripristina il blu standard.

@@ -2,7 +2,7 @@ import { recordError, SpanKind, tracer } from "../lib/telemetry.js";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { z } from "zod";
-import { OutputMarking, type ModelAliasInfo, type ModelAliasProblem, type SearchModelInfo } from "@embed-assistant/protocol";
+import { OutputMarking, type ModelAliasInfo, type ModelAliasProblem, type SearchModelInfo } from "@m-ai-a/protocol";
 import type { Config } from "../config.js";
 import { AnthropicChat } from "./anthropic.js";
 import { ExtractiveChat } from "./extractive.js";
@@ -896,6 +896,22 @@ export class ModelRegistry {
     return !!d && d.provider !== "builtin";
   }
 
+  /**
+   * True when a language model answers the alias now: one of the models that serve it has what it needs, may be
+   * called, and is not down (failing until one of its calls succeeds). False when only quotes answer: none set up,
+   * every one failing or refused, `private` without a model of its own, or an extractive-only view. Unlike
+   * hasLanguageModel(), a model that keeps failing counts as not answering. Only models before the quoting mode in
+   * the alias's list count: stream() never gets past it.
+   */
+  answersNow(alias: string): boolean {
+    if (this.builtinOnly) return false;
+    const serving = this.serve(alias, true);
+    const quotes = serving.findIndex((d) => d.provider === "builtin");
+    return (quotes < 0 ? serving : serving.slice(0, quotes)).some(
+      (d) => d.provider !== "builtin" && d.available() && !this.cannotCall(d) && !this.down(d.id) && atMost(privacyClass(d), this.callLimit),
+    );
+  }
+
   /** True when the deployment that would serve the alias first can see images. */
   supportsVision(alias: string): boolean {
     return this.firstAvailable(alias)?.vision === true;
@@ -1037,9 +1053,9 @@ export class ModelRegistry {
           "gen_ai.provider.name": d.provider,
           "gen_ai.request.model": d.model,
           "gen_ai.request.max_tokens": req.maxOutputTokens,
-          "embed_assistant.deployment": d.id,
-          "embed_assistant.model_alias": alias,
-          ...(req.tools?.length ? { "embed_assistant.tool_count": req.tools.length } : {}),
+          "m_ai_a.deployment": d.id,
+          "m_ai_a.model_alias": alias,
+          ...(req.tools?.length ? { "m_ai_a.tool_count": req.tools.length } : {}),
         },
       });
       let finish = "stop";

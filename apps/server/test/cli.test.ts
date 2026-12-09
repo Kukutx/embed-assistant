@@ -21,7 +21,7 @@ describe("command names in hints", () => {
   it("names the command that was run", () => {
     // The container image: `docker compose exec server node dist/cli/seed.js`, from /app.
     expect(commandName("seed", ["/usr/local/bin/node", "/app/dist/cli/seed.js"], {}, "/app")).toBe("node dist/cli/seed.js");
-    expect(commandName("seed", ["/usr/local/bin/node", "/srv/ea/dist/cli/seed.js"], {}, "/srv")).toBe("node ea/dist/cli/seed.js");
+    expect(commandName("seed", ["/usr/local/bin/node", "/srv/ga/dist/cli/seed.js"], {}, "/srv")).toBe("node ga/dist/cli/seed.js");
     expect(commandName("seed", ["/usr/local/bin/node", "/opt/my app/dist/cli/seed.js"], {}, "/opt/my app/dist")).toBe("node cli/seed.js");
     expect(commandName("seed", ["/usr/local/bin/node", "/opt/my app/dist/cli/seed.js"], {}, "/opt")).toBe('node "my app/dist/cli/seed.js"');
     // A source checkout: the package script, or tsx on the source file.
@@ -87,7 +87,7 @@ describe("command names in hints", () => {
 
       const r = run(["--assistant-name", "Sportello digitale"], { PUBLIC_BASE_URL: "https://assistant.example.org", SEED_GREETING: "Buongiorno, come posso essere utile?", SEED_SUGGESTIONS: "Orari|Certificati" });
       expect(r.status, r.stderr).toBe(0);
-      expect(r.stdout).toContain("embed-assistant is ready.");
+      expect(r.stdout).toContain("m-ai-a is ready.");
       const [w] = await sql<{ allowed_origins: string[] }[]>`SELECT allowed_origins FROM widgets`;
       expect(w!.allowed_origins).toEqual(["https://assistant.example.org"]);
       const [a] = await sql<{ name: string; greeting: string; suggestions: string[]; disclaimer: string | null }[]>`SELECT name, greeting, suggestions, disclaimer FROM assistants`;
@@ -96,7 +96,7 @@ describe("command names in hints", () => {
       // Already seeded: a new key works with a long text in the environment, and texts given are reported as not applied.
       const key = run(["--new-admin-key"], { PUBLIC_BASE_URL: "https://assistant.example.org", SEED_GREETING: "x".repeat(501) });
       expect(key.status, key.stderr).toBe(0);
-      expect(key.stdout).toMatch(/New admin key for tenant Default .*\n\n {2}ea_admin_\S+/);
+      expect(key.stdout).toMatch(/New admin key for tenant Default .*\n\n {2}ga_admin_\S+/);
       const again = run(["--greeting", "Hello"], { PUBLIC_BASE_URL: "https://assistant.example.org" });
       expect(again.status, again.stderr).toBe(0);
       expect(again.stdout).toContain("Already seeded.");

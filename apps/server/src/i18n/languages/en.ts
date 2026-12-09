@@ -1,5 +1,5 @@
 /** English: see types.ts. */
-import { DEFAULT_HANDOFF_MESSAGE, DEFAULT_REFUSAL_MESSAGE, DEFAULT_SUPPORT_MESSAGE } from "@embed-assistant/protocol";
+import { DEFAULT_HANDOFF_MESSAGE, DEFAULT_REFUSAL_MESSAGE, DEFAULT_SUPPORT_MESSAGE } from "@m-ai-a/protocol";
 import type { ServerLanguage } from "./types.js";
 
 export default {
@@ -25,6 +25,7 @@ export default {
     draftNothingNew: "The visitor has not written since the team's last reply.",
     draftFailed: "The model did not return a draft. Try again, or check the model under AI models.",
     teamName: "Support team",
+    quotesModeNotice: "The assistant answers with passages from its sources, without writing a summary.",
   },
   newAssistant: {
     greeting: "Hi! How can I help you today?",

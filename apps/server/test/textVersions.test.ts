@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
-import { DEFAULT_SUPPORT_MESSAGE, MAX_TEXT_LANGUAGES, PRIVACY_ACK_TEXTS } from "@embed-assistant/protocol";
+import { DEFAULT_SUPPORT_MESSAGE, MAX_TEXT_LANGUAGES, PRIVACY_ACK_TEXTS } from "@m-ai-a/protocol";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { rowAtVersion } from "../src/assistants/versions.js";
 import { generateAdminKey } from "../src/auth/adminKey.js";
@@ -53,7 +53,7 @@ describe("the public config's texts per language", () => {
     });
 
   it("without versions: the main texts as before, one language, and no other", () => {
-    expect(texts({})).toEqual({ mainLocale: "it", assistant: main, texts: {}, languages: { it: { name: "Italiano" } } });
+    expect(texts({})).toEqual({ mainLocale: "it", assistant: main, texts: {}, languages: { it: { name: "Italiano", quotesNotice: expect.any(String) } } });
     // The widget's language as its language alone; "auto" is the installation's default.
     expect(texts({ locale: "pt-BR" }).mainLocale).toBe("pt");
     expect(texts({ locale: null, fallback: "it" }).mainLocale).toBe("it");
@@ -72,7 +72,7 @@ describe("the public config's texts per language", () => {
       fr: { intro: "Bonjour." },
     });
     expect(Object.keys(t.languages)).toEqual(["it", "de", "en", "fr"]);
-    expect(t.languages.en).toEqual({ name: "English" });
+    expect(t.languages.en).toEqual({ name: "English", quotesNotice: expect.any(String) });
   });
 
   it("serves an assistant written in another language than the widget: its version as main, its main texts under their language", () => {
@@ -80,7 +80,7 @@ describe("the public config's texts per language", () => {
     expect(t.mainLocale).toBe("en");
     expect(t.assistant).toEqual({ ...main, ...english });
     expect(t.texts).toEqual({ it: main });
-    expect(t.languages).toEqual({ en: { name: "English" }, it: { name: "Italiano" } });
+    expect(t.languages).toEqual({ en: { name: "English", quotesNotice: expect.any(String) }, it: { name: "Italiano", quotesNotice: expect.any(String) } });
     // No version in the widget's language: the main texts field by field, but no suggestions in another language.
     const bare = texts({ mainLanguage: "it", locale: "en" });
     expect(bare.assistant).toEqual({ ...main, suggestions: [] });
@@ -92,11 +92,11 @@ describe("the public config's texts per language", () => {
   it("sends only languages the widget ships, and only versions that show something", () => {
     const t = texts({ assistant: { ru: { greeting: "Здравствуйте" }, pt: { refusalMessage: "Desculpe." }, es: { suggestions: [] } } });
     expect(t.texts).toEqual({});
-    expect(t.languages).toEqual({ it: { name: "Italiano" } });
+    expect(t.languages).toEqual({ it: { name: "Italiano", quotesNotice: expect.any(String) } });
   });
 
   it("names a widget language the server has no file for by the runtime's name", () => {
-    expect(texts({ locale: "ru" }).languages).toEqual({ ru: { name: "Русский" } });
+    expect(texts({ locale: "ru" }).languages).toEqual({ ru: { name: "Русский", quotesNotice: expect.any(String) } });
   });
 });
 
@@ -223,7 +223,7 @@ describe("the server's language files", () => {
   it("fail the build when a text is missing (a scratch copy with one key deleted)", () => {
     const here = fileURLToPath(new URL("../src/i18n/languages/", import.meta.url));
     const tsc = join(dirname(createRequire(import.meta.url).resolve("typescript/package.json")), "bin", "tsc");
-    const dir = mkdtempSync(join(tmpdir(), "ea-lang-"));
+    const dir = mkdtempSync(join(tmpdir(), "ga-lang-"));
     try {
       for (const f of ["types.ts", "ja.ts"]) copyFileSync(join(here, f), join(dir, f));
       writeFileSync(join(dir, "tsconfig.json"), JSON.stringify({ compilerOptions: { strict: true, noEmit: true, module: "nodenext", moduleResolution: "nodenext", types: [] }, include: ["*.ts"] }));
@@ -295,6 +295,8 @@ describe.skipIf(!DB)("texts per language in the admin API and the public config 
     await migrate(sql);
     const cfg = loadConfig({ SECRET_KEY: "test-secret-key-0123456789abcdefghijkl", DATABASE_URL: DB, LOG_LEVEL: "silent", SERVE_WIDGET: "false", SERVE_CONSOLE: "false" });
     const models = new ModelRegistry({ deployments: [{ id: "extractive", provider: "builtin-extractive" }], aliases: { standard: ["extractive"] } });
+    // A language model answers: the config sends every typed suggestion (only quotes would send those ready for quotes).
+    models.register({ id: "writer", provider: "test", model: "writer", available: () => true, async *stream() { yield { type: "text" as const, text: "ok" }; } }, ["standard"]);
     s = createServices(cfg, { sql, log: createLogger("silent"), models });
     app = createApp(s);
     const tenantId = await createTenant(sql, "Org");
@@ -484,12 +486,12 @@ describe.skipIf(!DB)("texts per language in the admin API and the public config 
     expect(c.assistant).toMatchObject({ name: "Sportello", greeting: "Buongiorno!", suggestions: ["Orari?"] });
     expect(c.mainLocale).toBe("it");
     // Russian: kept in the admin API, not sent (the widget has no Russian interface).
-    expect(c.texts).toEqual({ en: { name: "Front desk", greeting: "Good morning!", suggestions: ["Opening hours?"], subtitle: "Municipality" } });
-    expect(c.languages).toEqual({ it: { name: "Italiano" }, en: { name: "English" } });
+    expect(c.texts).toEqual({ en: { name: "Front desk", greeting: "Good morning!", suggestions: ["Opening hours?"], suggestionsQuotesReady: [false], subtitle: "Municipality" } });
+    expect(c.languages).toEqual({ it: { name: "Italiano", quotesNotice: expect.any(String) }, en: { name: "English", quotesNotice: expect.any(String) } });
     expect((await admin("GET", `/assistants/${a.id}`)).texts.ru).toEqual({ greeting: "Здравствуйте" });
     // Without versions: one language, as before.
     const plain = await config((await widget((await admin("POST", "/assistants", { name: "Plain" }, 201)).id)).id);
-    expect(plain).toMatchObject({ defaultLocale: null, mainLocale: "en", texts: {}, languages: { en: { name: "English" } } });
+    expect(plain).toMatchObject({ defaultLocale: null, mainLocale: "en", texts: {}, languages: { en: { name: "English", quotesNotice: expect.any(String) } } });
   });
 
   it("shows an Italian assistant with an English version on an English widget in English, and its Italian texts under Italiano", async () => {
@@ -502,7 +504,7 @@ describe.skipIf(!DB)("texts per language in the admin API and the public config 
     expect(c.mainLocale).toBe("en");
     expect(c.assistant).toMatchObject({ name: "Front desk", greeting: "Good morning!", suggestions: ["Opening hours?"] });
     expect(c.handoff.label).toBe("Talk to us");
-    expect(c.texts).toEqual({ it: { name: "Sportello", greeting: "Buongiorno!", suggestions: ["Orari?"], handoffLabel: "Parla con noi" } });
+    expect(c.texts).toEqual({ it: { name: "Sportello", greeting: "Buongiorno!", suggestions: ["Orari?"], suggestionsQuotesReady: [false], handoffLabel: "Parla con noi" } });
     expect(Object.keys(c.languages)).toEqual(["en", "it"]);
   });
 

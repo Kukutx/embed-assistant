@@ -6,7 +6,9 @@
  */
 import { blockedBy, DEFAULT_USER_AGENT, fetchUserAgent, safeFetch } from "./safeFetch.js";
 
-export const CRAWLER_AGENT = "embed-assistant";
+export const CRAWLER_AGENT = "m-ai-a";
+/** Rules sites wrote for our name before 1.0.45 apply to us as well (robots.txt and meta tags), until 1.0.48. */
+export const OLD_CRAWLER_AGENT = "embed-assistant"; // alias until 1.0.48
 
 /** Names robots.txt rules may use for us: ours, and the product name of FETCH_USER_AGENT when set (its text before "/"). */
 export function crawlerNames(ua = fetchUserAgent()): string[] {
@@ -26,9 +28,9 @@ export interface Robots {
 
 /**
  * The rules of the most specific group that applies to us: our User-Agent's name (FETCH_USER_AGENT),
- * else `embed-assistant`, else `*`. Groups naming the same of these are combined (RFC 9309); groups
+ * else `m-ai-a` (or its old name), else `*`. Groups naming the same of these are combined (RFC 9309); groups
  * naming different ones are not, so a site's rules for this server are not narrowed by those for
- * every embed-assistant.
+ * every m-ai-a.
  */
 export function parseRobots(txt: string): Robots {
   const groups: { agents: string[]; allow: string[]; disallow: string[] }[] = [];
@@ -58,7 +60,8 @@ export function parseRobots(txt: string): Robots {
   }
   // Most specific first: the operator's name, then ours, then any crawler.
   const names = crawlerNames().reverse();
-  const naming = (name: string) => groups.filter((g) => g.agents.some((a) => a !== "*" && name.startsWith(a)));
+  const alike = (name: string) => (name === CRAWLER_AGENT ? [CRAWLER_AGENT, OLD_CRAWLER_AGENT] : [name]);
+  const naming = (name: string) => groups.filter((g) => g.agents.some((a) => a !== "*" && alike(name).some((n) => n.startsWith(a))));
   const chosen = names.map(naming).find((list) => list.length) ?? groups.filter((g) => g.agents.includes("*"));
   return { allow: chosen.flatMap((g) => g.allow), disallow: chosen.flatMap((g) => g.disallow), sitemaps };
 }

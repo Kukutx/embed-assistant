@@ -3,7 +3,7 @@
  * Generic: where the items are, which fields make the document and how pages follow
  * each other all come from the source's settings (ApiSourceConfig).
  */
-import type { ApiDateOrder, ApiSourceConfig, ApiSourceSettings } from "@embed-assistant/protocol";
+import type { ApiDateOrder, ApiSourceConfig, ApiSourceSettings } from "@m-ai-a/protocol";
 import { parse } from "node-html-parser";
 import { encrypt, sha256Hex } from "../../lib/crypto.js";
 import { openSecret, type SecretOwner } from "../../lib/storedSecrets.js";
@@ -15,6 +15,8 @@ import type { DocumentPayload } from "../ingest.js";
 
 /** What reading an API needs from its settings. */
 export type ApiReadConfig = Pick<ApiSourceSettings, "itemsPath" | "fields" | "bodyFormat" | "template" | "urlTemplate" | "pagination" | "dateOrder">;
+/** What reading its pages needs: where the items are and how pages follow (also feeds of suggested questions). */
+export type ApiPagesConfig = Pick<ApiReadConfig, "itemsPath" | "pagination">;
 
 const ACCEPT = "application/json,text/json;q=0.9,*/*;q=0.5";
 const MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
@@ -447,7 +449,7 @@ function linkedNext(p: ApiReadConfig["pagination"], data: unknown, pageUrl: stri
  * One request. 429 and 503 are retried after Retry-After (or a short backoff), a few times and
  * never for longer than a minute at once; then ApiThrottled. A 304 counts only for the URL asked.
  */
-async function fetchPage(url: string, cfg: ApiReadConfig, o: ApiReadOptions, origin: string, known: ApiPageRecord | undefined): Promise<Fetched> {
+async function fetchPage(url: string, cfg: ApiPagesConfig, o: ApiReadOptions, origin: string, known: ApiPageRecord | undefined): Promise<Fetched> {
   const sleep = o.sleep ?? pause;
   let validators = known;
   for (let attempt = 0; ; attempt++) {
@@ -514,7 +516,7 @@ const validatorsOf = (headers: Record<string, string>, before?: ApiPageRecord) =
  * still points to a new next page. At maxItems, the next pages are asked for only to tell the end
  * of the list from more; when one cannot be read (throttling included), the read is incomplete.
  */
-export async function* readApiPages(apiUrl: string, cfg: ApiReadConfig, o: ApiReadOptions): AsyncGenerator<ApiPage> {
+export async function* readApiPages(apiUrl: string, cfg: ApiPagesConfig, o: ApiReadOptions): AsyncGenerator<ApiPage> {
   checkTransport(apiUrl, o.headers);
   const p = cfg.pagination;
   const origin = new URL(apiUrl).origin;

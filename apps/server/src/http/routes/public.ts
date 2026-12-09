@@ -8,7 +8,7 @@ import {
   PROTOCOL_VERSION,
   PublicWidgetConfig,
   Session,
-} from "@embed-assistant/protocol";
+} from "@m-ai-a/protocol";
 import { UserTokenError, verifyUserToken } from "../../auth/userToken.js";
 import { getAssistant, widgetLocaleOf, type WidgetRow } from "../../db/store.js";
 import { publicTextsOf } from "../../i18n/versions.js";
@@ -18,18 +18,34 @@ import { ApiError, notFound, signInRequired } from "../../lib/errors.js";
 import { metrics } from "../../lib/metrics.js";
 import { anonymousWithoutOrigin } from "../../config.js";
 import { randomToken } from "../../lib/ids.js";
+import { budgetUsedUp } from "../../lib/rateLimit.js";
 import { readSecret, SECRET_UNREADABLE } from "../../lib/storedSecrets.js";
+import { chosenLists, loadChecks, loadItems } from "../../suggestions/lists.js";
 import { param, route } from "../define.js";
 import type { AppEnv, Services } from "../env.js";
 import { assertOrigin, matchesEtag, type WidgetCache } from "../middleware.js";
 
 const USER_SESSION_MAX_SECONDS = 3600;
+/** How long the public config reuses a widget's budget check: enough for a notice, and one query a widget at most. */
+export const BUDGET_CHECK_MS = 30_000;
 
 /** The acknowledgement as the public config sends it: the address per language travels in `texts[L].privacyUrl`. */
 const publicAck = (a: ReturnType<typeof privacyAckOf>): PublicWidgetConfig["privacyAck"] =>
   a && { version: a.version, url: a.url, texts: a.texts, reaskDays: a.reaskDays };
 
 export function publicRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache): void {
+  /** Whether each widget's daily token budget was used up, as last checked (per process). */
+  const budgetChecks = new Map<string, { at: number; usedUp: boolean }>();
+  async function budgetGone(widget: WidgetRow): Promise<boolean> {
+    const now = Date.now();
+    const seen = budgetChecks.get(widget.id);
+    if (seen && now - seen.at < BUDGET_CHECK_MS) return seen.usedUp;
+    const usedUp = (await budgetUsedUp(s.sql, s.cfg.DEFAULT_DAILY_TOKEN_BUDGET, { tenantId: widget.tenant_id, widgetId: widget.id, budget: widget.daily_token_budget })) !== null;
+    if (budgetChecks.size >= 10_000) for (const [id, c] of budgetChecks) if (now - c.at >= BUDGET_CHECK_MS) budgetChecks.delete(id);
+    budgetChecks.set(widget.id, { at: now, usedUp });
+    return usedUp;
+  }
+
   /** The saved theme for visitors: `brand` becomes the address of the organization's logo, or the fallback icon without one. */
   async function publicTheme(widget: WidgetRow): Promise<PublicWidgetConfig["theme"]> {
     const t = widget.theme;
@@ -58,20 +74,29 @@ export function publicRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCach
       const models = s.models.forTenant(widget.tenant_id);
       // The main texts in the widget's language, and the versions of the other languages it can offer.
       const local = publicTextsOf(assistant, widget);
+      // No language model answers now (none, all failing, or the budget used up): answers are only quotes.
+      const quotes = !models.answersNow(assistant.model_alias) || (await budgetGone(widget));
+      // The suggested questions for that mode, by what the last check of the sources found.
+      const items = await loadItems(s.sql, assistant);
+      const anyListed = items.length > 0 || local.assistant.suggestions.length > 0 || Object.values(local.texts).some((v) => v.suggestions?.length);
+      const checks = anyListed ? await loadChecks(s.sql, assistant.tenant_id, assistant.id) : { get: () => undefined };
+      const lists = chosenLists(local.mainLocale, local.assistant.suggestions, local.texts, checks, quotes ? "quotes" : "model", items);
       const body: PublicWidgetConfig = {
         widgetId: widget.id,
         assistant: {
           name: local.assistant.name,
           greeting: local.assistant.greeting,
-          suggestions: local.assistant.suggestions,
+          suggestions: lists.main.suggestions,
+          suggestionsQuotesReady: lists.main.suggestionsQuotesReady,
           placeholder: local.assistant.placeholder,
           disclaimer: local.assistant.disclaimer,
         },
         theme: await publicTheme(widget),
         defaultLocale: widgetLocaleOf(widget),
         mainLocale: local.mainLocale,
-        texts: local.texts,
+        texts: lists.texts,
         languages: local.languages,
+        ...(quotes ? { answerMode: "quotes" as const } : {}),
         features: {
           ...widget.features,
           voice: widget.features.voice ?? false,

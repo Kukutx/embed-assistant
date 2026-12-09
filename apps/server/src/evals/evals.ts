@@ -8,11 +8,11 @@
  * deterministic checks and, for cases with a reference answer, a model judge,
  * and stores one result per case. A crashed worker resumes where it stopped.
  */
-import type { EvalCase, EvalCaseInput, EvalOutcome, EvalResult, EvalRun, EvalSuite, GuardrailKind } from "@embed-assistant/protocol";
+import type { EvalCase, EvalCaseInput, EvalOutcome, EvalResult, EvalRun, EvalSuite, GuardrailKind } from "@m-ai-a/protocol";
 import type { Logger } from "pino";
 import type { Sql } from "../db/pool.js";
-import { getAssistant } from "../db/store.js";
-import type { JobRow } from "../knowledge/jobs.js";
+import { getAssistant, inTransaction } from "../db/store.js";
+import { held, type JobRow } from "../knowledge/jobs.js";
 import { queryTokens } from "../knowledge/tokenize.js";
 import { badRequest } from "../lib/errors.js";
 import { newId } from "../lib/ids.js";
@@ -24,6 +24,8 @@ import { auxAlias, helperModels } from "../runs/assist.js";
 import { answerOnce, type AnswerInput, type AnswerResult } from "../runs/answer.js";
 import { forModel } from "../runs/visitorText.js";
 import { evalLimits } from "../config.js";
+
+type Tx = Sql | import("postgres").TransactionSql<{}>;
 
 export const MAX_CASES_PER_SUITE = 500;
 /** A judged answer passes at 4 of 5. */
@@ -232,8 +234,9 @@ export async function listCases(sql: Sql, suiteId: string): Promise<CaseRow[]> {
   return sql<CaseRow[]>`SELECT * FROM eval_cases WHERE suite_id = ${suiteId} ORDER BY created_at, id`;
 }
 
-export async function addCases(sql: Sql, suite: SuiteRow, cases: EvalCaseInput[]): Promise<CaseRow[]> {
-  return sql.begin(async (tx) => {
+/** In the caller's transaction, or a new one: the suite's lock, its count against the limit and the new cases all in it. */
+export async function addCases(sql: Tx, suite: SuiteRow, cases: EvalCaseInput[]): Promise<CaseRow[]> {
+  return inTransaction(sql, async (tx) => {
     // Serialize concurrent imports into the same suite so the cap holds.
     await tx`SELECT id FROM eval_suites WHERE id = ${suite.id} FOR UPDATE`;
     const n = Number((await tx<{ n: string }[]>`SELECT count(*) AS n FROM eval_cases WHERE suite_id = ${suite.id}`)[0]?.n ?? 0);
@@ -251,7 +254,7 @@ export async function addCases(sql: Sql, suite: SuiteRow, cases: EvalCaseInput[]
     }
     await tx`UPDATE eval_suites SET updated_at = now() WHERE id = ${suite.id}`;
     return out;
-  }) as Promise<CaseRow[]>;
+  });
 }
 
 export async function updateCase(sql: Sql, suiteId: string, caseId: string, patch: Partial<EvalCaseInput>): Promise<CaseRow | null> {
@@ -498,6 +501,11 @@ export function timeoutError(ms: number, partial: string): string {
     : `timed out after ${s} s (EVAL_CASE_TIMEOUT_MS) before the model answered; a slow model may need a higher limit or a lower EVAL_CONCURRENCY`;
 }
 
+/** Ends a run as failed, unless it has ended: its own error, or its job failed after its last attempt (gaveUp). */
+export async function failEvalRun(sql: Sql, runId: string, error: string): Promise<void> {
+  await sql`UPDATE eval_runs SET status = 'failed', error = ${error.slice(0, 1000)}, finished_at = now() WHERE id = ${runId} AND status IN ('queued', 'running')`;
+}
+
 export async function runEvalJob(deps: EvalDeps, job: JobRow): Promise<void> {
   const { sql, log } = deps;
   const runId = String(job.payload.runId);
@@ -529,14 +537,20 @@ export async function runEvalJob(deps: EvalDeps, job: JobRow): Promise<void> {
     const judgeModels = helperModels(models, assistant.model_alias, judge);
     let next = 0;
     let stopped = false;
+    /** This attempt no longer holds its job: another attempt claimed it, or it failed (and the run with it). */
+    let lost = false;
     let lastBeat = Date.now();
     const beat = async () => {
       if (Date.now() - lastBeat < 10_000) return;
       lastBeat = Date.now();
-      // Keep the job's lock fresh, and notice a cancel.
-      await sql`UPDATE jobs SET locked_at = now() WHERE id = ${job.id}`;
-      const [s] = await sql<{ status: string }[]>`SELECT status FROM eval_runs WHERE id = ${runId}`;
-      if (s?.status === "cancelled") stopped = true;
+      // Stop at a cancel, or once the job is no longer this attempt's. Its lock is the worker's to renew.
+      const [s] = await sql<{ status: string; held: boolean }[]>`
+        SELECT status, EXISTS (SELECT 1 FROM jobs WHERE ${held(sql, job)}) AS held FROM eval_runs WHERE id = ${runId}`;
+      if (s && !s.held && !lost) {
+        lost = true;
+        log.info({ run: runId, job: job.id, attempt: job.attempts }, "evaluation stopped: its job is no longer this attempt's");
+      }
+      if (s?.status === "cancelled" || lost) stopped = true;
     };
     const worker = async () => {
       while (!stopped && next < cases.length) {
@@ -589,6 +603,8 @@ export async function runEvalJob(deps: EvalDeps, job: JobRow): Promise<void> {
       }
     };
     await Promise.all(Array.from({ length: Math.min(concurrency, cases.length) }, worker));
+    // The run is another attempt's to end now (or has failed); what this one answered is kept.
+    if (lost) return;
     // The model the run tested: the one that answered most of its cases, an earlier attempt's too (the first to
     // answer on a tie); when no model answered one (all refused, say), the one that answered first as it started.
     await sql`UPDATE eval_runs SET status = 'completed', finished_at = now(), first_model = coalesce((
@@ -596,6 +612,6 @@ export async function runEvalJob(deps: EvalDeps, job: JobRow): Promise<void> {
       WHERE id = ${runId} AND status = 'running'`;
   } catch (err) {
     log.warn({ run: runId, err: (err as Error).message }, "evaluation failed");
-    await sql`UPDATE eval_runs SET status = 'failed', error = ${(err as Error).message.slice(0, 1000)}, finished_at = now() WHERE id = ${runId} AND status IN ('queued', 'running')`;
+    await failEvalRun(sql, runId, (err as Error).message);
   }
 }

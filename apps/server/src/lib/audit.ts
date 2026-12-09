@@ -10,7 +10,7 @@
  * removes entries older than AUDIT_RETENTION_DAYS.
  */
 import type { MiddlewareHandler } from "hono";
-import type { AuditEvent } from "@embed-assistant/protocol";
+import type { AuditEvent } from "@m-ai-a/protocol";
 import type { Sql } from "../db/pool.js";
 import type { AppEnv, Services } from "../http/env.js";
 import { emitWebhook } from "../webhooks/webhooks.js";
@@ -43,17 +43,43 @@ const NAMED: Record<string, string | [string, string]> = {
   "POST /model-connections/test": "model-connections.test",
   "POST /model-connections/models": "model-connections.list-models",
   "POST /sources/test-api": "sources.test",
+  "POST /sources/test-feed": "sources.test",
+  "PATCH /assistants/:id/suggestions/:itemId": ["assistants.hide-suggestion", "id"],
   "POST /sources/:id/answers/import": ["answers.import", "id"],
   // A person confirms a readiness item of the widget, or withdraws it (the check is in the body).
   "POST /widgets/:id/readiness/confirm": ["readiness.confirm", "id"],
   "POST /widgets/:id/readiness/withdraw": ["readiness.withdraw", "id"],
+  // Console accounts: the target is the person.
+  "POST /users/:id/unlock": ["users.unlocked", "id"],
+  "DELETE /users/:id/second-factors": ["users.second-factor-reset", "id"],
+  "PUT /me/password": "auth.password-changed",
+  "POST /me/totp": "auth.second-factor-setup",
+  "POST /me/totp/confirm": "auth.second-factor-added",
+  "DELETE /me/totp": "auth.second-factor-removed",
+  "POST /me/recovery-codes": "auth.recovery-codes-generated",
+  "DELETE /me/sessions": "auth.sessions-ended",
+  "POST /me/passkeys/options": "auth.second-factor-setup",
+  "POST /me/passkeys": "auth.second-factor-added",
+  "PATCH /me/passkeys/:id": "auth.passkey-renamed",
+  "DELETE /me/passkeys/:id": "auth.second-factor-removed",
 };
 
 /**
  * Requests that change nothing but are recorded because they run a model: who ran them and when is
  * kept, not the request body, which holds questions the route itself never stores.
  */
-const BODY_NOT_RECORDED = new Set(["POST /assistants/preview"]);
+const BODY_NOT_RECORDED = new Set([
+  "POST /assistants/preview",
+  // A person's own sign-in: passwords and codes.
+  "PUT /me/password",
+  "POST /me/totp",
+  "POST /me/totp/confirm",
+  "DELETE /me/totp",
+  "POST /me/recovery-codes",
+  "POST /me/passkeys/options",
+  "POST /me/passkeys",
+  "DELETE /me/passkeys/:id",
+]);
 
 /** Sensitive reads that are audited like changes. */
 const AUDITED_READS = new Set(["GET /conversations/export"]);
@@ -97,7 +123,7 @@ export function auditAction(method: string, routePath: string): AuditAction | nu
   return { action: `${resource}.${verb}`, targetType: resource, targetParam: last.startsWith(":") ? last.slice(1) : null };
 }
 
-const SECRET_KEY = /secret|token|password|passwd|authorization|api[-_]?key|credential|cookie|private[-_]?key/i;
+const SECRET_KEY = /secret|token|password|passwd|authorization|api[-_]?key|credential|cookie|private[-_]?key|^current$/i;
 const MAX_STRING = 500;
 const MAX_ITEMS = 50;
 const MAX_JSON = 16 * 1024;
@@ -115,7 +141,8 @@ export function redactForAudit(value: unknown, depth = 0, parentKey = ""): unkno
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
     // Header maps (actions, MCP servers) carry credentials under arbitrary names.
-    const hidden = SECRET_KEY.test(k) || /^headers$/i.test(parentKey);
+    // A yes or no is never a secret (`localPasswords`, `keepPasswords`).
+    const hidden = (SECRET_KEY.test(k) || /^headers$/i.test(parentKey)) && typeof v !== "boolean";
     out[k] = hidden && v !== null && v !== "" ? "[redacted]" : redactForAudit(v, depth + 1, k);
   }
   return out;

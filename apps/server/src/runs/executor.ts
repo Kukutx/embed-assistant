@@ -1,6 +1,6 @@
 import { withSpan } from "../lib/telemetry.js";
 import type { Logger } from "pino";
-import type { ClientToolDef, PageContext } from "@embed-assistant/protocol";
+import type { ClientToolDef, PageContext } from "@m-ai-a/protocol";
 import { listActions } from "../actions/actions.js";
 import type { Sql } from "../db/pool.js";
 import { finishMessage, guardrailsOf, insertMessage, styleOf, toMessage, type AssistantRow, type MessageRow } from "../db/store.js";
@@ -9,6 +9,7 @@ import { readSecret } from "../lib/storedSecrets.js";
 import { newId } from "../lib/ids.js";
 import { validateArguments } from "../lib/jsonSchema.js";
 import { metrics } from "../lib/metrics.js";
+import { quoteSettingsOf } from "../models/extractive.js";
 import type { ModelRegistry } from "../models/registry.js";
 import { ModelError, type ChatTurn, type SourcePassage, type ToolCall, type ToolResult } from "../models/types.js";
 import { emitWebhook } from "../webhooks/webhooks.js";
@@ -246,8 +247,8 @@ export class RunExecutor {
           "gen_ai.agent.id": job.assistant.id,
           "gen_ai.agent.name": job.assistant.name,
           "gen_ai.conversation.id": job.conversationId,
-          "embed_assistant.run_id": job.runId,
-          "embed_assistant.tenant_id": job.tenantId,
+          "m_ai_a.run_id": job.runId,
+          "m_ai_a.tenant_id": job.tenantId,
         },
       },
       () => {
@@ -534,11 +535,11 @@ export class RunExecutor {
       const query = a.source_ids.length && !termHit
         ? await timeInto(timings, "rewriteMs", () => contextualQuery(helpers, { alias: aux, question: visitor.question, history, useModel: a.query_rewrite, signal }))
         : visitor.question;
-      const retrieveFor = (q: string) =>
+      const retrieveFor = (q: string, exclude: string[] = []) =>
         timeInto(timings, "retrievalMs", () =>
-          withSpan("retrieval", { attributes: { "embed_assistant.source_count": a.source_ids.length } }, async (span) => {
-            const r = await retrieve(sql, searchModels.searchFor(a.model_alias), this.log, { tenantId: job.tenantId, sourceIds: a.source_ids, access: job.access, query: q });
-            span.setAttribute("embed_assistant.passages", r.length);
+          withSpan("retrieval", { attributes: { "m_ai_a.source_count": a.source_ids.length } }, async (span) => {
+            const r = await retrieve(sql, searchModels.searchFor(a.model_alias), this.log, { tenantId: job.tenantId, sourceIds: a.source_ids, access: job.access, query: q, exclude });
+            span.setAttribute("m_ai_a.passages", r.length);
             return r;
           }),
         );
@@ -693,8 +694,7 @@ export class RunExecutor {
           messages: transcript,
           question: visitor.question,
           sources,
-          quotesFloor: styleOf(a).quotesMinRelevance ?? models.quotesMinRelevance,
-          quotesMinSimilarity: models.quotesMinSimilarity,
+          ...quoteSettingsOf(styleOf(a), models),
           quotesQuery: query,
           maxOutputTokens: ANSWER_MAX_OUTPUT_TOKENS,
           signal,
@@ -769,7 +769,10 @@ export class RunExecutor {
       // From here the conversation takes new questions (see the run_active check); this run only adds suggestions.
       answered = true;
       const answer = toMessage(finished);
-      await send("message.completed", { message: answer });
+      // How answers are written now, for the client: null when no model was asked (refused before), also while only
+      // quotes answer (e.g. the daily budget used up).
+      const answerMode = !deploymentId ? null : job.extractiveOnly || builtin ? "quotes" : "model";
+      await send("message.completed", { message: answer, answerMode });
 
       if (a.follow_ups && !refused && !handedOff && !guardrail) {
         const suggestions = await suggestFollowUps(helpers, { alias: aux, question: visitor.question, answer: text, sources, signal });
@@ -792,11 +795,11 @@ export class RunExecutor {
       if (!done) throw new RunTakenOver("finished");
       // The run is stored as completed: its final event must follow, so a failed append is tried once more.
       try {
-        await send("run.completed", { usage: total });
+        await send("run.completed", { usage: total, answerMode });
       } catch (err) {
         this.log.warn({ err, run: job.runId }, "run.completed append failed; retrying");
         try {
-          await bus.appendNext(job.runId, "run.completed", { usage: total });
+          await bus.appendNext(job.runId, "run.completed", { usage: total, answerMode });
         } catch (again) {
           // The run's streams still end it (they see the run ended without a final event).
           this.log.error({ err: again, run: job.runId }, "failed to record run.completed");

@@ -29,7 +29,7 @@ const DRAFT_PROBLEMS = () => ({
 const subjectText = (c) => (c.subjectKind === "anonymous" ? tx("Anonymous visitor ({0})", c.subjectId.replace(/^anon:/, "").slice(0, 6)) : c.subjectId.slice(0, 40));
 
 // The name visitors see, remembered per account in this browser. Never prefilled with an API key's label.
-const nameKey = () => `embed-assistant-admin-visitor-name:${me?.id ?? ""}`;
+const nameKey = () => `m-ai-a-admin-visitor-name:${me?.id ?? ""}`;
 function visitorName() {
   try {
     const saved = localStorage.getItem(nameKey());

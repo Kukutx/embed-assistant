@@ -1,5 +1,5 @@
 /** The visitor texts of the public config in one language (its `texts` versions, 1.0.43). Pure. */
-import type { PublicTextVersion, PublicWidgetConfig } from "@embed-assistant/protocol";
+import type { PublicTextVersion, PublicWidgetConfig } from "@m-ai-a/protocol";
 
 /** Version fields that stand for a field of the saved theme of the same name. */
 const THEME = ["subtitle", "intro", "notice", "noticeUrl", "links", "suggestionsTitle", "linksTitle", "launcherLabel", "teaser", "privacyUrl"] as const;
@@ -24,6 +24,7 @@ export function localized(cfg: PublicWidgetConfig, lang: string): PublicWidgetCo
       placeholder: v.placeholder ?? a.placeholder,
       disclaimer: v.disclaimer ?? a.disclaimer,
       suggestions: v.suggestions ?? [],
+      ...(v.suggestionsQuotesReady ? { suggestionsQuotesReady: v.suggestionsQuotesReady } : {}),
     },
     theme,
     signInMessage: v.signInMessage ?? cfg.signInMessage,

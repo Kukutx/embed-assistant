@@ -1,6 +1,6 @@
 {
-  "name": "embed-assistant-monorepo",
-  "version": "1.0.42",
+  "name": "m-ai-a-monorepo",
+  "version": "1.0.44",
   "private": true,
   "type": "module",
   "description": "Generic, model-agnostic AI assistant that embeds into any web product with one script tag.",
@@ -13,19 +13,19 @@
     "build": "pnpm -r run build",
     "typecheck": "pnpm -r run typecheck",
     "test": "pnpm -r run test",
-    "dev": "pnpm --filter @embed-assistant/widget build && pnpm --filter @embed-assistant/server dev",
-    "seed": "pnpm --filter @embed-assistant/server seed",
-    "migrate": "pnpm --filter @embed-assistant/server migrate",
+    "dev": "pnpm --filter @m-ai-a/widget build && pnpm --filter @m-ai-a/server dev",
+    "seed": "pnpm --filter @m-ai-a/server seed",
+    "migrate": "pnpm --filter @m-ai-a/server migrate",
     "test:db": "node scripts/test-db.mjs",
-    "openapi": "pnpm --filter @embed-assistant/server --silent openapi",
+    "openapi": "pnpm --filter @m-ai-a/server --silent openapi",
     "lint": "eslint .",
     "e2e": "playwright test"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
     "@eslint/js": "^10.0.1",
-    "@playwright/test": "^1.65.1",
-    "eslint": "^10.15.0",
-    "globals": "^17.14.0"
+    "@playwright/test": "^1.65.2",
+    "eslint": "^10.16.0",
+    "globals": "^17.15.0"
   }
 }

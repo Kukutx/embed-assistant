@@ -1,4 +1,4 @@
-import { normalizeOrigin, wildcardOrigin } from "@embed-assistant/protocol";
+import { normalizeOrigin, wildcardOrigin } from "@m-ai-a/protocol";
 import { parse } from "tldts";
 
 /**

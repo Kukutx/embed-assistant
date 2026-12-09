@@ -1,10 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
-import type { ConversationEvent, ConversationEventType, RunEvent, RunEventType } from "@embed-assistant/protocol";
+import type { ConversationEvent, ConversationEventType, RunEvent, RunEventType } from "@m-ai-a/protocol";
 import type { Sql } from "../db/pool.js";
 
-const CHANNEL = "ea_run_events";
-const CONV_CHANNEL = "ea_conversation_events";
+const CHANNEL = "ga_run_events";
+const CONV_CHANNEL = "ga_conversation_events";
+/**
+ * Instances before 1.0.45 use the old channel names: during a rolling update every instance
+ * listens and notifies on both, so streams follow runs on either. Removed in 1.0.48.
+ */
+const OLD_CHANNEL = "ea_run_events"; // alias until 1.0.48
+const OLD_CONV_CHANNEL = "ea_conversation_events"; // alias until 1.0.48
 /** Emitted when the notification connection is (re)established: notifications may have been missed. */
 const RESYNC = Symbol("resync");
 
@@ -42,6 +48,9 @@ export class RunEventBus {
     this.listening ??= Promise.all([
       this.sql.listen(CHANNEL, (payload) => this.received(payload), () => this.local.emit(RESYNC)),
       this.sql.listen(CONV_CHANNEL, (payload) => this.local.emit(`conv:${payload}`)),
+      this.sql.listen(OLD_CHANNEL, (payload) => this.received(payload, true)),
+      // A conversation notice heard twice only reads the table once more.
+      this.sql.listen(OLD_CONV_CHANNEL, (payload) => this.local.emit(`conv:${payload}`)),
     ]);
     await this.listening;
   }
@@ -66,7 +75,9 @@ export class RunEventBus {
           'ts', to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))::text AS event
         FROM e)
       SELECT m.event, pg_notify(${CHANNEL}, json_build_object('i', ${this.instanceId}::text, 'r', m.run_id, 's', m.seq,
-          'e', CASE WHEN octet_length(m.event) <= 7500 THEN m.event::json END)::text)::text AS notified
+          'e', CASE WHEN octet_length(m.event) <= 7500 THEN m.event::json END)::text)::text AS notified,
+        pg_notify(${OLD_CHANNEL}, json_build_object('i', ${this.instanceId}::text, 'n', 1, 'r', m.run_id, 's', m.seq,
+          'e', CASE WHEN octet_length(m.event) <= 7500 THEN m.event::json END)::text)::text AS notified_old
       FROM m`;
     this.deliver({ runId, seq, event: JSON.parse(row!.event) as RunEvent });
   }
@@ -126,17 +137,18 @@ export class RunEventBus {
     this.local.emit(a.runId, a);
   }
 
-  private received(payload: string): void {
+  /** `old`: heard on the old channel, where a copy marked n:1 comes from an instance that also notified the new one. */
+  private received(payload: string, old = false): void {
     // Instances before 1.0.41 send the bare run id.
     if (!payload.startsWith("{")) return this.deliver({ runId: payload, seq: null, event: null });
-    let m: { i?: unknown; r?: unknown; s?: unknown; e?: unknown };
+    let m: { i?: unknown; n?: unknown; r?: unknown; s?: unknown; e?: unknown };
     try {
       m = JSON.parse(payload) as typeof m;
     } catch {
       return;
     }
     // This instance's own events were delivered when they were appended.
-    if (m.i === this.instanceId || typeof m.r !== "string") return;
+    if (m.i === this.instanceId || typeof m.r !== "string" || (old && m.n === 1)) return;
     this.deliver({ runId: m.r, seq: typeof m.s === "number" ? m.s : null, event: m.e && typeof m.e === "object" ? (m.e as RunEvent) : null });
   }
 
@@ -150,7 +162,7 @@ export class RunEventBus {
     const [row] = await this.sql<{ id: string }[]>`
       INSERT INTO conversation_events (conversation_id, type, data) VALUES (${conversationId}, ${type}, ${this.sql.json(data as never)}) RETURNING id`;
     this.local.emit(`conv:${conversationId}`);
-    await this.sql`SELECT pg_notify(${CONV_CHANNEL}, ${conversationId})`;
+    await this.sql`SELECT pg_notify(${CONV_CHANNEL}, ${conversationId}), pg_notify(${OLD_CONV_CHANNEL}, ${conversationId})`;
     return Number(row!.id);
   }
 

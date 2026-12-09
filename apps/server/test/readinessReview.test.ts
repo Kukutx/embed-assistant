@@ -6,7 +6,7 @@
  */
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { ReadinessItem, Role } from "@embed-assistant/protocol";
+import type { ReadinessItem, Role } from "@m-ai-a/protocol";
 import { generateAdminKey } from "../src/auth/adminKey.js";
 import { createLoginCode, createUser, redeemLoginCode } from "../src/auth/console.js";
 import { loadConfig } from "../src/config.js";
@@ -60,6 +60,8 @@ function ready(over: Partial<ReadinessContext> = {}): ReadinessContext {
     evalPassPercent: 80,
     // One language: the items on texts in other languages do not apply.
     languages: { widget: "it", installation: "en", assistant: null, interfaces: ["it", "en"], assistantVersions: {}, widgetVersions: {} },
+    // No suggested questions: their items do not apply.
+    suggestions: { lists: [], feed: null },
     ...over,
   };
 }

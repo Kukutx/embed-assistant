@@ -237,6 +237,11 @@ const UNREADABLE = {
     ["webhooks", tx("Webhooks"), "config:read"],
   ],
   sso: () => [tx("The client secret of single sign-on cannot be read (nobody can sign in with it)"), tx("Enter the client secret again in Team and sign-in"), ["team", tx("Team and sign-in"), "security:manage"]],
+  console_user: (names) => [
+    tx("People whose authenticator app cannot be checked (they sign in with a recovery code): {0}", names),
+    tx("Reset the second factor of each in Team and sign-in"),
+    ["team", tx("Team and sign-in"), "security:manage"],
+  ],
 };
 
 /** What an alert says: what happened, what it means, what to do, and where to do it. */

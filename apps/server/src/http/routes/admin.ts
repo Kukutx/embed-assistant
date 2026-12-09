@@ -1,7 +1,12 @@
 import type { Context, Hono } from "hono";
 import { z } from "zod";
 import {
+  AddSuggestion,
+  SuggestionFeedTestInput,
+  SuggestionFeedTestResult,
+  SuggestionItemPatch,
   AdminConversation,
+  AssistantSuggestions,
   ErrorCode,
   KNOWLEDGE_FILE_MAX_BYTES,
   type FileUploadCode,
@@ -39,11 +44,12 @@ import {
   WidgetInput,
   WidgetPatch,
   WidgetSecret,
-} from "@embed-assistant/protocol";
+} from "@m-ai-a/protocol";
+import { assertWidgetAssistant, refuseFeedsAsKnowledge, validateAssistantRefs } from "../../assistants/refs.js";
 import { getVersion, listVersions, rowAtVersion } from "../../assistants/versions.js";
 import { answerOnce } from "../../runs/answer.js";
 import { metrics } from "../../lib/metrics.js";
-import { listTemplates, templateById } from "../../templates/assistants.js";
+import { listTemplates } from "../../templates/assistants.js";
 import { defaultLanguage, selfTranslatingTexts } from "../../i18n/messages.js";
 import { LANGUAGE_FILES, LANGUAGES } from "../../i18n/languages/index.js";
 import { getAttachmentData, attachmentResponse } from "../../attachments/attachments.js";
@@ -52,16 +58,17 @@ import {
   adminGetConversation,
   adminListConversations,
   createAssistant,
-  createSource,
   createWidget,
   deleteAssistant,
-  deleteDocument,
-  deleteDocumentByExternalId,
   deleteSource,
   deleteWidget,
   assistantConfig,
   getAssistant,
   type AssistantRow,
+  assistantTextsOf,
+  mainLanguageOf,
+  suggestionSourcesOf,
+  type SourceRow,
   getSource,
   getWidget,
   isPushedSource,
@@ -79,21 +86,24 @@ import {
   updateAssistant,
   updatedStyle,
   updateWidget,
-  updateSource,
   originOf,
   queueSourceSync,
 } from "../../db/store.js";
 import { isListSource, refusedState, shorterListId } from "../../knowledge/apiSyncState.js";
-import { can } from "../../auth/permissions.js";
 import { embedSourceDescriptions, upsertDocument, type ShorterListAcceptance } from "../../knowledge/ingest.js";
-import { checkImportRows, deleteAnswer, importAnswers, listAnswers, saveAnswer } from "../../knowledge/answers.js";
+import { checkImportRows, deleteAnswer, deleteSourceDocument, importAnswers, listAnswers, saveAnswer } from "../../knowledge/answers.js";
+import { createSourceChecked, updateSourceChecked, type SourceWriter } from "../../knowledge/sources.js";
 import { documentProblem, DocumentWithoutTextError, extractDocument } from "../../knowledge/extract.js";
 import { normalizeDate } from "../../knowledge/html.js";
 import { encrypt } from "../../lib/crypto.js";
-import { ApiPageError, ApiThrottled, openHeaders, previewApi, sealHeaders, storedSettings } from "../../knowledge/connectors/jsonApi.js";
-import { ApiError, badRequest, conflictBecause, forbidden, notFound } from "../../lib/errors.js";
+import { ApiPageError, ApiThrottled, openHeaders, previewApi } from "../../knowledge/connectors/jsonApi.js";
+import { ApiError, badRequest, conflictBecause, notFound } from "../../lib/errors.js";
 import { randomToken } from "../../lib/ids.js";
 import { redactPii } from "../../lib/pii.js";
+import { MAX_SUGGESTIONS, suggestionKey, textHash } from "../../suggestions/choose.js";
+import { FEED_MAX_SYNC_HOURS, FEED_PREVIEW_ITEMS, FEED_SYNC_HOURS, feedChanged, feedItems, readFeed } from "../../suggestions/feed.js";
+import { suggestionsView } from "../../suggestions/lists.js";
+import { requestSuggestionCheck, sourceChanged } from "../../suggestions/queue.js";
 import { actorName, param, route } from "../define.js";
 import type { AppEnv, Services } from "../env.js";
 import type { WidgetCache } from "../middleware.js";
@@ -112,15 +122,6 @@ function refusePublicSuffix(origins: string[] | undefined): void {
     "a wildcard cannot cover a public suffix such as *.co.uk or *.github.io",
     bad.map((i) => ({ path: `allowedOrigins.${i}`, message: "a wildcard on a public suffix lets in every site under it", code: "custom", reason: "origin_public_suffix" })),
   );
-}
-
-/**
- * api sources store credentials (request headers) and make the server call an API with them, like
- * actions, MCP servers and webhooks: creating, changing and testing them needs config:write.
- */
-function assertApiSourceWrite(c: Context<AppEnv>): void {
-  const role = c.get("actor").role;
-  if (!can(role, "config:write")) throw forbidden(`your role (${role}) does not allow this (api sources need config:write)`);
 }
 
 const AttachSource = z.object({ sourceId: z.string().min(1).max(64), changeNote: z.string().trim().max(300).optional() });
@@ -143,43 +144,10 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
   const { sql } = s;
   const A = "Admin";
 
-  async function validateAssistantRefs(tenantId: string, input: { modelAlias?: string; sourceIds?: string[]; actionIds?: string[]; mcpServerIds?: string[]; playbookIds?: string[]; templateId?: string | null }) {
-    if (input.templateId && !templateById(input.templateId)) throw badRequest(`unknown template "${input.templateId}"`, { templateId: input.templateId });
-    if (input.playbookIds?.length) {
-      const rows = await sql<{ id: string }[]>`
-        SELECT id FROM playbooks WHERE tenant_id = ${tenantId} AND id = ANY(${input.playbookIds})`;
-      const found = new Set(rows.map((r) => r.id));
-      const missing = input.playbookIds.filter((id) => !found.has(id));
-      if (missing.length) throw badRequest("unknown playbooks", { missing });
-    }
-    if (input.mcpServerIds?.length) {
-      const rows = await sql<{ id: string }[]>`
-        SELECT id FROM mcp_servers WHERE tenant_id = ${tenantId} AND id = ANY(${input.mcpServerIds})`;
-      const found = new Set(rows.map((r) => r.id));
-      const missing = input.mcpServerIds.filter((id) => !found.has(id));
-      if (missing.length) throw badRequest("unknown MCP servers", { missing });
-    }
-    if (input.actionIds?.length) {
-      const rows = await sql<{ id: string }[]>`
-        SELECT id FROM actions WHERE tenant_id = ${tenantId} AND id = ANY(${input.actionIds})`;
-      const found = new Set(rows.map((r) => r.id));
-      const missing = input.actionIds.filter((id) => !found.has(id));
-      if (missing.length) throw badRequest("unknown actions", { missing });
-    }
-    const models = s.models.forTenant(tenantId);
-    if (input.modelAlias !== undefined && !models.hasAlias(input.modelAlias)) {
-      throw badRequest(`unknown model alias "${input.modelAlias}"`, { aliases: models.describe().map((m) => m.alias) });
-    }
-    if (input.sourceIds?.length) {
-      const rows = await sql<{ id: string }[]>`
-        SELECT id FROM knowledge_sources WHERE tenant_id = ${tenantId} AND id = ANY(${input.sourceIds})`;
-      const found = new Set(rows.map((r) => r.id));
-      const missing = input.sourceIds.filter((id) => !found.has(id));
-      if (missing.length) throw badRequest("unknown knowledge sources", { missing });
-    }
-  }
+  /** Who saves a source, for the rules in knowledge/sources.ts. */
+  const writer = (c: Context<AppEnv>): SourceWriter => ({ tenantId: tid(c), role: c.get("actor").role, secretsKey: s.secretsKey });
 
-  const newSecret = () => `ea_whs_${randomToken(32)}`;
+  const newSecret = () => `ga_whs_${randomToken(32)}`;
   const snippet = (widgetId: string) =>
     `<script src="${s.cfg.PUBLIC_BASE_URL}/widget/loader.js" data-widget-id="${widgetId}" async></script>`;
 
@@ -212,7 +180,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
 
   route(app, { method: "post", path: "/v1/admin/assistants", tag: A, summary: "Create an assistant", auth: "admin", body: AssistantInput, response: { status: 201, schema: Assistant } },
     async (c, { body }) => {
-      await validateAssistantRefs(tid(c), body);
+      await validateAssistantRefs(sql, s.models, tid(c), body);
       return c.json(toAssistant(await createAssistant(sql, tid(c), body, { by: actorName(c), note: body.changeNote })), 201);
     });
 
@@ -234,7 +202,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
         base = rowAtVersion({ id: "ast_preview", tenant_id: tid(c), version: 0, created_at: now, updated_at: now } as AssistantRow, defaults, 0);
       }
       const draft = stripUndefined(body.draft);
-      await validateAssistantRefs(tid(c), draft);
+      await validateAssistantRefs(sql, s.models, tid(c), draft);
       const saved = assistantConfig(base);
       const style = draft.style ? updatedStyle(draft.style, saved.style) : saved.style;
       const assistant = rowAtVersion(base, { ...saved, ...draft, style }, base.version);
@@ -265,7 +233,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
 
   route(app, { method: "patch", path: "/v1/admin/assistants/{id}", tag: A, summary: "Update an assistant", auth: "admin", body: AssistantPatch, response: { status: 200, schema: Assistant } },
     async (c, { body }) => {
-      await validateAssistantRefs(tid(c), body);
+      await validateAssistantRefs(sql, s.models, tid(c), body);
       const { changeNote, ...patch } = body;
       const a = await updateAssistant(sql, tid(c), param(c, "id"), stripUndefined(patch), { by: actorName(c), note: changeNote });
       if (!a) throw notFound("assistant");
@@ -279,16 +247,91 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
     },
     async (c, { body }) => {
       if (!(await getSource(sql, tid(c), body.sourceId))) throw notFound("source");
+      await refuseFeedsAsKnowledge(sql, tid(c), [body.sourceId]);
       const a = await sql.begin(async (tx) => {
-        // The row lock makes concurrent edits of this assistant wait, so the list read here is current.
+        // The row lock makes concurrent edits of this assistant wait, so the list read here is current (a new
+        // conversation does not).
         const [locked] = await tx<{ source_ids: string[] }[]>`
-          SELECT source_ids FROM assistants WHERE tenant_id = ${tid(c)} AND id = ${param(c, "id")} FOR UPDATE`;
+          SELECT source_ids FROM assistants WHERE tenant_id = ${tid(c)} AND id = ${param(c, "id")} FOR NO KEY UPDATE`;
         if (!locked) return null;
         if (locked.source_ids.includes(body.sourceId)) return getAssistant(tx, tid(c), param(c, "id"));
         return updateAssistant(tx, tid(c), param(c, "id"), { sourceIds: [...locked.source_ids, body.sourceId] }, { by: actorName(c), note: body.changeNote });
       });
       if (!a) throw notFound("assistant");
       return c.json(toAssistant(a));
+    });
+
+  route(app, {
+      method: "get", path: "/v1/admin/assistants/{id}/suggestions", tag: A, summary: "What visitors see of an assistant's suggested questions",
+      description:
+        "Each list of suggested questions (the main one, then each language version's), with where each question came from and what the last check of the sources found: " +
+        "`answered` (answers that only quote the sources would quote something), `quotesReady` (also with the keyword search alone), and whether it shows while a language model answers and while answers are only quotes.",
+      auth: "admin", response: { status: 200, schema: AssistantSuggestions },
+    },
+    async (c) => {
+      const a = await getAssistant(sql, tid(c), param(c, "id"));
+      if (!a) throw notFound("assistant");
+      return c.json(await suggestionsView(sql, a));
+    });
+
+  route(app, {
+      method: "post", path: "/v1/admin/assistants/{id}/suggestions", tag: A, summary: "Add a visitor's question to the suggested questions",
+      description:
+        "For Insights' top questions: adds the text to the typed suggestions of the main list or of a language version, with personal data masked, and saves a new version. " +
+        "With `fromVisitor` (the text as the visitor wrote it) where it came from is kept and shown while the text is unchanged. " +
+        "Already in the list: nothing changes. A full list (6) is refused with 400 `suggestions_full`; a language without a version with 400 `language_no_version`.",
+      auth: "admin", body: AddSuggestion, response: { status: 200, schema: AssistantSuggestions },
+    },
+    async (c, { body }) => {
+      // Copied from what a visitor wrote: masked, as a verified answer's question copied from Insights.
+      const text = redactPii(body.text).trim();
+      if (text.length > 120) throw badRequest("the question is longer than 120 characters once personal data is masked", { reason: "suggestion_too_long" });
+      const a = await sql.begin(async (tx) => {
+        const [locked] = await tx<AssistantRow[]>`SELECT * FROM assistants WHERE tenant_id = ${tid(c)} AND id = ${param(c, "id")} FOR NO KEY UPDATE`;
+        if (!locked) return null;
+        const main = mainLanguageOf(locked);
+        const version = body.language && body.language !== main ? body.language : null;
+        const stored = (locked.texts ?? {}) as Record<string, { suggestions?: string[] }>;
+        if (version && !assistantTextsOf(locked)[version]) throw badRequest(`the assistant has no version in "${version}"`, { reason: "language_no_version" });
+        const list = version ? (assistantTextsOf(locked)[version]!.suggestions ?? []) : locked.suggestions;
+        if (list.some((x) => suggestionKey(x) === suggestionKey(text))) return locked;
+        if (list.length >= MAX_SUGGESTIONS) throw badRequest(`the list has ${MAX_SUGGESTIONS} suggested questions already: remove one first`, { reason: "suggestions_full" });
+        const patch = version ? { texts: { ...stored, [version]: { ...stored[version], suggestions: [...list, text] } } } : { suggestions: [...list, text] };
+        const saved = await updateAssistant(tx, tid(c), locked.id, patch as Parameters<typeof updateAssistant>[3], { by: actorName(c), note: "Added a suggested question from Insights" });
+        if (body.fromVisitor) {
+          await tx`
+            INSERT INTO suggestion_origins (assistant_id, tenant_id, language, text_hash, origin, created_by)
+            VALUES (${locked.id}, ${tid(c)}, ${version ?? main ?? ""}, ${textHash(text)}, 'top-question', ${actorName(c)})
+            ON CONFLICT (assistant_id, language, text_hash) DO NOTHING`;
+        }
+        return saved;
+      });
+      if (!a) throw notFound("assistant");
+      return c.json(await suggestionsView(sql, a));
+    });
+
+  route(app, {
+      method: "patch", path: "/v1/admin/assistants/{id}/suggestions/{itemId}", tag: A, summary: "Hide a suggested question from a feed or the verified answers, or show it again",
+      description:
+        "For feed and verified-answer items (`itemId` in GET .../suggestions). A hidden item never shows, also when later reads bring it back. " +
+        "A feed's item is hidden for every assistant that shows the feed.",
+      auth: "admin", body: SuggestionItemPatch, response: { status: 200, schema: AssistantSuggestions },
+    },
+    async (c, { body }) => {
+      const a = await getAssistant(sql, tid(c), param(c, "id"));
+      if (!a) throw notFound("assistant");
+      const feedId = suggestionSourcesOf(a).feedSourceId ?? "";
+      const [item] = await sql<{ origin: "feed" | "answers"; source_id: string | null }[]>`
+        UPDATE suggestion_items SET hidden = ${body.hidden}
+        WHERE tenant_id = ${tid(c)} AND id = ${param(c, "itemId")} AND ((origin = 'feed' AND source_id = ${feedId}) OR (origin = 'answers' AND assistant_id = ${a.id}))
+        RETURNING origin, source_id`;
+      if (!item) throw notFound("suggestion item");
+      // A hidden item is not checked: shown again, it is checked before it can show (for each assistant of the feed).
+      if (!body.hidden) {
+        if (item.origin === "feed" && item.source_id) await feedChanged(sql, tid(c), item.source_id);
+        else await requestSuggestionCheck(sql, tid(c), a.id);
+      }
+      return c.json(await suggestionsView(sql, a));
     });
 
   route(app, {
@@ -328,15 +371,18 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       const [srcs, acts, mcps, pbks] = await Promise.all([
         existing("knowledge_sources", cfg.sourceIds), existing("actions", cfg.actionIds), existing("mcp_servers", cfg.mcpServerIds), existing("playbooks", cfg.playbookIds),
       ]);
+      const feedId = cfg.suggestionSources.feedSourceId;
+      const feedKept = !!feedId && (await existing("knowledge_sources", [feedId])).has(feedId);
       const next = {
         ...cfg,
+        suggestionSources: { ...cfg.suggestionSources, feedSourceId: feedKept ? feedId : null },
         sourceIds: cfg.sourceIds.filter((x) => srcs.has(x)),
         actionIds: cfg.actionIds.filter((x) => acts.has(x)),
         mcpServerIds: cfg.mcpServerIds.filter((x) => mcps.has(x)),
         playbookIds: cfg.playbookIds.filter((x) => pbks.has(x)),
       };
       const count = (x: typeof cfg) => x.sourceIds.length + x.actionIds.length + x.mcpServerIds.length + x.playbookIds.length;
-      const dropped = count(cfg) - count(next);
+      const dropped = count(cfg) - count(next) + (feedId && !feedKept ? 1 : 0);
       const note = body.note ?? `Restored version ${n}${dropped ? ` (left out ${dropped} deleted reference${dropped > 1 ? "s" : ""})` : ""}`;
       const a = await updateAssistant(sql, tid(c), param(c, "id"), next, { by: actorName(c), note });
       if (!a) throw notFound("assistant");
@@ -359,7 +405,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       auth: "admin", body: WidgetInput, response: { status: 201, schema: CreatedWidget },
     },
     async (c, { body }) => {
-      if (!(await getAssistant(sql, tid(c), body.assistantId))) throw badRequest("unknown assistantId");
+      await assertWidgetAssistant(sql, tid(c), body.assistantId);
       refusePublicSuffix(body.allowedOrigins);
       const secret = newSecret();
       const w = await createWidget(sql, tid(c), body, encrypt(s.secretsKey, secret));
@@ -382,7 +428,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
 
   route(app, { method: "patch", path: "/v1/admin/widgets/{id}", tag: A, summary: "Update a widget", auth: "admin", body: WidgetPatch, response: { status: 200, schema: Widget } },
     async (c, { body }) => {
-      if (body.assistantId && !(await getAssistant(sql, tid(c), body.assistantId))) throw badRequest("unknown assistantId");
+      if (body.assistantId) await assertWidgetAssistant(sql, tid(c), body.assistantId);
       refusePublicSuffix(body.allowedOrigins);
       const w = await updateWidget(sql, tid(c), param(c, "id"), stripUndefined(body));
       if (!w) throw notFound("widget");
@@ -414,14 +460,12 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       description:
         "url and sitemap sources are crawled in the background right away (a sitemap URL ending in /llms.txt is read as an llms.txt index). " +
         "manual sources are filled with PUT .../documents or by uploading files; answers sources with PUT .../answers. " +
-        "api sources read the JSON API at url with `config` (items path, field mapping, pagination); request headers are stored encrypted and never returned.",
+        "api sources read the JSON API at url with `config` (items path, field mapping, pagination); request headers are stored encrypted and never returned. " +
+        `suggestions sources read a JSON list of suggested questions at url with \`feed\` (defaults: a content_feed feed), every ${FEED_SYNC_HOURS} hours unless syncIntervalHours says otherwise (at most ${FEED_MAX_SYNC_HOURS}, so that its items never expire between reads; null: only when synced by hand); they are never indexed.`,
       auth: "admin", body: KnowledgeSourceInput, response: { status: 201, schema: KnowledgeSource },
     },
     async (c, { body }) => {
-      if (body.type === "api") assertApiSourceWrite(c);
-      const { config, ...input } = body;
-      const api = body.type === "api" && config ? { config: storedSettings(config, Object.keys(config.headers ?? {})), secretHeadersEnc: sealHeaders(s.secretsKey, config.headers ?? {}) } : {};
-      const src = await createSource(sql, tid(c), { ...input, ...api });
+      const src = await createSourceChecked(sql, writer(c), body);
       if (src.description) await embedSourceDescriptions(s.ingest, { tenantId: tid(c), sourceId: src.id });
       if (!isPushedSource(src.type) && (await queueSourceSync(sql, tid(c), src.id))) src.status = "queued";
       return c.json(toSource(src, s.secretsKey), 201);
@@ -484,20 +528,12 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
 
   route(app, { method: "patch", path: "/v1/admin/sources/{id}", tag: A, summary: "Update a knowledge source", auth: "admin", body: KnowledgeSourcePatch, response: { status: 200, schema: KnowledgeSource } },
     async (c, { body }) => {
-      const { config, ...rest } = body;
-      const before = await getSource(sql, tid(c), param(c, "id"));
-      if (!before) throw notFound("source");
-      if (before.type === "api") assertApiSourceWrite(c);
-      const patch: Parameters<typeof updateSource>[3] = Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined));
-      if (config) {
-        // Without headers in the new settings, the stored ones (and their names) stay.
-        const current = config.headers === undefined ? before : null;
-        patch.config = storedSettings(config, config.headers !== undefined ? Object.keys(config.headers) : (current?.config?.headerNames ?? []));
-        if (config.headers !== undefined) patch.secretHeadersEnc = sealHeaders(s.secretsKey, config.headers);
-      }
-      const src = await updateSource(sql, tid(c), param(c, "id"), patch);
-      if (!src) throw notFound("source");
+      const saved = await updateSourceChecked(sql, writer(c), param(c, "id"), body);
+      if (!saved) throw notFound("source");
+      const { before, source: src } = saved;
       if (src.description && src.description !== before.description) await embedSourceDescriptions(s.ingest, { tenantId: tid(c), sourceId: src.id });
+      // Who may read it, or its description, can change what answers suggested questions.
+      await sourceChanged(sql, tid(c), src.id);
       return c.json(toSource(src, s.secretsKey));
     });
 
@@ -509,26 +545,53 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       auth: "admin", body: ApiSourceTestInput, response: { status: 200, schema: ApiSourceTestResult },
     },
     async (c, { body }) => {
-      let headers = body.config.headers;
-      if (headers === undefined && body.sourceId) {
-        const src = await getSource(sql, tid(c), body.sourceId);
-        if (!src) throw notFound("source");
-        // Stored headers (API keys) only ever go to the origin of the source they were saved for.
-        const origin = src.url ? originOf(src.url) : null;
-        if (src.secret_headers_enc && (!origin || originOf(body.url) !== origin)) {
-          throw badRequest(`the stored headers of this source are only sent to ${origin ?? "its own address"}; send the headers again to test another address`);
-        }
-        // Headers saved under another SECRET_KEY: a 400 with `reason: "secret_unreadable"` (app.ts).
-        headers = openHeaders(s.secretsKey, src.secret_headers_enc, { kind: "source", id: src.id, tenantId: src.tenant_id }, s.log);
-      }
+      const headers = await testHeaders(c, body.config.headers, body.sourceId, body.url);
       try {
-        const r = await previewApi(body.url, body.config, { allowPrivate: s.ingest.allowPrivate, headers: headers ?? {} });
+        const r = await previewApi(body.url, body.config, { allowPrivate: s.ingest.allowPrivate, headers });
         return c.json({ itemCount: r.itemCount, documents: r.documents.map((d) => ({ externalId: d.externalId, title: d.title, url: d.url, published: d.published, modified: d.modified, content: d.content })) });
       } catch (err) {
         // A stable `details.reason` (and `details.status` for http_error) when the cause is known.
         const reason = err instanceof ApiPageError ? err.reason : err instanceof ApiThrottled ? "http_error" : undefined;
         const status = err instanceof ApiPageError || err instanceof ApiThrottled ? err.status : undefined;
         throw new ApiError(ErrorCode.BadRequest, `could not read the API: ${(err as Error).message}`, reason ? { reason, ...(status ? { status } : {}) } : undefined);
+      }
+    });
+
+  /** The headers a test sends: those given, else those stored for `sourceId`, only to that source's own origin. */
+  async function testHeaders(c: Context<AppEnv>, given: Record<string, string> | undefined, sourceId: string | undefined, url: string): Promise<Record<string, string>> {
+    if (given !== undefined || !sourceId) return given ?? {};
+    const src: SourceRow | null = await getSource(sql, tid(c), sourceId);
+    if (!src) throw notFound("source");
+    // Stored headers (API keys) only ever go to the origin of the source they were saved for.
+    const origin = src.url ? originOf(src.url) : null;
+    if (src.secret_headers_enc && (!origin || originOf(url) !== origin)) {
+      throw badRequest(`the stored headers of this source are only sent to ${origin ?? "its own address"}; send the headers again to test another address`);
+    }
+    // Headers saved under another SECRET_KEY: a 400 with `reason: "secret_unreadable"` (app.ts).
+    return openHeaders(s.secretsKey, src.secret_headers_enc, { kind: "source", id: src.id, tenantId: src.tenant_id }, s.log);
+  }
+
+  route(app, {
+      method: "post", path: "/v1/admin/sources/test-feed", tag: A, summary: "Try the settings of a suggestions source",
+      description:
+        "Reads the feed with these settings (100 items at most) and returns how many items it has and the first 10 by rank, each with why it would be skipped " +
+        "(`no_text`, `too_short`, `too_long`, `personal_data`, `duplicate`); personal data in the texts is masked. Nothing is saved. Without feed.headers, the headers stored for sourceId are used.",
+      auth: "admin", body: SuggestionFeedTestInput, response: { status: 200, schema: SuggestionFeedTestResult },
+    },
+    async (c, { body }) => {
+      const headers = await testHeaders(c, body.feed.headers, body.sourceId, body.url);
+      try {
+        const read = await readFeed(body.url, body.feed, { allowPrivate: s.ingest.allowPrivate, headers });
+        const items = feedItems(read.raw, body.feed).slice(0, FEED_PREVIEW_ITEMS);
+        return c.json({
+          itemCount: read.raw.length,
+          // Masked, as everywhere in the console: also an item skipped for another reason (too long) may hold personal data.
+          items: items.map((i) => ({ text: redactPii(i.text), language: i.language, rank: i.rank, url: i.targetUrl, externalId: i.externalId, skipped: i.skipped })),
+        });
+      } catch (err) {
+        const reason = err instanceof ApiPageError ? err.reason : err instanceof ApiThrottled ? "http_error" : undefined;
+        const status = err instanceof ApiPageError || err instanceof ApiThrottled ? err.status : undefined;
+        throw new ApiError(ErrorCode.BadRequest, `could not read the feed: ${(err as Error).message}`, reason ? { reason, ...(status ? { status } : {}) } : undefined);
       }
     });
 
@@ -577,6 +640,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
         }
       }
       if (results.some((x) => x.documentId)) await setSourceStatus(sql, tid(c), src.id, "succeeded");
+      if (results.some((x) => x.changed)) await sourceChanged(sql, tid(c), src.id);
       return c.json({ results });
     });
 
@@ -613,6 +677,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
         modified: body.modifiedAt ? normalizeDate(body.modifiedAt) : null,
       });
       await setSourceStatus(sql, tid(c), src.id, "succeeded");
+      if (result.changed) await sourceChanged(sql, tid(c), src.id);
       return c.json(result);
     });
 
@@ -622,14 +687,18 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       auth: "admin", query: DocByExternalId, response: { status: 204 },
     },
     async (c, { query }) => {
-      if (!(await getSource(sql, tid(c), param(c, "id")))) throw notFound("source");
-      if (!(await deleteDocumentByExternalId(sql, tid(c), param(c, "id"), query.externalId))) throw notFound("document");
+      const src = await getSource(sql, tid(c), param(c, "id"));
+      if (!src) throw notFound("source");
+      if (!(await deleteSourceDocument(s.ingest, src, { externalId: query.externalId }))) throw notFound("document");
+      await sourceChanged(sql, tid(c), param(c, "id"));
       return c.body(null, 204);
     });
 
   route(app, { method: "delete", path: "/v1/admin/sources/{id}/documents/{docId}", tag: A, summary: "Delete a document", auth: "admin", response: { status: 204 } },
     async (c) => {
-      if (!(await deleteDocument(sql, tid(c), param(c, "id"), param(c, "docId")))) throw notFound("document");
+      const src = await getSource(sql, tid(c), param(c, "id"));
+      if (!src || !(await deleteSourceDocument(s.ingest, src, { id: param(c, "docId") }))) throw notFound("document");
+      await sourceChanged(sql, tid(c), param(c, "id"));
       return c.body(null, 204);
     });
 
@@ -655,9 +724,10 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       const src = await answersSource(c);
       // A question copied from a visitor is masked: roles that only read configuration see answers.
       const { fromVisitor, ...input } = body;
-      const r = await saveAnswer(s.ingest, src, fromVisitor ? { ...input, question: redactPii(input.question) } : input, actorName(c));
+      const r = await saveAnswer(s.ingest, src, fromVisitor ? { ...input, question: redactPii(input.question), fromVisitor } : input, actorName(c));
       if (!r) throw notFound("answer");
       await setSourceStatus(sql, tid(c), src.id, "succeeded");
+      await sourceChanged(sql, tid(c), src.id);
       return c.json(r.answer);
     });
 
@@ -679,12 +749,15 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       const { rows, errors } = checkImportRows(body.items, body.firstLine);
       const r = rows.length ? await importAnswers(s.ingest, src, rows, actorName(c)) : { created: 0, updated: 0, unchanged: 0 };
       if (rows.length) await setSourceStatus(sql, tid(c), src.id, "succeeded");
+      if (r.created || r.updated) await sourceChanged(sql, tid(c), src.id);
       return c.json({ ...r, skipped: errors.length, errors });
     });
 
   route(app, { method: "delete", path: "/v1/admin/sources/{id}/answers/{answerId}", tag: A, summary: "Delete a verified answer", auth: "admin", response: { status: 204 } },
     async (c) => {
-      if (!(await deleteAnswer(s.ingest, tid(c), (await answersSource(c)).id, param(c, "answerId")))) throw notFound("answer");
+      const src = await answersSource(c);
+      if (!(await deleteAnswer(s.ingest, tid(c), src.id, param(c, "answerId")))) throw notFound("answer");
+      await sourceChanged(sql, tid(c), src.id);
       return c.body(null, 204);
     });
 

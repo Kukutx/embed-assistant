@@ -1,6 +1,6 @@
 /**
  * Admin API (`/v1/admin/*`). Authenticated with a tenant admin API key:
- * `Authorization: Bearer ea_admin_...`. Never called from host pages.
+ * `Authorization: Bearer ga_admin_...`. Never called from host pages.
  */
 import { z } from "zod";
 import { ToolName, ToolParameters } from "./tools.js";
@@ -202,6 +202,17 @@ export const AssistantTextVersion = z
   .partial();
 export type AssistantTextVersion = z.infer<typeof AssistantTextVersion>;
 
+/**
+ * Where an assistant's suggested questions come from besides the typed ones (1.0.43), after them and in this order:
+ * the items of a feed (a knowledge source of type `suggestions`), then the verified answers visitors use most (the
+ * first question line of each, in the team's words). Defaults: none and off.
+ */
+export const SuggestionSources = z.object({
+  feedSourceId: Id.nullable().default(null),
+  verifiedAnswers: z.boolean().default(false),
+});
+export type SuggestionSources = z.infer<typeof SuggestionSources>;
+
 export const Assistant = z.object({
   id: Id,
   name: z.string(),
@@ -226,7 +237,7 @@ export const Assistant = z.object({
   queryRewrite: z.boolean(),
   /** Let the model run extra knowledge searches with its own queries. */
   agenticSearch: z.boolean(),
-  /** Accept tools registered by the host page (`EmbedAssistant.registerTool`). */
+  /** Accept tools registered by the host page (`MAiA.registerTool`). */
   clientTools: z.boolean(),
   /** Mask e-mail addresses, phone numbers, card numbers and IBANs before storing or sending to a model. */
   redactPii: z.boolean(),
@@ -247,6 +258,8 @@ export const Assistant = z.object({
    * 1.0.43 (= null).
    */
   mainLanguage: LanguageCode.nullable().default(null),
+  /** Absent before 1.0.43 (= no feed, no verified answers). */
+  suggestionSources: SuggestionSources.default({ feedSourceId: null, verifiedAnswers: false }),
   /**
    * The template it was created from (GET /v1/admin/assistant-templates), or null. The readiness check
    * reads the template's safeguards and audience tags from it. Absent before 1.0.43.
@@ -287,6 +300,8 @@ const AssistantFields = {
   /** Replaced as a whole when sent; an empty version is dropped. */
   texts: ByLanguage(AssistantTextVersion),
   mainLanguage: LanguageCode.nullable(),
+  /** Replaced as a whole when sent. */
+  suggestionSources: SuggestionSources,
 };
 
 export const AssistantInput = z.object({
@@ -313,6 +328,7 @@ export const AssistantInput = z.object({
   style: AnswerStyle.default(DEFAULT_STYLE),
   texts: AssistantFields.texts.default({}),
   mainLanguage: AssistantFields.mainLanguage.default(null),
+  suggestionSources: SuggestionSources.default({ feedSourceId: null, verifiedAnswers: false }),
   /** The template the form started from; unknown ids are refused. Not part of the version history. */
   templateId: TemplateId.nullable().optional(),
   changeNote: z.string().trim().max(300).optional(),
@@ -327,6 +343,68 @@ export const AssistantPatch = z.object(UpdateFields).partial().extend({
   /** Link it to another template, or null to unlink it (its safeguards are then no longer checked). */
   templateId: TemplateId.nullable().optional(),
 });
+
+/**
+ * Where a suggested question comes from (1.0.43): typed in the console, copied from visitors' top questions in
+ * Insights, a feed, the verified answers visitors use most.
+ */
+export const SuggestionOrigin = z.enum(["typed", "top-question", "feed", "answers"]);
+export type SuggestionOrigin = z.infer<typeof SuggestionOrigin>;
+
+/** One suggested question of an assistant and what the last check of its sources found (1.0.43). */
+export const SuggestionStatus = z.object({
+  text: z.string(),
+  origin: SuggestionOrigin,
+  /** The sources answer it now (answers that only quote them would quote something); null = not checked yet. */
+  answered: z.boolean().nullable(),
+  /** ...also with the keyword search alone, as when the embeddings provider is down; null = not checked yet. */
+  quotesReady: z.boolean().nullable(),
+  /** Shown to visitors while a language model answers, and while answers are only quotes. */
+  shown: z.object({ model: z.boolean(), quotes: z.boolean() }),
+  /** Feed and verified-answer items: the item, to hide it or show it again. */
+  itemId: z.string().optional(),
+  /** Hidden by a person: never shown, also when later reads bring it back. */
+  hidden: z.boolean().optional(),
+});
+export type SuggestionStatus = z.infer<typeof SuggestionStatus>;
+
+/** What visitors see now (1.0.43): each list of an assistant's suggested questions, by language. */
+export const AssistantSuggestions = z.object({
+  lists: z.array(
+    z.object({
+      /**
+       * The language of the list; null = the main texts of an assistant that names no language, shown in its widgets'
+       * language. When its widgets have different languages, the main texts come once per language, each named.
+       */
+      language: z.string().nullable(),
+      /** The main texts' list (`suggestions`), else the version's (`texts[language].suggestions`). */
+      main: z.boolean(),
+      items: z.array(SuggestionStatus),
+    }),
+  ),
+  /** When the sources were last checked; null = never. */
+  checkedAt: Timestamp.nullable(),
+  /** A check is waiting or running: the marks may change in a moment. */
+  checking: z.boolean(),
+});
+export type AssistantSuggestions = z.infer<typeof AssistantSuggestions>;
+
+/**
+ * Add a question to an assistant's typed suggestions from Insights' top questions (1.0.43). Personal data in it is
+ * masked. `fromVisitor`: the text is a visitor's words as Insights shows them (not rewritten): where it came from
+ * is kept and shown while it stays unchanged.
+ */
+export const AddSuggestion = z.object({
+  /** The list to add it to: a version's language, or omitted / null / the main language for the main list. */
+  language: LanguageCode.nullable().optional(),
+  text: z.string().trim().min(1).max(120),
+  fromVisitor: z.boolean().optional(),
+});
+export type AddSuggestion = z.infer<typeof AddSuggestion>;
+
+/** Hide a feed or verified-answer item from an assistant's suggested questions, or show it again (1.0.43). */
+export const SuggestionItemPatch = z.object({ hidden: z.boolean() });
+export type SuggestionItemPatch = z.infer<typeof SuggestionItemPatch>;
 
 /**
  * Try a configuration before saving it: the question is answered with the saved assistant (or a new one's
@@ -779,8 +857,10 @@ export const WidgetSecret = z.object({ widgetId: Id, identitySecret: z.string() 
  * `manual`: documents uploaded or pushed through the API.
  * `answers`: verified answers, written by the team (see VerifiedAnswer); assistants follow them over other sources.
  * `api`: a JSON REST API read on a schedule; each item becomes a document (see ApiSourceConfig).
+ * `suggestions`: a JSON list of suggested questions read on a schedule (1.0.43, see SuggestionFeedConfig); never
+ * indexed: assistants show its items through `suggestionSources.feedSourceId`, never through `sourceIds`.
  */
-export const SourceType = z.enum(["url", "sitemap", "website", "manual", "answers", "api"]);
+export const SourceType = z.enum(["url", "sitemap", "website", "manual", "answers", "api", "suggestions"]);
 export const IngestStatus = z.enum(["idle", "queued", "running", "succeeded", "failed"]);
 
 /** Dotted path into a JSON value: `title`, `author.name`, `tags.0`. Empty = the value itself. */
@@ -868,6 +948,52 @@ export const ApiSourceSettings = z.object({
   headersUnreadable: z.boolean().optional(),
 });
 export type ApiSourceSettings = z.infer<typeof ApiSourceSettings>;
+
+/** Which item fields make a suggested question. Values are dotted paths into each item; defaults follow `content_feed`. */
+export const SuggestionFeedFields = z.object({
+  /** The phrase shown. */
+  text: JsonPath.min(1).default("title"),
+  /** The item's language; missing or empty: the source's `language`. */
+  language: JsonPath.default("lang"),
+  /** Its place in the list (lower first); missing or empty: the order of the list. */
+  rank: JsonPath.default("data.rank"),
+  /** The page people chose for it, used by the check of the sources; optional. */
+  url: JsonPath.default("data.target.url"),
+  /** A stable key of the item; missing: its language and text. */
+  id: JsonPath.default("id"),
+});
+export type SuggestionFeedFields = z.infer<typeof SuggestionFeedFields>;
+
+const SuggestionFeedFieldsShape = {
+  /** Where the items are in the response (see ApiSourceConfig.itemsPath). */
+  itemsPath: JsonPath.default("items"),
+  fields: SuggestionFeedFields.default(SuggestionFeedFields.parse({})),
+  /** The language of items that name none; omitted: the installation's (DEFAULT_LANGUAGE). */
+  language: LanguageCode.optional(),
+  pagination: ApiPagination.default({ type: "nextUrl", nextPath: "next" }),
+};
+
+/**
+ * Settings of a `suggestions` source (1.0.43), generic for any JSON list; the defaults read a `content_feed` feed.
+ * At most 100 items are read (`maxPages`, capped). `headers` are write-only, as for `api` sources.
+ */
+export const SuggestionFeedConfig = z.object({
+  ...SuggestionFeedFieldsShape,
+  headers: RequestHeaders.optional(),
+});
+export type SuggestionFeedConfig = z.infer<typeof SuggestionFeedConfig>;
+
+/** A `suggestions` source's settings as the API returns them (header values left out). */
+export const SuggestionFeedSettings = z.object({
+  itemsPath: z.string(),
+  fields: SuggestionFeedFields,
+  language: LanguageCode.optional(),
+  pagination: ApiPagination,
+  headerNames: z.array(z.string()),
+  /** Saved under another SECRET_KEY, so they cannot be read: enter them again. */
+  headersUnreadable: z.boolean().optional(),
+});
+export type SuggestionFeedSettings = z.infer<typeof SuggestionFeedSettings>;
 
 /** Longest description of a knowledge source. */
 export const SOURCE_DESCRIPTION_MAX = 500;
@@ -963,6 +1089,8 @@ export const KnowledgeSource = z.object({
   syncIntervalHours: z.number().int().nullable(),
   /** `api` sources: how the API is read; null for other types. */
   config: ApiSourceSettings.nullable().optional(),
+  /** `suggestions` sources (1.0.43): how the feed is read; null for other types. `documentCount` counts its items that can show. */
+  feed: SuggestionFeedSettings.nullable().optional(),
   /** `api` and `sitemap` sources: the list the last sync refused, which can be accepted; null otherwise. Left out before 1.0.45. */
   shorterList: ShorterList.nullable().optional(),
   /**
@@ -987,13 +1115,15 @@ export const KnowledgeSourceInput = z
     access: z.array(AccessTag).min(1).max(20).default(["public"]),
     /** sitemap, llms.txt and website: maximum pages to fetch. api: maximum items to read. */
     maxPages: z.number().int().min(1).max(SOURCE_MAX_PAGES).default(200),
-    /** Crawled sources: re-crawl every N hours (null = only on demand). */
-    syncIntervalHours: z.number().int().min(1).max(720).nullable().default(null),
+    /** Crawled sources: re-crawl every N hours (null = only on demand). Omitted: only on demand, a suggestions feed daily. */
+    syncIntervalHours: z.number().int().min(1).max(720).nullable().optional(),
     /** api sources only (required there): how to read the API at `url`. */
     config: ApiSourceConfig.optional(),
+    /** suggestions sources only: how to read the feed at `url` (omitted: the defaults). */
+    feed: SuggestionFeedConfig.optional(),
   })
   .refine((v) => v.type === "manual" || v.type === "answers" || v.url !== null, {
-    message: "url is required for url, sitemap, website and api sources",
+    message: "url is required for url, sitemap, website, api and suggestions sources",
     path: ["url"],
   })
   .refine((v) => v.type !== "api" || v.config !== undefined, {
@@ -1014,6 +1144,8 @@ export const KnowledgeSourcePatch = z
     syncIntervalHours: z.number().int().min(1).max(720).nullable(),
     /** api sources: replaces the settings. Without `headers`, the stored headers are kept; `{}` removes them. */
     config: ApiSourceConfig,
+    /** suggestions sources: replaces the settings, headers as for `config`. */
+    feed: SuggestionFeedConfig,
   })
   .partial();
 export type KnowledgeSourcePatch = z.infer<typeof KnowledgeSourcePatch>;
@@ -1045,6 +1177,34 @@ export const ApiSourceTestResult = z.object({
   ),
 });
 export type ApiSourceTestResult = z.infer<typeof ApiSourceTestResult>;
+
+/** Read a feed of suggested questions with these settings without saving anything (1.0.43). Headers as for test-api. */
+export const SuggestionFeedTestInput = z.object({
+  url: HttpUrl,
+  feed: SuggestionFeedConfig,
+  sourceId: Id.optional(),
+});
+export type SuggestionFeedTestInput = z.infer<typeof SuggestionFeedTestInput>;
+
+/** Why an item of a feed is not used: no text, shorter than 3 or longer than 120 characters, personal data, a repeat. */
+export const SuggestionFeedSkip = z.enum(["no_text", "too_short", "too_long", "personal_data", "duplicate"]);
+
+export const SuggestionFeedTestResult = z.object({
+  /** Items read (100 at most). */
+  itemCount: z.number().int(),
+  /** The first ten, by rank, each with why it would be skipped (null: used); personal data in their texts is masked. */
+  items: z.array(
+    z.object({
+      text: z.string(),
+      language: z.string(),
+      rank: z.number(),
+      url: z.string().nullable(),
+      externalId: z.string(),
+      skipped: SuggestionFeedSkip.nullable(),
+    }),
+  ),
+});
+export type SuggestionFeedTestResult = z.infer<typeof SuggestionFeedTestResult>;
 
 /** Largest file uploaded to a knowledge source. */
 export const KNOWLEDGE_FILE_MAX_BYTES = 20 * 1024 * 1024;
@@ -1100,6 +1260,12 @@ export const VerifiedAnswer = z.object({
   answer: z.string(),
   /** The indexed document search reads. */
   documentId: Id.nullable(),
+  /**
+   * The first question line is still a visitor's words, as copied from Insights or a conversation (1.0.43): it is
+   * not offered as a suggested question until a person rewrites it. Cleared when the first line is edited. Absent
+   * from older servers: false.
+   */
+  questionFromVisitor: z.boolean().default(false),
   updatedBy: z.string().nullable(),
   createdAt: Timestamp,
   updatedAt: Timestamp,
@@ -1119,6 +1285,11 @@ export const VerifiedAnswerInput = z.object({
    * (e-mail addresses, tax codes, IBAN, VAT, card and phone numbers) is masked before saving.
    */
   fromVisitor: z.boolean().optional(),
+  /**
+   * Whether the first question line is a visitor's words (1.0.43; see VerifiedAnswer.questionFromVisitor). Omitted:
+   * kept while the first line is unchanged, else set by `fromVisitor`.
+   */
+  questionFromVisitor: z.boolean().optional(),
 });
 export type VerifiedAnswerInput = z.infer<typeof VerifiedAnswerInput>;
 
@@ -1545,7 +1716,7 @@ export const Action = z.object({
   headersUnreadable: z.boolean().optional(),
   /** Ask the visitor to approve each call (use for anything that changes data). */
   confirm: z.boolean(),
-  /** Only offer this action to signed-in users, and forward their identity in `EA-User-*` headers. */
+  /** Only offer this action to signed-in users, and forward their identity in `GA-User-*` headers. */
   requireUser: z.boolean(),
   timeoutMs: z.number().int(),
   enabled: z.boolean(),
@@ -1838,9 +2009,21 @@ export const TenantSettings = z.object({
   serverDefaults: z.object({ retentionDays: z.number().int().nullable(), dailyTokenBudget: z.number().int().nullable() }).optional(),
   /** How the admin console looks: name, logo, accent colour, support contact. */
   brand: ConsoleBrand,
+  /**
+   * People of this organization may sign in with a password of the console's own (1.0.44). Only owners change it
+   * (`owner_only`, action `settings.local-passwords`); turning it off needs single sign-on enabled with an owner linked to it.
+   */
+  localPasswords: z.boolean().optional(),
 });
 export type TenantSettings = z.infer<typeof TenantSettings>;
-export const TenantSettingsPatch = TenantSettings.omit({ serverDefaults: true }).extend({ brand: ConsoleBrandPatch }).partial();
+export const TenantSettingsPatch = TenantSettings.omit({ serverDefaults: true })
+  .extend({
+    brand: ConsoleBrandPatch,
+    localPasswords: z.boolean(),
+    /** With `localPasswords: true`: keep the passwords people had before; without it they are cleared and people get a new link. */
+    keepPasswords: z.boolean(),
+  })
+  .partial();
 
 const CountedQuestion = z.object({ question: z.string(), count: z.number().int(), lastAskedAt: Timestamp });
 
@@ -2276,7 +2459,17 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
  * Actions only owners may take, named like audit actions. A refusal is `403 forbidden` with
  * `details: { role, reason: "owner_only", action }`.
  */
-export const OwnerAction = z.enum(["settings.retention", "assistants.delete", "widgets.delete", "keys.admin", "sso.issuer", "sso.disable", "sso.settings"]);
+export const OwnerAction = z.enum([
+  "settings.retention",
+  "assistants.delete",
+  "widgets.delete",
+  "keys.admin",
+  "sso.issuer",
+  "sso.disable",
+  "sso.settings",
+  "settings.local-passwords",
+  "users.sign-in-reset",
+]);
 export type OwnerAction = z.infer<typeof OwnerAction>;
 
 const Email = z.string().trim().toLowerCase().pipe(z.email().max(320));
@@ -2291,6 +2484,19 @@ export const ConsoleUser = z.object({
   lastLoginAt: Timestamp.nullable(),
   createdAt: Timestamp,
   updatedAt: Timestamp,
+  /** Has a password of the console's own (1.0.44; left out before). */
+  password: z.boolean().optional(),
+  /** Linked to the organization's single sign-on (has signed in with it). */
+  sso: z.boolean().optional(),
+  /** Second factors for password sign-ins; recovery codes are not listed (they are a way back in). */
+  secondFactors: z.array(z.enum(["totp", "passkey"])).optional(),
+  /**
+   * An owner or admin without a second factor must set one up at the next password sign-in from then on
+   * (promoted less than 7 days ago); null: at once, or not needed.
+   */
+  secondFactorDueAt: Timestamp.nullable().optional(),
+  /** Password sign-in attempts are held off from some address, or slowed for everyone (Unlock clears it). */
+  signInHeld: z.boolean().optional(),
 });
 export type ConsoleUser = z.infer<typeof ConsoleUser>;
 export const ConsoleUserInput = z.object({
@@ -2335,6 +2541,16 @@ export const SsoConfig = z.object({
   /** Register this redirect URI with the identity provider. */
   redirectUri: z.string(),
   updatedAt: Timestamp.nullable(),
+  /**
+   * When setting it up turned the organization's passwords off (once per set-up, when an enabled owner first signed in
+   * with it); null: not yet. Left out before 1.0.44.
+   */
+  passwordsOffAt: Timestamp.nullable().optional(),
+  /**
+   * It is enabled and an enabled owner has signed in with it since its issuer, client, secret or e-mail domains last
+   * changed (needed to turn passwords off). Left out before 1.0.44.
+   */
+  ownerLinked: z.boolean().optional(),
 });
 export type SsoConfig = z.infer<typeof SsoConfig>;
 /**
@@ -2354,6 +2570,114 @@ export const SsoConfigInput = z.object({
 });
 
 export const ConsoleLogin = z.object({ token: z.string(), expiresAt: Timestamp, user: ConsoleUser });
+
+// ---------------------------------------------------------------------------
+// Console accounts (1.0.44): passwords, second factor, set-password links.
+// Failures carry `details.reason`: sign_in_failed, tenant_required, password_rule (+ `rule`),
+// link_invalid, pending_expired, code_wrong, passwords_off, no_password.
+// ---------------------------------------------------------------------------
+
+/** GET /auth/methods: how people can sign in to the console on this server. */
+export const AuthMethods = z.object({
+  sso: z.object({ enabled: z.boolean(), tenantRequired: z.boolean() }),
+  /** `enabled`: some organization allows passwords; `forgotPassword`: the server can send e-mail. */
+  password: z.object({ enabled: z.boolean(), forgotPassword: z.boolean() }),
+});
+export type AuthMethods = z.infer<typeof AuthMethods>;
+
+/** Passwords are compared after Unicode NFKC normalization; 15 to 128 characters (rules in `PasswordRule`). */
+export const PasswordText = z.string().min(1).max(1024);
+export const PasswordRule = z.enum(["too_short", "too_long", "contains_email", "contains_org", "common"]);
+export type PasswordRule = z.infer<typeof PasswordRule>;
+
+const SignInEmail = z.string().trim().toLowerCase().min(3).max(320);
+const TenantChoice = z.string().trim().min(1).max(100).optional();
+
+export const PasswordSignIn = z.object({ email: SignInEmail, password: PasswordText, tenant: TenantChoice });
+
+export const SecondFactorMethod = z.enum(["totp", "passkey", "recovery"]);
+export type SecondFactorMethod = z.infer<typeof SecondFactorMethod>;
+
+/**
+ * Where a password sign-in goes next: `done` (a console session, as POST /auth/session gives), `second-factor`
+ * (send a code or passkey with `pending`), or `setup` (owners and admins set up a second factor first; `postponable`
+ * until `dueAt`). `pending` lasts 5 minutes and opens nothing but the next step.
+ */
+export const SignInStep = z.discriminatedUnion("next", [
+  ConsoleLogin.extend({
+    next: z.literal("done"),
+    /** Shown once, right after a second factor was set up. */
+    recoveryCodes: z.array(z.string()).optional(),
+  }),
+  z.object({ next: z.literal("second-factor"), pending: z.string(), methods: z.array(SecondFactorMethod) }),
+  z.object({ next: z.literal("setup"), pending: z.string(), postponable: z.boolean(), dueAt: Timestamp.nullable() }),
+]);
+export type SignInStep = z.infer<typeof SignInStep>;
+
+export const LinkToken = z.string().min(20).max(200);
+export const PasswordLinkCheck = z.object({ token: LinkToken });
+/** What a valid set-password link is for (the link is not used up by checking it). */
+export const PasswordLinkInfo = z.object({ email: z.string(), organisation: z.string(), purpose: z.enum(["invite", "reset"]), expiresAt: Timestamp });
+export type PasswordLinkInfo = z.infer<typeof PasswordLinkInfo>;
+export const PasswordLinkUse = z.object({ token: LinkToken, password: PasswordText });
+export const ForgotPassword = z.object({ email: SignInEmail, tenant: TenantChoice });
+
+/** POST /v1/admin/users/{id}/password-link. `send` defaults to true when the server can send e-mail. */
+export const PasswordLinkInput = z.object({ purpose: z.enum(["invite", "reset"]), send: z.boolean().optional() });
+/** `url` only when the link was not e-mailed (no mail set up, `send: false`, or the send failed). */
+export const PasswordLinkResult = z.object({ expiresAt: Timestamp, sent: z.boolean(), url: z.string().optional() });
+export type PasswordLinkResult = z.infer<typeof PasswordLinkResult>;
+/** A pending sign-in's token (from `next: second-factor` or `next: setup`). */
+export const SetupPending = z.object({ pending: z.string().min(20).max(200) });
+/** `code`: 6 digits from the authenticator app, or a recovery code (`xxxx-xxxx-xxxx`, any case, separators ignored). */
+export const SecondFactorCode = z.object({ pending: z.string().min(20).max(200), code: z.string().trim().min(6).max(40) });
+/** A new authenticator: the secret in groups of four (for typing), its `otpauth://` address, its QR code (SVG data URL). */
+export const TotpSetup = z.object({ secret: z.string(), uri: z.string(), qrSvg: z.string() });
+export type TotpSetup = z.infer<typeof TotpSetup>;
+export const TotpConfirm = z.object({ code: z.string().trim().min(6).max(12) });
+/** Confirms a change to the second factor: the current password, or a current code from the authenticator app. */
+export const StepUpInput = z.object({ current: PasswordText.optional(), code: z.string().trim().max(40).optional() });
+export const PasswordChange = z.object({ current: PasswordText, password: PasswordText });
+/** Recovery codes, shown once. */
+export const RecoveryCodes = z.object({ codes: z.array(z.string()) });
+
+/** WebAuthn options for the browser (`PublicKeyCredential…OptionsJSON`), and the browser's answer as JSON. */
+export const WebAuthnJSON = z.record(z.string(), z.unknown());
+export const PasskeyName = z.string().trim().min(1).max(64);
+export const PasskeySignIn = z.object({ pending: z.string().min(20).max(200), response: WebAuthnJSON });
+export const PasskeySetup = PasskeySignIn.extend({ name: PasskeyName });
+export const PasskeyAdd = z.object({ response: WebAuthnJSON, name: PasskeyName });
+export const PasskeyRename = z.object({ name: PasskeyName });
+
+/** GET /v1/admin/me/security: how the signed-in person signs in. */
+export const MySecurity = z.object({
+  password: z.boolean(),
+  passwordChangedAt: Timestamp.nullable(),
+  sso: z.boolean(),
+  /** The organization allows passwords. */
+  localPasswords: z.boolean(),
+  /** An owner or admin with a password must use a second factor. */
+  secondFactorRequired: z.boolean(),
+  secondFactorDueAt: Timestamp.nullable(),
+  totp: z.object({ confirmedAt: Timestamp.nullable() }).nullable(),
+  secondFactors: z.array(z.enum(["totp", "passkey"])),
+  /** Passkeys made for this address of the console. */
+  passkeys: z.array(z.object({ id: Id, name: z.string(), createdAt: Timestamp, lastUsedAt: Timestamp.nullable() })),
+  recoveryCodesLeft: z.number().int(),
+  sessions: z.array(
+    z.object({
+      method: z.enum(["sso", "password"]),
+      factor: SecondFactorMethod.nullable(),
+      createdAt: Timestamp,
+      lastSeenAt: Timestamp,
+      ip: z.string().nullable(),
+      userAgent: z.string().nullable(),
+      /** The session making this request. */
+      current: z.boolean(),
+    }),
+  ),
+});
+export type MySecurity = z.infer<typeof MySecurity>;
 
 // ---------------------------------------------------------------------------
 // Evaluations: test suites of questions with expectations, run against an

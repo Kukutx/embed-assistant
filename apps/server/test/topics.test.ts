@@ -7,8 +7,8 @@ import { migrate } from "../src/db/migrate.js";
 import { createTenant, insertAdminKey } from "../src/db/store.js";
 import { createApp } from "../src/http/app.js";
 import type { Services } from "../src/http/env.js";
-import { analyzeTopicsJob, groupByKeywords, parseJsonObject, scheduleDigests, topicOf, type QuestionStat } from "../src/insights/topics.js";
-import { JobWorker } from "../src/knowledge/jobs.js";
+import { analyzeTopicsJob, failTopicReport, groupByKeywords, parseJsonObject, scheduleDigests, topicOf, type QuestionStat } from "../src/insights/topics.js";
+import { JobWorker, STOPPED_ERROR } from "../src/knowledge/jobs.js";
 import { createLogger } from "../src/lib/log.js";
 import { ModelRegistry } from "../src/models/registry.js";
 import type { ChatChunk, ChatModel, ChatRequest } from "../src/models/types.js";
@@ -200,5 +200,22 @@ describe.skipIf(!DB)("topics (postgres)", () => {
     await sql`UPDATE tenants SET status = 'suspended' WHERE id = ${tenantId}`;
     expect(await scheduleDigests(sql)).toBe(0);
     await sql`UPDATE tenants SET status = 'active' WHERE id = ${tenantId}`;
+  });
+
+  it("ends a report as failed when its job is found stale after its last attempt, so another analysis can start; one that ended stays as it is", async () => {
+    const started = await admin("POST", "/insights/topics", { days: 7 }, 202);
+    // Its worker stopped during its last attempt (2 at most), with the analysis running.
+    await sql`UPDATE topic_reports SET status = 'running' WHERE id = ${started.id}`;
+    await sql`UPDATE jobs SET status = 'running', attempts = 2, locked_at = now() - interval '16 minutes' WHERE type = 'analyze_topics' AND payload->>'reportId' = ${started.id}`;
+    await admin("POST", "/insights/topics", { days: 7 }, 409);
+    const w = new JobWorker(sql, s.log, { deliver_webhook: async () => {} }, 1000, undefined, {
+      gaveUp: { analyze_topics: (job, error) => failTopicReport(sql, String(job.payload.reportId), error) },
+    });
+    expect(await w.tick(["deliver_webhook"])).toBe(false);
+    expect(await admin("GET", `/insights/topics/${started.id}`, undefined, 200)).toMatchObject({ status: "failed", error: STOPPED_ERROR });
+    const next = await admin("POST", "/insights/topics", { days: 7 }, 202);
+    await sql`UPDATE topic_reports SET status = 'completed' WHERE id = ${next.id}`;
+    await failTopicReport(sql, next.id, STOPPED_ERROR);
+    expect(await admin("GET", `/insights/topics/${next.id}`, undefined, 200)).toMatchObject({ status: "completed", error: null });
   });
 });

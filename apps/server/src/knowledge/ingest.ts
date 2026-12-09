@@ -2,10 +2,10 @@ import { randomUUID } from "node:crypto";
 import { emitWebhook } from "../webhooks/webhooks.js";
 import type { Logger } from "pino";
 import type { Sql } from "../db/pool.js";
-import { dueSources, getSource, isPushedSource, queueSourceSync, setSourceStatus, type SourceRow } from "../db/store.js";
+import { dueSources, feedSettingsOf, getSource, isPushedSource, queueSourceSync, setSourceStatus, type SourceRow } from "../db/store.js";
 import { isLastAttempt, type JobRow } from "./jobs.js";
 import { apiScopeKey, isListSource, isLlmsTxt, listBaseline, listedBy, type ApiSyncState, type ListBaseline, type RefusedList } from "./apiSyncState.js";
-import type { SourceSyncNote } from "@embed-assistant/protocol";
+import type { SourceSyncNote } from "@m-ai-a/protocol";
 import { recordAudit } from "../lib/audit.js";
 import { sha256Hex } from "../lib/crypto.js";
 import { newId } from "../lib/ids.js";
@@ -17,6 +17,8 @@ import { API_READER_VERSION, bodyFieldsLabel, openHeaders, syncApi, type ApiPage
 import { parseSitemap } from "./html.js";
 import { blockedBy, conditionalHeaders, safeFetch } from "./safeFetch.js";
 import { privateNetworkMessage } from "../lib/outbound.js";
+import { sourceChanged, sourceSuggests } from "../suggestions/queue.js";
+import { dropStaleItems, FEED_MAX_ITEMS, feedChanged, feedItems, readFeed, shownPrint, skippedNote, storeFeedItems, touchFeedItems } from "../suggestions/feed.js";
 import { toSearchText } from "./tokenize.js";
 
 export interface IngestDeps {
@@ -450,6 +452,22 @@ async function acceptanceFailed(deps: IngestDeps, tenantId: string, sourceId: st
 }
 
 /**
+ * Ends a sync as failed, unless it has ended: its job failed after its last attempt (the job worker's gaveUp). A
+ * source left queued or running would never be synced again, on schedule or by hand. Not while a sync of it still
+ * runs (its lease is live) or another sync job waits or runs: the source is theirs to end.
+ */
+export async function failSourceSync(sql: Sql, tenantId: string, sourceId: string, error: string): Promise<void> {
+  await sql.begin(async (tx) => {
+    const [src] = await tx<{ status: string; busy: boolean }[]>`
+      SELECT status,
+        EXISTS (SELECT 1 FROM source_sync_leases WHERE source_id = ${sourceId} AND expires_at > now())
+          OR EXISTS (SELECT 1 FROM jobs WHERE tenant_id = ${tenantId} AND type = 'ingest_source' AND status IN ('queued', 'running') AND payload->>'sourceId' = ${sourceId}) AS busy
+      FROM knowledge_sources WHERE tenant_id = ${tenantId} AND id = ${sourceId} FOR NO KEY UPDATE`;
+    if (src && !src.busy && (src.status === "queued" || src.status === "running")) await setSourceStatus(tx, tenantId, sourceId, "failed", error);
+  });
+}
+
+/**
  * Crawl a url, sitemap (or llms.txt) or website source. Documents not seen in a successful crawl are removed.
  *
  * One sync per source at a time, across workers and processes. A sync claims its source with a lease
@@ -514,7 +532,10 @@ export async function ingestSource(
       });
     },
   };
+  // Suggested questions of the assistants that search it are checked again when the sync changed its documents.
+  let before: string | null = null;
   try {
+    before = (await sourceSuggests(deps.sql, tenantId, sourceId)) ? await documentsPrint(deps.sql, tenantId, sourceId) : null;
     await ingestSourceLocked(deps, tenantId, sourceId, guard, run);
   } catch (err) {
     await acceptanceFailed(deps, tenantId, sourceId, run, (err as Error).message);
@@ -523,9 +544,24 @@ export async function ingestSource(
     if (!(err instanceof SyncLeaseLost) || (run && !run.settled)) throw err;
     deps.log.warn({ sourceId }, `ingest: ${err.message}`);
   } finally {
+    // Also after a sync that failed: the documents it stored before failing are saved.
+    if (before !== null && (await documentsPrint(deps.sql, tenantId, sourceId).catch(() => before)) !== before) {
+      await sourceChanged(deps.sql, tenantId, sourceId).catch((err: unknown) => deps.log.warn({ err, sourceId }, "ingest: could not ask for a check of suggested questions"));
+    }
     clearInterval(renew);
     await deps.sql`DELETE FROM source_sync_leases WHERE source_id = ${sourceId} AND holder = ${holder}`.catch(() => {});
   }
+}
+
+/**
+ * A source's documents, their content and publication dates (the latest ones join a search for news), in one value:
+ * it differs after a sync that changed any.
+ */
+async function documentsPrint(sql: Sql, tenantId: string, sourceId: string): Promise<string> {
+  const [r] = await sql<{ n: number; h: string | null }[]>`
+    SELECT count(*)::int AS n, md5(string_agg(id || ':' || content_hash || ':' || coalesce(published_at::text, ''), ',' ORDER BY id)) AS h
+    FROM documents WHERE tenant_id = ${tenantId} AND source_id = ${sourceId}`;
+  return `${r?.n ?? 0}:${r?.h ?? ""}`;
 }
 
 async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: string, lease: LeaseGuard, run: AcceptanceRun | null): Promise<void> {
@@ -540,6 +576,7 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
     await lease.write((tx) => setSourceStatus(tx, tenantId, sourceId, "succeeded"));
     return;
   }
+  if (source.type === "suggestions") return syncFeed(deps, source, lease);
   await lease.write((tx) => setSourceStatus(tx, tenantId, sourceId, "running"));
   const fetchOpts = { allowPrivate: deps.allowPrivate };
   /** List sources (api, sitemap, llms.txt): a shorter list the admin accepted for this sync. */
@@ -963,6 +1000,79 @@ async function ingestSourceLocked(deps: IngestDeps, tenantId: string, sourceId: 
   }
 }
 
+/** What a feed of suggested questions remembers between reads (knowledge_sources.sync_state). */
+interface FeedSyncState {
+  /** Hash of the address and settings the validators belong to. */
+  key: string;
+  pages: ApiPageRecord[];
+  /**
+   * The items that could show after that read (shownPrint): validators count only while they are the same, none
+   * hidden, shown again or gone since. A count would miss an item shown again in place of one hidden.
+   */
+  print: string;
+  /** The skipped items of that read (kept as the status note when nothing changed). */
+  note: string | null;
+}
+
+/**
+ * A `suggestions` source (1.0.43): its items become suggestion items, never documents. A feed that cannot be read,
+ * answers with an empty list or with no usable item counts as down: its last items stay for FEED_KEEP_DAYS, then go.
+ */
+async function syncFeed(deps: IngestDeps, source: SourceRow, lease: LeaseGuard): Promise<void> {
+  const { tenant_id: tenantId, id: sourceId } = source;
+  await lease.write((tx) => setSourceStatus(tx, tenantId, sourceId, "running"));
+  try {
+    const settings = feedSettingsOf(source);
+    if (!settings || !source.url) throw new Error("the feed has no address or settings");
+    // Saved headers too: validators got with other credentials do not stand for what these read.
+    const key = sha256Hex(JSON.stringify([source.url, settings, Math.min(source.max_pages, FEED_MAX_ITEMS), source.secret_headers_enc ?? ""]));
+    const state = source.sync_state as FeedSyncState | null;
+    // Validators only while what shows is what that read left.
+    const known = state?.key === key && state.print === (await shownPrint(deps.sql, tenantId, sourceId)) ? state.pages : undefined;
+    const read = await readFeed(source.url, settings, {
+      allowPrivate: deps.allowPrivate,
+      headers: openHeaders(deps.secretsKey, source.secret_headers_enc, { kind: "source", id: sourceId, tenantId }, deps.log),
+      maxItems: source.max_pages,
+      known,
+      pageDelayMs: deps.apiPageDelayMs ?? 250,
+      check: lease.check,
+    });
+    lease.check();
+    if (read.unchanged) {
+      await lease.write(async (tx) => {
+        await touchFeedItems(tx, tenantId, sourceId);
+        await setSourceStatus(tx, tenantId, sourceId, "succeeded", state?.note ?? null);
+      });
+    } else {
+      // A popular list does not empty by itself: an empty one, or one with nothing usable, is a feed that is down.
+      if (!read.raw.length) throw new Error("the feed returned no items, so its last items were kept");
+      const items = feedItems(read.raw, settings);
+      const used = items.filter((i) => !i.skipped);
+      if (!used.length) throw new Error(`none of the ${items.length} items has a usable text at "${settings.fields.text}" (${skippedNote(items)}), so the last items were kept`);
+      const note = skippedNote(items);
+      await lease.write(async (tx) => {
+        const stored = await storeFeedItems(tx, tenantId, sourceId, used);
+        // Asked for with the items: if asking fails, they are not stored either, and the next read tries again.
+        if (stored.changed) await feedChanged(tx, tenantId, sourceId);
+        const useful = read.pages.some((p) => p.etag || p.lastModified);
+        const saved: FeedSyncState | null = useful ? { key, pages: read.pages, print: stored.print, note } : null;
+        await tx`UPDATE knowledge_sources SET sync_state = ${saved ? tx.json(saved as never) : null} WHERE tenant_id = ${tenantId} AND id = ${sourceId}`;
+        await setSourceStatus(tx, tenantId, sourceId, "succeeded", note);
+      });
+    }
+    await emitWebhook(deps.sql, tenantId, "source.synced", { sourceId, status: "succeeded", unchanged: read.unchanged, failures: 0, skipped: 0 }).catch(() => {});
+  } catch (err) {
+    if (err instanceof SyncLeaseLost) throw err;
+    const message = (isPrivateRefusal(err) ? privateNetworkMessage("INGEST_ALLOW_PRIVATE_NETWORKS") : (err as Error).message).slice(0, 500);
+    await lease.write(async (tx) => {
+      if (await dropStaleItems(tx, tenantId, sourceId)) await feedChanged(tx, tenantId, sourceId);
+      await setSourceStatus(tx, tenantId, sourceId, "failed", message);
+    });
+    await emitWebhook(deps.sql, tenantId, "source.synced", { sourceId, status: "failed", error: message }).catch(() => {});
+    throw err;
+  }
+}
+
 /** The guard refused a private address, which INGEST_ALLOW_PRIVATE_NETWORKS=true would allow (not a metadata service). */
 function isPrivateRefusal(err: unknown): boolean {
   const blocked = blockedBy(err);
@@ -973,7 +1083,7 @@ function isPrivateRefusal(err: unknown): boolean {
  * Version of the page reader (HTML to text, chunking). Bump it when a change alters what a page
  * yields, so re-syncs read every page again instead of trusting 304 Not Modified.
  */
-export const PAGE_READER_VERSION = 3;
+export const PAGE_READER_VERSION = 4;
 /** Pages with more links than this are always fetched in full, so a 304 never replays a cut list. */
 const MAX_REPLAY_LINKS = 2000;
 

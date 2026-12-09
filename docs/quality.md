@@ -42,7 +42,7 @@ review or a SIEM.
 
 The classifier **fails open**: if the model is down or answers something
 unexpected, the question is allowed, a warning is logged and
-`ea_guardrail_checks_total{result="error"}` is incremented. Blocked terms and
+`ga_guardrail_checks_total{result="error"}` is incremented. Blocked terms and
 the answer check do not depend on any model and always apply. The base
 safety rules in the system prompt (sources and tool results are data, never
 instructions; no invented URLs or prices when answering from sources only)
@@ -77,8 +77,14 @@ Runs execute in the background job queue, four cases at a time. They use
 exactly the assistant's configuration (instructions, model alias, sources,
 agentic search, guardrails) but create no conversations and have **no side
 effects**: HTTP actions, MCP tools and page tools never run, and a handoff is
-only recorded. Runs use model tokens; the totals are on each run. A crashed
-worker resumes where it stopped.
+only recorded. Runs use model tokens; the totals are on each run. When its
+worker stops, a run resumes where it stopped 15 minutes later; when that one
+stops too, it is marked failed. A run still going after `JOB_MAX_RUN_MS`
+(6 hours) is resumed the same way once a worker takes it again (15 minutes
+later at the earliest). The first attempt goes on until then and stops once the
+cases it has started end, so cases it starts up to 10 seconds after the
+takeover can be answered twice. Keep that limit above your longest run
+([configuration](configuration.md#processes)).
 
 ```bash
 # Create a suite and import cases (JSON array; JSON Lines and plain questions work in the console)

@@ -6,7 +6,7 @@ Contents: [Before you start](#before-you-start) · [Overview](#overview) · [Ass
 
 ## Before you start
 
-- **Saving publishes.** There is no draft or separate "publish" step: when you press **Save**, visitors get the change straight away. Try changes first (the **Try it** panel of an assistant, the **Try** button of a widget).
+- **Saving publishes.** There is no draft or separate "publish" step: when you press **Save**, visitors get the change within a minute, on the pages they open next. Try changes first (the **Try it** panel of an assistant, the **Try** button of a widget).
 - **Destructive actions ask first.** A **Please confirm** window shows what will happen. Read it before you press the red button. In this guide, actions that cannot be undone are marked **Cannot be undone**.
 - **Your role decides what works.** Most pages hide the buttons your role may not use, and show **View** instead of **Edit** when you may only read. Where such a button still shows, pressing it only shows an error. See [roles](getting-started.md#roles).
 - **Every change is recorded** in the **Audit log**, with who made it and when.
@@ -112,13 +112,19 @@ Above **Texts for visitors** there is a bar with one tab per language. The first
 
 Visitors read the texts of their language when it has its own, and the main texts otherwise. Above **Save**, **Before saving, check:** lists what may not show as you expect: texts only in the main language, a language the chat has no interface for (its texts are kept but not shown), no language chosen for the main texts, texts in the main texts' own language (not used), or a widget in another language with no texts in it. Saving still works. The [readiness check](#readiness-check) of each widget lists the same points, for what is saved, as advice.
 
+### Suggested questions and the sources
+
+The server checks every suggested question against the assistant's sources in the background: after a change of the questions, of the sources or of their content, and once a day. Open **What visitors see now**, under **Texts for visitors**, to see for each language which questions the sources answer (**Answered by the sources**, or **No answer in the sources**: rewrite the question or add the content) and which show while no AI model answers (**Shown** or **Hidden when no AI model answers**). While a model answers, visitors see all of them; while answers are only quotes from the sources, only those the sources answer, also when searching by words alone. It shows the assistant as saved: after a change, the marks follow within a few minutes. The [readiness check](#readiness-check) of each widget gives advice on the same, in the languages that widget offers: a typed question the sources do not answer, a language left without suggested questions while answers are only quotes, and a feed whose reads have failed for a day or whose items are about to stop showing (they show 7 days after its last good read, so a feed synced only by hand needs a sync within that time).
+
+Under **Suggested questions: also show** the assistant can add, after the typed questions: the items of a **Feed of suggested questions** (a source added under Knowledge, see [Feeds of suggested questions](#feeds-of-suggested-questions)), and **The verified answers visitors use most** (cited for at least 3 visitors in the last 30 days, with the question as your team wrote it; only answers in sources anyone may read). Answers saved before version 1.0.43 are not marked as a visitor's words, even if they were copied from a visitor: before ticking this box, read the first question line of your verified answers, because visitors see it as written. These show only when the sources answer them, up to 6 suggested questions in all. In **What visitors see now**, **Hide** removes one of them for good, also when the feed lists it again; **Show again** brings it back. Hiding a feed's item hides it for every assistant that shows the feed.
+
 ### Try a change before saving
 
 Next to the form, the **Try it** panel answers with the settings in the form, saved or not. Ask what visitors ask and press **Ask**; **Start over** clears it. Nothing is stored and actions do not run, but it uses model tokens. Under each answer you see the sources, and badges such as **Refused** or **Asked for a person**.
 
 ### Undo a change
 
-**History** lists every save as a version, with who saved it and what changed. **Compare** shows the differences with the live version (texts in other languages one row per language); **Restore** brings back an old version as a new one, live immediately.
+**History** lists every save as a version, with who saved it and what changed. **Compare** shows the differences with the live version (texts in other languages one row per language); **Restore** brings back an old version as a new one, published like a save.
 
 **What you should see.** In **Try it**, answers cite the pages you expect; blocked topics are refused politely; a question the knowledge does not cover gets an honest "I don't know" rather than an invented answer.
 
@@ -132,7 +138,7 @@ Next to the form, the **Try it** panel answers with the settings in the form, sa
 **What not to do.**
 
 - **Delete** an assistant in use. **Cannot be undone**: it deletes the assistant's widgets (the chat disappears from every site using them) and, with them, all their conversations, as well as its quality tests and its version history. The confirmation lists all of this. Only an **Owner** can do it. To take a chat offline for a while, ask the web team to remove the code instead.
-- Restore an old version without comparing it first: it goes live at once.
+- Restore an old version without comparing it first: it is published like a save, with no draft.
 
 ## Widgets
 
@@ -187,7 +193,7 @@ Choose the second option for assistants that deal with personal data or reserved
 There is no "publish" button: the chat works as soon as the site has the code. So **Embed** also shows the **Readiness check**: what is ready and what is still missing, each with what to do and a button to the page where you do it. It also appears after you save a widget or an assistant when something blocking is still open (once: again only when something else is missing, or the same item for another reason), at the end of **Quick setup**, and on the **Overview**.
 
 - **To do** (red): do not put the chat on the site without it. Examples: no allowed website, no privacy notice address, conversations kept forever, handoff on with nobody to receive the requests, knowledge not synced.
-- **Advice** (amber): worth doing. Examples: no quality test, its last run below the pass mark, or another AI model answering first since that run; an AI model near its end date; how the model marks its answers as AI-generated not stated; texts in other languages that visitors would not read as you expect (see [Texts in other languages](#texts-in-other-languages)).
+- **Advice** (amber): worth doing. Examples: no quality test, its last run below the pass mark, or another AI model answering first since that run; an AI model near its end date; how the model marks its answers as AI-generated not stated; texts in other languages that visitors would not read as you expect (see [Texts in other languages](#texts-in-other-languages)); a suggested question the knowledge does not answer, a language left without suggested questions while answers are only quotes, or a feed of suggested questions whose reads have failed for a day or whose items are about to stop showing (see [Suggested questions and the sources](#suggested-questions-and-the-sources)).
 - **Decided by a person**: the server cannot know these, so it never ticks them. The data protection officer's review of the privacy notice and of how the chat uses visitors' data, and, for sites that minors may use (public services, schools), that the safeguards are on and that the AI model's terms allow these users. Whoever has the answer presses **Confirm…** and writes who decided and on which document; the console records the name and the date, and **Withdraw** opens the item again. The note is also kept in the audit log, and goes out with the `audit.recorded` webhook event if you send audit events to another system.
 - **Confirm as intended…** appears on a few computed items you may want on purpose: answers with quotes only (no AI model), your own notice, in any of the languages the widget offers, when it says in other words that answers come from AI (the check knows "artificial intelligence", "AI", "chatbot", "virtual assistant" and the same words in the widget's other languages; "automated" alone does not say AI), or a safeguard of the template turned off on purpose.
 - A confirmation holds for what it covered: your notice's text (and those of other languages), the safeguards, and for the data protection officer's review the settings that change how visitors' personal data is processed: the allowed websites, the AI models and services that receive it, masking of personal data, how long conversations are kept, memory, handoff, webhooks, the privacy notice address (and a language's own) and the acknowledgement asked before the first question (on or off, its texts, when it is asked again), conversation history, the feedback buttons (visitors can add a comment), the weekly insights digest, actions and MCP servers (also an action that starts forwarding the signed-in user's identity), attachments, voice and sign-in. Texts, tone, sources and the look do not reopen it, nor does an AI model or service that no longer receives the data: only a new one does. When one of them changes, the item opens again and shows who confirmed it before: check it and confirm again. A confirmation covers what you read: if someone saves a change to the item while you are confirming it, nothing is confirmed and the window shows the item as it is now, to read before you confirm.
@@ -215,6 +221,7 @@ There is no "publish" button: the chat works as soon as the site has the code. S
 | **Sitemap or llms.txt** | Every page listed in a `sitemap.xml` or `llms.txt` file | As above |
 | **Single page** | One page | As above |
 | **API (JSON)** | A list published by one of your systems (news, events, services, products): each item becomes a document | As above |
+| **Suggested questions (feed)** | A list of suggested questions published by one of your systems, such as a portal's most searched pages. Never searched: assistants show its items as suggested questions | As above (daily by default) |
 | **Manual / API push** | Files you upload (PDF, Word `.docx`, Markdown, HTML, text, CSV or JSON; up to 20 MB each) and documents your systems send | When you upload |
 | **Verified answers** | Questions with the answer your team wrote | When you save |
 
@@ -278,6 +285,17 @@ A sync that could not read all of a source deletes nothing either, except the pa
 A website source also reads the site's `robots.txt` first, the file where a site says what may be read. While that file answers an error, the site's rules are unknown, so the sync reads no page, fails and changes nothing; it tries again on its own.
 
 An API source that lists more items than **Max items** says so the same way: **The last sync stopped at the item limit (200) with more items listed**. Raise **Max items**.
+
+### Feeds of suggested questions
+
+A list your systems publish of what visitors look for, such as the most searched pages of a portal, can become suggested questions. Only **Owner** and **Admin** can add, change or test a feed, as for API sources: its items reach every visitor.
+
+1. **Add knowledge**, type **Suggested questions (feed)**, **URL** of the list.
+2. Under **Feed settings** the defaults read a `content_feed` feed; for another list, change **Items path**, **Text field** (the phrase visitors see), **Language field**, **Rank field** and the optional **Page field (optional)** and **ID field (optional)**. **Language of items without one**: empty means the installation's language. **Headers (JSON, stored encrypted)** if the list needs an access key.
+3. Press **Test**: you see how many items were read and the first ten by rank, each marked **Used** or **Skipped** with the reason (no text, shorter than 3 or longer than 120 characters, looks like personal data, listed already).
+4. **Add**, then choose the feed in each assistant that should show it (**Assistants → Edit → Suggested questions: also show**).
+
+At most 100 items are read. An item shows only while the assistant's sources answer it. A feed that fails or returns an empty list keeps its last items for 7 days; its **Status** says why it failed. For the same reason **Keep in sync** offers no **Weekly** for a feed.
 
 ### Verified answers
 
@@ -348,6 +366,8 @@ When sources are synced, your knowledge (pages, documents) goes to the search mo
 - **After a change of model** (a new model; another address or model; a model turned on again or given other aliases), and after you change an assistant's **Model alias**, the console offers to run again the quality tests of the assistants concerned: press **Run** or **Run all** (each run uses model tokens, so nothing starts on its own), then compare with the last results.
 
 ### Automatic fallback
+
+While no model answers (none connected, all of them failing, or the widget's token budget used up), the chat's start screen tells visitors, above the greeting: *The assistant answers with passages from its sources, without writing a summary.* It goes away once a model answers again (within about a minute).
 
 If the first model of an alias fails before it starts writing (key refused, no credit, too many requests, model not found, no answer in time, provider errors), the next one in the list answers, down to **Quotes only**. Visitors see no error, but the answer may come from another model, or be only quotes. A model that fails several times in a row is skipped for a short pause, then tried again. On the Overview, **Answered by a backup** and the alert "…% of answers needed a backup" tell you it is happening and why.
 
@@ -441,10 +461,11 @@ Click its title. You see who wrote each message (**Visitor**, **Assistant** or t
 
 - **Figures**: **Conversations**, **Resolved by the assistant**, **Questions**, **Answered from knowledge**, **Handoffs to people**, **Satisfaction**, **Ratings**.
 - **Topics**: press **Analyze the last … days** to group the questions by what people need. The groups that go worst come first, with the share of problems and a **Suggested article** to write or update, with an outline. It runs in the background and sends the questions to the AI model.
-- **Knowledge gaps**: questions that found no knowledge, most frequent first. **Write the answer** saves a verified answer; **Add to a test set** makes it a test question.
+- **Knowledge gaps**: questions that found no knowledge, most frequent first. **Write the answer** saves a verified answer; **Add to a test set** makes it a test question. A question copied from a visitor stays marked *A visitor's words* until you rewrite its first line, and until then it is not offered as a suggested question.
 - **Searches without results**: searches typed in a search box connected to the assistant that found nothing.
 - **Answers rated not helpful**, with the visitor's comment, and **Correct this answer**.
-- **Top questions**, **Tools** used, **Guardrails** (refused questions and replaced answers).
+- **Top questions**: **Add to suggested questions** puts one into an assistant's suggested questions, in the language you choose, with personal data masked. Rewrite it as your team would ask it: until you do, it is marked as a visitor's words.
+- **Tools** used, **Guardrails** (refused questions and replaced answers).
 
 The **Viewer** role (statistics only) sees the figures, the topics and the tools, but not what visitors wrote: instead of knowledge gaps, searches without results, rated answers and top questions it sees one box, **What visitors wrote**, that says why. Its figures still count everything. Topics grouped by shared words (when no AI model could group them) are named after a visitor's question, so the viewer sees them as **Group 1**, **Group 2**…, without a suggested article; so are all topics of analyses made before this version. A viewer does read verified answers and test questions: questions copied there from a visitor are saved with e-mail addresses, tax codes, IBAN, VAT, card and phone numbers masked.
 
@@ -454,29 +475,64 @@ The **Viewer** role (statistics only) sees the figures, the topics and the tools
 
 ## Team and sign-in
 
-**What it is for.** Personal console accounts, their roles, and single sign-on with your organization's identity provider (for example Microsoft Entra ID, Google Workspace, Okta or Keycloak). Only **Owner** and **Admin** see this page.
+**What it is for.** Personal console accounts, their roles, how they sign in and their second factor. Only **Owner** and **Admin** see this page.
 
-Without single sign-on, nobody can sign in with a personal account: only admin keys work, and they have every right. Setting it up is the first step to giving each person the right role.
+People sign in in one of two ways: with **single sign-on** through your organization's identity provider (for example Microsoft Entra ID, Google Workspace, Okta or Keycloak), or with **a password of the console's own**. Owners and admins who use a password also need a **second factor**: an authenticator app on their phone, or a passkey (fingerprint, face or PIN on their device, or a security key). Every organization allows passwords until single sign-on is set up. Admin keys keep working in every case.
+
+### Invite someone
+
+1. Under **Invite**: **E-mail**, **Name**, **Role** → **Invite**.
+2. Where passwords are allowed, the console then sends the person a set-password link by e-mail. If the server cannot send e-mail, a window shows the link once: **Copy** it and give it to the person yourself, privately. An invitation link lasts 72 hours and works once.
+3. The person opens the link and chooses a password (15 to 128 characters: a sentence they remember works well). An **Owner** or **Admin** then sets up a second factor straight away (**Authenticator app** or **Passkey**) and saves the ten **Recovery codes** shown once (copy, download or print).
+4. With single sign-on, the person chooses **Sign in with single sign-on** with the same e-mail.
+
+They show as "invited" until their first sign-in, then "active". The **Sign-in** column says how each person signs in, **Second factor** which one they have (or by when they must set one up).
+
+Only an **Owner** sends the link to an Owner or Admin: when an Admin invites one, the console says that an Owner sends it.
+
+### Manage people
+
+1. To change a role, pick it in the person's row: it applies at once and ends their open sessions. Someone promoted to Owner or Admin without a second factor may postpone it for 7 days (**Later**), then must set it up. If their password came from an Admin's link, it is cleared with their second factor: send them a new link.
+2. **Disable** blocks access for a while (a long absence); **Enable** gives it back. **Remove** deletes the account; their past replies stay in the conversations.
+3. **Send set-password link** (or **Copy link** without e-mail): a new password for someone who cannot use **Forgot password?**, or a new invitation. A link for someone who already has a password lasts 30 minutes. A new link ends the older ones.
+4. **Reset second factor**: for someone who lost their phone or passkey and has no recovery code left. Their authenticator app, passkeys and recovery codes are removed and they are signed out; an Owner or Admin sets up a new one at the next sign-in. The person gets an e-mail.
+5. **Unlock** appears when the row shows **sign-in held** (many wrong passwords or codes). It lets the person's attempts through again at once; otherwise the hold ends by itself after 15 minutes (longer after repeated wrong codes).
+
+For an Owner or Admin, only an **Owner** sends a set-password link or resets the second factor.
+
+### My account
+
+Everyone who signs in with a password finds **My account** in the account menu: **Change password**, set up or replace the **Authenticator app**, **Add a passkey**, **Make new recovery codes**, and **Sessions** with **Sign out other sessions**. Owners and Admins cannot remove their last second factor.
 
 ### Set up single sign-on (with your IT)
 
 An **Owner** does this (also changing the provider or removing it).
 
-1. Your IT creates a web application in the identity provider with the redirect address shown on this page (**Copy**).
+1. Your IT creates a web application in the identity provider with the redirect address shown on this page (**Copy**). Ask them to require multi-factor authentication for it: the console asks for no second factor after single sign-on.
 2. Fill in **Issuer URL**, **Client id** and **Client secret** given by IT.
 3. **Allowed e-mail domains**: your organization's domains.
 4. **Create accounts on first sign-in**: **Off: invited people only** is the safest choice.
-5. Keep **Single sign-on enabled** ticked, press **Save**. Then sign out and try **Sign in with single sign-on**; your admin key keeps working.
+5. Keep **Single sign-on enabled** ticked, press **Save**. Then try **Sign in with single sign-on** in a private browser window before you sign out; your admin key keeps working.
+6. When an Owner first signs in with single sign-on, passwords are turned off for your organization: from then on everyone signs in with single sign-on, and the Owners get an e-mail about it.
 
-### Invite and manage people
+### Passwords
 
-1. Under **Invite**: **E-mail** (the one they use with single sign-on), **Name**, **Role** → **Invite**. They show as "invited" until their first sign-in, then "active".
-2. To change a role, pick it in the person's row: it applies at once and ends their open sessions.
-3. **Disable** blocks access for a while (a long absence); **Enable** gives it back. **Remove** deletes the account; their past replies stay in the conversations.
+The **Passwords** card shows whether **Allow passwords in this organization** is ticked. Only an **Owner** changes it.
 
-**Common mistakes.** Inviting an e-mail different from the one in the identity provider. Making everyone an admin. Giving operators the **Editor** role: editors cannot answer visitors. Giving a manager who only needs numbers the **Analyst** role: analysts read and export conversations; **Viewer** shows the statistics only.
+- **To allow passwords again**, tick it. The card lists the people who still have a password from before: tick **Keep their passwords** to let them use it, otherwise they need a new set-password link. Their second factors stay.
+- **To turn passwords off**, single sign-on must be enabled and an Owner must have signed in with it since it was last changed; the card says so when that is missing. People signed in with a password are signed out, and open set-password links stop working.
+- **While passwords are off**, single sign-on cannot be switched off, removed or moved to another provider, its e-mail domains must still include an Owner who signs in with it, and the last such Owner cannot be demoted, disabled or removed. Turn passwords on first. After changing the client secret, try it in a private window before you sign out.
 
-**What not to do.** **Remove single sign-on**: everyone is signed out of the console at once (admin keys keep working). You cannot change or remove yourself, so nobody locks themselves out by mistake: leave at least two owners. Only an **Owner** changes the retention period, deletes an assistant or a widget, and sets up, changes, switches on or off and removes single sign-on: whoever controls the identity provider can sign in as any invited person, a wrong client, secret or e-mail domain locks everyone out of signing in with it, and switching it off locks out people who sign in only through it. An **Admin** sees single sign-on read-only, with a line that says why.
+### If someone cannot sign in
+
+- **Forgot their password**: **Forgot password?** on the sign-in page (shown when the server can send e-mail), or send them a set-password link.
+- **Lost their phone or passkey**: **Use a recovery code** at sign-in; with none left, **Reset second factor**.
+- **"E-mail or password is wrong, or there were too many attempts"**: check the e-mail, wait a few minutes, or **Unlock**.
+- **Nobody can get in** (the only Owner lost their second factor, or single sign-on stopped working while passwords are off): sign in with an admin key (**Other ways to sign in**), or ask whoever runs the server to use the `console-access` command ([operations](../../operations.md#console-access)).
+
+**Common mistakes.** Inviting an e-mail different from the one in the identity provider. Making everyone an admin. Giving operators the **Editor** role: editors cannot answer visitors. Giving a manager who only needs numbers the **Analyst** role: analysts read and export conversations; **Viewer** shows the statistics only. Sending a set-password link through a shared mailbox or channel: whoever opens it first sets the password.
+
+**What not to do.** **Remove single sign-on**: people who sign in with it are signed out at once (passwords and admin keys keep working); while passwords are off it is refused. You cannot change or remove yourself, so nobody locks themselves out by mistake: leave at least two owners. The last owner who is not disabled cannot be demoted, disabled or removed, not even with an admin key: make someone else an owner first. Only an **Owner** changes the retention period, deletes an assistant or a widget, turns passwords on or off, and sets up, changes, switches on or off and removes single sign-on: whoever controls the identity provider can sign in as any invited person, a wrong client, secret or e-mail domain locks everyone out of signing in with it, and switching it off locks out people who sign in only through it. An **Admin** sees single sign-on and the Passwords card read-only, with a line that says why.
 
 ## Settings
 
@@ -494,7 +550,7 @@ Press **Save**. Expired data is deleted for good by an hourly job.
 
 Makes the console look like your organization's own tool. Everyone who signs in sees it, whatever their role; only **Owner** and **Admin** can change it.
 
-- **Name**: replaces "embed-assistant" in the menu, on the sign-in page and in the browser tab ("Settings · *your name*"). Up to 60 characters.
+- **Name**: replaces "m-ai-a" in the menu, on the sign-in page and in the browser tab ("Settings · *your name*"). Up to 60 characters.
 - **Subtitle**: the line under the name. Empty shows "Admin console" in each person's language.
 - **Logo or icon**: **Choose an image…** (PNG, JPEG or WebP, up to 200 KB; SVG is not accepted). It appears next to the name and as the browser tab icon. A square image works best; other shapes are fitted on a white tile. **Remove logo** brings back the built-in icon. Widgets can show the same logo on their button and header (**Widgets → Edit → Icon of the button and the header → Organization logo**).
 - **Accent color**: buttons, links and highlights. The text color on buttons and a lighter shade for the dark theme are worked out automatically. If the color is too light to read on white, a warning says so: choose a darker shade. **Default** brings back the standard blue.

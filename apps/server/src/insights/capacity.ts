@@ -4,7 +4,7 @@
  * stable codes that the console puts into plain words. Periods follow the overview (whole
  * calendar days in the viewer's time zone); budgets follow their own UTC days.
  */
-import type { CapacityAlert, CapacityBudget, CapacityDeployment, CapacityPeriod, CapacityReport, ModelAliasProblem, ModelKind, ShorterList, SourceSyncNote } from "@embed-assistant/protocol";
+import type { CapacityAlert, CapacityBudget, CapacityDeployment, CapacityPeriod, CapacityReport, ModelAliasProblem, ModelKind, ShorterList, SourceSyncNote } from "@m-ai-a/protocol";
 import { publicSuffixWildcard } from "../auth/origin.js";
 import type { Config } from "../config.js";
 import type { Sql } from "../db/pool.js";

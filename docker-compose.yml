@@ -2,17 +2,20 @@
 # (or simply run ./scripts/quickstart.sh, which does both).
 services:
   db:
-    image: pgvector/pgvector:pg16
+    # Pinned: a moving tag can change pgvector and the OS under an existing database.
+    # Set POSTGRES_IMAGE in .env to change it (docs/operations.md#the-database-image).
+    image: ${POSTGRES_IMAGE:-pgvector/pgvector:0.8.7-pg16-bookworm}
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
-      POSTGRES_DB: embed_assistant
+      # In .env (.env.example has m_ai_a). A .env made before 1.0.45 has none: embed_assistant, the default until 1.0.48.
+      POSTGRES_DB: ${POSTGRES_DB:-embed_assistant}  # alias until 1.0.48
     ports:
       - "127.0.0.1:${DB_PORT:-5432}:5432" # localhost only, for scripts/dev.sh
     volumes:
       - db-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d embed_assistant"]
+      test: ["CMD-SHELL", "pg_isready -U postgres -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 3s
       retries: 20
@@ -20,12 +23,13 @@ services:
 
   server:
     build: .
-    image: ghcr.io/kukutx/embed-assistant:${EMBED_ASSISTANT_VERSION:-latest}
+    # EMBED_ASSISTANT_VERSION: the version's name in a .env made before 1.0.45 (read until 1.0.48).
+    image: ghcr.io/kukutx/m-ai-a:${M_AI_A_VERSION:-${EMBED_ASSISTANT_VERSION:-latest}}  # alias until 1.0.48
     env_file:
       - path: .env
         required: false
     environment:
-      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:-postgres}@db:5432/embed_assistant
+      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:-postgres}@db:5432/${POSTGRES_DB:-embed_assistant}  # alias until 1.0.48
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8787}
       SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .env (run ./scripts/quickstart.sh to generate one)}
       # Inside the container the server always listens on port 8787 of every interface. Where it is reachable on

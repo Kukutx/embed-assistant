@@ -1,5 +1,5 @@
-import type { Attachment } from "@embed-assistant/protocol";
-import { ATTACHMENTS_PER_MESSAGE, ErrorCode } from "@embed-assistant/protocol";
+import type { Attachment } from "@m-ai-a/protocol";
+import { ATTACHMENTS_PER_MESSAGE, ErrorCode } from "@m-ai-a/protocol";
 import type { Sql } from "../db/pool.js";
 import { detectKind, DocumentReadError, documentProblem, extractDocument } from "../knowledge/extract.js";
 import type { ParseLimits } from "../knowledge/parse.js";
