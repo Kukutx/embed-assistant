@@ -12,7 +12,7 @@ All notable changes are documented here. The project follows [Semantic Versionin
 - **Team and sign-in:** the hold after failed sign-ins is explained in the row, not only in a tooltip; an Admin who invites an Admin or Owner sees that an Owner sends the link; the first person invited into an organization with no Owner account defaults to Owner; **Disable** asks first; a refusal such as the last-owner guard is titled as a refusal; the link button of someone with a password reads **New password link**; the link dialog has one **Close**. Signed in with a key, the account menu names it as a key. Dates show without seconds.
 - **Italian:** «Secondo fattore» is now «Verifica in due passaggi», «Benvenuto» «Ti diamo il benvenuto»; the console explains `password_changed` and `no_session` in every language. Sign-in cards have a `main` landmark and an `h1`, and the focus moves to each new step.
 
-## 1.0.44 (Unreleased)
+## 1.0.44
 
 ### Before you upgrade
 
@@ -30,6 +30,11 @@ All notable changes are documented here. The project follows [Semantic Versionin
 ### Changed
 
 - **Removing single sign-on** signs out only the people who signed in with it; password sessions and admin keys keep working.
+
+### Dependencies
+
+- Server: `@anthropic-ai/sdk` 1.16, `hono` 4.13.23, `jose` 6.2.19, `postgres` 4.2, `tldts` 7.6.4, `undici` 8.14. Development: `@playwright/test` 1.65.2, `eslint` 10.16, `globals` 17.15.
+- Two packages that development tools bring in are held on fixed versions of the same major with pnpm overrides: `cross-spawn` 7.1.2 and `minimatch` 11.0.10, for their security alerts. Neither is in the server image.
 
 ### Fixes
 

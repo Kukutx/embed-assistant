@@ -1,6 +1,6 @@
 {
   "name": "@embed-assistant/server",
-  "version": "1.0.43",
+  "version": "1.0.44",
   "private": true,
   "description": "m-ai-a API server: sessions, conversations, streaming runs, knowledge, model routing.",
   "license": "Apache-2.0",
