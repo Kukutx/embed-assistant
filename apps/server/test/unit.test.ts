@@ -570,6 +570,17 @@ describe("follow-up knowledge searches", () => {
     expect(excluded).toEqual([["chk_article_1"], ["chk_article_1", "chk_article_2"]]);
   });
 
+  it("leaves the copies set aside for a given passage out of the search too", async () => {
+    // A listing's summary set aside as a copy of the article (it may be older) must not come back as a new passage.
+    const sources = [{ ...article, chunkId: "chk_article_1", copies: [{ ...card, chunkId: "chk_home_1" }] }];
+    let excluded: string[] = [];
+    await knowledgeSearch(sources, async (_q, exclude) => {
+      excluded = exclude;
+      return [];
+    })("island shipping");
+    expect(excluded).toEqual(["chk_article_1", "chk_home_1"]);
+  });
+
   it("still adds a fuller passage when only a shorter copy was provided", async () => {
     const sources = [{ ...card, index: 1 }];
     const fuller = { ...article, content: `${article.content} Orders placed before noon still leave the same day, and tracking links work as usual.` };

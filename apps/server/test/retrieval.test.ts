@@ -405,6 +405,8 @@ describe.skipIf(!DB)("retrieval (postgres)", () => {
       const next = await ask(KEYWORDS, { embeddings: null }, first);
       expect([...first, ...next].sort()).toEqual(all);
       expect(await ask(KEYWORDS, { embeddings: null }, all)).toEqual([]);
+      // A missing id in the list leaves out nothing more (in SQL, `<> ALL` with a null in the list matches no row).
+      expect((await ask(KEYWORDS, { embeddings: null }, [...first, null as unknown as string, ""])).sort()).toEqual([...next].sort());
     });
 
     it("gives the page's other sections when the first ones are left out (vectors)", async () => {

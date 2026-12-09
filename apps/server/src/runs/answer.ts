@@ -71,8 +71,10 @@ export function knowledgeSearch(
   const max = opts.max ?? 30;
   const seen = new Set(sources.map((x) => `${x.documentId}:${x.content.slice(0, 200)}`));
   return async (q: string): Promise<{ text: string; fresh: SourcePassage[] }> => {
-    // Passages already given are left out of the search itself, so its per-document limit goes to new ones.
-    const found = await find(q.slice(0, 300), sources.flatMap((s) => (s.chunkId ? [s.chunkId] : [])));
+    // Passages already given, and the copies set aside for them, are left out of the search itself:
+    // its per-document limit goes to new passages, and a copy set aside (often an older summary) does not come back as new.
+    const given = sources.flatMap((s) => [s, ...(s.copies ?? [])]).flatMap((s) => (s.chunkId ? [s.chunkId] : []));
+    const found = await find(q.slice(0, 300), given);
     const fresh: SourcePassage[] = [];
     for (const f of found) {
       const k = `${f.documentId}:${f.content.slice(0, 200)}`;

@@ -41,6 +41,8 @@ interface Candidate {
 
 const RRF_K = 60;
 const PER_SOURCE_LIMIT = 24;
+/** The chunks to leave out; an empty or missing id would make `<> ALL` leave out every row. */
+const excluded = (p: { exclude?: string[] | undefined }) => (p.exclude ?? []).filter((id) => typeof id === "string" && id !== "");
 /**
  * Enough of the question's distinct words are found: more than a third, so one word of a
  * three-word question is not enough (counted in whole numbers, without rounding).
@@ -168,7 +170,7 @@ function newestDocuments(sql: Sql, log: Logger, p: RetrieveParams, sourceIds: st
     FROM documents d
     CROSS JOIN LATERAL (
       SELECT c.id, c.heading, c.content FROM chunks c
-      WHERE c.document_id = d.id AND c.access && ${p.access} AND c.id <> ALL(${p.exclude ?? []}::text[]) ORDER BY c.ord LIMIT 1) c
+      WHERE c.document_id = d.id AND c.access && ${p.access} AND c.id <> ALL(${excluded(p)}::text[]) ORDER BY c.ord LIMIT 1) c
     WHERE d.tenant_id = ${p.tenantId} AND d.source_id = ANY(${sourceIds})
       AND d.published_at IS NOT NULL AND d.published_at < ${before}
     ORDER BY d.published_at DESC, d.id
@@ -299,7 +301,7 @@ export async function retrieve(
         SELECT c.id, c.document_id, c.source_id, d.title, d.url, c.heading, c.content, d.published_at, d.modified_at, EXISTS (SELECT 1 FROM verified_answers va WHERE va.document_id = d.id) AS verified
         FROM chunks c JOIN documents d ON d.id = c.document_id, to_tsquery('simple', ${tsq}) q
         WHERE c.tenant_id = ${p.tenantId} AND c.source_id = ANY(${p.sourceIds})
-          AND c.access && ${p.access} AND c.tsv @@ q AND c.id <> ALL(${p.exclude ?? []}::text[])
+          AND c.access && ${p.access} AND c.tsv @@ q AND c.id <> ALL(${excluded(p)}::text[])
         ORDER BY ts_rank_cd(c.tsv, q, 1) DESC, c.id
         LIMIT ${PER_SOURCE_LIMIT}`
     : Promise.resolve([]);
@@ -335,7 +337,7 @@ export async function retrieve(
               c.embedding::vector(${dim}) <=> ${literal}::vector(${dim}) AS distance
             FROM chunks c JOIN documents d ON d.id = c.document_id
             WHERE c.tenant_id = ${p.tenantId} AND c.source_id = ANY(${p.sourceIds})
-              AND c.access && ${p.access} AND c.id <> ALL(${p.exclude ?? []}::text[])
+              AND c.access && ${p.access} AND c.id <> ALL(${excluded(p)}::text[])
               AND c.embedding_dim = ${dim} AND c.embedding_model = ${embeddings.model}
               AND (${minSimilarity}::float8 = 0 OR (c.embedding::vector(${dim}) <=> ${literal}::vector(${dim})) <= 1 - ${minSimilarity}::float8)
             ORDER BY c.embedding::vector(${dim}) <=> ${literal}::vector(${dim})
