@@ -308,7 +308,8 @@ describe.skipIf(!DB)("password sign-in (postgres)", () => {
       const u = await account("editor");
       const a = ip();
       const answers = await Promise.all(Array.from({ length: 20 }, () => t.auth("/auth/password", { email: u.email, password: OTHER }, { ip: a })));
-      expect(answers.every((r) => r.status === 401)).toBe(true);
+      // Any other answer, with its status and error, so a failure says what came back.
+      expect(answers.filter((r) => r.status !== 401).map((r) => ({ status: r.status, error: r.body?.error }))).toEqual([]);
       await backgroundIdle();
       expect(await audits(u.id, "auth.login-denied")).toHaveLength(10);
       expect((await audits(u.id, "auth.locked")).map((x) => x.changes)).toEqual([{ cause: "password", seconds: 900 }]);
