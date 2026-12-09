@@ -63,11 +63,16 @@ export interface AnswerResult {
  * Extra knowledge searches append passages with new numbers so earlier
  * citations stay valid. Returns the text for the model and the new passages.
  */
-export function knowledgeSearch(sources: SourcePassage[], find: (q: string) => Promise<SourcePassage[]>, opts: { max?: number; now?: PromptClock } = {}) {
+export function knowledgeSearch(
+  sources: SourcePassage[],
+  find: (q: string, exclude: string[]) => Promise<SourcePassage[]>,
+  opts: { max?: number; now?: PromptClock } = {},
+) {
   const max = opts.max ?? 30;
   const seen = new Set(sources.map((x) => `${x.documentId}:${x.content.slice(0, 200)}`));
   return async (q: string): Promise<{ text: string; fresh: SourcePassage[] }> => {
-    const found = await find(q.slice(0, 300));
+    // Passages already given are left out of the search itself, so its per-document limit goes to new ones.
+    const found = await find(q.slice(0, 300), sources.flatMap((s) => (s.chunkId ? [s.chunkId] : [])));
     const fresh: SourcePassage[] = [];
     for (const f of found) {
       const k = `${f.documentId}:${f.content.slice(0, 200)}`;
@@ -119,7 +124,8 @@ export async function answerOnce(base: AnswerDeps, p: AnswerInput): Promise<Answ
 
   // Search models only as private as the assistant's own.
   const searchModels = deps.models.searchFor(a.model_alias);
-  const find = (q: string) => retrieve(deps.sql, searchModels, deps.log, { tenantId: p.tenantId, sourceIds: a.source_ids, access, query: q });
+  const find = (q: string, exclude: string[] = []) =>
+    retrieve(deps.sql, searchModels, deps.log, { tenantId: p.tenantId, sourceIds: a.source_ids, access, query: q, exclude });
   const lastUser = [...history].reverse().find((t) => t.role === "user")?.content;
   /** The text the search used: answers that only quote passages judge them against it. */
   let searched: string = question;

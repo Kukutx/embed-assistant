@@ -556,6 +556,20 @@ describe("follow-up knowledge searches", () => {
     expect(sources.map((x) => x.documentId)).toEqual(["doc_article", "doc_sale"]);
   });
 
+  it("leaves the passages already given out of the search, those of earlier searches too", async () => {
+    const sources = [{ ...article, chunkId: "chk_article_1" }, { ...other, index: 2 }];
+    const second = { ...article, index: 3, chunkId: "chk_article_2", heading: "Express delivery", content: "Express delivery to the islands starts again on 1 December." };
+    const excluded: string[][] = [];
+    const search = knowledgeSearch(sources, async (_q, exclude) => {
+      excluded.push([...exclude]);
+      return excluded.length === 1 ? [second] : [];
+    });
+    await search("island express delivery");
+    await search("island express delivery again");
+    // A passage without a chunk (not from the index) has nothing to leave out.
+    expect(excluded).toEqual([["chk_article_1"], ["chk_article_1", "chk_article_2"]]);
+  });
+
   it("still adds a fuller passage when only a shorter copy was provided", async () => {
     const sources = [{ ...card, index: 1 }];
     const fuller = { ...article, content: `${article.content} Orders placed before noon still leave the same day, and tracking links work as usual.` };
