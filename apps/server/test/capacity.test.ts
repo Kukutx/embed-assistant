@@ -123,7 +123,7 @@ describe("capacity (unit)", () => {
           budget({ widgetId: "w6", widgetName: "F", budget: null, usedToday: 10 ** 9, averageShare: null }),
         ],
         storage: { attachmentBytes: 850, attachmentCap: 1000, sources: 1, documents: 0, chunks: 0 },
-        failedSources: [{ id: "src_1", name: "Website", error: "HTTP 500" }],
+        failedSources: [{ id: "src_1", name: "Website", error: "HTTP 500", documents: 0 }],
       }),
       thresholds,
     );
@@ -142,6 +142,7 @@ describe("capacity (unit)", () => {
     expect(alerts.find((a) => a.code === "failed_answers")!.params).toEqual({ percent: 6, count: 6, total: 100, previousPercent: 2 });
     expect(alerts.find((a) => a.code === "budget_trend")!.params).toMatchObject({ widget: "D", days: 3, average: 400 });
     expect(alerts.find((a) => a.code === "storage_high")!.params).toEqual({ percent: 85, used: 850, cap: 1000 });
+    expect(alerts.find((a) => a.code === "source_sync_failed")!.params).toEqual({ source: "Website", error: "HTTP 500", documents: 0 });
   });
 
   it("stays quiet below the thresholds and with too few answers", () => {
@@ -355,6 +356,11 @@ describe.skipIf(!DB)("capacity (postgres)", () => {
       target: { type: "deployment", id: mdl, name: "Cloud key" },
     });
     expect(r.alerts.find((a: { code: string }) => a.code === "failed_answers").params).toMatchObject({ previousPercent: 0 });
+    // A failed source says what it still holds: the last copy read, or nothing at all.
+    const failed = async () => (await admin("a", "GET", "/capacity?days=7&tz=UTC", undefined, 200)).alerts.find((a: { code: string }) => a.code === "source_sync_failed");
+    expect((await failed()).params).toEqual({ source: "Website", error: "HTTP 500", documents: 1 });
+    await sql`DELETE FROM documents WHERE source_id = ${src.id}`;
+    expect((await failed()).params).toEqual({ source: "Website", error: "HTTP 500", documents: 0 });
   });
 
   it("forecasts budgets from the last days, per tenant", async () => {

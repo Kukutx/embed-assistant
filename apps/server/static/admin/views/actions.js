@@ -11,7 +11,7 @@ export async function actions(main) {
   const write = allowed("config:write");
   main.append(
     h("p", { class: "muted", text: tx("HTTP endpoints the assistant can call as tools: look up an order, create a ticket, book a demo. Requests are signed (GA-Signature) with the widget identity secret.") }),
-    write ? h("div", { class: "row", style: "margin-bottom:12px" }, h("button", { class: "btn primary", type: "button", onclick: () => actionForm(null), text: tx("New action") })) : null,
+    write ? h("div", { class: "row", style: "margin-bottom:12px" }, h("button", { class: "btn primary", type: "button", onclick: () => actionForm(null), text: tx("New action") })) : "",
     h(
       "div",
       { class: "card" },

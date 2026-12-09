@@ -120,18 +120,21 @@ export function quietAnnouncements() {
   if (live) live.textContent = "";
 }
 
-/** A link, shown only when it has the keyboard focus, that jumps over the menu to the page. */
-export function skipLink(target) {
+/**
+ * A link, shown only when it has the keyboard focus, that jumps over the menu to the element with this id. Its address
+ * names that element, so assistive technology treats it as a skip link (axe `region`); the hash router never sees it.
+ */
+export function skipLink(id) {
   const shown = "position:fixed;top:8px;left:8px;z-index:1000;padding:8px 14px;background:var(--panel);color:var(--fg);border:2px solid var(--accent-ink);border-radius:8px";
   return h("a", {
-    href: "#",
+    href: `#${id}`,
     style: HIDDEN_STYLE,
     text: tx("Skip to main content"),
     onfocus: (e) => (e.target.style.cssText = shown),
     onblur: (e) => (e.target.style.cssText = HIDDEN_STYLE),
     onclick: (e) => {
       e.preventDefault();
-      target()?.focus();
+      document.getElementById(id)?.focus();
     },
   });
 }
@@ -209,6 +212,7 @@ const ERROR_TEXTS = () => ({
   model_unavailable: tx("No AI model can answer right now. Try again in a moment, or check AI models."),
   internal_error: tx("Something went wrong on the server. Try again; if it keeps happening, tell whoever runs the server."),
   unreachable: tx("The server cannot be reached. Check the connection and try again."),
+  timeout: tx("The server did not answer in time. Try again."),
   file_empty: tx("The file is empty."),
   file_unreadable: tx("The file could not be read: it may be damaged or protected by a password, or have no text in it."),
   file_type: tx("This kind of file is not accepted, or its content does not match its name."),
@@ -523,6 +527,12 @@ function dirtyForms(within = document) {
 }
 /** Whether a guarded form in `within` (default: anywhere) has changes not saved yet. */
 export const hasUnsaved = (within) => dirtyForms(within).length > 0;
+/** Whether `el` is in a guarded form with nothing unsaved: its fields show what was drawn or saved, not a draft. */
+export const inSavedForm = (el) => [...guarded].some((f) => f.contains(el) && !f.dataset.dirty);
+/** Marks the guarded forms holding `el` as changed: a draft put back into a page drawn again is still unsaved. */
+export function markUnsaved(el) {
+  for (const f of guarded) if (f.contains(el)) f.dataset.dirty = "1";
+}
 /** Resolves true when nothing unsaved would be lost, or the person agrees to lose it. */
 export async function mayLeave(within = document) {
   const dirty = dirtyForms(within);
@@ -581,7 +591,24 @@ export function modal(title, content, { wide = false } = {}) {
   });
   document.body.append(dlg);
   dlg.showModal();
+  focusStart(dlg);
+  // A dialog asked meanwhile would open over this one (see opener).
+  for (const attempt of opening) attempt.abort("dialog");
   return dlg;
+}
+
+/** Fields a person can type in or change, as opposed to buttons and read-only text. */
+const EDITABLE = "input:not([type=hidden],[type=button],[type=submit],[type=reset],[type=image],[readonly],:disabled), textarea:not([readonly],:disabled), select:not(:disabled)";
+/**
+ * Where a dialog starts (WAI-ARIA dialog pattern): its first field shown that can be changed, or else its title, so a
+ * form is ready to type in and the rest is read from the top. The caller may move it on (confirmAction: Cancel).
+ */
+function focusStart(dlg) {
+  const first = [...dlg.querySelector(".dlg-body").querySelectorAll(EDITABLE)].find((el) => el.getClientRects().length > 0);
+  if (first) return first.focus();
+  const title = dlg.querySelector(".top h2");
+  title.tabIndex = -1;
+  title.focus();
 }
 
 /**
@@ -656,21 +683,36 @@ export function showError(what) {
   return dlg;
 }
 
+const working = new WeakSet();
 /**
- * Runs an async action started by a button. The button stays disabled (and aria-busy) until the action
- * ends, so a double click runs it once. Returns the action's result, or undefined when already running.
+ * Runs an async action started by a button. Until it ends the button ignores clicks, so a double click runs it once,
+ * and says so (aria-disabled, aria-busy), but stays focusable: a disabled button would drop the keyboard focus to the
+ * page, and a dialog opened meanwhile would give it back there. Returns the action's result, or undefined when already running.
  */
 export async function busy(button, action) {
-  if (!button || button.disabled) return button ? undefined : action();
-  button.disabled = true;
+  if (!button) return action();
+  if (button.disabled || working.has(button)) return undefined;
+  working.add(button);
+  button.setAttribute("aria-disabled", "true");
   button.setAttribute("aria-busy", "true");
   try {
     return await action();
   } finally {
-    button.disabled = false;
+    working.delete(button);
+    button.removeAttribute("aria-disabled");
     button.removeAttribute("aria-busy");
   }
 }
+// Also the clicks its own handler does not pass through busy, such as Import CSV opening the file picker again.
+document.addEventListener(
+  "click",
+  (e) => {
+    if (!working.has(e.target.closest?.("button"))) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  },
+  true,
+);
 
 /** The same for a form's submit event: the button that submitted it (or the first submit button) is busy. */
 export function busySubmit(event, action) {
@@ -692,24 +734,53 @@ export const safely = (handler) => async (event) => {
   }
 };
 
+/** How long a button that opens a dialog after a request waits for it (see opener) before it gives up and says so. */
+const OPEN_WAIT_MS = 30_000;
+const LATE = Symbol("late");
+/** Dialogs being opened by openers: one that opens meanwhile gives them up (see modal). */
+const opening = new Set();
+
 /**
  * The same for a button that opens a dialog after a request: one at a time and a failure shown, but the button stays
- * enabled, so it keeps the focus and the dialog gives it back when it closes.
+ * enabled, so it keeps the focus and the dialog gives it back when it closes. Openers given the same `gate` (one per
+ * page shown: Edit, New and the other buttons that read before their dialog) open one dialog at a time: while one is
+ * being opened the others do nothing, so quick clicks during a slow read open the dialog asked first. Once it is open,
+ * the modal dialog keeps the page from being clicked. The handler gets an AbortSignal and opens nothing once it is
+ * aborted: when another dialog opened meanwhile (one that needs no request, such as a confirmation), when the person
+ * left the page, or after OPEN_WAIT_MS. A dialog given up frees the page's buttons at once and says nothing, except
+ * after OPEN_WAIT_MS, when the person is told.
  */
-export const opener = (handler) => {
-  let running = false;
+export const opener = (handler, gate = { opening: false }) => {
   return async (event) => {
-    if (running) return;
-    running = true;
+    if (gate.opening) return;
+    const attempt = new AbortController();
+    gate.opening = attempt;
     const button = event?.currentTarget instanceof HTMLButtonElement ? event.currentTarget : null;
     button?.setAttribute("aria-busy", "true");
-    try {
-      await handler(event);
-    } catch (err) {
-      showError(err);
-    } finally {
-      running = false;
+    // Only while the gate is this attempt's: another one may hold it once this one is given up.
+    const release = () => {
+      if (gate.opening !== attempt) return;
+      gate.opening = false;
       button?.removeAttribute("aria-busy");
+    };
+    const left = () => attempt.abort("left");
+    attempt.signal.addEventListener("abort", release);
+    opening.add(attempt);
+    window.addEventListener("hashchange", left);
+    let timer;
+    try {
+      const late = new Promise((resolve) => (timer = setTimeout(resolve, OPEN_WAIT_MS, LATE)));
+      if ((await Promise.race([handler(event, attempt.signal), late])) === LATE && !attempt.signal.aborted) {
+        attempt.abort("late");
+        throw new ApiError(0, { error: { code: "timeout", message: "no answer in time" } });
+      }
+    } catch (err) {
+      if (!attempt.signal.aborted || attempt.signal.reason === "late") showError(err);
+    } finally {
+      clearTimeout(timer);
+      opening.delete(attempt);
+      window.removeEventListener("hashchange", left);
+      release();
     }
   };
 };

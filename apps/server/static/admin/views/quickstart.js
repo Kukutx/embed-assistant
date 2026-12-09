@@ -49,7 +49,8 @@ function site(value) {
   }
 }
 
-export async function quickStart() {
+/** Opens Quick setup once its templates are read; not when `signal` (see opener) was aborted meanwhile. */
+export async function quickStart(signal) {
   // Listed in the console's language; what is created speaks the installation's (English when a template has none in it).
   await installation();
   const locale = templateLocale(installationLanguage() ?? LANG);
@@ -125,6 +126,7 @@ export async function quickStart() {
     msg,
     h("div", { class: "row end" }, submit),
   );
+  if (signal?.aborted) return;
   const clean = guardUnsaved(form);
   const dlg = modal(tx("Quick setup"), form, { wide: true });
   dlg.addEventListener("close", () => route());

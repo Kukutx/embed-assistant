@@ -219,6 +219,7 @@ export async function answersDialog(s) {
   );
   // Closing the dialog with an answer typed but not saved asks first.
   const clean = editor ? guardUnsaved(editor) : () => {};
+  // Read-only roles get no import hint, form title or form: "" there, since replaceChildren writes null as "null".
   body.replaceChildren(
     h("p", { class: "muted small", text: tx("Questions with the answer your team checked. When a visitor's question matches one of them, assistants that read this source answer from it and follow it over other sources. Add other ways people ask as extra lines of the question; with an embedding model, differently worded questions match too.") }),
     h(
@@ -231,11 +232,11 @@ export async function answersDialog(s) {
       write ? importButton : null,
       h("button", { class: "btn", type: "button", text: tx("Export CSV"), onclick: exportCsv }),
     ),
-    write ? csvHint : null,
+    write ? csvHint : "",
     importOut,
     h("table", { class: "stacked" }, headRow([tx("Question and answer"), tx("Updated"), ""]), tbody),
-    write ? formTitle : null,
-    editor,
+    write ? formTitle : "",
+    editor ?? "",
   );
   await load().catch((err) => body.replaceChildren(notice(errorText(err), true)));
 }

@@ -6,7 +6,7 @@ import { pageTitle } from "./lib/brand.js";
 import { tx } from "./lib/i18n.js";
 import { cancelRefresh, registerShell } from "./lib/nav.js";
 import { GROUPS, VIEWS } from "./lib/pages.js";
-import { KEY, app, brand, errorText, field, getKey, h, icon, langSelect, mayLeave, notice, roleName, skipLink, supportLine, themeSelect } from "./lib/ui.js";
+import { KEY, app, brand, errorText, field, getKey, h, icon, inSavedForm, langSelect, markUnsaved, mayLeave, notice, roleName, skipLink, supportLine, themeSelect } from "./lib/ui.js";
 import { stopWaiting, watchWaiting } from "./lib/waiting.js";
 
 // ------------------------------------------------------------------ shell + router
@@ -57,7 +57,9 @@ async function route() {
     page.classList.remove("pending");
     // Only from a page of the very same route (the same conversation, say), and after the new page
     // is visible, so it can take the focus.
-    keepDrafts(old.filter((child) => child.dataset.route === page.dataset.route), page);
+    const same = old.filter((child) => child.dataset.route === page.dataset.route);
+    keepDrafts(same, page);
+    keepFocus(same, page);
     for (const child of old) child.remove();
     if (changed) window.scrollTo(0, 0);
   };
@@ -87,22 +89,74 @@ async function route() {
   else if (!shown) page.remove();
 }
 
-// A refresh of the same page (a poll, a reload after an action) must not drop text someone typed in
-// the meantime: carry each non-empty text area over to the one in the same place on the new page,
-// with the focus and cursor if it had them.
+// A refresh of the same page (a poll, a reload after an action) must not drop what someone typed or where they were.
+// A control on the new page is the same one when it has the same kind, name and text, in the row of the same name
+// (the n-th of its like, when there are several). A toggle names itself with data-focus-key, whatever it says now
+// (Enable and Disable of one person).
+const rowName = (x) => x.closest("tr")?.cells[0]?.textContent ?? "";
+const identity = (x) =>
+  [x.tagName, x.type, x.name, x.getAttribute("aria-label"), x.placeholder, x.dataset.focusKey ?? (x.matches("input, textarea, select") ? "" : x.textContent), rowName(x)].join("\n");
+function counterpart(el, old, page) {
+  const alike = (root) => [...root.querySelectorAll(el.tagName)].filter((x) => identity(x) === identity(el));
+  return alike(page)[alike(old).indexOf(el)];
+}
+/** Moves the focus to `x`; false when it cannot take it (switched off, hidden, gone). */
+const take = (x) => {
+  x?.focus({ preventScroll: true });
+  return Boolean(x) && document.activeElement === x;
+};
+
+// Text typed in a text area or text box (the search of Knowledge, which redraws itself while a source syncs) goes
+// to the same field on the new page when that one is empty, with the focus and cursor if it had them. Not text that
+// cannot be a draft: a read-only field, or a guarded form with nothing unsaved (saved, or as drawn), whose new page
+// shows what the server has now (an invitation sent, the default look restored, single sign-on removed). A draft put
+// back leaves its form unsaved, so leaving still asks and the next redraw keeps it too.
+const TYPED = "textarea, input:not([type]), input[type=text], input[type=search], input[type=url], input[type=email], input[type=tel]";
+const isDraft = (field) => field.value && !field.readOnly && !field.disabled && !inSavedForm(field);
 function keepDrafts(oldPages, page) {
-  const fresh = [...page.querySelectorAll("textarea")];
   for (const old of oldPages) {
-    [...old.querySelectorAll("textarea")].forEach((area, i) => {
-      const next = fresh[i];
-      if (!area.value || !next || next.value || next.placeholder !== area.placeholder) return;
-      next.value = area.value;
-      if (document.activeElement === area) {
-        next.focus({ preventScroll: true });
-        next.setSelectionRange(area.selectionStart, area.selectionEnd);
-      }
-    });
+    for (const field of old.querySelectorAll(TYPED)) {
+      const next = isDraft(field) ? counterpart(field, old, page) : null;
+      if (!next || next.value) continue;
+      next.value = field.value;
+      markUnsaved(next);
+      if (document.activeElement !== field) continue;
+      next.focus({ preventScroll: true });
+      // An e-mail box has no cursor position.
+      if (field.selectionStart !== null) next.setSelectionRange(field.selectionStart, field.selectionEnd);
+    }
   }
+}
+
+// Nor the keyboard focus: a dialog that refreshes its page when it closes (Quick setup, Answers) gives it back to the
+// button that opened it, which would then go with the old page. The same control on the new page takes it (a toggle:
+// the one with its data-focus-key); when that one is gone or switched off (Sync while the sync runs, a row deleted),
+// the nearest one of the same row, else the page's title.
+const FOCUSABLE = "a[href], button, input, select, textarea, summary, [tabindex]:not([tabindex='-1'])";
+function keepFocus(oldPages, page) {
+  const el = document.activeElement;
+  const old = oldPages.find((p) => p !== el && p.contains(el));
+  if (!old || take(counterpart(el, old, page))) return;
+  const row = el.closest("tr");
+  const rows = (root) => [...root.querySelectorAll("tr")].filter((r) => rowName(r) === rowName(el));
+  const next = row && rows(page)[rows(old).indexOf(row)];
+  if (next) {
+    // In the same cell (other cells may gain or lose controls, such as a status's details): a control the cell did not
+    // have, which took its place (Enable for Disable, while the button before it may have gone), then the same place,
+    // one before, one after, two before…; then the rest of the row.
+    const cell = el.closest("td, th");
+    const before = [...cell.querySelectorAll(FOCUSABLE)];
+    const known = new Set(before.map(identity));
+    const at = before.indexOf(el);
+    const nearest = [...(next.cells[cell.cellIndex]?.querySelectorAll(FOCUSABLE) ?? [])]
+      .map((c, i) => [(known.has(identity(c)) ? 1e3 : 0) + Math.abs(i - at) * 2 - (i < at ? 1 : 0), c])
+      .sort((a, b) => a[0] - b[0])
+      .map(([, c]) => c);
+    if (nearest.some(take) || [...next.querySelectorAll(FOCUSABLE)].some(take)) return;
+  }
+  const title = page.querySelector("#page-title");
+  title.tabIndex = -1;
+  take(title);
 }
 
 function render(error) {
@@ -138,7 +192,7 @@ function render(error) {
     document.querySelector(".nav [aria-current=page]")?.focus();
   };
   app.replaceChildren(
-    skipLink(() => document.querySelector("main")),
+    skipLink("main"),
     h(
       "div",
       { class: "layout" },
@@ -177,7 +231,7 @@ function render(error) {
         "div",
         { style: "min-width:0" },
         h("div", { class: "mobilebar" }, h("button", { class: "btn ghost", type: "button", "aria-label": tx("Menu"), "aria-expanded": "false", onclick: openNav }, icon("menu")), brand()),
-        h("main", { tabindex: "-1" }),
+        h("main", { id: "main", tabindex: "-1" }),
       ),
     ),
   );
