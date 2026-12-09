@@ -4,7 +4,7 @@
  * same-origin rules of routes/signIn.ts (registered before these).
  */
 import type { Context, Hono } from "hono";
-import { MySecurity, PasskeyAdd, PasskeyRename, PasskeySetup, PasskeySignIn, SecondFactorCode, SetupPending, SignInStep, StepUpInput, TotpConfirm, TotpSetup, PasswordChange, RecoveryCodes, WebAuthnJSON } from "@embed-assistant/protocol";
+import { MySecurity, PasskeyAdd, PasskeyRename, PasskeySetup, PasskeySignIn, SecondFactorCode, SetupPending, SignInStep, StepUpInput, TotpConfirm, TotpSetup, PasswordChange, RecoveryCodes, WebAuthnJSON } from "@m-ai-a/protocol";
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from "@simplewebauthn/server";
 import { z } from "zod";
 import { secondFactors } from "../../auth/console.js";

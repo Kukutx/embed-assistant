@@ -30,7 +30,7 @@ const jwksCache = new Map<string, { at: number; set: ReturnType<typeof createLoc
 const trimSlash = (s: string) => s.replace(/\/+$/, "");
 
 async function getJson(url: string, allowPrivate: boolean, init?: { method: string; headers: Record<string, string>; body: string }): Promise<{ status: number; json: Record<string, unknown> }> {
-  const res = await safeFetch(url, { allowPrivate, accept: "application/json", timeoutMs: 10_000, maxBytes: 1024 * 1024, userAgent: "embed-assistant-sso/1.0", ...(init ?? {}) });
+  const res = await safeFetch(url, { allowPrivate, accept: "application/json", timeoutMs: 10_000, maxBytes: 1024 * 1024, userAgent: "m-ai-a-sso/1.0", ...(init ?? {}) });
   let json: Record<string, unknown>;
   try {
     json = JSON.parse(res.body) as Record<string, unknown>;

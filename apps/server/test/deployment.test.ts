@@ -17,7 +17,7 @@ import { metrics } from "../src/lib/metrics.js";
 import { defaultModelsFile, loadModelsFile, readModelsFile } from "../src/models/registry.js";
 
 const BASE = { SECRET_KEY: "test-secret-key-0123456789abcdefghijkl" };
-const dir = mkdtempSync(join(tmpdir(), "ea-models-"));
+const dir = mkdtempSync(join(tmpdir(), "ga-models-"));
 const modelsFile = (name: string, body: unknown) => {
   const p = join(dir, name);
   writeFileSync(p, typeof body === "string" ? body : JSON.stringify(body));
@@ -192,7 +192,7 @@ describe("client addresses and per-IP keys", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
       const { call, log } = app({});
-      const before = metrics.render().match(/ea_private_peer_requests_total (\d+)/)?.[1] ?? "0";
+      const before = metrics.render().match(/ga_private_peer_requests_total (\d+)/)?.[1] ?? "0";
       await call("10.1.2.3");
       await call("127.0.0.1");
       expect(log.warn).toHaveBeenCalledTimes(1);
@@ -200,7 +200,7 @@ describe("client addresses and per-IP keys", () => {
       vi.setSystemTime(Date.now() + PRIVATE_PEER_WARN_MS);
       await call("::1");
       expect(log.warn).toHaveBeenCalledTimes(2);
-      expect(Number(metrics.render().match(/ea_private_peer_requests_total (\d+)/)?.[1])).toBe(Number(before) + 3);
+      expect(Number(metrics.render().match(/ga_private_peer_requests_total (\d+)/)?.[1])).toBe(Number(before) + 3);
       // Health checks, public peers, TRUST_PROXY and development stay quiet.
       vi.setSystemTime(Date.now() + PRIVATE_PEER_WARN_MS);
       await call("127.0.0.1", "/readyz");

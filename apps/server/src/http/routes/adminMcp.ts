@@ -1,6 +1,6 @@
 import type { Context, Hono } from "hono";
 import { z } from "zod";
-import { ErrorCode, McpServer, McpServerInput, McpServerPatch } from "@embed-assistant/protocol";
+import { ErrorCode, McpServer, McpServerInput, McpServerPatch } from "@m-ai-a/protocol";
 import { ApiError, conflictBecause, notFound } from "../../lib/errors.js";
 import { McpClient } from "../../mcp/client.js";
 import { toolResultText } from "../../mcp/protocol.js";

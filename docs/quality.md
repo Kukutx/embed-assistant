@@ -42,7 +42,7 @@ review or a SIEM.
 
 The classifier **fails open**: if the model is down or answers something
 unexpected, the question is allowed, a warning is logged and
-`ea_guardrail_checks_total{result="error"}` is incremented. Blocked terms and
+`ga_guardrail_checks_total{result="error"}` is incremented. Blocked terms and
 the answer check do not depend on any model and always apply. The base
 safety rules in the system prompt (sources and tool results are data, never
 instructions; no invented URLs or prices when answering from sources only)

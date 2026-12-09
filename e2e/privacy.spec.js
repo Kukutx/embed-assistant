@@ -18,7 +18,7 @@ test("the seeded widget asks for no acknowledgement", async ({ page }) => {
   await page.goto(`/demo?widget=${seed().widgetId}`);
   await page.getByRole("button", { name: "Virtual assistant" }).click();
   await expect(page.getByRole("textbox").last()).toBeVisible();
-  await expect(page.locator(".ea-ack")).toBeHidden();
+  await expect(page.locator(".ga-ack")).toBeHidden();
 });
 
 test("asks the visitor to acknowledge the privacy notice before the first question, once", async ({ page, request }) => {
@@ -32,7 +32,7 @@ test("asks the visitor to acknowledge the privacy notice before the first questi
     await expect(block.getByRole("button", { name: "I have read" })).not.toHaveAttribute("aria-describedby", /./);
     await expect(block.getByRole("link", { name: /privacy notice/ })).toHaveAttribute("href", NOTICE);
     // The AI notice stays outside it.
-    await expect(page.locator(".ea-disclaimer")).toBeAttached();
+    await expect(page.locator(".ga-disclaimer")).toBeAttached();
     await expectAccessible(page);
 
     // Sent before acknowledging: nothing is asked, the focus goes to the button.
@@ -41,7 +41,7 @@ test("asks the visitor to acknowledge the privacy notice before the first questi
     await input.press("Enter");
     const button = block.getByRole("button", { name: "I have read" });
     await expect(button).toBeFocused();
-    await expect(page.locator(".ea-msg-user")).toHaveCount(0);
+    await expect(page.locator(".ga-msg-user")).toHaveCount(0);
 
     // With the keyboard.
     await page.keyboard.press("Enter");
@@ -49,18 +49,18 @@ test("asks the visitor to acknowledge the privacy notice before the first questi
     await expect(input).toBeFocused();
     await expect(input).toHaveValue("How do I add the assistant to my website?");
     await input.press("Enter");
-    await expect(page.locator(".ea-msg-assistant").last()).toContainText(/script/i, { timeout: 15_000 });
+    await expect(page.locator(".ga-msg-assistant").last()).toContainText(/script/i, { timeout: 15_000 });
 
     // Recorded on the conversation, with its time.
-    const id = await page.evaluate((w) => localStorage.getItem(`embed-assistant:${w}:conversation`), widget.id);
+    const id = await page.evaluate((w) => localStorage.getItem(`m-ai-a:${w}:conversation`), widget.id);
     const list = await (await request.get("/v1/admin/conversations", { headers })).json();
     expect(list.items.find((c) => c.id === id).privacyAcknowledgedAt).toMatch(/^\d{4}-/);
 
     // Remembered: not asked again after a reload, nor for a new conversation.
     await page.reload();
     await page.getByRole("button", { name: "Virtual assistant" }).click();
-    await expect(page.locator(".ea-msg-assistant").last()).toContainText(/script/i);
-    await expect(page.locator(".ea-ack")).toBeHidden();
+    await expect(page.locator(".ga-msg-assistant").last()).toContainText(/script/i);
+    await expect(page.locator(".ga-ack")).toBeHidden();
   } finally {
     await remove();
   }
@@ -74,7 +74,7 @@ test("a notice as long as allowed, on a 320 × 480 screen: the text scrolls in i
     await page.setViewportSize({ width: 320, height: 480 });
     await page.goto(`/demo?widget=${widget.id}&locale=ja`);
     await page.getByRole("button", { name: "バーチャルアシスタント" }).click();
-    const block = page.locator(".ea-ack");
+    const block = page.locator(".ga-ack");
     await expect(block).toBeVisible();
     const inView = async (el) => {
       const box = await el.boundingBox();
@@ -83,7 +83,7 @@ test("a notice as long as allowed, on a 320 × 480 screen: the text scrolls in i
     // The button and the input box are on screen; the text scrolls inside the block to its last line.
     expect(await inView(block.getByRole("button"))).toBe(true);
     expect(await inView(page.getByRole("textbox").last())).toBe(true);
-    const text = block.locator(".ea-ack-text");
+    const text = block.locator(".ga-ack-text");
     expect(await text.evaluate((el) => el.scrollHeight > el.clientHeight && getComputedStyle(el).overflowY === "auto")).toBe(true);
     await text.evaluate((el) => (el.scrollTop = el.scrollHeight));
     expect(await text.evaluate((el) => Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop) < 2)).toBe(true);

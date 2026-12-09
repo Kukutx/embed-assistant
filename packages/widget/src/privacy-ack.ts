@@ -66,10 +66,10 @@ export class PrivacyAck {
     /** Acknowledged: the input box takes over. */
     private readonly done: () => void,
   ) {
-    this.text = h("p", { class: "ea-ack-text" });
+    this.text = h("p", { class: "ga-ack-text" });
     // The group is named by the block's title (see render); the button by its own words, read after the text.
-    this.button = h("button", { class: "ea-btn ea-btn-primary ea-ack-btn", type: "button" });
-    this.el = h("div", { class: "ea-ack", role: "group", hidden: true }, this.text, this.button);
+    this.button = h("button", { class: "ga-btn ga-btn-primary ga-ack-btn", type: "button" });
+    this.el = h("div", { class: "ga-ack", role: "group", hidden: true }, this.text, this.button);
     this.button.addEventListener("click", () => this.acknowledge());
   }
 

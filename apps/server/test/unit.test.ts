@@ -219,13 +219,13 @@ describe("SSRF guard", () => {
       rs.end("unexpected");
     });
     try {
-      const doc = await safeFetch(`${first.url}/same`, { allowPrivate: true, headers: { authorization: "Bearer secret", "ea-user-id": "u1" } });
+      const doc = await safeFetch(`${first.url}/same`, { allowPrivate: true, headers: { authorization: "Bearer secret", "ga-user-id": "u1" } });
       expect(doc.body).toBe("other");
       expect(seen).toHaveLength(3);
       expect(seen[0]!.authorization).toBe("Bearer secret");
       expect(seen[1]!.authorization).toBe("Bearer secret"); // same-origin hop keeps them
       expect(seen[2]!.authorization).toBeUndefined();
-      expect(seen[2]!["ea-user-id"]).toBeUndefined();
+      expect(seen[2]!["ga-user-id"]).toBeUndefined();
     } finally {
       first.close();
       other.close();
@@ -266,7 +266,7 @@ describe("crypto", () => {
 });
 
 describe("user tokens", () => {
-  const secret = "ea_whs_test_secret_value_long_enough";
+  const secret = "ga_whs_test_secret_value_long_enough";
   const sign = (claims: Record<string, unknown>, alg = "HS256", key = secret) =>
     new SignJWT(claims).setProtectedHeader({ alg }).sign(new TextEncoder().encode(key));
   const now = () => Math.floor(Date.now() / 1000);
@@ -554,6 +554,52 @@ describe("follow-up knowledge searches", () => {
     const { fresh } = await search("are island orders still delayed");
     expect(fresh.map((x) => x.documentId)).toEqual(["doc_sale"]);
     expect(sources.map((x) => x.documentId)).toEqual(["doc_article", "doc_sale"]);
+  });
+
+  it("leaves the passages already given out of the search, those of earlier searches too", async () => {
+    const sources = [{ ...article, chunkId: "chk_article_1" }, { ...other, index: 2 }];
+    const second = { ...article, index: 3, chunkId: "chk_article_2", heading: "Express delivery", content: "Express delivery to the islands starts again on 1 December." };
+    const excluded: string[][] = [];
+    const search = knowledgeSearch(sources, async (_q, exclude) => {
+      excluded.push([...exclude]);
+      return excluded.length === 1 ? [second] : [];
+    });
+    await search("island express delivery");
+    await search("island express delivery again");
+    // A passage without a chunk (not from the index) has nothing to leave out.
+    expect(excluded).toEqual([["chk_article_1"], ["chk_article_1", "chk_article_2"]]);
+  });
+
+  it("leaves the copies set aside for a given passage out of the search too", async () => {
+    // A listing's summary set aside as a copy of the article (it may be older) must not come back as a new passage.
+    const sources = [{ ...article, chunkId: "chk_article_1", copies: [{ ...card, chunkId: "chk_home_1" }] }];
+    let excluded: string[] = [];
+    await knowledgeSearch(sources, async (_q, exclude) => {
+      excluded = exclude;
+      return [];
+    })("island shipping");
+    expect(excluded).toEqual(["chk_article_1", "chk_home_1"]);
+  });
+
+  it("keeps a same-named section of another page findable, though it was set aside with a given passage", async () => {
+    const hours = (office: string, chunkId: string, close: string) => ({
+      index: 1, documentId: `doc_${chunkId}`, chunkId, title: `Ufficio ${office}`, url: null, heading: `Ufficio ${office} › Orari`,
+      content: `Lo sportello è aperto al pubblico dal lunedì al venerdì dalle 9 alle ${close}.`,
+    });
+    const sources = [{ ...hours("Anagrafe", "chk_anag", "13"), copies: [hours("Tecnico", "chk_tec", "12")] }];
+    let excluded: string[] = [];
+    await knowledgeSearch(sources, async (_q, exclude) => {
+      excluded = exclude;
+      return [];
+    })("orari ufficio tecnico");
+    expect(excluded).toEqual(["chk_anag"]);
+  });
+
+  it("says nothing new was found, not that nothing matched, when the passages given were left out", async () => {
+    const given = await knowledgeSearch([{ ...article, chunkId: "chk_article_1" }], async () => [])("island shipping");
+    expect(given.text).toBe("No new passages beyond the sources already provided.");
+    const none = await knowledgeSearch([{ ...other }], async () => [])("island shipping");
+    expect(none.text).toBe("No matching passages found.");
   });
 
   it("still adds a fuller passage when only a shorter copy was provided", async () => {

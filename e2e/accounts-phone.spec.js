@@ -26,7 +26,7 @@ const check = async (page) => {
 };
 
 test("account screens fit a phone and pass the accessibility check", async ({ page, request }) => {
-  await page.addInitScript(() => localStorage.setItem("embed-assistant-admin-lang", "en"));
+  await page.addInitScript(() => localStorage.setItem("m-ai-a-admin-lang", "en"));
   await page.goto("/admin/");
   await expect(page.locator('.login input[autocomplete="current-password"]')).toBeVisible();
   await check(page);

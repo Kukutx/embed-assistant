@@ -14,8 +14,8 @@ const HIDDEN_EVERY = 60_000;
 const RECENT = 5 * 60_000;
 /** Requests counted at most (pages of 200); more shows as "1000+". */
 const MOST = 1000;
-const SETTINGS = "embed-assistant-admin-inbox-alerts";
-const sharedKey = () => `embed-assistant-admin-waiting:${me?.tenantId ?? ""}`;
+const SETTINGS = "m-ai-a-admin-inbox-alerts";
+const sharedKey = () => `m-ai-a-admin-waiting:${me?.tenantId ?? ""}`;
 
 let timer = null;
 let started = false;
@@ -90,7 +90,7 @@ function announceNew(ids) {
       // No visitor text: notifications can show on a locked or shared screen.
       const n = new Notification(plural(ids.length, tx("A visitor is waiting for a person"), tx("{0} visitors are waiting for a person", fmtNumber(ids.length))), {
         body: tx("Open the Inbox to answer."),
-        tag: "embed-assistant-waiting",
+        tag: "m-ai-a-waiting",
       });
       n.onclick = () => {
         window.focus();

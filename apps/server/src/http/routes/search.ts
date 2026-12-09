@@ -1,7 +1,7 @@
 /** Knowledge search without an answer: for a help-center search box, or to test what the assistant would find. */
 import type { Hono } from "hono";
 import { z } from "zod";
-import { SearchRequest, SearchResponse } from "@embed-assistant/protocol";
+import { SearchRequest, SearchResponse } from "@m-ai-a/protocol";
 import { getAssistant } from "../../db/store.js";
 import { retrieve } from "../../knowledge/retrieve.js";
 import { notFound } from "../../lib/errors.js";

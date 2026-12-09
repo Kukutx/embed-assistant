@@ -4,6 +4,7 @@
  * for whoever runs the server, saying what to do; the driver's message follows as the detail.
  */
 import { isIP } from "node:net";
+import postgres from "postgres";
 import { migrate } from "./migrate.js";
 import type { Sql } from "./pool.js";
 
@@ -74,6 +75,9 @@ export function targetOf(sql: Sql, url: string): DatabaseTarget {
   };
 }
 
+/** The database's default names: today's, and the one installs before 1.0.45 keep (embed_assistant). */
+const DEFAULT_DATABASES = ["m_ai_a", "embed_assistant"]; // embed_assistant: installs before 1.0.45
+
 /** A name as written in SQL. */
 const ident = (name: string) => (/^[a-z_][a-z0-9_]*$/.test(name) ? name : `"${name.replace(/"/g, '""')}"`);
 
@@ -98,8 +102,11 @@ function readError(err: unknown, t: DatabaseTarget) {
   return { e, code, text, fromServer, scrub, detail, trace };
 }
 
-/** What went wrong, for people, or null when it is none of the known cases. `major`: the server's version, once known. */
-export function databaseProblem(err: unknown, t: DatabaseTarget, major: number | null = null): DatabaseStartupError | null {
+/**
+ * What went wrong, for people, or null when it is none of the known cases. `major`: the server's version, once known.
+ * `existing`: databases of a default name on the same server, when the configured one is missing.
+ */
+export function databaseProblem(err: unknown, t: DatabaseTarget, major: number | null = null, existing: string[] = []): DatabaseStartupError | null {
   const { e, code, text, fromServer, scrub, detail, trace } = readError(err, t);
   const say = (message: string) => new DatabaseStartupError(scrub(message), detail, trace);
 
@@ -144,6 +151,13 @@ export function databaseProblem(err: unknown, t: DatabaseTarget, major: number |
     return say("The database refused the user name or password in DATABASE_URL: check both (special characters in the password must be percent-encoded, for example @ as %40).");
   }
   if (code === "3D000") {
+    // Most likely an install from before 1.0.45 started with the new default name: point to its data, not to an empty database.
+    if (existing.length) {
+      const names = existing.map((n) => `"${n}"`).join(" and ");
+      return say(
+        `The database${db} does not exist on the PostgreSQL server at ${where}, but ${names} ${existing.length > 1 ? "do" : "does"}: set the database in DATABASE_URL (POSTGRES_DB with Docker Compose) to ${existing.join(" or ")}, the one holding your data. Creating${db} would start with an empty database.`,
+      );
+    }
     const create = t.database ? `CREATE DATABASE ${ident(t.database)};` : "CREATE DATABASE";
     return say(`The database${db} does not exist on the PostgreSQL server at ${where}: create it (${create}) or correct its name in DATABASE_URL.`);
   }
@@ -211,7 +225,8 @@ export async function prepareDatabase(sql: Sql, url: string, warn: (message: str
     major = Math.floor(Number(row?.version) / 10_000) || null;
     applied = await migrate(sql);
   } catch (err) {
-    const problem = databaseProblem(err, targetOf(sql, url), major);
+    const existing = (err as { code?: unknown })?.code === "3D000" ? await defaultDatabases(sql) : [];
+    const problem = databaseProblem(err, targetOf(sql, url), major, existing);
     if (problem) throw problem;
     if (major) {
       const warning = postgresVersionWarning(major);
@@ -222,6 +237,20 @@ export async function prepareDatabase(sql: Sql, url: string, warn: (message: str
   const warning = major ? postgresVersionWarning(major) : null;
   if (warning) warn(warning);
   return applied;
+}
+
+/** Databases of a default name on the pool's server, other than its own; empty when they cannot be listed. */
+export async function defaultDatabases(sql: Sql, names = DEFAULT_DATABASES): Promise<string[]> {
+  const options = { ...sql.options, database: "postgres", max: 1, connect_timeout: 5, scheduler: false, idle_timeout: null, max_lifetime: null, fetch_types: false, no_subscribe: true, onnotice: () => {} };
+  const probe = postgres(options as unknown as postgres.Options<{}>);
+  try {
+    const rows = await probe<{ datname: string }[]>`SELECT datname FROM pg_database WHERE datname = ANY(${names}) ORDER BY datname`;
+    return rows.map((r) => r.datname).filter((n) => n !== sql.options.database);
+  } catch {
+    return [];
+  } finally {
+    await probe.end({ timeout: 1 }).catch(() => {});
+  }
 }
 
 /**
