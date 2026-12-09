@@ -2510,23 +2510,38 @@ data: ${JSON.stringify({ seq, runId: "run_1", ts: OLD, type, data })}
     return w.$<HTMLButtonElement>(".ga-confirm .ga-btn-primary")!;
   };
 
-  it("a decision that took the approval card away left the focus on the page: the paused screen takes it", async () => {
+  /** As Chromium does, the removal of the focused button is told as a focusout first, while it is still there. */
+  function focusoutOnRemoval(w: ReturnType<typeof mount>, button: HTMLButtonElement) {
+    const wrap = button.closest<HTMLElement>(".ga-msg")!;
+    const replace = wrap.replaceChildren.bind(wrap);
+    wrap.replaceChildren = (...nodes) => {
+      if (button.isConnected && w.root.activeElement === button) button.dispatchEvent(new FocusEvent("focusout", { bubbles: true, composed: true }));
+      replace(...nodes);
+    };
+  }
+
+  it("a decision on the approval card moves the focus to the input box; the paused screen then takes it", async () => {
     const { live, route } = liveRun();
     const w = mount(undefined, {}, route);
     const allow = await askedToConfirm(w, live);
     allow.focus();
-    // As Chromium does, the removal of the focused button is told as a focusout first, while it is still there.
-    const wrap = allow.closest<HTMLElement>(".ga-msg")!;
-    const replace = wrap.replaceChildren.bind(wrap);
-    wrap.replaceChildren = (...nodes) => {
-      if (allow.isConnected && w.root.activeElement === allow) allow.dispatchEvent(new FocusEvent("focusout", { bubbles: true, composed: true }));
-      replace(...nodes);
-    };
+    focusoutOnRemoval(w, allow);
     allow.click();
     await until(() => !w.$(".ga-confirm"));
     await tick();
-    expect(w.root.activeElement).toBeNull();
+    expect(w.root.activeElement).toBe(w.$(".ga-input"));
     // The pause stops the answer before the action: nothing was shown, so the paused screen.
+    live.push!("run.cancelled", { reason: "widget_paused", message: IT.paused });
+    await until(() => w.$("#ga-paused-text"));
+    expect(w.root.activeElement).toBe(w.$("#ga-paused-text"));
+  });
+
+  it("the pause took away the approval card that had the focus, which fell to the page: the paused screen takes it", async () => {
+    const { live, route } = liveRun();
+    const w = mount(undefined, {}, route);
+    const allow = await askedToConfirm(w, live);
+    allow.focus();
+    focusoutOnRemoval(w, allow);
     live.push!("run.cancelled", { reason: "widget_paused", message: IT.paused });
     await until(() => w.$("#ga-paused-text"));
     expect(w.root.activeElement).toBe(w.$("#ga-paused-text"));
