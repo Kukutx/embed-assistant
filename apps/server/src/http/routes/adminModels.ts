@@ -35,6 +35,8 @@ import {
   type ConnectionDeps,
 } from "../../models/connections.js";
 import { deleteModelOrder, listModelOrders, saveModelOrder } from "../../models/order.js";
+import { defaultRegion } from "../../models/region.js";
+import { hostingCountry } from "../../lib/vendor.js";
 import { param, route } from "../define.js";
 import { seesWholeAddress, WHOLE_ADDRESS_NOTE } from "../../auth/permissions.js";
 import type { AppEnv, Services } from "../env.js";
@@ -55,11 +57,17 @@ export function adminModelRoutes(app: Hono<AppEnv>, s: Services): void {
 
   route(app, {
       method: "get", path: "/v1/admin/model-connections", tag: A, summary: "List the AI models connected in the console",
-      description: `\`tz\`: the viewer's time zone (IANA), in which \`daysLeft\` and \`availability\` count the days to \`availableUntil\`; absent or unknown: UTC. ${WHOLE_ADDRESS_NOTE}`,
+      description:
+        "`tz`: the viewer's time zone (IANA), in which `daysLeft` and `availability` count the days to `availableUntil`; absent or unknown: UTC. " +
+        "`region`: where each processes the data, as an admin set it or else the default for its address (`regionAuto`); a model on your network " +
+        `is where the installation runs (the vendor's hosting country). ${WHOLE_ADDRESS_NOTE}`,
       auth: "admin", query: ModelConnectionListQuery, response: { status: 200, schema: z.array(ModelConnection) },
     },
-    async (c, { query }) =>
-      c.json((await listConnections(sql, tid(c))).map((r) => toModelConnection(r, deps.allowPrivate, deps.key, s.cfg.MODEL_EXPIRY_WARNING_DAYS, query.tz, seesWholeAddress(c.get("actor").role)))));
+    async (c, { query }) => {
+      const [rows, country] = await Promise.all([listConnections(sql, tid(c)), hostingCountry(sql)]);
+      const whole = seesWholeAddress(c.get("actor").role);
+      return c.json(rows.map((r) => toModelConnection(r, deps.allowPrivate, deps.key, s.cfg.MODEL_EXPIRY_WARNING_DAYS, query.tz, country, whole)));
+    });
 
   route(app, {
       method: "get", path: "/v1/admin/model-connections/output-markings", tag: A, summary: "Ways a model's answers can be marked as AI-generated",
@@ -72,10 +80,15 @@ export function adminModelRoutes(app: Hono<AppEnv>, s: Services): void {
 
   route(app, {
       method: "get", path: "/v1/admin/model-connections/location", tag: A, summary: "Where a connection would send the data",
-      description: "By the server's own rule, for a form before saving: `network` or `external` (Claude, an address outside your network, or any address while this server may not call private ones).",
+      description:
+        "By the server's own rule, for a form before saving: `network` or `external` (Claude, an address outside your network, or any address while this server may not call private ones), " +
+        "and the default `region` for these details (`eu`, `non_eu` or `unknown`; `model` matters for AWS Bedrock inference profiles).",
       auth: "admin", query: ModelLocationQuery, response: { status: 200, schema: ModelLocation },
     },
-    async (c, { query }) => c.json({ location: connectionLocation({ provider: query.provider, baseUrl: query.baseUrl?.trim() || null }, deps.allowPrivate) }));
+    async (c, { query }) => {
+      const target = { provider: query.provider, baseUrl: query.baseUrl?.trim() || null };
+      return c.json({ location: connectionLocation(target, deps.allowPrivate), region: defaultRegion({ ...target, model: query.model?.trim() || undefined }, await hostingCountry(sql)) });
+    });
 
   route(app, {
       method: "post", path: "/v1/admin/model-connections", tag: A, summary: "Connect an AI model",
@@ -85,7 +98,8 @@ export function adminModelRoutes(app: Hono<AppEnv>, s: Services): void {
         "before the server's own models, which stay as failover. The key is stored encrypted and never returned. " +
         "Addresses on a private network need OUTBOUND_ALLOW_PRIVATE_NETWORKS=true on the server (without it every connection counts as outside). A model outside your network, and Claude always, can serve " +
         "the `private` alias only with `trustedPrivate: true` (a provider your data-protection officer accepted); otherwise 400 with " +
-        "`reason: \"private_external\"`. Other replicas load the change within 15 seconds.",
+        "`reason: \"private_external\"`. `region` (`eu`, `non_eu`, `unknown`) corrects where it processes the data when the default for its address is wrong; null keeps the default. " +
+        "Other replicas load the change within 15 seconds.",
       auth: "admin", body: ModelConnectionInput, response: { status: 201, schema: ModelConnection },
     },
     async (c, { body }) => {
@@ -95,7 +109,7 @@ export function adminModelRoutes(app: Hono<AppEnv>, s: Services): void {
       try {
         const row = await createConnection(deps, tid(c), body);
         await s.connections.refresh();
-        return c.json(toModelConnection(row, deps.allowPrivate, deps.key, s.cfg.MODEL_EXPIRY_WARNING_DAYS), 201);
+        return c.json(toModelConnection(row, deps.allowPrivate, deps.key, s.cfg.MODEL_EXPIRY_WARNING_DAYS, "UTC", await hostingCountry(sql)), 201);
       } catch (err) {
         if (isUniqueViolation(err)) throw conflict(body.name);
         throw err;
@@ -106,7 +120,8 @@ export function adminModelRoutes(app: Hono<AppEnv>, s: Services): void {
       method: "patch", path: "/v1/admin/model-connections/{id}", tag: A, summary: "Update a connected AI model",
       description:
         "Leave out `apiKey` to keep the stored key; `null` removes it. The stored key is kept only with its provider and origin: a change of `provider`, or of `baseUrl` to another origin, " +
-        "without `apiKey` is a 400 with `details[].reason: \"secret_origin_changed\"` at `apiKey` (1.0.45). The same `private_external` rule as on create applies to the result when the change sets `provider`, `baseUrl`, `aliases` or `trustedPrivate`.",
+        "without `apiKey` is a 400 with `details[].reason: \"secret_origin_changed\"` at `apiKey` (1.0.45). The same `private_external` rule as on create applies to the result when the change sets `provider`, `baseUrl`, `aliases` or `trustedPrivate`. " +
+        "A `region` set holds for its address and model: a change of `baseUrl` or `model` goes back to the default for the new address, unless it sets another `region` too; `region: null` goes back to the default.",
       auth: "admin", body: ModelConnectionPatch, response: { status: 200, schema: ModelConnection },
     },
     async (c, { body }) => {
@@ -132,7 +147,7 @@ export function adminModelRoutes(app: Hono<AppEnv>, s: Services): void {
         const row = await updateConnection(deps, tid(c), current.id, body);
         if (!row) throw notFound("model connection");
         await s.connections.refresh();
-        return c.json(toModelConnection(row, deps.allowPrivate, deps.key, s.cfg.MODEL_EXPIRY_WARNING_DAYS));
+        return c.json(toModelConnection(row, deps.allowPrivate, deps.key, s.cfg.MODEL_EXPIRY_WARNING_DAYS, "UTC", await hostingCountry(sql)));
       } catch (err) {
         if (isUniqueViolation(err)) throw conflict(body.name ?? current.name);
         throw err;

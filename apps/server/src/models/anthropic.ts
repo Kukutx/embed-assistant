@@ -1,4 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
+import type { Region } from "@m-ai-a/protocol";
 import type { ChatChunk, ChatModel, ChatRequest, ChatTurn } from "./types.js";
 import { ModelError, failsOver } from "./types.js";
 import { injectTraceHeaders } from "../lib/telemetry.js";
@@ -28,6 +29,8 @@ export interface AnthropicOptions {
   outside?: boolean | undefined;
   /** The address guard refuses its address (ChatModel.refusedAddress). */
   refusedAddress?: "outbound" | "address" | undefined;
+  /** Where it processes the data as the operator set it (ChatModel.region). */
+  region?: Region | undefined;
 }
 
 /** Models that accept the server-side `fallbacks: "default"` parameter. */
@@ -43,6 +46,7 @@ export class AnthropicChat implements ChatModel {
   readonly privateOverride: boolean | undefined;
   readonly outside: boolean | undefined;
   readonly refusedAddress: "outbound" | "address" | undefined;
+  readonly region: Region | undefined;
   private client: Anthropic | null = null;
 
   constructor(private readonly o: AnthropicOptions) {
@@ -52,6 +56,7 @@ export class AnthropicChat implements ChatModel {
     this.privateOverride = o.privateOverride;
     this.outside = o.outside;
     this.refusedAddress = o.refusedAddress;
+    this.region = o.region;
   }
 
   available(): boolean {

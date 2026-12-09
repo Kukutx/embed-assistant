@@ -39,18 +39,19 @@ import {
   toConversation,
   toMessage,
   touchConversation,
+  widgetPausedNow,
   type ConversationRow,
   type MessageRow,
   type Owner,
   type RunRow,
 } from "../../db/store.js";
-import { ApiError, badRequest, conflictBecause, notFound } from "../../lib/errors.js";
+import { ApiError, badRequest, conflictBecause, notFound, widgetPaused } from "../../lib/errors.js";
 import { newId } from "../../lib/ids.js";
 import { metrics } from "../../lib/metrics.js";
 import { pageUrlOnly, redactPii } from "../../lib/pii.js";
 import { ackGiven, ackNotice, privacyAckOf, privacyAckRequired } from "../../lib/privacyAck.js";
 import { budgetUsedUp as usedUp } from "../../lib/rateLimit.js";
-import { lostRunMessage, type RefusedRun } from "../../runs/executor.js";
+import { lostRunMessage, pausedRunMessage, type RefusedRun } from "../../runs/executor.js";
 import { RunEventInbox } from "../../runs/events.js";
 import { requestHandoff } from "../../runs/handoff.js";
 import {
@@ -243,12 +244,17 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
       path: "/v1/conversations",
       tag: "Chat",
       summary: "Create a conversation",
+      description: "403 `widget_paused` while the widget is paused.",
       auth: "session",
       body: CreateConversationRequest,
       response: { status: 201, schema: Conversation },
     },
     async (c, { body }) => {
       const sess = c.get("session");
+      // A paused widget starts nothing new. Its cached row may be a few seconds old: a pause there is confirmed on the
+      // database (a resume on another instance counts at once); a pause made elsewhere is seen within seconds.
+      const widget = c.get("widget");
+      if (widget.paused_at && (await widgetPausedNow(sql, widget.tenant_id, widget.id))) throw widgetPaused();
       const conv = await createConversation(
         sql,
         { ...owner(c), assistantId: c.get("widget").assistant_id, subjectKind: sess.subjectKind },
@@ -457,7 +463,8 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
         "Only one answer may be in progress per conversation (409 `run_active`); once its answer is complete (`message.completed`) " +
         "the next question is accepted, while that run may still add suggestions. Sending the same idempotencyKey again returns the original run. " +
         "When the widget asks visitors to acknowledge its privacy notice, a conversation without that acknowledgement gets 428 " +
-        "`privacy_ack_required` (in either mode) with the text and links to show in `details`: acknowledge with POST /v1/conversations/{id}/privacy-ack, then ask again.",
+        "`privacy_ack_required` (in either mode) with the text and links to show in `details`: acknowledge with POST /v1/conversations/{id}/privacy-ack, then ask again. " +
+        "While the widget is paused, 403 `widget_paused` (a conversation a person handles gets 409 `human_mode` as usual).",
       auth: "session",
       body: CreateRunRequest,
       response: { status: 202, schema: CreateRunResponse },
@@ -471,6 +478,9 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
         const existing = await findIdempotentRun(conv.id, body.idempotencyKey);
         if (existing) return c.json(existing, 202);
       }
+      // A paused widget answers nothing: no acknowledgement to ask for first. A cached pause is confirmed on the database
+      // (resumed on another instance: taken at once); the question is checked on the database again below.
+      if (conv.mode !== "human" && widget.paused_at && (await widgetPausedNow(sql, widget.tenant_id, widget.id))) throw widgetPaused();
       // In either mode, as /messages: the acknowledgement first.
       requireAck(c, conv);
       if (conv.mode === "human") {
@@ -501,6 +511,12 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
           }
           const [mode] = await tx<{ mode: string }[]>`SELECT mode FROM conversations WHERE id = ${conv.id}`;
           if (mode?.mode === "human") throw conflictBecause("a person is handling this conversation", "human_mode", { mode: "human" });
+          // Paused now, whatever the cached widget says. FOR SHARE: a pause (an UPDATE) waits for this question, or
+          // this waits for the pause and reads it, so no question is taken once the pause has returned.
+          const [now] = await tx<{ paused_at: Date | null }[]>`
+            SELECT paused_at FROM widgets WHERE tenant_id = ${conv.tenant_id} AND id = ${widget.id} FOR SHARE`;
+          if (!now) throw notFound("widget");
+          if (now.paused_at) throw widgetPaused();
           // A run whose answer is complete only adds suggestions now: it does not hold the conversation.
           const active = await tx`
             SELECT 1 FROM runs r WHERE r.conversation_id = ${conv.id} AND r.status IN ('queued', 'running')
@@ -773,13 +789,17 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
   /** The final event of a run that ended without one (its executor stopped first); sent, not stored. */
   async function endedWithoutFinalEvent(runId: string, seq: number, status: string): Promise<RunEvent> {
     const ts = new Date().toISOString();
-    if (status === "cancelled") return { seq, runId, type: "run.cancelled", data: {}, ts } as RunEvent;
     // The answer was stored as complete before its final event was lost: it did complete.
     if (status === "completed") return { seq, runId, type: "run.completed", data: { usage: null }, ts } as RunEvent;
-    const [r] = await sql<{ question: string | null; locale: string | null; default_locale: string | null }[]>`
-      SELECT (SELECT content FROM messages WHERE id = r.user_message_id) AS question, r.context->>'locale' AS locale,
+    const [r] = await sql<{ error_code: string | null; question: string | null; locale: string | null; default_locale: string | null }[]>`
+      SELECT r.error_code, (SELECT content FROM messages WHERE id = r.user_message_id) AS question, r.context->>'locale' AS locale,
         (SELECT default_locale FROM widgets WHERE id = r.widget_id) AS default_locale
       FROM runs r WHERE r.id = ${runId}`;
+    if (status === "cancelled") {
+      // Cut off by a pause of the widget: said as its executor says it, so the widget shows the paused screen.
+      const data = r?.error_code === "widget_paused" ? { reason: "widget_paused", message: pausedRunMessage(r.question, r.locale, r.default_locale) } : {};
+      return { seq, runId, type: "run.cancelled", data, ts } as RunEvent;
+    }
     s.log.warn({ runId, status }, "run ended without a final event; the stream ends it as executor_lost");
     return { seq, runId, type: "run.failed", data: { code: "executor_lost", message: lostRunMessage(r?.question ?? null, r?.locale, r?.default_locale) }, ts } as RunEvent;
   }
@@ -825,7 +845,8 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
       summary: "Answer a tool.input_required event",
       description:
         "Send the result of a page tool (`output`, optional `isError`) or the visitor's decision on an action " +
-        "(`approved`). Each call id can be answered once.",
+        "(`approved`). Each call id can be answered once. While the widget is paused it is still accepted (204): the run then ends with " +
+        "run.cancelled (reason `widget_paused`) without performing the action or calling the model again.",
       auth: "session",
       body: ToolResultRequest,
       response: { status: 204, description: "Accepted" },
@@ -858,7 +879,8 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
         "(transcript and summary included). Returns the message to show the visitor. Asking again while the request is open keeps its time " +
         "(the place in the queue) and reason, and notifies the team again at most every 10 minutes. After a hand-back it keeps the " +
         "hand-back time and the first reason and notifies the team; after a resolve it is a new request. " +
-        "Like a question, it needs the privacy acknowledgement when the widget asks for one (428 `privacy_ack_required`).",
+        "Like a question, it needs the privacy acknowledgement when the widget asks for one (428 `privacy_ack_required`). " +
+        "While the widget is paused a request is still taken (a person can help), and the webhook's `summary` is null (no model is called).",
       auth: "session",
       body: HandoffRequest,
       response: { status: 200, schema: HandoffResult },
@@ -896,7 +918,8 @@ export function chatRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache)
       description:
         "Only in `human` mode (after someone on the team joined). Stores the message without generating an AI answer; " +
         "replies arrive on GET /v1/conversations/{id}/events. In `assistant` mode use POST /runs (this returns 409). " +
-        "Like a question, it needs the privacy acknowledgement when the widget asks for one (428 `privacy_ack_required`, in either mode).",
+        "Like a question, it needs the privacy acknowledgement when the widget asks for one (428 `privacy_ack_required`, in either mode). " +
+        "It goes on while the widget is paused.",
       auth: "session",
       body: PostMessageRequest,
       response: { status: 201, schema: Message },

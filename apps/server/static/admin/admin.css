@@ -68,6 +68,8 @@ svg.icon{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-w
 .who-text{display:grid;min-width:0;line-height:1.3}
 /* A long account name wraps to a second line; the whole name is in the title. */
 .who .name{font-weight:600;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+/* Signed in with a key: a key in the circle, not a letter. */
+.who .avatar .icon,.account[open] .who .avatar .icon{margin:0;color:inherit;transform:none}
 .who .role{font-size:12px;color:var(--muted)}
 .account-menu{position:absolute;left:10px;right:10px;bottom:calc(100% + 4px);display:grid;grid-template-columns:minmax(0,1fr);gap:10px;padding:12px;background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow-lg)}
 .account-menu label{font-size:12px;color:var(--muted)}
@@ -141,8 +143,12 @@ input[readonly],textarea[readonly],input:disabled:not([type=checkbox]):not([type
 textarea{min-height:90px;resize:vertical}
 input[type=checkbox],input[type=radio]{width:auto;accent-color:var(--accent-ink)}
 input[type=checkbox]:focus,input[type=radio]:focus{box-shadow:none}
+/* input:focus drops the outline: tick boxes and radios get it back for the keyboard. */
+input[type=checkbox]:focus-visible,input[type=radio]:focus-visible{outline:2px solid var(--accent-ink);outline-offset:2px}
 .check{display:flex;flex-direction:row;align-items:center;gap:8px;font-weight:400}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+/* Under a status: a line that says what it means, and its action (a refused list, a read in part). A variable with a default, for the tokens to come. */
+.status-line{margin-top:var(--space-xs,.375rem)}
 .badge{display:inline-block;padding:1px 8px;border-radius:99px;font-size:12px;font-weight:500;background:var(--code);color:var(--muted);white-space:nowrap}
 .badge.ok{color:var(--ok);background:color-mix(in srgb,var(--ok) 12%,var(--panel))}
 .badge.bad{color:var(--danger);background:color-mix(in srgb,var(--danger) 12%,var(--panel))}
@@ -186,12 +192,30 @@ td.row .btn{padding:4px 10px;font-size:13px}
 /* The actions of a row stay in view when a wide table scrolls sideways. */
 td.row:last-child{position:sticky;right:0;background:var(--panel)}
 tbody tr:hover td.row:last-child{background:color-mix(in srgb,var(--hover) 60%,var(--panel))}
+/* A row that gets the focus back after its action: the ring is drawn inside its cells, so the sticky actions do not cut it (phones show rows as cards, with the usual ring). */
+@media (min-width:601px){tbody tr[tabindex]:focus-visible{outline:none}
+tbody tr[tabindex]:focus-visible>td{box-shadow:inset 0 2px 0 var(--accent-ink),inset 0 -2px 0 var(--accent-ink)}
+tbody tr[tabindex]:focus-visible>td:first-child{box-shadow:inset 2px 2px 0 var(--accent-ink),inset 0 -2px 0 var(--accent-ink)}
+tbody tr[tabindex]:focus-visible>td:last-child{box-shadow:inset -2px 2px 0 var(--accent-ink),inset 0 -2px 0 var(--accent-ink)}}
 /* Addresses (address() in lib/ui.js) break after their punctuation only in a narrow card (below); elsewhere they wrap as before. */
 .addr wbr{display:none}
-/* A narrow card (a narrow window, or the menu beside it; phones have their own layout below): cells and column names are tighter,
-   row actions and column names wrap, addresses break after their punctuation, the other columns keep whole words and the main
-   column at least 9rem. A table still too wide scrolls under its actions, shaded at their edge while something is hidden there. */
+/* In a table (phones have their own layout below): the main column keeps at least 9rem, so a long line elsewhere (a status
+   that explains itself) never cuts its name inside a word; and such a line keeps a reading width, leaving the room to the others.
+   A table with such lines wraps its row actions as a narrow card does, so a wide window gives that room to the lines and names. */
 @media (min-width:601px){
+  table:has(td.row) td:first-child{min-width:9rem}
+  td .status-line{max-width:var(--status-line-measure,52ch)}
+  table:has(td .status-line) td.row{white-space:normal;padding-bottom:4px}
+  table:has(td .status-line) td.row>*{margin-bottom:6px}
+}
+/* A narrow card (a narrow window, or the menu beside it; phones have their own layout below): cells and column names are tighter,
+   row actions and column names wrap, addresses break after their punctuation, the other columns keep whole words. */
+@media (min-width:601px){
+  /* At any width: a table with row actions lets its column names wrap before it grows wider than its card; one still wider
+     scrolls under its actions, shaded at their edge while something is hidden there. */
+  table:has(td.row) th{white-space:normal;word-break:keep-all}
+  table:has(td.row)>thead th:last-child{position:sticky;right:0;background:var(--panel)}
+  td.row:last-child::before,table:has(td.row)>thead th:last-child::before{content:"";position:absolute;top:0;bottom:0;right:100%;width:12px;background:linear-gradient(to left,color-mix(in srgb,var(--fg) 14%,transparent),transparent);opacity:0;pointer-events:none;animation:hidden-under linear both;animation-timeline:--card-x}
   @container (max-width:64rem){
     .addr wbr{display:inline}
     table:has(td.row) :is(th,td){padding-inline:6px}
@@ -199,11 +223,8 @@ tbody tr:hover td.row:last-child{background:color-mix(in srgb,var(--hover) 60%,v
     th{white-space:normal;word-break:keep-all}
     td.row{white-space:normal;padding-bottom:4px}
     td.row>*{margin-bottom:6px}
-    table:has(td.row)>thead th:last-child{position:sticky;right:0;background:var(--panel)}
     td.row:last-child,table:has(td.row)>thead th:last-child{box-shadow:inset 1px 0 0 var(--border)}
-    td.row:last-child::before,table:has(td.row)>thead th:last-child::before{content:"";position:absolute;top:0;bottom:0;right:100%;width:12px;background:linear-gradient(to left,color-mix(in srgb,var(--fg) 14%,transparent),transparent);opacity:0;pointer-events:none;animation:hidden-under linear both;animation-timeline:--card-x}
     table:has(td.row) td{overflow-wrap:break-word}
-    table:has(td.row) td:first-child{min-width:9rem}
     table:has(td.row) :is(td:first-child,td.mono,td .mono){overflow-wrap:anywhere}
   }
   /* Narrower still: tags wrap too. */
@@ -211,6 +232,8 @@ tbody tr:hover td.row:last-child{background:color-mix(in srgb,var(--hover) 60%,v
 }
 /* Shown at the start of the scroll, gone at its end. */
 @keyframes hidden-under{from{opacity:1}to{opacity:0}}
+/* A note under a cell's value (a region set back to automatic): wraps to the width the column has, never widening it. */
+td .cell-note{contain:inline-size}
 /* A button that opens a row (a conversation's title): wraps like text. */
 .btn.cell-btn{display:inline-block;max-width:100%;white-space:normal;text-align:start;overflow-wrap:anywhere}
 /* An id that is only a hint: one line, the whole value in its title. */
@@ -230,20 +253,22 @@ input[aria-invalid="true"],textarea[aria-invalid="true"],select[aria-invalid="tr
 
 /* ---------------------------------------------------------------- sign-in */
 .login{max-width:420px;margin:12vh auto;padding:0 16px}
+.login h1.step,.sign-in-again h3{font-size:15.5px;margin:0 0 12px;font-weight:620}
+.login h1[tabindex="-1"]:focus,.sign-in-again h3[tabindex="-1"]:focus{outline:none}
 .login .card{padding:28px}
 .login .brand{padding:0 0 18px}
 .login-lang{text-align:center;margin-top:12px}
-.login .btn.block{width:100%;justify-content:center}
-.login form>div:empty{display:none}
-.login .card>.btn.block,.login .card>div>.btn.block{margin-top:8px}
-.login form .notice{margin-bottom:0}
+.login .btn.block,.sign-in-again .btn.block{width:100%;justify-content:center}
+.login form>div:empty,.sign-in-again form>div:empty{display:none}
+.login .card>.btn.block,.login .card>div>.btn.block,.sign-in-again .dlg-body>div>.btn.block{margin-top:8px}
+.login form .notice,.sign-in-again form .notice{margin-bottom:0}
 .login .or{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:12.5px;margin:16px 0 8px}
 .login .or::before,.login .or::after{content:"";flex:1;border-top:1px solid var(--border)}
-.login .other-ways{margin-top:18px;font-size:13.5px}
-.login .other-ways>summary{color:var(--muted)}
-.login .other-ways[open]>summary{margin-bottom:10px}
-.login label.check{display:flex;align-items:center;gap:8px;font-weight:400;font-size:13px;margin:-4px 0 10px}
-.login label.check input{width:auto;margin:0}
+.login .other-ways,.sign-in-again .other-ways{margin-top:18px;font-size:13.5px}
+.login .other-ways>summary,.sign-in-again .other-ways>summary{color:var(--muted)}
+.login .other-ways[open]>summary,.sign-in-again .other-ways[open]>summary{margin-bottom:10px}
+.login label.check,.sign-in-again label.check{display:flex;align-items:center;gap:8px;font-weight:400;font-size:13px;margin:-4px 0 10px}
+.login label.check input,.sign-in-again label.check input{width:auto;margin:0}
 .totp-setup .qr{display:block;margin:8px auto 12px;width:200px;max-width:100%;height:auto;background:#fff;padding:8px;border-radius:8px}
 .totp-setup .key{font-size:14px;letter-spacing:.04em;overflow-wrap:anywhere}
 .totp-setup>.row{margin-bottom:16px}

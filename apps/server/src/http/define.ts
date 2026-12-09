@@ -21,10 +21,16 @@ export interface RouteSpec<B extends z.ZodType | undefined, Q extends z.ZodType 
   description?: string;
   auth: Auth;
   body?: B;
+  /**
+   * The body may be left out, for a route that took no body before and keeps its callers: only a body sent as
+   * JSON is read, and anything but a JSON object is `{}` (no body, a blank one, `null`, `[]` as PHP's
+   * json_encode([]) sends, a form or text whatever it holds). A body sent as JSON that does not parse is a 400.
+   */
+  bodyOptional?: boolean;
   /** Media types of a non-JSON request body (read by the handler itself), for the OpenAPI document. */
   rawBody?: string[];
   query?: Q;
-  response: { status: number; schema?: z.ZodType; description?: string; contentType?: string };
+  response: { status: number; schema?: z.ZodType; description?: string; contentType?: string; also?: { contentType: string }[] };
   /** Error code for text no database can store in the body (default bad_request; e.g. file_binary for an imported file). */
   unstorableCode?: ErrorCode;
   /** An owner-only action: other roles get 403 `owner_only`, even with the route's permission. */
@@ -63,14 +69,20 @@ export function route<B extends z.ZodType | undefined = undefined, Q extends z.Z
     // Text no database can store (NUL, unpaired surrogates) is refused wherever it comes from.
     for (const [name, value] of Object.entries(c.req.param() as Record<string, string>)) unstorable(value, name, "path");
     if (spec.body) {
-      let raw: unknown;
-      try {
-        raw = await c.req.json();
-      } catch {
-        throw badRequest("request body must be valid JSON");
+      if (spec.bodyOptional) {
+        // Only what the route reads is checked: the fields it does not know are dropped first.
+        body = parseOr400(spec.body, await optionalBody(c), "body");
+        unstorable(body, "", "body", 0, spec.unstorableCode);
+      } else {
+        let raw: unknown;
+        try {
+          raw = await c.req.json();
+        } catch {
+          throw badRequest("request body must be valid JSON");
+        }
+        unstorable(raw, "", "body", 0, spec.unstorableCode);
+        body = parseOr400(spec.body, raw, "body");
       }
-      unstorable(raw, "", "body", 0, spec.unstorableCode);
-      body = parseOr400(spec.body, raw, "body");
     }
     if (spec.query) {
       const q = c.req.query();
@@ -79,6 +91,22 @@ export function route<B extends z.ZodType | undefined = undefined, Q extends z.Z
     }
     return handler(c, { body, query } as Input<B, Q>);
   });
+}
+
+/**
+ * The body of a `bodyOptional` route: read only when it is sent as JSON (`application/json` or a `+json` type),
+ * and then a JSON object; anything else is `{}`, whatever it holds (a form, text, JSON that does not parse), as
+ * these routes took any body before they read one.
+ */
+async function optionalBody(c: Context<AppEnv>): Promise<unknown> {
+  if (!/^application\/(?:[\w.-]+\+)?json\s*(?:;|$)/i.test(c.req.header("content-type") ?? "")) return {};
+  let value: unknown;
+  try {
+    value = JSON.parse(await c.req.text());
+  } catch {
+    return {};
+  }
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
 }
 
 function parseOr400(schema: z.ZodType, value: unknown, where: string): unknown {
@@ -164,7 +192,13 @@ export function openApiDocument(baseUrl: string, version: string): Record<string
         [String(r.response.status)]: {
           description: r.response.description ?? "OK",
           ...(r.response.schema
-            ? { content: { [r.response.contentType ?? "application/json"]: { schema: toSchema(r.response.schema, "output") } } }
+            ? {
+                content: {
+                  [r.response.contentType ?? "application/json"]: { schema: toSchema(r.response.schema, "output") },
+                  // Other formats of the same answer (a CSV of a JSON report), as text.
+                  ...Object.fromEntries((r.response.also ?? []).map((a) => [a.contentType, { schema: { type: "string" } }])),
+                },
+              }
             : r.response.contentType?.startsWith("image/")
               ? { content: { [r.response.contentType]: { schema: { type: "string", format: "binary" } } } }
               : {}),
@@ -175,7 +209,7 @@ export function openApiDocument(baseUrl: string, version: string): Record<string
         },
       },
     };
-    if (r.body) op.requestBody = { required: true, content: { "application/json": { schema: toSchema(r.body, "input") } } };
+    if (r.body) op.requestBody = { required: !r.bodyOptional, content: { "application/json": { schema: toSchema(r.body, "input") } } };
     else if (r.rawBody) op.requestBody = { required: true, content: Object.fromEntries(r.rawBody.map((t) => [t, { schema: { type: "string", format: "binary" } }])) };
     (paths[r.path] ??= {})[r.method] = op;
   }

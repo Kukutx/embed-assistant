@@ -14,7 +14,7 @@ import { createTenant, insertAdminKey } from "../src/db/store.js";
 import { createApp } from "../src/http/app.js";
 import type { Services } from "../src/http/env.js";
 import { ApiNoText, decodeEntities, itemDate, previewApi, readApiPages, renderItem, storedSettings, syncApi, valueAt, type ApiReadConfig } from "../src/knowledge/connectors/jsonApi.js";
-import { ingestSource } from "../src/knowledge/ingest.js";
+import { ingestJob, ingestSource } from "../src/knowledge/ingest.js";
 import { createLogger } from "../src/lib/log.js";
 import { ModelRegistry } from "../src/models/registry.js";
 import { createServices } from "../src/services.js";
@@ -339,8 +339,11 @@ describe.skipIf(!DB)("api sources (postgres)", () => {
 
   afterAll(async () => {
     if (!sql) return;
-    await s.executor.shutdown(1000);
-    await sql.end({ timeout: 5 });
+    try {
+      await s?.executor.shutdown(1000);
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
   });
 
   it("stores headers encrypted and never returns them", async () => {
@@ -487,10 +490,10 @@ describe.skipIf(!DB)("api sources (postgres)", () => {
       expect(short.lastError).toMatch(/^the API returned 2 items, less than half of the 5 of the last complete sync, so nothing was removed/);
       expect(await state()).toMatchObject({ goodItems: 5 });
 
-      // A 200 with an empty list changes nothing.
+      // A 200 with an empty list changes nothing (the sync fails; its job is not tried again, 1.0.45).
       feed = [];
-      await expect(sync()).rejects.toThrow(/the API returned no items/);
-      expect(await source()).toMatchObject({ status: "failed", documentCount: 5 });
+      await sync();
+      expect(await source()).toMatchObject({ status: "failed", lastError: "the API returned no items", documentCount: 5 });
 
       // Half or more is an ordinary change: removed items go, and the new count is the measure.
       feed = ITEMS.slice(0, 3).map((x) => ({ ...x }));
@@ -503,12 +506,21 @@ describe.skipIf(!DB)("api sources (postgres)", () => {
       feed = ITEMS.slice(0, 1).map((x) => ({ ...x }));
       await sync();
       expect(await source()).toMatchObject({ status: "succeeded", documentCount: 3 });
-      expect((await source()).lastError).toMatch(/returned 1 items, less than half of the 3/);
+      expect((await source()).lastError).toMatch(/^the API returned 1 items, less than half of the 3 documents the source holds, so nothing was removed/);
 
-      // Changing the settings (here the item limit) accepts the smaller list.
+      // After a change of the settings (here the item limit) too, 1.0.45: the smaller list is refused, and accepted once.
       await admin("PATCH", `/sources/${feedId}`, { maxPages: 400 }, 200);
       await sync();
-      expect(await source()).toMatchObject({ status: "succeeded", lastError: null, documentCount: 1 });
+      const changed = await source();
+      expect(changed).toMatchObject({ status: "succeeded", documentCount: 3, shorterList: { items: 1, lastComplete: 3, held: true, toRemove: 2 } });
+      // These tests sync without the job queue: the job queued with the source is not one to wait for.
+      await sql`UPDATE jobs SET status = 'succeeded' WHERE type = 'ingest_source' AND status = 'queued' AND payload->>'sourceId' = ${feedId}`;
+      await admin("POST", `/sources/${feedId}/sync`, { acceptShorterList: { id: changed.shorterList.id } }, 202);
+      const [job] = await sql<{ id: string; payload: Record<string, unknown> }[]>`
+        SELECT id, payload FROM jobs WHERE type = 'ingest_source' AND status = 'queued' AND payload->>'sourceId' = ${feedId}`;
+      await ingestJob(s.ingest)({ tenant_id: tenantId, id: job!.id, attempts: 1, payload: job!.payload });
+      await sql`UPDATE jobs SET status = 'succeeded' WHERE id = ${job!.id}`;
+      expect(await source()).toMatchObject({ status: "succeeded", lastError: null, documentCount: 1, shorterList: null });
       expect(await state()).toMatchObject({ goodItems: 1 });
     });
 
@@ -526,13 +538,15 @@ describe.skipIf(!DB)("api sources (postgres)", () => {
       const limited = await admin("GET", `/sources/${id}`, undefined, 200);
       expect(limited).toMatchObject({ status: "succeeded", documentCount: 5 });
       expect(limited.lastError).toBe(`could not read the items after the first 3 (the API has more than the item limit: raise "Max items" in the source's settings), so nothing was removed`);
+      // The same as a code with the limit, which the console words in its language.
+      expect(limited.syncNotes).toEqual([{ code: "page_limit", params: { limit: 3 } }]);
       expect((await docs(id)).find((d) => d.external_id === "1")!.title).toBe("Item 1 renamed");
 
       // A list exactly as long as the limit is complete: the item gone upstream goes here too.
       feed = feed.slice(0, 4);
       await admin("PATCH", `/sources/${id}`, { maxPages: 4 }, 200);
       await run();
-      expect(await admin("GET", `/sources/${id}`, undefined, 200)).toMatchObject({ status: "succeeded", lastError: null, documentCount: 4 });
+      expect(await admin("GET", `/sources/${id}`, undefined, 200)).toMatchObject({ status: "succeeded", lastError: null, documentCount: 4, syncNotes: [] });
     });
   });
 });

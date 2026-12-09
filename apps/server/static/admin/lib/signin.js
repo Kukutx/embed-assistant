@@ -3,10 +3,12 @@
 import { signedIn } from "./auth.js";
 import { tx } from "./i18n.js";
 import { render } from "./nav.js";
-import { ApiError, KEY, announce, brand, busy, busySubmit, copyButton, errorNotice, field, fmtDate, h, langSelect, notice, supportLine } from "./ui.js";
+import { ApiError, KEY, announce, brand, busy, busySubmit, copyButton, errorNotice, field, fmtDate, h, langSelect, modal, notice, supportLine } from "./ui.js";
 
 /** Where a set-password link's token is kept in this tab once it is out of the address bar. */
 const LINK_KEY = "m-ai-a-set-password";
+/** How this tab signed in ("password"), so that "Sign in again" offers the same way. */
+export const WAY_KEY = "m-ai-a-sign-in-way";
 
 /** POST to a sign-in route: JSON in and out; a refusal throws ApiError (status, code, details). */
 export async function authPost(path, body) {
@@ -59,12 +61,16 @@ export function signInErrorText(err) {
       return tx("This sign-in has expired. Start again.");
     case "code_wrong":
       return tx("The code is wrong. Check that your phone's time is correct.");
+    case "code_used":
+      return tx("This code was already used. Wait for the next code (at most 30 seconds).");
+    case "too_many_codes":
+      return tx("Too many wrong codes. For your safety, sign in again from the start.");
     case "held":
       return tx("Too many wrong codes. Wait {0} minutes and try again.", Math.max(1, Math.ceil((err.retryAfter ?? 60) / 60)));
     case "not_postponable":
-      return tx("A second factor is required now: set one up.");
+      return tx("Two-step verification is required now: set it up.");
     case "secret_unreadable":
-      return tx("Your authenticator app cannot be checked on this server. Use a recovery code, or ask an administrator to reset your second factor.");
+      return tx("Your authenticator app cannot be checked on this server. Use a recovery code, or ask an administrator to reset your two-step verification.");
     case "no_passkey":
       return tx("No passkey of this account works on this address of the console. Use a code.");
     case "passkey_invalid":
@@ -76,6 +82,14 @@ export function signInErrorText(err) {
       return null;
   }
 }
+/** A refused code's message. With one try left it says that first, on a line of its own: the next wrong code ends the sign-in. */
+function lastTry(err, text) {
+  const box = notice(text, true);
+  if (err.details?.left === 1) box.prepend(h("strong", { style: "display:block;margin-bottom:4px", text: tx("Last try: if the next code is wrong too, you will have to start the sign-in again.") }));
+  return box;
+}
+/** Refusals after which this sign-in cannot go on: only going back is left. */
+const ENDED = new Set(["pending_expired", "too_many_codes"]);
 const RULES = () => ({
   too_short: tx("Too short: use at least 15 characters."),
   too_long: tx("Too long: use at most 128 characters."),
@@ -85,7 +99,7 @@ const RULES = () => ({
 });
 const failure = (err) => {
   const text = passkeyCancelText(err) ?? signInErrorText(err);
-  return text ? notice(text, true) : errorNotice(err);
+  return text ? lastTry(err, text) : errorNotice(err);
 };
 
 /** "Show password" for the password fields of one form. */
@@ -99,37 +113,120 @@ function showPasswords(...inputs) {
 
 const passwordInput = (autocomplete, name = "password") => h("input", { type: "password", name, autocomplete, required: true, maxlength: 1024, spellcheck: "false", autocapitalize: "off" });
 
-/** A sign-in step on its own card (forgot password, set a password), with the language picker below. */
-export function signInCard(...content) {
-  return h("div", { class: "login" }, h("div", { class: "card" }, brand(tx("Admin console")), ...content), h("div", { class: "login-lang" }, supportLine(), langSelect()));
+/**
+ * A sign-in step on its own card, with the language picker below. `title` is the step's heading and the
+ * page's h1; without one (the sign-in page) the h1 is for screen readers only.
+ */
+export function signInCard(title, ...content) {
+  const heading = h("h1", { class: title ? "step" : "visually-hidden", tabindex: "-1", text: title ?? tx("Sign in") });
+  return h("main", { class: "login" }, h("div", { class: "card" }, brand(tx("Admin console")), heading, ...content), h("div", { class: "login-lang" }, supportLine(), langSelect()));
 }
+
+/** The e-mail typed for the sign-in under way: "Back to sign-in" puts it back (this tab's memory only). */
+let typedEmail = "";
+let prefillEmail = "";
+
+/**
+ * Where the steps after the password show, and what ends them. The page: each step on its own card, and
+ * the console opens at the end. "Sign in again" passes its own (auth.js): the steps show in its dialog.
+ */
+const PAGE = {
+  show(title, ...content) {
+    const card = signInCard(title, ...content);
+    document.getElementById("app").replaceChildren(card);
+    // Screen readers and the keyboard start at the new step; a step with a field focuses it next.
+    card.querySelector("h1").focus();
+  },
+  back() {
+    prefillEmail = typedEmail;
+    render();
+  },
+  async done() {
+    history.replaceState(null, "", "/admin/#/");
+    await signedIn();
+    announce(tx("Signed in."));
+  },
+};
 
 /** Goes on after a correct password: a session, or the next step (a second factor, or its setup). */
-export async function continueSignIn(step) {
+export async function continueSignIn(step, flow = PAGE) {
   if (step.next === "done") {
     sessionStorage.setItem(KEY, step.token);
-    history.replaceState(null, "", "/admin/#/");
+    sessionStorage.setItem(WAY_KEY, "password");
+    typedEmail = "";
+    if (flow === PAGE) history.replaceState(null, "", "/admin/#/");
     const finish = async () => {
-      await signedIn();
-      announce(tx("Signed in."));
+      const address = location.hash;
+      await flow.done();
+      if (step.recoveryCodesLeft === undefined) return;
+      // Opening the console may have moved to its first page: a dialog opened before that move would close with it.
+      if (location.hash !== address) await new Promise((resolve) => window.addEventListener("hashchange", resolve, { once: true }));
+      recoveryCodeUsed(step.recoveryCodesLeft);
     };
     // Right after setting up a second factor: the recovery codes first, shown this once.
-    if (step.recoveryCodes?.length) return show(signInCard(recoveryCodesPanel(step.recoveryCodes, step.user?.email, finish)));
+    if (step.recoveryCodes?.length) return flow.show(tx("Recovery codes"), recoveryCodesPanel(step.recoveryCodes, step.user?.email, finish, { heading: false }));
     return finish();
   }
-  if (step.next === "second-factor") return secondFactorView(step);
-  return setupView(step);
+  if (step.next === "second-factor") return secondFactorView(step, flow);
+  return setupView(step, flow);
 }
 
-const show = (card) => document.getElementById("app").replaceChildren(card);
-const backButton = () => h("button", { class: "btn ghost block", type: "button", text: tx("Back to sign-in"), onclick: () => render() });
+/** Once after signing in with a recovery code: how many are left, and where to make new ones. */
+function recoveryCodeUsed(left) {
+  const dlg = modal(
+    tx("Recovery code used"),
+    h(
+      "div",
+      {},
+      h("p", { text: tx("You signed in with a recovery code, which no longer works now. Recovery codes left: {0}.", left) }),
+      left < 3 ? notice(tx("Make new recovery codes in My account before they run out."), true) : null,
+      h("div", { class: "row end" }, h("button", { class: "btn primary", type: "button", text: tx("My account"), onclick: () => (dlg.close(), (location.hash = "#/account")) })),
+    ),
+  );
+  dlg.classList.add("narrow");
+}
+
+/** "Back to sign-in" on the page; the dialog of "Sign in again" names its own ("Back"). */
+const backButton = (flow) => h("button", { class: "btn ghost block", type: "button", text: flow.backLabel ?? tx("Back to sign-in"), onclick: () => flow.back() });
+
+/** The step cannot go on (it expired, or too many wrong codes): only "Back to sign-in" is left, with the focus. */
+function endStep(card, back) {
+  for (const b of card.querySelectorAll("button")) if (b !== back) b.hidden = true;
+  for (const i of card.querySelectorAll("input")) i.disabled = true;
+  back.classList.replace("ghost", "primary");
+  back.focus();
+}
+
+/**
+ * Why a setup step failed. One that ended may also have been ended by a factor set up meanwhile (in another
+ * tab): the server keeps nothing of it to tell the two apart, so the text names both.
+ */
+const setupFailure = (err) => (reason(err) === "pending_expired" ? notice(tx("This sign-in has ended: it expired, or two-step verification was set up meanwhile (in another tab, say). Sign in again."), true) : failure(err));
+
+/** After a setup step failed: its message, and only "Back to sign-in" once the step has ended. */
+function setupFailed(err, msg, back) {
+  msg.replaceChildren(setupFailure(err));
+  if (ENDED.has(reason(err))) endStep(back.parentNode, back);
+}
+
+/** A 6-digit code as typed (spaces allowed), or null with the reason shown in `msg`. */
+function sixDigits(input, msg) {
+  const code = input.value.replace(/\s/g, "");
+  if (/^\d{6}$/.test(code)) return code;
+  msg.replaceChildren(notice(tx("The code must have 6 digits."), true));
+  input.setAttribute("aria-invalid", "true");
+  input.select();
+  input.focus();
+  return null;
+}
 
 /** The code of a sign-in's second factor: the authenticator app, or a recovery code. */
-function secondFactorView(step) {
+function secondFactorView(step, flow) {
   const code = h("input", { name: "code", autocomplete: "one-time-code", inputmode: "numeric", maxlength: 7, required: true, spellcheck: "false" });
   const codeField = field(tx("Code from your authenticator app"), code);
   const recovery = h("input", { name: "recovery", autocomplete: "off", maxlength: 20, spellcheck: "false", autocapitalize: "characters" });
-  const recoveryField = field(tx("Recovery code"), recovery, tx("One of the codes you saved when you set up the second factor. Each works once."));
+  const recoveryField = field(tx("Recovery code"), recovery, tx("One of the codes you saved when you set up two-step verification. Each works once."));
+  for (const i of [code, recovery]) i.addEventListener("input", () => i.removeAttribute("aria-invalid"));
   let useRecovery = !step.methods.includes("totp");
   const toggle = h("button", { class: "btn ghost block", type: "button" });
   const showMode = () => {
@@ -149,6 +246,15 @@ function secondFactorView(step) {
   };
   showMode();
   const msg = h("div");
+  const back = backButton(flow);
+  const failed = (err) => {
+    const r = reason(err);
+    msg.replaceChildren(r === "code_wrong" && useRecovery ? lastTry(err, tx("This recovery code is wrong or was already used.")) : failure(err));
+    if (ENDED.has(r)) return endStep(back.parentNode, back);
+    const input = useRecovery ? recovery : code;
+    input.select();
+    input.focus();
+  };
   const passkey =
     step.methods.includes("passkey") && passkeysAvailable()
       ? h("button", {
@@ -162,9 +268,10 @@ function secondFactorView(step) {
                 const { startAuthentication } = await loadWebAuthn();
                 const optionsJSON = await authPost("/auth/passkey/options", { pending: step.pending });
                 const response = await startAuthentication({ optionsJSON });
-                await continueSignIn(await authPost("/auth/passkey", { pending: step.pending, response }));
+                await continueSignIn(await authPost("/auth/passkey", { pending: step.pending, response }), flow);
               } catch (err) {
                 msg.replaceChildren(failure(err));
+                if (ENDED.has(reason(err))) endStep(back.parentNode, back);
               }
             }),
         })
@@ -175,15 +282,13 @@ function secondFactorView(step) {
       onsubmit: (e) =>
         busySubmit(e, async () => {
           msg.replaceChildren();
+          // An authenticator code has 6 digits: say so here rather than send a shorter one.
+          const value = useRecovery ? recovery.value.trim() : sixDigits(code, msg);
+          if (!value) return;
           try {
-            await continueSignIn(await authPost("/auth/second-factor", { pending: step.pending, code: (useRecovery ? recovery : code).value.trim() }));
+            await continueSignIn(await authPost("/auth/second-factor", { pending: step.pending, code: value }), flow);
           } catch (err) {
-            const r = reason(err);
-            msg.replaceChildren(r === "code_wrong" && useRecovery ? notice(tx("This recovery code is wrong or was already used."), true) : failure(err));
-            if (r === "pending_expired") form.querySelector('[type="submit"]').disabled = true;
-            const input = useRecovery ? recovery : code;
-            input.select();
-            input.focus();
+            failed(err);
           }
         }),
     },
@@ -194,7 +299,7 @@ function secondFactorView(step) {
     passkey,
     toggle,
   );
-  show(signInCard(h("h2", { text: tx("Second factor") }), form, backButton()));
+  flow.show(tx("Two-step verification"), form, back);
   // Without an authenticator app, a passkey is the first way offered.
   if (passkey && !step.methods.includes("totp")) {
     codeField.hidden = recoveryField.hidden = true;
@@ -218,8 +323,9 @@ function secondFactorView(step) {
 }
 
 /** Owners and admins without a second factor set one up before they get in (or later, within their 7 days). */
-function setupView(step) {
+function setupView(step, flow) {
   const msg = h("div");
+  const back = backButton(flow);
   const later = step.postponable
     ? h("button", {
         class: "btn ghost block",
@@ -228,50 +334,80 @@ function setupView(step) {
         onclick: (e) =>
           busy(e.currentTarget, async () => {
             try {
-              await continueSignIn(await authPost("/auth/setup/postpone", { pending: step.pending }));
+              await continueSignIn(await authPost("/auth/setup/postpone", { pending: step.pending }), flow);
             } catch (err) {
-              msg.replaceChildren(failure(err));
+              setupFailed(err, msg, back);
             }
           }),
       })
     : null;
-  show(
-    signInCard(
-      h("h2", { text: tx("Set up a second factor") }),
-      h("p", { class: "muted", text: tx("Owners and admins must use a second factor when they sign in with a password.") }),
-      msg,
-      h(
-        "button",
-        {
-          class: "btn primary block",
-          type: "button",
-          text: tx("Authenticator app"),
-          onclick: (e) =>
-            busy(e.currentTarget, async () => {
-              try {
-                totpSetupView(step, await authPost("/auth/setup/totp", { pending: step.pending }));
-              } catch (err) {
-                msg.replaceChildren(failure(err));
-              }
-            }),
-        },
-      ),
-      h("p", { class: "small muted", text: tx("An app on your phone that shows a new 6-digit code every 30 seconds.") }),
-      passkeysAvailable()
-        ? [
-            h("button", { class: "btn block", type: "button", text: tx("Passkey"), onclick: () => passkeySetupView(step) }),
-            h("p", { class: "small muted", text: tx("This device or a security key confirms it is you, with a fingerprint, face or PIN.") }),
-          ]
-        : null,
-      later,
-      backButton(),
+  flow.show(
+    tx("Set up two-step verification"),
+    // After an owner or admin reset it, say why it is asked again.
+    step.afterReset ? h("p", { text: tx("Your two-step verification was reset: set it up again.") }) : null,
+    h("p", { class: "muted", text: tx("Owners and admins must use two-step verification when they sign in with a password.") }),
+    msg,
+    h(
+      "button",
+      {
+        class: "btn primary block",
+        type: "button",
+        text: tx("Authenticator app"),
+        onclick: (e) =>
+          busy(e.currentTarget, async () => {
+            try {
+              totpSetupView(step, await authPost("/auth/setup/totp", { pending: step.pending }), flow);
+            } catch (err) {
+              setupFailed(err, msg, back);
+            }
+          }),
+      },
     ),
+    h("p", { class: "small muted", text: tx("An app on your phone that shows a new 6-digit code every 30 seconds.") }),
+    passkeysAvailable()
+      ? [
+          h("button", { class: "btn block", type: "button", text: tx("Passkey"), onclick: () => passkeySetupView(step, flow) }),
+          h("p", { class: "small muted", text: tx("This device or a security key confirms it is you, with a fingerprint, face or PIN.") }),
+        ]
+      : null,
+    later,
+    back,
   );
 }
 
-/** The name of a new passkey, then the browser's prompt. */
-export function passkeyNameForm(onName) {
-  const name = h("input", { name: "name", maxlength: 64, required: true, value: tx("Passkey"), autocomplete: "off" });
+/** "Edge on Windows" from a browser's user agent; null when the browser is not one it knows. */
+function agentName(ua) {
+  const browser = [
+    [/Edg\//, "Edge"],
+    [/OPR\/|Opera/, "Opera"],
+    [/Firefox\//, "Firefox"],
+    [/(Chrome|CriOS)\//, "Chrome"],
+    [/Safari\//, "Safari"],
+  ].find(([re]) => re.test(ua))?.[1];
+  const system = [
+    [/Android/, "Android"],
+    [/iPhone|iPad|iOS/, "iOS"],
+    [/Windows/, "Windows"],
+    [/Mac OS X|Macintosh/, "macOS"],
+    [/CrOS/, "ChromeOS"],
+    [/Linux/, "Linux"],
+  ].find(([re]) => re.test(ua))?.[1];
+  if (!browser) return null;
+  return system ? tx("{0} on {1}", browser, system) : browser;
+}
+
+/** "Chrome on Windows" from a browser's user agent; an unknown one is shortened. */
+export function browserName(ua) {
+  if (!ua) return "—";
+  return agentName(ua) ?? (ua.length > 40 ? `${ua.slice(0, 40)}…` : ua);
+}
+
+/**
+ * The name of a new passkey (this browser and system to start with), then the browser's prompt.
+ * `ended(err, msg)` takes over when the step cannot go on any more (sign-in only).
+ */
+export function passkeyNameForm(onName, { ended } = {}) {
+  const name = h("input", { name: "name", maxlength: 64, required: true, value: agentName(navigator.userAgent) ?? tx("Passkey"), autocomplete: "off" });
   const msg = h("div");
   const form = h(
     "form",
@@ -282,6 +418,7 @@ export function passkeyNameForm(onName) {
           try {
             await onName(name.value.trim());
           } catch (err) {
+            if (ended && ENDED.has(reason(err))) return ended(err, msg);
             msg.replaceChildren(failure(err));
           }
         }),
@@ -293,20 +430,28 @@ export function passkeyNameForm(onName) {
   return { form, focus: () => name.select() };
 }
 
-function passkeySetupView(step) {
-  const { form, focus } = passkeyNameForm(async (name) => {
-    const { startRegistration } = await loadWebAuthn();
-    const optionsJSON = await authPost("/auth/setup/passkey/options", { pending: step.pending });
-    const response = await startRegistration({ optionsJSON });
-    await continueSignIn(await authPost("/auth/setup/passkey", { pending: step.pending, response, name }));
-  });
-  show(signInCard(h("h2", { text: tx("Passkey") }), form, backButton()));
+function passkeySetupView(step, flow) {
+  const back = backButton(flow);
+  const { form, focus } = passkeyNameForm(
+    async (name) => {
+      const { startRegistration } = await loadWebAuthn();
+      const optionsJSON = await authPost("/auth/setup/passkey/options", { pending: step.pending });
+      const response = await startRegistration({ optionsJSON });
+      await continueSignIn(await authPost("/auth/setup/passkey", { pending: step.pending, response, name }), flow);
+    },
+    { ended: (err, msg) => setupFailed(err, msg, back) },
+  );
+  flow.show(tx("Passkey"), form, back);
   focus();
 }
 
-/** The QR code and key of a new authenticator, and the code that confirms it. */
-export function totpSetupPanel(setup, onCode) {
+/**
+ * The QR code and key of a new authenticator, and the code that confirms it. `ended(err, msg)` takes over
+ * when the step cannot go on any more (sign-in only).
+ */
+export function totpSetupPanel(setup, onCode, { ended } = {}) {
   const code = h("input", { name: "code", autocomplete: "one-time-code", inputmode: "numeric", maxlength: 7, required: true, spellcheck: "false" });
+  code.addEventListener("input", () => code.removeAttribute("aria-invalid"));
   const msg = h("div");
   const form = h(
     "form",
@@ -314,9 +459,16 @@ export function totpSetupPanel(setup, onCode) {
       onsubmit: (e) =>
         busySubmit(e, async () => {
           msg.replaceChildren();
+          const value = sixDigits(code, msg);
+          if (!value) return;
           try {
-            await onCode(code.value.trim());
+            await onCode(value);
           } catch (err) {
+            if (ended && ENDED.has(reason(err))) {
+              // The key of an ended setup is of no use any more: only the message stays.
+              for (const el of panel.querySelectorAll(":scope > :not(form)")) el.hidden = true;
+              return ended(err, msg);
+            }
             msg.replaceChildren(failure(err));
             code.select();
             code.focus();
@@ -338,14 +490,20 @@ export function totpSetupPanel(setup, onCode) {
   return { panel, focus: () => code.focus() };
 }
 
-function totpSetupView(step, setup) {
-  const { panel, focus } = totpSetupPanel(setup, async (code) => continueSignIn(await authPost("/auth/setup/totp/confirm", { pending: step.pending, code })));
-  show(signInCard(h("h2", { text: tx("Authenticator app") }), panel, backButton()));
+function totpSetupView(step, setup, flow) {
+  const back = backButton(flow);
+  const { panel, focus } = totpSetupPanel(setup, async (code) => continueSignIn(await authPost("/auth/setup/totp/confirm", { pending: step.pending, code }), flow), {
+    ended: (err, msg) => setupFailed(err, msg, back),
+  });
+  flow.show(tx("Authenticator app"), panel, back);
   focus();
 }
 
-/** Recovery codes, shown once: copy, download or print them, and say they are saved before going on. */
-export function recoveryCodesPanel(codes, email, onDone) {
+/**
+ * Recovery codes, shown once: copy, download or print them, and say they are saved before going on.
+ * `heading: false` where the step's own heading already says "Recovery codes".
+ */
+export function recoveryCodesPanel(codes, email, onDone, { heading = true } = {}) {
   const text = [tx("Recovery codes for {0}", email ?? ""), ...codes, ""].join("\n");
   const saved = h("input", { type: "checkbox" });
   const go = h("button", { class: "btn primary block", type: "button", text: tx("Continue"), disabled: true, onclick: (e) => busy(e.currentTarget, onDone) });
@@ -361,7 +519,7 @@ export function recoveryCodesPanel(codes, email, onDone) {
   return h(
     "div",
     { class: "recovery-codes" },
-    h("h2", { text: tx("Recovery codes") }),
+    heading ? h("h2", { text: tx("Recovery codes") }) : null,
     h("p", { text: tx("Each code works once. Keep them somewhere safe: they are shown only now.") }),
     h("ol", { class: "mono codes" }, codes.map((c) => h("li", { text: c }))),
     h("div", { class: "row" }, copyButton(codes.join("\n")), h("button", { class: "btn", type: "button", text: tx("Download"), onclick: download }), h("button", { class: "btn", type: "button", text: tx("Print"), onclick: () => window.print() })),
@@ -370,9 +528,13 @@ export function recoveryCodesPanel(codes, email, onDone) {
   );
 }
 
-/** The e-mail and password form of the sign-in page. */
-export function passwordForm({ forgotPassword }) {
-  const email = h("input", { type: "email", name: "email", autocomplete: "username", required: true, maxlength: 320, spellcheck: "false", autocapitalize: "off" });
+/**
+ * The e-mail and password form of the sign-in page. "Sign in again" passes the person's own e-mail and
+ * organization (`account`, the e-mail then cannot change) and its `flow`.
+ */
+export function passwordForm({ forgotPassword, account = null, flow = PAGE }) {
+  const email = h("input", { type: "email", name: "email", autocomplete: "username", required: true, maxlength: 320, spellcheck: "false", autocapitalize: "off", value: account?.email ?? prefillEmail, readonly: !!account });
+  prefillEmail = "";
   const password = passwordInput("current-password");
   const tenant = h("input", { name: "tenant", placeholder: "ten_…", maxlength: 100, autocomplete: "off" });
   const tenantField = field(tx("Organization id"), tenant, tx("Ask your administrator."));
@@ -386,9 +548,11 @@ export function passwordForm({ forgotPassword }) {
         busySubmit(e, async () => {
           msg.replaceChildren();
           try {
-            const step = await authPost("/auth/password", { email: email.value.trim(), password: password.value, ...(tenantField.hidden || !tenant.value.trim() ? {} : { tenant: tenant.value.trim() }) });
+            typedEmail = email.value.trim();
+            const org = account?.tenantId ?? (tenantField.hidden ? "" : tenant.value.trim());
+            const step = await authPost("/auth/password", { email: typedEmail, password: password.value, ...(org ? { tenant: org } : {}) });
             password.value = "";
-            await continueSignIn(step);
+            await continueSignIn(step, flow);
           } catch (err) {
             if (reason(err) === "tenant_required") {
               tenantField.hidden = false;
@@ -416,7 +580,15 @@ export function passwordForm({ forgotPassword }) {
 function forgotView(prefill) {
   const email = h("input", { type: "email", name: "email", autocomplete: "username", required: true, maxlength: 320, value: prefill });
   const msg = h("div");
-  const back = h("button", { class: "btn ghost block", type: "button", text: tx("Back to sign-in"), onclick: () => render() });
+  const back = h("button", {
+    class: "btn ghost block",
+    type: "button",
+    text: tx("Back to sign-in"),
+    onclick: () => {
+      prefillEmail = email.value.trim();
+      render();
+    },
+  });
   const form = h(
     "form",
     {
@@ -434,7 +606,7 @@ function forgotView(prefill) {
     msg,
     h("button", { class: "btn primary block", type: "submit", text: tx("Send link") }),
   );
-  document.getElementById("app").replaceChildren(signInCard(h("h2", { text: tx("Forgot password?") }), form, back));
+  document.getElementById("app").replaceChildren(signInCard(tx("Forgot password?"), form, back));
   email.focus();
 }
 
@@ -454,14 +626,14 @@ export async function setPasswordView() {
     history.replaceState(null, "", "/admin/#/");
     render();
   };
-  app.replaceChildren(signInCard(h("div", { class: "loading", role: "status" }, h("span", { class: "spinner" }), tx("Loading…"))));
+  app.replaceChildren(signInCard(null, h("div", { class: "loading", role: "status" }, h("span", { class: "spinner" }), tx("Loading…"))));
   let info;
   try {
     if (!token) throw new ApiError(410, { error: { code: "not_found", details: { reason: "link_invalid" } } });
     info = await authPost("/auth/password-link/check", { token });
   } catch (err) {
     if (reason(err) === "link_invalid") sessionStorage.removeItem(LINK_KEY);
-    app.replaceChildren(signInCard(h("h2", { text: tx("Set your password") }), failure(err), toSignIn));
+    app.replaceChildren(signInCard(tx("Set your password"), failure(err), toSignIn));
     return;
   }
   const password = passwordInput("new-password");
@@ -500,7 +672,7 @@ export async function setPasswordView() {
   );
   app.replaceChildren(
     signInCard(
-      h("h2", { text: info.purpose === "invite" ? tx("Welcome") : tx("Set a new password") }),
+      info.purpose === "invite" ? tx("Welcome") : tx("Set a new password"),
       h("p", { class: "muted" }, h("strong", { dir: "auto", text: info.email }), h("br"), tx("Organization: {0}", info.organisation)),
       form,
       toSignIn,

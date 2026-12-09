@@ -17,6 +17,7 @@ import type {
   KnowledgeDocument,
   KnowledgeSource,
   Message,
+  PauseMode,
   SuggestionFeedSettings,
   SuggestionSources,
   Widget,
@@ -40,6 +41,7 @@ import { iso, isoOrNull } from "../lib/time.js";
 import { newId } from "../lib/ids.js";
 import { isUnreadable } from "../lib/storedSecrets.js";
 import { shownAddress } from "../lib/addresses.js";
+import { refusedList, syncNotes } from "../knowledge/apiSyncState.js";
 import { checkedFields, forgetChecks, requestSuggestionCheck, resultFields } from "../suggestions/queue.js";
 import type { Sql } from "./pool.js";
 
@@ -182,8 +184,18 @@ export interface WidgetRow {
   sign_in_message: string | null;
   /** Visitor texts per language (1.0.43); read through widgetTextsOf(). */
   texts?: Record<string, WidgetTextVersion> | null;
+  /** 046: paused since (null = it runs), by whom, and what visitors see; read through pauseOf(). Absent on rows built by older code. */
+  paused_at?: Date | null;
+  paused_by?: string | null;
+  pause_mode?: string | null;
   created_at: Date;
   updated_at: Date;
+}
+
+/** A widget's pause, or null while it runs. A mode this version does not know reads as `notice` (the chat stays, says it is paused). */
+export function pauseOf(r: Pick<WidgetRow, "paused_at" | "paused_by" | "pause_mode">): { at: Date; by: string | null; mode: PauseMode } | null {
+  if (!r.paused_at) return null;
+  return { at: r.paused_at, by: r.paused_by ?? null, mode: r.pause_mode === "hide" ? "hide" : "notice" };
 }
 
 export interface ConversationRow {
@@ -264,7 +276,7 @@ export interface SourceRow {
   config: ApiSourceSettings | null;
   /** api and suggestions sources: request headers, encrypted (never returned). */
   secret_headers_enc: string | null;
-  /** api sources: validators of the last complete read (see ingest.ts). */
+  /** api sources: what the last syncs left for the next one, and a list a sync refused (see apiSyncState.ts). */
   sync_state?: unknown;
   status: KnowledgeSource["status"];
   last_error: string | null;
@@ -311,6 +323,12 @@ export const toAssistant = (r: AssistantRow): Assistant => ({
   updatedAt: iso(r.updated_at),
 });
 
+/** The pause as the admin API shows it (and the readiness check reads it). */
+export function pausedOf(r: WidgetRow): Widget["paused"] {
+  const p = pauseOf(r);
+  return p && { ...p, at: iso(p.at) };
+}
+
 /** `key` reads the identity secret, to say when it cannot be read. */
 export const toWidget = (r: WidgetRow, key: Buffer): Widget => ({
   id: r.id,
@@ -326,6 +344,7 @@ export const toWidget = (r: WidgetRow, key: Buffer): Widget => ({
   signInMessage: r.sign_in_message,
   texts: widgetTextsOf(r),
   identitySecretUnreadable: isUnreadable(key, r.identity_secret),
+  paused: pausedOf(r),
   createdAt: iso(r.created_at),
   updatedAt: iso(r.updated_at),
 });
@@ -387,6 +406,8 @@ export const toSource = (r: SourceRow, key: Buffer, whole = true): KnowledgeSour
   syncIntervalHours: r.sync_interval_hours,
   config: r.type === "api" && r.config ? { ...r.config, headersUnreadable: isUnreadable(key, r.secret_headers_enc) } : null,
   feed: r.type === "suggestions" && r.config ? { ...feedSettingsOf(r)!, headersUnreadable: isUnreadable(key, r.secret_headers_enc) } : null,
+  shorterList: refusedList(r),
+  syncNotes: syncNotes(r),
   lastIngestedAt: isoOrNull(r.last_ingested_at),
   createdAt: iso(r.created_at),
 });
@@ -629,11 +650,15 @@ export async function deleteAssistant(sql: Tx, tenantId: string, id: string): Pr
 
 /**
  * Readiness confirmations of widgets no longer there, after a delete in the same transaction: deleted after the
- * widgets, so that one confirmed meanwhile (confirmItem waits for the widget's row) goes too.
+ * widgets, so that one confirmed meanwhile (confirmItem waits for the widget's row) goes too. `null`: of every
+ * tenant, at start-up (db/startup.ts), for widgets that a version before 1.0.43 deleted after a rollback; none while
+ * there is no widget at all, as in a restore that has loaded the confirmations and not yet the widgets. How many went.
  */
-async function dropOrphanConfirmations(tx: Tx, tenantId: string): Promise<void> {
-  await tx`DELETE FROM readiness_confirmations c WHERE c.tenant_id = ${tenantId} AND c.widget_id <> ''
+export async function dropOrphanConfirmations(tx: Tx, tenantId: string | null): Promise<number> {
+  const scope = tenantId === null ? tx`AND EXISTS (SELECT 1 FROM widgets)` : tx`AND c.tenant_id = ${tenantId}`;
+  const gone = await tx`DELETE FROM readiness_confirmations c WHERE c.widget_id <> '' ${scope}
     AND NOT EXISTS (SELECT 1 FROM widgets w WHERE w.tenant_id = c.tenant_id AND w.id = c.widget_id)`;
+  return gone.count;
 }
 
 // ---------------------------------------------------------------------------
@@ -709,6 +734,39 @@ export async function setWidgetSecret(sql: Tx, tenantId: string, id: string, enc
   const rows = await sql`UPDATE widgets SET identity_secret = ${encrypted}, updated_at = now()
                          WHERE tenant_id = ${tenantId} AND id = ${id} RETURNING id`;
   return rows.length > 0;
+}
+
+/**
+ * Pauses a widget, or changes what visitors see while it is paused (since when and who paused it stay). Only its own
+ * columns, not updated_at: a form open meanwhile is not "saved by someone else", and its save cannot undo the pause.
+ * A new question reads the row FOR SHARE (routes/chat.ts), so once this has returned no question is taken.
+ */
+export async function pauseWidget(sql: Tx, tenantId: string, id: string, mode: PauseMode, by: string | null, whilePaused = false): Promise<WidgetRow | null> {
+  // whilePaused: only a pause that still holds changes (null when the widget runs, as when it does not exist).
+  const rows = await sql<WidgetRow[]>`
+    UPDATE widgets SET paused_at = coalesce(paused_at, now()), paused_by = CASE WHEN paused_at IS NULL THEN ${by} ELSE paused_by END,
+      pause_mode = ${mode}
+    WHERE tenant_id = ${tenantId} AND id = ${id} ${whilePaused ? sql`AND paused_at IS NOT NULL` : sql``}
+    RETURNING *`;
+  return rows[0] ?? null;
+}
+
+/**
+ * Whether a widget is paused now, read on the database: what a server instance has cached may be a few seconds old
+ * (a resume on another instance, a pause behind a run's back).
+ */
+export async function widgetPausedNow(sql: Tx, tenantId: string, id: string): Promise<boolean> {
+  const [w] = await sql<{ paused: boolean }[]>`SELECT paused_at IS NOT NULL AS paused FROM widgets WHERE tenant_id = ${tenantId} AND id = ${id}`;
+  return w?.paused === true;
+}
+
+/** Ends a pause (nothing to do when it runs); as pauseWidget, updated_at stays. */
+export async function resumeWidget(sql: Tx, tenantId: string, id: string): Promise<WidgetRow | null> {
+  const rows = await sql<WidgetRow[]>`
+    UPDATE widgets SET paused_at = NULL, paused_by = NULL, pause_mode = NULL
+    WHERE tenant_id = ${tenantId} AND id = ${id}
+    RETURNING *`;
+  return rows[0] ?? null;
 }
 
 export async function deleteWidget(sql: Tx, tenantId: string, id: string): Promise<boolean> {
@@ -1033,6 +1091,26 @@ export async function deleteSource(sql: Tx, tenantId: string, id: string, by: st
     if (gone) await detachFeed(tx, tenantId, id, { by, note: `Removed with the deleted source "${gone.name}"` });
     return !!gone;
   });
+}
+
+/**
+ * Queues a sync of a crawled source: marks it queued and adds its `ingest_source` job, in one statement, unless
+ * a sync of it is queued or running already (then false: two requests at once queue one sync). `exclusive`:
+ * not while a job of an earlier sync of it waits either (a failed attempt waiting to be tried again).
+ */
+export async function queueSourceSync(sql: Tx, tenantId: string, id: string, payload: Record<string, unknown> = {}, exclusive = false): Promise<boolean> {
+  const rows = await sql`
+    WITH queued AS (
+      UPDATE knowledge_sources SET status = 'queued', last_error = NULL, updated_at = now()
+      WHERE tenant_id = ${tenantId} AND id = ${id} AND status NOT IN ('queued', 'running')
+        AND NOT (${exclusive} AND EXISTS (
+          SELECT 1 FROM jobs
+          WHERE tenant_id = ${tenantId} AND type = 'ingest_source' AND status IN ('queued', 'running') AND payload->>'sourceId' = ${id}))
+      RETURNING tenant_id)
+    INSERT INTO jobs (id, tenant_id, type, payload)
+    SELECT ${newId("job")}, tenant_id, 'ingest_source', ${sql.json({ ...payload, sourceId: id } as never)} FROM queued
+    RETURNING id`;
+  return rows.length > 0;
 }
 
 export async function setSourceStatus(

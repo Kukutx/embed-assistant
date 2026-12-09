@@ -181,8 +181,11 @@ describe.skipIf(!DB)("suggestion sources: a feed and the verified answers visito
   afterAll(async () => {
     server?.close();
     if (!sql) return;
-    await s.executor.shutdown(1000);
-    await sql.end({ timeout: 5 });
+    try {
+      await s?.executor.shutdown(1000);
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
   });
 
   let feedId = "";

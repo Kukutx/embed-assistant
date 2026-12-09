@@ -9,6 +9,22 @@ import { api, busySubmit, currentPage, errorNotice, field, fmtDate, fmtNumber, h
 /** A calendar day (YYYY-MM-DD) in the console's language. */
 export const fmtDay = (day) => (day ? new Date(`${day}T00:00:00Z`).toLocaleDateString(LANG, { timeZone: "UTC", day: "numeric", month: "long", year: "numeric" }) : "—");
 
+/**
+ * A pause as the console tells it (the Widgets list and form, the overview, the readiness check): since when and by
+ * whom, and what visitors see. `p`: { at, by, mode }. `afterBadge`: next to a "Paused" badge, which says it already.
+ */
+export const pauseText = (p, afterBadge = false) =>
+  sentences(
+    pauseSince(p, afterBadge),
+    p.mode === "hide" ? tx("Visitors see no chat button.") : tx("Visitors see that the chat is paused, with the widget's notice and links."),
+  );
+
+const pauseSince = (p, afterBadge) => {
+  const at = fmtDate(p.at);
+  if (afterBadge) return p.by ? tx("since {0} by {1}.", at, p.by) : tx("since {0}.", at);
+  return p.by ? tx("Paused since {0} by {1}.", at, p.by) : tx("Paused since {0}.", at);
+};
+
 /** What each check looks at. A check this console does not know yet shows its id. */
 const TITLES = () => ({
   allowed_websites: tx("Allowed websites"),
@@ -19,6 +35,7 @@ const TITLES = () => ({
   retention: tx("Retention period for conversations"),
   safeguards: tx("Safeguards of the template"),
   handoff: tx("Someone receives requests for a person"),
+  paused: tx("The chat is not paused"),
   model_expiry: tx("End dates of the AI models"),
   output_marking: tx("Answers marked as AI-generated"),
   quality_tests: tx("Quality tests passed"),
@@ -53,7 +70,7 @@ const names = (list) => (Array.isArray(list) ? list.join(", ") : "");
 /** Between two sentences: a space, none after Chinese or Japanese punctuation. */
 const gap = () => (/^(zh|ja)/.test(LANG) ? "" : " ");
 /** Sentences one after the other. */
-const sentences = (...parts) => parts.filter(Boolean).join(gap());
+export const sentences = (...parts) => parts.filter(Boolean).join(gap());
 
 /** Models that may write the answers, with how they mark them (open items only list unmarked or not stated). */
 const markingList = (models) =>
@@ -164,6 +181,7 @@ function describe(item) {
     case "handoff:contact_page": return tx("Visitors are given the contact page.");
     case "handoff:operators": return tx("Team members who answer in the Inbox: {0}.", p.count);
     case "handoff:webhook": return tx("Requests are sent to your helpdesk by webhook.");
+    case "paused:paused": return sentences(pauseText({ at: p.since, by: p.by, mode: p.mode }), tx("Questions are refused until it is resumed: open the widget to resume it."));
     case "model_expiry:expiring":
     case "model_expiry:expired":
       return sentences(...(p.models ?? []).map(modelLine), tx("Connect the next model before that date, then run the quality tests."));

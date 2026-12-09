@@ -20,6 +20,7 @@ import { loadModelsFile, ModelRegistry } from "./models/registry.js";
 import { RunEventBus } from "./runs/events.js";
 import { RunExecutor } from "./runs/executor.js";
 import { noteFailover, noteHelperUsage } from "./runs/timings.js";
+import { usageMeter } from "./insights/usageMeter.js";
 import { maskSecrets } from "./lib/secrets.js";
 import { setFetchUserAgent } from "./knowledge/safeFetch.js";
 import { setResponseLimits } from "./models/limits.js";
@@ -89,6 +90,8 @@ export function createServices(
         handoffSummaryMs: cfg.HANDOFF_SUMMARY_TIMEOUT_MS,
       },
     });
+  // Model calls outside runs are counted per hour for the usage export (runs keep their own).
+  models.setUsageListener(usageMeter(sql, log));
   // Run events are announced on a connection of their own (see RunEventBus), opened with the first.
   const bus = new RunEventBus(sql, { announcer: overrides.announcer ?? (() => createSql(cfg.DATABASE_URL, 1)) });
   // SECRET_KEY rotation: older keys still decrypt stored secrets and verify session tokens.

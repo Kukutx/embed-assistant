@@ -26,11 +26,13 @@ import {
   KnowledgeSource,
   KnowledgeSourceInput,
   KnowledgeSourcePatch,
+  SourceSyncInput,
   FileUploadResult,
   ConversationSort,
   HandoffState,
   MessageList,
   ModelAliasInfo,
+  PauseWidgetInput,
   RestoreVersionInput,
   RunTraceList,
   TemplateQuery,
@@ -77,6 +79,8 @@ import {
   listSources,
   listWidgets,
   readsWithHeaders,
+  pauseWidget,
+  resumeWidget,
   setSourceStatus,
   setWidgetSecret,
   toAssistant,
@@ -87,17 +91,18 @@ import {
   updatedStyle,
   updateWidget,
   originOf,
+  queueSourceSync,
 } from "../../db/store.js";
 import { seesWholeAddress, WHOLE_ADDRESS_NOTE } from "../../auth/permissions.js";
-import { enqueueJob } from "../../knowledge/jobs.js";
-import { embedSourceDescriptions, upsertDocument } from "../../knowledge/ingest.js";
+import { isListSource, refusedState, shorterListId } from "../../knowledge/apiSyncState.js";
+import { embedSourceDescriptions, upsertDocument, type ShorterListAcceptance } from "../../knowledge/ingest.js";
 import { checkImportRows, deleteAnswer, deleteSourceDocument, importAnswers, listAnswers, saveAnswer } from "../../knowledge/answers.js";
 import { createSourceChecked, updateSourceChecked, type SourceWriter } from "../../knowledge/sources.js";
 import { documentProblem, DocumentWithoutTextError, extractDocument } from "../../knowledge/extract.js";
 import { normalizeDate } from "../../knowledge/html.js";
 import { encrypt } from "../../lib/crypto.js";
 import { ApiPageError, ApiThrottled, openHeaders, previewApi } from "../../knowledge/connectors/jsonApi.js";
-import { ApiError, badRequest, notFound } from "../../lib/errors.js";
+import { ApiError, badRequest, conflictBecause, notFound } from "../../lib/errors.js";
 import { randomToken } from "../../lib/ids.js";
 import { redactPii } from "../../lib/pii.js";
 import { MAX_SUGGESTIONS, suggestionKey, textHash } from "../../suggestions/choose.js";
@@ -109,6 +114,7 @@ import type { AppEnv, Services } from "../env.js";
 import type { WidgetCache } from "../middleware.js";
 import { publicSuffixWildcard } from "../../auth/origin.js";
 import { secretOriginChanged } from "../../lib/storedSecrets.js";
+import { hostingCountry } from "../../lib/vendor.js";
 
 /** Control characters no text file has (tabs and line breaks are fine): a binary file read as text. */
 const BINARY = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
@@ -448,6 +454,48 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       return c.json({ widgetId: param(c, "id"), identitySecret: secret });
     });
 
+  route(app, {
+      method: "post", path: "/v1/admin/widgets/{id}/pause", tag: A, summary: "Pause a widget",
+      description:
+        "Stops the chat at once, for an incident or until something is fixed: new conversations, questions, searches and help-center reads get " +
+        "403 `widget_paused` (questions are checked on the database, so none is taken once this returned; other server instances follow within " +
+        "about 5 seconds for the rest, so a search there may still run meanwhile). Once this has returned nothing new starts for the widget's " +
+        "visitors: a question taken before ends with run.cancelled (reason `widget_paused`; stored as cancelled, not counted as a failure) " +
+        "before its next model call, a failover to another model, or a tool (a knowledge search, an action, a page tool; an action the visitor " +
+        "approves afterwards is not performed, though tool-results answers 204), each read on the database milliseconds before it, keeping as " +
+        "cancelled the answer it had begun; an answer already being written finishes (complete when it calls no tool, without follow-up " +
+        "questions). The team's own AI tools (inbox drafts, Insights topic reports) keep working. " +
+        "`mode` says what visitors see: `hide`, no button on pages loaded from now on (within a minute: the public config is cached), and a chat " +
+        "already open shows a notice at the next question; `notice`, the button stays and the chat shows a fixed notice with the widget's notice " +
+        "and links. Conversations a person on the team handles go on (messages, replies), and visitors can still ask for a person (without an AI " +
+        "summary). Pausing a paused widget changes only `mode`; with `whilePaused`, a widget that is not paused (resumed meanwhile) gives 409 " +
+        "`not_paused` and stays as it is. Not part of PATCH, and `updatedAt` does not change: a form saved meanwhile neither undoes nor " +
+        "overwrites it. Recorded in the audit log (`widgets.pause`, with the mode).",
+      auth: "admin", body: PauseWidgetInput, response: { status: 200, schema: Widget },
+    },
+    async (c, { body }) => {
+      const w = await pauseWidget(sql, tid(c), param(c, "id"), body.mode, actorName(c), body.whilePaused);
+      if (!w && body.whilePaused && (await getWidget(sql, tid(c), param(c, "id")))) throw conflictBecause("the widget is not paused: someone resumed it meanwhile", "not_paused");
+      if (!w) throw notFound("widget");
+      widgets.invalidate(w.id);
+      return c.json(toWidget(w, s.secretsKey));
+    });
+
+  route(app, {
+      method: "post", path: "/v1/admin/widgets/{id}/resume", tag: A, summary: "Resume a paused widget",
+      description:
+        "Questions, new conversations, searches and help-center reads are taken again at once on every server instance (a pause an instance still " +
+        "holds in its copy of the widget is confirmed on the database first); pages loaded from now on show the chat as before (within a minute). " +
+        "Nothing to do when it runs. Recorded in the audit log (`widgets.resume`).",
+      auth: "admin", response: { status: 200, schema: Widget },
+    },
+    async (c) => {
+      const w = await resumeWidget(sql, tid(c), param(c, "id"));
+      if (!w) throw notFound("widget");
+      widgets.invalidate(w.id);
+      return c.json(toWidget(w, s.secretsKey));
+    });
+
   route(app, { method: "delete", path: "/v1/admin/widgets/{id}", tag: A, summary: "Delete a widget (and its conversations)", auth: "admin", owner: "widgets.delete", response: { status: 204 } },
     async (c) => {
       if (!(await deleteWidget(sql, tid(c), param(c, "id")))) throw notFound("widget");
@@ -471,11 +519,7 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
     async (c, { body }) => {
       const src = await createSourceChecked(sql, writer(c), body);
       if (src.description) await embedSourceDescriptions(s.ingest, { tenantId: tid(c), sourceId: src.id });
-      if (!isPushedSource(src.type)) {
-        await setSourceStatus(sql, tid(c), src.id, "queued");
-        await enqueueJob(sql, tid(c), "ingest_source", { sourceId: src.id });
-        src.status = "queued";
-      }
+      if (!isPushedSource(src.type) && (await queueSourceSync(sql, tid(c), src.id))) src.status = "queued";
       return c.json(toSource(src, s.secretsKey), 201);
     });
 
@@ -486,15 +530,50 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       return c.json(toSource(src, s.secretsKey, wholeAddress(c, src.type)));
     });
 
-  route(app, { method: "post", path: "/v1/admin/sources/{id}/sync", tag: A, summary: "Re-crawl a source now", auth: "admin", response: { status: 202, schema: KnowledgeSource } },
-    async (c) => {
+  route(app, {
+      method: "post", path: "/v1/admin/sources/{id}/sync", tag: A, summary: "Re-crawl a source now",
+      description:
+        "Without a body, or with one not sent as JSON, one that does not parse or one not a JSON object, an ordinary sync (nothing happens while one is queued or running). " +
+        "`api` and `sitemap` sources: `acceptShorterList` accepts, for this one sync, the list the last sync refused, by the `id` of the source's `shorterList` as it was read: " +
+        "409 `changed` when the source refuses no list or another one by then, 409 `already_running` while a sync of the source is queued, running or waiting to be tried again.",
+      auth: "admin", body: SourceSyncInput, bodyOptional: true, response: { status: 202, schema: KnowledgeSource },
+    },
+    async (c, { body }) => {
       const src = await getSource(sql, tid(c), param(c, "id"));
       if (!src) throw notFound("source");
       if (isPushedSource(src.type)) throw badRequest(`${src.type} sources are not crawled: update them with PUT /${src.type === "answers" ? "answers" : "documents"}`);
-      if (src.status !== "queued" && src.status !== "running") {
-        await setSourceStatus(sql, tid(c), src.id, "queued");
-        await enqueueJob(sql, tid(c), "ingest_source", { sourceId: src.id });
+      const accept = body.acceptShorterList;
+      const running = () => conflictBecause("a sync of this source is queued, running or waiting to be tried again: accept the shorter list when it has ended", "already_running");
+      let acceptShorterList: ShorterListAcceptance | undefined;
+      if (accept) {
+        if (!isListSource(src.type)) {
+          throw badRequest("only api and sitemap sources refuse a shorter list", [{ path: "acceptShorterList", message: "only api and sitemap sources refuse a shorter list", code: "custom" }]);
+        }
+        if (src.status === "queued" || src.status === "running") throw running();
+        // The admin accepts the list they read (its id), and only while it is the one the last sync refused: a
+        // sync since may have refused another one. What the accepted sync would remove and the settings it read
+        // with come from that refusal, never from the request: it removes exactly those documents, under those
+        // settings, or nothing.
+        const refused = refusedState(src);
+        if (!refused || shorterListId(src.id, refused) !== accept.id) {
+          throw conflictBecause("the last sync of this source refused no list, or another one than this id names: there is nothing to accept (read the source again)", "changed");
+        }
+        const actor = c.get("actor");
+        acceptShorterList = {
+          items: refused.items,
+          toRemove: refused.toRemove,
+          digest: refused.digest,
+          scope: refused.scope,
+          actor: { type: actor.type, id: actor.id, name: actor.type === "user" ? (actor.email ?? actor.name) : actor.name },
+          requestId: c.get("requestId") ?? null,
+        };
+      }
+      // An acceptance is not queued while another sync job of the source waits (a failed attempt to be tried again may carry one).
+      if (await queueSourceSync(sql, tid(c), src.id, acceptShorterList ? { acceptShorterList } : {}, !!acceptShorterList)) {
         src.status = "queued";
+        src.last_error = null;
+      } else if (accept) {
+        throw running();
       }
       return c.json(toSource(src, s.secretsKey, wholeAddress(c, src.type)), 202);
     });
@@ -789,8 +868,12 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
     });
 
   // ---------------------------------------------------------- models and usage
-  route(app, { method: "get", path: "/v1/admin/models", tag: A, summary: "Model aliases and deployments", auth: "admin", response: { status: 200, schema: z.array(ModelAliasInfo) } },
-    (c) => c.json(s.models.forTenant(tid(c)).describe()));
+  route(app, {
+      method: "get", path: "/v1/admin/models", tag: A, summary: "Model aliases and deployments",
+      description: "`region` of each model and search model: the operator's setting, else the default for its address (a model on your network is where the installation runs: the vendor's hosting country).",
+      auth: "admin", response: { status: 200, schema: z.array(ModelAliasInfo) },
+    },
+    async (c) => c.json(s.models.forTenant(tid(c)).describe(await hostingCountry(sql))));
 
   route(app, { method: "get", path: "/v1/admin/usage", tag: A, summary: "Usage and quality summary", auth: "admin", query: UsageQuery, response: { status: 200, schema: UsageSummary } },
     async (c, { query }) => {

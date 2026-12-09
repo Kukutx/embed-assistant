@@ -1,3 +1,4 @@
+import type { Region } from "@m-ai-a/protocol";
 import { maskSecrets } from "../lib/secrets.js";
 
 /** Plain text turn (stored conversation history). */
@@ -88,6 +89,11 @@ export interface ChatRequest {
   quotesMinSimilarity?: number;
   /** The text the keyword search used for `sources` (`question` when unset): what quotes are judged against. */
   quotesQuery?: string;
+  /**
+   * Awaited before the call goes on to another deployment after one failed (a failover). What it throws ends the call
+   * instead, so a caller can stop there (e.g. a run whose widget was paused meanwhile starts no other model).
+   */
+  beforeFailover?: () => Promise<void>;
 }
 
 export type ChatChunk =
@@ -120,6 +126,8 @@ export interface ChatModel {
    * may not be called, `address` always (a cloud metadata service).
    */
   readonly refusedAddress?: "outbound" | "address" | undefined;
+  /** Where it processes the data as the operator set it (models/region.ts); unset: the default for its address. */
+  readonly region?: Region | undefined;
   /** False when credentials are missing; the router skips it. */
   available(): boolean;
   stream(req: ChatRequest): AsyncIterable<ChatChunk>;
@@ -132,6 +140,8 @@ export interface EmbeddingModel {
   readonly baseUrl?: string | undefined;
   /** The operator's say on data privacy: true = may get a private assistant's data, false = counts as outside (models/location.ts). */
   readonly privateOverride?: boolean | undefined;
+  /** Where it processes the texts as the operator set it (models/region.ts); unset: the default for its address. */
+  readonly region?: Region | undefined;
   embed(texts: string[], signal?: AbortSignal): Promise<number[][]>;
 }
 

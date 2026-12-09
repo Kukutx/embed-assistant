@@ -2,7 +2,7 @@ import { recordError, SpanKind, tracer } from "../lib/telemetry.js";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { z } from "zod";
-import { OutputMarking, type ModelAliasInfo, type ModelAliasProblem, type SearchModelInfo } from "@m-ai-a/protocol";
+import { OutputMarking, Region, type ModelAliasInfo, type ModelAliasProblem, type SearchModelInfo } from "@m-ai-a/protocol";
 import type { Config } from "../config.js";
 import { AnthropicChat } from "./anthropic.js";
 import { ExtractiveChat } from "./extractive.js";
@@ -15,6 +15,7 @@ import { DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_STALL_TIMEOUT_MS } from "./dead
 import { cappedFetch } from "./limits.js";
 import { blockedBy } from "../knowledge/safeFetch.js";
 import { atMost, dataLocation, privacyClass, worstClass, type Placed, type PrivacyClass } from "./location.js";
+import { regionOf } from "./region.js";
 
 /** The alias whose assistants keep their data on this network, or with services trusted for it. */
 export const PRIVATE_ALIAS = "private";
@@ -44,6 +45,8 @@ const DeploymentSchema = z.discriminatedUnion("provider", [
     maxConcurrent: z.number().int().min(1).max(10_000).optional(),
     /** How its answers are marked as AI-generated (OUTPUT_MARKINGS), as the operator knows it; unset = not stated. */
     outputMarking: OutputMarking.optional(),
+    /** Where it processes the data (eu, non_eu, unknown), when the default for its address is wrong. */
+    region: Region.optional(),
   }),
   z.object({
     id: z.string(),
@@ -68,6 +71,8 @@ const DeploymentSchema = z.discriminatedUnion("provider", [
     maxConcurrent: z.number().int().min(1).max(10_000).optional(),
     /** How its answers are marked as AI-generated (OUTPUT_MARKINGS), as the operator knows it; unset = not stated. */
     outputMarking: OutputMarking.optional(),
+    /** Where it processes the data (eu, non_eu, unknown), when the default for its address is wrong. */
+    region: Region.optional(),
   }),
   z.object({ id: z.string(), provider: z.literal("builtin-extractive") }),
 ]);
@@ -86,11 +91,13 @@ const ModelsFileSchema = z.object({
       batchSize: z.number().int().min(1).max(2048).optional(),
       /** Like a deployment's `private`: whether it may get the questions of `private` assistants. */
       private: z.boolean().optional(),
+      /** Like a deployment's `region`. */
+      region: Region.optional(),
     })
     .optional(),
   /** Optional reranker (`POST {baseUrl}/rerank`), applied to the fused search results. */
   rerank: z
-    .object({ id: z.string().default("rerank"), baseUrl: z.string(), model: z.string(), apiKey: z.string().optional(), private: z.boolean().optional() })
+    .object({ id: z.string().default("rerank"), baseUrl: z.string(), model: z.string(), apiKey: z.string().optional(), private: z.boolean().optional(), region: Region.optional() })
     .optional(),
 });
 export type ModelsFile = z.infer<typeof ModelsFileSchema>;
@@ -197,8 +204,8 @@ export function defaultModelsFile(cfg: Config): ModelsFile {
   const fast: string[] = [];
   if (cfg.ANTHROPIC_API_KEY) {
     deployments.push(
-      { id: "anthropic", provider: "anthropic", model: cfg.ANTHROPIC_MODEL, apiKey: cfg.ANTHROPIC_API_KEY, effort: cfg.ANTHROPIC_EFFORT, timeoutMs: cfg.ANTHROPIC_TIMEOUT_MS, private: cfg.ANTHROPIC_PRIVATE, outputMarking: cfg.ANTHROPIC_OUTPUT_MARKING },
-      { id: "anthropic-fast", provider: "anthropic", model: cfg.ANTHROPIC_FAST_MODEL, apiKey: cfg.ANTHROPIC_API_KEY, effort: cfg.ANTHROPIC_EFFORT, timeoutMs: cfg.ANTHROPIC_TIMEOUT_MS, private: cfg.ANTHROPIC_PRIVATE, outputMarking: cfg.ANTHROPIC_OUTPUT_MARKING },
+      { id: "anthropic", provider: "anthropic", model: cfg.ANTHROPIC_MODEL, apiKey: cfg.ANTHROPIC_API_KEY, effort: cfg.ANTHROPIC_EFFORT, timeoutMs: cfg.ANTHROPIC_TIMEOUT_MS, private: cfg.ANTHROPIC_PRIVATE, outputMarking: cfg.ANTHROPIC_OUTPUT_MARKING, region: cfg.ANTHROPIC_REGION },
+      { id: "anthropic-fast", provider: "anthropic", model: cfg.ANTHROPIC_FAST_MODEL, apiKey: cfg.ANTHROPIC_API_KEY, effort: cfg.ANTHROPIC_EFFORT, timeoutMs: cfg.ANTHROPIC_TIMEOUT_MS, private: cfg.ANTHROPIC_PRIVATE, outputMarking: cfg.ANTHROPIC_OUTPUT_MARKING, region: cfg.ANTHROPIC_REGION },
     );
     standard.push("anthropic");
     fast.push("anthropic-fast");
@@ -215,6 +222,7 @@ export function defaultModelsFile(cfg: Config): ModelsFile {
       timeoutMs: cfg.OPENAI_TIMEOUT_MS,
       private: cfg.OPENAI_PRIVATE,
       outputMarking: cfg.OPENAI_OUTPUT_MARKING,
+      region: cfg.OPENAI_REGION,
     });
     standard.push("openai");
     fast.push("openai");
@@ -233,6 +241,7 @@ export function defaultModelsFile(cfg: Config): ModelsFile {
       firstTokenTimeoutMs: cfg.MODEL_FIRST_TOKEN_TIMEOUT_MS ?? cfg.OLLAMA_TIMEOUT_MS,
       private: cfg.OLLAMA_PRIVATE,
       outputMarking: cfg.OLLAMA_OUTPUT_MARKING,
+      region: cfg.OLLAMA_REGION,
     });
     standard.push("ollama");
     fast.push("ollama");
@@ -255,10 +264,11 @@ export function defaultModelsFile(cfg: Config): ModelsFile {
       apiKey: cfg.EMBEDDINGS_API_KEY,
       ...(cfg.EMBEDDINGS_BATCH_SIZE ? { batchSize: cfg.EMBEDDINGS_BATCH_SIZE } : {}),
       private: cfg.EMBEDDINGS_PRIVATE,
+      region: cfg.EMBEDDINGS_REGION,
     };
   }
   if (cfg.RERANK_BASE_URL && cfg.RERANK_MODEL) {
-    file.rerank = { id: "rerank", baseUrl: cfg.RERANK_BASE_URL, model: cfg.RERANK_MODEL, apiKey: cfg.RERANK_API_KEY, private: cfg.RERANK_PRIVATE };
+    file.rerank = { id: "rerank", baseUrl: cfg.RERANK_BASE_URL, model: cfg.RERANK_MODEL, apiKey: cfg.RERANK_API_KEY, private: cfg.RERANK_PRIVATE, region: cfg.RERANK_REGION };
   }
   return file;
 }
@@ -337,6 +347,15 @@ export interface HelperTimeouts {
 
 export const DEFAULT_HELPER_TIMEOUTS: HelperTimeouts = { guardrailMs: 5000, rewriteMs: 4000, suggestionsMs: 6000, handoffSummaryMs: 8000 };
 
+/** Tokens one model call used: on which deployment, for which tenant (null on the registry itself), and whether it was a helper call. */
+export interface ModelUsage {
+  deployment: string;
+  tenantId: string | null;
+  inputTokens: number;
+  outputTokens: number;
+  helper: boolean;
+}
+
 /** A helper call (complete()): one prompt, a short text back. */
 export interface HelperCall {
   system: string;
@@ -344,6 +363,8 @@ export interface HelperCall {
   maxOutputTokens?: number;
   timeoutMs?: number;
   signal?: AbortSignal;
+  /** As ChatRequest.beforeFailover: what it throws, complete() throws too (instead of returning null). */
+  beforeFailover?: () => Promise<void>;
 }
 
 /**
@@ -419,6 +440,8 @@ export class ModelRegistry {
   private readonly callLimit: PrivacyClass = "external";
   /** The registry itself (views share its state). */
   private readonly root: ModelRegistry;
+  /** Told the tokens of every model call (setUsageListener). */
+  private usageListener: ((u: ModelUsage) => void) | null = null;
   private readonly circuits = new Map<string, Circuit>();
   /** Console connections' targets (TenantDeployment.target), by deployment id. */
   private readonly targets = new Map<string, string>();
@@ -456,9 +479,14 @@ export class ModelRegistry {
       for (const id of ids) if (!this.deployments.has(id)) throw new Error(`alias ${alias} references unknown deployment ${id}`);
     }
     const e = file.embeddings;
-    this.embeddings = e ? new OpenAICompatibleEmbeddings({ id: e.id, baseUrl: e.baseUrl, model: e.model, apiKey: e.apiKey, batchSize: e.batchSize, privateOverride: e.private }) : null;
+    this.embeddings = e ? new OpenAICompatibleEmbeddings({ id: e.id, baseUrl: e.baseUrl, model: e.model, apiKey: e.apiKey, batchSize: e.batchSize, privateOverride: e.private, region: e.region }) : null;
     const r = file.rerank;
-    this.reranker = r ? new HttpReranker({ id: r.id, baseUrl: r.baseUrl, model: r.model, apiKey: r.apiKey, privateOverride: r.private }) : null;
+    this.reranker = r ? new HttpReranker({ id: r.id, baseUrl: r.baseUrl, model: r.model, apiKey: r.apiKey, privateOverride: r.private, region: r.region }) : null;
+  }
+
+  /** Who is told the tokens of every model call, answers and helper calls, on any view (the usage meter). */
+  setUsageListener(listener: ((u: ModelUsage) => void) | null): void {
+    this.root.usageListener = listener;
   }
 
   /** Register or replace a deployment programmatically (tests, plugins). */
@@ -798,7 +826,8 @@ export class ModelRegistry {
     return [...new Set([...Object.keys(this.file.aliases), ...Object.keys(own)])];
   }
 
-  describe(): ModelAliasInfo[] {
+  /** `hostingCountry`: the vendor's (models on this network are where the installation runs), for each model's region. */
+  describe(hostingCountry: string | null = null): ModelAliasInfo[] {
     const own = (this.tenantId && this.tenantAliases.get(this.tenantId)) || {};
     const ownIds = new Set(Object.values(own).flat());
     const names = this.aliasNames();
@@ -814,12 +843,20 @@ export class ModelRegistry {
         ...(ownIds.has(id) ? { connected: true } : {}),
         location: dataLocation(d),
         ...(cls === "trusted" ? { trustedPrivate: true } : {}),
+        region: regionOf(d, hostingCountry).region,
       };
     };
-    const search = (m: (Placed & { id: string; model: string }) | null, limit: PrivacyClass): SearchModelInfo | null => {
+    const search = (m: (Placed & { id: string; model: string; region?: Region | undefined }) | null, limit: PrivacyClass): SearchModelInfo | null => {
       if (!m) return null;
       const p = { baseUrl: m.baseUrl, privateOverride: m.privateOverride };
-      return { id: m.id, model: m.model, location: dataLocation(p), ...(privacyClass(p) === "trusted" ? { trustedPrivate: true } : {}), used: atMost(privacyClass(p), limit) };
+      return {
+        id: m.id,
+        model: m.model,
+        location: dataLocation(p),
+        ...(privacyClass(p) === "trusted" ? { trustedPrivate: true } : {}),
+        used: atMost(privacyClass(p), limit),
+        region: regionOf({ baseUrl: m.baseUrl, model: m.model, region: m.region }, hostingCountry).region,
+      };
     };
     return names.map((alias) => {
       const c = this.chain(alias) ?? { ids: [], unused: [], dropped: [], orderIgnored: false };
@@ -933,7 +970,8 @@ export class ModelRegistry {
 
   /**
    * Small non-streaming helper for auxiliary tasks (query rewriting, suggestions,
-   * summaries). Returns null when no language model serves the alias or the call fails.
+   * summaries). Returns null when no language model serves the alias or the call fails;
+   * throws only what the caller's own beforeFailover throws.
    */
   async complete(alias: string, p: HelperCall): Promise<string | null> {
     return (await this.completeWithReason(alias, p)).text;
@@ -944,6 +982,16 @@ export class ModelRegistry {
     if (!this.hasLanguageModel(alias)) return { text: null, reason: "no_model" };
     const timeout = AbortSignal.timeout(p.timeoutMs ?? DEFAULT_HELPER_TIMEOUTS.handoffSummaryMs);
     const signal = AbortSignal.any([timeout, ...(p.signal ? [p.signal] : [])]);
+    // The caller stopped the call before a failover: that, not a reason, is what it gets.
+    const stopped: { err?: unknown } = {};
+    const check = p.beforeFailover;
+    const beforeFailover = check
+      ? () =>
+          check().catch((err: unknown) => {
+            stopped.err = err;
+            throw err;
+          })
+      : undefined;
     let text = "";
     try {
       for await (const { deploymentId, chunk } of this.stream(alias, {
@@ -953,12 +1001,14 @@ export class ModelRegistry {
         sources: [],
         maxOutputTokens: p.maxOutputTokens ?? 400,
         signal,
+        ...(beforeFailover ? { beforeFailover } : {}),
       }, { languageOnly: true, helper: true })) {
         if (chunk.type === "text") text += chunk.text;
         else if (chunk.type === "usage") this.opts.onHelperUsage?.(deploymentId, chunk.inputTokens, chunk.outputTokens);
       }
       return text.trim() ? { text: text.trim() } : { text: null, reason: "empty" };
     } catch (err) {
+      if ("err" in stopped) throw stopped.err;
       const status = err instanceof ModelError ? err.status : undefined;
       return { text: null, reason: timeout.aborted ? "timeout" : "failed", ...(status ? { status } : {}) };
     }
@@ -1017,7 +1067,8 @@ export class ModelRegistry {
    * error BEFORE any text was produced, fail over to the next deployment.
    * After text has streamed we never splice another model's answer in.
    * Deployments that failed several times in a row, or are at their
-   * concurrency cap, are skipped.
+   * concurrency cap, are skipped. Before a failover the caller's
+   * req.beforeFailover is awaited; what it throws ends the call.
    */
   async *stream(alias: string, req: ChatRequest, opts: { languageOnly?: boolean; helper?: boolean } = {}): AsyncGenerator<RoutedChunk> {
     if (alias !== PRIVATE_ALIAS && !this.hasAlias(alias) && !this.hasAlias("standard")) throw new ModelError(`unknown model alias ${alias}`, false);
@@ -1029,8 +1080,14 @@ export class ModelRegistry {
     if (candidates.length === 0) throw new ModelError(`no available deployment for alias ${alias}`, false);
     const root = this.root;
     let lastErr: ModelError | null = null;
+    /** A deployment failed and the caller was not asked yet whether to go on (once per failure). */
+    let failedOver = false;
     let tried = 0;
     for (const d of candidates) {
+      if (failedOver) {
+        failedOver = false;
+        await req.beforeFailover?.();
+      }
       const probe = root.admit(d.id);
       if (probe === null) continue;
       tried++;
@@ -1071,6 +1128,7 @@ export class ModelRegistry {
           if (chunk.type === "usage") {
             span.setAttribute("gen_ai.usage.input_tokens", chunk.inputTokens);
             span.setAttribute("gen_ai.usage.output_tokens", chunk.outputTokens);
+            this.root.usageListener?.({ deployment: d.id, tenantId: this.tenantId, inputTokens: chunk.inputTokens, outputTokens: chunk.outputTokens, helper: opts.helper === true });
           }
           yield { deploymentId: d.id, model, builtin: d.provider === "builtin", chunk };
         }
@@ -1090,6 +1148,7 @@ export class ModelRegistry {
         else delete root.circuits.get(d.id)?.blocked;
         if (emitted || !me.retryable) throw me;
         lastErr = me;
+        failedOver = true;
         this.opts.onFailover?.(d.id, me, opts.helper === true);
       } finally {
         // Also runs when the consumer stops iterating early.
@@ -1135,6 +1194,7 @@ function buildDeployment(d: ModelsFile["deployments"][number]): ChatModel {
         privateOverride: d.private,
         // Answers read within the limits, as for console connections.
         fetch: cappedFetch(),
+        region: d.region,
       });
     case "openai-compatible":
       return new OpenAICompatibleChat({
@@ -1150,6 +1210,7 @@ function buildDeployment(d: ModelsFile["deployments"][number]): ChatModel {
         stallTimeoutMs: d.stallTimeoutMs,
         privateOverride: d.private,
         fetch: cappedFetch(),
+        region: d.region,
       });
     case "builtin-extractive":
       return new ExtractiveChat(d.id);

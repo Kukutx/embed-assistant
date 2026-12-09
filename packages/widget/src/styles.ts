@@ -70,6 +70,8 @@ export const STYLES = /* css */ `
 .ga-panel.ga-inline,.ga-panel.ga-inline.ga-open{position:relative;inset:auto;z-index:var(--ga-z-index);width:100%;height:100%;min-height:360px;
   border-radius:var(--ga-radius);border:1px solid var(--ga-border);box-shadow:none;transform:none;transition:none}
 @media (prefers-reduced-motion:reduce){.ga-panel{transition:none}}
+/* The loader hides the whole widget when printing (:host); this keeps the panel out of a printed page with it. */
+@media print{.ga-panel{display:none!important}}
 .ga-panel [hidden]{display:none!important}
 .ga-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 
@@ -143,6 +145,7 @@ a.ga-notice:hover{border-color:var(--ga-faint)}
 .ga-panel[dir=rtl] :is(.ga-suggestion,.ga-link-card,.ga-notice,.ga-source,.ga-help-row,.ga-menu-item,.ga-content a) svg.ga-dir{transform:scaleX(-1)}
 
 .ga-msg{margin:0 0 18px;display:flex;flex-direction:column}
+.ga-msg:focus{outline:none}
 .ga-msg-user{align-items:flex-end}
 .ga-meta{display:flex;align-items:baseline;gap:6px;margin-top:4px;font-size:var(--ga-font-size-xs);line-height:1.3;color:var(--ga-muted);white-space:nowrap}
 .ga-meta b{font-weight:400}
@@ -232,8 +235,10 @@ button.ga-source{font:inherit;font-size:var(--ga-font-size-sm);width:100%;text-a
 /* sign-in screen (widgets for signed-in users only) */
 .ga-signin{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;min-height:100%;padding:24px 12px;text-align:center}
 .ga-signin-icon{display:grid;place-items:center;width:44px;height:44px;border-radius:50%;background:var(--ga-surface);color:var(--ga-accent-link)}
-.ga-signin-text{margin:0;max-width:30em;overflow-wrap:anywhere}
+.ga-signin-text{margin:0;max-width:30em;overflow-wrap:anywhere}.ga-signin-text:focus{outline:none}.ga-signin-text:focus-visible{outline:2px solid var(--ga-focus);outline-offset:4px;border-radius:4px}
 a.ga-signin-btn{padding:10px 22px;font-size:var(--ga-font-size);font-weight:600;text-decoration:none}
+.ga-paused-head{min-height:0;padding:12px 8px 4px}
+.ga-paused-under{display:flex;flex-direction:column;gap:14px;margin-top:12px}
 
 /* error and status banner, above the composer */
 .ga-banner{display:flex;align-items:flex-start;gap:6px;flex:none;margin:6px 12px 0;padding:7px 6px 7px 12px;background:var(--ga-surface);color:var(--ga-fg);
@@ -250,7 +255,7 @@ a.ga-signin-btn{padding:10px 22px;font-size:var(--ga-font-size);font-weight:600;
 .ga-input:focus-visible{outline:none}
 .ga-input::placeholder{color:var(--ga-faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ga-send{width:34px;height:34px;flex:none;border:0;border-radius:var(--ga-radius-control);cursor:pointer;display:grid;place-items:center;background:var(--ga-accent);color:var(--ga-accent-text);padding:0}
-.ga-send:disabled{background:var(--ga-surface);color:var(--ga-faint);cursor:default}
+.ga-send:disabled,.ga-send[aria-disabled=true]{background:var(--ga-surface);color:var(--ga-faint);cursor:default}
 .ga-mic{width:34px;height:34px;flex:none;border-radius:var(--ga-radius-control)}
 .ga-mic-on{color:var(--ga-accent-text);background:var(--ga-accent)}
 .ga-mic-on:hover{background:var(--ga-accent)}

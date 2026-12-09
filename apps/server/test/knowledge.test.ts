@@ -241,8 +241,11 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
   afterAll(async () => {
     site?.close();
     if (!sql) return;
-    await s.executor.shutdown(1000);
-    await sql.end({ timeout: 5 });
+    try {
+      await s?.executor.shutdown(1000);
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
   });
 
   it("uploads files to a manual source", async () => {
@@ -732,10 +735,15 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
     await sql`DELETE FROM source_sync_leases WHERE source_id = ${src.id}`;
     await ingestSource(s.ingest, tenantId, src.id);
     expect((await admin("GET", `/sources/${src.id}`)).status).toBe("succeeded");
-    // A page that fails this time keeps the document it stored before, even when the crawl prunes...
+    // A page that fails this time keeps the document it stored before, and the pages only it links to may still be
+    // there: the read is partial, and removes nothing...
     afterHiddenStatus = 500;
     await ingestSource(s.ingest, tenantId, src.id);
-    expect(await admin("GET", `/sources/${src.id}`)).toMatchObject({ status: "succeeded", lastError: "1 page(s) failed" });
+    expect(await admin("GET", `/sources/${src.id}`)).toMatchObject({
+      status: "succeeded",
+      lastError: "1 page(s) failed; could not read the pages linked only from the 1 page(s) that could not be read, so nothing was removed",
+      syncNotes: [{ code: "pages_unread", params: { count: 1 } }],
+    });
     expect((await admin("GET", `/sources/${src.id}/documents`)).map((d: { title: string }) => d.title)).toContain("After hidden");
     // ...while a page that is gone loses it.
     afterHiddenStatus = 404;
