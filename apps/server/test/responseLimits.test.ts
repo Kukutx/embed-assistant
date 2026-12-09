@@ -110,6 +110,8 @@ data: [DONE]
         return endless(path, rs, { "content-type": "text/event-stream" }, START, `: ${"c".repeat(1000)}\n\n`);
       case "/anth-id-blocks/v1/messages":
         return endless(path, rs, { "content-type": "text/event-stream" }, START, `id: ${"i".repeat(1000)}\n\n`);
+      case "/anth-datax-blocks/v1/messages": // a field that only starts like `data`
+        return endless(path, rs, { "content-type": "text/event-stream" }, START, `datax: ${"x".repeat(1000)}\n\n`);
       case "/anth-unnamed-blocks/v1/messages":
         return endless(path, rs, { "content-type": "text/event-stream" }, START, `: ${"c".repeat(1000)}\nevent: \n\n`);
       case "/anth-overrun/v1/messages": // one 8 KB event, ended in the same write, then a whole answer
@@ -268,7 +270,7 @@ describe("model server answers within limits", () => {
 
   it("counts blocks that hand no event on into the next event, as the Claude client holds them", async () => {
     setResponseLimits({ lineBytes: 64 * 1024 });
-    for (const path of ["/anth-comment-blocks", "/anth-id-blocks", "/anth-unnamed-blocks"]) {
+    for (const path of ["/anth-comment-blocks", "/anth-id-blocks", "/anth-datax-blocks", "/anth-unnamed-blocks"]) {
       expect(await testConnection(target(path, "anthropic"), true), path).toMatchObject({ ok: false, code: "too_large" });
       expect(sent[`${path}/v1/messages`], path).toBeLessThan(MB8);
     }
