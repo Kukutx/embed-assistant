@@ -45,6 +45,8 @@ import type { AppEnv, Services } from "../env.js";
 import { matchesEtag } from "../middleware.js";
 
 const STATE_COOKIE = "ga_oidc";
+/** A sign-in started before 1.0.45 carries the old cookie name: read and cleared too, until 1.0.48. */
+const OLD_STATE_COOKIE = "ea_oidc";
 const STATE_PATH = "/auth/oidc";
 
 interface PendingLogin extends AuthRequest {
@@ -149,8 +151,9 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
   });
 
   app.get("/auth/oidc/callback", async (c) => {
-    const raw = getCookie(c, STATE_COOKIE);
+    const raw = getCookie(c, STATE_COOKIE) ?? getCookie(c, OLD_STATE_COOKIE);
     deleteCookie(c, STATE_COOKIE, { path: STATE_PATH, secure });
+    if (getCookie(c, OLD_STATE_COOKIE) !== undefined) deleteCookie(c, OLD_STATE_COOKIE, { path: STATE_PATH, secure });
     const fail = (message: string) => c.redirect(consoleUrl({ error: message }), 302);
     let pending: PendingLogin;
     try {

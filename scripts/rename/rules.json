@@ -100,6 +100,14 @@
       "examples": ["headers[`ea-${k}`]"],
       "ref": "alias 9, removed in 1.0.48 at the earliest",
       "why": "Sites check action calls by the headers ea-signature, ea-user-id, ea-user-email, ea-user-name, ea-user-groups and ea-conversation-id: every one is sent under both names, with the same value (the signature covers the same canonical string)."
+    },
+    {
+      "id": "alias-state-cookie",
+      "pattern": "OLD_STATE_COOKIE = \"ea_oidc\"",
+      "files": ["apps/server/src/http/routes/auth.ts"],
+      "examples": ["OLD_STATE_COOKIE = \"ea_oidc\""],
+      "ref": "alias 10, removed in 1.0.48 at the earliest",
+      "why": "A console single sign-on started before the upgrade (cookie ea_oidc, valid 10 minutes) finishes after it: the callback reads and clears the old cookie too. New sign-ins set ga_oidc."
     }
   ],
   "moves": [
