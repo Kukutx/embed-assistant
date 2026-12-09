@@ -2312,6 +2312,23 @@ data: ${JSON.stringify({ seq, runId: "run_1", ts: OLD, type, data })}
     page.remove();
   });
 
+  it("an answer the pause stops while the panel is closed is not read out", async () => {
+    const { live, route } = liveRun();
+    const w = mount(undefined, {}, route);
+    w.handle.open();
+    await until(() => w.$(".ea-suggestion"));
+    w.$<HTMLButtonElement>(".ea-suggestion")!.click();
+    await until(() => live.push);
+    live.push!("message.started", { messageId: "msg_a" });
+    live.push!("message.delta", { messageId: "msg_a", text: "Controllo l'ordine." });
+    await until(() => w.$(".ea-msg-assistant .ea-content")?.textContent === "Controllo l'ordine.");
+    w.handle.close();
+    live.push!("run.cancelled", { reason: "widget_paused", message: IT.paused });
+    await until(() => w.$(".ea-msg-assistant .ea-paused-under"));
+    await tick(100);
+    expect(w.$(".ea-sr[aria-live=polite]")!.textContent).not.toBe(IT.paused);
+  });
+
   it("a request for a person goes on: the chat, not the paused screen, and the hidden button shows again for it", async () => {
     vi.stubGlobal("localStorage", memoryStorage({ "embed-assistant:wgt_1:conversation": "conv_1", "embed-assistant:wgt_1:handoff": JSON.stringify({ c: "conv_1", t: Date.now() }) }));
     const reply = { id: "msg_h", conversationId: "conv_1", role: "assistant", content: "Buongiorno, sono Maria.", citations: [], status: "complete", feedback: null, createdAt: OLD, author: { type: "human", name: "Maria" } };

@@ -317,6 +317,21 @@ describe("the caller's check before a failover", () => {
     // Without one, a helper call fails over as before.
     expect(await r.complete("standard", { system: "", prompt: "x" })).toBe("fine");
   });
+
+  it("is asked again before each later deployment, not only the first failover", async () => {
+    const r = new ModelRegistry({ deployments: [], aliases: { standard: [] } });
+    const third = new Flaky("third");
+    third.healthy = true;
+    const second = new Flaky("second");
+    r.register(third, ["standard"]);
+    r.register(second, ["standard"]);
+    r.register(new Flaky("first"), ["standard"]);
+    let asked = 0;
+    // Passes before the second deployment, stops before the third.
+    const check = () => (++asked === 1 ? Promise.resolve() : Promise.reject(new Error("stop here")));
+    await expect(collect(r.stream("standard", { ...req(), beforeFailover: check }))).rejects.toThrow("stop here");
+    expect([asked, second.calls, third.calls]).toEqual([2, 1, 0]);
+  });
 });
 
 describe("extractive-only view", () => {
