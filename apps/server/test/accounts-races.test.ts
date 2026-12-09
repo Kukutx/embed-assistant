@@ -740,13 +740,13 @@ describe.skipIf(!DB)("console accounts across organizations and at the same mome
     await backgroundIdle();
   });
 
-  it("ends a setup whose account got a factor where setups are not ended, and says why", async () => {
+  it("ends a setup whose account got a factor between its reads of the sign-in and the account, and says why", async () => {
     const admin = await t.user("admin");
     await withPassword(admin.id, PW);
     const r = await t.auth("/auth/password", { email: admin.email, password: PW }, { ip: ip() });
     expect(r.body.next).toBe("setup");
     const pending = r.body.pending as string;
-    // A factor added without ending the setup (as 1.0.44's My account does, during a rolling upgrade).
+    // What a step sees when another tab's setup commits between its two reads: the sign-in still there, the factor in.
     await t.sql`UPDATE console_users SET totp_secret_enc = ${encrypt(t.s.secretsKey, newTotpSecret())} WHERE id = ${admin.id}`;
     const ended = (x: { status: number; body: any }) => [x.status, x.body?.error?.details?.reason];
     expect(ended(await t.auth("/auth/setup/totp", { pending }, { ip: ip() }))).toEqual([410, "factor_added"]);
