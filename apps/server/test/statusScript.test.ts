@@ -81,11 +81,11 @@ function run(
 /** The status action as deploy/ssh-deploy/README.md writes it to /etc/deploy-gate, given one argument as the gate may. */
 function viaGate(arg: string): (script: string) => [string, string[]] {
   const readme = readFileSync(join(REPO, "deploy", "ssh-deploy", "README.md"), "utf8");
-  const action = /printf '([^']*)' > \/etc\/deploy-gate\/embed-assistant-status/.exec(readme)?.[1];
-  expect(action).toContain("/opt/embed-assistant/status.sh");
+  const action = /printf '([^']*)' > \/etc\/deploy-gate\/m-ai-a-status/.exec(readme)?.[1];
+  expect(action).toContain("/opt/m-ai-a/status.sh");
   return (script) => {
     const file = join(script, "..", "action");
-    writeFileSync(file, action!.replace(/\\n/g, "\n").replace("/opt/embed-assistant/status.sh", `'${slash(script)}'`));
+    writeFileSync(file, action!.replace(/\\n/g, "\n").replace("/opt/m-ai-a/status.sh", `'${slash(script)}'`));
     return ["sh", [file, arg]];
   };
 }

@@ -14,11 +14,11 @@ sudo DOMAIN=assistant.example.com KEYS_FILE=./keys.env bash install.sh
 
 On Oracle Cloud, [`../oracle-cloud`](../oracle-cloud/) creates the VM, the network rules and runs this script for you from Cloud Shell.
 
-The script prints the console URL and the first admin key (also saved in `/opt/embed-assistant/first-run.txt`, readable by root only). Running it again keeps the existing settings, data and certificates. Then check the server from your own computer, the way visitors reach it, with the [deployment check](../../docs/operations.md#checking-a-deployment) (also after every upgrade).
+The script prints the console URL and the first admin key (also saved in `/opt/m-ai-a/first-run.txt`, readable by root only). Running it again keeps the existing settings, data and certificates (installed before 1.0.45: see [below](#installed-before-1045)). Then check the server from your own computer, the way visitors reach it, with the [deployment check](../../docs/operations.md#checking-a-deployment) (also after every upgrade).
 
 ## Operations
 
-| Task | Command (in `/opt/embed-assistant`) |
+| Task | Command (in `/opt/m-ai-a`) |
 | --- | --- |
 | Logs | `docker compose logs -f server` |
 | Status | `./status.sh`: version and health, containers, memory, disk, the latest backups and how many AI models are near their *Available until* date (which ones: `./status.sh --names`) (exits 1 when the server does not answer). From GitHub: the Operations workflow, see [`../ssh-deploy`](../ssh-deploy/) |
@@ -29,8 +29,19 @@ The script prints the console URL and the first admin key (also saved in `/opt/e
 | Backup now | `./backup.sh` (daily at 03:30 by cron; 14 kept in `backups/`) |
 | Semantic search without an API | run `install.sh` again with `LOCAL_EMBEDDINGS=1`: a multilingual embedding model (bge-m3, about 1.3 GB of memory) runs next to the server, then *Sync* each source once to embed it |
 | Off-site backups | set `BACKUP_UPLOAD_URL` in `.env` to a write URL prefix, e.g. an Oracle Object Storage pre-authenticated request ending in `/o/` (on Oracle Cloud, [`offsite-backup.sh`](../oracle-cloud/README.md#off-site-backups) sets it up without copying anything) |
-| Restore | `docker compose exec -T db pg_restore -U postgres -d embed_assistant --clean --if-exists < backups/<file>.dump` |
+| Restore | `docker compose exec -T db sh -c 'pg_restore -U postgres -d "$POSTGRES_DB" --clean --if-exists' < backups/<file>.dump` (copies made before 1.0.45 are named `embed-assistant-*.dump`) |
 
 ## Moving later
 
-Nothing here is tied to the host. To move to a managed database (Supabase, Neon, RDS, Cloud SQL, Azure), restore a backup there with `pg_restore`, set `DATABASE_URL` in `.env` and run `docker compose up -d server`; to move the app, run the same image on any container platform or with the [Helm chart](../helm/embed-assistant). Keep `SECRET_KEY` with it: stored secrets are encrypted with it.
+Nothing here is tied to the host. To move to a managed database (Supabase, Neon, RDS, Cloud SQL, Azure), restore a backup there with `pg_restore`, set `DATABASE_URL` in `.env` and run `docker compose up -d server`; to move the app, run the same image on any container platform or with the [Helm chart](../helm/m-ai-a). Keep `SECRET_KEY` with it: stored secrets are encrypted with it.
+
+## Installed before 1.0.45
+
+Servers installed before 1.0.45 (as embed-assistant) keep their data and need nothing done by hand.
+
+- `install.sh` run again moves `/opt/embed-assistant` to `/opt/m-ai-a` and leaves a link at the old path. It writes the compose project name (`COMPOSE_PROJECT_NAME=embed-assistant`) and the database name (`POSTGRES_DB=embed_assistant`) into `.env`, so the same volumes and the same database stay in use. It renames the version line to `M_AI_A_VERSION`, replaces the backup cron file with `/etc/cron.d/m-ai-a-backup`, and turns the deploy-gate actions into aliases of the new ones (see [`../ssh-deploy`](../ssh-deploy/)).
+- `upgrade.sh` writes `POSTGRES_DB` and `COMPOSE_PROJECT_NAME` into `.env` when they are missing, and keeps the version line that the compose file reads.
+- Each release is published both as `ghcr.io/kukutx/m-ai-a` and as `ghcr.io/kukutx/embed-assistant`. Both scripts pull a version that exists only under the old name and tag it under the new one.
+- Going back to a version before 1.0.45: run `./upgrade.sh <version>`. It first moves the stored secrets back to the key that version reads (`node dist/cli/rotateSecrets.js --before-1.0.45`).
+
+The old names keep working until 1.0.48 at the earliest: the database default, the path link, the version line `EMBED_ASSISTANT_VERSION` and the old deploy-gate actions.
