@@ -4,13 +4,14 @@
  *
  * Entries are written by one middleware, so new admin routes are covered
  * without extra code. The request body is stored as the "changes", with
- * secret values redacted and long text shortened. Entries can be listed via
+ * secret values redacted and long text shortened, unless the route sets its
+ * own (`auditChanges`, stored as given). Entries can be listed via
  * `GET /v1/admin/audit-log` and streamed to a SIEM with the `audit.recorded`
  * webhook event. There is no API to edit or delete them; the retention job
  * removes entries older than AUDIT_RETENTION_DAYS.
  */
 import type { MiddlewareHandler } from "hono";
-import type { AuditEvent } from "@embed-assistant/protocol";
+import type { AuditEvent } from "@m-ai-a/protocol";
 import type { Sql } from "../db/pool.js";
 import type { AppEnv, Services } from "../http/env.js";
 import { emitWebhook } from "../webhooks/webhooks.js";
@@ -49,13 +50,37 @@ const NAMED: Record<string, string | [string, string]> = {
   // A person confirms a readiness item of the widget, or withdraws it (the check is in the body).
   "POST /widgets/:id/readiness/confirm": ["readiness.confirm", "id"],
   "POST /widgets/:id/readiness/withdraw": ["readiness.withdraw", "id"],
+  // Console accounts: the target is the person.
+  "POST /users/:id/unlock": ["users.unlocked", "id"],
+  "DELETE /users/:id/second-factors": ["users.second-factor-reset", "id"],
+  "PUT /me/password": "auth.password-changed",
+  "POST /me/totp": "auth.second-factor-setup",
+  "POST /me/totp/confirm": "auth.second-factor-added",
+  "DELETE /me/totp": "auth.second-factor-removed",
+  "POST /me/recovery-codes": "auth.recovery-codes-generated",
+  "DELETE /me/sessions": "auth.sessions-ended",
+  "POST /me/passkeys/options": "auth.second-factor-setup",
+  "POST /me/passkeys": "auth.second-factor-added",
+  "PATCH /me/passkeys/:id": "auth.passkey-renamed",
+  "DELETE /me/passkeys/:id": "auth.second-factor-removed",
 };
 
 /**
  * Requests that change nothing but are recorded because they run a model: who ran them and when is
  * kept, not the request body, which holds questions the route itself never stores.
  */
-const BODY_NOT_RECORDED = new Set(["POST /assistants/preview"]);
+const BODY_NOT_RECORDED = new Set([
+  "POST /assistants/preview",
+  // A person's own sign-in: passwords and codes.
+  "PUT /me/password",
+  "POST /me/totp",
+  "POST /me/totp/confirm",
+  "DELETE /me/totp",
+  "POST /me/recovery-codes",
+  "POST /me/passkeys/options",
+  "POST /me/passkeys",
+  "DELETE /me/passkeys/:id",
+]);
 
 /** Sensitive reads that are audited like changes. */
 const AUDITED_READS = new Set(["GET /conversations/export"]);
@@ -102,8 +127,9 @@ export function auditAction(method: string, routePath: string): AuditAction | nu
 /**
  * Names of fields that hold a secret. A token only as the name's last word (`token`, `userToken`, `api_token`,
  * `X-Auth-Token`): `inputTokens`, `firstTokenMs` or `dailyTokenBudget` count or limit tokens and stay readable.
+ * `current` is the password sent to change it.
  */
-const SECRET_KEY = /secret|token$|password|passwd|authorization|api[-_]?key|credential|cookie|private[-_]?key/i;
+const SECRET_KEY = /secret|token$|password|passwd|authorization|api[-_]?key|credential|cookie|private[-_]?key|^current$/i;
 const MAX_STRING = 500;
 const MAX_ITEMS = 50;
 const MAX_JSON = 16 * 1024;
@@ -235,7 +261,8 @@ export function redactForAudit(value: unknown, depth = 0, parentKey = ""): unkno
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
     // Header maps (actions, MCP servers) carry credentials under arbitrary names.
-    const hidden = SECRET_KEY.test(k) || /^headers$/i.test(parentKey);
+    // A yes or no is never a secret (`localPasswords`, `keepPasswords`).
+    const hidden = (SECRET_KEY.test(k) || /^headers$/i.test(parentKey)) && typeof v !== "boolean";
     out[storable(k)] = hidden && v !== null && v !== "" ? "[redacted]" : redactForAudit(v, depth + 1, k);
   }
   return out;
@@ -356,9 +383,9 @@ export function auditTrail(s: Services): MiddlewareHandler<AppEnv> {
     const actor = c.get("actor");
     if (!a || !actor) return;
     try {
-      let changes: unknown = null;
+      let changes: unknown = c.get("auditChanges") ?? null;
       const type = c.req.header("content-type") ?? "";
-      if (type.includes("application/json") && !BODY_NOT_RECORDED.has(`${c.req.method} ${c.req.routePath.slice("/v1/admin".length)}`)) {
+      if (changes === null && type.includes("application/json") && !BODY_NOT_RECORDED.has(`${c.req.method} ${c.req.routePath.slice("/v1/admin".length)}`)) {
         // The route already parsed the body; Hono caches it, so this does not read the stream again.
         changes = redactForAudit(await c.req.json().catch(() => null));
         if (JSON.stringify(changes ?? null).length > MAX_JSON) changes = { truncated: true };

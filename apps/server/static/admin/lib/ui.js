@@ -3,7 +3,7 @@
 import { LANG, LANGS, setLang, tx } from "./i18n.js";
 import { contactHref, currentBrand, PRODUCT_NAME, useBrand } from "./brand.js";
 
-export const KEY = "embed-assistant-admin-key";
+export const KEY = "m-ai-a-admin-key";
 export const app = document.getElementById("app");
 
 // ------------------------------------------------------------------ helpers
@@ -27,7 +27,8 @@ export const present = (...kids) => kids.flat().filter((c) => c !== null && c !=
 export const hashParam = (name) => new URLSearchParams(location.hash.split("?")[1] ?? "").get(name);
 /** The page open now (`#/view/…?…`), as the shell names it. */
 export const currentPage = () => (location.hash.replace(/^#\//, "") || "overview").split(/[/?]/)[0];
-export const fmtDate = (s) => (s ? new Date(s).toLocaleString(LANG) : "—");
+/** A date and time to the minute (seconds only add noise in lists and messages). */
+export const fmtDate = (s) => (s ? new Date(s).toLocaleString(LANG, { year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "—");
 /** The browser's IANA time zone for the server's day counts (`tz`); UTC when it has none or gives an offset. */
 export const viewerZone = () => {
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -162,6 +163,26 @@ export async function api(method, path, body) {
   return data;
 }
 
+/** Downloads a file the API makes (an export) under the server's file name; errors are thrown as by api(). */
+export async function downloadFile(path, fallbackName) {
+  const key = getKey();
+  const res = await fetch(`/v1/admin${path}`, { headers: { authorization: `Bearer ${key}` } }).catch(() => {
+    throw new ApiError(0, { error: { code: "unreachable", message: "network error" } });
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => null);
+    if (res.status === 401 && sessionEnded(key)) throw new ApiError(401, { error: { code: "session_ended", message: data?.error?.message ?? "session ended" } });
+    throw new ApiError(res.status, data);
+  }
+  const name = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? fallbackName;
+  const url = URL.createObjectURL(await res.blob());
+  const a = h("a", { href: url, download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
 // ------------------------------------------------------------------ errors
 export const roleName = (role) => ({ owner: tx("Owner"), admin: tx("Admin"), editor: tx("Editor"), analyst: tx("Analyst"), agent: tx("Agent"), viewer: tx("Viewer") })[role] ?? role;
 
@@ -190,10 +211,22 @@ const ERROR_TEXTS = () => ({
 /** Why something clashed (409 `details.reason`). */
 const CONFLICTS = () => ({
   user_exists: tx("A person with this e-mail address is already in the team."),
+  last_owner: tx("The team needs at least one Owner who is not disabled: make someone else an Owner first."),
+  no_password: tx("This person has no password yet: send them an invitation link."),
+  has_password: tx("This person already has a password: send them a link to set a new one."),
+  passwords_off: tx("This organization does not allow passwords: people sign in with single sign-on."),
+  user_disabled: tx("This person is disabled: enable them first."),
+  password_changed: tx("Your password was changed meanwhile (in another tab, or with a link): sign in again with the new one."),
+  no_session: tx("Your session has ended: sign in again, then add the passkey."),
+  email_shared: tx("This e-mail also signs in to another organization on this server: its held attempts end on their own."),
+  sso_required: tx("Set up and enable single sign-on first: otherwise people could sign in only with admin keys."),
+  sso_owner_required: tx("An Owner must sign in with single sign-on first: otherwise no Owner could sign in."),
+  last_sso_owner: tx("While passwords are off, at least one Owner must be able to sign in with single sign-on: turn passwords on first."),
   name_taken: tx("This name is already in use: choose another one."),
   already_handled: tx("Someone else has already handled this. Reload the page to see the current state."),
   not_open: tx("This item is not open any more: it changed meanwhile. Close this window to see the list as it is now."),
   changed: tx("This item changed while you were reading it. Close this window to see the list as it is now."),
+  already_running: tx("This is already running or waiting to run. Try again once it has finished."),
 });
 /** Actions only an Owner may take (403 `owner_only`, by `details.action`); without one, the admin keys of 1.0.42. */
 const OWNER_ONLY = () => ({
@@ -204,6 +237,8 @@ const OWNER_ONLY = () => ({
   "sso.issuer": tx("Only an Owner can change or remove the single sign-on provider."),
   "sso.disable": tx("Only an Owner can switch single sign-on off."),
   "sso.settings": tx("Only an Owner can change single sign-on."),
+  "settings.local-passwords": tx("Only an Owner can turn passwords on or off."),
+  "users.sign-in-reset": tx("Only an Owner can send a set-password link to an Owner or Admin, or reset their two-step verification."),
 });
 /** What the console calls a value, by its API path, when the form does not say it. */
 const FIELD_LABELS = () => ({
@@ -249,6 +284,9 @@ const REASONS = {
   web_url: (f) => tx("{0}: only web addresses starting with https:// or http:// are accepted.", f),
   url_parentheses: (f) => tx("{0}: parentheses in the address must come in pairs.", f),
   privacy_url_needed: () => tx("To ask visitors to confirm they have read the privacy notice, enter its address."),
+  country: (f) => tx("{0}: choose a country from the list.", f),
+  range_empty: () => tx("The end of the period must come after its start."),
+  range_too_long: (f, d) => tx("This period is too long for these figures: at most {0} days. Choose a longer step (a day or a month) or a shorter period.", fmtNumber(d.maximum)),
 };
 
 /** The form control for an API path ("theme.links.2.url"), by its name; the nearest named parent otherwise. */
@@ -309,7 +347,7 @@ function issueText(d, label) {
     case "invalid_enum_value":
       return tx("{0}: not one of the allowed choices.", f);
     default:
-      return REASONS[d.reason]?.(f) ?? null;
+      return REASONS[d.reason]?.(f, d) ?? null;
   }
 }
 
@@ -341,6 +379,8 @@ function errorParts(err, form) {
     }
     return { text: [...new Set(fields.map((x) => x.text))].join("\n"), fields, technical: unknown.join("\n") || null };
   }
+  // Approving MCP tools (1.0.45): a person, not an admin key.
+  if (err.code === "forbidden" && d?.reason === "person_only") return { text: tx("Only a person signed in to the console can do this, not an admin key."), fields: [], technical: null };
   if (err.code === "forbidden" && d?.reason === "owner_only") {
     const text = d.action ? (OWNER_ONLY()[d.action] ?? tx("Only an Owner can do this.")) : OWNER_ONLY()["keys.admin"];
     return { text, fields: [], technical: null };
@@ -379,7 +419,7 @@ export function errorNotice(err, form) {
     markField(err.field, err.message);
     err.field.focus();
   }
-  return h("div", { class: "notice error pre", role: "alert" }, p.text, technicalDetails(p.technical));
+  return h("div", { class: "notice error pre", role: "alert", "data-session-ended": err?.code === "session_ended" }, p.text, technicalDetails(p.technical));
 }
 
 let fieldMessages = 0;
@@ -500,6 +540,8 @@ export function readOnly(form) {
 
 // ------------------------------------------------------------------ dialogs
 export function modal(title, content, { wide = false } = {}) {
+  // Where the focus goes back when the dialog closes: the control that opened it, also when it was busy (disabled) meanwhile.
+  const opener = document.activeElement && document.activeElement !== document.body ? document.activeElement : lastFocus;
   // Asks first when a form in it has unsaved changes (see guardUnsaved).
   const close = async () => {
     if (await mayLeave(dlg)) dlg.close();
@@ -524,11 +566,29 @@ export function modal(title, content, { wide = false } = {}) {
   dlg.addEventListener("close", () => {
     window.removeEventListener("hashchange", leave);
     dlg.remove();
+    // Unless something took the focus meanwhile (a row after its action, a new page), it goes back to the opener.
+    setTimeout(() => {
+      if ((!document.activeElement || document.activeElement === document.body) && opener?.isConnected && !opener.disabled) opener.focus();
+    });
   });
   document.body.append(dlg);
   dlg.showModal();
   return dlg;
 }
+
+/**
+ * Turns a dialog of `modal` that asked a question into a message once there is nothing left to do in it: its own
+ * title (heading and accessible name), and the focus on its Close (the caller removes its other buttons).
+ */
+export function asMessage(dlg, title) {
+  dlg.querySelector(".top h2").textContent = title;
+  dlg.setAttribute("aria-label", title);
+  dlg.querySelector(".top button").focus();
+}
+
+/** The element that had the focus last (see modal). */
+let lastFocus = null;
+document.addEventListener("focusin", (e) => (lastFocus = e.target));
 
 /** Ids that tie a dialog to its message (aria-describedby). */
 let dialogMessages = 0;
@@ -537,14 +597,15 @@ let dialogMessages = 0;
  * Asks before an action that cannot be undone, in the console's own dialog (the browser's confirm()
  * blocks the page and cannot be styled or translated). Resolves true only when the action button
  * is pressed; Cancel, Escape, Close and leaving the page resolve false. Cancel has the focus, so Enter does not act.
+ * `details` (elements) go under the message.
  */
-export function confirmAction(message, actionLabel, { danger = true } = {}) {
+export function confirmAction(message, actionLabel, { danger = true, details = null } = {}) {
   return new Promise((resolve) => {
     let ok = false;
     const cancel = h("button", { class: "btn", type: "button", text: tx("Cancel"), onclick: () => dlg.close() });
     const act = h("button", { class: `btn ${danger ? "danger-solid" : "primary"}`, type: "button", text: actionLabel, onclick: () => { ok = true; dlg.close(); } });
     const id = `dlg-msg-${++dialogMessages}`;
-    const dlg = modal(tx("Please confirm"), h("div", { class: "confirm" }, h("p", { id, text: message }), h("div", { class: "row end" }, cancel, act)));
+    const dlg = modal(tx("Please confirm"), h("div", { class: "confirm" }, h("p", { id, text: message }), details, h("div", { class: "row end" }, cancel, act)));
     // Screen readers read the message with the dialog's name when focus lands on Cancel.
     dlg.setAttribute("aria-describedby", id);
     dlg.classList.add("narrow");
@@ -574,9 +635,16 @@ export function showError(what) {
   const id = `dlg-msg-${++dialogMessages}`;
   const body = what instanceof Error ? errorNotice(what) : h("p", { class: "notice error pre", text: what });
   body.id = id;
-  const dlg = modal(tx("Something went wrong"), h("div", {}, body, h("div", { class: "row end" }, h("button", { class: "btn", type: "button", text: tx("Close"), onclick: () => dlg.close() }))));
+  // A refusal by a rule (the last owner, an owner-only action, a clash) is not a failure: its title and a plain notice
+  // say so, and the Close in the title bar is the only button.
+  const refused = what instanceof ApiError && (what.status === 403 || what.status === 409);
+  if (refused) body.classList.remove("error");
+  const dlg = modal(
+    refused ? tx("This cannot be done") : tx("Something went wrong"),
+    h("div", {}, body, refused ? null : h("div", { class: "row end" }, h("button", { class: "btn", type: "button", text: tx("Close"), onclick: () => dlg.close() }))),
+  );
   dlg.setAttribute("aria-describedby", id);
-  dlg.classList.add("narrow");
+  dlg.classList.add("narrow", "shown-error");
   return dlg;
 }
 
@@ -712,8 +780,10 @@ const ICONS = {
   close: "M6 6l12 12M18 6L6 18",
   external: "M14 4h6v6M20 4l-9 9M18 14v6H4V6h6",
   signout: "M15 4h4v16h-4M10 8l-4 4 4 4M6 12h11",
+  account: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 21a7.5 7.5 0 0 1 15 0",
   logo: "M5 5h14v10H10l-5 4z",
   chevron: "M7 14l5-5 5 5",
+  key: "M21 2l-2 2m-7.6 7.6a5.5 5.5 0 1 1-7.8 7.8 5.5 5.5 0 0 1 7.8-7.8zm0 0 4.1-4.1m0 0 3 3L22 7l-3-3m-3.5 3.5L19 4",
 };
 export function icon(name) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -755,7 +825,7 @@ export function setBrand(b, slot) {
 }
 
 // Light, dark, or the system's choice; theme.js applies the saved one before the page paints.
-const THEME_KEY = "embed-assistant-admin-theme";
+const THEME_KEY = "m-ai-a-admin-theme";
 export const THEMES = () => ({ auto: tx("Follow the system"), light: tx("Light"), dark: tx("Dark") });
 export function themeSelect() {
   let saved = "auto";

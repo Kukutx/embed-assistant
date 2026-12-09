@@ -1,6 +1,6 @@
 /**
  * Admin API (`/v1/admin/*`). Authenticated with a tenant admin API key:
- * `Authorization: Bearer ea_admin_...`. Never called from host pages.
+ * `Authorization: Bearer ga_admin_...`. Never called from host pages.
  */
 import { z } from "zod";
 import { ToolName, ToolParameters } from "./tools.js";
@@ -237,7 +237,7 @@ export const Assistant = z.object({
   queryRewrite: z.boolean(),
   /** Let the model run extra knowledge searches with its own queries. */
   agenticSearch: z.boolean(),
-  /** Accept tools registered by the host page (`EmbedAssistant.registerTool`). */
+  /** Accept tools registered by the host page (`MAiA.registerTool`). */
   clientTools: z.boolean(),
   /** Mask e-mail addresses, phone numbers, card numbers and IBANs before storing or sending to a model. */
   redactPii: z.boolean(),
@@ -521,6 +521,12 @@ export const LinkIcon = z.enum(["link", "doc", "calendar", "user", "alert", "pho
 export const WidgetStorage = z.enum(["local", "session"]);
 /** Who may use the assistant: every visitor, or only users the site signed in (identity token). */
 export const WidgetAccess = z.enum(["everyone", "signed-in"]);
+/**
+ * What visitors see while a widget is paused (1.0.45): `hide`, no button (the chat is gone from the page); `notice`, the
+ * button stays and the chat shows a fixed notice with the widget's notice and links instead of the input box.
+ */
+export const PauseMode = z.enum(["hide", "notice"]);
+export type PauseMode = z.infer<typeof PauseMode>;
 
 /** Refused web addresses (another scheme, no host name), with a stable reason for clients. */
 const WEB_URL_HINT = because("an http:// or https:// URL with a host name", "web_url");
@@ -751,10 +757,27 @@ export const Widget = z.object({
   texts: z.record(z.string(), WidgetTextVersion).default({}),
   /** Saved under another SECRET_KEY, so it cannot be read: rotate it. Left out before 1.0.43. */
   identitySecretUnreadable: z.boolean().optional(),
+  /**
+   * Paused since `at` by `by` (the name the console shows), with what visitors see; null while it runs (1.0.45, absent
+   * before = running). Changed only by POST …/pause and …/resume, never by a save of the widget, and a pause or a
+   * resume does not change `updatedAt`.
+   */
+  paused: z.object({ at: Timestamp, by: z.string().nullable(), mode: PauseMode }).nullable().default(null),
   createdAt: Timestamp,
   updatedAt: Timestamp,
 });
 export type Widget = z.infer<typeof Widget>;
+
+/** POST /v1/admin/widgets/{id}/pause: what visitors see while it is paused (the console proposes `hide`). */
+export const PauseWidgetInput = z.object({
+  mode: PauseMode,
+  /**
+   * Change only a pause that still holds (1.0.45): when the widget is not paused (someone resumed it meanwhile), 409
+   * `not_paused` and nothing changes, instead of pausing it again. For a form that changes what visitors see.
+   */
+  whilePaused: z.boolean().optional(),
+});
+export type PauseWidgetInput = z.infer<typeof PauseWidgetInput>;
 
 
 const ThemeInput = z.object({
@@ -1004,6 +1027,77 @@ export const SOURCE_DESCRIPTION_MAX = 500;
  */
 const SourceDescription = z.string().trim().max(SOURCE_DESCRIPTION_MAX);
 
+/** The highest page limit of a crawl, and item limit of an api source (`maxPages`). */
+export const SOURCE_MAX_PAGES = 5000;
+
+/**
+ * List sources (`api`, and `sitemap` for a sitemap.xml or llms.txt, 1.0.45): the last sync refused the list, so it
+ * removed nothing. The list held less than half of the items (pages) of the last complete sync, or of the documents
+ * the source holds when they are more, or none (a partial list answered with `200` looks the same). When the list
+ * really is shorter now, accept it once with `POST /v1/admin/sources/{id}/sync` and
+ * `{ "acceptShorterList": { "id": <id> } }`. Null once a sync refuses nothing, and after a change of the source's
+ * address, settings or item (page) limit.
+ */
+export const ShorterList = z.object({
+  /**
+   * This list, as shown: the id an acceptance names. Another list (another source's, other documents to remove,
+   * other counts, other settings) has another id; the same list refused again by a later sync keeps it.
+   */
+  id: z.string(),
+  /** Different items the API listed (one listed twice counts once); for a sitemap or llms.txt, the pages it listed. */
+  items: z.number().int(),
+  /**
+   * What the list was measured against: the items of the last complete sync under these settings, or, when
+   * `held`, the documents the source holds (more than that sync listed, or there is none under these settings).
+   */
+  lastComplete: z.number().int(),
+  /** `lastComplete` counts the documents the source holds, not the items of its last complete sync. */
+  held: z.boolean(),
+  /** Documents the list no longer holds: accepting it removes exactly these, or nothing. */
+  toRemove: z.number().int(),
+  /** Titles of a few of them (at most 5, numbers in them in order: "n. 4" before "n. 10"). */
+  titles: z.array(z.string()),
+  /** What lists them: an API (`api`), a sitemap (`sitemap`) or an llms.txt index (`llms_txt`); clients word the list with it. */
+  listedBy: z.enum(["api", "sitemap", "llms_txt"]),
+});
+export type ShorterList = z.infer<typeof ShorterList>;
+
+/** Body of `POST /v1/admin/sources/{id}/sync`; optional (no body, or one not sent as JSON: an ordinary sync). */
+export const SourceSyncInput = z.object({
+  /**
+   * `api` and `sitemap` sources: accept the shorter list the last sync refused, for one sync, by its `id` (the
+   * source's `shorterList.id` as it was read; when the source refuses another list by then, 409 `changed`). That
+   * sync removes the documents the list no longer holds, also below half or with an empty list, but only the
+   * `toRemove` documents of that list, under the settings it was read with, after a complete read (`api`: every
+   * page, within the item limit, no item failed; `sitemap`: every sitemap file, within the page limit, few enough
+   * pages failed to remove what is gone) that lists at least its `items` items; otherwise it removes nothing, and a
+   * list that changed meanwhile is offered again. An accepted empty list removes every document of the source.
+   */
+  acceptShorterList: z.object({ id: z.string().min(1).max(64) }).optional(),
+});
+export type SourceSyncInput = z.infer<typeof SourceSyncInput>;
+
+/**
+ * Why the last sync of a crawled source read it only in part, so that it removed nothing but the documents of the
+ * pages it found gone (1.0.45): a code with its figures, for clients to word in their own language (`lastError` holds
+ * the server's own words). `page_limit`: it stopped at the source's page (`api`: item) limit, `maxPages`, with more
+ * found (`website`) or listed (`sitemap`, `api`); `sitemap_files`: a sitemap index lists more sitemap files than a
+ * sync reads (`limit`: 50); `sitemap_unread`: a sitemap the site lists in its robots.txt could not be read
+ * (`website`; `url`: its address); `pages_unread`: pages of a website crawl could not be read, so the pages only they
+ * link to are unknown (`count`: those that failed, and those read before that now ask for a sign-in); `start_unread`:
+ * a website's start page could not be read (`url`: its address). `gone_removed`, first when there: the read in part
+ * removed the documents of pages it found gone (`count`), and nothing else.
+ */
+export const SourceSyncNote = z.discriminatedUnion("code", [
+  z.object({ code: z.literal("page_limit"), params: z.object({ limit: z.number().int() }) }),
+  z.object({ code: z.literal("sitemap_files"), params: z.object({ limit: z.number().int() }) }),
+  z.object({ code: z.literal("sitemap_unread"), params: z.object({ url: z.string() }) }),
+  z.object({ code: z.literal("pages_unread"), params: z.object({ count: z.number().int() }) }),
+  z.object({ code: z.literal("start_unread"), params: z.object({ url: z.string() }) }),
+  z.object({ code: z.literal("gone_removed"), params: z.object({ count: z.number().int() }) }),
+]);
+export type SourceSyncNote = z.infer<typeof SourceSyncNote>;
+
 export const KnowledgeSource = z.object({
   id: Id,
   name: z.string(),
@@ -1023,6 +1117,14 @@ export const KnowledgeSource = z.object({
   config: ApiSourceSettings.nullable().optional(),
   /** `suggestions` sources (1.0.43): how the feed is read; null for other types. `documentCount` counts its items that can show. */
   feed: SuggestionFeedSettings.nullable().optional(),
+  /** `api` and `sitemap` sources: the list the last sync refused, which can be accepted; null otherwise. Left out before 1.0.45. */
+  shorterList: ShorterList.nullable().optional(),
+  /**
+   * Crawled sources: why their last sync read them only in part (nothing was removed); empty when it read them in
+   * full, while a sync is queued or running, after a failed sync, and once the address or page limit changes. Left
+   * out before 1.0.45.
+   */
+  syncNotes: z.array(SourceSyncNote).optional(),
   lastIngestedAt: Timestamp.nullable(),
   createdAt: Timestamp,
 });
@@ -1038,7 +1140,7 @@ export const KnowledgeSourceInput = z
     /** Who may see answers from this source: `public`, `users`, or a custom group. */
     access: z.array(AccessTag).min(1).max(20).default(["public"]),
     /** sitemap, llms.txt and website: maximum pages to fetch. api: maximum items to read. */
-    maxPages: z.number().int().min(1).max(5000).default(200),
+    maxPages: z.number().int().min(1).max(SOURCE_MAX_PAGES).default(200),
     /** Crawled sources: re-crawl every N hours (null = only on demand). Omitted: only on demand, a suggestions feed daily. */
     syncIntervalHours: z.number().int().min(1).max(720).nullable().optional(),
     /** api sources only (required there): how to read the API at `url`. */
@@ -1064,7 +1166,7 @@ export const KnowledgeSourcePatch = z
     description: SourceDescription.nullable(),
     url: HttpUrl,
     access: z.array(AccessTag).min(1).max(20),
-    maxPages: z.number().int().min(1).max(5000),
+    maxPages: z.number().int().min(1).max(SOURCE_MAX_PAGES),
     syncIntervalHours: z.number().int().min(1).max(720).nullable(),
     /** api sources: replaces the settings. Without `headers`, the stored headers are kept; `{}` removes them. */
     config: ApiSourceConfig,
@@ -1275,6 +1377,29 @@ export type KnowledgeDocument = z.infer<typeof KnowledgeDocument>;
 export const DataLocation = z.enum(["network", "external"]);
 export type DataLocation = z.infer<typeof DataLocation>;
 
+/**
+ * Where a model or search provider processes the data (1.0.45): `eu` in a member state of the European Union,
+ * `non_eu` outside it or possibly outside it (a global endpoint), `unknown` when its address does not say.
+ * A default comes from the address (docs/configuration.md); the operator can correct it. Nothing is enforced by it yet.
+ */
+export const Region = z.enum(["eu", "non_eu", "unknown"]);
+export type Region = z.infer<typeof Region>;
+
+/** Member states of the European Union, as ISO 3166-1 alpha-2 codes (Greece is GR). */
+export const EU_COUNTRIES: readonly string[] = ["AT", "BE", "BG", "CY", "CZ", "DE", "DK", "EE", "ES", "FI", "FR", "GR", "HR", "HU", "IE", "IT", "LT", "LU", "LV", "MT", "NL", "PL", "PT", "RO", "SE", "SI", "SK"];
+/** True for the code of an EU member state (any case). */
+export const isEuCountry = (code: string | null | undefined): boolean => !!code && EU_COUNTRIES.includes(code.toUpperCase());
+
+/** ISO 3166-1 alpha-2 country codes (officially assigned). */
+export const COUNTRY_CODES: readonly string[] = (
+  "AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN " +
+  "CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM " +
+  "HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK " +
+  "ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW " +
+  "SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI " +
+  "VN VU WF WS YE YT ZA ZM ZW"
+).split(" ");
+
 export const ModelDeploymentInfo = z.object({
   id: z.string(),
   provider: z.string(),
@@ -1287,6 +1412,8 @@ export const ModelDeploymentInfo = z.object({
   location: DataLocation.optional(),
   /** An outside service the operator trusts with the data of `private` assistants (a setting, not the address). */
   trustedPrivate: z.boolean().optional(),
+  /** Where it processes the data: the operator's setting, else the default for its address (1.0.45). */
+  region: Region.optional(),
 });
 export type ModelDeploymentInfo = z.infer<typeof ModelDeploymentInfo>;
 
@@ -1317,6 +1444,8 @@ export const SearchModelInfo = z.object({
   trustedPrivate: z.boolean().optional(),
   /** False when it would send the text further than the alias's models do: search goes without it (keywords only, or no reranking). */
   used: z.boolean(),
+  /** Where it processes the text: the server's setting (`EMBEDDINGS_REGION`, `RERANK_REGION`, `region`), else the default for its address (1.0.45). */
+  region: Region.optional(),
 });
 export type SearchModelInfo = z.infer<typeof SearchModelInfo>;
 
@@ -1450,6 +1579,10 @@ export const ModelConnection = z.object({
   daysLeft: z.number().int().nullable().optional(),
   /** How its answers are marked as AI-generated (an id of OUTPUT_MARKINGS); null = not stated. Absent before 1.0.43. */
   outputMarking: z.string().nullable().optional(),
+  /** Where it processes the data: the admin's setting, else the default for its address (`regionAuto`). Absent before 1.0.45. */
+  region: Region.optional(),
+  /** True when `region` is the default for its address (no setting saved). Absent before 1.0.45. */
+  regionAuto: z.boolean().optional(),
   createdAt: Timestamp,
   updatedAt: Timestamp,
 });
@@ -1478,6 +1611,8 @@ const ModelConnectionFields = {
   availableUntil: CalendarDay.nullable(),
   /** How its answers are marked as AI-generated (an id of OUTPUT_MARKINGS); null = not stated. */
   outputMarking: OutputMarking.nullable(),
+  /** Where it processes the data, when the default for its address is wrong; null = the default (1.0.45). A change of address or model sets it back to null, unless it sets another value too. */
+  region: Region.nullable(),
 };
 export const ModelConnectionInput = z.object({
   name: ModelConnectionFields.name,
@@ -1494,6 +1629,7 @@ export const ModelConnectionInput = z.object({
   outputPricePerMillion: ModelConnectionFields.outputPricePerMillion.default(null),
   availableUntil: ModelConnectionFields.availableUntil.default(null),
   outputMarking: ModelConnectionFields.outputMarking.default(null),
+  region: ModelConnectionFields.region.default(null),
 });
 export type ModelConnectionInput = z.infer<typeof ModelConnectionInput>;
 export const ModelConnectionPatch = z.object(ModelConnectionFields).partial();
@@ -1514,6 +1650,8 @@ export const ModelLocationQuery = z.object({
   provider: ModelProvider,
   /** Any text: an address that is not a valid http(s) URL is outside. */
   baseUrl: z.string().max(2048).optional(),
+  /** The model's name, for addresses where it decides the region (an AWS Bedrock inference profile such as `eu.` or `global.`). */
+  model: z.string().max(200).optional(),
 });
 export type ModelLocationQuery = z.infer<typeof ModelLocationQuery>;
 
@@ -1523,7 +1661,11 @@ export type ModelLocationQuery = z.infer<typeof ModelLocationQuery>;
  */
 const ViewerTimeZone = z.string().max(64).optional();
 export const ModelConnectionListQuery = z.object({ tz: ViewerTimeZone });
-export const ModelLocation = z.object({ location: DataLocation });
+export const ModelLocation = z.object({
+  location: DataLocation,
+  /** The default region for these details (what `regionAuto` gives once saved). Absent before 1.0.45. */
+  region: Region.optional(),
+});
 export type ModelLocation = z.infer<typeof ModelLocation>;
 export const ModelConnectionTestResult = z.object({
   ok: z.boolean(),
@@ -1615,6 +1757,81 @@ export const UsageSummary = z.object({
 });
 export type UsageSummary = z.infer<typeof UsageSummary>;
 
+/** The time each row of a usage export covers, in the export's time zone. */
+export const UsageBucket = z.enum(["hour", "day", "month"]);
+export type UsageBucket = z.infer<typeof UsageBucket>;
+/** What the rows of a usage export are split by: the whole organisation, or each assistant, widget or model connection. */
+export const UsageGroup = z.enum(["organisation", "assistant", "widget", "connection"]);
+export type UsageGroup = z.infer<typeof UsageGroup>;
+/** The longest range one usage export covers, in days of its time zone, by bucket. */
+export const USAGE_EXPORT_MAX_DAYS: Readonly<Record<UsageBucket, number>> = { hour: 31, day: 366, month: 366 };
+
+const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const INSTANT_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/i;
+/** A calendar day (its start in the export's time zone) or a moment with its offset, RFC 3339. */
+const UsageTime = z
+  .string()
+  .max(40)
+  .refine(
+    (v) => (DAY_PATTERN.test(v) ? CalendarDay.safeParse(v).success : INSTANT_PATTERN.test(v) && !Number.isNaN(Date.parse(v))),
+    because("a day such as 2026-11-01, or a moment with its offset such as 2026-11-01T00:00:00+01:00", "time"),
+  );
+/** True for a calendar day (YYYY-MM-DD), which a usage export reads in its time zone. */
+export const isCalendarDay = (v: string): boolean => DAY_PATTERN.test(v);
+
+export const UsageExportQuery = z.object({
+  /** Start, included: a day (its midnight in `tz`) or a moment with its offset. */
+  from: UsageTime,
+  /** End, left out: a day (its midnight in `tz`, so `to=2026-12-01` ends with 30 November) or a moment. Default: now. */
+  to: UsageTime.optional(),
+  bucket: UsageBucket.default("day"),
+  by: UsageGroup.default("organisation"),
+  /** IANA time zone of the buckets and of `from` and `to` given as days, as for the overview; default UTC. */
+  tz: z.string().max(64).refine(isTimeZone, because(TIME_ZONE_HINT, "time_zone")).default("UTC"),
+  format: z.enum(["json", "csv"]).default("json"),
+  /** CSV only: `semicolon` also writes decimals with a comma, as spreadsheets in Italian and many other languages expect. */
+  separator: z.enum(["comma", "semicolon"]).default("comma"),
+});
+export type UsageExportQuery = z.infer<typeof UsageExportQuery>;
+
+export const UsageExportRow = z.object({
+  /** The bucket's start as a local label: `2026-10-25 02:00` (hour), `2026-10-25` (day), `2026-10` (month). */
+  bucket: z.string(),
+  /** Start and end of the bucket with the time zone's offset (an hour repeated when clocks go back has two rows). */
+  bucketStart: Timestamp,
+  bucketEnd: Timestamp,
+  /** The tenant, assistant, widget or deployment id; null for runs no model answered (`by=connection`). */
+  groupId: z.string().nullable(),
+  groupName: z.string().nullable(),
+  /** Conversations started in the bucket, those handed to a person, and those resolved by the assistant (as on the overview); null with `by=connection`. */
+  conversations: z.number().int().nullable(),
+  handoffs: z.number().int().nullable(),
+  resolved: z.number().int().nullable(),
+  /** Questions (runs) started in the bucket, and those that failed: stopped runs (a cancel, a paused widget) are not failures. */
+  runs: z.number().int(),
+  failedRuns: z.number().int(),
+  inputTokens: z.number().int(),
+  outputTokens: z.number().int(),
+  /** At the prices of the connected models (any currency); null when no connected model has a price. */
+  estimatedCost: z.number().nullable(),
+  /** Some tokens of the row ran on an outside model without a price, so the cost is too low. */
+  costPartial: z.boolean(),
+});
+export type UsageExportRow = z.infer<typeof UsageExportRow>;
+
+export const UsageExport = z.object({
+  from: Timestamp,
+  to: Timestamp,
+  timeZone: z.string(),
+  bucket: UsageBucket,
+  by: UsageGroup,
+  /** True when a connected model has a price, so `estimatedCost` is filled. */
+  costEstimated: z.boolean(),
+  /** Buckets and groups without activity are left out; oldest bucket first. */
+  items: z.array(UsageExportRow),
+});
+export type UsageExport = z.infer<typeof UsageExport>;
+
 // ---------------------------------------------------------------------------
 // Actions: HTTP endpoints the assistant can call as tools
 // ---------------------------------------------------------------------------
@@ -1640,7 +1857,7 @@ export const Action = z.object({
   headersUnreadable: z.boolean().optional(),
   /** Ask the visitor to approve each call (use for anything that changes data). */
   confirm: z.boolean(),
-  /** Only offer this action to signed-in users, and forward their identity in `EA-User-*` headers. */
+  /** Only offer this action to signed-in users, and forward their identity in `GA-User-*` headers. */
   requireUser: z.boolean(),
   timeoutMs: z.number().int(),
   enabled: z.boolean(),
@@ -1693,15 +1910,126 @@ export const ActionTestResult = z.object({
 // MCP servers: remote Model Context Protocol servers whose tools assistants can use
 // ---------------------------------------------------------------------------
 
+/**
+ * The hints of an MCP tool's `annotations` that are kept (1.0.45); other keys are dropped. They come from the
+ * server and are not trusted: shown to people, never acted on.
+ */
+export const McpToolAnnotations = z.object({
+  title: z.string().optional(),
+  readOnlyHint: z.boolean().optional(),
+  destructiveHint: z.boolean().optional(),
+  idempotentHint: z.boolean().optional(),
+  openWorldHint: z.boolean().optional(),
+});
+export type McpToolAnnotations = z.infer<typeof McpToolAnnotations>;
+
+/** Whether a person approved a tool as the server lists it now (1.0.45). */
+export const McpToolApprovalState = z.enum(["approved", "new", "changed"]);
+
 /** A tool advertised by a remote MCP server (cached at the last refresh). */
 export const McpRemoteTool = z.object({
   name: z.string(),
   title: z.string().nullable(),
   description: z.string(),
   inputSchema: z.record(z.string(), z.unknown()),
+  /** The server marks it read-only (`readOnlyHint`). Not trusted (1.0.45): the tool still asks the visitor unless a person approved it to run without asking. */
   readOnly: z.boolean(),
+  /** The server's hints (1.0.45). Left out in a list cached before 1.0.45. */
+  annotations: McpToolAnnotations.optional(),
+  /**
+   * `sha256:<hex>` of the tool's definition: name, title, description, input schema and annotations (1.0.45;
+   * the format is in docs/mcp.md, "Tool digests"). Send it to approve the tool as shown.
+   */
+  digest: z.string().optional(),
+  /**
+   * In answers (1.0.45): `approved` as a person approved it; `new` never approved, and `changed` since its approval:
+   * both are off (the model does not see them) until a person approves them as listed now.
+   */
+  approval: McpToolApprovalState.optional(),
+  /**
+   * In answers, only for a tool in use (approved as listed now, allowed, the server enabled): whether each call asks
+   * the visitor first, that is both the server's `confirm` and the approval's (1.0.45).
+   */
+  confirm: z.boolean().optional(),
+  /**
+   * What the refresh noticed in the server's listing (1.0.45), left out when nothing: `hidden_characters`, invisible
+   * format characters (Unicode category Cf) were removed from its texts; `duplicate_name`, the server listed other
+   * tools with this name and only the first is kept; `schema_unchecked`, its input schema uses JSON Schema features
+   * this server cannot check, so arguments reach the server unchecked.
+   */
+  warnings: z.array(z.enum(["hidden_characters", "duplicate_name", "schema_unchecked"])).optional(),
 });
 export type McpRemoteTool = z.infer<typeof McpRemoteTool>;
+
+/** A tool as a person approved it: what the model sees (1.0.45). */
+export const McpApprovedTool = z.object({
+  name: z.string(),
+  title: z.string().nullable(),
+  description: z.string(),
+  inputSchema: z.record(z.string(), z.unknown()),
+  annotations: McpToolAnnotations,
+  /**
+   * The digest approved. null for a tool recorded at the upgrade to 1.0.45, or approved from a list cached before it:
+   * that one is compared by title, description, input schema and read-only hint.
+   */
+  digest: z.string().nullable(),
+  /** Ask the visitor before each call (when the server asks at all, `confirm`). Off only where a person chose so, such as a tool that only reads. */
+  confirm: z.boolean(),
+  approvedAt: Timestamp,
+  /** Who approved it; null when recorded at the upgrade to 1.0.45. */
+  approvedBy: z.string().nullable(),
+});
+export type McpApprovedTool = z.infer<typeof McpApprovedTool>;
+
+/** One tool of a server, as listed now and as approved (1.0.45). */
+export const McpToolStatus = z.object({
+  name: z.string(),
+  /** `removed`: approved, but the server no longer lists it (the model does not see it). */
+  state: z.enum(["approved", "new", "changed", "removed"]),
+  /** As the server listed it at the last refresh; null when it no longer lists it. */
+  current: McpRemoteTool.nullable(),
+  /** As approved; null until a person approves it. */
+  approved: McpApprovedTool.nullable(),
+  /** What differs between the two (for `changed`). */
+  changes: z.array(z.enum(["title", "description", "inputSchema", "annotations"])),
+  /** In the server's `allowedTools`, or the server has no such list. */
+  allowed: z.boolean(),
+  /** The model can use it now: approved as listed now (not changed), allowed, and the server enabled. */
+  inUse: z.boolean(),
+});
+export type McpToolStatus = z.infer<typeof McpToolStatus>;
+
+export const McpToolReview = z.object({
+  /** The caller may approve: a person signed in to the console with `config:write` (Owner, Admin). */
+  canApprove: z.boolean(),
+  /** Why not: `person_only` for an API key, `permission` for the role. null when the caller may. */
+  approveBlocked: z.enum(["person_only", "permission"]).nullable(),
+  /** The most tools one approval may name: approve more in several requests. */
+  maxPerApproval: z.number().int(),
+  tools: z.array(McpToolStatus),
+});
+export type McpToolReview = z.infer<typeof McpToolReview>;
+
+/** The most tools one approval may name. */
+export const MCP_APPROVE_MAX = 200;
+
+export const McpToolApprovalInput = z.object({
+  tools: z
+    .array(
+      z.object({
+        /** Exact tool name: an approval never covers another tool, one added later included. */
+        name: z.string().min(1).max(128),
+        /** The tool's `digest` as shown: when it changed since, nothing is approved (409, `reason: changed`). */
+        digest: z.string().min(1).max(100),
+        /** Ask the visitor before each call. Default on; off only for a tool a person judged safe to run unasked, such as one that only reads. */
+        confirm: z.boolean().default(true),
+      }),
+    )
+    .min(1)
+    .max(MCP_APPROVE_MAX)
+    .refine((t) => new Set(t.map((x) => x.name)).size === t.length, because("each tool once", "tools_repeated")),
+});
+export type McpToolApprovalInput = z.infer<typeof McpToolApprovalInput>;
 
 export const McpServer = z.object({
   id: Id,
@@ -1714,14 +2042,16 @@ export const McpServer = z.object({
   headerNames: z.array(z.string()),
   /** Saved under another SECRET_KEY, so they cannot be read: enter them again. Left out before 1.0.43. */
   headersUnreadable: z.boolean().optional(),
-  /** Ask the visitor before each call, except tools the server marks read-only. */
+  /** Ask the visitor before calls. Since 1.0.45 each approved tool has its own setting too (`McpApprovedTool.confirm`), and a call asks when both do. */
   confirm: z.boolean(),
   /** Only offer these tools to signed-in users. */
   requireUser: z.boolean(),
-  /** Tool names to expose; null = all. */
+  /** Tool names to expose; null = all. Since 1.0.45 a tool is exposed only once a person approves it, too. */
   allowedTools: z.array(z.string()).nullable(),
   enabled: z.boolean(),
   tools: z.array(McpRemoteTool),
+  /** Tools listed now and allowed that wait for a person's approval, new or changed (1.0.45). */
+  pendingTools: z.number().int().optional(),
   protocolVersion: z.string().nullable(),
   serverName: z.string().nullable(),
   lastError: z.string().nullable(),
@@ -1933,9 +2263,84 @@ export const TenantSettings = z.object({
   serverDefaults: z.object({ retentionDays: z.number().int().nullable(), dailyTokenBudget: z.number().int().nullable() }).optional(),
   /** How the admin console looks: name, logo, accent colour, support contact. */
   brand: ConsoleBrand,
+  /**
+   * People of this organization may sign in with a password of the console's own (1.0.44). Only owners change it
+   * (`owner_only`, action `settings.local-passwords`); turning it off needs single sign-on enabled with an owner linked to it.
+   */
+  localPasswords: z.boolean().optional(),
 });
 export type TenantSettings = z.infer<typeof TenantSettings>;
-export const TenantSettingsPatch = TenantSettings.omit({ serverDefaults: true }).extend({ brand: ConsoleBrandPatch }).partial();
+export const TenantSettingsPatch = TenantSettings.omit({ serverDefaults: true })
+  .extend({
+    brand: ConsoleBrandPatch,
+    localPasswords: z.boolean(),
+    /** With `localPasswords: true`: keep the passwords people had before; without it they are cleared and people get a new link. */
+    keepPasswords: z.boolean(),
+  })
+  .partial();
+
+// ---------------------------------------------------------------------------
+// Vendor settings: who supplies and runs this installation (one set per installation)
+// ---------------------------------------------------------------------------
+
+/** A security contact for security.txt (RFC 9116): an e-mail address (optionally `mailto:`) or an https:// page. */
+export const isSecurityContact = (value: string): boolean =>
+  /^(?:mailto:)?[^\s@/?#:]+@[^\s@/?#]+\.[^\s@/?#]+$/i.test(value) || (/^https:\/\/\S+$/i.test(value) && isWebUrl(value));
+
+/**
+ * The vendor's identity and commitments, for the documents a data-protection officer or a tender asks for
+ * (1.0.45). Empty by default: documents show what is missing. null = not set.
+ */
+export const VendorSettings = z.object({
+  /** The company's legal name. */
+  legalName: z.string().nullable(),
+  /** Its registered address, on one line. */
+  address: z.string().nullable(),
+  /** The data-protection officer's or privacy contact: a name, an e-mail address or a page. */
+  privacyContact: z.string().nullable(),
+  /** Where to report a vulnerability (security.txt `Contact`): an e-mail address or an https:// page. */
+  securityContact: z.string().nullable(),
+  /** How long each version receives security updates after its release, in months. */
+  supportPeriodMonths: z.number().int().nullable(),
+  /** Who hosts the installation (a cloud provider, a data centre, the customer itself). */
+  hostingProvider: z.string().nullable(),
+  /** The country the installation runs in (ISO 3166-1 alpha-2): models on its network count as `eu` only in an EU member state. */
+  hostingCountry: z.string().nullable(),
+});
+export type VendorSettings = z.infer<typeof VendorSettings>;
+
+/** Fields left out stay as they are; null clears one. */
+export const VendorSettingsPatch = z
+  .object({
+    legalName: VisibleLine().min(1).max(200).nullable(),
+    address: VisibleLine().min(1).max(500).nullable(),
+    privacyContact: VisibleLine().min(1).max(300).refine(isSafeContact, because("a link must be an https:// address or an e-mail address", "contact_scheme")).nullable(),
+    securityContact: OneLine().min(1).max(300).refine(isSecurityContact, because("must be an e-mail address or an https:// address", "contact_scheme")).nullable(),
+    supportPeriodMonths: z.number().int().min(1).max(600).nullable(),
+    hostingProvider: VisibleLine().min(1).max(200).nullable(),
+    hostingCountry: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .refine((v) => COUNTRY_CODES.includes(v), because("must be an ISO 3166-1 country code such as IT", "country"))
+      .nullable(),
+  })
+  .partial();
+export type VendorSettingsPatch = z.infer<typeof VendorSettingsPatch>;
+
+export const VendorSettingsView = z.object({
+  vendor: VendorSettings,
+  /** False when this caller cannot change them here: the operator manages them (PATCH /v1/platform/vendor), with the platform API on or more than one tenant. */
+  editable: z.boolean(),
+  /** The hosting country is an EU member state; null without a country. */
+  hostingInEu: z.boolean().nullable(),
+  updatedAt: Timestamp.nullable(),
+  /** Who saved them last, as the console names people (or "platform operator"); null when a person of another tenant did. */
+  updatedBy: z.string().nullable(),
+  /** The country codes the server accepts, with whether each is in the EU, for a form to offer. */
+  countries: z.array(z.object({ code: z.string(), eu: z.boolean() })),
+});
+export type VendorSettingsView = z.infer<typeof VendorSettingsView>;
 
 const CountedQuestion = z.object({ question: z.string(), count: z.number().int(), lastAskedAt: Timestamp });
 
@@ -2048,6 +2453,8 @@ export const Overview = z.object({
      * soonest first. Absent before 1.0.43.
      */
     expiringModels: z.array(ExpiringModel).optional(),
+    /** Widgets paused now, longest paused first: since when, by whom, and what visitors see. Absent before 1.0.45. */
+    pausedWidgets: z.array(z.object({ id: Id, name: z.string(), pausedAt: Timestamp, pausedBy: z.string().nullable(), mode: PauseMode })).optional(),
   }),
 });
 export type Overview = z.infer<typeof Overview>;
@@ -2071,7 +2478,10 @@ export const CapacityAlertCode = z.enum([
   "budget_trend",
   "storage_high",
   "source_sync_failed",
+  "source_sync_partial",
+  "source_list_refused",
   "search_keyword_only",
+  "vector_index_invalid",
   "private_alias_missing",
   "private_model_dropped",
   "model_order_ignored",
@@ -2369,7 +2779,17 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
  * Actions only owners may take, named like audit actions. A refusal is `403 forbidden` with
  * `details: { role, reason: "owner_only", action }`.
  */
-export const OwnerAction = z.enum(["settings.retention", "assistants.delete", "widgets.delete", "keys.admin", "sso.issuer", "sso.disable", "sso.settings"]);
+export const OwnerAction = z.enum([
+  "settings.retention",
+  "assistants.delete",
+  "widgets.delete",
+  "keys.admin",
+  "sso.issuer",
+  "sso.disable",
+  "sso.settings",
+  "settings.local-passwords",
+  "users.sign-in-reset",
+]);
 export type OwnerAction = z.infer<typeof OwnerAction>;
 
 const Email = z.string().trim().toLowerCase().pipe(z.email().max(320));
@@ -2384,6 +2804,19 @@ export const ConsoleUser = z.object({
   lastLoginAt: Timestamp.nullable(),
   createdAt: Timestamp,
   updatedAt: Timestamp,
+  /** Has a password of the console's own (1.0.44; left out before). */
+  password: z.boolean().optional(),
+  /** Linked to the organization's single sign-on (has signed in with it). */
+  sso: z.boolean().optional(),
+  /** Second factors for password sign-ins; recovery codes are not listed (they are a way back in). */
+  secondFactors: z.array(z.enum(["totp", "passkey"])).optional(),
+  /**
+   * An owner or admin without a second factor must set one up at the next password sign-in from then on
+   * (promoted less than 7 days ago); null: at once, or not needed.
+   */
+  secondFactorDueAt: Timestamp.nullable().optional(),
+  /** Password sign-in attempts are held off from some address, or slowed for everyone (Unlock clears it). */
+  signInHeld: z.boolean().optional(),
 });
 export type ConsoleUser = z.infer<typeof ConsoleUser>;
 export const ConsoleUserInput = z.object({
@@ -2428,6 +2861,16 @@ export const SsoConfig = z.object({
   /** Register this redirect URI with the identity provider. */
   redirectUri: z.string(),
   updatedAt: Timestamp.nullable(),
+  /**
+   * When setting it up turned the organization's passwords off (once per set-up, when an enabled owner first signed in
+   * with it); null: not yet. Left out before 1.0.44.
+   */
+  passwordsOffAt: Timestamp.nullable().optional(),
+  /**
+   * It is enabled and an enabled owner has signed in with it since its issuer, client, secret or e-mail domains last
+   * changed (needed to turn passwords off). Left out before 1.0.44.
+   */
+  ownerLinked: z.boolean().optional(),
 });
 export type SsoConfig = z.infer<typeof SsoConfig>;
 /**
@@ -2447,6 +2890,125 @@ export const SsoConfigInput = z.object({
 });
 
 export const ConsoleLogin = z.object({ token: z.string(), expiresAt: Timestamp, user: ConsoleUser });
+
+// ---------------------------------------------------------------------------
+// Console accounts (1.0.44): passwords, second factor, set-password links.
+// Failures carry `details.reason`: sign_in_failed, tenant_required, password_rule (+ `rule`),
+// link_invalid, pending_expired, code_wrong, passwords_off, no_password.
+// ---------------------------------------------------------------------------
+
+/** GET /auth/methods: how people can sign in to the console on this server. */
+export const AuthMethods = z.object({
+  sso: z.object({ enabled: z.boolean(), tenantRequired: z.boolean() }),
+  /** `enabled`: some organization allows passwords; `forgotPassword`: the server can send e-mail. */
+  password: z.object({ enabled: z.boolean(), forgotPassword: z.boolean() }),
+  /** No console account has a password and no single sign-on is set up (a new installation): the admin key comes first. */
+  keyFirst: z.boolean(),
+});
+export type AuthMethods = z.infer<typeof AuthMethods>;
+
+/** Passwords are compared after Unicode NFKC normalization; 15 to 128 characters (rules in `PasswordRule`). */
+export const PasswordText = z.string().min(1).max(1024);
+export const PasswordRule = z.enum(["too_short", "too_long", "contains_email", "contains_org", "common"]);
+export type PasswordRule = z.infer<typeof PasswordRule>;
+
+const SignInEmail = z.string().trim().toLowerCase().min(3).max(320);
+const TenantChoice = z.string().trim().min(1).max(100).optional();
+
+export const PasswordSignIn = z.object({ email: SignInEmail, password: PasswordText, tenant: TenantChoice });
+
+export const SecondFactorMethod = z.enum(["totp", "passkey", "recovery"]);
+export type SecondFactorMethod = z.infer<typeof SecondFactorMethod>;
+
+/**
+ * Where a password sign-in goes next: `done` (a console session, as POST /auth/session gives), `second-factor`
+ * (send a code or passkey with `pending`), or `setup` (owners and admins set up a second factor first; `postponable`
+ * until `dueAt`). `pending` lasts 5 minutes and opens nothing but the next step.
+ */
+export const SignInStep = z.discriminatedUnion("next", [
+  ConsoleLogin.extend({
+    next: z.literal("done"),
+    /** Shown once, right after a second factor was set up. */
+    recoveryCodes: z.array(z.string()).optional(),
+    /** After signing in with a recovery code: how many are left. */
+    recoveryCodesLeft: z.number().int().min(0).optional(),
+  }),
+  z.object({ next: z.literal("second-factor"), pending: z.string(), methods: z.array(SecondFactorMethod) }),
+  z.object({
+    next: z.literal("setup"),
+    pending: z.string(),
+    postponable: z.boolean(),
+    dueAt: Timestamp.nullable(),
+    /** An owner or admin reset the person's second factor since it was last set up. */
+    afterReset: z.boolean().optional(),
+  }),
+]);
+export type SignInStep = z.infer<typeof SignInStep>;
+
+export const LinkToken = z.string().min(20).max(200);
+export const PasswordLinkCheck = z.object({ token: LinkToken });
+/** What a valid set-password link is for (the link is not used up by checking it). */
+export const PasswordLinkInfo = z.object({ email: z.string(), organisation: z.string(), purpose: z.enum(["invite", "reset"]), expiresAt: Timestamp });
+export type PasswordLinkInfo = z.infer<typeof PasswordLinkInfo>;
+export const PasswordLinkUse = z.object({ token: LinkToken, password: PasswordText });
+export const ForgotPassword = z.object({ email: SignInEmail, tenant: TenantChoice });
+
+/** POST /v1/admin/users/{id}/password-link. `send` defaults to true when the server can send e-mail. */
+export const PasswordLinkInput = z.object({ purpose: z.enum(["invite", "reset"]), send: z.boolean().optional() });
+/** `url` only when the link was not e-mailed (no mail set up, `send: false`, or the send failed). */
+export const PasswordLinkResult = z.object({ expiresAt: Timestamp, sent: z.boolean(), url: z.string().optional() });
+export type PasswordLinkResult = z.infer<typeof PasswordLinkResult>;
+/** A pending sign-in's token (from `next: second-factor` or `next: setup`). */
+export const SetupPending = z.object({ pending: z.string().min(20).max(200) });
+/** `code`: 6 digits from the authenticator app, or a recovery code (`xxxx-xxxx-xxxx`, any case, separators ignored). */
+export const SecondFactorCode = z.object({ pending: z.string().min(20).max(200), code: z.string().trim().min(6).max(40) });
+/** A new authenticator: the secret in groups of four (for typing), its `otpauth://` address, its QR code (SVG data URL). */
+export const TotpSetup = z.object({ secret: z.string(), uri: z.string(), qrSvg: z.string() });
+export type TotpSetup = z.infer<typeof TotpSetup>;
+export const TotpConfirm = z.object({ code: z.string().trim().min(6).max(12) });
+/** Confirms a change to the second factor: the current password, or a current code from the authenticator app. */
+export const StepUpInput = z.object({ current: PasswordText.optional(), code: z.string().trim().max(40).optional() });
+export const PasswordChange = z.object({ current: PasswordText, password: PasswordText });
+/** Recovery codes, shown once. */
+export const RecoveryCodes = z.object({ codes: z.array(z.string()) });
+
+/** WebAuthn options for the browser (`PublicKeyCredential…OptionsJSON`), and the browser's answer as JSON. */
+export const WebAuthnJSON = z.record(z.string(), z.unknown());
+export const PasskeyName = z.string().trim().min(1).max(64);
+export const PasskeySignIn = z.object({ pending: z.string().min(20).max(200), response: WebAuthnJSON });
+export const PasskeySetup = PasskeySignIn.extend({ name: PasskeyName });
+export const PasskeyAdd = z.object({ response: WebAuthnJSON, name: PasskeyName });
+export const PasskeyRename = z.object({ name: PasskeyName });
+
+/** GET /v1/admin/me/security: how the signed-in person signs in. */
+export const MySecurity = z.object({
+  password: z.boolean(),
+  passwordChangedAt: Timestamp.nullable(),
+  sso: z.boolean(),
+  /** The organization allows passwords. */
+  localPasswords: z.boolean(),
+  /** An owner or admin with a password must use a second factor. */
+  secondFactorRequired: z.boolean(),
+  secondFactorDueAt: Timestamp.nullable(),
+  totp: z.object({ confirmedAt: Timestamp.nullable() }).nullable(),
+  secondFactors: z.array(z.enum(["totp", "passkey"])),
+  /** Passkeys made for this address of the console. */
+  passkeys: z.array(z.object({ id: Id, name: z.string(), createdAt: Timestamp, lastUsedAt: Timestamp.nullable() })),
+  recoveryCodesLeft: z.number().int(),
+  sessions: z.array(
+    z.object({
+      method: z.enum(["sso", "password"]),
+      factor: SecondFactorMethod.nullable(),
+      createdAt: Timestamp,
+      lastSeenAt: Timestamp,
+      ip: z.string().nullable(),
+      userAgent: z.string().nullable(),
+      /** The session making this request. */
+      current: z.boolean(),
+    }),
+  ),
+});
+export type MySecurity = z.infer<typeof MySecurity>;
 
 // ---------------------------------------------------------------------------
 // Evaluations: test suites of questions with expectations, run against an

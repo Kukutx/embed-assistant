@@ -10,7 +10,7 @@ Each run is a short agent loop (at most 6 model steps). On every step the model 
 |---|---|---|
 | `search_knowledge` | Server (hybrid search over the assistant's sources) | Assistant setting *agentic search* |
 | HTTP actions | Your API, called by the server | Attaching actions to the assistant (`actionIds`) |
-| Page tools | The visitor's browser | `EmbedAssistant.registerTool(...)` and the assistant setting *page tools* |
+| Page tools | The visitor's browser | `MAiA.registerTool(...)` and the assistant setting *page tools* |
 | `handoff_to_human` | Server (records the request, sends the webhook) | Assistant setting *handoff* |
 | `open_playbook` | Server (returns a playbook's steps) | Attaching playbooks to the assistant (`playbookIds`), see [Playbooks](#playbooks) |
 | `remember`, `forget` | Server (the signed-in user's memory) | Assistant setting *memory*, see [identity.md](identity.md#long-term-memory) |
@@ -89,14 +89,16 @@ Every action request carries:
 
 | Header | |
 |---|---|
-| `EA-Signature` | `t=<unix seconds>,v1=<hex HMAC-SHA256>` |
-| `EA-Conversation-Id` | The conversation that triggered the call |
-| `EA-User-Id`, `EA-User-Email`, `EA-User-Name` (URL-encoded), `EA-User-Groups` (comma-separated) | Only with `requireUser`, for signed-in users |
+| `GA-Signature` | `t=<unix seconds>,v1=<hex HMAC-SHA256>` |
+| `GA-Conversation-Id` | The conversation that triggered the call |
+| `GA-User-Id`, `GA-User-Email`, `GA-User-Name` (URL-encoded), `GA-User-Groups` (comma-separated) | Only with `requireUser`, for signed-in users |
+
+Until 1.0.48 at the earliest each of these headers also comes under its name before 1.0.45 (`EA-Signature`, `EA-Conversation-Id`, `EA-User-Id`...), with the same value: a backend that checks the old names keeps working; switch it to the `GA-` names.
 
 The HMAC key is the widget's **identity secret** (the one your backend already uses to sign user tokens). The signed string is:
 
 ```
-<t>.<METHOD>.<full URL>.<EA-User-Id or empty>.<raw body or empty>
+<t>.<METHOD>.<full URL>.<GA-User-Id or empty>.<raw body or empty>
 ```
 
 Reject requests whose `t` is more than 5 minutes old. Example in Node.js; any language with HMAC-SHA256 works the same way:
@@ -105,10 +107,10 @@ Reject requests whose `t` is more than 5 minutes old. Example in Node.js; any la
 import { createHmac, timingSafeEqual } from "node:crypto";
 
 function verify(req, rawBody, secret) {
-  const m = /^t=(\d+),v1=([0-9a-f]{64})$/.exec(req.headers["ea-signature"] ?? "");
+  const m = /^t=(\d+),v1=([0-9a-f]{64})$/.exec(req.headers["ga-signature"] ?? "");
   if (!m || Math.abs(Date.now() / 1000 - Number(m[1])) > 300) return false;
   const url = `https://api.example.com${req.url}`; // the exact URL configured in the action
-  const signed = `${m[1]}.${req.method}.${url}.${req.headers["ea-user-id"] ?? ""}.${rawBody}`;
+  const signed = `${m[1]}.${req.method}.${url}.${req.headers["ga-user-id"] ?? ""}.${rawBody}`;
   const expected = createHmac("sha256", secret).update(signed).digest();
   return timingSafeEqual(expected, Buffer.from(m[2], "hex"));
 }
@@ -119,14 +121,14 @@ function verify(req, rawBody, secret) {
 Page tools run in the visitor's browser, with the page's own session and data. They are the generic way to let the assistant read the cart, open a screen, prefill a form or start a tour, without exposing a new API:
 
 ```js
-EmbedAssistant.registerTool({
+MAiA.registerTool({
   name: "get_cart",
   description: "Items currently in the visitor's shopping cart.",
   parameters: { type: "object", properties: {} },
   handler: async () => window.store.cart.items(),
 });
 
-EmbedAssistant.registerTool({
+MAiA.registerTool({
   name: "open_page",
   description: "Navigate the app to one of its pages.",
   parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] },
@@ -136,7 +138,7 @@ EmbedAssistant.registerTool({
 
 - The handler's return value (string or JSON) goes back to the model; a thrown error is reported as a tool error. Handlers have 60 seconds.
 - A handler runs at most once per call, in one page: the page that asked the question, while it follows the answer. Once that page is closed, reloaded or has left the conversation (on sites of several pages, a link clicked while the answer is written), one other page following the answer, or the reloaded page, runs the calls no page has started. A call a page started is never run again (the model is told its outcome is unknown, once), and a call the server has already answered is not run. A page the browser keeps in its back/forward cache counts as closed (it stops waiting to take over too); shown again, it follows the answer as after a reload, and a tool it was still running sends its own result. This needs Web Locks (current browsers); elsewhere only the page that asked runs page tools, and the server answers for it after its 2-minute wait once it is gone. Tool events the page already received are not sent to `onEvent` again.
-- Registration returns a function that unregisters the tool; `EmbedAssistant.unregisterTool(name)` works too.
+- Registration returns a function that unregisters the tool; `MAiA.unregisterTool(name)` works too.
 - At most 20 page tools are sent with a run. Names must match `^[a-zA-Z][a-zA-Z0-9_-]{0,63}$`.
 - Page tools are declared by the page, so treat them like any client input: never expose something through a page tool that the visitor could not already do in your UI.
 
@@ -153,7 +155,7 @@ A handoff:
 1. marks the conversation (visible in the console and the API as `handoffRequestedAt`),
 2. shows the message and link in the widget (the model is told that the visitor sees them, so it does not repeat them and writes only what else the visitor asked, in the question's language; when its answer still says the message, it is shown once: the box keeps only the link, and an answer that says nothing else has no copy or rating buttons) and fires the `handoff` event on the page:
    ```js
-   EmbedAssistant.on("handoff", ({ conversationId, url }) => liveChat.open({ ref: conversationId }));
+   MAiA.on("handoff", ({ conversationId, url }) => liveChat.open({ ref: conversationId }));
    ```
 3. sends the `handoff.requested` webhook with the transcript and a short summary, so a help desk can open a ticket with full context.
 
@@ -209,7 +211,7 @@ Webhooks follow the [Standard Webhooks](https://www.standardwebhooks.com/) speci
 | `feedback.submitted` | `{ conversationId, messageId, rating, comment }` |
 | `handoff.requested` | `{ conversation, subject, trigger, reason, summary, pageContext, transcript, requestedAt }` |
 | `message.received` | `{ conversationId, message, assignee, subject }`: the visitor wrote while a person handles the conversation |
-| `source.synced` | `{ sourceId, status, pages?, failures?, skipped?, error? }` (`skipped`: linked pages of a website crawl that are gone or need a sign-in) |
+| `source.synced` | `{ sourceId, status, pages?, failures?, skipped?, error?, acceptedShorterList? }` (`skipped`: linked pages of a website crawl that are gone or need a sign-in; `acceptedShorterList`: `{ accepted, items, lastComplete, removed }` when an admin [accepted a shorter list](knowledge.md#accepting-a-shorter-list) and this sync applied it, 1.0.45) |
 | `audit.recorded` | An [audit log](api.md#audit-log) entry: `{ id, at, actor, action, target, changes, … }` |
 
 Body: `{ "type": "<event>", "timestamp": "<ISO 8601>", "data": { … } }`. The payload is fixed when the event happens, so retries send identical bytes.

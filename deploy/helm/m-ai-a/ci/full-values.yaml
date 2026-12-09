@@ -2,7 +2,7 @@
 publicBaseUrl: https://assistant.example.com
 secrets:
   SECRET_KEY: ci-secret-key-0123456789abcdefghijklmnop
-  DATABASE_URL: postgres://u:p@db:5432/embed_assistant
+  DATABASE_URL: postgres://u:p@db:5432/m_ai_a
 models:
   deployments:
     - { id: claude, provider: anthropic, model: claude-opus-5-5, apiKey: "${ANTHROPIC_API_KEY}" }

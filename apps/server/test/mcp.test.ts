@@ -11,6 +11,7 @@ import type { AddressInfo } from "node:net";
 import { serve, type ServerType } from "@hono/node-server";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { generateAdminKey } from "../src/auth/adminKey.js";
+import { createLoginCode, createUser, redeemLoginCode } from "../src/auth/console.js";
 import { loadConfig } from "../src/config.js";
 import { createSql, type Sql } from "../src/db/pool.js";
 import { migrate } from "../src/db/migrate.js";
@@ -59,6 +60,8 @@ describe.skipIf(!DB)("MCP (postgres)", () => {
   let legacyUrl: string;
   const legacyLog: { method: string; session: string | undefined; version: string | undefined }[] = [];
   let adminKey: string;
+  /** A person signed in to the console as Admin: only a person approves the tools of a remote server (1.0.45). */
+  let personToken: string;
   let mcpKey: string;
   let staffKey: string;
   const model = new ToolModel();
@@ -178,6 +181,8 @@ describe.skipIf(!DB)("MCP (postgres)", () => {
     const k = generateAdminKey();
     await insertAdminKey(sql, tenantId, "test", k.hash, k.prefix);
     adminKey = k.key;
+    const person = await createUser(sql, tenantId, { email: "admin@example.com", name: "Admin", role: "admin" });
+    personToken = (await redeemLoginCode(sql, await createLoginCode(sql, person!.id), 1, { ip: null, userAgent: null }))!.token;
   });
 
   afterAll(async () => {
@@ -185,8 +190,11 @@ describe.skipIf(!DB)("MCP (postgres)", () => {
     legacy?.close();
     http?.close();
     if (!sql) return;
-    await s.executor.shutdown(5000);
-    await sql.end({ timeout: 5 });
+    try {
+      await s?.executor.shutdown(5000);
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
   });
 
   it("sets up knowledge and keys", async () => {
@@ -196,14 +204,14 @@ describe.skipIf(!DB)("MCP (postgres)", () => {
     await admin("PUT", `/sources/${staff.id}/documents`, { title: "Escalations", content: "Escalate warranty disputes to the duty manager." }, 200);
     mcpKey = (await admin("POST", "/keys", { name: "ide", scopes: ["mcp"], access: ["public"] }, 201)).key;
     staffKey = (await admin("POST", "/keys", { name: "staff", scopes: ["mcp"], access: ["public", "staff"] }, 201)).key;
-    expect(mcpKey).toMatch(/^ea_mcp_/);
+    expect(mcpKey).toMatch(/^ga_mcp_/);
     // mcp keys cannot use the admin API
     expect((await app.request("/v1/admin/assistants", { headers: { authorization: `Bearer ${mcpKey}` } })).status).toBe(401);
   });
 
   it("enforces transport rules", async () => {
     expect((await rpc("server/discover", {}, { key: null })).status).toBe(401);
-    expect((await rpc("server/discover", {}, { key: "ea_mcp_wrong" })).status).toBe(401);
+    expect((await rpc("server/discover", {}, { key: "ga_mcp_wrong" })).status).toBe(401);
     expect((await rpc("server/discover", {}, { headers: { origin: "https://evil.example" } })).status).toBe(403);
     expect((await rpc("server/discover", {}, { headers: { origin: base } })).status).toBe(200);
     expect((await app.request("/mcp", { method: "GET", headers: { authorization: `Bearer ${mcpKey}` } })).status).toBe(405);
@@ -232,7 +240,7 @@ describe.skipIf(!DB)("MCP (postgres)", () => {
   it("serves modern discovery, tools and calls", async () => {
     const d = await (await rpc("server/discover")).json();
     expect(d.result).toMatchObject({ resultType: "complete", supportedVersions: expect.arrayContaining([V]), capabilities: { tools: {} } });
-    expect(d.result._meta["io.modelcontextprotocol/serverInfo"].name).toBe("embed-assistant");
+    expect(d.result._meta["io.modelcontextprotocol/serverInfo"].name).toBe("m-ai-a");
 
     const list = await (await rpc("tools/list")).json();
     expect(list.result.tools.map((t: { name: string }) => t.name)).toEqual(["search_knowledge", "ask", "get_document", "list_sources"]);
@@ -269,7 +277,7 @@ describe.skipIf(!DB)("MCP (postgres)", () => {
     const init = await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "old", version: "1" } }, { modern: false });
     expect(init.headers.get("mcp-session-id")).toBeNull();
     const r = (await init.json()).result;
-    expect(r).toMatchObject({ protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "embed-assistant" } });
+    expect(r).toMatchObject({ protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "m-ai-a" } });
     expect(r.resultType).toBeUndefined();
     const future = await (await rpc("initialize", { protocolVersion: "2099-01-01" }, { modern: false })).json();
     expect(future.result.protocolVersion).toBe("2025-11-25");
@@ -307,7 +315,7 @@ describe.skipIf(!DB)("MCP (postgres)", () => {
   it("assistants use tools from remote MCP servers", async () => {
     await admin("POST", "/mcp-servers", { name: "Bad Name", title: "x", url: legacyUrl }, 400);
     const kb = await admin("POST", "/mcp-servers", { name: "kb", title: "Our docs", url: `${base}/mcp`, headers: { Authorization: `Bearer ${mcpKey}` }, confirm: false }, 201);
-    expect(kb).toMatchObject({ protocolVersion: V, serverName: "embed-assistant knowledge", lastError: null, headerNames: ["Authorization"] });
+    expect(kb).toMatchObject({ protocolVersion: V, serverName: "m-ai-a knowledge", lastError: null, headerNames: ["Authorization"] });
     expect(JSON.stringify(kb)).not.toContain(mcpKey);
     expect(kb.tools.find((t: { name: string }) => t.name === "search_knowledge").readOnly).toBe(true);
     const wx = await admin("POST", "/mcp-servers", { name: "legacy", title: "Weather", url: legacyUrl, allowedTools: ["get_weather"] }, 201);
@@ -317,6 +325,17 @@ describe.skipIf(!DB)("MCP (postgres)", () => {
     const broken = await admin("POST", "/mcp-servers", { name: "down", title: "Down", url: "http://127.0.0.1:1/mcp" }, 201);
     expect(broken.lastError).toBeTruthy();
     expect((await admin("POST", `/mcp-servers/${wx.id}/test`, { tool: "get_weather", arguments: { city: "Paris" } }, 200)).output).toBe("Sunny in Paris");
+    // A person approves the tools as listed; get_weather, which the server marks read-only, set to run without asking.
+    const approve = async (id: string, tools: { name: string; digest: string }[], confirm = true) => {
+      const r = await app.request(`/v1/admin/mcp-servers/${id}/approve`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${personToken}`, "content-type": "application/json" },
+        body: JSON.stringify({ tools: tools.map((t) => ({ name: t.name, digest: t.digest, confirm })) }),
+      });
+      expect(r.status, await r.text()).toBe(200);
+    };
+    await approve(kb.id, kb.tools);
+    await approve(wx.id, wx.tools.filter((t: { name: string }) => t.name === "get_weather"), false);
 
     await admin("POST", "/assistants", { name: "x", mcpServerIds: ["mcp_missing"] }, 400);
     const a = await admin("POST", "/assistants", { name: "Agent", modelAlias: "agent", mcpServerIds: [kb.id, wx.id, broken.id] }, 201);
@@ -338,7 +357,7 @@ describe.skipIf(!DB)("MCP (postgres)", () => {
     expect(sent).toEqual(expect.arrayContaining(["kb__search_knowledge", "kb__ask", "legacy__get_weather"]));
     expect(sent).not.toContain("legacy__delete_everything");
 
-    // Legacy server, confirm=true but the tool is read-only: runs directly.
+    // Legacy server, confirm=true, but a person set the read-only tool to run without asking: runs directly.
     const run2 = (await (await req("POST", `/v1/conversations/${conv}/runs`, token, { content: "weather in Rome?" })).json()).run;
     const started = await waitEvent(run2.id, "tool.started");
     expect(started).toMatchObject({ name: "legacy__get_weather" });

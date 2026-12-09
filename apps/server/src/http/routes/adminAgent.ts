@@ -21,6 +21,10 @@ import {
   TenantSettings,
   TIME_ZONE_HINT,
   TenantSettingsPatch,
+  UsageExport,
+  UsageExportQuery,
+  VendorSettingsPatch,
+  VendorSettingsView,
   TopicReport,
   TopicReportRequest,
   Webhook,
@@ -29,13 +33,14 @@ import {
   WebhookPatch,
   AuditEventList,
   type GuardrailKind,
-} from "@embed-assistant/protocol";
+} from "@m-ai-a/protocol";
 import { callAction, createAction, deleteAction, getAction, listActions, toAction, updateAction } from "../../actions/actions.js";
 import { generateAdminKey } from "../../auth/adminKey.js";
 import { getAssistant, insertAdminKey, type KeyRow } from "../../db/store.js";
 import { readSecret, SECRET_UNREADABLE } from "../../lib/storedSecrets.js";
 import { canReadQuotes, requireOwner } from "../../auth/permissions.js";
-import { ApiError, badRequest, conflictBecause, notFound } from "../../lib/errors.js";
+import { setLocalPasswords } from "../../auth/localPasswords.js";
+import { ApiError, badRequest, conflictBecause, forbidden, notFound } from "../../lib/errors.js";
 import { isSupportedSchema } from "../../lib/jsonSchema.js";
 import { iso, isoOrNull } from "../../lib/time.js";
 import { safeFetch } from "../../knowledge/safeFetch.js";
@@ -44,6 +49,8 @@ import { HANDOFF_TOOL, SEARCH_TOOL } from "../../runs/tools.js";
 import { createTopicReport, getTopicReport, listTopicReports, toTopicReport } from "../../insights/topics.js";
 import { databaseTimeZone, overview } from "../../insights/overview.js";
 import { capacity } from "../../insights/capacity.js";
+import { usageCsv, usageExport } from "../../insights/usageExport.js";
+import { readVendor, tenantMayChangeVendor, vendorView, writeVendor } from "../../lib/vendor.js";
 import {
   createWebhook,
   deleteWebhook,
@@ -105,7 +112,7 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
       method: "post", path: "/v1/admin/actions", tag: A, summary: "Create an action",
       description:
         "An HTTP endpoint the assistant may call as a tool. Requests are signed with the widget identity secret " +
-        "(`EA-Signature: t=<unix>,v1=<hex HMAC-SHA256 of \"<t>.<METHOD>.<url>.<EA-User-Id>.<body>\">`). Attach it to an assistant via actionIds.",
+        "(`GA-Signature: t=<unix>,v1=<hex HMAC-SHA256 of \"<t>.<METHOD>.<url>.<GA-User-Id>.<body>\">`). Attach it to an assistant via actionIds.",
       auth: "admin", body: ActionInput, response: { status: 201, schema: Action },
     },
     async (c, { body }) => {
@@ -223,7 +230,7 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
           timeoutMs: 10_000,
           maxBytes: 64 * 1024,
           accept: "*/*",
-          userAgent: "embed-assistant-webhooks/1.0",
+          userAgent: "m-ai-a-webhooks/1.0",
           headers: {
             "content-type": "application/json",
             "webhook-id": id,
@@ -307,8 +314,8 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
 
   // ------------------------------------------------------------------ settings
   const readSettings = async (tenantId: string): Promise<TenantSettings> => {
-    const [t] = await sql<{ retention_days: number | null; daily_token_budget: number | null; weekly_digest: boolean; console_brand: unknown }[]>`
-      SELECT retention_days, daily_token_budget, weekly_digest, console_brand FROM tenants WHERE id = ${tenantId}`;
+    const [t] = await sql<{ retention_days: number | null; daily_token_budget: number | null; weekly_digest: boolean; console_brand: unknown; local_passwords: boolean }[]>`
+      SELECT retention_days, daily_token_budget, weekly_digest, console_brand, local_passwords FROM tenants WHERE id = ${tenantId}`;
     return {
       retentionDays: t?.retention_days ?? null,
       dailyTokenBudget: t?.daily_token_budget ?? null,
@@ -316,6 +323,7 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
       // What applies when a value is null; 0 in the configuration means none.
       serverDefaults: { retentionDays: s.cfg.DEFAULT_RETENTION_DAYS || null, dailyTokenBudget: s.cfg.DEFAULT_DAILY_TOKEN_BUDGET || null },
       brand: toBrand(t?.console_brand),
+      localPasswords: t?.local_passwords ?? true,
     };
   };
   route(app, { method: "get", path: "/v1/admin/settings", tag: A, summary: "Tenant settings", auth: "admin", response: { status: 200, schema: TenantSettings } },
@@ -323,7 +331,10 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
 
   route(app, {
       method: "patch", path: "/v1/admin/settings", tag: A, summary: "Update tenant settings",
-      description: "Only owners change `retentionDays`: from another role, a value other than the saved one is refused with `owner_only` (the same value is accepted).",
+      description:
+        "Only owners change `retentionDays` and `localPasswords`: from another role, a value other than the saved one is refused with `owner_only` (the same value is accepted). " +
+        "Turning `localPasswords` off needs single sign-on enabled (`409 sso_required`) with an enabled owner who has signed in with it (`409 sso_owner_required`); " +
+        "it ends sign-ins waiting for a second factor, set-password links and password sessions. Turning it on clears the passwords people had, unless `keepPasswords: true`.",
       auth: "admin", body: TenantSettingsPatch, response: { status: 200, schema: TenantSettings },
     },
     async (c, { body }) => {
@@ -336,18 +347,57 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
       await sql.begin(async (tx) => {
         if (body.retentionDays !== undefined) {
           // Compared under the row lock, so a value changed meanwhile by an owner is not written back.
-          const [t] = await tx<{ retention_days: number | null }[]>`SELECT retention_days FROM tenants WHERE id = ${tid(c)} FOR UPDATE`;
+          const [t] = await tx<{ retention_days: number | null }[]>`SELECT retention_days FROM tenants WHERE id = ${tid(c)} FOR NO KEY UPDATE`;
           if ((t?.retention_days ?? null) !== body.retentionDays) requireOwner(c.get("actor").role, "settings.retention");
+        }
+        if (body.localPasswords !== undefined) {
+          // The organization's row first (as every change of passwords and single sign-on takes them).
+          const [t] = await tx<{ local_passwords: boolean }[]>`SELECT local_passwords FROM tenants WHERE id = ${tid(c)} FOR NO KEY UPDATE`;
+          if (t && t.local_passwords !== body.localPasswords) {
+            requireOwner(c.get("actor").role, "settings.local-passwords");
+            await setLocalPasswords(tx, tid(c), body.localPasswords, body.keepPasswords === true);
+          }
         }
         if (Object.keys(set).length) await tx`UPDATE tenants SET ${tx(set)} WHERE id = ${tid(c)}`;
         if (brand) {
           // The brand is merged field by field, under the row lock taken above or here.
-          await tx`SELECT 1 FROM tenants WHERE id = ${tid(c)} FOR UPDATE`;
+          await tx`SELECT 1 FROM tenants WHERE id = ${tid(c)} FOR NO KEY UPDATE`;
           await writeBrand(tx, tid(c), mergeBrand(await readBrand(tx, tid(c)), brand));
         }
       });
       if (brand) forgetLogo(tid(c));
       return c.json(await readSettings(tid(c)));
+    });
+
+  // Who supplies and runs the installation: one set for all tenants. With the platform API on, tenants are its
+  // customers, so only the platform operator changes them (PATCH /v1/platform/vendor); so too once the installation
+  // has a second tenant, whose admins must not change what the first one's documents say.
+  const platformApi = !!s.cfg.PLATFORM_ADMIN_TOKEN;
+  route(app, {
+      method: "get", path: "/v1/admin/settings/vendor", tag: A, summary: "Vendor settings of the installation",
+      description:
+        "Who supplies and runs this installation, for the documents a data-protection officer or a tender asks for: legal name, address, " +
+        "privacy and security contacts, support period, hosting provider and country. Empty (null) until set. The same for every tenant. " +
+        "`editable` is false when the platform API is on (`PLATFORM_ADMIN_TOKEN`) or the installation has more than one tenant: then the " +
+        "operator sets them. `updatedBy` is null when a person of another tenant saved them.",
+      auth: "admin", response: { status: 200, schema: VendorSettingsView },
+    },
+    async (c) => c.json(vendorView(await readVendor(sql), await tenantMayChangeVendor(sql, platformApi), tid(c))));
+
+  route(app, {
+      method: "patch", path: "/v1/admin/settings/vendor", tag: A, summary: "Update the vendor settings",
+      description:
+        "Fields left out stay as they are; `null` clears one. `hostingCountry` is an ISO 3166-1 code (EU member states make models on your network count as `eu`). " +
+        "403 with `reason: \"platform_operator\"` when the platform API is on: the platform operator sets them there; " +
+        "403 with `reason: \"shared_installation\"` when the installation has more than one tenant: they are every tenant's, so its operator sets them.",
+      auth: "admin", body: VendorSettingsPatch, response: { status: 200, schema: VendorSettingsView },
+    },
+    async (c, { body }) => {
+      if (platformApi) throw forbidden("the platform operator manages the vendor settings of this installation", { reason: "platform_operator" });
+      // Checked in the write itself: a second organisation created meanwhile leaves the settings unchanged.
+      const saved = await writeVendor(sql, body, { name: actorName(c), tenantId: tid(c) });
+      if (!saved) throw forbidden("the vendor settings are shared by every organisation on this installation: its operator sets them", { reason: "shared_installation" });
+      return c.json(vendorView(saved, true, tid(c)));
     });
 
   // ----------------------------------------------------------------- audit log
@@ -520,6 +570,32 @@ export function adminAgentRoutes(app: Hono<AppEnv>, s: Services): void {
       auth: "admin", query: OverviewQuery, response: { status: 200, schema: CapacityReport },
     },
     async (c, { query }) => c.json(await capacity({ sql, models: s.models, cfg: s.cfg, key: s.secretsKey }, tid(c), query.days, await checkedTimeZone(query.tz))));
+
+  route(app, {
+      method: "get", path: "/v1/admin/usage/export", tag: A, summary: "Usage per hour, day or month (CSV or JSON)",
+      description:
+        "Per `bucket` (`hour`, `day`, `month` in time zone `tz`, an IANA name as for the overview, default UTC) and per `by` (`organisation`, " +
+        "`assistant`, `widget` or `connection`, the model that answered): conversations started, handed to a person and resolved by the assistant " +
+        "(the overview's rule; empty per connection), questions (runs) and failed ones (a cancelled run, a widget pause included, is not a failure), " +
+        "input and output tokens, and the cost estimated from the connected models' prices (null without prices; `costPartial` when an outside model " +
+        "without a price answered). `from` (included) and `to` (left out, default now) are days, read as midnight in `tz`, or moments with their offset. " +
+        "At most 31 days with `bucket=hour`, 366 otherwise (400 `range_too_long`); 400 `range_empty` when `to` is not after `from`. Buckets and groups " +
+        "without activity are left out. `format=csv` gives a spreadsheet file (UTF-8 with a byte order mark; `separator=semicolon` for spreadsheets " +
+        "that expect `;` and decimal commas); text cells that start like a formula get a leading apostrophe.",
+      auth: "admin", query: UsageExportQuery,
+      response: { status: 200, schema: UsageExport, also: [{ contentType: "text/csv" }] },
+    },
+    async (c, { query }) => {
+      const tz = await checkedTimeZone(query.tz);
+      const data = await usageExport({ sql, models: s.models, cfg: s.cfg }, tid(c), { from: query.from, to: query.to, bucket: query.bucket, by: query.by, tz });
+      if (query.format === "json") return c.json(data);
+      const name = `usage-${data.from.slice(0, 10)}-${data.to.slice(0, 10)}-${query.bucket}-${query.by}.csv`;
+      return c.body(usageCsv(data, query.separator), 200, {
+        "content-type": "text/csv; charset=utf-8; header=present",
+        "content-disposition": `attachment; filename="${name}"`,
+        "cache-control": "no-store",
+      });
+    });
 
   // ------------------------------------------------------------------ insights
   route(app, {

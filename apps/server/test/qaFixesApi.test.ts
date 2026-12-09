@@ -6,7 +6,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { SignJWT } from "jose";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ATTACHMENT_MAX_BYTES, DEFAULT_HANDOFF_MESSAGE } from "@embed-assistant/protocol";
+import { ATTACHMENT_MAX_BYTES, DEFAULT_HANDOFF_MESSAGE } from "@m-ai-a/protocol";
 import { generateAdminKey } from "../src/auth/adminKey.js";
 import { createLoginCode, createUser, redeemLoginCode } from "../src/auth/console.js";
 import { loadConfig, type Config } from "../src/config.js";
@@ -287,8 +287,11 @@ describe.skipIf(!DB)("QA fixes (postgres)", () => {
 
   afterAll(async () => {
     if (!sql) return;
-    await s.executor.shutdown(1000);
-    await sql.end({ timeout: 5 });
+    try {
+      await s?.executor.shutdown(1000);
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
   });
 
   describe("inbox", () => {

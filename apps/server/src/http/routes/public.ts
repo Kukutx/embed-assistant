@@ -8,9 +8,9 @@ import {
   PROTOCOL_VERSION,
   PublicWidgetConfig,
   Session,
-} from "@embed-assistant/protocol";
+} from "@m-ai-a/protocol";
 import { UserTokenError, verifyUserToken } from "../../auth/userToken.js";
-import { getAssistant, widgetLocaleOf, type WidgetRow } from "../../db/store.js";
+import { getAssistant, pauseOf, widgetLocaleOf, type WidgetRow } from "../../db/store.js";
 import { publicTextsOf } from "../../i18n/versions.js";
 import { cachedLogo, logoHeaders, widgetLogoUrl } from "../../lib/brand.js";
 import { privacyAckOf } from "../../lib/privacyAck.js";
@@ -61,7 +61,7 @@ export function publicRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCach
       path: "/v1/widgets/{widgetId}/config",
       tag: "Widget",
       summary: "Public widget configuration",
-      description: "Everything the widget needs to render before the first message. Cacheable for a minute.",
+      description: "Everything the widget needs to render before the first message. Cacheable for a minute (so a pause or a resume reaches pages loaded afterwards within a minute; questions are refused at once).",
       auth: "none",
       response: { status: 200, schema: PublicWidgetConfig },
     },
@@ -74,6 +74,7 @@ export function publicRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCach
       const models = s.models.forTenant(widget.tenant_id);
       // The main texts in the widget's language, and the versions of the other languages it can offer.
       const local = publicTextsOf(assistant, widget);
+      const pause = pauseOf(widget);
       // No language model answers now (none, all failing, or the budget used up): answers are only quotes.
       const quotes = !models.answersNow(assistant.model_alias) || (await budgetGone(widget));
       // The suggested questions for that mode, by what the last check of the sources found.
@@ -110,6 +111,8 @@ export function publicRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCach
         memory: assistant.memory && models.hasLanguageModel(assistant.model_alias),
         handoff: { enabled: assistant.handoff.enabled, url: assistant.handoff.url, label: local.assistant.handoffLabel },
         privacyAck: publicAck(privacyAckOf(widget)),
+        // What visitors see while paused; never when or by whom.
+        paused: pause && { mode: pause.mode },
         protocolVersion: PROTOCOL_VERSION,
       };
       c.header("Cache-Control", "public, max-age=60");

@@ -7,16 +7,20 @@ import { createSql, type Sql } from "./db/pool.js";
 import { onUnreadableValue } from "./db/store.js";
 import { setDefaultLanguage } from "./i18n/messages.js";
 import type { Services } from "./http/env.js";
-import { deriveKey, keyring } from "./lib/crypto.js";
+import { deriveKey, keyring, previousKeys } from "./lib/crypto.js";
 import { createLogger, type Logger } from "./lib/log.js";
 import { metrics } from "./lib/metrics.js";
 import { RateLimiter } from "./lib/rateLimit.js";
+import { createMailer, type Mailer } from "./lib/mail.js";
+import { commonPasswords, PasswordHasher } from "./auth/password.js";
+import { setPasskeyHost } from "./auth/console.js";
 import { ConnectionSync } from "./models/connections.js";
 import { ModelError } from "./models/types.js";
 import { loadModelsFile, ModelRegistry } from "./models/registry.js";
 import { RunEventBus } from "./runs/events.js";
 import { RunExecutor } from "./runs/executor.js";
 import { noteFailover, noteHelperUsage } from "./runs/timings.js";
+import { usageMeter } from "./insights/usageMeter.js";
 import { maskSecrets } from "./lib/secrets.js";
 import { setFetchUserAgent } from "./knowledge/safeFetch.js";
 
@@ -30,8 +34,21 @@ export function serverVersion(): string {
   }
 }
 
+/**
+ * The database goes last when the server stops: the last run events are announced to the other
+ * instances' streams first (for up to 5 seconds, then their connection closes), then the pool closes
+ * (in up to 5 seconds): 10 seconds at most, when the database does not answer.
+ */
+export async function closeDatabase(s: Pick<Services, "bus" | "sql">): Promise<void> {
+  await s.bus.close();
+  await s.sql.end({ timeout: 5 });
+}
+
 /** Wire every dependency from configuration. Tests pass their own sql/models. */
-export function createServices(cfg: Config, overrides: { sql?: Sql; log?: Logger; models?: ModelRegistry } = {}): Services {
+export function createServices(
+  cfg: Config,
+  overrides: { sql?: Sql; log?: Logger; models?: ModelRegistry; mailer?: Mailer; passwords?: PasswordHasher; announcer?: () => Sql } = {},
+): Services {
   const log = overrides.log ?? createLogger(cfg.LOG_LEVEL);
   const sql = overrides.sql ?? createSql(cfg.DATABASE_URL, cfg.DATABASE_POOL_MAX);
   for (const w of configWarnings(cfg)) log.warn(w);
@@ -39,6 +56,9 @@ export function createServices(cfg: Config, overrides: { sql?: Sql; log?: Logger
   setDefaultLanguage(cfg.DEFAULT_LANGUAGE);
   onUnreadableValue((where) => log.warn(where, "a stored value could not be read; its default is used"));
   setFetchUserAgent(cfg.FETCH_USER_AGENT);
+  // A package without the common-password list fails here, not at someone's first password.
+  commonPasswords();
+  setPasskeyHost(new URL(cfg.PUBLIC_BASE_URL).hostname);
   const models =
     overrides.models ??
     new ModelRegistry(loadModelsFile(cfg), {
@@ -68,7 +88,10 @@ export function createServices(cfg: Config, overrides: { sql?: Sql; log?: Logger
         handoffSummaryMs: cfg.HANDOFF_SUMMARY_TIMEOUT_MS,
       },
     });
-  const bus = new RunEventBus(sql);
+  // Model calls outside runs are counted per hour for the usage export (runs keep their own).
+  models.setUsageListener(usageMeter(sql, log));
+  // Run events are announced on a connection of their own (see RunEventBus), opened with the first.
+  const bus = new RunEventBus(sql, { announcer: overrides.announcer ?? (() => createSql(cfg.DATABASE_URL, 1)) });
   // SECRET_KEY rotation: older keys still decrypt stored secrets and verify session tokens.
   const secretsKey = keyring(
     deriveKey(cfg.SECRET_KEY, "widget-secret-encryption"),
@@ -94,9 +117,12 @@ export function createServices(cfg: Config, overrides: { sql?: Sql; log?: Logger
     sessions: new SessionSigner(
       deriveKey(cfg.SECRET_KEY, "session-token"),
       cfg.SESSION_TTL_SECONDS,
-      cfg.SECRET_KEY_PREVIOUS.map((k) => deriveKey(k, "session-token")),
+      // Former SECRET_KEY values, and each one's key of the old salt (tokens of servers before 1.0.45).
+      previousKeys(keyring(deriveKey(cfg.SECRET_KEY, "session-token"), cfg.SECRET_KEY_PREVIOUS.map((k) => deriveKey(k, "session-token")))),
     ),
     secretsKey,
+    passwords: overrides.passwords ?? new PasswordHasher(),
+    mailer: overrides.mailer ?? createMailer(cfg),
     ingest: { sql, log, embeddings: models.embeddings, allowPrivate: cfg.INGEST_ALLOW_PRIVATE_NETWORKS, secretsKey, apiPageDelayMs: cfg.API_SOURCE_PAGE_DELAY_MS },
   };
 }

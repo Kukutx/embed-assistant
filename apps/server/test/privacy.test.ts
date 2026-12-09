@@ -7,7 +7,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { Origin, wildcardOrigin } from "@embed-assistant/protocol";
+import { Origin, wildcardOrigin } from "@m-ai-a/protocol";
 import { isOriginAllowed, publicSuffixWildcard } from "../src/auth/origin.js";
 import { loadConfig } from "../src/config.js";
 import type { Sql } from "../src/db/pool.js";
@@ -135,7 +135,7 @@ describe("where a model sends the data", () => {
   });
 
   it("warns when models.json lists an outside model for private, and does not use it", () => {
-    const dir = mkdtempSync(join(tmpdir(), "ea-models-"));
+    const dir = mkdtempSync(join(tmpdir(), "ga-models-"));
     const path = join(dir, "models.json");
     writeFileSync(
       path,
@@ -667,8 +667,8 @@ describe("the private alias", () => {
     expect(r.extractiveOnly().searchFor("standard").embeddings?.id).toBe("emb");
     const info = r.describe().find((x) => x.alias === "private")!;
     expect(info.search).toEqual({
-      embeddings: { id: "emb", model: "e", location: "external", used: false },
-      reranker: { id: "rr", model: "r", location: "network", used: true },
+      embeddings: { id: "emb", model: "e", location: "external", used: false, region: "unknown" },
+      reranker: { id: "rr", model: "r", location: "network", used: true, region: "unknown" },
     });
     expect(r.describe().find((x) => x.alias === "standard")!.search!.embeddings).toMatchObject({ used: true });
     // A site's own alias promises nothing.

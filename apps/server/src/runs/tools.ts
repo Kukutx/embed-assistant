@@ -1,4 +1,4 @@
-import type { ClientToolDef } from "@embed-assistant/protocol";
+import type { ClientToolDef } from "@m-ai-a/protocol";
 import { callAction, type ActionRow } from "../actions/actions.js";
 import { piiPlaceholderIn } from "../lib/pii.js";
 import type { ToolDef } from "../models/types.js";

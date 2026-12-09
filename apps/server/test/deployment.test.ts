@@ -1,9 +1,9 @@
 /**
  * Deployment checks without a database: the startup configuration check, models.json errors,
  * model time limits for local servers, client addresses for per-IP limits, the TRUST_PROXY
- * warning, recency questions and evaluation time limits.
+ * warning, recency questions, evaluation time limits and the database of the compose files.
  */
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
@@ -17,7 +17,7 @@ import { metrics } from "../src/lib/metrics.js";
 import { defaultModelsFile, loadModelsFile, readModelsFile } from "../src/models/registry.js";
 
 const BASE = { SECRET_KEY: "test-secret-key-0123456789abcdefghijkl" };
-const dir = mkdtempSync(join(tmpdir(), "ea-models-"));
+const dir = mkdtempSync(join(tmpdir(), "ga-models-"));
 const modelsFile = (name: string, body: unknown) => {
   const p = join(dir, name);
   writeFileSync(p, typeof body === "string" ? body : JSON.stringify(body));
@@ -192,7 +192,7 @@ describe("client addresses and per-IP keys", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
       const { call, log } = app({});
-      const before = metrics.render().match(/ea_private_peer_requests_total (\d+)/)?.[1] ?? "0";
+      const before = metrics.render().match(/ga_private_peer_requests_total (\d+)/)?.[1] ?? "0";
       await call("10.1.2.3");
       await call("127.0.0.1");
       expect(log.warn).toHaveBeenCalledTimes(1);
@@ -200,7 +200,7 @@ describe("client addresses and per-IP keys", () => {
       vi.setSystemTime(Date.now() + PRIVATE_PEER_WARN_MS);
       await call("::1");
       expect(log.warn).toHaveBeenCalledTimes(2);
-      expect(Number(metrics.render().match(/ea_private_peer_requests_total (\d+)/)?.[1])).toBe(Number(before) + 3);
+      expect(Number(metrics.render().match(/ga_private_peer_requests_total (\d+)/)?.[1])).toBe(Number(before) + 3);
       // Health checks, public peers, TRUST_PROXY and development stay quiet.
       vi.setSystemTime(Date.now() + PRIVATE_PEER_WARN_MS);
       await call("127.0.0.1", "/readyz");
@@ -215,6 +215,17 @@ describe("client addresses and per-IP keys", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("compose files", () => {
+  it.each(["docker-compose.yml", "deploy/single-server/docker-compose.yml"])("give the database room in /dev/shm to build the vector index in parallel (%s)", (file) => {
+    const text = readFileSync(new URL(`../../../${file}`, import.meta.url), "utf8");
+    // The db service: from its name to the next service.
+    const db = /^ {2}db:\r?\n((?: {4}.*\r?\n|[ \t]*\r?\n)*)/m.exec(text)?.[1] ?? "";
+    expect(db).toContain("image: ${POSTGRES_IMAGE:-");
+    // Docker's default is 64 MB: a parallel build takes about maintenance_work_mem (64 MB by default) and more.
+    expect(db).toMatch(/^ {4}shm_size: 256mb$/m);
   });
 });
 

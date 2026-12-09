@@ -3,7 +3,7 @@
  * support contact). Stored in tenants.console_brand; '{}' means the product default everywhere.
  */
 import { createHash } from "node:crypto";
-import { BRAND_LOGO_MAX_BYTES, ConsoleBrand } from "@embed-assistant/protocol";
+import { BRAND_LOGO_MAX_BYTES, ConsoleBrand } from "@m-ai-a/protocol";
 import { sniffImage } from "../attachments/attachments.js";
 import type { Sql } from "../db/pool.js";
 import { badRequest } from "./errors.js";

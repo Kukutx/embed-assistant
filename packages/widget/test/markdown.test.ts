@@ -200,16 +200,16 @@ describe("links", () => {
 
   it("shows a bare address without scheme, www, parameters or a long path, and links the whole address", () => {
     const d = html(
-      `Prenota: https://www.portal.example.it/prenotazione-appuntamento?id_office=41&service=1091. Scheda: https://example.org/servizi/salute-benessere-e-assistenza/richiesta-servizio-assistenza-domiciliare-sad e https://example.org/ o https://e.it/${"x".repeat(60)}`,
+      `Prenota: https://www.portal.example.com/prenotazione-appuntamento?id_office=41&service=1091. Scheda: https://example.org/servizi/salute-benessere-e-assistenza/richiesta-servizio-assistenza-domiciliare-sad e https://example.org/ o https://e.it/${"x".repeat(60)}`,
     );
     const a = [...d.querySelectorAll("a")];
     expect(a.map((x) => x.textContent)).toEqual([
-      "portal.example.it/prenotazione-appuntamento",
+      "portal.example.com/prenotazione-appuntamento",
       "example.org/…/richiesta-servizio-assistenza-domiciliare-sad",
       "example.org",
       `e.it/…/${"x".repeat(47)}…`,
     ]);
-    expect(a[0]!.getAttribute("href")).toBe("https://www.portal.example.it/prenotazione-appuntamento?id_office=41&service=1091");
+    expect(a[0]!.getAttribute("href")).toBe("https://www.portal.example.com/prenotazione-appuntamento?id_office=41&service=1091");
   });
 
   it("shows a link alone in its paragraph as a button, not one in a sentence, a list or a bare address", () => {
@@ -227,17 +227,17 @@ describe("links", () => {
       ].join("\n\n"),
       cite,
     );
-    expect([...d.querySelectorAll("a.ea-link-action")].map((a) => a.textContent)).toEqual(["Prenota l'appuntamento", "Paga online"]);
+    expect([...d.querySelectorAll("a.ga-link-action")].map((a) => a.textContent)).toEqual(["Prenota l'appuntamento", "Paga online"]);
   });
 
   /** Each paragraph as [its text, the text of its button or null]. */
-  const paras = (md: string) => [...html(md, sup).querySelectorAll("p")].map((p) => [p.textContent, p.querySelector("a.ea-link-action")?.textContent ?? null]);
+  const paras = (md: string) => [...html(md, sup).querySelectorAll("p")].map((p) => [p.textContent, p.querySelector("a.ga-link-action")?.textContent ?? null]);
 
   it("shows one link after a closing colon as a button on its own line, with its source numbers", () => {
-    const sad = "https://www.portal.example.it/prenotazione-appuntamento?id_office=41&service=1091";
+    const sad = "https://www.portal.example.com/prenotazione-appuntamento?id_office=41&service=1091";
     const d = html(
       `Puoi prenotare un appuntamento con l'ufficio responsabile del servizio SAD (Segreteria) tramite questo link: [Prenota un appuntamento per il SAD](${sad}) [1]\n\n` +
-        "Per informazioni sul servizio puoi consultare la pagina [Richiesta Servizio Assistenza Domiciliare (SAD)](https://www.portal.example.it/servizi/sad) [1]",
+        "Per informazioni sul servizio puoi consultare la pagina [Richiesta Servizio Assistenza Domiciliare (SAD)](https://www.portal.example.com/servizi/sad) [1]",
       sup,
     );
     const p = [...d.querySelectorAll("p")];
@@ -246,11 +246,11 @@ describe("links", () => {
       "Prenota un appuntamento per il SAD 1",
       "Per informazioni sul servizio puoi consultare la pagina Richiesta Servizio Assistenza Domiciliare (SAD) 1",
     ]);
-    const button = p[1]!.querySelector("a.ea-link-action");
+    const button = p[1]!.querySelector("a.ga-link-action");
     expect(button?.getAttribute("href")).toBe(sad);
     expect(p[1]!.querySelector("sup")?.textContent).toBe("1");
-    // The paragraph of the button keeps its numbers beside it (styles: p.ea-action).
-    expect(p.map((x) => x.className)).toEqual(["", "ea-action", ""]);
+    // The paragraph of the button keeps its numbers beside it (styles: p.ga-action).
+    expect(p.map((x) => x.className)).toEqual(["", "ga-action", ""]);
     // No colon before it: an ordinary link in the sentence.
     expect(p[2]!.querySelector("a")?.className).toBe("");
   });
@@ -295,7 +295,7 @@ describe("links", () => {
       "| Servizio | Link |\n|---|---|\n| SAD | Prenota: [Prenota](https://e.it/p) |",
     ].join("\n\n");
     const d = html(md, sup);
-    expect(d.querySelector("a.ea-link-action")).toBeNull();
+    expect(d.querySelector("a.ga-link-action")).toBeNull();
     expect(d.querySelectorAll("a")).toHaveLength(16);
     // Nothing split off: one paragraph each (the two list items with a nested list hold one too).
     expect(d.querySelectorAll("p")).toHaveLength(10);
@@ -348,7 +348,7 @@ describe("tables and code", () => {
   it("are named, focusable regions that can scroll", () => {
     const d = document.createElement("div");
     d.appendChild(renderMarkdown("| Giorni | Orario |\n|---|---|\n| lun–ven | 9–12 |\n\n```\ncode\n```", { labels: { table: "Tabella", code: "Codice" } }));
-    const wrap = d.querySelector(".ea-table")!;
+    const wrap = d.querySelector(".ga-table")!;
     expect(wrap.getAttribute("role")).toBe("region");
     expect(wrap.getAttribute("tabindex")).toBe("0");
     expect(wrap.getAttribute("aria-label")).toBe("Tabella");

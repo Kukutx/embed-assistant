@@ -3,7 +3,7 @@
  * language, every demo site's knowledge answers its own evaluation questions, and
  * installing the gallery twice changes nothing.
  */
-import { AssistantInput } from "@embed-assistant/protocol";
+import { AssistantInput } from "@m-ai-a/protocol";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { generateAdminKey } from "../src/auth/adminKey.js";
 import { loadConfig } from "../src/config.js";
@@ -93,8 +93,11 @@ describe.skipIf(!DB)("demo gallery", () => {
 
   afterAll(async () => {
     if (!sql) return;
-    await s.executor.shutdown(1000);
-    await sql.end({ timeout: 5 });
+    try {
+      await s?.executor.shutdown(1000);
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
   });
 
   it("lists templates in the console's language", async () => {

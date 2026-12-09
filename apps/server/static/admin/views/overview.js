@@ -1,27 +1,34 @@
 import { allowed } from "../lib/auth.js";
 import { LANG, plural, tx } from "../lib/i18n.js";
-import { api, errorNotice, fmtBytes, fmtDuration, fmtNumber, h, hashParam, headRow, present, technicalDetails, viewerZone } from "../lib/ui.js";
-import { fmtDay } from "../lib/readiness.js";
+import { api, busy, downloadFile, errorNotice, fmtBytes, fmtDuration, fmtNumber, h, hashParam, headRow, present, showError, technicalDetails, viewerZone } from "../lib/ui.js";
+import { csvSeparator } from "./answers.js";
+import { fmtDay, pauseText, sentences } from "../lib/readiness.js";
 import { aliasName } from "./models.js";
 import { quickStart } from "./quickstart.js";
+import { listWords, partialRead } from "./knowledge.js";
 
 export async function overview(main) {
   const days = [7, 30, 90].includes(Number(hashParam("days"))) ? Number(hashParam("days")) : 7;
   // The browser's IANA zone; the server refuses UTC offsets ("+02:00"), so anything else counts as UTC.
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const load = (tz) =>
-    Promise.all([
+  // The zone the page counts days in (the last one loaded): the export uses it too.
+  let shownZone = "UTC";
+  const load = (tz) => {
+    shownZone = tz;
+    return Promise.all([
       api("GET", `/overview?days=${days}&tz=${encodeURIComponent(tz)}`),
       api("GET", `/usage?days=${days}`),
       api("GET", "/models"),
       // Older servers have no capacity report (404): the page works without it. Other errors are shown.
       api("GET", `/capacity?days=${days}&tz=${encodeURIComponent(tz)}`).catch((err) => (err.status === 404 ? null : { error: err })),
     ]);
+  };
   // A zone the server does not know (an alias, a newer one): days in UTC, as before.
   const unknownZone = (err) => err?.status === 400 && (err.details ?? []).some((d) => d.reason === "time_zone");
   const [ov, usage, models, cap] = zone && /^[A-Za-z]/.test(zone) && zone !== "UTC"
     ? await load(zone).catch((err) => (unknownZone(err) ? load("UTC") : Promise.reject(err)))
     : await load("UTC");
+  const exportFrom = { from: ov.current.from, tz: shownZone };
   const setup = allowed("config:read") ? await setupCard(models).catch(() => null) : null;
   // Widgets with a blocking readiness item open (none listed when it cannot be read).
   const notReady = allowed("config:read") ? await api("GET", `/readiness?tz=${encodeURIComponent(viewerZone())}`).then((r) => r.items.filter((w) => !w.ready), () => []) : [];
@@ -60,7 +67,12 @@ export async function overview(main) {
   const can = (perm) => allowed(perm);
   main.append(
     ...present(
-      h("div", { class: "row", style: "margin-bottom:12px" }, ...[7, 30, 90].map((d) => h("button", { class: `btn${d === days ? " primary" : ""}`, text: tx("{0} days", d), onclick: () => (location.hash = `#/overview?days=${d}`) }))),
+      h(
+        "div",
+        { class: "row", style: "margin-bottom:12px" },
+        ...[7, 30, 90].map((d) => h("button", { class: `btn${d === days ? " primary" : ""}`, text: tx("{0} days", d), onclick: () => (location.hash = `#/overview?days=${d}`) })),
+        exportButton(tx("Download the figures of these {0} days as a spreadsheet (CSV), one row per day: conversations, questions, tokens and estimated cost.", days), () => ({ ...exportFrom, bucket: "day", by: "organisation" })),
+      ),
       setup,
       h(
         "div",
@@ -91,9 +103,24 @@ export async function overview(main) {
       ),
       h("div", { class: "split" }, dailyChart(ov.daily), attentionCard(ov.attention, days, notReady)),
       cap?.error ? healthError(cap.error) : cap ? healthSection(cap, days) : null,
-      usageDetails(usage, models, days),
+      usageDetails(usage, models, days, exportFrom),
     ),
   );
+}
+
+/** The usage export (GET /usage/export) as a CSV download, in the separator spreadsheets expect in the console's language. */
+function exportButton(title, query) {
+  return h("button", {
+    class: "btn",
+    type: "button",
+    text: tx("Export"),
+    title,
+    onclick: (e) =>
+      busy(e.currentTarget, () => {
+        const q = new URLSearchParams({ format: "csv", ...(csvSeparator() === ";" ? { separator: "semicolon" } : {}), ...query() });
+        return downloadFile(`/usage/export?${q}`, "usage.csv").catch(showError);
+      }),
+  });
 }
 
 /** Conversations per day; hover or focus a day for its resolved and handed-off counts. */
@@ -173,6 +200,8 @@ function attentionCard(a, days, notReady = []) {
         tx("Connect the next model before that date, then run the quality tests."),
       ),
     ),
+    // Paused widgets answer nobody until someone resumes them.
+    ...(a.pausedWidgets ?? []).map((x) => item("!", tx("Widget paused: {0}", x.name), `#/widgets?open=${encodeURIComponent(x.id)}`, pauseText({ at: x.pausedAt, by: x.pausedBy, mode: x.mode }))),
     ...notReady.map((w) => item(w.open.blocking, tx("readiness items to complete for the widget {0}", w.widgetName), `#/widgets?readiness=${encodeURIComponent(w.widgetId)}`)),
   ].filter(Boolean);
   return h(
@@ -236,6 +265,11 @@ const UNREADABLE = {
     ["webhooks", tx("Webhooks"), "config:read"],
   ],
   sso: () => [tx("The client secret of single sign-on cannot be read (nobody can sign in with it)"), tx("Enter the client secret again in Team and sign-in"), ["team", tx("Team and sign-in"), "security:manage"]],
+  console_user: (names) => [
+    tx("People whose authenticator app cannot be checked (they sign in with a recovery code): {0}", names),
+    tx("Reset the two-step verification of each in Team and sign-in"),
+    ["team", tx("Team and sign-in"), "security:manage"],
+  ],
 };
 
 /** What an alert says: what happened, what it means, what to do, and where to do it. */
@@ -261,6 +295,15 @@ function alertText(a, days) {
         action: a.target?.name
           ? tx("Ask whoever manages the server to check the search model \"{0}\" in the server's configuration: it may be stopped or unreachable.", a.target.name)
           : tx("Ask whoever manages the server to check the search model (embeddings) in the server's configuration: it may be stopped or unreachable."),
+        link: null,
+      };
+    case "vector_index_invalid":
+      return {
+        title: tx("Search by meaning runs without its index"),
+        meaning: tx("An earlier build of the index failed, so searching your knowledge is slower, more so as it grows."),
+        technical: p.indexes || null,
+        // Built again when the server starts; the server's log says why a build failed.
+        action: tx("Ask whoever manages the server to restart it, which builds the index again; if this comes back, the server's log says why the build failed."),
         link: null,
       };
     case "failed_answers":
@@ -398,6 +441,27 @@ function alertText(a, days) {
         action: tx("Open Knowledge and sync it again; if it fails again, check that the site or API is reachable."),
         link: ["#/knowledge", tx("Knowledge")],
       };
+    case "source_list_refused": {
+      // The words of the source's own list (its shorterList), which is accepted in Knowledge.
+      const list = { ...p, held: p.measure === "held" };
+      return {
+        title: tx("The knowledge source \"{0}\" lists much less than before", p.source),
+        meaning: listWords(list).lists(list),
+        action: tx("Accept the shorter list only if the source really lists less now, for example after pages were taken down on purpose; otherwise there is nothing to do."),
+        link: ["#/knowledge", tx("Knowledge")],
+      };
+    }
+    case "source_sync_partial": {
+      const r = partialRead(p.reason, p.type, p, !!p.goneRemoved);
+      // The pages found gone that the read removed come first, as under the source's status.
+      const gone = p.goneRemoved ? partialRead("gone_removed", p.type, { count: p.goneRemoved }).said : "";
+      return {
+        title: tx("The knowledge source \"{0}\" was read only in part", p.source),
+        meaning: sentences(gone, r?.said ?? ""),
+        action: r?.todo ?? tx("Open Knowledge and check the source."),
+        link: ["#/knowledge", tx("Knowledge")],
+      };
+    }
     default:
       return { title: a.code, meaning: "", action: "", link: null };
   }
@@ -576,14 +640,31 @@ function healthDetails(cap) {
   );
 }
 
-/** Technical numbers, folded away: tokens, speed and which models answer. */
-function usageDetails(usage, models, days) {
+/** Technical numbers, folded away: tokens, speed and which models answer, and the usage export with its choices. */
+function usageDetails(usage, models, days, exportFrom) {
   const stat = (k, v) => h("div", { class: "card stat" }, h("div", { class: "v", text: String(v) }), h("div", { class: "k", text: k }));
+  const bucket = h(
+    "select",
+    { name: "bucket", "aria-label": tx("One row per") },
+    [["hour", tx("One row per hour")], ["day", tx("One row per day")], ["month", tx("One row per month")]].map(([v, t]) => h("option", { value: v, text: t, selected: v === "day" })),
+  );
+  const by = h(
+    "select",
+    { name: "by", "aria-label": tx("Split by") },
+    [["organisation", tx("For the whole organization")], ["assistant", tx("Per assistant")], ["widget", tx("Per widget")], ["connection", tx("Per AI model")]].map(([v, t]) => h("option", { value: v, text: t })),
+  );
   return h(
     "details",
     { class: "card fold" },
     h("summary", {}, h("h2", { text: tx("Usage and performance") })),
     h("p", { class: "muted small", text: tx("Last {0} days", days) }),
+    h(
+      "div",
+      { class: "row toolbar" },
+      bucket,
+      by,
+      exportButton(tx("Download the figures of these {0} days as a spreadsheet (CSV): conversations, questions, tokens and estimated cost.", days), () => ({ ...exportFrom, bucket: bucket.value, by: by.value })),
+    ),
     h(
       "div",
       { class: "grid" },

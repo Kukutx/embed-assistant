@@ -1,5 +1,5 @@
 /** Run traces: what happened while each answer of a conversation was produced (for the console's inspector). */
-import type { GuardrailKind, RunTrace } from "@embed-assistant/protocol";
+import type { GuardrailKind, RunTrace } from "@m-ai-a/protocol";
 import type { Sql } from "../db/pool.js";
 import { iso } from "../lib/time.js";
 import type { RunTimings } from "./timings.js";

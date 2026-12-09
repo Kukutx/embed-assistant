@@ -2,7 +2,7 @@ import { serve } from "@hono/node-server";
 import { loadConfigOrExit } from "./config.js";
 import { debugLevel, exitOnDatabaseProblem, prepareDatabase, startupProblem, targetOf } from "./db/startup.js";
 import { createApp } from "./http/app.js";
-import { embedStale, failSourceSync, ingestSource, scheduleDueSyncs } from "./knowledge/ingest.js";
+import { embedStale, ingestGaveUp, ingestJob, repairVectorIndexes, scheduleDueSyncs } from "./knowledge/ingest.js";
 import { vectorSupport } from "./knowledge/retrieve.js";
 import { JobWorker } from "./knowledge/jobs.js";
 import { metrics } from "./lib/metrics.js";
@@ -10,12 +10,12 @@ import { compactRunEvents, purgeExpired } from "./lib/retention.js";
 import { withMaintenanceLock } from "./lib/maintenance.js";
 import { purgeAudit } from "./lib/audit.js";
 import { purgeSessions } from "./auth/console.js";
-import { createServices, serverVersion } from "./services.js";
+import { closeDatabase, createServices, serverVersion } from "./services.js";
 import { initTelemetry } from "./lib/telemetry.js";
 import { deliverWebhook } from "./webhooks/webhooks.js";
 import { failEvalRun, runEvalJob } from "./evals/evals.js";
 import { analyzeTopicsJob, failTopicReport, scheduleDigests } from "./insights/topics.js";
-import { logUnreadableSecrets } from "./ops/rotateSecrets.js";
+import { logUnreadableSecrets, SALT_MOVE_AFTER_MS, secretSaltMover } from "./ops/rotateSecrets.js";
 import { checkSuggestionsJob } from "./suggestions/check.js";
 import { scheduleSuggestionChecks } from "./suggestions/queue.js";
 
@@ -32,6 +32,8 @@ const applied = await prepareDatabase(sql, cfg.DATABASE_URL, (warning) => log.wa
 if (applied.length) log.info({ applied }, "migrations applied");
 // Check of the vector extension (warns when filtered vector search may miss results).
 void vectorSupport(sql, log).catch((err: unknown) => log.warn({ err }, "could not read the pgvector version"));
+// A vector index that an earlier build left invalid, or never built, is not used by search: built again, in the background.
+void repairVectorIndexes(sql, { log }).catch((err: unknown) => log.warn({ err }, "the vector indexes could not be checked"));
 await s.bus.listen().catch(exitOnDatabase);
 // AI models connected in the console; reloaded after each change and every few seconds.
 await s.connections.refresh().catch((err: unknown) => log.warn({ err }, "model connections could not be loaded"));
@@ -39,7 +41,7 @@ s.connections.start();
 
 const worker = cfg.RUN_WORKER
   ? new JobWorker(sql, log, {
-      ingest_source: (job) => ingestSource(s.ingest, job.tenant_id, String(job.payload.sourceId)),
+      ingest_source: ingestJob(s.ingest),
       deliver_webhook: (job) =>
         deliverWebhook({ sql, key: s.secretsKey, log, allowPrivate: cfg.OUTBOUND_ALLOW_PRIVATE_NETWORKS }, job).then(
           () => metrics.webhooks.inc({ status: "ok" }),
@@ -54,7 +56,7 @@ const worker = cfg.RUN_WORKER
     }, undefined, undefined, {
       maxRunMs: cfg.JOB_MAX_RUN_MS,
       gaveUp: {
-        ingest_source: (job, error) => failSourceSync(sql, job.tenant_id, String(job.payload.sourceId), error),
+        ingest_source: ingestGaveUp(s.ingest),
         run_eval: (job, error) => failEvalRun(sql, String(job.payload.runId), error),
         analyze_topics: (job, error) => failTopicReport(sql, String(job.payload.reportId), error),
       },
@@ -106,6 +108,8 @@ const timers = [
   setInterval(() => void scheduleDigests(sql).catch((err) => log.warn({ err }, "digest scheduler failed")), 15 * 60_000),
   maintenance("session-purge", 3600_000, () => purgeSessions(sql)),
   maintenance("suggestion-checks", 3600_000, () => scheduleSuggestionChecks(sql)),
+  // Stored secrets of servers before 1.0.45 move to the new salt once none of those can be running.
+  maintenance("secret-salt", SALT_MOVE_AFTER_MS, secretSaltMover(sql, s.secretsKey, log)),
 ];
 
 if (!cfg.METRICS_TOKEN && cfg.NODE_ENV === "production") {
@@ -133,7 +137,7 @@ async function shutdown(signal: string) {
   s.connections.stop();
   server.close();
   await Promise.allSettled([worker?.stop(), s.executor.shutdown(cfg.SHUTDOWN_GRACE_MS)]);
-  await sql.end({ timeout: 5 });
+  await closeDatabase(s);
   await telemetry?.shutdown().catch(() => {});
   process.exit(0);
 }

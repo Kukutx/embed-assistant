@@ -73,7 +73,7 @@ describe.skipIf(!DB)("admin search limit (postgres)", () => {
   });
 
   it("answers 429 with Retry-After past the tenant's searches a minute, for all its keys, before searching, and other tenants keep theirs", async () => {
-    // The limit counts per clock minute: start well inside one.
+    // The limit slides over the last minute, estimated from clock minutes: start well inside one.
     const second = new Date().getSeconds();
     if (second >= 55) await sleep((61 - second) * 1000);
     const a = await tenant("Comune A");
@@ -85,7 +85,8 @@ describe.skipIf(!DB)("admin search limit (postgres)", () => {
     expect(refused.status).toBe(429);
     const retryAfter = Number(refused.headers.get("retry-after"));
     expect(retryAfter).toBeGreaterThanOrEqual(1);
-    expect(retryAfter).toBeLessThanOrEqual(60);
+    // Into the next minute, until enough of this one has slid out: up to 80 s here (3 searches, limit 3).
+    expect(retryAfter).toBeLessThanOrEqual(120);
     expect(((await refused.json()) as { error: { code: string; details: unknown } }).error).toMatchObject({ code: "rate_limited", details: { limit: LIMIT, windowSeconds: 60 } });
     expect(searched).toBe(LIMIT);
     // The tenant's other keys share its limit.

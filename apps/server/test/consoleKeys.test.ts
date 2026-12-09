@@ -86,8 +86,8 @@ let ui: Console;
 let role = "admin";
 let signedInWith: { type: "user" | "api_key"; id: string } = { type: "user", id: "usr_1" };
 const KEYS = [
-  { id: "key_admin", name: "Helpdesk bridge", prefix: "ea_live_ab", scopes: ["admin"], access: ["public"], lastUsedAt: null, createdAt: "2026-12-01T10:00:00Z" },
-  { id: "key_mcp", name: "Docs for AI tools", prefix: "ea_live_cd", scopes: ["mcp"], access: ["public"], lastUsedAt: null, createdAt: "2026-12-01T10:00:00Z" },
+  { id: "key_admin", name: "Helpdesk bridge", prefix: "ga_live_ab", scopes: ["admin"], access: ["public"], lastUsedAt: null, createdAt: "2026-12-01T10:00:00Z" },
+  { id: "key_mcp", name: "Docs for AI tools", prefix: "ga_live_cd", scopes: ["mcp"], access: ["public"], lastUsedAt: null, createdAt: "2026-12-01T10:00:00Z" },
 ];
 
 beforeAll(async () => {
@@ -117,11 +117,19 @@ beforeAll(async () => {
   g.location = { hash: "#/settings", pathname: "/admin/", search: "" };
   g.history = { replaceState() {} };
   Object.defineProperty(globalThis, "navigator", { value: { languages: ["en"], language: "en" }, configurable: true });
-  (g.sessionStorage as { setItem: (k: string, v: string) => void }).setItem("embed-assistant-admin-key", "ea_cs_test");
+  (g.sessionStorage as { setItem: (k: string, v: string) => void }).setItem("m-ai-a-admin-key", "ga_cs_test");
   const answers: Record<string, () => unknown> = {
     "/v1/admin/me": () => ({ ...signedInWith, name: "Anna", role, permissions: ["config:read", "config:write", "keys:manage"], tenantId: "ten_1", brand: {} }),
     "/v1/admin/settings": () => ({ retentionDays: null, dailyTokenBudget: null, weeklyDigest: false, serverDefaults: {}, brand: {} }),
     "/v1/admin/keys": () => KEYS,
+    "/v1/admin/settings/vendor": () => ({
+      vendor: { legalName: null, address: null, privacyContact: null, securityContact: null, supportPeriodMonths: null, hostingProvider: null, hostingCountry: null },
+      editable: true,
+      hostingInEu: null,
+      updatedAt: null,
+      updatedBy: null,
+      countries: [{ code: "IT", eu: true }],
+    }),
   };
   g.fetch = async (url: string) => {
     const path = String(url).split("?")[0]!;

@@ -124,9 +124,9 @@ describe.skipIf(!DB)("stored secrets saved under another SECRET_KEY (postgres)",
       return evs.find((e) => e.type === "message.completed")!.data.message.content as string;
     };
   };
-  /** True when an action's GET request carries a valid ea-signature made with `secret`. */
+  /** True when an action's GET request carries a valid ga-signature made with `secret`. */
   const signedWith = (hit: Hit, secret: string) => {
-    const sig = /^t=(\d+),v1=([0-9a-f]{64})$/.exec(String(hit.headers["ea-signature"]));
+    const sig = /^t=(\d+),v1=([0-9a-f]{64})$/.exec(String(hit.headers["ga-signature"]));
     return !!sig && createHmac("sha256", secret).update(`${sig[1]}.GET.${base}${hit.url}..`).digest("hex") === sig[2];
   };
   const waitCompleted = async (runId: string) => {
@@ -204,8 +204,11 @@ describe.skipIf(!DB)("stored secrets saved under another SECRET_KEY (postgres)",
     server?.closeAllConnections?.();
     server?.close();
     if (!sql) return;
-    for (const s of made) await s.executor.shutdown(2000);
-    await sql.end({ timeout: 5 });
+    try {
+      for (const s of made) await s.executor.shutdown(2000);
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
   });
 
   it("logs each one once at start, by kind and id, never its value", async () => {

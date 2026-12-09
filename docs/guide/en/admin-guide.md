@@ -25,9 +25,11 @@ What is on the page, from top to bottom:
    - **Questions without an answer**: questions that found nothing in your knowledge;
    - **Helpful ratings**: the share of positive ratings.
 3. **Conversations per day**: point at a bar to see resolved and handed-off conversations of that day.
-4. **Needs attention**: visitors waiting for a person, questions without knowledge, answers rated not helpful, failed answers, knowledge sources that could not be updated, unreachable MCP servers. Each line links to the page where you fix it.
+4. **Needs attention**: visitors waiting for a person, questions without knowledge, answers rated not helpful, failed answers, knowledge sources that could not be updated, unreachable MCP servers, paused widgets. Each line links to the page where you fix it.
 5. **Health and forecast**: see below.
 6. **Usage and performance** (folded): tokens, response times and the list of model aliases. Mostly for technical support.
+
+**Export** (next to the period buttons) downloads the period's figures as a spreadsheet (CSV), one row per day: conversations, handed to a person, resolved by the assistant, questions and failed ones (a question stopped by a paused widget is not a failure), tokens in and out, and the estimated cost when your models have prices. For other rows, open **Usage and performance**, choose **One row per hour**, **day** or **month** and **For the whole organization**, **Per assistant**, **Per widget** or **Per AI model**, then **Export**. Tokens include the model calls outside visitors' questions (topic analyses, reply drafts, quality tests, previews), which belong to no assistant or widget: split that way, they are in a row without a name. Hours cover at most 31 days: for 90 days choose one row per day or per month. Days follow your computer's time zone, so a day when the clocks change has 23 or 25 hours. A row at the start or end of the period covers only the part inside it: with one row per month, usually part of a month. Calls outside visitors' questions are stored per hour in UTC, so in a time zone offset by a half or quarter hour (India, Nepal) up to that much of them can land in the row before. With the console in Italian the file uses semicolons and decimal commas, as Excel in Italian expects.
 
 ### Health and forecast
 
@@ -142,7 +144,7 @@ Next to the form, the **Try it** panel answers with the settings in the form, sa
 
 ## Widgets
 
-**What it is for.** A widget is the chat as it appears on one or more sites: which assistant answers, where it may appear, who may use it, how it looks, its start screen, its daily budget and its features. The list shows **Name** (with the widget id `wgt_…`), **Assistant** and **Allowed websites** ("none (blocked everywhere)" in red when empty), with **Embed**, **Try**, **Edit**, **Rotate secret** and **Delete** (**Delete** for an **Owner** only).
+**What it is for.** A widget is the chat as it appears on one or more sites: which assistant answers, where it may appear, who may use it, how it looks, its start screen, its daily budget and its features. The list shows **Name** (with the widget id `wgt_…`), **Assistant** and **Allowed websites** ("none (blocked everywhere)" in red when empty), with **Embed**, **Try**, **Edit**, **Pause** (**Resume** while it is paused, see [Pause the chat](#pause-the-chat)), **Rotate secret** and **Delete** (**Delete** for an **Owner** only).
 
 ### Create a widget
 
@@ -188,12 +190,32 @@ Choose the second option for assistants that deal with personal data or reserved
 
 **What you should see.** Every live widget has at least one allowed website; **Try** shows the chat with your look and answers with sources.
 
+### Pause the chat
+
+To stop the chat at once, for example during an incident, while a knowledge source gives wrong answers, or until a problem with an AI model is fixed, press **Pause** in the widget's row (or at the top of **Edit**). Only an **Owner** or an **Admin** can pause and resume. The pause stops this widget only: other widgets of the same assistant, and AI tools that use a **Knowledge for AI tools (MCP)** key, keep getting answers, so pause each widget that should stop. Choose what visitors see:
+
+- **Hide the chat** (the default): pages loaded from then on show no chat button (within a minute). If the site opens the chat from its own button or link, visitors read "The assistant is paused for now. Please try again later." in their language.
+- **Show a notice instead**: the button stays, and the chat shows the same sentence instead of the input box. Choose it when visitors need to know where else to get help.
+
+Either way the paused chat also shows the widget's **Notice** and **Links on the start screen**: write the reason and the other channels there (an office phone number, a contact form) before pausing.
+
+While the widget is paused:
+
+- The assistant answers nobody: new questions are refused at once, also in a chat already open (it shows the paused message at the next question) and on pages that still show the button. Searches and the help center are closed too (when the server runs as several instances, the others follow within about 5 seconds).
+- From the moment the pause is saved (within milliseconds), nothing new starts for this widget's visitors: nothing is sent to an AI model (not even to a backup model when one fails), no tool runs (a search in the knowledge, an action such as cancelling an order, a step in the visitor's page), and an action a visitor confirms afterwards is not carried out. An answer the AI model is already writing when you press **Pause** finishes: usually it needs nothing more and the visitor gets it in full; if it would then need a tool, it stops there. A question that had already shown the visitor something (text, or a step done) keeps it, shown as stopped, with the paused message and the widget's notice and links under it. One that had shown nothing yet (waiting for its turn when the server is busy, or still being prepared) ends without an answer, and the visitor sees the paused message with the question kept in the box. None of these counts as a failed answer (in **Overview** or anywhere else); **Conversations** marks them "stopped by the pause", on the answer begun or, when there was none, on the visitor's question.
+- Conversations a person on the team already handles, or that wait for one, go on in the **Inbox**, and the team can still take over a conversation there: the visitor then sees it instead of the paused message. A request for a person in a conversation already started still reaches the team, without the AI summary.
+- Your team's own AI tools keep working: **Draft with AI** in the **Inbox** and the topic reports in **Insights** are not the visitors' chat.
+- The row shows **Paused**, since when and by whom. **Overview → Needs attention** and the readiness check (an **Advice** item that nobody can confirm) keep reminding you until you resume.
+- Saving the widget's form neither resumes it nor changes how it is paused. To switch between hiding the chat and the notice, open **Edit** and press **Change what visitors see**: the chat stays paused. If someone else resumed it since you opened the form, the form says who and when, and nothing is paused again.
+
+**Resume** asks for confirmation. Questions, searches and the help center work again at once, on every server instance; pages loaded from then on show the chat within a minute, and a visitor who still has the paused message on screen sees the chat when they open it again, a minute or more after the message appeared. Pause and resume are recorded in the **Audit log** with who did it and what visitors saw.
+
 ### Readiness check
 
 There is no "publish" button: the chat works as soon as the site has the code. So **Embed** also shows the **Readiness check**: what is ready and what is still missing, each with what to do and a button to the page where you do it. It also appears after you save a widget or an assistant when something blocking is still open (once: again only when something else is missing, or the same item for another reason), at the end of **Quick setup**, and on the **Overview**.
 
 - **To do** (red): do not put the chat on the site without it. Examples: no allowed website, no privacy notice address, conversations kept forever, handoff on with nobody to receive the requests, knowledge not synced.
-- **Advice** (amber): worth doing. Examples: no quality test, its last run below the pass mark, or another AI model answering first since that run; an AI model near its end date; how the model marks its answers as AI-generated not stated; texts in other languages that visitors would not read as you expect (see [Texts in other languages](#texts-in-other-languages)); a suggested question the knowledge does not answer, a language left without suggested questions while answers are only quotes, or a feed of suggested questions whose reads have failed for a day or whose items are about to stop showing (see [Suggested questions and the sources](#suggested-questions-and-the-sources)).
+- **Advice** (amber): worth doing. Examples: no quality test, its last run below the pass mark, or another AI model answering first since that run; an AI model near its end date; how the model marks its answers as AI-generated not stated; texts in other languages that visitors would not read as you expect (see [Texts in other languages](#texts-in-other-languages)); a suggested question the knowledge does not answer, a language left without suggested questions while answers are only quotes, or a feed of suggested questions whose reads have failed for a day or whose items are about to stop showing (see [Suggested questions and the sources](#suggested-questions-and-the-sources)); the widget is paused (see [Pause the chat](#pause-the-chat)).
 - **Decided by a person**: the server cannot know these, so it never ticks them. The data protection officer's review of the privacy notice and of how the chat uses visitors' data, and, for sites that minors may use (public services, schools), that the safeguards are on and that the AI model's terms allow these users. Whoever has the answer presses **Confirm…** and writes who decided and on which document; the console records the name and the date, and **Withdraw** opens the item again. The note is also kept in the audit log, and goes out with the `audit.recorded` webhook event if you send audit events to another system.
 - **Confirm as intended…** appears on a few computed items you may want on purpose: answers with quotes only (no AI model), your own notice, in any of the languages the widget offers, when it says in other words that answers come from AI (the check knows "artificial intelligence", "AI", "chatbot", "virtual assistant" and the same words in the widget's other languages; "automated" alone does not say AI), or a safeguard of the template turned off on purpose.
 - A confirmation holds for what it covered: your notice's text (and those of other languages), the safeguards, and for the data protection officer's review the settings that change how visitors' personal data is processed: the allowed websites, the AI models and services that receive it, masking of personal data, how long conversations are kept, memory, handoff, webhooks, the privacy notice address (and a language's own) and the acknowledgement asked before the first question (on or off, its texts, when it is asked again), conversation history, the feedback buttons (visitors can add a comment), the weekly insights digest, actions and MCP servers (also an action that starts forwarding the signed-in user's identity), attachments, voice and sign-in. Texts, tone, sources and the look do not reopen it, nor does an AI model or service that no longer receives the data: only a new one does. When one of them changes, the item opens again and shows who confirmed it before: check it and confirm again. A confirmation covers what you read: if someone saves a change to the item while you are confirming it, nothing is confirmed and the window shows the item as it is now, to read before you confirm.
@@ -267,6 +289,25 @@ For lists your systems already publish (news, events, services, opening hours). 
 
 If the API changes (a field renamed, a much shorter list), the source protects what it has: nothing is deleted, and the error under its **Status** (open **Technical details**) says which field or count to check. Show the message to whoever runs that system.
 
+When the list really is shorter now (for example data that must be removed by law once its publication period ends), press **Accept the shorter list** under the source's **Status** (the line above it says how many items the API lists now, and how many it listed before or how many documents the source holds). After you change a source's settings to narrow it (a filter, for example), its next sync may refuse the shorter list in the same way: accept it once. It shows these numbers again, how many documents will be removed and the first of their titles; **Accept and sync** removes exactly those documents in that one sync. If by then the sync would remove other documents (the API lists other items), or cannot read the API in full, nothing is removed, and the source offers the new list. If another sync changed the list while the window was open, your acceptance is not sent: the window says so, and shows the new list to check when there is one. If a sync is under way, your acceptance is not sent either; when someone else accepted the list, that sync may remove those documents, so check the source once it has ended. Owners, admins and editors can accept; the **Audit log** records who did and how many documents were removed.
+
+### Sitemaps, llms.txt and large sites
+
+A **Sitemap or llms.txt** source protects its pages the same way: when the file suddenly lists less than half of the pages it listed at its last complete sync (a site that sends a cut list looks the same), nothing is deleted, and the line under **Status** says how many pages it lists now and how many before, and **Overview** shows it under **Health and forecast**. When the site really has fewer pages now, **Accept the shorter list** works as for an API source (above).
+
+A sync that could not read all of a source deletes nothing either, except the pages it found taken off the site (they answered that they no longer exist, or now ask for a sign-in): those are deleted as in any sync, so a page withdrawn by law does not wait for a complete read. Then the line under **Status** first says how many such pages were deleted, and the reasons below say that nothing else was. The line says why the read was partial and what to do, and **Overview** shows it under **Health and forecast**:
+
+- **The last sync stopped at the page limit (200) with more pages found**: the site has more pages than **Max pages**. Each sync reads the same pages (the closest to the start page first); the others are missing from answers, and pages taken off the site stay until a sync reads the whole site. Raise **Max pages** (**Edit**, up to 5000), or use the start page of a smaller section.
+- **The last sync stopped at the page limit (200) with more pages listed**: the same for a sitemap or llms.txt that lists more pages than **Max pages**. Raise **Max pages**.
+- **The sitemap index lists more sitemap files than one sync reads (50)**: add the sitemap files you need as sources of their own (each sitemap file listed in the index has its own address).
+- **A sitemap the site lists could not be read** (a website source; its address is shown below the line): the pages that only this sitemap lists are not removed. Sync again later; if it keeps failing, ask whoever runs the site to fix the sitemap.
+- **A page could not be read, so the pages linked only from it were not reached** (a website source): a page answered an error or did not answer, or a page read before now asks for a sign-in (often a firewall), so the pages below it are kept (a page asking for a sign-in is deleted itself). Sync again later; if it keeps happening, ask whoever runs the site why some pages do not open.
+- **The start page could not be read** (a website source; its address is shown below the line): nothing is deleted. Check the address with **Edit**; if the site moved the page, enter its new address.
+
+A website source also reads the site's `robots.txt` first, the file where a site says what may be read. While that file answers an error, the site's rules are unknown, so the sync reads no page, fails and changes nothing; it tries again on its own.
+
+An API source that lists more items than **Max items** says so the same way: **The last sync stopped at the item limit (200) with more items listed**. Raise **Max items**.
+
 ### Feeds of suggested questions
 
 A list your systems publish of what visitors look for, such as the most searched pages of a portal, can become suggested questions. Only **Owner** and **Admin** can add, change or test a feed, as for API sources: its items reach every visitor.
@@ -294,7 +335,7 @@ You can also **Filter**, **Edit** and **Delete** answers, and **Import CSV** / *
 
 - A start page too high (the home page reads unrelated sections) or too deep (misses pages next to it).
 - Pages behind a login, or built only by JavaScript: nothing, or almost nothing, is read.
-- **Max pages** too low: part of the site is missing.
+- **Max pages** too low: part of the site is missing (the line under **Status** says so).
 - **Only when I click Sync** and then nobody clicks: content gets old.
 - Adding a source but not ticking it in the assistant.
 - Restricted tags on public information: anonymous visitors get no answers from it.
@@ -343,6 +384,7 @@ When sources are synced, your knowledge (pages, documents) goes to the search mo
 - **New key** (expired, revoked, moved to another account): **Edit**, paste it in **API key** (empty keeps the old one), **Test the connection**, **Save**.
 - **Test** in the list checks a saved model in one click. Use it after every alert on the Overview.
 - **Available until** (optional): the last day the model or its key can be used, when the provider has announced the model's retirement or the key has an expiry date. From 60 days before, the list shows **ending soon** and the Overview and the readiness check warn you. The model keeps answering: connect the next one in time.
+- **Where it processes the data**: **Automatic** reads it from the address: **In the EU** for AWS or Google regions in the EU, **Outside the EU** for Claude, OpenAI's standard address and regions outside the EU (London and Zurich included), **Not known** for other providers and for OpenAI's European address, whose region is Europe with Switzerland, not only the EU. A model on your network counts where your server runs (**Settings → Vendor details → Hosting country**). A relay on your network that passes the questions to another provider (LiteLLM, for example) counts there too, though it may send them elsewhere: set its region by hand. When the provider's contract says otherwise, choose **In the EU**, **Outside the EU** or **Not known**. An Azure "EU Data Zone" follows the EU Data Boundary, which may include Norway and Switzerland: check before choosing **In the EU**. Your choice holds for that address and model: when you change either, it goes back to **Automatic**, and the list says so after saving. The list shows it next to each model (**EU**, **outside the EU**, **region not known**).
 - **How answers are marked as AI-generated**: as the provider or whoever runs your model server states it: **By the model's provider (upstream)**, **vLLM watermark (vllm-gumbel)** or **Not marked (none)**. With **Not stated**, or a model that does not mark them, the readiness check gives advice. It is your statement: the console does not check it. For the models of the server's configuration, whoever runs the server states it there.
 - **After a change of model** (a new model; another address or model; a model turned on again or given other aliases), and after you change an assistant's **Model alias**, the console offers to run again the quality tests of the assistants concerned: press **Run** or **Run all** (each run uses model tokens, so nothing starts on its own), then compare with the last results.
 
@@ -456,29 +498,64 @@ The **Viewer** role (statistics only) sees the figures, the topics and the tools
 
 ## Team and sign-in
 
-**What it is for.** Personal console accounts, their roles, and single sign-on with your organization's identity provider (for example Microsoft Entra ID, Google Workspace, Okta or Keycloak). Only **Owner** and **Admin** see this page.
+**What it is for.** Personal console accounts, their roles, how they sign in and their second factor. Only **Owner** and **Admin** see this page.
 
-Without single sign-on, nobody can sign in with a personal account: only admin keys work, and they have every right. Setting it up is the first step to giving each person the right role.
+People sign in in one of two ways: with **single sign-on** through your organization's identity provider (for example Microsoft Entra ID, Google Workspace, Okta or Keycloak), or with **a password of the console's own**. Owners and admins who use a password also need a **second factor**: an authenticator app on their phone, or a passkey (fingerprint, face or PIN on their device, or a security key). Every organization allows passwords until single sign-on is set up. Admin keys keep working in every case.
+
+### Invite someone
+
+1. Under **Invite**: **E-mail**, **Name**, **Role** → **Invite**.
+2. Where passwords are allowed, the console then sends the person a set-password link by e-mail. If the server cannot send e-mail, a window shows the link once: **Copy** it and give it to the person yourself, privately. An invitation link lasts 72 hours and works once.
+3. The person opens the link and chooses a password (15 to 128 characters: a sentence they remember works well). An **Owner** or **Admin** then sets up a second factor straight away (**Authenticator app** or **Passkey**) and saves the ten **Recovery codes** shown once (copy, download or print).
+4. With single sign-on, the person chooses **Sign in with single sign-on** with the same e-mail.
+
+They show as "invited" until their first sign-in, then "active". The **Sign-in** column says how each person signs in, **Second factor** which one they have (or by when they must set one up).
+
+Only an **Owner** sends the link to an Owner or Admin: when an Admin invites one, the console says that an Owner sends it.
+
+### Manage people
+
+1. To change a role, pick it in the person's row: it applies at once and ends their open sessions. Someone promoted to Owner or Admin without a second factor may postpone it for 7 days (**Later**), then must set it up. If their password came from an Admin's link, it is cleared with their second factor: send them a new link.
+2. **Disable** blocks access for a while (a long absence); **Enable** gives it back. **Remove** deletes the account; their past replies stay in the conversations.
+3. **Send set-password link** (or **Copy link** without e-mail): a new password for someone who cannot use **Forgot password?**, or a new invitation. A link for someone who already has a password lasts 30 minutes. A new link ends the older ones.
+4. **Reset second factor**: for someone who lost their phone or passkey and has no recovery code left. Their authenticator app, passkeys and recovery codes are removed and they are signed out; an Owner or Admin sets up a new one at the next sign-in. The person gets an e-mail.
+5. **Unlock** appears when the row shows **sign-in held** (many wrong passwords or codes). It lets the person's attempts through again at once; otherwise the hold ends by itself after 15 minutes (longer after repeated wrong codes).
+
+For an Owner or Admin, only an **Owner** sends a set-password link or resets the second factor.
+
+### My account
+
+Everyone who signs in with a password finds **My account** in the account menu: **Change password**, set up or replace the **Authenticator app**, **Add a passkey**, **Make new recovery codes**, and **Sessions** with **Sign out other sessions**. Owners and Admins cannot remove their last second factor.
 
 ### Set up single sign-on (with your IT)
 
 An **Owner** does this (also changing the provider or removing it).
 
-1. Your IT creates a web application in the identity provider with the redirect address shown on this page (**Copy**).
+1. Your IT creates a web application in the identity provider with the redirect address shown on this page (**Copy**). Ask them to require multi-factor authentication for it: the console asks for no second factor after single sign-on.
 2. Fill in **Issuer URL**, **Client id** and **Client secret** given by IT.
 3. **Allowed e-mail domains**: your organization's domains.
 4. **Create accounts on first sign-in**: **Off: invited people only** is the safest choice.
-5. Keep **Single sign-on enabled** ticked, press **Save**. Then sign out and try **Sign in with single sign-on**; your admin key keeps working.
+5. Keep **Single sign-on enabled** ticked, press **Save**. Then try **Sign in with single sign-on** in a private browser window before you sign out; your admin key keeps working.
+6. When an Owner first signs in with single sign-on, passwords are turned off for your organization: from then on everyone signs in with single sign-on, and the Owners get an e-mail about it.
 
-### Invite and manage people
+### Passwords
 
-1. Under **Invite**: **E-mail** (the one they use with single sign-on), **Name**, **Role** → **Invite**. They show as "invited" until their first sign-in, then "active".
-2. To change a role, pick it in the person's row: it applies at once and ends their open sessions.
-3. **Disable** blocks access for a while (a long absence); **Enable** gives it back. **Remove** deletes the account; their past replies stay in the conversations.
+The **Passwords** card shows whether **Allow passwords in this organization** is ticked. Only an **Owner** changes it.
 
-**Common mistakes.** Inviting an e-mail different from the one in the identity provider. Making everyone an admin. Giving operators the **Editor** role: editors cannot answer visitors. Giving a manager who only needs numbers the **Analyst** role: analysts read and export conversations; **Viewer** shows the statistics only.
+- **To allow passwords again**, tick it. The card lists the people who still have a password from before: tick **Keep their passwords** to let them use it, otherwise they need a new set-password link. Their second factors stay.
+- **To turn passwords off**, single sign-on must be enabled and an Owner must have signed in with it since it was last changed; the card says so when that is missing. People signed in with a password are signed out, and open set-password links stop working.
+- **While passwords are off**, single sign-on cannot be switched off, removed or moved to another provider, its e-mail domains must still include an Owner who signs in with it, and the last such Owner cannot be demoted, disabled or removed. Turn passwords on first. After changing the client secret, try it in a private window before you sign out.
 
-**What not to do.** **Remove single sign-on**: everyone is signed out of the console at once (admin keys keep working). You cannot change or remove yourself, so nobody locks themselves out by mistake: leave at least two owners. Only an **Owner** changes the retention period, deletes an assistant or a widget, and sets up, changes, switches on or off and removes single sign-on: whoever controls the identity provider can sign in as any invited person, a wrong client, secret or e-mail domain locks everyone out of signing in with it, and switching it off locks out people who sign in only through it. An **Admin** sees single sign-on read-only, with a line that says why.
+### If someone cannot sign in
+
+- **Forgot their password**: **Forgot password?** on the sign-in page (shown when the server can send e-mail), or send them a set-password link.
+- **Lost their phone or passkey**: **Use a recovery code** at sign-in; with none left, **Reset second factor**.
+- **"E-mail or password is wrong, or there were too many attempts"**: check the e-mail, wait a few minutes, or **Unlock**.
+- **Nobody can get in** (the only Owner lost their second factor, or single sign-on stopped working while passwords are off): sign in with an admin key (**Other ways to sign in**), or ask whoever runs the server to use the `console-access` command ([operations](../../operations.md#console-access)).
+
+**Common mistakes.** Inviting an e-mail different from the one in the identity provider. Making everyone an admin. Giving operators the **Editor** role: editors cannot answer visitors. Giving a manager who only needs numbers the **Analyst** role: analysts read and export conversations; **Viewer** shows the statistics only. Sending a set-password link through a shared mailbox or channel: whoever opens it first sets the password.
+
+**What not to do.** **Remove single sign-on**: people who sign in with it are signed out at once (passwords and admin keys keep working); while passwords are off it is refused. You cannot change or remove yourself, so nobody locks themselves out by mistake: leave at least two owners. The last owner who is not disabled cannot be demoted, disabled or removed, not even with an admin key: make someone else an owner first. Only an **Owner** changes the retention period, deletes an assistant or a widget, turns passwords on or off, and sets up, changes, switches on or off and removes single sign-on: whoever controls the identity provider can sign in as any invited person, a wrong client, secret or e-mail domain locks everyone out of signing in with it, and switching it off locks out people who sign in only through it. An **Admin** sees single sign-on and the Passwords card read-only, with a line that says why.
 
 ## Settings
 
@@ -496,7 +573,7 @@ Press **Save**. Expired data is deleted for good by an hourly job.
 
 Makes the console look like your organization's own tool. Everyone who signs in sees it, whatever their role; only **Owner** and **Admin** can change it.
 
-- **Name**: replaces "embed-assistant" in the menu, on the sign-in page and in the browser tab ("Settings · *your name*"). Up to 60 characters.
+- **Name**: replaces "m-ai-a" in the menu, on the sign-in page and in the browser tab ("Settings · *your name*"). Up to 60 characters.
 - **Subtitle**: the line under the name. Empty shows "Admin console" in each person's language.
 - **Logo or icon**: **Choose an image…** (PNG, JPEG or WebP, up to 200 KB; SVG is not accepted). It appears next to the name and as the browser tab icon. A square image works best; other shapes are fitted on a white tile. **Remove logo** brings back the built-in icon. Widgets can show the same logo on their button and header (**Widgets → Edit → Icon of the button and the header → Organization logo**).
 - **Accent color**: buttons, links and highlights. The text color on buttons and a lighter shade for the dark theme are worked out automatically. If the color is too light to read on white, a warning says so: choose a darker shade. **Default** brings back the standard blue.
@@ -505,6 +582,10 @@ Makes the console look like your organization's own tool. Everyone who signs in 
 The **Preview** shows the top of the menu as you type. Press **Save**: the console changes at once, without reloading. **Restore the default look** removes everything set here. Every change is recorded in the **Audit log**.
 
 The sign-in page shows your look when this server serves only your organization; on a server shared by several organizations it keeps the standard look.
+
+### Vendor details
+
+Who supplies and runs this installation, for the documents a data-protection officer or a tender asks for: **Legal name**, **Registered address**, **Data protection officer or privacy contact**, **Security contact** (an e-mail address or an `https://` page where people report a vulnerability), **Support period (months)** (how long each version receives security updates), **Hosting provider** and **Hosting country** (EU countries are marked "EU"). Models on your own network count as processing data in the EU only when the hosting country is in the EU. The details are the same for the whole server. Leave a field empty until you know it, then press **Save**. On a server shared by several organizations the operator of the server sets them, and you read them with "Set by the operator of this server.".
 
 ### API keys
 
@@ -535,6 +616,8 @@ Use it to find who changed an assistant and when, to check exports and erasures 
 ## Other pages
 
 **Actions**, **Playbooks**, **MCP servers** and **Webhooks** connect the assistant to other systems: look up an order, open a ticket, follow a procedure step by step, send events to a help desk. Set them up with technical support; the technical documentation is in [tools](../../tools.md) and [MCP](../../mcp.md).
+
+**MCP servers: approving tools.** A connected MCP server offers tools, for example "open a ticket". The assistant uses a tool only once a person signed in as **Owner** or **Admin** approves it under **MCP servers → Tools**, and the AI model reads the description that was approved. A tool the server adds waits there as **New**. A tool the server changes shows **Modified**, with the approved text and the new one side by side, and the assistant does not use it until you approve the change. **Ask the visitor before each call** is on for every tool you approve: untick it only for a tool you have checked only reads data, even when the server says so. A tool is marked when the server's text had invisible characters (removed before you read it), when the server lists two tools with the same name (only the first is kept), or when its input fields cannot be checked before a call. Other roles, and an admin key, can see the tools, not approve them. Each approval is in the audit log. The list of MCP servers shows how many tools wait for approval, and whether each tool in use asks the visitor first. Tools that servers offered before the update to version 1.0.45 were approved automatically, as they were: look at them once under **Tools**, above all those that run without asking.
 
 ## A weekly routine
 

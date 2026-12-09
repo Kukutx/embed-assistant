@@ -1,5 +1,5 @@
 /** Loads what the readiness checks read, for the widgets of one tenant, and keeps the confirmations by hand. */
-import { ROLE_PERMISSIONS, TOPIC_REPORT_MAX_DAYS, type AssistantTextVersion, type ReadinessConfirmation, type ReadinessItem, type Role, type WidgetReadiness, type WidgetTextVersion } from "@embed-assistant/protocol";
+import { ROLE_PERMISSIONS, TOPIC_REPORT_MAX_DAYS, type AssistantTextVersion, type ReadinessConfirmation, type ReadinessItem, type Role, type WidgetReadiness, type WidgetTextVersion } from "@m-ai-a/protocol";
 import { listActions } from "../actions/actions.js";
 import type { Sql } from "../db/pool.js";
 import {
@@ -9,6 +9,7 @@ import {
   listSources,
   listWidgets,
   mainLanguageOf,
+  pausedOf,
   suggestionSourcesOf,
   widgetLocaleOf,
   widgetTextsOf,
@@ -286,6 +287,7 @@ function contextOf(
       privacyAck: { enabled: w.theme.privacyAck?.enabled ?? false, texts: w.theme.privacyAck?.texts ?? {}, reaskDays: w.theme.privacyAck?.reaskDays ?? null },
       features: { history: w.features.history, storage: w.features.storage ?? "local", voice: w.features.voice ?? false, attachments: w.features.attachments ?? false, feedback: w.features.feedback },
       access: w.access,
+      paused: pausedOf(w),
     },
     assistant: {
       id: a.id,

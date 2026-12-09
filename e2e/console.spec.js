@@ -1,11 +1,14 @@
-import { allowConsoleError, expect, expectAccessible, menuViews, openPage, seed, signIn, storeUnreadableSecret, test, title } from "./helpers.js";
+import { createServer } from "node:http";
+import { readFileSync } from "node:fs";
+import { adminKeyForm, allowConsoleError, expect, expectAccessible, menuViews, openPage, seed, signIn, signInAs, storeUnreadableSecret, test, title } from "./helpers.js";
 
 test("refuses a wrong admin key and stays on the sign-in page", async ({ page }) => {
   await page.goto("/admin/");
-  await page.locator('input[type="password"]').fill("ea_admin_wrong");
+  const form = await adminKeyForm(page);
+  await form.locator("input").fill("ga_admin_wrong");
   // The refused key is a 401 from the API; the browser logs that failed request on its own.
   allowConsoleError(page, /status of 401 .*\/v1\/admin\/me$/);
-  await page.locator('form button[type="submit"]').last().click();
+  await form.locator('button[type="submit"]').click();
   await expect(page.locator(".login .notice")).toBeVisible();
   await expect(page.locator(".nav")).toHaveCount(0);
 });
@@ -44,7 +47,7 @@ test("asks before deleting, in the console's own dialog", async ({ page }) => {
   const created = await page.evaluate(async () => {
     const r = await fetch("/v1/admin/webhooks", {
       method: "POST",
-      headers: { authorization: `Bearer ${sessionStorage.getItem("embed-assistant-admin-key")}`, "content-type": "application/json" },
+      headers: { authorization: `Bearer ${sessionStorage.getItem("m-ai-a-admin-key")}`, "content-type": "application/json" },
       body: JSON.stringify({ url: "https://hooks.example.com/e2e", events: ["conversation.created"] }),
     });
     return r.ok;
@@ -85,7 +88,7 @@ const adminApi = (page, method, path, body) =>
     async ([m, p, b]) => {
       const r = await fetch(`/v1/admin${p}`, {
         method: m,
-        headers: { authorization: `Bearer ${sessionStorage.getItem("embed-assistant-admin-key")}`, ...(b ? { "content-type": "application/json" } : {}) },
+        headers: { authorization: `Bearer ${sessionStorage.getItem("m-ai-a-admin-key")}`, ...(b ? { "content-type": "application/json" } : {}) },
         body: b ? JSON.stringify(b) : undefined,
       });
       return r.status === 204 ? null : r.json();
@@ -740,7 +743,7 @@ test("names the floor for answers without an AI model on its own in the version 
   } finally {
     // Back to the server's floor, which the widget tests rely on.
     await page.evaluate(async () => {
-      const headers = { authorization: `Bearer ${sessionStorage.getItem("embed-assistant-admin-key")}`, "content-type": "application/json" };
+      const headers = { authorization: `Bearer ${sessionStorage.getItem("m-ai-a-admin-key")}`, "content-type": "application/json" };
       const [a] = await (await fetch("/v1/admin/assistants", { headers })).json();
       await fetch(`/v1/admin/assistants/${a.id}`, { method: "PATCH", headers, body: JSON.stringify({ style: { ...a.style, quotesMinRelevance: null } }) });
     });
@@ -769,6 +772,68 @@ test("connects an AI model and explains why a private address is refused", async
   await page.getByRole("button", { name: "Disconnect" }).click();
   await page.locator("dialog[open]").getByRole("button", { name: "Disconnect" }).click();
   await expect(main).toContainText("No models connected here yet");
+});
+
+test("saves the vendor details, sets a model's region by hand and exports usage as a spreadsheet", async ({ page }) => {
+  await signIn(page);
+  await openPage(page, "settings");
+  const card = page.getByRole("region", { name: "Vendor details" });
+  await card.getByLabel("Legal name").fill("Example S.r.l.");
+  await card.getByLabel("Hosting country").selectOption("IT");
+  await expect(card).toContainText("In the European Union: models on your own network count as processing data in the EU.");
+  await card.getByRole("button", { name: "Save" }).click();
+  await expect(card.getByText("Saved.", { exact: true })).toBeVisible();
+  await expect(card).toContainText("Last saved by");
+
+  // The automatic region follows the address as it is typed; a choice by hand is saved and shown in the list.
+  await openPage(page, "models");
+  await page.getByRole("button", { name: "Connect a model" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Kind of server").selectOption("other");
+  await dialog.getByLabel("Server address (base URL)").fill("https://bedrock-runtime.eu-central-1.amazonaws.com/openai/v1");
+  await dialog.getByRole("combobox", { name: /^Model/ }).fill("gpt-eu");
+  const region = dialog.getByLabel("Where it processes the data");
+  await expect(region.getByRole("option").first()).toHaveText("Automatic: In the EU");
+  await region.selectOption("unknown");
+  await dialog.getByRole("button", { name: "Connect", exact: true }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  const row = page.getByRole("table").first().getByRole("row").filter({ hasText: "gpt-eu" });
+  await expect(row).toContainText("region not known");
+  // In the order of its alias too, as a badge next to where it sends the data.
+  await expect(page.getByRole("listitem").filter({ hasText: "gpt-eu" })).toHaveText(/gpt-eu\s*connected here\s*external service\s*region not known/);
+  // Another address: the setting was for the old one, so the region is automatic again, and the list says so once.
+  await row.getByRole("button", { name: "Edit" }).click();
+  await page.getByRole("dialog").getByLabel("Server address (base URL)").fill("https://api.openai.com/v1");
+  await page.getByRole("dialog").getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(row).toContainText("outside the EU");
+  await expect(row).toContainText("Region back to Automatic: the address or model changed.");
+  await openPage(page, "settings");
+  await openPage(page, "models");
+  await expect(row).toContainText("outside the EU");
+  await expect(row).not.toContainText("Region back to Automatic");
+  await row.getByRole("button", { name: "Disconnect" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Disconnect" }).click();
+
+  // The overview's period as a CSV: a byte order mark, the header and one row per day.
+  await openPage(page, "overview");
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Export" }).first().click()]);
+  expect(download.suggestedFilename()).toMatch(/^usage-\d{4}-\d{2}-\d{2}-\d{4}-\d{2}-\d{2}-day-organisation\.csv$/);
+  const bytes = readFileSync(await download.path());
+  expect([...bytes.subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
+  expect(bytes.subarray(3).toString("utf8").split("\r\n")[0]).toBe(
+    "bucket,bucket_start,bucket_end,organisation_id,organisation_name,conversations,handoffs,resolved_by_assistant,runs,failed_runs,input_tokens,output_tokens,estimated_cost,cost_partial",
+  );
+  // Hours over 90 days are refused, in words.
+  await page.getByRole("button", { name: "90 days" }).click();
+  // The page of the new period, not the one it replaces.
+  await expect(page.getByRole("region", { name: "Health and forecast" })).toContainText("Last 90 days");
+  await page.getByText("Usage and performance").click();
+  await page.getByLabel("One row per").selectOption("hour");
+  // The second Export, next to its choices; the browser logs the refused request on its own.
+  allowConsoleError(page, /status of 400 .*\/v1\/admin\/usage\/export/);
+  await page.getByRole("button", { name: "Export" }).last().click();
+  await expect(page.getByRole("dialog")).toContainText("at most 31 days");
 });
 
 test("sets up an assistant and its widget in one step", async ({ page, context }) => {
@@ -876,6 +941,406 @@ test("saves an API source's date order and shows it again when editing", async (
   await expect(page.locator("dialog[open]").getByLabel("Date order")).toHaveValue("mdy");
 });
 
+test("accepts a shorter API list after showing what it removes", async ({ page, request, browser }) => {
+  // Six real syncs, two of them against an API that answers in 3 seconds (about 25 seconds in all).
+  test.slow();
+  // A test API on this machine: six decisions, then two (the others removed, as the law asks after a while).
+  let list = Array.from({ length: 6 }, (_, i) => ({ id: i + 1, name: `Delibera ${i + 1}`, text: `Testo della delibera numero ${i + 1}, pubblicata all'albo.` }));
+  let delay = 0;
+  const testApi = createServer((_, res) => setTimeout(() => res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: list })), delay));
+  await new Promise((resolve) => testApi.listen(0, "127.0.0.1", resolve));
+  const headers = { authorization: `Bearer ${seed().adminKey}` };
+  const name = `Albo API ${Date.now()}`;
+  const read = async (id) => (await request.get(`/v1/admin/sources/${id}`, { headers })).json();
+  const synced = async (id) => {
+    await expect.poll(async () => (await read(id)).status, { timeout: 20_000 }).toMatch(/^(succeeded|failed)$/);
+    return read(id);
+  };
+  const config = { itemsPath: "data", fields: { id: "id", title: "name", body: "text" }, pagination: { type: "none" } };
+  const created = await request.post("/v1/admin/sources", { headers, data: { name, type: "api", url: `http://127.0.0.1:${testApi.address().port}/albo`, config } });
+  expect(created.status()).toBe(201);
+  const { id } = await created.json();
+  try {
+    expect(await synced(id)).toMatchObject({ status: "succeeded", documentCount: 6, shorterList: null });
+    list = list.slice(0, 2);
+    expect((await request.post(`/v1/admin/sources/${id}/sync`, { headers })).status()).toBe(202);
+    expect((await synced(id)).shorterList).toMatchObject({ items: 2, lastComplete: 6, toRemove: 4 });
+
+    await signIn(page);
+    await openPage(page, "knowledge");
+    const row = page.locator("tr", { hasText: name });
+    const accept = row.getByRole("button", { name: "Accept the shorter list" });
+    // Only the source whose last sync refused its list offers it, under a line that says why.
+    await expect(page.getByRole("button", { name: "Accept the shorter list" })).toHaveCount(1);
+    await expect(row.locator('td[data-label="Status"]')).toContainText("The API lists 2 of 6 items: nothing was removed.");
+    await accept.click();
+    const dialog = page.locator("dialog[open]");
+    await expect(dialog.locator("p").first()).toHaveText("The API now lists 2 items; its last complete sync listed 6. The next sync removes the documents it no longer lists.");
+    await expect(dialog).toContainText("4 documents will be removed.");
+    await expect(dialog.getByRole("listitem")).toHaveText(["Delibera 3", "Delibera 4", "Delibera 5", "Delibera 6"]);
+    await expect(dialog).toContainText("when data must be removed by law");
+    await expect(dialog).toContainText("Exactly these documents are removed, or none: none if by then the sync would remove different ones, or cannot read the API in full.");
+    await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await expectAccessible(page);
+    // Cancel changes nothing.
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
+    expect(await read(id)).toMatchObject({ status: "succeeded", documentCount: 6 });
+
+    // Read-only roles see the line, and are not offered the action.
+    const viewer = await browser.newPage();
+    await signInAs(viewer, "viewer");
+    await openPage(viewer, "knowledge");
+    await expect(viewer.locator("tr", { hasText: name }).locator('td[data-label="Status"]')).toContainText("The API lists 2 of 6 items: nothing was removed.");
+    await expect(viewer.getByRole("button", { name: "Accept the shorter list" })).toHaveCount(0);
+    await viewer.close();
+
+    /**
+     * The acceptance was not sent and nothing is left to accept: a calm notice (not an error) under the dialog's own
+     * title, with one Close.
+     */
+    const nothingToAccept = async (title, text) => {
+      await expect(dialog.getByRole("heading")).toHaveText(title);
+      await expect(dialog).toHaveAccessibleName(title);
+      await expect(dialog).toHaveAccessibleDescription(text);
+      await expect(dialog.getByRole("status")).toHaveText(text);
+      await expect(dialog.locator(".notice.error")).toHaveCount(0);
+      await expect(dialog.getByRole("listitem")).toHaveCount(0);
+      await expect(dialog.getByRole("button")).toHaveText(["Close"]);
+      await expect(dialog.getByRole("button", { name: "Close" })).toBeFocused();
+      await expectAccessible(page);
+      await dialog.getByRole("button", { name: "Close" }).click();
+      await expect(page.locator("dialog[open]")).toHaveCount(0);
+    };
+    const underWay = "Your acceptance was not sent. If someone else accepted this list, the sync under way may remove the documents shown. Check the source when it has ended.";
+    const decisions = (...ids) => ids.map((n) => ({ id: n, name: `Delibera ${n}`, text: `Testo della delibera numero ${n}, pubblicata all'albo.` }));
+    // The server refuses those acceptances (409), which the browser logs.
+    allowConsoleError(page, /status of 409 .*\/v1\/admin\/sources\/src_\w+\/sync$/);
+    // A sync waiting to be tried again after a failed attempt: the source does not read as queued or running, and
+    // only the server's reason says why. The browser gives the server's answer here.
+    await page.route(
+      /\/v1\/admin\/sources\/src_\w+\/sync$/,
+      (route) => route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: { code: "conflict", message: "a sync of this source is already queued or running", details: { reason: "already_running" } } }) }),
+      { times: 1 },
+    );
+    await accept.click();
+    await dialog.getByRole("button", { name: "Accept and sync" }).click();
+    await nothingToAccept("A sync is already under way", underWay);
+    expect(await read(id)).toMatchObject({ status: "succeeded", documentCount: 6, shorterList: { items: 2, toRemove: 4 } });
+    // Another sync started while the dialog was open, and is still under way when the acceptance arrives (it
+    // refuses another list, as many items but other ones): nothing is accepted, and the console says why.
+    delay = 3000;
+    await accept.click();
+    list = decisions(3, 4);
+    expect((await request.post(`/v1/admin/sources/${id}/sync`, { headers })).status()).toBe(202);
+    await dialog.getByRole("button", { name: "Accept and sync" }).click();
+    await nothingToAccept("A sync is already under way", underWay);
+    expect(await synced(id)).toMatchObject({ status: "succeeded", documentCount: 6, shorterList: { items: 2, toRemove: 4, titles: ["Delibera 1", "Delibera 2", "Delibera 5", "Delibera 6"] } });
+
+    // A sync that listed everything again ended while the dialog was open: no list is refused now, so there is
+    // nothing to accept, and the console says so.
+    delay = 0;
+    // Picking the page already open does not read it again: a reload does.
+    await page.reload();
+    await accept.click();
+    list = decisions(1, 2, 3, 4, 5, 6);
+    expect((await request.post(`/v1/admin/sources/${id}/sync`, { headers })).status()).toBe(202);
+    expect(await synced(id)).toMatchObject({ status: "succeeded", documentCount: 6, shorterList: null });
+    await dialog.getByRole("button", { name: "Accept and sync" }).click();
+    await nothingToAccept("No list to accept", "The list changed meanwhile: your acceptance was not sent. Close this window to see the source as it is now.");
+    await expect(accept).toHaveCount(0);
+
+    // Another sync refused another list while the dialog was open, and ended before the acceptance arrived: the
+    // list read is not the one refused now (its id), so nothing is accepted, and the dialog shows the new one.
+    list = decisions(3, 4);
+    expect((await request.post(`/v1/admin/sources/${id}/sync`, { headers })).status()).toBe(202);
+    expect((await synced(id)).shorterList).toMatchObject({ items: 2, toRemove: 4 });
+    await page.reload();
+    await accept.click();
+    await expect(dialog.getByRole("listitem")).toHaveText(["Delibera 1", "Delibera 2", "Delibera 5", "Delibera 6"]);
+    list = decisions(5, 6);
+    expect((await request.post(`/v1/admin/sources/${id}/sync`, { headers })).status()).toBe(202);
+    expect((await synced(id)).shorterList).toMatchObject({ items: 2, toRemove: 4, titles: ["Delibera 1", "Delibera 2", "Delibera 3", "Delibera 4"] });
+    await dialog.getByRole("button", { name: "Accept and sync" }).click();
+    await expect(dialog.getByRole("status")).toHaveText("The list changed meanwhile: your acceptance was not sent. Check the new one.");
+    await expect(dialog.locator(".notice.error")).toHaveCount(0);
+    await expect(dialog.getByRole("listitem")).toHaveText(["Delibera 1", "Delibera 2", "Delibera 3", "Delibera 4"]);
+    await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await expectAccessible(page);
+    expect(await read(id)).toMatchObject({ status: "succeeded", documentCount: 6 });
+
+    // Confirmed in the same dialog: one sync with the list shown accepted removes the four the API no longer lists.
+    // The API answers slowly, so the list shows that sync under way: the action and its line are not shown meanwhile.
+    delay = 3000;
+    await dialog.getByRole("button", { name: "Accept and sync" }).click();
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
+    await expect(row.locator('td[data-label="Status"] .badge')).toHaveText(/^(queued|updating)$/);
+    expect(await accept.count()).toBe(0);
+    await expect(row.locator('td[data-label="Status"]')).not.toContainText("nothing was removed");
+    await expect(row.locator('td[data-label="Documents"]')).toHaveText("2", { timeout: 20_000 });
+    await expect(row.locator('td[data-label="Status"] .badge')).toHaveText("up to date");
+    await expect(accept).toHaveCount(0);
+    expect(await read(id)).toMatchObject({ status: "succeeded", lastError: null, documentCount: 2, shorterList: null });
+  } finally {
+    await request.delete(`/v1/admin/sources/${id}`, { headers });
+    testApi.close();
+  }
+});
+
+test("counts a refused API list in the singular and the plural, in the console's language", async ({ page, request, browser }) => {
+  // Twelve syncs and eighteen dialogs in three languages.
+  test.slow();
+  // A test API per source: what each one lists now.
+  const lists = {};
+  const decisions = (n, from = 1) => Array.from({ length: n }, (_, i) => ({ id: from + i, name: `Delibera ${from + i}`, text: `Testo della delibera numero ${from + i}, pubblicata all'albo.` }));
+  const testApi = createServer((req, res) => res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: lists[req.url.slice(1)] ?? [] })));
+  await new Promise((resolve) => testApi.listen(0, "127.0.0.1", resolve));
+  const headers = { authorization: `Bearer ${seed().adminKey}` };
+  const read = async (id) => (await request.get(`/v1/admin/sources/${id}`, { headers })).json();
+  const synced = async (id) => {
+    await expect.poll(async () => (await read(id)).status, { timeout: 20_000 }).toMatch(/^(succeeded|failed)$/);
+    return read(id);
+  };
+  const config = { itemsPath: "data", fields: { id: "id", title: "name", body: "text" }, pagination: { type: "none" } };
+  const stamp = Date.now();
+  const ids = [];
+  /**
+   * A source whose API listed `before` items, then `after`: its last sync refused the list. With `changed`, its settings
+   * (the item limit) changed in between: the list is measured against the documents the source holds.
+   */
+  const refused = async (key, before, after, changed = false) => {
+    lists[key] = decisions(before);
+    const created = await request.post("/v1/admin/sources", { headers, data: { name: `Plurals ${key} ${stamp}`, type: "api", url: `http://127.0.0.1:${testApi.address().port}/${key}`, config } });
+    expect(created.status()).toBe(201);
+    const { id } = await created.json();
+    ids.push(id);
+    await synced(id);
+    if (changed) expect((await request.patch(`/v1/admin/sources/${id}`, { headers, data: { maxPages: 300 } })).status()).toBe(200);
+    lists[key] = decisions(after);
+    expect((await request.post(`/v1/admin/sources/${id}/sync`, { headers })).status()).toBe(202);
+    return (await synced(id)).shorterList;
+  };
+  try {
+    // One item listed, six documents to remove (one more than the titles shown); two listed of nine, seven to remove;
+    // none listed of one, one to remove.
+    expect(await refused("one", 7, 1)).toMatchObject({ items: 1, lastComplete: 7, toRemove: 6 });
+    expect(await refused("two", 9, 2)).toMatchObject({ items: 2, lastComplete: 9, toRemove: 7 });
+    expect(await refused("none", 1, 0)).toMatchObject({ items: 0, lastComplete: 1, toRemove: 1 });
+    // The same after a change of the settings: measured against the documents the source holds.
+    expect(await refused("heldone", 7, 1, true)).toMatchObject({ items: 1, lastComplete: 7, held: true, toRemove: 6 });
+    expect(await refused("heldtwo", 9, 2, true)).toMatchObject({ items: 2, lastComplete: 9, held: true, toRemove: 7 });
+    expect(await refused("heldnone", 1, 0, true)).toMatchObject({ items: 0, lastComplete: 1, held: true, toRemove: 1 });
+    const expectations = {
+      en: {
+        one: ["The API lists 1 of 7 items: nothing was removed.", "The API now lists 1 item; its last complete sync listed 7.", "6 documents will be removed.", "and 1 more"],
+        two: ["The API lists 2 of 9 items: nothing was removed.", "The API now lists 2 items; its last complete sync listed 9.", "7 documents will be removed.", "and 2 more"],
+        none: ["The API no longer lists any item (there was 1): nothing was removed.", "The API now lists no items; its last complete sync listed 1.", "1 document will be removed.", null],
+        heldone: ["The API lists 1 item; the source holds 7 documents: nothing was removed.", "The API now lists 1 item; the source holds 7 documents.", "6 documents will be removed.", "and 1 more"],
+        heldtwo: ["The API lists 2 items; the source holds 9 documents: nothing was removed.", "The API now lists 2 items; the source holds 9 documents.", "7 documents will be removed.", "and 2 more"],
+        heldnone: ["The API no longer lists any item; the source holds 1 document: nothing was removed.", "The API now lists no items; the source holds 1 document.", "1 document will be removed.", null],
+      },
+      it: {
+        one: ["L'API elenca 1 elemento su 7: non è stato eliminato nulla.", "L'API ora elenca 1 elemento; l'ultimo aggiornamento completo ne elencava 7.", "Verranno eliminati 6 documenti.", "e un altro"],
+        two: ["L'API elenca 2 elementi su 9: non è stato eliminato nulla.", "L'API ora elenca 2 elementi; l'ultimo aggiornamento completo ne elencava 9.", "Verranno eliminati 7 documenti.", "e altri 2"],
+        none: ["L'API non elenca più alcun elemento (prima ne elencava 1): non è stato eliminato nulla.", "L'API ora non elenca alcun elemento; l'ultimo aggiornamento completo ne elencava 1.", "Verrà eliminato 1 documento.", null],
+        heldone: ["L'API elenca 1 elemento; la fonte contiene 7 documenti: non è stato eliminato nulla.", "L'API ora elenca 1 elemento; la fonte contiene 7 documenti.", "Verranno eliminati 6 documenti.", "e un altro"],
+        heldtwo: ["L'API elenca 2 elementi; la fonte contiene 9 documenti: non è stato eliminato nulla.", "L'API ora elenca 2 elementi; la fonte contiene 9 documenti.", "Verranno eliminati 7 documenti.", "e altri 2"],
+        heldnone: ["L'API non elenca più alcun elemento; la fonte contiene 1 documento: non è stato eliminato nulla.", "L'API ora non elenca alcun elemento; la fonte contiene 1 documento.", "Verrà eliminato 1 documento.", null],
+      },
+      zh: {
+        one: ["API 只列出了 7 个条目中的 1 个：未删除任何内容。", "API 现在列出 1 个条目，上次完整同步时为 7 个。", "将删除 6 个文档。", "以及另外 1 个"],
+        two: ["API 只列出了 9 个条目中的 2 个：未删除任何内容。", "API 现在列出 2 个条目，上次完整同步时为 9 个。", "将删除 7 个文档。", "以及另外 2 个"],
+        none: ["API 已不再列出任何条目（之前有 1 个）：未删除任何内容。", "API 现在没有列出任何条目，上次完整同步时为 1 个。", "将删除 1 个文档。", null],
+        heldone: ["API 只列出了 1 个条目，此来源有 7 个文档：未删除任何内容。", "API 现在列出 1 个条目，此来源有 7 个文档。", "将删除 6 个文档。", "以及另外 1 个"],
+        heldtwo: ["API 只列出了 2 个条目，此来源有 9 个文档：未删除任何内容。", "API 现在列出 2 个条目，此来源有 9 个文档。", "将删除 7 个文档。", "以及另外 2 个"],
+        heldnone: ["API 已不再列出任何条目，此来源有 1 个文档：未删除任何内容。", "API 现在没有列出任何条目，此来源有 1 个文档。", "将删除 1 个文档。", null],
+      },
+    };
+    for (const [lang, sources] of Object.entries(expectations)) {
+      const p = lang === "en" ? page : await browser.newPage();
+      await signIn(p, { lang });
+      await openPage(p, "knowledge");
+      for (const [key, [line, headline, count, more]] of Object.entries(sources)) {
+        const row = p.locator("tr", { hasText: `Plurals ${key} ${stamp}` });
+        const status = row.locator("td").nth(2);
+        await expect(status).toContainText(line);
+        await status.locator("button").click();
+        const dialog = p.locator("dialog[open]");
+        await expect(dialog.locator("p").first()).toContainText(headline);
+        await expect(dialog).toContainText(count);
+        const items = dialog.getByRole("listitem");
+        if (more) await expect(items.last()).toHaveText(more);
+        else await expect(items).toHaveCount(1);
+        await p.keyboard.press("Escape");
+        await expect(p.locator("dialog[open]")).toHaveCount(0);
+      }
+      if (p !== page) await p.close();
+    }
+  } finally {
+    for (const id of ids) await request.delete(`/v1/admin/sources/${id}`, { headers });
+    testApi.close();
+  }
+});
+
+test("words a sitemap's shorter list and a read stopped at the page limit in the console's language", async ({ page, request, browser }) => {
+  // Four real syncs against a site on this machine, then the same pages in three languages.
+  test.slow();
+  // A municipality's site: a sitemap of six news pages (then two), offices linked from its home page, and a robots.txt
+  // that lists a sitemap answering an error.
+  let listed = [1, 2, 3, 4, 5, 6];
+  let heldListed = [1, 2, 3, 4, 5, 6];
+  const site = createServer((req, res) => {
+    const base = `http://127.0.0.1:${site.address().port}`;
+    const html = (title, body) => res.writeHead(200, { "content-type": "text/html" }).end(`<!doctype html><html><head><title>${title}</title></head><body><main><h1>${title}</h1>${body}</main></body></html>`);
+    if (req.url === "/sitemap.xml") {
+      return res.writeHead(200, { "content-type": "application/xml" }).end(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${listed.map((n) => `<url><loc>${base}/news/${n}</loc></url>`).join("")}</urlset>`);
+    }
+    if (req.url === "/sitemap-held.xml") {
+      return res.writeHead(200, { "content-type": "application/xml" }).end(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${heldListed.map((n) => `<url><loc>${base}/news/${n}</loc></url>`).join("")}</urlset>`);
+    }
+    if (req.url === "/robots.txt") return res.writeHead(200, { "content-type": "text/plain" }).end(`User-agent: *\nSitemap: ${base}/site-map.xml\n`);
+    if (req.url === "/site-map.xml") return res.writeHead(503).end("unavailable");
+    const news = /^\/news\/(\d+)$/.exec(req.url);
+    if (news) return html(`Notizia ${news[1]}`, `<p>Testo della notizia numero ${news[1]}, pubblicata sul sito del Comune.</p>`);
+    if (req.url === "/site/") return html("Comune", `<p>La pagina iniziale del sito, con i suoi uffici.</p>${[1, 2, 3, 4].map((n) => `<a href="/site/ufficio-${n}">Ufficio ${n}</a>`).join(" ")}`);
+    const office = /^\/site\/ufficio-(\d)$/.exec(req.url);
+    if (office) return html(`Ufficio ${office[1]}`, `<p>Orari e contatti dell'ufficio numero ${office[1]} del Comune.</p>`);
+    // Services: one of the two pages the start page links answers an error.
+    if (req.url === "/servizi/") return html("Servizi", `<p>I servizi del Comune per i cittadini.</p><a href="/servizi/anagrafe">Anagrafe</a> <a href="/servizi/tributi">Tributi</a>`);
+    if (req.url === "/servizi/tributi") return res.writeHead(500).end("error");
+    if (req.url === "/servizi/anagrafe") return html("Anagrafe", "<p>Carta d'identità, residenza e certificati: orari e documenti.</p>");
+    res.writeHead(404).end();
+  });
+  await new Promise((resolve) => site.listen(0, "127.0.0.1", resolve));
+  const base = `http://127.0.0.1:${site.address().port}`;
+  const headers = { authorization: `Bearer ${seed().adminKey}` };
+  const read = async (id) => (await request.get(`/v1/admin/sources/${id}`, { headers })).json();
+  const synced = async (id) => {
+    await expect.poll(async () => (await read(id)).status, { timeout: 20_000 }).toMatch(/^(succeeded|failed)$/);
+    return read(id);
+  };
+  const stamp = Date.now();
+  const ids = [];
+  const create = async (data) => {
+    const created = await request.post("/v1/admin/sources", { headers, data });
+    expect(created.status()).toBe(201);
+    const { id } = await created.json();
+    ids.push(id);
+    return id;
+  };
+  try {
+    const news = `Notizie ${stamp}`;
+    const newsId = await create({ name: news, type: "sitemap", url: `${base}/sitemap.xml` });
+    expect(await synced(newsId)).toMatchObject({ status: "succeeded", documentCount: 6 });
+    listed = [1, 2];
+    expect((await request.post(`/v1/admin/sources/${newsId}/sync`, { headers })).status()).toBe(202);
+    expect(await synced(newsId)).toMatchObject({ documentCount: 6, shorterList: { items: 2, lastComplete: 6, toRemove: 4 } });
+    // A sitemap whose page limit changed: its list is measured against the documents the source holds.
+    const held = `Avvisi ${stamp}`;
+    const heldId = await create({ name: held, type: "sitemap", url: `${base}/sitemap-held.xml` });
+    expect(await synced(heldId)).toMatchObject({ status: "succeeded", documentCount: 6 });
+    expect((await request.patch(`/v1/admin/sources/${heldId}`, { headers, data: { maxPages: 100 } })).status()).toBe(200);
+    heldListed = [1, 2];
+    expect((await request.post(`/v1/admin/sources/${heldId}/sync`, { headers })).status()).toBe(202);
+    expect(await synced(heldId)).toMatchObject({ documentCount: 6, shorterList: { items: 2, lastComplete: 6, held: true, toRemove: 4 } });
+    const town = `Sito ${stamp}`;
+    const townId = await create({ name: town, type: "website", url: `${base}/site/`, maxPages: 3 });
+    expect(await synced(townId)).toMatchObject({
+      status: "succeeded",
+      documentCount: 3,
+      syncNotes: [{ code: "sitemap_unread", params: { url: `${base}/site-map.xml` } }, { code: "page_limit", params: { limit: 3 } }],
+    });
+    const services = `Servizi ${stamp}`;
+    const servicesId = await create({ name: services, type: "website", url: `${base}/servizi/` });
+    expect(await synced(servicesId)).toMatchObject({ status: "succeeded", syncNotes: [{ code: "sitemap_unread" }, { code: "pages_unread", params: { count: 1 } }] });
+
+    const expectations = {
+      en: {
+        list: "The sitemap lists 2 of 6 pages: nothing was removed.",
+        held: "The sitemap lists 2 pages; the source holds 6 documents: nothing was removed.",
+        note: "The last sync stopped at the page limit (3) with more pages found: nothing was removed. Raise Max pages or narrow the start address.",
+        unread: "A sitemap the site lists could not be read: nothing was removed. Sync again later; if it keeps failing, ask whoever runs the site to fix the sitemap.",
+        pages: "A page could not be read, so the pages linked only from it were not reached: nothing was removed. Sync again later; if it keeps happening, ask whoever runs the site why some pages do not open.",
+        health: [`The knowledge source "${town}" was read only in part`, "What to do: Raise Max pages or narrow the start address."],
+        refused: (name) => `The knowledge source "${name}" lists much less than before`,
+      },
+      it: {
+        list: "La sitemap elenca 2 pagine su 6: non è stato eliminato nulla.",
+        held: "La sitemap elenca 2 pagine; la fonte contiene 6 documenti: non è stato eliminato nulla.",
+        note: "L'ultimo aggiornamento si è fermato al numero massimo di pagine (3) e ne ha trovate altre: non è stato eliminato nulla. Aumenta il numero massimo di pagine o scegli un indirizzo di partenza più specifico.",
+        unread: "Non è stato possibile leggere una sitemap indicata dal sito: non è stato eliminato nulla. Aggiorna di nuovo più tardi; se continua a non riuscire, chiedi a chi gestisce il sito di correggere la sitemap.",
+        pages: "Non è stato possibile leggere una pagina, quindi le pagine collegate solo da lì non sono state raggiunte: non è stato eliminato nulla. Aggiorna di nuovo più tardi; se continua a succedere, chiedi a chi gestisce il sito perché alcune pagine non si aprono.",
+        health: [`La fonte «${town}» è stata letta solo in parte`, "Aumenta il numero massimo di pagine o scegli un indirizzo di partenza più specifico."],
+        refused: (name) => `La fonte «${name}» elenca molto meno di prima`,
+      },
+      zh: {
+        list: "站点地图只列出了 6 个页面中的 2 个：未删除任何内容。",
+        held: "站点地图只列出了 2 个页面，此来源有 6 个文档：未删除任何内容。",
+        note: "上次同步在达到页数上限（3）时停止，还发现了更多页面：未删除任何内容。请提高“最多页数”，或使用范围更小的起始地址。",
+        unread: "无法读取网站列出的一个站点地图：未删除任何内容。请稍后重新同步；如果仍然失败，请联系网站管理员修复站点地图。",
+        // Chinese has no singular: one page takes the sentence with the number.
+        pages: "有 1 个页面无法读取，因此仅由其链接的页面未被访问：未删除任何内容。请稍后重新同步；如果仍然出现，请询问网站管理员为何页面无法打开。",
+        health: [`知识来源“${town}”只读取了一部分`, "请提高“最多页数”，或使用范围更小的起始地址。"],
+        refused: (name) => `知识来源“${name}”列出的内容比之前少得多`,
+      },
+    };
+    for (const [lang, t] of Object.entries(expectations)) {
+      const p = lang === "en" ? page : await browser.newPage();
+      await signIn(p, { lang });
+      await openPage(p, "knowledge");
+      await expect(p.getByRole("row").filter({ hasText: news })).toContainText(t.list);
+      await expect(p.getByRole("row").filter({ hasText: held })).toContainText(t.held);
+      const row = p.getByRole("row").filter({ hasText: town });
+      await expect(row).toContainText(t.note);
+      // The sitemap that could not be read, with its address.
+      await expect(row).toContainText(`${t.unread}${base}/site-map.xml`);
+      // The server's own words stay folded under the technical details.
+      await expect(row.getByText("could not read the pages after the first 3")).toBeHidden();
+      await expect(p.getByRole("row").filter({ hasText: services })).toContainText(t.pages);
+      if (lang === "it") {
+        // Wide windows too: the lines under Status keep a reading width, and the names whole words (Arial, as on every machine).
+        await p.addStyleTag({ content: "body{font-family:Arial,'Liberation Sans',sans-serif}" });
+        for (const width of [1280, 1440]) {
+          await p.setViewportSize({ width, height: 900 });
+          const { rows } = await p.locator("section.page:not(.pending) table").first().evaluate(measureList);
+          for (const r of rows.filter((x) => [news, held, town, services].includes(x.name))) {
+            expect(r.cut.filter((w) => r.name.split(" ").includes(w)), `${r.name} at ${width}px`).toEqual([]);
+            expect(r.width, `${r.name} at ${width}px`).toBeGreaterThanOrEqual(144);
+          }
+        }
+        await p.setViewportSize({ width: 1280, height: 720 });
+      }
+      await openPage(p, "overview");
+      // One alert per reason: the page limit's, and the sitemap's.
+      const alerts = p.getByRole("listitem").filter({ hasText: t.health[0] });
+      await expect(alerts).toHaveCount(2);
+      await expect(alerts.filter({ hasText: t.health[1] })).toHaveCount(1);
+      await expect(alerts.filter({ hasText: t.unread.split(/(?<=[:：]) ?/)[0] })).toHaveCount(1);
+      // A refused list is in the health too, worded as under its status.
+      await expect(p.getByRole("listitem").filter({ hasText: t.refused(news) })).toContainText(t.list);
+      await expect(p.getByRole("listitem").filter({ hasText: t.refused(held) })).toContainText(t.held);
+      if (p !== page) await p.close();
+    }
+
+    // Accepted after reading what it removes: the sitemap's own words, then exactly the four pages it no longer lists go.
+    await openPage(page, "knowledge");
+    await page.getByRole("row").filter({ hasText: news }).getByRole("button", { name: "Accept the shorter list" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByText("The sitemap now lists 2 pages; its last complete sync listed 6. The next sync removes the documents it no longer lists.")).toBeVisible();
+    await expect(dialog).toContainText("4 documents will be removed.");
+    await expect(dialog.getByRole("listitem")).toHaveText(["Notizia 3", "Notizia 4", "Notizia 5", "Notizia 6"]);
+    await expect(dialog).toContainText("Accept it only if the site really lists fewer pages now, for example after old pages were taken down on purpose.");
+    await expect(dialog).toContainText("Exactly these documents are removed, or none: none if by then the sync would remove different ones, or cannot read the whole list.");
+    await expectAccessible(page);
+    await dialog.getByRole("button", { name: "Accept and sync" }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    expect(await synced(newsId)).toMatchObject({ status: "succeeded", documentCount: 2, shorterList: null });
+  } finally {
+    for (const id of ids) await request.delete(`/v1/admin/sources/${id}`, { headers });
+    site.close();
+  }
+});
+
 /** The rows of a list (in the browser): words cut over two lines in the name and in addresses, widths, actions in view. */
 function measureList(t) {
   const card = t.closest(".card");
@@ -964,11 +1429,11 @@ test("speaks the installation's language when neither a saved choice nor the bro
   });
   await page.goto("/admin/");
   await expect(page.locator("html")).toHaveAttribute("lang", "it");
-  await expect(page.locator('form button[type="submit"]').last()).toHaveText("Accedi con la chiave");
+  await expect(page.locator('form:has(input[name="adminKey"]) button[type="submit"]')).toHaveText("Accedi con la chiave");
   // A choice made on the sign-in page wins from then on.
   await page.locator(".login-lang select").selectOption("en");
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
-  await expect(page.locator('form button[type="submit"]').last()).toHaveText("Sign in with key");
+  await expect(page.locator('form:has(input[name="adminKey"]) button[type="submit"]')).toHaveText("Sign in with key");
   await context.close();
 });
 
@@ -979,7 +1444,7 @@ test("starts in English when the installation's language does not come within 3 
   const page = await context.newPage();
   await page.route("**/auth/brand", () => {});
   await page.goto("/admin/");
-  await expect(page.locator('form button[type="submit"]').last()).toHaveText("Sign in with key", { timeout: 6000 });
+  await expect(page.locator('form:has(input[name="adminKey"]) button[type="submit"]')).toHaveText("Sign in with key", { timeout: 6000 });
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
   await context.close();
 });
@@ -988,7 +1453,8 @@ test("signs out", async ({ page }) => {
   await signIn(page);
   await page.locator("summary.who").click();
   await page.getByRole("button", { name: "Sign out" }).click();
-  await expect(page.locator('input[type="password"]')).toBeVisible();
+  // The sign-in page: the password form, or the key form while nobody has a password yet.
+  await expect(page.locator('.login input[autocomplete="current-password"], .login input[name="adminKey"]').first()).toBeVisible();
   await expect(page.locator(".nav")).toHaveCount(0);
 });
 
@@ -1264,7 +1730,7 @@ test("withdraws only the confirmation shown: one given meanwhile is kept, and th
     // Withdraw on what this page shows: refused (409 changed), said, and the list shows the new confirmation.
     allowConsoleError(page, /status of 409 .*\/readiness\/withdraw/);
     await review.getByRole("button", { name: "Withdraw" }).click();
-    const error = page.locator("dialog[open]", { hasText: "Something went wrong" });
+    const error = page.locator("dialog[open]", { hasText: "This cannot be done" });
     await expect(error).toContainText("This item changed while you were reading it. Close this window to see the list as it is now.");
     await error.getByRole("button", { name: "Close" }).first().click();
     await expect(review).toContainText("Second opinion");

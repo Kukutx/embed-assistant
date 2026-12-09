@@ -1,5 +1,6 @@
 /** Capacity and forecast: who answered, budgets and their projection, storage, cost and alerts. */
-import type { CapacityBudget, CapacityPeriod } from "@embed-assistant/protocol";
+import { readFileSync } from "node:fs";
+import { CapacityAlertCode, type CapacityBudget, type CapacityPeriod } from "@m-ai-a/protocol";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { generateAdminKey } from "../src/auth/adminKey.js";
 import { routePermission } from "../src/auth/permissions.js";
@@ -9,7 +10,8 @@ import { migrate } from "../src/db/migrate.js";
 import { createTenant, insertAdminKey } from "../src/db/store.js";
 import { createApp } from "../src/http/app.js";
 import type { Services } from "../src/http/env.js";
-import { budgetForecast, capacityAlerts, capacityThresholds, daysToReach, failoverCause, isLocalModelUrl, type AlertInput } from "../src/insights/capacity.js";
+import { budgetForecast, capacity, capacityAlerts, capacityThresholds, daysToReach, failoverCause, isLocalModelUrl, type AlertInput } from "../src/insights/capacity.js";
+import { overview, periodBounds } from "../src/insights/overview.js";
 import { retrieve } from "../src/knowledge/retrieve.js";
 import { keywordOnlySearches, noteKeywordOnlySearch } from "../src/knowledge/searchHealth.js";
 import { createLogger } from "../src/lib/log.js";
@@ -171,6 +173,20 @@ describe("capacity (unit)", () => {
     expect(capacityAlerts(input({ keywordOnly: { failures: 0, lastAt: null, target: null } }), thresholds)).toEqual([]);
   });
 
+  it("warns about a vector index left invalid, whatever the answers", () => {
+    expect(capacityAlerts(input({ current: period({ answers: 1 }), invalidVectorIndexes: [768, 1024] }), thresholds)).toEqual([
+      { code: "vector_index_invalid", severity: "warning", params: { count: 2, indexes: "chunks_embedding_768, chunks_embedding_1024" }, target: null },
+    ]);
+    expect(capacityAlerts(input({ invalidVectorIndexes: [] }), thresholds)).toEqual([]);
+  });
+
+  it("has every alert put into words by the console", () => {
+    const overview = readFileSync(new URL("../static/admin/views/overview.js", import.meta.url), "utf8");
+    const words = overview.slice(overview.indexOf("function alertText("), overview.indexOf("function alertList("));
+    // Without its case an alert shows its bare code as the title.
+    for (const code of CapacityAlertCode.options) expect(words, code).toContain(`case "${code}":`);
+  });
+
   it("reads the thresholds from the configuration", () => {
     expect(thresholds).toEqual({ minAnswers: 10, fallbackPercent: 10, failedPercent: 5, firstTokenMs: 10_000, budgetPercent: 80, budgetDays: 7, storagePercent: 80 });
     const t = capacityThresholds(loadConfig({ SECRET_KEY: SECRET, CAPACITY_ALERT_FAILED_PERCENT: "20", CAPACITY_ALERT_MIN_ANSWERS: "50" }));
@@ -255,8 +271,11 @@ describe.skipIf(!DB)("capacity (postgres)", () => {
 
   afterAll(async () => {
     if (!sql) return;
-    await s.executor.shutdown(1000);
-    await sql.end({ timeout: 5 });
+    try {
+      await s?.executor.shutdown(1000);
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
   });
 
   it("stores optional prices on a connected model", async () => {
@@ -384,6 +403,41 @@ describe.skipIf(!DB)("capacity (postgres)", () => {
     expect((await admin("a", "GET", "/capacity?days=7", undefined, 200)).alerts.map((a: { code: string }) => a.code)).not.toContain("search_keyword_only");
   });
 
+  it("warns when search by meaning runs without its index, to the tenants whose passages it serves", async () => {
+    const src = await admin("b", "POST", "/sources", { name: "Index", type: "manual" }, 201);
+    await admin("b", "PUT", `/sources/${src.id}/documents`, { title: "Fees", content: "The fees of the office are listed here." }, 200);
+    // A passage whose vector does not fit its dimension: the build of that dimension's index fails, and leaves it invalid.
+    await sql`UPDATE chunks SET embedding = '[1,2,3]'::vector, embedding_model = 'fake-5', embedding_dim = 5 WHERE source_id = ${src.id}`;
+    const codes = async (t: "a" | "b") => (await admin(t, "GET", "/capacity?days=7", undefined, 200)).alerts.map((a: { code: string }) => a.code);
+    try {
+      await sql
+        .unsafe("CREATE INDEX CONCURRENTLY chunks_embedding_5 ON chunks USING hnsw ((embedding::vector(5)) vector_cosine_ops) WHERE embedding_dim = 5")
+        .catch(() => {});
+      const r = await admin("b", "GET", "/capacity?days=7", undefined, 200);
+      expect(r.alerts.find((a: { code: string }) => a.code === "vector_index_invalid")).toEqual({
+        code: "vector_index_invalid",
+        severity: "warning",
+        params: { count: 1, indexes: "chunks_embedding_5" },
+        target: null,
+      });
+      // Tenant a has no passages of that dimension.
+      expect(await codes("a")).not.toContain("vector_index_invalid");
+      // While a server builds it (and holds the build's lock), it is not a problem yet.
+      const builder = await sql.reserve();
+      try {
+        await builder`SELECT pg_advisory_lock(7243002, 5)`;
+        expect(await codes("b")).not.toContain("vector_index_invalid");
+      } finally {
+        await builder`SELECT pg_advisory_unlock(7243002, 5)`;
+        builder.release();
+      }
+    } finally {
+      await sql.unsafe("DROP INDEX IF EXISTS chunks_embedding_5");
+      await admin("b", "DELETE", `/sources/${src.id}`, undefined);
+    }
+    expect(await codes("b")).not.toContain("vector_index_invalid");
+  });
+
   it("counts a connection on a private address as outside while this server may not call such addresses", async () => {
     // OUTBOUND_ALLOW_PRIVATE_NETWORKS is off here.
     const office = await admin("b", "POST", "/model-connections", { name: "Office", provider: "openai-compatible", baseUrl: "http://10.0.0.5:8000/v1", model: "m" }, 201);
@@ -428,5 +482,29 @@ describe.skipIf(!DB)("capacity (postgres)", () => {
       ["Trusted", "outbound"],
     ]);
     expect(later.find((a) => a.code === "alias_missing")).toMatchObject({ severity: "critical", params: { alias: "support", assistants: "Help desk" }, target: { id: "support" } });
+  });
+
+  it("counts an answer written in the same millisecond as the report", async () => {
+    const w = await widget("b", "Same instant", null);
+    // In one transaction now() does not move: the answer and the report share the same instant.
+    await sql.begin(async (tx) => {
+      const db = tx as unknown as Sql;
+      const [x] = await tx<{ id: string }[]>`
+        INSERT INTO runs (id, tenant_id, conversation_id, widget_id, user_message_id, status, model_alias, assistant_version, deployment_id, created_at, finished_at)
+        VALUES (${newId("run")}, ${tenants.b}, ${w.conversationId}, ${w.id}, 'msg_none', 'completed', 'standard', 1, 'same-instant', now(), now())
+        RETURNING id`;
+      const { from, to } = await periodBounds(db, 7, "UTC");
+      const [row] = await tx<{ inside: boolean }[]>`SELECT created_at < ${to} AS inside FROM runs WHERE id = ${x!.id}`;
+      expect(row!.inside).toBe(true);
+
+      const r = await capacity({ sql: db, models: s.models, cfg: s.cfg }, tenants.b, 7, "UTC");
+      expect(r.deployments.find((d) => d.id === "same-instant")).toMatchObject({ answers: 1 });
+      expect(r.daily).toHaveLength(7);
+      const [all] = await tx<{ n: number }[]>`SELECT count(*)::int AS n FROM runs WHERE tenant_id = ${tenants.b} AND created_at >= ${from}`;
+      const o = await overview(db, tenants.b, 7, "UTC");
+      expect(o.current.questions).toBe(all!.n);
+      expect(o.daily).toHaveLength(7);
+      await tx`DELETE FROM runs WHERE id = ${x!.id}`;
+    });
   });
 });

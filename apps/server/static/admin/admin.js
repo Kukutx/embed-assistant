@@ -1,6 +1,7 @@
 // m-ai-a admin console: the shell (menu, header, account menu) and the router.
 // Plain ES modules, no build step; talks only to /v1/admin/*. Pages live in views/, shared code in lib/.
 import { allowed, finishSso, loginView, me, signedIn, signOut } from "./lib/auth.js";
+import { setPasswordView } from "./lib/signin.js";
 import { pageTitle } from "./lib/brand.js";
 import { tx } from "./lib/i18n.js";
 import { cancelRefresh, registerShell } from "./lib/nav.js";
@@ -23,6 +24,8 @@ function groupOf(name) {
  */
 async function route() {
   cancelRefresh();
+  // Signed out (a late refresh, say): the sign-in page stays as it is.
+  if (!me) return;
   const seq = ++routeSeq;
   const name = (location.hash.replace(/^#\//, "") || "overview").split(/[/?]/)[0];
   const view = VIEWS[name] && allowed(VIEWS[name].perm) ? VIEWS[name] : Object.values(VIEWS).find((v) => allowed(v.perm));
@@ -30,7 +33,7 @@ async function route() {
     b.setAttribute("aria-current", b.dataset.view === name ? "page" : "false");
     if (b.dataset.view === name) b.scrollIntoView?.({ block: "nearest" });
   });
-  const main = document.querySelector("main");
+  const main = document.querySelector("main:not(.login)");
   // Picking a page in the drawer closes it and moves focus to the page that opens.
   closeNav(main);
   if (!main || !view) return;
@@ -125,7 +128,10 @@ function render(error) {
     .map(([label, ids]) => [label, ids.filter((id) => VIEWS[id] && allowed(VIEWS[id].perm))])
     .filter(([, ids]) => ids.length)
     .map(([label, ids]) => h("div", { class: "nav-group", role: "group", "aria-label": label ?? undefined }, label ? h("div", { class: "nav-label", "aria-hidden": "true", text: label }) : null, ids.map(item)));
-  const who = me.email ?? me.name ?? tx("API key");
+  // A key shows its name, a key icon and "Admin key · Owner", so it does not read like a person.
+  const isKey = me.type === "api_key";
+  const who = isKey ? (me.name ?? "—") : (me.email ?? me.name ?? "—");
+  const role = isKey ? `${tx("Admin key")} · ${roleName(me.role)}` : roleName(me.role);
   const openNav = () => {
     document.body.classList.add("nav-open");
     document.querySelector(".mobilebar .btn")?.setAttribute("aria-expanded", "true");
@@ -146,9 +152,9 @@ function render(error) {
           { class: "account" },
           h(
             "summary",
-            { class: "who", title: who },
-            h("span", { class: "avatar", text: who.trim().charAt(0) || "?" }),
-            h("span", { class: "who-text" }, h("span", { class: "name", text: who }), h("span", { class: "role", text: roleName(me.role) })),
+            { class: "who", title: isKey ? `${who} · ${role}` : who },
+            isKey ? h("span", { class: "avatar" }, icon("key")) : h("span", { class: "avatar", text: who.trim().charAt(0) || "?" }),
+            h("span", { class: "who-text" }, h("span", { class: "name", text: who }), h("span", { class: "role", text: role })),
             icon("chevron"),
           ),
           h(
@@ -156,6 +162,9 @@ function render(error) {
             { class: "account-menu" },
             field(tx("Language"), langSelect()),
             field(tx("Theme"), themeSelect()),
+            me.type === "user"
+              ? h("button", { class: "btn ghost", type: "button", onclick: () => (document.querySelector("details.account")?.removeAttribute("open"), (location.hash = "#/account")) }, icon("account"), tx("My account"))
+              : null,
             h("a", { class: "btn ghost", href: "/openapi.json", target: "_blank", rel: "noopener" }, icon("external"), tx("API reference (OpenAPI)")),
             h("button", { class: "btn ghost", type: "button", onclick: signOut }, icon("signout"), tx("Sign out")),
             supportLine(),
@@ -211,6 +220,12 @@ registerShell({ route, render });
 // Leaving a page (the menu, Back) with unsaved changes asks first; staying puts the address back.
 let leaving = null;
 window.addEventListener("hashchange", async (e) => {
+  // A set-password link opened in a tab that already shows the console (signed in or not).
+  if (location.hash.startsWith("#/set-password?")) {
+    if (await mayLeave()) void setPasswordView();
+    else history.pushState(null, "", e.oldURL);
+    return;
+  }
   if (!getKey() || !me) return;
   // Another change (Back, Forward) while the question is open: that answer decides.
   if (leaving) return;
@@ -225,5 +240,7 @@ window.addEventListener("hashchange", async (e) => {
   route();
 });
 if (location.hash.startsWith("#/login")) finishSso().then((error) => error !== undefined && render(error || undefined), (err) => render(errorText(err)));
+// A set-password link opens its own page, signed in or not (it is for one person's account).
+else if (location.hash.startsWith("#/set-password")) void setPasswordView();
 else render();
 

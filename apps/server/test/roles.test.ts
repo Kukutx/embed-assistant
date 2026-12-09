@@ -5,7 +5,7 @@
  */
 import { Hono } from "hono";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ROLE_PERMISSIONS, SsoConfigInput, type Role } from "@embed-assistant/protocol";
+import { ROLE_PERMISSIONS, SsoConfigInput, type Role } from "@m-ai-a/protocol";
 import { generateAdminKey } from "../src/auth/adminKey.js";
 import { createLoginCode, createUser, redeemLoginCode } from "../src/auth/console.js";
 import { canManageRole, routePermission } from "../src/auth/permissions.js";
@@ -66,7 +66,21 @@ const VIEWER_ROUTES = [
   "GET /v1/admin/insights/topics/{id}",
   "GET /v1/admin/mcp-servers",
   "GET /v1/admin/mcp-servers/{id}",
+  // Which tools are approved, as listed and as approved: tool definitions, no visitor text.
+  "GET /v1/admin/mcp-servers/{id}/tools",
   "GET /v1/admin/me",
+  "GET /v1/admin/me/security",
+  // Each person's own sign-in (password, second factor, sessions): every role, viewers included.
+  "PUT /v1/admin/me/password",
+  "POST /v1/admin/me/totp",
+  "POST /v1/admin/me/totp/confirm",
+  "DELETE /v1/admin/me/totp",
+  "POST /v1/admin/me/recovery-codes",
+  "DELETE /v1/admin/me/sessions",
+  "POST /v1/admin/me/passkeys/options",
+  "POST /v1/admin/me/passkeys",
+  "PATCH /v1/admin/me/passkeys/{id}",
+  "DELETE /v1/admin/me/passkeys/{id}",
   "GET /v1/admin/model-connections",
   "GET /v1/admin/model-connections/location",
   "GET /v1/admin/model-connections/output-markings",
@@ -81,6 +95,8 @@ const VIEWER_ROUTES = [
   "GET /v1/admin/sources/{id}/answers",
   "GET /v1/admin/sources/{id}/documents",
   "GET /v1/admin/usage",
+  // Figures per bucket and group, with assistant, widget and model names: no visitor text.
+  "GET /v1/admin/usage/export",
   "GET /v1/admin/webhooks",
   "GET /v1/admin/webhooks/{id}/deliveries",
   "GET /v1/admin/widgets",
@@ -173,6 +189,7 @@ describe.skipIf(!DB)("owner-only actions and the viewer role (postgres)", () => 
       "/overview": "?days=7&tz=Europe%2FRome",
       "/capacity": "?days=7&tz=Europe%2FRome",
       "/insights": "?days=30",
+      "/usage/export": "?from=2026-12-01&by=assistant",
     };
     return out + (query[rel] ?? "");
   };
@@ -242,8 +259,11 @@ describe.skipIf(!DB)("owner-only actions and the viewer role (postgres)", () => 
 
   afterAll(async () => {
     if (!sql) return;
-    await s.executor.shutdown(1000);
-    await sql.end({ timeout: 5 });
+    try {
+      await s?.executor.shutdown(1000);
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
   });
 
   describe("owner-only actions", () => {
@@ -327,7 +347,7 @@ describe.skipIf(!DB)("owner-only actions and the viewer role (postgres)", () => 
 
     it("answers 200 on every route a viewer may read", async () => {
       const reads = adminRoutes().filter((r) => VIEWER_ROUTES.includes(`${r.method} ${r.path}`) && r.method === "GET");
-      expect(reads.length).toBe(VIEWER_ROUTES.length - 1);
+      expect(reads.length).toBe(VIEWER_ROUTES.filter((x) => x.startsWith("GET ")).length);
       const failed: string[] = [];
       for (const r of reads) {
         const res = await viewer("GET", fill(r.path));

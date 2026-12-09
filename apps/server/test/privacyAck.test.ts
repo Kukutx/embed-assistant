@@ -4,7 +4,7 @@
  * Set TEST_DATABASE_URL (the schema is dropped and recreated). Skipped otherwise.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ackParts, PRIVACY_ACK_TEXTS, WidgetInput } from "@embed-assistant/protocol";
+import { ackParts, PRIVACY_ACK_TEXTS, WidgetInput } from "@m-ai-a/protocol";
 import { generateAdminKey } from "../src/auth/adminKey.js";
 import { loadConfig } from "../src/config.js";
 import { createSql, type Sql } from "../src/db/pool.js";
@@ -137,8 +137,11 @@ describe.skipIf(!DB)("privacy acknowledgement over the public API (postgres)", (
 
   afterAll(async () => {
     if (!sql) return;
-    await s.executor.shutdown(1000);
-    await sql.end({ timeout: 5 });
+    try {
+      await s?.executor.shutdown(1000);
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
   });
 
   it("is off by default: no acknowledgement in the config, questions go through as before", async () => {

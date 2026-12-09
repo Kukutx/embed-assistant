@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { OutputMarking } from "@embed-assistant/protocol";
+import { OutputMarking, Region } from "@m-ai-a/protocol";
 import { LANGUAGES, type Language } from "./i18n/languages/index.js";
 import { readModelsFile } from "./models/registry.js";
 
@@ -36,8 +36,8 @@ const EnvSchema = z.object({
   DATABASE_URL: z
     .string()
     .min(1)
-    .refine((v) => /^postgres(ql)?:\/\//i.test(v.trim()), "must start with postgres:// or postgresql://, e.g. postgres://user:password@db.example.org:5432/embed_assistant")
-    .default("postgres://postgres:postgres@localhost:5432/embed_assistant"),
+    .refine((v) => /^postgres(ql)?:\/\//i.test(v.trim()), "must start with postgres:// or postgresql://, e.g. postgres://user:password@db.example.org:5432/m_ai_a")
+    .default("postgres://postgres:postgres@localhost:5432/m_ai_a"),
   DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(200).default(10),
   /** Root secret. Session tokens and stored widget secrets are derived from it. */
   SECRET_KEY: z.string().min(32, "SECRET_KEY must be at least 32 characters"),
@@ -75,6 +75,11 @@ const EnvSchema = z.object({
    * readiness check gives advice. Nothing is checked or changed in the calls.
    */
   ANTHROPIC_OUTPUT_MARKING: OutputMarking.optional(),
+  /**
+   * *_REGION: where the provider processes the data (`eu`, `non_eu`, `unknown`), when the default for its address is
+   * wrong (models/region.ts). Unset: by its address.
+   */
+  ANTHROPIC_REGION: Region.optional(),
   OPENAI_API_KEY: z.string().optional(),
   OPENAI_BASE_URL: z.string().url().default("https://api.openai.com/v1"),
   OPENAI_MODEL: z.string().default("gpt-5-mini"),
@@ -84,6 +89,7 @@ const EnvSchema = z.object({
   OPENAI_TIMEOUT_MS: z.coerce.number().int().min(5_000).max(300_000).default(120_000),
   OPENAI_PRIVATE: bool.optional(),
   OPENAI_OUTPUT_MARKING: OutputMarking.optional(),
+  OPENAI_REGION: Region.optional(),
   OLLAMA_BASE_URL: z.string().url().optional(),
   OLLAMA_MODEL: z.string().default("llama3.2"),
   /** Set when OLLAMA_MODEL is a vision model (e.g. llama3.2-vision, qwen2.5vl). */
@@ -94,6 +100,7 @@ const EnvSchema = z.object({
   OLLAMA_TIMEOUT_MS: z.coerce.number().int().min(5_000).max(300_000).default(120_000),
   OLLAMA_PRIVATE: bool.optional(),
   OLLAMA_OUTPUT_MARKING: OutputMarking.optional(),
+  OLLAMA_REGION: Region.optional(),
   /** Longest time one streamed Claude answer may take (ms). */
   ANTHROPIC_TIMEOUT_MS: z.coerce.number().int().min(5_000).max(300_000).default(120_000),
   /**
@@ -122,22 +129,27 @@ const EnvSchema = z.object({
   /** Texts per embeddings request (default 64; lower it for a small CPU-only server). */
   EMBEDDINGS_BATCH_SIZE: z.coerce.number().int().min(1).max(2048).optional(),
   EMBEDDINGS_PRIVATE: bool.optional(),
+  EMBEDDINGS_REGION: Region.optional(),
   /** Optional reranker with a `POST {base}/rerank` endpoint (Cohere, Jina, vLLM, Infinity...). */
   RERANK_BASE_URL: z.string().url().optional(),
   RERANK_API_KEY: z.string().optional(),
   RERANK_MODEL: z.string().optional(),
   RERANK_PRIVATE: bool.optional(),
-  /** Per-session and per-IP limits for creating runs. */
+  RERANK_REGION: Region.optional(),
+  /**
+   * Per-session and per-IP limits for creating runs, over the last minute or hour (sliding). The per-IP ones are
+   * generous: offices, schools and mobile carriers put many visitors behind one IP.
+   */
   RATE_LIMIT_RUNS_PER_MINUTE: z.coerce.number().int().min(1).default(10),
-  RATE_LIMIT_RUNS_PER_HOUR_IP: z.coerce.number().int().min(1).default(600),
-  RATE_LIMIT_SESSIONS_PER_HOUR_IP: z.coerce.number().int().min(1).default(300),
+  RATE_LIMIT_RUNS_PER_HOUR_IP: z.coerce.number().int().min(1).default(3000),
+  RATE_LIMIT_SESSIONS_PER_HOUR_IP: z.coerce.number().int().min(1).default(1500),
   /** Default daily model-token budget per widget (0 = unlimited). */
   DEFAULT_DAILY_TOKEN_BUDGET: z.coerce.number().int().min(0).default(2_000_000),
   /** Answers generated at once in this process; more wait in a queue of RUN_QUEUE_MAX, then get 429. */
   MAX_CONCURRENT_RUNS: z.coerce.number().int().min(1).max(10_000).default(100),
   RUN_QUEUE_MAX: z.coerce.number().int().min(0).max(100_000).default(100),
-  /** Answers in progress per client IP in this process. */
-  MAX_ACTIVE_RUNS_PER_IP: z.coerce.number().int().min(1).max(10_000).default(10),
+  /** Answers in progress per client IP in this process (many visitors may share one IP). */
+  MAX_ACTIVE_RUNS_PER_IP: z.coerce.number().int().min(1).max(10_000).default(40),
   /** Open answer streams per visitor and per client IP in this process. */
   MAX_STREAMS_PER_SUBJECT: z.coerce.number().int().min(1).max(1_000).default(8),
   MAX_STREAMS_PER_IP: z.coerce.number().int().min(1).max(100_000).default(200),
@@ -193,14 +205,30 @@ const EnvSchema = z.object({
   /** On SIGTERM, answers in progress get this long to finish before they are stopped (ms). */
   SHUTDOWN_GRACE_MS: z.coerce.number().int().min(0).max(600_000).default(25_000),
   SESSION_TTL_SECONDS: z.coerce.number().int().min(300).max(7 * 86400).default(12 * 3600),
-  /** Console sign-in (single sign-on) lasts this many hours. */
+  /** A console sign-in (single sign-on or password) lasts this many hours. */
   CONSOLE_SESSION_HOURS: z.coerce.number().int().min(1).max(24 * 30).default(12),
+  /**
+   * Mail server for console e-mails (set-password links, notices), e.g. smtps://user:password@mail.example.com:465.
+   * A secret: keep it with SECRET_KEY. Set together with MAIL_FROM; unset, admins hand links over themselves.
+   */
+  SMTP_URL: z
+    .string()
+    .trim()
+    .refine((v) => /^smtps?:\/\/[^/\s]+/i.test(v), "must start with smtp:// or smtps://, e.g. smtps://user:password@mail.example.com:465")
+    .optional(),
+  /** Sender of console e-mails, e.g. "Assistant console <no-reply@example.com>". */
+  MAIL_FROM: z
+    .string()
+    .trim()
+    .max(320)
+    .refine((v) => /^[^\r\n<>@]*<[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+>$|^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(v), "an e-mail address, optionally with a name: Assistant console <no-reply@example.com>")
+    .optional(),
   /** Allow ingestion from private/loopback addresses (development only). */
   INGEST_ALLOW_PRIVATE_NETWORKS: bool.default(false),
   /**
    * User-Agent of the requests that read knowledge sources (pages, sitemaps, robots.txt, APIs), so site
    * admins see who reads them, e.g. "ComuneDiEsempio-assistente/1.0 (+https://www.example.com/assistente)".
-   * Unset: the built-in one. Its first word also selects the robots.txt group, besides "embed-assistant".
+   * Unset: the built-in one. Its first word also selects the robots.txt group, besides "m-ai-a".
    */
   FETCH_USER_AGENT: z
     .string()
@@ -299,11 +327,11 @@ export const evalLimits = (env: NodeJS.ProcessEnv = process.env) => {
 
 /** Provider settings that MODELS_CONFIG replaces (the timeouts and circuit settings still apply). */
 const MODEL_ENV_VARS = [
-  "ANTHROPIC_API_KEY", "ANTHROPIC_MODEL", "ANTHROPIC_FAST_MODEL", "ANTHROPIC_EFFORT", "ANTHROPIC_PRIVATE", "ANTHROPIC_OUTPUT_MARKING",
-  "OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_MODEL", "OPENAI_VISION", "OPENAI_TIMEOUT_MS", "OPENAI_PRIVATE", "OPENAI_OUTPUT_MARKING",
-  "OLLAMA_BASE_URL", "OLLAMA_MODEL", "OLLAMA_VISION", "OLLAMA_CONTEXT_TOKENS", "OLLAMA_TIMEOUT_MS", "OLLAMA_PRIVATE", "OLLAMA_OUTPUT_MARKING",
-  "EMBEDDINGS_BASE_URL", "EMBEDDINGS_API_KEY", "EMBEDDINGS_MODEL", "EMBEDDINGS_BATCH_SIZE", "EMBEDDINGS_PRIVATE",
-  "RERANK_BASE_URL", "RERANK_API_KEY", "RERANK_MODEL", "RERANK_PRIVATE",
+  "ANTHROPIC_API_KEY", "ANTHROPIC_MODEL", "ANTHROPIC_FAST_MODEL", "ANTHROPIC_EFFORT", "ANTHROPIC_PRIVATE", "ANTHROPIC_OUTPUT_MARKING", "ANTHROPIC_REGION",
+  "OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_MODEL", "OPENAI_VISION", "OPENAI_TIMEOUT_MS", "OPENAI_PRIVATE", "OPENAI_OUTPUT_MARKING", "OPENAI_REGION",
+  "OLLAMA_BASE_URL", "OLLAMA_MODEL", "OLLAMA_VISION", "OLLAMA_CONTEXT_TOKENS", "OLLAMA_TIMEOUT_MS", "OLLAMA_PRIVATE", "OLLAMA_OUTPUT_MARKING", "OLLAMA_REGION",
+  "EMBEDDINGS_BASE_URL", "EMBEDDINGS_API_KEY", "EMBEDDINGS_MODEL", "EMBEDDINGS_BATCH_SIZE", "EMBEDDINGS_PRIVATE", "EMBEDDINGS_REGION",
+  "RERANK_BASE_URL", "RERANK_API_KEY", "RERANK_MODEL", "RERANK_PRIVATE", "RERANK_REGION",
 ] as const;
 
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "0.0.0.0", "[::]"]);
@@ -342,6 +370,9 @@ export function checkConfig(cfg: Config, env: NodeJS.ProcessEnv = process.env): 
     }
     if (set.RERANK_API_KEY && !set.RERANK_BASE_URL) warnings.push("RERANK_API_KEY is set without RERANK_BASE_URL and is ignored");
   }
+
+  if (cfg.SMTP_URL && !cfg.MAIL_FROM) errors.push("SMTP_URL is set but MAIL_FROM is not: set both to send console e-mails, or neither");
+  if (!cfg.SMTP_URL && cfg.MAIL_FROM) errors.push("MAIL_FROM is set but SMTP_URL is not: set both to send console e-mails, or neither");
 
   if (set.TRUST_PROXY_HOPS && !cfg.TRUST_PROXY) warnings.push("TRUST_PROXY_HOPS is set but TRUST_PROXY is off, so X-Forwarded-For is not read");
 

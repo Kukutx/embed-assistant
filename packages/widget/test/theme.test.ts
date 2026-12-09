@@ -6,16 +6,17 @@ import { DEFAULT_Z_INDEX, DEFAULT_Z_INDEX_OPEN, PRESET_BASE, SYSTEM_FONT, preset
 import { renderLauncher, resolveLook, safeImageUrl, shortLabel } from "../src/shared.js";
 import { STYLES } from "../src/styles.js";
 import { applyBaseTheme, hostAccent, resolveTheme, setStyle, setStyleNonce, stateTokens, type ThemeState } from "../src/theme-base.js";
-import { applyTheme, resolveVariants, themeCss } from "../src/theme.js";
+import { applyTheme, resolveTheme as resolveChatTheme, resolveVariants, themeCss } from "../src/theme.js";
+import { withoutOldTokens } from "./old-tokens.js";
 
 const state = (s: Partial<ThemeState>): ThemeState => ({ preset: "default", accent: "#2563eb", dark: false, zIndex: DEFAULT_Z_INDEX, zIndexOpen: DEFAULT_Z_INDEX_OPEN, ...s });
 const shadow = () => document.createElement("div").attachShadow({ mode: "open" });
 /** The CSS of the root's stylesheets, by name, in cascade order. */
 const sheets = (root: ShadowRoot) =>
-  root.adoptedStyleSheets.map((s) => [(s as CSSStyleSheet & { eaName?: string }).eaName, [...s.cssRules].map((r) => r.cssText).join("")]);
+  root.adoptedStyleSheets.map((s) => [(s as CSSStyleSheet & { gaName?: string }).gaName, [...s.cssRules].map((r) => withoutOldTokens(r.cssText)).join("")]);
 /** Reads a token from the CSS text of a :host block. */
 const token = (css: string, name: string, block = ":host{") => new RegExp(`${name}:([^;}]+)`).exec(css.slice(css.indexOf(block)))?.[1];
-const HOST_BLOCKS = /:host(\(\[data-ea-scheme="?dark"?\]\))?\s*\{([^}]*)\}/g;
+const HOST_BLOCKS = /:host(\(\[data-ga-scheme="?dark"?\]\))?\s*\{([^}]*)\}/g;
 /** Custom properties after the cascade of the sheets' :host and dark :host rules, with var() resolved. */
 function cascade(sheets: string[], dark: boolean): (name: string) => string {
   const vars: Record<string, string> = {};
@@ -96,7 +97,7 @@ describe("presets", () => {
   });
 
   it("only sets tokens that styles.ts declares", () => {
-    const declared = new Set([...STYLES.matchAll(/(--ea-[a-z0-9-]+)\s*:/g)].map((m) => m[1]));
+    const declared = new Set([...STYLES.matchAll(/(--ga-[a-z0-9-]+)\s*:/g)].map((m) => m[1]));
     for (const preset of Object.values(PRESETS)) {
       for (const k of [...Object.keys(preset.tokens ?? {}), ...Object.keys(preset.dark ?? {})]) expect(declared, k).toContain(k);
     }
@@ -104,53 +105,53 @@ describe("presets", () => {
 
   it("institutional: text feedback, author and time, headings, z-index 1035, 16px title", () => {
     expect(PRESETS.institutional).toMatchObject({ feedback: "text", meta: "name-time", sections: true, zIndex: 1035 });
-    expect(PRESETS.institutional.tokens?.["--ea-title-size"]).toBe("16px");
-    expect(PRESET_BASE.institutional.tokens).toMatchObject({ "--ea-focus": "#c46a00", "--ea-launcher-pill-radius": "4px" });
+    expect(PRESETS.institutional.tokens?.["--ga-title-size"]).toBe("16px");
+    expect(PRESET_BASE.institutional.tokens).toMatchObject({ "--ga-focus": "#c46a00", "--ga-launcher-pill-radius": "4px" });
   });
 });
 
 describe("styles", () => {
   it("every token used has a default (or is set by the theme)", () => {
-    const declared = new Set([...STYLES.matchAll(/(--ea-[a-z0-9-]+)\s*:/g)].map((m) => m[1]));
+    const declared = new Set([...STYLES.matchAll(/(--ga-[a-z0-9-]+)\s*:/g)].map((m) => m[1]));
     // Written by the theme from the state (theme-base.ts stateTokens), always present.
     for (const k of Object.keys(stateTokens(state({ offsetX: 0, offsetY: 0 })))) declared.add(k);
-    const used = new Set([...STYLES.matchAll(/var\((--ea-[a-z0-9-]+)/g)].map((m) => m[1]));
+    const used = new Set([...STYLES.matchAll(/var\((--ga-[a-z0-9-]+)/g)].map((m) => m[1]));
     const missing = [...used].filter((t) => !declared.has(t));
     expect(missing).toEqual([]);
   });
 
   it("institutional font: Titillium Web where the site has it, else the system font of the default (no Tahoma or Geneva)", () => {
-    const font = PRESET_BASE.institutional.tokens!["--ea-font"]!;
+    const font = PRESET_BASE.institutional.tokens!["--ga-font"]!;
     expect(font).not.toMatch(/Tahoma|Geneva/);
     expect(font).toBe(`"Titillium Web",${SYSTEM_FONT}`);
-    expect(PRESETS.institutional.tokens!["--ea-font"]).toBe(font);
+    expect(PRESETS.institutional.tokens!["--ga-font"]).toBe(font);
     expect(SYSTEM_FONT).toMatch(/^system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue","Noto Sans",.*"Microsoft YaHei",sans-serif$/);
-    expect(STYLES).toContain(`--ea-font:${SYSTEM_FONT};`); // the default font
+    expect(STYLES).toContain(`--ga-font:${SYSTEM_FONT};`); // the default font
   });
 
   it("the AI tag on answers looks like the text around it: no box, same size and colour, a dot before it", () => {
     const rules = [...STYLES.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ sel: m[1]!.trim(), body: m[2]! }));
     // No box.
-    expect(rules.filter((r) => r.sel.includes(".ea-ai") && /border|background|padding/.test(r.body)).map((r) => r.sel)).toEqual([]);
-    // Size and colour set once for the whole line (.ea-meta likewise), never for the tag or the subtitle.
-    const line = rules.find((r) => r.sel === ".ea-title-sub")!.body;
-    expect(line).toContain("font-size:var(--ea-font-size-xs)");
-    expect(line).toContain("color:var(--ea-muted)");
+    expect(rules.filter((r) => r.sel.includes(".ga-ai") && /border|background|padding/.test(r.body)).map((r) => r.sel)).toEqual([]);
+    // Size and colour set once for the whole line (.ga-meta likewise), never for the tag or the subtitle.
+    const line = rules.find((r) => r.sel === ".ga-title-sub")!.body;
+    expect(line).toContain("font-size:var(--ga-font-size-xs)");
+    expect(line).toContain("color:var(--ga-muted)");
     // On a header in the brand colour, the header's text colour.
-    expect(rules.find((r) => r.sel === ":host([data-ea-header=solid]) .ea-title-sub")?.body).toBe("color:inherit");
+    expect(rules.find((r) => r.sel === ":host([data-ga-header=solid]) .ga-title-sub")?.body).toBe("color:inherit");
     // A long subtitle or name in a meta line is cut on one line, never wrapped.
-    const cut = rules.find((r) => r.sel.split(",").includes(".ea-meta b") && r.body.includes("text-overflow:ellipsis"));
-    expect(cut?.sel.split(",")).toContain(".ea-subtitle");
+    const cut = rules.find((r) => r.sel.split(",").includes(".ga-meta b") && r.body.includes("text-overflow:ellipsis"));
+    expect(cut?.sel.split(",")).toContain(".ga-subtitle");
     expect(cut?.body).toContain("white-space:nowrap");
     expect(cut?.body).toContain("overflow:hidden");
-    expect(rules.find((r) => r.sel === ".ea-meta")?.body).toContain("white-space:nowrap");
+    expect(rules.find((r) => r.sel === ".ga-meta")?.body).toContain("white-space:nowrap");
     // Names in meta lines in the line's own weight; a person's dot never squeezed by a long name.
-    expect(rules.find((r) => r.sel === ".ea-meta b")?.body).toBe("font-weight:400");
-    expect(rules.find((r) => r.sel === ".ea-author-dot")?.body).toContain("flex:none");
-    const own = rules.filter((r) => /\.ea-(subtitle|ai)\b/.test(r.sel) && /(^|;)\s*(color|font-size|font-weight):/.test(r.body));
+    expect(rules.find((r) => r.sel === ".ga-meta b")?.body).toBe("font-weight:400");
+    expect(rules.find((r) => r.sel === ".ga-author-dot")?.body).toContain("flex:none");
+    const own = rules.filter((r) => /\.ga-(subtitle|ai)\b/.test(r.sel) && /(^|;)\s*(color|font-size|font-weight):/.test(r.body));
     expect(own.map((r) => r.sel)).toEqual([]);
-    const dot = rules.find((r) => r.sel.endsWith("+.ea-ai>[title]::before"));
-    expect(dot?.sel).toBe(".ea-meta b+.ea-ai>[title]::before"); // "Assistente · IA · 11:39"
+    const dot = rules.find((r) => r.sel.endsWith("+.ga-ai>[title]::before"));
+    expect(dot?.sel).toBe(".ga-meta b+.ga-ai>[title]::before"); // "Assistente · IA · 11:39"
     expect(dot?.body).toContain('content:"·"');
   });
 });
@@ -171,7 +172,7 @@ describe("theme resolution", () => {
     expect(resolveTheme({}, undefined, false, "#2563eb").accent).toBe("#2563eb");
   });
 
-  it("host colour order: --ea-brand, CSS variables, a .btn-primary probe, theme-color", () => {
+  it("host colour order: --ga-brand, CSS variables, a .btn-primary probe, theme-color", () => {
     document.head.innerHTML =
       '<meta name="theme-color" content="#8a1538"><style>.btn.btn-primary{background-color:#004d99}.brand-button{background-color:#7a1f5c}</style>';
     expect(hostAccent()).toBe("#004d99"); // probe before theme-color
@@ -180,7 +181,7 @@ describe("theme resolution", () => {
     expect(document.body.children.length).toBe(0); // probe element removed
     document.documentElement.style.setProperty("--bs-primary", "#305631");
     expect(hostAccent()).toBe("#305631");
-    document.documentElement.style.setProperty("--ea-brand", "#a61d24");
+    document.documentElement.style.setProperty("--ga-brand", "#a61d24");
     expect(hostAccent()).toBe("#a61d24");
   });
 
@@ -207,8 +208,8 @@ describe("theme resolution", () => {
     expect(resolveTheme({ zIndex: -5 }, { zIndex: 1.5 }, false, "#2563eb").zIndex).toBe(DEFAULT_Z_INDEX);
   });
 
-  it("open panel z-index: embed option > saved > preset > default, apart from the button's", () => {
-    const open = (o: Parameters<typeof resolveTheme>[0], saved?: Parameters<typeof resolveTheme>[1]) => resolveTheme(o, saved, false, "#2563eb").zIndexOpen;
+  it("open panel z-index: embed option > saved > preset > default, apart from the button's (chat UI only)", () => {
+    const open = (o: Parameters<typeof resolveTheme>[0], saved?: Parameters<typeof resolveTheme>[1]) => resolveChatTheme(o, saved, false, "#2563eb").zIndexOpen;
     expect(open({ zIndexOpen: 0 }, { zIndexOpen: 500 })).toBe(0);
     expect(open({}, { zIndexOpen: 500 })).toBe(500);
     expect(open({}, { zIndexOpen: null })).toBe(DEFAULT_Z_INDEX_OPEN);
@@ -216,13 +217,15 @@ describe("theme resolution", () => {
     expect(open({ zIndexOpen: 2147483648 })).toBe(DEFAULT_Z_INDEX_OPEN);
     // Every built-in preset opens above accessibility and cookie widgets, also those that keep the button low.
     for (const preset of Object.keys(PRESET_BASE)) expect(open({ preset }), preset).toBe(DEFAULT_Z_INDEX_OPEN);
-    const pa = resolveTheme({ preset: "institutional", zIndex: 10 }, { zIndex: 20 }, false, "#2563eb");
+    const pa = resolveChatTheme({ preset: "institutional", zIndex: 10 }, { zIndex: 20 }, false, "#2563eb");
     expect([pa.zIndex, pa.zIndexOpen]).toEqual([10, DEFAULT_Z_INDEX_OPEN]);
+    // The loader never shows the panel: its theme leaves the panel's stacking out.
+    expect(resolveTheme({ zIndexOpen: 7 }, { zIndexOpen: 400 }, false, "#2563eb").zIndexOpen).toBeUndefined();
     // The default sits above the 2147483645 that such widgets use, within the CSS maximum.
     expect(DEFAULT_Z_INDEX_OPEN).toBeGreaterThan(2147483645);
     expect(DEFAULT_Z_INDEX_OPEN).toBeLessThanOrEqual(2147483647);
-    // A preset value comes after the embed option and the saved one.
-    const base = PRESET_BASE.minimal;
+    // A preset value comes after the embed option and the saved one (the full presets: the loader never shows the panel).
+    const base = PRESETS.minimal;
     base.zIndexOpen = 3000;
     try {
       expect(open({ preset: "minimal" })).toBe(3000);
@@ -234,20 +237,23 @@ describe("theme resolution", () => {
   });
 
   it("the open panel stacks with its own token; the button, the hint and an inline chat keep the button's", () => {
-    const s = resolveTheme({ zIndex: 1035, zIndexOpen: 5000 }, undefined, false, "#2563eb");
-    expect(stateTokens(s)).toMatchObject({ "--ea-z-index": "1035", "--ea-z-index-open": "5000" });
+    const s = resolveChatTheme({ zIndex: 1035, zIndexOpen: 5000 }, undefined, false, "#2563eb");
+    expect(stateTokens(s)).toMatchObject({ "--ga-z-index": "1035" });
+    expect(stateTokens(s)).not.toHaveProperty("--ga-z-index-open");
+    expect(token(themeCss(s), "--ga-z-index-open")).toBe("5000");
+    expect(token(themeCss(state({ zIndexOpen: undefined })), "--ga-z-index-open")).toBe(String(DEFAULT_Z_INDEX_OPEN));
     // The declarations of the rule that starts with the selector (a line or a "}" before it).
     const rule = (selector: string) => new RegExp(`(?:^|[}\\n])${selector.replace(/\./g, "\\.")}(?:,[^{]*)?\\{([^}]*)`).exec(STYLES)?.[1] ?? "";
-    expect(rule(".ea-panel")).toContain("z-index:var(--ea-z-index-open)");
-    expect(rule(".ea-panel.ea-inline")).toContain("z-index:var(--ea-z-index)");
-    expect(token(STYLES, "--ea-z-index-open")).toBe(String(DEFAULT_Z_INDEX_OPEN));
+    expect(rule(".ga-panel")).toContain("z-index:var(--ga-z-index-open)");
+    expect(rule(".ga-panel.ga-inline")).toContain("z-index:var(--ga-z-index)");
+    expect(token(STYLES, "--ga-z-index-open")).toBe(String(DEFAULT_Z_INDEX_OPEN));
   });
 
   it("offsets: embed option > saved, written as tokens only when set", () => {
     const s = resolveTheme({ offsetY: 96 }, { offsetX: 24, offsetY: 10 }, false, "#2563eb");
     expect([s.offsetX, s.offsetY]).toEqual([24, 96]);
-    expect(stateTokens(s)).toMatchObject({ "--ea-offset-x": "24px", "--ea-offset-y": "96px", "--ea-z-index": String(DEFAULT_Z_INDEX) });
-    expect(stateTokens(resolveTheme({}, { offsetX: null }, false, "#2563eb"))).not.toHaveProperty("--ea-offset-x");
+    expect(stateTokens(s)).toMatchObject({ "--ga-offset-x": "24px", "--ga-offset-y": "96px", "--ga-z-index": String(DEFAULT_Z_INDEX) });
+    expect(stateTokens(resolveTheme({}, { offsetX: null }, false, "#2563eb"))).not.toHaveProperty("--ga-offset-x");
     expect(resolveTheme({ offsetX: 401 }, undefined, false, "#2563eb").offsetX).toBeUndefined();
   });
 
@@ -259,27 +265,27 @@ describe("theme resolution", () => {
 
   it("links are readable on the backgrounds they are drawn on, boxed answers in dark mode included", () => {
     const css = themeCss(state({ preset: "institutional", accent: "#305631", dark: true }));
-    const darkLink = token(css, "--ea-accent-link", ":host([data-ea-scheme=dark]){")!;
-    expect(contrast(darkLink, "#25272c")).toBeGreaterThanOrEqual(4.5); // --ea-surface, the box of an answer
-    expect(contrast(darkLink, "#17181b")).toBeGreaterThanOrEqual(4.5); // --ea-bg
-    const lightLink = token(css, "--ea-accent-link")!;
+    const darkLink = token(css, "--ga-accent-link", ":host([data-ga-scheme=dark]){")!;
+    expect(contrast(darkLink, "#25272c")).toBeGreaterThanOrEqual(4.5); // --ga-surface, the box of an answer
+    expect(contrast(darkLink, "#17181b")).toBeGreaterThanOrEqual(4.5); // --ga-bg
+    const lightLink = token(css, "--ga-accent-link")!;
     expect(contrast(lightLink, "#f5f6f7")).toBeGreaterThanOrEqual(4.5);
   });
 
   it("writes the theme last and sets the variant attributes on the host", () => {
     const root = shadow();
-    setStyle(root, "styles", ":host{--ea-accent:#000}", true);
+    setStyle(root, "styles", ":host{--ga-accent:#000}", true);
     applyBaseTheme(root, state({ preset: "institutional", accent: "#305631" }));
     applyTheme(root, state({ preset: "institutional", accent: "#305631" }));
     expect(sheets(root).map(([name]) => name)).toEqual(["styles", "base-theme", "theme"]);
-    expect(sheets(root).at(-1)![1]).toContain("--ea-accent: #305631");
+    expect(sheets(root).at(-1)![1]).toContain("--ga-accent: #305631");
     const host = root.host;
-    expect(host.getAttribute("data-ea-header")).toBe("solid");
-    expect(host.getAttribute("data-ea-suggestions")).toBe("list");
-    expect(host.getAttribute("data-ea-feedback")).toBe("text");
-    expect(host.getAttribute("data-ea-meta")).toBe("name-time");
-    expect(host.getAttribute("data-ea-sections")).toBe("true");
-    expect(host.getAttribute("data-ea-scheme")).toBe("light");
+    expect(host.getAttribute("data-ga-header")).toBe("solid");
+    expect(host.getAttribute("data-ga-suggestions")).toBe("list");
+    expect(host.getAttribute("data-ga-feedback")).toBe("text");
+    expect(host.getAttribute("data-ga-meta")).toBe("name-time");
+    expect(host.getAttribute("data-ga-sections")).toBe("true");
+    expect(host.getAttribute("data-ga-scheme")).toBe("light");
   });
 
   it("variants: the saved theme's choice, else the preset's, else the default", () => {
@@ -291,9 +297,9 @@ describe("theme resolution", () => {
   });
 
   it("applies the saved radius only with the default preset", () => {
-    expect(themeCss(state({ radius: 0 }))).toContain("--ea-radius:0px");
-    expect(themeCss(state({ preset: "institutional", radius: 0 }))).toContain("--ea-radius:4px");
-    expect(themeCss(state({ preset: "institutional", radius: 0 }))).not.toContain("--ea-radius:0px");
+    expect(themeCss(state({ radius: 0 }))).toContain("--ga-radius:0px");
+    expect(themeCss(state({ preset: "institutional", radius: 0 }))).toContain("--ga-radius:4px");
+    expect(themeCss(state({ preset: "institutional", radius: 0 }))).not.toContain("--ga-radius:0px");
   });
 
   it("focus halo stands out from the ring it surrounds: any accent, light and dark, before and after the chat loads", () => {
@@ -305,13 +311,13 @@ describe("theme resolution", () => {
       for (const accent of ["#ffe600", "#a3e635", "#00ffff", "#ffffff", "#111111", ...grid])
         for (const dark of [false, true]) {
           const s = state({ preset, accent, dark });
-          // Chat loaded: styles.ts, then the theme. The ring is --ea-focus.
+          // Chat loaded: styles.ts, then the theme. The ring is --ga-focus.
           const app = cascade([styles, themeCss(s)], dark);
-          // Button only: the loader's ring is var(--ea-focus, var(--ea-accent)).
+          // Button only: the loader's ring is var(--ga-focus, var(--ga-accent)).
           const root = shadow();
           applyBaseTheme(root, s);
           const btn = cascade(sheets(root).map(([, css]) => css!), dark);
-          const pairs = [[app("--ea-focus"), app("--ea-focus-halo")], [btn("--ea-focus") || btn("--ea-accent"), btn("--ea-focus-halo")]];
+          const pairs = [[app("--ga-focus"), app("--ga-focus-halo")], [btn("--ga-focus") || btn("--ga-accent"), btn("--ga-focus-halo")]];
           // 3:1 is the floor for a focus indicator; the halo is picked like text, so it reaches 4.5:1.
           for (const [ring, halo] of pairs) expect(contrast(toHex(ring)!, toHex(halo)!), `${preset} ${accent} ${dark ? "dark" : "light"}`).toBeGreaterThanOrEqual(4.5);
         }
@@ -374,7 +380,7 @@ describe("image icon", () => {
     expect(img.getAttribute("alt")).toBe(""); // the button has its own name
     img.dispatchEvent(new Event("error"));
     expect(b.querySelector("img")).toBeNull();
-    expect(b.querySelector(".ea-look-icon svg")).not.toBeNull();
+    expect(b.querySelector(".ga-look-icon svg")).not.toBeNull();
   });
 });
 
@@ -389,7 +395,7 @@ describe("launcher", () => {
 
   it("is a toggle with one name: aria-expanded changes, the name does not", () => {
     const b = document.createElement("button");
-    b.setAttribute("data-ea-name", "Assistente virtuale");
+    b.setAttribute("data-ga-name", "Assistente virtuale");
     b.setAttribute("aria-label", "Chiudi la chat"); // what an older chat UI writes before rendering
     renderLauncher(b, { icon: "chat" }, true);
     expect([b.getAttribute("aria-label"), b.getAttribute("aria-expanded")]).toEqual(["Assistente virtuale", "true"]);
@@ -400,7 +406,7 @@ describe("launcher", () => {
   });
 
   it("takes an explicit shape over the preset's: embed option, then saved setting", () => {
-    const radius = (s: ThemeState) => stateTokens(s)["--ea-launcher-radius"];
+    const radius = (s: ThemeState) => stateTokens(s)["--ga-launcher-radius"];
     expect(radius(resolveTheme({ preset: "minimal", launcherShape: "square" }, undefined, false, "#2563eb"))).toBe("4px");
     expect(radius(resolveTheme({ launcherShape: "circle" }, { preset: "minimal", launcherShape: "square" }, false, "#2563eb"))).toBe("50%");
     expect(radius(resolveTheme({}, { launcherShape: "square" }, false, "#2563eb"))).toBe("4px");

@@ -7,7 +7,7 @@
  * makes, and every SYNC_MS (so changes made on another replica arrive within that time).
  */
 import { createHash } from "node:crypto";
-import type { DataLocation, ModelConnection, ModelConnectionInput, ModelConnectionPatch, ModelConnectionProbe } from "@embed-assistant/protocol";
+import type { DataLocation, ModelConnection, ModelConnectionInput, ModelConnectionPatch, ModelConnectionProbe, Region } from "@m-ai-a/protocol";
 import type { Logger } from "pino";
 import type { Sql } from "../db/pool.js";
 import { guardedFetch, refusedBeforeLookup } from "../knowledge/safeFetch.js";
@@ -20,15 +20,15 @@ import type { ModelRegistry, TenantDeployment, TenantOrder } from "./registry.js
 import { ModelError, type ChatModel } from "./types.js";
 import { modelProblem, type ModelProblemCode } from "./problems.js";
 import { ApiError } from "../lib/errors.js";
-import { ErrorCode } from "@embed-assistant/protocol";
+import { ErrorCode } from "@m-ai-a/protocol";
 import { maskSecrets } from "../lib/secrets.js";
-import { dataLocation } from "./location.js";
+import { ANTHROPIC_API_URL, dataLocation } from "./location.js";
+import { regionOf, storedRegion } from "./region.js";
 import { isUnreadable, readSecret, SECRET_UNREADABLE } from "../lib/storedSecrets.js";
 import { PRIVATE_ALIAS } from "./registry.js";
 import { availabilityOf, dayOf } from "./expiry.js";
 
 export const SYNC_MS = 15_000;
-const ANTHROPIC_URL = "https://api.anthropic.com";
 
 export interface ModelConnectionRow {
   id: string;
@@ -51,6 +51,8 @@ export interface ModelConnectionRow {
   available_until?: Date | string | null;
   /** 037: how its output is marked as AI-generated, or null. */
   output_marking?: string | null;
+  /** 048: where it processes the data as an admin set it ('eu', 'non_eu', 'unknown'), or null for the default. */
+  region?: string | null;
   created_at: Date;
   updated_at: Date;
 }
@@ -76,9 +78,9 @@ export function connectionLocation(t: { provider: string; baseUrl: string | null
 
 /**
  * `key` reads the stored key, to say when it cannot be read; `warnDays`: MODEL_EXPIRY_WARNING_DAYS; `timeZone`: the viewer's,
- * in which the days to `availableUntil` are counted.
+ * in which the days to `availableUntil` are counted; `hostingCountry`: the vendor's (models on this network are there).
  */
-export const toModelConnection = (r: ModelConnectionRow, allowPrivate: boolean, key: Buffer, warnDays = 60, timeZone = "UTC"): ModelConnection => ({
+export const toModelConnection = (r: ModelConnectionRow, allowPrivate: boolean, key: Buffer, warnDays = 60, timeZone = "UTC", hostingCountry: string | null = null): ModelConnection => ({
   id: r.id,
   name: r.name,
   provider: r.provider,
@@ -98,6 +100,7 @@ export const toModelConnection = (r: ModelConnectionRow, allowPrivate: boolean, 
   availableUntil: dayOf(r.available_until),
   ...availabilityOf(dayOf(r.available_until), warnDays, new Date(), timeZone),
   outputMarking: r.output_marking ?? null,
+  ...regionOf({ provider: r.provider, baseUrl: r.base_url, model: r.model, region: storedRegion(r.region) }, hostingCountry),
   createdAt: iso(r.created_at),
   updatedAt: iso(r.updated_at),
 });
@@ -116,12 +119,12 @@ export async function getConnection(sql: Sql, tenantId: string, id: string): Pro
 export async function createConnection(d: ConnectionDeps, tenantId: string, input: ModelConnectionInput): Promise<ModelConnectionRow> {
   const [row] = await d.sql<ModelConnectionRow[]>`
     INSERT INTO model_connections (id, tenant_id, name, provider, base_url, model, api_key_enc, api_key_hint, aliases, vision, context_tokens, enabled,
-      trusted_private, input_price_per_mtok, output_price_per_mtok, available_until, output_marking)
+      trusted_private, input_price_per_mtok, output_price_per_mtok, available_until, output_marking, region)
     VALUES (${newId("mdl")}, ${tenantId}, ${input.name}, ${input.provider}, ${input.baseUrl}, ${input.model},
       ${input.apiKey ? encrypt(d.key, input.apiKey) : null}, ${input.apiKey ? hint(input.apiKey) : null},
       ${[...new Set(input.aliases)]}, ${input.vision}, ${input.contextTokens}, ${input.enabled},
       ${input.trustedPrivate ?? false}, ${input.inputPricePerMillion ?? null}, ${input.outputPricePerMillion ?? null},
-      ${input.availableUntil ?? null}, ${input.outputMarking ?? null})
+      ${input.availableUntil ?? null}, ${input.outputMarking ?? null}, ${input.region ?? null})
     RETURNING *`;
   return row!;
 }
@@ -145,9 +148,18 @@ export async function updateConnection(d: ConnectionDeps, tenantId: string, id: 
   if (patch.outputPricePerMillion !== undefined) set.output_price_per_mtok = patch.outputPricePerMillion;
   if (patch.availableUntil !== undefined) set.available_until = patch.availableUntil;
   if (patch.outputMarking !== undefined) set.output_marking = patch.outputMarking;
+  // A region set by hand is for one address and model: another one goes back to its default, unless the same request
+  // sets another region (the console sends every field, the region it showed included).
+  const moved = [
+    patch.baseUrl !== undefined ? d.sql`base_url IS DISTINCT FROM ${patch.baseUrl}::text` : null,
+    patch.model !== undefined ? d.sql`model IS DISTINCT FROM ${patch.model}::text` : null,
+  ].filter((x) => x !== null);
+  const region = patch.region === undefined ? d.sql`region` : d.sql`${patch.region}::text`;
+  if (patch.region !== undefined && !moved.length) set.region = patch.region;
+  const regionSet = moved.length ? d.sql`, region = CASE WHEN (${moved.reduce((a, b) => d.sql`${a} OR ${b}`)}) AND region IS NOT DISTINCT FROM ${region} THEN NULL ELSE ${region} END` : d.sql``;
   if (!Object.keys(set).length) return getConnection(d.sql, tenantId, id);
   const [row] = await d.sql<ModelConnectionRow[]>`
-    UPDATE model_connections SET ${d.sql(set)}, updated_at = now()
+    UPDATE model_connections SET ${d.sql(set)}${regionSet}, updated_at = now()
     WHERE tenant_id = ${tenantId} AND id = ${id} RETURNING *`;
   return row ?? null;
 }
@@ -168,6 +180,8 @@ export interface ConnectionTarget {
   contextTokens?: number | null;
   /** Trusted with private data although outside this network. */
   trustedPrivate?: boolean;
+  /** Where it processes the data as an admin set it; null or unset: the default for its address. */
+  region?: Region | null;
 }
 
 /** A problem with the details themselves, found before any call. */
@@ -209,7 +223,7 @@ export function buildChatModel(t: ConnectionTarget, allowPrivate: boolean, first
   const outside = allowPrivate ? undefined : true;
   const refusedAddress = refusedTarget(t.baseUrl, allowPrivate);
   if (t.provider === "anthropic") {
-    return new AnthropicChat({ id: t.id, model: t.model, apiKey: t.apiKey ?? undefined, baseUrl: t.baseUrl ?? undefined, fetch, firstTokenTimeoutMs, stallTimeoutMs, privateOverride, outside, refusedAddress });
+    return new AnthropicChat({ id: t.id, model: t.model, apiKey: t.apiKey ?? undefined, baseUrl: t.baseUrl ?? undefined, fetch, firstTokenTimeoutMs, stallTimeoutMs, privateOverride, outside, refusedAddress, region: t.region ?? undefined });
   }
   return new OpenAICompatibleChat({
     id: t.id,
@@ -225,6 +239,7 @@ export function buildChatModel(t: ConnectionTarget, allowPrivate: boolean, first
     privateOverride,
     outside,
     refusedAddress,
+    region: t.region ?? undefined,
   });
 }
 
@@ -278,7 +293,7 @@ export async function listProviderModels(t: Omit<ProbeTarget, "id" | "model">, a
   if (t.keyUnreadable) throw new ApiError(ErrorCode.BadRequest, KEY_UNREADABLE, { reason: SECRET_UNREADABLE });
   const problem = targetProblem(t);
   if (problem) throw new Error(problem);
-  const base = (t.baseUrl ?? (t.provider === "anthropic" ? ANTHROPIC_URL : "")).replace(/\/$/, "");
+  const base = (t.baseUrl ?? (t.provider === "anthropic" ? ANTHROPIC_API_URL : "")).replace(/\/$/, "");
   const url = t.provider === "anthropic" ? `${base}/v1/models?limit=1000` : `${base}/models`;
   const headers: Record<string, string> =
     t.provider === "anthropic"
@@ -369,7 +384,7 @@ export class ConnectionSync {
           // What its calls go to: a change forgets its failures (ModelRegistry.setTenantDeployments).
           target: createHash("sha256").update(JSON.stringify([r.provider, r.base_url, r.model, apiKey])).digest("base64url"),
           model: buildChatModel(
-            { id: r.id, provider: r.provider, baseUrl: r.base_url, model: r.model, apiKey, vision: r.vision, contextTokens: r.context_tokens, trustedPrivate: r.trusted_private },
+            { id: r.id, provider: r.provider, baseUrl: r.base_url, model: r.model, apiKey, vision: r.vision, contextTokens: r.context_tokens, trustedPrivate: r.trusted_private, region: storedRegion(r.region) },
             this.d.allowPrivate,
             this.d.firstTokenTimeoutMs,
             this.d.stallTimeoutMs,

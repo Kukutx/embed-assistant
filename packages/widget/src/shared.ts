@@ -4,8 +4,9 @@ declare global {
   const __VERSION__: string;
   const __APP_FILE__: string;
   interface Window {
-    EmbedAssistant?: EmbedAssistantApi;
-    __embedAssistantMount?: (ctx: MountContext) => AppHandle;
+    MAiA?: MAiAApi;
+    EmbedAssistant?: MAiAApi; // the old name, an alias until 1.0.48
+    __mAiAMount?: (ctx: MountContext) => AppHandle;
   }
 }
 
@@ -36,7 +37,7 @@ export interface ToolRegistration {
 }
 export type Listener = (detail: unknown) => void;
 
-/** Options read from the script tag (data-*) or passed to EmbedAssistant.init(). */
+/** Options read from the script tag (data-*) or passed to MAiA.init(). */
 export interface WidgetOptions {
   widgetId: string;
   /** API origin, defaults to the origin the loader was served from. */
@@ -68,11 +69,11 @@ export interface WidgetOptions {
   /** false leaves the answer text out of the "message" event (data-message-content="false"). */
   messageContent: boolean;
   /**
-   * z-index of the button and the hint as given (data-z-index / EmbedAssistantConfig.zIndex). Absent = saved theme,
-   * then preset: the value in use is ThemeState.zIndex, also the token --ea-z-index.
+   * z-index of the button and the hint as given (data-z-index / MAiAConfig.zIndex). Absent = saved theme,
+   * then preset: the value in use is ThemeState.zIndex, also the token --ga-z-index.
    */
   zIndex?: number | undefined;
-  /** z-index of the open panel (data-z-index-open), in the same order: ThemeState.zIndexOpen, token --ea-z-index-open. */
+  /** z-index of the open panel (data-z-index-open), in the same order: ThemeState.zIndexOpen, token --ga-z-index-open. */
   zIndexOpen?: number | undefined;
   /** Distance (px) of the button and the panel from the side and the bottom of the window (data-offset-x/-y). */
   offsetX?: number | undefined;
@@ -93,7 +94,7 @@ export interface WidgetOptions {
   /** Set by the loader when the chat is rendered inline in `target`. */
   inline?: boolean;
   /**
-   * Your own wording for any of the widget's texts (`EmbedAssistantConfig.strings`), e.g. for a
+   * Your own wording for any of the widget's texts (`MAiAConfig.strings`), e.g. for a
    * language the widget does not ship: `{ placeholder: "اكتب سؤالك", send: "إرسال" }` with `locale: "ar"`.
    */
   strings?: Record<string, string> | undefined;
@@ -108,8 +109,8 @@ export interface SearchResult {
   snippet: string;
 }
 
-/** Public JavaScript API: `window.EmbedAssistant`. Calls made before the app loads are queued. */
-export interface EmbedAssistantApi {
+/** Public JavaScript API: `window.MAiA`. Calls made before the app loads are queued. */
+export interface MAiAApi {
   readonly version: string;
   open(): void;
   close(): void;
@@ -138,7 +139,7 @@ export interface EmbedAssistantApi {
   destroy(): void;
   /**
    * Run commands written as arrays, e.g. `push(["open"], ["on", "ready", fn])`. A page can queue them in
-   * `window.EmbedAssistant = window.EmbedAssistant || []` whether or not the loader has run yet.
+   * `window.MAiA = window.MAiA || []` whether or not the loader has run yet.
    */
   push(...commands: unknown[][]): void;
 }
@@ -287,12 +288,12 @@ export function lookIcon(look: Look, size: number, onFail = (img: HTMLElement) =
     img.height = size;
     img.decoding = "async";
     img.referrerPolicy = "no-referrer";
-    img.className = "ea-look-img";
+    img.className = "ga-look-img";
     img.onerror = () => onFail(img);
     return img;
   }
   const span = document.createElement("span");
-  span.className = "ea-look-icon";
+  span.className = "ga-look-icon";
   span.innerHTML = iconSvg(look.icon, size);
   return span;
 }
@@ -317,25 +318,26 @@ export function shortLabel(value: string | null | undefined, max = 40): string {
 }
 
 /**
- * Fill the floating button, a toggle for the panel: icon (+ label when set) while closed, a close cross while open.
- * Its name never changes (the open state is aria-expanded): the visible label, else data-ea-name (set by the loader).
+ * Fill the floating button, a toggle for the panel: icon (+ label when set) while closed, `cross` while open (the chat
+ * UI passes CLOSE_ICON; the loader draws the button closed only, so it does not ship the icon).
+ * Its name never changes (the open state is aria-expanded): the visible label, else data-ga-name (set by the loader).
  */
-export function renderLauncher(el: HTMLButtonElement, look: Look, opened: boolean): void {
+export function renderLauncher(el: HTMLButtonElement, look: Look, opened: boolean, cross = ""): void {
   const full = shortLabel(look.launcherLabel);
   const label = opened ? "" : full;
-  el.classList.toggle("ea-pill", Boolean(label));
+  el.classList.toggle("ga-pill", Boolean(label));
   el.setAttribute("aria-expanded", String(opened));
   // A visible label must be part of the name (WCAG "label in name").
-  const name = full || el.getAttribute("data-ea-name");
+  const name = full || el.getAttribute("data-ga-name");
   if (name) el.setAttribute("aria-label", name);
   if (opened) {
-    el.innerHTML = CLOSE_ICON;
+    el.innerHTML = cross;
     return;
   }
   el.replaceChildren(lookIcon(look, label ? 22 : 30));
   if (label) {
     const text = document.createElement("span");
-    text.className = "ea-launcher-label";
+    text.className = "ga-launcher-label";
     text.textContent = label;
     el.appendChild(text);
   }

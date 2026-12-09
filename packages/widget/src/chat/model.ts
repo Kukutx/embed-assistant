@@ -1,10 +1,11 @@
 /** The conversation's messages as the chat UI holds them. No DOM. */
-import type { Citation, Message } from "@embed-assistant/protocol";
+import type { Citation, Message } from "@m-ai-a/protocol";
 
 export interface ToolChip {
   callId: string;
   title: string;
-  state: "running" | "waiting" | "done" | "error" | "declined";
+  /** `stopped`: still under way or waiting when the answer was stopped (not done). */
+  state: "running" | "waiting" | "done" | "error" | "declined" | "stopped";
 }
 
 export interface ViewMessage {
@@ -39,6 +40,8 @@ export interface ViewMessage {
   quotes?: boolean;
   /** Its stream is down: the browser is offline or reconnects keep failing. */
   offline?: boolean;
+  /** Stopped by a pause of the widget: the pause's notice and links under it, until the server takes a question again. */
+  paused?: boolean;
 }
 
 /** An image or file chosen for the next question. */

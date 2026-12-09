@@ -121,36 +121,50 @@ export class Composer {
   private readonly count: HTMLParagraphElement;
   /** The server takes no files in this chat (it said so): the attach button stays hidden. */
   filesOff = false;
+  /** The send button has the focus. */
+  private sendFocused = false;
 
   constructor(private readonly d: ComposerDeps) {
     const { chat } = d;
-    const input = (this.input = h("textarea", { class: "ea-input", rows: "1", maxlength: String(QUESTION_MAX_CHARS), dir: "auto" }));
-    this.count = h("p", { class: "ea-count", hidden: true });
-    this.sendBtn = h("button", { class: "ea-send", type: "button", html: I.send, disabled: true });
-    this.disclaimer = h("p", { class: "ea-disclaimer", id: "ea-notes" });
-    this.notesBtn = h("button", { class: "ea-icon-btn ea-notes-btn", type: "button", html: I.info, hidden: true, "aria-expanded": "false", "aria-controls": "ea-notes" });
-    this.micBtn = h("button", { class: "ea-icon-btn ea-mic", type: "button", html: I.mic, hidden: true, "aria-pressed": "false" });
-    this.attachBtn = h("button", { class: "ea-icon-btn ea-attach", type: "button", html: I.plus, hidden: true, "aria-describedby": "ea-attach-hint" });
-    this.attachHint = h("p", { class: "ea-attach-hint", id: "ea-attach-hint", hidden: true });
+    const input = (this.input = h("textarea", { class: "ga-input", rows: "1", maxlength: String(QUESTION_MAX_CHARS), dir: "auto" }));
+    this.count = h("p", { class: "ga-count", hidden: true });
+    this.sendBtn = h("button", { class: "ga-send", type: "button", html: I.send, disabled: true });
+    this.disclaimer = h("p", { class: "ga-disclaimer", id: "ga-notes" });
+    this.notesBtn = h("button", { class: "ga-icon-btn ga-notes-btn", type: "button", html: I.info, hidden: true, "aria-expanded": "false", "aria-controls": "ga-notes" });
+    this.micBtn = h("button", { class: "ga-icon-btn ga-mic", type: "button", html: I.mic, hidden: true, "aria-pressed": "false" });
+    this.attachBtn = h("button", { class: "ga-icon-btn ga-attach", type: "button", html: I.plus, hidden: true, "aria-describedby": "ga-attach-hint" });
+    this.attachHint = h("p", { class: "ga-attach-hint", id: "ga-attach-hint", hidden: true });
     this.fileInput = h("input", { type: "file", accept: ATTACHMENT_IMAGE_TYPES.join(","), multiple: true, hidden: true, tabindex: "-1" });
-    this.tray = h("div", { class: "ea-tray", hidden: true });
+    this.tray = h("div", { class: "ga-tray", hidden: true });
     this.footer = h(
       "div",
-      { class: "ea-footer" },
+      { class: "ga-footer" },
       this.tray,
       this.attachHint,
       d.ack.el,
-      h("div", { class: "ea-composer" }, this.attachBtn, this.fileInput, input, this.micBtn, this.notesBtn, this.sendBtn),
+      h("div", { class: "ga-composer" }, this.attachBtn, this.fileInput, input, this.micBtn, this.notesBtn, this.sendBtn),
       this.count,
       this.disclaimer,
     );
 
     this.notesBtn.addEventListener("click", () => {
-      const open = !this.disclaimer.classList.contains("ea-notes-open");
-      this.disclaimer.classList.toggle("ea-notes-open", open);
+      const open = !this.disclaimer.classList.contains("ga-notes-open");
+      this.disclaimer.classList.toggle("ga-notes-open", open);
       this.notesBtn.setAttribute("aria-expanded", String(open));
     });
-    this.sendBtn.addEventListener("click", () => (chat.answering ? void chat.stop() : this.submit()));
+    this.sendBtn.addEventListener("click", () => {
+      // Turned off while it had the focus (syncSendButton): a press does nothing, not even stop a dictation (submit would).
+      if (this.sendBtn.getAttribute("aria-disabled") === "true") return;
+      if (chat.answering) void chat.stop();
+      else this.submit();
+    });
+    this.sendBtn.addEventListener("focus", () => (this.sendFocused = true));
+    this.sendBtn.addEventListener("blur", () => {
+      // The window lost the focus (another window, another tab): the button keeps it within the page.
+      if (!document.hasFocus() && (this.sendBtn.getRootNode() as ShadowRoot).activeElement === this.sendBtn) return;
+      this.sendFocused = false;
+      this.syncSendButton();
+    });
     this.micBtn.addEventListener("click", () => this.toggleVoice());
     this.attachBtn.addEventListener("click", () => this.fileInput.click());
     this.fileInput.addEventListener("change", () => {
@@ -182,14 +196,14 @@ export class Composer {
     panel.addEventListener("dragover", (e) => {
       if (this.canAttach() && e.dataTransfer?.types.includes("Files")) {
         e.preventDefault();
-        panel.classList.add("ea-drop");
+        panel.classList.add("ga-drop");
       }
     });
     panel.addEventListener("dragleave", (e) => {
-      if (e.target === panel || !panel.contains(e.relatedTarget as Node | null)) panel.classList.remove("ea-drop");
+      if (e.target === panel || !panel.contains(e.relatedTarget as Node | null)) panel.classList.remove("ga-drop");
     });
     panel.addEventListener("drop", (e) => {
-      panel.classList.remove("ea-drop");
+      panel.classList.remove("ga-drop");
       if (!this.canAttach() || !e.dataTransfer?.files.length) return;
       e.preventDefault();
       void this.addFiles([...e.dataTransfer.files]);
@@ -271,10 +285,25 @@ export class Composer {
 
   syncSendButton() {
     const t = this.d.env.t;
+    const btn = this.sendBtn;
     const busy = this.d.chat.answering;
-    this.sendBtn.innerHTML = busy ? I.stop : I.send;
-    this.sendBtn.disabled = !busy && !this.input.value.trim() && !this.pending.length;
-    label(this.sendBtn, busy ? t.stop : t.send);
+    btn.innerHTML = busy ? I.stop : I.send;
+    const off = !busy && !this.input.value.trim() && !this.pending.length;
+    // Turned off while it has the focus (Stop pressed, the answer ended, a question sent from it): a disabled button
+    // would drop the focus to the page, so it stays focusable, marked unavailable, until the focus moves on.
+    const keep = off && this.sendFocused;
+    btn.disabled = off && !keep;
+    if (keep) btn.setAttribute("aria-disabled", "true");
+    else btn.removeAttribute("aria-disabled");
+    label(btn, busy ? t.stop : t.send);
+  }
+
+  /**
+   * The focus to the input box after an action elsewhere in the panel, without scrolling: in an inline chat taller than
+   * the window, scrolling would move the page away from what the visitor is reading (typing brings the box into view).
+   */
+  focus() {
+    this.input.focus({ preventScroll: true });
   }
 
   /** A question that went nowhere: back in the box, unless the visitor typed something else. */
@@ -315,7 +344,7 @@ export class Composer {
     const done = () => {
       if (this.recognition !== rec) return;
       this.recognition = null;
-      this.micBtn.classList.remove("ea-mic-on");
+      this.micBtn.classList.remove("ga-mic-on");
       this.micBtn.setAttribute("aria-pressed", "false");
       this.d.labels();
       if (this.d.isOpen()) this.input.focus();
@@ -327,7 +356,7 @@ export class Composer {
       done();
     };
     this.recognition = rec;
-    this.micBtn.classList.add("ea-mic-on");
+    this.micBtn.classList.add("ga-mic-on");
     this.micBtn.setAttribute("aria-pressed", "true");
     this.d.labels();
     try {
@@ -444,7 +473,7 @@ export class Composer {
     this.tray.replaceChildren(
       ...this.pending.map((p) => {
         const what = p.image ? t.removeImage : t.removeFile;
-        const remove = h("button", { class: "ea-tray-x", type: "button", html: I.x, "aria-label": `${what}: ${p.name}`, title: what });
+        const remove = h("button", { class: "ga-tray-x", type: "button", html: I.x, "aria-label": `${what}: ${p.name}`, title: what });
         remove.addEventListener("click", () => {
           if (p.url) URL.revokeObjectURL(p.url);
           this.pending = this.pending.filter((x) => x !== p);
@@ -452,14 +481,14 @@ export class Composer {
           this.syncSendButton();
           this.input.focus();
         });
-        const bad = p.error ? " ea-tray-bad" : "";
-        if (p.image) return h("div", { class: `ea-tray-item${bad}`, title: p.error }, h("img", { src: p.url!, alt: p.name }), remove);
-        return h("div", { class: `ea-tray-item ea-tray-file${bad}`, title: p.error }, fileLabel(p.name, p.blob.size), remove);
+        const bad = p.error ? " ga-tray-bad" : "";
+        if (p.image) return h("div", { class: `ga-tray-item${bad}`, title: p.error }, h("img", { src: p.url!, alt: p.name }), remove);
+        return h("div", { class: `ga-tray-item ga-tray-file${bad}`, title: p.error }, fileLabel(p.name, p.blob.size), remove);
       }),
     );
     // Why the server did not take a file, under the tray.
     const errors = this.pending.filter((p) => p.error);
-    if (errors.length) this.tray.appendChild(h("div", { class: "ea-tray-error", role: "alert" }, ...errors.map((p) => h("p", { text: `${p.name}: ${p.error}` }))));
+    if (errors.length) this.tray.appendChild(h("div", { class: "ga-tray-error", role: "alert" }, ...errors.map((p) => h("p", { text: `${p.name}: ${p.error}` }))));
     this.tray.hidden = !this.pending.length;
     this.attachHint.hidden = !this.pending.length || !this.attachHint.textContent;
   }

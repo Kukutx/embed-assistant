@@ -36,9 +36,15 @@ const appFile = `assistant.${hash}.js`;
 await writeFile(`dist/${appFile}`, appCode);
 await writeFile("dist/assistant.js", appCode);
 
+// The loader keeps `?.` as written. For chrome90 esbuild rewrites every `a?.b` as `a == null ? void 0 : a.b` (126 B gzip
+// here, paid on every page view), only because V8 8.0-9.0 (Chrome 80-90) mishandle spread arguments in a call inside an
+// optional chain, `a?.(...b)` or `a?.b(...c)` (crbug.com/v8/11558; Babel's bugfix-v8-spread-parameters-in-optional-chaining
+// rewrites just those). The loader has no such call: a check below, on the file as shipped, keeps it so. Every other `?.`
+// and `??` runs natively in all the targets.
 const loader = await build({
   ...common,
   entryPoints: ["src/loader.ts"],
+  supported: { "optional-chain": true },
   define: { __VERSION__: JSON.stringify(pkg.version), __APP_FILE__: JSON.stringify(appFile) },
 });
 await writeFile("dist/loader.js", loader.outputFiles[0].contents);
@@ -65,8 +71,32 @@ if (app.outputFiles[0].text.match(/\bcloseChat:/g)?.length !== 1) {
   console.error("widget: the chat UI holds the texts of more than one language (import i18n/en.ts, not i18n/index.ts)");
   process.exit(1);
 }
+// What only the open chat needs stays in the chat UI: the button's close cross (shared.ts CLOSE_ICON, by its value), the
+// open panel's stacking (theme.ts resolveTheme) and its print rule (styles.ts).
+const { CLOSE_ICON } = await import(`data:text/javascript;base64,${Buffer.from(look.outputFiles[0].contents).toString("base64")}`);
+for (const [what, text] of [["the close cross (CLOSE_ICON)", CLOSE_ICON], ["the open panel's stacking (--ga-z-index-open)", "--ga-z-index-open"], ["the panel's rules (.ga-panel)", ".ga-panel"]]) {
+  if (!text || loader.outputFiles[0].text.includes(text)) {
+    console.error(`widget: loader.js holds ${what}, which only the open chat needs: keep it in the chat UI`);
+    process.exit(1);
+  }
+}
+// No call with spread arguments inside an optional chain in the loader as shipped (Chrome 80-90, see the loader's build).
+// ESLint's parser finds them; it is tried on such calls first, so a check that finds nothing cannot pass unseen.
+const { Linter } = await import("eslint");
+const spreadInChain = (code) =>
+  new Linter().verify(code, [
+    {
+      languageOptions: { ecmaVersion: "latest", sourceType: "script" },
+      rules: { "no-restricted-syntax": ["error", { selector: "ChainExpression CallExpression > SpreadElement", message: "spread argument in an optional chain" }] },
+    },
+  ]);
+const spreadFound = spreadInChain(loader.outputFiles[0].text);
+if (spreadInChain("a?.(...b); c?.d(...e); f?.g.h(...i); j?.k(l)?.m(...n); o(...p); q?.(r);").length !== 4 || spreadFound.length) {
+  console.error(`widget: loader.js has a call with spread arguments inside an optional chain, or the check failed: ${spreadFound.map((m) => `${m.line}:${m.column} ${m.message}`).join("; ") || "the check found none in its sample"}`);
+  process.exit(1);
+}
 
-// Type declarations for sites written in TypeScript: served as /widget/embed-assistant.d.ts.
+// Type declarations for sites written in TypeScript: served as /widget/m-ai-a.d.ts.
 // Built from the public types in shared.ts so they cannot drift from the code.
 const shared = await readFile(new URL("./src/shared.ts", import.meta.url), "utf8");
 // \r?\n: a Windows checkout has CRLF line endings, and a "}\r" line would never end the type below.
@@ -81,21 +111,21 @@ const pick = (name) => {
   else while (!sharedLines[to].trimEnd().endsWith(";")) to++;
   return sharedLines.slice(from, to + 1).join("\n").replace(/^export /m, "");
 };
-const PUBLIC = ["PageContextInput", "UserTokenProvider", "EventName", "ToolRegistration", "Listener", "SearchResult", "EmbedAssistantApi"];
+const PUBLIC = ["PageContextInput", "UserTokenProvider", "EventName", "ToolRegistration", "Listener", "SearchResult", "MAiAApi"];
 await writeFile(
-  "dist/embed-assistant.d.ts",
-  `// embed-assistant widget ${pkg.version}: types of window.EmbedAssistant and window.EmbedAssistantConfig.
+  "dist/m-ai-a.d.ts",
+  `// m-ai-a widget ${pkg.version}: types of window.MAiA and window.MAiAConfig.
 // Add this file to your project (or reference it) to type the global API.
 export {};
 declare global {
 ${PUBLIC.map(pick).join("\n").replace(/^(?=.)/gm, "  ")}
   /** Options for loading the widget without data-* attributes (set before loader.js runs). */
-  interface EmbedAssistantConfig {
+  interface MAiAConfig {
     widgetId: string;
     apiBase?: string;
     locale?: string;
     position?: "bottom-right" | "bottom-left";
-    /** "#rrggbb", or "auto" to use the host page brand colour (--ea-brand, --bs-primary, .btn-primary, meta theme-color). */
+    /** "#rrggbb", or "auto" to use the host page brand colour (--ga-brand, --bs-primary, .btn-primary, meta theme-color). */
     accentColor?: string;
     /** Element read for the host brand colour, "tag.class.class" (default ".btn.btn-primary"; "" = none). */
     accentProbe?: string;
@@ -129,9 +159,13 @@ ${PUBLIC.map(pick).join("\n").replace(/^(?=.)/gm, "  ")}
     /** Your own wording for any of the widget's texts, by key (e.g. for a language it does not ship). */
     strings?: Record<string, string>;
   }
+  type EmbedAssistantApi = MAiAApi; // the old name, an alias until 1.0.48
+  type EmbedAssistantConfig = MAiAConfig; // the old name, an alias until 1.0.48
   interface Window {
-    EmbedAssistant?: EmbedAssistantApi;
-    EmbedAssistantConfig?: EmbedAssistantConfig;
+    MAiA?: MAiAApi;
+    MAiAConfig?: MAiAConfig;
+    EmbedAssistant?: MAiAApi; // the old name, an alias until 1.0.48
+    EmbedAssistantConfig?: MAiAConfig; // the old name, an alias until 1.0.48
   }
 }
 `,
@@ -198,8 +232,22 @@ console.log(`widget ${pkg.version}: loader.js ${kb(loader.outputFiles[0].content
 // Loader 19.0 / 7.9 KB (2026-12-07, 1.0.43; measured 19,342 / 8,045 B, 491 / 255 B more than 18,851 / 7,790): the
 // language choice shared with the chat UI (the button's label and teaser follow the visitor's language), the language
 // file fetched beside the chat UI so it opens in that language, and a 3-second limit on that fetch.
-const BUDGET = { loader: 19 * 1024, loaderGzip: 7.9 * 1024, app: 170 * 1024 };
-const loaderGzip = gzipSync(loader.outputFiles[0].contents).length;
+// Loader 20.0 / 8.3 KB (2026-12-09, 1.0.45; measured 20,198 / 8,468 B, 1,028 / 411 B more than 19,170 / 8,057 after the
+// rename): the old names the widget still reads until 1.0.48 (scripts/rename/INVENTORY.md, aliases 1 to 6). Lower it
+// again when they go.
+// Loader, same budgets (2026-12-09, 1.0.45; measured 19,351 / 8,256 B, 872 / 229 B less than 20,223 / 8,485 with the pause): room
+// for the next widget changes. 95 B gzip: what only the open chat needs left for the chat UI (the button's close cross, the
+// panel's stacking and print rule); the rest runs before the first open. 126 B: `?.` kept as written (the loader's build).
+// The loader names the chat UI's file by its content hash: those 10 hex characters cost 4-8 B of gzip depending on which
+// they are (3,000 random hashes), so a change to the chat UI alone moved the loader's measure. It is measured with a fixed
+// name plus the most the hash costs, or as it is when that is more: what visitors download, never under-counted.
+const BUDGET = { loader: 20 * 1024, loaderGzip: 8.3 * 1024, app: 170 * 1024 };
+const HASH_GZIP = 8;
+const loaderGzip = Math.max(
+  gzipSync(loader.outputFiles[0].contents).length,
+  gzipSync(loader.outputFiles[0].text.replace(appFile, appFile.replace(/[0-9a-f]{10}/, "0".repeat(10)))).length + HASH_GZIP,
+);
+console.log(`widget ${pkg.version}: loader.js gzip ${loaderGzip} B with the hash at most (budget ${Math.floor(BUDGET.loaderGzip)} B)`);
 if (loader.outputFiles[0].contents.length > BUDGET.loader || loaderGzip > BUDGET.loaderGzip || appCode.length > BUDGET.app) {
   const limit = (n) => `${(n / 1024).toFixed(1)} KB`;
   console.error(

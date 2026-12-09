@@ -3,7 +3,7 @@
  * with the reader of `api` sources: paging, headers, the address guard, conditional requests. Items are cleaned and
  * kept as suggestion items, never as documents: they answer nothing and no search finds them.
  */
-import type { SuggestionFeedSettings } from "@embed-assistant/protocol";
+import type { SuggestionFeedSettings } from "@m-ai-a/protocol";
 import { parse } from "node-html-parser";
 import type { Sql } from "../db/pool.js";
 import { defaultLanguage } from "../i18n/messages.js";

@@ -4,13 +4,16 @@
  * stable codes that the console puts into plain words. Periods follow the overview (whole
  * calendar days in the viewer's time zone); budgets follow their own UTC days.
  */
-import type { CapacityAlert, CapacityBudget, CapacityDeployment, CapacityPeriod, CapacityReport, ModelAliasProblem, ModelKind } from "@embed-assistant/protocol";
+import type { CapacityAlert, CapacityBudget, CapacityDeployment, CapacityPeriod, CapacityReport, ModelAliasProblem, ModelKind, ShorterList, SourceSyncNote } from "@m-ai-a/protocol";
 import { publicSuffixWildcard } from "../auth/origin.js";
 import type { Config } from "../config.js";
 import type { Sql } from "../db/pool.js";
 import { connectionLocation } from "../models/connections.js";
 import { dataLocation, isLocalModelUrl } from "../models/location.js";
+import { invalidVectorIndexes } from "../knowledge/ingest.js";
 import { keywordOnlySearches } from "../knowledge/searchHealth.js";
+import { refusedList, syncNotes } from "../knowledge/apiSyncState.js";
+import type { SourceRow } from "../db/store.js";
 import { iso } from "../lib/time.js";
 import type { ModelRegistry } from "../models/registry.js";
 import { unreadableSecrets, type SecretKind, type UnreadableSecret } from "../ops/rotateSecrets.js";
@@ -123,6 +126,10 @@ export interface AlertInput {
   budgets: CapacityBudget[];
   storage: CapacityReport["storage"];
   failedSources: { id: string; name: string; error: string | null }[];
+  /** Crawled sources whose last sync read them only in part, and why (one entry per reason). */
+  partialSources?: { id: string; name: string; type: string; note: SourceSyncNote; goneRemoved?: number }[];
+  /** List sources whose last sync refused a much shorter list, which can be accepted (see the source's shorterList). */
+  refusedSources?: { id: string; name: string; list: ShorterList }[];
   /** Searches that used keyword matches only in the last hour (this server process), and the embeddings deployment. */
   keywordOnly?: { failures: number; lastAt: string | null; target: { id: string; name: string } | null };
   /** Problems of the model aliases the tenant's assistants use (ModelRegistry.aliasProblems), with those assistants' names. */
@@ -131,6 +138,8 @@ export interface AlertInput {
   publicSuffixOrigins?: { widgetId: string; widgetName: string; entry: string }[];
   /** Stored secrets that cannot be read (saved under another SECRET_KEY). */
   unreadableSecrets?: UnreadableSecret[];
+  /** Dimensions of the tenant's passages whose vector index a failed build left invalid (knowledge/ingest.ts). */
+  invalidVectorIndexes?: number[];
 }
 
 /** Secrets whose loss affects visitors now (answers, signed-in users, tools); the others: sync, webhooks, console sign-in. */
@@ -145,9 +154,11 @@ const CODE_ORDER: CapacityAlert["code"][] = [
   "storage_high",
   "model_fallbacks",
   "search_keyword_only",
+  "vector_index_invalid",
   "failed_answers",
   "budget_runs_out_today",
   "source_sync_failed",
+  "source_sync_partial",
   "slow_first_token",
   "budget_average_high",
   "budget_trend",
@@ -185,6 +196,11 @@ export function capacityAlerts(i: AlertInput, t: CapacityThresholds): CapacityAl
       target: k.target ? { type: "deployment", id: k.target.id, name: k.target.name } : null,
     });
   }
+  const invalid = i.invalidVectorIndexes ?? [];
+  if (invalid.length) {
+    // Search by meaning still works, without its index: slower, more so as the knowledge grows.
+    out.push({ code: "vector_index_invalid", severity: "warning", params: { count: invalid.length, indexes: invalid.map((d) => `chunks_embedding_${d}`).join(", ") }, target: null });
+  }
   if (enough && cur.failed > 0 && (cur.failed / cur.answers) * 100 >= t.failedPercent) {
     const prev = i.previous;
     out.push({
@@ -220,6 +236,19 @@ export function capacityAlerts(i: AlertInput, t: CapacityThresholds): CapacityAl
   }
   for (const src of i.failedSources) {
     out.push({ code: "source_sync_failed", severity: "warning", params: { source: src.name, error: src.error }, target: { type: "source", id: src.id, name: src.name } });
+  }
+  for (const src of i.partialSources ?? []) {
+    // The note's own figures (`limit`, `count`, or the `url` of a sitemap that could not be read), and `goneRemoved`:
+    // the pages found gone that the read removed.
+    const params = { source: src.name, type: src.type, reason: src.note.code, ...src.note.params, ...(src.goneRemoved ? { goneRemoved: src.goneRemoved } : {}) };
+    out.push({ code: "source_sync_partial", severity: "warning", params, target: { type: "source", id: src.id, name: src.name } });
+  }
+  for (const src of i.refusedSources ?? []) {
+    // What lists it, its items and what they were measured against (`measure`: the documents held, or the last
+    // complete sync), for the console to word; the list itself is accepted in Knowledge.
+    const { listedBy, items, lastComplete, held } = src.list;
+    const params = { source: src.name, listedBy, items, lastComplete, measure: held ? "held" : "last_sync" };
+    out.push({ code: "source_list_refused", severity: "warning", params, target: { type: "source", id: src.id, name: src.name } });
   }
   for (const p of i.aliasProblems ?? []) {
     const alias = { type: "alias" as const, id: p.alias, name: p.alias };
@@ -299,11 +328,22 @@ interface ConnectionInfo {
   output_price_per_mtok: number | null;
 }
 
-/** Calendar dates from the day of `from` to the day of `to` in `tz` (YYYY-MM-DD). */
+/**
+ * What kind of model a deployment id is, for reports: a console connection by its address, else the server's
+ * configuration; an id neither knows (removed since) is `other`, unless it is the quotes-only mode.
+ */
+export function deploymentKind(dep: string, connection: { provider: string; base_url: string | null } | undefined, models: ModelRegistry, allowPrivate: boolean): ModelKind {
+  const m = models.deployment(dep);
+  if (connection) return connectionLocation({ provider: connection.provider, baseUrl: connection.base_url }, allowPrivate) === "network" ? "local" : "cloud";
+  if (m) return m.provider === "builtin" ? "extractive" : dataLocation(m) === "network" ? "local" : "cloud";
+  return dep === "extractive" ? "extractive" : "other";
+}
+
+/** Calendar dates in `tz` from the day of `from` to the day of the last millisecond before `to` (YYYY-MM-DD). */
 function datesBetween(from: Date, to: Date, tz: string): string[] {
   const fmt = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" });
   const start = Date.parse(`${fmt.format(from)}T00:00:00Z`);
-  const end = Date.parse(`${fmt.format(to)}T00:00:00Z`);
+  const end = Date.parse(`${fmt.format(new Date(to.getTime() - 1))}T00:00:00Z`);
   const out: string[] = [];
   for (let t = start; t <= end; t += DAY) out.push(new Date(t).toISOString().slice(0, 10));
   return out;
@@ -322,7 +362,7 @@ export async function capacity(d: CapacityDeps, tenantId: string, days: number, 
   // Failovers without a phase (before 1.0.42) were answers.
   const isHelper = sql`coalesce(f->>'phase', 'answer') = 'helper'`;
   const dayOf = sql`to_char((created_at AT TIME ZONE ${tz})::date, 'YYYY-MM-DD')`;
-  const [groups, helperGroups, speed, deploymentSpeed, failoverRows, widgets, widgetDays, [store], failedSources, connections, aliasRows, unreadable] = await fewAtATime(REPORT_QUERY_WIDTH, [
+  const [groups, helperGroups, speed, deploymentSpeed, failoverRows, widgets, widgetDays, [store], failedSources, connections, aliasRows, unreadable, partialRows, invalidIndexes] = await fewAtATime(REPORT_QUERY_WIDTH, [
     () => sql<RunGroup[]>`
       SELECT cur, day, dep, alias, status, extractive, failed_over, count(*)::int AS n,
         coalesce(sum(inp), 0)::float8 AS inp, coalesce(sum(out), 0)::float8 AS out,
@@ -380,6 +420,12 @@ export async function capacity(d: CapacityDeps, tenantId: string, days: number, 
       FROM model_connections WHERE tenant_id = ${tenantId}`,
     () => sql<{ name: string; model_alias: string }[]>`SELECT name, model_alias FROM assistants WHERE tenant_id = ${tenantId} ORDER BY name`,
     () => (d.key ? unreadableSecrets(sql, d.key, tenantId) : Promise.resolve([])),
+    // Sources whose last sync noted a partial read or refused a list (see syncNotes and refusedList: only under the
+    // settings it read with). A refused empty list fails the sync: its alert is the failed one.
+    () => sql<Pick<SourceRow, "id" | "name" | "type" | "status" | "url" | "config" | "max_pages" | "sync_state">[]>`
+      SELECT id, name, type, status, url, config, max_pages, sync_state FROM knowledge_sources
+      WHERE tenant_id = ${tenantId} AND status = 'succeeded' AND (sync_state ? 'partial' OR sync_state ? 'refused') ORDER BY name`,
+    () => invalidVectorIndexes(sql, { tenantId }),
   ]);
 
   // Who each deployment is: a console connection, else the server's configuration.
@@ -389,11 +435,7 @@ export async function capacity(d: CapacityDeps, tenantId: string, days: number, 
   const kindOf = (dep: string): ModelKind => {
     let k = kindCache.get(dep);
     if (k) return k;
-    const c = conn.get(dep);
-    const m = models.deployment(dep);
-    if (c) k = connectionLocation({ provider: c.provider, baseUrl: c.base_url }, d.cfg.OUTBOUND_ALLOW_PRIVATE_NETWORKS ?? false) === "network" ? "local" : "cloud";
-    else if (m) k = m.provider === "builtin" ? "extractive" : dataLocation(m) === "network" ? "local" : "cloud";
-    else k = dep === "extractive" ? "extractive" : "other";
+    k = deploymentKind(dep, conn.get(dep), models, d.cfg.OUTBOUND_ALLOW_PRIVATE_NETWORKS ?? false);
     kindCache.set(dep, k);
     return k;
   };
@@ -594,6 +636,17 @@ export async function capacity(d: CapacityDeps, tenantId: string, days: number, 
       budgets,
       storage,
       failedSources,
+      // One alert per reason; the pages found gone that a read in part removed are said in each.
+      partialSources: partialRows.flatMap((r) => {
+        const notes = syncNotes(r);
+        const gone = notes.find((n) => n.code === "gone_removed");
+        const goneRemoved = gone && "count" in gone.params ? gone.params.count : undefined;
+        return notes.filter((n) => n !== gone).map((note) => ({ id: r.id, name: r.name, type: r.type, note, ...(goneRemoved ? { goneRemoved } : {}) }));
+      }),
+      refusedSources: partialRows.flatMap((r) => {
+        const list = refusedList(r);
+        return list ? [{ id: r.id, name: r.name, list }] : [];
+      }),
       keywordOnly: { failures: keyword.failures, lastAt: keyword.lastAt, target: keyword.deploymentId ? { id: keyword.deploymentId, name: nameOf(keyword.deploymentId) } : null },
       // The assistants' aliases; for a model that cannot be called, every alias that lists it.
       aliasProblems: models
@@ -602,6 +655,7 @@ export async function capacity(d: CapacityDeps, tenantId: string, days: number, 
         .map((p) => ({ ...p, assistants: aliasRows.filter((x) => x.model_alias === p.alias).map((x) => x.name), connected: !!p.deployment && conn.has(p.deployment), ...(p.deployment ? { name: nameOf(p.deployment) } : {}) })),
       publicSuffixOrigins: widgets.flatMap((w) => w.allowed_origins.filter(publicSuffixWildcard).map((entry) => ({ widgetId: w.id, widgetName: w.name, entry }))),
       unreadableSecrets: unreadable,
+      invalidVectorIndexes: invalidIndexes,
     },
     capacityThresholds(d.cfg),
   );

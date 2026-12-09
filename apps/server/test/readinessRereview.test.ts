@@ -1,18 +1,20 @@
 /**
  * Findings of the later readiness reviews, each kept as a test: an AI notice that says "AI" only in a heading in
- * capitals, or with a name in capitals in a language without case; a confirmation that covers what the person
- * was shown, never replaces a newer one and is not stored for a widget being deleted, and deletes that keep
- * confirmations when they fail; what the data-protection review covers (sites, feedback comments, an action that
- * sends the visitor's identity, the aliases an Insights report may use, search models a pause may let in), and
- * that fewer models keep it; and the model a confirmation or a quality-test run records. The API part runs
- * against Postgres (TEST_DATABASE_URL; the schema is dropped and recreated).
+ * capitals, or with a name in capitals in a language without case; a confirmation that covers what the person was
+ * shown, never replaces a newer one and is not stored for a widget being deleted, deletes that keep confirmations
+ * when they fail, and those an older version left after a rollback, removed at start-up (not while no widget is
+ * loaded, as in a restore); what the data-protection review covers (sites, feedback comments, an action that sends
+ * the visitor's identity, the aliases an Insights report may use, search models a pause may let in), and that fewer
+ * models keep it; and the model a confirmation or a quality-test run records. The API part runs against Postgres
+ * (TEST_DATABASE_URL; the schema is dropped and recreated).
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { ReadinessItem } from "@embed-assistant/protocol";
+import type { ReadinessItem } from "@m-ai-a/protocol";
 import { generateAdminKey } from "../src/auth/adminKey.js";
 import { loadConfig } from "../src/config.js";
 import { createSql, type Sql } from "../src/db/pool.js";
 import { migrate } from "../src/db/migrate.js";
+import { prepareDatabase } from "../src/db/startup.js";
 import { createTenant, deleteAssistant, deleteWidget, insertAdminKey } from "../src/db/store.js";
 import { runEvalJob } from "../src/evals/evals.js";
 import { createApp } from "../src/http/app.js";
@@ -196,8 +198,11 @@ describe.skipIf(!DB)("second readiness review: API (postgres)", () => {
     key = k.key;
   });
   afterAll(async () => {
-    await s?.executor.shutdown(1000);
-    await sql?.end({ timeout: 5 });
+    try {
+      await s?.executor.shutdown(1000);
+    } finally {
+      await sql?.end({ timeout: 5 });
+    }
   });
 
   it("a confirmation covers the notice the person was shown, not one saved while the dialog was open", async () => {
@@ -446,6 +451,29 @@ describe.skipIf(!DB)("second readiness review: API (postgres)", () => {
     expect(await confirmations(w.id)).toBe(0);
   });
 
+  it("confirmations of widgets that a version before 1.0.43 deleted after a rollback are removed at start-up", async () => {
+    const { w: byWidget } = await widget({ name: "Rollback widget" });
+    const { a, w: byAssistant } = await widget({ name: "Rollback assistente" });
+    const { w: kept } = await widget({ name: "Resta" });
+    for (const w of [byWidget, byAssistant, kept]) await confirm(w.id, "privacy_review", "Parere DPO, verbale 12");
+    // Another tenant's, and one for every widget of this tenant (''), which stays.
+    const other = await createTenant(sql, "Rollback");
+    await sql`INSERT INTO readiness_confirmations (tenant_id, widget_id, check_id, confirmed_by, note)
+      VALUES (${other}, 'wgt_rollback', 'privacy_review', 'Rossi', 'Parere DPO'), (${tenantId}, '', 'privacy_review', 'Rossi', null)`;
+    try {
+      // 1.0.42 deletes the widget, or the assistant with its widgets, and nothing else.
+      await sql`DELETE FROM widgets WHERE id = ${byWidget.id}`;
+      await sql`DELETE FROM assistants WHERE id = ${a.id}`;
+      expect(await confirmations(byWidget.id)).toBe(1);
+      const warnings: string[] = [];
+      await prepareDatabase(sql, DB!, (w) => warnings.push(w));
+      expect(warnings).toEqual(["Removed 3 readiness confirmations of widgets that no longer exist (deleted by a version before 1.0.43, after a rollback)."]);
+      expect(await Promise.all([byWidget.id, byAssistant.id, "wgt_rollback", kept.id, ""].map(confirmations))).toEqual([0, 0, 0, 1, 1]);
+    } finally {
+      await sql`DELETE FROM readiness_confirmations WHERE widget_id = ''`;
+    }
+  });
+
   it("a quality-test run records the model that answered most of its cases", async () => {
     await asTenant("Piu", async (tenant) => {
       const a1 = new Model("mdl_a");
@@ -526,5 +554,28 @@ describe.skipIf(!DB)("second readiness review: API (postgres)", () => {
     } finally {
       key = own;
     }
+  });
+});
+
+describe.skipIf(!DB)("readiness confirmations at start-up while no widget is loaded (postgres)", () => {
+  let sql: Sql;
+
+  beforeAll(async () => {
+    sql = createSql(DB!, 2);
+    await sql.unsafe("DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;");
+    await migrate(sql);
+  });
+  afterAll(async () => {
+    await sql?.end({ timeout: 5 });
+  });
+
+  it("keeps every confirmation, as a restore loads them before the widgets", async () => {
+    const tenant = await createTenant(sql, "Ripristino");
+    await sql`INSERT INTO readiness_confirmations (tenant_id, widget_id, check_id, confirmed_by, note)
+      VALUES (${tenant}, 'wgt_a', 'privacy_review', 'Rossi', 'Parere DPO'), (${tenant}, 'wgt_b', 'ai_disclosure', 'Rossi', null), (${tenant}, '', 'privacy_review', 'Rossi', null)`;
+    const warnings: string[] = [];
+    await prepareDatabase(sql, DB!, (w) => warnings.push(w));
+    expect(warnings).toEqual([]);
+    expect((await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM readiness_confirmations`)[0]!.n).toBe(3);
   });
 });

@@ -4,11 +4,11 @@
  * Runs as a background job; the weekly digest is the same report on a schedule.
  */
 import type { Logger } from "pino";
-import type { QuestionTopic, TopicReport } from "@embed-assistant/protocol";
+import type { QuestionTopic, TopicReport } from "@m-ai-a/protocol";
 import type { Sql } from "../db/pool.js";
 import { retrieve } from "../knowledge/retrieve.js";
 import { queryTokens } from "../knowledge/tokenize.js";
-import { enqueueJob, type JobRow } from "../knowledge/jobs.js";
+import { enqueueJob, held, type JobRow } from "../knowledge/jobs.js";
 import { newId } from "../lib/ids.js";
 import { iso, isoOrNull } from "../lib/time.js";
 import type { ModelRegistry } from "../models/registry.js";
@@ -382,6 +382,13 @@ export async function analyzeTopicsJob(deps: TopicDeps, job: JobRow): Promise<vo
   if (!r) return;
   // The tenant's console-connected models first, then the server's.
   deps = { ...deps, models: deps.models.forTenant(r.tenant_id) };
+  // Only the attempt that holds the job ends the report, and only while it runs: of two attempts at once (one left
+  // behind at JOB_MAX_RUN_MS), each would otherwise complete it and send the digest, or the one that fails would set
+  // back a report the other completed or is still running. The job is read under a share lock: a claim by the next
+  // attempt that is not committed yet is waited for, then seen (a plain read would see the job as it was). The report
+  // must still be running too: when the write that completes it commits but its answer is lost (a dropped
+  // connection), the failure write that follows still holds the job and must not set the report back.
+  const ours = () => sql`status = 'running' AND EXISTS (SELECT 1 FROM jobs WHERE ${held(sql, job)} FOR SHARE)`;
   try {
     const collected = await collectQuestions(sql, r, deps.models);
     const plan = analysisPlan(deps.models, collected.questions, collected.aliases);
@@ -435,17 +442,19 @@ export async function analyzeTopicsJob(deps: TopicDeps, job: JobRow): Promise<vo
       }
     }
     const summary = { ...(await summaryOf(sql, r)), ...(plan.leftOut ? { leftOutQuestions: plan.leftOut } : {}) };
-    const [done] = await sql<ReportRow[]>`
-      UPDATE topic_reports SET status = 'completed', method = ${method}, question_count = ${collected.questions.length},
-        topics = ${sql.json(topics as never)}, summary = ${sql.json(summary as never)}, completed_at = now(), error = NULL
-      WHERE id = ${r.id} RETURNING *`;
-    if (r.trigger === "schedule" && done) {
-      await emitWebhook(sql, r.tenant_id, "insights.digest", digestPayload(done, deps.publicBaseUrl));
-    }
+    // The digest is queued in the transaction of the write that completed the report: once, and not lost when queuing
+    // fails (the report is then left to the next attempt).
+    await sql.begin(async (tx) => {
+      const [done] = await tx<ReportRow[]>`
+        UPDATE topic_reports SET status = 'completed', method = ${method}, question_count = ${collected.questions.length},
+          topics = ${tx.json(topics as never)}, summary = ${tx.json(summary as never)}, completed_at = now(), error = NULL
+        WHERE id = ${r.id} AND ${ours()} RETURNING *`;
+      if (r.trigger === "schedule" && done) await emitWebhook(tx, r.tenant_id, "insights.digest", digestPayload(done, deps.publicBaseUrl));
+    });
   } catch (err) {
     const message = (err as Error).message?.slice(0, 500) ?? "analysis failed";
     // Final failure is recorded by the job queue's retry policy; keep the report readable meanwhile.
-    await sql`UPDATE topic_reports SET status = ${job.attempts >= 2 ? "failed" : "queued"}, error = ${message} WHERE id = ${r.id}`;
+    await sql`UPDATE topic_reports SET status = ${job.attempts >= 2 ? "failed" : "queued"}, error = ${message} WHERE id = ${r.id} AND ${ours()}`;
     throw err;
   }
 }
@@ -471,11 +480,16 @@ export function digestPayload(r: ReportRow, publicBaseUrl: string) {
   };
 }
 
+/** The digests lock of instances before 1.0.45, taken as well during a rolling update. */
+const OLD_DIGESTS_LOCK = "embed-assistant:digests"; // alias until 1.0.48
+
 /** Weekly digests: a scheduled report for every active tenant that asked for one and had none in the last 7 days. */
 export async function scheduleDigests(sql: Sql): Promise<number> {
   return sql.begin(async (tx) => {
-    // One scheduler at a time across instances.
-    const [lock] = await tx<{ ok: boolean }[]>`SELECT pg_try_advisory_xact_lock(hashtextextended('embed-assistant:digests', 0)) AS ok`;
+    // One scheduler at a time across instances; those before 1.0.45 lock the old name (both until 1.0.48).
+    const [lock] = await tx<{ ok: boolean }[]>`
+      SELECT pg_try_advisory_xact_lock(hashtextextended('m-ai-a:digests', 0))
+        AND pg_try_advisory_xact_lock(hashtextextended(${OLD_DIGESTS_LOCK}, 0)) AS ok`;
     if (!lock?.ok) return 0;
     const due = await tx<{ id: string }[]>`
       SELECT t.id FROM tenants t

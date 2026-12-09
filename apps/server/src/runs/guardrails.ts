@@ -10,7 +10,7 @@
  *   and the error is counted, because an outage of the classifier must not take
  *   the assistant down; the local term list still applies.
  */
-import type { GuardrailConfig, GuardrailKind } from "@embed-assistant/protocol";
+import type { GuardrailConfig, GuardrailKind } from "@m-ai-a/protocol";
 import type { Logger } from "pino";
 import { metrics } from "../lib/metrics.js";
 import type { ModelRegistry } from "../models/registry.js";
@@ -135,7 +135,7 @@ export interface GuardrailDeps {
 /** Classify a question with the auxiliary model. Null = allowed (or classifier unavailable). */
 export async function classifyQuestion(
   deps: GuardrailDeps,
-  p: { alias: string; question: string; previous?: string | undefined; guardrails: GuardrailConfig; signal?: AbortSignal },
+  p: { alias: string; question: string; previous?: string | undefined; guardrails: GuardrailConfig; signal?: AbortSignal; beforeFailover?: () => Promise<void> },
 ): Promise<{ kind: GuardrailKind; detail: string } | null> {
   const g = p.guardrails;
   if (!needsClassifier(g)) return null;
@@ -148,6 +148,7 @@ export async function classifyQuestion(
     maxOutputTokens: 20,
     timeoutMs: deps.models.helperTimeouts.guardrailMs,
     ...(p.signal ? { signal: p.signal } : {}),
+    ...(p.beforeFailover ? { beforeFailover: p.beforeFailover } : {}),
   });
   if (out === null) {
     // No language model, a timeout or a provider error: fail open.
@@ -187,7 +188,18 @@ export function verdict(g: GuardrailConfig, hit: { kind: GuardrailKind; detail: 
  */
 export async function checkQuestion(
   deps: GuardrailDeps,
-  p: { alias: string; question: string; previous?: string | undefined; guardrails: GuardrailConfig; terms: TermMatcher; signal?: AbortSignal; language?: string; own?: OwnTexts },
+  p: {
+    alias: string;
+    question: string;
+    previous?: string | undefined;
+    guardrails: GuardrailConfig;
+    terms: TermMatcher;
+    signal?: AbortSignal;
+    language?: string;
+    own?: OwnTexts;
+    /** See ChatRequest.beforeFailover: what it throws, this throws. */
+    beforeFailover?: () => Promise<void>;
+  },
 ): Promise<GuardrailVerdict | null> {
   const term = p.terms.find(p.question);
   if (term) return verdict(p.guardrails, { kind: "term", detail: term }, p.language, p.own);
