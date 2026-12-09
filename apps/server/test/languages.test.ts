@@ -2,7 +2,7 @@
  * Language detection (the model's "Answer in X" hint and the server's own texts), the built-in
  * texts stored by older servers and consoles, and the base answering rules that do not depend on one site.
  */
-import { DEFAULT_HANDOFF_MESSAGE } from "@embed-assistant/protocol";
+import { DEFAULT_HANDOFF_MESSAGE } from "@m-ai-a/protocol";
 import { describe, expect, it } from "vitest";
 import {
   LANGUAGES,

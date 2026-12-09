@@ -1,6 +1,6 @@
 import type { Context, Hono } from "hono";
 import { z } from "zod";
-import { ErrorCode, MCP_APPROVE_MAX, McpServer, McpServerInput, McpServerPatch, McpToolApprovalInput, McpToolReview } from "@embed-assistant/protocol";
+import { ErrorCode, MCP_APPROVE_MAX, McpServer, McpServerInput, McpServerPatch, McpToolApprovalInput, McpToolReview } from "@m-ai-a/protocol";
 import { can } from "../../auth/permissions.js";
 import { ApiError, conflictBecause, forbidden, notFound } from "../../lib/errors.js";
 import { approveMcpTools, toolStatuses } from "../../mcp/approval.js";

@@ -26,8 +26,8 @@ test("the full-screen chat covers accessibility and cookie buttons, and closes f
   await page.goto(`/demo?widget=${seed().widgetId}`);
   const launcher = page.getByRole("button", { name: "Virtual assistant" });
   await launcher.click();
-  const panel = page.locator(".ea-panel");
-  await expect(panel).toHaveClass(/ea-open/);
+  const panel = page.locator(".ga-panel");
+  await expect(panel).toHaveClass(/ga-open/);
   // An accessibility button in a corner and a cookie badge, both later in the page than the widget.
   const spots = await addOverlays(page, [
     { z: 999999999, right: "10px", bottom: "100px", width: "56px", height: "56px" },
@@ -38,7 +38,7 @@ test("the full-screen chat covers accessibility and cookie buttons, and closes f
   // Full screen: the panel's close button replaces the floating button.
   await expect(launcher).toBeHidden();
   await panel.getByRole("button", { name: "Close chat" }).click();
-  await expect(panel).not.toHaveClass(/ea-open/);
+  await expect(panel).not.toHaveClass(/ga-open/);
   await expect(launcher).toBeVisible();
   await expect(launcher).toHaveAttribute("aria-expanded", "false");
 });
@@ -48,19 +48,19 @@ test("the language menu on a phone: inside the screen, and the choice applies at
   try {
     await page.goto(`/demo?widget=${widget.id}`);
     await page.getByRole("button", { name: "Virtual assistant" }).click();
-    const panel = page.locator(".ea-panel");
-    await expect(panel.locator(".ea-welcome h2")).toHaveText("Good morning, how can I help?");
+    const panel = page.locator(".ga-panel");
+    await expect(panel.locator(".ga-welcome h2")).toHaveText("Good morning, how can I help?");
     await panel.getByRole("button", { name: "More actions" }).click();
     const italiano = panel.getByRole("menuitemradio", { name: "Italiano" });
     await expect(italiano).toBeVisible();
     // The menu fits the screen: nothing of it is cut at either side.
-    const box = await panel.locator(".ea-menu").boundingBox();
+    const box = await panel.locator(".ga-menu").boundingBox();
     const width = page.viewportSize().width;
     expect(box.x).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeLessThanOrEqual(width);
     await expectAccessible(page);
     await italiano.click();
-    await expect(panel.locator(".ea-welcome h2")).toHaveText("Buongiorno, come posso aiutarti?");
+    await expect(panel.locator(".ga-welcome h2")).toHaveText("Buongiorno, come posso aiutarti?");
     await expect(panel.getByRole("button", { name: "Chiudi la chat" })).toBeVisible();
   } finally {
     await remove();

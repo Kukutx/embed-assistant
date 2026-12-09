@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // Acknowledgement of the privacy notice before the first question (1.0.43), against a scripted API.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import * as protocol from "@embed-assistant/protocol";
+import * as protocol from "@m-ai-a/protocol";
 import "../src/app.js";
 import { languageFile } from "./language-files.js";
 import { STRINGS, type Locale } from "../src/i18n/index.js";
@@ -108,7 +108,7 @@ function mount(locale = "it") {
   const host = document.createElement("div");
   document.body.appendChild(host);
   const root = host.attachShadow({ mode: "open" });
-  const handle = window.__embedAssistantMount!({
+  const handle = window.__mAiAMount!({
     options: { widgetId: "wgt_1", apiBase: "https://api.example", locale, launcher: false, open: false, pageContext: false } as never,
     root,
     host,
@@ -123,7 +123,7 @@ function mount(locale = "it") {
 }
 const runs = (s: ReturnType<typeof server>) => s.sent.filter((r) => r.path.endsWith("/runs"));
 const shown = (w: ReturnType<typeof mount>) => {
-  const el = w.$(".ea-ack");
+  const el = w.$(".ga-ack");
   return !!el && !el.hidden;
 };
 
@@ -141,10 +141,10 @@ describe("acknowledgement of the privacy notice", () => {
     const s = server(null);
     const w = mount();
     w.handle.open();
-    await until(() => w.$(".ea-suggestion"));
+    await until(() => w.$(".ga-suggestion"));
     expect(shown(w)).toBe(false);
-    w.$<HTMLButtonElement>(".ea-suggestion")!.click();
-    await until(() => w.$(".ea-msg-assistant .ea-actions"));
+    w.$<HTMLButtonElement>(".ga-suggestion")!.click();
+    await until(() => w.$(".ga-msg-assistant .ga-actions"));
     expect(s.sent.some((r) => r.path.endsWith("/privacy-ack"))).toBe(false);
   });
 
@@ -152,9 +152,9 @@ describe("acknowledgement of the privacy notice", () => {
     const s = server(ACK);
     const w = mount();
     w.handle.open();
-    await until(() => w.$(".ea-suggestion"));
+    await until(() => w.$(".ga-suggestion"));
     expect(shown(w)).toBe(true);
-    const block = w.$(".ea-ack")!;
+    const block = w.$(".ga-ack")!;
     expect(block.getAttribute("role")).toBe("group");
     // Named by its title only (not the whole text with the hidden "(opens in a new tab)").
     expect(block.getAttribute("aria-label")).toBe(IT.privacy);
@@ -163,20 +163,20 @@ describe("acknowledgement of the privacy notice", () => {
     const a = block.querySelector("a")!;
     expect(a.href).toBe(NOTICE);
     expect(a.textContent).toContain("informativa privacy");
-    const button = w.$<HTMLButtonElement>(".ea-ack-btn")!;
+    const button = w.$<HTMLButtonElement>(".ga-ack-btn")!;
     expect(button.tagName).toBe("BUTTON");
     expect(button.textContent).toBe(IT.privacyAckButton);
     // The button says what it does; it does not repeat the text as its description.
     expect(button.hasAttribute("aria-describedby")).toBe(false);
     // The AI notice stays visible outside the block.
-    expect(w.$(".ea-disclaimer")!.closest(".ea-ack")).toBeNull();
+    expect(w.$(".ga-disclaimer")!.closest(".ga-ack")).toBeNull();
 
     // Typed and sent before acknowledging: kept in the box, the focus on the button.
-    const input = w.$<HTMLTextAreaElement>(".ea-input")!;
+    const input = w.$<HTMLTextAreaElement>(".ga-input")!;
     input.value = "Orari?";
     input.dispatchEvent(new Event("input"));
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-    w.$<HTMLButtonElement>(".ea-suggestion")!.click();
+    w.$<HTMLButtonElement>(".ga-suggestion")!.click();
     await new Promise((r) => setTimeout(r, 50));
     expect(runs(s)).toEqual([]);
     expect(input.value).toBe("Orari?");
@@ -184,61 +184,61 @@ describe("acknowledgement of the privacy notice", () => {
 
     button.click();
     expect(shown(w)).toBe(false);
-    expect(window.localStorage.getItem("embed-assistant:wgt_1:privacyAck")).toMatch(/^v1,\d+$/);
+    expect(window.localStorage.getItem("m-ai-a:wgt_1:privacyAck")).toMatch(/^v1,\d+$/);
     expect(w.root.activeElement).toBe(input);
     // The first question of the conversation: the acknowledgement goes first, then the question.
-    w.$<HTMLButtonElement>(".ea-send")!.click();
-    await until(() => w.$(".ea-msg-assistant .ea-actions"));
+    w.$<HTMLButtonElement>(".ga-send")!.click();
+    await until(() => w.$(".ga-msg-assistant .ga-actions"));
     expect(s.sent.filter((r) => r.path.endsWith("/privacy-ack")).map((r) => r.body)).toEqual([{ version: "v1" }]);
     expect(runs(s)).toHaveLength(1);
     expect(s.sent.findIndex((r) => r.path.endsWith("/privacy-ack"))).toBeLessThan(s.sent.findIndex((r) => r.path.endsWith("/runs")));
   });
 
   it("is remembered with the visitor's other data: no block on the next visit", async () => {
-    window.localStorage.setItem("embed-assistant:wgt_1:privacyAck", `v1,${Date.now()}`);
+    window.localStorage.setItem("m-ai-a:wgt_1:privacyAck", `v1,${Date.now()}`);
     server(ACK);
     const w = mount();
     w.handle.open();
-    await until(() => w.$(".ea-suggestion"));
+    await until(() => w.$(".ga-suggestion"));
     expect(shown(w)).toBe(false);
   });
 
   it("asks again after the days set, and when the version changes", async () => {
-    window.localStorage.setItem("embed-assistant:wgt_1:privacyAck", `v1,${Date.now() - 31 * 86_400_000}`);
+    window.localStorage.setItem("m-ai-a:wgt_1:privacyAck", `v1,${Date.now() - 31 * 86_400_000}`);
     server({ ...ACK, reaskDays: 30 });
     const w = mount();
     w.handle.open();
-    await until(() => w.$(".ea-suggestion"));
+    await until(() => w.$(".ga-suggestion"));
     expect(shown(w)).toBe(true);
 
-    window.localStorage.setItem("embed-assistant:wgt_1:privacyAck", `v0,${Date.now()}`);
+    window.localStorage.setItem("m-ai-a:wgt_1:privacyAck", `v0,${Date.now()}`);
     server(ACK);
     const w2 = mount();
     w2.handle.open();
-    await until(() => w2.$(".ea-suggestion") && w2.$(".ea-ack"));
+    await until(() => w2.$(".ga-suggestion") && w2.$(".ga-ack"));
     expect(shown(w2)).toBe(true);
   });
 
   it("a version newer than the config: the server's notice is shown and the question waits in the box", async () => {
-    window.localStorage.setItem("embed-assistant:wgt_1:privacyAck", `v1,${Date.now()}`);
+    window.localStorage.setItem("m-ai-a:wgt_1:privacyAck", `v1,${Date.now()}`);
     const s = server(ACK, "v2");
     const w = mount();
     w.handle.open();
-    await until(() => w.$(".ea-suggestion"));
-    w.$<HTMLButtonElement>(".ea-suggestion")!.click();
+    await until(() => w.$(".ga-suggestion"));
+    w.$<HTMLButtonElement>(".ga-suggestion")!.click();
     await until(() => shown(w));
-    expect(w.$(".ea-ack a")!.getAttribute("href")).toBe(`${NOTICE}/v2`);
-    expect(w.$(".ea-ack-text")!.textContent).toContain("informativa aggiornata");
-    expect(w.$<HTMLTextAreaElement>(".ea-input")!.value).toBe("Orari dell'anagrafe");
-    expect(w.root.querySelectorAll(".ea-msg-user")).toHaveLength(0);
-    w.$<HTMLButtonElement>(".ea-ack-btn")!.click();
-    w.$<HTMLButtonElement>(".ea-send")!.click();
-    await until(() => w.$(".ea-msg-assistant .ea-actions"));
+    expect(w.$(".ga-ack a")!.getAttribute("href")).toBe(`${NOTICE}/v2`);
+    expect(w.$(".ga-ack-text")!.textContent).toContain("informativa aggiornata");
+    expect(w.$<HTMLTextAreaElement>(".ga-input")!.value).toBe("Orari dell'anagrafe");
+    expect(w.root.querySelectorAll(".ga-msg-user")).toHaveLength(0);
+    w.$<HTMLButtonElement>(".ga-ack-btn")!.click();
+    w.$<HTMLButtonElement>(".ga-send")!.click();
+    await until(() => w.$(".ga-msg-assistant .ga-actions"));
     expect(s.sent.filter((r) => r.path.endsWith("/privacy-ack")).map((r) => r.body)).toEqual([{ version: "v1" }, { version: "v2" }]);
   });
 
   it("a config read before it was switched on: the acknowledgement kept in the browser is sent when the server asks", async () => {
-    window.localStorage.setItem("embed-assistant:wgt_1:privacyAck", `v1,${Date.now()}`);
+    window.localStorage.setItem("m-ai-a:wgt_1:privacyAck", `v1,${Date.now()}`);
     const s = server(null, "v1");
     // The server asks for it although the config said nothing (read before the change).
     const fetch0 = globalThis.fetch as unknown as (u: string, i?: RequestInit) => Promise<Response>;
@@ -254,15 +254,15 @@ describe("acknowledgement of the privacy notice", () => {
     });
     const w = mount();
     w.handle.open();
-    await until(() => w.$(".ea-suggestion"));
-    w.$<HTMLButtonElement>(".ea-suggestion")!.click();
-    await until(() => w.$(".ea-msg-assistant .ea-actions"));
+    await until(() => w.$(".ga-suggestion"));
+    w.$<HTMLButtonElement>(".ga-suggestion")!.click();
+    await until(() => w.$(".ga-msg-assistant .ga-actions"));
     expect(s.sent.filter((r) => r.path.endsWith("/privacy-ack")).map((r) => r.body)).toEqual([{ version: "v1" }]);
     expect(shown(w)).toBe(false);
   });
 
   it("a config read before it was switched on: an acknowledgement kept here, older than the server's days, is not sent", async () => {
-    window.localStorage.setItem("embed-assistant:wgt_1:privacyAck", `v1,${Date.now() - 31 * 86_400_000}`);
+    window.localStorage.setItem("m-ai-a:wgt_1:privacyAck", `v1,${Date.now() - 31 * 86_400_000}`);
     const s = server(null, "v1");
     const fetch0 = globalThis.fetch as unknown as (u: string, i?: RequestInit) => Promise<Response>;
     vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
@@ -275,15 +275,15 @@ describe("acknowledgement of the privacy notice", () => {
     });
     const w = mount();
     w.handle.open();
-    await until(() => w.$(".ea-suggestion"));
-    w.$<HTMLButtonElement>(".ea-suggestion")!.click();
+    await until(() => w.$(".ga-suggestion"));
+    w.$<HTMLButtonElement>(".ga-suggestion")!.click();
     await until(() => shown(w));
     // The visitor reads the notice again: nothing was acknowledged for them, the question waits in the box.
     expect(s.sent.filter((r) => r.path.endsWith("/privacy-ack"))).toEqual([]);
-    expect(w.$<HTMLTextAreaElement>(".ea-input")!.value).toBe("Orari dell'anagrafe");
-    w.$<HTMLButtonElement>(".ea-ack-btn")!.click();
-    w.$<HTMLButtonElement>(".ea-send")!.click();
-    await until(() => w.$(".ea-msg-assistant .ea-actions"));
+    expect(w.$<HTMLTextAreaElement>(".ga-input")!.value).toBe("Orari dell'anagrafe");
+    w.$<HTMLButtonElement>(".ga-ack-btn")!.click();
+    w.$<HTMLButtonElement>(".ga-send")!.click();
+    await until(() => w.$(".ga-msg-assistant .ga-actions"));
     expect(s.sent.filter((r) => r.path.endsWith("/privacy-ack")).map((r) => r.body)).toEqual([{ version: "v1" }]);
   });
 
@@ -295,19 +295,19 @@ describe("acknowledgement of the privacy notice", () => {
       const w = mount();
       w.handle.identify(async () => "user-token");
       w.handle.open();
-      await until(() => w.$(".ea-suggestion"));
-      w.$<HTMLButtonElement>(".ea-ack-btn")!.click();
-      w.$<HTMLButtonElement>(".ea-suggestion")!.click();
-      await until(() => w.$(".ea-msg-assistant .ea-actions"));
+      await until(() => w.$(".ga-suggestion"));
+      w.$<HTMLButtonElement>(".ga-ack-btn")!.click();
+      w.$<HTMLButtonElement>(".ga-suggestion")!.click();
+      await until(() => w.$(".ga-msg-assistant .ga-actions"));
       expect(s.sent.filter((r) => r.path.endsWith("/privacy-ack"))).toHaveLength(1);
 
       // Signed out: the next person on this page reads the notice at once, before anything is sent.
       w.handle.identify(null);
       expect(shown(w)).toBe(true);
-      const input = w.$<HTMLTextAreaElement>(".ea-input")!;
+      const input = w.$<HTMLTextAreaElement>(".ga-input")!;
       input.value = "Orari?";
       input.dispatchEvent(new Event("input"));
-      w.$<HTMLButtonElement>(".ea-send")!.click();
+      w.$<HTMLButtonElement>(".ga-send")!.click();
       await until(() => shown(w));
       await new Promise((r) => setTimeout(r, 50));
       expect(s.sent.filter((r) => r.path.endsWith("/privacy-ack"))).toHaveLength(1);
@@ -323,14 +323,14 @@ describe("acknowledgement of the privacy notice", () => {
     const w = mount();
     w.handle.identify(async () => "user-token");
     w.handle.open();
-    await until(() => w.$(".ea-suggestion"));
-    w.$<HTMLButtonElement>(".ea-ack-btn")!.click();
-    w.$<HTMLButtonElement>(".ea-suggestion")!.click();
-    await until(() => w.$(".ea-msg-assistant .ea-actions"));
-    expect(window.localStorage.getItem("embed-assistant:wgt_1:privacyAck")).toMatch(/^v1,/);
+    await until(() => w.$(".ga-suggestion"));
+    w.$<HTMLButtonElement>(".ga-ack-btn")!.click();
+    w.$<HTMLButtonElement>(".ga-suggestion")!.click();
+    await until(() => w.$(".ga-msg-assistant .ga-actions"));
+    expect(window.localStorage.getItem("m-ai-a:wgt_1:privacyAck")).toMatch(/^v1,/);
 
     w.handle.identify(null);
-    expect(window.localStorage.getItem("embed-assistant:wgt_1:privacyAck")).toBeNull();
+    expect(window.localStorage.getItem("m-ai-a:wgt_1:privacyAck")).toBeNull();
     expect(shown(w)).toBe(true);
     expect(s.sent.filter((r) => r.path.endsWith("/privacy-ack"))).toHaveLength(1);
   });
@@ -339,13 +339,13 @@ describe("acknowledgement of the privacy notice", () => {
     server({ ...ACK, texts: { en: "I have read the [privacy notice] and the [terms](https://www.example.org/terms)." } });
     const w = mount("en");
     w.handle.open();
-    await until(() => w.$(".ea-ack") && shown(w));
-    expect([...w.root.querySelectorAll<HTMLAnchorElement>(".ea-ack a")].map((a) => a.href)).toEqual([NOTICE, "https://www.example.org/terms"]);
-    expect(w.$(".ea-ack-btn")!.textContent).toBe("I have read");
+    await until(() => w.$(".ga-ack") && shown(w));
+    expect([...w.root.querySelectorAll<HTMLAnchorElement>(".ga-ack a")].map((a) => a.href)).toEqual([NOTICE, "https://www.example.org/terms"]);
+    expect(w.$(".ga-ack-btn")!.textContent).toBe("I have read");
     // Its icon last, after the hidden "(opens in a new tab)": nothing of the link can wrap after the icon (Firefox).
-    const terms = w.root.querySelectorAll(".ea-ack a")[1]!;
+    const terms = w.root.querySelectorAll(".ga-ack a")[1]!;
     expect([...terms.childNodes].map((n) => (n as Element).tagName?.toLowerCase() ?? "text")).toEqual(["text", "span", "svg"]);
-    expect(terms.querySelector(".ea-sr")!.textContent).toBe(" (opens in a new tab)");
+    expect(terms.querySelector(".ga-sr")!.textContent).toBe(" (opens in a new tab)");
   });
 
   it("links the notice of the language shown, when that language's texts have their own address", async () => {
@@ -353,51 +353,51 @@ describe("acknowledgement of the privacy notice", () => {
     server(ACK, "v1", { texts: { en: { privacyUrl: english } } });
     const w = mount("en");
     w.handle.open();
-    await until(() => w.$(".ea-ack") && shown(w));
-    expect([...w.root.querySelectorAll<HTMLAnchorElement>(".ea-ack a")].map((a) => a.href)).toEqual([english]);
+    await until(() => w.$(".ga-ack") && shown(w));
+    expect([...w.root.querySelectorAll<HTMLAnchorElement>(".ga-ack a")].map((a) => a.href)).toEqual([english]);
   });
 
   it("picks the text by the language of the page's locale, as every text per language (pt-BR reads pt)", async () => {
     server({ ...ACK, texts: { pt: "Li o [aviso de privacidade] da Prefeitura." } });
     const w = mount("pt-BR");
     w.handle.open();
-    await until(() => w.$(".ea-ack") && shown(w));
-    expect(w.$(".ea-ack-text")!.textContent).toContain("Li o aviso de privacidade");
-    expect(w.$(".ea-ack-text")!.textContent).toContain("da Prefeitura.");
+    await until(() => w.$(".ga-ack") && shown(w));
+    expect(w.$(".ga-ack-text")!.textContent).toContain("Li o aviso de privacidade");
+    expect(w.$(".ga-ack-text")!.textContent).toContain("da Prefeitura.");
   });
 
   it("asks for a person only once the notice is acknowledged, and sends the acknowledgement first", async () => {
     const s = server(ACK, "v1", { handoff: true });
     const w = mount();
     w.handle.open();
-    await until(() => w.$(".ea-suggestion"));
+    await until(() => w.$(".ga-suggestion"));
     const person = w.$<HTMLButtonElement>(`button[aria-label="${IT.talkToHuman}"]`)!;
     expect(person.hidden).toBe(false);
     person.click();
     await new Promise((r) => setTimeout(r, 50));
     expect(s.sent.filter((r) => r.path.endsWith("/handoff") || r.path === "/v1/conversations")).toEqual([]);
     expect(shown(w)).toBe(true);
-    expect(w.root.activeElement).toBe(w.$(".ea-ack-btn"));
-    expect(w.$(".ea-banner")).toBeNull();
+    expect(w.root.activeElement).toBe(w.$(".ga-ack-btn"));
+    expect(w.$(".ga-banner")).toBeNull();
 
-    w.$<HTMLButtonElement>(".ea-ack-btn")!.click();
+    w.$<HTMLButtonElement>(".ga-ack-btn")!.click();
     person.click();
-    await until(() => w.$(".ea-handoff"));
+    await until(() => w.$(".ga-handoff"));
     const order = s.sent.map((r) => r.path).filter((p) => /privacy-ack|handoff/.test(p));
     expect(order).toEqual(["/v1/conversations/conv_1/privacy-ack", "/v1/conversations/conv_1/handoff"]);
   });
 
   it("a request for a person refused for a newer notice: that notice shows, not an error", async () => {
-    window.localStorage.setItem("embed-assistant:wgt_1:privacyAck", `v1,${Date.now()}`);
+    window.localStorage.setItem("m-ai-a:wgt_1:privacyAck", `v1,${Date.now()}`);
     const s = server(ACK, "v2", { handoff: true });
     const w = mount();
     w.handle.open();
-    await until(() => w.$(".ea-suggestion"));
+    await until(() => w.$(".ga-suggestion"));
     w.$<HTMLButtonElement>(`button[aria-label="${IT.talkToHuman}"]`)!.click();
     await until(() => shown(w));
-    expect(w.$(".ea-ack a")!.getAttribute("href")).toBe(`${NOTICE}/v2`);
-    expect(w.$(".ea-banner")).toBeNull();
-    expect(w.$(".ea-handoff")).toBeNull();
+    expect(w.$(".ga-ack a")!.getAttribute("href")).toBe(`${NOTICE}/v2`);
+    expect(w.$(".ga-banner")).toBeNull();
+    expect(w.$(".ga-handoff")).toBeNull();
     // The acknowledgement kept here was refused for the newer one: nobody was asked.
     expect(s.sent.filter((r) => r.path.endsWith("/privacy-ack")).map((r) => r.body)).toEqual([{ version: "v1" }]);
     expect(s.sent.filter((r) => r.path.endsWith("/handoff"))).toEqual([]);
@@ -407,27 +407,27 @@ describe("acknowledgement of the privacy notice", () => {
     server(ACK);
     const w = mount();
     w.handle.open();
-    await until(() => w.$(".ea-suggestion"));
-    const button = w.$<HTMLButtonElement>(".ea-ack-btn")!;
+    await until(() => w.$(".ga-suggestion"));
+    const button = w.$<HTMLButtonElement>(".ga-ack-btn")!;
     button.focus();
     // Another tab of the same site: the browser tells this one with a storage event.
-    window.localStorage.setItem("embed-assistant:wgt_1:privacyAck", `v1,${Date.now()}`);
-    window.dispatchEvent(new StorageEvent("storage", { key: "embed-assistant:wgt_1:other", newValue: "x" }));
+    window.localStorage.setItem("m-ai-a:wgt_1:privacyAck", `v1,${Date.now()}`);
+    window.dispatchEvent(new StorageEvent("storage", { key: "m-ai-a:wgt_1:other", newValue: "x" }));
     expect(shown(w)).toBe(true);
-    window.dispatchEvent(new StorageEvent("storage", { key: "embed-assistant:wgt_1:privacyAck", newValue: `v1,${Date.now()}` }));
+    window.dispatchEvent(new StorageEvent("storage", { key: "m-ai-a:wgt_1:privacyAck", newValue: `v1,${Date.now()}` }));
     expect(shown(w)).toBe(false);
-    expect(w.root.activeElement).toBe(w.$(".ea-input"));
+    expect(w.root.activeElement).toBe(w.$(".ga-input"));
   });
 
   it("acknowledged in another tab without a storage event: the next question goes, and the block goes with it", async () => {
     const s = server(ACK);
     const w = mount();
     w.handle.open();
-    await until(() => w.$(".ea-suggestion"));
+    await until(() => w.$(".ga-suggestion"));
     expect(shown(w)).toBe(true);
-    window.localStorage.setItem("embed-assistant:wgt_1:privacyAck", `v1,${Date.now()}`);
-    w.$<HTMLButtonElement>(".ea-suggestion")!.click();
-    await until(() => w.$(".ea-msg-assistant .ea-actions"));
+    window.localStorage.setItem("m-ai-a:wgt_1:privacyAck", `v1,${Date.now()}`);
+    w.$<HTMLButtonElement>(".ga-suggestion")!.click();
+    await until(() => w.$(".ga-msg-assistant .ga-actions"));
     expect(runs(s)).toHaveLength(1);
     expect(shown(w)).toBe(false);
   });
@@ -445,12 +445,12 @@ describe("acknowledgement of the privacy notice", () => {
     });
     const w = mount();
     w.handle.open();
-    await until(() => w.$(".ea-suggestion"));
-    w.$<HTMLButtonElement>(".ea-suggestion")!.click();
+    await until(() => w.$(".ga-suggestion"));
+    w.$<HTMLButtonElement>(".ga-suggestion")!.click();
     await until(() => shown(w));
-    const links = [...w.root.querySelectorAll<HTMLAnchorElement>(".ea-ack a")];
+    const links = [...w.root.querySelectorAll<HTMLAnchorElement>(".ga-ack a")];
     expect(links.map((a) => a.getAttribute("href"))).toEqual([odd]);
-    expect(w.$(".ea-ack-text")!.textContent).not.toContain("(https");
+    expect(w.$(".ga-ack-text")!.textContent).not.toContain("(https");
   });
 });
 

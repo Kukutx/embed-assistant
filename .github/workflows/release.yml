@@ -1,6 +1,6 @@
 name: Release
 
-# Publishes ghcr.io/kukutx/embed-assistant:<version> (and :latest) with a GitHub release:
+# Publishes ghcr.io/kukutx/m-ai-a:<version> (and :latest) with a GitHub release:
 # push a tag like v1.0.1, or run this workflow by hand ("Run workflow") on main,
 # which releases the version in package.json.
 on:
@@ -50,7 +50,10 @@ jobs:
       - id: meta
         uses: docker/metadata-action@v6
         with:
-          images: ghcr.io/kukutx/embed-assistant
+          # Also under the name before 1.0.45, which installed servers and Helm releases pull (until 1.0.48).
+          images: |
+            ghcr.io/kukutx/m-ai-a
+            ghcr.io/kukutx/embed-assistant
           tags: |
             type=raw,value=${{ steps.version.outputs.version }}
             type=raw,value=latest

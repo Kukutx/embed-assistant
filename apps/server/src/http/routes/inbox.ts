@@ -11,7 +11,7 @@
  * Visitors never see an API key's label (see operatorName).
  */
 import type { Context, Hono } from "hono";
-import { AdminConversation, AgentDraft, AgentReplyRequest, AssignRequest, DraftQuery, ErrorCode, Message, ReleaseRequest } from "@embed-assistant/protocol";
+import { AdminConversation, AgentDraft, AgentReplyRequest, AssignRequest, DraftQuery, ErrorCode, Message, ReleaseRequest } from "@m-ai-a/protocol";
 import type { Actor } from "../../auth/permissions.js";
 import type { Sql } from "../../db/pool.js";
 import { adminGetConversation, getAssistant, handoffEnded, insertMessage, toAdminConversation, toConversation, toMessage, type ConversationRow } from "../../db/store.js";

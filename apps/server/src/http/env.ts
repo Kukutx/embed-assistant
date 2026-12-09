@@ -5,6 +5,8 @@ import type { KeyRow, WidgetRow } from "../db/store.js";
 import type { SessionClaims, SessionSigner } from "../auth/session.js";
 import type { Actor } from "../auth/permissions.js";
 import type { IngestDeps } from "../knowledge/ingest.js";
+import type { PasswordHasher } from "../auth/password.js";
+import type { Mailer } from "../lib/mail.js";
 import type { RateLimiter } from "../lib/rateLimit.js";
 import type { ConnectionSync } from "../models/connections.js";
 import type { ModelRegistry } from "../models/registry.js";
@@ -26,6 +28,10 @@ export interface Services {
   sessions: SessionSigner;
   /** Key for encrypting widget identity secrets at rest. */
   secretsKey: Buffer;
+  /** Console passwords (argon2id). */
+  passwords: PasswordHasher;
+  /** Console e-mails; `configured` is false without SMTP_URL. */
+  mailer: Mailer;
   ingest: IngestDeps;
 }
 
@@ -42,7 +48,7 @@ export interface AppEnv {
     apiKey: KeyRow;
     /** Admin API caller (API key or console user). */
     actor: Actor;
-    /** Console session token of the caller, when signed in with SSO. */
+    /** Console session token of the caller, when signed in to the console. */
     consoleToken: string;
     /**
      * What the audit log records as the change, in place of the request body: set by a route whose body does not

@@ -27,7 +27,7 @@ export async function mcpServers(main) {
       { class: "card" },
       h("h2", { text: tx("Use this knowledge from other AI tools") }),
       h("p", { class: "muted", text: tx("This server is itself an MCP server (Streamable HTTP, protocol versions 2025-03-26 to 2026-07-28). Create an API key with the mcp scope under Settings, then add it to your MCP client:") }),
-      h("pre", { text: JSON.stringify({ mcpServers: { [brandSlug()]: { type: "http", url: endpoint, headers: { Authorization: "Bearer ea_mcp_…" } } } }, null, 2) }),
+      h("pre", { text: JSON.stringify({ mcpServers: { [brandSlug()]: { type: "http", url: endpoint, headers: { Authorization: "Bearer ga_mcp_…" } } } }, null, 2) }),
       h("p", { class: "small muted", text: tx("Tools: search_knowledge, ask, get_document, list_sources. The key's access tags decide which knowledge it can read.") }),
     ),
     h("h2", { text: tx("Connected MCP servers") }),

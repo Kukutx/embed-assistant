@@ -33,13 +33,13 @@ jobs:
         image: ${{ matrix.db }}
         env:
           POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: embed_assistant_test
+          POSTGRES_DB: m_ai_a_test
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s --health-timeout 3s --health-retries 20
     env:
-      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/embed_assistant_test
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/m_ai_a_test
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -115,7 +115,7 @@ jobs:
       - uses: azure/setup-helm@v5
       - name: Lint and render the chart
         run: |
-          chart=deploy/helm/embed-assistant
+          chart=deploy/helm/m-ai-a
           helm lint "$chart" -f "$chart/ci/full-values.yaml" --strict
           helm lint "$chart" -f "$chart/ci/existing-secret-values.yaml" --strict
           helm template ga "$chart" -f "$chart/ci/full-values.yaml" > /dev/null
@@ -123,8 +123,13 @@ jobs:
           if helm template ga "$chart" > /dev/null 2>&1; then echo "expected a failure without SECRET_KEY"; exit 1; fi
       - name: Installed releases keep their resource names
         run: |
-          # A release installed as ea has resources named ea-embed-assistant, and Deployments select their pods by app.kubernetes.io/name, which cannot change.
-          chart=deploy/helm/embed-assistant
-          rendered=$(helm template ea "$chart" -f "$chart/ci/full-values.yaml")
-          grep -q '^  name: ea-embed-assistant$' <<<"$rendered" || { echo "the release's resource names changed"; exit 1; }
-          grep -q '^ *app.kubernetes.io/name: embed-assistant$' <<<"$rendered" || { echo "the selector label changed"; exit 1; }
+          # A release installed before 1.0.45 (the chart was embed-assistant) as ea has resources named ea-embed-assistant, and Deployments
+          # select their pods by app.kubernetes.io/name, which cannot change: with nameOverride=embed-assistant (the name before 1.0.45) both stay.
+          chart=deploy/helm/m-ai-a
+          rendered=$(helm template ea "$chart" -f "$chart/ci/full-values.yaml" --set nameOverride=embed-assistant)  # a release installed before 1.0.45
+          grep -q '^  name: ea-embed-assistant$' <<<"$rendered" || { echo "the release's resource names changed"; exit 1; }  # a release installed before 1.0.45
+          grep -q '^ *app.kubernetes.io/name: embed-assistant$' <<<"$rendered" || { echo "the selector label changed"; exit 1; }  # a release installed before 1.0.45
+          # A new release is named after the chart.
+          rendered=$(helm template ga "$chart" -f "$chart/ci/full-values.yaml")
+          grep -q '^  name: ga-m-ai-a$' <<<"$rendered" || { echo "a new release is not named ga-m-ai-a"; exit 1; }
+          grep -q '^ *app.kubernetes.io/name: m-ai-a$' <<<"$rendered" || { echo "a new release is not labelled m-ai-a"; exit 1; }

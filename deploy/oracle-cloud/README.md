@@ -15,7 +15,7 @@ Always Free allowance) and installs the server on it with
    every minute while the region reports "Out of host capacity" (up to 3 hours,
    `RETRY_MINUTES`). It prints the public IP at the end.
 3. About five minutes later the console is at `https://<ip-with-dashes>.sslip.io/admin/`.
-   The first admin key is in `/opt/embed-assistant/first-run.txt` on the VM.
+   The first admin key is in `/opt/m-ai-a/first-run.txt` on the VM.
 4. Add model keys: copy a file with `KEY=value` lines to the VM and run the
    installer again (it keeps the database and merges the keys):
 
@@ -26,7 +26,11 @@ Always Free allowance) and installs the server on it with
 
 Settings: `NAME`, `OCPUS`, `MEMORY_GB`, `RETRY_MINUTES`, `COMPARTMENT_ID`
 (default: the tenancy root). Running it again reuses the network and does
-nothing if the instance exists.
+nothing if the instance exists. `NAME` is `m-ai-a`; a VM or network made before
+1.0.45 is named `embed-assistant`, and both scripts find it under that name
+(the bucket `embed-assistant-backups` too) until 1.0.48.
+The VM runs the [single-server kit](../single-server/): to go back to a version
+before 1.0.45, follow [its steps](../single-server/README.md#going-back-to-a-version-before-1045).
 
 ## Off-site backups
 
@@ -37,7 +41,7 @@ Storage (free up to 20 GB), run in Cloud Shell:
 bash <(curl -fsSL https://raw.githubusercontent.com/Kukutx/m-ai-a/main/deploy/oracle-cloud/offsite-backup.sh)
 ```
 
-It creates a private bucket `embed-assistant-backups` and a write-only
+It creates a private bucket `m-ai-a-backups` and a write-only
 pre-authenticated request for it, and stores that URL in the VM's instance
 metadata, where the daily `backup.sh` finds it. Nothing has to be copied to the
 VM. The upload URL can add files but cannot read, list or delete them. A bucket

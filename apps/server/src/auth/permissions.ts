@@ -6,7 +6,7 @@
  * not listed explicitly needs `config:write` (or `security:manage` for the
  * security area), so a new endpoint is closed to read-only roles by default.
  */
-import { ROLE_PERMISSIONS, type OwnerAction, type Permission, type Role } from "@embed-assistant/protocol";
+import { ROLE_PERMISSIONS, type OwnerAction, type Permission, type Role } from "@m-ai-a/protocol";
 import { forbidden } from "../lib/errors.js";
 
 /** Who is calling the admin API: an API key (full access) or a signed-in console user. */
@@ -66,6 +66,8 @@ const OWNER_ONLY_TEXT: Record<OwnerAction, string> = {
   "sso.issuer": "only owners can change or remove the single sign-on provider (it decides who signs in as whom)",
   "sso.disable": "only owners can switch single sign-on off (people who sign in only through it would be locked out)",
   "sso.settings": "only owners can change single sign-on (a wrong client, secret or e-mail domain locks everyone out of signing in with it)",
+  "settings.local-passwords": "only owners can turn passwords on or off for the organization",
+  "users.sign-in-reset": "only owners can send a set-password link to an owner or admin, or reset their second factor (it would let the sender take over that account)",
 };
 
 /** Refuses an owner-only action to any other role: 403 with `reason: "owner_only"` and the action. */
