@@ -64,6 +64,8 @@ All notable changes are documented here. The project follows [Semantic Versionin
 - **Insights: the weekly digest is sent once, and a finished report stays finished.** An analysis still running after `JOB_MAX_RUN_MS` (6 hours by default) runs again 15 minutes later, while the first attempt may still be going. Each attempt then completed the report and sent the `insights.digest` webhook, so receivers got it twice (with different event ids), and an attempt that failed after the other had finished set the report back to queued with its error. Now only the attempt that holds the analysis's job ends the report, while it runs, and the digest is queued in the same transaction as the write that completes it.
 - **A tool description cut inside an emoji no longer makes the MCP refresh fail.** Texts are cut at their limits (name 128, title 100, description 2000 UTF-16 code units) without splitting a character in two; half of one was refused by the database, so the whole tool list was not stored.
 - **Keyboard focus shows on the console's tick boxes.**
+- **The screens of a set-password link show the organization's name, logo and colours** (Settings → look), as the sign-in page does: the set-password card, the two-step verification setup and the recovery codes showed the product's name before.
+- **After Sign out, the sign-in page no longer keeps «Signed in.» in its status line**, so a screen reader does not read it there.
 
 ### Rolling back to 1.0.44
 

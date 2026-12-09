@@ -99,6 +99,7 @@ export const headRow = (...labels) =>
   h("thead", {}, h("tr", {}, labels.flat().map((t) => (t ? h("th", { scope: "col", text: t }) : h("th", { scope: "col" }, srOnly(tx("Row actions")))))));
 
 let live = null;
+let liveTimer;
 /**
  * Says a short text to screen readers without moving the focus ("Saved", "3 results"). The region
  * sits in the open dialog when there is one: a modal dialog hides the page behind it from them.
@@ -109,7 +110,14 @@ export function announce(text) {
   if (live.parentNode !== host) host.append(live);
   // Emptied first, so the same text said twice is read twice.
   live.textContent = "";
-  setTimeout(() => (live.textContent = text), 100);
+  clearTimeout(liveTimer);
+  liveTimer = setTimeout(() => (live.textContent = text), 100);
+}
+
+/** Empties the status line (and drops a message still on its way): a new screen does not keep the last one's. */
+export function quietAnnouncements() {
+  clearTimeout(liveTimer);
+  if (live) live.textContent = "";
 }
 
 /** A link, shown only when it has the keyboard focus, that jumps over the menu to the page. */

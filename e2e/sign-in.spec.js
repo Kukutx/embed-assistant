@@ -321,3 +321,52 @@ test("a late 401 for a request sent before Sign in again keeps the new session",
   await page.locator(".nav [data-view]").first().click();
   await expect(page.locator("dialog[open]")).toHaveCount(0);
 });
+
+test("the screens of a set-password link show the organization's name, not the product's", async ({ page, request }) => {
+  const name = "Comune di Prova";
+  expect((await admin(request, "PATCH", "/settings", { brand: { name } })).status()).toBe(200);
+  try {
+    const u = await invite(request, "admin");
+    const link = await (await admin(request, "POST", `/users/${u.id}/password-link`, { purpose: "invite", send: false })).json();
+    await english(page);
+    await page.goto(link.url);
+    const brand = page.locator(".login .brand .brand-text");
+    // The set-password card.
+    await expect(page.locator('input[name="password"]')).toBeVisible();
+    await expect(brand).toContainText(name);
+    await expect(brand).not.toContainText("m-ai-a");
+    await page.locator('input[name="password"]').fill(PW);
+    await page.locator('input[name="again"]').fill(PW);
+    await page.locator('input[name="again"]').press("Enter");
+    // The two-step verification setup, and the authenticator app.
+    await expect(page.getByRole("button", { name: "Authenticator app" })).toBeVisible();
+    await expect(brand).toContainText(name);
+    await page.getByRole("button", { name: "Authenticator app" }).click();
+    const secret = (await page.locator(".totp-setup code.key").textContent()) ?? "";
+    await expect(brand).toContainText(name);
+    await page.locator('input[name="code"]').fill(codeAt(secret, stepNow()));
+    await page.locator('input[name="code"]').press("Enter");
+    // The recovery codes.
+    await expect(page.getByRole("heading", { name: "Recovery codes" })).toBeVisible();
+    await expect(brand).toContainText(name);
+    await expect(brand).not.toContainText("m-ai-a");
+  } finally {
+    await admin(request, "PATCH", "/settings", { brand: { name: null } });
+  }
+});
+
+test("after Sign out, the sign-in page's status line does not say Signed in.", async ({ page, request, baseURL }) => {
+  const p = await withTotp(request, baseURL);
+  await passwordSignIn(page, p.email);
+  await page.locator('input[autocomplete="one-time-code"]').fill(p.fresh());
+  await page.locator(".login form button[type=submit]:visible").click();
+  await expect(title(page)).toBeVisible();
+  // Said once signed in (screen readers read it)...
+  const said = page.locator('[role="status"]', { hasText: "Signed in." });
+  await expect(said).toHaveCount(1);
+  await page.locator("summary.who").click();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.locator(".login input[type=email]")).toBeVisible();
+  // ...and gone from the sign-in page.
+  await expect(said).toHaveCount(0);
+});
