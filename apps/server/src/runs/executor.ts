@@ -535,10 +535,10 @@ export class RunExecutor {
       const query = a.source_ids.length && !termHit
         ? await timeInto(timings, "rewriteMs", () => contextualQuery(helpers, { alias: aux, question: visitor.question, history, useModel: a.query_rewrite, signal }))
         : visitor.question;
-      const retrieveFor = (q: string) =>
+      const retrieveFor = (q: string, exclude: string[] = []) =>
         timeInto(timings, "retrievalMs", () =>
           withSpan("retrieval", { attributes: { "embed_assistant.source_count": a.source_ids.length } }, async (span) => {
-            const r = await retrieve(sql, searchModels.searchFor(a.model_alias), this.log, { tenantId: job.tenantId, sourceIds: a.source_ids, access: job.access, query: q });
+            const r = await retrieve(sql, searchModels.searchFor(a.model_alias), this.log, { tenantId: job.tenantId, sourceIds: a.source_ids, access: job.access, query: q, exclude });
             span.setAttribute("embed_assistant.passages", r.length);
             return r;
           }),
