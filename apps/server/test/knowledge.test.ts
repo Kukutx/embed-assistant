@@ -17,6 +17,7 @@ import { crawlScope, inScope, normalizeUrl, parseRobots, robotsAllows } from "..
 import { detectKind, DocumentReadError, extractDocument, parseLlmsTxt } from "../src/knowledge/extract.js";
 import { embedSourceDescriptions, embedStale, embedStaleChunks, failSourceSync, ingestSource, scheduleDueSyncs, upsertDocument } from "../src/knowledge/ingest.js";
 import { enqueueJob, JobWorker, STOPPED_ERROR } from "../src/knowledge/jobs.js";
+import { lockSourceAnswers } from "../src/knowledge/answers.js";
 import { retrieve, SECTION_COPIES } from "../src/knowledge/retrieve.js";
 import { ExtractiveChat } from "../src/models/extractive.js";
 import { buildUserTurn, toCitation } from "../src/runs/prompt.js";
@@ -436,6 +437,45 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
     const [first, second] = list as { id: string; documentId: string }[];
     await admin("DELETE", `/sources/${src.id}/answers/${first!.id}`, undefined, 204);
     await admin("DELETE", `/sources/${src.id}/documents/${second!.documentId}`, undefined, 204);
+    expect(await admin("GET", `/sources/${src.id}/answers`, undefined, 200)).toEqual([]);
+    expect(await admin("GET", `/sources/${src.id}/documents`, undefined, 200)).toEqual([]);
+  });
+
+  it("deletes an answer's document from the documents list after a write of many to its answers", async () => {
+    const src = await admin("POST", "/sources", { name: "Risposte in attesa", type: "answers" }, 201);
+    const items = [{ question: "Opening hours?", answer: "From 9 to 12." }, { question: "Where to park?", answer: "Behind the town hall." }];
+    await admin("POST", `/sources/${src.id}/answers/import`, { items }, 200);
+    const [a, b] = (await admin("GET", `/sources/${src.id}/answers`, undefined, 200)) as { id: string; documentId: string }[];
+    // A write of many (an import) holds the source's answers.
+    let release!: () => void;
+    const released = new Promise<void>((r) => (release = r));
+    let locked!: () => void;
+    const holds = new Promise<void>((r) => (locked = r));
+    const writing = sql.begin(async (tx) => {
+      await lockSourceAnswers(tx, src.id);
+      locked();
+      await released;
+    });
+    await holds;
+    const deletes = [
+      admin("DELETE", `/sources/${src.id}/documents/${a!.documentId}`, undefined, 204),
+      admin("DELETE", `/sources/${src.id}/documents?externalId=${encodeURIComponent(`answer:${b!.id}`)}`, undefined, 204),
+    ];
+    try {
+      // Both deletes wait for it before they lock the document.
+      for (let i = 0; ; i++) {
+        const [w] = await sql<{ n: number }[]>`
+          SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+            AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`;
+        if (w!.n === 2) break;
+        if (i > 300) throw new Error(`${w!.n} of the 2 deletes waited for the write of many`);
+        await new Promise((ok) => setTimeout(ok, 10));
+      }
+    } finally {
+      release();
+      await Promise.allSettled([writing, ...deletes]);
+    }
+    await Promise.all(deletes);
     expect(await admin("GET", `/sources/${src.id}/answers`, undefined, 200)).toEqual([]);
     expect(await admin("GET", `/sources/${src.id}/documents`, undefined, 200)).toEqual([]);
   });

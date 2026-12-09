@@ -961,8 +961,9 @@ export async function createSource(
   return rows[0]!;
 }
 
+/** In the caller's transaction, or a new one. */
 export async function updateSource(
-  sql: Sql,
+  sql: Tx,
   tenantId: string,
   id: string,
   p: {
@@ -978,7 +979,7 @@ export async function updateSource(
     secretHeadersEnc?: string | null;
   },
 ): Promise<SourceRow | null> {
-  return sql.begin(async (tx) => {
+  return inTransaction(sql, async (tx) => {
     // Lock the row first: what is read below is written back (a secret rotation may be rewriting it).
     await tx`SELECT 1 FROM knowledge_sources WHERE tenant_id = ${tenantId} AND id = ${id} FOR UPDATE`;
     const c = await getSource(tx, tenantId, id);
