@@ -103,6 +103,7 @@ import { ApiPageError, ApiThrottled, openHeaders, previewApi, TEST_MAX_REQUESTS,
 import { ApiError, badRequest, conflictBecause, notFound } from "../../lib/errors.js";
 import { randomToken } from "../../lib/ids.js";
 import { redactPii } from "../../lib/pii.js";
+import { usageSince, utcDaysStart } from "../../lib/usageLedger.js";
 import { MAX_SUGGESTIONS, suggestionKey, textHash } from "../../suggestions/choose.js";
 import { FEED_MAX_SYNC_HOURS, FEED_PREVIEW_ITEMS, FEED_SYNC_HOURS, feedChanged, feedItems, readFeed } from "../../suggestions/feed.js";
 import { suggestionsView } from "../../suggestions/lists.js";
@@ -887,11 +888,12 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
   route(app, { method: "get", path: "/v1/admin/usage", tag: A, summary: "Usage and quality summary", auth: "admin", query: UsageQuery, response: { status: 200, schema: UsageSummary } },
     async (c, { query }) => {
       const to = new Date();
-      const from = new Date(to.getTime() - query.days * 86400_000);
-      const [r] = await sql<{ runs: string; failed: string; inp: string | null; out: string | null; p50: number | null; p95: number | null }[]>`
-        SELECT count(*) AS runs,
-               count(*) FILTER (WHERE status = 'failed') AS failed,
-               sum(input_tokens) AS inp, sum(output_tokens) AS out,
+      // Whole UTC days, today the last: answers and tokens come from the usage ledger, which counts per UTC day and
+      // keeps those of deleted conversations. Failures, speed and feedback are those of the answers still stored.
+      const from = utcDaysStart(query.days, to);
+      const used = await usageSince(sql, tid(c), from);
+      const [r] = await sql<{ failed: string; p50: number | null; p95: number | null }[]>`
+        SELECT count(*) FILTER (WHERE status = 'failed') AS failed,
                percentile_cont(0.5) WITHIN GROUP (ORDER BY first_token_ms) AS p50,
                percentile_cont(0.95) WITHIN GROUP (ORDER BY first_token_ms) AS p95
         FROM runs WHERE tenant_id = ${tid(c)} AND created_at >= ${from}`;
@@ -901,10 +903,10 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       const body: UsageSummary = {
         from: from.toISOString(),
         to: to.toISOString(),
-        runs: Number(r?.runs ?? 0),
+        runs: used.runs,
         failedRuns: Number(r?.failed ?? 0),
-        inputTokens: Number(r?.inp ?? 0),
-        outputTokens: Number(r?.out ?? 0),
+        inputTokens: used.inputTokens,
+        outputTokens: used.outputTokens,
         feedbackUp: Number(f?.up ?? 0),
         feedbackDown: Number(f?.down ?? 0),
         p50FirstTokenMs: r?.p50 ?? null,

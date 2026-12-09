@@ -32,12 +32,12 @@ export const toTenant = (r: TenantRow): Tenant => ({
   usage: { conversations: Number(r.conversations ?? 0), inputTokens: Number(r.input_tokens ?? 0), outputTokens: Number(r.output_tokens ?? 0) },
 });
 
-/** Tenant columns plus 30-day usage. */
+/** Tenant columns plus 30-day usage: conversations still stored; tokens of the last 30 UTC days from the usage ledger (deleted conversations included). */
 const WITH_USAGE = (sql: Sql) => sql`
   t.*,
   (SELECT count(*) FROM conversations c WHERE c.tenant_id = t.id AND c.created_at >= now() - interval '30 days') AS conversations,
-  (SELECT coalesce(sum(r.input_tokens), 0) FROM runs r WHERE r.tenant_id = t.id AND r.created_at >= now() - interval '30 days') AS input_tokens,
-  (SELECT coalesce(sum(r.output_tokens), 0) FROM runs r WHERE r.tenant_id = t.id AND r.created_at >= now() - interval '30 days') AS output_tokens`;
+  (SELECT coalesce(sum(u.input_tokens), 0) FROM usage_ledger u WHERE u.tenant_id = t.id AND u.day > (now() AT TIME ZONE 'UTC')::date - 30) AS input_tokens,
+  (SELECT coalesce(sum(u.output_tokens), 0) FROM usage_ledger u WHERE u.tenant_id = t.id AND u.day > (now() AT TIME ZONE 'UTC')::date - 30) AS output_tokens`;
 
 export async function listTenants(
   sql: Sql,
@@ -100,6 +100,17 @@ const LOOSE_TABLES = ["jobs", "job_turns"] as const;
 
 /** Delete a tenant and everything it owns. The tenant must be suspended first. */
 export async function deleteTenant(sql: Sql, id: string): Promise<"deleted" | "not_found" | "active"> {
+  try {
+    return await deleteTenantOnce(sql, id);
+  } catch (err) {
+    // One of its runs storing its tokens at that moment (the usage ledger's trigger) can deadlock with the cascade:
+    // Postgres stops one side, and this is tried once more.
+    if ((err as { code?: string }).code === "40P01") return deleteTenantOnce(sql, id);
+    throw err;
+  }
+}
+
+function deleteTenantOnce(sql: Sql, id: string): Promise<"deleted" | "not_found" | "active"> {
   return sql.begin(async (tx) => {
     const [t] = await tx<{ status: string }[]>`SELECT status FROM tenants WHERE id = ${id} FOR UPDATE`;
     if (!t) return "not_found";

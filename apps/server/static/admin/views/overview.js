@@ -668,7 +668,8 @@ function usageDetails(usage, models, days, exportFrom) {
     h(
       "div",
       { class: "grid" },
-      stat(tx("Answers"), fmtNumber(usage.runs)),
+      // From the usage ledger: answers of deleted conversations count too (the health report counts those stored).
+      stat(tx("Answers (deleted ones too)"), fmtNumber(usage.runs)),
       stat(tx("Failed"), fmtNumber(usage.failedRuns)),
       stat(tx("Tokens in / out"), `${fmtNumber(usage.inputTokens)} / ${fmtNumber(usage.outputTokens)}`),
       stat(tx("First words (typical wait)"), usage.p50FirstTokenMs ? fmtDuration(usage.p50FirstTokenMs) : "—"),

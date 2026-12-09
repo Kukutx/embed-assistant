@@ -402,11 +402,11 @@ export async function capacity(d: CapacityDeps, tenantId: string, days: number, 
       SELECT w.id, w.name, w.daily_token_budget AS widget_budget, t.daily_token_budget AS tenant_budget, w.allowed_origins
       FROM widgets w JOIN tenants t ON t.id = w.tenant_id
       WHERE w.tenant_id = ${tenantId} ORDER BY w.created_at, w.id`,
+    // Budgets from the usage ledger, as they are enforced: deleted conversations still count.
     () => sql<{ widget_id: string; day: number; tokens: number }[]>`
-      SELECT widget_id, floor(extract(epoch FROM created_at - ${utcToday}::timestamptz) / 86400)::int AS day,
-        sum(coalesce(input_tokens, 0) + coalesce(output_tokens, 0))::float8 AS tokens
-      FROM runs WHERE tenant_id = ${tenantId} AND created_at >= ${new Date(utcToday.getTime() - BUDGET_HISTORY_DAYS * DAY)}
-      GROUP BY 1, 2`,
+      SELECT widget_id, day - (${utcToday}::timestamptz AT TIME ZONE 'UTC')::date AS day, (input_tokens + output_tokens)::float8 AS tokens
+      FROM usage_ledger
+      WHERE tenant_id = ${tenantId} AND day >= (${utcToday}::timestamptz AT TIME ZONE 'UTC')::date - ${BUDGET_HISTORY_DAYS}::int`,
     () => sql<{ bytes: number; sources: number; documents: number; chunks: number }[]>`
       SELECT (SELECT coalesce(sum(size), 0)::float8 FROM attachments WHERE tenant_id = ${tenantId}) AS bytes,
         (SELECT count(*)::int FROM knowledge_sources WHERE tenant_id = ${tenantId}) AS sources,
