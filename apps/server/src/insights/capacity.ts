@@ -4,7 +4,7 @@
  * stable codes that the console puts into plain words. Periods follow the overview (whole
  * calendar days in the viewer's time zone); budgets follow their own UTC days.
  */
-import type { CapacityAlert, CapacityBudget, CapacityDeployment, CapacityPeriod, CapacityReport, ModelAliasProblem, ModelKind } from "@embed-assistant/protocol";
+import type { CapacityAlert, CapacityBudget, CapacityDeployment, CapacityPeriod, CapacityReport, ModelAliasProblem, ModelKind } from "@m-ai-a/protocol";
 import { publicSuffixWildcard } from "../auth/origin.js";
 import type { Config } from "../config.js";
 import type { Sql } from "../db/pool.js";
@@ -299,11 +299,11 @@ interface ConnectionInfo {
   output_price_per_mtok: number | null;
 }
 
-/** Calendar dates from the day of `from` to the day of `to` in `tz` (YYYY-MM-DD). */
+/** Calendar dates in `tz` from the day of `from` to the day of the last millisecond before `to` (YYYY-MM-DD). */
 function datesBetween(from: Date, to: Date, tz: string): string[] {
   const fmt = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" });
   const start = Date.parse(`${fmt.format(from)}T00:00:00Z`);
-  const end = Date.parse(`${fmt.format(to)}T00:00:00Z`);
+  const end = Date.parse(`${fmt.format(new Date(to.getTime() - 1))}T00:00:00Z`);
   const out: string[] = [];
   for (let t = start; t <= end; t += DAY) out.push(new Date(t).toISOString().slice(0, 10));
   return out;

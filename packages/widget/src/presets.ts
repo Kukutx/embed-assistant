@@ -1,7 +1,7 @@
 /**
  * Design presets: named bundles of design tokens (see the :host block in styles.ts) and structural variants.
  * A preset is data only. Add one by adding an entry here; every token not listed keeps its default.
- * Order of precedence: defaults < preset < theme settings (accent…) < host page CSS on [data-embed-assistant].
+ * Order of precedence: defaults < preset < theme settings (accent…) < host page CSS on [data-m-ai-a].
  */
 export type PresetName = "default" | "institutional" | "minimal" | "rounded";
 
@@ -53,24 +53,24 @@ export const PRESET_BASE: Record<PresetName, Pick<Preset, "accentFromHost" | "ac
     zIndex: 1035,
     tokens: {
       // Titillium Web where the site loads it (Bootstrap Italia), else the system font (Tahoma looked oversized).
-      "--ea-font": `"Titillium Web",${SYSTEM_FONT}`,
-      "--ea-radius": "4px",
-      "--ea-fg": "#1a1a1a",
-      "--ea-focus": "#c46a00",
-      "--ea-launcher-border": "2px solid #fff",
-      "--ea-launcher-pill-radius": "4px",
-      "--ea-launcher-shadow": "0 2px 12px rgba(0,0,0,.25)",
+      "--ga-font": `"Titillium Web",${SYSTEM_FONT}`,
+      "--ga-radius": "4px",
+      "--ga-fg": "#1a1a1a",
+      "--ga-focus": "#c46a00",
+      "--ga-launcher-border": "2px solid #fff",
+      "--ga-launcher-pill-radius": "4px",
+      "--ga-launcher-shadow": "0 2px 12px rgba(0,0,0,.25)",
     },
     dark: {
-      "--ea-fg": "#ececee",
-      "--ea-focus": "#ffb24d",
+      "--ga-fg": "#ececee",
+      "--ga-focus": "#ffb24d",
     },
   },
   minimal: {
     tokens: {
-      "--ea-launcher-radius": "10px",
-      "--ea-launcher-pill-radius": "10px",
-      "--ea-launcher-shadow": "0 2px 8px rgba(0,0,0,.12)",
+      "--ga-launcher-radius": "10px",
+      "--ga-launcher-pill-radius": "10px",
+      "--ga-launcher-shadow": "0 2px 8px rgba(0,0,0,.12)",
     },
   },
   rounded: {},

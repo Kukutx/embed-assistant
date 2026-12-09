@@ -6,12 +6,12 @@ Un assistente basato sull'intelligenza artificiale, da installare sui propri ser
 
 È pensato per essere generico e semplice da gestire, senza sorprese:
 
-- **Qualsiasi sito, qualsiasi tecnologia.** Un tag `<script>` (oppure `window.EmbedAssistantConfig`). L'interfaccia vive in uno Shadow DOM, quindi non entra mai in conflitto con i CSS o con il framework del sito. Nessun adattatore da mantenere.
+- **Qualsiasi sito, qualsiasi tecnologia.** Un tag `<script>` (oppure `window.MAiAConfig`). L'interfaccia vive in uno Shadow DOM, quindi non entra mai in conflitto con i CSS o con il framework del sito. Nessun adattatore da mantenere.
 - **Qualsiasi modello.** Claude tramite l'SDK ufficiale di Anthropic, qualsiasi endpoint compatibile con OpenAI (OpenAI, Azure OpenAI, vLLM, LiteLLM, LM Studio, Ollama…) e una modalità offline integrata che risponde citando i tuoi documenti. Gli assistenti usano degli *alias* con subentro automatico di un altro modello in caso di errore, così puoi cambiare fornitore senza toccare altro.
 - **Risposte basate sulle fonti, con citazioni.** Legge un sito web o una sitemap, oppure riceve via HTTP i documenti di qualsiasi sistema. Ricerca ibrida: per parole chiave in più lingue, vettoriale se configuri un modello di embedding, con un reranker facoltativo. Le **risposte verificate** scritte dalla tua redazione hanno la precedenza, e una risposta sbagliata si corregge direttamente dalla conversazione in cui è comparsa.
 - **Sa chi sta chiedendo, in modo sicuro.** Il tuo backend firma un JWT di breve durata; l'assistente cerca solo nei contenuti che quell'utente può leggere. Il filtro avviene in SQL, prima che il modello veda qualsiasi cosa.
 - **Una sola dipendenza.** Oltre al server Node.js serve solo Postgres (con pgvector). Niente Redis, niente servizi di code. Funziona correttamente anche con più istanze.
-- **Agisce, non si limita a rispondere.** Richiama le tue API HTTP come strumenti (richieste firmate, conferma facoltativa del visitatore), esegue funzioni nella pagina del visitatore (`EmbedAssistant.registerTool`) e passa la conversazione a una persona con un riepilogo. Puoi scrivere delle **procedure** in linguaggio semplice, che l'assistente segue passo per passo, e sceglierne il tono e la lunghezza delle risposte. Vedi [docs/tools.md](docs/tools.md).
+- **Agisce, non si limita a rispondere.** Richiama le tue API HTTP come strumenti (richieste firmate, conferma facoltativa del visitatore), esegue funzioni nella pagina del visitatore (`MAiA.registerTool`) e passa la conversazione a una persona con un riepilogo. Puoi scrivere delle **procedure** in linguaggio semplice, che l'assistente segue passo per passo, e sceglierne il tono e la lunghezza delle risposte. Vedi [docs/tools.md](docs/tools.md).
 - **Una persona può intervenire in diretta.** Le conversazioni passate a un operatore attendono nella console, in **Richieste all'operatore**; un operatore le prende in carico (se vuole, con una bozza di risposta scritta dall'IA da modificare), il visitatore vede subito le sue risposte e alla fine la conversazione torna all'assistente. Gli helpdesk possono fare lo stesso tramite API e webhook.
 - **Parla MCP in entrambe le direzioni.** Altri strumenti di IA (agenti negli IDE, assistenti desktop) possono cercare nei tuoi contenuti e ottenere risposte basate sulle fonti tramite `/mcp`; gli assistenti possono usare gli strumenti di qualsiasi server MCP remoto. Vedi [docs/mcp.md](docs/mcp.md).
 - **Si integra con i tuoi sistemi.** [Standard Webhooks](https://www.standardwebhooks.com/) per conversazioni, risposte, valutazioni, inoltri a un operatore, aggiornamenti delle fonti e voci del registro delle attività; chiavi API con permessi limitati; esportazione in NDJSON.
@@ -23,7 +23,7 @@ Un assistente basato sull'intelligenza artificiale, da installare sui propri ser
 - **Legge file e screenshot.** Con il pulsante «+» (facoltativo) i visitatori possono allegare un file PDF, Word o di testo, oppure incollare lo screenshot di un errore. I file vengono letti come testo, quindi qualsiasi modello linguistico può usarli; le immagini vanno ai modelli che supportano le immagini (Claude, GPT o modelli locali come Qwen-VL).
 - **Schede del centro assistenza.** Se vuoi, la finestra della chat si arricchisce delle schede Inizio, Conversazioni e Aiuto: Inizio porta a una conversazione nuova o a quella in corso, Conversazioni elenca quelle passate e Aiuto permette ai visitatori di sfogliare, cercare e leggere i tuoi contenuti come articoli. Per impostazione predefinita resta una semplice chat.
 - **Domande a voce.** Un pulsante microfono facoltativo permette di dettare le domande con il riconoscimento vocale del browser.
-- **Ricerca senza chat.** `POST /v1/search` (oppure `EmbedAssistant.search()`) restituisce i brani più pertinenti per una ricerca, con le stesse regole di accesso, da usare nel campo di ricerca del tuo sito.
+- **Ricerca senza chat.** `POST /v1/search` (oppure `MAiA.search()`) restituisce i brani più pertinenti per una ricerca, con le stesse regole di accesso, da usare nel campo di ricerca del tuo sito.
 - **Privacy integrata.** Oscuramento facoltativo, prima del salvataggio, di indirizzi e-mail, numeri di telefono, codici fiscali, partite IVA, numeri di carta e IBAN; periodi di conservazione; cancellazione dei dati di un singolo visitatore.
 - **Protocollo aperto.** API HTTP e Server-Sent Events con versioni, descritta da un documento OpenAPI. Puoi costruire la tua interfaccia, il tuo bot o la tua integrazione in qualsiasi linguaggio.
 
@@ -82,7 +82,7 @@ Aggiungi l'origine del tuo sito (ad esempio `https://www.example.com`) ai **Siti
 | `data-widget-id` | Obbligatorio. |
 | `data-locale` | Lingua dell'interfaccia (sono incluse `en`, `zh`, `it`, `es`, `fr`, `de`, `ja`, `pt`; qualsiasi altra con i tuoi `strings`, vedi più avanti). Se manca, si usa la lingua predefinita del widget, poi quella della pagina (`<html lang>`), poi quella del browser del visitatore. Le risposte seguono sempre la lingua dell'utente. Con le lingue che si scrivono da destra a sinistra (arabo, ebraico, persiano, urdu...) la finestra si dispone a specchio. |
 | `data-position` | `bottom-right` (in basso a destra) o `bottom-left` (in basso a sinistra). |
-| `data-accent-color` | Colore esadecimale, ad esempio `#0f766e`, oppure `auto` per usare il colore istituzionale del sito (`--ea-brand`, `--bs-primary`, `--primary`, un pulsante `.btn-primary`, `<meta name="theme-color">`). |
+| `data-accent-color` | Colore esadecimale, ad esempio `#0f766e`, oppure `auto` per usare il colore istituzionale del sito (`--ga-brand`, `--bs-primary`, `--primary`, un pulsante `.btn-primary`, `<meta name="theme-color">`). |
 | `data-accent-probe` | Elemento da cui leggere il colore istituzionale, nella forma `tag.class.class` (predefinito `.btn.btn-primary`; vuoto = nessuno). |
 | `data-preset` | Stile grafico: `default`, `institutional` (pubblica amministrazione, aspetto Bootstrap Italia), `minimal` o `rounded`. Ogni dettaglio si regola con le variabili CSS: vedi [docs/theming.md](docs/theming.md). |
 | `data-mode` | `light` (chiaro), `dark` (scuro) o `auto`. |
@@ -104,32 +104,32 @@ Aggiungi l'origine del tuo sito (ad esempio `https://www.example.com`) ai **Siti
 | `data-nonce` | Nonce per gli elementi `<style>` del widget nei browser che non supportano i «constructed stylesheets», nelle pagine la cui CSP lo richiede. Predefinito: il `nonce` dello script del loader. Vedi [docs/security.md](docs/security.md#host-pages-and-content-security-policy). |
 | `data-api-base` | Origine dell'API, se è diversa dal server che fornisce `loader.js`. |
 
-L'API JavaScript è disponibile non appena il loader è in esecuzione (le chiamate restano in coda finché l'interfaccia non è caricata). Il codice che potrebbe essere eseguito prima del loader può accodare le chiamate in un array, che vengono eseguite appena il loader è installato: `window.EmbedAssistant = window.EmbedAssistant || []; EmbedAssistant.push(["on", "ready", fn], ["open"]);` (`push` continua a funzionare anche dopo).
+L'API JavaScript è disponibile non appena il loader è in esecuzione (le chiamate restano in coda finché l'interfaccia non è caricata). Il codice che potrebbe essere eseguito prima del loader può accodare le chiamate in un array, che vengono eseguite appena il loader è installato: `window.MAiA = window.MAiA || []; MAiA.push(["on", "ready", fn], ["open"]);` (`push` continua a funzionare anche dopo).
 
 ```js
-EmbedAssistant.open();                       // also: close(), toggle()
-EmbedAssistant.ask("How do I export my data?");
-const hits = await EmbedAssistant.search("export data"); // knowledge search, no AI answer
-EmbedAssistant.showHelp({ query: "export" });  // help center tabs: search, or { articleId: hits[0].documentId }
-EmbedAssistant.setContext({ attributes: { plan: "pro", page: "billing" } });
-EmbedAssistant.identify(async () => (await fetch("/api/assistant-token")).text());
-EmbedAssistant.on("message", (m) => analytics.track("assistant_answer", m));
-EmbedAssistant.on("handoff", ({ conversationId }) => openSupportChat(conversationId));
-EmbedAssistant.on("feedback", (f) => analytics.track("assistant_feedback", f)); // also: "reset" (new conversation)
+MAiA.open();                       // also: close(), toggle()
+MAiA.ask("How do I export my data?");
+const hits = await MAiA.search("export data"); // knowledge search, no AI answer
+MAiA.showHelp({ query: "export" });  // help center tabs: search, or { articleId: hits[0].documentId }
+MAiA.setContext({ attributes: { plan: "pro", page: "billing" } });
+MAiA.identify(async () => (await fetch("/api/assistant-token")).text());
+MAiA.on("message", (m) => analytics.track("assistant_answer", m));
+MAiA.on("handoff", ({ conversationId }) => openSupportChat(conversationId));
+MAiA.on("feedback", (f) => analytics.track("assistant_feedback", f)); // also: "reset" (new conversation)
 
 // Let the assistant use something only the page knows or can do.
-EmbedAssistant.registerTool({
+MAiA.registerTool({
   name: "get_cart",
   description: "Items in the visitor's shopping cart.",
   handler: async () => store.cart.items(),
 });
 ```
 
-`EmbedAssistant.on("error", ({ code, message, requestId }) => …)` segnala gli errori; `requestId` corrisponde a quello registrato nei log del server.
+`MAiA.on("error", ({ code, message, requestId }) => …)` segnala gli errori; `requestId` corrisponde a quello registrato nei log del server.
 
-Le single-page application (React, Vue, Svelte, Angular…) possono impostare `window.EmbedAssistantConfig = { widgetId: "wgt_…" }` e inserire lo script una sola volta. Vedi [examples/](examples/).
+Le single-page application (React, Vue, Svelte, Angular…) possono impostare `window.MAiAConfig = { widgetId: "wgt_…" }` e inserire lo script una sola volta. Vedi [examples/](examples/).
 
-`EmbedAssistantConfig.strings` sostituisce qualsiasi testo del widget, per una lingua non inclusa o per usare una formulazione tua, ad esempio `{ locale: "ar", strings: { askQuestion: "اطرح سؤالاً", searchHelp: "ابحث في المساعدة" } }`. Le chiavi sono quelle dei testi inglesi integrati ([packages/widget/src/i18n/en.ts](packages/widget/src/i18n/en.ts)); quelle mancanti vengono prese dalla prima lingua inclusa nello stesso ordine (`data-locale`, lingua predefinita del widget, pagina, browser), altrimenti dalla lingua dei testi del widget, altrimenti dall'inglese. L'etichetta IA sotto ogni risposta non si può modificare. Messaggio di benvenuto, domande suggerite, testo segnaposto e avvertenza si impostano per ciascun assistente nella console.
+`MAiAConfig.strings` sostituisce qualsiasi testo del widget, per una lingua non inclusa o per usare una formulazione tua, ad esempio `{ locale: "ar", strings: { askQuestion: "اطرح سؤالاً", searchHelp: "ابحث في المساعدة" } }`. Le chiavi sono quelle dei testi inglesi integrati ([packages/widget/src/i18n/en.ts](packages/widget/src/i18n/en.ts)); quelle mancanti vengono prese dalla prima lingua inclusa nello stesso ordine (`data-locale`, lingua predefinita del widget, pagina, browser), altrimenti dalla lingua dei testi del widget, altrimenti dall'inglese. L'etichetta IA sotto ogni risposta non si può modificare. Messaggio di benvenuto, domande suggerite, testo segnaposto e avvertenza si impostano per ciascun assistente nella console.
 
 ## Utenti autenticati
 
@@ -195,7 +195,7 @@ Requisiti: Node.js 22.19 o successivo (provato con le versioni 22 e 26), pnpm 10
 ```bash
 ./scripts/dev.sh          # Postgres in Docker, build, seed, server with auto-reload on :8787
 pnpm test                 # unit tests
-pnpm test:db              # + API tests against Postgres (TEST_DATABASE_URL, default .../embed_assistant_test; any OS)
+pnpm test:db              # + API tests against Postgres (TEST_DATABASE_URL, default .../m_ai_a_test; any OS)
 pnpm openapi > openapi.json
 ```
 

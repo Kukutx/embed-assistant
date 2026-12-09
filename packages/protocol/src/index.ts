@@ -11,7 +11,7 @@
  */
 import { z } from "zod";
 import { ToolName, ToolParameters } from "./tools.js";
-import { WidgetAccess, WidgetIcon, WidgetStorage, WidgetThemeFields } from "./admin.js";
+import { PauseMode, WidgetAccess, WidgetIcon, WidgetStorage, WidgetThemeFields } from "./admin.js";
 import { Text } from "./text.js";
 
 export const PROTOCOL_VERSION = "1";
@@ -70,6 +70,11 @@ export const ErrorCode = {
    * has the text and the links; send POST /v1/conversations/{id}/privacy-ack with its `version`, then ask again.
    */
   PrivacyAckRequired: "privacy_ack_required",
+  /**
+   * 403 (1.0.45): the widget is paused by its administrators. New conversations, questions, searches and help-center
+   * reads are refused; a conversation a person on the team handles goes on (messages, replies, its events).
+   */
+  WidgetPaused: "widget_paused",
 } as const;
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
 
@@ -84,6 +89,16 @@ export const RunFailureCode = {
   ExecutorLost: "executor_lost",
 } as const;
 export type RunFailureCode = (typeof RunFailureCode)[keyof typeof RunFailureCode];
+
+/**
+ * `reason` of a run.cancelled event (1.0.45); absent when the visitor stopped the answer or a person on the team took the
+ * conversation over. Other reasons may be added.
+ */
+export const RunCancelReason = {
+  /** The widget was paused after the question was taken: no model answers it (again). Show it as for `widget_paused`. */
+  WidgetPaused: "widget_paused",
+} as const;
+export type RunCancelReason = (typeof RunCancelReason)[keyof typeof RunCancelReason];
 
 // ---------------------------------------------------------------------------
 // Widget bootstrap
@@ -246,6 +261,12 @@ export const PublicWidgetConfig = z.object({
     })
     .nullable()
     .optional(),
+  /**
+   * The widget is paused by its administrators (1.0.45); absent or null = it runs. `hide`: show no button and open
+   * nothing by itself; `notice`: the chat shows a fixed notice (with `theme.notice` and `theme.links`) instead of
+   * the input box. Either way new questions get 403 `widget_paused`; a conversation a person handles goes on.
+   */
+  paused: z.object({ mode: PauseMode }).nullable().optional(),
   protocolVersion: z.literal(PROTOCOL_VERSION),
 });
 export type PublicWidgetConfig = z.infer<typeof PublicWidgetConfig>;
@@ -435,7 +456,7 @@ export const PageContext = z
 export type PageContext = z.infer<typeof PageContext>;
 
 /**
- * A tool implemented by the HOST PAGE (registered with `EmbedAssistant.registerTool`).
+ * A tool implemented by the HOST PAGE (registered with `MAiA.registerTool`).
  * The model may call it; the widget runs the handler in the visitor's browser and
  * posts the result to POST /v1/runs/{id}/tool-results.
  */
@@ -646,7 +667,8 @@ export const RunEvent = z.discriminatedUnion("type", [
     type: z.literal("run.failed"),
     data: z.object({ code: z.string(), message: z.string() }),
   }),
-  z.object({ ...base, type: z.literal("run.cancelled"), data: z.object({}) }),
+  /** Stopped before it finished: not a failure. With `reason` (and `message`, safe to show, in the answer's language) when the server stopped it. */
+  z.object({ ...base, type: z.literal("run.cancelled"), data: z.object({ reason: z.string().optional(), message: z.string().optional() }) }),
   /** A tool started running (server-side). `title` is a human-readable label. */
   z.object({
     ...base,

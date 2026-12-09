@@ -29,7 +29,7 @@ const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s
  */
 export async function contextualQuery(
   models: ModelRegistry,
-  p: { alias: string; question: string; history: TextTurn[]; useModel: boolean; signal?: AbortSignal },
+  p: { alias: string; question: string; history: TextTurn[]; useModel: boolean; signal?: AbortSignal; beforeFailover?: () => Promise<void> },
 ): Promise<string> {
   const lastUser = [...p.history].reverse().find((t) => t.role === "user")?.content;
   if (!lastUser) return p.question;
@@ -47,6 +47,7 @@ export async function contextualQuery(
       maxOutputTokens: 120,
       timeoutMs: models.helperTimeouts.rewriteMs,
       ...(p.signal ? { signal: p.signal } : {}),
+      ...(p.beforeFailover ? { beforeFailover: p.beforeFailover } : {}),
     });
     const line = out?.split("\n").map((l) => l.trim()).find(Boolean);
     if (line && line.length <= 500) return line.replace(/^["'“]|["'”]$/g, "");
@@ -58,7 +59,7 @@ export async function contextualQuery(
 /** Up to three short follow-up questions, in the user's language. */
 export async function suggestFollowUps(
   models: ModelRegistry,
-  p: { alias: string; question: string; answer: string; sources: SourcePassage[]; signal?: AbortSignal },
+  p: { alias: string; question: string; answer: string; sources: SourcePassage[]; signal?: AbortSignal; beforeFailover?: () => Promise<void> },
 ): Promise<string[]> {
   if (!p.answer.trim()) return [];
   const titles = [...new Set(p.sources.map((s) => s.title))].slice(0, 8).join("; ");
@@ -71,6 +72,7 @@ export async function suggestFollowUps(
     maxOutputTokens: 200,
     timeoutMs: models.helperTimeouts.suggestionsMs,
     ...(p.signal ? { signal: p.signal } : {}),
+    ...(p.beforeFailover ? { beforeFailover: p.beforeFailover } : {}),
   });
   if (!out) return [];
   return out
@@ -83,7 +85,7 @@ export async function suggestFollowUps(
 /** A short summary of a conversation for human agents (handoff), in the conversation's language. */
 export async function summarizeForHandoff(
   models: ModelRegistry,
-  p: { alias: string; transcript: { role: string; content: string }[]; reason: string | null; language: Language },
+  p: { alias: string; transcript: { role: string; content: string }[]; reason: string | null; language: Language; beforeFailover?: () => Promise<void> },
 ): Promise<string | null> {
   if (!p.transcript.length) return null;
   const text = p.transcript
@@ -97,5 +99,6 @@ export async function summarizeForHandoff(
     prompt: `${p.reason ? `Handoff reason: ${p.reason}\n\n` : ""}${text}`,
     maxOutputTokens: 300,
     timeoutMs: models.helperTimeouts.handoffSummaryMs,
+    ...(p.beforeFailover ? { beforeFailover: p.beforeFailover } : {}),
   });
 }

@@ -1,5 +1,5 @@
 // The conversation logic without a DOM (Node environment): a scripted client and a recording view.
-import type { Conversation, ConversationEvent, Message, RunEvent } from "@embed-assistant/protocol";
+import type { Conversation, ConversationEvent, Message, RunEvent } from "@m-ai-a/protocol";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatController, type ChatDeps, type ChatView } from "../src/chat/controller.js";
 import { HANDOFF_NOTE_MAX_MS } from "../src/chat/human.js";
@@ -111,7 +111,7 @@ function setup(o: Setup = {}) {
   const stream = { events: o.events ?? ANSWER, push: (_e: RunEvent) => {}, end: () => {} };
   const conversation = { push: (_e: ConversationEvent) => {} };
   const client = {
-    key: (k: string) => `embed-assistant:wgt_1:${k}`,
+    key: (k: string) => `m-ai-a:wgt_1:${k}`,
     get: (k: string, w?: string) => at(w).get(k) ?? null,
     set: (k: string, v: string | null, w?: string) => void (v === null ? at(w).delete(k) : at(w).set(k, v)),
     sweep: vi.fn(),
@@ -162,6 +162,8 @@ function setup(o: Setup = {}) {
     modeChanged: vi.fn(),
     cleared: vi.fn(),
     signIn: vi.fn(),
+    paused: vi.fn(),
+    taken: vi.fn(),
     ackNeeded: vi.fn(() => false),
     ackGiven: vi.fn((_version: string) => false),
     ackVersion: vi.fn((): string | null => null),
@@ -267,6 +269,182 @@ describe("asking", () => {
     expect(s.view.signIn).toHaveBeenCalledTimes(3);
     expect(s.view.restore).toHaveBeenLastCalledWith("And on Saturday?");
     expect(events(s, "error")).toEqual([]);
+  });
+
+  it("paused: the paused screen, the question and its files back in the box, no error for the host", async () => {
+    const s = setup();
+    s.client.createConversation.mockRejectedValueOnce(new ApiError(403, "widget_paused", "paused"));
+    await s.chat.send("Where is my parcel?");
+    expect(s.view.paused).toHaveBeenCalledOnce();
+    expect(s.view.restore).toHaveBeenCalledWith("Where is my parcel?");
+    expect(s.chat.messages).toEqual([]);
+    expect(s.client.createRun).not.toHaveBeenCalled();
+    expect(events(s, "error")).toEqual([]);
+    expect(s.chat.running).toBeNull();
+
+    // Refused at the question (the conversation was there before the pause), with a file.
+    const png = { blob: new Blob(["png"], { type: "image/png" }), name: "photo.png", url: "blob:x", image: true };
+    s.client.createRun.mockRejectedValueOnce(new ApiError(403, "widget_paused", "paused"));
+    await s.chat.send("And now?", false, [png]);
+    expect(s.view.paused).toHaveBeenCalledTimes(2);
+    expect(s.view.filesBack).toHaveBeenCalledWith([png], "And now?", false);
+    expect(s.chat.messages).toEqual([]);
+    expect(events(s, "error")).toEqual([]);
+    expect(s.view.banner).not.toHaveBeenCalled();
+  });
+
+  it("paused after the question was taken (it waited for a place): the paused screen, the question back in the box", async () => {
+    const s = setup({ events: [ev("run.started", { modelAlias: "standard" }), ev("run.cancelled", { reason: "widget_paused", message: "The assistant is paused for now." })] });
+    await s.chat.send("Where is my parcel?");
+    expect(s.view.paused).toHaveBeenCalledOnce();
+    expect(s.view.restore).toHaveBeenCalledWith("Where is my parcel?");
+    expect(s.chat.messages).toEqual([]);
+    expect(events(s, "error")).toEqual([]);
+    expect(s.chat.running).toBeNull();
+    // Another failure stays a failed answer with its Retry, as before.
+    s.view.paused.mockClear();
+    const t = setup({ events: [ev("run.failed", { code: "model_error", message: "No model answered." })] });
+    await t.chat.send("Where is my parcel?");
+    expect(t.view.paused).not.toHaveBeenCalled();
+    expect(t.chat.messages.map((m) => [m.role, m.status])).toEqual([
+      ["user", "complete"],
+      ["assistant", "failed"],
+    ]);
+    // Stopped for another reason (the visitor, a person taking over): a stopped answer, as before.
+    const u = setup({ events: [ev("run.started", { modelAlias: "standard" }), ev("run.cancelled", {})] });
+    await u.chat.send("Where is my parcel?");
+    expect(u.view.paused).not.toHaveBeenCalled();
+    expect(u.chat.messages.map((m) => [m.role, m.status])).toEqual([
+      ["user", "complete"],
+      ["assistant", "cancelled"],
+    ]);
+  });
+
+  it("paused after something was shown for the question: the stopped answer stays, with the pause's notice", async () => {
+    const PAUSED = ev("run.cancelled", { reason: "widget_paused", message: "The assistant is paused for now." });
+    const confirm = ev("tool.input_required", { callId: "c1", name: "cancel_order", title: "Cancelling your order", kind: "confirmation", input: { orderId: "A-42" }, timeoutMs: 120000 });
+    // Text streamed, then an action the visitor was asked to confirm: the action was not done.
+    const s = setup({ events: [ev("message.started", { messageId: "msg_a" }), ev("message.delta", { messageId: "msg_a", text: "Let me cancel it." }), confirm, PAUSED] });
+    await s.chat.send("Please cancel order A-42");
+    expect(s.view.paused).toHaveBeenCalledExactlyOnceWith(true);
+    expect(s.view.restore).not.toHaveBeenCalled();
+    expect(s.chat.messages.map((m) => [m.role, m.status, m.content])).toEqual([
+      ["user", "complete", "Please cancel order A-42"],
+      ["assistant", "cancelled", "Let me cancel it."],
+    ]);
+    const vm = s.chat.messages[1]!;
+    expect(vm.confirm).toBeNull();
+    expect(vm.tools).toEqual([{ callId: "c1", title: "Cancelling your order", state: "stopped" }]);
+    // The pause's notice goes under it.
+    expect(vm.paused).toBe(true);
+    expect(events(s, "error")).toEqual([]);
+    expect(s.chat.running).toBeNull();
+
+    // No text, but a step done (a page tool ran): kept as well.
+    const t = setup({ events: [ev("tool.started", { callId: "c2", name: "search_knowledge", title: "Searching" }), ev("tool.completed", { callId: "c2", name: "search_knowledge", isError: false }), PAUSED] });
+    await t.chat.send("Where is my parcel?");
+    expect(t.view.paused).toHaveBeenCalledExactlyOnceWith(true);
+    expect(t.chat.messages.map((m) => [m.role, m.status])).toEqual([
+      ["user", "complete"],
+      ["assistant", "cancelled"],
+    ]);
+    expect(t.chat.messages[1]!.tools[0]!.state).toBe("done");
+
+    // Only a step asked for and not done: nothing was shown, the question goes back to the box.
+    const u = setup({ events: [confirm, PAUSED] });
+    await u.chat.send("Please cancel order A-42");
+    expect(u.view.paused).toHaveBeenCalledExactlyOnceWith();
+    expect(u.view.restore).toHaveBeenCalledWith("Please cancel order A-42");
+    expect(u.chat.messages).toEqual([]);
+
+    // A complete answer stays complete: no banner, nothing put back.
+    const v = setup({ events: [...ANSWER.slice(0, 4), PAUSED] });
+    await v.chat.send("When is the office open?");
+    expect(v.view.paused).not.toHaveBeenCalled();
+    expect(v.chat.messages[1]).toMatchObject({ status: "complete", content: TEXT });
+  });
+
+  it("an action approved before the pause stopped the answer (the approval taken, then the stop): stopped, not under way", async () => {
+    const s = setup({
+      hold: true,
+      events: [
+        ev("message.started", { messageId: "msg_a" }),
+        ev("message.delta", { messageId: "msg_a", text: "Let me cancel it." }),
+        ev("tool.input_required", { callId: "c1", name: "cancel_order", title: "Cancelling your order", kind: "confirmation", input: {}, timeoutMs: 120000 }),
+      ],
+    });
+    const asking = s.chat.send("Please cancel order A-42");
+    await vi.waitFor(() => expect(s.chat.messages[1]?.confirm).not.toBeNull());
+    const vm = s.chat.messages[1]!;
+    await s.chat.decide(vm, true);
+    expect(vm.tools[0]!.state).toBe("running");
+    // The server checks the pause right after the approval: the action is not performed.
+    s.stream.push(ev("run.cancelled", { reason: "widget_paused", message: "The assistant is paused for now." }));
+    s.stream.end();
+    await asking;
+    expect(vm.tools[0]!.state).toBe("stopped");
+    expect(vm.paused).toBe(true);
+  });
+
+  it("stopped by the visitor or a person taking over: a step under way stays as it is (it may have been done), one waiting is stopped", async () => {
+    const s = setup({
+      events: [
+        ev("message.started", { messageId: "msg_a" }),
+        ev("tool.started", { callId: "c1", name: "get_order_status", title: "Checking your order" }),
+        ev("tool.input_required", { callId: "c2", name: "cancel_order", title: "Cancelling your order", kind: "confirmation", input: {}, timeoutMs: 120000 }),
+        ev("run.cancelled", {}),
+      ],
+    });
+    await s.chat.send("Where is my order?");
+    const vm = s.chat.messages[1]!;
+    expect(vm.status).toBe("cancelled");
+    expect(vm.tools.map((x) => x.state)).toEqual(["running", "stopped"]);
+    expect(vm.paused).toBeUndefined();
+    expect(s.view.paused).not.toHaveBeenCalled();
+  });
+
+  it("the server takes a question: the pause an earlier answer was stopped by is over, its notice goes", async () => {
+    const PAUSED = ev("run.cancelled", { reason: "widget_paused", message: "The assistant is paused for now." });
+    const s = setup({ events: [ev("message.started", { messageId: "msg_a" }), ev("message.delta", { messageId: "msg_a", text: "Let me look." }), PAUSED] });
+    await s.chat.send("Where is my parcel?");
+    const stopped = s.chat.messages[1]!;
+    expect(stopped.paused).toBe(true);
+    expect(s.view.taken).toHaveBeenCalledOnce();
+    s.view.changed.mockClear();
+    s.stream.events = ANSWER;
+    await s.chat.send("And now?");
+    expect(stopped.paused).toBe(false);
+    expect(s.view.changed).toHaveBeenCalledWith(stopped);
+    expect(s.view.taken).toHaveBeenCalledTimes(2);
+    // Refused (still paused): nothing is taken.
+    s.client.createRun.mockRejectedValueOnce(new ApiError(403, "widget_paused", "paused"));
+    await s.chat.send("Again?");
+    expect(s.view.taken).toHaveBeenCalledTimes(2);
+  });
+
+  it("an action approved just as the pause stops the answer stays stopped, not under way", async () => {
+    const s = setup({
+      hold: true,
+      events: [
+        ev("message.started", { messageId: "msg_a" }),
+        ev("message.delta", { messageId: "msg_a", text: "Let me cancel it." }),
+        ev("tool.input_required", { callId: "c1", name: "cancel_order", title: "Cancelling your order", kind: "confirmation", input: {}, timeoutMs: 120000 }),
+      ],
+    });
+    const asking = s.chat.send("Please cancel order A-42");
+    await vi.waitFor(() => expect(s.chat.messages[1]?.confirm).not.toBeNull());
+    const vm = s.chat.messages[1]!;
+    const sent = deferred<undefined>();
+    s.client.toolResult.mockReturnValueOnce(sent.promise);
+    const deciding = s.chat.decide(vm, true);
+    // The run ends (paused) before the approval's answer arrives.
+    s.stream.push(ev("run.cancelled", { reason: "widget_paused", message: "The assistant is paused for now." }));
+    s.stream.end();
+    sent.resolve(undefined);
+    await deciding;
+    await asking;
+    expect(vm.tools[0]!.state).toBe("stopped");
+    expect(s.view.paused).toHaveBeenCalledExactlyOnceWith(true);
   });
 
   it("starts a new conversation when the stored one was deleted", async () => {
@@ -1211,6 +1389,26 @@ describe("an answer still being written when the conversation loads (e.g. after 
     await vi.waitFor(() => expect(s.chat.running).toBeNull());
   });
 
+  it("stopped by a pause while followed again: it stays, stopped, with the pause's notice", async () => {
+    const s = setup({
+      events: [
+        ev("message.started", { messageId: "msg_a" }),
+        ev("message.delta", { messageId: "msg_a", text: "The off" }),
+        ev("run.cancelled", { reason: "widget_paused", message: "The assistant is paused for now." }),
+      ],
+    });
+    s.client.listMessages.mockResolvedValueOnce({ items: [question, writing({ runId: "run_9" })], nextCursor: null });
+    await s.chat.load("conv_1");
+    await vi.waitFor(() => expect(s.chat.running).toBeNull());
+    expect(s.chat.messages.map((m) => [m.role, m.status, m.content])).toEqual([
+      ["user", "complete", "Q1"],
+      ["assistant", "cancelled", "The off"],
+    ]);
+    expect(s.chat.messages[1]!.paused).toBe(true);
+    expect(s.view.paused).toHaveBeenCalledExactlyOnceWith(true);
+    expect(s.view.restore).not.toHaveBeenCalled();
+  });
+
   it("an answer not started yet (still queued): the conversation's active run is followed from its first event", async () => {
     const s = setup({ hold: true });
     s.client.listMessages.mockResolvedValueOnce({ items: [question], nextCursor: null });
@@ -1588,7 +1786,7 @@ describe("page tools belong to the page that asked (other tabs, reloads)", () =>
     c.chat.disconnect();
   });
 
-  const LOCK = "embed-assistant:wgt_1:run:run_1";
+  const LOCK = "m-ai-a:wgt_1:run:run_1";
   const second = at(2, ev("tool.input_required", { callId: "c2", name: "open_page", title: "open_page", kind: "client", input: {}, timeoutMs: 120000 }));
   const results = (...tabs: ReturnType<typeof tab>[]) => tabs.flatMap((t) => t.client.toolResult.mock.calls);
 
@@ -1791,7 +1989,7 @@ describe("page tools belong to the page that asked (other tabs, reloads)", () =>
     a.stream.push(asked);
     b.stream.push(asked);
     await settle();
-    expect(locks().waiting("embed-assistant:wgt_1:run:run_1")).toBe(1);
+    expect(locks().waiting("m-ai-a:wgt_1:run:run_1")).toBe(1);
     return { a, b };
   }
   /** The page that asked sends its result and leaves: its lock frees. */
@@ -1826,7 +2024,7 @@ describe("page tools belong to the page that asked (other tabs, reloads)", () =>
     const { b } = await waiting(new Promise(() => {}));
     b.chat.disconnect();
     await settle();
-    expect(locks().waiting("embed-assistant:wgt_1:run:run_1")).toBe(0);
+    expect(locks().waiting("m-ai-a:wgt_1:run:run_1")).toBe(0);
   });
 
   it("the page that asked leaves the conversation while its tool runs: the other tabs wait for that tool", async () => {

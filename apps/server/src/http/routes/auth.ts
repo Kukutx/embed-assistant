@@ -3,7 +3,7 @@
  *
  * Browser flow: /auth/oidc/start -> identity provider -> /auth/oidc/callback,
  * which redirects to the console with a one-time code; the console exchanges
- * it at POST /auth/session for a bearer session token (`ea_cs_...`) that it
+ * it at POST /auth/session for a bearer session token (`ga_cs_...`) that it
  * sends to the admin API like an API key. The admin API never uses cookies,
  * so it needs no CSRF protection; the only cookie is the short-lived, signed
  * sign-in state scoped to /auth/oidc.
@@ -12,7 +12,7 @@ import type { Context, Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { jwtVerify, SignJWT } from "jose";
 import { z } from "zod";
-import { ConsoleLogin, ConsoleUser, ConsoleUserInput, ConsoleUserPatch, Me, SignInBrand, SsoConfig, SsoConfigInput } from "@embed-assistant/protocol";
+import { ConsoleLogin, ConsoleUser, ConsoleUserInput, ConsoleUserPatch, Me, SignInBrand, SsoConfig, SsoConfigInput } from "@m-ai-a/protocol";
 import {
   createLoginCode,
   createUser,
@@ -22,6 +22,7 @@ import {
   getSso,
   getUser,
   listUsers,
+  lockTenantUsers,
   putSso,
   redeemLoginCode,
   ssoChanges,
@@ -31,20 +32,34 @@ import {
   toConsoleUser,
   toSsoConfig,
   updateUser,
+  wouldRemoveLastOwner,
 } from "../../auth/console.js";
+import {
+  domainsExcludeOwners,
+  lastSsoOwnerRefusal,
+  ownerSignedIn,
+  passwordsOffRefusal,
+  passwordsTurnedOff,
+  ssoReady,
+  wouldLeaveNoSsoOwner,
+} from "../../auth/localPasswords.js";
 import { authorizationUrl, completeLogin, discover, newAuthRequest, OidcError, type AuthRequest } from "../../auth/oidc.js";
 import { canManageRole, permissionsOf, requireOwner } from "../../auth/permissions.js";
 import { recordAudit } from "../../lib/audit.js";
 import { brandEtag, DEFAULT_BRAND, logoHeaders, logoImage, readBrand, signInLogoUrl, signInTenant } from "../../lib/brand.js";
-import { deriveKey } from "../../lib/crypto.js";
+import { deriveKey, oldSaltKey } from "../../lib/crypto.js";
 import { badRequest, conflictBecause, forbidden, notFound, unauthorized } from "../../lib/errors.js";
 import { activeTraceIds } from "../../lib/telemetry.js";
 import { defaultLanguage } from "../../i18n/messages.js";
 import { param, route } from "../define.js";
 import type { AppEnv, Services } from "../env.js";
 import { matchesEtag } from "../middleware.js";
+import { manageable } from "./accounts.js";
+import { signIns } from "./signIn.js";
 
-const STATE_COOKIE = "ea_oidc";
+const STATE_COOKIE = "ga_oidc";
+/** A sign-in started before 1.0.45 carries the old cookie name: read and cleared too, until 1.0.48. */
+const OLD_STATE_COOKIE = "ea_oidc"; // alias until 1.0.48
 const STATE_PATH = "/auth/oidc";
 
 interface PendingLogin extends AuthRequest {
@@ -53,7 +68,10 @@ interface PendingLogin extends AuthRequest {
 
 export function authRoutes(app: Hono<AppEnv>, s: Services): void {
   const { sql, cfg } = s;
-  const stateKey = new Uint8Array(deriveKey(cfg.SECRET_KEY, "oidc-state"));
+  const stateKeys = deriveKey(cfg.SECRET_KEY, "oidc-state");
+  const stateKey = new Uint8Array(stateKeys);
+  // A sign-in started on a server before 1.0.45 signed its state with the old HKDF salt: alias until 1.0.48.
+  const oldStateKey = new Uint8Array(oldSaltKey(stateKeys)!);
   const redirectUri = ssoRedirectUri(cfg.PUBLIC_BASE_URL);
   const secure = cfg.PUBLIC_BASE_URL.startsWith("https://");
   const allowPrivate = cfg.OUTBOUND_ALLOW_PRIVATE_NETWORKS;
@@ -78,6 +96,24 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
       trace_id: "trace_id" in ids ? ids.trace_id : null,
       changes,
     }).catch((err: unknown) => s.log.error({ err }, "audit log write failed"));
+  };
+
+  /**
+   * An enabled owner finished a single sign-on: recorded, and the organization's passwords turned off once per set-up
+   * (in its own transaction, after the one that linked them). A failure is logged: the next owner sign-in tries again.
+   */
+  const afterOwnerSignIn = async (c: Context<AppEnv>, tenantId: string, issuer: string) => {
+    try {
+      if (await sql.begin((tx) => ownerSignedIn(tx, tenantId, issuer))) {
+        await passwordsTurnedOff(s, tenantId, c.req.routePath, {
+          ip: c.get("clientAddress") ?? null,
+          userAgent: c.req.header("user-agent") ?? null,
+          requestId: c.get("requestId") ?? null,
+        });
+      }
+    } catch (err) {
+      s.log.error({ err }, "turning passwords off after single sign-on was set up failed");
+    }
   };
 
   // ------------------------------------------------------------------ public sign-in endpoints
@@ -149,13 +185,15 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
   });
 
   app.get("/auth/oidc/callback", async (c) => {
-    const raw = getCookie(c, STATE_COOKIE);
+    const raw = getCookie(c, STATE_COOKIE) ?? getCookie(c, OLD_STATE_COOKIE);
     deleteCookie(c, STATE_COOKIE, { path: STATE_PATH, secure });
+    if (getCookie(c, OLD_STATE_COOKIE) !== undefined) deleteCookie(c, OLD_STATE_COOKIE, { path: STATE_PATH, secure });
     const fail = (message: string) => c.redirect(consoleUrl({ error: message }), 302);
     let pending: PendingLogin;
     try {
       if (!raw) return fail("the sign-in took too long or was started in another browser; try again");
-      pending = (await jwtVerify(raw, stateKey, { algorithms: ["HS256"] })).payload as unknown as PendingLogin;
+      const verify = (key: Uint8Array) => jwtVerify(raw, key, { algorithms: ["HS256"] });
+      pending = (await verify(stateKey).catch(() => verify(oldStateKey))).payload as unknown as PendingLogin; // old salt: alias until 1.0.48
     } catch {
       return fail("the sign-in expired; try again");
     }
@@ -182,6 +220,7 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
         return fail(result.reason);
       }
       await audit(c, sso.tenant_id, "auth.login", { id: result.user.id, name: result.user.email });
+      if (result.user.role === "owner") await afterOwnerSignIn(c, sso.tenant_id, identity.issuer);
       return c.redirect(consoleUrl({ code: await createLoginCode(sql, result.user.id) }), 302);
     } catch (err) {
       if (!(err instanceof OidcError)) s.log.error({ err }, "single sign-on failed");
@@ -217,11 +256,17 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
 
   // ------------------------------------------------------------------ users
   route(app, { method: "get", path: "/v1/admin/users", tag: A, summary: "List console users", auth: "admin", response: { status: 200, schema: z.array(ConsoleUser) } },
-    async (c) => c.json((await listUsers(sql, c.get("tenantId"))).map(toConsoleUser)));
+    async (c) => {
+      const users = await listUsers(sql, c.get("tenantId"));
+      const held = await signIns(s).heldUsers(users);
+      return c.json(users.map((u) => toConsoleUser({ ...u, held: held.has(u.id) })));
+    });
 
   route(app, {
       method: "post", path: "/v1/admin/users", tag: A, summary: "Invite a console user",
-      description: "The person signs in with single sign-on using this e-mail address.",
+      description:
+        "The person signs in with single sign-on using this e-mail address, or, where the organization allows passwords, with a password set " +
+        "through a link (POST /v1/admin/users/{id}/password-link).",
       auth: "admin", body: ConsoleUserInput, response: { status: 201, schema: ConsoleUser },
     },
     async (c, { body }) => {
@@ -231,33 +276,57 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
       return c.json(toConsoleUser(u), 201);
     });
 
-  const manageable = async (c: Context<AppEnv>) => {
-    const actor = c.get("actor");
-    const u = await getUser(sql, c.get("tenantId"), param(c, "id"));
-    if (!u) throw notFound("user");
-    if (actor.type === "user" && u.id === actor.id) throw badRequest("you cannot change or remove yourself; ask another administrator");
-    if (!canManageRole(actor.role, u.role)) throw forbidden("only owners can manage owners");
-    return u;
-  };
+  const LAST_OWNER = "the organization needs an enabled owner: make someone else an owner first";
 
-  route(app, { method: "patch", path: "/v1/admin/users/{id}", tag: A, summary: "Change a user's name, role or status", description: "Changing the role or disabling ends the user's sessions.", auth: "admin", body: ConsoleUserPatch, response: { status: 200, schema: ConsoleUser } },
+  route(app, {
+      method: "patch", path: "/v1/admin/users/{id}", tag: A, summary: "Change a user's name, role or status",
+      description: "Changing the role or disabling ends the user's sessions. A change that would leave the organization without an enabled owner is refused (409, `reason: last_owner`).",
+      auth: "admin", body: ConsoleUserPatch, response: { status: 200, schema: ConsoleUser },
+    },
     async (c, { body }) => {
-      const u = await manageable(c);
+      const u = await manageable(c, sql);
       if (body.role && !canManageRole(c.get("actor").role, body.role)) throw forbidden("only owners can grant the owner role");
-      const updated = await updateUser(sql, c.get("tenantId"), u.id, { ...body, ...(body.role === u.role ? { role: undefined } : {}) });
+      const tenantId = c.get("tenantId");
+      const updated = await sql.begin(async (tx) => {
+        // Two owners demoting each other at once: the second sees the first one's change.
+        await lockTenantUsers(tx, tenantId);
+        const now = await getUser(tx, tenantId, u.id);
+        if (!now) throw notFound("user");
+        // The role read before the lock may have changed meanwhile (promoted to owner).
+        if (!canManageRole(c.get("actor").role, now.role)) throw forbidden("only owners can manage owners");
+        const next = { role: body.role ?? now.role, disabled: body.disabled ?? now.disabled };
+        if (await wouldRemoveLastOwner(tx, now, next)) throw conflictBecause(LAST_OWNER, "last_owner");
+        if (await wouldLeaveNoSsoOwner(tx, tenantId, now.id, next)) throw lastSsoOwnerRefusal();
+        return updateUser(tx, tenantId, u.id, { ...body, ...(body.role === now.role ? { role: undefined } : {}) });
+      });
       return c.json(toConsoleUser(updated!));
     });
 
-  route(app, { method: "delete", path: "/v1/admin/users/{id}", tag: A, summary: "Remove a console user", auth: "admin", response: { status: 204 } },
+  route(app, {
+      method: "delete", path: "/v1/admin/users/{id}", tag: A, summary: "Remove a console user",
+      description: "Removing the organization's last enabled owner is refused (409, `reason: last_owner`).",
+      auth: "admin", response: { status: 204 },
+    },
     async (c) => {
-      const u = await manageable(c);
-      await deleteUser(sql, c.get("tenantId"), u.id);
+      const u = await manageable(c, sql);
+      const tenantId = c.get("tenantId");
+      await sql.begin(async (tx) => {
+        await lockTenantUsers(tx, tenantId);
+        const now = await getUser(tx, tenantId, u.id);
+        if (now && !canManageRole(c.get("actor").role, now.role)) throw forbidden("only owners can manage owners");
+        if (now && (await wouldRemoveLastOwner(tx, now, null))) throw conflictBecause(LAST_OWNER, "last_owner");
+        if (now && (await wouldLeaveNoSsoOwner(tx, tenantId, now.id, null))) throw lastSsoOwnerRefusal();
+        await deleteUser(tx, tenantId, u.id);
+      });
       return c.body(null, 204);
     });
 
   // ------------------------------------------------------------------ SSO settings
   route(app, { method: "get", path: "/v1/admin/sso", tag: A, summary: "Single sign-on settings", auth: "admin", response: { status: 200, schema: SsoConfig } },
-    async (c) => c.json(toSsoConfig(await getSso(sql, c.get("tenantId")), cfg.PUBLIC_BASE_URL, s.secretsKey)));
+    async (c) => {
+      const row = await getSso(sql, c.get("tenantId"));
+      return c.json(toSsoConfig(row, cfg.PUBLIC_BASE_URL, s.secretsKey, row ? await ssoReady(sql, row.tenant_id) : false));
+    });
 
   route(app, {
       method: "put", path: "/v1/admin/sso", tag: A, summary: "Configure single sign-on (OpenID Connect)",
@@ -266,7 +335,11 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
         "Only owners change anything here; another role may send the saved values unchanged, without `clientSecret` (any secret it sends is refused, even the stored one, so the answer cannot confirm a guess). " +
         "The action refused is `sso.issuer` for setting up or changing the provider (whoever controls it can sign in as any invited person), " +
         "`sso.disable` for switching it off (people who sign in only through it would be locked out), and `sso.settings` for any other value " +
-        "(a wrong client, secret or e-mail domain locks everyone out of signing in with it).",
+        "(a wrong client, secret or e-mail domain locks everyone out of signing in with it). " +
+        "When an enabled owner first signs in with it, the organization's passwords are turned off, once per set-up " +
+        "(`passwordsOffAt`; a new issuer is a new set-up). Changing the issuer, client, secret, e-mail domains or switching it on waits for an owner's " +
+        "sign-in again (`ownerLinked`). While passwords are off, switching it off or changing the issuer is refused (`409 passwords_off`), and so are " +
+        "e-mail domains that leave out every owner who signs in with it (`409 last_sso_owner`).",
       auth: "admin", body: SsoConfigInput, response: { status: 200, schema: SsoConfig },
     },
     async (c, { body }) => {
@@ -285,17 +358,40 @@ export function authRoutes(app: Hono<AppEnv>, s: Services): void {
       }
       const row = await sql.begin(async (tx) => {
         // The tenant row serializes saves, so what an owner changed meanwhile is not undone by values that were unchanged before.
-        await tx`SELECT 1 FROM tenants WHERE id = ${tenantId} FOR UPDATE`;
+        const [t] = await tx<{ local_passwords: boolean }[]>`SELECT local_passwords FROM tenants WHERE id = ${tenantId} FOR NO KEY UPDATE`;
         await ownerChanges(tx);
-        return putSso(tx, s.secretsKey, tenantId, { ...body, issuer });
+        const saved = await getSso(tx, tenantId);
+        if (t && !t.local_passwords && saved) {
+          // With passwords off, people could then only sign in with admin keys.
+          if (!body.enabled || saved.issuer !== issuer) throw passwordsOffRefusal();
+          if (await domainsExcludeOwners(tx, tenantId, issuer, body.allowedDomains)) throw lastSsoOwnerRefusal();
+        }
+        const next = await putSso(tx, s.secretsKey, tenantId, { ...body, issuer });
+        // A new provider is a new set-up: passwords are turned off again once an owner signs in with it.
+        if (saved && saved.issuer !== issuer) await tx`UPDATE sso_configs SET passwords_off_at = NULL WHERE tenant_id = ${tenantId}`;
+        // Who can sign in may have changed: it counts as ready again after an owner's next sign-in.
+        if (ssoChanges(saved, { ...body, issuer }).length) await tx`UPDATE sso_configs SET owner_signed_in_at = NULL WHERE tenant_id = ${tenantId}`;
+        return next;
       });
-      return c.json(toSsoConfig(row, cfg.PUBLIC_BASE_URL, s.secretsKey));
+      const now = await getSso(sql, tenantId);
+      return c.json(toSsoConfig(now ?? row, cfg.PUBLIC_BASE_URL, s.secretsKey, await ssoReady(sql, tenantId)));
     });
 
-  route(app, { method: "delete", path: "/v1/admin/sso", tag: A, summary: "Remove single sign-on", description: "Console users can no longer sign in; API keys keep working.", auth: "admin", owner: "sso.issuer", response: { status: 204 } },
+  route(app, {
+      method: "delete", path: "/v1/admin/sso", tag: A, summary: "Remove single sign-on",
+      description:
+        "People who signed in with it are signed out; passwords and API keys keep working. Refused while the organization's passwords are off " +
+        "(`409 passwords_off`): turn them on first.",
+      auth: "admin", owner: "sso.issuer", response: { status: 204 },
+    },
     async (c) => {
-      await sql`DELETE FROM sso_configs WHERE tenant_id = ${c.get("tenantId")}`;
-      await sql`DELETE FROM console_sessions WHERE user_id IN (SELECT id FROM console_users WHERE tenant_id = ${c.get("tenantId")})`;
+      const tenantId = c.get("tenantId");
+      await sql.begin(async (tx) => {
+        const [t] = await tx<{ local_passwords: boolean }[]>`SELECT local_passwords FROM tenants WHERE id = ${tenantId} FOR NO KEY UPDATE`;
+        if (t && !t.local_passwords) throw passwordsOffRefusal();
+        await tx`DELETE FROM sso_configs WHERE tenant_id = ${tenantId}`;
+        await tx`DELETE FROM console_sessions WHERE method = 'sso' AND user_id IN (SELECT id FROM console_users WHERE tenant_id = ${tenantId})`;
+      });
       return c.body(null, 204);
     });
 }

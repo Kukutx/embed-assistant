@@ -1,7 +1,7 @@
 import { allowed } from "../lib/auth.js";
 import { LANG, plural, tx } from "../lib/i18n.js";
 import { api, errorNotice, fmtBytes, fmtDuration, fmtNumber, h, hashParam, headRow, present, technicalDetails, viewerZone } from "../lib/ui.js";
-import { fmtDay } from "../lib/readiness.js";
+import { fmtDay, pauseText } from "../lib/readiness.js";
 import { aliasName } from "./models.js";
 import { quickStart } from "./quickstart.js";
 
@@ -173,6 +173,8 @@ function attentionCard(a, days, notReady = []) {
         tx("Connect the next model before that date, then run the quality tests."),
       ),
     ),
+    // Paused widgets answer nobody until someone resumes them.
+    ...(a.pausedWidgets ?? []).map((x) => item("!", tx("Widget paused: {0}", x.name), `#/widgets?open=${encodeURIComponent(x.id)}`, pauseText({ at: x.pausedAt, by: x.pausedBy, mode: x.mode }))),
     ...notReady.map((w) => item(w.open.blocking, tx("readiness items to complete for the widget {0}", w.widgetName), `#/widgets?readiness=${encodeURIComponent(w.widgetId)}`)),
   ].filter(Boolean);
   return h(
@@ -236,6 +238,11 @@ const UNREADABLE = {
     ["webhooks", tx("Webhooks"), "config:read"],
   ],
   sso: () => [tx("The client secret of single sign-on cannot be read (nobody can sign in with it)"), tx("Enter the client secret again in Team and sign-in"), ["team", tx("Team and sign-in"), "security:manage"]],
+  console_user: (names) => [
+    tx("People whose authenticator app cannot be checked (they sign in with a recovery code): {0}", names),
+    tx("Reset the second factor of each in Team and sign-in"),
+    ["team", tx("Team and sign-in"), "security:manage"],
+  ],
 };
 
 /** What an alert says: what happened, what it means, what to do, and where to do it. */

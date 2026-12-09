@@ -96,7 +96,7 @@ if (spreadInChain("a?.(...b); c?.d(...e); f?.g.h(...i); j?.k(l)?.m(...n); o(...p
   process.exit(1);
 }
 
-// Type declarations for sites written in TypeScript: served as /widget/embed-assistant.d.ts.
+// Type declarations for sites written in TypeScript: served as /widget/m-ai-a.d.ts.
 // Built from the public types in shared.ts so they cannot drift from the code.
 const shared = await readFile(new URL("./src/shared.ts", import.meta.url), "utf8");
 // \r?\n: a Windows checkout has CRLF line endings, and a "}\r" line would never end the type below.
@@ -111,21 +111,21 @@ const pick = (name) => {
   else while (!sharedLines[to].trimEnd().endsWith(";")) to++;
   return sharedLines.slice(from, to + 1).join("\n").replace(/^export /m, "");
 };
-const PUBLIC = ["PageContextInput", "UserTokenProvider", "EventName", "ToolRegistration", "Listener", "SearchResult", "EmbedAssistantApi"];
+const PUBLIC = ["PageContextInput", "UserTokenProvider", "EventName", "ToolRegistration", "Listener", "SearchResult", "MAiAApi"];
 await writeFile(
-  "dist/embed-assistant.d.ts",
-  `// embed-assistant widget ${pkg.version}: types of window.EmbedAssistant and window.EmbedAssistantConfig.
+  "dist/m-ai-a.d.ts",
+  `// m-ai-a widget ${pkg.version}: types of window.MAiA and window.MAiAConfig.
 // Add this file to your project (or reference it) to type the global API.
 export {};
 declare global {
 ${PUBLIC.map(pick).join("\n").replace(/^(?=.)/gm, "  ")}
   /** Options for loading the widget without data-* attributes (set before loader.js runs). */
-  interface EmbedAssistantConfig {
+  interface MAiAConfig {
     widgetId: string;
     apiBase?: string;
     locale?: string;
     position?: "bottom-right" | "bottom-left";
-    /** "#rrggbb", or "auto" to use the host page brand colour (--ea-brand, --bs-primary, .btn-primary, meta theme-color). */
+    /** "#rrggbb", or "auto" to use the host page brand colour (--ga-brand, --bs-primary, .btn-primary, meta theme-color). */
     accentColor?: string;
     /** Element read for the host brand colour, "tag.class.class" (default ".btn.btn-primary"; "" = none). */
     accentProbe?: string;
@@ -159,9 +159,13 @@ ${PUBLIC.map(pick).join("\n").replace(/^(?=.)/gm, "  ")}
     /** Your own wording for any of the widget's texts, by key (e.g. for a language it does not ship). */
     strings?: Record<string, string>;
   }
+  type EmbedAssistantApi = MAiAApi; // the old name, an alias until 1.0.48
+  type EmbedAssistantConfig = MAiAConfig; // the old name, an alias until 1.0.48
   interface Window {
-    EmbedAssistant?: EmbedAssistantApi;
-    EmbedAssistantConfig?: EmbedAssistantConfig;
+    MAiA?: MAiAApi;
+    MAiAConfig?: MAiAConfig;
+    EmbedAssistant?: MAiAApi; // the old name, an alias until 1.0.48
+    EmbedAssistantConfig?: MAiAConfig; // the old name, an alias until 1.0.48
   }
 }
 `,
@@ -228,13 +232,16 @@ console.log(`widget ${pkg.version}: loader.js ${kb(loader.outputFiles[0].content
 // Loader 19.0 / 7.9 KB (2026-12-07, 1.0.43; measured 19,342 / 8,045 B, 491 / 255 B more than 18,851 / 7,790): the
 // language choice shared with the chat UI (the button's label and teaser follow the visitor's language), the language
 // file fetched beside the chat UI so it opens in that language, and a 3-second limit on that fetch.
-// Loader, same budgets (2026-12-08, 1.0.44; measured 18,544 / 7,848 B, 852 / 222 B less than 19,396 / 8,070): room for
+// Loader 20.0 / 8.3 KB (2026-12-09, 1.0.45; measured 20,198 / 8,468 B, 1,028 / 411 B more than 19,170 / 8,057 after the
+// rename): the old names the widget still reads until 1.0.48 (scripts/rename/INVENTORY.md, aliases 1 to 6). Lower it
+// again when they go.
+// Loader, same budgets (2026-12-09, 1.0.45; measured @RAW@ / @GZ@ B, @DRAW@ / @DGZ@ B less than @MRAW@ / @MGZ@ with the pause): room for
 // the next widget changes. 95 B gzip: what only the open chat needs left for the chat UI (the button's close cross, the
 // panel's stacking and print rule); the rest runs before the first open. 126 B: `?.` kept as written (the loader's build).
 // The loader names the chat UI's file by its content hash: those 10 hex characters cost 4-8 B of gzip depending on which
 // they are (3,000 random hashes), so a change to the chat UI alone moved the loader's measure. It is measured with a fixed
 // name plus the most the hash costs, or as it is when that is more: what visitors download, never under-counted.
-const BUDGET = { loader: 19 * 1024, loaderGzip: 7.9 * 1024, app: 170 * 1024 };
+const BUDGET = { loader: 20 * 1024, loaderGzip: 8.3 * 1024, app: 170 * 1024 };
 const HASH_GZIP = 8;
 const loaderGzip = Math.max(
   gzipSync(loader.outputFiles[0].contents).length,

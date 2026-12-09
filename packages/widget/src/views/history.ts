@@ -13,9 +13,9 @@ export async function showHistory(s: Screen, chat: ChatController, focus = true)
   const moves = nav.moves;
   if (tabsOn(env)) nav.tab = "messages";
   s.chrome();
-  const list = h("div", { class: "ea-history" });
+  const list = h("div", { class: "ga-history" });
   if (tabsOn(env)) {
-    const start = h("button", { class: "ea-btn ea-btn-primary ea-history-new", type: "button", text: env.t.askQuestion });
+    const start = h("button", { class: "ga-btn ga-btn-primary ga-history-new", type: "button", text: env.t.askQuestion });
     start.addEventListener("click", () => s.newChat());
     list.appendChild(start);
   }
@@ -24,17 +24,17 @@ export async function showHistory(s: Screen, chat: ChatController, focus = true)
     const page = await client.listConversations();
     if (nav.moves !== moves) return;
     const t = env.t;
-    if (!page.items.length) list.appendChild(h("div", { class: "ea-empty", text: t.noConversations }));
+    if (!page.items.length) list.appendChild(h("div", { class: "ga-empty", text: t.noConversations }));
     for (const conv of page.items) {
       const open = h(
         "button",
-        { class: "ea-history-open", type: "button" },
+        { class: "ga-history-open", type: "button" },
         h("span", { text: conv.title || t.untitled }),
         h("small", { text: new Date(conv.updatedAt).toLocaleString(env.lang, { dateStyle: "medium", timeStyle: "short" }) }),
       );
       open.addEventListener("click", () => void chat.load(conv.id));
-      const del = h("button", { class: "ea-icon-btn", type: "button", html: I.trash, "aria-label": t.deleteConversation, title: t.deleteConversation });
-      const row = h("div", { class: "ea-history-item" }, open, del);
+      const del = h("button", { class: "ga-icon-btn", type: "button", html: I.trash, "aria-label": t.deleteConversation, title: t.deleteConversation });
+      const row = h("div", { class: "ga-history-item" }, open, del);
       del.addEventListener("click", async () => {
         try {
           await client.deleteConversation(conv.id);
@@ -65,16 +65,16 @@ async function memories(s: Screen, after: HTMLElement) {
     if (s.nav.view !== "history") return;
     // Shown while memory is on, and whenever something is stored (so it can always be erased).
     if (!env.cfg?.memory && !page.items.length) return;
-    const list = h("ul", { class: "ea-memory-list" });
-    const empty = h("div", { class: "ea-empty", text: t.memoryEmpty });
-    const all = h("button", { class: "ea-link-btn", type: "button", text: t.forgetAll });
+    const list = h("ul", { class: "ga-memory-list" });
+    const empty = h("div", { class: "ga-empty", text: t.memoryEmpty });
+    const all = h("button", { class: "ga-link-btn", type: "button", text: t.forgetAll });
     const sync = () => {
       empty.hidden = list.childElementCount > 0;
       all.hidden = list.childElementCount === 0;
     };
     for (const m of page.items) {
-      const del = h("button", { class: "ea-icon-btn", type: "button", html: I.trash, "aria-label": `${t.forget}: ${m.content}`, title: t.forget });
-      const row = h("li", { class: "ea-memory-item" }, h("span", { text: m.content }), del);
+      const del = h("button", { class: "ga-icon-btn", type: "button", html: I.trash, "aria-label": `${t.forget}: ${m.content}`, title: t.forget });
+      const row = h("li", { class: "ga-memory-item" }, h("span", { text: m.content }), del);
       del.addEventListener("click", async () => {
         try {
           await client.deleteMemory(m.id);
@@ -96,7 +96,7 @@ async function memories(s: Screen, after: HTMLElement) {
       }
     });
     sync();
-    after.after(h("section", { class: "ea-memory", "aria-label": t.memoryTitle }, h("h3", { text: t.memoryTitle }), h("p", { class: "ea-memory-hint", text: t.memoryHint }), list, empty, all));
+    after.after(h("section", { class: "ga-memory", "aria-label": t.memoryTitle }, h("h3", { text: t.memoryTitle }), h("p", { class: "ga-memory-hint", text: t.memoryHint }), list, empty, all));
   } catch {
     // Memory is optional; the conversation list stays usable.
   }

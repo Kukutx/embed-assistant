@@ -1,7 +1,7 @@
 import type { Context, MiddlewareHandler } from "hono";
 import { getConnInfo } from "@hono/node-server/conninfo";
-import { ErrorCode } from "@embed-assistant/protocol";
-import { hashAdminKey, ADMIN_KEY_PREFIX } from "../auth/adminKey.js";
+import { ErrorCode } from "@m-ai-a/protocol";
+import { hashAdminKey, hasKeyPrefix, ADMIN_KEY_PREFIX } from "../auth/adminKey.js";
 import { CONSOLE_SESSION_PREFIX, findSessionUser } from "../auth/console.js";
 import { isOriginAllowed } from "../auth/origin.js";
 import { findAdminKey, getWidgetById, type WidgetRow } from "../db/store.js";
@@ -57,7 +57,7 @@ export function requestContext(s: Services): MiddlewareHandler<AppEnv> {
     await withIncomingContext(headers, () =>
       tracer.startActiveSpan(
         `${c.req.method}`,
-        { kind: SpanKind.SERVER, attributes: { "http.request.method": c.req.method, "url.path": c.req.path, "embed_assistant.request_id": requestId } },
+        { kind: SpanKind.SERVER, attributes: { "http.request.method": c.req.method, "url.path": c.req.path, "m_ai_a.request_id": requestId } },
         async (span) => {
           try {
             await next();
@@ -71,7 +71,7 @@ export function requestContext(s: Services): MiddlewareHandler<AppEnv> {
             span.setAttribute("http.response.status_code", c.res.status);
             if (c.res.status >= 500) span.setStatus({ code: SpanStatusCode.ERROR });
             const tenant = c.get("tenantId");
-            if (tenant) span.setAttribute("embed_assistant.tenant_id", tenant);
+            if (tenant) span.setAttribute("m_ai_a.tenant_id", tenant);
             span.end();
           }
         },
@@ -99,7 +99,7 @@ export function forwardedClientIp(xff: string | undefined, hops: number): string
 }
 
 /** The eight 16-bit groups of a valid IPv6 address (an embedded IPv4 tail included). */
-function ipv6Groups(ip: string): number[] | null {
+export function ipv6Groups(ip: string): number[] | null {
   let s = ip.toLowerCase();
   const v4 = /^(.*:)(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(s);
   if (v4) {
@@ -199,6 +199,8 @@ export const matchesEtag = (header: string | undefined, etag: string): boolean =
 /** Widgets are read on every chat request; a short cache keeps that off the database. */
 export class WidgetCache {
   private readonly entries = new Map<string, { row: WidgetRow | null; at: number }>();
+  /** Counts invalidations: a read that began before one is not kept (it may predate a pause). Edits are rare. */
+  private generation = 0;
   constructor(
     private readonly sql: Sql,
     private readonly ttlMs = 5000,
@@ -207,14 +209,16 @@ export class WidgetCache {
   async get(id: string): Promise<WidgetRow | null> {
     const hit = this.entries.get(id);
     if (hit && Date.now() - hit.at < this.ttlMs) return hit.row;
+    const generation = this.generation;
     const row = await getWidgetById(this.sql, id);
     if (this.entries.size > 10_000) this.entries.clear();
-    this.entries.set(id, { row, at: Date.now() });
+    if (generation === this.generation) this.entries.set(id, { row, at: Date.now() });
     return row;
   }
 
   invalidate(id: string): void {
     this.entries.delete(id);
+    this.generation++;
   }
 }
 
@@ -244,7 +248,7 @@ export function sessionAuth(s: Services, widgets: WidgetCache): MiddlewareHandle
 export function adminAuth(s: Services): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     const token = bearer(c);
-    if (token?.startsWith(CONSOLE_SESSION_PREFIX)) {
+    if (token && hasKeyPrefix(token, CONSOLE_SESSION_PREFIX)) {
       const user = await findSessionUser(s.sql, token);
       if (!user) throw unauthorized("your console session has expired; sign in again");
       c.set("tenantId", user.tenant_id);
@@ -258,7 +262,7 @@ export function adminAuth(s: Services): MiddlewareHandler<AppEnv> {
       throw unauthorized("missing admin key");
     }
     // Wrong, revoked or not a key at all: one generic answer, so it says nothing about which.
-    const row = token.startsWith(ADMIN_KEY_PREFIX) ? await findAdminKey(s.sql, hashAdminKey(token)) : null;
+    const row = hasKeyPrefix(token, ADMIN_KEY_PREFIX) ? await findAdminKey(s.sql, hashAdminKey(token)) : null;
     if (!row) throw new ApiError(ErrorCode.InvalidKey, "this key is not valid: check it, or ask for a new one");
     if (row.tenant_status === "suspended") throw forbidden("this workspace is suspended");
     if (!row.scopes.includes("admin")) throw forbidden("this key has no admin scope");

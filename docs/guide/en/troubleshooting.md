@@ -62,6 +62,8 @@ What visitors see: "Here is what I found in the documentation:" followed by pass
 
 Other messages visitors may see: "The answer took too long. Please try again." (a model too slow), "The answer was interrupted. Please try again." (a server restart while answering), "You're sending messages too quickly." (a limit per visitor, it passes by itself), "Connection problem." (the visitor's network).
 
+"The assistant is paused for now. Please try again later.": someone on the team paused the widget. **Widgets** shows **Paused**, since when and by whom; **Resume** starts it again ([pause the chat](admin-guide.md#pause-the-chat)).
+
 ## Models and costs
 
 ### Backups: answers from another model
@@ -107,11 +109,12 @@ The Overview alert "The knowledge source … could not be updated" means the sam
 
 | Likely cause | How to check | What to do |
 | --- | --- | --- |
-| The site's address is not in **Allowed websites**, or is written differently (`http` instead of `https`, with or without `www`, with a path) | Press F12 in the browser, tab **Console**: "[embed-assistant] widget unavailable on this site: config 403" | Add the exact address in **Widgets → Edit → Allowed websites**, wait a minute, reload the page |
+| The widget is paused with **Hide the chat** | **Widgets** shows **Paused** in its row (also **Overview → Needs attention**) | Press **Resume** when the problem that led to the pause is solved; pages show the button again within a minute ([pause the chat](admin-guide.md#pause-the-chat)) |
+| The site's address is not in **Allowed websites**, or is written differently (`http` instead of `https`, with or without `www`, with a path) | Press F12 in the browser, tab **Console**: "[m-ai-a] widget unavailable on this site: config 403" | Add the exact address in **Widgets → Edit → Allowed websites**, wait a minute, reload the page |
 | Wrong widget id in the code, or the widget was deleted | Same message with 404 | Copy the code again from **Widgets → Embed** |
 | The code is not on that page | View the page source and search for `loader.js` | Ask the web team to add it to the common template |
 | The site's Content Security Policy blocks it | Console messages that mention "Content Security Policy" | Web team: see [website integration](website-integration.md#content-security-policy) |
-| The button is hidden behind another element, or off screen | The chat opens with `EmbedAssistant.open()` typed in the console | Set **Stacking order (z-index)** or the distances in **Widgets → Edit** |
+| The button is hidden behind another element, or off screen | The chat opens with `MAiA.open()` typed in the console | Set **Stacking order (z-index)** or the distances in **Widgets → Edit** |
 | The page is cached (an old version without the code) | It appears after a forced reload (Ctrl+F5) | Ask the web team to clear the site's cache |
 | The code has `data-launcher="false"` | The chat opens only from the site's own button | Expected; check that button |
 
@@ -124,7 +127,7 @@ If the chat opens but says "The assistant is not available on this page.", the a
 | Likely cause | What to do |
 | --- | --- |
 | The widget is set to **Only people signed in to the site**, and the visitor is not signed in | Expected. If the chat should be open to everyone, choose **All visitors** in **Widgets → Edit** |
-| The visitor is signed in, but the site does not pass the sign-in to the chat | Web team: the page must call `EmbedAssistant.identify(…)` ([website integration](website-integration.md#signed-in-users)) |
+| The visitor is signed in, but the site does not pass the sign-in to the chat | Web team: the page must call `MAiA.identify(…)` ([website integration](website-integration.md#signed-in-users)) |
 | The site's token is refused: the identity secret was rotated, or the token lasts more than one hour | Web team: use the current secret (after **Rotate secret**) and an expiry of at most one hour |
 
 ### The chat covers the cookie banner, or a menu covers the chat
