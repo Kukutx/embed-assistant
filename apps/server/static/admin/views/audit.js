@@ -15,7 +15,7 @@ const VERBS = {
   refresh: tx("refresh"), "rotate-secret": tx("rotate secret"), revoke: tx("revoke"), erase: tx("erase"), upload: tx("upload"),
   assign: tx("take over"), release: tx("hand back or resolve"), reply: tx("reply"), draft: tx("AI draft"), cancel: tx("cancel"),
   run: tx("run"), "restore-version": tx("restore version"), preview: tx("try"), export: tx("export"), "analyze-topics": tx("analyze topics"),
-  sources: tx("add source"), "list-models": tx("list models"), import: tx("import"),
+  sources: tx("add source"), "list-models": tx("list models"), import: tx("import"), pause: tx("pause"), resume: tx("resume"),
   suggestions: tx("add suggested question"), "hide-suggestion": tx("hide or show a suggested question"),
 };
 // Routes whose generated name does not read well; the last four are older names of checks and imports

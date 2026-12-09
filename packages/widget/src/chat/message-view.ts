@@ -12,6 +12,7 @@ import { webUrl } from "../links.js";
 import { citationNumbers, plainText, renderMarkdown, safeUrl } from "../markdown.js";
 import type { MountContext } from "../shared.js";
 import { tabsOn, type Env, type Nav } from "../state.js";
+import { pausedScreen } from "../views/paused.js";
 import type { ChatController } from "./controller.js";
 import type { ViewMessage } from "./model.js";
 
@@ -195,7 +196,7 @@ function fillMessage(d: MessageDeps, wrap: HTMLElement, vm: ViewMessage) {
   if (vm.tools.length) {
     const list = h("div", { class: "ga-tools" });
     for (const { state, title } of vm.tools) {
-      const icon = state === "running" ? h("span", { class: "ga-spin" }) : h("span", { html: state === "error" || state === "declined" ? I.x : state === "waiting" ? I.tool : I.ok });
+      const icon = state === "running" ? h("span", { class: "ga-spin" }) : h("span", { html: state === "error" || state === "declined" || state === "stopped" ? I.x : state === "waiting" ? I.tool : I.ok });
       const label = state === "declined" ? `${title} · ${t.declined}` : title;
       list.appendChild(h("span", { class: `ga-tool${state === "error" ? " ga-tool-error" : ""}` }, icon, h("span", { text: label })));
     }
@@ -224,6 +225,8 @@ function fillMessage(d: MessageDeps, wrap: HTMLElement, vm: ViewMessage) {
   // Only under passages: the "nothing found" answer of the same mode quotes none.
   if (done && vm.quotes && vm.citations.length) note(t.quotesOnly);
   if (stopped) note(t.stopped);
+  // Stopped by a pause: what the paused screen says, and where to get help meanwhile.
+  if (stopped && vm.paused) wrap.appendChild(pausedScreen(env, true));
   if (vm.error) {
     const err = h("div", { class: "ga-error", role: "alert" }, h("span", { text: vm.error }));
     if (vm.retryText) {

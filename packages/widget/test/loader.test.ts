@@ -421,3 +421,50 @@ describe("loader, texts in more than one language (1.0.43)", () => {
     }
   });
 });
+
+describe("loader, a paused widget (1.0.45)", () => {
+  const launcher = () => host().shadowRoot!.querySelector<HTMLButtonElement>(".ga-launcher")!;
+  const teaser = () => host().shadowRoot!.querySelector(".ga-teaser");
+  const withTeaser = (paused: unknown) => ({ ...config, theme: { ...(config.theme as object), teaser: "Domande?", teaserDelay: 0 }, paused });
+
+  it("with the chat hidden: no button and no hint, but ready, and the page can still open the chat", async () => {
+    sessionStorage.clear();
+    const ready = vi.fn();
+    (g.MAiA as unknown) = [["on", "ready", ready]];
+    config = withTeaser({ mode: "hide" });
+    const app = fakeApp();
+    await load({ "data-widget-id": "wgt_1" });
+    expect(launcher().hidden).toBe(true);
+    expect(ready).toHaveBeenCalledOnce();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(teaser()).toBeNull();
+    expect(app.ctx()).toBeUndefined();
+    // The page's own button: the chat UI says it is paused.
+    api().open();
+    await vi.waitFor(() => expect(app.ctx()).toBeDefined());
+  });
+
+  it("with the notice, an older server (no field) and a widget that runs: the button and the hint as before", async () => {
+    for (const paused of [{ mode: "notice" }, undefined, null]) {
+      api()?.destroy();
+      document.head.innerHTML = "";
+      // The hint shows once per tab.
+      sessionStorage.clear();
+      config = withTeaser(paused);
+      await load({ "data-widget-id": "wgt_1" });
+      expect(launcher().hidden, JSON.stringify(paused)).toBe(false);
+      await vi.waitFor(() => expect(teaser()).not.toBeNull());
+    }
+  });
+
+  it("with the chat hidden and a request for a person still open: the chat UI loads to follow the replies", async () => {
+    const items = new Map([["m-ai-a:wgt_1:handoff", JSON.stringify({ c: "conv_1" })]]);
+    vi.stubGlobal("localStorage", { getItem: (k: string) => items.get(k) ?? null, setItem() {}, removeItem() {} });
+    config = { ...config, paused: { mode: "hide" } };
+    const app = fakeApp();
+    await load({ "data-widget-id": "wgt_1" });
+    await vi.waitFor(() => expect(app.ctx()).toBeDefined());
+    // The chat UI shows the button again for it (app.test.ts).
+    expect(app.ctx().launcher).toBe(launcher());
+  });
+});

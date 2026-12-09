@@ -53,6 +53,7 @@ function ready(languages: ReadinessLanguages): ReadinessContext {
       privacyAck: { enabled: false, texts: {}, reaskDays: null },
       features: { history: true, storage: "local", voice: false, attachments: false, feedback: true },
       access: "everyone",
+      paused: null,
     },
     assistant: {
       id: "ast_1",

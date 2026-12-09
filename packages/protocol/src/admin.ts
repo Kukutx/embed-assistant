@@ -521,6 +521,12 @@ export const LinkIcon = z.enum(["link", "doc", "calendar", "user", "alert", "pho
 export const WidgetStorage = z.enum(["local", "session"]);
 /** Who may use the assistant: every visitor, or only users the site signed in (identity token). */
 export const WidgetAccess = z.enum(["everyone", "signed-in"]);
+/**
+ * What visitors see while a widget is paused (1.0.45): `hide`, no button (the chat is gone from the page); `notice`, the
+ * button stays and the chat shows a fixed notice with the widget's notice and links instead of the input box.
+ */
+export const PauseMode = z.enum(["hide", "notice"]);
+export type PauseMode = z.infer<typeof PauseMode>;
 
 /** Refused web addresses (another scheme, no host name), with a stable reason for clients. */
 const WEB_URL_HINT = because("an http:// or https:// URL with a host name", "web_url");
@@ -751,10 +757,27 @@ export const Widget = z.object({
   texts: z.record(z.string(), WidgetTextVersion).default({}),
   /** Saved under another SECRET_KEY, so it cannot be read: rotate it. Left out before 1.0.43. */
   identitySecretUnreadable: z.boolean().optional(),
+  /**
+   * Paused since `at` by `by` (the name the console shows), with what visitors see; null while it runs (1.0.45, absent
+   * before = running). Changed only by POST …/pause and …/resume, never by a save of the widget, and a pause or a
+   * resume does not change `updatedAt`.
+   */
+  paused: z.object({ at: Timestamp, by: z.string().nullable(), mode: PauseMode }).nullable().default(null),
   createdAt: Timestamp,
   updatedAt: Timestamp,
 });
 export type Widget = z.infer<typeof Widget>;
+
+/** POST /v1/admin/widgets/{id}/pause: what visitors see while it is paused (the console proposes `hide`). */
+export const PauseWidgetInput = z.object({
+  mode: PauseMode,
+  /**
+   * Change only a pause that still holds (1.0.45): when the widget is not paused (someone resumed it meanwhile), 409
+   * `not_paused` and nothing changes, instead of pausing it again. For a form that changes what visitors see.
+   */
+  whilePaused: z.boolean().optional(),
+});
+export type PauseWidgetInput = z.infer<typeof PauseWidgetInput>;
 
 
 const ThemeInput = z.object({
@@ -2060,6 +2083,8 @@ export const Overview = z.object({
      * soonest first. Absent before 1.0.43.
      */
     expiringModels: z.array(ExpiringModel).optional(),
+    /** Widgets paused now, longest paused first: since when, by whom, and what visitors see. Absent before 1.0.45. */
+    pausedWidgets: z.array(z.object({ id: Id, name: z.string(), pausedAt: Timestamp, pausedBy: z.string().nullable(), mode: PauseMode })).optional(),
   }),
 });
 export type Overview = z.infer<typeof Overview>;

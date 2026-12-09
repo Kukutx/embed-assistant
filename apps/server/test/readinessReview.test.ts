@@ -41,6 +41,7 @@ function ready(over: Partial<ReadinessContext> = {}): ReadinessContext {
       privacyAck: { enabled: true, texts: { it: "Ho letto l'[informativa privacy] del Comune" }, reaskDays: null },
       features: { history: true, storage: "local", voice: false, attachments: false, feedback: true },
       access: "everyone",
+      paused: null,
     },
     assistant: { id: "ast_1", modelAlias: "standard", disclaimer: null, disclaimers: {}, sourceIds: [], groundedOnly: false, handoff: { enabled: false, url: null }, moderation: true, promptInjection: true, redactPii: true, memory: false, clientTools: false },
     dataFlows: { models: ["k-main", "k-search"], actions: [], mcpServers: [], webhooks: [], weeklyDigest: false },
