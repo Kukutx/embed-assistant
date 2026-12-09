@@ -317,6 +317,11 @@ createdb embed_assistant
 pg_restore --no-owner --dbname "$DATABASE_URL" ga-2026-11-20.dump
 ```
 
+Stop the server (every instance, separate workers included) while the restore runs, or restore in
+one transaction (add `--single-transaction`): a server that starts meanwhile finds some tables loaded
+and others not yet, and tidies the database as at every start (it removes readiness confirmations of
+widgets that do not exist, unless no widget is loaded yet).
+
 Pending migrations are applied when the server starts. Practise a restore
 regularly; a backup you have never restored is a hope, not a backup.
 

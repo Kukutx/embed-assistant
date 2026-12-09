@@ -202,9 +202,9 @@ export function postgresVersionWarning(major: number): string | null {
 
 /**
  * Checks the server's version, applies migrations and removes what an older version left; a failure
- * throws DatabaseStartupError (see startupProblem). `warn` gets the warning for an old server after
- * the migrations, or before an unknown error (a known one says what to do, the version included
- * where it matters).
+ * throws DatabaseStartupError (see startupProblem). `warn` gets what that removed, if anything, and
+ * the warning for an old server after the migrations, or before an unknown error (a known one says
+ * what to do, the version included where it matters).
  */
 export async function prepareDatabase(sql: Sql, url: string, warn: (message: string) => void): Promise<string[]> {
   let major: number | null = null;
@@ -215,7 +215,8 @@ export async function prepareDatabase(sql: Sql, url: string, warn: (message: str
     applied = await migrate(sql);
     // A version before 1.0.43, run again after a rollback, deletes widgets and assistants without their readiness
     // confirmations (the reviewer's name and note).
-    await dropOrphanConfirmations(sql, null);
+    const removed = await dropOrphanConfirmations(sql, null);
+    if (removed) warn(`Removed ${removed} readiness confirmation${removed === 1 ? "" : "s"} of widgets that no longer exist (deleted by a version before 1.0.43, after a rollback).`);
   } catch (err) {
     const problem = databaseProblem(err, targetOf(sql, url), major);
     if (problem) throw problem;

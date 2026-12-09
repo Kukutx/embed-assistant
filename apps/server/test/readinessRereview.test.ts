@@ -1,11 +1,12 @@
 /**
  * Findings of the later readiness reviews, each kept as a test: an AI notice that says "AI" only in a heading in
- * capitals, or with a name in capitals in a language without case; a confirmation that covers what the person
- * was shown, never replaces a newer one and is not stored for a widget being deleted, deletes that keep
- * confirmations when they fail, and those an older version left after a rollback, removed at start-up; what the
- * data-protection review covers (sites, feedback comments, an action that sends the visitor's identity, the
- * aliases an Insights report may use, search models a pause may let in), and that fewer models keep it; and the model a confirmation or a quality-test run records. The API part runs
- * against Postgres (TEST_DATABASE_URL; the schema is dropped and recreated).
+ * capitals, or with a name in capitals in a language without case; a confirmation that covers what the person was
+ * shown, never replaces a newer one and is not stored for a widget being deleted, deletes that keep confirmations
+ * when they fail, and those an older version left after a rollback, removed at start-up (not while no widget is
+ * loaded, as in a restore); what the data-protection review covers (sites, feedback comments, an action that sends
+ * the visitor's identity, the aliases an Insights report may use, search models a pause may let in), and that fewer
+ * models keep it; and the model a confirmation or a quality-test run records. The API part runs against Postgres
+ * (TEST_DATABASE_URL; the schema is dropped and recreated).
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { ReadinessItem } from "@embed-assistant/protocol";
@@ -464,7 +465,9 @@ describe.skipIf(!DB)("second readiness review: API (postgres)", () => {
       await sql`DELETE FROM widgets WHERE id = ${byWidget.id}`;
       await sql`DELETE FROM assistants WHERE id = ${a.id}`;
       expect(await confirmations(byWidget.id)).toBe(1);
-      await prepareDatabase(sql, DB!, () => {});
+      const warnings: string[] = [];
+      await prepareDatabase(sql, DB!, (w) => warnings.push(w));
+      expect(warnings).toEqual(["Removed 3 readiness confirmations of widgets that no longer exist (deleted by a version before 1.0.43, after a rollback)."]);
       expect(await Promise.all([byWidget.id, byAssistant.id, "wgt_rollback", kept.id, ""].map(confirmations))).toEqual([0, 0, 0, 1, 1]);
     } finally {
       await sql`DELETE FROM readiness_confirmations WHERE widget_id = ''`;
@@ -551,5 +554,28 @@ describe.skipIf(!DB)("second readiness review: API (postgres)", () => {
     } finally {
       key = own;
     }
+  });
+});
+
+describe.skipIf(!DB)("readiness confirmations at start-up while no widget is loaded (postgres)", () => {
+  let sql: Sql;
+
+  beforeAll(async () => {
+    sql = createSql(DB!, 2);
+    await sql.unsafe("DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;");
+    await migrate(sql);
+  });
+  afterAll(async () => {
+    await sql?.end({ timeout: 5 });
+  });
+
+  it("keeps every confirmation, as a restore loads them before the widgets", async () => {
+    const tenant = await createTenant(sql, "Ripristino");
+    await sql`INSERT INTO readiness_confirmations (tenant_id, widget_id, check_id, confirmed_by, note)
+      VALUES (${tenant}, 'wgt_a', 'privacy_review', 'Rossi', 'Parere DPO'), (${tenant}, 'wgt_b', 'ai_disclosure', 'Rossi', null), (${tenant}, '', 'privacy_review', 'Rossi', null)`;
+    const warnings: string[] = [];
+    await prepareDatabase(sql, DB!, (w) => warnings.push(w));
+    expect(warnings).toEqual([]);
+    expect((await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM readiness_confirmations`)[0]!.n).toBe(3);
   });
 });

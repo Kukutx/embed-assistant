@@ -29,7 +29,7 @@ The script prints the console URL and the first admin key (also saved in `/opt/e
 | Backup now | `./backup.sh` (daily at 03:30 by cron; 14 kept in `backups/`) |
 | Semantic search without an API | run `install.sh` again with `LOCAL_EMBEDDINGS=1`: a multilingual embedding model (bge-m3, about 1.3 GB of memory) runs next to the server, then *Sync* each source once to embed it |
 | Off-site backups | set `BACKUP_UPLOAD_URL` in `.env` to a write URL prefix, e.g. an Oracle Object Storage pre-authenticated request ending in `/o/` (on Oracle Cloud, [`offsite-backup.sh`](../oracle-cloud/README.md#off-site-backups) sets it up without copying anything) |
-| Restore | `docker compose exec -T db pg_restore -U postgres -d embed_assistant --clean --if-exists < backups/<file>.dump` |
+| Restore | `docker compose stop server`, then `docker compose exec -T db pg_restore -U postgres -d embed_assistant --clean --if-exists < backups/<file>.dump`, then `docker compose start server` (a server that starts during a restore finds some tables not loaded yet) |
 
 ## Moving later
 
