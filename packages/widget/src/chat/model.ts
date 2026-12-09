@@ -1,5 +1,5 @@
 /** The conversation's messages as the chat UI holds them. No DOM. */
-import type { Citation, Message } from "@embed-assistant/protocol";
+import type { Citation, Message } from "@m-ai-a/protocol";
 
 export interface ToolChip {
   callId: string;

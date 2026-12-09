@@ -1,7 +1,7 @@
 /**
- * embed-assistant loader (a few KB). Embed with:
+ * m-ai-a loader (a few KB). Embed with:
  *   <script src="https://YOUR-SERVER/widget/loader.js" data-widget-id="wgt_..." async></script>
- * or define `window.EmbedAssistantConfig = { widgetId: "wgt_..." }` before loading it.
+ * or define `window.MAiAConfig = { widgetId: "wgt_..." }` before loading it.
  *
  * It renders the launcher immediately and downloads the chat UI only on first use.
  * It distrusts the page it runs on: see "Host pages" in docs/security.md.
@@ -14,7 +14,7 @@ import {
   type Look,
   DEFAULT_ACCENT,
   type AppHandle,
-  type EmbedAssistantApi,
+  type MAiAApi,
   type EventName,
   type Listener,
   type PageContextInput,
@@ -27,29 +27,51 @@ import type { Locale } from "./i18n/index.js";
 import { SYSTEM_FONT, presetName } from "./presets.js";
 import { applyBaseTheme, intIn, resolveTheme, setStyle, setStyleNonce, type SavedTheme } from "./theme-base.js";
 
-const FONT = `var(--ea-font,${SYSTEM_FONT})`;
+const FONT = `var(--ga-font,${SYSTEM_FONT})`;
+
+/**
+ * Alias until 1.0.48: what the widget kept in this browser under its old name (conversation, handoff, notices,
+ * privacy acknowledgement, teaser...) moves to the new one, once, before anything reads it. A value under the new
+ * name wins; the old key is deleted.
+ */
+function movePrefix(from: string, to: string): void {
+  for (const kind of ["localStorage", "sessionStorage"] as const)
+    try {
+      const s = window[kind];
+      const old: string[] = [];
+      for (let i = 0; i < s.length; i++) if (s.key(i)?.startsWith(from)) old.push(s.key(i)!);
+      for (const k of old) {
+        const now = to + k.slice(from.length);
+        if (s.getItem(now) === null) s.setItem(now, s.getItem(k)!);
+        s.removeItem(k);
+      }
+    } catch {
+      /* storage blocked or full */
+    }
+}
 
 (() => {
   const w = window as unknown as Record<string, unknown>;
   const own = (o: unknown, k: string): unknown => (o && Object.prototype.hasOwnProperty.call(o, k) ? (o as Record<string, unknown>)[k] : undefined);
-  // Page objects count only as plain objects: <a id="EmbedAssistantConfig" name="apiBase" href="…"> (DOM clobbering)
-  // makes window.EmbedAssistantConfig an element, which must not configure anything.
+  // Page objects count only as plain objects: <a id="MAiAConfig" name="apiBase" href="…"> (DOM clobbering)
+  // makes window.MAiAConfig an element, which must not configure anything.
   const plain = (x: unknown): x is object => !!x && Object.getPrototypeOf(x) === Object.prototype;
-  const existing = w.EmbedAssistant;
+  // The page API is window.MAiA; under its old name it is the same object (an alias until 1.0.48).
+  const names = ["MAiA", "EmbedAssistant"]; // alias until 1.0.48
   try {
-    // Loaded twice. An element with id="EmbedAssistant" or a frame named so is not an installed API.
-    if (typeof own(existing, "open") === "function" && typeof own(existing, "version") === "string") {
+    // Loaded twice. An element with id="MAiA" or a frame named so is not an installed API.
+    if (names.some((n) => typeof own(w[n], "open") === "function" && typeof own(w[n], "version") === "string")) {
       // One widget per page: a second tag for another widget is ignored, and the site's developer is told.
       const tag = (document.currentScript ?? [...document.querySelectorAll("script[data-widget-id]")].pop()) as HTMLScriptElement | undefined;
       const id = tag?.dataset?.widgetId;
-      if (id && id !== document.querySelector("[data-embed-assistant]")?.getAttribute("data-embed-assistant")) console.warn(`[embed-assistant] ${id} ignored: one widget per page`);
+      if (id && id !== document.querySelector("[data-m-ai-a]")?.getAttribute("data-m-ai-a")) console.warn(`[m-ai-a] ${id} ignored: one widget per page`);
       return;
     }
   } catch {
-    /* a cross-origin frame named EmbedAssistant */
+    /* a cross-origin frame named MAiA */
   }
-  // Calls queued before the loader ran: window.EmbedAssistant = [["open"], ["on", "ready", fn]].
-  const queue: unknown[] = Array.isArray(existing) ? existing : [];
+  // Calls queued before the loader ran: window.MAiA = [["open"], ["on", "ready", fn]].
+  const queue: unknown[] = names.flatMap((n) => (Array.isArray(w[n]) ? w[n] : []));
 
   // Only a real script element: <img name="currentScript" src="https://evil/…"> must not choose where code is loaded from.
   const isScript = (s: unknown): s is HTMLScriptElement => s instanceof HTMLScriptElement;
@@ -57,10 +79,12 @@ const FONT = `var(--ea-font,${SYSTEM_FONT})`;
   const found = isScript(current) ? current : document.querySelector("script[src*='/widget/loader.js']");
   const script = isScript(found) ? found : null;
   const ds = script?.dataset;
-  const globalCfg = plain(w.EmbedAssistantConfig) ? w.EmbedAssistantConfig : undefined;
-  if (w.EmbedAssistantConfig !== undefined && !globalCfg) console.warn("[embed-assistant] window.EmbedAssistantConfig ignored: not a plain object");
+  // MAiAConfig, else the same under its old name (an alias until 1.0.48).
+  const cfgName = w.MAiAConfig === undefined ? "EmbedAssistantConfig" : "MAiAConfig"; // alias until 1.0.48
+  const globalCfg = plain(w[cfgName]) ? w[cfgName] : undefined;
+  if (w[cfgName] !== undefined && !globalCfg) console.warn(`[m-ai-a] window.${cfgName} ignored: not a plain object`);
   const text = (v: unknown) => (typeof v === "string" || typeof v === "number" || typeof v === "boolean" ? String(v) : undefined);
-  /** An option from EmbedAssistantConfig (wins) or the script's data-* attribute; only plain values. */
+  /** An option from MAiAConfig (wins) or the script's data-* attribute; only plain values. */
   const pick = (key: string): string | undefined => text(own(globalCfg, key)) ?? text(own(ds, key));
   const flag = (key: string, dflt: boolean) => {
     const v = pick(key);
@@ -73,7 +97,7 @@ const FONT = `var(--ea-font,${SYSTEM_FONT})`;
 
   const widgetId = pick("widgetId");
   if (!widgetId) {
-    console.warn("[embed-assistant] missing data-widget-id");
+    console.warn("[m-ai-a] missing data-widget-id");
     return;
   }
   const scriptOrigin = script?.src ? new URL(script.src, location.href).origin : location.origin;
@@ -114,11 +138,12 @@ const FONT = `var(--ea-font,${SYSTEM_FONT})`;
     // The chat UI uses only its string values.
     strings: plain(strings) ? (strings as Record<string, string>) : undefined,
   };
+  movePrefix("embed-assistant:", "m-ai-a:"); // alias until 1.0.48
   const assetBase = script?.src ? script.src.replace(/[^/]*$/, "") : `${options.apiBase}/widget/`;
   /** A value the chat UI keeps for this widget (client.ts), in the storage it uses. */
   const stored = (name: string) => {
     try {
-      return (options.storage === "session" ? sessionStorage : localStorage).getItem(`embed-assistant:${widgetId}:${name}`);
+      return (options.storage === "session" ? sessionStorage : localStorage).getItem(`m-ai-a:${widgetId}:${name}`);
     } catch {
       return null; // storage blocked
     }
@@ -126,9 +151,10 @@ const FONT = `var(--ea-font,${SYSTEM_FONT})`;
 
   // ---------------------------------------------------------------- host + launcher
   const host = document.createElement("div");
-  host.setAttribute("data-embed-assistant", widgetId);
-  // !important beats page rules such as [data-embed-assistant]{letter-spacing:2px!important}. `all` leaves
-  // custom properties alone, so the documented token overrides ([data-embed-assistant]{--ea-…}) still apply.
+  host.setAttribute("data-m-ai-a", widgetId);
+  host.setAttribute("data-embed-assistant", widgetId); // the old name, an alias until 1.0.48: sites' CSS selects it
+  // !important beats page rules such as [data-m-ai-a]{letter-spacing:2px!important}. `all` leaves
+  // custom properties alone, so the documented token overrides ([data-m-ai-a]{--ga-…}) still apply.
   host.style.cssText = "all:initial!important";
   // Keys typed in the widget are not the page's keyboard shortcuts (the widget handles its own, e.g. Esc, inside).
   for (const type of ["keydown", "keyup", "keypress"]) host.addEventListener(type, (e) => e.stopPropagation());
@@ -137,39 +163,39 @@ const FONT = `var(--ea-font,${SYSTEM_FONT})`;
   // Launcher and hint use the design tokens (styles.ts); fallbacks cover the time before the app is loaded.
   const setLauncherStyle = (pos: string) => {
     const side = pos === "bottom-left" ? "left" : "right";
-    const z = "z-index:var(--ea-z-index,2147483000)";
+    const z = "z-index:var(--ga-z-index,2147483000)";
     setStyle(
       root,
       "launcher",
-      /* css */ `.ea-launcher{position:fixed;${side}:var(--ea-offset-x,20px);bottom:var(--ea-offset-y,20px);${z};
-width:var(--ea-launcher-size,56px);height:var(--ea-launcher-size,56px);border-radius:var(--ea-launcher-radius,50%);
-border:var(--ea-launcher-border,none);cursor:pointer;background:var(--ea-launcher-bg,var(--ea-accent));
-color:var(--ea-launcher-fg,var(--ea-accent-text));display:grid;place-items:center;
-box-shadow:var(--ea-launcher-shadow,0 6px 24px rgba(0,0,0,.18),0 2px 6px rgba(0,0,0,.12));transition:transform .15s ease,box-shadow .15s ease;
+      /* css */ `.ga-launcher{position:fixed;${side}:var(--ga-offset-x,20px);bottom:var(--ga-offset-y,20px);${z};
+width:var(--ga-launcher-size,56px);height:var(--ga-launcher-size,56px);border-radius:var(--ga-launcher-radius,50%);
+border:var(--ga-launcher-border,none);cursor:pointer;background:var(--ga-launcher-bg,var(--ga-accent));
+color:var(--ga-launcher-fg,var(--ga-accent-text));display:grid;place-items:center;
+box-shadow:var(--ga-launcher-shadow,0 6px 24px rgba(0,0,0,.18),0 2px 6px rgba(0,0,0,.12));transition:transform .15s ease,box-shadow .15s ease;
 -webkit-tap-highlight-color:transparent;padding:0}
-.ea-launcher.ea-pill{width:auto;height:52px;border-radius:var(--ea-launcher-pill-radius,26px);padding-block:0;padding-inline:16px 20px;
+.ga-launcher.ga-pill{width:auto;height:52px;border-radius:var(--ga-launcher-pill-radius,26px);padding-block:0;padding-inline:16px 20px;
 display:flex;align-items:center;gap:8px;font:600 15px/1 ${FONT};letter-spacing:.01em;white-space:nowrap;max-width:calc(100vw - 40px)}
-.ea-launcher-label{overflow:hidden;text-overflow:ellipsis}
-.ea-look-icon{display:grid;place-items:center}
-.ea-look-img{display:block;object-fit:contain;border-radius:6px}
-.ea-teaser{position:fixed;${side}:var(--ea-offset-x,20px);bottom:calc(var(--ea-offset-y,20px) + var(--ea-launcher-size,56px) + 12px);${z};
+.ga-launcher-label{overflow:hidden;text-overflow:ellipsis}
+.ga-look-icon{display:grid;place-items:center}
+.ga-look-img{display:block;object-fit:contain;border-radius:6px}
+.ga-teaser{position:fixed;${side}:var(--ga-offset-x,20px);bottom:calc(var(--ga-offset-y,20px) + var(--ga-launcher-size,56px) + 12px);${z};
 max-width:min(300px,calc(100vw - 40px));display:flex;align-items:flex-start;gap:4px;padding-block:10px;padding-inline:14px 6px;
-border-radius:var(--ea-radius-md,min(12px,var(--ea-radius,16px)));border-inline-start:3px solid var(--ea-accent);
-background:var(--ea-bg,#fff);color:var(--ea-fg,#16181d);box-shadow:0 8px 28px rgba(16,24,40,.18),0 1px 4px rgba(16,24,40,.1);
-font:14px/1.45 ${FONT};animation:ea-teaser-in .2s ease-out}
-:host([data-ea-scheme=dark]) .ea-teaser{background:var(--ea-surface,#25272c);color:var(--ea-fg,#ececee)}
-.ea-teaser-text{all:unset;cursor:pointer;flex:1;overflow-wrap:anywhere}
-.ea-teaser-close{all:unset;cursor:pointer;width:24px;height:24px;display:grid;place-items:center;border-radius:var(--ea-radius-sm,6px);opacity:.6;flex:none;font-size:18px;line-height:1}
-.ea-teaser-close:hover{opacity:1}
-.ea-teaser-text:focus-visible,.ea-teaser-close:focus-visible{outline:2px solid var(--ea-focus,var(--ea-accent));outline-offset:2px}
-@keyframes ea-teaser-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
-.ea-launcher:hover{filter:brightness(.94);transform:translateY(-1px)}
-.ea-launcher:focus-visible{outline:3px solid var(--ea-focus,var(--ea-accent));outline-offset:2px;
-box-shadow:0 0 0 2px var(--ea-focus-halo,#fff),0 0 0 7px var(--ea-focus-halo,#fff)}
-.ea-launcher[hidden]{display:none}
-@media (forced-colors:active){.ea-launcher{border:2px solid ButtonText}}
-@media (prefers-reduced-motion:reduce){.ea-teaser{animation:none}.ea-launcher{transition:none}.ea-launcher:hover{transform:none}}
-@media print{:host,.ea-launcher,.ea-teaser,.ea-panel{display:none!important}}`,
+border-radius:var(--ga-radius-md,min(12px,var(--ga-radius,16px)));border-inline-start:3px solid var(--ga-accent);
+background:var(--ga-bg,#fff);color:var(--ga-fg,#16181d);box-shadow:0 8px 28px rgba(16,24,40,.18),0 1px 4px rgba(16,24,40,.1);
+font:14px/1.45 ${FONT};animation:ga-teaser-in .2s ease-out}
+:host([data-ga-scheme=dark]) .ga-teaser{background:var(--ga-surface,#25272c);color:var(--ga-fg,#ececee)}
+.ga-teaser-text{all:unset;cursor:pointer;flex:1;overflow-wrap:anywhere}
+.ga-teaser-close{all:unset;cursor:pointer;width:24px;height:24px;display:grid;place-items:center;border-radius:var(--ga-radius-sm,6px);opacity:.6;flex:none;font-size:18px;line-height:1}
+.ga-teaser-close:hover{opacity:1}
+.ga-teaser-text:focus-visible,.ga-teaser-close:focus-visible{outline:2px solid var(--ga-focus,var(--ga-accent));outline-offset:2px}
+@keyframes ga-teaser-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.ga-launcher:hover{filter:brightness(.94);transform:translateY(-1px)}
+.ga-launcher:focus-visible{outline:3px solid var(--ga-focus,var(--ga-accent));outline-offset:2px;
+box-shadow:0 0 0 2px var(--ga-focus-halo,#fff),0 0 0 7px var(--ga-focus-halo,#fff)}
+.ga-launcher[hidden]{display:none}
+@media (forced-colors:active){.ga-launcher{border:2px solid ButtonText}}
+@media (prefers-reduced-motion:reduce){.ga-teaser{animation:none}.ga-launcher{transition:none}.ga-launcher:hover{transform:none}}
+@media print{:host,.ga-launcher,.ga-teaser,.ga-panel{display:none!important}}`,
     );
   };
   setLauncherStyle(options.position ?? "bottom-right");
@@ -188,7 +214,7 @@ box-shadow:0 0 0 2px var(--ea-focus-halo,#fff),0 0 0 7px var(--ea-focus-halo,#ff
     const [name, close] = LAUNCHER_TEXTS[lang as Locale];
     host.lang = lang;
     dismiss = close;
-    launcher?.setAttribute("data-ea-name", name);
+    launcher?.setAttribute("data-ga-name", name);
   };
   // Inline mode: render inside a page element instead of floating.
   let container: Element | null = null;
@@ -202,12 +228,12 @@ box-shadow:0 0 0 2px var(--ea-focus-halo,#fff),0 0 0 7px var(--ea-focus-halo,#ff
       options.inline = true;
       options.launcher = false;
       host.style.cssText = "all:initial!important;display:block!important;width:100%!important;height:100%!important;min-height:inherit!important";
-    } else console.warn(`[embed-assistant] target ${options.target} not found; using the floating button`);
+    } else console.warn(`[m-ai-a] target ${options.target} not found; using the floating button`);
   }
   if (options.launcher) {
     launcher = document.createElement("button");
     launcher.type = "button";
-    launcher.className = "ea-launcher";
+    launcher.className = "ga-launcher";
     launcher.hidden = true; // shown once the widget config confirms this site is allowed
     launcher.addEventListener("click", () => api.toggle());
     launcher.addEventListener("pointerenter", () => void loadApp(), { once: true });
@@ -250,7 +276,7 @@ box-shadow:0 0 0 2px var(--ea-focus-halo,#fff),0 0 0 7px var(--ea-focus-halo,#ff
     const l = lang;
     loading ??= Promise.all([
       new Promise<void>((resolve, reject) => {
-        if (window.__embedAssistantMount) return resolve();
+        if (window.__mAiAMount) return resolve();
         const s = document.createElement("script");
         s.src = assetBase + __APP_FILE__;
         s.async = true;
@@ -267,8 +293,8 @@ box-shadow:0 0 0 2px var(--ea-focus-halo,#fff),0 0 0 7px var(--ea-focus-halo,#ff
       l != "en" && languageFile(l),
     ])
       .then(([, t]) => {
-        if (app || !window.__embedAssistantMount) return;
-        app = window.__embedAssistantMount({ options, root, host, launcher, emit, initial, tools, strings: [l, t] });
+        if (app || !window.__mAiAMount) return;
+        app = window.__mAiAMount({ options, root, host, launcher, emit, initial, tools, strings: [l, t] });
         const queued = pending;
         pending = [];
         failed = [];
@@ -296,13 +322,13 @@ box-shadow:0 0 0 2px var(--ea-focus-halo,#fff),0 0 0 7px var(--ea-focus-halo,#ff
       const [method, ...args] = command as [string, ...unknown[]];
       const fn = Array.isArray(command) && typeof method === "string" ? own(api, method) : undefined;
       if (typeof fn === "function") fn(...args);
-      else console.warn("[embed-assistant] unknown command", command);
+      else console.warn("[m-ai-a] unknown command", command);
     } catch (err) {
       console.error(err);
     }
   };
 
-  const api: EmbedAssistantApi = {
+  const api: MAiAApi = {
     version: __VERSION__,
     open: () => withApp((a) => a.open()),
     close: () => app?.close(),
@@ -310,7 +336,7 @@ box-shadow:0 0 0 2px var(--ea-focus-halo,#fff),0 0 0 7px var(--ea-focus-halo,#ff
     ask: (q) => withApp((a) => a.ask(q)),
     search: (q, opts) =>
       new Promise((resolve, reject) => {
-        if (typeof q !== "string" || !q.trim()) return reject(new TypeError("[embed-assistant] search needs a query"));
+        if (typeof q !== "string" || !q.trim()) return reject(new TypeError("[m-ai-a] search needs a query"));
         if (!app) failed.push(reject);
         withApp((a) => a.search(q, opts?.limit).then(resolve, reject));
       }),
@@ -331,7 +357,7 @@ box-shadow:0 0 0 2px var(--ea-focus-halo,#fff),0 0 0 7px var(--ea-focus-halo,#ff
     },
     registerTool: (tool) => {
       if (!tool || !/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(tool.name) || typeof tool.handler !== "function" || !tool.description) {
-        throw new TypeError("[embed-assistant] registerTool needs a valid name, a description and a handler");
+        throw new TypeError("[m-ai-a] registerTool needs a valid name, a description and a handler");
       }
       tools.set(tool.name, tool);
       return () => {
@@ -343,11 +369,12 @@ box-shadow:0 0 0 2px var(--ea-focus-halo,#fff),0 0 0 7px var(--ea-focus-halo,#ff
       hideTeaser(false);
       app?.destroy();
       host.remove();
-      delete window.EmbedAssistant;
+      delete window.MAiA;
+      delete window.EmbedAssistant; // alias until 1.0.48
     },
     push: (...commands) => commands.forEach(run),
   };
-  window.EmbedAssistant = api;
+  window.MAiA = window.EmbedAssistant = api; // alias until 1.0.48
   queue.forEach(run);
 
   // ---------------------------------------------------------------- teaser
@@ -355,7 +382,7 @@ box-shadow:0 0 0 2px var(--ea-focus-halo,#fff),0 0 0 7px var(--ea-focus-halo,#ff
   // shown once per browser session and never again after it is dismissed or the chat is opened.
   let teaser: HTMLDivElement | null = null;
   let teaserTimer: ReturnType<typeof setTimeout> | undefined;
-  const teaserKey = `embed-assistant:teaser:${options.widgetId}`;
+  const teaserKey = `m-ai-a:teaser:${options.widgetId}`;
   const teaserSeen = () => {
     try {
       return sessionStorage.getItem(teaserKey) === "1";
@@ -381,16 +408,16 @@ box-shadow:0 0 0 2px var(--ea-focus-halo,#fff),0 0 0 7px var(--ea-focus-halo,#ff
     teaserTimer = setTimeout(() => {
       if (!launcher || launcher.hidden || app?.isOpen()) return;
       teaser = document.createElement("div");
-      teaser.className = "ea-teaser";
+      teaser.className = "ga-teaser";
       teaser.setAttribute("role", "status");
       const body = document.createElement("button");
       body.type = "button";
-      body.className = "ea-teaser-text";
+      body.className = "ga-teaser-text";
       body.textContent = text.trim().slice(0, 140);
       body.addEventListener("click", () => api.open());
       const close = document.createElement("button");
       close.type = "button";
-      close.className = "ea-teaser-close";
+      close.className = "ga-teaser-close";
       close.textContent = "×";
       close.setAttribute("aria-label", dismiss);
       close.addEventListener("click", () => hideTeaser(true));
@@ -432,12 +459,13 @@ box-shadow:0 0 0 2px var(--ea-focus-halo,#fff),0 0 0 7px var(--ea-focus-halo,#ff
         if (stored("handoff")) void loadApp();
       })
       .catch((err: Error) => {
-        console.warn("[embed-assistant] widget unavailable on this site:", err.message);
+        console.warn("[m-ai-a] widget unavailable on this site:", err.message);
         emit("error", { code: "config_failed", message: err.message });
       });
   };
   if (document.body) boot();
   else document.addEventListener("DOMContentLoaded", boot, { once: true });
 
-  window.dispatchEvent(new CustomEvent("embed-assistant:loaded"));
+  window.dispatchEvent(new CustomEvent("m-ai-a:loaded"));
+  window.dispatchEvent(new CustomEvent("embed-assistant:loaded")); // the old name, an alias until 1.0.48
 })();

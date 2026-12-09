@@ -50,7 +50,7 @@ Ogni persona che usa la console ha un ruolo e vede solo le pagine che quel ruolo
 
 Le pagine **Utenti e accesso**, **Registro delle attività** e **Impostazioni** sono riservate a **Proprietario** e **Amministratore**.
 
-Per avere account personali serve il **single sign-on** con il sistema di autenticazione della tua organizzazione (vedi la [guida per gli amministratori](guida-amministratori.md#utenti-e-accesso)). Senza single sign-on la console accetta solo le **chiavi di amministrazione**: codici lunghi che iniziano con `ea_admin_` e hanno tutti i permessi. Usale solo per l'installazione e per le emergenze, e non condividerle.
+Per avere account personali serve il **single sign-on** con il sistema di autenticazione della tua organizzazione (vedi la [guida per gli amministratori](guida-amministratori.md#utenti-e-accesso)). Senza single sign-on la console accetta solo le **chiavi di amministrazione**: codici lunghi che iniziano con `ga_admin_` e hanno tutti i permessi. Usale solo per l'installazione e per le emergenze, e non condividerle.
 
 ## Accesso alla console
 

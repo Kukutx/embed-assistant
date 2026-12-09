@@ -1,4 +1,4 @@
-import { ErrorCode } from "@embed-assistant/protocol";
+import { ErrorCode } from "@m-ai-a/protocol";
 
 const STATUS: Record<ErrorCode, number> = {
   bad_request: 400,

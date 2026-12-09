@@ -2,11 +2,11 @@
 # SSH forced command for deploy keys: a key that has it can run the actions in /etc/deploy-gate/ and nothing else
 # (no shell, no file copies, no port forwarding). One server can host several apps, one action each.
 #
-#   ssh deploy@server <action> [argument]        e.g.  ssh deploy@server embed-assistant 1.0.32
+#   ssh deploy@server <action> [argument]        e.g.  ssh deploy@server m-ai-a 1.0.32
 #
 # /etc/deploy-gate/<action> is an executable owned by root; it runs as root (sudo) with the one argument.
 # The actions a key may run are listed after the gate in its authorized_keys line, so a key made for one
-# app cannot deploy another:   command="/usr/local/bin/deploy-gate embed-assistant",restrict ssh-ed25519 ...
+# app cannot deploy another:   command="/usr/local/bin/deploy-gate m-ai-a",restrict ssh-ed25519 ...
 # Setup: see README.md next to this file.
 set -euo pipefail
 read -r -a words <<<"${SSH_ORIGINAL_COMMAND:-}"

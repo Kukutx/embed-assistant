@@ -551,7 +551,7 @@ Premi **Salva**. I dati scaduti vengono eliminati definitivamente da un'attivit�
 
 Serve a dare alla console l'aspetto di uno strumento della tua organizzazione. Lo vede chiunque acceda, con qualsiasi ruolo; possono modificarlo solo **Proprietario** e **Amministratore**.
 
-- **Nome**: sostituisce «embed-assistant» nel menu, nella pagina di accesso e nella scheda del browser («Impostazioni · *il tuo nome*»). Al massimo 60 caratteri.
+- **Nome**: sostituisce «m-ai-a» nel menu, nella pagina di accesso e nella scheda del browser («Impostazioni · *il tuo nome*»). Al massimo 60 caratteri.
 - **Sottotitolo**: la riga sotto il nome. Se resta vuoto, compare «Console di amministrazione» nella lingua di ciascuno.
 - **Logo o icona**: **Scegli un'immagine…** (PNG, JPEG o WebP, fino a 200 KB; i file SVG non sono accettati). Compare accanto al nome e come icona della scheda del browser. È preferibile un'immagine quadrata; le altre forme vengono adattate su un riquadro bianco. **Rimuovi il logo** ripristina l'icona predefinita. Anche i widget possono mostrare questo logo sul pulsante e nell'intestazione (**Widget → Modifica → Icona del pulsante e dell'intestazione → Logo dell'organizzazione**).
 - **Colore principale**: pulsanti, link ed evidenziazioni. Il colore del testo sui pulsanti e una tonalità più chiara per il tema scuro vengono calcolati automaticamente. Se il colore è troppo chiaro per essere letto su fondo bianco, compare un avviso: scegli una tonalità più scura. **Predefinito** ripristina il blu standard.

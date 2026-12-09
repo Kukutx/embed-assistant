@@ -1,4 +1,4 @@
-import type { HandoffResult, PageContext } from "@embed-assistant/protocol";
+import type { HandoffResult, PageContext } from "@m-ai-a/protocol";
 import type { Logger } from "pino";
 import type { Actor } from "../auth/permissions.js";
 import type { Sql } from "../db/pool.js";

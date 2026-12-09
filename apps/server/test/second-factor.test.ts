@@ -56,7 +56,7 @@ describe.skipIf(!DB)("second factor (postgres)", () => {
   };
   const audits = (userId: string, action: string) => t.sql<{ changes: any }[]>`SELECT changes FROM audit_log WHERE target_id = ${userId} AND action = ${action} ORDER BY id`;
   /** Codes actually checked and found wrong so far (the public metric). */
-  const wrongChecks = () => Number(/^ea_console_password_sign_ins_total\{outcome="code_wrong"\} (\d+)$/m.exec(metrics.signIns.render())?.[1] ?? 0);
+  const wrongChecks = () => Number(/^ga_console_password_sign_ins_total\{outcome="code_wrong"\} (\d+)$/m.exec(metrics.signIns.render())?.[1] ?? 0);
 
   /** An account with a password and, when asked, an authenticator app set up at sign-in (returns its secret and codes). */
   async function person(role: "owner" | "admin" | "editor" = "admin") {
@@ -96,7 +96,7 @@ describe.skipIf(!DB)("second factor (postgres)", () => {
         expect(setup.body.secret).toMatch(/^([A-Z2-7]{4} )+[A-Z2-7]{1,4}$/);
         expect((await t.auth("/auth/setup/totp/confirm", { pending: step.pending, code: "000000" }, { ip: ip() })).status).toBe(401);
         const done = await t.auth("/auth/setup/totp/confirm", { pending: step.pending, code: codeOf(setup.body.secret) }, { ip: ip() });
-        expect(done.body).toMatchObject({ next: "done", token: expect.stringMatching(/^ea_cs_/), user: { secondFactors: ["totp"] } });
+        expect(done.body).toMatchObject({ next: "done", token: expect.stringMatching(/^ga_cs_/), user: { secondFactors: ["totp"] } });
         expect(done.body.recoveryCodes).toHaveLength(10);
         for (const c of done.body.recoveryCodes) expect(c).toMatch(/^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$/);
         expect((await audits(u.id, "auth.second-factor-added")).map((a) => a.changes)).toEqual([{ kind: "totp" }]);
@@ -120,7 +120,7 @@ describe.skipIf(!DB)("second factor (postgres)", () => {
       const step = (await signIn(u.email)).body;
       expect(step).toMatchObject({ next: "setup", postponable: true, dueAt: row!.due.toISOString() });
       const later = await t.auth("/auth/setup/postpone", { pending: step.pending }, { ip: ip() });
-      expect(later.body).toMatchObject({ next: "done", token: expect.stringMatching(/^ea_cs_/) });
+      expect(later.body).toMatchObject({ next: "done", token: expect.stringMatching(/^ga_cs_/) });
       expect(await audits(u.id, "auth.second-factor-postponed")).toHaveLength(1);
       // The due date passes.
       await t.sql`UPDATE console_users SET second_factor_due_at = now() - interval '1 minute' WHERE id = ${u.id}`;

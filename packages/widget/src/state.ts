@@ -1,5 +1,5 @@
 /** State the chat UI's modules share: the settings in force and the view on screen. */
-import type { PublicWidgetConfig } from "@embed-assistant/protocol";
+import type { PublicWidgetConfig } from "@m-ai-a/protocol";
 import type { Client } from "./client.js";
 import type { Strings } from "./i18n/types.js";
 import type { Variants } from "./theme.js";

@@ -274,7 +274,7 @@ async function showSnippet(w) {
         "details",
         { class: "fold box", style: "margin-top:14px" },
         h("summary", {}, h("strong", { text: tx("For developers") })),
-        h("p", { class: "small muted", text: tx("Optional attributes: data-locale, data-position, data-preset (default, institutional, minimal, rounded), data-accent-color (a color, or \"auto\" for the site's brand color), data-mode, data-z-index, data-z-index-open, data-offset-x and data-offset-y (distance in px from the side and the bottom), data-storage (local, or session to forget the conversation when the tab is closed), data-nonce (CSP nonce for the widget's styles; default: the script's own), data-icon, data-icon-url, data-launcher-label, data-teaser, data-teaser-delay, data-open, data-launcher=\"false\". An attribute on the page wins over the settings saved here. JavaScript API: window.EmbedAssistant (open, close, toggle, ask, setContext, identify, on).") }),
+        h("p", { class: "small muted", text: tx("Optional attributes: data-locale, data-position, data-preset (default, institutional, minimal, rounded), data-accent-color (a color, or \"auto\" for the site's brand color), data-mode, data-z-index, data-z-index-open, data-offset-x and data-offset-y (distance in px from the side and the bottom), data-storage (local, or session to forget the conversation when the tab is closed), data-nonce (CSP nonce for the widget's styles; default: the script's own), data-icon, data-icon-url, data-launcher-label, data-teaser, data-teaser-delay, data-open, data-launcher=\"false\". An attribute on the page wins over the settings saved here. JavaScript API: window.MAiA (open, close, toggle, ask, setContext, identify, on).") }),
       ),
     ),
   );
@@ -954,7 +954,7 @@ function widgetForm(w, assistantsList, done, settings = null) {
     field(
       tx("Who can use the assistant"),
       f.access,
-      tx("Only people signed in to the site: the assistant answers only visitors your site has identified (EmbedAssistant.identify); the others see a short message with a button to your sign-in page and cannot ask questions. This limits traffic and model costs. Information meant for the public should normally stay open to all visitors."),
+      tx("Only people signed in to the site: the assistant answers only visitors your site has identified (MAiA.identify); the others see a short message with a button to your sign-in page and cannot ask questions. This limits traffic and model costs. Information meant for the public should normally stay open to all visitors."),
     ),
     signIn,
     field(tx("Style"), f.preset, tx("Fonts, shapes and layout of the chat. The settings below apply on top of it; corner radius applies to the Default style only.")),

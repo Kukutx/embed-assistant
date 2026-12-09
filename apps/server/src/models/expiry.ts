@@ -6,7 +6,7 @@
  * the browser's zone (`tz`), and without one (or with one the runtime does not know) it is UTC. The status
  * script and the SQL in docs/operations.md count from the local date of whoever runs them, by the same rule.
  */
-import { isTimeZone, type ModelAvailability } from "@embed-assistant/protocol";
+import { isTimeZone, type ModelAvailability } from "@m-ai-a/protocol";
 
 const DAY_MS = 86_400_000;
 

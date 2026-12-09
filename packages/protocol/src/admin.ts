@@ -1,6 +1,6 @@
 /**
  * Admin API (`/v1/admin/*`). Authenticated with a tenant admin API key:
- * `Authorization: Bearer ea_admin_...`. Never called from host pages.
+ * `Authorization: Bearer ga_admin_...`. Never called from host pages.
  */
 import { z } from "zod";
 import { ToolName, ToolParameters } from "./tools.js";
@@ -237,7 +237,7 @@ export const Assistant = z.object({
   queryRewrite: z.boolean(),
   /** Let the model run extra knowledge searches with its own queries. */
   agenticSearch: z.boolean(),
-  /** Accept tools registered by the host page (`EmbedAssistant.registerTool`). */
+  /** Accept tools registered by the host page (`MAiA.registerTool`). */
   clientTools: z.boolean(),
   /** Mask e-mail addresses, phone numbers, card numbers and IBANs before storing or sending to a model. */
   redactPii: z.boolean(),
@@ -1663,7 +1663,7 @@ export const Action = z.object({
   headersUnreadable: z.boolean().optional(),
   /** Ask the visitor to approve each call (use for anything that changes data). */
   confirm: z.boolean(),
-  /** Only offer this action to signed-in users, and forward their identity in `EA-User-*` headers. */
+  /** Only offer this action to signed-in users, and forward their identity in `GA-User-*` headers. */
   requireUser: z.boolean(),
   timeoutMs: z.number().int(),
   enabled: z.boolean(),

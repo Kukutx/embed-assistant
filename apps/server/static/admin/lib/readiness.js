@@ -82,7 +82,7 @@ const markingList = (models) =>
 const modelName = (name) => name ?? tx("Quotes only");
 
 /** The open blocking items last shown after a save, per widget, in this tab (showReadinessIfOpen). */
-const SHOWN_KEY = "embed-assistant-admin-readiness-shown";
+const SHOWN_KEY = "m-ai-a-admin-readiness-shown";
 const shownAfterSave = () => {
   try {
     return JSON.parse(sessionStorage.getItem(SHOWN_KEY) || "{}");

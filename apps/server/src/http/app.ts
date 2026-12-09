@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { ATTACHMENT_FILE_MAX_BYTES, ATTACHMENT_MAX_BYTES, ErrorCode, STORABLE_TEXT_HINT, type ErrorBody } from "@embed-assistant/protocol";
+import { ATTACHMENT_FILE_MAX_BYTES, ATTACHMENT_MAX_BYTES, ErrorCode, STORABLE_TEXT_HINT, type ErrorBody } from "@m-ai-a/protocol";
 import { auditTrail } from "../lib/audit.js";
 import { ApiError } from "../lib/errors.js";
 import { UnreadableSecretError } from "../lib/storedSecrets.js";
@@ -175,7 +175,9 @@ export function createApp(s: Services): Hono<AppEnv> {
       // Content-hashed bundles are immutable; the loader and unhashed aliases revalidate quickly.
       cacheControl: (rel) => (/\.[0-9a-f]{8,}\.js$/.test(rel) ? "public, max-age=31536000, immutable" : "public, max-age=300"),
     });
-    app.get("/widget/*", async (c) => (await serveWidget(c, c.req.path.slice("/widget/".length))) ?? c.notFound());
+    // Type declarations under their name before 1.0.45 too, until 1.0.48.
+    const widgetFile = (rel: string) => (rel === "embed-assistant.d.ts" ? "m-ai-a.d.ts" : rel); // alias until 1.0.48
+    app.get("/widget/*", async (c) => (await serveWidget(c, widgetFile(c.req.path.slice("/widget/".length)))) ?? c.notFound());
   }
 
   if (s.cfg.SERVE_CONSOLE) {

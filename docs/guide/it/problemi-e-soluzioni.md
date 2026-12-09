@@ -114,7 +114,7 @@ L'avviso della Panoramica «Non è stato possibile aggiornare la fonte …» ha 
 | Identificativo del widget sbagliato nel codice, oppure widget eliminato | Lo stesso messaggio con 404 | Copia di nuovo il codice da **Widget → Incorpora** |
 | Il codice non è presente in quella pagina | Visualizza il sorgente della pagina e cerca `loader.js` | Chiedi al gruppo web di inserirlo nel modello comune |
 | La Content Security Policy del sito lo blocca | Messaggi nella console che citano «Content Security Policy» | Gruppo web: vedi [integrazione nel sito](integrazione-sito.md#content-security-policy) |
-| Il pulsante è nascosto da un altro elemento o fuori dallo schermo | La chat si apre scrivendo `EmbedAssistant.open()` nella console | Imposta **Livello di sovrapposizione (z-index)** o le distanze in **Widget → Modifica** |
+| Il pulsante è nascosto da un altro elemento o fuori dallo schermo | La chat si apre scrivendo `MAiA.open()` nella console | Imposta **Livello di sovrapposizione (z-index)** o le distanze in **Widget → Modifica** |
 | La pagina è in cache (una versione vecchia senza il codice) | Compare dopo un ricaricamento forzato (Ctrl+F5) | Chiedi al gruppo web di svuotare la cache del sito |
 | Il codice contiene `data-launcher="false"` | La chat si apre solo dal pulsante del sito | È il comportamento previsto: controlla quel pulsante |
 
@@ -127,7 +127,7 @@ Se la chat si apre ma dice «L'assistente non è disponibile in questa pagina.»
 | Causa probabile | Che cosa fare |
 | --- | --- |
 | Il widget è impostato su **Solo chi ha effettuato l'accesso** e il visitatore non ha effettuato l'accesso | È il comportamento previsto. Se la chat deve essere aperta a tutti, scegli **Tutti i visitatori** in **Widget → Modifica** |
-| Il visitatore ha effettuato l'accesso, ma il sito non lo comunica alla chat | Gruppo web: la pagina deve chiamare `EmbedAssistant.identify(…)` ([integrazione nel sito](integrazione-sito.md#utenti-autenticati)) |
+| Il visitatore ha effettuato l'accesso, ma il sito non lo comunica alla chat | Gruppo web: la pagina deve chiamare `MAiA.identify(…)` ([integrazione nel sito](integrazione-sito.md#utenti-autenticati)) |
 | Il token del sito viene rifiutato: il segreto di identità è stato rigenerato, oppure il token dura più di un'ora | Gruppo web: usare il segreto attuale (dopo **Rigenera il segreto**) e una scadenza di al massimo un'ora |
 
 ### La chat copre il banner dei cookie, o un menu copre la chat

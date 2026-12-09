@@ -3,7 +3,7 @@
  * streams, and kept in view), and how one message is drawn: author, steps, the answer, its sources,
  * copy and feedback, follow-up questions, the approval card, attachments.
  */
-import type { Citation } from "@embed-assistant/protocol";
+import type { Citation } from "@m-ai-a/protocol";
 import type { Client } from "../client.js";
 import { DOTS, I, fileLabel, h, link, markdownOptions } from "../dom.js";
 import { clock, formatDate, maskedData } from "../format.js";
@@ -69,7 +69,7 @@ export class MessageView {
   /** A message added at the end; drawn while the conversation is on screen. */
   add(vm: ViewMessage) {
     if (this.d.nav.view !== "chat") return;
-    this.body.querySelector(".ea-welcome")?.remove();
+    this.body.querySelector(".ga-welcome")?.remove();
     this.body.appendChild(this.messageEl(vm));
     this.scrollToEnd();
   }
@@ -98,7 +98,7 @@ export class MessageView {
   }
 
   private messageEl(vm: ViewMessage): HTMLElement {
-    const wrap = h("div", { class: `ea-msg ea-msg-${vm.role}` });
+    const wrap = h("div", { class: `ga-msg ga-msg-${vm.role}` });
     fillMessage(this.d, wrap, vm);
     this.els.set(vm, wrap);
     return wrap;
@@ -141,10 +141,10 @@ function speaker(env: Env, vm: ViewMessage): string {
 
 /** The fixed AI tag: the short tag shown (its meaning on hover), the meaning read out, in the language of its texts. */
 const aiTag = ({ t, aiLang }: Env) =>
-  h("span", { class: "ea-ai", lang: aiLang }, h("span", { "aria-hidden": "true", title: t.aiAssistant, text: t.aiTag }), h("span", { class: "ea-sr", text: t.aiAssistant }));
+  h("span", { class: "ga-ai", lang: aiLang }, h("span", { "aria-hidden": "true", title: t.aiAssistant, text: t.aiTag }), h("span", { class: "ga-sr", text: t.aiAssistant }));
 
 /** Who wrote a message, read out before it (the line under it shows the name to the eye only). */
-const speakerLabel = (env: Env, vm: ViewMessage) => h("span", { class: "ea-sr", text: `${speaker(env, vm)}:` });
+const speakerLabel = (env: Env, vm: ViewMessage) => h("span", { class: "ga-sr", text: `${speaker(env, vm)}:` });
 
 /**
  * The line under a message, the same in every preset: the visitor's time ("You · 11:39" when the theme shows names),
@@ -155,8 +155,8 @@ function metaLine(env: Env, vm: ViewMessage): HTMLElement {
   const named = vm.role !== "user" || env.vars!.meta === "name-time";
   return h(
     "div",
-    { class: "ea-meta" },
-    vm.author && h("span", { class: "ea-author-dot" }),
+    { class: "ga-meta" },
+    vm.author && h("span", { class: "ga-author-dot" }),
     named && h("b", { text: speaker(env, vm), "aria-hidden": "true" }),
     // The assistant, not a person: the fixed AI tag (EU AI Act, art. 50).
     vm.role === "assistant" && !vm.author && aiTag(env),
@@ -176,13 +176,13 @@ function fillMessage(d: MessageDeps, wrap: HTMLElement, vm: ViewMessage) {
   if (vm.role === "user") {
     wrap.appendChild(speakerLabel(env, vm));
     if (vm.images?.length) wrap.appendChild(imageRow(d, vm.images));
-    wrap.appendChild(h("div", { class: "ea-bubble", dir: "auto", text: maskedData(t, vm.content) }));
+    wrap.appendChild(h("div", { class: "ga-bubble", dir: "auto", text: maskedData(t, vm.content) }));
     wrap.appendChild(metaLine(env, vm));
     return;
   }
   if (vm.role === "notice") {
     if (vm.handoff) wrap.appendChild(handoffBox(t, vm.handoff));
-    else if (vm.content) wrap.appendChild(h("div", { class: "ea-system", text: vm.content }));
+    else if (vm.content) wrap.appendChild(h("div", { class: "ga-system", text: vm.content }));
     return;
   }
   // Nothing to read (e.g. only a request for a person): its notice alone, else nothing at all.
@@ -194,17 +194,17 @@ function fillMessage(d: MessageDeps, wrap: HTMLElement, vm: ViewMessage) {
   }
   wrap.appendChild(speakerLabel(env, vm));
   if (vm.tools.length) {
-    const list = h("div", { class: "ea-tools" });
+    const list = h("div", { class: "ga-tools" });
     for (const { state, title } of vm.tools) {
       const icon = state === "running" ? h("span", { class: "ea-spin" }) : h("span", { html: state === "error" || state === "declined" || state === "stopped" ? I.x : state === "waiting" ? I.tool : I.ok });
       const label = state === "declined" ? `${title} · ${t.declined}` : title;
-      list.appendChild(h("span", { class: `ea-tool${state === "error" ? " ea-tool-error" : ""}` }, icon, h("span", { text: label })));
+      list.appendChild(h("span", { class: `ga-tool${state === "error" ? " ga-tool-error" : ""}` }, icon, h("span", { text: label })));
     }
     wrap.appendChild(list);
   }
   if (vm.confirm) wrap.appendChild(confirmCard(d, vm));
   const busyTool = vm.tools.some((x) => x.state === "running" || x.state === "waiting");
-  const content = h("div", { class: `ea-content${streaming && vm.content && !vm.phase && !vm.offline && !busyTool ? " ea-caret" : ""}`, dir: "auto" });
+  const content = h("div", { class: `ga-content${streaming && vm.content && !vm.phase && !vm.offline && !busyTool ? " ga-caret" : ""}`, dir: "auto" });
   const byIndex = new Map(vm.citations.map((c) => [c.index, c]));
   const shown = citationNumbers(vm.content, streaming ? undefined : new Set(byIndex.keys()));
   if (vm.content) {
@@ -213,31 +213,31 @@ function fillMessage(d: MessageDeps, wrap: HTMLElement, vm: ViewMessage) {
   // Never an empty box while the answer is on its way.
   if (streaming && !busyTool && (vm.phase || !vm.content)) {
     const phase = { searching: t.searching, thinking: t.thinking, elsewhere: t.stillWriting, queued: t.waitingPrevious };
-    content.appendChild(h("div", { class: "ea-status" }, h("span", { class: "ea-dots", html: DOTS }), h("span", { text: vm.phase ? phase[vm.phase] : t.thinking })));
+    content.appendChild(h("div", { class: "ga-status" }, h("span", { class: "ga-dots", html: DOTS }), h("span", { text: vm.phase ? phase[vm.phase] : t.thinking })));
   }
-  if (streaming && vm.offline) content.appendChild(h("div", { class: "ea-status ea-offline", text: t.reconnecting }));
+  if (streaming && vm.offline) content.appendChild(h("div", { class: "ga-status ga-offline", text: t.reconnecting }));
   // A failed answer with no text shows only the error (no empty box).
   if (vm.content || streaming) wrap.appendChild(content);
   // Under the answer or reply, from its start, so it does not jump in.
   wrap.appendChild(metaLine(env, vm));
 
-  const note = (text: string) => wrap.appendChild(h("div", { class: "ea-note", text }));
+  const note = (text: string) => wrap.appendChild(h("div", { class: "ga-note", text }));
   // Only under passages: the "nothing found" answer of the same mode quotes none.
   if (done && vm.quotes && vm.citations.length) note(t.quotesOnly);
   if (stopped) note(t.stopped);
   // Stopped by a pause: what the paused screen says, and where to get help meanwhile.
   if (stopped && vm.paused) wrap.appendChild(pausedScreen(env, true));
   if (vm.error) {
-    const err = h("div", { class: "ea-error", role: "alert" }, h("span", { text: vm.error }));
+    const err = h("div", { class: "ga-error", role: "alert" }, h("span", { text: vm.error }));
     if (vm.retryText) {
-      const retry = h("button", { class: "ea-link-btn", type: "button", text: t.retry });
+      const retry = h("button", { class: "ga-link-btn", type: "button", text: t.retry });
       retry.addEventListener("click", () => chat.retry(vm));
       err.appendChild(retry);
     }
     wrap.appendChild(err);
     // The start-screen links, as another way to find the answer.
     const alt = last ? d.links() : null;
-    if (alt) wrap.appendChild(h("div", { class: "ea-error-alt" }, h("p", { class: "ea-section-title", text: t.errorAlternatives }), alt));
+    if (alt) wrap.appendChild(h("div", { class: "ga-error-alt" }, h("p", { class: "ga-section-title", text: t.errorAlternatives }), alt));
   }
 
   if (!streaming && vm.citations.length && env.cfg?.features.sources !== false) wrap.appendChild(sources(d, vm, shown));
@@ -248,9 +248,9 @@ function fillMessage(d: MessageDeps, wrap: HTMLElement, vm: ViewMessage) {
   if (vm.handoff && (!repeats || vm.handoff.url)) wrap.appendChild(handoffBox(t, vm.handoff, repeats));
   if (done && vm.content && !vm.author && !(said && text === said)) wrap.appendChild(actions(d, vm));
   if (done && vm.suggestions.length && !chat.answering && last) {
-    const box = h("div", { class: "ea-followups" }, h("div", { class: "ea-followups-label", text: t.related }));
+    const box = h("div", { class: "ga-followups" }, h("div", { class: "ga-followups-label", text: t.related }));
     for (const q of vm.suggestions) {
-      const b = h("button", { class: "ea-followup", type: "button", text: q });
+      const b = h("button", { class: "ga-followup", type: "button", text: q });
       b.addEventListener("click", () => void chat.send(q));
       box.appendChild(b);
     }
@@ -262,7 +262,7 @@ function fillMessage(d: MessageDeps, wrap: HTMLElement, vm: ViewMessage) {
 function sources(d: MessageDeps, vm: ViewMessage, shown: Map<number, number>): HTMLElement {
   const { env } = d;
   const t = env.t;
-  const list = h("div", { class: "ea-sources" }, h("div", { class: "ea-sources-label", text: t.sources }));
+  const list = h("div", { class: "ga-sources" }, h("div", { class: "ga-sources-label", text: t.sources }));
   const ordered = [...vm.citations].sort((a, b) => (shown.get(a.index) ?? 99 + a.index) - (shown.get(b.index) ?? 99 + b.index));
   for (const c of ordered) {
     const num = shown.get(c.index) ?? c.index;
@@ -270,18 +270,18 @@ function sources(d: MessageDeps, vm: ViewMessage, shown: Map<number, number>): H
     const inner = [
       h("b", { text: String(num) }),
       c.verified
-        ? h("div", { class: "ea-source-text" }, h("span", { text: c.title }), h("small", { class: "ea-source-verified", text: `✓ ${t.verified}` }))
+        ? h("div", { class: "ga-source-text" }, h("span", { text: c.title }), h("small", { class: "ga-source-verified", text: `✓ ${t.verified}` }))
         : h("span", { text: c.title }),
-      ...(when ? [h("time", { class: "ea-source-date", datetime: c.date!, text: when })] : []),
+      ...(when ? [h("time", { class: "ga-source-date", datetime: c.date!, text: when })] : []),
     ];
     const href = c.url ? safeUrl(c.url) : null;
     let item: HTMLElement;
-    if (href) item = link(t, href, "card", { class: "ea-source", title: c.snippet }, ...inner);
+    if (href) item = link(t, href, "card", { class: "ga-source", title: c.snippet }, ...inner);
     else if (tabsOn(env)) {
       // A source with no web page (an uploaded file, a written article) opens in the help reader.
-      item = h("button", { class: "ea-source", type: "button", title: c.snippet }, ...inner);
+      item = h("button", { class: "ga-source", type: "button", title: c.snippet }, ...inner);
       item.addEventListener("click", () => d.openArticle(c.documentId));
-    } else item = h("div", { class: "ea-source", title: c.snippet }, ...inner);
+    } else item = h("div", { class: "ga-source", title: c.snippet }, ...inner);
     item.dataset.index = String(num);
     list.appendChild(item);
   }
@@ -293,7 +293,7 @@ const bare = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 
 /** The handoff message and link; `linkOnly` when the answer already says the message. */
 function handoffBox(t: Strings, ho: { message: string; url: string | null }, linkOnly?: boolean): HTMLElement {
-  const box = h("div", { class: "ea-handoff", role: "status" }, !linkOnly && h("span", { text: ho.message }));
+  const box = h("div", { class: "ga-handoff", role: "status" }, !linkOnly && h("span", { text: ho.message }));
   const href = ho.url ? webUrl(ho.url) : null;
   if (href) box.appendChild(link(t, href, "inline", {}, href.replace(/^(https?:\/\/|mailto:)/, "").replace(/\/$/, "")));
   return box;
@@ -308,17 +308,17 @@ function confirmCard(d: MessageDeps, vm: ViewMessage): HTMLElement {
     const text = typeof v === "string" ? v : JSON.stringify(v);
     dl.append(h("dt", { text: k }), h("dd", { text: text.length > 200 ? `${text.slice(0, 200)}…` : text }));
   }
-  const allow = h("button", { class: "ea-btn ea-btn-primary", type: "button", text: t.allow, disabled: c.busy });
-  const deny = h("button", { class: "ea-btn", type: "button", text: t.deny, disabled: c.busy });
+  const allow = h("button", { class: "ga-btn ga-btn-primary", type: "button", text: t.allow, disabled: c.busy });
+  const deny = h("button", { class: "ga-btn", type: "button", text: t.deny, disabled: c.busy });
   allow.addEventListener("click", () => void d.chat.decide(vm, true));
   deny.addEventListener("click", () => void d.chat.decide(vm, false));
   return h(
     "div",
-    { class: "ea-confirm", role: "group", "aria-label": t.approvalNeeded },
+    { class: "ga-confirm", role: "group", "aria-label": t.approvalNeeded },
     h("p", { text: t.approvalNeeded }),
     h("b", { text: c.title }),
     dl.childElementCount ? dl : null,
-    h("div", { class: "ea-confirm-row" }, allow, deny),
+    h("div", { class: "ga-confirm-row" }, allow, deny),
   );
 }
 
@@ -326,14 +326,14 @@ function citationChip(d: MessageDeps, n: number, c: Citation | undefined, wrap: 
   if (d.env.cfg?.features.sources === false) return document.createTextNode("");
   const label = c ? `${n}: ${c.title}` : String(n);
   const href = c?.url ? safeUrl(c.url) : null;
-  if (href) return link(d.env.t, href, "plain", { class: "ea-cite", title: label, "aria-label": label }, String(n));
-  const b = h("button", { class: "ea-cite", type: "button", title: label, "aria-label": label, text: String(n) });
+  if (href) return link(d.env.t, href, "plain", { class: "ga-cite", title: label, "aria-label": label }, String(n));
+  const b = h("button", { class: "ga-cite", type: "button", title: label, "aria-label": label, text: String(n) });
   b.addEventListener("click", () => {
-    const target = wrap.querySelector<HTMLElement>(`.ea-source[data-index="${n}"]`);
+    const target = wrap.querySelector<HTMLElement>(`.ga-source[data-index="${n}"]`);
     if (!target) return;
     target.scrollIntoView({ block: "nearest" });
-    target.classList.add("ea-flash");
-    setTimeout(() => target.classList.remove("ea-flash"), 1200);
+    target.classList.add("ga-flash");
+    setTimeout(() => target.classList.remove("ga-flash"), 1200);
   });
   return b;
 }
@@ -343,8 +343,8 @@ function actions(d: MessageDeps, vm: ViewMessage): HTMLElement {
   const { env } = d;
   const t = env.t;
   const asText = env.vars!.feedback === "text";
-  const row = h("div", { class: asText ? "ea-actions ea-actions-text" : "ea-actions" });
-  const copy = h("button", { class: "ea-icon-btn ea-copy", type: "button", html: I.copy, "aria-label": t.copy, title: t.copy });
+  const row = h("div", { class: asText ? "ga-actions ga-actions-text" : "ga-actions" });
+  const copy = h("button", { class: "ga-icon-btn ga-copy", type: "button", html: I.copy, "aria-label": t.copy, title: t.copy });
   copy.addEventListener("click", async () => {
     try {
       await navigator.clipboard.writeText(plainText(vm.content, { urls: true }));
@@ -361,7 +361,7 @@ function actions(d: MessageDeps, vm: ViewMessage): HTMLElement {
   });
   if (!asText) row.appendChild(copy);
   if (env.cfg?.features.feedback !== false && vm.id) {
-    const label = asText ? h("span", { id: `ea-rate-${vm.key}` }) : null;
+    const label = asText ? h("span", { id: `ga-rate-${vm.key}` }) : null;
     const buttons: HTMLButtonElement[] = [];
     // Updated in place (not re-rendered), so keyboard focus stays on the button.
     const sync = () => {
@@ -385,14 +385,14 @@ function actions(d: MessageDeps, vm: ViewMessage): HTMLElement {
     for (const rating of ["up", "down"] as const) {
       const name = rating === "up" ? t.helpful : t.notHelpful;
       const b = asText
-        ? h("button", { class: "ea-rate-btn", type: "button", html: I.check }, h("span", { text: rating === "up" ? t.yes : t.no }))
-        : h("button", { class: "ea-icon-btn", type: "button", html: rating === "up" ? I.up : I.down, "aria-label": name, title: name });
+        ? h("button", { class: "ga-rate-btn", type: "button", html: I.check }, h("span", { text: rating === "up" ? t.yes : t.no }))
+        : h("button", { class: "ga-icon-btn", type: "button", html: rating === "up" ? I.up : I.down, "aria-label": name, title: name });
       b.dataset.rating = rating;
       b.addEventListener("click", () => void vote(rating));
       buttons.push(b);
     }
     sync();
-    if (label) row.appendChild(h("div", { class: "ea-rate", role: "group", "aria-labelledby": label.id }, label, ...buttons));
+    if (label) row.appendChild(h("div", { class: "ga-rate", role: "group", "aria-labelledby": label.id }, label, ...buttons));
     else row.append(...buttons);
   }
   if (asText) row.appendChild(copy);
@@ -402,11 +402,11 @@ function actions(d: MessageDeps, vm: ViewMessage): HTMLElement {
 /** Thumbnails and file cards on a user message; stored ones are fetched with the session token. */
 function imageRow(d: MessageDeps, images: NonNullable<ViewMessage["images"]>): HTMLElement {
   const t = d.env.t;
-  const row = h("div", { class: "ea-images" });
+  const row = h("div", { class: "ga-images" });
   for (const im of images) {
     if (im.file) {
       // A file: downloaded on click (a plain link could not send the session token).
-      const card = h("button", { class: "ea-file", type: "button", title: im.name ?? "" }, fileLabel(im.name, im.size ?? im.blob?.size));
+      const card = h("button", { class: "ga-file", type: "button", title: im.name ?? "" }, fileLabel(im.name, im.size ?? im.blob?.size));
       card.addEventListener("click", async () => {
         const url = im.blob ? URL.createObjectURL(im.blob) : im.attachmentId ? await d.chat.attachmentUrl(im.attachmentId) : null;
         if (!url) return d.banner(t.fileUnavailable);
@@ -418,8 +418,8 @@ function imageRow(d: MessageDeps, images: NonNullable<ViewMessage["images"]>): H
       continue;
     }
     const img = h("img", { alt: im.name || t.attachedImage, loading: "lazy" });
-    const thumb = h("a", { class: "ea-image", target: "_blank", rel: "noopener" }, img, h("span", { class: "ea-sr", text: ` ${t.newTab}` }));
-    const missing = () => thumb.replaceWith(h("span", { class: "ea-image ea-image-missing", text: t.imageUnavailable }));
+    const thumb = h("a", { class: "ga-image", target: "_blank", rel: "noopener" }, img, h("span", { class: "ga-sr", text: ` ${t.newTab}` }));
+    const missing = () => thumb.replaceWith(h("span", { class: "ga-image ga-image-missing", text: t.imageUnavailable }));
     const show = (url: string | null) => {
       if (!url) return missing();
       img.onerror = missing;

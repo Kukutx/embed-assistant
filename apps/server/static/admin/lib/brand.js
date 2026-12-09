@@ -3,10 +3,10 @@
 // The last brand is cached so theme.js can apply it before the page paints (no flash of the default).
 import { tx } from "./i18n.js";
 
-export const PRODUCT_NAME = "embed-assistant";
+export const PRODUCT_NAME = "m-ai-a";
 export const LOGO_MAX_BYTES = 200 * 1024;
 export const LOGO_TYPES = ["image/png", "image/jpeg", "image/webp"];
-const CACHE_KEY = "embed-assistant-admin-brand";
+const CACHE_KEY = "m-ai-a-admin-brand";
 const DEFAULT_ICON = "./icon.svg";
 const EMPTY = { name: null, subtitle: null, logo: null, accentColor: null, supportContact: null };
 const LOGO = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;

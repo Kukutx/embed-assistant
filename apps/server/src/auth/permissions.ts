@@ -6,7 +6,7 @@
  * not listed explicitly needs `config:write` (or `security:manage` for the
  * security area), so a new endpoint is closed to read-only roles by default.
  */
-import { ROLE_PERMISSIONS, type OwnerAction, type Permission, type Role } from "@embed-assistant/protocol";
+import { ROLE_PERMISSIONS, type OwnerAction, type Permission, type Role } from "@m-ai-a/protocol";
 import { forbidden } from "../lib/errors.js";
 
 /** Who is calling the admin API: an API key (full access) or a signed-in console user. */

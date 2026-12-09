@@ -41,7 +41,7 @@ export function createMailer(cfg: Pick<Config, "SMTP_URL" | "MAIL_FROM">): Maile
 
 /**
  * Sends and reports whether it worked; a failure is logged (without the message) and counted
- * (`ea_mail_failed_total`), never thrown.
+ * (`ga_mail_failed_total`), never thrown.
  */
 export async function trySend(mailer: Mailer, log: Pick<Logger, "warn">, kind: string, m: MailMessage): Promise<boolean> {
   if (!mailer.configured) return false;

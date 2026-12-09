@@ -4,7 +4,7 @@
  * (today so far included); the previous period ends at the same time of day, so a morning look
  * compares mornings.
  */
-import { isTimeZone, type Overview, type OverviewPeriod } from "@embed-assistant/protocol";
+import { isTimeZone, type Overview, type OverviewPeriod } from "@m-ai-a/protocol";
 import type { Sql } from "../db/pool.js";
 import { pauseOf, type WidgetRow } from "../db/store.js";
 import { iso } from "../lib/time.js";
