@@ -26,15 +26,17 @@ describe.skipIf(!DB)("admin search limit (postgres)", () => {
   /** Searches that reached the search models (each may call the embeddings model). */
   let searched = 0;
 
+  /** A tenant with an assistant and two admin keys; `search` uses the first, `searchAsOther` the second. */
   const tenant = async (name: string) => {
     const id = await createTenant(sql, name);
-    const k = generateAdminKey();
-    await insertAdminKey(sql, id, "test", k.hash, k.prefix);
-    const call = (path: string, init: RequestInit = {}) =>
-      app.request(`/v1/admin${path}`, { ...init, headers: { authorization: `Bearer ${k.key}`, "content-type": "application/json", ...init.headers } });
-    const r = await call("/assistants", { method: "POST", body: JSON.stringify({ name: "Help" }) });
+    const keys = [generateAdminKey(), generateAdminKey()];
+    for (const [i, k] of keys.entries()) await insertAdminKey(sql, id, `test ${i + 1}`, k.hash, k.prefix);
+    const call = (key: string, path: string, init: RequestInit = {}) =>
+      app.request(`/v1/admin${path}`, { ...init, headers: { authorization: `Bearer ${key}`, "content-type": "application/json", ...init.headers } });
+    const r = await call(keys[0]!.key, "/assistants", { method: "POST", body: JSON.stringify({ name: "Help" }) });
     const assistant = (await r.json()) as { id: string };
-    return { search: (q: string) => call(`/assistants/${assistant.id}/search?q=${encodeURIComponent(q)}`) };
+    const search = (key: string) => (q: string) => call(key, `/assistants/${assistant.id}/search?q=${encodeURIComponent(q)}`);
+    return { search: search(keys[0]!.key), searchAsOther: search(keys[1]!.key) };
   };
 
   beforeAll(async () => {
@@ -70,7 +72,7 @@ describe.skipIf(!DB)("admin search limit (postgres)", () => {
     await sql.end({ timeout: 5 });
   });
 
-  it("answers 429 with Retry-After past the tenant's searches a minute, before searching, and other tenants keep theirs", async () => {
+  it("answers 429 with Retry-After past the tenant's searches a minute, for all its keys, before searching, and other tenants keep theirs", async () => {
     // The limit counts per clock minute: start well inside one.
     const second = new Date().getSeconds();
     if (second >= 55) await sleep((61 - second) * 1000);
@@ -85,6 +87,9 @@ describe.skipIf(!DB)("admin search limit (postgres)", () => {
     expect(retryAfter).toBeGreaterThanOrEqual(1);
     expect(retryAfter).toBeLessThanOrEqual(60);
     expect(((await refused.json()) as { error: { code: string; details: unknown } }).error).toMatchObject({ code: "rate_limited", details: { limit: LIMIT, windowSeconds: 60 } });
+    expect(searched).toBe(LIMIT);
+    // The tenant's other keys share its limit.
+    expect((await a.searchAsOther("carta d'identità")).status).toBe(429);
     expect(searched).toBe(LIMIT);
 
     // Per tenant: another tenant's admins still search.
