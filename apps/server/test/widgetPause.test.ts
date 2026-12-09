@@ -184,21 +184,34 @@ describe.skipIf(!DB)("widget pause (postgres)", () => {
     await visitor("GET", `/v1/conversations/${asking}`, undefined, 200);
     let release!: () => void;
     const gate = new Promise<void>((ok) => (release = ok));
-    let locked!: () => void;
-    const isLocked = new Promise<void>((ok) => (locked = ok));
+    let locked!: (pid: number) => void;
+    const isLocked = new Promise<number>((ok) => (locked = ok));
     const pausing = sql.begin(async (tx) => {
       await tx`UPDATE widgets SET paused_at = now(), pause_mode = 'notice' WHERE id = ${widgetId}`;
-      locked();
+      locked((await tx<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`)[0]!.pid);
       await gate;
     });
-    await isLocked;
-    let settled = false;
-    const question = visitor("POST", `/v1/conversations/${asking}/runs`, { content: "Racing the pause" }).then((r) => ((settled = true), r));
-    await new Promise((ok) => setTimeout(ok, 400));
-    expect(settled).toBe(false);
-    release();
-    await pausing;
-    paused(await question);
+    try {
+      const pausePid = await isLocked;
+      let settled = false;
+      const question = visitor("POST", `/v1/conversations/${asking}/runs`, { content: "Racing the pause" }).then((r) => ((settled = true), r));
+      // The question's read of the widget row waits for the pause being saved (not merely a slow request).
+      let waiting = 0;
+      for (let i = 0; i < 100 && !waiting; i++) {
+        await new Promise((ok) => setTimeout(ok, 50));
+        [{ waiting }] = await sql<{ waiting: number }[]>`
+          SELECT count(*)::int AS waiting FROM pg_stat_activity
+          WHERE ${pausePid}::int = ANY(pg_blocking_pids(pid)) AND query ILIKE '%FROM widgets%FOR SHARE%'`;
+      }
+      expect(waiting).toBe(1);
+      expect(settled).toBe(false);
+      release();
+      await pausing;
+      paused(await question);
+    } finally {
+      release();
+      await pausing.catch(() => {});
+    }
     await admin("POST", `/widgets/${widgetId}/resume`);
   });
 
