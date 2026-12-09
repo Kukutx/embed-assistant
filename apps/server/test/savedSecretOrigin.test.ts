@@ -262,7 +262,7 @@ describe.skipIf(!DB)("saved secrets stay with their origin (postgres)", () => {
       expect(res.error.details).toEqual([expect.objectContaining({ path: "url", reason: "placeholder_in_host" })]);
     const anywhere = { name: "ovunque", title: "Ovunque", description: "Sito dagli argomenti", method: "POST" };
     const extraSlashes = [`http:///{host}:${port}/act`, `http:////{host}:${port}/act`];
-    for (const url of [`http://{host}:${port}/act`, `http://127.0.0.1:{port}/act`, `http://{user}@127.0.0.1:${port}/act`, "https://{tenant}.example.com/api", ...extraSlashes]) {
+    for (const url of [`http://{host}:${port}/act`, `http://127.0.0.1:{port}/act`, `http://{user}@127.0.0.1:${port}/act`, "https://{tenant}.example.com/api", `http://[{host}]:${port}/act`, ...extraSlashes]) {
       hostRefused(await admin("POST", "/actions", { ...anywhere, url }, 400));
       hostRefused(await admin("POST", "/actions", { ...anywhere, url, headers: { "X-Secret": ACT1 } }, 400));
       hostRefused(await admin("PATCH", `/actions/${act.id}`, { url }, 400));
