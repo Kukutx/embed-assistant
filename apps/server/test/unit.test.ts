@@ -68,6 +68,124 @@ describe("html", () => {
     expect(page.text).not.toContain("evil");
     expect(page.text).not.toContain("Menu");
   });
+  // The layout of a Designers Italia service page: an index box beside the sections it lists.
+  const servicePage = (index: string) => `<html><head><title>Richiesta Servizio Assistenza Domiciliare (SAD)</title></head><body><main>
+    <h1 class="page-title">Richiesta Servizio Assistenza Domiciliare (SAD)</h1>
+    <div class="row"><div class="col-md-4 sidebar-single"><div class="container">
+      <div class="container_index_pagina">
+        <h3 class="no_toc">INDICE DELLA PAGINA</h3>
+        <div class="sidebar__title_separator">
+          <div class="progress"></div>
+        </div>
+      </div>
+      ${index}
+    </div></div>
+    <div class="col-md-8">
+      <section id="a_chi_rivolto"><h5>A chi è rivolto</h5><p>Persone anziane o con disabilità residenti nel Comune.</p></section>
+      <section id="come_fare"><h5>Come fare</h5><p>Compila la domanda online allegando l'ISEE, poi attendi la visita dell'assistente sociale.</p></section>
+      <section id="cosa_serve"><h5>Cosa serve</h5><p>Documento di identità e certificato ISEE in corso di validità.</p></section>
+    </div></div></main></body></html>`;
+  const pageUrl = "https://comune.example.it/servizi/sad?lang=it";
+
+  it("leaves out an in-page index and its heading, keeping the sections it points to", () => {
+    const page = extractPage(
+      servicePage(`<ul data-element="page-index">
+        <li><a href="#a_chi_rivolto">A chi è rivolto</a></li>
+        <li><a href="#come_fare">Come fare</a>&nbsp;</li>
+        <li><a href="${pageUrl}#cosa_serve">Cosa serve</a></li>
+        <li><a href="/prenotazione-appuntamento?servizio=12">Prenota appuntamento</a></li>
+        <li><a href="#" onclick="apriModulo()">Richiesta assistenza</a></li>
+      </ul>`),
+      pageUrl,
+    );
+    expect(page.text).not.toContain("INDICE DELLA PAGINA");
+    expect(page.text).not.toContain("Prenota appuntamento");
+    expect(page.text.match(/Come fare/g)).toHaveLength(1);
+    expect(page.text).toContain("Compila la domanda online");
+    const howTo = chunkText(page.text, page.title).find((c) => c.content.includes("Compila la domanda online"));
+    expect(howTo?.heading).toBe("Richiesta Servizio Assistenza Domiciliare (SAD) › Come fare");
+  });
+
+  it("keeps a list of links with other text, mostly to other pages, or too short to be an index", () => {
+    const kept = (index: string, words: string[]) => {
+      const { text } = extractPage(servicePage(index), pageUrl);
+      for (const w of words) expect(text).toContain(w);
+    };
+    // Other text next to the links: a real list.
+    kept(`<ul><li><a href="#come_fare">Come fare</a>: la domanda online</li><li><a href="#cosa_serve">Cosa serve</a></li><li><a href="#a_chi_rivolto">A chi</a></li></ul>`, [
+      "INDICE DELLA PAGINA",
+      ": la domanda online",
+    ]);
+    // As many links to other pages as to this page's sections.
+    kept(
+      `<ul><li><a href="#come_fare">Come fare</a></li><li><a href="#cosa_serve">Cosa serve</a></li><li><a href="#a_chi_rivolto">A chi</a></li>
+        <li><a href="/servizi/isee">Calcolo ISEE</a></li><li><a href="/servizi/tari">TARI</a></li><li><a href="#">Assistenza</a></li></ul>`,
+      ["INDICE DELLA PAGINA", "Calcolo ISEE"],
+    );
+    // Links to sections of other pages: another path, another query, another site.
+    const others = (page: string, label: string) =>
+      `<ul>${["uno", "due", "tre"].map((id) => `<li><a href="${page}#${id}">${label} ${id}</a></li>`).join("")}</ul>`;
+    kept(others("/servizi/tari?lang=it", "TARI"), ["TARI uno"]);
+    kept(others("/servizi/sad?lang=en", "SAD in inglese"), ["SAD in inglese uno"]);
+    kept(others("https://altro.example.it/servizi/sad?lang=it", "Altro sito"), ["Altro sito uno"]);
+    // Two links to sections are a short list, not an index, even with one link more.
+    kept(`<ul><li><a href="#come_fare">Vai a Come fare</a></li><li><a href="#cosa_serve">Vai a Cosa serve</a></li><li><a href="/modulo-sad.pdf">Scarica il modulo SAD</a></li></ul>`, [
+      "Scarica il modulo SAD",
+    ]);
+    // Tabs: their labels are the only titles of their panes.
+    const tabs = (list: string, link: string) =>
+      `<ul${list}>${["orari", "costi", "dove"].map((id) => `<li><a${link} href="#${id}">Scheda ${id}</a></li>`).join("")}</ul>`;
+    kept(tabs(` class="nav nav-tabs" role="tablist"`, ""), ["Scheda orari"]);
+    kept(tabs("", ` role="tab"`), ["Scheda orari"]);
+    kept(tabs("", ` data-bs-toggle="tab"`), ["Scheda orari"]);
+    kept(tabs("", ` data-toggle="collapse"`), ["Scheda orari"]);
+    // Routes of a single-page app are other pages.
+    kept(`<ul><li><a href="#/servizi/anagrafe">Certificati anagrafici</a></li><li><a href="#!/tari">Pagamento TARI</a></li><li><a href="#/servizi/sad">SAD</a></li></ul>`, [
+      "Certificati anagrafici",
+      "Pagamento TARI",
+    ]);
+  });
+
+  it("leaves out the heading just before an index, or around it, wherever the index sits", () => {
+    const toc = `<li><a href="#uno">Uno</a></li><li><a href="#due">Due</a></li><li><a href="#tre">Tre</a></li>`;
+    const sections = `<h2 id="uno">Uno</h2><p>Primo.</p><h2 id="due">Due</h2><p>Secondo.</p><h2 id="tre">Tre</h2><p>Terzo.</p>`;
+    const url = "https://wiki.example.org/pagina";
+    // A label box before the index, in a sidebar that holds more.
+    const sidebar = extractPage(`<main><h1>Pagina</h1><div><div class="label"><h3>In questa pagina</h3></div><ul>${toc}</ul><p>Ufficio Servizi Sociali</p></div>${sections}</main>`, url);
+    expect(sidebar.text).not.toContain("In questa pagina");
+    expect(sidebar.text).toContain("Ufficio Servizi Sociali");
+    // A contents box: its heading and the list alone in one element.
+    const box = extractPage(`<main><h1>Pagina</h1><div id="toc"><h2>Indice</h2><ol>${toc}</ol></div>${sections}</main>`, url);
+    expect(box.text).not.toContain("Indice");
+    expect(chunkText(box.text, box.title).map((c) => c.heading)).toEqual(["Pagina › Uno", "Pagina › Due", "Pagina › Tre"]);
+  });
+
+  it("keeps anything around an index that is more than its heading", () => {
+    const toc = `<ul><li><a href="#uno">Uno</a></li><li><a href="#due">Due</a></li><li><a href="#tre">Tre</a></li></ul>`;
+    const sections = `<h3 id="uno">Uno</h3><p>Primo.</p><h3 id="due">Due</h3><p>Secondo.</p><h3 id="tre">Tre</h3><p>Terzo.</p>`;
+    const text = (html: string) => extractPage(`<main>${html}${sections}</main>`, "https://comune.example.it/pagina").text;
+    // A box before the index with a heading and more text.
+    expect(text(`<h1>Pagina</h1><div><div><h3>Contatti</h3><p>Tel 035 123 456, via Roma 1</p></div>${toc}</div>`)).toContain("Tel 035 123 456");
+    // The page's title in a box just before the index.
+    expect(text(`<div class="titolo"><h1>Pagina</h1></div>${toc}`)).toContain("# Pagina");
+    // A section's heading around the index's own label box.
+    const outer = text(`<h1>Pagina</h1><section><h2>Servizi sociali</h2><div class="label"><h4>Indice</h4></div>${toc}</section>`);
+    expect(outer).toContain("## Servizi sociali");
+    expect(outer).not.toContain("Indice");
+  });
+
+  it("keeps a section heading that an index of its own subsections follows", () => {
+    const { text } = extractPage(
+      `<main><h1>Guida</h1><section><h2>Servizi sociali</h2>
+        <ul><li><a href="#sad">SAD</a></li><li><a href="#pasti">Pasti</a></li><li><a href="#trasporto">Trasporto</a></li></ul>
+        <h3 id="sad">SAD</h3><p>Assistenza a casa.</p></section></main>`,
+      "https://comune.example.it/guida",
+    );
+    expect(text).toContain("## Servizi sociali");
+    expect(text).toContain("Assistenza a casa.");
+    expect(text).not.toContain("- SAD");
+  });
+
   it("parses sitemaps and sitemap indexes", () => {
     const s = parseSitemap(`<urlset><url><loc>https://a.com/1</loc></url><url><loc> https://a.com/2 </loc></url></urlset>`);
     expect(s.urls).toEqual(["https://a.com/1", "https://a.com/2"]);
@@ -436,6 +554,52 @@ describe("follow-up knowledge searches", () => {
     const { fresh } = await search("are island orders still delayed");
     expect(fresh.map((x) => x.documentId)).toEqual(["doc_sale"]);
     expect(sources.map((x) => x.documentId)).toEqual(["doc_article", "doc_sale"]);
+  });
+
+  it("leaves the passages already given out of the search, those of earlier searches too", async () => {
+    const sources = [{ ...article, chunkId: "chk_article_1" }, { ...other, index: 2 }];
+    const second = { ...article, index: 3, chunkId: "chk_article_2", heading: "Express delivery", content: "Express delivery to the islands starts again on 1 December." };
+    const excluded: string[][] = [];
+    const search = knowledgeSearch(sources, async (_q, exclude) => {
+      excluded.push([...exclude]);
+      return excluded.length === 1 ? [second] : [];
+    });
+    await search("island express delivery");
+    await search("island express delivery again");
+    // A passage without a chunk (not from the index) has nothing to leave out.
+    expect(excluded).toEqual([["chk_article_1"], ["chk_article_1", "chk_article_2"]]);
+  });
+
+  it("leaves the copies set aside for a given passage out of the search too", async () => {
+    // A listing's summary set aside as a copy of the article (it may be older) must not come back as a new passage.
+    const sources = [{ ...article, chunkId: "chk_article_1", copies: [{ ...card, chunkId: "chk_home_1" }] }];
+    let excluded: string[] = [];
+    await knowledgeSearch(sources, async (_q, exclude) => {
+      excluded = exclude;
+      return [];
+    })("island shipping");
+    expect(excluded).toEqual(["chk_article_1", "chk_home_1"]);
+  });
+
+  it("keeps a same-named section of another page findable, though it was set aside with a given passage", async () => {
+    const hours = (office: string, chunkId: string, close: string) => ({
+      index: 1, documentId: `doc_${chunkId}`, chunkId, title: `Ufficio ${office}`, url: null, heading: `Ufficio ${office} › Orari`,
+      content: `Lo sportello è aperto al pubblico dal lunedì al venerdì dalle 9 alle ${close}.`,
+    });
+    const sources = [{ ...hours("Anagrafe", "chk_anag", "13"), copies: [hours("Tecnico", "chk_tec", "12")] }];
+    let excluded: string[] = [];
+    await knowledgeSearch(sources, async (_q, exclude) => {
+      excluded = exclude;
+      return [];
+    })("orari ufficio tecnico");
+    expect(excluded).toEqual(["chk_anag"]);
+  });
+
+  it("says nothing new was found, not that nothing matched, when the passages given were left out", async () => {
+    const given = await knowledgeSearch([{ ...article, chunkId: "chk_article_1" }], async () => [])("island shipping");
+    expect(given.text).toBe("No new passages beyond the sources already provided.");
+    const none = await knowledgeSearch([{ ...other }], async () => [])("island shipping");
+    expect(none.text).toBe("No matching passages found.");
   });
 
   it("still adds a fuller passage when only a shorter copy was provided", async () => {

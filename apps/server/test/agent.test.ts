@@ -52,6 +52,7 @@ class AgentModel implements ChatModel {
       } else if (/my cart/.test(q) && has("get_cart")) yield call("get_cart", {});
       else if (/human/.test(q) && has("handoff_to_human")) yield call("handoff_to_human", { reason: "wants a person" });
       else if (/search harder/.test(q) && has("search_knowledge")) yield call("search_knowledge", { query: "warranty period" });
+      else if (/zebracard, again/i.test(q) && has("search_knowledge")) yield call("search_knowledge", { query: "zebracard" });
       else yield { type: "text", text: `Answer to: ${q} [1]` };
     }
     yield { type: "usage", inputTokens: 10, outputTokens: 5 };
@@ -367,6 +368,33 @@ describe.skipIf(!DB)("agent features (postgres)", () => {
     // The question shows its language: the search result ends with it (sources are often in another one).
     const turn = model.requests.at(-1)!.messages.at(-1)!;
     expect(turn.role === "tool" && turn.results[0]!.content).toMatch(/\n\n\(Answer in English, the language of the question\.\)$/);
+  });
+
+  it("gives a follow-up search the sections of a page it has not given yet", async () => {
+    // One page in four sections on the same subject: the first search gives two of them (the limit per document).
+    const [docs] = await sql<{ id: string }[]>`SELECT id FROM knowledge_sources WHERE name = 'Docs'`;
+    const sections = ["at the registry office", "a passport and a photo", "22 euros at the desk", "within six working days"];
+    const content = ["Requirements", "Documents", "Costs", "Times"].map((h, i) => `## ${h}\n\nThe zebracard: ${sections[i]}.`).join("\n\n");
+    await json(admin("PUT", `/sources/${docs!.id}/documents`, { title: "Zebracard", content }), 200);
+    const given = (text: string) => sections.filter((x) => text.includes(x));
+
+    // In the widget: the search reads the two sections it did not give yet, and the citations hold all four.
+    // A visitor of its own, so the runs of this file stay under the per-visitor limit.
+    const token = (await json(req("POST", "/v1/sessions", { body: { widgetId, anonymousId: "agent-test-follow-up-search-abcdef" } }), 201)).token as string;
+    const conv = await newConv(token);
+    // A short question, so its words are covered by each section and the first search finds two of them.
+    const run = await ask(token, conv, "Zebracard, again?");
+    const evs = await allEvents(run.run.id);
+    const retrievals = evs.filter((e) => e.type === "retrieval.completed");
+    expect(retrievals.map((e) => e.data.sources.length)).toEqual([2, 4]);
+    expect(given(retrievals.at(-1)!.data.sources.map((x: { snippet: string }) => x.snippet).join(" "))).toEqual(sections);
+    const turn = model.requests.at(-1)!.messages.at(-1)!;
+    expect(turn.role === "tool" && given(turn.results[0]!.content)).toHaveLength(2);
+
+    // In the console's preview (the answer without the widget), the same.
+    const r = await json(admin("POST", "/assistants/preview", { assistantId, question: "Zebracard, again?" }), 200);
+    expect(r.answer).not.toContain("No new passages");
+    expect(given(r.answer)).toHaveLength(2);
   });
 
   it("rewrites follow-up questions for retrieval and redacts personal data", async () => {
