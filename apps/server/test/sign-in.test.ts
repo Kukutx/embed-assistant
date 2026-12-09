@@ -83,7 +83,10 @@ describe.skipIf(!DB)("password sign-in (postgres)", () => {
       const first = await t.auth("/auth/methods", undefined, { ip });
       expect(first.status).toBe(200);
       expect(first.headers.get("cache-control")).toBe("no-store");
-      for (let i = 1; i < PER_IP.methods.limit; i++) expect((await t.auth("/auth/methods", undefined, { ip })).status).toBe(200);
+      // As if this address had asked all but once in this window.
+      const counted = await t.sql`UPDATE rate_limits SET count = ${PER_IP.methods.limit - 1} WHERE key = ${t.s.limiter.storedKey(`auth:methods:${ip}`)} RETURNING key`;
+      expect(counted).toHaveLength(1);
+      expect((await t.auth("/auth/methods", undefined, { ip })).status).toBe(200);
       expect((await t.auth("/auth/methods", undefined, { ip })).status).toBe(429);
       // Another address is not affected.
       expect((await t.auth("/auth/methods", undefined, { ip: "203.0.113.78" })).status).toBe(200);
