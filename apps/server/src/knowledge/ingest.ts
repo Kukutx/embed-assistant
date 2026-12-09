@@ -207,7 +207,11 @@ export function ensureVectorIndex(sql: Sql, dim: number | null | undefined, opts
       .then((done) => {
         if (done) indexedDims.add(dim);
       })
-      .catch((err: unknown) => opts.log?.warn({ dim, code: (err as { code?: unknown } | null)?.code, err: (err as Error | null)?.message ?? String(err) }, "creating the vector index failed; will try again"))
+      .catch((err: unknown) => {
+        // Maybe before it created the index: the overview reads the dimensions of the passages again.
+        tenantDims.clear();
+        opts.log?.warn({ dim, code: (err as { code?: unknown } | null)?.code, err: (err as Error | null)?.message ?? String(err) }, "creating the vector index failed; will try again");
+      })
       .finally(() => indexBuilds.delete(dim));
     indexBuilds.set(dim, build);
   }
@@ -299,24 +303,45 @@ async function buildVectorIndex(sql: Sql, dim: number, log?: Logger): Promise<bo
 }
 
 /**
+ * The dimensions of each tenant's passages, for the overview: reading them takes a scan of the
+ * tenant's passages (no index has the dimension), so they are kept a few minutes. Whether each has
+ * its index is asked every time, so an index built elsewhere ends the alert at once.
+ */
+const tenantDims = new Map<string, { dims: number[]; until: number }>();
+const TENANT_DIMS_MS = 5 * 60_000;
+
+/** The dimensions (that can have an index) of the passages, of one tenant or all. */
+async function passageDims(sql: Sql, tenant?: string): Promise<number[]> {
+  const kept = tenant ? tenantDims.get(tenant) : undefined;
+  if (kept && kept.until > Date.now()) return kept.dims;
+  const dims = (
+    await sql<{ dim: number }[]>`
+      SELECT DISTINCT embedding_dim AS dim FROM chunks
+      WHERE embedding_dim BETWEEN 1 AND ${MAX_HNSW_DIM} ${tenant ? sql`AND tenant_id = ${tenant}` : sql``}`
+  ).map((r) => r.dim);
+  if (tenant) tenantDims.set(tenant, { dims, until: Date.now() + TENANT_DIMS_MS });
+  return dims;
+}
+
+/**
  * Dimensions whose vector index search cannot use: left INVALID by a failed build (interrupted, or
  * out of shared memory), or missing although passages have that dimension (a build that failed
- * before it began). One being built now, or waiting for another's build, is left out (it holds the
- * lock). With `tenantId`, only those of dimensions that tenant's passages have.
+ * before it began). Missing ones only where pgvector has HNSW (0.5 and later): with an older one no
+ * index can be built, and the start warns about the version. One being built now, or waiting for
+ * another's build, is left out (it holds the lock). With `tenantId`, only those of dimensions that
+ * tenant's passages have.
  */
 export async function invalidVectorIndexes(sql: Sql, opts: { tenantId?: string } = {}): Promise<number[]> {
   const tenant = opts.tenantId;
+  const dims = await passageDims(sql, tenant);
   const rows = await sql<{ dim: number }[]>`
     SELECT x.dim FROM (
       SELECT substring(c.relname FROM '^chunks_embedding_([0-9]{1,9})$')::int AS dim
       FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
       WHERE i.indrelid = to_regclass('chunks') AND NOT i.indisvalid AND c.relname ~ '^chunks_embedding_[0-9]{1,9}$'
       UNION
-      SELECT d.dim FROM (
-        SELECT DISTINCT embedding_dim AS dim FROM chunks
-        WHERE embedding_dim BETWEEN 1 AND ${MAX_HNSW_DIM} ${tenant ? sql`AND tenant_id = ${tenant}` : sql``}
-      ) d
-      WHERE to_regclass('chunks_embedding_' || d.dim) IS NULL
+      SELECT d.dim FROM unnest(${dims}::int[]) AS d(dim)
+      WHERE to_regclass('chunks_embedding_' || d.dim) IS NULL AND EXISTS (SELECT 1 FROM pg_am WHERE amname = 'hnsw')
     ) x
     WHERE NOT EXISTS (
       SELECT 1 FROM pg_locks l
