@@ -3,7 +3,7 @@ import { adminKeyForm, allowConsoleError, expect, expectAccessible, menuViews, o
 test("refuses a wrong admin key and stays on the sign-in page", async ({ page }) => {
   await page.goto("/admin/");
   const form = await adminKeyForm(page);
-  await form.locator("input").fill("ea_admin_wrong");
+  await form.locator("input").fill("ga_admin_wrong");
   // The refused key is a 401 from the API; the browser logs that failed request on its own.
   allowConsoleError(page, /status of 401 .*\/v1\/admin\/me$/);
   await form.locator('button[type="submit"]').click();

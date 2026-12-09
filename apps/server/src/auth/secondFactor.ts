@@ -13,7 +13,7 @@
  * - A new authenticator is kept apart (`totp_pending_enc`) until one code confirms it, so an abandoned setup
  *   leaves the one that works. Secrets are encrypted with SECRET_KEY like other stored secrets.
  */
-import { ErrorCode, type Role, type SignInStep } from "@embed-assistant/protocol";
+import { ErrorCode, type Role, type SignInStep } from "@m-ai-a/protocol";
 import type { Sql } from "../db/pool.js";
 import type { Services } from "../http/env.js";
 import { inBackground } from "../lib/background.js";

@@ -38,7 +38,7 @@ const WRONG_KEY = () => tx("This key is wrong or has been revoked. Check it, or 
 
 /** The admin key field and its checks, shared by the sign-in page and "Sign in again". */
 function keyForm({ submitLabel, onKey, submitClass = "btn" }) {
-  const input = h("input", { type: "password", placeholder: "ea_admin_…", autocomplete: "off", "aria-label": tx("Admin key") });
+  const input = h("input", { type: "password", placeholder: "ga_admin_…", autocomplete: "off", "aria-label": tx("Admin key") });
   const msg = h("div");
   const fail = (content) => {
     msg.replaceChildren(content);

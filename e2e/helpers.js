@@ -69,7 +69,7 @@ export async function adminKeyForm(page) {
   await expect(page.locator(".login .loading")).toHaveCount(0);
   const other = page.locator(".login details.other-ways");
   if ((await other.count()) && (await other.getAttribute("open")) === null) await other.locator("summary").click();
-  return page.locator('.login form:has(input[placeholder="ea_admin_…"])');
+  return page.locator('.login form:has(input[placeholder="ga_admin_…"])');
 }
 
 /** Opens the console in English and signs in with the admin key the seed printed. */
