@@ -50,7 +50,7 @@ async function withTotp(request, baseURL, role = "admin") {
   return { ...u, fresh, usedCode, codes: (await done.json()).recoveryCodes };
 }
 
-const english = (page) => page.addInitScript(() => localStorage.getItem("embed-assistant-admin-lang") || localStorage.setItem("embed-assistant-admin-lang", "en"));
+const english = (page) => page.addInitScript(() => localStorage.getItem("m-ai-a-admin-lang") || localStorage.setItem("m-ai-a-admin-lang", "en"));
 const passwordSignIn = async (page, email) => {
   await english(page);
   await page.goto("/admin/");
