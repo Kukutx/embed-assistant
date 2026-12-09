@@ -44,7 +44,7 @@ export const DEFAULT_Z_INDEX_OPEN = 2147483646;
 /** Each platform's own interface font, then CJK fonts: the default font, and the fallback of every preset's font. */
 export const SYSTEM_FONT = 'system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue","Noto Sans","PingFang SC","Hiragino Sans","Microsoft YaHei",sans-serif';
 
-export const PRESET_BASE: Record<PresetName, Pick<Preset, "accentFromHost" | "accessibleAccent" | "zIndex" | "zIndexOpen" | "tokens" | "dark">> = {
+export const PRESET_BASE: Record<PresetName, Pick<Preset, "accentFromHost" | "accessibleAccent" | "zIndex" | "tokens" | "dark">> = {
   default: {},
   institutional: {
     accentFromHost: true,

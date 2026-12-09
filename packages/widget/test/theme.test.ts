@@ -223,8 +223,8 @@ describe("theme resolution", () => {
     // The default sits above the 2147483645 that such widgets use, within the CSS maximum.
     expect(DEFAULT_Z_INDEX_OPEN).toBeGreaterThan(2147483645);
     expect(DEFAULT_Z_INDEX_OPEN).toBeLessThanOrEqual(2147483647);
-    // A preset value comes after the embed option and the saved one.
-    const base = PRESET_BASE.minimal;
+    // A preset value comes after the embed option and the saved one (the full presets: the loader never shows the panel).
+    const base = PRESETS.minimal;
     base.zIndexOpen = 3000;
     try {
       expect(open({ preset: "minimal" })).toBe(3000);

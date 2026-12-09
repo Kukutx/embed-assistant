@@ -47,8 +47,8 @@ A preset is data only (`packages/widget/src/presets.ts`): tokens, layout variant
 | `accessibleAccent` | Darken the accent in small steps until white text on it reaches 4.5:1. |
 
 To add a preset, add an entry to `PRESETS` in `presets-full.ts`; the parts the loader needs before the chat UI
-exists (launcher tokens, `zIndex`, `zIndexOpen`, the two flags) go in `PRESET_BASE` in `presets.ts`. Then add the name to the
-protocol (`WidgetPreset`) and the console.
+exists (launcher tokens, `zIndex`, the two flags) go in `PRESET_BASE` in `presets.ts`. `zIndexOpen` stays in `PRESETS`:
+only the open chat uses it. Then add the name to the protocol (`WidgetPreset`) and the console.
 
 ### Why 1035 for `institutional`
 

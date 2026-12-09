@@ -491,6 +491,21 @@ describe("focus", () => {
     expect(answer.hasAttribute("tabindex")).toBe(false);
   });
 
+  it("the button holds the close cross while the chat is open, its icon while closed (the loader ships no cross)", async () => {
+    const { CLOSE_ICON } = await import("../src/shared.js");
+    // The icon as the DOM writes it back.
+    const cross = Object.assign(document.createElement("template"), { innerHTML: CLOSE_ICON }).innerHTML;
+    const w = mount(undefined, {}, undefined, { withLauncher: true });
+    const launcher = w.$<HTMLButtonElement>(".ea-launcher")!;
+    w.handle.open();
+    await until(() => w.$(".ea-suggestion"));
+    expect([launcher.innerHTML, launcher.getAttribute("aria-expanded")]).toEqual([cross, "true"]);
+    w.handle.close();
+    expect(launcher.getAttribute("aria-expanded")).toBe("false");
+    expect(launcher.innerHTML).not.toBe(cross);
+    expect(launcher.querySelector(".ea-look-icon svg")).not.toBeNull();
+  });
+
   it("Ask a question on Home moves the focus to the input box without scrolling the page", async () => {
     const w = mount(undefined, {}, (path) => (path.endsWith("/config") ? helpConfig() : undefined));
     w.handle.open();

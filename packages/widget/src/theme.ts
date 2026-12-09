@@ -17,7 +17,7 @@
  * on [data-embed-assistant] override any token.
  */
 import { contrastText, readableOn, toHex } from "./color.js";
-import { DEFAULT_Z_INDEX_OPEN, PRESET_BASE } from "./presets.js";
+import { DEFAULT_Z_INDEX_OPEN } from "./presets.js";
 import { PRESETS } from "./presets-full.js";
 import { MAX_Z, cssBlock, intIn, resolveTheme as resolveBaseTheme, setStyle, stateTokens, type SavedTheme, type ThemeOptions, type ThemeState } from "./theme-base.js";
 
@@ -29,7 +29,7 @@ export { hostAccent, setStyle, type SavedTheme, type ThemeState } from "./theme-
  */
 export function resolveTheme(options: ThemeOptions, saved: SavedTheme | undefined, prefersDark: boolean, fallbackAccent: string): ThemeState {
   const state = resolveBaseTheme(options, saved, prefersDark, fallbackAccent);
-  state.zIndexOpen = intIn(options.zIndexOpen, MAX_Z) ?? intIn(saved?.zIndexOpen, MAX_Z) ?? PRESET_BASE[state.preset].zIndexOpen ?? DEFAULT_Z_INDEX_OPEN;
+  state.zIndexOpen = intIn(options.zIndexOpen, MAX_Z) ?? intIn(saved?.zIndexOpen, MAX_Z) ?? PRESETS[state.preset].zIndexOpen ?? DEFAULT_Z_INDEX_OPEN;
   return state;
 }
 

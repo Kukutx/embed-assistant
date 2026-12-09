@@ -39,8 +39,8 @@ await writeFile("dist/assistant.js", appCode);
 // The loader keeps `?.` as written. For chrome90 esbuild rewrites every `a?.b` as `a == null ? void 0 : a.b` (126 B gzip
 // here, paid on every page view), only because V8 8.0-9.0 (Chrome 80-90) mishandle spread arguments in a call inside an
 // optional chain, `a?.(...b)` or `a?.b(...c)` (crbug.com/v8/11558; Babel's bugfix-v8-spread-parameters-in-optional-chaining
-// rewrites just those). The loader has no such call, and test/loaderSyntax.test.ts keeps it so; every other `?.` and `??`
-// runs natively in all the targets.
+// rewrites just those). The loader has no such call: a check below, on the file as shipped, keeps it so. Every other `?.`
+// and `??` runs natively in all the targets.
 const loader = await build({
   ...common,
   entryPoints: ["src/loader.ts"],
@@ -71,13 +71,29 @@ if (app.outputFiles[0].text.match(/\bcloseChat:/g)?.length !== 1) {
   console.error("widget: the chat UI holds the texts of more than one language (import i18n/en.ts, not i18n/index.ts)");
   process.exit(1);
 }
-// What only the open chat needs stays in the chat UI: the button's close cross (shared.ts CLOSE_ICON), the open panel's
-// stacking (theme.ts resolveTheme) and its print rule (styles.ts).
-for (const [what, text] of [["the close cross", "M6 6l12 12"], ["the open panel's stacking", "--ea-z-index-open"], ["the panel's rules", ".ea-panel"]]) {
-  if (loader.outputFiles[0].text.includes(text)) {
-    console.error(`widget: loader.js holds ${what} (${text}), which only the open chat needs: keep it in the chat UI`);
+// What only the open chat needs stays in the chat UI: the button's close cross (shared.ts CLOSE_ICON, by its value), the
+// open panel's stacking (theme.ts resolveTheme) and its print rule (styles.ts).
+const { CLOSE_ICON } = await import(`data:text/javascript;base64,${Buffer.from(look.outputFiles[0].contents).toString("base64")}`);
+for (const [what, text] of [["the close cross (CLOSE_ICON)", CLOSE_ICON], ["the open panel's stacking (--ea-z-index-open)", "--ea-z-index-open"], ["the panel's rules (.ea-panel)", ".ea-panel"]]) {
+  if (!text || loader.outputFiles[0].text.includes(text)) {
+    console.error(`widget: loader.js holds ${what}, which only the open chat needs: keep it in the chat UI`);
     process.exit(1);
   }
+}
+// No call with spread arguments inside an optional chain in the loader as shipped (Chrome 80-90, see the loader's build).
+// ESLint's parser finds them; it is tried on such calls first, so a check that finds nothing cannot pass unseen.
+const { Linter } = await import("eslint");
+const spreadInChain = (code) =>
+  new Linter().verify(code, [
+    {
+      languageOptions: { ecmaVersion: "latest", sourceType: "script" },
+      rules: { "no-restricted-syntax": ["error", { selector: "ChainExpression CallExpression > SpreadElement", message: "spread argument in an optional chain" }] },
+    },
+  ]);
+const spreadFound = spreadInChain(loader.outputFiles[0].text);
+if (spreadInChain("a?.(...b); c?.d(...e); f?.g.h(...i); j?.k(l)?.m(...n); o(...p); q?.(r);").length !== 4 || spreadFound.length) {
+  console.error(`widget: loader.js has a call with spread arguments inside an optional chain, or the check failed: ${spreadFound.map((m) => `${m.line}:${m.column} ${m.message}`).join("; ") || "the check found none in its sample"}`);
+  process.exit(1);
 }
 
 // Type declarations for sites written in TypeScript: served as /widget/embed-assistant.d.ts.
@@ -212,7 +228,7 @@ console.log(`widget ${pkg.version}: loader.js ${kb(loader.outputFiles[0].content
 // Loader 19.0 / 7.9 KB (2026-12-07, 1.0.43; measured 19,342 / 8,045 B, 491 / 255 B more than 18,851 / 7,790): the
 // language choice shared with the chat UI (the button's label and teaser follow the visitor's language), the language
 // file fetched beside the chat UI so it opens in that language, and a 3-second limit on that fetch.
-// Loader, same budgets (2026-12-08, 1.0.44; measured 18,544 / 7,849 B, 852 / 221 B less than 19,396 / 8,070): room for
+// Loader, same budgets (2026-12-08, 1.0.44; measured 18,544 / 7,848 B, 852 / 222 B less than 19,396 / 8,070): room for
 // the next widget changes. 95 B gzip: what only the open chat needs left for the chat UI (the button's close cross, the
 // panel's stacking and print rule); the rest runs before the first open. 126 B: `?.` kept as written (the loader's build).
 // The loader names the chat UI's file by its content hash: those 10 hex characters cost 4-8 B of gzip depending on which
