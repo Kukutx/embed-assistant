@@ -204,8 +204,11 @@ describe.skipIf(!DB)("stored secrets saved under another SECRET_KEY (postgres)",
     server?.closeAllConnections?.();
     server?.close();
     if (!sql) return;
-    for (const s of made) await s.executor.shutdown(2000);
-    await sql.end({ timeout: 5 });
+    try {
+      for (const s of made) await s.executor.shutdown(2000);
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
   });
 
   it("logs each one once at start, by kind and id, never its value", async () => {

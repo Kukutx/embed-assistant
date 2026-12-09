@@ -2,9 +2,9 @@
 import type { Hono } from "hono";
 import { z } from "zod";
 import { SearchRequest, SearchResponse } from "@m-ai-a/protocol";
-import { getAssistant } from "../../db/store.js";
+import { getAssistant, widgetPausedNow } from "../../db/store.js";
 import { retrieve } from "../../knowledge/retrieve.js";
-import { notFound } from "../../lib/errors.js";
+import { notFound, widgetPaused } from "../../lib/errors.js";
 import { redactPii } from "../../lib/pii.js";
 import { forModel } from "../../runs/visitorText.js";
 import { toCitation } from "../../runs/prompt.js";
@@ -26,12 +26,14 @@ export function searchRoutes(app: Hono<AppEnv>, s: Services): void {
       description:
         "Returns the passages the assistant would read for this query, best first, from the knowledge this visitor may read. " +
         "No model is called (unless embeddings are configured), so it is fast and cheap: use it for a search box or to suggest " +
-        "articles before a contact form. Queries are counted in Insights.",
+        "articles before a contact form. Queries are counted in Insights. 403 `widget_paused` while the widget is paused.",
       auth: "session", body: SearchRequest, response: { status: 200, schema: SearchResponse },
     },
     async (c, { body }) => {
       const sess = c.get("session");
       const widget = c.get("widget");
+      // A paused widget shows nothing of its knowledge, and its queries reach no search model.
+      if (widget.paused_at && (await widgetPausedNow(sql, widget.tenant_id, widget.id))) throw widgetPaused();
       await s.limiter.hit(`search:sub:${sess.widgetId}:${sess.subjectId}`, 60, 60);
       await s.limiter.hit(`search:ip:${c.get("clientIp")}`, 600, 3600);
       const assistant = await getAssistant(sql, widget.tenant_id, widget.assistant_id);

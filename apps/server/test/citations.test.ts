@@ -89,8 +89,11 @@ describe.skipIf(!DB)("citations across turns (postgres)", () => {
 
   afterAll(async () => {
     if (!sql) return;
-    await s.executor.shutdown(1000);
-    await sql.end({ timeout: 5 });
+    try {
+      await s?.executor.shutdown(1000);
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
   });
 
   it("keeps an earlier answer's markers out of a preview's next answer", async () => {

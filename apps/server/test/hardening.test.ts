@@ -287,6 +287,53 @@ describe("circuit breaker", () => {
   });
 });
 
+describe("the caller's check before a failover", () => {
+  /** A first deployment that fails (retryable, before any text) and a second that answers. */
+  const two = () => {
+    const r = new ModelRegistry({ deployments: [], aliases: { standard: [] } });
+    const second = new Flaky("second");
+    second.healthy = true;
+    r.register(second, ["standard"]);
+    r.register(new Flaky("first"), ["standard"]);
+    return { r, second };
+  };
+
+  it("is awaited once before the next deployment is tried", async () => {
+    const { r } = two();
+    let asked = 0;
+    const check = async () => void asked++;
+    expect(await collect(r.stream("standard", { ...req(), beforeFailover: check }))).toEqual(["second:fine"]);
+    expect(asked).toBe(1);
+    expect(await r.complete("standard", { system: "", prompt: "x", beforeFailover: check })).toBe("fine");
+    expect(asked).toBe(2);
+  });
+
+  it("ends the call with what it throws: no other deployment is tried, and complete() throws it too", async () => {
+    const { r, second } = two();
+    const stop = () => Promise.reject(new Error("stop here"));
+    await expect(collect(r.stream("standard", { ...req(), beforeFailover: stop }))).rejects.toThrow("stop here");
+    await expect(r.complete("standard", { system: "", prompt: "x", beforeFailover: stop })).rejects.toThrow("stop here");
+    expect(second.calls).toBe(0);
+    // Without one, a helper call fails over as before.
+    expect(await r.complete("standard", { system: "", prompt: "x" })).toBe("fine");
+  });
+
+  it("is asked again before each later deployment, not only the first failover", async () => {
+    const r = new ModelRegistry({ deployments: [], aliases: { standard: [] } });
+    const third = new Flaky("third");
+    third.healthy = true;
+    const second = new Flaky("second");
+    r.register(third, ["standard"]);
+    r.register(second, ["standard"]);
+    r.register(new Flaky("first"), ["standard"]);
+    let asked = 0;
+    // Passes before the second deployment, stops before the third.
+    const check = () => (++asked === 1 ? Promise.resolve() : Promise.reject(new Error("stop here")));
+    await expect(collect(r.stream("standard", { ...req(), beforeFailover: check }))).rejects.toThrow("stop here");
+    expect([asked, second.calls, third.calls]).toEqual([2, 1, 0]);
+  });
+});
+
 describe("extractive-only view", () => {
   it("answers without a language model, even for an alias that has none", async () => {
     const r = new ModelRegistry({ deployments: [], aliases: { standard: [] } });

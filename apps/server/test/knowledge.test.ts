@@ -241,8 +241,11 @@ describe.skipIf(!DB)("knowledge sources (postgres)", () => {
   afterAll(async () => {
     site?.close();
     if (!sql) return;
-    await s.executor.shutdown(1000);
-    await sql.end({ timeout: 5 });
+    try {
+      await s?.executor.shutdown(1000);
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
   });
 
   it("uploads files to a manual source", async () => {

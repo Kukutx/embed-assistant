@@ -15,10 +15,13 @@ import {
   ModelConnectionInput,
   ModelConnectionPatch,
   ModelConnectionListQuery,
+  Overview,
+  PauseWidgetInput,
   PublicWidgetConfig,
   ReadinessConfirmInput,
   ReadinessQuery,
   ReadinessWithdrawInput,
+  RunCancelReason,
   RunEvent,
   Widget,
   WidgetInput,
@@ -140,11 +143,11 @@ describe("protocol", () => {
       intro: "Rispondo sui servizi online.",
       suggestionsTitle: "Domande frequenti",
       linksTitle: "Servizi online",
-      privacyUrl: "https://www.comune.example.it/privacy",
+      privacyUrl: "https://www.comune.example.com/privacy",
       feedbackStyle: "text",
       messageMeta: "name-time",
       sections: true,
-      links: [{ label: "Anagrafe", url: "https://www.comune.example.it/anagrafe", icon: "user" }],
+      links: [{ label: "Anagrafe", url: "https://www.comune.example.com/anagrafe", icon: "user" }],
     };
     const ok = theme(all);
     expect(ok.success && ok.data.theme).toMatchObject({ ...all, subtitle: "Comune di Esempio", links: [{ label: "Anagrafe", icon: "user", description: null }] });
@@ -189,8 +192,8 @@ describe("protocol", () => {
   it("validates the access mode, open to everyone by default", () => {
     const widget = (extra: object) => WidgetInput.safeParse({ assistantId: "ast_1", name: "W", ...extra });
     expect(WidgetInput.parse({ assistantId: "ast_1", name: "W" })).toMatchObject({ access: "everyone", signInUrl: null, signInMessage: null });
-    const ok = widget({ access: "signed-in", signInUrl: " https://www.comune.example.it/accedi ", signInMessage: "Accedi con SPID\no CIE." });
-    expect(ok.success && ok.data).toMatchObject({ access: "signed-in", signInUrl: "https://www.comune.example.it/accedi", signInMessage: "Accedi con SPID o CIE." });
+    const ok = widget({ access: "signed-in", signInUrl: " https://www.comune.example.com/accedi ", signInMessage: "Accedi con SPID\no CIE." });
+    expect(ok.success && ok.data).toMatchObject({ access: "signed-in", signInUrl: "https://www.comune.example.com/accedi", signInMessage: "Accedi con SPID o CIE." });
     expect(widget({ access: "staff" }).success).toBe(false);
     expect(widget({ signInUrl: "javascript:alert(1)" }).success).toBe(false);
     expect(widget({ signInUrl: "/login" }).success).toBe(false);
@@ -316,8 +319,8 @@ describe("text rules", () => {
   });
 
   it("privacy acknowledgement: links open web pages only, and addresses keep their parentheses", () => {
-    const NOTICE = "https://www.comune.example.it/privacy_(gdpr)";
-    const theme = (extra: object) => WidgetInput.safeParse({ assistantId: "ast_1", name: "W", theme: { privacyUrl: "https://www.comune.example.it/privacy", ...extra } });
+    const NOTICE = "https://www.comune.example.com/privacy_(gdpr)";
+    const theme = (extra: object) => WidgetInput.safeParse({ assistantId: "ast_1", name: "W", theme: { privacyUrl: "https://www.comune.example.com/privacy", ...extra } });
     const texts = (it: string) => theme({ privacyAck: { enabled: true, texts: { it } } });
     // An address with parentheses in pairs is one link, as the 428's markdown writes it.
     expect(ackParts(`Ho letto l'[informativa privacy](${NOTICE})`)).toEqual([
@@ -416,5 +419,42 @@ describe("texts per language (1.0.43)", () => {
     expect(PublicWidgetConfig.parse(old)).not.toHaveProperty("texts");
     const now = { ...old, mainLocale: "it", texts: { en: { greeting: "Hello", links: [{ label: "A", url: "https://example.com", description: null }] } }, languages: { it: { name: "Italiano" }, en: { name: "English" } } };
     expect(PublicWidgetConfig.parse(now)).toMatchObject({ mainLocale: "it", texts: { en: { greeting: "Hello" } } });
+  });
+});
+
+describe("pausing a widget (1.0.45)", () => {
+  const config = { widgetId: "wgt_1", assistant: { name: "A", greeting: "Hi", suggestions: [], placeholder: null, disclaimer: null }, theme: {}, defaultLocale: null, features: { feedback: true, sources: true, history: true }, protocolVersion: "1" };
+
+  it("reads a public config with and without the pause (an older server sends none)", () => {
+    expect(PublicWidgetConfig.parse(config).paused).toBeUndefined();
+    expect(PublicWidgetConfig.parse({ ...config, paused: null }).paused).toBeNull();
+    expect(PublicWidgetConfig.parse({ ...config, paused: { mode: "hide" } }).paused).toEqual({ mode: "hide" });
+    expect(PublicWidgetConfig.parse({ ...config, paused: { mode: "notice" } }).paused).toEqual({ mode: "notice" });
+  });
+
+  it("reads a widget and an overview from an older server as not paused", () => {
+    expect(Widget.shape.paused.parse(undefined)).toBeNull();
+    const paused = { at: "2026-12-08T10:00:00.000Z", by: "Ada", mode: "notice" };
+    expect(Widget.shape.paused.parse(paused)).toEqual(paused);
+    expect(Widget.shape.paused.safeParse({ ...paused, mode: "off" }).success).toBe(false);
+    const attention = Overview.shape.attention;
+    const older = { waitingHandoffs: 0, knowledgeGaps: 0, downvoted: 0, failedAnswers: 0, failedSources: [], failedMcpServers: [], expiringModels: [] };
+    expect(attention.safeParse(older).success, JSON.stringify(attention.safeParse(older).error?.issues)).toBe(true);
+    expect(attention.parse(older).pausedWidgets).toBeUndefined();
+  });
+
+  it("reads a run stopped by a pause, and one stopped without a reason (the visitor, a person, an older server)", () => {
+    const at = { seq: 3, runId: "run_1", ts: "2026-12-08T10:00:00Z", type: "run.cancelled" } as const;
+    const paused = RunEvent.parse({ ...at, data: { reason: RunCancelReason.WidgetPaused, message: "The assistant is paused for now." } });
+    expect(paused.type === "run.cancelled" && paused.data).toEqual({ reason: "widget_paused", message: "The assistant is paused for now." });
+    const plain = RunEvent.parse({ ...at, data: {} });
+    expect(plain.type === "run.cancelled" && plain.data).toEqual({});
+  });
+
+  it("needs a mode to pause, and names the refusal", () => {
+    expect(PauseWidgetInput.safeParse({}).success).toBe(false);
+    expect(PauseWidgetInput.safeParse({ mode: "off" }).success).toBe(false);
+    expect(PauseWidgetInput.parse({ mode: "hide" })).toEqual({ mode: "hide" });
+    expect(ErrorCode.WidgetPaused).toBe("widget_paused");
   });
 });

@@ -440,6 +440,7 @@ box-shadow:0 0 0 2px var(--ga-focus-halo,#fff),0 0 0 7px var(--ga-focus-halo,#ff
           theme: SavedTheme & Look & Texts & { position: string; teaserDelay?: number };
           texts?: Record<string, Texts>;
           features?: { storage?: string };
+          paused?: { mode?: string } | null;
         };
         // The chat UI reads the storage from the options when it starts (the page's choice wins).
         if (cfg.features?.storage === "session") options.storage ??= "session";
@@ -449,7 +450,8 @@ box-shadow:0 0 0 2px var(--ga-focus-halo,#fff),0 0 0 7px var(--ga-focus-halo,#ff
         setLauncherStyle(options.position ?? theme.position);
         applyBaseTheme(root, themeFor(theme));
         if (launcher && !app?.isOpen()) renderLauncher(launcher, resolveLook(options, theme), false);
-        if (launcher) launcher.hidden = false;
+        // Paused with the chat hidden: no button (the chat UI shows it for a request for a person still open).
+        if (launcher) launcher.hidden = (cfg.paused || {}).mode == "hide";
         emit("ready");
         if (options.open || options.inline) api.open();
         else scheduleTeaser(options.teaser ?? theme.teaser ?? "", options.teaserDelay ?? theme.teaserDelay ?? 8);

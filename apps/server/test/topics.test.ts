@@ -1,4 +1,4 @@
-/** Question topics, suggested docs and the weekly digest. */
+/** Question topics, suggested docs, the weekly digest, and two attempts of one analysis at once. */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { generateAdminKey } from "../src/auth/adminKey.js";
 import { loadConfig } from "../src/config.js";
@@ -7,8 +7,8 @@ import { migrate } from "../src/db/migrate.js";
 import { createTenant, insertAdminKey } from "../src/db/store.js";
 import { createApp } from "../src/http/app.js";
 import type { Services } from "../src/http/env.js";
-import { analyzeTopicsJob, failTopicReport, groupByKeywords, parseJsonObject, scheduleDigests, topicOf, type QuestionStat } from "../src/insights/topics.js";
-import { JobWorker, STOPPED_ERROR } from "../src/knowledge/jobs.js";
+import { analyzeTopicsJob, createTopicReport, failTopicReport, groupByKeywords, parseJsonObject, scheduleDigests, topicOf, type QuestionStat } from "../src/insights/topics.js";
+import { JobWorker, STOPPED_ERROR, type JobRow } from "../src/knowledge/jobs.js";
 import { createLogger } from "../src/lib/log.js";
 import { ModelRegistry } from "../src/models/registry.js";
 import type { ChatChunk, ChatModel, ChatRequest } from "../src/models/types.js";
@@ -144,8 +144,11 @@ describe.skipIf(!DB)("topics (postgres)", () => {
 
   afterAll(async () => {
     if (!sql) return;
-    await s.executor.shutdown(1000);
-    await sql.end({ timeout: 5 });
+    try {
+      await s?.executor.shutdown(1000);
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
   });
 
   it("groups questions into topics with outcomes and a suggested article", async () => {
@@ -217,5 +220,139 @@ describe.skipIf(!DB)("topics (postgres)", () => {
     await sql`UPDATE topic_reports SET status = 'completed' WHERE id = ${next.id}`;
     await failTopicReport(sql, next.id, STOPPED_ERROR);
     expect(await admin("GET", `/insights/topics/${next.id}`, undefined, 200)).toMatchObject({ status: "completed", error: null });
+  });
+
+  describe("two attempts of one analysis at once (one left behind at JOB_MAX_RUN_MS)", () => {
+    const analyze = (job: JobRow, db: Sql = sql) => analyzeTopicsJob({ sql: db, models: s.models, log: s.log, publicBaseUrl: "https://assist.example" }, job);
+    /** An attempt's database, which runs `meanwhile` as the analysis reaches its summary, just before it ends the report; and then fails, with `fail`. */
+    const pausing = (meanwhile: () => Promise<unknown>, fail = false) =>
+      new Proxy(sql, {
+        apply(target, self, args: unknown[]) {
+          if (!(Array.isArray(args[0]) && args[0].join("").includes("WITH c AS"))) return Reflect.apply(target, self, args);
+          return meanwhile().then(() => (fail ? Promise.reject(new Error("analysis failed")) : Reflect.apply(target, self, args)));
+        },
+      });
+    /** An attempt's database whose transactions commit but whose answer is lost, as with a dropped connection. */
+    const answerLost = () =>
+      new Proxy(sql, {
+        get(target, key, self) {
+          if (key !== "begin") return Reflect.get(target, key, self);
+          return (fn: Parameters<Sql["begin"]>[0]) => target.begin(fn).then(() => Promise.reject(new Error("connection lost")));
+        },
+      });
+    /** A weekly report whose job its attempt `attempts` holds; `as(n)`: the job as attempt n sees it. */
+    const weekly = async (attempts: number) => {
+      const [hooks] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM webhooks WHERE tenant_id = ${tenantId} AND 'insights.digest' = ANY(events)`;
+      if (!hooks!.n) await admin("POST", "/webhooks", { url: "https://hooks.example/digest", events: ["insights.digest"] }, 201);
+      const report = await createTopicReport(sql, { tenantId, assistantId: null, days: 7, trigger: "schedule", createdBy: null });
+      const [job] = await sql<JobRow[]>`
+        UPDATE jobs SET status = 'running', attempts = ${attempts}, locked_at = now() WHERE type = 'analyze_topics' AND payload->>'reportId' = ${report.id}
+        RETURNING id, tenant_id, type, payload, attempts`;
+      return { id: report.id, as: (n: number): JobRow => ({ ...job!, attempts: n }) };
+    };
+    /** A weekly report whose job a second attempt claimed: the job as the attempt left behind and the one holding it see it. */
+    const twoAttempts = async () => {
+      const r = await weekly(2);
+      return { id: r.id, left: r.as(1), holder: r.as(2) };
+    };
+    /** Claims the job again for the next attempt, as the job worker does. */
+    const claim = (jobId: string, attempts: number) => sql`UPDATE jobs SET status = 'running', attempts = ${attempts}, locked_at = now() WHERE id = ${jobId}`;
+    /** Waits until a statement of this database containing `text` waits for a lock. */
+    const waitsForLock = async (text: string) => {
+      for (let i = 0; i < 250; i++) {
+        const [x] = await sql<{ n: number }[]>`
+          SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()
+            AND query LIKE ${`%${text}%`} AND wait_event_type = 'Lock'`;
+        if (x!.n) return;
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      throw new Error(`no statement with "${text}" waits for a lock`);
+    };
+    /** Digests queued for the report (one webhook asks for them). */
+    const digests = async (reportId: string) =>
+      (await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM jobs WHERE type = 'deliver_webhook' AND payload->>'event' = 'insights.digest' AND (payload->>'body')::jsonb #>> '{data,reportId}' = ${reportId}`)[0]!.n;
+    const report = (id: string) => admin("GET", `/insights/topics/${id}`, undefined, 200);
+
+    it("the one that holds the job completes the report and sends the digest, once", async () => {
+      const r = await twoAttempts();
+      // The one left behind ends while the holder is past its start.
+      await analyze(r.holder, pausing(() => analyze(r.left)));
+      expect(await digests(r.id)).toBe(1);
+      expect(await report(r.id)).toMatchObject({ status: "completed", error: null });
+    });
+
+    it("the one left behind, failing after the holder completed or while it runs, does not set the report back", async () => {
+      const after = await twoAttempts();
+      await expect(analyze(after.left, pausing(() => analyze(after.holder), true))).rejects.toThrow("analysis failed");
+      expect(await report(after.id)).toMatchObject({ status: "completed", error: null });
+      const during = await twoAttempts();
+      await analyze(during.holder, pausing(() => expect(analyze(during.left, pausing(async () => {}, true))).rejects.toThrow("analysis failed")));
+      expect(await report(during.id)).toMatchObject({ status: "completed", error: null });
+      expect([await digests(after.id), await digests(during.id)]).toEqual([1, 1]);
+    });
+
+    it("the one left behind, failing as the next attempt claims the job and starts, does not set the report back", async () => {
+      const r = await weekly(1);
+      // The next attempt's claim and start, still open while the failure write of the one left behind waits for them.
+      let open!: () => void;
+      let commit!: () => void;
+      const isOpen = new Promise<void>((ok) => (open = ok));
+      const committed = new Promise<void>((ok) => (commit = ok));
+      let next: Promise<unknown> = Promise.resolve();
+      const claimAndStart = () => {
+        next = sql.begin(async (tx) => {
+          await tx`UPDATE jobs SET attempts = 2, locked_at = now() WHERE id = ${r.as(1).id}`;
+          await tx`UPDATE topic_reports SET status = 'running' WHERE id = ${r.id}`;
+          open();
+          await committed;
+        });
+        return isOpen;
+      };
+      const left = analyze(r.as(1), pausing(claimAndStart, true));
+      try {
+        await waitsForLock("UPDATE topic_reports SET status = $1");
+      } finally {
+        commit();
+        await next;
+      }
+      await expect(left).rejects.toThrow("analysis failed");
+      expect(await report(r.id)).toMatchObject({ status: "running", error: null });
+      await analyze(r.as(2));
+      expect(await report(r.id)).toMatchObject({ status: "completed", error: null });
+      expect(await digests(r.id)).toBe(1);
+    });
+
+    it("the one that holds the job, failing, sets the report back to queued with its error, and to failed at its last attempt", async () => {
+      const r = await weekly(1);
+      await expect(analyze(r.as(1), pausing(async () => {}, true))).rejects.toThrow("analysis failed");
+      expect(await report(r.id)).toMatchObject({ status: "queued", error: "analysis failed" });
+      await claim(r.as(1).id, 2);
+      await expect(analyze(r.as(2), pausing(async () => {}, true))).rejects.toThrow("analysis failed");
+      expect(await report(r.id)).toMatchObject({ status: "failed", error: "analysis failed" });
+      expect(await digests(r.id)).toBe(0);
+    });
+
+    it("the one that holds the job, losing the answer to the commit that completed the report, does not set it back", async () => {
+      const r = await weekly(1);
+      await expect(analyze(r.as(1), answerLost())).rejects.toThrow("connection lost");
+      expect(await report(r.id)).toMatchObject({ status: "completed", error: null });
+      expect(await digests(r.id)).toBe(1);
+    });
+
+    it("a digest that cannot be queued leaves the report to the next attempt, which completes it and sends the digest", async () => {
+      const r = await weekly(1);
+      await sql.unsafe("CREATE FUNCTION refuse_delivery() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'queue unavailable'; END $$");
+      await sql.unsafe("CREATE TRIGGER refuse_delivery BEFORE INSERT ON jobs FOR EACH ROW WHEN (NEW.type = 'deliver_webhook') EXECUTE FUNCTION refuse_delivery()");
+      try {
+        await expect(analyze(r.as(1))).rejects.toThrow("queue unavailable");
+      } finally {
+        await sql.unsafe("DROP TRIGGER refuse_delivery ON jobs; DROP FUNCTION refuse_delivery()");
+      }
+      expect(await report(r.id)).toMatchObject({ status: "queued", error: "queue unavailable" });
+      await claim(r.as(1).id, 2);
+      await analyze(r.as(2));
+      expect(await report(r.id)).toMatchObject({ status: "completed", error: null });
+      expect(await digests(r.id)).toBe(1);
+    });
   });
 });

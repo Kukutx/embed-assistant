@@ -112,6 +112,7 @@ export default {
   attachLimit: "Dimensione massima per file: {size}.",
   signInRequired: "Per usare l'assistente accedi al sito.",
   signIn: "Accedi",
+  paused: "L'assistente è sospeso per il momento. Riprova più tardi.",
   stillWriting: "Risposta ancora in scrittura…",
   waitingPrevious: "In attesa che finisca la risposta precedente…",
   fileUnavailable: "Al momento non è possibile scaricare il file. Riprova più tardi.",
