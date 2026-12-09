@@ -502,12 +502,15 @@ test("a read-only field is never taken for a draft: an Admin's single sign-on sh
     await openPage(page, "team");
     const sso = shown.locator("form", { has: page.locator('input[name="issuer"]') });
     await expect(sso.locator('input[name="issuer"]')).toHaveValue("https://login.example.com");
-    // An Owner removes single sign-on meanwhile; the Admin's next action draws the page again.
-    await withTestDatabase((sql) => sql`DELETE FROM sso_configs`);
+    await expect(sso.locator('input[name="allowedDomains"]')).toHaveValue("example.com");
+    // An Owner empties the allowed domains meanwhile (without a provider an Admin gets no form at all); the Admin's
+    // next action draws the page again.
+    await withTestDatabase((sql) => sql`UPDATE sso_configs SET allowed_domains = '{}'`);
     const person = shown.getByRole("row").filter({ hasText: email });
     await person.getByRole("button", { name: "Disable" }).click();
     await expect(person.getByRole("button", { name: "Enable" })).toBeVisible();
-    for (const name of ["issuer", "clientId", "allowedDomains"]) await expect(sso.locator(`input[name="${name}"]`)).toHaveValue("");
+    await expect(sso.locator('input[name="allowedDomains"]')).toHaveValue("");
+    await expect(sso.locator('input[name="issuer"]')).toHaveValue("https://login.example.com");
   } finally {
     await withTestDatabase((sql) => sql`DELETE FROM sso_configs`);
     await page.request.delete(`/v1/admin/users/${user.id}`, { headers });
