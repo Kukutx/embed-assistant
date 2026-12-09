@@ -31,6 +31,7 @@ import {
   HandoffState,
   MessageList,
   ModelAliasInfo,
+  PauseWidgetInput,
   RestoreVersionInput,
   RunTraceList,
   TemplateQuery,
@@ -76,6 +77,8 @@ import {
   listMessages,
   listSources,
   listWidgets,
+  pauseWidget,
+  resumeWidget,
   setSourceStatus,
   setWidgetSecret,
   toAssistant,
@@ -95,7 +98,7 @@ import { documentProblem, DocumentWithoutTextError, extractDocument } from "../.
 import { normalizeDate } from "../../knowledge/html.js";
 import { encrypt } from "../../lib/crypto.js";
 import { ApiPageError, ApiThrottled, openHeaders, previewApi } from "../../knowledge/connectors/jsonApi.js";
-import { ApiError, badRequest, notFound } from "../../lib/errors.js";
+import { ApiError, badRequest, conflictBecause, notFound } from "../../lib/errors.js";
 import { randomToken } from "../../lib/ids.js";
 import { redactPii } from "../../lib/pii.js";
 import { MAX_SUGGESTIONS, suggestionKey, textHash } from "../../suggestions/choose.js";
@@ -440,6 +443,48 @@ export function adminRoutes(app: Hono<AppEnv>, s: Services, widgets: WidgetCache
       if (!(await setWidgetSecret(sql, tid(c), param(c, "id"), encrypt(s.secretsKey, secret)))) throw notFound("widget");
       widgets.invalidate(param(c, "id"));
       return c.json({ widgetId: param(c, "id"), identitySecret: secret });
+    });
+
+  route(app, {
+      method: "post", path: "/v1/admin/widgets/{id}/pause", tag: A, summary: "Pause a widget",
+      description:
+        "Stops the chat at once, for an incident or until something is fixed: new conversations, questions, searches and help-center reads get " +
+        "403 `widget_paused` (questions are checked on the database, so none is taken once this returned; other server instances follow within " +
+        "about 5 seconds for the rest, so a search there may still run meanwhile). Once this has returned nothing new starts for the widget's " +
+        "visitors: a question taken before ends with run.cancelled (reason `widget_paused`; stored as cancelled, not counted as a failure) " +
+        "before its next model call, a failover to another model, or a tool (a knowledge search, an action, a page tool; an action the visitor " +
+        "approves afterwards is not performed, though tool-results answers 204), each read on the database milliseconds before it, keeping as " +
+        "cancelled the answer it had begun; an answer already being written finishes (complete when it calls no tool, without follow-up " +
+        "questions). The team's own AI tools (inbox drafts, Insights topic reports) keep working. " +
+        "`mode` says what visitors see: `hide`, no button on pages loaded from now on (within a minute: the public config is cached), and a chat " +
+        "already open shows a notice at the next question; `notice`, the button stays and the chat shows a fixed notice with the widget's notice " +
+        "and links. Conversations a person on the team handles go on (messages, replies), and visitors can still ask for a person (without an AI " +
+        "summary). Pausing a paused widget changes only `mode`; with `whilePaused`, a widget that is not paused (resumed meanwhile) gives 409 " +
+        "`not_paused` and stays as it is. Not part of PATCH, and `updatedAt` does not change: a form saved meanwhile neither undoes nor " +
+        "overwrites it. Recorded in the audit log (`widgets.pause`, with the mode).",
+      auth: "admin", body: PauseWidgetInput, response: { status: 200, schema: Widget },
+    },
+    async (c, { body }) => {
+      const w = await pauseWidget(sql, tid(c), param(c, "id"), body.mode, actorName(c), body.whilePaused);
+      if (!w && body.whilePaused && (await getWidget(sql, tid(c), param(c, "id")))) throw conflictBecause("the widget is not paused: someone resumed it meanwhile", "not_paused");
+      if (!w) throw notFound("widget");
+      widgets.invalidate(w.id);
+      return c.json(toWidget(w, s.secretsKey));
+    });
+
+  route(app, {
+      method: "post", path: "/v1/admin/widgets/{id}/resume", tag: A, summary: "Resume a paused widget",
+      description:
+        "Questions, new conversations, searches and help-center reads are taken again at once on every server instance (a pause an instance still " +
+        "holds in its copy of the widget is confirmed on the database first); pages loaded from now on show the chat as before (within a minute). " +
+        "Nothing to do when it runs. Recorded in the audit log (`widgets.resume`).",
+      auth: "admin", response: { status: 200, schema: Widget },
+    },
+    async (c) => {
+      const w = await resumeWidget(sql, tid(c), param(c, "id"));
+      if (!w) throw notFound("widget");
+      widgets.invalidate(w.id);
+      return c.json(toWidget(w, s.secretsKey));
     });
 
   route(app, { method: "delete", path: "/v1/admin/widgets/{id}", tag: A, summary: "Delete a widget (and its conversations)", auth: "admin", owner: "widgets.delete", response: { status: 204 } },

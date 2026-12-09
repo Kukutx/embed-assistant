@@ -199,6 +199,8 @@ export const matchesEtag = (header: string | undefined, etag: string): boolean =
 /** Widgets are read on every chat request; a short cache keeps that off the database. */
 export class WidgetCache {
   private readonly entries = new Map<string, { row: WidgetRow | null; at: number }>();
+  /** Counts invalidations: a read that began before one is not kept (it may predate a pause). Edits are rare. */
+  private generation = 0;
   constructor(
     private readonly sql: Sql,
     private readonly ttlMs = 5000,
@@ -207,14 +209,16 @@ export class WidgetCache {
   async get(id: string): Promise<WidgetRow | null> {
     const hit = this.entries.get(id);
     if (hit && Date.now() - hit.at < this.ttlMs) return hit.row;
+    const generation = this.generation;
     const row = await getWidgetById(this.sql, id);
     if (this.entries.size > 10_000) this.entries.clear();
-    this.entries.set(id, { row, at: Date.now() });
+    if (generation === this.generation) this.entries.set(id, { row, at: Date.now() });
     return row;
   }
 
   invalidate(id: string): void {
     this.entries.delete(id);
+    this.generation++;
   }
 }
 
