@@ -33,13 +33,13 @@ jobs:
         image: ${{ matrix.db }}
         env:
           POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: embed_assistant_test
+          POSTGRES_DB: m_ai_a_test
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s --health-timeout 3s --health-retries 20
     env:
-      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/embed_assistant_test
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/m_ai_a_test
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
