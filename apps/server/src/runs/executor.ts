@@ -537,9 +537,9 @@ export class RunExecutor {
         : visitor.question;
       const retrieveFor = (q: string, exclude: string[] = []) =>
         timeInto(timings, "retrievalMs", () =>
-          withSpan("retrieval", { attributes: { "embed_assistant.source_count": a.source_ids.length } }, async (span) => {
+          withSpan("retrieval", { attributes: { "m_ai_a.source_count": a.source_ids.length } }, async (span) => {
             const r = await retrieve(sql, searchModels.searchFor(a.model_alias), this.log, { tenantId: job.tenantId, sourceIds: a.source_ids, access: job.access, query: q, exclude });
-            span.setAttribute("embed_assistant.passages", r.length);
+            span.setAttribute("m_ai_a.passages", r.length);
             return r;
           }),
         );
