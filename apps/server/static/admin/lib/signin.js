@@ -59,6 +59,8 @@ export function signInErrorText(err) {
       return RULES()[err.details.rule] ?? tx("This password cannot be used: choose another one.");
     case "pending_expired":
       return tx("This sign-in has expired. Start again.");
+    case "factor_added":
+      return tx("This sign-in has ended: two-step verification was set up meanwhile (in another tab, say). Sign in again and use it.");
     case "code_wrong":
       return tx("The code is wrong. Check that your phone's time is correct.");
     case "code_used":
@@ -89,7 +91,7 @@ function lastTry(err, text) {
   return box;
 }
 /** Refusals after which this sign-in cannot go on: only going back is left. */
-const ENDED = new Set(["pending_expired", "too_many_codes"]);
+const ENDED = new Set(["pending_expired", "too_many_codes", "factor_added"]);
 const RULES = () => ({
   too_short: tx("Too short: use at least 15 characters."),
   too_long: tx("Too long: use at most 128 characters."),
@@ -198,14 +200,11 @@ function endStep(card, back) {
 }
 
 /**
- * Why a setup step failed. One that ended may also have been ended by a factor set up meanwhile (in another
- * tab): the server keeps nothing of it to tell the two apart, so the text names both.
+ * After a setup step failed: its message, and only "Back to sign-in" once the step has ended (it expired, or a factor
+ * was set up meanwhile in another tab: the server says which).
  */
-const setupFailure = (err) => (reason(err) === "pending_expired" ? notice(tx("This sign-in has ended: it expired, or two-step verification was set up meanwhile (in another tab, say). Sign in again."), true) : failure(err));
-
-/** After a setup step failed: its message, and only "Back to sign-in" once the step has ended. */
 function setupFailed(err, msg, back) {
-  msg.replaceChildren(setupFailure(err));
+  msg.replaceChildren(failure(err));
   if (ENDED.has(reason(err))) endStep(back.parentNode, back);
 }
 

@@ -2012,7 +2012,7 @@
 "Unlock lets them try again at once.": "点“解除锁定”可立即重试。",
 "An Owner sends the set-password link.": "设置密码链接需由所有者发送。",
 "Disable {0}? They are signed out and cannot sign in until someone enables them again.": "停用 {0}？此人将被登出，在有人重新启用之前无法登录。",
-"This sign-in has ended: it expired, or two-step verification was set up meanwhile (in another tab, say). Sign in again.": "本次登录已结束：已过期，或在此期间已设置了两步验证（例如在其他标签页中）。请重新登录。",
+"This sign-in has ended: two-step verification was set up meanwhile (in another tab, say). Sign in again and use it.": "本次登录已结束：在此期间已设置了两步验证（例如在其他标签页中）。请重新登录并使用它。",
 "Your password was changed meanwhile (in another tab, or with a link): sign in again with the new one.": "密码已在此期间被更改（在其他标签页中或通过链接）：请使用新密码重新登录。",
 "Your session has ended: sign in again, then add the passkey.": "会话已结束：请重新登录，然后再添加通行密钥。",
 "Reset verification": "重置验证",
