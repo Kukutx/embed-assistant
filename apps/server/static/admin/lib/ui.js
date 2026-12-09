@@ -621,6 +621,16 @@ export async function busy(button, action) {
     button.removeAttribute("aria-busy");
   }
 }
+// Also the clicks its own handler does not pass through busy, such as Import CSV opening the file picker again.
+document.addEventListener(
+  "click",
+  (e) => {
+    if (!working.has(e.target.closest?.("button"))) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  },
+  true,
+);
 
 /** The same for a form's submit event: the button that submitted it (or the first submit button) is busy. */
 export function busySubmit(event, action) {

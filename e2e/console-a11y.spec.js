@@ -70,15 +70,47 @@ test("a busy button keeps the keyboard focus, after a save and when the dialog i
   await expect(save).not.toHaveAttribute("aria-disabled");
   await expect(save).toBeFocused();
 
-  // A dialog opened from a busy button gives the focus back to it when it closes.
+  // A dialog opened from a busy button (a confirmation) gives the focus back to it when it closes.
   await openPage(page, "widgets");
-  const embed = page.getByRole("button", { name: "Embed" }).first();
-  await embed.focus();
+  const rotate = page.getByRole("button", { name: "Rotate secret" }).first();
+  await rotate.focus();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("dialog")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(embed).toBeFocused();
+  await expect(rotate).toBeFocused();
+});
+
+test("a busy button ignores the clicks its own handler does not guard: Import CSV while a file is imported", async ({ page }) => {
+  const headers = { authorization: `Bearer ${seed().adminKey}` };
+  const source = await (await page.request.post("/v1/admin/sources", { headers, data: { name: "Import busy e2e", type: "answers" } })).json();
+  try {
+    await signIn(page);
+    await openPage(page, "knowledge");
+    await page.getByRole("row").filter({ hasText: "Import busy e2e" }).getByRole("button", { name: "Answers" }).click();
+    const importButton = page.getByRole("dialog").getByRole("button", { name: "Import CSV" });
+    // The import waits until released.
+    let release;
+    const held = new Promise((r) => (release = r));
+    await page.route(`**/v1/admin/sources/${source.id}/answers**`, async (route) => {
+      if (route.request().method() !== "GET") await held;
+      return route.fallback();
+    });
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), importButton.click()]);
+    await chooser.setFiles({ name: "answers.csv", mimeType: "text/csv", buffer: Buffer.from("question,answer\nWhen do you open?,At 8.\n") });
+    await expect(importButton).toHaveAttribute("aria-busy", "true");
+    let reopened = false;
+    page.on("filechooser", () => (reopened = true));
+    await importButton.click();
+    await page.waitForTimeout(500);
+    expect(reopened, "the file picker opened again during the import").toBe(false);
+    release();
+    await expect(importButton).not.toHaveAttribute("aria-busy");
+    await importButton.click();
+    await expect.poll(() => reopened).toBe(true);
+  } finally {
+    await page.request.delete(`/v1/admin/sources/${source.id}`, { headers });
+  }
 });
 
 test("Edit and New open one form at a time: clicks while a form is being read are ignored", async ({ page }) => {
