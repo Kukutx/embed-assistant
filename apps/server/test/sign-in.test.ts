@@ -12,6 +12,7 @@ import { metrics } from "../src/lib/metrics.js";
 import { defaultLanguage, setDefaultLanguage } from "../src/i18n/messages.js";
 import { signIns } from "../src/http/routes/signIn.js";
 import { issueLink } from "../src/auth/links.js";
+import { PER_IP } from "../src/auth/limits.js";
 import { consoleApp, lockWaiters, type ConsoleApp } from "./fixtures/consoleApp.js";
 
 const DB = process.env.TEST_DATABASE_URL;
@@ -64,7 +65,31 @@ describe.skipIf(!DB)("password sign-in (postgres)", () => {
     it("tells which sign-in methods the server offers", async () => {
       const r = await t.auth("/auth/methods");
       expect(r.status).toBe(200);
-      expect(r.body).toEqual({ sso: { enabled: false, tenantRequired: false }, password: { enabled: true, forgotPassword: true } });
+      // Nobody has a password yet and there is no single sign-on: the admin key comes first.
+      expect(r.body).toEqual({ sso: { enabled: false, tenantRequired: false }, password: { enabled: true, forgotPassword: true }, keyFirst: true });
+      // Single sign-on set up: people sign in with it.
+      await t.sql`INSERT INTO sso_configs (tenant_id, enabled, issuer, client_id) VALUES (${t.tenantId}, true, 'https://login.example.com', 'console')`;
+      expect((await t.auth("/auth/methods")).body.keyFirst).toBe(false);
+      await t.sql`DELETE FROM sso_configs WHERE tenant_id = ${t.tenantId}`;
+      // An invited person without a password does not change that; a password does.
+      const u = await t.user("editor");
+      expect((await t.auth("/auth/methods")).body.keyFirst).toBe(true);
+      await t.sql`UPDATE console_users SET password_hash = ${await t.passwords.hash(PW)} WHERE id = ${u.id}`;
+      expect((await t.auth("/auth/methods")).body.keyFirst).toBe(false);
+    });
+
+    it("answers the sign-in methods uncached, and only so often per address", async () => {
+      const ip = "203.0.113.77";
+      const first = await t.auth("/auth/methods", undefined, { ip });
+      expect(first.status).toBe(200);
+      expect(first.headers.get("cache-control")).toBe("no-store");
+      // As if this address had asked all but once in this window.
+      const counted = await t.sql`UPDATE rate_limits SET count = ${PER_IP.methods.limit - 1} WHERE key = ${t.s.limiter.storedKey(`auth:methods:${ip}`)} RETURNING key`;
+      expect(counted).toHaveLength(1);
+      expect((await t.auth("/auth/methods", undefined, { ip })).status).toBe(200);
+      expect((await t.auth("/auth/methods", undefined, { ip })).status).toBe(429);
+      // Another address is not affected.
+      expect((await t.auth("/auth/methods", undefined, { ip: "203.0.113.78" })).status).toBe(200);
     });
 
     it("accepts JSON only, so a cross-site form cannot post a sign-in", async () => {

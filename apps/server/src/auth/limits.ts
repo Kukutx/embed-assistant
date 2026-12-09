@@ -52,6 +52,8 @@ export const PER_IP = {
   links: { limit: 30, seconds: HOUR },
   /** Second-factor and setup steps of a sign-in. */
   codes: { limit: 30, seconds: 15 * MINUTE },
+  /** The sign-in page asking for the ways to sign in (each visit, each "Try again"): generous, for offices (and test runs) behind one address. */
+  methods: { limit: 300, seconds: 15 * MINUTE },
 } as const;
 
 /** Forgot-password mails per account (beyond: still 202, no mail). */
