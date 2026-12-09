@@ -1,9 +1,25 @@
 import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes, timingSafeEqual } from "node:crypto";
 
-/** Derive independent 32-byte keys from the root SECRET_KEY. */
+/** HKDF salt of every key derived from SECRET_KEY. */
+const SALT = "m-ai-a";
+/** Salt of servers before 1.0.45: read only, until every stored secret is moved (removed in 1.0.48 at the earliest). */
+const OLD_SALT = "embed-assistant";
+
+const hkdf = (secret: string, salt: string, purpose: string) => Buffer.from(hkdfSync("sha256", secret, salt, purpose, 32));
+
+type Ring = Buffer & { previous?: readonly Buffer[]; oldSalt?: Buffer };
+
+/**
+ * Derive independent 32-byte keys from the root SECRET_KEY. The key of the old salt rides along: it
+ * still decrypts and verifies what servers before 1.0.45 wrote, and new values use the new salt.
+ */
 export function deriveKey(secret: string, purpose: string): Buffer {
-  return Buffer.from(hkdfSync("sha256", secret, "embed-assistant", purpose, 32));
+  const old = hkdf(secret, OLD_SALT, purpose);
+  return Object.defineProperties(hkdf(secret, SALT, purpose), { previous: { value: [old] }, oldSalt: { value: old } });
 }
+
+/** The key of the same SECRET_KEY under the old salt, when `key` came from deriveKey. */
+export const oldSaltKey = (key: Buffer): Buffer | undefined => (key as Ring).oldSalt;
 
 /** AES-256-GCM. Output: v1.<iv>.<tag>.<ciphertext>, base64url parts. */
 export function encrypt(key: Buffer, plaintext: string): string {
@@ -20,9 +36,11 @@ export function encrypt(key: Buffer, plaintext: string): string {
  * `rotate-secrets` re-encrypts them. It is a plain Buffer everywhere else.
  */
 export function keyring(current: Buffer, previous: readonly Buffer[]): Buffer {
-  return Object.defineProperty(Buffer.from(current), "previous", { value: previous, enumerable: false });
+  const all = [...previousKeys(current), ...previous.flatMap((k) => [k, ...previousKeys(k)])];
+  return Object.defineProperties(Buffer.from(current), { previous: { value: all }, oldSalt: { value: oldSaltKey(current) } });
 }
-const previousKeys = (key: Buffer): readonly Buffer[] => (key as Buffer & { previous?: readonly Buffer[] }).previous ?? [];
+/** The older keys a key still accepts (other SECRET_KEY values, the old salt), for verifiers. */
+export const previousKeys = (key: Buffer): readonly Buffer[] => (key as Ring).previous ?? [];
 
 function decryptWith(key: Buffer, iv: string, tag: string, ct: string): string {
   const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(iv, "base64url"));
@@ -48,8 +66,8 @@ export function decrypt(key: Buffer, payload: string): string {
   }
 }
 
-/** True when the value was written with the current key (no re-encryption needed). */
-export function isCurrent(key: Buffer, payload: string): boolean {
+/** True when the value was written with this exact key (no fallback). */
+function writtenWith(key: Buffer, payload: string): boolean {
   const [v, iv, tag, ct] = payload.split(".");
   if (v !== "v1" || !iv || !tag || ct === undefined) return false;
   try {
@@ -58,6 +76,17 @@ export function isCurrent(key: Buffer, payload: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** True when the value was written with the current key (no re-encryption needed). */
+export function isCurrent(key: Buffer, payload: string): boolean {
+  return writtenWith(key, payload);
+}
+
+/** True when the value was written with the current SECRET_KEY under the old salt (a server before 1.0.45 wrote it). */
+export function isOldSalt(key: Buffer, payload: string): boolean {
+  const old = oldSaltKey(key);
+  return !!old && writtenWith(old, payload);
 }
 
 export function sha256(input: string): Buffer {

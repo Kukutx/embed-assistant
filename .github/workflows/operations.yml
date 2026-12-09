@@ -34,7 +34,7 @@ jobs:
           KNOWN_HOSTS: ${{ vars.DEPLOY_KNOWN_HOSTS }}
           HOST: ${{ vars.DEPLOY_HOST }}
           DEPLOY_USER: ${{ vars.DEPLOY_USER || 'deploy' }}
-          ACTION: ${{ vars.DEPLOY_ACTION || 'embed-assistant' }}
+          ACTION: ${{ vars.DEPLOY_ACTION }}
           TASK: ${{ inputs.task }}
         run: |
           case "$TASK" in status|backup) ;; *) echo "::error::unknown task: $TASK"; exit 1 ;; esac
@@ -42,7 +42,22 @@ jobs:
           printf '%s\n' "$KEY" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
-          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o BatchMode=yes -o ServerAliveInterval=30 \
-            "$DEPLOY_USER@$HOST" "$ACTION-$TASK"
+          gate() {
+            ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o BatchMode=yes -o ServerAliveInterval=30 \
+              "$DEPLOY_USER@$HOST" "$ACTION-$TASK"
+          }
+          if [ -n "$ACTION" ]; then gate; exit; fi
+          # Without DEPLOY_ACTION: m-ai-a; on a server set up before 1.0.45 whose key may run only the old names,
+          # embed-assistant (until 1.0.48). The gate refuses an action before anything runs.
+          ACTION=m-ai-a
+          status=0
+          gate 2>~/gate.err || status=$?
+          cat ~/gate.err >&2
+          if [ "$status" = 2 ] && grep -qE "^(this key may not run|unknown action): m-ai-a-$TASK\$" ~/gate.err; then
+            ACTION=embed-assistant
+            gate
+          else
+            exit "$status"
+          fi
       - if: always()
         run: rm -f ~/.ssh/deploy_key
